@@ -1,0 +1,38 @@
+/* The spell the viewer may answer: the stack section's top, open by itself
+   over the felt (PlayAnswer places it). Under the pile viewer and the drawer. */
+.answer {
+  position: absolute;
+  z-index: 12;
+  inline-size: 19.25rem;
+  padding: .5rem;
+  border-radius: .875rem;
+  background: #161616;
+  box-shadow: 0 .625rem 2.25rem rgb(0 0 0 / .8);
+}
+.answer[data-away] { display: none; }
+/* Little room: a low banner, and the words in three lines. */
+.answer[data-tight] [data-size='banner'] { --game-h: 4rem; }
+.answer[data-tight] [data-stack-text] { -webkit-line-clamp: 3; line-clamp: 3; }
+/* Clear of the corner button: beside the card, and on a banner too low for both. */
+.answer > :not([data-banner], button) > :last-child, .answer[data-tight] [data-stack-band] { padding-inline-end: 2.25rem; }
+.close {
+  position: absolute;
+  z-index: 7;
+  inset-block-start: 1.125rem;
+  inset-inline-end: 1.125rem;
+  display: grid;
+  place-items: center;
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(0 0 0 / .6);
+  color: #fff;
+  cursor: pointer;
+}
+.close svg { inline-size: 1rem; block-size: 1rem; }
+.close:is(:hover, :focus-visible) { background: #000; }
+.under { display: block; inline-size: 100%; margin-block-start: .375rem; padding: .375rem .6875rem; border: 0; border-radius: .5rem; background: none; color: var(--game-soft); font: 500 var(--game-text-body)/1.3 var(--game-sans); text-align: start; cursor: pointer; }
+.under:is(:hover, :focus-visible) { background: rgb(255 255 255 / .08); color: var(--game-text); }
+:is(.close, .under):focus-visible { outline: 2px solid var(--game-text); }

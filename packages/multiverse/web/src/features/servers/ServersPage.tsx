@@ -4,7 +4,7 @@ import { api, errorWords, type DeckSummary, type GameRecord, type GameServerView
 import { useGameServers } from "../../api/useGameServers.ts";
 import { useIsPhone } from "../../app/breakpoints.ts";
 import { gameBrowserHost } from "../../app/game-host.ts";
-import { href, navigate } from "../../app/routes.ts";
+import { type PlaySelection, href, navigate } from "../../app/routes.ts";
 import { ago } from "../../domain/time.ts";
 import { DeckThumbnail } from "../../mtg/index.ts";
 import { Button, ButtonLink, ConfirmDialog, Dialog, Dot, EmptyState, ErrorLine, ErrorPanel, Field, Icon, Loading, Menu, Page, PageHeader, TextField, useToast } from "../../ui/index.ts";
@@ -27,7 +27,7 @@ function gameState(game: GameRecord): string {
   return "Paused";
 }
 
-export function ServersPage({ deckId, server }: { deckId?: number; server?: string }) {
+export function ServersPage({ deckId, precon, server }: PlaySelection) {
   const servers = useGameServers();
   const { decks } = useFolders();
   const phone = useIsPhone();
@@ -64,16 +64,16 @@ export function ServersPage({ deckId, server }: { deckId?: number; server?: stri
   const list = servers.data?.servers;
   const deckById = new Map((decks.data ?? []).map(deck => [deck.id, deck] as const));
 
-  const connect = href({ page: "server-connect", deckId, server });
+  const connect = href({ page: "server-connect", deckId, precon, server });
   return <Page width="md" header={<PageHeader title="Servers"
-    meta={<ButtonLink variant="ghost" size="sm" href={href({ page: "play", deckId, server })} icon={<Icon name="back" />}>Back to Play</ButtonLink>}
+    meta={<ButtonLink variant="ghost" size="sm" href={href({ page: "play", deckId, precon, server })} icon={<Icon name="back" />}>Back to Play</ButtonLink>}
     actions={
     <ButtonLink href={connect}><Icon name="plus" size={14} aria-hidden="true" />Add server</ButtonLink>} />}>
     <div className={styles.list}>
       {servers.error && !list ? <ErrorPanel title="Couldn't load your servers" onRetry={servers.reload}>{servers.error}</ErrorPanel> : servers.loading && !list ? <Loading /> : !list?.length
         ? <EmptyState icon="globe" title="No servers yet" action={<ButtonLink variant="primary" href={connect}>Add server</ButtonLink>} />
         : list.map(server => <ServerRow key={server.id} server={server} decks={deckById} busy={busy}
-          onStart={() => navigate({ page: "play", deckId, server: server.id })}
+          onStart={() => navigate({ page: "play", deckId, precon, server: server.id })}
           onRename={() => { setName(server.name); setRenaming(server); }}
           onPause={() => pause(server)}
           onRestart={() => restart(server)}
@@ -97,7 +97,7 @@ export function ServersPage({ deckId, server }: { deckId?: number; server?: stri
       {error && <ErrorLine>{error}</ErrorLine>}
     </ConfirmDialog>}
     {gameAction && (() => {
-      const { kind, game, server } = gameAction, deck = deckById.get(game.deck.deck_id)?.name ?? "this game";
+      const { kind, game, server } = gameAction, deck = "precon" in game.deck ? game.deck.name : deckById.get(game.deck.deck_id)?.name ?? "this game";
       return kind === "end"
         ? <ConfirmDialog title="End this game?" tone="danger" confirmLabel="End game" busy={busy} sheet={phone} onClose={close}
           onConfirm={() => void act(() => api.endGame(game.id), "Couldn't end this game.", "Game ended").then(ok => { if (ok) close(); })}>
@@ -145,7 +145,7 @@ function ServerRow({ server, decks, busy, onStart, onRename, onPause, onRestart,
     </div>
     {server.games.length > 0 && <ul className={styles.games} role="list" aria-label={`Games on ${server.name}`}>
       {server.games.map(game => {
-        const deck = decks.get(game.deck.deck_id);
+        const deck = "deck_id" in game.deck ? decks.get(game.deck.deck_id) : undefined;
         return <li key={game.id} className={styles.game}>
           <DeckThumbnail cards={deck?.commander_art} className={styles.art} />
           <span className={styles.seats} aria-label="You and three automated seats">
@@ -153,7 +153,7 @@ function ServerRow({ server, decks, busy, onStart, onRename, onPause, onRestart,
             {[1, 2, 3].map(seat => <span key={seat} className={styles.seat} aria-hidden="true">B</span>)}
           </span>
           <span className={styles.gameText}>
-            <span className={styles.deck}>{deck?.name ?? "Deck"}</span>
+            <span className={styles.deck}>{"precon" in game.deck ? game.deck.name : deck?.name ?? "Deck"}</span>
             <span className={styles.state}>{gameState(game)}</span>
           </span>
           {game.state === "paused" && game.pause === "owner_paused"

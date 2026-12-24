@@ -8,6 +8,7 @@
 //! | --- | --- | --- |
 //! | no parameter | its name | "Flying", "Prowess", "Myriad" |
 //! | a printed number | name and number | "Bushido 1", "Crew 2" |
+//! | X and what it is (CR 107.3) | name, X and its meaning | "Firebending X, where X is this creature's power." |
 //! | landwalk for one land (CR 702.14a) | "[subtype]walk", "[quality] landwalk" | "Mountainwalk", "Nonbasic landwalk" |
 //! | hexproof from fixed qualities (CR 702.11d) | "hexproof from [quality]" | "Hexproof from blue" |
 //! | protection from fixed qualities (CR 702.16a) | "protection from [quality]" | "Protection from black and from red" |
@@ -85,6 +86,15 @@ pub(super) fn proved(block: &ast::AbilityKeywords, line: &SourceLine) -> Result<
         && keywords::alone(keyword).is_some())
     {
         return Ok(text == "For Mirrodin!");
+    }
+    // CR 107.3: what X is reads as in any other sentence.
+    if let [keyword] = keywords.as_slice()
+        && keywords::parameters(keyword) == ["amount", "bindings"]
+    {
+        let named = text.split_once(" X, where X is ");
+        return Ok(
+            named.is_some_and(|(name, _)| spells(name, std::slice::from_ref(&keyword.keyword)))
+        );
     }
     let Some(phrases) = keywords.iter().map(phrase).collect::<Option<Vec<_>>>() else {
         return Ok(matches!(keywords.as_slice(), [keyword]

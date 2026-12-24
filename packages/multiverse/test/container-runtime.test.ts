@@ -92,7 +92,7 @@ test("isolated production layout imports verified SDK exports and cold-starts th
   const qualificationProbe = "import assert from 'node:assert/strict'; import { isQualifiedProductSession } from '@multiverse/game/session-qualification'; assert.equal(isQualifiedProductSession(undefined), false)";
   writeFileSync(join(evidence, "runtime-qualification.log"), run([...sandbox, "--input-type=module", "-e", qualificationProbe], runtime));
   const gameRuntime = files(join(runtime, "packages/game")).map(path => relative(join(runtime, "packages/game"), path)).sort();
-  const expectedGameRuntime = ["package.json", "runtime-imports.json", "scripts/check-sdk-runtime.mjs", "web/src/session/qualification-public.d.ts", "web/src/session/qualification.ts",
+  const expectedGameRuntime = ["package.json", "runtime-imports.json", "scripts/check-sdk-runtime.mjs", "web/src/presentation/replay-format.ts", "web/src/session/qualification-public.d.ts", "web/src/session/qualification.ts",
     ...files(join(repo, "packages/game/server")).map(path => relative(join(repo, "packages/game"), path)), "shared/contracts.ts", "shared/open-game.ts"].sort();
   assert.deepEqual(gameRuntime, expectedGameRuntime);
   const qualifier = join(runtime, "packages/game/web/src/session/qualification.ts"), qualifierBytes = readFileSync(qualifier);

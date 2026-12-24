@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { byOther, liveEffect, liveEffects, playerRules, protectionText, type EffectNames, type VisibleEffect } from '../web/src/presentation/live-effects.ts';
+import { byOther, effectDuration, liveEffect, liveEffects, playerRules, protectionText, type EffectNames, type VisibleEffect } from '../web/src/presentation/live-effects.ts';
 
 const objects: Record<string, { name: string; zone: string }> = {
   a: { name: 'Grizzly Bears', zone: 'battlefield' },
@@ -44,6 +44,8 @@ test('liveEffect projects flat engine effects, durations, itself, unmet keywords
 
   const delayed = liveEffect(base({ kind: 'delayed_trigger', text: 'Sacrifice it at the beginning of the next end step', duration: { duration: 'indefinite' }, mark: { icon: 'more', tone: 'neutral' } }), names);
   assert.deepEqual([delayed.pending, delayed.ends, delayed.endsLabel, delayed.duration, 'seats' in delayed], [true, 'until', 'When it triggers', 'when it triggers', false]);
+  const waits = effectDuration(base({ kind: 'delayed_trigger', duration: { duration: 'end_of_turn', turn: names.turn } }), names);
+  assert.equal(waits.label, 'This turn');
 
   assert.equal(liveEffect(base({ duration: { duration: 'until_step_of', player: 1, step: 'upkeep' } }), names).endsLabel, 'Until Seat 2’s next upkeep');
   const nextTurn = liveEffect(base({ duration: { duration: 'during_next_turn_of', player: 1, pending: true } }), names);

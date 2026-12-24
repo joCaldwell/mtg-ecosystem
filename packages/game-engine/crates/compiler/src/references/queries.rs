@@ -88,8 +88,9 @@ fn names(sentence: &ast::Sentence, named: impl Fn(&ResolvedRef) -> bool) -> bool
 }
 
 /// CR 201.5, 700.7: the account names this object node the ability's
-/// source, unscoped: "this <noun>" whose noun the account matched to the
-/// face (`compose/block_account.rs`, `source_nouns`), or the card's name.
+/// source: "this <noun>" whose noun the account matched to the
+/// face (`compose/block_account.rs`, `source_nouns`), or the card's name; a
+/// created trigger's source is its creator's (CR 603.7d, 603.12).
 /// Inside a quoted ability ([`super::quoted`]) its source is the holder, scoped to
 /// the grant (CR 113.7, 113.10), and the unscoped card's name is the grantor
 /// instead. A node the table does not hold and any other referent are not.
@@ -97,7 +98,7 @@ pub(crate) fn names_source(node: &ast::ObjectRef) -> bool {
     let quoted = in_quoted();
     object(node).is_some_and(|resolved| {
         matches!(&resolved.entry, RefEntry::Ref(entry)
-            if entry.scope.is_some() == quoted
+            if (entry.scope.is_some() || !quoted)
                 && matches!(*entry.r#ref, ResolvedRef::Source(_)))
     })
 }

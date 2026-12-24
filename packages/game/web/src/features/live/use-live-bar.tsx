@@ -199,7 +199,7 @@ export function useLiveBar({
     : { kind: 'status', busy: !current, text: 'Your move', move: requestKey };
 
   // A target warning or a named step stop waits for the bots’ turns to finish showing.
-  const why = beats?.liveDuringCombat ? null : verdict?.verdict === 'stop' ? verdict.why : null;
+  const why = beats?.liveDuringCombat || passing || askState === 'sent' ? null : verdict?.verdict === 'stop' ? verdict.why : null;
   // The host's passes run ahead of the bots' turns still to show: the bar tells the newest once those have.
   const told = useRef<readonly PilotPass[]>([]);
   if (!beats?.liveDuringCombat) told.current = pilotStatus?.passed ?? [];
@@ -224,7 +224,7 @@ export function useLiveBar({
     ...valve.player ? ['you'] : [],
     ...valve.objects.map((id) => `your ${cardAt(id)?.face.name ?? 'permanent'}`),
   ];
-  const warning = targets?.length ? { text: `Targets ${targets.join(', ')}`, paused: paused && pausedLabel(paused) } : null;
+  const warning = targets?.length ? { text: `Targets ${targets.join(', ')}` } : null;
   // Keep the kind outside the name: a spell and its trigger can share a source.
   const stack = primary.kind === 'pass' && topCard ? {
     name: topCard.onStack?.name ?? topCard.face.name,
@@ -288,7 +288,7 @@ export function useLiveBar({
     turn.step === 'first_strike_damage' && `${turn.number}:${turn.schedule.begun.filter((p) => p.phase === 'combat').length}` === combatKey))) setFirstStrike(combatKey);
 
   return {
-    primary, holding, yieldPrimary, acting, notice, warning, stack, passed, feedback, ownerLabel, next,
+    primary, holding, yieldPrimary, paused: paused ? pausedLabel(paused) : null, acting, notice, warning, stack, passed, feedback, ownerLabel, next,
     combatNumber, toCome, firstStrike: firstStrike === combatKey,
     stackMenuAdapter,
     stackMenuOpen: stackMenu !== null,

@@ -4,6 +4,7 @@
 // covers the whole suggestion. It lands in the owner's Inbox, attributed to
 // the sender.
 
+import { nameIncludes } from "@mtg-ecosystem/deck-builder/card-names";
 import { useId, useState, type FormEvent } from "react";
 import { api, errorWords, type CardData, type PublicDeckState } from "../../api/client.ts";
 import { useCardSearch } from "../../api/useCardSearch.ts";
@@ -117,8 +118,8 @@ function CutPicker({ cards, disabled, placeholder, autoFocus, onPick, onCancel }
 }) {
   const [text, setText] = useState("");
   const listId = useId();
-  const words = text.trim().toLowerCase();
-  const found = words ? cards.filter(c => c.name.toLowerCase().includes(words)).slice(0, 6) : [];
+  const words = text.trim();
+  const found = words ? cards.filter(c => nameIncludes(c.name, words)).slice(0, 6) : [];
   const pick = (c: Cut) => { onPick(c); setText(""); };
   return (
     <div className={styles.picker}>

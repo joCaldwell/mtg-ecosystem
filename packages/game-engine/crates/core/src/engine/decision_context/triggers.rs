@@ -71,12 +71,13 @@ fn printed_label(
             return txn.granted_line(grant, Some(key), own).map(Cow::Owned);
         }
         EffectiveTriggerAbility::Followup { creator, cursor } => {
-            let block = txn
-                .resolution_trigger_program(ResolutionTriggerKey { creator, cursor })
-                .ok()?
-                .instructions
-                .first()?
-                .source_block();
+            let (program, modal) = txn
+                .resolution_trigger_text(ResolutionTriggerKey { creator, cursor })
+                .ok()?;
+            let block = match modal {
+                Some(modal) => modal.source_block,
+                None => program.instructions.first()?.source_block(),
+            };
             let labels = txn
                 .face_definition(
                     txn.resolution_trigger_key(ResolutionTriggerKey { creator, cursor })

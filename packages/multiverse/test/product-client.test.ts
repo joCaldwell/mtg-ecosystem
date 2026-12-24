@@ -186,6 +186,7 @@ test("deck image prefetch orders commanders and high-quantity cards first, bound
 test("a deck's record leads with the last played and counts a game without a result as neither won nor lost", () => {
   const win = (winner: 0 | 1) => ({ kind: "win" as const, winner });
   assert.deepEqual(deckRecords([
+    { ended: 50, outcome: win(0) },
     { deckId: 1, ended: 10, outcome: win(0) }, { deckId: 2, ended: 30, outcome: win(1) },
     { deckId: 1, ended: 20, outcome: { kind: "draw" } }, { deckId: 2, ended: 40, outcome: null },
   ]), [{ deckId: 2, last: 40, won: 0, lost: 1, drawn: 0 }, { deckId: 1, last: 20, won: 1, lost: 0, drawn: 1 }]);

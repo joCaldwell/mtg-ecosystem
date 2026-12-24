@@ -14,6 +14,8 @@ export interface CardSearch {
   results: CardData[] | null;
   /** Every match, including those past the limit. */
   total: number;
+  /** No card has the typed name; these are the closest. */
+  closest: boolean;
   error: string | null;
   loading: boolean;
   /** While loading, the last search's results: to look at, never to pick from. */
@@ -37,14 +39,14 @@ export function useCardSearch(query: string, {
   const q = query.trim();
   const searching = q.length >= minLength;
   const key = JSON.stringify([deckId ?? null, q, filterIdentity, tokens, sort, scope]);
-  const [response, setResponse] = useState<{ key: string; results: CardData[] | null; total: number; error: string | null; stalled?: boolean } | null>(null);
+  const [response, setResponse] = useState<{ key: string; results: CardData[] | null; total: number; closest?: boolean; error: string | null; stalled?: boolean } | null>(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!searching) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       api.search(q, { deckId, filterIdentity, tokens, sort, limit }, controller.signal).then(
-        ({ cards, total }) => { if (!controller.signal.aborted) setResponse({ key, results: cards, total, error: null }); },
+        ({ cards, total, closest }) => { if (!controller.signal.aborted) setResponse({ key, results: cards, total, closest, error: null }); },
         (e: unknown) => {
           if (controller.signal.aborted) return;
           // A list that could not grow keeps what it shows.
@@ -59,7 +61,7 @@ export function useCardSearch(query: string, {
   }, [key, limit, attempt, searching, debounceMs]); // eslint-disable-line react-hooks/exhaustive-deps -- the key holds the query and options
   const current = searching && response?.key === key;
   return {
-    results: current ? response.results : null, total: current ? response.total : 0, error: current ? response.error : null,
+    results: current ? response.results : null, total: current ? response.total : 0, closest: current && !!response.closest, error: current ? response.error : null,
     loading: searching && !current, previous: searching && !current ? response?.results ?? null : null, answers: response?.key ?? "",
     stalled: current && !!response.stalled,
     retry: () => {

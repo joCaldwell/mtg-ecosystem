@@ -150,13 +150,55 @@ fn stack_limit(_txn: &RulesTxn) -> usize {
     capacities::STACK_LIMIT
 }
 
-/// Whether a permanent or graveyard card has a trigger, printed or granted,
-/// on an event `watches` accepts, so unobserved events record no witness.
-fn observed(txn: &RulesTxn, watches: impl Fn(&EventPattern) -> bool) -> Result<bool, String> {
+/// Whether a permanent, graveyard card, emblem or waiting ability has a
+/// trigger, printed or granted, on an event `watches` accepts, so unobserved
+/// events record no witness.
+pub(super) fn observed(
+    txn: &RulesTxn,
+    watches: impl Fn(&EventPattern) -> bool,
+) -> Result<bool, String> {
+    if observed_off_objects(txn, &watches)? {
+        return Ok(true);
+    }
     for object in txn.state.rules.objects.values() {
         if (object.present_on_battlefield() || matches!(object.zone, Zone::Graveyard { .. }))
             && observes(txn, object.id, &watches)?
         {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether anything watches cards that are put into exile.
+pub(super) fn watches_exile(txn: &RulesTxn) -> Result<bool, String> {
+    fn to_exile(event: &EventPattern) -> bool {
+        match event {
+            EventPattern::Grouped { pattern, .. } => pattern.alternatives().any(to_exile),
+            event => matches!(
+                event,
+                EventPattern::Moves {
+                    to: Some(mtg_contracts::kir::HistoryZone::Exile),
+                    ..
+                }
+            ),
+        }
+    }
+    observed(txn, to_exile)
+}
+
+/// CR 603.7, 114.4: [`observed`] by an ability no object has.
+fn observed_off_objects(
+    txn: &RulesTxn,
+    watches: impl Fn(&EventPattern) -> bool,
+) -> Result<bool, String> {
+    let watching =
+        |ability: &TriggeredAbility| ability.condition.event_alternatives().any(&watches);
+    if txn.waiting_abilities().any(watching) {
+        return Ok(true);
+    }
+    for emblem in &txn.state.rules.emblems {
+        if txn.emblem_abilities(emblem)?.0.iter().any(watching) {
             return Ok(true);
         }
     }
@@ -310,10 +352,11 @@ fn collect_triggers(
             witnesses.extend(damage_life::prevented_damage(group, settled));
         }
         damage_life::collect_damage_dealt(txn, members, &mut witnesses)?;
-        actions::collect_draw_static_keyword(txn, members, &mut witnesses)?;
+        actions::collect_draw_static_keyword(txn, occurrence, members, &mut witnesses)?;
+        zones::collect_attachments(txn, before, occurrence, &mut witnesses)?;
         zones::collect_movements_and_unlocks(txn, members, &mut witnesses)?;
         actions::collect_taps(txn, occurrence, taps, tap_observed, &mut witnesses)?;
-        damage_life::collect_life_gained(members, &mut witnesses);
+        damage_life::collect_life_changes(members, &mut witnesses);
         blocking.collect(txn, before, occurrence, &mut witnesses)?;
         damage_life::collect_permanent_damaged(before, members, &mut witnesses)?;
         zones::collect_zone_actions_and_land_plays(members, &mut witnesses)?;
@@ -329,7 +372,6 @@ fn collect_triggers(
         let batch = TriggerOccurrenceId::Batch(occurrence.id.clone());
         for witness in witnesses {
             txn.collect_designation_trigger(&occurrence.id, &witness)?;
-            txn.collect_delayed_triggers(before, &batch, &witness)?;
             if witness.enters()
                 || matches!(
                     witness,
@@ -344,7 +386,8 @@ fn collect_triggers(
                         | TriggerEventWitness::Tapped { .. }
                         | TriggerEventWitness::ManaProduced { .. }
                         | TriggerEventWitness::BecameStatus { .. }
-                        | TriggerEventWitness::LifeGained { .. }
+                        | TriggerEventWitness::AttachmentChanged { .. }
+                        | TriggerEventWitness::LifeChanged { .. }
                         | TriggerEventWitness::Discarded { .. }
                         | TriggerEventWitness::Milled { .. }
                         | TriggerEventWitness::KeywordAction { .. }
@@ -360,6 +403,7 @@ fn collect_triggers(
                 )
                 || witness.leaves()
                 || witness.involves_graveyard()
+                || (witness.reaches_exile() && watches_exile(txn)?)
             {
                 txn.collect_trigger_witness(
                     Some(ActualTriggerContext {

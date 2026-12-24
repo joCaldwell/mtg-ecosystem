@@ -116,7 +116,7 @@ export function TableAction({ tone = 'quiet', keys, keysIdle, badge, busy, card,
  * While what is typed is no amount, `min` counts at once and shows once the
  * field is left; with `blankable` the owner is told `''` instead, and the
  * field stays empty until it holds one, so nothing unseen can be confirmed. */
-export function TableActionStepper({ label, media, value, min, max, up = true, down = true, disabled, blankable, onChange, children }: {
+export function TableActionStepper({ label, media, value, min, max, up = true, down = true, disabled, blankable, sends, onChange, children }: {
   label: string;
   media?: ReactNode;
   value: string;
@@ -126,6 +126,8 @@ export function TableActionStepper({ label, media, value, min, max, up = true, d
   down?: boolean | undefined;
   disabled?: boolean | undefined;
   blankable?: boolean | undefined;
+  /** Space and Enter in the field press the table's primary action, unless it holds none. */
+  sends?: boolean | undefined;
   onChange: (value: string) => void;
   children?: ReactNode;
 }) {
@@ -138,7 +140,7 @@ export function TableActionStepper({ label, media, value, min, max, up = true, d
   return <span className={styles.stepper} role="group" aria-label={label}>
     {media}{children !== undefined && <span className={styles.stepLabel}>{children}</span>}
     <button type="button" aria-label={`Less: ${label}`} disabled={!less} onClick={() => step(-1n)}>−</button>
-    <input inputMode="numeric" aria-label={label} disabled={disabled} value={text ?? value} style={{ inlineSize: `calc(${digits}ch + 12px)` }}
+    <input inputMode="numeric" data-sends={(sends && now > 0n && !text) || undefined} aria-label={label} disabled={disabled} value={text ?? value} style={{ inlineSize: `calc(${digits}ch + 12px)` }}
       onChange={(e) => {
         const typed = e.target.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
         setText(typed);

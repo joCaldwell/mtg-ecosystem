@@ -114,7 +114,8 @@
 .stage[data-stacked] .pick { margin-block-start: auto; }
 /* Text faces too small to read as cards take their notes' width. */
 .stage[data-stacked][data-wide] .item .card[data-text] { inline-size: var(--game-stage-words); block-size: calc(var(--game-stage-card) * 1.396); aspect-ratio: auto; }
-.note { display: flex; flex-direction: column; align-items: center; gap: .1em; inline-size: var(--game-stage-words); margin-block-start: -.4em; color: #b9bbb6; font-size: .9em; text-align: center; text-wrap: balance; overflow-wrap: anywhere; }
+.note { display: flex; flex-direction: column; align-items: center; gap: .1em; inline-size: var(--game-stage-words); margin-block-start: -.4em; color: #b9bbb6; font-size: .9em; text-align: center; text-wrap: balance; overflow-wrap: break-word; }
+.owner { color: var(--game-seat); font-weight: 650; }
 .line { color: #e4e5e0; }
 /* Grouped rows (two piles): side by side, each titled with its count and
    set apart by a wider gap; an empty one keeps a card's dashed room. A click

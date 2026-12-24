@@ -70,7 +70,8 @@ impl SpellPayer {
         // Rival costs form classes, so each one with the later ones covers
         // every class.
         for (index, cost) in self.owed.iter().enumerate() {
-            if self.payments(txn, cost, &self.owed[index + 1..], true)? == Some(0) {
+            let beside = &self.owed[index + 1..];
+            if self.payments(txn, cost, beside, true, None)? == Some(0) {
                 return Ok(false);
             }
         }
@@ -88,7 +89,7 @@ impl SpellPayer {
     ) -> Result<bool, String> {
         for amount in option.fixed_terms().iter().filter_map(CostTerm::life) {
             if !life_in_reach(txn, self.player, amount, false)?
-                && !life_in_reach(txn, self.player, amount, self.asks_mana(txn, option)?)?
+                && !life_in_reach(txn, self.player, amount, self.asks_mana(txn, Some(option))?)?
             {
                 return Ok(false);
             }
@@ -101,11 +102,11 @@ impl SpellPayer {
         Ok(option.terms.iter().all(placeable) && self.times(txn, option, hand)? != Some(0))
     }
 
-    /// CR 118.5, 601.2g: whether a cast with `option` leaves mana to pay, and
-    /// so time for mana abilities. A resolving instruction's cast does not say
-    /// before it is on the stack.
-    fn asks_mana(&self, txn: &RulesTxn, option: &CastOption) -> Result<bool, String> {
-        if option.alternative() || option.mana.is_some() {
+    /// CR 118.5, 601.2g: whether a cast, with `option` if any, leaves mana to
+    /// pay, and so time for mana abilities. A resolving instruction's cast does
+    /// not say before it is on the stack.
+    fn asks_mana(&self, txn: &RulesTxn, option: Option<&CastOption>) -> Result<bool, String> {
+        if let Some(option) = option.filter(|o| o.alternative() || o.mana.is_some()) {
             return Ok(option.mana.is_some());
         }
         let stack = &txn.state.rules.stack;
@@ -143,7 +144,7 @@ impl SpellPayer {
         hand: bool,
     ) -> Result<Option<u32>, String> {
         match option.chosen_object() {
-            Some(cost) => self.payments(txn, cost, &self.owed, hand),
+            Some(cost) => self.payments(txn, cost, &self.owed, hand, Some(option)),
             None => Ok(None),
         }
     }
@@ -229,12 +230,36 @@ impl SpellPayer {
         Ok(eligible)
     }
 
+    /// How often `cost`, of `option` or owed, can be paid beside the others:
+    /// with the objects there are, or else with those that mana abilities used
+    /// in the payment could add (CR 601.2g-h).
     fn payments(
         &self,
         txn: &RulesTxn,
         cost: &ChosenObjectCost,
         beside: &[ChosenObjectCost],
         hand: bool,
+        option: Option<&CastOption>,
+    ) -> Result<Option<u32>, String> {
+        let now = self.payments_from(txn, cost, beside, hand, false)?;
+        let settled = match now {
+            None => true,
+            Some(times) => times > 0 && !option.is_some_and(CastOption::repeats),
+        };
+        if settled || option.is_some_and(CastOption::picks_early) || !self.asks_mana(txn, option)? {
+            return Ok(now);
+        }
+        self.payments_from(txn, cost, beside, hand, true)
+    }
+
+    /// [`Self::payments`] with the objects there are, and those `to_come`.
+    fn payments_from(
+        &self,
+        txn: &RulesTxn,
+        cost: &ChosenObjectCost,
+        beside: &[ChosenObjectCost],
+        hand: bool,
+        to_come: bool,
     ) -> Result<Option<u32>, String> {
         let judged = |cost: &ChosenObjectCost| hand || !cost.action.takes_hand_cards();
         let least = cost.least_count();
@@ -242,11 +267,19 @@ impl SpellPayer {
         if !judged(cost) || least == 0 {
             return Ok(None);
         }
-        let own = self.eligible(txn, cost)?;
+        let pool = |cost: &ChosenObjectCost| {
+            let now = self.eligible(txn, cost)?;
+            if to_come {
+                reach::with_objects_to_come(txn, self.player, cost, now, Some(self.spell))
+            } else {
+                Ok(now)
+            }
+        };
+        let own = pool(cost)?;
         let most = own.len() / least;
         let mut groups = vec![];
         for rival in beside.iter().filter(|c| judged(c) && rivals(cost, c)) {
-            groups.push((self.eligible(txn, rival)?, rival.least_count()));
+            groups.push((pool(rival)?, rival.least_count()));
         }
         let payments = if groups.is_empty() {
             most

@@ -31,6 +31,7 @@ pub enum HistoryId {
     Cast(StackId),
     Activation(StackId),
     TargetUpdate(spell_copy::TargetUpdateId),
+    Targeting(triggers::TargetOccurrenceId),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,6 +105,12 @@ pub enum HistoryFact {
     TargetUpdate {
         update: Box<spell_copy::TargetUpdate>,
     },
+    /// CR 115.1, 601.2c: what the record's player targeted, once each; for a
+    /// changed target only what is new.
+    Targeted {
+        objects: Vec<ObjectId>,
+        spell: bool,
+    },
     Moved {
         from: Option<Zone>,
         to: Option<Zone>,
@@ -144,7 +151,7 @@ pub enum HistoryFact {
     Drew {},
     Discarded {
         cycled: bool,
-        /// CR 400.7: the object the card became in a graveyard.
+        /// CR 400.7: the object the card became.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         card: Option<ObjectId>,
     },
@@ -448,6 +455,29 @@ impl HistoryLedger {
                 }
                 _ => None,
             })
+    }
+
+    /// CR 700.14: whether paying for this spell brought the mana its caster
+    /// spent on spells that turn from less than `amount` to at least that.
+    pub(super) fn expended(&self, id: StackId, amount: u32) -> bool {
+        let Some(paid) = (self.records.iter()).position(|row| row.id == HistoryId::Cast(id)) else {
+            return false;
+        };
+        let (row, amount) = (&self.records[paid], Quantity::from_u64(amount.into()));
+        let mut total = Quantity::zero();
+        for earlier in &self.records[..=paid] {
+            let HistoryFact::Cast { cast } = &earlier.fact else {
+                continue;
+            };
+            if (earlier.player, earlier.turn) != (row.player, row.turn) {
+                continue;
+            }
+            if earlier.id == row.id && total >= amount {
+                return false;
+            }
+            total.add(&cast.spent.total());
+        }
+        total >= amount
     }
 
     pub(super) fn cast_mut(&mut self, id: StackId) -> Option<&mut HistoryCastFacts> {

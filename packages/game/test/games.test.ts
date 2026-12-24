@@ -113,16 +113,20 @@ test("request retries and concurrent retries deduplicate; changed input conflict
   } finally { await f.coordinator.close(); f.db.close(); }
 });
 
-test("a bot seat plays a filled precon, and a seat's unplayable cards come back named", async () => {
+test("player and bot seats play filled precons, and a seat's unplayable cards come back named", async () => {
   const f = fixture();
   try {
-    const id = (await f.coordinator.precons())[0].id, filled = [{ oracle_id: "id-atraxa", role: "commander" as const, quantity: 1 }];
-    const seats = [f.seats()[0], { precon: id }, ...f.seats().slice(2)];
+    const { id, name } = (await f.coordinator.precons())[0]!, filled = [{ oracle_id: "id-atraxa", role: "commander" as const, quantity: 1 }];
+    const seats = [{ precon: id }, { precon: id }, ...f.seats().slice(2)];
     let fills: boolean[] = [];
-    f.adapter.admit = async decks => { fills = decks.map(d => d.fill); return { state: "supported", identity, decks: decks.map((d, i) => i === 1 ? filled : d.cards) }; };
+    f.adapter.admit = async decks => { fills = decks.map(d => d.fill); return { state: "supported", identity, decks: decks.map(d => d.fill ? filled : d.cards) }; };
     const game = (await f.coordinator.launch(OWNER, seats, key)).game!;
-    assert.deepEqual(fills, [false, true, false, false]);
-    assert.deepEqual(game.bots![0], { precon: id, cards: filled, sha256: game.bots![0].sha256 });
+    assert.deepEqual(fills, [true, true, false, false]);
+    assert.deepEqual(game.deck, { precon: id, name, cards: filled, sha256: createHash("sha256").update(JSON.stringify(filled)).digest("hex") });
+    assert.deepEqual(game.bots![0], game.deck);
+    await f.coordinator.endGame(OWNER, game.id);
+    const [entry] = await f.coordinator.history(OWNER);
+    assert.deepEqual([entry?.preconName, entry?.deckId], [name, undefined]);
     f.adapter.admit = async () => ({ state: "unsupported", code: "deck", seat: 1, unplayable: [{ oracle_id: "id-solring", reasons: ["unsupported:effect"] }] });
     assert.deepEqual(await f.coordinator.admission(OWNER, seats), { state: "unsupported", code: "deck", seat: 1, unplayable: [{ oracle_id: "id-solring", name: "Sol Ring", reasons: ["unsupported:effect"] }] });
   } finally { await f.coordinator.close(); f.db.close(); }
@@ -149,7 +153,7 @@ test("a board starts a game once nothing in it is refused, and its host keeps it
     assert.equal(JSON.stringify(exportAccount(f.db, OWNER)).includes("private-board"), false);
     sent.length = 0; f.setStatus({ consumers: ["running", "running", "running"] });
     const game = (await launch()).game!;
-    assert.deepEqual([game.state, game.bots, game.deck.deck_id], ["paused", null, f.id]);
+    assert.deepEqual([game.state, game.bots, "deck_id" in game.deck && game.deck.deck_id], ["paused", null, f.id]);
     await assert.rejects(f.coordinator.board(agent("owner-agent"), game.id), { status: 403 });
     await assert.rejects(f.coordinator.board({ ...OWNER, user_id: 999 }, game.id), { status: 404 });
     await assert.rejects(f.coordinator.launchBoard(OWNER, { ...board, turn: 2 } as BoardStart, opponents, f.id, key), { status: 409 });

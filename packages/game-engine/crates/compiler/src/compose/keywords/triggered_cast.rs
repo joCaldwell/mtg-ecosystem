@@ -267,6 +267,7 @@ pub(super) fn cast_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                     }),
                     required: false,
                     x: None,
+                    times: None,
                     node: Box::new(Node::Seq(vec![
                         Node::Do(Verb::LoseLife {
                             player: PlayerExpr::opponents(Context::Triggered),

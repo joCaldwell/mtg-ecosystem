@@ -2,17 +2,14 @@
 use super::{EventReads, EventSeen, Observer};
 use crate::engine::history_query;
 use crate::engine::triggers::{
-    ActualTriggerContext, EffectiveTriggerAbility, Frozen, TriggerEventWitness,
-    TriggerOccurrenceId, attack_declaration_holds, attack_defender_holds, cast_spell_holds,
-    cast_zone_holds, copy_spell_holds, counter_pattern_holds, entry_witness, grouping, holds,
-    identity_holds, mana_producer_holds, produced_type_holds, step_pattern_holds,
+    ActualTriggerContext, Frozen, TriggerEventWitness, attack_declaration_holds, cast_spell_holds,
+    cast_zone_holds, combatant_holds, copy_spell_holds, counter_pattern_holds, entry_witness,
+    grouping, holds, identity_holds, mana_producer_holds, produced_type_holds, step_pattern_holds,
     tap_payment_holds,
 };
-use crate::engine::{
-    Actual, DamageKind, DamageRecipient, MoveOutcome, Object, ObjectId, RulesTxn, Zone,
-};
+use crate::engine::{Actual, DamageKind, DamageRecipient, MoveOutcome, ObjectId, RulesTxn, Zone};
 use crate::query::{PlayerView, player_in};
-use mtg_contracts::kir::{self, EventPattern, Pred, Ref, Scope, StaticRule};
+use mtg_contracts::kir::{self, EventPattern, Pred, Ref};
 
 /// CR 603.2: whether `pattern` sees the event as `observer` reads it, and
 /// the evidence it matched. Trigger matching and an additional
@@ -29,7 +26,6 @@ pub(super) fn pattern_holds(
         observers,
         witness,
         enters,
-        dies,
         subject,
         dying,
         ..
@@ -84,16 +80,8 @@ pub(super) fn pattern_holds(
                 }
             }
         }
-        EventPattern::Dies { object: pred } => {
-            dies && dying.is_some_and(|dying| {
-                holds(
-                    pred,
-                    Some(&observers.object_facts(dying)),
-                    players,
-                    dying.id,
-                    &identity,
-                )
-            })
+        EventPattern::Dies { .. } | EventPattern::LeavesBattlefield { .. } => {
+            grouping::departure_holds(observers, pattern, witness, dying, players, &identity)
         }
         EventPattern::BecomesTapped {
             object: pred,
@@ -149,14 +137,22 @@ pub(super) fn pattern_holds(
                     && holds(pred, Some(&observers.frozen_event_fact(turned)), players,
                         turned.object, &identity))
         }
-        EventPattern::Attacks {
-            attacker: pred,
-            defender,
-        } => {
-            matches!(&witness, TriggerEventWitness::CreatureAttacked { attacker, defender: destination, .. }
-                if attack_defender_holds(defender.as_ref(), *destination, players)
-                && holds(pred, Some(&observers.frozen_event_fact(attacker)),
-                    players, attacker.object, &identity))
+        // CR 702.83a: "attacks alone"; CR 702.149a: with a greater-power
+        // attacker.
+        EventPattern::Attacks { .. }
+        | EventPattern::AttacksAlone { .. }
+        | EventPattern::AttacksWithGreaterPower { .. }
+        | EventPattern::Blocks { .. }
+        | EventPattern::BecomesBlocked { .. } => {
+            combatant_holds(pattern, witness, players, |facts, pred| {
+                holds(
+                    pred,
+                    Some(&observers.frozen_event_fact(facts)),
+                    players,
+                    facts.object,
+                    &identity,
+                )
+            })
         }
         EventPattern::AttackDeclaration { .. } => {
             attack_declaration_holds(pattern, witness, players, |attacker, pred| {
@@ -168,16 +164,6 @@ pub(super) fn pattern_holds(
                     &identity,
                 )
             })
-        }
-        // CR 506.5, 702.83a: "attacks alone"; CR 702.149a: with a
-        // greater-power attacker.
-        EventPattern::AttacksAlone { attacker: pred }
-        | EventPattern::AttacksWithGreaterPower { attacker: pred } => {
-            matches!(&witness, TriggerEventWitness::CreatureAttacked { attacker, alone, outpowered, .. }
-                if match pattern {
-                    EventPattern::AttacksAlone { .. } => *alone,
-                    _ => *outpowered,
-                } && holds(pred, Some(&observers.frozen_event_fact(attacker)), players, attacker.object, &identity))
         }
         EventPattern::Cast {
             targets_source,
@@ -193,6 +179,24 @@ pub(super) fn pattern_holds(
                         holds(target, Some(&observers.object_facts(o)), players, o.id, &identity)
                     }))
                     && cast_spell_holds(observers, pattern, cast, players, observers.is_live(cast.caster), &identity))
+        }
+        EventPattern::AttachmentChanges {
+            attachment,
+            host,
+            detached,
+        } => {
+            matches!(&witness, TriggerEventWitness::AttachmentChanged {
+                attachment: what,
+                host: whom,
+                detached: actual,
+            } if detached == actual
+                && holds(attachment, Some(&observers.frozen_event_fact(what)), players, what.object, &identity)
+                && holds(host, Some(&observers.frozen_event_fact(whom)), players, whom.object, &identity))
+        }
+        EventPattern::Expends { player, amount } => {
+            matches!(&witness, TriggerEventWitness::SpellCast { cast }
+                if player_in(player, Some(cast.caster), players)
+                    && observers.state.rules.history.expended(cast.stack_id, *amount))
         }
         // CR 707.10: a copy isn't cast; only a copy pattern sees it.
         EventPattern::Copy { copier, spell } => {
@@ -263,9 +267,8 @@ pub(super) fn pattern_holds(
                     *kind,
                     damage,
                     (
-                        match_source
-                            .as_deref()
-                            .map(|facts| observers.frozen_event_fact(facts)),
+                        observers
+                            .frozen_event_fact(match_source.as_deref().unwrap_or(&damage.source)),
                         reads
                             .damage_match_recipient
                             .as_deref()
@@ -280,7 +283,9 @@ pub(super) fn pattern_holds(
         }
         EventPattern::Grouped { pattern, by }
             if (enters
+                || witness.leaves()
                 || witness.involves_graveyard()
+                || witness.reaches_exile()
                 || matches!(
                     witness,
                     TriggerEventWitness::DamageDealt { .. } | TriggerEventWitness::Discarded { .. }
@@ -297,9 +302,9 @@ pub(super) fn pattern_holds(
             matched_member.is_some()
         }
         EventPattern::Grouped { .. } => false,
-        EventPattern::GainsLife { player, .. } => {
-            matches!(&witness, TriggerEventWitness::LifeGained { player: gaining, .. }
-                if player_in(player, Some(*gaining), players))
+        EventPattern::GainsLife { .. } | EventPattern::LosesLife { .. } => {
+            matches!(witness, TriggerEventWitness::LifeChanged { player, gain, .. }
+                if grouping::life_holds(pattern, *player, *gain, players))
         }
         EventPattern::DamagePrevented { recipient, .. } => {
             matches!(&witness, TriggerEventWitness::DamagePrevented { player, .. }
@@ -311,13 +316,14 @@ pub(super) fn pattern_holds(
             player,
             card,
             cycled,
-            ..
+            cause,
         } => {
             matches!(&witness, TriggerEventWitness::Discarded {
-                player: discarding, movement, cycled: was_cycled, ..
+                player: discarding, movement, cycled: was_cycled, cause: causing, ..
             }
             if player_in(player, Some(*discarding), players)
                 && (!*cycled || *was_cycled)
+                && cause.as_ref().is_none_or(|who| player_in(who, *causing, players))
                 && if card.reads_characteristics() {
                     observers.current(movement.successor).is_ok_and(|c| {
                         holds(card, Some(&observers.object_facts(c)), players,
@@ -368,27 +374,6 @@ pub(super) fn pattern_holds(
                     && sacrificed.zone == Zone::Battlefield
                     && holds(pred, Some(&observers.frozen_event_fact(sacrificed)), players, sacrificed.object, &identity))
         }
-        EventPattern::LeavesBattlefield {
-            object: pred,
-            without_dying,
-            to,
-        } => {
-            witness.leaves_to(*to, players.you)
-                && !(*without_dying && witness.dies())
-                && dying.is_some_and(|leaving| {
-                    holds(
-                        pred,
-                        Some(&observers.object_facts(leaving)),
-                        players,
-                        leaving.id,
-                        &identity,
-                    )
-                })
-        }
-        EventPattern::Blocks { blocker: pred } => {
-            matches!(&witness, TriggerEventWitness::Blocked { blocker: facts, .. }
-                if holds(pred, Some(&observers.frozen_event_fact(facts)), players, facts.object, &identity))
-        }
         // CR 509.3b, 509.3d, 509.3f: one pair, both creatures as
         // they were declared.
         EventPattern::BlockingPair {
@@ -425,121 +410,17 @@ pub(super) fn pattern_holds(
                     })
             })
         }
-        EventPattern::BecomesBlocked { attacker: pred } => {
-            matches!(&witness, TriggerEventWitness::BecameBlocked { attacker: facts, .. }
-                if holds(pred, Some(&observers.frozen_event_fact(facts)), players, facts.object, &identity))
-        }
         EventPattern::IsDealtDamage {
             object: pred,
-            combat,
+            kind: watched,
         } => {
             matches!(&witness, TriggerEventWitness::PermanentDamaged { kind, recipient: facts, .. }
-                if (!*combat || *kind == DamageKind::Combat)
+                if watched.admits(*kind == DamageKind::Combat)
                     && holds(pred, Some(&observers.frozen_event_fact(facts)), players, facts.object, &identity))
         }
         EventPattern::BecomesTarget { .. } | EventPattern::AnyOf { .. } => false,
     };
     Ok((matches, matched_member))
-}
-
-/// One printed additional-triggers static (CR 603.2d): its source, the
-/// sources whose abilities it reaches, its cause and its count.
-type Additional<'a> = (&'a Object, &'a Scope, &'a EventPattern, u32);
-
-/// CR 603.2d: how many additional times `ability` of `object` triggers on
-/// this event. Each static counts when its scope holds `object` and one
-/// alternative of its cause holds for the witness the ability matched (any
-/// member of a grouped one), read by the one matcher with the static's
-/// controller as "you". The checker admits only causes
-/// that don't look back and name no source (CR 603.10a), so a look-back
-/// event, a target occurrence and a delayed, rule or effect trigger never
-/// count.
-pub(super) fn additional_triggers<'a>(
-    after: &'a RulesTxn,
-    statics: &mut Option<Vec<Additional<'a>>>,
-    (seen, matched): (&EventSeen<'_>, &TriggerEventWitness),
-    (object, ability, event): (&Object, EffectiveTriggerAbility, &TriggerOccurrenceId),
-) -> Result<u32, String> {
-    // CR 603.2d, 110.1: only a permanent's ability; a spell's own (storm,
-    // cascade) is not one.
-    if seen.look_back
-        || !object.present_on_battlefield()
-        || !matches!(
-            ability,
-            EffectiveTriggerAbility::Gained { .. }
-                | EffectiveTriggerAbility::FaceDown { .. }
-                | EffectiveTriggerAbility::Intrinsic { .. }
-                | EffectiveTriggerAbility::Granted { .. }
-        )
-        || matches!(
-            event,
-            TriggerOccurrenceId::Target(_) | TriggerOccurrenceId::ManaSpent(_)
-        )
-    {
-        return Ok(0);
-    }
-    let statics = match statics {
-        Some(statics) => statics,
-        None => {
-            let mut found = vec![];
-            for (source, effect) in after.battlefield_statics(None)? {
-                if let Some(StaticRule::AdditionalTriggers {
-                    affects,
-                    cause,
-                    count,
-                }) = after.unpack_static_rule(source, effect, |rule| {
-                    matches!(rule, StaticRule::AdditionalTriggers { .. })
-                })? {
-                    found.push((source, affects, cause, *count));
-                }
-            }
-            statics.insert(found)
-        }
-    };
-    if statics.is_empty() {
-        return Ok(0);
-    }
-    let witnesses: Vec<&TriggerEventWitness> = match matched {
-        TriggerEventWitness::Grouped { members, .. } => {
-            members.iter().map(|member| &member.witness).collect()
-        }
-        single => vec![single],
-    };
-    let facts = after.color_layer(object.id)?;
-    let mut extra = 0u32;
-    for &(source, affects, cause, count) in statics.iter() {
-        if !after.static_matches(affects, source, object, &facts, object.controller)? {
-            continue;
-        }
-        let observer = Observer {
-            object: Some(source),
-            players: source.controller.into(),
-            entered_role: false,
-        };
-        let mut caused = false;
-        for witness in &witnesses {
-            let seen = EventSeen {
-                observers: seen.observers,
-                witness,
-                look_back: false,
-                enters: witness.enters(),
-                dies: false,
-                subject: witness.subject(),
-                dying: None,
-            };
-            let mut reads = EventReads::default();
-            for alternative in cause.alternatives() {
-                caused |=
-                    pattern_holds(&seen, &mut reads, None, alternative, &observer, &|_| None)?.0;
-            }
-        }
-        if caused {
-            extra = extra
-                .checked_add(count)
-                .ok_or("additional trigger count outside stack capacity")?;
-        }
-    }
-    Ok(extra)
 }
 
 /// CR 701.17c: the first milled card `card` matches, found in the public

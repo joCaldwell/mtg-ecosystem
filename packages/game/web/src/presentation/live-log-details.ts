@@ -1,5 +1,5 @@
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
-import { effectDuration, playerRules, type EffectNames, type VisibleEffect } from './live-effects.ts';
+import { effectDuration, effectWords, isRegeneration, playerRules, type EffectNames, type VisibleEffect } from './live-effects.ts';
 import { seatHandle, type View } from './live-printings.ts';
 import { latest, type Resolving, type Under } from './log-causes.ts';
 import { alike, both, isType, list, lower, plural, sameCard, seatOwns, seatWords, seen, shape, type Card, type Did, type LogEntry, type LogPart, type VisibleObject } from './log-lines.ts';
@@ -247,14 +247,14 @@ function happened(text: string): string | null {
 /** What these effects did to permanents, for how long: one phrase for all that the same cards got
  * ("creatures you control got +3/+3 and gained trample this turn"). A new controller is core's own event. */
 function gained(made: readonly VisibleEffect[], by: number, view: View): Given[] {
-  const changed = made.filter((e) => e.kind === 'continuous' && e.mark.icon !== 'link' && e.cards?.length);
+  const changed = made.filter((e) => ((e.kind === 'continuous' && e.mark.icon !== 'link') || isRegeneration(e)) && e.cards?.length);
   // Core says which of these cards don't have a keyword it gives, as when they can't have it: those are left out.
   const got = changed.map((e) => ({ ...e, cards: e.cards!.filter((c) => !e.unmet_on?.some((u) => u.object === c)) })).filter((e) => e.cards.length && !(e.unmet && !e.unmet_on?.length));
   return grouped(got, (e) => [[...e.cards].sort(), e.duration]).flatMap((same): Given[] => {
     const cards = view.objects.filter((o) => same[0]!.cards.includes(o.handle)), only = cards.length === 1 ? cards[0]! : null;
     if (!cards.length) return [];
-    const past = same.map((e) => happened(e.text)), lasts = same[0]!.duration.duration === 'indefinite' ? '' : ` ${effectDuration(same[0]!, effectNames(view)).inline}`;
-    const does = `${past.every((p) => p !== null) ? ` ${past.join(' and ')}` : `: ${same.map((e) => (cards.some((o) => o.names?.some((n) => e.text.startsWith(n))) ? e.text : lower(e.text))).join(', ')}`}${lasts}`;
+    const past = same.map((e) => isRegeneration(e) ? 'will regenerate' : happened(effectWords(e))), lasts = same[0]!.duration.duration === 'indefinite' ? '' : ` ${effectDuration(same[0]!, effectNames(view)).inline}`;
+    const does = `${past.every((p) => p !== null) ? ` ${past.join(' and ')}` : `: ${same.map((e) => (cards.some((o) => o.names?.some((n) => e.text.startsWith(n))) ? effectWords(e) : lower(effectWords(e)))).join(', ')}`}${lasts}`;
     const names: LogPart[] = only ? [...(holder(only) === by ? [] : whoseIs(view, holder(only))), { object: only }] : list(cards);
     const parts = [...names, does];
     return [only ? { parts, phrase: parts, cards } : { parts, phrase: [all(cards, view), does], cards, brief: true }];
@@ -292,6 +292,26 @@ export function aimsOf(rows: readonly StackRow[], view: View, name: LogStepViews
     }
   }
   return aims;
+}
+
+/** Each spell or ability whose targets another changed (CR 115.7): what it targets now. */
+export function retargets(before: View, view: View, name: LogStepViews['name']): { readonly player: number; readonly parts: LogPart[] }[] {
+  return view.stack.flatMap((row) => {
+    const was = row.cast_complete && row.handle ? before.stack.find((r) => r.handle === row.handle && r.cast_complete) : undefined;
+    if (!was) return [];
+    const aims = aimsOf([row], view, name, new Map());
+    const now = [...['targets', 'stack_targets'] as const].flatMap((list) => (row[list] ?? []).flatMap((t, i): LogPart[][] => {
+      const [whose, what] = aims.get(t.announced) ?? [];
+      return was[list]?.[i]?.announced !== t.announced && what ? [[...whose!, what]] : [];
+    }));
+    const players = (r: StackRow) => [...r.player_targets ?? [], ...(r.entity_targets ?? []).flatMap((t) => (t.entity === 'player' ? [t.player] : []))], old = players(was);
+    for (const p of players(row)) if (!old.includes(p)) now.push([seatWords(view, p)]);
+    for (const [i, t] of (row.entity_targets ?? []).entries()) {
+      const prior = was.entity_targets?.[i], aim = t.entity === 'player' ? undefined : aims.get(t.object.announced);
+      if (t.entity !== 'player' && aim && (prior?.entity === 'player' || prior?.object.announced !== t.object.announced)) now.push([...aim[0], aim[1]]);
+    }
+    return now.length ? [{ player: row.controller, parts: [name(row, view) ?? 'An ability', ' now targets ', ...now.flatMap((t, i) => [...(i ? [', '] : []), ...t])] }] : [];
+  });
 }
 
 /** A stack row's targets in order with their shares of a divided amount

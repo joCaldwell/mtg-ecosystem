@@ -21,6 +21,9 @@ pub(crate) struct VarIds {
     pub(crate) names: super::names::Names,
     /// CR 603.7c: what a created trigger takes, named before its own steps.
     pub(crate) takes: super::takes::Takes,
+    /// The printed modes of the block's reflexive trigger, until the step
+    /// that creates it lowers.
+    pub(crate) reflexive_modes: RefCell<Option<super::modal::ReflexiveModes>>,
 }
 
 impl VarIds {
