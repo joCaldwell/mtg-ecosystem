@@ -585,5 +585,6 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
     piles: pilesOf(side, ""),
     stack: { id: "stack", label: "Stack", cards: f.zones.stack.map(card) },
     ...(f.effects?.length ? { effects: effectsOf(view) } : {}),
+    blocks: f.zones.battlefield.flatMap((id) => (f.objects[id].blocking ?? []).map((attacker) => ({ blocker: id, attacker }))),
   });
 }

@@ -171,13 +171,14 @@ export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: D
     at(id).marks.push(pairing.role === 'block' ? blockedBadge(names, true) : { key: 'paired', tone: 'bad',
       ...(pairing.role === 'pair' ? { short: 'Target', label: `Target for ${names.join(', ')}` } : { short: `Attacked ×${names.length}`, label: `Will be attacked by ${names.join(', ')}` }) });
   }
+  const blocks = pairing.role !== 'block' ? [] : pairs.flatMap(({ slot, partner }) => slot.subject.handle && partner.handle ? [{ blocker: slot.subject.handle, attacker: partner.handle }] : []);
   const card = (c: PlayCard): PlayCard => {
     const e = extra.get(c.id);
     const attachments = c.attachments?.map(card);
     return { ...c, ...(e?.attack ? { attack: e.attack } : {}), ...(e?.marks.length ? { marks: [...(c.marks ?? []), ...e.marks.map((m) => ({ ...m, choice: true }))] } : {}), ...(attachments ? { attachments } : {}) };
   };
   const rows = (lanes: PlayTableModel['battlefield']) => lanes.map((row) => row.map((lane) => ({ ...lane, cards: lane.cards.map(card) })));
-  return { ...model, battlefield: rows(model.battlefield),
+  return { ...model, battlefield: rows(model.battlefield), ...(blocks.length ? { blocks: [...model.blocks ?? [], ...blocks] } : {}),
     ...(model.opponents ? { opponents: model.opponents.map((seat) => ({ ...seat, cards: seat.cards.map(card), ...(seat.battlefield ? { battlefield: rows(seat.battlefield) } : {}) })) } : {}) };
 }
 

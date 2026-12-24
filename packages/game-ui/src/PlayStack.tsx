@@ -9,7 +9,9 @@ import { PlayEffectArt } from './PlayEffects.tsx';
 import { PlayImg } from './PlayPanel.tsx';
 import { PlayArrow, PlayArrowText } from './PlayArrow.tsx';
 import { PlayManaText } from './PlayMana.tsx';
+import { boardBox, PlayLines, useLineMarks, type LineMark } from './PlayLines.tsx';
 import { fromUnder, grow, LANE, riseAt, RING, toBox, toSeat, toStackObject, type Box, type Route } from './play-arrows.ts';
+import lines from './PlayLines.module.css';
 import styles from './PlayStack.module.css';
 
 /** From this many objects, neighbouring rows with equal `run` keys fold into one. */
@@ -58,8 +60,9 @@ export function foldRows(cards: readonly PlayCard[], fold: boolean): readonly Ro
   return rows;
 }
 
+const seatColor = (tone: number | undefined) => `var(--game-seat-${tone ?? 0})`;
 export function seatStyle(tone: number | undefined): CSSProperties {
-  return { '--game-seat': `var(--game-seat-${tone ?? 0})` } as CSSProperties;
+  return { '--game-seat': seatColor(tone) } as CSSProperties;
 }
 
 function targetText(targets: readonly PlayStackTarget[] | undefined): string | null {
@@ -400,28 +403,6 @@ function useFlip(scope: RefObject<HTMLElement | null>, order: string, sourceOf: 
   });
 }
 
-/** Where a card shows on the board: its own card, or the grouped slot it
- * is one of (a slot shows only its first card), never its name in an open
- * list. Null when not in view. */
-function boardBox(layout: ParentNode, id: string): DOMRect | null {
-  // An open zone panel's card, while scrolled into its grid's view, before
-  // a pile's top card that names it too.
-  const handle = `[data-play-id="${CSS.escape(id)}"]`;
-  const inPanel = layout.querySelector<HTMLElement>(`[data-play-overlay] ${handle}`);
-  const panel = inPanel?.getBoundingClientRect(), view = inPanel?.closest('ol')?.getBoundingClientRect();
-  if (panel && panel.width > 0 && (!view || (panel.bottom > view.top + 8 && panel.top < view.bottom - 8))) return panel;
-  let element = layout.querySelector<HTMLElement>(`${handle}:not([data-play-overlay] *, [data-play-popup] *)`);
-  if (!element) {
-    const slot = [...layout.querySelectorAll<HTMLElement>('[data-play-slot][data-play-ids]')].find((s) => decodeHandles(s.dataset.playIds).includes(id));
-    element = slot?.querySelector<HTMLElement>('[data-play-card]') ?? slot ?? null;
-  }
-  const box = element?.getBoundingClientRect();
-  // A scrolled-out card must not point into a neighbouring mat.
-  const mat = element?.closest('[data-play-mat]')?.getBoundingClientRect();
-  if (box && mat && (box.right <= mat.left || box.left >= mat.right || box.bottom <= mat.top || box.top >= mat.bottom)) return null;
-  return box && box.width > 0 ? box : null;
-}
-
 function items(scope: HTMLElement): Map<string, HTMLElement> {
   const found = new Map<string, HTMLElement>();
   for (const item of scope.querySelectorAll<HTMLElement>('[data-play-slot], [data-order-id]')) {
@@ -452,70 +433,22 @@ export function PlayStackArrows({ table, source, cards, shown: ids }: {
   cards: readonly PlayCard[];
   shown: readonly (string | null | undefined)[];
 }) {
-  const [marks, setMarks] = useState<readonly Mark[]>([]);
   const shown = [...new Set(ids)]
     .flatMap((id) => cards.find((card) => card.id === id) ?? []);
   const key = JSON.stringify(shown.map((card) => [card.id, card.onStack?.tone, card.onStack?.targets]));
-  useEffect(() => {
-    const root = table.current;
-    const from = source.current;
-    if (!root || !from) return;
-    let frame = 0;
-    const measure = () => setMarks((prev) => {
-      const next = arrowMarks(root, from, shown);
-      return JSON.stringify(next) === JSON.stringify(prev) ? prev : next;
-    });
-    // Rows glide for a moment after a change: follow them.
-    const until = performance.now() + 400;
-    const follow = () => { measure(); if (performance.now() < until) frame = requestAnimationFrame(follow); };
-    follow();
-    // The board changes under it (another seat shown, cards refit, a prompt
-    // band): measure again on the next frame. Its own arrows are ignored.
-    let queued = 0;
-    const later = (changes?: MutationRecord[]) => {
-      if (changes && changes.every((change) => (change.target as Element).closest?.('[data-play-arrows]'))) return;
-      if (!queued) queued = requestAnimationFrame(() => { queued = 0; measure(); });
-    };
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => later()) : null;
-    observer?.observe(root);
-    const layout = root.querySelector('[data-play-layout]');
-    if (layout) observer?.observe(layout);
-    const mutations = typeof MutationObserver === 'function' ? new MutationObserver(later) : null;
-    mutations?.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'data-play-ids', 'data-size'] });
-    root.addEventListener('scroll', measure, true);
-    from.addEventListener('scroll', measure, true);
-    return () => { cancelAnimationFrame(frame); cancelAnimationFrame(queued); observer?.disconnect(); mutations?.disconnect(); root.removeEventListener('scroll', measure, true); from.removeEventListener('scroll', measure, true); };
-  }, [key, table, source]);
+  const marks = useLineMarks(table, key, () => source.current ? arrowMarks(table.current!, source.current, shown) : [], source);
   if (!marks.length) return null;
-  return <div className={styles.arrows} aria-hidden="true" data-play-arrows="">
-    <svg>
-      {marks.map((mark) => <g key={mark.key} style={seatStyle(mark.tone)} data-gone={mark.gone || undefined} data-illegal={mark.illegal || undefined}>
-        {mark.ring && <rect className={`${styles.halo} ${styles.settle}`} {...mark.ring} rx={8} />}
-        {mark.ring && <rect className={`${styles.ring} ${styles.settle}`} {...mark.ring} rx={8} />}
-        {/* A solid line draws in along its length (pathLength 1); a dashed one keeps its dash in pixels. */}
-        <path className={`${styles.halo} ${styles.draw}`} d={mark.path} pathLength={mark.gone || mark.illegal ? undefined : 1} />
-        <path className={`${styles.line} ${styles.draw}`} d={mark.path} pathLength={mark.gone || mark.illegal ? undefined : 1} />
-        <path className={`${styles.head} ${styles.settle}`} d={mark.head} />
-      </g>)}
-    </svg>
-    {marks.flatMap((mark) => mark.share ? [<span key={`${mark.key}:share`} className={`${styles.share} ${styles.onRing} ${styles.settle}`}
+  return <PlayLines marks={marks}>
+    {marks.flatMap((mark) => mark.share ? [<span key={`${mark.key}:share`} className={`${styles.share} ${styles.onRing} ${lines.settle}`}
       style={{ ...seatStyle(mark.tone), left: mark.share.x, top: mark.share.y }}>{mark.share.text}</span>] : [])}
-  </div>;
+  </PlayLines>;
 }
 
-interface Mark {
-  /** The stack object and the target's index: a new target draws in. */
-  readonly key: string;
+interface Mark extends LineMark {
   readonly tone: number;
-  readonly path: string;
-  readonly head: string;
-  readonly ring?: Box | undefined;
   /** A divided amount's share, on the ring's corner: a player's hangs at the
    * foot, as the bar covers what is above the chips. */
   readonly share?: { readonly x: number; readonly y: number; readonly text: string } | undefined;
-  readonly gone?: boolean | undefined;
-  /** Present but no longer legal: dashed, its ring dashed too. */
-  readonly illegal?: boolean | undefined;
 }
 
 function arrowMarks(root: HTMLElement, stack: HTMLElement, cards: readonly PlayCard[]): Mark[] {
@@ -549,7 +482,7 @@ function arrowMarks(root: HTMLElement, stack: HTMLElement, cards: readonly PlayC
     const under = (route: Route) => start.y > foot - CORNER ? fromUnder(route, start, foot) : route;
     const tone = card.onStack?.tone ?? 0;
     for (const [i, target] of (card.onStack?.targets ?? []).entries()) {
-      const base = { key: `${card.id}>${i}`, tone, gone: target.gone, illegal: target.legal === false };
+      const base = { key: `${card.id}>${i}`, tone, color: seatColor(tone), gone: target.gone, illegal: target.legal === false };
       const share = (ring: Box, left = 0, below = false) => target.share ? { share: { x: ring.x + ring.width - left, y: below ? ring.y + ring.height : ring.y, text: target.share } } : {};
       const onStack = target.stack ? find(stack, target.stack) : null;
       if (onStack) {

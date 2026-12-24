@@ -456,6 +456,15 @@ export interface PlayTableModel {
   readonly openingSeats?: boolean;
   /** Ongoing effects the rules host reports, in its order. */
   readonly effects?: readonly PlayEffect[];
+  /** Who blocks whom, chosen or declared, until damage is dealt: a line for
+   * each pair whose two cards are on screen. */
+  readonly blocks?: readonly PlayBlock[];
+}
+
+/** One blocker and one attacker it blocks, by card id. */
+export interface PlayBlock {
+  readonly blocker: string;
+  readonly attacker: string;
 }
 
 /** Where a drop lands: a zone, optionally a lane, before a card or at the end. */

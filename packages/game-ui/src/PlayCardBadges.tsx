@@ -222,7 +222,7 @@ export function PlayCardOverlays({ card, size, ids, attacks, spent, edge, showTe
     marks.map((m) => `${m.key}:${m.value}`).join(), effects.map((e) => e.id).join(), counterButton, counters.map((c) => `${c.key}:${c.value}`).join()].join('/');
   const folded = useCardBadgesFit(badgesRef, folds, column, edge, badgeKey, stats);
   // On a split's edge the power/toughness is the column's first badge, folding like the rest.
-  const statsPill = stats && <span className={styles.stats} title={card.manualStats ? 'Power/toughness set on the table' : 'Current power/toughness'}>{stats}</span>;
+  const statsPill = stats && <span className={styles.stats} data-play-stats="" title={card.manualStats ? 'Power/toughness set on the table' : 'Current power/toughness'}>{stats}</span>;
   return <>
     {/* Badges have one place each, clear of the name line. Bottom-right:
         power/toughness. Lower-left, in one column that starts above the
