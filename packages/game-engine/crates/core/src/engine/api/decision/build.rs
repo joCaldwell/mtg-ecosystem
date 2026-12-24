@@ -450,7 +450,6 @@ fn public_candidate_order(
                     mut tap_payers,
                     mut tapped,
                     waterbend,
-                    delve,
                     equivalent,
                 },
         } => {
@@ -477,7 +476,6 @@ fn public_candidate_order(
                     tap_payers,
                     tapped,
                     waterbend,
-                    delve,
                     equivalent,
                 },
             }
@@ -925,7 +923,7 @@ fn payment_decision(
         // matter beyond its mana.
         let mut tap_payers = vec![];
         let mut tapped = vec![];
-        let (mut waterbend, mut delve) = (None, None);
+        let mut waterbend = None;
         let mut alternatives = !plain;
         if let Frame::Mana { cast } = &txn.state.rules.frame {
             let staged = cast.tap_payment.as_deref().unwrap_or_default();
@@ -936,7 +934,11 @@ fn payment_decision(
             for (candidate, (object, pays)) in eligible.iter().enumerate() {
                 tap_payers.push(TapPayer {
                     candidate: candidate as u32,
-                    creature: creature_payer(txn, *object)?,
+                    // Exiling a card for delve taps no creature.
+                    creature: match pays[0].via {
+                        TapPayKind::Delve => None,
+                        _ => creature_payer(txn, *object)?,
+                    },
                     pays: pays.clone(),
                 });
             }
@@ -959,7 +961,6 @@ fn payment_decision(
                 let left = owed.generic.to_u32().unwrap_or(u32::MAX);
                 waterbend = Some(cap.saturating_sub(used).min(left));
             }
-            delve = txn.delve_cards(entry, &owed.generic)?;
             TapPayer::retain_payable(&mut tap_payers, owed, waterbend, &tapped)?;
             tap_payers.retain(|p| !p.pays.is_empty());
             let mut indices = vec![None; eligible.len()];
@@ -978,7 +979,7 @@ fn payment_decision(
             for payer in &mut tap_payers {
                 payer.candidate = candidate(payer.candidate);
             }
-            alternatives |= !tap_payers.is_empty() || delve.is_some();
+            alternatives |= !tap_payers.is_empty();
         }
         (
             Reason::Mana { source },
@@ -988,7 +989,6 @@ fn payment_decision(
                 tap_payers,
                 tapped,
                 waterbend,
-                delve,
             },
             candidates,
         )

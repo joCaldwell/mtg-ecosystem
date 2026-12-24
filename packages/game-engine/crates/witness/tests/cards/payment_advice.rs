@@ -265,7 +265,7 @@ fn payment_advice_plans_spells_abilities_and_resolution_payments() {
 /// CR 302.6: a haste grant changes no land. CR 605.3a: a Signet is paid with
 /// mana the cost's coloured symbols don't need, whichever colour the fixed
 /// rule spends first. CR 601.2h: a plan leaves the other costs payable and
-/// the seat's to choose, and delve exiles nothing.
+/// the seat's to choose.
 /// CR 118.3, 122.1: a land's counter is spent only when nothing else pays.
 /// CR 106.12a-b, 702.140e: extra mana is counted only when it is sure, and an
 /// opponent's doubler or a merged creature stops no plan. Creatures are
@@ -369,11 +369,11 @@ fn payment_advice_pays_what_it_names() {
             "pickc 3",
         ),
         (
-            // CR 702.66a: lands alone pay; the seat may still exile cards.
+            // CR 702.66a: lands alone pay.
             &[record!("5b6bdf5a-2742-4851-92cd-a857a3852836")][..],
             "any; 0H Treasure Cruise; 0B Island*8; 0G Forest*2; libs Forest*6",
-            "cast 0; req",
-            "pick -; pay",
+            "cast 0",
+            "",
         ),
         (
             // CR 702.78a: two creatures that share a color with the spell.
@@ -2312,4 +2312,40 @@ fn a_source_that_costs_life_is_picked_by_hand_and_again() {
     assert!(!once.paid.covered && once.uses.iter().any(|open| !open.pays.is_empty()));
     let twice = staged(&g, &view, &[ogre.clone(), ogre], &[], &[]);
     assert!(twice.paid.covered);
+}
+
+/// CR 702.66a: with cards to delve, a plan exiles none where the lands pay,
+/// else the fewest, those of no use in a graveyard first. A card the seat has
+/// picked pays like a tapped creature.
+#[test]
+fn delve_is_planned_after_mana_and_picked_like_a_tap() {
+    let plan = |lands: u32, steps: &str| {
+        let mut g = setup(
+            &[record!("5b6bdf5a-2742-4851-92cd-a857a3852836"), THINK_TWICE],
+            &format!(
+                "any; 0H Treasure Cruise; 0G Think Twice; 0G Forest*6; 0B Island*{lands}; libs Forest*6"
+            ),
+        );
+        exec(&mut g, &format!("cast 0{steps}"));
+        let view = read(&mut g, 0);
+        let Some(PaymentAdvice::Plan {
+            activations, taps, ..
+        }) = advice(&g, &view)
+        else {
+            return None;
+        };
+        let decision = view.decision.as_ref().unwrap();
+        let bait = Candidate::Object {
+            object: g.handle_for(PlayerId(0), g.obj(1)).unwrap(),
+        };
+        let bait = taps
+            .iter()
+            .any(|tap| decision.candidates[tap.candidate as usize] == bait);
+        Some((activations.len(), taps.len(), bait))
+    };
+    assert_eq!(plan(8, ""), Some((8, 0, false)));
+    assert_eq!(plan(2, ""), Some((2, 6, false)));
+    assert_eq!(plan(1, ""), Some((1, 7, true)));
+    assert_eq!(plan(8, "; reserve 1"), Some((7, 1, true)));
+    assert_eq!(plan(8, "; mana 8"), Some((7, 0, false)));
 }

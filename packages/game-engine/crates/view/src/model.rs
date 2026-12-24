@@ -101,7 +101,6 @@ pub enum ManaHint {
         x: Quantity,
     },
     Insufficient,
-    Delve,
 }
 
 impl<S: Space> Decision<S> {

@@ -402,20 +402,6 @@ fn pay(
     if let Reason::ManaCostChoices = decision.reason {
         return hybrid_pick(decision, &HybridOutcome::of(announcing?));
     }
-    // CR 702.66a: a plan covers the cost with mana, so delve exiles nothing.
-    if let Reason::ChosenObjectCost {
-        action: CostChoiceAction::Exile {
-            from: CostZone::Graveyard,
-        },
-    } = decision.reason
-        && let Shape::Pick { slots, .. } = &decision.shape
-        && let [slot] = slots.as_slice()
-        && slot.min == 0
-    {
-        return Some(Answer::Pick {
-            picks: vec![vec![]],
-        });
-    }
     let (Reason::Mana { source } | Reason::SpendMana { source }) = &decision.reason else {
         return None;
     };

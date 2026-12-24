@@ -224,7 +224,8 @@ impl From<mtg_contracts::kir::ValueKind> for ChooseValueKind {
     }
 }
 
-/// CR 701.67a, 702.51a, 702.126a: keyword under which a tapped permanent pays a cost.
+/// CR 701.67a, 702.51a, 702.66a, 702.126a: the keyword under which a tapped
+/// permanent, or for delve a card exiled from the graveyard, pays a cost.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -233,6 +234,7 @@ pub enum TapPayKind {
     Convoke,
     Improvise,
     Waterbend,
+    Delve,
 }
 
 impl TapPayKind {
@@ -241,6 +243,7 @@ impl TapPayKind {
             Self::Convoke => "convoke",
             Self::Improvise => "improvise",
             Self::Waterbend => "waterbend",
+            Self::Delve => "delve",
         }
     }
 }

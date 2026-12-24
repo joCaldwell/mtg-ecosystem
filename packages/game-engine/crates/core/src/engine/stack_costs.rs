@@ -701,7 +701,6 @@ fn announce_ability(
         picks: vec![],
         origin: AnnouncementOrigin::Activated,
         spending: None,
-        delve: None,
         tap_payment: None,
         stack_id: id,
         original_object: object,

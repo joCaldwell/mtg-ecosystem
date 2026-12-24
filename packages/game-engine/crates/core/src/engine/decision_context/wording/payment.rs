@@ -11,9 +11,9 @@ use crate::engine::decision_context::{
 use crate::engine::{
     Action, Candidate, ChosenCostAction, ChosenObjectCost, CostChoiceAction, CostQuantity,
     CounterPlacementSubject, Decision, DecisionContext, DeclarationProduction, Frame, JointRule,
-    KeywordAbility, ManaAbilityIdentity, ManaEffect, ManaHint, ObjectCost, OrderDirection, PayStep,
-    PlayerId, Quantity, Reason, Rules, RulesTxn, Shape, Viewer, activation_payment,
-    battlefield_entry, face_down, payments,
+    KeywordAbility, ManaAbilityIdentity, ManaEffect, ObjectCost, OrderDirection, PayStep, PlayerId,
+    Quantity, Reason, Rules, RulesTxn, Shape, Viewer, activation_payment, battlefield_entry,
+    face_down, payments,
 };
 use mtg_contracts::{
     CostCardZone, CostTerm,
@@ -253,8 +253,6 @@ pub(super) fn describe(
                 if txn.quote_finish_spell_mana(viewer).unwrap_or(false) {
                     commit = verb;
                 }
-            } else if d.mana_hint == Some(ManaHint::Delve) {
-                commit = Some("Delve");
             }
             let prompt = match frame {
                 Frame::DeclarationPayment { payment } => {
@@ -333,10 +331,15 @@ fn tap_payment(txn: &RulesTxn) -> &'static str {
         .ok()
         .and_then(|e| payments::entry_tap_keywords(txn, e).ok())
         .unwrap_or_default();
-    match (keywords.convoke, keywords.improvise, keywords.waterbend > 0) {
-        (true, false, false) => "Convoke",
-        (false, true, false) => "Improvise",
-        (false, false, true) => "Waterbend",
+    let ways = [
+        (keywords.convoke, "Convoke"),
+        (keywords.improvise, "Improvise"),
+        (keywords.delve, "Delve"),
+        (keywords.waterbend > 0, "Waterbend"),
+    ];
+    let mut ways = ways.iter().filter(|(has, _)| *has).map(|(_, name)| *name);
+    match (ways.next(), ways.next()) {
+        (Some(name), None) => name,
         _ => "Tap",
     }
 }
@@ -349,7 +352,6 @@ fn chosen<C: PartialEq>(
     use CostChoiceAction::*;
     use mtg_view::CostZone;
     let frame = &txn.state.rules.frame;
-    let spending = matches!(frame, Frame::SpendMana { .. });
     let cost = match frame {
         Frame::ChosenObjectCost { .. } | Frame::AdditionalCosts { .. } => {
             (txn.asked_term().ok()).and_then(|term| term.chosen_object().cloned())
@@ -396,7 +398,6 @@ fn chosen<C: PartialEq>(
     let (prompt, action) = match action {
         Tap => ("Tap a permanent", "Tap"),
         Discard => ("Discard a card", "Discard"),
-        Exile { .. } if spending => ("Exile cards for delve", "Delve"),
         Exile {
             from: CostZone::Hand,
         } => ("Exile from hand", "Exile"),
@@ -437,7 +438,7 @@ fn chosen<C: PartialEq>(
             );
         }
     };
-    (prompt.into(), action, spending.then_some("Use mana"))
+    (prompt.into(), action, None)
 }
 
 /// CR 601.2f: nonmana terms in payment text order, each usable as a separate label.

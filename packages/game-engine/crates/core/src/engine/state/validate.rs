@@ -779,10 +779,10 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
                 return Err("snapshot casting mana receipt invariant".into());
             }
             let stage = txn.underlying_mana_frame(&s.rules.frame)?;
-            if cast.delve.is_some() || cast.tap_payment.is_some() {
+            if cast.tap_payment.is_some() {
                 let valid_stage = match stage {
-                    Frame::Mana { .. } => cast.delve.is_none(),
-                    Frame::SpendMana { .. }
+                    Frame::Mana { .. }
+                    | Frame::SpendMana { .. }
                     | Frame::ChosenObjectCost { .. }
                     | Frame::Payment { order: Some(_), .. } => true,
                     _ => false,

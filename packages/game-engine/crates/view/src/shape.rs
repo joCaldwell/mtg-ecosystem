@@ -454,18 +454,13 @@ pub enum PayStep {
         /// first, then request the newly offered symbol explicitly. The live
         /// client leaves all picks open so the engine can reassign them together.
         tap_payers: Vec<TapPayer>,
-        /// Reservations in answer order with assigned symbols. No tap occurs until payment.
+        /// Reservations in answer order with assigned symbols. Nothing is tapped
+        /// or exiled until payment.
         tapped: Vec<TapPick>,
         /// CR 701.67b: how many taps beyond `tapped` can still pay under
         /// waterbend: the generic mana of its cost that is left.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         waterbend: Option<u32>,
-        /// CR 601.2h, 702.66a: how many cards in the payer's graveyard could
-        /// pay this spell's generic mana, from the first question on. They
-        /// are chosen after `PayAnswer::Finish`, which asks for them once the
-        /// mana made can pay the rest.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        delve: Option<u32>,
         equivalent: bool,
     },
     Spend {
@@ -489,7 +484,8 @@ pub enum CreaturePayer {
 }
 
 /// A permanent that may tap to pay one of the listed ways (CR 701.67a,
-/// 702.51a, 702.126a).
+/// 702.51a, 702.126a), or a card in the payer's graveyard that delve may exile
+/// for generic mana (CR 702.66a).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TapPayer {
@@ -512,7 +508,8 @@ pub struct TapPick {
 /// One way a tap pays: the keyword it pays under (CR 702.51a convoke: a
 /// creature, for generic or one of its colours; CR 702.126a improvise: an
 /// artifact, for generic; CR 701.67a waterbend: either, for the generic of the
-/// waterbend cost) and the symbol it pays. Only a convoke tap convokes the
+/// waterbend cost; CR 702.66a delve: a graveyard card, exiled for generic)
+/// and the symbol it pays. Only a convoke tap convokes the
 /// spell (CR 702.51c).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

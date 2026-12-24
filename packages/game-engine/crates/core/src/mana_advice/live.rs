@@ -88,7 +88,7 @@ impl From<ActivationAdvice> for mtg_view::PlannedMana {
 /// action, or a cost to attack or block.
 pub fn payment_advice(catalog: &Catalog, observation: &Observation) -> Option<PaymentAdvice> {
     let decision = observation.decision.as_ref()?;
-    advice(catalog, &observation.view, decision, None, MAX_STEPS)
+    advice_or_delve(catalog, &observation.view, decision, None, MAX_STEPS)
 }
 
 /// A preview of the rest of a payment whose first activations, and some of
@@ -104,7 +104,7 @@ pub fn advice_around(
             debts: &around.debts,
         };
         let view = &observation.view;
-        advice(catalog, view, &around.decision, Some(picked), MAX_STEPS)
+        advice_or_delve(catalog, view, &around.decision, Some(picked), MAX_STEPS)
     })
 }
 
@@ -124,6 +124,132 @@ struct Picked<'a> {
     staging: &'a Staging<'a>,
     /// Picked sources whose own cost is still due, the newest first.
     debts: &'a [Debt],
+}
+
+/// CR 702.66a: advice that exiles nothing where mana alone pays, else a plan
+/// that exiles the fewest cards.
+fn advice_or_delve(
+    catalog: &Catalog,
+    view: &PermittedView,
+    decision: &Decision<Viewer>,
+    picked: Option<Picked<'_>>,
+    steps: usize,
+) -> Option<PaymentAdvice> {
+    if let Some(advice) = advice(catalog, view, decision, picked, steps) {
+        return Some(advice);
+    }
+    let cards = delve_cards(catalog, view, decision)?;
+    let plan = |count: usize| {
+        let decision = delved(decision, &cards[..count])?;
+        advice(catalog, view, &decision, picked, steps)
+    };
+    let mut best = plan(cards.len())?;
+    // More cards never leave more to pay.
+    let (mut fails, mut pays) = (0, cards.len());
+    while pays - fails > 1 {
+        let count = usize::midpoint(fails, pays);
+        match plan(count) {
+            Some(plan) => (best, pays) = (plan, count),
+            None => fails = count,
+        }
+    }
+    let PaymentAdvice::Answer { anchor, .. } = best else {
+        return Some(best);
+    };
+    // The floating mana pays the rest once the cards are picked.
+    let decision = delved(decision, &cards[..pays])?;
+    let Shape::Pay {
+        step: PayStep::Produce { tapped, .. },
+        ..
+    } = decision.shape
+    else {
+        return None;
+    };
+    Some(PaymentAdvice::Plan {
+        anchor,
+        activations: vec![],
+        taps: tapped,
+        seat_taps: false,
+    })
+}
+
+/// The cards delve can still exile for `decision`, no more than it has generic
+/// mana, those of no use in a graveyard first; none when there are none.
+fn delve_cards(
+    catalog: &Catalog,
+    view: &PermittedView,
+    decision: &Decision<Viewer>,
+) -> Option<Vec<TapPick>> {
+    let Shape::Pay {
+        cost,
+        any_mana,
+        step: PayStep::Produce {
+            tap_payers, tapped, ..
+        },
+        ..
+    } = &decision.shape
+    else {
+        return None;
+    };
+    let owed = any_mana.as_ref().map_or(cost, |any| &any.owed);
+    let mut cards = vec![];
+    for payer in tap_payers {
+        let delve = payer.pays.iter().find(|pay| pay.via == TapPayKind::Delve);
+        let Some(pay) = delve else { continue };
+        if tapped.iter().any(|pick| pick.candidate == payer.candidate) {
+            continue;
+        }
+        let Some(Candidate::Object { object }) = decision.candidates.get(payer.candidate as usize)
+        else {
+            return None;
+        };
+        let card = view.objects.iter().find(|row| row.handle == *object)?;
+        let useful = (catalog.definition_by_oracle_id(&card.oracle_id))
+            .is_none_or(|definition| of_use_in_graveyard(definition));
+        let pick = TapPick {
+            candidate: payer.candidate,
+            pay: Some(*pay),
+        };
+        cards.push((useful, pick));
+    }
+    cards.sort_by_key(|(useful, _)| *useful);
+    let most = owed.generic.clone().min(cost.generic.clone());
+    cards.truncate(most.to_usize().unwrap_or(usize::MAX));
+    let cards: Vec<_> = cards.into_iter().map(|(_, pick)| pick).collect();
+    (!cards.is_empty()).then_some(cards)
+}
+
+/// Whether the card can be cast from its owner's graveyard or has an ability
+/// that works there.
+fn of_use_in_graveyard(definition: &mtg_contracts::Definition) -> bool {
+    use FunctioningZone::Graveyard;
+    definition_faces(std::slice::from_ref(definition)).any(|face| {
+        face.opening(CastZone::Graveyard).is_some()
+            || (face.activated.iter()).any(|a| a.functioning_zone == Graveyard)
+            || (face.triggered.iter()).any(|a| a.functioning_zone == Graveyard)
+            || (face.static_abilities.iter()).any(|a| a.functioning_zone == Graveyard)
+    })
+}
+
+/// `decision` once `cards` are picked for delve.
+fn delved(decision: &Decision<Viewer>, cards: &[TapPick]) -> Option<Decision<Viewer>> {
+    let mut decision = decision.clone();
+    let Shape::Pay {
+        cost,
+        any_mana,
+        step: PayStep::Produce { tapped, .. },
+        ..
+    } = &mut decision.shape
+    else {
+        return None;
+    };
+    let count = Quantity::from(i64::try_from(cards.len()).ok()?);
+    cost.generic.subtract(&count);
+    if let Some(any) = any_mana {
+        any.owed.generic.subtract(&count);
+    }
+    tapped.extend(cards.iter().copied());
+    Some(decision)
 }
 
 fn advice(
@@ -970,6 +1096,10 @@ fn plan(
         }
     }
     for payer in tap_payers {
+        // CR 702.66a: exiling cards is weighed by `advice_or_delve`.
+        if (payer.pays.iter()).any(|pay| pay.via == TapPayKind::Delve) {
+            continue;
+        }
         let Candidate::Object { object } = decision.candidates.get(payer.candidate as usize)?
         else {
             return None;
@@ -2000,8 +2130,6 @@ fn entry_limit(
     }
     // CR 107.4e-f: the payment's cost and life already hold what each
     // announced hybrid symbol asks for.
-    // CR 702.66a: a plan pays the whole cost with mana. Only the seat exiles
-    // cards for delve.
     cost_limit(entry.terms.as_deref()?, counters, taps, work)
 }
 
