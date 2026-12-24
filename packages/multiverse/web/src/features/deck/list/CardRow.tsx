@@ -1,3 +1,6 @@
+import { copyPrices } from "../../../domain/price.ts";
+import type { DeckCard } from "../../../api/client.ts";
+import { PrintingMark } from "../printing/Choices.tsx";
 // Primary activation inspects a card. Right-click, modifier-click and
 // Shift+Space toggle bulk selection.
 
@@ -9,7 +12,7 @@ import { Mark } from "./Mark.tsx";
 import styles from "./CardRow.module.css";
 
 export interface CardRowProps {
-  card: CardInfo & { oracle_id: string };
+  card: CardInfo & Pick<DeckCard, "printings"> & { oracle_id: string };
   /** Shown when more than one copy. */
   quantity?: number;
   mark?: CardMark;
@@ -32,6 +35,7 @@ export const CardRow = memo(function CardRow({
   selectable = false, selected = false, open = false, touchSelecting = false,
 }: CardRowProps) {
   const ui = useDeckUiActions();
+  const price = card.printings ? copyPrices({ ...card, quantity }) : null;
   const hover = useCardHover();
   const inspect = useCardInspect();
   const change = proposedAdd ? "Proposed addition" : proposedCut ? "Proposed cut" : undefined;
@@ -87,6 +91,7 @@ export const CardRow = memo(function CardRow({
         <span className={styles.title}>
           <span className={styles.name}>{card.name}</span>
           {quantity > 1 && <span className={styles.quantity}>×{quantity}</span>}
+          {card.printings && <PrintingMark picks={card.printings} />}
         </span>
         {purpose && <span className={styles.purpose}>{purpose}</span>}
       </span>
@@ -99,7 +104,7 @@ export const CardRow = memo(function CardRow({
       <span className={styles.cost} title="Inspect card (? on a focused row)" onClick={(e) => { e.stopPropagation(); inspect(card); }}>
         <ManaCost cost={card.mana_cost} />
       </span>
-      <span className={styles.price}><Price currency={card.currency} cents={card.cents} column /></span>
+      <span className={styles.price}><Price currency={card.currency} title={card.printings ? "Chosen price for all copies" : undefined} cents={!price ? card.cents : price.unknown ? null : price.cents} column /></span>
     </button>
   );
 });

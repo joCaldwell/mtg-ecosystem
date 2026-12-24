@@ -103,7 +103,7 @@ export function GroupBlock({ cards: allCards, proposedAdds, secondaryCards = [],
       {additions?.map(item => (
         <CardRow
           key={`add-${item.id}`}
-          card={{ ...item, name: item.card_name }}
+          card={{ ...item, printings: undefined, name: item.card_name }}
           proposedAdd
           filterMatch={filter?.active}
           mark={marks.get(item.oracle_id)}

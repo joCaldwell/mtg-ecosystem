@@ -35,7 +35,7 @@ export interface Opponent extends PlayerState {
 export interface SeatDeck {
   id: number;
   name: string;
-  cards: { card: TableCard; role: TableObject["role"]; quantity: number }[];
+  cards: { card: TableCard; printing?: TableObject["printing"]; role: TableObject["role"]; quantity: number }[];
 }
 export interface PlayerState {
   /** Manually granted abilities. Absent when none are marked. */

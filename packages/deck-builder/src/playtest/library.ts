@@ -103,10 +103,10 @@ function shuffleLibrary(f: Frame, seat: number) {
  * opening hand (CR 103.2, 103.5). */
 export function dealDeck(f: Frame, cards: SeatDeck["cards"], seat: number) {
   const library: string[] = [];
-  for (const { card, role, quantity } of cards) {
+  for (const { card, role, quantity, printing } of cards) {
     checkCopies(quantity);
     for (let i = 0; i < quantity; i++) {
-      const obj = { ...makeObject(card, role), owner: seat, controller: seat };
+      const obj = { ...makeObject(card, role), ...(printing && { printing }), owner: seat, controller: seat };
       f.objects[obj.id] = obj;
       if (role === "card") library.push(obj.id);
       else f.zones[role === "commander" ? "command" : "companion"].push(obj.id);
