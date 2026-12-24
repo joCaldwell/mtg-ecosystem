@@ -162,9 +162,11 @@ test("proposals validate items/reasons/duplicates/prose, rule atomically as grou
 test("a search leads with the card named as typed, then names starting with the text, and counts every match", () => {
   const db = testDb();
   const extra = (name: string, commander = "legal") => ({ ...FIXTURES[0]!, oracle_id: `id-${name}`, name, legalities: { commander } });
-  ingestCards(db, [...FIXTURES, extra("Absolute Law"), extra("Sol Grail"), extra("Solar Flare", "not_legal"), extra("A Sol Ring Copy")]);
+  ingestCards(db, [...FIXTURES, extra("Absolute Law"), extra("Sol Grail"), extra("Solar Flare", "not_legal"), extra("A Sol Ring Copy"),
+    extra("Lightning Bolt"), { ...extra("Emeritus of Conflict // Lightning Bolt"), card_faces: [{ name: "Emeritus of Conflict" }, { name: "Lightning Bolt" }] }]);
   const found = (query: string) => search(db, OWNER, query).cards.map((c) => c.name);
   assert.deepEqual(found("sol"), ["Sol Grail", "Sol Ring", "A Sol Ring Copy", "Absolute Law", "Solar Flare"]);
+  assert.deepEqual(found('!"Lightning Bolt"'), ["Lightning Bolt", "Emeritus of Conflict // Lightning Bolt"]);
   assert.equal(found("sol ring")[0], "Sol Ring");
   assert.equal(found("solar flare")[0], "Solar Flare");
   assert.equal(search(db, OWNER, "sol", { limit: 2 }).total, 5);
