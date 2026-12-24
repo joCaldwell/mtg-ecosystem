@@ -247,8 +247,7 @@ fn enchant_spec<'d>(
 
 /// The printed enchant ability of a card that is an Aura.
 fn printed_enchant(definition: &Definition) -> Option<&TargetSpec> {
-    (definition.characteristics.has_supported_aura_subtypes())
-        .then(|| definition.spell.as_ref()?.targets.first())?
+    (definition.characteristics.is_aura()).then(|| definition.spell.as_ref()?.targets.first())?
 }
 
 fn finish_spell_aura_entry(
@@ -299,7 +298,8 @@ fn aura_may_enter(
     let chosen = source.zone == Zone::Exile
         || matches!(source.zone, Zone::Library { owner: p } | Zone::Graveyard { owner: p } | Zone::Hand { owner: p } if p == owner);
     Ok((source.zone == Zone::Stack || chosen)
-        && characteristics.has_supported_aura_subtypes()
+        && characteristics.is_aura()
+        && !characteristics.has_type(CardKind::Creature)
         && txn.is_live(source.controller)
         && match target {
             AttachmentHost::Object(target) => {
@@ -740,8 +740,6 @@ fn attachment_sba_for(
         }
         return Ok(());
     }
-    let printed = &txn.copiable_definition(o.id)?.characteristics;
-    let subtypes = &printed.subtypes;
     let legal = match o.attached_to {
         Some(AttachmentHost::Player { player }) => {
             aura && RulesTxn::aura_enchants_player(txn.copiable_definition(o.id)?)
@@ -763,14 +761,14 @@ fn attachment_sba_for(
     if legal {
         return Ok(());
     }
-    if printed.has_supported_aura_subtypes() && aura {
+    if aura && !o.bestowed {
         occurrences.push(ProposedEvent::Move {
             object: o.id,
             destination: Zone::Graveyard {
                 owner: txn.card_owner(o.id.card).ok_or("missing aura owner")?,
             },
         });
-    } else if (o.bestowed || subtypes == &["Equipment"] && equipment) && o.attached_to.is_some() {
+    } else if o.attached_to.is_some() {
         // CR 702.103f: a bestowed Aura stays, unlike another (CR 704.5m).
         occurrences.push(ProposedEvent::Attach {
             object: o.id,

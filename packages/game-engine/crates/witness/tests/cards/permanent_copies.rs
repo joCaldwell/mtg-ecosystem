@@ -19,6 +19,23 @@ pub(super) const COPY_ENCHANTMENT: &str = record!("87bc0b1f-49ef-4c06-9049-2c148
 const EMBLEM_OF_THE_WARMIND: &str = record!("86e88219-0f8e-405d-8439-c3b4acf11330");
 const REST_IN_PEACE: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
 
+/// CR 303.4d, 303.4g: a token that's both an Aura and a creature can't enchant anything, so it isn't created.
+#[test]
+fn an_aura_that_is_also_a_creature_is_not_created() {
+    let mut g = setup(
+        &[
+            record!("a20e2e1a-90d8-4073-96e9-efce86f0178e"), // Astral Dragon
+            EMBLEM_OF_THE_WARMIND,
+        ],
+        "any; 0H Astral Dragon; 0H Emblem of the Warmind; 0B Grizzly Bears; 0B Mountain*3; 0B Island*8; libs Forest*6",
+    );
+    exec(
+        &mut g,
+        "play 1 t=2 pay=3,4; settle; cast 0; pay 6..=13; to_choice; t 1; settle_stack; recover",
+    );
+    check(&g, "zone 0=B; zone 1=B; tok 0=0");
+}
+
 fn the_token(g: &Game) -> ObjectId {
     let mut ids: Vec<_> = g
         .state

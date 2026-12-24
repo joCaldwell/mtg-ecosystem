@@ -334,6 +334,28 @@ fn guarded(mut abilities: Vec<StaticAbility>, guard: &Cond) -> Result<Vec<Static
     Ok(abilities)
 }
 
+/// CR 613.6: the changes one sentence makes to the same objects under the
+/// same condition are one effect, so what its first layer reaches keeps them
+/// all. A change of control is admitted only as a static's sole change.
+fn join(abilities: &mut Vec<StaticAbility>, mut ability: StaticAbility) {
+    let controls = |changes: &[Change]| changes.iter().any(|c| c.layer() == kir::Layer::Control);
+    if let StaticEffect::Continuous(part) = &mut ability.effect
+        && !controls(&part.changes)
+    {
+        for earlier in &mut *abilities {
+            if let StaticEffect::Continuous(whole) = &mut earlier.effect
+                && earlier.functioning_zone == ability.functioning_zone
+                && whole.hold == part.hold
+                && !controls(&whole.changes)
+            {
+                whole.changes.append(&mut part.changes);
+                return;
+            }
+        }
+    }
+    abilities.push(ability);
+}
+
 pub(crate) fn lower_static(
     effect: &ast::StaticEffect,
     site: &StaticSite<'_>,
@@ -353,7 +375,9 @@ pub(crate) fn lower_static(
                     folded?;
                     continue;
                 }
-                abilities.extend(lower_static(effect, site)?);
+                for ability in lower_static(effect, site)? {
+                    join(&mut abilities, ability);
+                }
             }
             return Ok(abilities);
         }

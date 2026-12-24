@@ -81,14 +81,11 @@ pub(super) struct Card<'a> {
 }
 impl Card<'_> {
     /// CR 301.5, 303.4: an Equipment is attached as equipment and an Aura as
-    /// an enchantment, including an Aura with kindred creature types.
+    /// an enchantment.
     pub fn attaches_as(&self, kind: ast::ObjectRefVariant29Ref) -> bool {
         match kind {
             ast::ObjectRefVariant29Ref::Enchanted => {
-                self.bestows
-                    || self
-                        .kind
-                        .supports_aura(self.additional_types, self.subtypes)
+                self.bestows || self.subtypes.iter().any(|s| s == "Aura")
             }
             ast::ObjectRefVariant29Ref::Equipped => self.subtypes == ["Equipment"],
         }
