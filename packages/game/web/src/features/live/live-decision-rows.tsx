@@ -104,7 +104,7 @@ export interface Row {
   readonly options: readonly RowOption[];
   readonly commits: readonly RowAction[];
   readonly primary?: string | null;
-  /** The commit Space presses now, when not the primary. */
+  /** The commit Space presses now, when not the primary; null for none. */
   readonly space?: string | null;
   /** Space waits: an amount still opens at none, which a reflex must not answer. */
   readonly spaceIdle?: boolean;
@@ -276,7 +276,7 @@ export function useDecisionRow({
     return { ...words, ...(short ? { prompt: short, about: short } : charged ? { prompt: charged, about: charged } : {}), progress: `${pairs.length} ${pairs.length === 1 ? gesture.one : gesture.many}`,
       alert: declaration.retry ? 'Could not check this declaration' : null, options, commits, primary: most ? 'confirm' : 'none', busy: !current,
       // A creature picked up waits for its partner; an attack given up, or a cast without its targets, is only ever a click.
-      ...(most && explanation.empty ? { space: empty && !none && !armed && pairing.role === 'block' ? 'none' : null } : {}),
+      ...(most && explanation.empty ? { space: !empty ? 'confirm' : !none && !armed && pairing.role === 'block' ? 'none' : null } : {}),
       layout: armed?.allowed.some(unreachable) ? `armed:${armed.slot}` : '' };
   }
   /** Spending from the pool by hand: a stepper per colour, then Spend. */
