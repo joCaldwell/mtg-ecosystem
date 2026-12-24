@@ -4,20 +4,15 @@ Kind: Contract.
 
 ## Pipeline and public API
 
-- `ok: true` means printed text was consumed into typed AST nodes, not certified for rules execution.
-- A failed line may carry `construct` (the `module.function` parse function that failed farthest, from the call stack; "unknown" if none) and `token` (the token there, or "end"). Renaming or moving a parse function renames its construct in the next cut; coverage `blockers.tsv` reports unparsed lines as `unparsed:<construct>`.
-- Lexing never drops characters.
+Consume all printed syntax into typed AST nodes or fail at a location. Never drop characters or fall back to raw text. `ok` certifies syntax alone. Renaming or moving parser functions can change `unparsed:<construct>` in the next cut’s `blockers.tsv`.
 
 ## Data contracts
 
-- Scryfall printing `id` is distinct from `oracle_id`.
-- Null Oracle text is distinct from an empty string.
-- `packages/card-data/sets/` is generated output; never hand-edit or commit it.
+Distinguish Scryfall printing `id` from `oracle_id` and null Oracle text from empty text. Never edit or commit generated `packages/card-data/sets/`.
 
 ### AST archive
 
-- Archive manifests declare `executable: false`.
-- In-scope rows carry `printedSha256` over exact serialized printed evidence.
+Parse one pinned Scryfall source with the current parser. Mark the archive `executable: false`. Hash each in-scope row’s exact serialized printed evidence as `printedSha256`.
 
 ## Ingestion
 

@@ -4,20 +4,35 @@ Kind: Agent rules.
 
 ## Enter a task
 
-Inspect working tree status, branch, HEAD and base. Base independent work on `origin/main`; base dependent work on its assigned base.
+Inspect status, branch, HEAD and base. Use `origin/main` for independent work and the assigned base for dependent work.
 
 ```sh
 git status --short --branch
-git config --local commit.gpgsign false
 sh scripts/engine-env.sh node scripts/engine-doctor.ts --json
 sh scripts/engine-env.sh node scripts/check-engine.ts --plan
 ```
 
-Ask Josh only for unresolved product intent, unauthorized destructive actions or inaccessible credentials. Failed checks never authorize changing expected rules outcomes.
+Ask Josh only about unresolved product intent, unauthorized destructive actions or inaccessible credentials. Never change expected rules outcomes without source and Comprehensive Rules review, even after failures.
+
+## Work rules
+
+Josh’s goal (2026-11-30) is at most a couple of hours of card work for any Commander deck. No grading, card/deck targets or per-PR metrics. Probes are diagnostic. Send Josh unedited, unscored milestone results.
+
+- Check all plausible readings against frozen text and pinned CR. One counterexample rules out a reading. Reject ties with a location.
+- Extend shared operands, verb signatures, event roles and checker rules. No single-wording variants. Generalize touched machinery once complete and tested. Witness two unrelated producers per general construct as rows in one runtime test. Add sim/env policy arms with each new `Reason`.
+- Gate on [Executes](game-engine-architecture.md#derived-capability-tiers). One coherent change per PR. At most one groundwork PR may await a consumer. Change wire, SDK or IR alongside `game`, `game-ui` and `game-engine/rl` in one PR.
+- Plan multi-PR work, KIR primitives, `Reason` and contract changes briefly in agent-state. Test against two real attack cases. Delete on landing. Answer six questions.
+
+1. What becomes possible, simpler or correct under which rules?
+2. What belongs in parser, compiler, KIR and engine? What are the alternatives?
+3. What’s covered? Why is each rejection necessary?
+4. Which PR does this replace? What stays, why, and what’s shared across lanes?
+5. What changes for archive cuts, SDK, observations, privacy, replay and recovery?
+6. What’s the PR and consumer order? Which cases are hardest? Which questions block or wait?
 
 ## Toolchain setup
 
-Bootstrap only when missing or broken; `MTG_ENGINE_TOOLCHAIN_ROOT` overrides the toolchain location. Native hosting is Linux-only.
+Native hosting requires Linux. Bootstrap only missing or broken tools. Override with `MTG_ENGINE_TOOLCHAIN_ROOT`.
 
 ```sh
 sh scripts/engine-bootstrap.sh
@@ -26,60 +41,45 @@ sh scripts/engine-env.sh npm run check:engine:tooling
 
 ## Choose focused checks
 
-- **Docs-only PRs:** run `npm run check:docs` and `git diff --check`; list unrun checks as omissions.
-- **Slow tier:** run `npm run check:engine:slow` (uses `MTG_RECOVERY=full`; adds the production server/sim check and every harness self-test) when recovery, snapshot, sim-pod or harness code changes.
-- **Live attempts:** set deadlines; escalate after three failed rounds; never retry until green.
+- Docs only. Run `npm run check:docs` and `git diff --check`. List omissions.
+- Recovery, snapshot, sim-pod or harness changes require `npm run check:engine:slow`.
+- Set deadlines for live attempts. Escalate after three failed rounds. Never retry until green.
 
 ### Inner loop and one gate
 
-Iterate on the touched selector with `check:engine` or `engine:dev`, then run one gate at final HEAD (`MTG_ENGINE_GATE_NO_CACHE=1` bypasses guard caches; pass explicit Python filenames when running scripts):
+Iterate with `npm run check:engine` or `npm run engine:dev -- ACTION SELECTOR`. Use explicit Python filenames. One review and one gate per PR. At final HEAD reviewers inspect `npm run check:engine:review-diff` output and check five random archive cards per claimed concept.
 
-- `sh scripts/engine-env.sh npm run check:engine` — guards, format, workspace `cargo check`, production server/sim check.
-- `sh scripts/engine-env.sh npm run check:engine:gate` — overlapped gate selected from `origin/main` merge-base diffs (`RUST_AREA` and `PHASE_AREAS` in `scripts/check-engine-fast-gate.ts`; guards and format always run; no merge base runs all).
-- `npm run finish -- [-m MSG] [-b BODY_FILE] [--gate] [-- FILES...]` — formats named `.rs` files, runs area-selected checks (or `--gate`) in parallel with one-line status and full log (`--log`), commits named/staged files, pushes (never force, never `main`), and creates or updates a draft PR. Never merges or polls CI.
-- `sh scripts/engine-env.sh npm run check:engine:review-diff` — fails new mechanic-named variants above merge base; lists KIR/SDK name diffs.
-- `sh scripts/engine-env.sh python3 -B scripts/review_diff.py --identical` — refactor zero-diff gate: fails on any compiler output, seeded pod digest or wire change from merge base.
-- `sh scripts/engine-env.sh npm run check:engine:tooling` — harness tests and guards without Cargo.
+```sh
+sh scripts/engine-env.sh python3 -B scripts/review_diff.py --identical  # refactors
+npm run finish -- -m MSG -b BODY_FILE --gate [-- FILES...]
+```
+
+`--gate` runs `check:engine:gate` against the `origin/main` merge base (all phases if missing). `MTG_ENGINE_GATE_NO_CACHE=1` bypasses caches. Finish commits named/staged files with `-m`, requires `-b` for new drafts and never force-pushes, pushes main, merges or polls CI.
 
 ## Client scenario frames
 
-An engine lane fills the shared binary cache after a merge. A client lane on the same machine fetches without Rust. Both commands default to `origin/main`. Use the same base revision for both.
+After merging, fill and fetch on one machine at the same revision (default `origin/main`). Use fixture UUIDs and [scenario syntax](../packages/game-engine/crates/witness/src/scenario.rs). Omit `--scenario` for binaries alone. On cache miss send the printed command to the engine lane.
 
 ```sh
 npm run engine:bin-fill -- --commit REV
-npm run engine:frames -- --commit REV --scenario scenario.json --out /tmp/port-town
+npm run engine:frames -- --commit REV --scenario scenario.json --out NEW_DIR
 ```
-
-Use a new output directory. For Port Town, save this witness input as `scenario.json`.
-
-```json
-{"cards":["458d2b12-f578-4392-98d3-c3bc83f316c4"],"board":"any; 0H Port Town; 0H Island; 0H Forest","seats":[0,1],"steps":[{"name":"offer","script":"land 0"},{"name":"reveal","script":"pickc 1"}]}
-```
-
-Use fixture UUIDs and the board and command syntax in `packages/game-engine/crates/witness/src/scenario.rs`. Each named step advances to the next decision or game end. `frames.json` lists the step name, seat, permitted observation and event delta for each requested seat. Omit `--scenario` for binaries alone. On a miss, send the printed fill command to the engine lane.
 
 ## Cargo coordination
 
-- Never spawn thread pools inside test helpers.
-- Never acquire the `target/engine` lock twice in one process tree.
-- Never pin `CARGO_BUILD_JOBS`.
+Never nest `target/engine` locks in a process tree, pin `CARGO_BUILD_JOBS` or spawn thread pools in test helpers.
 
 ## Measurement and deck work
 
 ```sh
-npm run engine:decks -- coverage SIM --out NEW_DIR [--baseline OLD/report.json] [--all]
-npm run engine:decks -- stage SIM OUT --deck "Jo's Cascade"   # or --decklist FILE
-npm run engine:decks -- play "Jo's Cascade" 0
-npm run engine:decks -- bench SIM --bulk-artifact DIR --manifest-sha SHA --pod-decks A.json --swap SLOT:REMOVE:ADD --blocks 8 --out NEW_DIR
+npm run engine:decks -- COMMAND
 sh scripts/engine-env.sh python3 -B scripts/rework-baseline.py ensure
 python3 -B scripts/blocker-probe.py run --base origin/main
 ```
 
-`--decklist FILE` schema: JSON object with string `name` and `cards` array of `{oracle_id: string, quantity: int, is_commander: bool, name?: string | null}` (at least one `is_commander: true`; unknown card keys reject).
+[Coverage, stage, play and bench commands](../scripts/engine-decks.py) · [Decklist format](../scripts/stage-deck.py)
 
 ### Batched NumPy environment
-
-Build `mtg_env.VecEnv`:
 
 ```sh
 PYO3_PYTHON=/usr/bin/python3 sh scripts/engine-env.sh cargo build --locked -p mtg-env
@@ -87,12 +87,12 @@ PYO3_PYTHON=/usr/bin/python3 sh scripts/engine-env.sh cargo build --locked -p mt
 
 ## Storage and cleanup
 
-`scripts/inputs.py` (`import`, `verify`, `path`, `materialize`) stores immutable inputs at `~/.local/share/mtg-ecosystem/inputs/sha256/<hex>` (`MTG_INPUT_STORE` overrides). Remove detached worktrees with `git worktree remove --force`. `ENGINE_CACHE_MAX_GIB` bounds `target/engine`.
+`scripts/inputs.py` stores immutable inputs under `~/.local/share/mtg-ecosystem/inputs/sha256/` (override root with `MTG_INPUT_STORE`). Bound `target/engine` with `ENGINE_CACHE_MAX_GIB`. Remove detached worktrees with `git worktree remove --force PATH`.
 
-Rebuild Pool B from locked inputs:
+Rebuild Pool B from locked inputs.
 
 ```sh
 cache=$(python3 scripts/inputs.py materialize mtgjson)
-archive=$(python3 scripts/inputs.py path "$CURRENT_ARCHIVE_NAME")
+archive=$(python3 scripts/inputs.py current-archive)
 python3 packages/game-engine/rl/poolb.py "$cache/mtgjson" RECORDS BLOCKERS OUT "$archive"
 ```

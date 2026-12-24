@@ -4,185 +4,93 @@ Kind: Contract.
 
 ## 1. Core model
 
-- Humans and agents share `Actor` permissions.
-- Server computes checks, counts, deltas and prices.
+Humans and agents share `Actor` permissions; server computes checks, counts, deltas and prices.
 
 ## 2. Non-goals
 
-- Independent of Card IR and Rust rules.
-- No backend LLM calls or embeddings.
+Independent of Card IR and Rust rules; no backend LLM calls or embeddings.
 
 ## 4. Card data and search
 
-### 4.1 Card data
-
-Scryfall `oracle_cards` supplies rules, `default_cards` supplies optional per-copy art and finish. Cut defaults first, then newest choices. Preserve delisted set/number/finish.
-
-### 4.2 Search
-
-Cross-deck membership requires `include_my_decks: true`.
-
-### 4.3 Referring to cards
-
-Require exact Scryfall names.
-
-### 4.4 Prices
-
-Wire fields: `cents`, `currency`, `store`, `as_of`, `source: "Scryfall"`. Unknown differs from free. Price exact finishes, defaults cheapest. Compare complete totals only.
-
-### 4.5 Tokens and emblems
-
-Exclude tokens and emblems from membership and card search.
+- `oracle_cards` supplies rules; `default_cards` supplies optional per-copy art/finish (cut defaults first, then newest picks; keep delisted set/number/finish).
+- Exact Scryfall names only; exclude tokens/emblems from membership and search; cross-deck membership requires `include_my_decks: true`.
+- Scryfall daily price estimates: unknown differs from free (`0`); price exact finishes, defaults cheapest; compare complete totals only.
 
 ## 5. Decks
 
-### 5.2 Lifecycle and editing permissions
-
-Only owners change lifecycle.
-
-| Action | Theorycrafted | Paper | Archived |
-| --- | --- | --- | --- |
-| Agent card edits | Direct (`edit_cards`) | Accepted proposal | Read-only |
-| Agent brief / power target | Accepted proposal | Accepted proposal | Read-only |
-| Owner edits | Direct | Direct | Read-only |
-| Organization, memories, assessments | Direct | Direct | Read-only |
-
-### 5.3 Forks
-
-Keep decisions and memories private.
-
-### 5.5 Physical assembly through tags
-
-`Have` proves physical ownership.
-
-### 5.7 Deck power
-
-Power targets and bracket suggestions are advisory; owners approve target changes.
+Only owners change lifecycle (`paper`, `theorycrafted`, `archived`). Theorycrafted: agent `edit_cards`; Paper: accepted proposals; Archived: read-only. Agent brief and power-target edits always need owner approval; organization, memories and assessments are direct on non-Archived decks. Keep decisions and memories inside the owner boundary. `Have` proves physical ownership. Power targets and brackets are advisory.
 
 ## 6. Documents
 
-Agents propose edits to the owner's profile and deck briefs; owners rule on them.
+Agents propose profile and brief edits; owners rule on them.
 
 ## 7. Memories
 
-### 7.3 Writing
-
-Agents never alter owner-touched memories.
-
-### 7.5 Visibility
-
-Memories are principal-scoped and never appear on shared or public views.
+Agents never alter owner-touched memories. Memories are principal-scoped and never appear on shared or public views.
 
 ## 8. Proposals and decisions
 
-The owner keeps or skips each waiting proposal change (a swap is one); Apply is one atomic act with one owner undo.
+Owner keeps or skips each waiting change (a swap is one); Apply is atomic with one undo.
 
 ## 9. Checks
 
-Deck checks are computed on demand by the server and never stored.
+Deck checks compute on demand, never stored.
 
 ## 10. The agent interface
 
-### 10.1 Transport and security
-
-- Agents use personal bearer tokens or OAuth code + S256 PKCE. Registration uses CIMD, native DCR, or account-bound Gemini setup with an exact Google redirect URI and a once-shown secret.
-- `GET /api/health` bypasses Host/Origin checks.
-- Missing or unreadable resources return `404`; forbidden actions on readable resources return `403`.
-- Logs hold no request/response payloads or secrets.
-
-### 10.3 Tools
-
-- `start_session` returns playbook, profile, global memories, roster, focus, unreviewed count and budget.
-- **Owner-only actions** have no MCP tool: ruling on proposals/edits, changing lifecycle, importing over an existing deck, undo, changing visibility.
-- **Focus:** stale at 3 m, absent at 30 m; stale implicit writes fail.
-- **Guards and retries:** `expected_revision` guards membership; `idempotency_key` / `Idempotency-Key` replays identical requests for 24 h.
-
-### 10.4 The playbook
-
-Server instructions stay ≤512 chars and direct clients to `start_session`.
-
-### 10.5 Linting what agents write
-
-Stored agent prose writes card references as `[[Card Name]]`. Unresolved names fail the write with suggestions.
+- Auth: personal bearer tokens or OAuth code + S256 PKCE (CIMD, native DCR, or account-bound Gemini with exact Google redirect URI and once-shown secret). `GET /api/health` bypasses Host/Origin. Unreadable → `404`; forbidden on readable → `403`. No payloads or secrets in logs.
+- No MCP tool for owner-only actions (ruling, lifecycle, import-over-deck, undo, visibility). Focus stales at 3 m and expires at 30 m (stale implicit writes fail). `expected_revision` guards membership; `idempotency_key` / `Idempotency-Key` replays identical requests for 24 h.
+- Server instructions stay ≤512 chars pointing to `start_session`. Stored agent prose writes `[[Card Name]]`; unresolved names fail with suggestions.
 
 ## 11. The app for people
 
-- UI layout grants no permissions.
-- Phones provide read and decision workflows.
-- Sample decks are owner-seeded.
+UI layout grants no permissions. Phones provide read and decision workflows. Sample decks are owner-seeded.
 
 ## 12. Archidekt and Moxfield interop
 
-Paste-only interop, no live deck-site APIs.
-
-The import screen shows every name and commander it proposes; applying uses only what it sends back, for the deck revision it showed.
+Paste-only interop; no live deck-site APIs. Import applies only what the preview screen sends back for that revision.
 
 ## 17. Accounts, modes and roles
 
-### 17.1 Modes and users
-
-- Owner user 1 links only via an explicit timing-safe claim code while `auth_id IS NULL`.
-- Handles are unique case-insensitive `[a-z0-9_-]{3,24}`.
-
-### 17.2 Actor and permissions
-
-Enforce human-only actions via `Actor.via` (`ui` vs `agent`), never attribution labels.
-
-### 17.3 Attribution, tokens and live updates
-
-Personal tokens are `dbk_` + 32 random bytes, stored SHA-256 hashed.
+User 1 links only via timing-safe claim code while `auth_id IS NULL`. Handles: unique case-insensitive `[a-z0-9_-]{3,24}`. Gate human-only actions on `Actor.via` (`ui` vs `agent`), never attribution labels. Personal tokens: `dbk_` + 32 random bytes, SHA-256 stored.
 
 ### 17.5 Account lifecycle
 
-- UI-only export covers owned rows without auth secrets.
-- Typed-handle-confirmed deletion removes owned data atomically; foreign content keeps non-login user-0 tombstones.
-- Game titles and round summaries are private to the owner and deleted with the game. Only the host supplies results.
-- A reported game's data outlives the owner deleting the game, not the account. The browser learns only sent or failed; games with a second human can't be reported.
-- Never commit personal contact information.
+- UI-only export omits auth secrets. Typed-handle deletion removes owned data atomically; foreign content keeps non-login user-0 tombstones.
+- Game titles and round summaries are owner-private and deleted with the game; only host supplies results.
+- Reported game data outlives game deletion, not account deletion; browser learns only sent/failed; multi-human games cannot be reported.
+- Never commit personal contact info.
 
 ## 18. Sharing
 
 ### 18.2 Visibility
 
-| Visibility | Read `/d/<slug>` | On `/u/<handle>` | Search engines |
-| --- | --- | --- | --- |
-| **Private** (default) | Owner only (`404` for others) | No | `noindex` |
-| **Playgroups** | Members of the owner's playgroups whom the owner hasn't blocked | No | `noindex` |
-| **Unlisted** | Anyone with link | No | `noindex` |
-| **Public** | Anyone | Yes | Indexable |
-
-- Slugs are 10-char base62 strings assigned on first leave from private.
-- Visibility and decision-publishing changes are owner-UI only.
+- **Private** (default): owner only (`404` to others). **Playgroups**: unblocked playgroup peers. **Unlisted**: anyone with link. **Public**: anyone, on `/u/<handle>`, indexable. Non-Public views are `noindex`.
+- 10-char base62 slug assigned on first leave from private. Visibility and decision-publishing are owner-UI only.
 
 ### 18.3 Who reads what
 
-Public reads construct `PublicDeckState` from an explicit allowlist: deck metadata (no numeric ID/revision), live permitted parent, visible cards and maybes (empty `maybe_note` and `tag_ids`), slots, brief/engines, ordinary checks (excluding `power_*`), power target plus newest owner assessment, viewer-resolved price, optional published decisions and computed stats/tokens. Never expose memories, proposals, private notes/tags, Activity or numeric IDs.
+Public reads build `PublicDeckState` from an explicit allowlist: never expose memories, proposals, private notes/tags (`maybe_note`/`tag_ids` empty), `power_*` checks, non-owner assessments, Activity or numeric IDs/revisions.
 
 ### 18.4 Forks across owners
 
-Cross-owner forks copy only list (maybes without notes), slots, thesis, constraints and engines — never the owner's history, tags, memories, ownership evidence, power assessments or proposals.
+Cross-owner forks copy only list (no maybe notes), slots, thesis, constraints and engines — never history, tags, memories, ownership evidence, power assessments or proposals.
 
 ### 18.5 Pages
 
-- Show others the handle until a display name is chosen.
-- `/u/<handle>`: handle, name, join month, banner, avatar, Public decks and latest 100 comments on visible, comments-enabled Public decks. No playgroups or presence. No comments for agents or blockers. Without Public decks use `noindex`.
-- Choose banner and avatar independently from server-offered credited Scryfall printings.
+Show handle until display name is chosen. `/u/<handle>` shows handle, chosen name, join month, independently chosen credited Scryfall banner/avatar, Public decks and latest 100 comments on visible comments-enabled Public decks (no playgroups/presence; no comments for agents/blockers; `noindex` without Public decks).
 
 ### 18.6 Without an account
 
-Anonymous hosted endpoints include stateless `POST /api/guest/deck` (browser-owned snapshots, no account access or durable writes), `GET /api/public/decks`, `GET /api/public/decks/:slug`, `/export`, `GET /api/public/users/:handle`, `GET /api/public/playgroup-links/:code` (a missing code charges the claim limiter), `GET/HEAD /api/card-images/public/{grid|art}/{face}/{printing}@{revision}`, deckless `/api/search`, `/api/resolve`, `/api/token-printings`, `/api/cards/:id/table`, `/api/cards/:id/paper-printings`.
-
-`GET /api/public/decks` lists Public tiles (§18.3). Copies count distinct cross-owner forkers. Filters: `q` (name/card/handle), `name`, `creator`, `commander` (oracle ID), repeated `include`/`exclude` (exact card names), `complete` (100 cards), `colors` (WUBRG or C), `max_cents`, `bracket`. Pagination/sorting follow `PublicDeckQuery`.
+Anonymous hosted endpoints are read-only public/catalog routes (`publicRoute` and public card images in `app.ts`: decks, exports, comments, profiles, playgroup-link previews, card images, deckless search/resolve/tokens/printings) plus stateless `POST /api/guest/deck` (no account access or durable writes). Missing playgroup-link codes charge the claim limiter. `GET /api/public/decks` lists Public tiles only (§18.3); copies count distinct cross-owner forkers (`PublicDeckQuery`).
 
 ### 18.7 Agents
 
-`get_deck`, `compare_decks` (`other`) and `fork_deck` (`deck`) accept viewable slugs; all other tools reject slugs. Agents read no comments (`PublicDeckState.comments` is null); a member's suggestion reaches them as a proposal by `@handle`.
+Only `get_deck`, `compare_decks` (`other`) and `fork_deck` (`deck`) accept viewable slugs. Agents read no comments (`comments: null`); peer suggestions arrive as `@handle` proposals.
 
 ### 18.8 Playgroups
 
-- Maximum 20 members. Owners rename, set banners, remove members and disable links. Ownership passes by seniority. Empty groups dissolve. Departure deletes that member's posts, links, sent invites and mentions. Readmission after removal requires the owner's handle invite.
-- Each member's new invite link replaces their previous one (default 7 days/5 uses, maximum 30 days/20 uses). Dead links reveal only name and banner.
-- Chat and Activity show 60 entries each. Activity covers joins, decks shared after joining, daily adds/cuts and comments.
+Max 20 members; owner manages, removes members and disables links; seniority inherits ownership; empty dissolves. Departure purges that member's posts, links, invites and mentions; removed members need owner handle invite. One active link/member (default 7 d/5 uses, max 30 d/20 uses); dead links reveal only name/banner. Chat and Activity cap at 60.
 
 ## 19. Community safety
 
@@ -190,56 +98,40 @@ Josh alone moderates.
 
 ### 19.1 Contact
 
-- Playgroups are invite-only and mutual (§18.8).
-- No direct messages between users.
-- Online presence is visible only within shared playgroups.
-- Playgroup games may use free-text chat; games with strangers use preset messages only.
-- Members-only Chat follows §19.3 except for `[[card name]]` previews and links to decks in the reader’s group library.
-- Only members of a playgroup the deck owner belongs to, unblocked by the owner, can suggest changes: one proposal of adds within the deck's identity, cuts, swaps, reasons and a note (≤1,000 characters, ≤30 cards) to the owner's Inbox.
-- No games between strangers until we run trusted servers and plan that play separately; a self-hosted server's owner sees every hidden zone.
+- Playgroups are invite-only and mutual (§18.8); no DMs; online presence only in shared playgroups.
+- Free-text game chat only in playgroup games; strangers get preset messages only. No games between strangers until trusted servers exist and that play is planned separately (self-hosted owner sees hidden zones).
+- Members-only Chat adds `[[card name]]` previews and group-library deck links to §19.3.
+- Unblocked playgroup peers may suggest one proposal within deck identity (≤1,000 chars, ≤30 cards) to owner's Inbox.
 
 ### 19.2 Blocking
 
-- Blocks are one-way and silent. A blocked user cannot comment on the blocker's decks, invite them or be seated with them, and their comments are hidden from the blocker everywhere.
-- In playgroups a block either way hides each one's posts, feed events and presence from the other and silently drops a handle invite. A link reads as expired to someone a member blocked; someone who blocked a member must unblock to join. A later block or ban voids pending invites; a banned member's links read as expired. Signed-out previews ignore blocks.
-- Blocks cannot hide Public decks or profiles; the block dialog says so.
+- One-way and silent: blocked users cannot comment on blocker's decks, invite or sit with them, and their comments hide from blocker everywhere.
+- In playgroups, either-way blocks hide posts, feed events and presence, and drop handle invites. Links read expired to someone a member blocked; someone who blocked a member must unblock to join. Later blocks/bans void pending invites; banned links read expired; signed-out previews ignore blocks.
+- Blocks never hide Public decks or profiles (dialog states this).
 
 ### 19.3 Comments
 
-- Plain text, at most 1,000 characters, flat with @-mentions; no images and no clickable links.
-- Deck owners may delete any comment on their deck and turn comments off per deck; off also hides existing comments from everyone but the owner.
-- Anyone who can read a deck can read its comments; only signed-in users post.
-- A comment notifies the owner and mentioned readers (Inbox) and shared playgroups' feeds; a block either way sends nothing.
-- Commenting, posting, inviting, joining, reporting and blocking are UI-only (`Actor.via = ui`); agents get no tools for them.
+Plain text ≤1,000 chars, flat with @-mentions, no images/links. Owners delete any comment and toggle comments off (hides existing from non-owners). Deck readers read; signed-in UI posts. Notify owner, mentioned readers and shared playgroup feeds (suppressed by either-way blocks). Social writes (comment, post, invite, join, report, block) are UI-only (`Actor.via = ui`), no MCP tools.
 
 ### 19.4 Names and text
 
-- Reserved handles also cover staff and brand names (admin, mod, official, support, multiverse, wotc and similar).
-- Handles and display names reject a slur blocklist; display names (≤40 characters) also reject reserved words. Comments get no automatic word filter.
-- The blocklist is `packages/deck-builder/src/slurs.txt`, which cites its source; matching folds case, separators and digit-for-letter swaps. A sign-in whose handle is reserved or blocked starts as `player` and must choose another. Existing accounts that match are queued as profile reports, never renamed.
+Handles and display names (≤40 chars) reject `packages/deck-builder/src/slurs.txt` (case/separator/leetspeak-folded) and reserved staff/brand names; no comment filter. Refused sign-in handles start as `player` until re-chosen; existing matches queue as profile reports, never auto-renamed.
 
 ### 19.5 Limits
 
-- Hourly caps (established / under 24 hours): comments 60 / 10, suggestions 20 / 3, reports 10 / 3, blocks 30 / 10, new decks and forks 100 / 20, publishing 60 / 10, posts 60 / 10, invites 30 / 5, invite links 20 / 3, new playgroups 10 / 2. Counters live in server memory. Over a cap answers 429 with `Retry-After`.
-- Users must be 13 or older: creating an account needs a ticked "I'm 13 or older" box, stored as `age_confirmed_at`. Accounts created before the box stay unconfirmed.
+In-memory hourly caps (`ACTION_LIMITS` in `safety.ts`, tighter <24 h) return `429` + `Retry-After`. Users must be 13+ (`age_confirmed_at`; earlier accounts stay unconfirmed).
 
 ### 19.6 Reports and moderation
 
-- Reports reach an admin-only queue. Admin actions are hide, suspend (read-only account) and ban; each is logged with actor, target, reason and time.
-- Reports cover decks, profiles, deck comments, playgroup posts and playgroup names, one per user per target; only members report inside a playgroup. A hidden post or comment shows only to its author; a hidden playgroup name reads "Playgroup" and its links stop; three distinct reporters hide the target until an admin dismisses it. A hidden deck or profile, or a hidden or banned owner's decks and profile, answer 404 to all but the owner and admins and leave every list and link.
-- A suspended account can read, export, delete itself, sign out, block, unblock, leave playgroups, mark mentions and comments read, delete comments, turn comments off and make decks private; every other write refuses everywhere.
-- A ban ends sessions, tokens, grants and paired servers and records digests of the email and every linked provider account; a later suspend leaves it in place. Admins cannot be suspended or banned.
-- One account may link several sign-in identities; a ban blocks them all from signing in or creating an account.
-- Appeals go to the operator contact address.
+- Admin-only queue (`dismiss`, `hide`, `suspend`, `ban`), logged with actor, target, reason and time.
+- One report/user/target (decks, profiles, comments, posts, playgroup names; playgroup targets members-only); 3 reporters auto-hide until dismissed. Hidden posts/comments show only to author; hidden playgroup names read "Playgroup" and stop links; hidden/banned decks and profiles return `404` to non-owner/non-admins and leave lists/links.
+- Suspended accounts stay read-only except exit/safety controls (`stillWritable` in `app.ts`: export, delete, sign out, revocations, blocks, leaving playgroups, mark read, comment cleanup, privatizing decks).
+- Bans revoke sessions, tokens and grants, reject paired-server auth, and digest email + all provider accounts on the user to block sign-in/re-registration; suspend never lifts a ban; admins cannot be suspended/banned. Appeals go to operator contact email.
 
 ### 19.7 Views
 
-Deck views count unique non-owner viewers per deck per day, never known crawlers or link-preview bots; raw IP addresses are never stored.
-
-- A view is a `GET` of `/api/public/decks/:slug` (Public or Unlisted); exports and agent reads are not views.
-- Every viewer is stored only as an HMAC, under the UTC day's salt, of their user id or, signed out, their IP bucket alone. The salt lives in server memory and is never written, so a restart mid-day can count a viewer twice.
-- Shown counts and Most viewed cover the last 30 UTC days; older rows are deleted when the salt rotates.
+Count unique non-owner, non-bot `GET /api/public/decks/:slug` (Public/Unlisted only) per UTC day via in-memory daily-salted HMAC of user ID or IP bucket (never raw IP; restarts may double-count). Retain 30 UTC days; prune on salt rotation.
 
 ### 19.8 Deletion
 
-Deleting an account deletes its comments and playgroup posts and hands its playgroups over (§18.8); a comment others replied to leaves a user-0 "deleted account" placeholder.
+Removes comments and posts and hands over playgroups (§18.8); replied-to comments leave a user-0 placeholder.

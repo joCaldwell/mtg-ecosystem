@@ -2,7 +2,4 @@
 
 Kind: Agent rules.
 
-Read [game-engine-rework.md](../../docs/game-engine-rework.md), [game-engine-architecture.md](../../docs/game-engine-architecture.md) and [game-engine-development.md](../../docs/game-engine-development.md) before editing.
-
-- Never change an expected rules outcome without source and Comprehensive Rules review.
-- Preserve [runtime invariants](../../docs/game-engine-architecture.md#runtime-invariants), [capacity faults](../../docs/game-engine-architecture.md#capacity-faults) and [work rules](../../docs/game-engine-rework.md#work-rules).
+Before editing, read and preserve the [architecture](../../docs/game-engine-architecture.md) and [development rules](../../docs/game-engine-development.md).
