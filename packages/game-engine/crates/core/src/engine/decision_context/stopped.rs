@@ -6,7 +6,7 @@ use crate::engine::{
     Action, Candidate, Decision, DecisionSource, DecisionSourceKind, EffectKey, ObjectHandle,
     ObjectId, PlayerId, RulesTxn, StackId, Viewer, Zone, casting, copiable_identity::Gained,
 };
-use mtg_contracts::kir::PlayerAction;
+use mtg_contracts::kir::{ActivationBan, PlayerAction};
 use mtg_contracts::{ActivatedAbility, CardFace, CastZone, Characteristics, FunctioningZone};
 use mtg_view::StoppedCasts;
 
@@ -32,7 +32,7 @@ pub(super) fn rows(
     let mut rows = vec![];
     let restrictor = txn.stack_restrictor()?;
     let bans = txn.player_bans(viewer)?;
-    let sources = match restrictor.is_some() || !bans.is_empty() {
+    let sources = match restrictor.is_some() || !bans.is_empty() || txn.may_ban_objects() {
         true => ability_sources(txn, viewer)?,
         false => vec![],
     };
@@ -40,6 +40,7 @@ pub(super) fn rows(
         rows.push(StoppedCasts {
             cards: held.iter().map(|card| card.handle.clone()).collect(),
             abilities: sources.iter().map(|(handle, _)| handle.clone()).collect(),
+            permanents: false,
             by: txn.stack_description(viewer, entry),
             text: "Split second: only mana abilities can be used".into(),
         });
@@ -60,26 +61,67 @@ pub(super) fn rows(
                 }
             }
         }
-        let by = source(txn, viewer, effect);
-        rows.push(StoppedCasts {
-            cards: stopped(&held, |(names, spell)| {
+        rows.push(made_by(
+            source(txn, viewer, effect),
+            stopped(&held, |(names, spell)| {
                 txn.forbids_cast(viewer, action, names, spell)
             })?,
             abilities,
-            text: by
-                .as_ref()
-                .map_or_else(|| "An effect forbids this".into(), |by| by.text.clone()),
-            by,
+        ));
+    }
+    // CR 602.5: the rules about the permanents themselves.
+    let mut banned: Vec<(EffectKey, Vec<ObjectHandle>)> = vec![];
+    let mana = match txn.may_ban_objects() {
+        true => mana_sources(txn, viewer, &sources)?,
+        false => vec![],
+    };
+    let only_mana = mana.iter().map(|source| (source, true));
+    for ((handle, id), only_mana) in sources.iter().map(|s| (s, false)).chain(only_mana) {
+        for (effect, ban) in txn.object_activation_bans(*id)? {
+            if only_mana && ban != ActivationBan::All {
+                continue;
+            }
+            let made = maker(txn, &effect);
+            match (banned.iter_mut()).find(|(other, _)| maker(txn, other) == made) {
+                Some((_, abilities)) if abilities.contains(handle) => {}
+                Some((_, abilities)) => abilities.push(handle.clone()),
+                None => banned.push((effect, vec![handle.clone()])),
+            }
+        }
+    }
+    for (effect, mut abilities) in banned {
+        abilities.sort();
+        rows.push(StoppedCasts {
+            permanents: true,
+            ..made_by(source(txn, viewer, &effect), vec![], abilities)
         });
     }
     rows.push(StoppedCasts {
         cards: stopped(&held, |(_, spell)| txn.lacks_legend(viewer, spell))?,
         abilities: vec![],
+        permanents: false,
         by: None,
         text: "Needs a legendary creature or planeswalker you control".into(),
     });
     rows.retain(|row| !row.abilities.is_empty() || !row.cards.is_empty());
     Ok(rows)
+}
+
+/// The row of the rule `by` makes, in its words.
+fn made_by(
+    by: Option<DecisionSource>,
+    cards: Vec<ObjectHandle>,
+    abilities: Vec<ObjectHandle>,
+) -> StoppedCasts {
+    StoppedCasts {
+        cards,
+        abilities,
+        permanents: false,
+        text: by
+            .as_ref()
+            .map_or_else(|| "An effect forbids this".into(), |by| by.text.clone()),
+        by,
+    }
 }
 
 /// The viewer's permanents, and their cards in hand and graveyard, with an
@@ -114,6 +156,30 @@ fn ability_sources(
         }
     }
     // The map's order is internal.
+    sources.sort();
+    Ok(sources)
+}
+
+/// The viewer's other permanents, with only mana abilities.
+fn mana_sources(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    listed: &[(ObjectHandle, ObjectId)],
+) -> Result<Vec<(ObjectHandle, ObjectId)>, String> {
+    let mut sources = vec![];
+    for object in txn.state.rules.objects.values() {
+        let id = object.id;
+        if object.zone == Zone::Battlefield
+            && object.controller == viewer
+            && object.phased_out.is_none()
+            && !listed.iter().any(|(_, other)| *other == id)
+            // CR 305.6: a land's types give it mana abilities too.
+            && (!txn.current_mana_abilities(id)?.is_empty()
+                || !txn.intrinsic_mana_colors(id)?.is_empty())
+        {
+            sources.push((txn.handle_for(viewer, id)?, id));
+        }
+    }
     sources.sort();
     Ok(sources)
 }

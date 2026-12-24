@@ -66,7 +66,7 @@
 /* Cards: no ring but the gold one a selected card wears. A card the
    decision may not take dims until it is pointed at; it inspects. */
 .list [data-play-card] { --game-ring: transparent; transition: transform .16s, box-shadow .16s; }
-.list [data-play-card]::after { content: none !important; }
+.list [data-play-card]:not([data-dark])::after { content: none !important; }
 .list [data-play-card]:hover { transform: translateY(-3px); box-shadow: 0 0 0 1px #efdcbe; }
 .list [data-play-card]:focus-visible { --game-ring: var(--game-text); }
 .list [data-play-card]:is([data-selected], [data-candidate='picked']) { --game-ring: #ffc857; --game-ring-w: 2px; outline-offset: 2px; box-shadow: 0 3px 10px rgb(0 0 0 / .5); transform: none; }

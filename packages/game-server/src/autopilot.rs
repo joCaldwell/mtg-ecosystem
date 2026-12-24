@@ -3,8 +3,8 @@
 //! the client's plan or core's payment advice (auto-pay), and the passes and
 //! empty combat declarations its priority stops, yields and Always pass
 //! rules make. This is the only place that decides them; the client sends
-//! the settings and draws `PilotStatus`. Never a pass while the seat has
-//! mana in its pool unless the seat asks (`answer`). Volatile host memory: a
+//! the settings and draws `PilotStatus`. Never a pass that loses mana the
+//! seat could still use unless the seat asks (`answer`). Volatile host memory: a
 //! restarted worker forgets it and reports no status until the client sends
 //! the stops again. Every answer goes through the seat's own validated
 //! command path.
@@ -17,7 +17,7 @@ use mtg_contracts::{Color, HybridOutcome, HybridPayment};
 use mtg_core::mana_advice::{PaymentAdvice, payment_advice, surely_made};
 use mtg_core::{
     Action, ActivatedAbilityIdentity, Answer, BorrowedPosition, Candidate, Decision, DecisionToken,
-    GrantedAbilityId, ManaHint, ManaRun, ObjectHandle, Observation, PayAnswer, PayStep,
+    Flag, GrantedAbilityId, ManaHint, ManaRun, ObjectHandle, Observation, PayAnswer, PayStep,
     PaymentAnchor, PermittedView, PlayerId, Reason, Shape, Staging, TapPick, TurnStep, Viewer,
     VisibleEffectKind, VisibleStackEntry, VisibleStackTarget, VisibleTriggerAbility,
 };
@@ -165,8 +165,11 @@ impl Autopilot {
             let why = PilotWhy::Announce { only };
             return Some((answer, Some(logged(observation, why))));
         }
+        if let Some(answer) = decline(self.stops.as_ref()?, decision) {
+            return Some((answer, Some(logged(observation, PilotWhy::Unpaid))));
+        }
         let why = match self.judge(observation, decision)? {
-            Verdict::Pass { why, floating } if asked || !floating => why,
+            Verdict::Pass { why } if asked || !self.floating(observation, decision) => why,
             // A yield taken at a forced stop passes that decision.
             Verdict::Stop { .. } if asked => {
                 let taken = (self.stops.as_ref()?)
@@ -196,6 +199,17 @@ impl Autopilot {
             decision,
         )
     }
+    /// Whether passing loses mana the seat could still use: the step ends with
+    /// it, and something offered is more than `only_pass_offered`. The one rule.
+    fn floating(&self, observation: &Observation, decision: &Decision<Viewer>) -> bool {
+        let view = &observation.view;
+        let mutes = self.stops.as_ref().map_or(&[][..], |stops| &stops.mutes);
+        let mut players = view.players.iter();
+        matches!(decision.reason, Reason::Priority)
+            && (players.find(|player| player.player == view.viewer))
+                .is_some_and(|player| player.mana.iter().any(|mana| mana.emptying))
+            && !only_pass_offered(decision, view, mutes)
+    }
     /// Drops the yields whose condition ended in this view, so none
     /// revives at a later decision, and resumes paused ones whose
     /// targeting items left.
@@ -214,6 +228,8 @@ impl Autopilot {
                 attack == other
             }
             (PilotWhy::Declare { .. }, _) | (_, PilotWhy::Declare { .. }) => false,
+            // A trigger passed, then not paid for, is no second refusal.
+            (PilotWhy::Unpaid, why) | (why, PilotWhy::Unpaid) if *why != PilotWhy::Unpaid => false,
             _ => a.object == b.object && (a.object.is_some() || a.step == b.step),
         };
         self.passed.retain(|p| p.turn == pass.turn);
@@ -239,6 +255,7 @@ impl Autopilot {
             Some(PilotVerdict {
                 token: decision.id.clone(),
                 verdict: self.judge(observation, decision)?,
+                floating: self.floating(observation, decision),
             })
         });
         let stops = self.stops.as_mut()?;
@@ -575,16 +592,6 @@ pub fn plan(
     Some(Paying::new(anchor, plan, taps, mana, observation))
 }
 
-/// Mana the seat would lose as this step ends, as the view states it: the
-/// host passes priority over it only when asked. The one pool notion.
-fn floating(observation: &Observation) -> bool {
-    let view = &observation.view;
-    view.players
-        .iter()
-        .find(|player| player.player == view.viewer)
-        .is_some_and(|player| player.mana.iter().any(|mana| mana.emptying))
-}
-
 /// The pass of a one-choice priority pick.
 #[doc(hidden)]
 pub fn offered_pass(decision: &Decision<Viewer>) -> Option<Answer> {
@@ -644,10 +651,7 @@ fn verdict(
         Reason::Priority => {
             offered_pass(decision)?;
             Some(match priority(stops, paused, view, &items, decision) {
-                Ok(why) => Verdict::Pass {
-                    why,
-                    floating: floating(observation),
-                },
+                Ok(why) => Verdict::Pass { why },
                 Err(why) => Verdict::Stop { why },
             })
         }
@@ -656,7 +660,6 @@ fn verdict(
                 why: declare(stops, decision)?,
                 attack: matches!(decision.reason, Reason::Attackers),
             },
-            floating: false,
         }),
         _ => None,
     }
@@ -905,6 +908,32 @@ fn announce(stops: &PassStops, decision: &Decision<Viewer>) -> Option<Answer> {
     (!stops.full && matches!(decision.reason, Reason::ManaCostChoices)).then(|| Answer::Pick {
         picks: vec![vec![*i]],
     })
+}
+
+/// CR 118.12: outside Full control, the refusal of an optional payment core
+/// marks as one the seat has no mana for, only where that is all it is asked.
+fn decline(stops: &PassStops, decision: &Decision<Viewer>) -> Option<Answer> {
+    let Shape::Pick { slots, .. } = &decision.shape else {
+        return None;
+    };
+    let ([slot], Reason::OptionalEffect, Some(ManaHint::Insufficient)) =
+        (slots.as_slice(), &decision.reason, &decision.mana_hint)
+    else {
+        return None;
+    };
+    let refusal = slot.allowed.iter().copied().find(|&index| {
+        matches!(
+            decision.candidates.get(index as usize),
+            Some(Candidate::Flag {
+                flag: Flag::Decline
+            })
+        )
+    })?;
+    let answer = Answer::Pick {
+        picks: vec![vec![refusal]],
+    };
+    let alone = !stops.full && !decision.cancel && !decision.back;
+    (alone && decision.check(&answer).is_ok()).then_some(answer)
 }
 
 /// An empty attack or block declaration, only where declaring none is

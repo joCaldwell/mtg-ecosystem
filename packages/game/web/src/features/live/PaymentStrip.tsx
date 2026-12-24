@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { decodeHandles, PlayArrow, PlayManaChips, PlayManaReserve, PlayManaSymbol, PlayManaText, spokenMana, usePlay, type PlayCard, TableAction, TableActions, type PlayManaPool } from '@multiverse/game-ui';
 import { anyManaText, hybridToken, type PayShape } from '../../decisions/payment.ts';
-import { costSymbols, costText, partKey } from '../../mana/cost.ts';
+import { costSymbols, costText, partKey, partSymbol } from '../../mana/cost.ts';
 import { partWords } from '../../presentation/live-mana.ts';
 import type { View } from '../../presentation/live-printings.ts';
 import type { LivePayment, PayStep } from './use-live-payment.ts';
@@ -11,6 +11,8 @@ interface CostProps {
   shape: PayShape;
   payment: Pick<LivePayment, 'symbols' | 'links' | 'handed' | 'reserveMana' | 'takeReserve'>;
   pool: PlayManaPool | undefined;
+  /** What the cost still takes once its mana is paid, in core's words: "Sacrifice an artifact". */
+  then?: string | null | undefined;
 }
 
 /** Pointing at a symbol lights the cards and reserve mana that pay it;
@@ -72,7 +74,7 @@ function StepCost({ step: { name, cost, makes }, root }: { step: PayStep; root: 
 /** The cost as the player pays it: only the symbols still owed, the one paid
  * next ringed, and each a button that makes it the next. The reserve follows.
  * A source that waits for its own cost asks for that here instead. */
-function PaymentCost({ shape, payment, pool, spell, base, printed, tax = 0n, changes = [] }: CostProps & {
+function PaymentCost({ shape, payment, pool, then, spell, base, printed, tax = 0n, changes = [] }: CostProps & {
   spell?: View['stack'][number] | undefined;
   base?: View['objects'][number]['characteristics'] | undefined;
   printed?: string | null | undefined;
@@ -97,18 +99,22 @@ function PaymentCost({ shape, payment, pool, spell, base, printed, tax = 0n, cha
   ] : []);
   // The whole cost, taps' share (CR 702.51a, 702.126a) included. Tax is already in its generic amount.
   const generic = BigInt(total.generic) + BigInt(tapped.filter(({ pay }) => pay?.symbol === 'generic').length);
-  const colored = costSymbols(total).filter(({ part }) => part !== 'generic').length + tapped.filter(({ pay }) => pay && pay.symbol !== 'generic').length;
+  const colors = [...costSymbols(total).filter(({ part }) => part !== 'generic').map(({ symbol }) => symbol),
+    ...tapped.flatMap(({ pay }) => pay && pay.symbol !== 'generic' ? [partSymbol(pay.symbol, '1')] : [])], colored = colors.length;
   // A chosen alternative cost (evoke) is the route itself.
   const hasChosenCosts = !!spell?.declared?.some(({ instead }) => !instead);
   const reasons = tax > 0n ? [...changes, `+${tax} tax`] : changes;
   // The last reasons in words alone run on into the arrow, as one text.
   const words = reasons.findLastIndex((text) => text.includes('{')) + 1;
-  const showPrinted = symbols.length > 0 && (!!spell?.hybrid_colors?.length || !route && !!base?.mana_cost_x || reasons.length > 0 || hasChosenCosts);
+  // Nothing changed the price: one price, no arrow.
+  const same = !reasons.length && [...symbols].sort().join() === [...generic > 0n || !colored ? [String(generic)] : [], ...colors].sort().join();
+  const showPrinted = symbols.length > 0 && !same && (!!spell?.hybrid_colors?.length || !route && !!base?.mana_cost_x || reasons.length > 0 || hasChosenCosts);
   const shown = paid ? [] : costSymbols(left);
   const owes = spokenMana(costText(left));
   // Spoken, never the braces: "3 generic, black, −2 generic from Price of Fame, 1 generic, black".
+  const after = then && `then ${then[0]!.toLowerCase()}${then.slice(1)}`;
   const description = spokenMana([showPrinted && symbols.map(s => `{${s}}`).join(''), ...reasons, costText(total), anyKind,
-    life && `${life} life`, status ?? `${owes} remaining`].filter(Boolean).join(', '));
+    life && `${life} life`, after, status ?? `${owes} remaining`].filter(Boolean).join(', '));
   return <>
     <span className={styles.cost} ref={lit.root} role="group" aria-label={description}>
       {showPrinted && symbols.map((symbol, i) => <PlayManaSymbol key={i} symbol={symbol} />)}
@@ -130,6 +136,7 @@ function PaymentCost({ shape, payment, pool, spell, base, printed, tax = 0n, cha
       </span>
       {life && <span className={styles.life}>· {life} life</span>}
       {anyKind && <span className={styles.note}><PlayManaText text={anyKind} /></span>}
+      {after && <span className={styles.note}><PlayManaText text={after} /></span>}
     </span>
     <span role="status" className={styles.hidden}>{byHand && (paid ? 'Paid' : status !== 'checking' && `${owes} left to pay`)}</span>
     {reserve}

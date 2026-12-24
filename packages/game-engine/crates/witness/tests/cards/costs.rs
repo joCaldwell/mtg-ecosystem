@@ -378,7 +378,10 @@ fn x_hybrid_sacrifice_cycling_flashback_delve_and_convoke() {
         &[BONE_SPLINTERS],
         "empty; 0H Bone Splinters; 0B Swamp; 0B Grizzly Bears; 1B Colossal Dreadmaw",
     );
-    exec(&mut g, "cast 0; t 3; pay 1");
+    exec(
+        &mut g,
+        "cast 0; t 3; req; chk then 0=Sacrifice a creature; pay 1",
+    );
     assert_eq!(
         g.expect_decision(0, Reason::SacrificeCost).candidates,
         vec![Candidate::Object { object: g.obj(2) }]

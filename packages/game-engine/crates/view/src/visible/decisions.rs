@@ -297,6 +297,10 @@ pub struct DecisionContext {
     pub fate: Option<VisiblePickFate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancel: Option<String>,
+    /// CR 601.2h, 602.2b: while the mana of a spell or ability is paid, the rest
+    /// of its cost that takes objects not chosen yet: "Sacrifice a creature".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub then: Option<String>,
     /// Only for producing mana during an attack or block declaration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub production: Option<DeclarationProduction>,
@@ -334,9 +338,13 @@ pub struct StoppedCasts {
     /// rules forbid is in each row.
     pub cards: Vec<ObjectHandle>,
     /// This seat's permanents, and its cards in hand and graveyard, whose
-    /// activated abilities it forbids, except mana abilities.
+    /// activated abilities it forbids. Those with only mana abilities are
+    /// listed where `permanents` holds and it forbids these too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub abilities: Vec<ObjectHandle>,
+    /// CR 602.5: the rule is about the permanents, not about this seat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub permanents: bool,
     /// The spell or permanent whose rule it is, or the source of the effect;
     /// absent when a rule of the game forbids it.
     #[serde(default, skip_serializing_if = "Option::is_none")]

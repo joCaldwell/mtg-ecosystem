@@ -74,6 +74,7 @@ function passEntry(pass: PilotPass, index: number, names: PassNames): PassEntry 
   }
   if (why.kind === 'own') return { ...base, name, sub: 'Yours' };
   if (why.kind === 'announce') return { ...base, name, sub: why.only ? 'Only payable cost' : 'Any colors will do' };
+  if (why.kind === 'unpaid') return { ...base, name, sub: 'Not paid: not enough mana' };
   const sub = why.kind === 'step' ? 'No stop' : why.kind === 'idle' ? 'Nothing to play' : 'No attack on you';
   return { ...base, name, sub, ...(why.kind === 'step' ? { stop: { side: pass.own ? 'own' : 'others', step: pass.step as StopStep } } : {}) };
 }
@@ -252,7 +253,7 @@ export function useLiveBar({
   const last = turnLog.at(-1);
   const latestPass = shownPasses.at(-1);
   const feedback = last && latestPass && !(notice && stopAfter) && !warning && latestPass.why.kind !== 'declare'
-    ? latestPass.object ? `Let ${last.name} resolve` : `Passed through ${stepName(latestPass.step)}`
+    ? latestPass.why.kind === 'unpaid' ? `${latestPass.object ? last.name : 'Cost'} not paid: not enough mana` : latestPass.object ? `Let ${last.name} resolve` : `Passed through ${stepName(latestPass.step)}`
     : null;
   const passed: LivePassed | null = yields.length || last ? {
     total: turnLog.reduce((n, e) => n + e.times, 0),

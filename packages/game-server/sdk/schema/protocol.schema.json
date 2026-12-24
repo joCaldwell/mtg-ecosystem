@@ -5309,6 +5309,13 @@
             "null"
           ]
         },
+        "then": {
+          "description": "CR 601.2h, 602.2b: while the mana of a spell or ability is paid, the rest\nof its cost that takes objects not chosen yet: \"Sacrifice a creature\".",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "waiting": {
           "description": "CR 603.3b: on a triggered ability's question, how many more triggers of\nthe same ability under the same controller still follow it.",
           "format": "uint32",
@@ -9505,6 +9512,10 @@
     "PilotVerdict": {
       "additionalProperties": false,
       "properties": {
+        "floating": {
+          "description": "The seat would lose mana as this step ends that something offered now\ncould still use: a client asks before it passes.",
+          "type": "boolean"
+        },
         "token": {
           "type": "string"
         },
@@ -9519,7 +9530,7 @@
       "type": "object"
     },
     "PilotWhy": {
-      "description": "Why the host answers: a yield, a rule, the seat's own object under the\nOthers stack rule, no stop at the step, the stop's condition unmet,\nnothing but mana offered, an empty declaration, or the cost outcome core\nnames (`ManaHint::CostOutcomes.announce`): the `only` payable one, or one\nof several that differ in nothing but color.",
+      "description": "Why the host answers: a yield, a rule, the seat's own object under the\nOthers stack rule, no stop at the step, the stop's condition unmet,\nnothing but mana offered, an empty declaration, or the cost outcome core\nnames (`ManaHint::CostOutcomes.announce`): the `only` payable one, or one\nof several that differ in nothing but color; or the refusal of an optional\npayment the seat has no mana for.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -9646,6 +9657,19 @@
           "required": [
             "kind",
             "only"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "unpaid",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
           ],
           "type": "object"
         }
@@ -12328,7 +12352,7 @@
       "description": "CR 101.2, 205.4e, 601.3, 602.5, 702.61a: one rule that forbids casting or\nactivating.",
       "properties": {
         "abilities": {
-          "description": "This seat's permanents, and its cards in hand and graveyard, whose\nactivated abilities it forbids, except mana abilities.",
+          "description": "This seat's permanents, and its cards in hand and graveyard, whose\nactivated abilities it forbids. Those with only mana abilities are\nlisted where `permanents` holds and it forbids these too.",
           "items": {
             "type": "string"
           },
@@ -12351,6 +12375,10 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "permanents": {
+          "description": "CR 602.5: the rule is about the permanents, not about this seat.",
+          "type": "boolean"
         },
         "text": {
           "type": "string"
@@ -13223,14 +13251,11 @@
       ]
     },
     "Verdict": {
-      "description": "`pass`: the host answers it (`why`), or held back because the decision\nwas open when the stops arrived or mana is `floating` in the seat's pool.",
+      "description": "`pass`: the host answers it (`why`), or held back because the decision\nwas open when the stops arrived or mana is `PilotVerdict.floating`.",
       "oneOf": [
         {
           "additionalProperties": false,
           "properties": {
-            "floating": {
-              "type": "boolean"
-            },
             "verdict": {
               "const": "pass",
               "type": "string"
@@ -13241,8 +13266,7 @@
           },
           "required": [
             "verdict",
-            "why",
-            "floating"
+            "why"
           ],
           "type": "object"
         },
