@@ -4,7 +4,9 @@ use super::{
     PROMPT_LIMIT, PickRoute, Prompt, both, counted, kind_name, menu, nouns, offers, replacement,
     title,
 };
-use crate::engine::decision_context::player_name;
+use crate::engine::decision_context::{
+    identified_candidate_object, object_candidate_text, player_name,
+};
 use crate::engine::{
     Candidate, Decision, DecisionContext, ObjectId, OrderDirection, PlayerId, Reason, RulesTxn,
     Shape, Slot, Space, Viewer, VisiblePickFate, Zone,
@@ -187,6 +189,34 @@ fn sole_action(mut node: &Node) -> Option<&Verb> {
         node = only;
     }
     node.verb()
+}
+
+/// "Attach Rancor to": a choice whose one action attaches a card this viewer
+/// may name to what is chosen, in place or as it enters (CR 301.5e, 303.4i).
+fn attached(txn: &RulesTxn, viewer: PlayerId, node: &Node) -> Option<String> {
+    let Node::Choose { var, body, .. } = node else {
+        return None;
+    };
+    let what = match sole_action(body)? {
+        Verb::Move {
+            what: SetExpr::One { object },
+            to:
+                Destination::Battlefield {
+                    attached: Some(host),
+                    ..
+                },
+        } if moves_chosen(host, *var) => object,
+        Verb::Attach {
+            what,
+            to: Ref::BoundVar { id },
+        } if id == var => what,
+        _ => return None,
+    };
+    let id = txn.active_kernel_task()?.named_object(txn, what)?;
+    identified_candidate_object(txn, viewer, id)?;
+    let handle = txn.handle_for(viewer, id).ok()?;
+    let name = object_candidate_text(txn, viewer, &handle, false);
+    Some(format!("Attach {name} to")).filter(|words| words.chars().count() <= PROMPT_LIMIT)
 }
 
 /// CR 608.2c-d: what a choice's own action does to exactly the chosen
@@ -457,6 +487,7 @@ fn chosen_kinds(node: Option<&Node>, min: u32, max: u32, fits: impl Fn(&str) -> 
 /// What ties the cards of a search that asks for them one at a time.
 fn found_so_far(
     txn: &RulesTxn,
+    player: PlayerId,
     group: Option<&SearchGroup>,
     so_far: Option<(&[ObjectId], u32)>,
 ) -> Option<String> {
@@ -473,7 +504,20 @@ fn found_so_far(
             })
         }
         SearchGroup::SharedLandType => Some("Sharing a land type".into()),
-        SearchGroup::Separate { .. } => None,
+        SearchGroup::Separate { slots } => {
+            let found = so_far?.0;
+            let open = (0..slots.len()).filter(|&open| {
+                // Every card found has a slot of its own without this one.
+                let mut others = slots.clone();
+                others.remove(open);
+                let others = SearchGroup::Separate { slots: others };
+                (txn.search_group_matches(player, &others, found)).unwrap_or_default()
+            });
+            let words = open
+                .map(|open| Some(nouns::object_noun(&slots[open], "card")?.one(false)))
+                .collect::<Option<Vec<_>>>()?;
+            (!words.is_empty()).then(|| format!("Still to find: {}", words.join(", ")))
+        }
     }
 }
 
@@ -604,7 +648,7 @@ fn describe_library(
                 let detail = types
                     .filter(|_| n != 1 && !typed)
                     .or(long.map(|(_, label)| label));
-                let tied = found_so_far(txn, search.group.as_ref(), so_far);
+                let tied = found_so_far(txn, d.player, search.group.as_ref(), so_far);
                 ctx.detail = match printed {
                     Some(printed) => both(tied, Some(printed)),
                     None => both(both(detail, tied), caption.map(Into::into)),
@@ -712,8 +756,12 @@ fn describe_selection(
         }
         ResolveObjectChoice | ResolveEntityChoice | ResolveCardChoice | ChooseInspected
         | SeparatePiles => {
-            let (prompt, action, none) =
+            let (mut prompt, mut action, mut none) =
                 offers::selection(node, matches!(d.reason, ChooseInspected | SeparatePiles), n);
+            let attach = node.and_then(|node| attached(txn, viewer, node));
+            if let Some(asked) = &attach {
+                (prompt, action, none) = (asked, "Attach to", "Skip attachment");
+            }
             if let Some(to) = caption {
                 ctx.detail = Some(to.into());
             }

@@ -674,6 +674,10 @@ pub(super) fn provenance(
         (Frame::ResolutionPayment { frame, .. } | Frame::ResolutionChoice { frame, .. }, _) => {
             txn.entry(frame.stack_id).ok()?
         }
+        // CR 903.9b: the resolving spell or ability moves the commander.
+        (Frame::ReplacementOrder { .. }, Reason::CommanderReturn { .. }) => {
+            txn.entry(txn.kernel_root().ok()?.stack_id).ok()?
+        }
         // CR 601.2h, 602.2b: a choice made while paying a chosen-object cost
         // belongs to the spell or ability being cast or activated.
         (Frame::ChosenObjectCost { cast, .. }, _) => txn.entry(cast.stack_id).ok()?,
