@@ -36,11 +36,10 @@
   grid-area: hand;
   position: absolute;
   inset-inline-end: 0;
-  inset-block: 0;
+  /* Its foot stays where two rows of slots lie centred, so lines grow it upward. */
+  inset-block-end: var(--game-shelf-below, calc(50% - 2.21875rem));
   /* Two digits a slot; more widen it. */
   min-inline-size: 9.375rem;
-  block-size: fit-content;
-  margin-block: auto var(--game-shelf-below, auto);
   z-index: 2;
 }
 .pool {
@@ -80,8 +79,14 @@
 button.slot { cursor: pointer; }
 button.slot:hover, button.slot:focus-visible { background: rgb(255 255 255 / .08); }
 .slot[data-zero] > * { opacity: .3; }
-/* Restricted mana: a small mark on the symbol's shoulder. */
-.slot[data-restricted]::after, .chip[data-restricted]::after {
+/* What sets some of the mana apart, a line each; the rest while pointed at. */
+.kinds { --game-mana-size: .9375rem; display: grid; gap: .3125rem; margin: 0; padding: .125rem .125rem 0; color: var(--game-soft); font-size: var(--game-text-small); line-height: 1.25; list-style: none; }
+.kinds > li { display: flex; gap: .375rem; }
+.pool:hover .more, .pool:not(:hover) [data-rest] { display: none; }
+.more { padding-inline-start: 1.3125rem; color: var(--game-muted); }
+
+/* Restricted mana on another player's chip: a small mark on the symbol's shoulder. */
+.chip[data-restricted]::after {
   content: '';
   position: absolute;
   inset-block-start: .125rem;
@@ -91,7 +96,6 @@ button.slot:hover, button.slot:focus-visible { background: rgb(255 255 255 / .08
   border-radius: 50%;
   background: var(--game-warn);
 }
-.slot[data-restricted] { cursor: help; }
 
 /* Another player's pool on their chip: only what they hold. */
 .chips { display: inline-flex; flex: none; align-items: center; gap: .375rem; }
@@ -111,7 +115,7 @@ button.slot:hover, button.slot:focus-visible { background: rgb(255 255 255 / .08
 .reserve:focus-visible { outline: 2px solid var(--game-text); }
 .reserve[aria-disabled] { cursor: default; }
 .reserve[data-zero] > * { opacity: .3; }
-.reserve[data-restricted]::after { inset-block-start: .1875rem; inset-inline-start: calc(var(--game-mana-size) + .0625rem); }
+.word { --game-mana-size: 1em; margin-inline-start: .125rem; color: var(--game-soft); font-size: var(--game-text-body); white-space: nowrap; }
 
 .symbol:not([data-loaded])::after {
   content: attr(data-color);

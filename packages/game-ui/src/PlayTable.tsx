@@ -13,6 +13,7 @@ import { PlaySeatView } from './PlaySeat.tsx';
 import { PlayHorizon } from './PlayHorizon.tsx';
 import { PlayBlockLines } from './PlayBlockLines.tsx';
 import { PlayStackArrows, type PlayStackDot, type PlayStackOrder } from './PlayStack.tsx';
+import { FIT } from './play-fit.ts';
 import { PlayAnswer } from './PlayAnswer.tsx';
 import { PlayStackButton, type StackPeek } from './PlayStackButton.tsx';
 import { PlayManaPoolView } from './PlayMana.tsx';
@@ -26,6 +27,8 @@ import { menuTitle, useTableControls, useTableEffects, useTableHover } from './u
 import surface from './surface.module.css';
 import styles from './PlayTable.module.css';
 
+/** The mana pool's most width, in px, with lines of words under it. */
+const POOL_MOST = 208;
 const NO_BLOCKS: readonly PlayBlock[] = [];
 
 export interface PlayTableProps {
@@ -184,6 +187,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const look = useContext(TableLookContext);
   const board = shownSeat?.seat, zones = board?.zones ?? model.player.zones, piles = board?.piles ?? model.piles;
   const railRef = useRef<HTMLElement>(null);
+  // The pool's lines take the room the hand, centred in the field's column, leaves beside it.
+  const poolRoom = fit && box ? { maxInlineSize: Math.round(Math.max(FIT.rail, Math.min(POOL_MOST, FIT.rail
+    + (box.width - 3 * FIT.pad - FIT.rail - fit.hand - fit.handStep * Math.max(0, model.hand.cards.length - 1)) / 2 - FIT.handCount))) } : undefined;
   useRailNames(railRef, zones.map((zone) => [...zone.cards.map((card) => `${card.id}:${card.face.name}`), ...(zone.emblems ?? []).map((emblem) => `${emblem.name}:${emblem.text}`)].join(',')).join('|'));
   const matTone = useRef(1);
   if (board) matTone.current = board.tone ?? 1;
@@ -245,7 +251,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
             : <Board seat={board} rows={board?.battlefield ?? model.battlefield} fit={fit} />}
           {prompted && <div ref={promptRef} className={styles.prompt} data-play-prompt=""><TableVoid>{prompt}</TableVoid></div>}
           <div className={styles.handRow}>{hand}</div>
-          {model.player.pool && <PlayManaPoolView className={mana.shelf} pool={model.player.pool} label={`${model.player.name}: mana pool`}
+          {model.player.pool && <PlayManaPoolView className={mana.shelf} style={poolRoom} pool={model.player.pool} label={`${model.player.name}: mana pool`}
             onAdjust={adapter.adjustMana && ((delta) => adapter.adjustMana!(delta))} />}
         </>}
         <PlayTableRail railRef={railRef} label={`${board?.name ?? model.player.name}: command zone and piles`} board={board} zones={zones} piles={piles}

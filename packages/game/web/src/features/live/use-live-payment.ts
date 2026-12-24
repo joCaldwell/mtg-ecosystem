@@ -3,7 +3,7 @@ import { PLAY_MANA, type PlayCard, type PlayManaChoice, type PlayManaColor, type
 import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { adviceAt, announce, autoPayState, costParts, finishAnswer, hybridPick, hybridToken, loadAdvice, optionCostText, paidRows, paysPart, paymentAnchor, anchorKey, paymentSources, planEffects, productions, reservePicks, heldMana, heldPicks, samePart, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type CostPart, type PaidRow, type Pilot, type PlannedMana, type Production, type HeldMana } from '../../decisions/payment.ts';
 import type { LateSpace } from '../../decisions/late-space.ts';
-import { costSymbols, costText, partKey, partSymbol } from '../../mana/cost.ts';
+import { costSymbols, costText, manaNote, manaPool, manaWord, partKey, partSymbol } from '../../mana/cost.ts';
 import { partWords } from '../../presentation/live-mana.ts';
 import type { TableOption, TablePick } from '../../decisions/table-choice.ts';
 import type { LiveDecisionDraft } from '../../session/live-decision.ts';
@@ -20,6 +20,10 @@ const isReserve = (pick: HandPick): pick is HeldMana => 'key' in pick;
 const isFor = (pick: HandPick, id: string) => isProduction(pick) ? pick.plan.source === id : isReserve(pick) && pick.pays.use === 'source' && pick.pays.source === id;
 /** The note a question leaves when it ends a run mid-payment. */
 const PAUSED = 'Payment paused';
+/** One kind of the reserve's mana; `group` is its place in the payment's pool, if this payment may spend it. */
+type ManaKind = Pick<View['players'][number]['mana'][number], 'key' | 'color' | 'amount' | 'rule' | 'marks'> & { readonly group?: number | undefined };
+/** The rule on mana this payment makes, which core tells only that it has one. */
+const MADE = { key: 'made', label: 'Spend only on some costs', short_label: 'for some costs' };
 /** The cost symbol the player chose to pay next: its part, and which of that color's symbols. */
 export interface NextSymbol { readonly part: CostPart; readonly at: number }
 /** What the player has done to one decision's payment. */
@@ -485,11 +489,11 @@ export function useLivePayment({
   const player = view.players.find(p => p.player === view.viewer);
   const pool = shape?.pool ?? [];
   /** The reserve by kind of mana. It is untouched until the player pays by hand; then it is what core says stays. */
-  const reserveMana: (PlayReserveMana & { readonly group?: number | undefined })[] = !handed || !player ? [] : (() => {
-    const listed = pool.map(({ key, color, amount, rule }, group) => ({ key, color, amount, label: rule?.label, group: group as number | undefined }));
+  const reserveMana: (PlayReserveMana & ManaKind)[] = !handed || !player ? [] : (() => {
+    const listed = pool.map(({ key, color, amount, rule, marks }, group): ManaKind => ({ key, color, amount, rule, marks, group }));
     // What this payment can't spend is not in core's list for it.
-    for (const { key, color, amount, rule } of player.mana)
-      if (!shape || rule && !pool.some(mana => mana.color === color && mana.rule?.key === rule.key)) listed.push({ key, color, amount, label: rule?.label, group: undefined });
+    for (const { key, color, amount, rule, marks } of player.mana)
+      if (!shape || rule && !pool.some(mana => mana.color === color && mana.rule?.key === rule.key)) listed.push({ key, color, amount, rule, marks, group: undefined });
     const kinds = new Map(PLAY_MANA.flatMap(color => listed.filter(mana => mana.color === color).map(mana => [mana.key, mana] as const)));
     if (told) {
       // Restricted mana this cost can't spend is outside core's count, and stays.
@@ -498,20 +502,18 @@ export function useLivePayment({
         if (!color) continue;
         const made = from.from === 'step' ? staged.find(p => p.plan.source === from.source)?.ability : undefined;
         const key = from.from === 'pool' ? pool[from.group]!.key : made?.kinds?.[color] ?? color;
-        const kind = kinds.get(key) ?? { key, color: color as PlayManaColor, amount: '0', label: made?.restricted ? 'made by this payment' : undefined, group: undefined };
+        const kind = kinds.get(key) ?? { key, color, amount: '0', rule: made?.restricted ? MADE : undefined, marks: made?.marks, group: undefined };
         kinds.set(key, { ...kind, amount: String(BigInt(kind.amount) + BigInt(amount)) });
       }
     }
     return [...kinds.values()].map(kind => {
       const use = poolUse(kind), part = use && ready ? funding && use.funds ? 'source' : partFor(use.pays) : null;
       const pays = part === 'source' ? 'the source waiting for mana' : part && partWords(part);
-      return { ...kind, pays: pays ?? null };
+      return { ...kind, word: manaWord(kind), note: manaNote(kind, true), pays: pays ?? null };
     });
   })();
   /** The viewer's pool while they pay by hand or a run pays: the reserve's own count, so the table never shows two. */
-  const poolLeft: PlayManaPool | null = told && reserveMana.length ? {
-    mana: Object.fromEntries(PLAY_MANA.map(color => [color, String(reserveMana.reduce((n, mana) => !mana.label && mana.color === color ? n + BigInt(mana.amount) : n, 0n))])),
-    restricted: reserveMana.flatMap(({ color, amount, label }) => label && amount !== '0' ? [{ color, amount, label }] : []) } : null;
+  const poolLeft: PlayManaPool | null = told && reserveMana.length ? manaPool([...reserveMana].sort((a, b) => Number(!a.pays) - Number(!b.pays))) : null;
   function poolUse({ group }: { readonly group?: number | undefined }) {
     return group === undefined ? undefined : uses.find(({ mana }) => mana.from === 'pool' && mana.group === group);
   }

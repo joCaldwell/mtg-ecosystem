@@ -276,7 +276,7 @@ function Banner({ card, art, onError }: { card: PlayCard; art: string; onError: 
   const retry = useRetry(onError);
   return <span className={styles.banner}>
     <PlayImg key={retry.attempt} className={styles.bannerArt} src={art} alt="" decoding="async" draggable={false} onError={retry.error} />
-    <span className={styles.band}>
+    <span className={styles.band} data-stack-band="">
       {card.face.typeLine && <span className={styles.bandKind}>{card.face.typeLine}</span>}
       <b className={styles.bandName}>{stackName(card)}</b>
     </span>
@@ -484,11 +484,13 @@ function arrowMarks(root: HTMLElement, stack: HTMLElement, cards: readonly PlayC
   // A bend onto the lane stays in the gutter right of the rail.
   const floor = past !== null && rail && stack.getBoundingClientRect().left >= rail.left ? rail.right - frame.left + 2 : undefined;
   const hangs = root.contains(stack) ? null : stack.getBoundingClientRect();
+  // The top object standing open over the felt: its lines leave its own edge.
+  const open = stack.closest('[data-play-answer]')?.getBoundingClientRect();
   for (const card of cards) {
     const from = find(stack, card.id);
     if (!from) continue;
     // The button's preview hangs over the chip band: its arrows leave it under the chips.
-    const edge = (hangs ?? from).left - frame.left, row = { x: edge, y: from.top + Math.min(from.height / 2, 40) - frame.top };
+    const edge = (hangs ?? open ?? from).left - frame.left, row = { x: edge, y: from.top + Math.min(from.height / 2, 40) - frame.top };
     const start = hangs && Number.isFinite(lane) ? { x: edge, y: Math.max(row.y, lane) } : row;
     const foot = hangs ? hangs.bottom - frame.top : Infinity;
     const under = (route: Route) => start.y > foot - CORNER ? fromUnder(route, start, foot) : route;
