@@ -243,7 +243,7 @@ fn delayed_body(
         ..crate::rules::trigger_scope(&TriggerCondition::on(event.clone()))
     };
     let onto = SpellProgram::instructions(SpellTiming::Instant);
-    created_body(
+    let (program, taken) = created_body(
         &effect.effects,
         source_block,
         scope,
@@ -251,7 +251,15 @@ fn delayed_body(
         creator,
         &[],
         &onto,
-    )
+    )?;
+    // CR 115.1, 603.3d: in "Destroy target creature at end of combat" the
+    // creating ability announces the target, not the trigger.
+    if effect.targets == ast::EffectCreateDelayedTriggerTargets::EnclosingAbility
+        && !program.targets.is_empty()
+    {
+        return Err(delayed_reject("targets"));
+    }
+    Ok((program, taken))
 }
 
 /// A created trigger's own text, an ability with its own targets and names

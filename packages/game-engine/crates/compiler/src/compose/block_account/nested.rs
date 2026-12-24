@@ -277,6 +277,9 @@ impl Walker<'_> {
         {
             return Err(no("scope:nested-ability"));
         }
+        // CR 608.2c: the action "you do" names its object last ("you may
+        // sacrifice this enchantment. When you do, it deals ...").
+        let performed = sentence.map(|index| format!("/effects/{}/", index - 1));
         let mut body = self.clone();
         body.printed_block = false;
         body.player_rows
@@ -288,7 +291,8 @@ impl Walker<'_> {
             matches!(
                 named,
                 Named::TriggerRole { .. } | Named::Produced { .. } | Named::Selection
-            ) || (matches!(named, Named::Source) && at == "/trigger/what")
+            ) || (matches!(named, Named::Source)
+                && (at == "/trigger/what" || performed.as_ref().is_some_and(|p| at.starts_with(p))))
         });
         // CR 603.12, 608.2h: after "you may sacrifice [an object]",
         // the payment is the body's event, and its sacrificed

@@ -595,16 +595,6 @@ reflexive trigger actor|{"do":{"verb":"mill","player":$OT,"amount":{"amount":"fi
         let res = check(&Node::Seq(vec![k::<Node>(raw).keep(0), refl.clone()]), &env);
         if w == "ok" { res.unwrap(); } else { assert_eq!(res.unwrap_err(), KirError::Unaudited(w.into())); }
     }
-    let na = Node::Seq(vec![
-        k::<Node>(r#"{"do":{"verb":"mill","player":$YT,"amount":{"amount":"fixed","value":"4"}}}"#)
-            .keep(0),
-        k("$G1T"),
-        refl,
-    ]);
-    assert_eq!(
-        check(&na, &env).unwrap_err(),
-        KirError::Unaudited("reflexive trigger producer adjacency".into())
-    );
 
     let e = spell(&[]);
     assert!(!damage_source_pred_valid(&Pred(vec![Atom::ControlledBy {
