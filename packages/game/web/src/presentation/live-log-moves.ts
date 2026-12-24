@@ -146,7 +146,7 @@ export function pairMoves(lines: Lines, before: View, view: View, events: readon
 /** Reconciles hidden-zone counts (hands and libraries) for each seat,
  * logging draws and library-to-hand puts while inferring missing sources/destinations. */
 export function accountHidden(lines: Lines, before: View, view: View, moves: readonly Move[], departed: ReadonlySet<string>,
-  copy: (o: VisibleObject, v: View) => boolean, events: readonly VisibleTableEvent[]) {
+  copy: (o: VisibleObject, v: View) => boolean, events: readonly VisibleTableEvent[], was: ReadonlyMap<string, VisibleObject>) {
   const viewer = view.viewer;
   // A land played this turn: the active player's land count went up.
   const landDrop = (o: VisibleObject) => o.zone.zone === 'battlefield' && isType(o, 'land') && o.controller === view.active
@@ -200,6 +200,11 @@ export function accountHidden(lines: Lines, before: View, view: View, moves: rea
       }
       let intoLibrary = Math.max(0, fromLibrary + fromDraws - libraryLoss);
       for (const m of departures) if (intoLibrary > 0 && m.from!.zone.zone !== 'stack') { destination.set(m.from!, 'library'); intoLibrary--; }
+      // One that left it for a zone you see is named by where it went: it was in no view of your hand, and no move put it there.
+      const passed = arrivals.flatMap((m) => {
+        const left = events.find((e): e is Moved => e.kind === 'moved' && e.successor === m.to!.handle && e.from.zone === 'hand');
+        return left?.previous && !m.to!.face_down && !was.has(left.previous) && !events.some((e) => e.kind === 'moved' && e.successor === left.previous) ? [m.to!] : [];
+      }).slice(0, Math.max(0, drawing - toHand.length));
       const drawnAt = lines.at, crosses = new Set(draws.map((d) => lines.turn(d.at))).size > 1;
       // Core names no move for a draw, so a card it names moving was put there.
       const put = new Map(toHand.map((o) => [o, eventAt(events, (e) => e.kind === 'moved' && e.successor === o.handle)]));
@@ -212,7 +217,8 @@ export function accountHidden(lines: Lines, before: View, view: View, moves: rea
       if (crosses) { unnamed(); continue; }
       lines.at = drawnAt;
       // Draws no longer in hand (drawn, then put back or cast) still count.
-      drew(lines, viewer, drawing - Math.min(drawing, toHand.length));
+      for (const o of passed) lines.group(viewer, 'Drew', o, { drawn: true, turn: lines.latest(), what: 'drew', flat: apart });
+      drew(lines, viewer, drawing - passed.length - Math.min(drawing, toHand.length));
       continue;
     }
     // Another player's hand and library are counts. A spell or a land drop
@@ -258,7 +264,15 @@ export function accountHidden(lines: Lines, before: View, view: View, moves: rea
       lines.at = at;
       lines.group(player.player, 'Put', card, { after: [FROM_LIBRARY], turn: lines.latest(), rest: i ? 0 : Math.max(0, put - named.length), what: 'hand' });
     });
-    if (put && !named.length) lines.add(player.player, [`Put ${put === 1 ? 'a card' : `${put} cards`}${FROM_LIBRARY}`], { did: { what: 'hand', n: put } }, lines.latest());
+    if (put && !named.length) {
+      // Core moves a searched card to a hidden hand without an event. It went there before the shuffle that ends the
+      // search, and is the card revealed when as many were shown from there under the same cause and none is seen elsewhere.
+      const end = events.findLastIndex((e) => e.kind === 'shuffled' && e.player === player.player), own = (e: VisibleTableEvent) => (e.kind === 'moved' && e.from.zone === 'library' && e.from.owner === player.player) || (e.kind === 'library_placed' && e.owner === player.player);
+      const found = end < 0 || drawing || events.some(own) ? [] : events.flatMap((e, i) => (i < end && e.kind === 'revealed' && !e.looked && e.player === player.player && e.from.zone === 'library' && lines.causes[i] === lines.causes[end] ? e.cards : []));
+      if (end >= 0) lines.at = end - .5;
+      if (found.length === put) for (const oracle_id of found) lines.group(player.player, 'Put', { oracle_id, shows: 'front' }, { after: [FROM_LIBRARY], turn: lines.latest(), what: 'hand' });
+      else lines.add(player.player, [`Put ${put === 1 ? 'a card' : `${put} cards`}${FROM_LIBRARY}`], { did: { what: 'hand', n: put } }, lines.latest());
+    }
   }
   lines.at = undefined;
   return { destination, unseen, landDrop, elsewhere };
@@ -406,19 +420,19 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
     lines.group(token.controller, 'Created', token, { what: 'created' });
   }
   // One made and gone again between two views was never shown, so core's events alone say what became of it.
-  const brief = new Map<string, { readonly at: number; readonly player: number; readonly gone?: Moved; n: number }>();
-  const count = (at: number, player: number, gone?: Moved) => {
-    const key = [player, lines.part(at), gone && [gone.to.zone, !!gone.sacrificed]].join('|'), found = brief.get(key);
-    if (found) found.n++; else brief.set(key, { at, player, ...(gone ? { gone } : {}), n: 1 });
+  const brief = new Map<string, { readonly at: number; readonly player: number; readonly name: string | null; readonly gone?: Moved; n: number }>();
+  const count = (at: number, player: number, name: string | null, gone?: Moved) => {
+    const key = [player, lines.part(at), name, gone && [gone.to.zone, !!gone.sacrificed]].join('|'), found = brief.get(key);
+    if (found) found.n++; else brief.set(key, { at, player, name, ...(gone ? { gone } : {}), n: 1 });
   };
   for (const [i, e] of events.entries()) {
     if (e.kind !== 'token_created' || was.has(e.object) || now.has(e.object)) continue;
-    count(i, e.creator);
+    count(i, e.creator, e.name ?? null);
     const at = events.findIndex((m) => m.kind === 'moved' && m.previous === e.object && m.from.zone === 'battlefield');
-    if (at >= 0) count(at, e.creator, events[at] as Moved);
+    if (at >= 0) count(at, e.creator, e.name ?? null, events[at] as Moved);
   }
-  for (const { at, player, gone, n } of brief.values()) {
-    const some = n === 1 ? 'a token' : `${n} tokens`;
+  for (const { at, player, name, gone, n } of brief.values()) {
+    const some = name ? `${name}${n > 1 ? ` ×${n}` : ''}` : n === 1 ? 'a token' : `${n} tokens`;
     lines.at = at;
     if (!gone) lines.add(player, [`Created ${some}`], { did: { what: 'created', n } });
     else if (gone.sacrificed) lines.add(player, [`Sacrificed ${some}`]);

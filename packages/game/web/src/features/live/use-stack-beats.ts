@@ -111,7 +111,7 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
     let all: StackBeat[] = [...kept];
     // Only forecasts from the last displayed view were on screen. A page
     // can contain combat and several later spells affecting the same seat.
-    const forecast = new Set(trail[from]?.observation.combat_forecast?.filter(row => row.result).map(row => row.player));
+    const forecast = new Set(trail[from]?.observation.combat_forecast?.filter(row => row.result && !row.permanent).map(row => row.player));
     let combatThrough = 0;
     if (!snap) trail.slice(from + 1).forEach((step, i) => {
       const prev = trail[from + i]!, was = { view: prev.observation.view }, is = { view: step.observation.view };
@@ -121,7 +121,7 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
         ? stepBeats(step.cursor, { ...was, stack: before }, { ...is, stack: after }, step.events ?? [])
           .map((b) => played ? { ...b, lands: b.lands.filter((l) => l.kind !== 'appear' || l.previous !== played) } : b) : [];
       for (const player of forecast) {
-        const row = step.observation.combat_forecast?.find(row => row.player === player);
+        const row = step.observation.combat_forecast?.find(row => row.player === player && !row.permanent);
         if (row?.result) continue;
         const hit = beats.findIndex(beat => beat.lands.some(land => land.kind === 'life' && land.player === player));
         // A row can lack its result while damage is being dealt. Once

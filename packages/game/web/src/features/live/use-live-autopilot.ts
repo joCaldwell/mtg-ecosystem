@@ -14,6 +14,8 @@ import { useCtrlHeld } from './your-move.ts';
 
 /** How long presses on the stops pause before the host lets go of one taken away. */
 const STOPS_PAUSE_MS = 700;
+/** How long "No matching cards" stands before a search that found none is answered. */
+const FRUITLESS_MS = 1600;
 
 export interface LiveAutopilotInput {
   readonly view: View;
@@ -176,6 +178,14 @@ export function useLiveAutopilot({
   // A look that took in cards waits, though none may be taken: they are seen.
   const forced = !hostPass && !!request && request.player === view.viewer && nothingToChoose(request)
     && !(emptyLook(request) && libraryCards(view, (id) => !!cardAt(id)).length);
+  // A search that finds nothing says so for a moment before it is answered.
+  const fruitless = forced && request.reason.reason === 'search_library';
+  const [read, setRead] = useState('');
+  useEffect(() => {
+    if (!fruitless) return;
+    const timer = setTimeout(() => setRead(requestKey), FRUITLESS_MS);
+    return () => clearTimeout(timer);
+  }, [fruitless, requestKey]);
   const step = forced ? autoPassStep(requestKey, sent.current,
     { ready: command.phase === 'ready' && current && passKey === requestKey, settled: inFlight ? null : command.disposition }) : null;
   const forcing = forced && step !== 'player';
@@ -243,7 +253,7 @@ export function useLiveAutopilot({
     if (passed && asked) onPassed(asked.token);
   };
   useEffect(() => {
-    if (step !== 'send' || waiting || !asked || passKey !== requestKey || sent.current.has(passKey)) return;
+    if (step !== 'send' || (fruitless && read !== requestKey) || waiting || !asked || passKey !== requestKey || sent.current.has(passKey)) return;
     sent.current.add(passKey);
     sendingPass.current = true;
     respond(tableAnswer(asked, emptyTableDraft(asked)));
@@ -288,7 +298,7 @@ export function useLiveAutopilot({
 
   return {
     yields, setYields, ruleList, full, fullTurn, setFullTurn, unchecked, hostStops, hostKey, hostSent, resend, exchange, waiting, pushStops, settleStops, flushStops, paying,
-    pilotStatus, verdict, askState, passIndex, step, forcing, passing, skipping,
+    pilotStatus, verdict, askState, passIndex, step, forcing, fruitless, passing, skipping,
     topEntry, topId, topCard, topSource, stackIds, stackKeys, ruleName,
     warn, dialog, keepMana, emptying, clearWarn: () => setWarning(null), passNow, saveRule, removeRule, takeYield, offers, canYield,
   };

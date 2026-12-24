@@ -12,7 +12,7 @@ const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
 /** Mana as core lists it: one entry per color. */
 const mana = (amounts: Record<string, string>) => Object.entries(amounts).map(([key, amount]) => ({ key, color: key as 'G', amount }));
-async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'target' | 'replace' | 'players' | 'triggers' | 'sacrifice' | 'stay', options: { forecast?: object[]; drafted?: Record<string, object[]>; unmet?: boolean; was?: boolean; looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; doubled?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; asks?: boolean; tappers?: 'G' | 'GW'; short?: boolean | 'unplanned'; creatures?: boolean; full?: boolean; modes?: string[]; many?: number; nothing?: boolean; pairs?: boolean; reserve?: Record<string, string>; stop?: SeatResume['stop'] } = {}) {
+async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'target' | 'replace' | 'players' | 'triggers' | 'sacrifice' | 'stay', options: { forecast?: object[]; drafted?: Record<string, object[]>; unmet?: boolean; was?: boolean; looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; doubled?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; asks?: boolean; tappers?: 'G' | 'GW'; short?: boolean | 'unplanned'; creatures?: boolean; full?: boolean; modes?: string[]; many?: number; nothing?: boolean; optional?: boolean; pairs?: boolean; reserve?: Record<string, string>; stop?: SeatResume['stop'] } = {}) {
   let read = { ...structuredClone(opening.resume), ...options.stop && { lifecycle: { status: 'resource_paused' }, stop: options.stop } } as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -20,7 +20,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   const base = {player:0,token};
   const pick = {shape:'pick',slots:[{role:{role:'choice'},subject:null,allowed:[0],min:1,max:1,repeat:false}],rules:[]} satisfies Decision['shape'];
   const asked = read.state.observation.decision!;
-  const announce: Decision = {...base,reason:{reason:'announce_x'},candidates:[],shape:{shape:'number',min:'1',max:'3'}};
+  const announce: Decision = {...base,reason:{reason:'announce_x'},candidates:[],shape:{shape:'number',min:options.optional ? '0' : '1',max:'3'}};
   // The fixture's own opening hand, after one mulligan.
   const request: Decision = mode === 'opening' ? {...asked,reason:{...asked.reason,mulligans_taken:1,bottom_if_mulligan:1} as never}
     : mode === 'discard' ? {...base,reason:{reason:'resolve_card_choice'},shape:{...pick,slots:[{...pick.slots[0]!,min:0}]},candidates:[{candidate:'object',object:hand[0]!.handle}]}
@@ -375,6 +375,21 @@ test('every decision bar shows every control whole and apart', async ({ page }) 
       }), { message: `${mode} at ${width}` }).toEqual([]);
     }
   }
+});
+
+// Its label changes as the amount leaves none; the stepper stays under the pointer.
+test('an amount that opens at none says so and waits for its button, until it was touched', async ({ page }) => {
+  const { commands } = await host(page, 'number', { optional: true });
+  const bar = page.getByRole('region', { name: 'Test', exact: true }), more = bar.getByRole('button', { name: /^More/ });
+  await expect(bar.getByRole('button', { name: / none\b/ })).toBeEnabled();
+  await settled(page);
+  await page.keyboard.press('Space');
+  const before = await more.boundingBox();
+  await more.click();
+  await expect(bar.getByRole('button', { name: / none\b/ })).toHaveCount(0);
+  expect(commands).toHaveLength(0);
+  expect((await more.boundingBox())!.x).toBeCloseTo(before!.x, 0);
+  await expect(bar.getByRole('button', { name: /^Pay/ })).toHaveAttribute('aria-keyshortcuts', 'Space');
 });
 
 /** Waits for the table's entrance to finish: a retargeted transition (Firefox, as the entrance fit settles) cancels

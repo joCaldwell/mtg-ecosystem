@@ -297,30 +297,33 @@ impl<S: Space> Shape<S> {
     }
 
     /// Each bucket first takes its `min` (CR 601.2d: each divided target
-    /// receives at least one). A single source then assigns lethal in bucket
-    /// order and any excess to its defender; otherwise the rest fills buckets
-    /// in order, each up to its `max`.
-    pub fn distribution(total: Quantity, buckets: Vec<Bucket>, gates: Vec<Gate>) -> Self {
+    /// receives at least one). The rest fills buckets in order, each up to its
+    /// `lethal` amount or, without one, its `max`. What is left goes on the
+    /// last bucket the rest reached.
+    pub fn distribution(
+        total: Quantity,
+        buckets: Vec<Bucket>,
+        gates: Vec<Gate>,
+        lethal: &[Quantity],
+    ) -> Self {
         let mut default_amounts: Vec<Quantity> = buckets.iter().map(|b| b.min.clone()).collect();
         let mut remaining = total.clone();
         for amount in &default_amounts {
             remaining.subtract(amount);
         }
-        if let Some(gate) = gates.first() {
-            for (index, required) in &gate.requires {
-                let amount = required.clone().min(remaining.clone());
-                remaining.subtract(&amount);
-                default_amounts[*index as usize].add(&amount);
-            }
-            default_amounts[gate.bucket as usize].add(&remaining);
-        } else {
-            for (amount, bucket) in default_amounts.iter_mut().zip(&buckets) {
-                let mut room = bucket.max.clone();
-                room.subtract(amount);
-                let take = room.min(remaining.clone());
-                amount.add(&take);
+        let mut last = buckets.len().saturating_sub(1);
+        for (i, bucket) in buckets.iter().enumerate() {
+            let mut room = lethal.get(i).unwrap_or(&bucket.max).clone();
+            room.subtract(&default_amounts[i]);
+            let take = room.min(remaining.clone());
+            if take > Quantity::zero() {
+                default_amounts[i].add(&take);
                 remaining.subtract(&take);
+                last = i;
             }
+        }
+        if let Some(amount) = default_amounts.get_mut(last) {
+            amount.add(&remaining);
         }
         Self::Distribute {
             total,
@@ -330,24 +333,28 @@ impl<S: Space> Shape<S> {
         }
     }
 
-    /// Each group credits earlier assignments on its shared blockers.
-    pub fn combat_distribution(groups: Vec<CombatDistribution>, lethal: Vec<CombatLethal>) -> Self {
+    /// Each group credits earlier assignments on its shared blockers. What is
+    /// left goes to a trampler's defender, or else on the last blocker it
+    /// reached. `others` are the debts of blockers that no trampler has: they
+    /// guard no bucket and only the defaults read them.
+    pub fn combat_distribution(
+        groups: Vec<CombatDistribution>,
+        lethal: Vec<CombatLethal>,
+        others: &[CombatLethal],
+    ) -> Self {
         let mut amounts = vec![Quantity::zero(); groups.iter().map(|g| g.recipients.len()).sum()];
         let mut start = 0;
         for group in &groups {
             let end = start + group.recipients.len();
             let mut left = group.total.clone();
-            let mut rest = start;
-            for i in start..end {
+            // A defender is its group's last bucket.
+            let mut rest = end - 1;
+            let tramples = lethal.iter().any(|gate| gate.player_bucket == rest as u32);
+            for i in start..end - usize::from(tramples) {
                 let bucket = i as u32;
-                if lethal.iter().any(|gate| gate.player_bucket == bucket) {
-                    rest = i;
-                    continue;
-                }
                 // Gates for the same blocker share its damage buckets and debt.
-                if let Some(gate) = lethal
-                    .iter()
-                    .find(|gate| gate.damage_buckets.contains(&bucket))
+                if let Some(gate) =
+                    (lethal.iter().chain(others)).find(|gate| gate.damage_buckets.contains(&bucket))
                 {
                     let mut need = gate.owed(&amounts).expect("constructed combat buckets");
                     if gate.deathtouch_buckets.contains(&bucket) {
@@ -355,6 +362,9 @@ impl<S: Space> Shape<S> {
                     }
                     amounts[i] = left.clone().min(need);
                     left.subtract(&amounts[i]);
+                    if !tramples && amounts[i] > Quantity::zero() {
+                        rest = i;
+                    }
                 }
             }
             amounts[rest].add(&left);

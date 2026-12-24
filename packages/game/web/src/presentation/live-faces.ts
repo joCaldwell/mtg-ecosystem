@@ -3,7 +3,7 @@ import type { PlayBadge, PlayCard, PlayDoor, PlayFace } from '@multiverse/game-u
 import { protectionText } from './live-effects.ts';
 import { departedToken, isRoom, LOCKED_ROOM, printedFaces, tokenFaces, tokenPrinting, type CardImages, type Printed, type Printings, type VisibleKeyword, type VisibleObject } from './live-printings.ts';
 
-const words = (value: string) => value[0]!.toUpperCase() + value.slice(1).replaceAll('_', ' ');
+export const words = (value: string) => value[0]!.toUpperCase() + value.slice(1).replaceAll('_', ' ');
 
 /** A keyword core says a permanent lost, as a struck mark on the card. */
 export function lostKeywordMark({ text }: VisibleKeyword): PlayBadge {

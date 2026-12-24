@@ -1,5 +1,5 @@
-//! What the combat damage still to come would do to each attacked player,
-//! read from the engine's own damage steps run on a copy (CR 510).
+//! What the combat damage still to come would do to each attacked player
+//! and planeswalker, read from the engine's own damage steps run on a copy (CR 510).
 use super::*;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -36,8 +36,16 @@ struct Loss {
 /// The copy once its damage is dealt.
 struct Outcome {
     after: RulesTxn,
-    damage: [Quantity; 4],
+    damage: BTreeMap<DamageRecipient, Quantity>,
     losses: Vec<Loss>,
+    /// CR 704.5g: attacked permanents the next check removes.
+    dying: Vec<ObjectId>,
+}
+
+impl Outcome {
+    fn dealt(&self, to: DamageRecipient) -> Quantity {
+        self.damage.get(&to).cloned().unwrap_or_default()
+    }
 }
 
 fn combat_forecasts(txn: &RulesTxn) -> [Vec<CombatForecast>; 4] {
@@ -100,24 +108,34 @@ fn scratch(txn: &RulesTxn) -> RulesTxn {
 /// The rows of every seat for the attack as declared on `txn`.
 fn forecast(txn: &RulesTxn) -> [Vec<CombatForecast>; 4] {
     let rules = &txn.state.rules;
-    let attacked: Vec<_> = (rules.original_seating.iter().copied())
-        .filter(|&player| {
-            let on = crate::query::Attacked::Player(player);
-            txn.is_live(player) && rules.combat.iter().any(|a| a.attacked() == on)
-        })
-        .collect();
+    // Players in seating order, then their permanents; each with its player.
+    let mut attacked: Vec<(DamageRecipient, PlayerId)> = vec![];
+    for attack in &rules.combat {
+        let on = txn.combat_defender(attack).map(|on| (on, attack.defender));
+        attacked.extend(on.filter(|on| !attacked.contains(on)));
+    }
+    attacked.sort_by_key(|(on, player)| {
+        let seat = rules.original_seating.iter().position(|p| p == player);
+        (matches!(on, DamageRecipient::Permanent { .. }), seat)
+    });
     let Some(steps) = steps_to_come(txn).filter(|_| !attacked.is_empty()) else {
         return Default::default();
     };
     let outcome = (!dealing(txn))
-        .then(|| guarded(|| deal(txn, steps)).ok())
+        .then(|| guarded(|| deal(txn, steps, &attacked)).ok())
         .flatten();
     let undeclared = declaration_cost::undeclared_blockers(txn);
     std::array::from_fn(|seat| {
-        let hidden = hidden_commanders(txn, PlayerId(seat as u8));
-        (attacked.iter())
-            .map(|&player| CombatForecast {
+        let viewer = PlayerId(seat as u8);
+        let hidden = hidden_commanders(txn, viewer);
+        let told = |&(on, player): &(DamageRecipient, PlayerId)| {
+            let permanent = match on {
+                DamageRecipient::Player { .. } => None,
+                DamageRecipient::Permanent { object } => Some(txn.handle_for(viewer, object).ok()?),
+            };
+            Some(CombatForecast {
                 player,
+                permanent,
                 blocks: match rules.turn.step {
                     TurnStep::DeclareAttackers => false,
                     TurnStep::DeclareBlockers => {
@@ -125,11 +143,13 @@ fn forecast(txn: &RulesTxn) -> [Vec<CombatForecast>; 4] {
                     }
                     _ => true,
                 },
-                result: outcome
-                    .as_ref()
-                    .map(|outcome| row(txn, outcome, seat, player, &hidden)),
+                result: outcome.as_ref().map(|outcome| match on {
+                    DamageRecipient::Player { player } => row(txn, outcome, seat, player, &hidden),
+                    DamageRecipient::Permanent { object } => permanent_row(outcome, object),
+                }),
             })
-            .collect()
+        };
+        attacked.iter().filter_map(told).collect()
     })
 }
 
@@ -196,7 +216,7 @@ fn row(
         .collect();
     commanders.sort_by(|a, b| b.damage.cmp(&a.damage));
     CombatForecastResult {
-        damage: outcome.damage[player.0 as usize].clone(),
+        damage: outcome.dealt(DamageRecipient::Player { player }),
         life: after.players[player.0 as usize].life.clone(),
         poison_added,
         poison: poison(&outcome.after),
@@ -212,12 +232,32 @@ fn row(
     }
 }
 
+/// CR 120.3c: a planeswalker loses that much loyalty.
+fn permanent_row(outcome: &Outcome, object: ObjectId) -> CombatForecastResult {
+    let left = (outcome.after.current(object).ok())
+        .filter(|o| o.present_on_battlefield() && !outcome.dying.contains(&object))
+        .map(|o| o.counters_of(Some(&mtg_contracts::kir::CounterKind::Loyalty)));
+    CombatForecastResult {
+        damage: outcome.dealt(DamageRecipient::Permanent { object }),
+        life: left.unwrap_or_default(),
+        poison_added: Quantity::zero(),
+        poison: Quantity::zero(),
+        commanders: vec![],
+        loses: None,
+    }
+}
+
 /// Deal `steps`' damage on a copy. An error is any reason to give no numbers.
-fn deal(txn: &RulesTxn, steps: &[TurnStep]) -> Result<Outcome, String> {
+fn deal(
+    txn: &RulesTxn,
+    steps: &[TurnStep],
+    attacked: &[(DamageRecipient, PlayerId)],
+) -> Result<Outcome, String> {
     let mut outcome = Outcome {
         after: scratch(txn),
         damage: Default::default(),
         losses: vec![],
+        dying: vec![],
     };
     let copy = &mut outcome.after;
     let mut left = STEP_LIMIT;
@@ -239,30 +279,48 @@ fn deal(txn: &RulesTxn, steps: &[TurnStep]) -> Result<Outcome, String> {
         let ((), journal) = copy.with_actual_journal(|copy| run(copy, &mut left))?;
         for actual in &journal.actuals {
             if let Some(Facet::Damage {
-                hit,
-                counters: false,
-                ..
+                hit, counters, ..
             }) = actual.facet(FacetKind::Damage)
-                && let DamageRecipient::Player { player } = hit.recipient
+                // CR 120.3b-c: such damage costs a planeswalker loyalty all the
+                // same, but a player no life.
+                && !(*counters && matches!(hit.recipient, DamageRecipient::Player { .. }))
             {
-                outcome.damage[player.0 as usize].add(&hit.amount);
+                let dealt = outcome.damage.entry(hit.recipient).or_default();
+                dealt.add(&hit.amount);
             }
         }
         outcome.losses.extend(losses(copy)?);
     }
-    // CR 704.3: what keeps a player in the game may die in the same combat.
+    // CR 704.3: what keeps a player in the game may die in the same combat, and
+    // so may an attacked planeswalker that is a creature.
     let spared = |p| loss_reason(copy, p).is_some() && outcome.losses.iter().all(|l| l.player != p);
-    if copy.live_players().into_iter().any(spared) {
+    let on_table =
+        |of: &RulesTxn, object| of.current(object).is_ok_and(Object::present_on_battlefield);
+    let creatures: Vec<_> = (attacked.iter())
+        .filter_map(|(on, _)| match *on {
+            DamageRecipient::Permanent { object } => Some(object),
+            DamageRecipient::Player { .. } => None,
+        })
+        .filter(|&object| {
+            on_table(copy, object)
+                && (copy.characteristics(object)).is_ok_and(|c| c.has_type(CardKind::Creature))
+        })
+        .collect();
+    let spares = copy.live_players().into_iter().any(spared);
+    if spares || !creatures.is_empty() {
         let later = guarded(|| {
             let mut later = scratch(copy);
             settle_state_based_actions(&mut later, &mut left)?;
-            (!learned_something(txn, &later))
-                .then(|| losses(&later))
-                .transpose()
+            if learned_something(txn, &later) {
+                return Err("the next check shows a hidden card".into());
+            }
+            let gone = creatures.into_iter().filter(|&o| !on_table(&later, o));
+            let losses = if spares { losses(&later)? } else { vec![] };
+            Ok((losses, gone.collect::<Vec<_>>()))
         });
-        outcome
-            .losses
-            .extend(later.ok().flatten().unwrap_or_default());
+        let (losses, dying) = later.unwrap_or_default();
+        outcome.losses.extend(losses);
+        outcome.dying = dying;
     }
     Ok(outcome)
 }
