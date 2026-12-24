@@ -92,7 +92,9 @@ pub(super) fn proved(block: &ast::AbilityKeywords, line: &SourceLine) -> Result<
         && keywords::parameters(keyword) == ["amount", "bindings"]
     {
         let named = text.split_once(" X, where X is ");
-        return Ok(named.is_some_and(|(name, _)| spells(name, &[keyword.keyword.clone()])));
+        return Ok(
+            named.is_some_and(|(name, _)| spells(name, std::slice::from_ref(&keyword.keyword)))
+        );
     }
     let Some(phrases) = keywords.iter().map(phrase).collect::<Option<Vec<_>>>() else {
         return Ok(matches!(keywords.as_slice(), [keyword]
