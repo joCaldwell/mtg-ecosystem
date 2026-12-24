@@ -148,12 +148,14 @@ const SCRYFALL_IMAGE = new RegExp(`^https://cards\\.scryfall\\.io/(?:normal|smal
 const LOOK = new RegExp(`^(${UUID})@([0-9]{1,12})(?:@([0-9]{1,12}))?$`);
 
 /** Only the physical card identified in this observation has this printing. */
-export function printingImage(printed: Printings, object: VisibleObject, face: number, images: CardImages) {
-  if (!object.oracle_id || object.token || object.copied_oracle_id) return null;
-  const look = printed.looks?.[object.handle], match = look && LOOK.exec(look);
-  if (!match) return null;
-  const back = face === 1 && match[3];
-  return images(`/api/card-images/private/grid/${back ? 'back' : 'front'}/${match[1]}@${back || match[2]}`, object.zone.zone);
+export function printingImage(printed: Printings, object: VisibleObject, face: Printed['faces'][number], images: CardImages) {
+  const normal = face.image_url ? images(face.image_url, object.zone.zone) : null;
+  const look = object.oracle_id && !object.token && !object.copied_oracle_id && printed.looks?.[object.handle];
+  const match = look && LOOK.exec(look);
+  if (!match) return { image: normal };
+  const back = face.face_index === 1 && match[3];
+  const image = images(`/api/card-images/private/grid/${back ? 'back' : 'front'}/${match[1]}@${back || match[2]}`, object.zone.zone);
+  return image && image !== normal ? { image, fallbackImage: normal } : { image: normal };
 }
 
 const PRIVATE_GRID = new RegExp(`^/api/card-images/private/grid/(?:front|back)/${UUID}@\\d{1,12}$`);

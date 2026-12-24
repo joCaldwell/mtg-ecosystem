@@ -198,6 +198,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const other = model.battlefield.flat().flatMap(l => l.cards).find(c => c.id === twin.handle)!;
   assert.equal(decisionImage(findCard(model), printed.get(obj.oracle_id)), `/api/card-images/private/grid/front/${pick}`);
   assert.equal(other.face.image, printed.get(obj.oracle_id)?.image);
+  assert.equal(findCard(model).face.fallbackImage, other.face.image);
   assert.notEqual(findCard(model).stackKey, other.stackKey);
   fd.state.observation.view.objects.pop();
   // CR 308.1: the execution type is primary, but Kindred prints first.

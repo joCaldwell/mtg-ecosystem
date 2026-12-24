@@ -37,7 +37,7 @@ export function PlayFaceView({ face, textOnly = false, className, priority = 'au
   const text = <span className={styles.text} data-face-text="">{renderText ? renderText(face) : <DefaultText face={face} />}</span>;
   const cls = `${styles.face} ${className ?? ''}`;
   // Over art, the indicator sits where the print has one, at the type line.
-  return !textOnly && face.image ? <ArtFace key={face.image} src={face.image} className={cls} priority={priority} textFirst={textFirst} onFail={onFail} onText={onText}>{text}
+  return !textOnly && face.image ? <ArtFace key={face.image} src={face.image} fallback={face.fallbackImage} className={cls} priority={priority} textFirst={textFirst} onFail={onFail} onText={onText}>{text}
     {face.colors?.length ? <PlayColorIndicator colors={face.colors} className={styles.artIndicator} hidden /> : null}</ArtFace>
     : <span className={cls}>{text}</span>;
 }
@@ -52,7 +52,7 @@ type ArtPhase = 'wait' | 'text' | 'art' | 'failed';
  * answers "busy" in bursts. */
 export const ART_RETRY_MS = [1000, 3000, 8000];
 
-function ArtFace({ src, className, children, priority, textFirst, onFail, onText }: { src: string; className: string; children: ReactNode; priority: ArtPriority; textFirst?: boolean | undefined; onFail?: ((src: string) => void) | undefined; onText?: ((text: boolean) => void) | undefined }) {
+function ArtFace({ src, fallback, className, children, priority, textFirst, onFail, onText }: { src: string; fallback?: string | null | undefined; className: string; children: ReactNode; priority: ArtPriority; textFirst?: boolean | undefined; onFail?: ((src: string) => void) | undefined; onText?: ((text: boolean) => void) | undefined }) {
   const [phase, setPhase] = useState<ArtPhase>(textFirst ? 'text' : 'wait');
   const [attempt, setAttempt] = useState(0);
   const [refused, setRefused] = useState(false);
@@ -73,8 +73,13 @@ function ArtFace({ src, className, children, priority, textFirst, onFail, onText
     const timer = setTimeout(() => { setRefused(false); setAttempt((n) => n + 1); }, delay * (0.5 + Math.random()));
     return () => clearTimeout(timer);
   }, [refused, attempt]);
-  useEffect(() => { if (phase === 'failed') onFail?.(src); }, [phase, src, onFail]);
-  useEffect(() => onText?.(phase === 'text' || phase === 'failed'), [phase, onText]);
+  // Keep loading the chosen printing over the ordinary one in the same slot.
+  const [backup, setBackup] = useState<'ready' | 'failed'>();
+  const waiting = phase === 'text' || phase === 'failed';
+  const showBackup = waiting && fallback && backup !== 'failed';
+  const showingText = waiting && !(showBackup && backup === 'ready');
+  useEffect(() => { if (phase === 'failed' && !showBackup) onFail?.(src); }, [phase, showBackup, src, onFail]);
+  useEffect(() => onText?.(showingText), [showingText, onText]);
   function loaded() {
     // Decoded before shown, so the art never paints as a blank frame; art
     // that cannot decode falls back to the text.
@@ -82,8 +87,10 @@ function ArtFace({ src, className, children, priority, textFirst, onFail, onText
       () => setPhase('art'),
       () => setPhase('failed'));
   }
-  return <span className={className} data-art={phase}>
+  return <span className={className} data-art={showBackup && backup === 'ready' ? 'fallback' : phase}>
     {children}
+    {showBackup && <img className={styles.image} data-fallback="" src={fallback} alt="" draggable={false} referrerPolicy="no-referrer"
+      loading={priority === 'low' ? 'lazy' : 'eager'} onLoad={() => setBackup('ready')} onError={() => setBackup('failed')} />}
     {phase !== 'failed' && !refused && <img key={attempt} ref={img} className={styles.image}
       loading={priority === 'low' ? 'lazy' : 'eager'} fetchPriority={priority} src={src} alt=""
       draggable={false} referrerPolicy="no-referrer" onLoad={loaded} onError={() => setRefused(true)} />}

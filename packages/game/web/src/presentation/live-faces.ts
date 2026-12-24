@@ -201,7 +201,7 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
   const shown = (f: Printed['faces'][number], own: boolean): PlayFace => ({
     // The host's token name is not the copied face's once it turns over or copies something else.
     name: f.name,
-    image: printingImage(printed, object, f.face_index, images) ?? (f.image_url ? images(f.image_url, object.zone.zone) : null),
+    ...printingImage(printed, object, f, images),
     // CR 707.9b: the face a copy shows is worded from its published
     // characteristics once exceptions change them, mana cost included.
     manaCost: object.copy_exceptions?.no_mana_cost ? null : f.mana_cost ?? null,
