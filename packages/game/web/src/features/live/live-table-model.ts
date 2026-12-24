@@ -3,7 +3,7 @@ import type { PlayBadge, PlayCard, PlayLane, PlayTableModel } from '@multiverse/
 import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { COMBAT_STEPS, type AbilityMute, type PassRule } from '../../decisions/priority-stops.ts';
 import { seatHandle, namedSlots, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
-import { draftedPairs, pairTablePick, subjectSlots, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
+import { draftedPairs, dropped, dropTablePairs, pairTablePick, subjectSlots, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { BeatSpeed } from '../../presentation/live-beats.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import type { View } from '../../presentation/live-printings.ts';
@@ -62,9 +62,10 @@ export interface BrowseState {
   readonly served?: string | undefined;
 }
 
-export type LocalState = { readonly picks: TableDraft; readonly armed: number | null };
+/** `pack`: the copies of a stack armed together to attack, `armed` the first of them. */
+export type LocalState = { readonly picks: TableDraft; readonly armed: number | null; readonly pack?: readonly string[] | null };
 /** The draft at one step: the picks, a card whose several choices are open, a subject armed to pair. */
-export type DraftStep = { readonly picks: TableDraft; readonly focus: string | null; readonly armed: number | null };
+export type DraftStep = LocalState & { readonly focus: string | null };
 export type DraftState = DraftStep & { readonly identity: string; readonly past: readonly DraftStep[] };
 
 /** `pair` is core's only other pick with slot subjects: a target per player. */
@@ -95,7 +96,7 @@ export function pairCandidate(pairing: TablePairing, asked: DecisionRequest, sta
     const ends = armed.allowed.filter((end) => end.handle === id);
     const picked = ends.some((end) => state.picks[armed.slot]?.includes(end.index));
     if (ends.some((end) => pairTablePick(asked, state.picks, armed.slot, end.index)))
-      return { label: `${words.partner} ${words.with} ${armed.subject.label}`, short: words.partner, picked };
+      return { label: `${words.partner} ${words.with} ${(state.pack?.length ?? 0) > 1 ? `${state.pack!.length} × ${armed.subject.label.split(' · ')[0]}` : armed.subject.label}`, short: words.partner, picked };
   }
   const slots = subjectSlots(pairing, id);
   if (!slots.length) {
@@ -103,17 +104,22 @@ export function pairCandidate(pairing: TablePairing, asked: DecisionRequest, sta
     return direct && { label: `${words.partner} ${words.with} ${direct.slot.subject.label}`, short: words.partner, picked: direct.picked };
   }
   return { label: armed && slots.some((slot) => slot.slot === armed.slot) ? 'Done' : words.subject,
-    picked: slots.some((slot) => slot.slot === state.armed || (state.picks[slot.slot]?.length ?? 0) > 0) };
+    picked: !!state.pack?.includes(id) || slots.some((slot) => slot.slot === state.armed || (state.picks[slot.slot]?.length ?? 0) > 0) };
 }
 
 /** A click while pairing: on an armed creature's partner, pairs or unpairs
- * them; on a creature, arms it, or pairs it at once when it has exactly one
+ * them, with as many of its pack as core lets go there together; on a creature, arms it, or pairs it at once when it has exactly one
  * choice; on the armed creature, disarms it. */
 export function pairChoose(pairing: TablePairing, asked: DecisionRequest, state: LocalState, id: string): LocalState | null {
   const armed = state.armed !== null ? pairing.slots[state.armed] : undefined;
   if (armed) {
     const end = armed.allowed.find((e) => e.handle === id && state.picks[armed.slot]?.includes(e.index))
       ?? armed.allowed.find((e) => e.handle === id && pairTablePick(asked, state.picks, armed.slot, e.index));
+    if (end && end.handle && state.pack && state.pack.length > 1) {
+      const there = state.picks[armed.slot]?.includes(end.index);
+      const picks = dropTablePairs(asked, pairing, state.picks, there ? state.pack : dropped(asked, pairing, state.picks, state.pack, end.handle), there ? null : end.handle);
+      return picks && { picks, armed: null };
+    }
     if (end) {
       const picks = pairTablePick(asked, state.picks, armed.slot, end.index);
       if (!picks) return null;
