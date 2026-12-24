@@ -1,8 +1,8 @@
 import { sampleRound } from './rounds.ts';
 import type { Observation, VisibleTableEvent } from '@multiverse/game-server-sdk';
-import { fileLines, missed, type OpenResolution } from './live-log-details.ts';
+import { aimsOf, fileLines, missed, type Aimed, type OpenResolution } from './live-log-details.ts';
 import { Lines, turnOf, type Offer, type ZoneName } from './live-log-drafts.ts';
-import { answered, chosen, combat, copied, counted, damaged, designated, kept, keyworded, manaAdded, opening, phased, scheduled, piled, placed, players, prevented, revealed, rolls, stayed, tapped, turned } from './live-log-events.ts';
+import { answered, chosen, combat, copied, counted, damaged, designated, kept, keyworded, manaAdded, opening, phased, scheduled, piled, placed, players, prevented, revealed, rolls, stayed, tapped, topped, turned } from './live-log-events.ts';
 import { accountHidden, emitMoves, pairMoves } from './live-log-moves.ts';
 import { abilities, departures, rowName } from './live-log-stack.ts';
 import type { View } from './live-printings.ts';
@@ -37,6 +37,8 @@ export interface LiveLog {
   readonly casting: Readonly<Record<string, ZoneName | null>>;
   /** Abilities on the stack, by the name their own line gave them, or the first view that showed them. */
   readonly called: ReadonlyMap<string, LogPart>;
+  /** What the stack's targets were when last seen: one can be gone before its spell resolves. */
+  readonly aimed: Aimed;
   /** Each turn's owner and round, as core's events and the views showed them. */
   readonly turns: ShownTurns;
   readonly entries: readonly LogEntry[];
@@ -59,7 +61,7 @@ const MAX_ENTRIES = 3000;
  * A view without events (a gap) can span any number of moves, so none is
  * read from it (`advance`). */
 export function observeLog(log: LiveLog | null, scope: string, steps: readonly LogStep[]): LiveLog {
-  let next: LiveLog = log?.scope === scope ? log : { scope, cursor: null, view: null, since: null, rolled: -1, casting: {}, called: new Map(), turns: {}, entries: [], open: null, offer: {}, begun: null };
+  let next: LiveLog = log?.scope === scope ? log : { scope, cursor: null, view: null, since: null, rolled: -1, casting: {}, called: new Map(), aimed: new Map(), turns: {}, entries: [], open: null, offer: {}, begun: null };
   for (const { cursor, observation, events } of steps) {
     if (next.cursor !== null && BigInt(cursor) <= BigInt(next.cursor)) continue;
     const begun = events && next.begun && { ...next.begun, events: [...next.begun.events, ...events] }, { view } = observation;
@@ -107,17 +109,25 @@ function advance(log: LiveLog, cursor: string, view: View, sent: readonly Visibl
     rolled = rolls(lines, view, rolled);
     // CR 701.38a: a vote grows by one public ballot per voter. A resume
     // can add several ballots, even across votes with the same options.
+    // They read before what they decided, when its object is known by its card.
+    const rows = [...before.stack, ...view.stack], held = [log.open?.handle, ...events.map((e) => (e.kind === 'resolving' ? e.handle : null))];
     for (const vote of view.votes ?? []) {
       const prior = before.votes?.find((v) => v.id === vote.id)?.ballots?.length ?? 0;
       for (const { voter, choice } of vote.ballots?.slice(prior) ?? []) {
         const option = vote.options[choice];
         if (option === undefined) continue;
         const source = vote.source.oracle_id;
-        lines.add(voter, [`Voted for ${option}`, ...(source ? [' on ', { oracle_id: source }] : [])], { did: { what: 'voted' } }, vote.turn);
+        const of = new Set(source ? held.filter((h) => { const row = rows.find((r) => h && r.handle === h), name = row && rowName(row, before.stack.includes(row) ? before : view);
+          return name && typeof name !== 'string' && ('object' in name ? name.object.oracle_id : 'oracle_id' in name && name.oracle_id) === source; }) : []);
+        const first = of.size === 1 ? lines.causes.indexOf(`r:${[...of][0]!}`) : -1;
+        lines.at = first < 0 ? undefined : first - .5;
+        lines.add(voter, [`Voted for ${option}`, ...(source ? [' on ', { oracle_id: source }] : [])], { did: { what: 'voted', phrase: [option] } }, vote.turn);
       }
+      lines.at = undefined;
     }
   }
-  const placed = lines.build(cursor), filed = sent && before ? fileLines(log.entries, log.open, placed, { cursor, before, view, events, causes: lines.causes, name: (row, at) => lines.called.get(row.handle ?? '') ?? rowName(row, at) })
+  const name = (row: View['stack'][number], at: View) => lines.called.get(row.handle ?? '') ?? rowName(row, at);
+  const placed = lines.build(cursor), filed = sent && before ? fileLines(log.entries, log.open, placed, { cursor, before, view, events, causes: lines.causes, name, aimed: log.aimed })
     : { entries: placed.length ? [...log.entries, ...placed.map((p) => p.entry).reduce(alike, [])] : log.entries, open: missed(log.open, view) };
   const entries = filed.entries.length > MAX_ENTRIES ? filed.entries.slice(-MAX_ENTRIES) : filed.entries;
   const began = Object.fromEntries(events.flatMap((e) => (e.kind === 'turn_began' ? [[e.number, { owner: e.player, round: e.round }]] : [])));
@@ -126,7 +136,7 @@ function advance(log: LiveLog, cursor: string, view: View, sent: readonly Visibl
     const name = row.handle && !row.spell && row.cast_complete ? lines.called.get(row.handle) ?? rowName(row, view) : undefined;
     return name ? [[row.handle!, name] as const] : [];
   }));
-  return { rounds: sampleRound(log, cursor, view, sent, placed), scope: log.scope, cursor, view, since, rolled, casting, called, turns, entries, open: filed.open, offer: {}, begun: null };
+  return { rounds: sampleRound(log, cursor, view, sent, placed), scope: log.scope, cursor, view, since, rolled, casting, called, aimed: aimsOf(view.stack, view, name, log.aimed), turns, entries, open: filed.open, offer: {}, begun: null };
 }
 
 /** What changed on the table between two views of the game. */
@@ -159,6 +169,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   kept(lines, was, now, events);
   manaAdded(lines, view, was, now, events);
   players(lines, before, view, events);
+  topped(lines, view, events);
   lines.at = undefined;
   return casting;
 }

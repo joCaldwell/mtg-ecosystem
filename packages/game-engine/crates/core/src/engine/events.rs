@@ -382,7 +382,7 @@ pub struct ObjectBefore {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub entry_haste: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub keywords: Vec<KeywordAbility>,
+    pub keywords: Vec<Keyword>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deathtouch_damage: bool,
     /// CR 122.1, 608.2h: the counters as last known.
@@ -432,6 +432,10 @@ pub struct ObjectBefore {
     pub characteristics: Characteristics,
 }
 impl ObjectBefore {
+    /// The names of its keywords, as an effect's filter reads them.
+    pub(crate) fn keyword_names(&self) -> Vec<KeywordAbility> {
+        self.keywords.iter().map(|k| k.name).collect()
+    }
     /// CR 608.2h, 709.5: the copiable values these facts last had, a
     /// battlefield Room's lock state included.
     pub(crate) fn view(&self) -> CopiableView<'_> {

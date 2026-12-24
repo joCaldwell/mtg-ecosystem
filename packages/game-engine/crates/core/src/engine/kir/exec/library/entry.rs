@@ -716,6 +716,12 @@ fn entry_question_decision(
             optional: true,
             ..
         } => txn.entry_reveal_decision(player, shown.then_some(entrant), &objects),
+        EntryQuestion::Counters { entrant, .. } => {
+            txn.optional_effect_decision(player, shown.then_some(entrant))
+        }
+        EntryQuestion::Give { objects, cost, .. } if cost.picked_count() => {
+            txn.pick_up_to(player, Reason::Sacrifice, objects)
+        }
         EntryQuestion::Give { objects, cost, .. } => {
             let count = cost.fixed_count().unwrap_or_default() as usize;
             let reason = match cost.action {
@@ -796,6 +802,9 @@ fn entry_question_answer(
             }
             EntryAnswer::Give { objects: given }
         }
+        EntryQuestion::Counters { .. } => EntryAnswer::Counters {
+            taken: input.flag(Flag::Accept)?,
+        },
         EntryQuestion::Attack { defenders, .. } => {
             let defender = match *input.one()? {
                 Candidate::Object { object } => {
@@ -816,7 +825,8 @@ fn entry_question_answer(
 fn entry_answer_offered(question: &EntryQuestion, answer: &EntryAnswer) -> bool {
     match (question, answer) {
         (EntryQuestion::Attach { hosts, .. }, EntryAnswer::Attach { host }) => hosts.contains(host),
-        (EntryQuestion::Pay { .. }, EntryAnswer::Pay { .. }) => true,
+        (EntryQuestion::Pay { .. }, EntryAnswer::Pay { .. })
+        | (EntryQuestion::Counters { .. }, EntryAnswer::Counters { .. }) => true,
         (EntryQuestion::Reveal { cards, .. }, EntryAnswer::Reveal { card }) => {
             card.is_none_or(|card| cards.contains(&card))
         }
@@ -831,7 +841,8 @@ fn entry_answer_offered(question: &EntryQuestion, answer: &EntryAnswer) -> bool 
         ) => {
             subset(objects, given)
                 && (given.len() == cost.fixed_count().unwrap_or_default() as usize
-                    || *optional && given.is_empty())
+                    || *optional && given.is_empty()
+                    || cost.picked_count())
         }
         (EntryQuestion::Attack { defenders, .. }, EntryAnswer::Attack { defender }) => {
             defenders.contains(defender)

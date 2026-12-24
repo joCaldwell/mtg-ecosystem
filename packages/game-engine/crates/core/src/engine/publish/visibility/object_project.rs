@@ -196,6 +196,7 @@ pub(super) fn project_or_reuse_stored_object(
         entry_selection,
         entered_this_turn,
         mana_ability_used,
+        limited_abilities,
         attached_to,
         attached_player,
         attachments,
@@ -275,6 +276,7 @@ pub(super) fn project_or_reuse_stored_object(
         && *oracle_id == expected_oracle_id
         && *merged == object_core::visible_components(txn, viewer, object)?
         && *mana_ability_used == core.mana_ability_used
+        && *limited_abilities == core.limited_abilities
         && *keywords == core.keywords
         && *face_down_abilities == core.face_down_abilities
         && *protection_qualities == core.protection_qualities
@@ -424,6 +426,7 @@ fn project_exiled_face_down<H, E>(
         // CR 406.3a, 702.75a, 702.143a: a card exiled face down has no name.
         names: Some(vec![]),
         mana_ability_used: None,
+        limited_abilities: vec![],
         token: None,
         mana_text: None,
         keywords: vec![],
@@ -521,6 +524,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         copied_oracle_id,
         copy_exceptions,
         gained,
+        limited_abilities,
         mana_ability_used,
         characteristics,
         names,
@@ -598,6 +602,10 @@ fn project_visible_object<H: Clone + Ord, E>(
         merged: object_core::visible_components(txn, viewer, object)?,
         gained_abilities: gained.into_iter().filter(|_| identified).collect(),
         copy_exceptions: copy_exceptions.filter(|_| identified),
+        limited_abilities: limited_abilities
+            .into_iter()
+            .filter(|_| identified)
+            .collect(),
         mana_ability_used,
         plus_one_counters: object.plus_one_counters.clone(),
         loyalty_counters: object.loyalty_counters.clone(),

@@ -1,6 +1,6 @@
 import { facesOf } from './live-faces.ts';
-import { ownOriginImages, textOnlyImages, type Printings, type VisibleObject } from './live-printings.ts';
-import { REPLAY_SCHEMA_VERSION, MAX_REPLAY_WEIGHT, MAX_CHOICE_SUMMARY_CHARS, type StoredReplay as PackedReplay, type StoredReplayStep } from './replay-format.ts';
+import { ownOriginImages, textOnlyImages, type Printings } from './live-printings.ts';
+import { REPLAY_SCHEMA_VERSION, MAX_REPLAY_WEIGHT, MAX_REPLAY_POOL, MAX_CHOICE_SUMMARY_CHARS, replayStepWeight, type StoredReplay as PackedReplay, type StoredReplayStep, type ReplayPools, POOLED_KEYS } from './replay-format.ts';
 export type { StoredReplay as PackedReplay } from './replay-format.ts';
 import type { Answer, Observation, SeatResume } from '@multiverse/game-server-sdk';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
@@ -82,6 +82,41 @@ export function roundOf({ observation: { view } }: LogStep) {
   return view.setup ? 0 : view.turn.round;
 }
 
+type Row<T> = { value: T; key: string; refs: number };
+
+/** Unchanged SDK rows share identity. Full views and rebuilt stacks can
+ * supply fresh copies, so also share identical content within the recording. */
+class ReplayPool<T extends object> {
+  private byValue = new Map<string, Row<T>>();
+  private byIdentity = new WeakMap<object, Row<T>>();
+
+  get size() { return this.byValue.size; }
+
+  retain(value: T): T {
+    let row = this.byIdentity.get(value);
+    if (!row?.refs) {
+      const key = row?.key ?? JSON.stringify(value);
+      row = this.byValue.get(key);
+      if (!row) {
+        row = { value, key, refs: 0 };
+        this.byValue.set(key, row);
+      }
+      this.byIdentity.set(value, row);
+    }
+    row.refs++;
+    return row.value;
+  }
+
+  release(value: object) {
+    const row = this.byIdentity.get(value)!;
+    if (!--row.refs) this.byValue.delete(row.key);
+  }
+}
+
+function sameRows(a: readonly object[], b: readonly object[]) {
+  return a.length === b.length && a.every((row, i) => row === b[i]);
+}
+
 /** A pass or empty phase can change who has priority without changing the
  * table. Keep all events, gaps, combat steps and actual choices. */
 function quietStep(before: LogStep, step: LogStep): boolean {
@@ -90,8 +125,10 @@ function quietStep(before: LogStep, step: LogStep): boolean {
   if (decision && decision.reason.reason !== 'priority') return false;
   if (view.setup || previous.setup || view.turn.number !== previous.turn.number ||
     (view.combat.length && view.turn.step !== previous.turn.step)) return false;
+  if (POOLED_KEYS.some(key => !sameRows(previous[key], view[key]))) return false;
   const visible = ({ view, combat_forecast }: Observation) => JSON.stringify({
-    ...view, priority: undefined, choosing: undefined, turn: { ...view.turn, step: undefined }, combat_forecast,
+    ...view, objects: undefined, stack: undefined, players: undefined, commanders: undefined,
+    passed: undefined, priority: undefined, choosing: undefined, turn: { ...view.turn, step: undefined }, combat_forecast,
   });
   return visible(before.observation) === visible(step.observation);
 }
@@ -100,6 +137,12 @@ function quietStep(before: LogStep, step: LogStep): boolean {
  * steps before charging the recording budget, including on archived reads. */
 export class Recording {
   readonly steps: LogStep[] = [];
+  private pools = {
+    objects: new ReplayPool<ReplayPools['objects'][number]>(),
+    stack: new ReplayPool<ReplayPools['stack'][number]>(),
+    players: new ReplayPool<ReplayPools['players'][number]>(),
+    commanders: new ReplayPool<ReplayPools['commanders'][number]>(),
+  };
   private weight = 0;
   private trimmed = false;
   private choices = new Map<string, string | undefined>();
@@ -109,9 +152,27 @@ export class Recording {
   /** Increments whenever new steps or confirmed choices are added. */
   get version() { return this.revision; }
 
+  private release(step: LogStep) {
+    for (const key of POOLED_KEYS) {
+      for (const row of step.observation.view[key]) this.pools[key].release(row);
+    }
+    this.weight -= cost(step);
+    this.checkpoints.delete(step.cursor);
+  }
+
+  private overBudget() {
+    let total = this.weight;
+    for (const key of POOLED_KEYS) {
+      const size = this.pools[key].size;
+      if (size > MAX_REPLAY_POOL) return true;
+      total += size;
+    }
+    return total > MAX_REPLAY_WEIGHT;
+  }
+
   append(trail: readonly LogStep[], pendingToken?: string) {
     const last = this.steps.at(-1);
-    if (last && last === trail.at(-1)) return;
+    if (last && last.cursor === trail.at(-1)?.cursor) return;
     let added = false;
     for (const step of trail) {
       if (last && BigInt(step.cursor) <= BigInt(last.cursor)) continue;
@@ -120,19 +181,23 @@ export class Recording {
       const prior = this.steps.at(-2), tail = this.steps.at(-1);
       const token = tail?.observation.decision?.token;
       if (prior && tail && (!token || (token !== pendingToken && !this.choices.has(token))) && quietStep(prior, tail)) {
-        this.steps.pop();
-        this.weight -= cost(tail);
-        this.checkpoints.delete(tail.cursor);
+        this.release(this.steps.pop()!);
       }
-      this.steps.push(step);
+      const { observation } = step, { view } = observation;
+      this.steps.push({ ...step, observation: { ...observation, view: {
+        ...view,
+        objects: view.objects.map(row => this.pools.objects.retain(row)),
+        stack: view.stack.map(row => this.pools.stack.retain(row)),
+        players: view.players.map(row => this.pools.players.retain(row)),
+        commanders: view.commanders.map(row => this.pools.commanders.retain(row)),
+      } } });
       this.weight += cost(step);
       added = true;
     }
-    while (this.steps.length > 1 && this.weight > MAX_REPLAY_WEIGHT) {
+    while (this.steps.length > 1 && this.overBudget()) {
       const removed = this.steps.shift()!;
       this.trimmed = true;
-      this.weight -= cost(removed);
-      this.checkpoints.delete(removed.cursor);
+      this.release(removed);
       const token = removed.observation.decision?.token;
       if (token !== undefined && token !== this.steps[0]!.observation.decision?.token) this.choices.delete(token);
     }
@@ -157,25 +222,22 @@ export class Recording {
     if (!read.outcome) return null;
     const slice = startIndex > 0 ? this.steps.slice(startIndex) : this.steps;
     if (slice.length < 2) return null;
-    const pool: VisibleObject[] = [];
-    const indexByObject = new Map<string, number>();
+    const pools: ReplayPools = { objects: [], stack: [], players: [], commanders: [] };
+    const objectId = indexRows(pools.objects), stackId = indexRows(pools.stack);
+    const playerId = indexRows(pools.players), commanderId = indexRows(pools.commanders);
     const seenTokens = new Set<string>();
     const steps: StoredReplayStep[] = [];
     for (const step of slice) {
       if (step.observation.view.viewer !== read.viewer) return null;
       if (step.observation.decision && step.observation.decision.player !== read.viewer) return null;
       if (step.observation.decision) seenTokens.add(step.observation.decision.token);
-      const objects = step.observation.view.objects.map(obj => {
-        const key = JSON.stringify(obj);
-        let id = indexByObject.get(key);
-        if (id === undefined) { id = pool.length; indexByObject.set(key, id); pool.push(obj); }
-        return id;
-      });
+      const { view } = step.observation;
       steps.push({
         cursor: step.cursor,
         observation: {
           ...step.observation,
-          view: { ...step.observation.view, objects },
+          view: { ...view, objects: view.objects.map(objectId), stack: view.stack.map(stackId),
+            players: view.players.map(playerId), commanders: view.commanders.map(commanderId) },
         },
         ...(step.events ? { events: step.events } : {}),
       });
@@ -221,7 +283,7 @@ export class Recording {
       },
       partial: this.trimmed || startIndex > 0,
       metadata: cleanMeta,
-      pool,
+      pools,
       steps,
       choices,
     };
@@ -278,8 +340,28 @@ export class Recording {
   }
 }
 
+/** Rebuild compact indices for just the retained slice on each upload attempt. */
+function indexRows<T>(pool: T[]) {
+  const ids = new Map<T, number>();
+  return (value: T) => {
+    let id = ids.get(value);
+    if (id === undefined) { id = pool.length; ids.set(value, id); pool.push(value); }
+    return id;
+  };
+}
+
 function cost({ observation, events }: LogStep) {
-  return 40 + observation.view.objects.length + (observation.decision?.candidates.length ?? 0) + (events?.length ?? 0);
+  return replayStepWeight(observation.view, observation.decision?.candidates.length ?? 0, events?.length ?? 0);
+}
+
+function rows<T>(pool: readonly T[], indices: readonly number[]): T[] | null {
+  if (!Array.isArray(indices)) return null;
+  const result: T[] = [];
+  for (const idx of indices) {
+    if (!Number.isSafeInteger(idx) || idx < 0 || idx >= pool.length) return null;
+    result.push(pool[idx]!);
+  }
+  return result;
 }
 
 /** Validate and unpack an archived replay payload into a read-only Recording
@@ -288,8 +370,9 @@ export function unpackReplay(raw: unknown): { readonly recording: Recording; rea
   if (!raw || typeof raw !== 'object') return null;
   const data = raw as Partial<PackedReplay>;
   if (data.schema_version !== REPLAY_SCHEMA_VERSION || !data.read || !data.read.outcome
-    || !Array.isArray(data.pool) || !Array.isArray(data.steps) || data.steps.length < 2 || !Array.isArray(data.choices)) return null;
-  const { read, pool } = data;
+    || !data.pools || !Array.isArray(data.steps) || data.steps.length < 2 || !Array.isArray(data.choices)) return null;
+  const { read, pools } = data;
+  if (POOLED_KEYS.some(key => !Array.isArray(pools[key]))) return null;
   if (typeof read.match_id !== 'string' || !read.match_id || typeof read.viewer !== 'number' || typeof read.catalog_sha256 !== 'string') return null;
   if (data.metadata !== null && (!data.metadata || data.metadata.catalog_sha256 !== read.catalog_sha256 || !Array.isArray(data.metadata.cards))) return null;
   let prev = -1n;
@@ -302,12 +385,10 @@ export function unpackReplay(raw: unknown): { readonly recording: Recording; rea
     const view = packed.observation.view;
     if (view.viewer !== read.viewer || !Array.isArray(view.objects)) return null;
     if (packed.observation.decision && packed.observation.decision.player !== read.viewer) return null;
-    const objects: VisibleObject[] = [];
-    for (const idx of view.objects) {
-      if (typeof idx !== 'number' || !Number.isSafeInteger(idx) || idx < 0 || idx >= pool.length) return null;
-      objects.push(pool[idx]!);
-    }
-    const observation: Observation = { ...packed.observation, view: { ...view, objects } };
+    const objects = rows(pools.objects, view.objects), stack = rows(pools.stack, view.stack);
+    const players = rows(pools.players, view.players), commanders = rows(pools.commanders, view.commanders);
+    if (!objects || !stack || !players || !commanders) return null;
+    const observation: Observation = { ...packed.observation, view: { ...view, objects, stack, players, commanders } };
     steps.push({ cursor: packed.cursor, observation, ...(packed.events ? { events: packed.events } : {}) });
   }
   const choices: [string, string | null][] = [];

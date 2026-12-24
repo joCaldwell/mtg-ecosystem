@@ -96,7 +96,7 @@ pub(super) fn step_chooser_answer(
     match std::mem::take(&mut task.stage) {
         Stage::Ask(AskKind::Optional { .. }) => {
             if offered {
-                optional_answered(txn, &task, node, player, perform)?;
+                optional_answered(txn, &task, node, player, perform, up_to.then_some(&count))?;
             }
             return txn.decide(task, node, offered, perform);
         }
@@ -110,7 +110,8 @@ pub(super) fn step_chooser_answer(
             }
             remaining.remove(0);
             if offered {
-                optional_answered(txn, &task, node, player, draw_accepted(&count))?;
+                let number = up_to.then_some(&count);
+                optional_answered(txn, &task, node, player, draw_accepted(&count), number)?;
                 choices.push((player, count));
             }
             if remaining.is_empty() {

@@ -215,6 +215,7 @@ fn validate_effect_node_match(
             Node::Do(Verb::GrantPlay {
                 what,
                 action,
+                holder,
                 cost,
                 spend,
                 until,
@@ -222,10 +223,12 @@ fn validate_effect_node_match(
             ResolvedEffectKind::PlayPermission {
                 objects,
                 action: granted,
+                holder: held,
                 ..
             },
         ) => {
             action == granted
+                && holder == held
                 && *until == e.duration.until
                 && txn.valid_play_scope(
                     what,

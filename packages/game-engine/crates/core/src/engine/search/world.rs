@@ -593,6 +593,14 @@ impl SampleBuildWork {
                 seats[viewer.0 as usize].looked_library.insert(id);
             }
         }
+        for row in &self.capture.data().context.observation.view.objects {
+            for used in row.limited_abilities.iter().filter(|a| a.used) {
+                let object = *(self.mapping.get(&row.handle.0))
+                    .ok_or_else(|| invariant("object with a used ability"))?;
+                stack_costs::install_use(&mut self.game, object, used.ability)
+                    .map_err(invariant)?;
+            }
+        }
         self.game.refresh_visibility().map_err(invariant)?;
         self.game.validate_state().map_err(invariant)?;
         let pairs = self
@@ -760,7 +768,7 @@ impl RootHandleMap {
         sampled.candidates.clone_from(&captured.candidates);
         // The hint names sampled candidate positions; restate them in the
         // captured order the candidates were just restored to.
-        if let Some(ManaHint::ShortCasts { candidates }) = &mut sampled.mana_hint {
+        if let Some(ManaHint::ShortCasts { candidates, .. }) = &mut sampled.mana_hint {
             for c in candidates.iter_mut() {
                 *c = map
                     .indices

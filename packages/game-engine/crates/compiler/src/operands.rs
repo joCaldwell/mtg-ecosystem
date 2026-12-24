@@ -134,14 +134,6 @@ pub(crate) fn card_kind(kind: &str, name: &str) -> Result<CardKind, Failure> {
     spelled(kind).ok_or_else(|| operand(name, format!("type:{kind}")))
 }
 
-/// CR 702.147a: a grant of the marker alone would omit its attack trigger.
-pub(crate) fn check_keyword_grant(name: &str) -> Result<(), Failure> {
-    if name == "decayed" {
-        return Err(operand("granted_keyword", name));
-    }
-    Ok(())
-}
-
 /// The unit variant whose serde spelling is `name`.
 pub(crate) fn spelled<T: serde::de::DeserializeOwned>(name: &str) -> Option<T> {
     T::deserialize(serde::de::value::StrDeserializer::<serde::de::value::Error>::new(name)).ok()

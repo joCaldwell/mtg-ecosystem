@@ -1,6 +1,6 @@
 //! Combat prompts, attacker/blocker requirements, and declaration refusal reasons (CR 508.1c-d, 509.1b-c).
 
-use super::Prompt;
+use super::{Prompt, nouns::number};
 use crate::engine::decision_context::{object_candidate_text, player_name};
 use crate::engine::{
     Answer, Broken, Candidate, CandidateLabel, Decision, DecisionContext, ObjectHandle, ObjectId,
@@ -304,15 +304,6 @@ pub fn refusal_reason(
     }
     let unmet = shape.unmet_requirements(answer)?;
     Some(requirement_reason(context, problem, &unmet))
-}
-
-fn number(n: u32) -> String {
-    match n {
-        1 => "one".to_owned(),
-        2 => "two".to_owned(),
-        3 => "three".to_owned(),
-        n => n.to_string(),
-    }
 }
 
 fn creatures(n: u32) -> &'static str {

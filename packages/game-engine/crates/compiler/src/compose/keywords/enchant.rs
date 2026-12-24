@@ -113,19 +113,8 @@ fn enchant_phrase(domain: &TargetDomain, filter: &PermanentFilter) -> Option<Str
             .to_owned(),
         )
     };
-    let color = |color: &Color| -> Option<String> {
-        Some(
-            match color {
-                Color::W => "white",
-                Color::U => "blue",
-                Color::B => "black",
-                Color::R => "red",
-                Color::G => "green",
-                Color::C => return None,
-            }
-            .to_owned(),
-        )
-    };
+    let color =
+        |color: &Color| -> Option<String> { (*color != Color::C).then(|| color.word().to_owned()) };
     // CR 608.2b: "A, B, or C".
     let either = |words: Vec<String>| -> Option<String> {
         Some(match words.as_slice() {

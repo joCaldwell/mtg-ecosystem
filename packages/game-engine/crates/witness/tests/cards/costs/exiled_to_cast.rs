@@ -4,6 +4,7 @@ use super::*;
 const TIGER: &str = record!("94c9aea7-564d-4fc8-ae14-7b22cba18b95");
 const PLASMA: &str = record!("ac5258c1-5b46-4892-a445-bfd56875f039");
 const DJINN: &str = record!("7dbb540f-ee96-4115-b6ef-28ffc73da8b7");
+const PROTEUS: &str = record!("c3acf94e-3adc-4397-a736-3f6072a5967d");
 const KELLAN: &str = record!("9b3ddd31-c058-4846-8784-25c7a9bbcb31");
 
 #[test]
@@ -29,6 +30,13 @@ fn a_card_exiled_to_be_cast_waits_for_a_later_turn() {
             "any; 0H Kellan Joins Up; 0H Plasma Bolt; 0B Forest; 0B Plains; 0B Island; libs Island*3",
             "cast 0; pay 2..=4; choice; pickc 1; settle; chk zone 1=E; chk can_cast 1=n; recover; to_turn 0; to_main 0; cast 1; t p1; settle",
             "zone 1=G0; life 1=38; tap 2=n",
+        ),
+        (
+            "CR 118.9a: a plotted card with morph is cast for nothing, so not face down for {3}",
+            &[KELLAN, PROTEUS],
+            "any; 0H Kellan Joins Up; 0H Proteus Machine; 0B Forest; 0B Plains; 0B Island; libs Island*3",
+            "cast 0; pay 2..=4; choice; pickc 1; settle; to_turn 0; to_main 0; req",
+            "can_cast 1=y; can_cast_down 1=n",
         ),
     ]);
 }

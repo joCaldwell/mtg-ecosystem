@@ -423,7 +423,8 @@ fn evaluated_object(
         // "from your graveyard" says.
         Ref::SourceSuccessor => match txn.source_successor(entry)? {
             Some(card)
-                if !onto_battlefield(txn, task)?
+                if entry.kind.activated().is_some()
+                    || !onto_battlefield(txn, task)?
                     || txn.state.rules.cards[&card.card].owner == entry.controller =>
             {
                 card

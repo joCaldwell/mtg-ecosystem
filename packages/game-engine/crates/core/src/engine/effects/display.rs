@@ -6,15 +6,15 @@ use mtg_contracts::kir::{
     ActivationBan, Atom, ChangeOp, CombatAct, CombatObstacle, CombatOther, CombatRule, CombatSays,
     CombatScope, Cond, ControllerRole, DamageAssignment, DamageKindFilter, DelayedEvent,
     Destination, EventChange, EventObjectRole, EventPattern, HandSizeChange, HistoryZone,
-    LibraryPlace, NamedTurn, Node, PlayAction, PlayZone, PlayerAction, PlayerExpr, Pred, Ref,
-    ReplacedEvent, ReplacementUses, Scope, SetExpr, SpendAs, SubtypeFamily, Supertype, TokenChange,
-    Verb, ZoneExpr,
+    LibraryPlace, NamedTurn, Node, PlayAction, PlayHolder, PlayZone, PlayerAction, PlayerExpr,
+    Pred, Ref, ReplacedEvent, ReplacementUses, Scope, SetExpr, SpendAs, SubtypeFamily, Supertype,
+    TokenChange, Verb, ZoneExpr,
 };
 use mtg_contracts::{ManaSpendEffect, ManaSpendPermit, RestrictedMana};
 use mtg_view::{
     EffectMark, EffectMarkIcon, EffectMarkTone, VisibleEffect, VisibleEffectKind,
     VisibleEffectSource, VisiblePlayerRule, VisibleRestrictedMana, VisibleTarget, VisibleUnmet,
-    beginning_step_label, counter_kind_label, keyword_wire,
+    beginning_step_label, counter_kind_label, keyword_name, keyword_text,
 };
 use std::collections::BTreeSet;
 
@@ -112,22 +112,11 @@ fn list(items: &[String]) -> String {
     }
 }
 
-fn capital(text: &str) -> String {
+pub(in crate::engine) fn capital(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
         None => String::new(),
         Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
-    }
-}
-
-fn color_word(c: Color) -> &'static str {
-    match c {
-        Color::W => "white",
-        Color::U => "blue",
-        Color::B => "black",
-        Color::R => "red",
-        Color::G => "green",
-        Color::C => "colorless",
     }
 }
 
@@ -148,14 +137,6 @@ fn kind_word(kind: CardKind) -> &'static str {
     mtg_view::card_kind_str(kind)
 }
 
-fn keyword_text(kw: KeywordAbility) -> String {
-    if kw == KeywordAbility::ProtectionFromEverything {
-        "protection from everything".into()
-    } else {
-        keyword_wire(kw).replace('_', " ")
-    }
-}
-
 fn protection_hue(kw: KeywordAbility) -> Option<&'static str> {
     match kw {
         KeywordAbility::ProtectionFromWhite => Some("white"),
@@ -168,19 +149,19 @@ fn protection_hue(kw: KeywordAbility) -> Option<&'static str> {
 }
 
 /// CR 702.16g-h: collapse multiple colour protections into one phrase.
-fn granted_keywords(kws: &[KeywordAbility]) -> Vec<String> {
+fn granted_keywords(kws: &[Keyword]) -> Vec<String> {
     let mut hues = Vec::new();
-    for &kw in kws {
-        if let Some(h) = protection_hue(kw)
+    for kw in kws {
+        if let Some(h) = protection_hue(kw.name)
             && !hues.contains(&h)
         {
             hues.push(h);
         }
     }
     if hues.len() < 2 {
-        return kws.iter().copied().map(keyword_text).collect();
+        return kws.iter().map(keyword_text).collect();
     }
-    let first = kws.iter().position(|&kw| protection_hue(kw).is_some());
+    let first = kws.iter().position(|kw| protection_hue(kw.name).is_some());
     let one = if hues.len() == 5 {
         "protection from each color".to_owned()
     } else {
@@ -199,10 +180,10 @@ fn granted_keywords(kws: &[KeywordAbility]) -> Vec<String> {
     };
     kws.iter()
         .enumerate()
-        .filter_map(|(i, &kw)| {
+        .filter_map(|(i, kw)| {
             if Some(i) == first {
                 Some(one.clone())
-            } else if protection_hue(kw).is_some() {
+            } else if protection_hue(kw.name).is_some() {
                 None
             } else {
                 Some(keyword_text(kw))
@@ -388,18 +369,19 @@ pub(in crate::engine) fn noun_phrase(
             Atom::Modified => before.push("modified".into()),
             Atom::NotLegendary => before.push("nonlegendary".into()),
             Atom::NotBasic => before.push("nonbasic".into()),
-            Atom::Color { color } => before.push(color_word(*color).into()),
+            Atom::Snow => before.push("snow".into()),
+            Atom::Color { color } => before.push(color.word().into()),
             Atom::NotColor { color } => {
                 if *color == Color::C {
                     return None;
                 }
-                before.push(format!("non{}", color_word(*color)));
+                before.push(format!("non{}", color.word()));
             }
             Atom::Token => token = true,
             Atom::NotToken => before.push("nontoken".into()),
-            Atom::Keyword { keyword } => after.push(format!("with {}", keyword_text(*keyword))),
+            Atom::Keyword { keyword } => after.push(format!("with {}", keyword_name(*keyword))),
             Atom::NotKeyword { keyword } => {
-                after.push(format!("without {}", keyword_text(*keyword)))
+                after.push(format!("without {}", keyword_name(*keyword)))
             }
             Atom::Named { name } => after.push(format!("named {name}")),
             Atom::ControlledBy { player } => {
@@ -1041,9 +1023,9 @@ pub(in crate::engine) fn option_text(
 /// The words for the colors a change sets or adds.
 fn color_words(op: ChangeOp, colors: &[Color]) -> Option<Vec<String>> {
     match colors {
-        [] | [Color::C] => (op == ChangeOp::Set).then(|| vec![color_word(Color::C).into()]),
+        [] | [Color::C] => (op == ChangeOp::Set).then(|| vec![Color::C.word().into()]),
         colors if colors.contains(&Color::C) => None,
-        colors => Some(colors.iter().map(|&c| color_word(c).into()).collect()),
+        colors => Some(colors.iter().map(|&c| c.word().into()).collect()),
     }
 }
 
@@ -1094,11 +1076,11 @@ fn change_text(
             )
         }),
         ResolvedChange::RemoveKeywords { keywords } => (!keywords.is_empty()).then(|| {
-            let words: Vec<String> = keywords.iter().copied().map(keyword_text).collect();
+            let words: Vec<String> = keywords.iter().copied().map(keyword_name).collect();
             format!("{} {}", verb("loses", "lose"), list(&words))
         }),
         ResolvedChange::ForbidKeywords { keywords } => (!keywords.is_empty()).then(|| {
-            let words: Vec<String> = keywords.iter().copied().map(keyword_text).collect();
+            let words: Vec<String> = keywords.iter().copied().map(keyword_name).collect();
             format!("can\u{2019}t have {}", alternatives(&words))
         }),
         ResolvedChange::GrantAbility { .. } => {
@@ -1896,7 +1878,7 @@ where
             } else {
                 "have"
             };
-            let words: Vec<String> = keywords.iter().copied().map(keyword_text).collect();
+            let words: Vec<String> = keywords.iter().copied().map(keyword_name).collect();
             let does = format!("{have} {}", list(&words));
             let every = every_player(ps, &live);
             player_rule = Some(VisiblePlayerRule {
@@ -2105,7 +2087,7 @@ where
             action,
             spend,
             cost,
-            ..
+            holder,
         } => {
             mark = EffectMark::new(EffectMarkIcon::Play, EffectMarkTone::Accent);
             let ordered = set_views(objects)?;
@@ -2114,7 +2096,15 @@ where
                 .filter_map(|(_, cur, h)| cur.map(|id| (id, h.clone())))
                 .collect();
             cards = live_objs.iter().map(|(_, h)| h.clone()).collect();
-            players = vec![controller];
+            players = match holder {
+                PlayHolder::You => vec![controller],
+                // CR 701.65a: each card's own owner.
+                PlayHolder::Owner => (objects.iter())
+                    .filter_map(|id| txn.state.rules.cards.get(&id.card).map(|card| card.owner))
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect(),
+            };
             let verb = match action {
                 PlayAction::Play => "play",
                 PlayAction::Cast => "cast",
@@ -2127,7 +2117,10 @@ where
                 PlayZone::OwnGraveyard => format!("{} graveyard", own(viewer, controller)),
             };
             let has_filter = filter.as_ref().is_some_and(|f| !f.0.is_empty());
-            let subject = format!("{} may {verb}", player_name(viewer, controller));
+            let subject = match players[..] {
+                [player] => format!("{} may {verb}", player_name(viewer, player)),
+                _ => format!("Each owner may {verb}"),
+            };
             let perm_text = if !objects.is_empty() && !has_filter {
                 let n = live_objs.len();
                 // CR 611.2a: with no stated end, it lasts as long as its cards stay.
@@ -2199,7 +2192,15 @@ where
             // CR 702.34a: a granted flashback is more than a permission to cast.
             let flashback = cost.as_ref().is_some_and(|cost| cost.own_mana_flashback());
             let perm_text = perm_text.map(|t| t + if flashback { " with flashback" } else { "" });
-            text = perm_text.unwrap_or_else(|| fallback("Permission", &source_name)) + paid;
+            let price = cost
+                .as_ref()
+                .filter(|cost| **cost != mtg_contracts::kir::PermissionCost::free())
+                .and_then(|cost| cost.stated_mana())
+                .map_or_else(String::new, |mana| {
+                    format!(" for {}", decision_context::mana_symbols(mana))
+                });
+            text =
+                perm_text.unwrap_or_else(|| fallback("Permission", &source_name)) + &price + paid;
         }
     }
 
@@ -2232,13 +2233,13 @@ fn compute_unmet_keywords<O: Clone + PartialEq>(
     changes: &[ResolvedChange],
     live_members: &[(ObjectId, O)],
 ) -> Result<(Option<String>, Vec<VisibleUnmet<O>>), String> {
-    let given: Vec<KeywordAbility> = changes
+    let given: Vec<Keyword> = changes
         .iter()
         .flat_map(|c| match c {
             ResolvedChange::AddKeywords { keywords } => keywords.as_slice(),
             _ => &[],
         })
-        .copied()
+        .cloned()
         .collect();
     let qualities: Vec<&Pred> = changes
         .iter()
@@ -2266,11 +2267,11 @@ fn compute_unmet_keywords<O: Clone + PartialEq>(
             if obj.zone != Zone::Battlefield || obj.phased_out.is_some() {
                 continue;
             }
-            let held = attachments::current_abilities(txn, *oid, None)?;
-            let missing: Vec<KeywordAbility> = given
+            let held = attachments::current_abilities::<Keyword>(txn, *oid, None)?;
+            let missing: Vec<Keyword> = given
                 .iter()
-                .copied()
                 .filter(|kw| !held.keywords.contains(kw))
+                .cloned()
                 .collect();
             if missing.is_empty() {
                 continue;
@@ -2284,7 +2285,7 @@ fn compute_unmet_keywords<O: Clone + PartialEq>(
                 } = &other.kind
                     && targets.contains(oid)
                     && other_changes.iter().any(|c| {
-                        matches!(c, ResolvedChange::ForbidKeywords { keywords } if missing.iter().all(|kw| keywords.contains(kw)))
+                        matches!(c, ResolvedChange::ForbidKeywords { keywords } if missing.iter().all(|kw| keywords.iter().any(|k| kw.name.counts_as(*k))))
                     })
                 {
                     let other_src = txn
@@ -2321,7 +2322,7 @@ fn compute_unmet_keywords<O: Clone + PartialEq>(
             {
                 continue;
             }
-            let held = attachments::current_abilities(txn, *oid, None)?;
+            let held = attachments::current_abilities::<Keyword>(txn, *oid, None)?;
             let missing: Vec<Pred> = qualities
                 .iter()
                 .filter(|q| !held.qualities.contains(q))
@@ -2389,7 +2390,8 @@ pub(in crate::engine) fn granted_ability_meta(
             false,
             crate::query::production::triggers_on_mana_tap(t, |_| Some(())).unwrap_or(true),
         ),
-        // While its condition holds it is shown as the keywords it gives.
-        G::Keywords(_) => return None,
+        // It is shown as the keywords it gives while its condition holds, or
+        // by the name it came with.
+        G::Static(_) => return None,
     })
 }

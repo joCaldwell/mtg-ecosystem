@@ -8,8 +8,8 @@ use crate::engine::{
     tokens,
 };
 use mtg_contracts::kir::{
-    PermissionCost, PermissionMana, PermissionRider, PlayAction, PlayZone, Pred, Scope, SetExpr,
-    StaticRule, TurnUseLimit,
+    PermissionCost, PermissionMana, PermissionRider, PlayAction, PlayHolder, PlayZone, Pred, Scope,
+    SetExpr, StaticRule, TurnUseLimit,
 };
 
 pub(super) enum PlayScope<'a> {
@@ -120,13 +120,15 @@ pub(super) fn play_permission_matches(
             .any(|id| id.card == object.id.card && id.incarnation == object.id.incarnation)
     };
     let admits = |filter| {
-        txn.card_definition(object.id.card)
-            .ok()
-            .and_then(|root| root.face(face))
-            .is_some_and(|def| {
-                crate::query::matches_pred(&txn.proposed_face_facts(object, def), player, filter)
-                    .is_yes()
-            })
+        // CR 702.37c: a card cast face down is asked about as the face-down one.
+        let spell = match object.face_down {
+            Some(_) => txn.proposal_definition(object.id, true).ok(),
+            None => (txn.card_definition(object.id.card).ok()).and_then(|root| root.face(face)),
+        };
+        spell.is_some_and(|def| {
+            crate::query::matches_pred(&txn.proposed_face_facts(object, def), player, filter)
+                .is_yes()
+        })
     };
     let rule_admits = |filter: &Pred| {
         let PlayPermissionId::Static {
@@ -166,7 +168,7 @@ pub(super) fn resolved_permission(effect: &ResolvedEffect) -> Option<PlayPermiss
         filter,
         action,
         cost,
-        spend: _,
+        ..
     } = &effect.kind
     else {
         return None;
@@ -193,6 +195,16 @@ pub(super) fn resolved_permission(effect: &ResolvedEffect) -> Option<PlayPermiss
         after_turn: None,
         main_phase: false,
     })
+}
+/// CR 611.2a, 701.65a: whether `player` is who the effect lets play `card`.
+fn may_play(txn: &RulesTxn, effect: &ResolvedEffect, player: PlayerId, card: CardId) -> bool {
+    match effect.kind {
+        ResolvedEffectKind::PlayPermission {
+            holder: PlayHolder::Owner,
+            ..
+        } => (txn.state.rules.cards.get(&card)).is_some_and(|card| card.owner == player),
+        _ => effect.origin.controller == player,
+    }
 }
 pub(super) fn static_play_permission<'a>(
     id: &'a PlayPermissionId,
@@ -293,7 +305,7 @@ pub(super) fn play_permissions(
         add(RulesTxn::exile_permission(object, grant))?;
     }
     for effect in &txn.state.rules.effects {
-        if effect.origin.controller == player
+        if may_play(txn, effect, player, object.id.card)
             && let Some(permission) = RulesTxn::resolved_permission(effect)
         {
             add(permission)?;
@@ -597,6 +609,35 @@ pub(in crate::engine) fn designates(
         }
     }
 }
+/// CR 118.9a, 702.37c, 702.168b: whether `object` may be cast face down with
+/// `permission`, or with none where it needs none. Paying {3} is an alternative
+/// cost, so the permission can't have one of its own.
+pub(in crate::engine) fn casts_face_down(
+    txn: &RulesTxn,
+    object: &Object,
+    permission: Option<&PlayPermissionId>,
+) -> bool {
+    let mana_cost = permission.is_none_or(|id| match id {
+        PlayPermissionId::Static { .. }
+        | PlayPermissionId::Resolved(_)
+        | PlayPermissionId::Exile(ExileDesignation::Adventure | ExileDesignation::Warped) => {
+            (txn.permission_cost(id)).is_none_or(|cost| cost.alternative.is_none())
+        }
+        // The foretell cost, no cost, or what the resolving instruction says.
+        PlayPermissionId::Exile(ExileDesignation::Foretold | ExileDesignation::Plotted)
+        | PlayPermissionId::Prepare
+        | PlayPermissionId::Resolution(_) => false,
+    });
+    // CR 708.5, 903.10a: commander combat damage is tracked publicly by
+    // physical card, so its tally would identify a commander cast face down
+    // from a hidden zone. From a public one everybody saw which card left.
+    let public = match object.zone {
+        Zone::Command { .. } | Zone::Graveyard { .. } => true,
+        Zone::Exile => object.exiled_face_down.is_none(),
+        _ => false,
+    };
+    mana_cost && (public || txn.state.rules.commanders.history(object.id.card).is_none())
+}
 pub(super) fn valid_stack_play_permission(
     txn: &RulesTxn,
     entry: &StackInstance,
@@ -621,10 +662,7 @@ pub(super) fn valid_stack_play_permission(
     };
     if !entry.kind.is_spell()
         || txn.is_spell_copy(entry)
-        || (prior.face_down.is_some()
-            && (!matches!(from, Zone::Library { .. })
-                || !matches!(id, PlayPermissionId::Static { .. })
-                || txn.state.rules.commanders.history(source.card).is_some()))
+        || (prior.face_down.is_some() && !casts_face_down(txn, &prior, Some(&id)))
     {
         return Ok(false);
     }
@@ -663,7 +701,7 @@ pub(super) fn valid_stack_play_permission(
             .rules
             .effects
             .iter()
-            .find(|effect| effect.id == id && effect.origin.controller == entry.controller)
+            .find(|effect| effect.id == id && may_play(txn, effect, entry.controller, source.card))
             .and_then(RulesTxn::resolved_permission),
         PlayPermissionId::Static {
             source, selection, ..

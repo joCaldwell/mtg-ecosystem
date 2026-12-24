@@ -2,39 +2,8 @@
 //! ravenous, graft, fabricate, evolve, squad, partner with, token equipment (CR 702).
 use super::*;
 
-/// CR 607.2a: the triggered keyword's own exile is linked to its source
-/// ([`triggered`] lowers it so), the one exile "the exiled card" reads.
-pub(in crate::compose) fn exiles_linked(keyword: &ast::KeywordInstance) -> bool {
-    keyword.keyword == "hideaway"
-}
-
-/// The static ability a triggered keyword defines beside its [`triggered`]
-/// row, once per instance (CR 702.43b, 702.58b).
-pub(in crate::compose) fn triggered_static(
-    keyword: &ast::KeywordInstance,
-) -> Option<StaticAbility> {
-    match keyword.keyword.as_str() {
-        // CR 702.43a, 702.58a: this permanent enters with N +1/+1 counters.
-        "modular" | "graft" => Some(enters_with(
-            kir::CounterKind::PlusOnePlusOne,
-            Amount::fixed(i64::from(amount(keyword)?)),
-        )),
-        "ravenous" => Some(ravenous()),
-        // CR 702.75a: "The player who controls the permanent that exiled
-        // this card may look at this card in the exile zone."
-        "hideaway" => Some(StaticAbility {
-            functioning_zone: FunctioningZone::Battlefield,
-            effect: kir::StaticEffect::Rule {
-                rule: kir::StaticRule::LinkedExileLook,
-                condition: None,
-            },
-        }),
-        _ => None,
-    }
-}
-
 /// "This permanent enters with [amount] [kind] counters on it" (CR 122.6a).
-fn enters_with(kind: kir::CounterKind, amount: Amount) -> StaticAbility {
+pub(super) fn enters_with(kind: kir::CounterKind, amount: Amount) -> StaticAbility {
     StaticAbility {
         functioning_zone: FunctioningZone::Battlefield,
         effect: kir::StaticEffect::EntersWithCounters {
@@ -42,95 +11,162 @@ fn enters_with(kind: kir::CounterKind, amount: Amount) -> StaticAbility {
             kind,
             amount,
             condition: None,
+            otherwise: None,
         },
     }
 }
 
-/// CR 702.44a: a counter for each color of mana spent to cast this, +1/+1
-/// counters on a card printed as a creature and charge counters on any other.
-pub(in crate::compose) fn sunburst(holder: Holder, text: &str) -> Result<StaticAbility, Failure> {
-    if !holder.permanent || text != "Sunburst" {
-        return Err(unsupported("keyword", "keyword:sunburst:source"));
+/// Whether its printed number is "X".
+pub(super) fn is_x(keyword: &ast::KeywordInstance) -> bool {
+    matches!(
+        keyword.amount.as_deref(),
+        Some(ast::KeywordInstanceAmount::X)
+    )
+}
+
+/// CR 702.54a-b: "If an opponent was dealt damage this turn, this permanent
+/// enters with N +1/+1 counters on it"; with X, as many as that damage.
+pub(super) fn bloodthirst(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    use kir::{HistoryAggregate, HistoryQuery};
+    let fixed = |n: u32| Amount::fixed(i64::from(n));
+    let total = HistoryAggregate::Sum {
+        field: kir::HistoryField::Amount {},
+    };
+    let (n, when) = match is_x(i.keyword) {
+        true => (HistoryQuery::damage_to_opponents(total).amount(), None),
+        false => {
+            let damaged = HistoryQuery::damage_to_opponents(HistoryAggregate::Exists {});
+            (
+                fixed(i.n()?),
+                Some(damaged.compare(kir::Cmp::AtLeast, 1.into())),
+            )
+        }
+    };
+    let mut entry = enters_with(kir::CounterKind::PlusOnePlusOne, n);
+    if let kir::StaticEffect::EntersWithCounters { condition, .. } = &mut entry.effect {
+        *condition = when;
     }
-    let kind = if holder.creature {
+    Ok(vec![Piece::Static(entry)])
+}
+
+/// CR 702.136a: "You may have this permanent enter with an additional +1/+1
+/// counter on it. If you don't, it gains haste." CR 702.98a: the first half
+/// alone, and "this permanent can't block as long as it has a +1/+1 counter
+/// on it."
+pub(super) fn counters_or(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    use kir::{CombatAct, CombatRule, Cond, CounterKind::PlusOnePlusOne, Ref, StaticEffect};
+    let riot = i.keyword.keyword == "riot";
+    let mut entry = enters_with(PlusOnePlusOne, Amount::fixed(1));
+    if let StaticEffect::EntersWithCounters { otherwise, .. } = &mut entry.effect {
+        *otherwise = Some(match riot {
+            true => vec![KeywordAbility::Haste.into()],
+            false => vec![],
+        });
+    }
+    let mut pieces = vec![Piece::Static(entry)];
+    if !riot {
+        let grown = Cond::Compare {
+            left: Amount::CountersOn {
+                object: Ref::Source,
+                counter: Some(PlusOnePlusOne),
+            },
+            cmp: kir::Cmp::AtLeast,
+            right: Amount::fixed(1),
+        };
+        pieces.push(Piece::Static(StaticAbility {
+            functioning_zone: FunctioningZone::Battlefield,
+            effect: StaticEffect::Rule {
+                rule: kir::StaticRule::Combat {
+                    affects: kir::Scope::Source,
+                    rules: vec![CombatRule::cant(CombatAct::Block)],
+                },
+                condition: Some(grown),
+            },
+        }));
+    }
+    Ok(pieces)
+}
+
+/// CR 702.82a, c: "As this object enters, you may sacrifice any number of
+/// creatures. This permanent enters with N +1/+1 counters on it for each
+/// creature sacrificed this way", or of permanents with its quality.
+pub(super) fn devour(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    let filter = match i.keyword.filter.as_deref() {
+        None => Pred::creatures(),
+        Some(filter) => crate::operands::lower_card_filter(filter)?,
+    };
+    let cost = ChosenObjectCost {
+        action: ChosenCostAction::Sacrifice,
+        filter,
+        count: CostQuantity::AnyNumber,
+        random: false,
+        minimum_power: None,
+        another: false,
+    };
+    Ok(vec![Piece::Static(StaticAbility {
+        functioning_zone: FunctioningZone::Battlefield,
+        effect: kir::StaticEffect::GiveToEnter {
+            cost,
+            optional: false,
+            each: Some(kir::EntryCounter {
+                counter: kir::CounterKind::PlusOnePlusOne,
+                amount: Amount::fixed(i64::from(i.n()?)),
+            }),
+        },
+    })])
+}
+
+/// CR 702.44a: a counter for each color of mana spent to cast this, +1/+1
+/// counters on a creature and charge counters on anything else.
+pub(super) fn sunburst(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    let kind = if i.holder.creature {
         kir::CounterKind::PlusOnePlusOne
     } else {
         kir::CounterKind::Named {
             name: "charge".into(),
         }
     };
-    Ok(enters_with(
-        kind,
-        kir::HistoryQuery::colors_spent().amount(),
-    ))
+    let amount = kir::HistoryQuery::colors_spent().amount();
+    Ok(vec![Piece::Static(enters_with(kind, amount))])
 }
 
 /// CR 702.63a: "Vanishing N" enters with N time counters and has the two
 /// triggers of [`TriggeredAbility::vanishing`].
-pub(in crate::compose) fn vanishing(
-    holder: Holder,
-    keyword: &ast::KeywordInstance,
-    block: u32,
-    text: &str,
-) -> Result<(StaticAbility, [TriggeredAbility; 2]), Failure> {
-    let n = amount(keyword)
-        .filter(|n| holder.permanent && text == format!("Vanishing {n}"))
-        .ok_or_else(|| unsupported("keyword", "keyword:vanishing:source"))?;
-    Ok((
-        enters_with(kir::CounterKind::Time, Amount::fixed(i64::from(n))),
-        TriggeredAbility::vanishing(block),
-    ))
+pub(super) fn vanishing(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    let entry = enters_with(kir::CounterKind::Time, Amount::fixed(i64::from(i.n()?)));
+    Ok(std::iter::once(Piece::Static(entry))
+        .chain(TriggeredAbility::vanishing(i.block).map(Piece::Triggered))
+        .collect())
 }
 
-/// CR 702.156a: ravenous's "enters with X +1/+1 counters"; its draw
-/// trigger is a [`triggered`] row.
-fn ravenous() -> StaticAbility {
-    StaticAbility {
-        functioning_zone: FunctioningZone::Battlefield,
-        effect: kir::StaticEffect::EntersWithAnnouncedXCounters {
-            kind: kir::CounterKind::PlusOnePlusOne,
-        },
-    }
+/// CR 702.32a: "Fading N" enters with N fade counters and has the trigger of
+/// [`TriggeredAbility::fading`].
+pub(super) fn fading(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    let kind = kir::CounterKind::Named {
+        name: "fade".into(),
+    };
+    Ok(vec![
+        Piece::Static(enters_with(kind, Amount::fixed(i64::from(i.n()?)))),
+        Piece::Triggered(TriggeredAbility::fading(i.block)),
+    ])
+}
+
+/// CR 702.89a.
+pub(super) fn umbra_armor(_: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    Ok(vec![Piece::Static(StaticAbility::umbra_armor())])
 }
 
 /// CR 702.92a, 702.163a, 702.182a: each creates its own token and then
 /// attaches this Equipment to a creature from that creation.
-pub(in crate::compose) fn token_equipment(
-    card: &Card<'_>,
-    keyword: &ast::KeywordInstance,
-    block: u32,
-    text: &str,
-    source: &crate::ingest::Source,
-) -> Result<TriggeredAbility, Failure> {
+pub(super) fn token_equipment(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     use kir::{Node, Verb};
 
-    let (printed, colors, subtypes, size) = match keyword.keyword.as_str() {
-        "living weapon" => (
-            "Living weapon",
-            vec![Color::B],
-            vec!["Phyrexian", "Germ"],
-            0,
-        ),
-        "for mirrodin!" => ("For Mirrodin!", vec![Color::R], vec!["Rebel"], 2),
-        "job select" => ("Job select", vec![], vec!["Hero"], 1),
-        _ => unreachable!("only reviewed Equipment token keywords reach this lowerer"),
+    let (colors, subtypes, size) = match i.keyword.keyword.as_str() {
+        "living weapon" => (vec![Color::B], vec!["Phyrexian", "Germ"], 0),
+        "for mirrodin!" => (vec![Color::R], vec!["Rebel"], 2),
+        "job select" => (vec![], vec!["Hero"], 1),
+        _ => return Err(i.refuse("source")),
     };
-    if !card.has_type(CardKind::Artifact) || card.subtypes != ["Equipment"] {
-        return Err(unsupported(
-            "keyword",
-            format!("keyword:{}:source", keyword.keyword),
-        ));
-    }
-    if text != printed
-        || !source
-            .keywords()
-            .is_some_and(|names| names.iter().any(|name| name.eq_ignore_ascii_case(printed)))
-    {
-        return Err(unsupported(
-            "keyword",
-            format!("keyword:{}:printed", keyword.keyword),
-        ));
-    }
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     // CR 701.3a, 608.2c: "attach this Equipment to it" names the token
     // the first step created; a replacement that created more leaves a
@@ -156,31 +192,24 @@ pub(in crate::compose) fn token_equipment(
             .keep(0),
             crate::rules::attach_to_result(kir::Ref::Source, host, kir::SetExpr::kept(0)),
         ]),
-        block,
+        i.block,
     )];
-    Ok(TriggeredAbility {
-        chapter: None,
-        functioning_zone: FunctioningZone::Battlefield,
-        condition: TriggerCondition::on(EventPattern::self_enters()),
-        modal: None,
+    Ok(vec![Piece::Triggered(trigger_on(
+        EventPattern::self_enters(),
         program,
-    })
+    ))])
 }
 
 /// CR 702.124j: "Partner with [name]" also means "When this permanent
 /// enters, target player may search their library for a card named [name],
 /// reveal it, put it into their hand, then shuffle." The rule's text, not
 /// the printed reminder. The search may find nothing (CR 701.23b).
-pub(in crate::compose) fn partner_with(
-    keyword: &ast::KeywordInstance,
-    block: u32,
-) -> Result<TriggeredAbility, Failure> {
+pub(super) fn partner_with(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     use kir::{Node, Verb};
 
-    let name = keyword
-        .paired_with
-        .clone()
-        .ok_or_else(|| unsupported("keyword", "keyword:partner with:field:missing_parameter"))?;
+    let block = i.block;
+    let name =
+        (i.keyword.paired_with.clone()).ok_or_else(|| i.refuse("field:missing_parameter"))?;
     let player = PlayerExpr::target(0);
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     program.targets = vec![TargetSpec {
@@ -207,13 +236,10 @@ pub(in crate::compose) fn partner_with(
         },
         block,
     )];
-    Ok(TriggeredAbility {
-        chapter: None,
-        functioning_zone: FunctioningZone::Battlefield,
-        condition: TriggerCondition::on(EventPattern::self_enters()),
-        modal: None,
+    Ok(vec![Piece::Triggered(trigger_on(
+        EventPattern::self_enters(),
         program,
-    })
+    ))])
 }
 
 /// CR 702.157a, 702.175a, 603.4: when this permanent enters, if `cost` was
@@ -402,29 +428,44 @@ fn evolve(block: u32) -> TriggeredAbility {
     )
 }
 
-pub(super) fn lower_entry_trigger(
-    holder: Holder,
-    keyword: &ast::KeywordInstance,
-    n: u32,
-    block: u32,
-) -> Result<Option<TriggeredAbility>, Failure> {
+pub(super) fn entry_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     use kir::{Atom, Node, Pred, Ref, SetExpr, Verb};
-    if !holder.permanent {
-        return Ok(None);
-    }
+    let block = i.block;
+    let n = amount(i.keyword).unwrap_or(1);
+    let made = |trigger| Ok(vec![Piece::Triggered(trigger)]);
+    let beside;
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     let intervening;
-    let pattern = match keyword.keyword.as_str() {
+    let pattern = match i.keyword.keyword.as_str() {
         // CR 702.75a, 406.3, 607.2a: "When this permanent enters, look at the
         // top N cards of your library. Exile one of them face down and put
         // the rest on the bottom of your library in a random order." The
-        // exile is linked to this permanent; its look grant is
-        // [`triggered_static`].
-        "hideaway" => return Ok(Some(hideaway(n, block))),
+        // exile is linked to this permanent. "The player who controls the
+        // permanent that exiled this card may look at this card in the
+        // exile zone."
+        "hideaway" => {
+            let look = StaticAbility {
+                functioning_zone: FunctioningZone::Battlefield,
+                effect: kir::StaticEffect::Rule {
+                    rule: kir::StaticRule::LinkedExileLook,
+                    condition: None,
+                },
+            };
+            return Ok(vec![
+                Piece::Triggered(hideaway(n, block)),
+                Piece::Static(look),
+            ]);
+        }
         // CR 702.156a, 107.3m, 603.4: "When this permanent enters, if X is
         // 5 or more, draw a card", X being the X of the spell that became
-        // it. Its "enters with X +1/+1 counters" half is [`ravenous`].
+        // it. It also enters with X +1/+1 counters.
         "ravenous" => {
+            beside = StaticAbility {
+                functioning_zone: FunctioningZone::Battlefield,
+                effect: kir::StaticEffect::EntersWithAnnouncedXCounters {
+                    kind: kir::CounterKind::PlusOnePlusOne,
+                },
+            };
             program.instructions.push(kernel(
                 Node::Do(Verb::Draw {
                     player: PlayerExpr::you(Context::Triggered),
@@ -441,7 +482,12 @@ pub(super) fn lower_entry_trigger(
         }
         // CR 702.58a, 603.4: check the source at both trigger and resolution.
         // CR 122.5 separately requires both endpoints to still be present.
+        // It also enters with N +1/+1 counters.
         "graft" => {
+            beside = enters_with(
+                kir::CounterKind::PlusOnePlusOne,
+                Amount::fixed(i64::from(n)),
+            );
             intervening = Some(kir::Cond::Compare {
                 left: Amount::CountersOn {
                     object: Ref::Source,
@@ -480,15 +526,18 @@ pub(super) fn lower_entry_trigger(
             }
         }
         // CR 702.123a-b: each instance has its own decision and fallback.
-        "fabricate" => return Ok(Some(fabricate(n, block)?)),
+        "fabricate" => return made(fabricate(n, block)?),
         // CR 702.100a, 603.4: "Whenever a creature you control enters, if
         // that creature's power is greater than this creature's power and/or
         // that creature's toughness is greater than this creature's
         // toughness, put a +1/+1 counter on this creature." CR 702.100c: a
         // noncreature permanent is never exceeded, so the source must be a
         // creature at both checks.
-        "evolve" => return Ok(Some(evolve(block))),
-        _ => return Ok(None),
+        "evolve" => return made(evolve(block)),
+        _ => return Err(i.refuse("source")),
     };
-    Ok(Some(trigger_on_if(pattern, intervening, program)))
+    Ok(vec![
+        Piece::Triggered(trigger_on_if(pattern, intervening, program)),
+        Piece::Static(beside),
+    ])
 }

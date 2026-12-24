@@ -11,13 +11,13 @@ import { admissionMessage, opened } from "./GameLaunch.tsx";
 import { RecapGraph, seatName, stats } from "./RecapGraph.tsx";
 import styles from "./Recap.module.css";
 
-export function RenameGame({ item, onSave, onClose }: { item: GameHistoryItem; onSave(): void; onClose(): void }) {
+export function RenameGame({ item, onSave, onClose }: { item: { id: string; title?: string | null }; onSave?(): void; onClose(): void }) {
   const [title, setTitle] = useState(item.title ?? "");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   async function save() {
     setBusy(true);
-    try { await api.renameGame(item.id, title); onSave(); onClose(); }
+    try { await api.renameGame(item.id, title); onSave?.(); onClose(); }
     catch (e) { setError(errorWords(e)); setBusy(false); }
   }
   return <Dialog title="Rename game" onClose={onClose} busy={busy}>
@@ -169,7 +169,7 @@ export function Recap({ gameId, onClose, onRename, finalBoard, replay, beforeLoa
 }) {
   const recap = useQuery(async () => { await beforeLoad?.(); return api.recap(gameId); }, [gameId], { resources: [] });
   const { decks } = useFolders();
-  const { setEditing: chooseSeat, setBots } = usePlaySetup();
+  const { resetLineup } = usePlaySetup();
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -235,8 +235,7 @@ export function Recap({ gameId, onClose, onRename, finalBoard, replay, beforeLoa
           {deck && same && <Button variant={replayLink ? "ghost" : "primary"} disabled={busy || !!pending} onClick={() => void rematch()}><Icon name="retry" />{busy ? "Starting…" : "Rematch"}</Button>}
           {deck && <Button variant="ghost" disabled={busy} onClick={() => {
             onClose();
-            setBots(["self", "self", "self"]);
-            chooseSeat(1);
+            resetLineup();
             navigate({ page: "play", deckId: deck.id, server: game.server });
           }}>{same ? "New opponents" : "Set up new game"}</Button>}
         </Toolbar>}

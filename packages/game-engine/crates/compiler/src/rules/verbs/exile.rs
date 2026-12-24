@@ -212,7 +212,7 @@ fn whole_hand(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<SetEx
     }))
 }
 
-fn exile_object(
+pub(super) fn exile_object(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
     mover: Option<PlayerExpr>,

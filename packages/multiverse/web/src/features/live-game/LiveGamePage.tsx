@@ -1,6 +1,6 @@
 import { TableAppearance } from "../../app/TableAppearance.tsx";
 import { api, type GameHistoryItem, type GameRound, type StoredReplay } from "../../api/client.ts";
-import { Recap } from "../play/index.ts";
+import { Recap, RenameGame } from "../play/index.ts";
 import { useToast } from "../../ui/index.ts";
 import { useEffect, useMemo, useState } from "react";
 import { REPLAY_LIMITS, LiveGamePage as GameLiveGamePage, LiveGameStarting as GameLiveGameStarting } from "@multiverse/game/live-page";
@@ -41,6 +41,7 @@ export function LiveGamePage({ gameId, replay }: { gameId: string; replay?: stri
   const { userId, host } = useHostedGameHost();
   useEffect(() => () => clearPendingLaunches(), [userId]);
   const { toast } = useToast();
+  const [naming, setNaming] = useState<{ id: string; title?: string | null }>();
   const [recap, setRecap] = useState<{ board: GameHistoryItem["outcome"]; replay?: ReplayLink }>();
   const flush = useMemo(() => {
     const pending: GameRound[] = [];
@@ -92,9 +93,13 @@ export function LiveGamePage({ gameId, replay }: { gameId: string; replay?: stri
       return inflight;
     };
   }, [gameId, userId]);
-  const recapHost = useMemo(() => ({ ...host, onRecap: (board: GameHistoryItem["outcome"], link?: ReplayLink) => setRecap({ board, replay: link }), recordRounds: flush, saveReplay }), [host, flush, saveReplay]);
+  const recapHost = useMemo(() => ({ ...host, onRename: async () => {
+    try { setNaming((await api.getGame(gameId)).game); }
+    catch { toast("Couldn’t load the game name.", { tone: "error" }); }
+  }, onRecap: (board: GameHistoryItem["outcome"], link?: ReplayLink) => setRecap({ board, replay: link }), recordRounds: flush, saveReplay }), [host, flush, saveReplay, gameId, toast]);
   return <>
     <GameLiveGamePage key={userId} host={recapHost} gameId={gameId} initialReplay={replay} TableAppearance={TableAppearance} />
+    {naming && <RenameGame item={naming} onClose={() => setNaming(undefined)} />}
     {recap && <Recap gameId={gameId} onClose={() => setRecap(undefined)} finalBoard={recap.board} replay={recap.replay} beforeLoad={flush} />}
   </>;
 }

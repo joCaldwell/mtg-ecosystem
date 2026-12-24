@@ -317,7 +317,7 @@ fn can_pay_mode(txn: &RulesTxn, entry: &StackInstance, mask: u8) -> Result<bool,
     // CR 601.2c, 601.2f: a reduction counting targets not yet announced
     // leaves this quote a bound, not the cost; the payment window checks.
     let cast = entry.cast_facts()?;
-    if txn.cost_reduced_by_targets(source, entry.controller, cast.from)? {
+    if txn.open_target_cut(source, entry.controller, cast.from)? != costs::OpenCut::None {
         return Ok(true);
     }
     let lock = txn.cost_lock_inputs(source, entry.controller, cast.from, 0, &[], None)?;

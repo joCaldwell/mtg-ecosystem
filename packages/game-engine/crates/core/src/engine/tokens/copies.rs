@@ -2,7 +2,7 @@
 
 use mtg_contracts::{
     CardFace, Definition, SpellProgram,
-    kir::{CopyException, TokenPart, TokenSpec},
+    kir::{CopyException, Node, TokenPart, TokenSpec},
 };
 
 use super::{TokenIdentity, TokenOrigin, TokenTemplate};
@@ -225,7 +225,8 @@ pub(in crate::engine) struct TokenCopyView {
 }
 
 /// CR 111.1, 113.7a: whether a program of the values that created a token
-/// (its origin's key) satisfies `holds`. A copied ability runs the copied
+/// (its origin's key) satisfies `holds`, those of the delayed and reflexive
+/// triggers its text creates included (CR 603.7e, 603.12). A copied ability runs the copied
 /// card's program, so the creator's own card, face, zone and face-down
 /// status never change the answer (CR 707.2, 708.2a, 712.15).
 pub(in crate::engine) fn creator_program_holds(
@@ -237,9 +238,17 @@ pub(in crate::engine) fn creator_program_holds(
         return Ok(false);
     };
     let face = txn.face_definition(origin.key)?;
-    Ok(face.face_programs().into_iter().any(&mut *holds)
-        || face
-            .replacement_bodies()
-            .into_iter()
-            .any(|body| holds(&SpellProgram::body(body.clone(), 0))))
+    if face.face_programs().into_iter().any(&mut *holds)
+        || (face.replacement_bodies().into_iter())
+            .any(|body| holds(&SpellProgram::body(body.clone(), 0)))
+    {
+        return Ok(true);
+    }
+    let mut created = vec![];
+    face.each_text_node(&mut |node| {
+        if let Node::Delayed { program, .. } | Node::Reflexive { program, .. } = node {
+            created.push(&**program);
+        }
+    });
+    Ok(created.into_iter().any(holds))
 }

@@ -18,6 +18,7 @@ export function anonymousTrigger(trigger: View['stack'][number]['triggered']): s
 /** The permitted view a live table renders. */
 export type View = Observation['view'];
 export type VisibleObject = View['objects'][number];
+export type VisibleKeyword = NonNullable<VisibleObject['keywords']>[number];
 export type ZoneName = VisibleObject['zone']['zone'];
 export type Printed = Pick<PresentationArtifact['cards'][number], 'oracle_id' | 'faces'>;
 
@@ -129,7 +130,7 @@ export function tokenPrinting(object: VisibleObject, tokens: TokenPrintings): To
   // same stats and colours, counters and continuous effects must not hide
   // the art. Otherwise require corroboration from the visible object.
   if (candidates.some((t) => !t.keywords)) return;
-  const key = keywordKey(token.keywords);
+  const key = keywordKey(token.keywords.map((k) => k.name));
   const matches = candidates.filter((t) => keywordKey(t.keywords!) === key);
   const t = matches[0];
   if (!t || matches.length !== 1) return;
@@ -222,21 +223,28 @@ export const sourceOracle = (row: { readonly oracle_id?: string | null; readonly
 /** What names a stack entry once its object may have left: its ability's
  * source, or what the host kept with a pass (`PilotNamed`). */
 export type NamedSource = TokenNamed & NonNullable<Parameters<typeof sourceOracle>[0]>
-  & { readonly names?: readonly string[] | null; readonly face_down?: boolean; readonly label?: string | null; readonly emblem?: string | null };
+  & { readonly names?: readonly string[] | null; readonly face_down?: boolean; readonly label?: string | null; readonly emblem?: string | null; readonly text?: string | null };
 
 /** A Room with neither door unlocked has no name (CR 709.5). */
 export const LOCKED_ROOM = 'Locked Room';
 /** Whether a card's printed faces are a Room's two halves. */
 export const isRoom = (faces: readonly { readonly type_line: string | null }[]) => faces.length === 2 && faces.every((half) => half.type_line?.includes('Room'));
 
+/** The one face that prints an ability's line: the side that was up when it triggered or was activated (CR 113.7a). */
+export const faceSaying = <F>(faces: readonly F[], line: string | null | undefined, text: (face: F) => string | null | undefined): F | undefined => {
+  const some = line ? faces.filter((f) => text(f)?.includes(line)) : [];
+  return some.length === 1 ? some[0] : undefined;
+};
+
 /** The face of an ability's source without its object, which may have left:
- * its printed card's faces by the names it had (all, joined and with no text,
- * when unknown), or a token by the name and creator its ability kept. */
+ * its printed card's faces by the names it had or the line it keeps (all,
+ * joined and with no text, when unknown), or a token by the name and creator its ability kept. */
 export function departedSource(source: NamedSource, printed: Printings, images: CardImages, emblems?: View['emblems']): PlayFace | null {
   const bare = source.label ?? (source.emblem ? emblemName(source.emblem, emblems, printed) : source.face_down ? 'Face-down' : null);
   if (bare) return { name: bare };
   const all = printed.cards.get(sourceOracle(source) ?? '')?.faces ?? [];
-  const known = all.filter((f) => source.names?.includes(f.name)), faces = known.length ? known : all, first = faces[0];
+  const known = all.filter((f) => source.names?.includes(f.name)), side = faceSaying(all, source.text, (f) => f.oracle_text);
+  const faces = known.length ? known : side ? [side] : all, first = faces[0];
   if (!first) return departedToken(source, printed.tokens, images);
   const url = first.image_url ?? all[0]?.image_url;
   const locked = source.names?.length === 0 && isRoom(all);

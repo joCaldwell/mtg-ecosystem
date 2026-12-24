@@ -1,9 +1,13 @@
 //! CR 116.2b, 201.2, 406.3, 601.2f, 701.40, 701.62, 702.37, 702.75, 702.143, 708:
 //! morph, megamorph, foretell, manifest, manifest dread, and hideaway.
 use mtg_core::testkit::*;
-use mtg_witness::{check, exec, record, reject_forged, setup};
+use mtg_witness::{check, exec, record, reject_forged, run_cases, setup};
 
+const ANGEL: &str = record!("2f6e9ab8-6951-4c5f-bcde-0e96e0fe87f2");
+const IMPULSE: &str = record!("584cf0fd-112a-4ca6-9c0e-1f3228a7d325");
+const KARADOR: &str = record!("304c194f-fa0b-42e5-93ca-8c587181d33c");
 const GARDENER: &str = record!("15dca6a7-8367-4b86-a86c-e44f10fb3c53");
+const ENGINEER: &str = record!(witness_only "2f920bf2-6a49-47c2-be3c-9787c377673b");
 const NOTE: &str = record!("49c0aac5-d650-4ada-a194-3bf77f104bc1");
 const WHISPERWOOD: &str = record!("8ec7c7ce-23a5-4ba7-8cfd-4caf8601a9c8");
 const HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
@@ -219,8 +223,8 @@ fn foretell_hides_the_card_until_a_later_turn_cast() {
 fn manifest_manifest_dread_and_hideaway() {
     // CR 701.58, 702.21: cloak, decline ward, then pay the creature's mana cost.
     let mut g = setup(
-        &[NOTE],
-        "any; empty; 0B Ransom Note; 0L Grizzly Bears; 0B Forest*4; 1H Unsummon; 1B Island*3",
+        &[NOTE, ENGINEER],
+        "any; empty; 0B Ransom Note; 0L Skystreak Engineer; 0B Island*4; 1H Unsummon; 1B Island*3",
     );
     exec(
         &mut g,
@@ -231,6 +235,7 @@ fn manifest_manifest_dread_and_hideaway() {
         let row = seen(&view, Zone::Battlefield);
         assert_eq!(row.face_down_abilities.len(), 1);
         assert_eq!(row.oracle_id.is_empty(), seat != 0);
+        assert!(row.limited_abilities.is_empty());
         assert!(row.names.as_ref().is_none_or(Vec::is_empty));
         let ward = view.view.stack.last().unwrap().triggered.as_ref().unwrap();
         assert!(ward.oracle_id.is_none() && ward.source_name.is_none());
@@ -240,7 +245,7 @@ fn manifest_manifest_dread_and_hideaway() {
     exec(&mut paid, "choice; opt y; pay 8,9; settle; chk zone 1=H0");
     exec(
         &mut g,
-        "choice; chk reason=1:OptionalEffect; opt n; settle; chk zone 6=G1; chk zone 1=B; face_up_cost 1; pay 4,5; chk face_down 1=n",
+        "choice; chk reason=1:OptionalEffect; opt n; settle; chk zone 6=G1; chk zone 1=B; face_up_cost 1; pay 4,5; chk face_down 1=n; chk limited 1=ready",
     );
 
     // CR 702.168, 707.10: {3} to cast, {G} to turn up, then search.
@@ -508,4 +513,33 @@ fn cards_looked_at_and_exiled_face_down_are_played_by_the_looker() {
         &mut g,
         "cast 12; t s0; pay 13,14; pass 4; req; chk stack=2; recover; settle; chk zone 7=G0; chk zone 9=G1; chk exile=2",
     );
+}
+
+#[test]
+fn morph_casts_from_every_zone_a_permission_opens() {
+    run_cases(&[
+        (
+            "CR 702.37c: from exile, for {3}",
+            &[IMPULSE, ANGEL],
+            "any; 0H Reckless Impulse; 0B Mountain*2; 0L Exalted Angel; 0L Island; 0B Plains*3; libs Island*6",
+            "play 0 pay=1,2; chk zone 3=E; req; chk can_cast_down 3=y; cast_down 3; req; chk cost=3; pay 5..=7; recover; settle",
+            "zone 3=B; face_down 3=y; pt 3=2/2",
+        ),
+        (
+            "Karador's one creature spell each turn: the face-down cast uses it up",
+            &[KARADOR, ANGEL, HERMIT],
+            "any; 0B Karador, Ghost Chieftain; 0G Exalted Angel; 0G Thelonite Hermit; 0B Plains*6",
+            "req; chk can_cast_down 1=y; chk can_cast_down 2=y; cast_down 1; cancel; req; chk can_cast_down 2=y; cast_down 1; pay 3..=5; recover; settle; req; chk can_cast_down 2=n",
+            "zone 1=B; face_down 1=y; zone 2=G0",
+        ),
+    ]);
+
+    // CR 108.3, 406.3, 708.5: another player's card, which only the caster has seen.
+    let g = hidden_from_the_table(
+        &[GONTI, HERMIT, AINOK],
+        "any; 0H Gonti, Lord of Luxury; 0B Swamp*7; 1L {a}; 1L {b}; 1L Island*3",
+        ["Thelonite Hermit", "Ainok Survivalist"],
+        "play 0 pay=1..=4 prio; to_choice; t p1; choice; pickc 8; settle; cast_down 8; req; chk cost=3; pay 5..=7; recover; settle; recover",
+    );
+    check(&g, "zone 8=B; ctrl 8=0; face_down 8=y");
 }

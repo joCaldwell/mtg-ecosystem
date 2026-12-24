@@ -1,9 +1,9 @@
 use crate::{
     AcceptedArchive, ActivatedAbility, Capability, CardFace, CastForm, CastOption, CastOptionKey,
     CastRole, CastZone, Characteristics, ChosenCostAction, ChosenObjectCost, CostTerm,
-    FaceDownCast, FaceLayout, FunctioningZone, HandExileAction, Instruction, KeywordAbility,
-    ManaAbility, ModalSpell, OpeningHandAction, PaidOptions, RoomStates, SourceLabels,
-    SourceProvenance, SpellCostTerm, SpellProgram, StaticAbility, StepAbility, TriggeredAbility,
+    FaceDownCast, FaceLayout, FunctioningZone, HandExileAction, Instruction, Keyword, ManaAbility,
+    ModalSpell, OpeningHandAction, PaidOptions, RoomStates, SourceLabels, SourceProvenance,
+    SpellCostTerm, SpellProgram, StaticAbility, StepAbility, TriggeredAbility,
     grant_step_abilities, is_grant_step, kir, step_grants,
 };
 use schemars::JsonSchema;
@@ -86,7 +86,7 @@ pub struct Definition {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub static_abilities: Vec<StaticAbility>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub keywords: Vec<KeywordAbility>,
+    pub keywords: Vec<Keyword>,
     /// CR 702.16a,g: one predicate per non-color protection ability.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub protection_qualities: Vec<kir::Pred>,
@@ -367,6 +367,21 @@ impl Definition {
         self.walk_programs().0
     }
 
+    /// Visits every node this face's text performs: its programs, those of
+    /// the triggers they create, its opening-hand reveal, rebound and the
+    /// replacement bodies.
+    pub fn each_text_node<'a>(&'a self, visit: &mut impl FnMut(&'a kir::Node)) {
+        let mut programs = self.face_programs();
+        if let Some(OpeningHandAction::Reveal { program }) = &self.opening_hand_action {
+            programs.push(program);
+        }
+        let steps = (programs.into_iter()).flat_map(|program| &program.instructions);
+        let nodes = steps.map(|Instruction::Kernel { node, .. }| node);
+        for node in nodes.chain(&self.rebound).chain(self.replacement_bodies()) {
+            node.each_node(visit);
+        }
+    }
+
     /// CR 614.6, 615.5: the instructions that go with this face's replacement
     /// effects, of its statics and then of its resolving instructions.
     pub fn replacement_bodies(&self) -> Vec<&kir::Node> {
@@ -402,7 +417,7 @@ impl Definition {
             .chain(self.static_granted().flat_map(|ability| match ability {
                 kir::GrantedAbility::Activated(a) => a.programs().collect(),
                 kir::GrantedAbility::Triggered(a) => a.programs().collect(),
-                kir::GrantedAbility::Mana(_) | kir::GrantedAbility::Keywords(_) => vec![],
+                kir::GrantedAbility::Mana(_) | kir::GrantedAbility::Static(_) => vec![],
             }))
             .chain(self.spell_granted().flat_map(TriggeredAbility::programs))
             .chain(self.permission_gains())
@@ -432,7 +447,7 @@ impl Definition {
                         | StepAbility::SpellTrigger(a)
                         | StepAbility::EmblemTrigger(a) => programs.extend(a.programs()),
                         StepAbility::Granted(
-                            kir::GrantedAbility::Mana(_) | kir::GrantedAbility::Keywords(_),
+                            kir::GrantedAbility::Mana(_) | kir::GrantedAbility::Static(_),
                         ) => {}
                     }
                 }

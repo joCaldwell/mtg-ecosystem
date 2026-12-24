@@ -232,7 +232,8 @@ fn enter_token(
     if !settled.paid {
         return Ok(None);
     }
-    let copied = settled.enter(&mut entrant);
+    let copied;
+    (copied, modifiers.given) = settled.enter(&mut entrant);
     let replacements =
         prior.apply_entry_replacements(id, &mut entrant, &modifiers, Some(&identity), copied);
     for placed in txn.defer_replacement(replacements)? {
@@ -273,22 +274,34 @@ fn create_evaluated_tokens(
         } => Some(*original),
         _ => None,
     });
+    let gives = occurrences.iter().any(|event| match event {
+        ProposedEvent::CreateTokens {
+            spec: TokenCreationSpec::Recipe { token },
+            ..
+        } => token
+            .abilities
+            .static_abilities
+            .iter()
+            .any(entry_gift::asks),
+        _ => false,
+    });
     let mut group = EventGroup::Simultaneous { occurrences };
     // CR 119.4, 614.12a: life a copy pays as it enters is lost before it is
     // created, in the same batch, as for a moved card; what it is given
     // leaves in the batch before. A trial creation asks
     // the questions; the batch applies exactly those answers.
-    let trial = match copy {
-        Some(original)
-            if txn.token_copy_view(original).and_then(|view| {
-                let entered = view
-                    .definition
-                    .face(view.face)
-                    .ok_or("card has no selected face")?;
-                Ok(RulesTxn::printed_entry_choice(entered).is_some()
-                    || entry_gift::may_ask(entered))
-            })? =>
-        {
+    let asks = match copy {
+        Some(original) => txn.token_copy_view(original).and_then(|view| {
+            let entered = view
+                .definition
+                .face(view.face)
+                .ok_or("card has no selected face")?;
+            Ok(RulesTxn::printed_entry_choice(entered).is_some() || entry_gift::may_ask(entered))
+        })?,
+        None => gives,
+    };
+    let trial = match asks {
+        true => {
             let mut trial = txn.fork();
             match trial.commit_step_batch(cause.clone(), group.clone(), task) {
                 Ok(batch) => {
@@ -329,7 +342,7 @@ fn create_evaluated_tokens(
                 }
             }
         }
-        _ => None,
+        false => None,
     };
     let batch = txn.commit_step_batch(cause, group, task)?;
     if trial.is_some_and(|objects| objects != created_tokens(&batch)) {
@@ -339,7 +352,7 @@ fn create_evaluated_tokens(
     // that created it, including members a replacement added.
     let origin = TokenOrigin {
         stack_id,
-        key: txn.entry(stack_id)?.program_key()?,
+        key: txn.printed_key(txn.entry(stack_id)?)?,
         instruction: cursor,
         path: task.path().to_vec(),
     };

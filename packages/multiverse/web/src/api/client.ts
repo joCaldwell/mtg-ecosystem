@@ -176,7 +176,7 @@ const seatsBody = (seats: SeatChoice[]) => seats.map(seat => "precon" in seat ? 
 const accountApi = {
   /** `server_id` names one of the owner's servers; omitted, the site's own host. */
   gameAdmission: (seats: SeatChoice[], server_id?: string, signal?: AbortSignal) => request<{ admission: GameAdmission }>("POST", "/api/games/admission", { seats: seatsBody(seats), ...(server_id ? { server_id } : {}) }, signal),
-  launchGame: (seats: SeatChoice[], request_id: string, server_id?: string) => request<GameLaunchResult>("POST", "/api/games", { seats: seatsBody(seats), request_id, ...(server_id ? { server_id } : {}) }),
+  launchGame: (seats: SeatChoice[], request_id: string, server_id?: string, title?: string) => request<GameLaunchResult>("POST", "/api/games", { seats: seatsBody(seats), request_id, title, ...(server_id ? { server_id } : {}) }),
   /** What the engine refuses of a hand-built board, or that it takes it. */
   checkBoard: (board: BoardStart, server_id?: string, signal?: AbortSignal) => request<{ admission: BoardAdmission }>("POST", "/api/games/board/check", { board, ...(server_id ? { server_id } : {}) }, signal),
   /** `deck_id`: the deck whose playtest the board came from. */
@@ -187,6 +187,7 @@ const accountApi = {
   /** The cards live games play now (the offered server release's list); 503 until the site has it. */
   playableCards: () => request<{ sha256: string; oracle_ids: string[] }>("GET", "/api/games/playable"),
   /** The owner's decks live games admit now, by that list. */
+  deckBrackets: () => request<{ id: number; revision: number; bracket: number }[]>("GET", "/api/decks/brackets"),
   playableDecks: () => request<{ sha256: string; deck_ids: number[] }>("GET", "/api/games/playable/decks"),
   gameHistory: () => request<{ games: GameHistoryItem[] }>("GET", "/api/games/history"),
   recap: (id: string) => request<GameRecap>("GET", `/api/games/${id}/recap`),

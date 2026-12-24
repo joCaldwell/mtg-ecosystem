@@ -250,6 +250,20 @@ export function gameChangerFacts(db: Database, actor: Actor, deckId: number) {
   };
 }
 
+/** Only the owner's latest supported assessment of the current list can guide matchmaking. */
+export function deckBrackets(db: Database, actor: Actor) {
+  requireUi(actor, "Deck selection");
+  const rows = db.prepare(`SELECT d.id,d.revision,p.profile_json FROM decks d
+    JOIN power_assessments p ON p.id=(SELECT max(id) FROM power_assessments WHERE deck_id=d.id)
+    WHERE d.user_id=? AND p.revision=d.revision AND p.confidence='supported'`).all(actor.user_id) as
+    { id: number; revision: number; profile_json: string }[];
+  return rows.flatMap(({ id, revision, profile_json }) => {
+    const facts = gameChangerFacts(db, actor, id);
+    const mapping = mapBracket(PowerProfileSchema.parse(JSON.parse(profile_json)), facts.count, { incompleteGameChangers: facts.unknown_cards > 0 });
+    return mapping.bracket && !mapping.conflicts.length ? [{ id, revision, bracket: mapping.bracket }] : [];
+  });
+}
+
 export function getPower(db: Database, actor: Actor, deckId: number) {
   return memoRead(db, `power:${actor.user_id}:${deckId}`, () => readPower(db, actor, deckId));
 }

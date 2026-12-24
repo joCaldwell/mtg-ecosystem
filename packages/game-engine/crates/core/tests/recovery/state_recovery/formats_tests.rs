@@ -1682,10 +1682,10 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         json!([{"action": "library_bottom_randomized", "count": 2}]);
     out.extend([ent, comp, bot].iter().map(jstr));
     let stages = json!([
-        {"stage": "step", "progress": "search", "search": {"chooser": 0, "from": "library", "maximum": 1, "phase": {"phase": "entry", "found": [obj], "answers": {"hosts": [[obj, obj]], "paid": [[obj, true]], "revealed": [[obj, obj], [obj, null]]}}}},
-        {"stage": "step", "progress": "search", "search": {"chooser": 0, "from": "library", "maximum": 1, "phase": {"phase": "split", "found": [obj, obj]}}},
-        {"stage": "step", "progress": "search", "search": {"chooser": 0, "from": "library", "maximum": 1, "phase": {"phase": "pick", "found": [obj]}}},
-        {"stage": "step", "progress": "search", "search": {"chooser": 0, "from": "library", "maximum": 1, "phase": {"phase": "settle", "found": [obj]}}},
+        {"stage": "step", "progress": "search", "search": {"chooser": 0, "maximum": 1, "phase": {"phase": "entry", "found": [obj], "answers": {"hosts": [[obj, obj]], "paid": [[obj, true]], "revealed": [[obj, obj], [obj, null]]}}}},
+        {"stage": "step", "progress": "search", "search": {"chooser": 0, "maximum": 1, "phase": {"phase": "split", "found": [obj, obj]}}},
+        {"stage": "step", "progress": "search", "search": {"chooser": 0, "maximum": 1, "phase": {"phase": "pick", "found": [obj]}}},
+        {"stage": "step", "progress": "search", "search": {"chooser": 0, "maximum": 1, "phase": {"phase": "settle", "found": [obj]}}},
         {"stage": "step", "progress": "partition_captured", "captured": {"chooser": 0, "pool": [obj], "phase": {"phase": "pick"}}},
         {"stage": "step", "progress": "partition_captured", "captured": {"chooser": 0, "pool": [obj], "phase": {"phase": "order_top", "selected": []}}},
         {"stage": "step", "progress": "partition_captured", "captured": {"chooser": 0, "pool": [obj], "phase": {"phase": "order_bottom", "selected": [obj], "top": []}}}

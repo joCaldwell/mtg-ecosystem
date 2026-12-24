@@ -38,12 +38,14 @@ fn draw_accepted(count: &Quantity) -> bool {
 }
 
 /// The host collects beats while advancing, after the answer was submitted.
+/// `number` is the one the player chose, if they were asked for one.
 fn optional_answered(
     txn: &mut RulesTxn,
     task: &Task,
     node: &Node,
     player: PlayerId,
     accepted: bool,
+    number: Option<&Quantity>,
 ) -> Result<(), String> {
     if txn.table_events.is_some() {
         let source = txn.kernel_root()?.stack_id;
@@ -63,13 +65,13 @@ fn optional_answered(
                 .child(index)
                 .ok_or("invalid kernel continuation address")?;
         }
-        let answer = decision_context::answer_words(task, node, txn, accepted);
+        let answer = decision_context::answer_words(task, node, txn, accepted, number);
         if let Some(events) = &mut txn.table_events {
             events.push(publish::table_events::Beat::OptionalAnswered(
                 player,
                 accepted,
                 source,
-                answer,
+                (answer, number.cloned()),
                 private.then_some(player),
             ));
         }

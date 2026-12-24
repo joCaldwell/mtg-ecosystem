@@ -11,8 +11,8 @@ mod rules;
 mod tokens;
 
 pub use changes::{
-    Change, ChangeOp, ColorsValue, CopyException, GrantedAbility, HeldKeywords, Layer,
-    SubtypeFamily, SubtypesValue, Supertype,
+    Change, ChangeOp, ColorsValue, CopyException, GrantedAbility, Layer, SubtypeFamily,
+    SubtypesValue, Supertype,
 };
 pub use continuous::{CombatScope, Until};
 pub use counters::{
@@ -24,7 +24,8 @@ pub use movement::{
     LibraryOrder, LibraryPartitionDestination, LibraryPlace, SearchGroup, SearchSpec,
 };
 pub use play::{
-    PermissionCost, PermissionMana, PlayAction, PlayCost, PlayZone, SpendAs, TurnUseLimit,
+    PermissionCost, PermissionMana, PlayAction, PlayCost, PlayHolder, PlayZone, SpendAs,
+    TurnUseLimit,
 };
 pub use rules::{
     DelayedEvent, EventChange, InstallableRule, MoveCause, NamedTurn, ReplacedEvent, ReplacedKind,
@@ -306,6 +307,8 @@ pub enum Verb {
     GrantPlay {
         what: SetExpr,
         action: PlayAction,
+        #[serde(default, skip_serializing_if = "PlayHolder::is_you")]
+        holder: PlayHolder,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cost: Option<PermissionCost>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

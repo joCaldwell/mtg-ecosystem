@@ -273,12 +273,12 @@ export function useTableStage({ root, layout, stageRef, listedRef, givenStage }:
     }
   });
   // Back from the table, or asked for again as it closes, focus returns to a
-  // search's box, else to the stage's first card, or to the Gallery.
+  // search's box, else to the stage's first card (where one must be picked), or to the Gallery.
   const stageOpen = stage?.open;
   const wasOpen = useRef(stageOpen);
   useEffect(() => {
     if (stageOpen && wasOpen.current === false && !writing(stageRef.current?.ownerDocument))
-      (stageRef.current?.querySelector<HTMLElement>('[data-search]:not([inert] *)') ?? stageRef.current?.querySelector<HTMLElement>('[data-face]') ?? stageRef.current?.querySelector<HTMLElement>('[tabindex="-1"]'))?.focus({ preventScroll: true });
+      (stageRef.current?.querySelector<HTMLElement>('[data-search]:not([inert] *), [data-rests]') ?? stageRef.current?.querySelector<HTMLElement>('[data-face]') ?? stageRef.current?.querySelector<HTMLElement>('[tabindex="-1"]'))?.focus({ preventScroll: true });
     wasOpen.current = stageOpen;
   }, [stageOpen]);
   return { stage, staged, origin, stageBarRef, stageOpenNow };

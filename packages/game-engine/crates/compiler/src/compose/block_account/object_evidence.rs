@@ -224,7 +224,8 @@ pub(super) fn produced(effect: &Effect) -> Option<Produced> {
         {
             Some(Produced::InPlace)
         }
-        Effect::CopyCard(_)
+        Effect::Airbend(_)
+        | Effect::CopyCard(_)
         | Effect::CreateToken(_)
         | Effect::Draw(_)
         | Effect::Exile(_)
@@ -297,7 +298,8 @@ pub(super) fn finds(effect: &Effect) -> bool {
 /// object for the next instruction (CR 400.7, 702.26b, d).
 pub(super) fn blocks_prior_object(effect: &Effect) -> bool {
     match effect {
-        Effect::Discard(_)
+        Effect::Airbend(_)
+        | Effect::Discard(_)
         | Effect::Exile(_)
         | Effect::MoveZone(_)
         | Effect::ReturnToHand(_)

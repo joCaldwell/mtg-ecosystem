@@ -1,6 +1,6 @@
 import type { GameAdmission, GameOpening, GameRecord, SeatChoice } from "../../../shared/contracts.ts";
 import type { GameBrowserHost } from "./host.ts";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import styles from "./GameLaunch.module.css";
 
 import { opened, openGame } from "../../../shared/open-game.ts";
@@ -18,8 +18,8 @@ const CHECK_FAILED = "Couldn't check these decks. Check your connection and try 
  * meanwhile. The page shows `OpenGame` instead of this while a game is open; a
  * launch that still meets one (opened elsewhere), or that leaves its game
  * paused, calls `onConflict` so the page shows it. */
-export function GameLaunch({ seats, server, host, onLaunching, onConflict }: {
-  seats: SeatChoice[]; server?: string; host: GameBrowserHost;
+export function GameLaunch({ seats, server, title, onCreated, options, host, onLaunching, onConflict }: {
+  title?: string; onCreated?(): void; options?: ReactNode; seats: SeatChoice[]; server?: string; host: GameBrowserHost;
   onLaunching?(launching: boolean): void; onConflict?(): void;
 }) {
   const { api } = host;
@@ -72,13 +72,14 @@ export function GameLaunch({ seats, server, host, onLaunching, onConflict }: {
   async function start() {
     if (launchInFlight.current) return;
     requestId.current ??= crypto.randomUUID();
-    if (host.beginLaunch?.(seats, requestId.current, server)) return;
+    if (host.beginLaunch?.(seats, requestId.current, server, title, onCreated)) return;
     launchInFlight.current = true;
     setLaunchBusy(true);
     try {
       launchingRef.current = true;
       setLaunching(true);
-      const result: { admission: GameAdmission; game?: GameRecord; opening?: GameOpening } = await api.launchGame(seats, requestId.current, server);
+      const result: { admission: GameAdmission; game?: GameRecord; opening?: GameOpening } = await api.launchGame(seats, requestId.current, server, title);
+      if (result.game) onCreated?.();
       if (!mounted.current) return;
       setCheckError(null);
       setAdmission(result.admission);
@@ -123,6 +124,7 @@ export function GameLaunch({ seats, server, host, onLaunching, onConflict }: {
         </p>
         : checkError ? <ErrorLine id="game-admission" action={{ label: "Try again", onAction: retryCheck }}>{checkError}</ErrorLine>
         : <p id="game-admission" className={styles.status} aria-live="polite">{admissionMessage(admission)}</p>}
+      {options}
       <Button variant="primary" disabled={launchBusy || !ready} aria-describedby="game-admission" onClick={() => void start()}>Start game</Button>
     </div>
     {admission.state === "unsupported" && !!admission.unplayable?.length && <ul className={styles.unplayable} aria-label="Cards not playable yet">

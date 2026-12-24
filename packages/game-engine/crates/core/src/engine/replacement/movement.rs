@@ -664,7 +664,7 @@ impl<'a> Mover<'a> {
             holder,
             &before.restored_object(),
             &before.characteristics,
-            &before.keywords,
+            &before.keyword_names(),
         )
     }
 

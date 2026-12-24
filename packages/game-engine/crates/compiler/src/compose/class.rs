@@ -203,8 +203,7 @@ pub(super) fn activation(
     }
     ability.restriction = Some(ActivationRestriction {
         window: None,
-        once_each_turn: false,
-        times_each_turn: None,
+        limit: None,
         condition: Some(condition(Cmp::Exactly, level - 1)),
     });
     ability.program.instructions.push(Instruction::Kernel {

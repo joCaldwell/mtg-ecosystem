@@ -642,6 +642,14 @@ impl Walk<'_, '_> {
                             }
                         ))
             }
+            // CR 702.167a: craft returns its exiled source "under its owner's
+            // control".
+            Named::AuraCard if self.env.context == Context::Activated => matches!(
+                controller,
+                PlayerExpr::OwnerOf {
+                    object: Ref::Source
+                }
+            ),
             Named::Source | Named::AuraCard | Named::Pick | Named::Filter | Named::Targets => {
                 (you || from.taker.as_ref() == Some(controller))
                     && !matches!(from.at, At::Battlefield | At::Unproven)

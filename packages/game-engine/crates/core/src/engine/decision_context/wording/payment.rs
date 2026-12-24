@@ -1,6 +1,6 @@
 //! Payment, mana, chosen-object cost, sacrifice, and mana-ability decision wording.
 
-use super::nouns::{Noun, article, object_noun};
+use super::nouns::{Noun, article, cost_noun, object_noun};
 use super::{
     PROMPT_LIMIT, Prompt, casting, choices, counted, counter_name, menu, offers, pending_node,
     replacement, source_name,
@@ -9,9 +9,9 @@ use crate::engine::decision_context::{
     identified_candidate_object, object_candidate_text, sources,
 };
 use crate::engine::{
-    Action, ActivationKeyword, Candidate, ChosenCostAction, ChosenObjectCost, CostChoiceAction,
-    CostQuantity, CounterPlacementSubject, Decision, DecisionContext, DeclarationProduction, Frame,
-    JointRule, ManaAbilityIdentity, ManaEffect, ManaHint, ObjectCost, OrderDirection, PayStep,
+    Action, Candidate, ChosenCostAction, ChosenObjectCost, CostChoiceAction, CostQuantity,
+    CounterPlacementSubject, Decision, DecisionContext, DeclarationProduction, Frame, JointRule,
+    KeywordAbility, ManaAbilityIdentity, ManaEffect, ManaHint, ObjectCost, OrderDirection, PayStep,
     PlayerId, Quantity, Reason, Rules, RulesTxn, Shape, Viewer, activation_payment, face_down,
     payments,
 };
@@ -84,13 +84,18 @@ fn describe_sacrifice(
         }
         _ => None,
     };
+    // CR 107.1c: any number, or at most `n`.
+    let mut picked = None;
     let (filter, another) = if let Some(cost) = cost {
         (Some(&cost.filter), cost.another)
     } else if let Some(Node::Do(Verb::Sacrifice {
         what: SetExpr::Matching { filter, .. },
+        count,
+        up_to,
         ..
     })) = node
     {
+        picked = up_to.then_some(count.as_ref().map(|_| n));
         (Some(filter), false)
     } else {
         (None, false)
@@ -99,7 +104,17 @@ fn describe_sacrifice(
     name = replacement::entering(txn, viewer, frame).or(name);
     let asked = match cost {
         Some(cost) if cost.picked_count() => object_cost_words(cost, None),
-        _ => sacrifice(n, filter, another),
+        _ => match picked {
+            None => sacrifice(n, filter, another),
+            Some(None) => format!(
+                "Sacrifice any number of {}",
+                sacrificed(filter, false).plural()
+            ),
+            Some(Some(most)) => format!(
+                "Sacrifice {}",
+                sacrificed(filter, most == 1).between(0, most)
+            ),
+        },
     };
     Prompt {
         heading: "Sacrifice",
@@ -302,7 +317,7 @@ fn chosen<C: PartialEq>(
     if let Some(cost) = cost.filter(|c| CostChoiceAction::<C>::from(c.action) == *action) {
         if cost.minimum_power.is_some() {
             let program = txn.top().ok().and_then(|e| txn.entry_activated(e).ok());
-            if program.is_some_and(|p| p.keyword == Some(ActivationKeyword::Crew)) {
+            if program.is_some_and(|p| p.keyword == Some(KeywordAbility::Crew)) {
                 return ("Tap creatures to crew".into(), "Crew", None);
             }
             return (object_cost_name(&cost), "Tap", None);
@@ -322,6 +337,9 @@ fn chosen<C: PartialEq>(
             Exile {
                 from: CostZone::Graveyard,
             } => " from graveyard",
+            Exile {
+                from: CostZone::BattlefieldOrGraveyard,
+            } => " you control or from your graveyard",
             _ => "",
         });
         return (prompt, verb, None);
@@ -337,7 +355,7 @@ fn chosen<C: PartialEq>(
             from: CostZone::Graveyard,
         } => ("Exile from graveyard", "Exile"),
         Exile {
-            from: CostZone::Battlefield,
+            from: CostZone::Battlefield | CostZone::BattlefieldOrGraveyard,
         } => ("Exile a permanent", "Exile"),
         Reveal => ("Reveal a card", "Reveal"),
         ReturnToHand => ("Return a permanent to hand", "Return"),
@@ -493,17 +511,23 @@ pub(in crate::engine::decision_context) fn payment_order(
     Some(labels.join(", then "))
 }
 
-/// CR 701.21a: "Sacrifice another permanent", "Sacrifice 2 other creatures".
+/// CR 701.21a: "Sacrifice another permanent", "Sacrifice two other creatures".
 /// "Another" is the caller's, or the filter's own exclusion of its source.
 pub(super) fn sacrifice(n: u32, filter: Option<&Pred>, another: bool) -> String {
-    let noun = filter.map_or_else(
+    format!(
+        "Sacrifice {}",
+        sacrificed(filter, n == 1).spelled(Some(n), another)
+    )
+}
+
+fn sacrificed(filter: Option<&Pred>, single: bool) -> Noun {
+    filter.map_or_else(
         || Noun::plain("permanent"),
         |p| {
             object_noun(p, "permanent")
-                .unwrap_or_else(|| Noun::plain(&choices::noun(p, "permanent", n == 1)))
+                .unwrap_or_else(|| Noun::plain(&choices::noun(p, "permanent", single)))
         },
-    );
-    format!("Sacrifice {}", noun.counted(Some(n), another))
+    )
 }
 
 pub(super) fn object_prompt(verb: &str, n: u32, item: &str, another: bool) -> String {
@@ -546,8 +570,10 @@ fn all_words(cost: &ChosenObjectCost) -> String {
     } else {
         ("card", "in your hand")
     };
-    let noun = object_noun(&cost.filter, base).unwrap_or_else(|| Noun::plain(base));
-    format!("all {} {whose}", noun.plural())
+    format!(
+        "all {}",
+        cost_noun(&cost.filter, base, base, whose).plural()
+    )
 }
 
 pub(super) fn object_cost_detail(
@@ -564,8 +590,8 @@ pub(super) fn object_cost_detail(
     } else {
         "card"
     };
-    let words = |filter: &Pred, item: &str| {
-        let noun = object_noun(filter, base).unwrap_or_else(|| Noun::plain(item));
+    let words = |filter: &Pred, item: &str, whose: &str| {
+        let noun = cost_noun(filter, base, item, whose);
         let what = match count {
             None if cost.picked_count() => match cost.count {
                 CostQuantity::UpTo(most) => noun.between(0, most),
@@ -574,22 +600,22 @@ pub(super) fn object_cost_detail(
                     format!("any number of {other}{}", noun.plural())
                 }
             },
-            _ => noun.counted(count, cost.another),
+            _ => noun.spelled(count, cost.another),
         };
         let at_random = if cost.random { " at random" } else { "" };
         format!("{verb} {what}{at_random}")
     };
     if cost.action != ChosenCostAction::Tap || detail == Detail::Bare {
-        return words(&cost.filter, &item);
+        return words(&cost.filter, &item, "");
     }
     // CR 107.5, 701.26a: only an untapped permanent its payer controls.
     let mut filter = cost.filter.clone();
     filter.0.insert(0, mtg_contracts::kir::Atom::Untapped);
-    let untapped = words(&filter, &format!("untapped {item}"));
-    match detail {
-        Detail::Controlled => format!("{untapped} you control"),
-        _ => untapped,
-    }
+    let whose = match detail {
+        Detail::Controlled => "you control",
+        _ => "",
+    };
+    words(&filter, &format!("untapped {item}"), whose)
 }
 
 pub(super) fn object_cost_name(cost: &ChosenObjectCost) -> String {
@@ -769,6 +795,9 @@ pub(super) fn cost_term_words<A>(term: &CostTerm<mtg_contracts::ManaCost, A>) ->
             let mut name = object_cost_name(cost);
             match cost.action {
                 ChosenCostAction::EXILE_FROM_GRAVEYARD => name.push_str(" from your graveyard"),
+                ChosenCostAction::EXILE_FROM_EITHER => {
+                    name.push_str(" you control or from your graveyard");
+                }
                 ChosenCostAction::Exile {
                     from: CostCardZone::Hand,
                 } => name.push_str(" from your hand"),

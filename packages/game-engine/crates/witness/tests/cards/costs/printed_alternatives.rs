@@ -54,10 +54,10 @@ fn commander_and_printed_alternative_costs_with_conditions_and_taxes() {
             "zone 1=G1; zone 2=G0",
         ),
         (
-            "force of will pays 1 life and exiles a blue card from hand",
-            &[FORCE],
-            "any; seed=59; 0H Force of Will; 0H Lightning Bolt; 0B Mountain; 0H Unsummon; libs Island*3",
-            "play 1 t=p1 pay=2 prio; cast 0; add_cost 0; t s0; req; pickc 3; settle",
+            "force of will pays 1 life, exiles a blue card from hand and still says and pays thorn tax",
+            &[FORCE, THORN],
+            "any; seed=59; 0H Force of Will; 0H Lightning Bolt; 0B Mountain; 0H Unsummon; 0B Mountain; 0B Island; 1B Thorn of Amethyst; libs Island*3",
+            "play 1 t=p1 pay=2,4 prio; cast 0; chk offer_cost=pay=1; add_cost 0; t s0; pay 5; req; pickc 3; settle",
             "life 0=39; life 1=40; zone 3=E",
         ),
         (

@@ -13,6 +13,7 @@ use crate::engine::{
     VisibleDamageEffectCandidate, Zone, ability_layers, face_down, last_known, replacement, rooms,
 };
 use mtg_contracts::kir::{Node, Ref, ReplacedEvent, SetExpr, Verb};
+use mtg_view::keyword_name;
 
 fn stack_candidate_label(
     txn: &RulesTxn,
@@ -412,7 +413,7 @@ fn counter_kind_label(counter: &str, rules_candidate: Option<&Candidate<Rules>>)
             CounterKind::MinusOneMinusOne => "-1/-1".into(),
             CounterKind::Named { name } => name.clone(),
             CounterKind::Keyword { keyword } => {
-                let mut name = wording::keyword_name(keyword);
+                let mut name = keyword_name(*keyword);
                 name[..1].make_ascii_uppercase();
                 name
             }
@@ -526,6 +527,7 @@ pub(super) fn candidate_label(
     let mut source = None;
     let mut hit = None;
     let mut mana = None;
+    let (mut x, mut less) = (0, None);
     let mut terms = Vec::new();
     let mut permission_oracle_id = None;
     let mut objects = None;
@@ -604,7 +606,7 @@ pub(super) fn candidate_label(
         } => {
             return CandidateLabel {
                 text: label.clone(),
-                mana: mana.clone(),
+                mana: wording::alternative_total(txn, *option).or_else(|| mana.clone()),
                 source: wording::given_option_source(txn, viewer, *option),
                 ..Default::default()
             };
@@ -632,7 +634,9 @@ pub(super) fn candidate_label(
         if let Some(keyword) = offer.keyword {
             text = keyword;
         }
-        mana = offer.mana;
+        if let Some(price) = offer.price {
+            (x, mana, less) = (price.x, Some(price.mana), price.less);
+        }
         terms = offer.terms;
         permission_oracle_id = offer.permission_oracle_id;
     }
@@ -646,7 +650,8 @@ pub(super) fn candidate_label(
         source,
         hit,
         mana,
-        less: wording::picked_less(txn, viewer, candidate),
+        x,
+        less: less.or_else(|| wording::picked_less(txn, viewer, candidate)),
         terms,
         permission_oracle_id,
         ..CandidateLabel::default()

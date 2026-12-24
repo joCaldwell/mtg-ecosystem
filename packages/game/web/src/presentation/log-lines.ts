@@ -7,7 +7,9 @@ import type { View } from './live-printings.ts';
 
 export type VisibleObject = View['objects'][number];
 /** A card on a line: an object, or one core named as it went out of sight, by Oracle identity alone. */
-export type Card = VisibleObject | { readonly oracle_id: string };
+export type Card = VisibleObject | { readonly oracle_id: string; readonly shows?: Shows };
+/** Which face of a two-faced card named by Oracle identity alone: its front, the ones with these names, or the one that prints this line. All are named without it. */
+export type Shows = 'front' | readonly string[] | { readonly says: string };
 export const seen = (card: Card): card is VisibleObject => 'handle' in card;
 
 /** Words, a card as the line's view showed it (a Room's door by its printed
@@ -15,14 +17,14 @@ export const seen = (card: Card): card is VisibleObject => 'handle' in card;
  * Oracle identity alone (a card revealed from another player's hand; `lead`
  * comes before it and goes with it when the card has no printed name), a word
  * in a player's colour, or the rest of a long list, `rest` unnamed ones past it. */
-export type LogPart = string | { readonly object: VisibleObject; readonly half?: 'left' | 'right' } | { readonly oracle_id: string; readonly lead?: string } | { readonly word: string; readonly player: number }
+export type LogPart = string | { readonly object: VisibleObject; readonly half?: 'left' | 'right' } | { readonly oracle_id: string; readonly lead?: string; readonly shows?: Shows } | { readonly word: string; readonly player: number }
   | { readonly more: readonly LogPart[]; readonly count: number; readonly rest: number };
 export type ScheduleChange = Extract<VisibleTableEvent, { kind: 'schedule_changed' }>['change'];
 /** What a line says happened, for its resolution's digest and lists (live-log-details). */
 export interface Did {
   readonly what: 'died' | 'graveyard' | 'exiled' | 'returned' | 'library' | 'battlefield' | 'control' | 'command' | 'left' | 'countered' | 'phased' | 'copied' | 'created'
     | 'counters' | 'damage' | 'life' | 'drew' | 'discarded' | 'sacrificed' | 'milled' | 'binned' | 'hand' | 'keyword' | 'piles' | 'revealed' | 'shuffled' | 'voted' | 'accepted' | 'declined' | 'targeted'
-    | 'prevented' | 'kept' | 'turned' | 'mana' | 'scheduled' | 'day_night';
+    | 'prevented' | 'kept' | 'turned' | 'mana' | 'scheduled' | 'day_night' | 'gained';
   /** The cards it happened to. */
   readonly cards?: readonly Card[];
   /** How many cards, unnamed ones included, the life gained (lost: below 0), or the counters got in all. */
@@ -38,6 +40,8 @@ export interface Did {
   readonly hits?: readonly { readonly n: number; readonly to: number | VisibleObject }[];
   /** Its own words for the digest. */
   readonly phrase?: readonly LogPart[];
+  /** Its phrase counts the cards its line names. */
+  readonly brief?: boolean;
 }
 export interface LogEntry {
   /** Unique and stable: the view's cursor and the line's place in it. */
@@ -68,7 +72,7 @@ export interface LogEntry {
 }
 
 /** Cards a line names before "and N more". */
-const MAX_NAMES = 5;
+export const MAX_NAMES = 5;
 
 export const seatWords = (view: View, player: number) => (player === view.viewer ? 'you' : `Seat ${player + 1}`);
 export const seatOwns = (view: View, player: number) => (player === view.viewer ? 'your' : `Seat ${player + 1}'s`);
@@ -111,7 +115,7 @@ export function lossWords(view: View, { player, life, counters, lost, lost_to_or
     default: return ['Left the game'];
   }
 }
-export const isType = (object: VisibleObject, type: string) => object.characteristics?.kind === type || (object.characteristics?.additional_types ?? []).some((t) => t === type);
+export const isType = (object: VisibleObject, type: string) => typed(object)?.kind === type || (typed(object)?.additional_types ?? []).some((t) => t === type);
 
 /** Only collapse repeated names when the same printing can represent them. */
 export const cardKey = (o: VisibleObject) => o.face_down || o.merged?.length ? `handle:${o.handle}` : o.token
@@ -119,19 +123,31 @@ export const cardKey = (o: VisibleObject) => o.face_down || o.merged?.length ? `
 export const sameCard = (a: Card, b: Card): boolean => !seen(a) || !seen(b) ? !seen(a) && !seen(b) && a.oracle_id === b.oracle_id : !a.face_down && !b.face_down && cardKey(a) === cardKey(b)
   && (!a.token || (a.characteristics?.power === b.characteristics?.power && a.characteristics?.toughness === b.characteristics?.toughness
     && a.characteristics?.colors?.join() === b.characteristics?.colors?.join()));
-export const cardPart = (card: Card): LogPart => (seen(card) ? { object: card } : { oracle_id: card.oracle_id });
+export const cardPart = (card: Card): LogPart => (seen(card) ? { object: card } : card);
+/** Whether a two-faced card's back is up on the battlefield. */
+export const backUp = (o: VisibleObject) => !o.token && !o.copied_oracle_id && !o.face_down && o.faces?.active_face === 'back';
+/** What a card is shown to be, or was where the line shows its front alone. */
+const typed = (o: VisibleObject & { readonly was?: VisibleObject }) => (o.was ?? o).characteristics;
+/** CR 712.8a: off the battlefield and the stack a two-faced card is only its front, whatever side it showed. */
+export const frontOf = (o: VisibleObject): VisibleObject => (backUp(o) ? { ...o, names: [o.faces!.front_name], faces: { ...o.faces!, active_face: 'front' }, characteristics: null, was: o } as VisibleObject : o);
 /** Cards by name, a card's copies once with a count ("Grizzly Bears ×2"), then how many more, `rest` unnamed ones included. */
 export const list = (objects: readonly Card[], rest = 0): LogPart[] => {
   const runs: { readonly object: Card; n: number }[] = [];
   for (const object of objects) { const run = runs.find((r) => sameCard(r.object, object)); if (run) run.n++; else runs.push({ object, n: 1 }); }
   const named = (some: typeof runs) => some.flatMap(({ object, n }, i): LogPart[] => {
     const token = seen(object) && !object.face_down && object.token;
-    const detail = token && some.some(({ object: o }) => seen(o) && !o.face_down && o.token?.name === token.name && o.token.keywords.join() !== token.keywords.join())
+    const detail = token && some.some(({ object: o }) => seen(o) && !o.face_down && o.token?.name === token.name && keywordText(o.token.keywords) !== keywordText(token.keywords))
       ? keywordText(token.keywords) : null;
     return [...(i ? [', '] : []), cardPart(object), ...(n > 1 ? [` ×${n}`] : []), ...(detail ? [` (${detail})`] : [])];
   });
   const hidden = runs.slice(MAX_NAMES);
   return [...named(runs.slice(0, MAX_NAMES)), ...(hidden.length ? [{ more: named(hidden), count: hidden.reduce((n, r) => n + r.n, 0), rest }] : rest > 0 ? [` and ${rest} more`] : [])];
+};
+
+/** The same list inside a sentence: "A, B and C". */
+export const joined = (objects: readonly Card[]): LogPart[] => {
+  const parts = list(objects), at = parts.lastIndexOf(', ');
+  return at < 0 || parts.some((p) => typeof p === 'object' && 'more' in p) ? parts : parts.with(at, ' and ');
 };
 
 /** In a run of one view's lines by one player that say the same of one card

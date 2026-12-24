@@ -20,8 +20,7 @@ use super::tokens::{TokenOrigin, TokenTemplate};
 use super::*;
 use history_query::{HistoryFact, HistoryId};
 use mtg_contracts::kir::{
-    self, DelayedEvent, EventObjectRole, EventPattern, NamedTurn, Node, PlayerExpr, Take,
-    TokenPart, TokenSpec,
+    self, DelayedEvent, EventObjectRole, EventPattern, NamedTurn, Node, PlayerExpr, Take, TokenPart,
 };
 
 mod invariants;
@@ -344,7 +343,7 @@ impl CreatorProgram {
             {
                 kir::GrantedAbility::Activated(a) => Some(&a.program),
                 kir::GrantedAbility::Triggered(a) => Some(&a.program),
-                kir::GrantedAbility::Mana(_) | kir::GrantedAbility::Keywords(_) => None,
+                kir::GrantedAbility::Mana(_) | kir::GrantedAbility::Static(_) => None,
             },
             Self::Activated { index } => {
                 definition.activated.get(index as usize).map(|a| &a.program)
@@ -670,16 +669,6 @@ impl RulesTxn {
     ) -> Result<(), String> {
         fire_resolution_trigger(self, key, occurrence, witness, binding)
     }
-
-    #[inline]
-    pub(super) fn resolution_trigger_created_token(
-        &self,
-        source: ObjectId,
-        origin: Option<&TokenOrigin>,
-        recipe: &TokenSpec,
-    ) -> Result<bool, String> {
-        resolution_trigger_created_token(self, source, origin, recipe)
-    }
 }
 
 fn pending_delayed_triggers(txn: &RulesTxn) -> Vec<ResolutionTriggerKey> {
@@ -819,26 +808,6 @@ fn permanent_completion(
         .alternative()
         .and_then(|(_, option)| option.completion.as_ref())
         .ok_or_else(|| "missing alternative-cost completion".into())
-}
-fn resolution_trigger_created_token(
-    txn: &RulesTxn,
-    source: ObjectId,
-    origin: Option<&TokenOrigin>,
-    recipe: &TokenSpec,
-) -> Result<bool, String> {
-    let Some(origin) = origin else {
-        return Ok(false);
-    };
-    for (key, row) in keyed_rows(&txn.state.rules.resolution_triggers) {
-        if row.source() != Some(source) || row.firing.is_none() {
-            continue;
-        }
-        let program = txn.resolution_trigger_program(key)?;
-        if tokens::matches_origin_recipe(program, origin, recipe) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 /// CR 111.1, 603.7c, 614.16: a member result and a taken entry
 /// both use the objects of the actual creation after replacements.

@@ -1189,7 +1189,8 @@ fn payment_advice_pays_what_it_names() {
 }
 
 /// CR 107.4e, 605.3a, 702.21a: a filter needs funding, and ward has its own
-/// payment. An offer to pay is marked only when no way to accept it can be paid.
+/// payment. An offer to pay is marked only when no way to accept it can be paid,
+/// and a spell's own price beside another one only when it can't be paid.
 #[test]
 fn mana_hints_for_filter_lands_ward_and_x() {
     use mtg_core::ManaHint;
@@ -1215,7 +1216,16 @@ fn mana_hints_for_filter_lands_ward_and_x() {
     let highest = |x: i64| Some(ManaHint::HighestX { x: x.into() });
     let ballista = &[record!("4b515bb0-f275-4400-8032-3173b799ab40")][..];
     let mutation = &[record!("2dbe8aaa-2e34-4552-8da7-cf8ecbbaa7b6")][..];
+    let daze = &[record!("70486bee-6ee7-41ea-b834-8caf4699302b")][..];
+    let island = "any; 0H Daze; 0H Grizzly Bears; 0B Forest*2; 0B Island";
+    let second = format!("{island}; 0B Island");
+    let own_price = ManaHint::ShortCasts {
+        candidates: vec![],
+        none_short: true,
+    };
     for (cards, board, steps, hint) in [
+        (daze, island, "cast 1; pay 2,3; cast 0", Some(own_price)),
+        (daze, &second, "cast 1; pay 2,3; cast 0", None),
         (filter, alone, "cast 0", short()),
         (filter, &funded, "cast 0", None),
         (
@@ -1277,6 +1287,7 @@ fn mana_hints_match_the_payment_that_follows() {
         record!(witness_only "3adb7681-977f-4a32-9ec8-51481b958268"),
         record!(witness_only "c23e5b80-08d2-4e24-9908-fe2aa4f30f6f"),
         crate::ring::ESCAPE,
+        record!("91179937-6f55-4d1b-8f06-2efe1c8fea7a"),
         record!("29062094-594d-4557-9496-11a15d7e3bb0"),
         record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4"),
         record!("68ca91ba-31fb-47e0-9b32-e4f3504cbbca"),
@@ -1285,6 +1296,14 @@ fn mana_hints_match_the_payment_that_follows() {
         record!("69d4ecac-4735-4667-bfc1-c8800b436d08"),
         record!("f1266a1b-bae6-4ded-b4d5-7586a5b6c5d0"),
         record!("1861e642-21d5-4232-89f3-b5557f2946c1"),
+        record!("eaabd151-2160-4bff-82c0-3fa88659be98"),
+        record!("68954295-54e3-4303-a6bc-fc4547a4e3a3"),
+        record!("faa0055b-c1d2-4ce7-875f-41b4be8030bd"),
+        record!("4eafe717-4ba4-4901-8c67-11757230eb54"),
+        record!("4ea488b2-5ba0-4565-b928-570c8e03b926"),
+        record!("043f869d-b11c-4c0d-9591-2bf0df7bde55"),
+        record!("7e64b1dc-a238-4bff-98ff-2bea44340568"),
+        GLORIOUS_ANTHEM,
         COUNTED_SIZES[0],
         COUNTED_SIZES[1],
         COUNTED_SIZES[2],
@@ -1347,6 +1366,28 @@ fn mana_hints_match_the_payment_that_follows() {
             "",
             "cast 0; hyb W",
             true,
+        ),
+        // CR 702.180a: what the tapped creature takes off is generic.
+        (
+            "0G Channeled Dragonfire; 0B Grizzly Bears; 0B Mountain; 0B Forest*4",
+            "",
+            "cast 0; pick -; t p1",
+            true,
+        ),
+        // CR 702.180a: harmonize casts it only from the graveyard.
+        (
+            "0H Synchronized Charge; 0B Grizzly Bears; 0B Forest",
+            "",
+            "cast 0; t 1",
+            true,
+        ),
+        // CR 702.119a: emerge takes off the mana value of a creature.
+        ("0H Elder Deep-Fiend; 0B Island*7", "", "cast 0", true),
+        (
+            "0H Elder Deep-Fiend; 0B Thunderbreak Regent; 0B Island*3",
+            "",
+            "cast 0; add_cost emerge; pickc 1",
+            false,
         ),
         // CR 609.4b: any color pays for an opponent's exiled card.
         (stolen, "to Main", "cast 0", true),
@@ -1416,6 +1457,33 @@ fn mana_hints_match_the_payment_that_follows() {
             "cast 0",
             true,
         ),
+        // CR 113.6b, 702.10b: Anger gives haste once the Tower has sacrificed it.
+        (
+            "0H Grizzly Bears; 0H Llanowar Elves; 0B Forest; 0B Anger; 0B Mountain; 0B Phyrexian Tower",
+            "cast 1; pay 2; settle_stack",
+            "cast 0; mana 5.1; pickc 3; mana 1; pay -; settle_stack; chk zone 0=B",
+            false,
+        ),
+        // CR 611.3a, 700.5, 702.176a: a permanent that only stops being a
+        // creature hides no shortage, but may make mana while it is one.
+        (
+            "0H Grizzly Bears; 0B Forest; 1B Heliod, God of the Sun",
+            "",
+            "cast 0",
+            true,
+        ),
+        (
+            "0H Grizzly Bears; 0B Forest; 0B Heliod, God of the Sun; 0B Cryptolith Rite; 0B Glorious Anthem*2",
+            "",
+            "cast 0",
+            false,
+        ),
+        (
+            "0H Grizzly Bears; 0H Overlord of the Mistmoors; 0B Plains*4; 0B Forest",
+            "cast 1; add_cost impending; pay 2..=5; settle_stack; to PostcombatMain",
+            "cast 0",
+            true,
+        ),
     ] {
         let mut g = setup(&cards, &format!("any; {board}"));
         exec(&mut g, steps);
@@ -1439,7 +1507,7 @@ fn mana_hints_match_the_payment_that_follows() {
             _ => false,
         });
         let marked = offers.all(|(i, _)| {
-            matches!(&d.mana_hint, Some(ManaHint::ShortCasts { candidates })
+            matches!(&d.mana_hint, Some(ManaHint::ShortCasts { candidates, .. })
                 if candidates.contains(&i))
         });
         assert_eq!(marked, short, "{board}");
@@ -1514,7 +1582,7 @@ fn mana_hints_count_triggers_and_sources_that_stay() {
                     matches!(c, Candidate::Action { action: Action::Cast { card } } if *card == hand)
                 });
                 let offer = offer.expect("a cast offer") as u32;
-                matches!(&d.mana_hint, Some(ManaHint::ShortCasts { candidates })
+                matches!(&d.mana_hint, Some(ManaHint::ShortCasts { candidates, .. })
                     if candidates.contains(&offer))
             });
             assert_eq!(marked, *short, "{board}: {steps}");

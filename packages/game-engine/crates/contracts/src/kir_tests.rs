@@ -42,7 +42,7 @@ fn spell(targets: &[TargetSpec]) -> Env<'_> {
         announced_x: false,
         divided: false,
         single_cost_object: false,
-        exiles_graveyard_source: false,
+        exiles_source: false,
         chosen_counter_removal: false,
     }
 }
@@ -378,7 +378,7 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","hold":{"what":$
         definition_tiers(&b).unwrap() == Tiers::ALL
             && unqualified(&b, T::Hosting).unwrap() == (vec![], false)
     );
-    b.keywords.push(KeywordAbility::Flying);
+    b.keywords.push(KeywordAbility::Flying.into());
     assert!(
         definition_tiers(&b).unwrap() == Tiers::HOSTING
             && unqualified(&b, T::Search).unwrap().0 == [Capability::FlyingV1]

@@ -14,7 +14,8 @@ pub(super) enum Named {
     Source,
     /// CR 301.5f, 303.4m: the source's host as it is now.
     Host,
-    /// CR 400.7f: the card an Aura source became.
+    /// CR 400.7f, 702.167a: the card an Aura source, or one its own cost
+    /// exiled, became.
     AuraCard,
     /// CR 400.7e: the card the event's object became.
     Became,

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import { useTableVoid } from '@multiverse/game-ui';
 import { stepName } from '../../decisions/priority-stops.ts';
+import { askedPrompt } from '../../decisions/table-choice.ts';
 import { roundOf, type Recording } from '../../presentation/replay.ts';
 import { replayCasts } from '../../presentation/live-casts.ts';
 import { lineText } from '../../presentation/live-log-panel.ts';
@@ -110,7 +111,7 @@ export function ReplayTable({ recording, index, seek, exit, stackAt, playFromHer
   const actor = choice ? 'Your decision' : event ? run?.name || seat(view.turn_owner) : turn;
   const answer = summaries.get(index);
   const caption = resumed ? 'Recording resumed'
-    : choice && decision_context ? [decision_context.prompt, answer].filter(Boolean).join(' → ')
+    : choice && decision && decision_context ? [askedPrompt(decision, decision_context), answer].filter(Boolean).join(' → ')
     : event ? eventText
     : view.priority != null ? `${seat(view.priority)} ${view.priority === view.viewer ? 'have' : 'has'} priority` : '';
   const description = [roundName(round), phase, actor, caption].filter(Boolean).join(', ');
@@ -146,9 +147,11 @@ export function ReplayTable({ recording, index, seek, exit, stackAt, playFromHer
       <b>{actor}</b>
       <span title={caption}>{caption}</span>
       {actor !== phase && <small>{phase}</small>}
-      {choice && playFromHere && decision && decision.player === view.viewer && (
-        <button type="button" className={styles.practice} disabled={playFromHereBusy} onClick={() => { setPlaying(false); playFromHere(step.cursor, decision.token); }}>
-          <span>{playFromHereBusy ? 'Starting…' : 'Play from here'}</span>
+      {playFromHereBusy ? (
+        <div role="status" className={styles.starting}>Starting practice…</div>
+      ) : choice && playFromHere && decision && decision.player === view.viewer && (
+        <button type="button" className={styles.practice} onClick={() => { setPlaying(false); playFromHere(step.cursor, decision.token); }}>
+          Play from here
         </button>
       )}
       <button type="button" className={styles.exit} aria-label="Back to recap" title="Back to recap" onClick={exit}>

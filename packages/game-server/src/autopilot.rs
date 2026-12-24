@@ -769,7 +769,7 @@ fn only_pass_offered(
     mutes: &[AbilityKey],
 ) -> bool {
     let short = match &decision.mana_hint {
-        Some(ManaHint::ShortCasts { candidates }) => candidates.as_slice(),
+        Some(ManaHint::ShortCasts { candidates, .. }) => candidates.as_slice(),
         _ => &[],
     };
     decision.candidates.iter().enumerate().all(|(i, c)| {

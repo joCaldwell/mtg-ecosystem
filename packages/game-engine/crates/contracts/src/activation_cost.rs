@@ -24,11 +24,14 @@ pub enum ChosenCostAction {
     Tap,
 }
 
-/// CR 602.2b, 701.13a: battlefield exile takes the controlled source only.
+/// CR 602.2b, 701.13a: battlefield exile alone takes the controlled source only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CostCardZone {
     Battlefield,
+    /// CR 702.167a-b: from among permanents the payer controls and cards in
+    /// their graveyard.
+    BattlefieldOrGraveyard,
     Graveyard,
     Hand,
 }
@@ -36,6 +39,10 @@ pub enum CostCardZone {
 impl ChosenCostAction {
     pub const EXILE_FROM_BATTLEFIELD: Self = Self::Exile {
         from: CostCardZone::Battlefield,
+    };
+
+    pub const EXILE_FROM_EITHER: Self = Self::Exile {
+        from: CostCardZone::BattlefieldOrGraveyard,
     };
 
     pub const EXILE_FROM_GRAVEYARD: Self = Self::Exile {
@@ -415,27 +422,36 @@ impl<A: LifeAmount> ActivationCost<A> {
                             let [prefix @ .., last] = self.0.as_slice() else {
                                 return false;
                             };
-                            battlefield
-                                && !immediate
-                                && last == term
-                                && matches!(
-                                    prefix,
-                                    [] | [CostTerm::Mana { .. }]
-                                        | [CostTerm::TapSource]
-                                        | [CostTerm::Mana { .. }, CostTerm::TapSource]
-                                )
+                            let paid_first = match prefix {
+                                []
+                                | [CostTerm::Mana { .. }]
+                                | [CostTerm::TapSource]
+                                | [CostTerm::Mana { .. }, CostTerm::TapSource] => true,
+                                // CR 702.167a: craft.
+                                [
+                                    CostTerm::Mana { .. },
+                                    CostTerm::Object {
+                                        cost: ObjectCost::Chosen(cost),
+                                    },
+                                ] => {
+                                    cost.another
+                                        && cost.action == ChosenCostAction::EXILE_FROM_EITHER
+                                }
+                                _ => false,
+                            };
+                            battlefield && !immediate && last == term && paid_first
                         }
                         ChosenCostAction::Sacrifice | ChosenCostAction::ReturnToHand => battlefield,
                         // CR 602.2a, 701.20a: a hand card reveals itself.
                         ChosenCostAction::Reveal => zone == FunctioningZone::Hand,
                         ChosenCostAction::Exile {
-                            from: CostCardZone::Hand,
+                            from: CostCardZone::BattlefieldOrGraveyard | CostCardZone::Hand,
                         }
                         | ChosenCostAction::Tap => false,
                     },
                 ),
                 // CR 602.2b, 601.2h: a hand or graveyard source pays with
-                // permanents (CR 702.49a), and a graveyard one with cards.
+                // permanents (CR 702.49a), and a graveyard one with any objects.
                 CostTerm::Object {
                     cost: ObjectCost::Chosen(cost),
                 } => (
@@ -570,6 +586,7 @@ impl<A: LifeAmount> ActivationCost<A> {
         })
     }
 
+    /// CR 113.7a: whether paying it exiles the ability's own source.
     pub fn exiles_source(&self) -> bool {
         self.0.iter().any(|term| {
             matches!(

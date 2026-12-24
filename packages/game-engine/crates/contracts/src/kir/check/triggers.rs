@@ -348,7 +348,7 @@ impl Walk<'_, '_> {
             announced_x: false,
             divided: program.division.is_some(),
             single_cost_object: false,
-            exiles_graveyard_source: false,
+            exiles_source: false,
             chosen_counter_removal: false,
         };
         let mut used = BTreeSet::new();

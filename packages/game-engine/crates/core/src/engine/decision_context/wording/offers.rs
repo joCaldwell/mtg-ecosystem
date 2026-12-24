@@ -1,6 +1,9 @@
 //! Resolution selection prompts and optional/yes-no/payment offer wording.
 
-use super::{casting, choices, decline, payment, replacement, source_name};
+use super::{
+    PROMPT_LIMIT, casting, choices, counter_name, decline, nouns, payment, replacement,
+    source_name, targets,
+};
 use crate::engine::decision_context::{identified_candidate_object, object_candidate_text};
 use crate::engine::{
     Candidate, CardKind, Decision, DecisionContext, Flag, Frame, HybridPayment, ObjectHandle,
@@ -8,10 +11,10 @@ use crate::engine::{
     replacement::ReplacementChoice,
 };
 use mtg_contracts::{
-    CostTerm,
+    CostTerm, Keyword,
     kir::{
-        Atom, ChoiceBy, ChoiceDomain, Destination, EntryFace, FaceDownEntry, KeywordAction, Node,
-        PlayCost, PlayerExpr, Ref, SetExpr, Verb, ZoneExpr,
+        Atom, ChoiceBy, ChoiceDomain, Destination, EntryFace, FaceDownEntry, KeywordAction,
+        LibraryPlace, Node, PlayCost, PlayerExpr, Ref, SetExpr, Verb, ZoneExpr,
     },
 };
 
@@ -23,6 +26,16 @@ pub(super) fn first_step(mut node: &Node) -> &Node {
         node = first;
     }
     node.unnamed()
+}
+
+/// The step after the one `task` is at, in the same sequence.
+pub(super) fn next_step<'a>(txn: &'a RulesTxn, task: &kir::Task) -> Option<&'a Node> {
+    let (root, _) = txn.resolving_node(txn.kernel_root().ok()?).ok()?;
+    let (&index, parent) = task.path().split_last()?;
+    match root.at(parent)? {
+        Node::Seq(steps) => steps.get(index as usize + 1),
+        _ => None,
+    }
 }
 
 /// The choice's domain holds only permanents on the battlefield.
@@ -189,10 +202,14 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
                 }),
             ..
         }) => match (ward, max == 1) {
-            (false, true) => ("Choose a card to manifest", "Manifest", "Manifest none"),
-            (false, false) => ("Choose cards to manifest", "Manifest", "Manifest none"),
-            (true, true) => ("Choose a card to cloak", "Cloak", "Cloak none"),
-            (true, false) => ("Choose cards to cloak", "Cloak", "Cloak none"),
+            (false, true) => (
+                "Put a card into play face down",
+                "Manifest",
+                "Manifest none",
+            ),
+            (false, false) => ("Put cards into play face down", "Manifest", "Manifest none"),
+            (true, true) => ("Put a card into play face down", "Cloak", "Cloak none"),
+            (true, false) => ("Put cards into play face down", "Cloak", "Cloak none"),
         },
         Some(Battlefield { .. }) => {
             let land = max == 1
@@ -272,8 +289,52 @@ pub(super) fn offer(prompt: &str, yes: &str, no: &str) -> Offer {
     (prompt.into(), yes.into(), no.into())
 }
 
+/// CR 608.2d: what an offered step acts on, in the filter's own words.
+fn named_step(verb: &Verb) -> Option<String> {
+    let noun = |what: &SetExpr| match what {
+        SetExpr::Matching {
+            zone: ZoneExpr::Battlefield,
+            filter,
+        } => nouns::object_noun(filter, "permanent"),
+        _ => None,
+    };
+    let all = |action, what| Some(format!("{action} {}", noun(what)?.plural()));
+    let words = match verb {
+        Verb::Sacrifice {
+            count: Some(count),
+            up_to,
+            what,
+            ..
+        } => {
+            let count = count.as_fixed().and_then(Quantity::to_u32)?;
+            let least = if *up_to { 0 } else { count };
+            format!("Sacrifice {}", noun(what)?.between(least, count))
+        }
+        Verb::Sacrifice { what, .. } => all("Sacrifice", what)?,
+        Verb::Destroy { what, .. } => all("Destroy", what)?,
+        Verb::Tap { what } => all("Tap", what)?,
+        Verb::Untap { what } => all("Untap", what)?,
+        Verb::Move { what, to } => match what {
+            SetExpr::One { .. } => choices::moved(to, "the card", PROMPT_LIMIT - 1)?,
+            SetExpr::Targets { slots } if slots.len() == 1 => {
+                choices::moved(to, "the card", PROMPT_LIMIT - 1)?
+            }
+            _ => choices::moved(to, &noun(what)?.plural(), PROMPT_LIMIT - 1)?,
+        },
+        _ => return None,
+    };
+    Some(words + "?").filter(|words| words.chars().count() <= PROMPT_LIMIT)
+}
+
 /// The specific words for a step's action, or `None` when it has none.
-pub(super) fn action_words(step: &Node) -> Option<Selection> {
+pub(super) fn action_words(step: &Node) -> Option<(String, &'static str, &'static str)> {
+    let (prompt, yes, no) = plain_words(step)?;
+    let named = step.verb().and_then(named_step);
+    Some((named.unwrap_or_else(|| prompt.into()), yes, no))
+}
+
+/// The same, with no filter's words.
+fn plain_words(step: &Node) -> Option<Selection> {
     use Verb::*;
     // Choosing which kind to move is part of the same transfer.
     let step = match step {
@@ -287,7 +348,26 @@ pub(super) fn action_words(step: &Node) -> Option<Selection> {
         } if matches!(body.verb(), Some(TransferCounters { .. })) => body.as_ref(),
         _ => step,
     };
-    let move_words = |to| ("Move the card?", choices::destination(to), "Skip move");
+    let move_words = |to: &Destination| {
+        let prompt = match to {
+            Destination::Exile { .. }
+            | Destination::ExileUntilSourceLeaves
+            | Destination::ExileLinkedToSource { .. } => "Exile?",
+            Destination::OwnerHand => "Put into hand?",
+            Destination::OwnerGraveyard => "Put into the graveyard?",
+            Destination::OneTappedRestOwnerHand | Destination::Battlefield { .. } => {
+                "Put into play?"
+            }
+            Destination::Library { at, .. } => match at {
+                LibraryPlace::Shuffled { .. } => "Shuffle into the library?",
+                LibraryPlace::Top => "Put on top?",
+                LibraryPlace::Bottom => "Put on the bottom?",
+                LibraryPlace::Nth { .. } => "Put into the library?",
+            },
+            Destination::Command => "Put into the command zone?",
+        };
+        (prompt, choices::destination(to), choices::unmoved(to))
+    };
     Some(match step.verb() {
         Some(Draw { amount, .. }) if amount.as_fixed() == Some(&Quantity::from(1i64)) => {
             ("Draw a card?", "Draw", "Skip draw")
@@ -475,7 +555,26 @@ pub(in crate::engine) fn answer_words(
     node: &Node,
     txn: &RulesTxn,
     accepted: bool,
+    number: Option<&Quantity>,
 ) -> Option<String> {
+    match (node, number) {
+        (
+            Node::Choose {
+                domain: ChoiceDomain::Division { .. },
+                ..
+            },
+            Some(total),
+        ) => return Some(targets::divided_total(node, total)),
+        (Node::Optional { up_to: true, .. }, Some(count)) if accepted => {
+            return Some(if *count == Quantity::from(1) {
+                "Draw a card".into()
+            } else {
+                format!("Draw {count} cards")
+            });
+        }
+        (node, Some(x)) if node.payer_chooses_x() => return Some(format!("X = {x}")),
+        _ => {}
+    }
     if let Some((_, yes, no)) = payment_offer(task, node) {
         return Some(if accepted { yes } else { no });
     }
@@ -521,7 +620,7 @@ fn step_words(node: &Node) -> Option<StepWords> {
     let (prompt, yes, no) = optional_step(node).and_then(action_words)?;
     let alone = |no, several| {
         Some(StepWords {
-            prompt: prompt.into(),
+            prompt: prompt.clone(),
             yes: yes.into(),
             no,
             several,
@@ -535,6 +634,7 @@ fn step_words(node: &Node) -> Option<StepWords> {
     else {
         return alone(no, false);
     };
+    let single = moves_one(body);
     let steps = printed_steps(steps(body));
     let words: Vec<_> = steps.iter().filter_map(|step| action_words(step)).collect();
     match words.as_slice() {
@@ -546,6 +646,17 @@ fn step_words(node: &Node) -> Option<StepWords> {
             };
             if !steps.iter().all(own) {
                 return alone("Skip both", true);
+            }
+            // Where the one card ends up is on the button.
+            if single
+                && steps
+                    .iter()
+                    .all(|s| matches!(s.verb(), Some(Verb::Move { .. })))
+            {
+                return Some(StepWords {
+                    yes: joined(yes, and),
+                    ..alone("Skip both", true)?
+                });
             }
             Some(StepWords {
                 prompt: joined(prompt.trim_end_matches('?'), then.trim_end_matches('?')) + "?",
@@ -633,7 +744,7 @@ fn named_prompt(
     let verb = step
         .verb()
         .filter(|_| action_words(step).is_some_and(|words| words.0 == prompt))?;
-    if let Verb::Move { what, .. } = verb {
+    if let Verb::Move { what, to } = verb {
         // Two joined moves can share these words.
         if matches!(node, Node::Optional { node, .. } if !moves_one(node)) {
             return None;
@@ -653,7 +764,8 @@ fn named_prompt(
         // its name.
         identified_candidate_object(txn, viewer, id)?;
         let handle = txn.handle_for(viewer, id).ok()?;
-        return prompt_with_name("Move", object_candidate_text(txn, viewer, &handle, false));
+        let name = object_candidate_text(txn, viewer, &handle, false);
+        return Some(choices::moved(to, &name, PROMPT_LIMIT - 1)? + "?");
     }
     // CR 115.1, 400.7: the pronoun names the verb's own announced
     // operand, never a host or another target of the same instruction.
@@ -870,6 +982,31 @@ pub(super) fn optional(
                 }) => {
                     let (verb, skip) = payment::object_action(cost.action);
                     offer(&format!("{}?", payment::object_cost_name(cost)), verb, skip)
+                }
+                // CR 702.98a, 702.136a.
+                Some(ReplacementChoice::EntryQuestion {
+                    question:
+                        kir::EntryQuestion::Counters {
+                            counter,
+                            count,
+                            otherwise,
+                            ..
+                        },
+                }) => {
+                    let counters = match count.to_u32() {
+                        Some(1) => format!("a {} counter", counter_name(counter)),
+                        _ => format!("{count} {} counters", counter_name(counter)),
+                    };
+                    let words: Vec<_> = otherwise.iter().filter_map(Keyword::words).collect();
+                    let no = match words.is_empty() {
+                        true => "No counter".into(),
+                        false => crate::engine::display::capital(&words.join(", ")),
+                    };
+                    offer(
+                        &format!("Enter with {counters}?"),
+                        counters.trim_start_matches("a "),
+                        &no,
+                    )
                 }
                 _ => offer("Reveal a qualifying card?", "Reveal", "Keep private"),
             },

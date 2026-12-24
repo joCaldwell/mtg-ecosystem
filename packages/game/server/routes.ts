@@ -125,8 +125,8 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
   }
   if (req.method === "POST" && url.pathname === "/api/games" && body.board !== undefined)
     return sendJson(200, await games.launchBoard(actor, board(body.board), opponents(body.opponents), num(body.deck_id, "deck_id", 1), body.request_id, server(body.server_id)));
-  if (req.method === "POST" && url.pathname === "/api/games") return sendJson(200, await games.launch(actor, seats(body.seats), body.request_id, server(body.server_id)));
-  if (req.method === "GET" && url.pathname === "/api/games/precons") return json(200, { precons: await games.precons() });
+  if (req.method === "POST" && url.pathname === "/api/games") return sendJson(200, await games.launch(actor, seats(body.seats), body.request_id, server(body.server_id), body.title));
+  if (req.method === "GET" && url.pathname === "/api/games/precons") return json(200, { precons: await games.precons((await playable.list())?.ids) });
   // The deck builder's "playable now" marks: the list (revalidated by its
   // SHA-256 ETag, so a new release shows at once) and the owner's decks it admits.
   if (req.method === "GET" && (url.pathname === "/api/games/playable" || url.pathname === "/api/games/playable/decks")) {

@@ -414,7 +414,7 @@ pub(crate) fn check_printed_mana(d: &Definition, a: &ManaAbility) -> Result<(), 
             || cost.minimum_power.is_some()
             || !a.hybrid_mana.is_empty()
             || a.condition.is_some()
-            || a.restriction.is_some()
+            || a.limit.is_some()
             || a.spend_restriction.is_some()
             || !a.riders.is_empty())
     {
@@ -608,7 +608,7 @@ fn counted_mana(
         announced_x: false,
         divided: false,
         single_cost_object: false,
-        exiles_graveyard_source: false,
+        exiles_source: false,
         chosen_counter_removal,
     };
     let mut walk = Walk::new(&env);
@@ -656,7 +656,7 @@ pub(crate) fn mana_replacement(a: &ManaAbility) -> bool {
         && a.costs.0.as_slice() == [crate::CostTerm::TapSource]
         && a.hybrid_mana.is_empty()
         && a.condition.is_none()
-        && a.restriction.is_none()
+        && a.limit.is_none()
         && a.riders.is_empty()
         && a.spend_restriction.is_none()
         && mana_production_supported(original)

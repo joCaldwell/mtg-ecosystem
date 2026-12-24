@@ -8,7 +8,8 @@ use crate::engine::{
     Action, Candidate, CandidateLabel, CardFace, ChosenCostAction, Decision, DecisionContext,
     DecisionSource, DecisionSourceKind, DeclaredOption, Frame, Instruction, ManaCost, ObjectCost,
     ObjectHandle, ObjectId, PlayerId, Quantity, Reason, RulesTxn, Slot, SpellProgram,
-    StackInstance, Viewer, Zone, cast, casting as engine_casting, kir, optional_costs, proposals,
+    StackInstance, Viewer, Zone, cast::ChosenOption, casting as engine_casting, costs::OpenCut,
+    kir, optional_costs, proposals, zero_mana_cost,
 };
 use mtg_contracts::{
     CastKeyword, CastOption, CostTerm,
@@ -89,6 +90,38 @@ pub(super) fn describe(
     }
 }
 
+/// CR 118.9a, 601.2f: all the mana the spell being cast costs now with this
+/// alternative cost alone; none for another option, whose own mana no tax
+/// changes, for no mana at all, and while a choice may still change it.
+pub(in crate::engine::decision_context) fn alternative_total(
+    txn: &RulesTxn,
+    option: u32,
+) -> Option<ManaCost> {
+    let Frame::AdditionalCosts { .. } = txn.state.rules.frame else {
+        return None;
+    };
+    let entry = txn.top().ok()?;
+    let mut offered = txn.optional_cost_declarations(entry).ok()?;
+    let (key, cost) = offered.drain(..).nth(option as usize)?;
+    if !cost.alternative()
+        || cost.announces_mana()
+        || cost.less.is_some()
+        || txn
+            .stack_definition(entry)
+            .ok()?
+            .required_costs_announce_x()
+    {
+        return None;
+    }
+    let (total, open) = txn
+        .quote_declared(entry, |declared| {
+            declared.options = Some(vec![ChosenOption::once(key)]);
+        })
+        .ok()?;
+    let shown = cost.mana.is_some() || total != zero_mana_cost();
+    (shown && open == OpenCut::None).then_some(total)
+}
+
 /// The permanent and the line that give a spell being cast one of its options.
 pub(in crate::engine::decision_context) fn given_option_source(
     txn: &RulesTxn,
@@ -138,11 +171,11 @@ pub(in crate::engine) fn declared_options(
 }
 
 /// CR 601.2b, f: label a visible priority cast by the route it will take.
-/// A target-dependent reduction makes the pre-target quote a ceiling. A cast
+/// None is known while a change waits on its targets. A cast
 /// from hand or the command zone has only a cost that is not the printed one.
 pub(in crate::engine::decision_context) struct ZoneCastOffer {
     pub(in crate::engine::decision_context) keyword: Option<String>,
-    pub(in crate::engine::decision_context) mana: Option<ManaCost>,
+    pub(in crate::engine::decision_context) price: Option<proposals::OpenPrice>,
     pub(in crate::engine::decision_context) terms: Vec<String>,
     pub(in crate::engine::decision_context) permission_oracle_id: Option<String>,
 }
@@ -165,28 +198,29 @@ pub(in crate::engine::decision_context) fn zone_cast_offer(
         // question.
         (prices.first() == Some(&None)).then_some(())?;
         let way = proposals::ways_of(txn, (cast.clone(), vec![None]));
-        txn.quote(way.ok()?.first()?, &cast::Declaration::default())
-            .ok()
+        proposals::open_price(txn, way.ok()?.first()?).ok()?
     };
-    // No selected X or hybrid payments are available at priority. The
-    // ordinary quote may still return a total with these parts left out.
-    let mana = quote().filter(|cost| {
-        txn.proposal_definition(ObjectId { face, ..id }, false)
-            .is_ok_and(|d| {
-                !d.cost_announces_x()
-                    && d.characteristics.hybrid_mana.is_empty()
-                    && if printed_route {
-                        !same_mana(cost, &d.characteristics.mana_cost)
-                    } else {
-                        !mana_symbols(cost).is_empty()
-                    }
-            })
-            && txn.cast_cost_reduced_by_targets(viewer, card, face) == Ok(false)
+    let price = quote().filter(|price| {
+        let shown = if printed_route {
+            txn.proposal_definition(ObjectId { face, ..id }, false)
+                .is_ok_and(|d| {
+                    let printed = &d.characteristics;
+                    price.less.is_some()
+                        || price.x != printed.mana_cost_x
+                        || !same_mana(&price.mana, &printed.mana_cost)
+                })
+        } else {
+            // A cast that also takes what has no words is not free.
+            price.x > 0
+                || price.mana != zero_mana_cost()
+                || payment::term_words(&offer.terms).is_some()
+        };
+        shown && txn.open_target_cut(cast.source(), viewer, cast.cast_from) == Ok(OpenCut::None)
     });
     if printed_route {
         return Some(ZoneCastOffer {
             keyword: None,
-            mana: Some(mana?),
+            price: Some(price?),
             terms: vec![],
             permission_oracle_id: None,
         });
@@ -194,7 +228,7 @@ pub(in crate::engine::decision_context) fn zone_cast_offer(
     Some(ZoneCastOffer {
         keyword: cast_route(&offer)
             .map(|word| keyword_text(txn, viewer, word, card, face == CardFace::Back)),
-        mana,
+        price,
         terms: offered_terms(&offer),
         permission_oracle_id: engine_casting::permission_oracle_id(
             txn,
@@ -545,14 +579,15 @@ pub(in crate::engine::decision_context) fn activation(
     holder: impl FnOnce() -> Option<String>,
     source: Option<&DecisionSource>,
 ) -> String {
-    const ACTIVATION_LABEL_LIMIT: usize = 56;
+    const PRINTED_LINE_LIMIT: usize = 56;
+    const ACTIVATION_LABEL_LIMIT: usize = 64;
 
     if let Some(name) = &ability.name {
         return holder().map_or_else(|| name.clone(), |holder| format!("{holder}: {name}"));
     }
     if let Some(text) = source.map(|s| s.text.trim_end_matches('.'))
         && !text.is_empty()
-        && text.chars().count() <= ACTIVATION_LABEL_LIMIT
+        && text.chars().count() <= PRINTED_LINE_LIMIT
     {
         return text.into();
     }

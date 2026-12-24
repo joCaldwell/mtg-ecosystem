@@ -76,7 +76,7 @@ pub(super) fn crews(
         produced: None,
         untapped: false,
         payment: Some(mtg_contracts::kir::TapPayment {
-            keyword: mtg_contracts::ActivationKeyword::Crew,
+            keyword: mtg_contracts::KeywordAbility::Crew,
             source,
         }),
     })
