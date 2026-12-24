@@ -219,11 +219,14 @@ function eventLines(entry: View['stack'][number], objectName: (handle: string) =
  * once with a count; `own` when they are no more than its own card. */
 function aboutLines(entry: View['stack'][number], byHandle: ReadonlyMap<string, VisibleObject>, named: (object: VisibleObject) => string): { line: string; own: boolean }[] {
   const ability = entry.triggered?.ability, objects = (ability?.origin === 'followup' ? ability.about ?? [] : []).map((handle) => byHandle.get(handle));
-  if (!objects.length) return [];
+  return objects.length ? [{ line: aboutLine(objects, named), own: objects.every((o) => !!o?.oracle_id && o.oracle_id === sourceOracle(entry.triggered)) }] : [];
+}
+/** "About: Hill Giant, Grizzly Bears ×2", each as this seat may name it. */
+export function aboutLine(objects: readonly (VisibleObject | undefined)[], named: (object: VisibleObject) => string): string {
   const counts = new Map<string, number>();
   for (const o of objects) { const name = !o ? 'a card' : o.face_down && !o.oracle_id ? 'a face-down card' : named(o); counts.set(name, (counts.get(name) ?? 0) + 1); }
   const names = [...counts].map(([name, n]) => (n > 1 ? `${name} ×${n}` : name)), rest = [...counts.values()].slice(MAX_NAMES).reduce((sum, n) => sum + n, 0);
-  return [{ line: `About: ${names.slice(0, MAX_NAMES).join(', ')}${rest ? ` and ${rest} more` : ''}`, own: objects.every((o) => !!o?.oracle_id && o.oracle_id === sourceOracle(entry.triggered)) }];
+  return `About: ${names.slice(0, MAX_NAMES).join(', ')}${rest ? ` and ${rest} more` : ''}`;
 }
 
 /** The asking trigger's name with what its event named, as its stack row says

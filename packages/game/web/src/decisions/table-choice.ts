@@ -24,6 +24,8 @@ export interface TableOption {
   readonly detail: string;
   readonly object: string | null;
   readonly oracle: string | null;
+  /** The objects a created trigger to order is about, those it would still find. */
+  readonly about?: readonly string[];
   /** The choice is which effect changes one hit: the effect, its source while that is seen, and the line it came from. */
   readonly hit?: { readonly effect: string; readonly source: string | null; readonly line: string | null };
   /** The colour whose mana symbol the option carries. */
@@ -124,7 +126,7 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
     return { index, slot: i, verb: verb ?? option.label, label: option.label,
       ...(role && label?.verb ? { action: label.verb } : {}),
       handle: candidateHandle(request.candidates[index], context, index), detail: option.detail,
-      object: option.object ?? null, oracle: option.oracle ?? null, ...(label?.ordinal ? { ordinal: label.ordinal } : {}),
+      object: option.object ?? null, oracle: option.oracle ?? null, ...(label?.ordinal ? { ordinal: label.ordinal } : {}), ...(label?.about ? { about: label.about } : {}),
       ...(oneHit ? { hit: { effect: label!.hit!.effect, source: label!.hit!.effect_source.current ?? null, line: label!.hit!.label ?? null } } : {}),
       ...(option.bare ? { bare: option.bare } : {}), ...(option.color ? { color: option.color } : {}) };
   }));
@@ -161,8 +163,8 @@ const SPELLED: Readonly<Record<string, number>> = { two: 2, three: 3 };
 
 /** The bar's question. A cost core words at length ("Sacrifice a creature with
  * power 3 or greater") moves to its `detail`, under a prompt that only says
- * something is due, so the cost itself is asked. One worded by the most it
- * takes ("Sacrifice 15 lands") says what it allows. */
+ * something is due, so the cost itself is asked. A discard, which core words
+ * by the most it takes ("Discard two cards"), says what it allows. */
 export function askedPrompt(request: Decision, { prompt, detail }: Pick<DecisionContext, 'prompt' | 'detail'>): string {
   const said = TAKES.has(request.reason.reason) && detail && STAND_INS.has(prompt) ? detail : prompt;
   const range = pickRange(request), [, verb, most, what] = (range && /^(\p{L}+) (two|three|\d+) (?!.*\bcounters?\b)(.+)$/u.exec(said)) || [];
@@ -181,23 +183,30 @@ export function targetNote(request: Decision, { source, slots }: Pick<DecisionCo
   return request.reason.reason === 'targets' && source?.kind === 'triggered' ? slots?.[0]?.mode ?? source.text : null;
 }
 
+/** What the line a resolving spell or ability is at says about the choice it asks for: core's `detail`
+ * where that settles it, which a look's only does by saying what becomes of the cards left; else the printed
+ * line, without the question it opens with. Null for one that only sets an order or places looked-at cards
+ * by name (scry), and for a line that says no more than the question. */
+function resolvingNote({ reason: { reason }, shape }: Decision, { prompt, detail, instruction }: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction'>, shown: boolean): string | null {
+  const line = instruction?.text, said = detailNote({ prompt, detail: detail ?? null });
+  if (!line || shape?.shape === 'order' || reason === 'library_partition') return null;
+  if (said && (reason !== 'choose_inspected' || /\b(rest|other)\b/i.test(said))) return shown ? null : said;
+  if (line.startsWith(`${prompt}. `)) return line.slice(prompt.length + 2);
+  return !/[.;] /.test(line) && plain(line).endsWith(plain(prompt)) ? null : line;
+}
+
 /** What a choice does, to read beside its question: for an offer (an accept,
  * or plays or cards to pay with beside a decline, as ward's sacrifice) core's `detail`, unless that only repeats the
- * question or `shown` elsewhere, after why a decline is all there is; for exerting attackers (CR 701.43a), what it costs; for a
- * choice of player, what its line says after asking for one (Sylvan Offering asks twice), a trigger's whole
- * line if it asks in other words (Akroan Horse); for a trigger's targets, its `targetNote`; for a vote, what each outcome does. */
-export function offerNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction' | 'among' | 'source' | 'slots'>, shown = false): string | null {
+ * question or `shown` elsewhere, after why a decline is all there is; for exerting attackers (CR 701.43a), what it costs;
+ * for a trigger's targets, its `targetNote`; for a vote, what each outcome does; for any other choice as something resolves, its `resolvingNote`. */
+export function choiceNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction' | 'among' | 'source' | 'slots'>, shown = false): string | null {
   const flag = (name: 'accept' | 'decline') => request.candidates.some((c) => c.candidate === 'flag' && c.flag === name);
   const over = context.among?.length ?? 0, plays = request.candidates.some((c) => c.candidate === 'action');
   const offer = request.reason.reason === 'optional_attack_costs' || flag('accept') || (flag('decline') && (!!over || plays || request.candidates.some((c) => c.candidate === 'object')));
   const none = !over || plays ? null : over === 1 ? "It can't be played now" : 'None of the cards can be played now', detail = offer && !shown ? detailNote({ prompt: askedPrompt(request, context), detail: context.detail ?? null }) : null;
   if (offer) return none && detail ? `${none}. ${detail}` : none ?? detail;
-  const aimed = targetNote(request, context);
-  if (aimed) return aimed;
-  const line = context.instruction?.text ?? '', asked = `${context.prompt}. `;
-  if (request.reason.reason === 'choose_value' && request.reason.kind === 'vote' && !shown) return line || context.source?.text || null;
-  if (shown || !request.candidates.some((c) => c.candidate === 'player')) return null;
-  return line.startsWith(asked) ? line.slice(asked.length) : context.source?.kind === 'triggered' && plain(line) !== plain(asked) && line ? line : null;
+  if (request.reason.reason === 'choose_value' && request.reason.kind === 'vote') return shown ? null : context.instruction?.text || context.source?.text || null;
+  return targetNote(request, context) || resolvingNote(request, context, shown);
 }
 
 /** Whether the prompt already says the name, whole: "Use Agent's Toolkit?". */

@@ -2,7 +2,7 @@ import { sampleRound } from './rounds.ts';
 import type { Observation, VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { aimsOf, fileLines, missed, type Aimed, type OpenResolution } from './live-log-details.ts';
 import { Lines, turnOf, type Offer, type ZoneName } from './live-log-drafts.ts';
-import { answered, chosen, combat, copied, counted, damaged, designated, kept, keyworded, manaAdded, opening, phased, scheduled, piled, placed, players, prevented, revealed, rolls, stayed, tapped, topped, turned } from './live-log-events.ts';
+import { answered, attached, chosen, combat, copied, counted, damaged, designated, kept, keyworded, manaAdded, opening, phased, scheduled, piled, placed, players, prevented, revealed, rolls, searched, stayed, tapped, topped, turned } from './live-log-events.ts';
 import { accountHidden, emitMoves, pairMoves } from './live-log-moves.ts';
 import { abilities, departures, rowName } from './live-log-stack.ts';
 import type { View } from './live-printings.ts';
@@ -51,7 +51,8 @@ export interface LiveLog {
 }
 
 const offerOf = ({ decision, decision_context: context }: Observation): Offer =>
-  Object.fromEntries((decision?.candidates ?? []).flatMap((c, i) => (c.candidate === 'flag' ? [[c.flag, context?.candidates?.[i]?.text]] : [])));
+  ({ ...Object.fromEntries((decision?.candidates ?? []).flatMap((c, i) => (c.candidate === 'flag' ? [[c.flag, context?.candidates?.[i]?.text]] : []))),
+    ...(decision && !decision.candidates.length && decision.reason.reason === 'search_library' ? { fruitless: true } : {}) });
 
 /** The newest lines a long game keeps. */
 const MAX_ENTRIES = 3000;
@@ -145,7 +146,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   const { was, now, moves, through, source, spellEntry, copy } = pairMoves(lines, before, view, events);
   const priorStack = new Map(before.stack.flatMap((entry) => entry.handle ? [[entry.handle, entry] as const] : []));
   const departed = departures(lines, view, priorStack, events, was, now, casting);
-  const { destination, unseen, landDrop, elsewhere } = accountHidden(lines, before, view, moves, departed, copy, events);
+  const { destination, unseen, landDrop, elsewhere } = accountHidden(lines, before, view, moves, departed, copy, events, was);
   emitMoves(lines, before, view, was, now, moves, through, source, departed, destination, unseen, casting, events, spellEntry, copy, landDrop, elsewhere);
   abilities(lines, priorStack, view, was, now, events);
   counted(lines, was, now, events);
@@ -170,6 +171,8 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   manaAdded(lines, view, was, now, events);
   players(lines, before, view, events);
   topped(lines, view, events);
+  searched(lines, view, events, offer);
+  attached(lines, before, was, now, events);
   lines.at = undefined;
   return casting;
 }

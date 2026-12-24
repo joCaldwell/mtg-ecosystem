@@ -3,7 +3,7 @@ import { CenterStage, Gallery, placeAll, placementSteps, type GalleryDisplay, ty
 import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { castPool, emptyLook, libraryCards, stagedOrder, type LibraryLayout, type StagedLibrary } from '../../decisions/library-view.ts';
 import type { AutoPayRun, paymentSources } from '../../decisions/payment.ts';
-import { askedPrompt, detailNote, seatHandle, targetNote, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
+import { askedPrompt, choiceNote, seatHandle, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
 import type { TablePairing } from '../../decisions/table-pairing.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import type { View } from '../../presentation/live-printings.ts';
@@ -86,8 +86,7 @@ export function useLiveStage({
   const stageAs = library?.stage && shelved && request ? library.stage : null;
   const onStage = stageAs && library;
   const stageTitle = stageAs ? stageAs.title ?? (explanation && askedPrompt(request!, explanation)) ?? '' : '';
-  // Where the pile not chosen goes, or what the trigger does to its target, under the question.
-  const stageDetail = onStage && explanation ? onStage.piles ? detailNote(explanation) : targetNote(request!, explanation) : null;
+  const stageDetail = onStage && explanation ? choiceNote(request!, explanation) : null;
   // A lone card whose every row has a move takes it straight from the bar.
   const lone = onStage?.mode === 'arrange' && onStage.rows.length > 1 && onStage.rows.every((row) => row.put)
     ? onStage.rows.flatMap((row) => shelved!.placement[row.id] ?? []) : [];
