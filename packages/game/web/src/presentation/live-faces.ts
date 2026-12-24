@@ -1,5 +1,5 @@
 import { counterBadge, EXILED_FACE_DOWN, facePair, fusedHalves } from '@multiverse/game-ui/badges';
-import type { PlayBadge, PlayCard, PlayDoor, PlayFace } from '@multiverse/game-ui';
+import type { PlayBadge, PlayCard, PlayDoor, PlayFace, PlayLimited } from '@multiverse/game-ui';
 import { protectionText } from './live-effects.ts';
 import { departedToken, isRoom, LOCKED_ROOM, printedFaces, tokenFaces, tokenPrinting, type CardImages, type Printed, type Printings, type VisibleKeyword, type VisibleObject } from './live-printings.ts';
 
@@ -74,6 +74,17 @@ export function objectState(object: VisibleObject, name: (player: number) => str
       : choice.chosen === 'creature_type' ? `Chosen creature type: ${choice.kind}`
       : choice.chosen === 'anchor' ? `Chosen: ${choice.word}` : `Chosen player: ${name(choice.player)}`,
   ].filter((fact): fact is string => fact !== null);
+}
+
+const LIMITED_KINDS = { activated: 'Ability', gained: 'Gained ability', mana: 'Mana ability' } as const;
+/** A permanent's abilities with a limit, in the order its face prints them
+ * (core lists the mana abilities last). One core has no line for goes by its number. */
+export function limitedAbilities(rows: NonNullable<VisibleObject['limited_abilities']>, printed: string | null | undefined): PlayLimited[] {
+  const at = (text: string | null | undefined) => (text && printed?.includes(text) ? printed.indexOf(text) : Infinity);
+  return [...rows].sort((a, b) => at(a.text) === at(b.text) ? 0 : at(a.text) - at(b.text)).map(({ ability, once, used, text }) => {
+    const [, word, rest] = /^(\p{Lu}[\p{L}-]*) — (.+)$/su.exec(text ?? '') ?? [];
+    return { id: `${ability.kind}:${ability.index}`, ...(word ? { word } : {}), text: rest ?? text ?? `${LIMITED_KINDS[ability.kind]} ${ability.index + 1}`, used, once };
+  });
 }
 
 /** Counters core reports, by kind, on game-ui's shared badges: +1/+1 and
