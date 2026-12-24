@@ -32,6 +32,8 @@ export function gameApplication(options: GameApplicationOptions = {}): Applicati
       updateBlocked: (server, user) => games!.updateBlocked(server, user), online: () => void games?.tick().catch(() => {}) });
     games = createGameCoordinator(ports, { ...coordinator, ...(relay ? { servers: relay.adapters } : {}) });
     return {
+      // Only a seat observation can disclose the art of an individual copy.
+      privateFields: new Set(["deck_looks", "board_looks"]),
       matches: url => url.pathname === "/api/games" || url.pathname.startsWith("/api/games/"),
       handle: request => handleGameRequest(games!, { list: playable, ports }, request),
       // Removing a server drops its connection and ends its games, no result.
