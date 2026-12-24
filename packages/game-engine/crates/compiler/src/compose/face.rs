@@ -268,6 +268,7 @@ pub(super) fn compose_face(
     // Checked once every block lowered, so a block that fails keeps its own
     // first blocker.
     assemble::stars_defined(&definition.static_abilities, &stars)?;
+    super::keywords::final_chapter(&mut definition);
     opening_hand::entry_admitted(&definition)?;
     labels.clauses = match seed {
         Some(seed) => seed.clauses(&definition, &labels, &result.lines, &typed_blocks),

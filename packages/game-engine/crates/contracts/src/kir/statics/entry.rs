@@ -88,6 +88,8 @@ fn entry_amount(amount: &Amount, definition: &crate::Definition) -> bool {
         Amount::CostPayments { .. } | Amount::Count { .. } | Amount::History { .. } => {
             counted(amount)
         }
+        // CR 702.155b: "the chosen number of lore counters".
+        Amount::Var { of } => Links::of(definition).answers(of, ValueKind::Number),
         Amount::Times { factor, of } => *factor > Quantity::zero() && counted(of),
         Amount::Greatest { .. } | Amount::Total { .. } => cost_amount(amount),
         _ => false,

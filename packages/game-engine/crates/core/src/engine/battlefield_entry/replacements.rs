@@ -605,7 +605,11 @@ fn own_entry_statics(
             counters.entry(kind.clone()).or_default().add(&count);
         }
     }
-    if !lost && prospective.characteristics.is_saga() {
+    // CR 715.3a: one with read ahead enters with the chosen number instead.
+    if !lost
+        && prospective.characteristics.is_saga()
+        && !definition.keywords.has(KeywordAbility::ReadAhead)
+    {
         counters
             .entry(CounterKind::Lore)
             .or_default()

@@ -130,6 +130,54 @@ pub(super) fn sunburst(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     Ok(vec![Piece::Static(enters_with(kind, amount))])
 }
 
+/// CR 702.155b, 715.3b: "As this Saga enters, choose a number between one and
+/// this Saga's final chapter number" and "This Saga enters with the chosen
+/// number of lore counters on it". [`final_chapter`] says the greatest number.
+pub(super) fn read_ahead(_: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    let link = crate::operands::next_link();
+    let choice = kir::EntryChoice::yours(
+        link,
+        kir::ChoiceDomain::value(kir::ValueDomain::Number {
+            minimum: 1,
+            maximum: None,
+        }),
+    );
+    let chosen = Amount::Var {
+        of: Ref::linked(link),
+    };
+    Ok(vec![
+        Piece::Static(StaticAbility {
+            functioning_zone: FunctioningZone::Battlefield,
+            effect: kir::StaticEffect::ChooseOnEntry { choice },
+        }),
+        Piece::Static(enters_with(kir::CounterKind::Lore, chosen)),
+    ])
+}
+
+/// CR 702.155b, 715.2d: a Saga with read ahead asks for no number past its
+/// final chapter's.
+pub(in crate::compose) fn final_chapter(definition: &mut Definition) {
+    if !definition.keywords.has(KeywordAbility::ReadAhead) {
+        return;
+    }
+    let last = (definition.triggered.iter())
+        .filter_map(|ability| ability.chapter)
+        .max();
+    for ability in &mut definition.static_abilities {
+        if let kir::StaticEffect::ChooseOnEntry { choice } = &mut ability.effect
+            && let kir::ChoiceDomain::Value {
+                kind:
+                    kir::ValueDomain::Number {
+                        minimum: 1,
+                        maximum: maximum @ None,
+                    },
+            } = &mut choice.domain
+        {
+            *maximum = last;
+        }
+    }
+}
+
 /// CR 702.63a: "Vanishing N" enters with N time counters and has the two
 /// triggers of [`TriggeredAbility::vanishing`].
 pub(super) fn vanishing(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {

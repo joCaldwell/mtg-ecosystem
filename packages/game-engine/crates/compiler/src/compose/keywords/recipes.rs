@@ -237,6 +237,7 @@ fn row(name: K) -> Option<Row> {
             holder: KeywordHolder::Creature,
             ..NAME
         },
+        K::ReadAhead => permanent(NONE, read_ahead),
         K::HexproofFrom => Row {
             parts: FROM,
             holder: KeywordHolder::Permanent,

@@ -74,11 +74,11 @@ pub(super) use triggered_cast::paid_copies;
 use triggered_cast::{cast_trigger, own_cast_trigger};
 use triggered_combat::combat_trigger;
 use triggered_death::{cumulative_upkeep, death_trigger, echo};
-pub(super) use triggered_entry::paid_tokens;
 use triggered_entry::{
     bloodthirst, counters_or, devour, enters_with, entry_trigger, fading, is_x, partner_with,
-    sunburst, token_equipment, umbra_armor, vanishing,
+    read_ahead, sunburst, token_equipment, umbra_armor, vanishing,
 };
+pub(super) use triggered_entry::{final_chapter, paid_tokens};
 pub(crate) use ward_grants::Holder;
 use ward_grants::ward;
 

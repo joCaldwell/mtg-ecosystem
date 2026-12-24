@@ -458,6 +458,11 @@ fn collect_pass(
         let kept = (object.filter(|object| !object.choices.is_empty())).map(|o| observers.kept(o));
         for held in abilities {
             let (ability, definition) = (held.ability, held.definition);
+            if let Some(chapter) = definition.chapter
+                && object.is_some_and(|object| chapter_skipped(observers, object, chapter))
+            {
+                continue;
+            }
             let printed = || held.key.ok_or("printed trigger without its values key");
             for pattern in definition.condition.event_alternatives() {
                 if used(staged)
@@ -967,4 +972,13 @@ struct Observer<'a> {
     players: PlayerView,
     /// The pattern's ability binds the entering object (CR 603.6a).
     entered_role: bool,
+}
+
+/// CR 702.155a: the turn a Saga with read ahead enters, only the chapter with
+/// exactly its number of lore counters can trigger.
+fn chapter_skipped(txn: &RulesTxn, saga: &Object, chapter: u32) -> bool {
+    saga.battlefield_entry_turn == Some(txn.state.rules.turn.number)
+        && saga.counter_count(&kir::CounterKind::Lore) != Quantity::from(i64::from(chapter))
+        && (txn.copiable_keywords(saga.id))
+            .is_ok_and(|keywords| keywords.has(KeywordAbility::ReadAhead))
 }
