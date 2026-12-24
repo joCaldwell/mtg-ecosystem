@@ -15,8 +15,7 @@ const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixt
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const printed = JSON.parse(readFileSync(new URL('../../fixtures/foundations-opening/presentation.json', import.meta.url), 'utf8'));
 /** Lightning Bolt, {R}, and the same card made to cost {X}{R}. */
-const BOLT = printed.cards.find((card: { faces: { name: string }[] }) => card.faces[0]!.name === 'Lightning Bolt'), X_BOLT = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
-printed.cards.push({ ...BOLT, oracle_id: X_BOLT, faces: [{ ...BOLT.faces[0], name: 'Volcanic Geyser', mana_cost: '{X}{R}' }] });
+const BOLT = printed.cards.find((card: { faces: { name: string }[] }) => card.faces[0]!.name === 'Lightning Bolt');
 const presentation = Buffer.from(JSON.stringify(printed));
 const presentationSha = createHash('sha256').update(presentation).digest('hex');
 // LOG_SHOTS=<dir> saves review screenshots.
@@ -286,7 +285,7 @@ test('a pause at a limit waits for the row of bot spells, and their list stands 
   if (shots) await page.screenshot({ path: `${shots}/pause.png` });
 });
 
-test('a replaced price is said after the one that counts; casts from the graveyard wait behind Choices, one with its X', async ({ page }) => {
+test('a replaced price is said after the one that counts', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   const { publish, last } = await host(page);
   await expect(page.getByText('Round 3', { exact: false }).first()).toBeVisible();
@@ -303,22 +302,6 @@ test('a replaced price is said after the one that counts; casts from the graveya
     (view) => Object.assign(find(view, 'g-p1'), { zone: { zone: 'hand', owner: 0 }, oracle_id: BOLT.oracle_id, names: ['Lightning Bolt'], faces: null }));
   await expect(page.getByRole('button', { name: 'Overload 4 generic, red, red instead of red', exact: true })).toBeVisible();
   if (shots) await page.screenshot({ path: `${shots}/price.png` });
-  const many = Array.from({ length: 12 }, (_, i) => `yard-${i}`);
-  ask('yard', 'priority', [{ candidate: 'action', action: { action: 'pass' } }, ...many.map((object) => ({ candidate: 'action', action: { action: 'cast', card: object } }))],
-    { name: 'Test', prompt: 'Choose', candidates: [{ text: 'pass', verb: 'Choose' }, ...many.map((object, i) => ({ text: `Cast ${i ? 'Lightning Bolt' : 'Volcanic Geyser'} from your graveyard`, source: { kind: 'spell', object, oracle_id: i ? BOLT.oracle_id : X_BOLT, text: '' }, mana: red('0', 1), ...(i ? {} : { x: 1 }) }))] },
-    (view) => { view.priority = 0; view.players[0]!.graveyard.push(...many); view.objects.push(...many.map((handle, i) => ({ ...structuredClone(find(view, 'g-p1')), handle, zone: { zone: 'graveyard', owner: 0 }, oracle_id: i ? BOLT.oracle_id : X_BOLT, names: [i ? 'Lightning Bolt' : 'Volcanic Geyser'] }) as VisibleObject)); });
-  const geyser = page.getByRole('button', { name: 'Cast Volcanic Geyser from your graveyard X, red' }), choices = page.getByRole('button', { name: 'Choices' });
-  await expect(choices).toBeVisible();
-  await expect(geyser).toHaveCount(0);
-  if (shots) await page.screenshot({ path: `${shots}/yard-shut.png` });
-  await choices.click();
-  await expect(geyser).toBeVisible();
-  if (shots) await page.screenshot({ path: `${shots}/yard-open.png` });
-  // Closed again, typing in Find shows what it found.
-  await choices.click();
-  await expect(geyser).toHaveCount(0);
-  await page.getByRole('searchbox').or(page.getByRole('textbox', { name: /^Find/ })).first().fill('geyser');
-  await expect(geyser).toBeVisible();
 });
 
 test('a log begun mid-game marks where its history starts', async ({ page }) => {

@@ -106,6 +106,8 @@ export interface LiveBarInput {
   readonly autopilot: LiveAutopilot;
   /** The abilities this stop could be for, each not to stop for again. */
   readonly mutable: readonly PassOffer[];
+  /** What priority offers on no card of the table. */
+  readonly unplaced: readonly PassOffer[];
   readonly onHold: () => void;
 }
 
@@ -114,7 +116,7 @@ export interface LiveBarInput {
 export function useLiveBar({
   model, view, request, asked, draft, binding, current, catching, over, requestKey,
   stops, onStopsChange, rules, onRulesChange, printed, passedSource, cardAt, chipNames, seatName,
-  beats, beat, move, declaring, paymentRunning, autopilot, mutable, onHold,
+  beats, beat, move, declaring, paymentRunning, autopilot, mutable, unplaced, onHold,
 }: LiveBarInput) {
   const {
     yields, setYields, ruleList, pilotStatus, verdict, askState, passIndex, forcing, passing, skipping,
@@ -197,7 +199,7 @@ export function useLiveBar({
       : { kind: 'status', busy: true, text: 'Your move', move: requestKey }
     : passIndex !== null ? { kind: 'pass', id: requestKey, disabled: !current,
       // While what led here plays, a click shows it to its end first.
-      onPass: beat.hurried ? beat.skip : () => passNow(), offers: [...offers, ...mutable] }
+      onPass: beat.hurried ? beat.skip : () => passNow(), offers: [...unplaced, ...offers, ...mutable] }
     : { kind: 'status', busy: !current, text: 'Your move', move: requestKey };
 
   // A target warning or a named step stop waits for the bots’ turns to finish showing.

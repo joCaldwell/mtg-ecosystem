@@ -56,8 +56,7 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   outside press, and stays open as the stack empties (Josh, 2026-12-21).
   Every open drawer pushes the board at every width: cards re-fit beside it, the hand keeps
   its drawer-closed size (fanning tighter), and nothing is ever under the drawer. Rail holds command zone (commander with nonzero tax badge) and library/graveyard/exile
-  piles of the shown board (live totals are engine-owned, read-only; a click opens
-  a public pile in the Gallery). Live play starts focused. V or the layout button
+  piles of the shown board (live totals are engine-owned, read-only). Live play starts focused. V or the layout button
   toggles Panorama, with your board and rail below up to three opponents. Changing
   views keeps the decision and assigned seats. A choice confined to a hidden
   battlefield borrows a mat until answered, undone or manually replaced.
@@ -93,7 +92,7 @@ format-1 sessions migrate or restart explicitly, never misread).
    or targets, and attackers/blockers pair by clicking; an attacking stack carries its number, sent to the player clicked. In combat (Josh, 2026-12-23) a line joins each blocker to its attacker until damage, past eight only the pointed creature's; attackers and blockers show the fight keywords core reports. The decision bar above
    the hand (`TableDecisionBar`) holds the rest in zones: L source name,
    progress and prompt; C options in core's order; R secondaries, Cancel
-   (wire `cancel` only), primary last on Space. The bottom bar stays centred
+   (wire `cancel` only), primary last on Space. At priority it lists no card; while it is up, Space never passes with the stack empty (Josh, 2026-12-24). The bottom bar stays centred
    and hugs its content, with no reserved space: when content changes it
    resizes and its controls glide, enter and leave over ~200 ms eased
    (instant under reduced motion), never jumping, clipping or overlapping.
@@ -129,7 +128,7 @@ format-1 sessions migrate or restart explicitly, never misread).
    scroll. A face-down exiled card shows its face,
    corner-marked, only to a viewer core lets look; on the battlefield its back carries its name, for that viewer. Top bar: Back; steps (independent stops, white dot your turn, orange others’; Combat ▾ opens its steps);
    primary button (Resolve/Pass, ▾ yields/Always pass/Full control, held yield with
-   Cancel, or acting seat; it hugs its words and resizes like the decision bar); auto-pass `↷` chip; Log, Effects and Settings (including game actions). The
+   Cancel, or acting seat); auto-pass `↷` chip; Log, Effects and Settings (including game actions). The
    steps hold the bar's midline and never move: the turn grows leftward, the
    primary and notes rightward, and combat opens as a tray over the track. Host
    `autopilot.rs` owns stops (Standard; held Ctrl = full control), yields and

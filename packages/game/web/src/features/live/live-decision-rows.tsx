@@ -4,7 +4,7 @@ import { seenFaceDown } from '@multiverse/game-ui/badges';
 import { xCost, type DecisionBinding, type DecisionCompletion, type DecisionContext, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { costText } from '../../mana/cost.ts';
 import { anyManaText, finishAnswer, poolText, priceText, type PayShape, type Pilot } from '../../decisions/payment.ts';
-import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, keepsTargets, namedSlots, noneLabel, noneShort, numberTwins, choiceNote, listNote, noneOf, offeredPass, openingTableDraft, ownTablePicks, pickProgress, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableSlotOrder, takenSlot, tiedTo, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, keepsTargets, namedSlots, noneLabel, noneShort, choiceNote, listNote, noneOf, offeredPass, openingTableDraft, ownTablePicks, pickProgress, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableSlotOrder, takenSlot, tiedTo, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { commanderNote } from '../../presentation/live-effects.ts';
 import { chargedNote, draftedPairs, pairTablePick, type PairEnd, type TablePairing } from '../../decisions/table-pairing.ts';
 import { ownCreatureTypes } from '../../presentation/creature-types.ts';
@@ -444,7 +444,9 @@ export function useDecisionRow({
     const complete = tableDraftComplete(asked, state.picks);
     const most = tableMost(asked);
     const barPass = pick.pass !== null && pick.pass === offeredPass(asked);
-    const listed = promptTableOptions(pick, (handle) => reachable.has(handle))
+    // At priority the bar lists nothing (Josh, 2026-12-24): a card is played where
+    // it lies, its pile included, and Pass ▾ holds what lies nowhere.
+    const listed = asked.reason.reason === 'priority' ? [] : promptTableOptions(pick, (handle) => reachable.has(handle))
       .filter((option) => option.index !== pick.pass && !(stage.galleryOn && option.handle && stage.galleryIds.includes(option.handle)) && !(stackDecision.view && option.hit) && !(stackDecision.stage?.open && !option.handle));
     const slots = pick.single || pick.ordered ? null : namedSlots(asked, explanation);
     const active = slots ? state.armed ?? tableSlotOrder(asked, state.picks)[0] ?? null : null;
@@ -487,12 +489,7 @@ export function useDecisionRow({
       const label = said.startsWith('Cast ') ? `Cast ${card} ${said.slice(5)}` : said.includes(': ') ? `${said} · ${card}` : `${said} ${card}`;
       return { ...option, label: label + option.label.slice(said.length) };
     };
-    // Core numbers a choice's twins, but not two permanents' alike actions at priority.
-    const apart = (list: readonly TableOption[]) => {
-      const labels = pick.single ? numberTwins(list.map((option) => option.label)) : null;
-      return labels ? list.map((option, i) => ({ ...option, label: labels[i]! })) : list;
-    };
-    const asButtons = (list: readonly TableOption[]): RowOption[] => apart(list.map(named)).map<RowOption>((option) => {
+    const asButtons = (list: readonly TableOption[]): RowOption[] => list.map(named).map<RowOption>((option) => {
       const set = group(option);
       if (set) return { id: `group:${set.first}`, label: `${explanation.candidates![set.first]!.text} ×${set.count}`,
         media: media(option), members: groups.get(set.first)!.map(button) };
@@ -601,8 +598,6 @@ export function useDecisionRow({
       note: asked.reason.reason === 'commander_return' ? commanderNote(asked.reason, view.effects ?? [], (effect) => model.effects?.find((e) => e.id === effect)?.source.name)
         : foundNote ?? choiceNote(asked, explanation, !!stage.galleryShown || !!choices), ...(untargetable ? { alert: 'No legal target' } : unpayable ? { alert: "Can't pay any cost" } : {}),
       ...(choices ? { content: choices, trayed: true, trayLabel: asked.reason.reason === 'choose_modes' ? explanation.slots?.[0]?.name ?? 'Modes' : anchors ? 'Choices' : 'Costs' } : {}),
-      // At priority the list only repeats what the piles mark, and it would lie over the viewer's lands.
-      ...(asked.reason.reason === 'priority' && !focused?.length ? { shut: true } : {}),
       ...(findable && !choices ? { find: { text: needle ? found.text : '', count: matching.length, start: typed, onChange: (text: string) => setFound({ key: requestKey, text }) } } : {}),
       ...(stackDecision.stage?.open ? { prompt: null } : {}), options: stackDecision.view ? [stackDecision.view, ...options] : options, commits, primary,
       ...(accept >= 0 && !quiet.includes(accept) ? { yes: String(accept) } : {}),

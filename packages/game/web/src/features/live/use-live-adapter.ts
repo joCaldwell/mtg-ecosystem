@@ -259,14 +259,14 @@ export function useLiveAdapter({
       const here = offered(id);
       // Several candidates on one card (two costs of one spell, two
       // triggers of one object) each stay selectable by index from the bar.
-      // In an open panel of the viewer's own zone they open in the card's
-      // menu, at the card, and the panel's bar stays.
+      // In an open pile, any seat's, they open in the card's menu, at the
+      // card, and the panel's bar stays.
       if (new Set(here.map((option) => option.index)).size > 1) {
-        if (browse && model.piles.some((pile) => pile.id === browse.pile) && pileCards.get(browse.pile)?.some((card) => card.id === id)) return 'menu';
+        if (browse && pileCards.get(browse.pile)?.some((card) => card.id === id)) return 'menu';
         draftStep({ focus: id });
         return;
       }
       take(here);
     },
-  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, payment.sources, payment.running, payment.ready, payment.staging, payment.readNow, payment.probe, payment.probing, payment.advised, payment.payment, payment.edited, payment.follow, view, autopilot.canYield, rules, onRulesChange, autopilot.verdict, autopilot.pilotStatus, printed, handKey, pileCards, browse, model.piles, piles.key, form.formDraft, goHome]);
+  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, payment.sources, payment.running, payment.ready, payment.staging, payment.readNow, payment.probe, payment.probing, payment.advised, payment.payment, payment.edited, payment.follow, view, autopilot.canYield, rules, onRulesChange, autopilot.verdict, autopilot.pilotStatus, printed, handKey, pileCards, browse, piles.key, form.formDraft, goHome]);
 }

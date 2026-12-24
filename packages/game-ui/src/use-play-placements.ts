@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { settledBox } from './bar-flow.ts';
 import { FIT, RATIO } from './play-fit.ts';
 import { writing } from './play-dismiss.ts';
+import type { PlayAdapter } from './play-adapter.ts';
 import { attachmentTree, decodeHandles } from './play-groups.ts';
 import type { PlayCard, PlayTableModel, PlayZone } from './play-model.ts';
 import type { PreviewDock } from './PlayPreview.tsx';
@@ -17,7 +18,7 @@ const STAGE_CLOSE_MS = 480;
  * size for every card; it moves to the mirrored top left only while the
  * card would sit under it. It follows the live card and goes when the card
  * leaves its element. */
-export function usePreviewDock({ root, layout, stageRef, shown, setShown, setDock, model, box, cards, alternate, frameHeight, stageBox, givenStage }: {
+export function usePreviewDock({ root, layout, stageRef, shown, setShown, setDock, model, adapter, box, cards, alternate, frameHeight, stageBox, givenStage }: {
   root: RefObject<HTMLDivElement | null>;
   layout: RefObject<HTMLDivElement | null>;
   stageRef: RefObject<HTMLDivElement | null>;
@@ -25,6 +26,7 @@ export function usePreviewDock({ root, layout, stageRef, shown, setShown, setDoc
   setShown: (shown: Hovered | null) => void;
   setDock: (fn: (prev: PreviewDock | null) => PreviewDock | null) => void;
   model: PlayTableModel;
+  adapter: PlayAdapter;
   box: { width: number; height: number } | null;
   cards: ReadonlyMap<string, PlayCard>;
   alternate: boolean;
@@ -61,12 +63,12 @@ export function usePreviewDock({ root, layout, stageRef, shown, setShown, setDoc
     // A card already shown about as large as its preview would be (often
     // the opening hand, a large look) gets none, judged by the measured
     // sizes, unless the preview adds something: counters, marks, facts,
-    // ongoing effects, attachments, merged cards, a face-down card's face the viewer may see or, with
-    // Shift, its other face. A reference, or a stack banner, row or order row
+    // ongoing effects, attachments, merged cards, a face-down card's face the viewer may see, with
+    // Shift its other face, or why choosing it is dim, such as too little mana. A reference, or a stack banner, row or order row
     // (its art or a thumb, never the card), shows no card, so always gets one.
     const adds = Boolean(shown.reference || slot?.dataset.size === 'banner' || slot?.dataset.size === 'row' || shown.element.closest('[data-order-id]') || cut || live.counters?.length || live.marks?.length || live.limited?.length || live.facts?.length
       || model.effects?.some((effect) => effect.cards?.includes(live.id)) || attachmentTree(live).length || live.covered?.length
-      || (live.faceDown && live.hiddenFace) || (alternate && live.otherFace));
+      || (live.faceDown && live.hiddenFace) || (alternate && live.otherFace) || adapter.candidate?.(live.id)?.offers?.some((offer) => offer.quiet));
     const within = (box: { left: number; right: number; top: number; bottom: number }) => ({ left: box.left - outer.left, right: box.right - outer.left, top: box.top - outer.top, bottom: box.bottom - outer.top });
     const bounds = within({ left: inner.left + FIT.pad, right: inner.right - FIT.pad, top: Math.max(outer.top, 0), bottom: Math.min(outer.bottom, table.ownerDocument.documentElement.clientHeight) });
     const settle = (next: PreviewDock | null) => setDock((prev) => JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
@@ -97,7 +99,7 @@ export function usePreviewDock({ root, layout, stageRef, shown, setShown, setDoc
     const x = overlap(home) > overlap(start) || overlap(home) === overlap(start) && covers(home) > covers(start) ? start : home;
     // A face grown past the room left above the bar lies over the bar while it shows.
     settle({ left: x - outer.left, top: top - outer.top, width, most, ...(top + height > bottom ? { above: true } : {}), floor: bottom - outer.top, card: within(card), bounds });
-  }, [shown, model, box, cards, alternate, frameHeight, stageBox, givenStage]);
+  }, [shown, model, adapter, box, cards, alternate, frameHeight, stageBox, givenStage]);
 }
 
 /** A viewer opens beside its pile, growing to the left and up from its
