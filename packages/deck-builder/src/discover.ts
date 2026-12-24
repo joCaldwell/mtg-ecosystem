@@ -118,7 +118,7 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
       const marks = chunk.map(() => "?").join(",");
       const stats = db.prepare(
         `SELECT dc.deck_id,
-                COALESCE(SUM(CASE WHEN cp.cents IS NOT NULL THEN dc.quantity * cp.cents ELSE 0 END), 0) AS cents,
+                TOTAL(dc.quantity * cp.cents) AS cents,
                 SUM(CASE WHEN cp.cents IS NULL THEN 1 ELSE 0 END) AS unpriced
          FROM deck_cards dc ${priceJoin}
          WHERE dc.deck_id IN (${marks}) AND dc.maybe = 0
@@ -131,7 +131,7 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
 
   const rows = db.prepare(
     `SELECT d.id, d.slug, d.name, d.category, d.color_identity, u.handle AS owner_handle,
-       s.at AS public_since, ${VIEWS} AS views, ${COPIES} AS copies${needBracket ? ", (SELECT target_json FROM power_targets t WHERE t.deck_id = d.id) AS target_json" : ""}${needCount ? ", COALESCE((SELECT SUM(quantity) FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.role != 'companion' AND dc.maybe = 0), 0) AS card_count" : ""}
+       s.at AS public_since, ${VIEWS} AS views, ${COPIES} AS copies${needBracket ? ", (SELECT target_json FROM power_targets t WHERE t.deck_id = d.id) AS target_json" : ""}${needCount ? ", (SELECT TOTAL(quantity) FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.role != 'companion' AND dc.maybe = 0) AS card_count" : ""}
      FROM decks d JOIN users u ON u.id = d.user_id JOIN public_since s ON s.deck_id = d.id
      WHERE ${where.join(" AND ")}`,
   ).all(params) as unknown as Array<Omit<PublicDeckTile, "commanders" | "commander_art" | "price" | "bracket" | "card_count"> & { id: number; target_json?: string | null; card_count?: number }>;
@@ -178,7 +178,7 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
     const marks = shownIds.map(() => "?").join(",");
     if (!needCount) {
       for (const r of db.prepare(
-        `SELECT deck_id, COALESCE(SUM(quantity), 0) AS card_count FROM deck_cards
+        `SELECT deck_id, TOTAL(quantity) AS card_count FROM deck_cards
          WHERE deck_id IN (${marks}) AND role != 'companion' AND maybe = 0 GROUP BY deck_id`,
       ).all(...shownIds) as Array<{ deck_id: number; card_count: number }>) {
         shownCounts.set(r.deck_id, r.card_count);

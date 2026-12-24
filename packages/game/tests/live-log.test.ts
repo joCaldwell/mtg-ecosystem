@@ -794,8 +794,11 @@ test('what core sends no event for is still said: a search that finds nothing, w
   const held = { objects: [card('s', 'bolt', stack), card('r', 'relic', field), card('b', 'bear', field)], stack: [spell('s', 0, { handle: 'k', targets: [{ announced: 'b', current: 'b' }] })] }, after = [card('g', 'bolt', yard())];
   const read = (offer: object, to: View, ...events: Event[]) => { const [p, q] = steps(view(held), to); return lines(observeLog(null, 'match', [{ ...p!, observation: { ...p!.observation, ...offer } }, { ...q!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, by('resolution'), ...events, ended()] }])); };
   const shuffled = { kind: 'shuffled', player: 0 } as Event, kept = [...after, ...held.objects.slice(1)];
-  const search = (...candidates: object[]) => ({ decision: { player: 0, reason: { reason: 'search_library' }, candidates }, decision_context: { candidates: [] } });
-  assert.deepEqual([search(), search({ candidate: 'object', object: 'q' })].map((offer) => read(offer, view({ objects: kept }), shuffled).filter((line) => line.includes('Found'))), [['  Found no matching cards'], []]);
+  const search = (min: number, ...candidates: object[]) => ({ decision: { player: 0, reason: { reason: 'search_library' }, candidates, shape: { shape: 'pick', slots: [{ min }] } }, decision_context: { candidates: [] } });
+  const found = { kind: 'moved', from: { zone: 'library', owner: 0 }, to: hand(), previous: 'q', successor: 'q2' } as Event, open = (min: number) => search(min, { candidate: 'object', object: 'q' });
+  const asked = (offer: object, ...events: Event[]) => read(offer, view({ objects: kept }), ...events, shuffled).filter((line) => /^  .*(Found no|find nothing)/.test(line));
+  // A search that must find one can put it back unseen, as Vampiric Tutor does.
+  assert.deepEqual([asked(search(0)), asked(open(0)), asked(open(0), found), asked(open(1))], [['  Found no matching cards'], ['  Chose to find nothing'], [], []]);
   assert.ok(read({}, view({ objects: [...after, card('r', 'relic', field, 0, { attached_to: 'b' }), card('b', 'bear', field)] })).includes('  Attached [Relic] to [Bear]'));
   const cycled = read({}, view({ objects: [...kept, card('e2', 'elf', yard())] }), { kind: 'drawn', player: 0, count: '1' }, { kind: 'moved', from: hand(), to: yard(), previous: 'e1', successor: 'e2', discarded: true } as Event);
   assert.ok(cycled.includes('  Drew [Elf]'), cycled.join('\n'));

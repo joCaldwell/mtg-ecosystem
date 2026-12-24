@@ -55,6 +55,8 @@ export interface PlayBadge {
   readonly short: string;
   /** A card the mark names after `short` ("Blocks" Yuma): shown whole, or left to the title on a card too narrow for it. */
   readonly named?: string;
+  /** Its words may take more than one line, so a long name shows whole. */
+  readonly wraps?: boolean;
   /** Full spoken name, such as "+1/+1 counters". */
   readonly label: string;
   readonly value?: PlayAmount;
@@ -124,6 +126,9 @@ export interface PlayCard {
   readonly imageFact?: string;
   /** Equal keys in one lane group into a stack. Absent means never grouped. */
   readonly stackKey?: string | null;
+  /** What sets it apart from cards of the same `stackKey`, such as whom it attacks
+   * or its blockers: a stack of its own, right beside theirs. */
+  readonly stackPart?: string | null;
   /** Cards tucked under this one on the battlefield. */
   readonly attachments?: readonly PlayCard[];
   /** The other cards of a merged permanent (CR 731), the one right under

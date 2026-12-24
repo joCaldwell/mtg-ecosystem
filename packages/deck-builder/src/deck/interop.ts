@@ -1,3 +1,4 @@
+import { checkCopies } from "./quantity.ts";
 import { requireDeckOwner } from "../actor.ts";
 import { requireDeck } from "./service.ts";
 // Archidekt interop (contract §12). Deck construction happens here; playtesting
@@ -411,6 +412,7 @@ export function parseDeckList(text: string): ParseResult {
       ignored.push({ line_no: lineNo, name, section: sectionLabel });
       return;
     }
+    checkCopies(quantity);
     const entry = { line_no: lineNo, raw, quantity, name, categories };
     entries.push(entry);
     blocks[block] ??= { labelled: blockLabelled, entries: [] };
@@ -620,6 +622,7 @@ function diffAgainst(
     const prev = pasted.get(card.oracle_id);
     if (prev) {
       prev.quantity += entry.quantity;
+      checkCopies(prev.quantity);
       prev.categories.push(...entry.categories);
     } else {
       pasted.set(card.oracle_id, {
