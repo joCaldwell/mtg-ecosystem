@@ -221,10 +221,7 @@ impl Published {
             next_vote: _,
             pending_triggers,
             departed_facts,
-            // Delayed-trigger rows (controller, event, capture) are fixed at
-            // registration; a row appears or retires with a stack or turn
-            // change, and its targets' zones are read from `objects`.
-            resolution_triggers: _,
+            resolution_triggers,
             next_trigger_id,
             libraries,
             graveyards,
@@ -271,6 +268,7 @@ impl Published {
             && *day_night == was.day_night
             && *citys_blessing == was.citys_blessing
             && *pending_triggers == was.pending_triggers
+            && *resolution_triggers == was.resolution_triggers
             && *departed_facts == was.departed_facts
             && *random_outcomes == was.random_outcomes
             && *votes == was.votes

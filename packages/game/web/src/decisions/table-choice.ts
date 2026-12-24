@@ -144,6 +144,18 @@ export function detailNote({ prompt, detail }: Pick<DecisionContext, 'prompt' | 
   return detail && plain(detail) !== plain(prompt) ? detail : null;
 }
 
+/** What a "you may" still asks: from its own sentence on, without the cost paid and what the lines before it did.
+ * The whole text where no single sentence is the offer. */
+export function openPart(text: string): string {
+  const bare = text.replace(/\([^)]*\)/g, (aside) => ' '.repeat(aside.length)), offers = [...bare.matchAll(/\byou may\b/gi)];
+  // Another "may" is another player's offer, which can be the one still open.
+  if (offers.length !== 1 || bare.match(/\bmay\b/gi)!.length > 1 || /["“]/.test(bare)) return text;
+  const before = bare.slice(0, offers[0]!.index), start = Math.max(before.lastIndexOf('. ') + 2, before.lastIndexOf('\n') + 1, before.lastIndexOf('}: ') + 3, 0);
+  if (start < 3) return text;
+  const open = text.slice(start).trim().replace(/^Then /, '');
+  return open.charAt(0).toUpperCase() + open.slice(1);
+}
+
 /** Decisions that take a player's own cards. */
 const TAKES: ReadonlySet<Decision['reason']['reason']> = new Set(['chosen_object_cost', 'sacrifice_cost', 'sacrifice', 'forced_sacrifice', 'discard', 'resolve_discard']);
 /** What core asks where its own words are too long for a prompt (`overflow_prompt`, decision_context/wording.rs). */
@@ -158,6 +170,9 @@ function pickRange(request: Decision): string | null {
   return slot.min === 0 ? all ? 'any number' : `up to ${slot.max}` : !all ? `${slot.min} to ${slot.max}` : slot.min === 1 ? 'one or more' : `at least ${slot.min}`;
 }
 
+const WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+const numberWord = (n: string) => WORDS[Number(n)] ?? n;
+
 /** The numbers core spells out (decision_context/wording/nouns.rs `number`). */
 const SPELLED: Readonly<Record<string, number>> = { two: 2, three: 3 };
 
@@ -165,7 +180,13 @@ const SPELLED: Readonly<Record<string, number>> = { two: 2, three: 3 };
  * power 3 or greater") moves to its `detail`, under a prompt that only says
  * something is due, so the cost itself is asked. A discard, which core words
  * by the most it takes ("Discard two cards"), says what it allows. */
-export function askedPrompt(request: Decision, { prompt, detail }: Pick<DecisionContext, 'prompt' | 'detail'>): string {
+export function askedPrompt(request: Decision, { prompt, detail, source }: Pick<DecisionContext, 'prompt' | 'detail'> & Partial<Pick<DecisionContext, 'source'>>): string {
+  // CR 106.6: how much mana this adds, and what its source lets it pay for.
+  if (request.reason.reason === 'mana_color' && request.shape.shape === 'pick') {
+    const { amount } = request.reason, only = /\bSpend this mana only (to [^.]+)\./.exec(source?.text ?? '')?.[1];
+    const said = amount && amount !== '1' && request.candidates.every((c) => c.candidate === 'color') ? `Add ${numberWord(amount)} mana of one color` : prompt;
+    return only ? `${said} (only ${only})` : said;
+  }
   const said = TAKES.has(request.reason.reason) && detail && STAND_INS.has(prompt) ? detail : prompt;
   const range = pickRange(request), [, verb, most, what] = (range && /^(\p{L}+) (two|three|\d+) (?!.*\bcounters?\b)(.+)$/u.exec(said)) || [];
   return range && request.shape.shape === 'pick' && (SPELLED[most!] ?? Number(most)) === request.shape.slots[0]!.max ? `${verb} ${range}${range === 'any number' ? ' of' : ''} ${what}` : said;
@@ -207,7 +228,10 @@ export function choiceNote(request: Decision, context: Pick<DecisionContext, 'pr
   const over = context.among?.length ?? 0, plays = request.candidates.some((c) => c.candidate === 'action');
   const offer = request.reason.reason === 'optional_attack_costs' || flag('accept') || (flag('decline') && (!!over || plays || request.candidates.some((c) => c.candidate === 'object')));
   const none = !over || plays ? null : over === 1 ? "It can't be played now" : 'None of the cards can be played now', detail = offer && !shown ? detailNote({ prompt: askedPrompt(request, context), detail: context.detail ?? null }) : null;
-  if (offer) return none && detail ? `${none}. ${detail}` : none ?? detail;
+  if (offer) return none && detail ? `${none}. ${detail}` : none ?? (detail && openPart(detail));
+  // Core lists every permanent a limit covers: like ones read once, with their number.
+  if (request.reason.reason === 'untap_step') return detailNote({ prompt: context.prompt, detail: context.detail ?? null })
+    ?.replace(/(among |, )([^,·]+)((?:, \2(?=,| ·|$))+)/g, (_, before: string, name: string, more: string) => `${before}${name} ×${more.split(`, ${name}`).length}`) ?? null;
   if (request.reason.reason === 'choose_value' && request.reason.kind === 'vote') return shown ? null : context.instruction?.text || context.source?.text || null;
   return targetNote(request, context) || (shown ? null : resolvingNote(request, context));
 }

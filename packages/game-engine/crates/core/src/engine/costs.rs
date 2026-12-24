@@ -223,6 +223,17 @@ impl CostLock {
         (&self.increases, &self.static_changes)
     }
 
+    /// CR 118.7: the most mana that its reductions can take off a cost.
+    pub(super) fn most_off(&self) -> Quantity {
+        let mut most = Quantity::zero();
+        for LockedChange { change, .. } in &self.static_changes {
+            if let SpellCostChange::Reduce { mana, .. } = change {
+                most.add(&mana.total());
+            }
+        }
+        most
+    }
+
     /// CR 601.2f, 602.2b: an activation's own changes, read once as its
     /// total is determined. An activation pays no commander tax.
     pub(super) fn activation(static_changes: Vec<LockedChange>) -> Self {

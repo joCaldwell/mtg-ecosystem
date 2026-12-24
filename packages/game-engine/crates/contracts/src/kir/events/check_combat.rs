@@ -18,6 +18,29 @@ pub(super) fn check_event(pattern: &EventPattern) -> Result<(), KirError> {
             return Err(KirError::Unaudited("attack defender selector".into()));
         }
     }
+    // CR 506.6: only a player is attacked alone.
+    if let EventPattern::AttacksAlone {
+        defender: Some(defender),
+        ..
+    } = pattern
+        && defender.planeswalker_controller.is_some()
+    {
+        return Err(KirError::Unaudited("attacks a permanent alone".into()));
+    }
+    if let EventPattern::Blocks {
+        attackers: Some(others),
+        ..
+    }
+    | EventPattern::BecomesBlocked {
+        blockers: Some(others),
+        ..
+    } = pattern
+    {
+        if others.at_least == 0 {
+            return Err(KirError::Unaudited("blocking creature count".into()));
+        }
+        check_counterpart(&others.creature)?;
+    }
     if let EventPattern::AttackDeclaration {
         attackers,
         including,
@@ -47,8 +70,6 @@ pub(super) fn check_event(pattern: &EventPattern) -> Result<(), KirError> {
             ));
         }
     }
-    // CR 509.3f: the other creature of a blocking pair is read as it was
-    // declared; it is never the source or its host, and has no status here.
     if let EventPattern::BlockingPair {
         subject,
         attacker,
@@ -59,13 +80,20 @@ pub(super) fn check_event(pattern: &EventPattern) -> Result<(), KirError> {
             BlockingSubject::Attacker => blocker,
             BlockingSubject::Blocker => attacker,
         };
-        told(other, ObjectReads::default())?;
-        if mentions(other, Ref::Source)
-            || mentions(other, Ref::AttachedTo)
-            || other.has(&|a| matches!(a, Atom::Designated { .. } | Atom::Tapped | Atom::Untapped))
-        {
-            return Err(KirError::Unaudited("blocking pair creature".into()));
-        }
+        check_counterpart(other)?;
+    }
+    Ok(())
+}
+
+/// CR 509.3f: the creature on the other side of a block is read as it was
+/// declared; it is never the source or its host, and has no status here.
+fn check_counterpart(other: &Pred) -> Result<(), KirError> {
+    told(other, ObjectReads::default())?;
+    if mentions(other, Ref::Source)
+        || mentions(other, Ref::AttachedTo)
+        || other.has(&|a| matches!(a, Atom::Designated { .. } | Atom::Tapped | Atom::Untapped))
+    {
+        return Err(KirError::Unaudited("blocking pair creature".into()));
     }
     Ok(())
 }

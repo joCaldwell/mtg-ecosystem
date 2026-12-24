@@ -1,6 +1,50 @@
 import type { GameAdmission, GameLaunchResult } from "../../../shared/contracts.ts";
 
+// CardGapCode from the host's deck inspection. Keep diagnostic details out of Play.
+function cardReason(code: string): string {
+  switch (code) {
+    case "unsupported_commander_type": return "can't be a commander";
+    case "not_commander_legal": return "isn't legal in Commander";
+    case "banned": return "is banned in Commander";
+    case "color_identity": return "is outside the commander's color identity";
+    case "basic_land_color": return "can produce a color outside the commander's color identity";
+    case "invalid_quantity": return "has an invalid quantity";
+    case "duplicate_oracle_id": return "is listed more than once";
+    case "singleton_name": return "appears more than once under the same name";
+    case "unsupported_repeat_quantity": return "has too many copies for this game";
+    case "invalid_oracle_id":
+    case "archive_missing": return "wasn't found in the card catalog";
+    default: return "isn't playable in live games yet";
+  }
+}
+
+/** Show a single refusal inline. Keep the list for decks with several issues. */
+export function admissionNotice(admission: GameAdmission) {
+  if (admission.state !== "unsupported") return { message: statusMessage(admission), cards: [] };
+  const prefix = admission.seat ? `Bot ${admission.seat}'s deck: ` : "";
+  const cards = (admission.unplayable ?? []).map(card => {
+    const codes = card.reasons.map(reason => reason.split(":", 1)[0]!);
+    const reason = [...new Set(codes.map(cardReason))].join(" and ");
+    const hint = codes.includes("unsupported_commander_type") ? " Try a legendary creature." : "";
+    return { id: card.oracle_id, name: card.name || "This card", reason: `${reason}.${hint}` };
+  });
+  if (admission.deck_issues?.includes("invalid_commander_pair")) {
+    return { message: prefix + "These two commanders can't be partners.", cards };
+  }
+  if (cards.length === 1) {
+    const { name, reason } = cards[0]!;
+    return { message: `${prefix}${name} ${reason}`, cards: [] };
+  }
+  if (cards.length) return { message: `${prefix}${cards.length} cards need attention.`, cards };
+  const message = admission.code === "companion" ? "This game profile does not support companions." : "This deck is not supported by the selected game profile.";
+  return { message: prefix + message, cards };
+}
+
 export function admissionMessage(admission: GameAdmission): string {
+  return admissionNotice(admission).message;
+}
+
+function statusMessage(admission: Exclude<GameAdmission, { state: "unsupported" }>): string {
   switch (admission.state) {
     case "checking": return "Checking decks…";
     case "stale_revision": return "A chosen deck changed. Reload the page to use the latest version.";
@@ -18,7 +62,6 @@ export function admissionMessage(admission: GameAdmission): string {
         case "server_changed": return "This game was saved on a different server version. Resuming requires the original version.";
       }
     }
-    case "unsupported": return (admission.seat ? `Bot ${admission.seat}'s deck: ` : "") + (admission.deck_issues?.includes("invalid_commander_pair") ? "These two commanders can't be partners." : admission.unplayable?.length ? `${admission.unplayable.length} ${admission.unplayable.length === 1 ? "card is" : "cards are"} not playable yet.` : admission.code === "companion" ? "This game profile does not support companions." : "This deck is not supported by the selected game profile.");
     case "supported": return admission.launch_ready ? "All decks are ready." : "All decks are compatible. Live games are unavailable.";
   }
 }

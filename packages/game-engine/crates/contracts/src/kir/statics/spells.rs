@@ -733,17 +733,14 @@ pub(super) fn validate_spell_or_player_rule(
         } => {
             on_battlefield
                 && *count > 0
-                && matches!(
-                    affects,
-                    Scope::Matching {
-                        zone: ZoneExpr::Battlefield,
-                        member: None,
-                        ..
-                    }
-                )
-                && affects.attachment().is_none()
-                && scope_told(affects, definition, Moment::Now)
-                && super::super::events::check_additional_trigger_cause(cause).is_ok()
+                && permanents_scope(affects, definition)
+                && (cause.as_ref())
+                    .is_none_or(|cause| super::super::events::check_trigger_cause(cause).is_ok())
+        }
+        StaticRule::NoTriggers { cause, affects } => {
+            on_battlefield
+                && (affects.as_ref()).is_none_or(|affects| permanents_scope(affects, definition))
+                && super::super::events::check_trigger_cause(cause).is_ok()
         }
         StaticRule::RevealAsDrawn => {
             functioning_zone == crate::FunctioningZone::Hand && condition.is_none()
@@ -830,4 +827,16 @@ pub(super) fn validate_spell_or_player_rule(
         }
         _ => unreachable!("non-spell/player rule passed to validate_spell_or_player_rule"),
     }
+}
+
+/// Permanents whose triggered abilities a static counts where they trigger.
+fn permanents_scope(affects: &Scope, definition: &crate::Definition) -> bool {
+    matches!(
+        affects,
+        Scope::Matching {
+            zone: ZoneExpr::Battlefield,
+            member: None,
+            ..
+        }
+    ) && action_scope_valid(affects, definition)
 }

@@ -10,6 +10,7 @@
 //! or a referent KIR cannot name here, rejects at a located operand code.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::compose::resolution_triggers::Watched;
 use crate::compose::takes::Source;
 use crate::references::{self, Resolved};
 use crate::resolution::vocabulary::{PlayerRelation, RefEntry, ResolvedRef};
@@ -289,6 +290,34 @@ pub(super) fn permanent(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<
         ));
     }
     Ok(resolved)
+}
+
+/// CR 603.7c: the permanent a created trigger's event names, by what its
+/// creator holds of it.
+pub(super) fn watched(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Watched, Failure> {
+    if matches!(object, ast::ObjectRef::Target(_)) {
+        let slot = super::targets::printed_target(cx, object, TargetRequirement::Permanent)?;
+        return Ok(Watched::Taken(Source::Target(kir::TargetUse {
+            slot,
+            member: None,
+        })));
+    }
+    Ok(match permanent(cx, object)? {
+        Ref::Source => Watched::Source,
+        Ref::Target { slot, member } => {
+            Watched::Taken(Source::Target(kir::TargetUse { slot, member }))
+        }
+        Ref::EventObject { role } => Watched::Taken(Source::Event(role)),
+        Ref::Past {
+            of: kir::Past::Kept { id },
+            ..
+        } if let Some(index) = (cx.program.instructions.iter())
+            .position(|Instruction::Kernel { node, .. }| node.kept() == Some(id)) =>
+        {
+            Watched::Taken(Source::Step(index))
+        }
+        _ => return Err(operand("object", "watched")),
+    })
 }
 
 /// CR 400.7: an earlier instruction of the mode moved `named`, so a

@@ -213,20 +213,27 @@ fn lower_delayed_trigger(
             "nextOnly",
             "targets",
             "duration",
+            "condition",
+            "triggerTargets",
         ],
     )?;
-    let watched_target = match (e.duration.as_deref(), e.trigger.as_ref()) {
-        (Some(ast::Duration::ThisTurn(_)), ast::Trigger::Dies(death))
-            if e.trigger.first_unread_field(&["what"]).is_none() =>
-        {
-            match referent::permanent(cx, &death.what)? {
-                Ref::Target { slot, .. } => Some(slot),
-                _ => None,
-            }
+    let until = (e.duration.as_deref())
+        .map(|duration| {
+            continuous::until(cx, Some(duration), None)
+                .ok_or_else(|| unsupported("effects.steps", "verb:create-delayed-trigger:duration"))
+        })
+        .transpose()?;
+    let mut watched = None;
+    for object in compose::resolution_triggers::watched_refs(s, &e.trigger) {
+        let named = referent::watched(cx, object)?;
+        if watched.replace(named).is_some_and(|known| known != named) {
+            return Err(unsupported(
+                "effects.steps",
+                "verb:create-delayed-trigger:trigger",
+            ));
         }
-        _ => None,
-    };
-    compose::resolution_triggers::delayed(cx, e, watched_target)
+    }
+    compose::resolution_triggers::delayed(cx, e, until, watched)
 }
 
 /// CR 106.4, 605.5a, 608.2h: mana from a spell or ability that uses the

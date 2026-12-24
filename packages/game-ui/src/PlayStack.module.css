@@ -99,7 +99,7 @@
 
 /* Rows, newest first: a seat-colour edge, art, name and a sub-line, which
    wraps to two lines while there is room for that in every row. Past the
-   section's share they shrink to names only. */
+   section's share they shrink to one line. */
 .rows {
   --game-row-h: 2.375rem;
   display: flex;
@@ -118,7 +118,7 @@
 .thumb { flex: none; inline-size: 2.5rem; block-size: 1.75rem; aspect-ratio: auto; border-radius: .25rem; }
 .thumb.round { inline-size: 1.75rem; margin-inline: .375rem; border-radius: 999px; }
 .thumb.crop img { object-fit: cover; }
-/* Names only: an ability keeps a small round mark, so it never reads as
+/* One line, the name before the rest: an ability keeps a small round mark, so it never reads as
    its source's spell. */
 .rows[data-compact] .thumb:not(.round) { display: none; }
 .rows[data-compact] .thumb.round { inline-size: 1.25rem; block-size: 1.25rem; margin-inline: .25rem; }
@@ -128,7 +128,8 @@
 .rowSub { color: var(--game-muted); font-size: var(--game-text-small); }
 /* A cost's mana symbols sit inside the line's own height. */
 .rowSub, .facts { --game-mana-size: 1em; }
-.rows[data-compact] .rowSub { display: none; }
+.rows[data-compact] .rowText:not(:has([data-paid])) { display: flex; align-items: baseline; gap: .5em; }
+.rows[data-compact] .rowText:not(:has([data-paid])) .rowName { flex: 0 0 auto; max-inline-size: 65%; }
 .rows[data-wraps] :is([data-play-slot], [data-play-card]) { block-size: auto; }
 .rows[data-wraps] :is([data-play-card], .row) { position: relative; }
 .rows[data-wraps] .row { min-block-size: 2.375rem; padding-block: .1875rem; }

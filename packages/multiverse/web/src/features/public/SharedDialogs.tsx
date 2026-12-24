@@ -63,9 +63,9 @@ export function ForkSharedDialog(props: { shared: PublicDeckState; onClose: () =
 function CopyForm({ shared, onClose }: { shared: PublicDeckState; onClose: () => void }) {
   const phone = useIsPhone();
   const formId = useId();
-  const destination = useDestination();
   const [name, setName] = useState(`${shared.deck.name} (fork)`);
   const [busy, setBusy] = useState(false);
+  const destination = useDestination(undefined, busy);
   const [error, setError] = useState<string | null>(null);
   async function submit(e: FormEvent) {
     e.preventDefault();

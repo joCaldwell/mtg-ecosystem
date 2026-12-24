@@ -187,6 +187,7 @@ impl Site<'_> {
                     }
                 }
                 let x = crate::references::bound_payment_x(path);
+                let mut times = None;
                 let payment = match step {
                     PaymentStep::Pay(pay) => {
                         self.implicit_payer(
@@ -197,12 +198,18 @@ impl Site<'_> {
                         if x.is_none() && reads_x(&pay.costs) {
                             return reject("payment:x_unread");
                         }
-                        sentence_payment(
-                            &pay.costs,
-                            x.as_ref().map(|x| kir::Amount::Var {
-                                of: kir::Ref::BoundVar { id: x.var },
-                            }),
-                        )?
+                        let chosen = x.as_ref().map(|x| kir::Amount::Var {
+                            of: kir::Ref::BoundVar { id: x.var },
+                        });
+                        let priced;
+                        (priced, times) = match pay.times {
+                            Some(_) if chosen.is_none() => {
+                                return reject("payment:times_unread");
+                            }
+                            Some(_) => (None, chosen),
+                            None => (chosen, None),
+                        };
+                        sentence_payment(&pay.costs, priced)?
                     }
                     PaymentStep::Sacrifice(_) | PaymentStep::Exile
                         if step.required()
@@ -260,6 +267,7 @@ impl Site<'_> {
                         payment,
                         required: step.required(),
                         x,
+                        times,
                         node,
                     },
                 };

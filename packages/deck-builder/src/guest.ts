@@ -10,7 +10,7 @@ import { MAX_RESULTS, SEARCH_SORTS, search } from "./search/index.ts";
 import { applyChanges } from "./deck/membership.ts";
 import { addCard, patchCard, removeCard } from "./deck/card-edit.ts";
 import { updateBrief } from "./deck/brief.ts";
-import { applyImport, diffImport, exportDeck, type ImportDiff } from "./deck/interop.ts";
+import { applyImport, exportDeck, importChoices, previewImport, type ImportDiff } from "./deck/interop.ts";
 import {
   createDeck, createSlot, createTag, deleteSlot, deleteTag, listDecks, organizeCard,
   renameDeck, renameTag, setDeckCategory, shortlistCard, updateSlot,
@@ -56,8 +56,8 @@ const action = z.discriminatedUnion("kind", [
     categories: z.boolean().optional(), includeMaybe: z.boolean().optional(), oracleIds: z.array(oid).max(300).optional(),
   }) }),
   z.strictObject({ kind: z.literal("table") }),
-  z.strictObject({ kind: z.literal("preview"), text: paste }),
-  z.strictObject({ kind: z.literal("import"), text: paste, note: z.string().max(2000).optional() }),
+  z.strictObject({ kind: z.literal("preview"), text: paste, choices: importChoices.optional() }),
+  z.strictObject({ kind: z.literal("import"), text: paste, note: z.string().max(2000).optional(), choices: importChoices.optional() }),
 ]);
 const input = z.strictObject({ deck: snapshot, action });
 export type GuestSnapshot = z.infer<typeof snapshot>;
@@ -122,9 +122,9 @@ export function guestDeck(db: Database, body: unknown) {
       case "search": return search(db, actor, a.query, { deckId: id, filterByDeckIdentity: a.filter, tokens: a.tokens, sort: a.sort, limit: a.limit, anonymousLimits: true });
       case "export": return exportDeck(db, actor, id, a.options);
       case "table": return { cards: dealtDeck(db, actor, id).cards };
-      case "preview": return projectDiff(diffImport(db, actor, id, a.text));
+      case "preview": return projectDiff(previewImport(db, actor, id, a.text, a.choices));
       case "import": {
-        const result = applyImport(db, actor, id, a.text, a.note);
+        const result = applyImport(db, actor, id, a.text, a.note, a.choices);
         imported = { applied: result.applied, log_id: null, diff: projectDiff(result.diff) };
         break;
       }

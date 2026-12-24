@@ -252,9 +252,38 @@ pub struct EffectDuration {
     pub until: Until,
     pub turn: u64,
 }
+/// How long something `controller` made in turn `turn` lasts: a resolved
+/// effect, or an ability that waits (CR 603.7b).
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct Lasts<'a> {
+    pub(in crate::engine) until: &'a Until,
+    pub(in crate::engine) turn: u64,
+    pub(in crate::engine) controller: PlayerId,
+}
+impl Lasts<'_> {
+    pub(in crate::engine) fn outlasts_its_turn(self) -> bool {
+        !matches!(self.until, Until::EndOfTurn | Until::EndOfCombat)
+    }
+
+    /// CR 514.2: "until end of turn" effects end in this cleanup step. One
+    /// lasting until the end of its controller's next turn ends in the
+    /// cleanup step of a later turn that player takes. CR 800.4j: a turn
+    /// whose player left continues to completion, so `turn_owner` (not the
+    /// active player, who is then none) names whose turn's end this is.
+    pub(in crate::engine) fn survives_cleanup(self, turn_owner: PlayerId, turn: u64) -> bool {
+        match self.until {
+            Until::EndOfControllerNextTurn => turn_owner != self.controller || turn <= self.turn,
+            _ => self.outlasts_its_turn(),
+        }
+    }
+}
 impl ResolvedEffect {
-    fn extends_beyond_creation_turn(&self) -> bool {
-        !matches!(self.duration.until, Until::EndOfTurn | Until::EndOfCombat)
+    pub(in crate::engine) fn lasts(&self) -> Lasts<'_> {
+        Lasts {
+            until: &self.duration.until,
+            turn: self.duration.turn,
+            controller: self.origin.controller,
+        }
     }
 
     /// CR 611.2a: the player whose next turn an effect "during [their] next
@@ -273,20 +302,6 @@ impl ResolvedEffect {
                 ..
             } => *of,
             _ => None,
-        }
-    }
-
-    /// CR 514.2: "until end of turn" effects end in this cleanup step. One
-    /// lasting until the end of its controller's next turn ends in the
-    /// cleanup step of a later turn that player takes. CR 800.4j: a turn
-    /// whose player left continues to completion, so `turn_owner` (not the
-    /// active player, who is then none) names whose turn's end this is.
-    fn survives_cleanup(&self, turn_owner: PlayerId, turn: u64) -> bool {
-        match self.duration.until {
-            Until::EndOfControllerNextTurn => {
-                turn_owner != self.origin.controller || turn <= self.duration.turn
-            }
-            _ => self.extends_beyond_creation_turn(),
         }
     }
 

@@ -540,6 +540,18 @@ fn shuffle_part(
                 {
                     PlayerExpr::you(cx.context)
                 }
+                // CR 108.4a: this card's trigger from its graveyard is its
+                // owner's.
+                ast::PlayerRef::Owner(owner)
+                    if into(Owner::Their)
+                        && cx.event.source_card()
+                        && crate::references::names_source(&owner.of)
+                        && crate::references::player(&cards.owner)
+                            .zip(crate::references::player_path(who))
+                            .is_some_and(|(owner, who)| owner.names_selection(&who)) =>
+                {
+                    PlayerExpr::you(cx.context)
+                }
                 ast::PlayerRef::TargetPlayer(_) if into(Owner::Their) => {
                     let player = pilot_player(cx, who)?;
                     if referent::player(cx, &cards.owner)? != Some(player.clone()) {

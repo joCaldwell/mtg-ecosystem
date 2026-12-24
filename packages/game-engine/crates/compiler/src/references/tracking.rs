@@ -158,6 +158,9 @@ pub(crate) fn payment_binds_x(body: String, payment: String, x: PaymentX<&ast::A
         PaymentX::Chosen { maximum } => PaymentX::Chosen {
             maximum: maximum.map(held_amount),
         },
+        PaymentX::Times { maximum } => PaymentX::Times {
+            maximum: maximum.map(held_amount),
+        },
         PaymentX::Defined { amount } => PaymentX::Defined {
             amount: held_amount(amount),
         },
@@ -228,8 +231,7 @@ pub(crate) fn performed_producer(who: &ast::PlayerRef) -> Option<(String, Option
         let block = block.borrow();
         let table = block.as_ref()?;
         let path = table.held(Node::Player(who))?.path.as_str();
-        let step = (path.strip_suffix("/event/who"))
-            .or_else(|| path.strip_suffix("/event/of/relation/who"))?;
+        let (step, _) = path.split_once("/event/")?;
         let producer = table.performed.get(step)?;
         Some((producer.clone(), table.lowered.get(producer).copied()))
     })

@@ -28,111 +28,113 @@ fn resolution_trigger_shell(program: &SpellProgram) -> Result<(), KirError> {
     Ok(())
 }
 
-impl Walk<'_, '_> {
-    /// CR 603.7: check registration in the creator's scope and supply
-    /// the turn watch's event to the triggered body.
-    fn delayed_event(&mut self, event: &DelayedEvent) -> Result<Option<EventPattern>, KirError> {
-        if let Some(target) = event.watched_target() {
-            // CR 601.2c, 603.7c: the enclosing program supplies the
-            // announced permanent; the event tests its identity only.
-            self.reference(&target.reference())?;
-            if !self.scan && !self.permanent_target(target.slot)? {
-                return unaudited("delayed watch needs a permanent target");
-            }
-            return Ok(Some(event.pattern.clone()));
+/// CR 603.7: the event of a created ability. It is no permanent's, so it has
+/// no chapter, limit or state (CR 603.8), and functions from the command zone.
+/// Its intervening "if" asks nothing of a source: its creator may be a spell.
+fn created_condition<'a>(
+    ability: &'a TriggeredAbility,
+    taken: &[u32],
+) -> Result<&'a EventPattern, KirError> {
+    let TriggerCondition::Event {
+        pattern,
+        intervening_if,
+        match_if: None,
+        once_each_turn: false,
+        action_once_each_turn: false,
+        turn: None,
+    } = &ability.condition
+    else {
+        return unaudited("created trigger condition");
+    };
+    if ability.chapter.is_some()
+        || ability.functioning_zone != FunctioningZone::Command
+        || ability.modal.is_some()
+    {
+        return unaudited("created trigger shell");
+    }
+    crate::kir::events::check_created_event(pattern, taken)?;
+    if let Some(condition) = intervening_if {
+        crate::kir::check_cond(crate::kir::CondSite::Trigger { pattern }, condition)?;
+        if !source_free_condition(condition) {
+            return unaudited("created trigger condition source");
         }
-        if event.turn == Some(NamedTurn::This) {
-            let mut pattern = event.pattern.clone();
-            let EventPattern::Cast { caster, spell, .. } = &mut pattern else {
-                return unaudited("delayed trigger duration");
-            };
-            if spell.reads_targets() || (!self.scan && *caster != PlayerExpr::you(self.env.context))
-            {
-                return unaudited("delayed cast trigger");
-            }
-            // CR 603.7d–e: "you" is the creator's controller at
-            // registration and the delayed ability's controller thereafter.
-            self.player(caster)?;
-            *caster = PlayerExpr::you(Context::Triggered);
-            if pattern.casts_source() {
-                return unaudited("delayed cast source");
-            }
-            check_event(&pattern, false, false)?;
-            return Ok(Some(pattern));
-        }
-        let EventPattern::StepBegins { step, active } = &event.pattern else {
-            return unaudited("delayed trigger pattern");
-        };
-        let controller = *active == PlayerExpr::you(self.env.context);
+    }
+    Ok(pattern)
+}
+
+/// CR 603.7b: whether a trigger on `event` can wait as `waits` says. A
+/// trigger that waits for the next of several events its controller would
+/// choose among isn't read; one step, one cast or one object is alone.
+fn waiting(event: &EventPattern, waits: &Waits) -> Result<(), KirError> {
+    if let EventPattern::StepBegins { step, active } = event {
         let everyone = *active == PlayerExpr::EachPlayer;
-        let admitted = match step {
-            // CR 505.1: the precombat main phase begins each turn once.
-            BeginningStep::Upkeep | BeginningStep::End | BeginningStep::PrecombatMain => {
-                everyone || controller
-            }
-            BeginningStep::EndOfCombat => everyone,
-            _ => false,
-        };
+        let admitted = everyone
+            || *step != BeginningStep::EndOfCombat
+                && *active == PlayerExpr::you(Context::Triggered);
         // A named turn has one such step, whoever's turn it is.
-        if !admitted || event.turn.is_some() && !everyone {
+        if !admitted
+            || waits.times != WaitTimes::Next
+            || !matches!(waits.until, None | Some(Until::EndOfTurn))
+            || waits.turn.is_some() && !(everyone && waits.until.is_none())
+        {
             return unaudited("delayed trigger step or player");
         }
-        self.player(active)?;
-        Ok(None)
+        return Ok(());
     }
+    let ends = match waits.until {
+        None => waits.times == WaitTimes::Next,
+        Some(ref until) => matches!(
+            until,
+            Until::EndOfTurn
+                | Until::EndOfCombat
+                | Until::ControllerNextTurn
+                | Until::EndOfControllerNextTurn
+        ),
+    };
+    if !ends || waits.turn.is_some() {
+        return unaudited("delayed trigger duration");
+    }
+    let one = |event: &EventPattern| {
+        matches!(
+            event,
+            EventPattern::Cast { .. } | EventPattern::AttackDeclaration { .. }
+        ) || (event.object())
+            .is_some_and(|object| object.0.iter().any(|atom| matches!(atom, Atom::Is { .. })))
+    };
+    if waits.times == WaitTimes::Next && !event.alternatives().all(one) {
+        return unaudited("delayed trigger choice of events");
+    }
+    Ok(())
+}
 
+impl Walk<'_, '_> {
     pub(super) fn delayed_node(
         &mut self,
-        event: &DelayedEvent,
+        ability: &TriggeredAbility,
+        waits: &Waits,
         take: &[Take],
-        program: &SpellProgram,
         in_control: bool,
     ) -> Result<(), KirError> {
         if self.scan {
-            self.scan_takes(take)?;
-            if event.watched_target().is_some() {
-                self.delayed_event(event)?;
-            } else if self.event_subject.is_some() {
-                self.delayed_event(event)?;
-                self.program(program)?;
-            }
-            return Ok(());
+            // Its text reads its own event, never the creator's.
+            return self.scan_takes(take);
         }
         if in_control {
             return unaudited("nested delayed trigger");
         }
-        if !program.targets.is_empty() {
-            return unaudited("delayed trigger targets");
-        }
-        // CR 603.7c: a death watch takes the target it watches.
-        if let Some(TargetUse { slot, member }) = event.watched_target()
-            && !matches!(take, [take] if take.from == TakeFrom::Target { slot, member })
-        {
-            return unaudited("delayed watch must take its watched target");
-        }
-        let condition = self.delayed_event(event)?;
-        let children = resolution_trigger_instructions(program)?;
-        if matches!(event.pattern, EventPattern::Cast { .. })
-            && (!take.is_empty()
-                || !matches!(
-                    children.as_slice(),
-                    [Node::Do(Verb::CopyStackObject {
-                        what: Ref::EventStackObject,
-                        ..
-                    })]
-                ))
-        {
-            return unaudited("delayed cast copy body");
-        }
-        if !take.is_empty()
-            && event.turn == Some(NamedTurn::This)
-            && event.watched_target().is_none()
-        {
-            return unaudited("delayed watch with a prior result");
-        }
         let taken = self.taken_entries(take, None)?;
-        let event = condition.as_ref().unwrap_or(&event.pattern);
-        self.resolution_trigger_children(program, &children, taken, Some(event))?;
+        let single: Vec<_> = taken.iter().filter_map(TakenEntry::single).collect();
+        let event = created_condition(ability, &single)?;
+        waiting(event, waits)?;
+        let children = resolution_trigger_instructions(&ability.program)?;
+        self.resolution_trigger_children(
+            &ability.program,
+            &children,
+            taken,
+            Some(event),
+            false,
+            false,
+        )?;
         self.resolution_trigger();
         Ok(())
     }
@@ -246,9 +248,9 @@ impl Walk<'_, '_> {
 
     pub(super) fn reflexive_node(
         &mut self,
+        node: &Node,
         when: &ReflexiveWhen,
         take: &[Take],
-        program: &SpellProgram,
         in_control: bool,
     ) -> Result<(), KirError> {
         if self.scan {
@@ -257,7 +259,9 @@ impl Walk<'_, '_> {
             }
             self.scan_takes(take)?;
             if self.event_subject.is_some() {
-                self.program(program)?;
+                for program in node.created_programs() {
+                    self.program(program)?;
+                }
             }
             return Ok(());
         }
@@ -273,9 +277,6 @@ impl Walk<'_, '_> {
             // controller's own, whose result amount counts it
             // (`performed_producer`).
             ReflexiveWhen::Did { of, filter } => {
-                if of.kept_id() != self.names.latest {
-                    return unaudited("reflexive trigger producer adjacency");
-                }
                 let Some(producer) = of.kept_id().and_then(|id| self.producer(id)) else {
                     return unaudited(signatures::PerformedRejection::Producer.detail());
                 };
@@ -310,11 +311,45 @@ impl Walk<'_, '_> {
                 moves.then_some(*of)
             }
         };
-        // CR 603.12: like a paid body, each instruction passes the
-        // ordinary audit.
-        let children = resolution_trigger_instructions(program)?;
-        let taken = self.taken_entries(take, performed)?;
-        self.resolution_trigger_children(program, &children, taken, None)?;
+        self.reflexive_texts(node, performed, None, false)
+    }
+
+    /// CR 603.12, 700.2b: each text the reflexive trigger `node` can have
+    /// passes the ordinary audit. `performed` is the movement and `event` the
+    /// payment it follows, whose X its text reads when `x`.
+    pub(super) fn reflexive_texts(
+        &mut self,
+        node: &Node,
+        performed: Option<Past>,
+        event: Option<&EventPattern>,
+        x: bool,
+    ) -> Result<(), KirError> {
+        let Node::Reflexive {
+            take,
+            program,
+            modal,
+            ..
+        } = node
+        else {
+            return unaudited("reflexive trigger outside its payment");
+        };
+        if let Some(modal) = modal {
+            if modal.up_to_x && !x {
+                return unaudited("mode count without its payment");
+            }
+            crate::kir::tiers::modal_shape(program, modal, Context::Triggered)
+                .map_err(KirError::Unaudited)?;
+        }
+        for text in node.created_programs() {
+            // CR 700.2a: choosing no mode leaves the trigger no text.
+            if modal.is_some() && text == &**program {
+                continue;
+            }
+            let children = resolution_trigger_instructions(text)?;
+            let taken = self.taken_entries(take, performed)?;
+            let event = self.reflexive_event(text, event)?;
+            self.resolution_trigger_children(text, &children, taken, event, x, modal.is_some())?;
+        }
         self.resolution_trigger();
         Ok(())
     }
@@ -333,8 +368,11 @@ impl Walk<'_, '_> {
         children: &[&Node],
         taken: Vec<TakenEntry>,
         event: Option<&EventPattern>,
+        announced_x: bool,
+        modal: bool,
     ) -> Result<(), KirError> {
-        crate::kir::tiers::validate_resolution_targets(program).map_err(KirError::Unaudited)?;
+        crate::kir::tiers::validate_resolution_targets(program, event, announced_x, modal)
+            .map_err(KirError::Unaudited)?;
         let env = Env {
             in_combat: event.is_some_and(EventPattern::only_in_combat),
             cast_options: self.env.cast_options,
@@ -346,7 +384,7 @@ impl Walk<'_, '_> {
             source_zone: self.env.source_zone,
             targets: &program.targets,
             event,
-            announced_x: false,
+            announced_x,
             divided: program.division.is_some(),
             single_cost_object: false,
             exiles_source: false,
@@ -365,5 +403,35 @@ impl Walk<'_, '_> {
             return unaudited("resolution trigger target use");
         }
         Ok(())
+    }
+}
+
+impl<'e> Walk<'_, 'e> {
+    /// The event the text of a reflexive trigger reads: `own`, what the
+    /// controller did, or the creator's when it reads only players of that
+    /// ("defending player", CR 508.5, 603.12).
+    pub(super) fn reflexive_event<'r>(
+        &self,
+        program: &SpellProgram,
+        own: Option<&'r EventPattern>,
+    ) -> Result<Option<&'r EventPattern>, KirError>
+    where
+        'e: 'r,
+    {
+        let mut reads = super::event_reads(program)?;
+        let kinds = program.targets.iter().flat_map(|target| &target.things);
+        let atoms = kinds.flat_map(|kind| &kind.is.0);
+        reads.players.extend(atoms.filter_map(|atom| match atom {
+            Atom::ControlledBy {
+                player:
+                    PlayerExpr::Is {
+                        who: Ref::EventPlayer { role },
+                    },
+            } => Some(*role),
+            _ => None,
+        }));
+        let players = std::mem::take(&mut reads.players);
+        let creator = !players.is_empty() && reads == EventReads::default();
+        Ok(if creator { self.env.event } else { own })
     }
 }

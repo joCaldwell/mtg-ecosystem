@@ -3,6 +3,7 @@
 use mtg_witness::{record, run_cases};
 
 const BERG: &str = record!("9bdd68e7-7787-4579-a128-09e78fdbf0e2");
+const BOLT: &str = record!("4457ed35-7c10-48c8-9776-456485fdf070");
 const COLONY: &str = record!(witness_only "20f3388f-0931-4a09-bcda-96deb01e1787");
 const DRAGON: &str = record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe");
 const HENGE: &str = record!("d4c13349-2faa-46ec-bd8e-80a4e59ef407");
@@ -18,9 +19,11 @@ const RING: &str = record!("6ad8011d-3471-4369-9d68-b264cc027487");
 const ROKU: &str = record!("9eb9e4c1-fabf-45ff-a584-fbe4b94fb41c");
 const SHORT: &str = record!("48207d1c-448a-4e1b-974a-642dfea75933");
 const SNOW: &str = record!("5b2460a5-6ae5-4cad-ba94-1a9e98e6e4c0");
+const STUDENT: &str = record!("1ad3be51-f68b-46d6-b58e-400b50e384f1");
 const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
 const UPWELLING: &str = record!("420ff0f4-6056-4b40-9a28-fd4c23d6b81c");
 const WASTES: &str = record!("05d24b0c-904a-46b6-b42a-96a4d91a0dd4");
+const ZUKO: &str = record!("3231ce2e-d4f8-44fc-872d-aeafa59aed4b");
 
 #[test]
 fn spells_read_the_mana_spent_to_cast_them() {
@@ -95,6 +98,21 @@ fn unspent_mana_stays_changes_or_is_lost() {
             "any; 0B Avatar Roku, Firebender; 0B Grizzly Bears",
             "to Attackers; atk 1->1; settle; chk mana 0=R:6; to Blockers; recover; chk mana 0=R:6; to Main2",
             "mana 0=-",
+        ),
+        (
+            "CR 702.189a: firebending 3 helps pay in the blockers step, and the rest goes after combat",
+            &[ZUKO],
+            "any; 0B Zuko, Exiled Prince; 0B Mountain; libs Forest*6",
+            "to Attackers; atk 0->1; settle; chk mana 0=R:3; to Blockers; blk -; recover; chk mana 0=R:3; act 0; pay 1; \
+             settle; chk mana 0=R:1; to Main2",
+            "mana 0=-",
+        ),
+        (
+            "CR 107.3, 702.189a: firebending X counts its power as the trigger resolves",
+            &[STUDENT, BOLT],
+            "any; 0B Firebending Student; 0H Lightning Bolt; 0B Mountain",
+            "to Attackers; atk 0->1; cast 1; t p1; pay 2; settle",
+            "mana 0=R:2",
         ),
         (
             "CR 106.4, 500.5: nobody loses it, turn after turn",

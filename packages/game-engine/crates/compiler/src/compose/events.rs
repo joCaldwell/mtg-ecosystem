@@ -56,11 +56,12 @@ mod zones;
 use super::*;
 use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as GraveyardOwner;
 
+pub(super) use actions::beginning;
 pub(super) use combat::attack_player;
 pub(super) use damage_life::damage_to_opponent;
 pub(super) use intervening::intervening;
 use intervening::{gate_reject, gated};
-pub(super) use zones::leave_destination;
+pub(super) use zones::{leave_destination, put_into_exile};
 
 /// CR 603.2: the trigger forms the typed rows read, and the fields each
 /// reads. A trigger outside them, or printing a field its form does not
@@ -70,8 +71,7 @@ pub(super) use zones::leave_destination;
 ///
 /// | Trigger | Fields read |
 /// | --- | --- |
-/// | `deals-damage` | `what`, `combat`, `to` (required), `grouping` |
-/// | `attacks` | `what`, at most one of `whom`, `alone`, `grouping`, `alongside` |
+/// | `attacks` | `what`, `whom`, at most one of `alone`, `grouping`, `alongside` |
 /// | `attacks-and-isnt-blocked` | `what` |
 /// | `player-attacks` | `who`, `per`, `with`, `count`, `whom`, `whomPermanents`, `whomGrouping` |
 /// | `you-attack` | (none) |
@@ -97,16 +97,8 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
     };
     let object = |what: &ast::ObjectRef| shaped(what, Shape::Event);
     match trigger {
-        T::DealsDamage(damage) => {
-            reads(&["what", "combat", "to", "grouping"])?;
-            damage
-                .to
-                .as_ref()
-                .ok_or_else(|| trigger_field(name, "to"))?;
-            shaped(&damage.what, Shape::Damage)?;
-        }
         T::Attacks(attack) if attack.grouping.is_some() => {
-            reads(&["what", "grouping"])?;
+            reads(&["what", "grouping", "groupSize", "whom"])?;
             combat::grouped_attackers(&attack.what)?;
         }
         T::Attacks(attack) if attack.alongside.is_some() => {
@@ -116,11 +108,7 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
             }
         }
         T::Attacks(attack) => {
-            if attack.alone == Some(true) {
-                reads(&["what", "alone"])?;
-            } else {
-                reads(&["what", "whom"])?;
-            }
+            reads(&["what", "alone", "whom"])?;
             shaped(&attack.what, Shape::Attacker)?;
         }
         T::AttacksAndIsntBlocked(attack) => {
@@ -253,7 +241,10 @@ impl Kind {
                 without_dying: false,
                 to: Some(zone),
             },
-            Self::Blocks => EventPattern::Blocks { blocker: object },
+            Self::Blocks => EventPattern::Blocks {
+                blocker: object,
+                attackers: None,
+            },
         }
     }
 }
@@ -483,9 +474,7 @@ pub(super) fn pattern(
     let none = || Ok(None);
     match trigger {
         T::Cast(cast) => actions::cast(trigger, cast),
-        T::Recipient(t) if t.trigger == ast::TriggerRecipientTrigger::Crews => {
-            actions::crews(card, trigger, t)
-        }
+        T::Recipient(t) if card_crews(t) => actions::crews(card, trigger, t),
         T::TapsForMana(tapped) => actions::taps_for_mana(card, trigger, tapped),
         T::AddsManaFromAbility(added) => actions::adds_mana(trigger, added),
         T::CounterChange(change) => actions::counter_change(card, trigger, change),
@@ -525,7 +514,7 @@ pub(super) fn pattern(
         }
         T::Variant37(phase) => actions::phase_begins(card, trigger, phase),
         T::PutIntoGraveyard(put) => zones::put_into_graveyard(card, trigger, put),
-        T::PutIntoZone(_) => tiers(trigger, None, Err(unbound()), || single(card, trigger)),
+        T::PutIntoZone(put) => zones::put_into_zone(card, trigger, put),
         T::LeavesZone(leaves) => zones::leaves_zone(trigger, leaves),
         T::Enters(enters) => zones::enters(card, trigger, enters),
         T::CreatesToken(created) => zones::creates_token(card, trigger, created),
@@ -548,21 +537,17 @@ pub(super) fn pattern(
         T::DamageToPlayerPrevented(prevented) => {
             damage_life::damage_to_player_prevented(trigger, prevented)
         }
-        T::GainsLife(gains) => damage_life::gains_life(trigger, gains),
+        T::PlayerDealtDamage(damaged) => damage_life::player_dealt_damage(trigger, damaged),
+        T::GainsLife(gains) => damage_life::life_changes(trigger, &gains.who, |player| {
+            EventPattern::GainsLife { player }
+        }),
+        T::LosesLife(loses) => damage_life::life_changes(trigger, &loses.who, |player| {
+            EventPattern::LosesLife { player }
+        }),
         T::Sacrifices(sacrificed) => actions::sacrifices(card, trigger, sacrificed),
         T::Discards(discard) => zones::discards(trigger, discard),
         T::Cycle(cycle) => zones::cycles(trigger, cycle),
         // CR 705.2: the player who called the flip is its sole winner or loser.
-        T::Variant59(t)
-            if t.trigger == ast::TriggerVariant59Trigger::RingTempts
-                && only(trigger, &["who"])
-                && matches!(t.who.as_ref(), ast::PlayerRef::You(_)) =>
-        {
-            Ok(EventPattern::KeywordAction {
-                subject: kir::ActionSubject::Player(you()),
-                action: kir::KeywordAction::Tempt,
-            })
-        }
         T::CoinFlip(flip) => actions::coin_flip(trigger, flip),
         // CR 732.1a: "night becomes day".
         T::DayNightChanges(change) => tiers(trigger, None, Err(unbound()), || {
@@ -575,13 +560,35 @@ pub(super) fn pattern(
         T::Mills(mill) => zones::mills(trigger, mill),
         T::Variant34(done) => actions::keyword_action_object(card, trigger, done),
         T::Exerts(exert) => actions::exerts(card, trigger, exert),
-        T::Variant50(surveil) if surveil.trigger == ast::TriggerVariant50Trigger::Surveils => {
-            actions::surveils(trigger, surveil)
+        T::PlayerBecomesTarget(targeted) => actions::player_becomes_target(trigger, targeted),
+        T::BecomesAttached(event) => {
+            actions::attachment(card, trigger, (&event.what, &event.to), false)
         }
+        T::BecomesUnattached(event) => {
+            actions::attachment(card, trigger, (&event.what, &event.from), true)
+        }
+        T::Expends(expends) => actions::expends(trigger, expends),
         T::Recipient(_) => tiers(trigger, None, Err(unbound()), || single(card, trigger)),
+        _ if let Some((action, who)) = actions::player_action(trigger) => {
+            actions::acts(trigger, action, who)
+        }
         _ => tiers(trigger, None, Err(unbound()), none),
     }
     .map(|event| (event, None))
+}
+
+/// CR 702.122b, 702.171c: a creature tapped to crew or saddle.
+pub(super) fn card_crews(trigger: &ast::TriggerRecipient) -> bool {
+    use ast::TriggerRecipientTrigger as T;
+    matches!(trigger.trigger, T::Crews | T::Saddles)
+}
+
+/// The player an action's event names, if this is an event of one we read.
+pub(super) fn acting_player(trigger: &ast::Trigger) -> Option<&ast::PlayerRef> {
+    match trigger {
+        ast::Trigger::Expends(expends) => Some(&expends.who),
+        _ => actions::player_action(trigger).map(|(_, who)| who),
+    }
 }
 
 fn event_alternative(first: EventPattern, second: EventPattern) -> EventPattern {

@@ -6,6 +6,8 @@ const CHILLER: &str = record!("5607bc18-f3b7-40b0-b97d-2e06affa99ac");
 const GOLEM: &str = record!("29b925e9-1e98-471c-9b23-e0372ac86485");
 const GROUNDS: &str = record!("8de3eabe-9a8f-4865-beef-a4888c081d39");
 const ORRERY: &str = record!("95c3976c-33f3-490b-bfd3-7f1af2fe0416");
+const CONSUME: &str = record!("861fa80d-99e0-4332-a2b8-5aa959fd41a4");
+const MEDALLION: &str = record!("bccb06f1-8839-4104-9ffa-c79a817f8378");
 const RATS: &str = record!("104095ed-55e3-408e-bf70-4fe06bb16d2f");
 const SCULPTOR: &str = record!("96b87445-6362-4a17-91b2-cbf203fd03fd");
 const SNOW: &str = record!("5b2460a5-6ae5-4cad-ba94-1a9e98e6e4c0");
@@ -44,6 +46,13 @@ fn only_some_mana_pays_a_tested_part() {
             "act 0; x 3; mana 1; mana 2; mana 3; finish; chk life 1=20; \
              act 0; x 2; finish; settle",
             "life 1=18; zone 0=G0; mana 0=G:1",
+        ),
+        (
+            "CR 118.7a, 601.2f: the price of a spell whose X only some mana may pay",
+            &[CONSUME, MEDALLION],
+            "any; 0H Consume Spirit; 0B Swamp*3; 0B Forest; 0B Jet Medallion",
+            "chk can_cast 0=Cast Consume Spirit=X1+B~1; cast 0; x 3; t p1; pay 1..=4; settle",
+            "life 1=37; life 0=43",
         ),
         (
             "CR 609.4b: any mana does where it is spent as though of any color",

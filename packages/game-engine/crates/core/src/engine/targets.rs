@@ -146,8 +146,11 @@ impl Picks {
         self.iter().filter_map(|pick| pick.target.object())
     }
 
-    pub(super) fn object_set(&self) -> BTreeSet<ObjectId> {
-        self.objects().collect()
+    /// The players and the objects outside the stack among the targets.
+    pub(super) fn entities(&self) -> BTreeSet<TargetEntity> {
+        self.iter()
+            .filter_map(|pick| pick.target.entity())
+            .collect()
     }
 
     pub(super) fn clear(&mut self) {

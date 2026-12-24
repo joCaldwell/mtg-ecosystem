@@ -1,6 +1,6 @@
 import type { Actor, ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
-import type { GameAdmission, GameCards, GameDeck, GameIdentity, GameOpening, GameRecord, GameStopTarget, NativeGameAdapter, NativeGameStatus, SeatChoice, SeatDeck } from "../shared/contracts.ts";
-import { hash, sameIdentity, statusValid, validateOpening, type CallFn } from "./games-admission.ts";
+import type { GameAdmission, GameCards, GameIdentity, GameOpening, GameRecord, GameStopTarget, NativeGameAdapter, NativeGameStatus, SeatChoice, SeatDeck } from "../shared/contracts.ts";
+import { hash, playedDecks, sameIdentity, statusValid, validateOpening, type CallFn } from "./games-admission.ts";
 import { collectOpening } from "./relay-protocol.ts";
 
 export interface SpeculativeEntry {
@@ -21,7 +21,7 @@ export interface SpeculativeEntry {
   evictPromise?: Promise<void>;
 }
 
-export const deckKeyOf = (decks: readonly SeatDeck[]) => hash([decks[0]!.sha256, decks.slice(1).map(d => "precon" in d ? ["precon", d.precon] : ["deck", d.deck_id, d.revision, d.sha256])]);
+export const deckKeyOf = (decks: readonly SeatDeck[]) => hash(decks.map(d => "precon" in d ? ["precon", d.precon, d.sha256] : ["deck", d.deck_id, d.revision, d.sha256]));
 export const seatsInputHash = (seats: readonly SeatChoice[], server: string | undefined) => server ? hash([seats, server]) : hash([seats]);
 
 export interface SpeculativeContext {
@@ -35,7 +35,7 @@ export interface SpeculativeContext {
   adapterFor: (game: { server?: string }) => NativeGameAdapter | undefined;
   browserQualified: (game: { server?: string }, adapter: NativeGameAdapter) => boolean;
   call: CallFn;
-  newRecord: (deck: GameDeck, bots: GameRecord["bots"], identity: GameIdentity, server: string | undefined, at?: number) => GameRecord;
+  newRecord: (deck: SeatDeck, bots: GameRecord["bots"], identity: GameIdentity, server: string | undefined, at?: number) => GameRecord;
   insertLaunch: (actor: Actor, requestId: string, inputHash: string, record: GameRecord) => void;
   writeRecord: (record: GameRecord) => boolean;
   save: (record: GameRecord) => Promise<boolean>;
@@ -80,7 +80,7 @@ export function createSpeculativeManager(ctx: SpeculativeContext) {
     actor: Actor,
     seats: readonly SeatChoice[],
     server: string | undefined,
-    latest: [GameDeck, ...SeatDeck[]],
+    latest: SeatDeck[],
     identity: GameIdentity,
     played: GameCards[],
   ): void {
@@ -110,9 +110,9 @@ export function createSpeculativeManager(ctx: SpeculativeContext) {
       const oldest = speculativeByOwner.keys().next().value;
       if (oldest !== undefined) void evictOwnerSpeculative(oldest);
     }
-    const bots = latest.slice(1).map((deck, i) => "precon" in deck ? { precon: deck.precon, cards: played[i + 1]!, sha256: hash(played[i + 1]) } : deck) as GameRecord["bots"];
+    const [player, ...bots] = playedDecks(latest, played);
     const created = now();
-    const record = newRecord(latest[0], bots, identity, server, created);
+    const record = newRecord(player, bots, identity, server, created);
     const controller = new AbortController();
     const expiresAt = created + speculativeTtl;
     const entry: SpeculativeEntry = {
@@ -213,7 +213,7 @@ export function createSpeculativeManager(ctx: SpeculativeContext) {
     requestId: string,
     inputHash: string,
     server: string | undefined,
-    latest: [GameDeck, ...SeatDeck[]],
+    latest: SeatDeck[],
     admitted: Extract<GameAdmission, { state: "supported" }>,
     host: NativeGameAdapter | undefined,
   ): { kind: "claimed"; record: GameRecord; opening: GameOpening; adapter: NativeGameAdapter } | null {
@@ -237,7 +237,7 @@ export function createSpeculativeManager(ctx: SpeculativeContext) {
     const status = claimedSpec.status!;
     const record: GameRecord = {
       id: claimedSpec.record.id,
-      deck: latest[0],
+      deck: claimedSpec.record.deck,
       bots: claimedSpec.record.bots,
       identity: claimedSpec.record.identity,
       ...(claimedSpec.record.catalog_sha256 ? { catalog_sha256: claimedSpec.record.catalog_sha256 } : {}),

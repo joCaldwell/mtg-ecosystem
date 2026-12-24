@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     BeginningStep, ChosenCostAction, ChosenObjectCost, FunctioningZone, Instruction, ObjectCost,
-    SpellProgram, SpellResolution, SpellTiming,
+    SpellProgram, SpellResolution, SpellTiming, TriggerCondition, TriggeredAbility,
 };
 
 mod amount;
@@ -64,7 +64,6 @@ use scope::{AbsentRead, event_supplies};
 pub(super) use target::TargetSite;
 #[doc(hidden)]
 pub use tokens::copy_capabilities;
-use triggers::resolution_trigger_instructions;
 use union::union_shape;
 
 // ---------------------------------------------------------------------------
@@ -524,7 +523,6 @@ impl<'a, 'e> Walk<'a, 'e> {
         } else if node.kept().is_some() || self.joins(node) {
             self.member(node, false, last)?;
         } else {
-            self.names.latest = None;
             self.node(node, false)?;
         }
         self.names.begin();
@@ -622,15 +620,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                 ..
             } => self.payment(node, payer, payment, body, in_control),
             Node::Delayed {
-                event,
+                ability,
+                waits,
                 take,
-                program,
-            } => self.delayed_node(event, take, program, in_control),
-            Node::Reflexive {
-                when,
-                take,
-                program,
-            } => self.reflexive_node(when, take, program, in_control),
+            } => self.delayed_node(ability, waits, take, in_control),
+            Node::Reflexive { when, take, .. } => self.reflexive_node(node, when, take, in_control),
         }
     }
 

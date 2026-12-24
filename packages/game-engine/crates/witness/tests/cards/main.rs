@@ -9,6 +9,7 @@ mod artifact_lands;
 mod attachments;
 mod attack_costs;
 mod board_start;
+mod bot_choices;
 mod card_movement;
 mod cast_prohibitions;
 mod changeling;
@@ -304,6 +305,7 @@ fn placed_on_creature(g: &mtg_core::testkit::Game, seat: u8) -> bool {
         window: kir::HistoryWindow::Turn,
         player: HistoryPlayer::Controller,
         event: HistoryEvent::CountersPlaced {
+            counter: None,
             holder: kir::Pred(vec![kir::Atom::Type {
                 kind: mtg_contracts::CardKind::Creature,
             }]),

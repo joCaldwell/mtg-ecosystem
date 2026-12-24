@@ -2,7 +2,7 @@
 use crate::kir::{Context, TargetKind};
 use crate::{
     CardKind, CastKeyword, FunctioningZone, Instruction, KeywordAbility, PermanentCompletion,
-    SpellProgram, SpellResolution, SpellTiming, TargetRoute, TargetSpec, kir,
+    SpellProgram, SpellResolution, SpellTiming, TargetRoute, TargetSpec, TriggeredAbility, kir,
 };
 
 impl SpellProgram {
@@ -233,26 +233,28 @@ impl SpellProgram {
 }
 
 impl kir::Node {
-    /// CR 603.7: register a movement of the permanent `from` supplies.
+    /// CR 603.7: at the beginning of the next `step`, move the permanent
+    /// `from` supplies.
     pub fn delayed_permanent_move(
         block: u32,
-        event: kir::DelayedEvent,
+        step: crate::BeginningStep,
         from: kir::TakeFrom,
         to: kir::Destination,
     ) -> Self {
         let what = kir::SetExpr::kept(0);
         Self::delayed_act(
             block,
-            event,
+            (step, kir::PlayerExpr::EachPlayer),
             from,
             vec![kir::Node::Do(kir::Verb::Move { what, to })],
         )
     }
 
-    /// CR 603.7: `body`, which reads what the trigger takes as entry 0.
+    /// CR 603.7: at the beginning of the next `step` of `active`, `body`,
+    /// which reads what the trigger takes as entry 0.
     fn delayed_act(
         block: u32,
-        event: kir::DelayedEvent,
+        (step, active): (crate::BeginningStep, kir::PlayerExpr),
         from: kir::TakeFrom,
         body: Vec<kir::Node>,
     ) -> Self {
@@ -262,9 +264,12 @@ impl kir::Node {
             node,
         }));
         kir::Node::Delayed {
-            event,
+            ability: Box::new(TriggeredAbility::created(
+                kir::EventPattern::StepBegins { step, active },
+                program,
+            )),
+            waits: kir::Waits::next(),
             take: vec![kir::Take { id: 0, from }],
-            program: Box::new(program),
         }
     }
 
@@ -272,30 +277,17 @@ impl kir::Node {
     /// card from exile without paying its mana cost." The keyword line
     /// `block` prints it; the card it takes is the exiled one (CR 400.7).
     pub fn rebound(block: u32) -> Self {
-        let mut body = SpellProgram::instructions(SpellTiming::Instant);
-        body.instructions.push(Instruction::Kernel {
-            source_block: block,
-            node: kir::Node::Do(kir::Verb::Play {
-                what: kir::SetExpr::kept(0),
-                action: kir::PlayAction::Cast,
-                spell: kir::Pred::default(),
-                cost: kir::PlayCost::Free,
-                any_number: false,
-                graveyard_exile: false,
-            }),
+        let play = kir::Node::Do(kir::Verb::Play {
+            what: kir::SetExpr::kept(0),
+            action: kir::PlayAction::Cast,
+            spell: kir::Pred::default(),
+            cost: kir::PlayCost::Free,
+            any_number: false,
+            graveyard_exile: false,
         });
-        kir::Node::Delayed {
-            event: kir::DelayedEvent::step(
-                crate::BeginningStep::Upkeep,
-                kir::PlayerExpr::you(kir::Context::Triggered),
-                None,
-            ),
-            take: vec![kir::Take {
-                id: 0,
-                from: kir::TakeFrom::Became,
-            }],
-            program: Box::new(body),
-        }
+        let you = kir::PlayerExpr::you(kir::Context::Triggered);
+        let upkeep = (crate::BeginningStep::Upkeep, you);
+        Self::delayed_act(block, upkeep, kir::TakeFrom::Became, vec![play])
     }
 }
 
@@ -348,8 +340,7 @@ impl PermanentCompletion {
     /// What `body` does to the permanent at the beginning of the next end
     /// step.
     fn until_end_step(block: u32, grant_haste: bool, body: Vec<kir::Node>) -> Self {
-        let end =
-            kir::DelayedEvent::step(crate::BeginningStep::End, kir::PlayerExpr::EachPlayer, None);
+        let end = (crate::BeginningStep::End, kir::PlayerExpr::EachPlayer);
         Self {
             grant_haste,
             attacking: false,

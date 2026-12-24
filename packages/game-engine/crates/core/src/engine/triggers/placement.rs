@@ -751,20 +751,14 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     trigger.ability,
                     trigger.controller,
                 )?;
-                let targeted = match trigger.ability {
-                    EffectiveTriggerAbility::Gained { .. }
-                    | EffectiveTriggerAbility::FaceDown { .. }
-                    | EffectiveTriggerAbility::Intrinsic { .. }
-                    | EffectiveTriggerAbility::Granted { .. }
-                    | EffectiveTriggerAbility::Emblem { .. } => {
-                        let ability = txn.effective_trigger(trigger.source_key, trigger.ability)?;
-                        !ability.program.targets.is_empty() || ability.modal.is_some()
-                    }
-                    EffectiveTriggerAbility::Followup { creator, cursor } => !txn
-                        .resolution_trigger_program(ResolutionTriggerKey { creator, cursor })?
-                        .targets
-                        .is_empty(),
-                    EffectiveTriggerAbility::Rule { .. } => false,
+                let targeted = if txn.has_definition(trigger.ability)? {
+                    let ability = txn.effective_trigger(trigger.source_key, trigger.ability)?;
+                    !ability.program.targets.is_empty() || ability.modal.is_some()
+                } else if let Some(key) = trigger.ability.followup() {
+                    let (program, modal) = txn.resolution_trigger_text(key)?;
+                    !program.targets.is_empty() || modal.is_some()
+                } else {
+                    false
                 };
                 // CR 701.27g: the transform count as an ability is put on
                 // the stack, or as a delayed trigger was created.

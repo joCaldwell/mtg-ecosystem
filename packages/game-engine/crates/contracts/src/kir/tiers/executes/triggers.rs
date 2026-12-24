@@ -165,16 +165,13 @@ fn event_trigger(
         return cell("trigger", "saga_chapter:source_or_restriction");
     }
     // CR 603.2: a condition of the triggering occurrence is either a turn
-    // ordinal over the event's own prefix of the turn, or a printed "while"
+    // ordinal of the event, or a printed "while"
     // gate. The rules core keeps one condition record per pending trigger,
     // so it never stands beside an intervening "if" (CR 603.4).
     if let Some(condition) = a.condition.match_if() {
-        let ordinal = kir::HistoryQuery::compared(condition).is_some_and(|(query, cmp, value)| {
-            cmp == kir::Cmp::Exactly
-                && value.to_u32().is_some_and(|n| (1..=4).contains(&n))
-                && kir::HistoryQuery::event_prefix(pattern, query.player).as_ref() == Some(query)
-        });
-        if !ordinal && kir::check_trigger_gate(pattern, condition).is_err() {
+        if !kir::HistoryQuery::is_ordinal(pattern, condition)
+            && kir::check_trigger_gate(pattern, condition).is_err()
+        {
             return match kir::HistoryQuery::compared(condition) {
                 Some(_) => cell("trigger", "event_history_match"),
                 None => cell("trigger", "match_if:gate"),
@@ -275,6 +272,9 @@ fn triggered_program(d: &Definition, a: &TriggeredAbility) -> Result<(), String>
         return cell("trigger", "mana-production:source-chosen-color");
     }
     if let Some(modal) = &a.modal {
+        if modal.up_to_x {
+            return cell("modal", "announced_count");
+        }
         modal_shape(&a.program, modal, Context::Triggered)?;
     }
     for p in a.programs() {

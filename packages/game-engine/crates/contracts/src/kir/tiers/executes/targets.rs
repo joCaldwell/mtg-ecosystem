@@ -73,19 +73,29 @@ pub(super) fn reject_unannounced_search_x(p: &SpellProgram) -> Result<(), String
     Ok(())
 }
 
-pub(in crate::kir) fn validate_resolution_targets(p: &SpellProgram) -> Result<(), String> {
+/// The targets of a trigger a resolution creates, whose text reads `event`
+/// and, when `announced_x`, the X its payment chose. `modal` is the text of
+/// one choice of its modes.
+pub(in crate::kir) fn validate_resolution_targets(
+    p: &SpellProgram,
+    event: Option<&kir::EventPattern>,
+    announced_x: bool,
+    modal: bool,
+) -> Result<(), String> {
     if p.targets.iter().any(|t| {
         t.number.is_x()
             || t.number.each.is_some()
             || t.number.computed_count().is_some()
             || t.chooser != Chooser::Controller
             || t.stage != EvaluationStage::Announcement
-            || t.has_announced_x_bound()
+            || !announced_x && t.has_announced_x_bound()
     }) {
         return cell("target", "resolution_trigger_announcement");
     }
-    reject_unannounced_search_x(p)?;
-    validate_program_targets(p, None, false, None, false)
+    if !announced_x {
+        reject_unannounced_search_x(p)?;
+    }
+    validate_program_targets(p, None, modal, event, false)
 }
 
 /// CR 115.6, 601.2c: a printed number, "any number of", "one or more", X or

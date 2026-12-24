@@ -392,6 +392,7 @@ impl Walk<'_, '_> {
                 | EventObjectRole::TurnedFaceUp
                 | EventObjectRole::Transformed
                 | EventObjectRole::Spared
+                | EventObjectRole::Host
                 | EventObjectRole::Subject
         ) && self
             .env

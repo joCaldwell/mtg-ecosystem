@@ -106,7 +106,7 @@ pub use engine::{
     VisibleCreatureRestriction, VisibleCreatureRestrictionKind, VisibleEffectKind,
     VisibleEntrySelection, VisibleExileDesignation, VisibleKeyword, VisibleMana, VisibleManaRule,
     VisibleObjectDesignation, VisiblePickFate, VisiblePlayerRule, VisibleUnmet,
-    card_type_name_label, counter_kind_label, event_object_role_display,
+    card_type_name_label, counter_kind_label, event_object_role_display, event_player_role_display,
 };
 pub use engine::{ChosenOption, Declaration, OptionRef, Proposal};
 pub use engine::{CombatForecast, CombatForecastResult, CommanderDamageForecast, ForecastLoss};

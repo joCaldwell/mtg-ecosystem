@@ -232,6 +232,13 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         if *controller == Some(ast::EffectMoveZoneController::Owner) {
             return Err(step("move-zone", "battlefield_entry_modifier"));
         }
+        // CR 113.6k, 400.7: the card this event put into the graveyard.
+        if cx.event.source_card() && crate::references::names_source(what) {
+            return Ok(cx.act(Verb::Move {
+                what: SetExpr::source(),
+                to,
+            }));
+        }
         if let Some(set) = graveyard_set(cx, what)? {
             // CR 110.2a: your graveyard's cards, or every graveyard's.
             if !matches!(&set, SetExpr::Matching { zone, .. }

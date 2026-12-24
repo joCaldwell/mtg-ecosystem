@@ -406,7 +406,9 @@ fn program_for<'a>(
         ..
     } = stack.kind
     {
-        return Ok(txn.resolution_trigger_program(ResolutionTriggerKey { creator, cursor })?);
+        let (program, modal) =
+            txn.resolution_trigger_text(ResolutionTriggerKey { creator, cursor })?;
+        return selected(program, modal, stack.declaration.modes);
     }
     if let StackKind::Body { program, .. } = &stack.kind {
         return Ok(program);
@@ -472,11 +474,13 @@ pub(in crate::engine) fn ability_program<'a>(
     match kind {
         StackKind::Spell => Err("a spell is not an ability".to_string().into()),
         StackKind::Triggered { ability, .. } => match ability {
-            EffectiveTriggerAbility::Followup { creator, cursor } => Ok(txn
-                .resolution_trigger_program(ResolutionTriggerKey {
+            EffectiveTriggerAbility::Followup { creator, cursor } => {
+                let (program, modal) = txn.resolution_trigger_text(ResolutionTriggerKey {
                     creator: *creator,
                     cursor: *cursor,
-                })?),
+                })?;
+                selected(program, modal, mask)
+            }
             EffectiveTriggerAbility::Gained { gained: origin } => {
                 if origin.key != source {
                     return Err("gained trigger program key mismatch".to_string().into());

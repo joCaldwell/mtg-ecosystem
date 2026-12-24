@@ -244,6 +244,19 @@ pub(super) fn payment_x<'e>(
 ) -> Result<Option<PaymentX<&'e ast::Amount>>, ()> {
     let bindings = sentence.bindings.as_deref().unwrap_or_default();
     let constraints = pay.variable_constraints.as_deref().unwrap_or_default();
+    if let Some(times) = pay.times.as_deref() {
+        return match (pay.costs.as_slice(), bindings, constraints) {
+            (costs @ [ast::Cost::Mana(_)], [], []) if !reads_x(costs) => {
+                Ok(Some(PaymentX::Times {
+                    maximum: match times {
+                        ast::EffectPayCostTimes::AnyNumber => None,
+                        ast::EffectPayCostTimes::UpTo(most) => Some(&most.up_to),
+                    },
+                }))
+            }
+            _ => Err(()),
+        };
+    }
     match (pay.costs.as_slice(), bindings, constraints) {
         (costs, [], []) if !reads_x(costs) => Ok(None),
         (costs, [], constraints) if reads_x(costs) => match (constraints, maximum(constraints)) {

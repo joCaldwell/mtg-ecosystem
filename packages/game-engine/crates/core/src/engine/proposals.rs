@@ -7,6 +7,7 @@ use super::*;
 use cast::OptionRef;
 use casting::{GrantRoute, PlayPermissionId, SpellAnnouncement};
 use chosen_cost::SpellPayer;
+use mtg_contracts::SpendOnly;
 use optional_costs::{KeyedOption, printed};
 
 /// The permission a cast action names.
@@ -423,7 +424,8 @@ pub(super) struct OpenPrice {
     /// How many {X} it has.
     pub x: u8,
     pub mana: ManaCost,
-    /// What reductions still take off the X, once `mana` has no generic left.
+    /// What reductions take off the X: what `mana` has no generic left for, or
+    /// all of it where only some mana may pay the X.
     pub less: Option<Quantity>,
 }
 
@@ -448,28 +450,29 @@ pub(super) fn open_price(txn: &RulesTxn, way: &Proposal) -> Result<Option<OpenPr
             less: None,
         }));
     }
-    // An X no reduction can use up: what is not X is the rest of the price,
-    // and what is missing from X is what they still take off.
-    let huge = Quantity::from(1_000_000_000);
+    // A change that reads the mana value: this X is compared, never priced.
+    let (none, far) = (Quantity::zero(), Quantity::from(1_000_000_000));
     let changes = |x| txn.cost_lock_inputs(source, cast.player, cast.cast_from, 0, &[], Some(x));
-    if changes(&Quantity::zero())? != changes(&huge)? {
+    let lock = changes(&none)?;
+    if lock != changes(&far)? {
         return Ok(None);
     }
-    let mut paid = huge.clone();
+    // The least X the reductions can't use up: what is not X is the rest of
+    // the price, and what is missing from X is what they still take off.
+    let mut announced = lock.most_off();
+    announced.add(&1.into());
+    let mut paid = announced.clone();
     paid.multiply(&Quantity::from(i64::from(x)));
     let declared = Declaration {
-        x: Some(huge),
+        x: Some(announced),
         ..Declaration::default()
     };
     let mut mana = quote(txn, way, &declared)?;
-    let mut less = paid.clone();
-    less.subtract(&mana.generic);
-    mana.generic.subtract(&paid);
-    mana.generic = mana.generic.max(Quantity::zero());
+    let less = SpendOnly::take_x(definition.spend_only.as_ref(), &mut mana, paid);
     Ok(Some(OpenPrice {
         x,
         mana,
-        less: Some(less).filter(|less| *less > Quantity::zero()),
+        less: Some(less).filter(Quantity::is_positive),
     }))
 }
 

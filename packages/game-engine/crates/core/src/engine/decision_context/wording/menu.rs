@@ -681,7 +681,13 @@ pub(super) fn compound_words(node: &Node, targets: &[TargetSpec], limit: usize) 
             KeywordAction::Explore => "Explore".into(),
             KeywordAction::Tempt => "The Ring tempts you".into(),
             KeywordAction::ManifestDread => "Manifest dread".into(),
-            KeywordAction::Surveil | KeywordAction::Exert => inner(body, limit)?,
+            KeywordAction::Surveil
+            | KeywordAction::Exert
+            | KeywordAction::Scry
+            | KeywordAction::Shuffle
+            | KeywordAction::Search
+            | KeywordAction::Proliferate
+            | KeywordAction::CommitCrime => inner(body, limit)?,
         },
         Node::Optional { chooser, node, .. } if chooser.is_you() => inner(node, limit)?,
         Node::BindObjects { body, .. } | Node::ForEach { body, .. } => inner(body, limit)?,

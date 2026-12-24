@@ -35,12 +35,12 @@ pub(in crate::kir::tiers) fn program(
 /// (CR 603.7a).
 fn validate_resolution_followups(p: &SpellProgram) -> Result<(), String> {
     for (offset, Instruction::Kernel { node, source_block }) in p.instructions.iter().enumerate() {
-        let Some((followup, body)) = node.resolution_followup() else {
+        let Some(followup) = node.resolution_followup() else {
             continue;
         };
         // CR 603.7c: "that turn" is the one the instruction just before added.
-        if let kir::Node::Delayed { event, .. } = followup
-            && event.turn == Some(kir::NamedTurn::That)
+        if let kir::Node::Delayed { waits, .. } = followup
+            && waits.turn == Some(kir::NamedTurn::That)
             && !(offset.checked_sub(1)).is_some_and(|before| p.instructions[before].adds_own_turn())
         {
             return cell("program", "delayed_trigger_names_no_added_turn");
@@ -49,7 +49,8 @@ fn validate_resolution_followups(p: &SpellProgram) -> Result<(), String> {
         let more = |i: &Instruction| {
             elsewhere(i) || !matches!(i.verb(), Some(kir::Verb::InstallReplacement { .. }))
         };
-        if body.instructions.iter().any(elsewhere)
+        let mut texts = followup.created_programs();
+        if texts.any(|text| text.instructions.iter().any(elsewhere))
             || matches!(followup, kir::Node::Reflexive { .. })
                 && p.instructions[offset + 1..].iter().any(more)
         {
@@ -359,7 +360,7 @@ fn survives_lost_target(node: &kir::Node, ability: bool) -> bool {
 /// Fixed spell selections can also announce independent player and permanent
 /// slots; a trigger's selection announces its modes' slots as a trigger's
 /// program does (CR 603.3c-d), and an activation's at most one.
-pub(super) fn modal_shape(
+pub(in crate::kir) fn modal_shape(
     base: &SpellProgram,
     modal: &ModalSpell,
     context: Context,

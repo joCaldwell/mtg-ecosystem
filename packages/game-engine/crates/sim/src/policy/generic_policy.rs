@@ -3,11 +3,13 @@
 //!
 //! - `activation`: activated ability selection and optional resolution-effect choices.
 //! - `casting`: casting, X-choice, mana planning, face-up/face-down, and land-entry heuristics.
+//! - `free`: what a resolving choice gives and costs the seat that makes it.
 //! - `scoring`: combat and stack damage estimates, board-wipe scoring, sacrifice ranking, and damage targets.
 //! - `targets`: target legality, value ranking, defensive untap, stack targeting, and target-count pricing.
 
 mod activation;
 mod casting;
+mod free;
 mod scoring;
 mod targets;
 
@@ -657,7 +659,7 @@ impl Strategy<'_> {
         Ok(Action::Pass)
     }
 
-    fn library_count(&self, v: &PermittedView) -> usize {
+    pub(super) fn library_count(&self, v: &PermittedView) -> usize {
         v.players
             .iter()
             .find(|p| p.player == v.viewer)

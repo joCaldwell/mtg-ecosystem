@@ -2,7 +2,10 @@
 //! observers before the costs are paid. Successful announcements publish the
 //! triggers; reversing an announcement drops its captured matches.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use super::collect::observed;
 use super::*;
+use choices::TriggerInstance;
+use condition::TriggerStage;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -20,6 +23,13 @@ pub(in crate::engine) struct TargetTriggerDraft {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     granted_by: Option<Box<ability_layers::GrantedBy>>,
     witness: TriggerEventWitness,
+    /// CR 603.2d: which of the times the ability triggered.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    repeat: u32,
+}
+
+fn is_zero(repeat: &u32) -> bool {
+    *repeat == 0
 }
 
 impl TargetTriggerDraft {
@@ -65,11 +75,9 @@ impl RulesTxn {
         source: ObjectId,
         controller: PlayerId,
         pattern: &EventPattern,
-        facts: Frozen<'_>,
-        actor: PlayerId,
-        is_spell: bool,
+        witness: &TriggerEventWitness,
     ) -> Result<bool, String> {
-        valid_target_match(self, source, controller, pattern, facts, actor, is_spell)
+        valid_target_match(self, source, controller, pattern, witness)
     }
 
     #[inline]
@@ -81,14 +89,96 @@ impl RulesTxn {
     }
 }
 
+/// CR 115.1, 603.2: one stack object targeting one thing.
+struct Aim<'a> {
+    target: Result<Frozen<'a>, PlayerId>,
+    spell: Option<Frozen<'a>>,
+    is_spell: bool,
+    actor: PlayerId,
+}
+
+impl Aim<'_> {
+    /// `identity` answers for the target; the spell's filter names no object.
+    fn holds(
+        &self,
+        pattern: &EventPattern,
+        you: PlayerId,
+        identity: &impl Fn(&Ref) -> Option<ObjectId>,
+    ) -> bool {
+        let EventPattern::BecomesTarget {
+            player,
+            object,
+            by,
+            kind,
+            spell,
+        } = pattern
+        else {
+            return false;
+        };
+        kind.matches(self.is_spell)
+            && player_in(by, Some(self.actor), you.into())
+            && match (player, &self.target) {
+                (None, Ok(target)) => {
+                    let id = target.facts.object;
+                    holds(object, Some(target), you.into(), id, identity)
+                }
+                (Some(who), Err(player)) => player_in(who, Some(*player), you.into()),
+                _ => false,
+            }
+            && (spell.is_empty()
+                || self.spell.as_ref().is_some_and(|facts| {
+                    let id = facts.facts.object;
+                    holds(spell, Some(facts), you.into(), id, &|_: &Ref| None)
+                }))
+    }
+}
+
+/// CR 700.13: whether what `entry` targets makes putting it on the stack a
+/// crime of its controller.
+fn commits_crime(txn: &RulesTxn, entry: &StackInstance) -> bool {
+    let theirs = |player: PlayerId| player != entry.controller;
+    (entry.targets.iter()).any(|pick| match pick.target.candidate() {
+        Candidate::Player { player } => theirs(player),
+        Candidate::Stack { stack } => txn.entry(stack).is_ok_and(|other| theirs(other.controller)),
+        Candidate::Object { object } => txn.current(object).is_ok_and(|object| match object.zone {
+            Zone::Battlefield => theirs(object.controller),
+            Zone::Graveyard { owner } => theirs(owner),
+            _ => false,
+        }),
+        _ => false,
+    })
+}
+
+/// CR 601.2i, 602.2b, 603.3d: the spell or ability is on the stack with its
+/// targets. A copy or a changed target is not this action (CR 700.13).
+pub(in crate::engine) fn finish_targeting(txn: &mut RulesTxn, id: StackId) -> Result<(), String> {
+    finish_target_triggers(txn, id)?;
+    let entry = txn.top()?;
+    let player = entry.controller;
+    let action = kir::KeywordAction::CommitCrime;
+    if !txn.is_live(player)
+        || !commits_crime(txn, entry)
+        || !observed(
+            txn,
+            |pattern| matches!(pattern, EventPattern::KeywordAction { action: watched, .. } if *watched == action),
+        )?
+    {
+        return Ok(());
+    }
+    let cause = BatchCause::Payment {
+        stack_id: id,
+        player,
+    };
+    txn.commit(ProposedEvent::PlayerActed { player, action }, cause)?;
+    Ok(())
+}
+
 fn stage_target_triggers(txn: &mut RulesTxn) -> Result<(), String> {
     let entry = txn.top()?;
-    let drafts = collect_target_drafts(
-        txn,
-        entry.controller,
-        entry.kind.is_spell(),
-        entry.targets.object_set(),
-    )?;
+    let spell = (entry.kind.is_spell())
+        .then(|| entry.source_id())
+        .transpose()?;
+    let drafts = collect_target_drafts(txn, entry.controller, spell, entry.targets.entities())?;
     if !drafts.is_empty() {
         txn.rules_mut()
             .stack
@@ -102,29 +192,39 @@ fn stage_target_triggers(txn: &mut RulesTxn) -> Result<(), String> {
 fn collect_target_drafts(
     txn: &mut RulesTxn,
     actor: PlayerId,
-    is_spell: bool,
-    subjects: BTreeSet<ObjectId>,
+    spell: Option<ObjectId>,
+    subjects: BTreeSet<TargetEntity>,
 ) -> Result<Vec<TargetTriggerDraft>, String> {
     let mut drafts = Vec::new();
+    let is_spell = spell.is_some();
+    let spell = spell.map(|spell| txn.object_before(spell)).transpose()?;
     let unreserved = txn.remaining_stack_slots();
+    let mut statics = None;
     for subject in subjects {
-        if !txn
-            .current(subject)
-            .is_ok_and(Object::present_on_battlefield)
-        {
-            continue;
-        }
-        let target = txn.object_before(subject)?;
-        let target_controller_live = txn.is_live(target.controller);
-        if !target_controller_live {
-            continue;
-        }
-        let facts = Frozen {
-            game: txn,
-            facts: &target,
-            token: txn.is_token_card(target.components()),
-            commander: None,
-            live: target_controller_live,
+        let target = match subject {
+            TargetEntity::Player { player } => Err(player),
+            TargetEntity::Object { object } => {
+                if !(txn.current(object)).is_ok_and(Object::present_on_battlefield) {
+                    continue;
+                }
+                let target = txn.object_before(object)?;
+                if !txn.is_live(target.controller) {
+                    continue;
+                }
+                Ok(target)
+            }
+        };
+        let targeting = Aim {
+            target: match &target {
+                Ok(facts) => Ok(Frozen {
+                    commander: None,
+                    ..txn.frozen_event_fact(facts)
+                }),
+                Err(player) => Err(*player),
+            },
+            spell: spell.as_ref().map(|facts| txn.frozen_event_fact(facts)),
+            is_spell,
+            actor,
         };
         for object in txn
             .state
@@ -143,19 +243,22 @@ fn collect_target_drafts(
                     Ref::AttachedTo => object.attached_to.and_then(AttachmentHost::object),
                     _ => None,
                 };
-                let matched = ability.condition.event_alternatives().any(|event| {
-                    matches!(event, EventPattern::BecomesTarget { object: pred, by, kind }
-                            if kind.matches(is_spell)
-                                && player_in(by, Some(actor), object.controller.into())
-                                && holds(pred, Some(&facts), object.controller.into(), subject, &identity))
-                });
-                if matched {
-                    if drafts.len() >= unreserved {
+                let matched = (ability.condition.event_alternatives())
+                    .find(|event| targeting.holds(event, object.controller, &identity));
+                if let Some(event) = matched {
+                    let asks_spell = matches!(event, EventPattern::BecomesTarget { spell, .. }
+                        if !spell.is_empty());
+                    let statics = match &mut statics {
+                        Some(statics) => statics,
+                        None => statics.insert(super::witness::TriggerStatics::read(txn)?),
+                    };
+                    let times = 1 + statics.extra(object, effective, None)?;
+                    if drafts.len() + times as usize > unreserved {
                         return txn
-                            .preflight_trigger_emission(drafts.len() + 1)
+                            .preflight_trigger_emission(drafts.len() + times as usize)
                             .map(|()| drafts);
                     }
-                    drafts.push(TargetTriggerDraft {
+                    let draft = TargetTriggerDraft {
                         source: Box::new(txn.object_before(object.id)?),
                         last_known: None,
                         controller: object.controller,
@@ -165,14 +268,28 @@ fn collect_target_drafts(
                             .granted()
                             .map(|grant| ability_layers::GrantedBy::read(txn, grant).map(Box::new))
                             .transpose()?,
-                        witness: TriggerEventWitness::BecameTarget {
-                            target: Box::new(target.clone()),
-                            target_controller_live,
-                            actor,
-                            is_spell,
-                            controller_at_match: object.controller,
+                        witness: match &target {
+                            Ok(target) => TriggerEventWitness::BecameTarget {
+                                target: Box::new(target.clone()),
+                                target_controller_live: true,
+                                actor,
+                                is_spell,
+                                spell: spell.clone().filter(|_| asks_spell).map(Box::new),
+                                controller_at_match: object.controller,
+                            },
+                            Err(player) => TriggerEventWitness::PlayerBecameTarget {
+                                player: *player,
+                                actor,
+                                is_spell,
+                                controller_at_match: object.controller,
+                            },
                         },
-                    });
+                        repeat: 0,
+                    };
+                    drafts.extend((0..times).map(|repeat| TargetTriggerDraft {
+                        repeat,
+                        ..draft.clone()
+                    }));
                 }
             }
         }
@@ -185,12 +302,41 @@ pub(in crate::engine) fn publish_updated_targets(
     txn: &mut RulesTxn,
     id: TargetOccurrenceId,
     actor: PlayerId,
-    is_spell: bool,
-    newly_targeted: BTreeSet<ObjectId>,
+    newly_targeted: BTreeSet<TargetEntity>,
 ) -> Result<(), String> {
     // CR 702.21a: the changed spell or ability's own kind and controller.
-    let drafts = collect_target_drafts(txn, actor, is_spell, newly_targeted)?;
+    let entry = txn.entry(id.targeting)?;
+    let spell = entry
+        .kind
+        .is_spell()
+        .then(|| entry.source_id())
+        .transpose()?;
+    let drafts = collect_target_drafts(txn, actor, spell, newly_targeted.clone())?;
+    record_targets(txn, &id, actor, spell.is_some(), &newly_targeted);
     publish_target_drafts(txn, id, drafts)
+}
+
+/// CR 603.2: "for the first time each turn" counts every targeting, also one
+/// that nothing on the battlefield watched.
+fn record_targets(
+    txn: &mut RulesTxn,
+    id: &TargetOccurrenceId,
+    actor: PlayerId,
+    spell: bool,
+    targets: &BTreeSet<TargetEntity>,
+) {
+    let objects: Vec<_> = (targets.iter())
+        .filter_map(|target| match target {
+            TargetEntity::Object { object } => Some(*object),
+            TargetEntity::Player { .. } => None,
+        })
+        .collect();
+    if !objects.is_empty() {
+        let fact = HistoryFact::Targeted { objects, spell };
+        let id = history_query::HistoryId::Targeting(id.clone());
+        let record = txn.history_record(id, actor, fact);
+        txn.rules_mut().history.push(record);
+    }
 }
 
 fn finish_target_triggers(txn: &mut RulesTxn, id: StackId) -> Result<(), String> {
@@ -198,6 +344,14 @@ fn finish_target_triggers(txn: &mut RulesTxn, id: StackId) -> Result<(), String>
     if entry.id != id || !txn.stack_entry_complete(entry) {
         return Err("target occurrence requires a completed announcement".into());
     }
+    let occurrence = TargetOccurrenceId {
+        targeting: id,
+        update: None,
+    };
+    let (actor, spell) = (entry.controller, entry.kind.is_spell());
+    let targets = entry.targets.entities();
+    record_targets(txn, &occurrence, actor, spell, &targets);
+    let entry = txn.top()?;
     if entry.target_triggers.is_empty() {
         return Ok(());
     }
@@ -209,14 +363,7 @@ fn finish_target_triggers(txn: &mut RulesTxn, id: StackId) -> Result<(), String>
             .ok_or("missing targeting entry")?
             .target_triggers,
     );
-    publish_target_drafts(
-        txn,
-        TargetOccurrenceId {
-            targeting: id,
-            update: None,
-        },
-        drafts,
-    )
+    publish_target_drafts(txn, occurrence, drafts)
 }
 
 fn publish_target_drafts(
@@ -228,8 +375,27 @@ fn publish_target_drafts(
     for draft in drafts {
         if txn.is_live(draft.controller) {
             let mut binding = txn.followup_event_binding(&draft.witness)?;
-            let roles =
-                event_object_handle_roles(&*txn.effective_trigger(draft.key, draft.ability)?);
+            let definition = txn.effective_trigger(draft.key, draft.ability)?;
+            let roles = event_object_handle_roles(&definition);
+            let condition = choices::match_condition(&definition)?;
+            drop(definition);
+            let check = condition
+                .map(|condition| {
+                    let instance = TriggerInstance {
+                        ability: draft.ability,
+                        source: Some(draft.source.object),
+                        key: draft.key,
+                        controller: draft.controller,
+                        source_facts: Some(&draft.source),
+                        witness: &draft.witness,
+                        binding: &binding,
+                    };
+                    txn.check_trigger_condition(&condition, &instance, TriggerStage::Match)
+                })
+                .transpose()?;
+            if check.as_ref().is_some_and(|check| !check.passed) {
+                continue;
+            }
             binding.capture_handles(txn, roles)?;
             txn.enqueue_trigger(
                 (draft.ability, draft.key),
@@ -237,12 +403,12 @@ fn publish_target_drafts(
                 Some(*draft.source),
                 draft.granted_by.map(|granted_by| *granted_by),
                 None,
-                None,
+                check,
                 (
                     TriggerOccurrenceId::Target(id.clone()),
                     draft.witness,
                     binding,
-                    0,
+                    draft.repeat,
                 ),
             )?;
             // Enqueue with the announcement face, then supply any later
@@ -263,26 +429,74 @@ fn valid_target_match(
     source: ObjectId,
     controller: PlayerId,
     pattern: &EventPattern,
-    facts: Frozen<'_>,
-    actor: PlayerId,
-    is_spell: bool,
+    witness: &TriggerEventWitness,
 ) -> Result<bool, String> {
-    let EventPattern::BecomesTarget { object, by, kind } = pattern else {
+    let seated = |id: PlayerId| txn.state.rules.original_seating.contains(&id);
+    let (TriggerEventWitness::BecameTarget {
+        actor,
+        is_spell,
+        controller_at_match,
+        ..
+    }
+    | TriggerEventWitness::PlayerBecameTarget {
+        actor,
+        is_spell,
+        controller_at_match,
+        ..
+    }) = witness
+    else {
         return Ok(false);
     };
-    // A departure after targeting cannot change the controller's
-    // liveness at the event. Replay authenticates the captured liveness.
-    let target = facts.facts;
+    let (actor, is_spell) = (*actor, *is_spell);
+    if *controller_at_match != controller || !seated(actor) {
+        return Ok(false);
+    }
+    let TriggerEventWitness::BecameTarget {
+        target,
+        target_controller_live,
+        spell,
+        ..
+    } = witness
+    else {
+        let TriggerEventWitness::PlayerBecameTarget { player, .. } = witness else {
+            return Ok(false);
+        };
+        let targeting = Aim {
+            target: Err(*player),
+            spell: None,
+            is_spell,
+            actor,
+        };
+        return Ok(seated(*player) && targeting.holds(pattern, controller, &|_: &Ref| None));
+    };
     txn.validate_fact_identity(target)?;
+    if let Some(spell) = spell {
+        txn.validate_fact_identity(spell)?;
+    }
     let identity = |reference: &Ref| match reference {
         Ref::Source => Some(source),
         Ref::AttachedTo => (target.object != source).then_some(target.object),
         _ => None,
     };
-    let seated = |id: PlayerId| txn.state.rules.original_seating.contains(&id);
-    Ok(kind.matches(is_spell)
-        && facts.live
-        && seated(actor)
+    let targeting = Aim {
+        // A departure after targeting cannot change the controller's
+        // liveness at the event. Replay authenticates the captured liveness.
+        target: Ok(Frozen {
+            live: *target_controller_live,
+            ..txn.frozen_event_fact(target)
+        }),
+        spell: spell.as_deref().map(|facts| Frozen {
+            live: true,
+            ..txn.frozen_event_fact(facts)
+        }),
+        is_spell,
+        actor,
+    };
+    let asks_spell =
+        matches!(pattern, EventPattern::BecomesTarget { spell, .. } if !spell.is_empty());
+    Ok(*target_controller_live
+        && spell.is_some() == asks_spell
+        && (spell.as_ref()).is_none_or(|spell| is_spell && spell.zone == Zone::Stack)
         && seated(target.controller)
         && seated(target.default_controller)
         && target.zone == Zone::Battlefield
@@ -293,14 +507,7 @@ fn valid_target_match(
             .get(&target.object.card)
             .is_some_and(|c| c.owner == target.owner)
         && (target.object != source || controller == target.controller)
-        && player_in(by, Some(actor), controller.into())
-        && holds(
-            object,
-            Some(&facts),
-            controller.into(),
-            target.object,
-            &identity,
-        ))
+        && targeting.holds(pattern, controller, &identity))
 }
 fn validate_target_triggers(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
     if entry.target_triggers.is_empty() {
@@ -312,23 +519,38 @@ fn validate_target_triggers(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
     {
         return Err("snapshot target announcement evidence invariant".into());
     }
-    let targets = entry.targets.object_set();
+    let targets = entry.targets.entities();
     let mut seen = BTreeSet::new();
     for draft in &entry.target_triggers {
-        let TriggerEventWitness::BecameTarget {
-            target,
-            actor,
-            is_spell,
-            ..
-        } = &draft.witness
-        else {
-            return Err("snapshot missing target announcement witness".into());
+        let (target, actor, is_spell) = match &draft.witness {
+            TriggerEventWitness::BecameTarget {
+                target,
+                actor,
+                is_spell,
+                ..
+            } => {
+                let object = target.object;
+                (TargetEntity::Object { object }, actor, is_spell)
+            }
+            TriggerEventWitness::PlayerBecameTarget {
+                player,
+                actor,
+                is_spell,
+                ..
+            } => (TargetEntity::Player { player: *player }, actor, is_spell),
+            _ => return Err("snapshot missing target announcement witness".into()),
         };
         if *actor != entry.controller
             || *is_spell != entry.kind.is_spell()
             || draft.controller != draft.source.controller
-            || !targets.contains(&target.object)
-            || !seen.insert((draft.source.object, draft.key, draft.ability, target.object))
+            || !targets.contains(&target)
+            || !seen.insert((
+                draft.source.object,
+                draft.key,
+                draft.ability,
+                target,
+                draft.repeat,
+            ))
             || !txn.state.rules.original_seating.contains(&draft.controller)
             || draft.source.zone != Zone::Battlefield
             || txn
@@ -373,7 +595,7 @@ fn validate_target_triggers(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
         // The draft's handles are captured with its binding, on publication.
         let roles = event_object_handle_roles(&*txn.effective_trigger(draft.key, draft.ability)?);
         txn.validate_trigger_witness(
-            draft.source.object,
+            Some(draft.source.object),
             draft.key,
             draft.ability,
             draft.controller.into(),

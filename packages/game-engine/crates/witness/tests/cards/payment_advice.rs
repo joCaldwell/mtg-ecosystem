@@ -1363,6 +1363,7 @@ fn mana_hints_for_filter_lands_ward_and_x() {
     let ballista = &[record!("4b515bb0-f275-4400-8032-3173b799ab40")][..];
     let mutation = &[record!("2dbe8aaa-2e34-4552-8da7-cf8ecbbaa7b6")][..];
     let rats = &[record!("104095ed-55e3-408e-bf70-4fe06bb16d2f")][..];
+    let drain = &[record!("861fa80d-99e0-4332-a2b8-5aa959fd41a4")][..];
     let golem = &[record!("29b925e9-1e98-471c-9b23-e0372ac86485")][..];
     let chord = &[record!("6789a170-f2c5-4fc0-8a45-2b2361e67410")][..];
     let daze = &[record!("70486bee-6ee7-41ea-b834-8caf4699302b")][..];
@@ -1393,6 +1394,12 @@ fn mana_hints_for_filter_lands_ward_and_x() {
             rats,
             "0B Crypt Rats; 0B Swamp*2; 0B Forest*2",
             "act 0",
+            highest(2),
+        ),
+        (
+            drain,
+            "0H Consume Spirit; 0B Swamp*3; 0B Forest",
+            "chk can_cast 0=Cast Consume Spirit=-; cast 0",
             highest(2),
         ),
         // CR 702.51a: the Elves tap for mana or for convoke.

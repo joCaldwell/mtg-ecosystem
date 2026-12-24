@@ -296,7 +296,6 @@ fn commit_target_update(
     let issuer = txn.entry(frame.stack_id)?;
     let entry = txn.entry(affected)?;
     let actor = entry.controller;
-    let is_spell = entry.kind.is_spell();
     let previous = entry.target_update;
     let source_block = txn.resolving_node(frame)?.1;
     let id = TargetUpdateId {
@@ -318,7 +317,7 @@ fn commit_target_update(
         after,
         stack_limit: StackId(txn.state.rules.next_stack_id),
     };
-    let new_objects = updated_permanents(&update);
+    let added = updated_targets(&update);
     let mut result = entry.clone();
     result.targets.clone_from(&update.after);
     result.target_update = Some(id);
@@ -344,14 +343,13 @@ fn commit_target_update(
             update: Some(id),
         },
         actor,
-        is_spell,
-        new_objects,
+        added,
     )
 }
 
-fn updated_permanents(update: &TargetUpdate) -> BTreeSet<ObjectId> {
-    (update.after.object_set())
-        .difference(&update.before.targets.object_set())
+fn updated_targets(update: &TargetUpdate) -> BTreeSet<TargetEntity> {
+    (update.after.entities())
+        .difference(&update.before.targets.entities())
         .copied()
         .collect()
 }
@@ -659,7 +657,7 @@ pub(in crate::engine) fn validate_live_target_update(
 pub(in crate::engine) fn validate_target_occurrence(
     txn: &RulesTxn,
     id: &triggers::TargetOccurrenceId,
-    target: ObjectId,
+    target: TargetEntity,
     actor: PlayerId,
     is_spell: bool,
 ) -> bool {
@@ -668,19 +666,19 @@ pub(in crate::engine) fn validate_target_occurrence(
             key == receipt
                 && update.affected_ability.is_none() == is_spell
                 && update.affected_controller == actor
-                && updated_permanents(update).contains(&target)
+                && updated_targets(update).contains(&target)
         });
     }
     if let Some((_, first)) = updates_for(txn, id.targeting).next() {
         return first.affected_ability.is_none() == is_spell
             && first.affected_controller == actor
-            && first.before.targets.object_set().contains(&target);
+            && first.before.targets.entities().contains(&target);
     }
     id.targeting.0 < txn.state.rules.next_stack_id
         && txn.entry(id.targeting).map_or(true, |entry| {
             entry.controller == actor
                 && entry.kind.is_spell() == is_spell
-                && entry.targets.object_set().contains(&target)
+                && entry.targets.entities().contains(&target)
                 && txn.stack_entry_complete(entry)
         })
 }

@@ -5,9 +5,9 @@
 use super::*;
 use mtg_contracts::kir::{
     Amount, Atom, BlockingSubject, Change, Cmp, CombatAct, CombatOther, CombatRule, CombatSays,
-    Context, DelayedEvent, EventObjectRole, EventPattern, HistoryQuery, Lasting, Node,
-    ObjectDesignation, Open, PlayerExpr, Pred, Ref, Scope, SetExpr, Stat, StaticEffect, StaticRule,
-    Supertype, Take, TakeFrom, Verb, ZoneExpr,
+    Context, EventObjectRole, EventPattern, HistoryQuery, Lasting, Node, ObjectDesignation, Open,
+    PlayerExpr, Pred, Ref, Scope, SetExpr, Stat, StaticEffect, StaticRule, Supertype, Take,
+    TakeFrom, Verb, Waits, ZoneExpr,
 };
 use mtg_contracts::{BeginningStep, StaticAbility, TriggerCondition, TriggeredAbility};
 use std::sync::LazyLock;
@@ -135,26 +135,33 @@ fn build() -> (Vec<TriggeredAbility>, Vec<StaticAbility>) {
                 blocker: Pred::creatures(),
             },
             vec![Node::Delayed {
-                event: DelayedEvent::step(BeginningStep::EndOfCombat, PlayerExpr::EachPlayer, None),
+                ability: Box::new(TriggeredAbility::created(
+                    EventPattern::StepBegins {
+                        step: BeginningStep::EndOfCombat,
+                        active: PlayerExpr::EachPlayer,
+                    },
+                    program(vec![Node::Do(Verb::Sacrifice {
+                        player: PlayerExpr::EachPlayer,
+                        count: None,
+                        up_to: false,
+                        what: SetExpr::kept(0),
+                    })]),
+                )),
+                waits: Waits::next(),
                 take: vec![Take {
                     id: 0,
                     from: TakeFrom::Event {
                         role: EventObjectRole::CombatCounterpart,
                     },
                 }],
-                program: Box::new(program(vec![Node::Do(Verb::Sacrifice {
-                    player: PlayerExpr::EachPlayer,
-                    count: None,
-                    up_to: false,
-                    what: SetExpr::kept(0),
-                })])),
             }],
         ),
         trigger(
             4,
             EventPattern::DealsDamage {
                 source: bearer(you),
-                combat: true,
+                dealer: mtg_contracts::kir::DamageDealer::Permanent,
+                kind: mtg_contracts::kir::DamageKindFilter::Combat,
                 recipient: Some(PlayerExpr::EachPlayer),
                 permanent_recipient: None,
             },

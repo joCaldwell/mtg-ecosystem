@@ -500,11 +500,15 @@ impl Carriers {
                 });
             }
             // CR 603.2d: "If [event] causes a triggered ability ... to
-            // trigger" prints its cause as the static's "if".
-            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::AdditionalTriggers(x)) = node
-                && x.cause.is_some()
-            {
-                clauses.push((format!("{path}/cause"), PrintedClause::Condition));
+            // trigger" prints its cause as the static's "if", and "If a
+            // triggered ability ... triggers" the ability.
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::AdditionalTriggers(x)) = node {
+                let clause = if x.cause.is_some() {
+                    "cause"
+                } else {
+                    "abilities"
+                };
+                clauses.push((format!("{path}/{clause}"), PrintedClause::Condition));
             }
             // CR 601.3: "only during [a turn or its steps]" prints one
             // "during"; "before" and "after" print none.
@@ -704,6 +708,17 @@ impl Carriers {
                 {
                     unbounded_choices.insert(format!("{path}/count"));
                 }
+                // CR 107.3f: a cost paid "any number of times" or "up to
+                // three times" as the step resolves.
+                ast::AbilityNode::Effect(ast::Effect::PayCost(pay)) => match pay.times.as_deref() {
+                    Some(ast::EffectPayCostTimes::AnyNumber) => {
+                        unbounded_choices.insert(format!("{path}/times"));
+                    }
+                    Some(ast::EffectPayCostTimes::UpTo(_)) => {
+                        clauses.push((format!("{path}/times"), PrintedClause::Limit));
+                    }
+                    None => {}
+                },
                 // CR 107.3f: "any amount of mana" paid as the step resolves.
                 ast::AbilityNode::Cost(ast::Cost::ManaAmount(mana))
                     if matches!(&*mana.amount, ast::Amount::Chosen(chosen)
