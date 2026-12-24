@@ -85,6 +85,7 @@ pub(crate) fn bulk_artifact(
         catalog: catalog_proof.clone(),
         index: index_proof.clone(),
         provenance,
+        names: proof("[]".into()),
         catalog_digest: catalog_proof.sha256.clone(),
         outcome_counts: BTreeMap::from([(BulkStatus::LoweredValidated, index.rows.len())]),
     };

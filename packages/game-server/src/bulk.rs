@@ -6,8 +6,9 @@ use mtg_contracts::{
     Catalog, Color, Sha256Sink, SourceProvenance,
     bulk_catalog::{
         ARCHIVE_MAX_RECORDS, BulkArtifact, BulkManifest, MANIFEST_MAX_BYTES, ProvenanceText,
-        read_bulk_file,
+        read_bulk_file, read_card_names,
     },
+    card_names::CardNames,
     strict_read,
 };
 use mtg_core::{DeckEntry, DeckRole, Decklist, DynamicDeckEntry, inspect_dynamic_deck};
@@ -42,6 +43,11 @@ pub fn manifest_sha256(directory: &Path) -> Result<String, String> {
 /// Loads the catalog whose manifest digest is `pin`, when given.
 pub fn load(directory: &Path, pin: Option<&str>) -> Result<BulkArtifact, String> {
     BulkArtifact::load(directory, pin, crate::ENGINE_BUILD.id)
+}
+
+/// Every card name a player may choose, from the shipped catalog.
+pub fn card_names() -> Result<CardNames, String> {
+    read_card_names(&directory()?, crate::ENGINE_BUILD.id).map(CardNames::new)
 }
 
 /// Each deck passes the dynamic inspection: every card executes, and the deck

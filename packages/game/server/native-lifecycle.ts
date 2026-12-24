@@ -467,7 +467,7 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
  * seat's own host-side answers. */
 export function nativeRouteAllowed(method: string, tail: string): boolean {
   return method === "GET" ? /^(manifest|resume|presentation|events|commands\/[a-f0-9]{32})$/.test(tail)
-    : method === "POST" && /^(commands|commands\/[a-f0-9]{32}\/cancel|payment-advice|draft-check|autopilot)$/.test(tail);
+    : method === "POST" && /^(commands|commands\/[a-f0-9]{32}\/cancel|payment-advice|draft-check|card-names|autopilot)$/.test(tail);
 }
 
 /** All existing admission pins plus two explicit host-private lifecycle settings.

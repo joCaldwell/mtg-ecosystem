@@ -4006,6 +4006,148 @@
       ],
       "type": "string"
     },
+    "CardNameFilter": {
+      "additionalProperties": false,
+      "description": "CR 201.4a: the characteristics the chosen name's card must have.",
+      "properties": {
+        "card_type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CardTypeName"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "\"a creature card name\"."
+        },
+        "not_basic_land": {
+          "description": "\"other than a basic land card name\".",
+          "type": "boolean"
+        },
+        "without": {
+          "description": "\"a noncreature, nonland card name\".",
+          "items": {
+            "$ref": "#/$defs/CardTypeName"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "CardNameMatch": {
+      "additionalProperties": false,
+      "properties": {
+        "image_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "image_url"
+      ],
+      "type": "object"
+    },
+    "CardNameMatches": {
+      "additionalProperties": false,
+      "properties": {
+        "misfit": {
+          "description": "When none fits: the first name that has the text and why it doesn't\nfit, such as \"Command Tower is a land\".",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "names": {
+          "description": "Names that begin with the text, then names that hold it.",
+          "items": {
+            "$ref": "#/$defs/CardNameMatch"
+          },
+          "type": "array"
+        },
+        "total": {
+          "description": "The names that fit, also those past the end of `names`.",
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "total",
+        "names"
+      ],
+      "type": "object"
+    },
+    "CardNamesRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "filter": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/CardNameFilter"
+            }
+          ],
+          "default": {}
+        },
+        "protocol_version": {
+          "format": "uint32",
+          "maximum": 2,
+          "minimum": 2,
+          "type": "integer"
+        },
+        "text": {
+          "description": "Any part of a name, as typed.",
+          "maxLength": 256,
+          "type": "string"
+        }
+      },
+      "required": [
+        "protocol_version",
+        "text"
+      ],
+      "type": "object"
+    },
+    "CardNamesResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "found": {
+          "$ref": "#/$defs/CardNameMatches"
+        },
+        "protocol_version": {
+          "format": "uint32",
+          "maximum": 2,
+          "minimum": 2,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "protocol_version",
+        "found"
+      ],
+      "type": "object"
+    },
+    "CardTypeName": {
+      "description": "CR 205.2a: the card types a Commander object can have, including those\nno admitted object has (battle cards are rejected at\nadmission, so naming one matches nothing).",
+      "enum": [
+        "artifact",
+        "battle",
+        "creature",
+        "enchantment",
+        "instant",
+        "kindred",
+        "land",
+        "planeswalker",
+        "sorcery"
+      ],
+      "type": "string"
+    },
     "ChoiceAsk": {
       "description": "What a permanent's controller chose as it entered, with every legal\nanswer. A game offers the same ones when it enters.",
       "oneOf": [
@@ -17564,6 +17706,12 @@
     "autopilot_request": {
       "$ref": "#/$defs/AutopilotRequest"
     },
+    "card_names": {
+      "$ref": "#/$defs/CardNamesResponse"
+    },
+    "card_names_request": {
+      "$ref": "#/$defs/CardNamesRequest"
+    },
     "client_config": {
       "$ref": "#/$defs/ClientConfig"
     },
@@ -17631,6 +17779,12 @@
       "operation": "get_payment_advice",
       "path": "/v1/matches/{match_id}/payment-advice",
       "response_schema": "payment_advice"
+    },
+    {
+      "method": "POST",
+      "operation": "find_card_names",
+      "path": "/v1/matches/{match_id}/card-names",
+      "response_schema": "card_names"
     },
     {
       "method": "POST",

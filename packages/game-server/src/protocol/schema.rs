@@ -1,10 +1,10 @@
 //! Draft-07 protocol schema assembly, JS safe-integer bounds, and command validation.
 use super::{
-    AutopilotRequest, AutopilotResult, BoardAnswer, ClientConfig, CommandEnvelope,
-    CommandExecution, DraftCheckRequest, DraftCheckResponse, JS_MAX_SAFE_INTEGER,
-    MAX_COMMAND_BYTES, MAX_RESUME_BYTES, PROTOCOL_VERSION, PaymentAdviceRequest,
-    PaymentAdviceResponse, PresentationDescriptor, PublicManifest, ROUTES, SeatBootstrap,
-    SeatResume, StreamPage, SubmissionResult,
+    AutopilotRequest, AutopilotResult, BoardAnswer, CardNamesRequest, CardNamesResponse,
+    ClientConfig, CommandEnvelope, CommandExecution, DraftCheckRequest, DraftCheckResponse,
+    JS_MAX_SAFE_INTEGER, MAX_COMMAND_BYTES, MAX_RESUME_BYTES, PROTOCOL_VERSION,
+    PaymentAdviceRequest, PaymentAdviceResponse, PresentationDescriptor, PublicManifest, ROUTES,
+    SeatBootstrap, SeatResume, StreamPage, SubmissionResult,
 };
 use schemars::{JsonSchema, Schema, generate::SchemaSettings};
 use serde::Serialize;
@@ -31,6 +31,7 @@ const TYPES_ONLY: [&str; 3] = ["board_answer", "board_start", "board_refusal"];
 struct InboundRoots {
     autopilot_request: AutopilotRequest,
     board_start: mtg_core::BoardStart,
+    card_names_request: CardNamesRequest,
     command: CommandEnvelope,
     draft_check_request: DraftCheckRequest,
     payment_advice_request: PaymentAdviceRequest,
@@ -43,6 +44,7 @@ struct OutboundRoots {
     autopilot: AutopilotResult,
     board_answer: BoardAnswer,
     board_refusal: mtg_core::BoardRefusal,
+    card_names: CardNamesResponse,
     client_config: ClientConfig,
     draft_check: DraftCheckResponse,
     execution: CommandExecution,

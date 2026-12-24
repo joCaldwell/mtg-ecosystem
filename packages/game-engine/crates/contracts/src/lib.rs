@@ -13,6 +13,7 @@ pub mod bulk_catalog;
 mod canonical;
 mod capability;
 mod card_layout;
+pub mod card_names;
 mod cast_option;
 pub mod cast_subtype;
 mod catalog;

@@ -1,7 +1,8 @@
 //! Pinned offline bulk catalog format. Validation uses typed values and byte proofs.
 use crate::{
     CURRENT_IR_VERSION, Catalog, Color, Definition, JsonByteProof, RULES_EDITION, RULES_SHA256,
-    Sha256Sink, SourceProvenance, accepted_archives, strict_read, strict_read_seekable_verified,
+    Sha256Sink, SourceProvenance, accepted_archives, card_names::CardNameRow, strict_read,
+    strict_read_seekable_verified,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -21,6 +22,7 @@ pub const MANIFEST_MAX_BYTES: u64 = 64 * 1024;
 pub const CATALOG_MAX_BYTES: u64 = 128 * 1024 * 1024;
 pub const PROVENANCE_MAX_BYTES: u64 = 256 * 1024 * 1024;
 pub const INDEX_MAX_BYTES: u64 = 32 * 1024 * 1024;
+pub const NAMES_MAX_BYTES: u64 = 16 * 1024 * 1024;
 pub const REASON_MAX_BYTES: usize = 256;
 
 pub fn is_sha256(value: &str) -> bool {
@@ -509,6 +511,8 @@ pub struct BulkManifest {
     pub index: JsonByteProof,
     /// The `provenance.json` sidecar: the catalog's source text.
     pub provenance: JsonByteProof,
+    /// `names.json`: every card name a player may choose (CR 201.4).
+    pub names: JsonByteProof,
     pub catalog_digest: String,
     pub outcome_counts: BTreeMap<BulkStatus, usize>,
 }
@@ -534,9 +538,11 @@ impl BulkManifest {
         if !(1..=CATALOG_MAX_BYTES).contains(&self.catalog.bytes)
             || !(1..=INDEX_MAX_BYTES).contains(&self.index.bytes)
             || !(1..=PROVENANCE_MAX_BYTES).contains(&self.provenance.bytes)
+            || !(1..=NAMES_MAX_BYTES).contains(&self.names.bytes)
             || !is_sha256(&self.catalog.sha256)
             || !is_sha256(&self.index.sha256)
             || !is_sha256(&self.provenance.sha256)
+            || !is_sha256(&self.names.sha256)
             || self.catalog.sha256 != self.catalog_digest
         {
             return Err("bulk payload proof is invalid".into());
@@ -626,6 +632,18 @@ impl BulkArtifact {
     pub fn lookup(&self, id: &str) -> Option<&BulkIndexRow> {
         self.index.lookup(id)
     }
+}
+
+/// The pinned `names.json` in `directory`, without its catalog.
+pub fn read_card_names(directory: &Path, producer: &str) -> Result<Vec<CardNameRow>, String> {
+    let (manifest, _): (BulkManifest, _) =
+        read_bulk_file(&directory.join("manifest.json"), MANIFEST_MAX_BYTES)?;
+    manifest.validate(producer)?;
+    let (names, proof) = read_bulk_file(&directory.join("names.json"), manifest.names.bytes)?;
+    if proof != manifest.names {
+        return Err("bulk card names byte proof mismatch".into());
+    }
+    Ok(names)
 }
 
 /// One regular bulk file, strictly decoded with its byte proof.

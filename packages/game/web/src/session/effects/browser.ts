@@ -225,6 +225,8 @@ function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requ
             }
           }
         },
+        cardNames: async (request, readSignal) => (await bounded(readSignal, deadline =>
+          sdk.cardNames({ ...request, protocol_version: PROTOCOL_VERSION }, { signal: deadline }))).found,
         paymentAdvice: ({ revision, token, staged, reserve }, readSignal) => bounded(readSignal, deadline =>
           sdk.paymentAdvice({ protocol_version: PROTOCOL_VERSION, expected_revision: revision, token,
             ...(staged.length && { staged: [...staged] }), ...(reserve && { reserve: [...reserve] }) }, { signal: deadline })),

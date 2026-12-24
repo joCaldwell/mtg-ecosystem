@@ -1,12 +1,12 @@
 import type {
   AutopilotRequest, AutopilotResult, CommandEnvelope, CommandExecution,
-  DraftCheckRequest, DraftCheckResponse, PaymentAdviceRequest, PaymentAdviceResponse,
+  CardNamesRequest, CardNamesResponse, DraftCheckRequest, DraftCheckResponse, PaymentAdviceRequest, PaymentAdviceResponse,
   PublicManifest, SeatResume, StreamPage, SubmissionResult,
 } from '../generated/protocol-types.js';
 import type { SeatBootstrap } from '../generated/bootstrap.js';
 import { commandValidator, streamValidator, submissionValidator, executionValidator,
   manifestValidator, commandIdValidator, counterValidator, resumeValidator, bootstrapValidator,
-  draft_check_requestValidator, draft_checkValidator, payment_advice_requestValidator, payment_adviceValidator, autopilot_requestValidator, autopilotValidator } from '../generated/validators.js';
+  card_names_requestValidator, card_namesValidator, draft_check_requestValidator, draft_checkValidator, payment_advice_requestValidator, payment_adviceValidator, autopilot_requestValidator, autopilotValidator } from '../generated/validators.js';
 import { PROTOCOL_VERSION } from '../generated/protocol.ts';
 export { PROTOCOL_VERSION, PROTOCOL_SCHEMA_SHA256 } from '../generated/protocol.ts';
 export class ProtocolError extends Error {
@@ -34,6 +34,14 @@ export function resume(value: unknown): SeatResume {
   exactNumbers(value);
   if (!resumeValidator(value) || value.protocol_version !== PROTOCOL_VERSION) throw new ProtocolError('Invalid seat resume');
   if (value.state.status === 'available' && value.state.observation.view.viewer !== value.viewer) throw new ProtocolError('Resume observation has a different viewer');
+  return value;
+}
+export function cardNamesRequest(value: unknown): CardNamesRequest {
+  if (!card_names_requestValidator(value)) throw new ProtocolError('Invalid card name request');
+  return value;
+}
+export function cardNamesResponse(value: unknown): CardNamesResponse {
+  if (!card_namesValidator(value)) throw new ProtocolError('Invalid card name response');
   return value;
 }
 export function draftCheckRequest(value: unknown): DraftCheckRequest {
