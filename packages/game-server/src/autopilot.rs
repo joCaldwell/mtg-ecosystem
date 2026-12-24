@@ -159,7 +159,12 @@ impl Autopilot {
             return None;
         }
         if let Some(answer) = announce(self.stops.as_ref()?, decision) {
-            return Some((answer, Some(logged(observation, PilotWhy::Announce))));
+            let Some(ManaHint::CostOutcomes { short, .. }) = &decision.mana_hint else {
+                return None;
+            };
+            let only = short.len() + 1 == decision.candidates.len();
+            let why = PilotWhy::Announce { only };
+            return Some((answer, Some(logged(observation, why))));
         }
         let why = match self.judge(observation, decision)? {
             Verdict::Pass { why, floating } if asked || !floating => why,
@@ -903,10 +908,13 @@ fn candidate_key(candidate: &Candidate<Viewer>, view: &PermittedView) -> Option<
     (!oracle.is_empty()).then_some(key)
 }
 
-/// CR 601.2b: outside Full control, announce the one cost outcome core
-/// leaves payable; it pays no life and the next decision offers Back.
+/// CR 601.2b: outside Full control, announce the cost outcome core names; it
+/// pays no life and the next decision offers Back.
 fn announce(stops: &PassStops, decision: &Decision<Viewer>) -> Option<Answer> {
-    let Some(ManaHint::CostOutcomes { only: Some(i), .. }) = &decision.mana_hint else {
+    let Some(ManaHint::CostOutcomes {
+        announce: Some(i), ..
+    }) = &decision.mana_hint
+    else {
         return None;
     };
     (!stops.full && matches!(decision.reason, Reason::ManaCostChoices)).then(|| Answer::Pick {

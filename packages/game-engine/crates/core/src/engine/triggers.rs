@@ -198,6 +198,16 @@ pub struct TriggerPlacement {
     before: u64,
     order: Vec<TriggerId>,
 }
+impl TriggerPlacement {
+    /// The triggers equal to `entry`'s that are still to be put on the stack.
+    pub(in crate::engine) fn equal_waiting(&self, txn: &RulesTxn, entry: &StackInstance) -> usize {
+        (txn.state.rules.pending_triggers.iter())
+            .filter(|t| t.id.0 < self.before && t.controller == entry.controller)
+            .filter(|t| t.source_key == entry.source_key)
+            .filter(|t| matches!(&entry.kind, StackKind::Triggered { ability, .. } if *ability == t.ability))
+            .count()
+    }
+}
 /// Batch occurrences and completed casts have independent identity domains.
 /// The untagged batch alternative preserves the existing {batch,path} bytes;
 /// cast IDs name the real SpellCast event, not an invented event-group slot.

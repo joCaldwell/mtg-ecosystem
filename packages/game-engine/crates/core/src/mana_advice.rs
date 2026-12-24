@@ -272,7 +272,7 @@ fn output_symbols<'s>(source: &'s Source<'_>, color: &'s Option<Color>) -> &'s [
 }
 
 impl Source<'_> {
-    /// It is sacrificed, loses counters, or costs life or damage.
+    /// It is sacrificed, loses counters or its only use, or costs life or damage.
     fn costly(&self) -> bool {
         self.sacrifices || self.removes_counters || self.harm
     }

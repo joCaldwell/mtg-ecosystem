@@ -73,7 +73,7 @@ function passEntry(pass: PilotPass, index: number, names: PassNames): PassEntry 
     return { ...base, name, sub: yieldLabel(held).replace(/^Passing until/, 'Until') };
   }
   if (why.kind === 'own') return { ...base, name, sub: 'Yours' };
-  if (why.kind === 'announce') return { ...base, name, sub: 'Only payable cost' };
+  if (why.kind === 'announce') return { ...base, name, sub: why.only ? 'Only payable cost' : 'Any colors will do' };
   const sub = why.kind === 'step' ? 'No stop' : why.kind === 'idle' ? 'Nothing to play' : 'No attack on you';
   return { ...base, name, sub, ...(why.kind === 'step' ? { stop: { side: pass.own ? 'own' : 'others', step: pass.step as StopStep } } : {}) };
 }

@@ -761,7 +761,10 @@ fn optional_words(
             no: "Skip draw",
             several: false,
         }),
-        _ => step_words(node),
+        _ => step_words(node).map(|words| StepWords {
+            prompt: drawn_now(txn, task, node, &words.prompt).unwrap_or(words.prompt),
+            ..words
+        }),
     };
     let decline = task.on_decline(txn);
     let several = words.as_ref().is_some_and(|words| words.several);
@@ -779,6 +782,23 @@ fn optional_words(
     }
     .or_else(|| words.as_ref().map(|words| words.no.to_owned()));
     (words.map(|words| (words.prompt, words.yes)), no)
+}
+
+/// CR 608.2h: the draw `prompt` asks for with the number its text works out.
+fn drawn_now(txn: &RulesTxn, task: &kir::Task, node: &Node, prompt: &str) -> Option<String> {
+    let Some(Verb::Draw { amount, .. }) = optional_step(node)?.verb() else {
+        return None;
+    };
+    let mtg_contracts::kir::Resolved::Present(count) = txn.evaluated_amount(task, amount).ok()?
+    else {
+        return None;
+    };
+    (prompt == "Draw cards?").then(|| {
+        format!(
+            "Draw {}?",
+            nouns::Noun::plain("card").counted(count.to_u32(), false)
+        )
+    })
 }
 
 fn optional_step(node: &Node) -> Option<&Node> {

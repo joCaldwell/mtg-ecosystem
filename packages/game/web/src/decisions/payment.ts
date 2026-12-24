@@ -349,6 +349,10 @@ function effectText(e: ManaEffect, name: string): string {
     case 'damage': return e.amount ? `${e.amount} damage` : 'damage';
     case 'life': return e.amount ? `${e.amount} life` : 'life';
     case 'sacrifice': return e.source ? `sacrifice ${name}` : 'sacrifice';
+    case 'exile': return e.source ? `exile ${name}` : 'exile';
+    case 'return_to_hand': return `return ${e.source ? name : 'another'} to hand`;
+    case 'discard': return 'discard';
+    case 'last_use': return `the only use of ${name}`;
     case 'tap_other': return 'tap another';
     case 'remove_counters': return 'remove counters';
     case 'energy': return `${e.amount} energy`;
@@ -379,9 +383,9 @@ export const canPayWith = (productions: readonly Production[]) =>
 export function planEffects(plan: readonly Production[]): string[] {
   const totals = new Map<string, bigint>(), gone = new Map<string, number>();
   const said = plan.flatMap((p) => p.ability.effects?.length ? p.ability.effects.flatMap((e) => {
-    if (e.effect === 'sacrifice') {
+    if (e.effect === 'sacrifice' || e.effect === 'exile' || e.effect === 'return_to_hand') {
       // A source that goes counts under its name, anything else it takes as one count.
-      const key = e.source ? p.name : '', n = gone.get(key) ?? 0;
+      const key = `${e.effect}:${e.source ? p.name : ''}`, n = gone.get(key) ?? 0;
       gone.set(key, n + 1);
       return n ? [] : [() => `${effectText(e, p.name)}${gone.get(key)! > 1 ? ` ×${gone.get(key)}` : ''}`];
     }

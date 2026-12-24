@@ -60,6 +60,15 @@ impl Bound {
         self.0[set_of(&[color])] > 0
     }
 
+    /// What is left of the scarcest of `symbols` once they are paid.
+    pub(in crate::engine) fn spare(&self, symbols: &[Color]) -> usize {
+        let left = |color: &Color| {
+            let asked = symbols.iter().filter(|other| *other == color).count();
+            self.0[set_of(&[*color])].saturating_sub(asked)
+        };
+        symbols.iter().map(left).min().unwrap_or_default()
+    }
+
     /// Exactly `symbols`, `n` times over.
     fn fixed(symbols: &[Color], n: usize) -> Option<Self> {
         let mut bound = Self::default();

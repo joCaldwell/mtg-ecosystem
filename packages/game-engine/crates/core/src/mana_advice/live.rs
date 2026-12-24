@@ -772,8 +772,14 @@ pub fn starves_taps(
         .collect::<Option<Vec<_>>>()?;
     let any = |effect| (picked.iter()).any(|(_, option)| option.effects.contains(&effect));
     let (counters, mut taps) = (any(ManaEffect::RemoveCounters), vec![]);
+    let unplanned = [
+        ManaEffect::Other,
+        ManaEffect::Exile { source: true },
+        ManaEffect::ReturnToHand { source: true },
+    ];
+    let unplanned = unplanned.into_iter().any(any);
     let limit = entry_limit(catalog, view, &objects, entry, counters, &mut taps, work)?;
-    if limit == Limit::Refuse || taps.is_empty() || picked.is_empty() || any(ManaEffect::Other) {
+    if limit == Limit::Refuse || taps.is_empty() || picked.is_empty() || unplanned {
         return None;
     }
     let taps_for_mana = ManaTaps::read(catalog, view, &offers, work)?;
@@ -787,7 +793,7 @@ pub fn starves_taps(
     )?;
     let (mut gone, mut may_fit) = (BTreeSet::new(), BTreeSet::new());
     for (object, option) in picked {
-        if sacrifices_itself(option) || option.taps {
+        if gives_itself_up(option) || option.taps {
             gone.insert(&object.handle);
         }
     }
@@ -908,7 +914,7 @@ fn plan(
         } else {
             used[index] = true;
         }
-        if effects.contains(&ManaEffect::Sacrifice { source: true }) {
+        if effects.iter().any(ManaEffect::takes_source) {
             departed.insert(index);
         }
         counters_removed |= effects.contains(&ManaEffect::RemoveCounters);
@@ -2114,7 +2120,9 @@ fn source<'a>(
         let mut energy = Quantity::zero();
         for effect in &offered.effects {
             match effect {
-                ManaEffect::Damage { .. } | ManaEffect::Life { .. } => harm = true,
+                ManaEffect::Damage { .. } | ManaEffect::Life { .. } | ManaEffect::LastUse => {
+                    harm = true;
+                }
                 ManaEffect::Energy { amount } => {
                     harm = true;
                     energy.add(amount);
@@ -2123,6 +2131,9 @@ fn source<'a>(
                 ManaEffect::Step { .. } => {}
                 ManaEffect::RemoveCounters if spends.counters => removes_counters = true,
                 ManaEffect::Sacrifice { source: false }
+                | ManaEffect::Exile { .. }
+                | ManaEffect::ReturnToHand { .. }
+                | ManaEffect::Discard
                 | ManaEffect::TapOther
                 | ManaEffect::RemoveCounters
                 | ManaEffect::Other => continue 'options,
@@ -2261,25 +2272,24 @@ fn may_be(option: &ManaOption, ability: &ManaAbility) -> bool {
         }
 }
 
-fn sacrifices_itself(option: &ManaOption) -> bool {
-    (option.effects).contains(&ManaEffect::Sacrifice { source: true })
+fn gives_itself_up(option: &ManaOption) -> bool {
+    option.effects.iter().any(ManaEffect::takes_source)
 }
 
 /// Whether this effect is neither the source's departure nor counters or energy
 /// that run out.
 fn costs_no_object(effect: &ManaEffect) -> bool {
-    !matches!(
-        effect,
-        ManaEffect::Sacrifice { source: true }
-            | ManaEffect::RemoveCounters
-            | ManaEffect::Energy { .. }
-    )
+    !effect.takes_source()
+        && !matches!(
+            effect,
+            ManaEffect::RemoveCounters | ManaEffect::Energy { .. }
+        )
 }
 
 /// Whether `option` surely taps its source, which stays, for mana anything
 /// may spend.
 fn certain(option: &ManaOption) -> bool {
-    option.taps && !option.restricted && !sacrifices_itself(option)
+    option.taps && !option.restricted && !gives_itself_up(option)
 }
 
 struct TapTrigger<'a> {
@@ -2298,7 +2308,7 @@ impl<'a> ManaTaps<'a> {
         work: &mut Work,
     ) -> Option<Self> {
         let departing = (offers.iter())
-            .filter(|(_, _, offer)| offer.options.iter().any(sacrifices_itself))
+            .filter(|(_, _, offer)| offer.options.iter().any(gives_itself_up))
             .map(|(_, object, _)| *object)
             .collect();
         let mut taps = Self {

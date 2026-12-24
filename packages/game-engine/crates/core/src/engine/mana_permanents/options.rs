@@ -64,6 +64,17 @@ impl RulesTxn {
         mana_option(self, player, source, identity, paying)
     }
 
+    /// Whether the mana ability `identity` of `source` adds no mana now.
+    #[inline]
+    pub(in crate::engine) fn adds_no_mana(
+        &self,
+        player: PlayerId,
+        source: ObjectId,
+        identity: &ManaAbilityIdentity<ObjectId, crate::EffectKey>,
+    ) -> Result<bool, String> {
+        adds_no_mana(self, player, source, identity)
+    }
+
     /// The mana each choice adds, in the order its question lists them; none
     /// when they are too many or too large to list.
     #[inline]
@@ -155,6 +166,7 @@ fn mana_option(
                 marks: from.iter().collect(),
                 outputs,
                 restricted: false,
+                rule: String::new(),
                 eligible: false,
                 cost: None,
                 hybrid: vec![],
@@ -183,9 +195,35 @@ fn mana_option(
     let chosen = costs.chosen().map(|cost| cost.action);
     match chosen {
         Some(ChosenCostAction::Tap) => effects.push(ManaEffect::TapOther),
-        // Each other action gives up a permanent or card the seat chooses.
-        Some(_) => effects.push(ManaEffect::Sacrifice { source: false }),
+        Some(ChosenCostAction::Sacrifice) => effects.push(ManaEffect::Sacrifice { source: false }),
+        Some(ChosenCostAction::Exile { .. }) => effects.push(ManaEffect::Exile { source: false }),
+        Some(ChosenCostAction::ReturnToHand) => {
+            effects.push(ManaEffect::ReturnToHand { source: false });
+        }
+        Some(ChosenCostAction::Discard) => effects.push(ManaEffect::Discard),
+        Some(ChosenCostAction::Reveal) => effects.push(ManaEffect::Other),
         None => {}
+    }
+    for term in &costs.0 {
+        let CostTerm::Object {
+            cost: ObjectCost::Source { action },
+        } = term
+        else {
+            continue;
+        };
+        match action {
+            ChosenCostAction::Sacrifice => {}
+            ChosenCostAction::Exile { .. } => effects.push(ManaEffect::Exile { source: true }),
+            ChosenCostAction::ReturnToHand => {
+                effects.push(ManaEffect::ReturnToHand { source: true });
+            }
+            ChosenCostAction::Discard | ChosenCostAction::Reveal | ChosenCostAction::Tap => {
+                effects.push(ManaEffect::Other);
+            }
+        }
+    }
+    if matches!(ability.limit, Some(Limit::Once {})) {
+        effects.push(ManaEffect::LastUse);
     }
     // A cost beyond tapping, mana, hybrid mana, life, energy, sacrifice and a fixed
     // number of the source's counters is a further choice or resource. Each
@@ -204,15 +242,10 @@ fn mana_option(
         CostTerm::PlaceCounters { .. }
         | CostTerm::RemoveChosenCounters { .. }
         | CostTerm::Loyalty { .. } => true,
-        CostTerm::Object {
-            cost: ObjectCost::Source { action },
-        } => *action != ChosenCostAction::Sacrifice,
         CostTerm::Mana { .. }
         | CostTerm::TapSource
         | CostTerm::PayLife { .. }
-        | CostTerm::Object {
-            cost: ObjectCost::Chosen(_),
-        } => false,
+        | CostTerm::Object { .. } => false,
     }) {
         effects.push(ManaEffect::Other);
     }
@@ -244,6 +277,12 @@ fn mana_option(
         marks: from.iter().collect(),
         outputs,
         restricted: ability.spend_restriction.is_some(),
+        rule: match &ability.spend_restriction {
+            Some(rule) => {
+                effects::display::mana_rule_label(&bound_spend_rule(txn, source, rule)?, player)
+            }
+            None => String::new(),
+        },
         eligible,
         cost: txn.mana_ability_quote(player, source, &ability)?,
         hybrid: ability.hybrid_mana.clone(),
@@ -266,6 +305,22 @@ fn mana_option(
         effects,
     })
 }
+fn adds_no_mana(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    identity: &ManaAbilityIdentity<ObjectId, crate::EffectKey>,
+) -> Result<bool, String> {
+    let slot = match *identity {
+        ManaAbilityIdentity::Intrinsic { .. } => return Ok(false),
+        ManaAbilityIdentity::Printed { index } => ManaSlot::Printed(index),
+        ManaAbilityIdentity::Granted { grant } => ManaSlot::Granted(grant),
+    };
+    let ability = txn.mana_ability_at(source, slot)?;
+    let outputs = txn.mana_outputs(player, source, &ability)?;
+    Ok(matches!(outputs.as_slice(), [only] if only.is_empty()))
+}
+
 /// CR 602.2h, 608.2c: whether a step's condition on its source's counters holds
 /// once the ability's cost has removed some. `None` for any other condition,
 /// and when the count isn't known yet.

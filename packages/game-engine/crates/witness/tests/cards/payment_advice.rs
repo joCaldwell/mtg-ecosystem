@@ -1938,10 +1938,10 @@ fn the_only_payable_hybrid_outcome_is_named_for_either_cast() {
         let mut g = setup(&cards, &format!("any; {zone} Memory Plunder; {board}"));
         exec(&mut g, steps);
         let d = read(&mut g, 0).decision.unwrap();
-        let Some(ManaHint::CostOutcomes { short, only }) = &d.mana_hint else {
+        let Some(ManaHint::CostOutcomes { short, announce }) = &d.mana_hint else {
             panic!("{zone}: {:?}", d.mana_hint)
         };
-        let only = only.expect("one outcome left");
+        let only = announce.expect("one outcome left");
         assert_eq!((short.len(), short.contains(&only)), (4, false), "{zone}");
         assert_recoverable((&g).into());
         exec(&mut g, "hyb B,B,B,B; t 5; pay 1..=4");
@@ -1962,8 +1962,8 @@ fn life_a_mana_ability_opens_is_not_marked_short() {
     );
     exec(&mut g, "cast 0");
     let hint = read(&mut g, 0).decision.unwrap().mana_hint;
-    let (short, only) = (vec![], None);
-    assert!(hint.is_none_or(|hint| hint == ManaHint::CostOutcomes { short, only }));
+    let (short, announce) = (vec![], None);
+    assert!(hint.is_none_or(|hint| hint == ManaHint::CostOutcomes { short, announce }));
     exec(
         &mut g,
         "hyb life; mana 2.1; pickc 1; pay -; settle; chk zone 0=B; chk life 0=38",
