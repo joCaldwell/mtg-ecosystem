@@ -641,7 +641,7 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 .slot[data-tone='4'] { --game-seat: var(--game-seat-4); }
 .slot[data-tone='5'] { --game-seat: var(--game-seat-5); }
 /* Its ring yields to a selection, target or choice ring; the label keeps the seat. */
-:where(.slot[data-attacking]) > .card { --game-ring: var(--game-seat); --game-face-edge: transparent; }
+:where(.slot:is([data-attacking], [data-side])) > .card { --game-ring: var(--game-seat); --game-face-edge: transparent; }
 .attack {
   padding: .125rem .375rem;
   border: 1.5px solid var(--game-seat);

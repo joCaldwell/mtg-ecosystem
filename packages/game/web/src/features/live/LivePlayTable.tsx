@@ -26,7 +26,7 @@ import { useBoardFocus, useDecisionBoard } from './board-focus.ts';
 import { LIVE_HOTKEYS, REPLAY_HOTKEYS } from './live-hotkeys.ts';
 import { LiveBar, type LiveBack } from './LiveBar.tsx';
 import { useLiveDecisionBand } from './LiveDecisionBand.tsx';
-import { clickable, handByName, MOVES, NO_CARDS, NO_RULES, partnerBoard, sourceName, tableCards, withHandOrder, type BrowseState, type DraftState, type DraftStep, type LiveBeats, type Move, type TableRules } from './live-table-model.ts';
+import { clickable, foesOf, handByName, MOVES, NO_CARDS, NO_RULES, partnerBoard, sharedBoard, sourceName, tableCards, withHandOrder, type BrowseState, type DraftState, type DraftStep, type LiveBeats, type Move, type TableRules } from './live-table-model.ts';
 import { useStackDecision } from './StackDecision.tsx';
 import { useLiveAdapter } from './use-live-adapter.ts';
 import { useLiveAutopilot } from './use-live-autopilot.ts';
@@ -193,6 +193,8 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
     }
     return board;
   }, [model]);
+  const foes = useMemo(() => foesOf(view, cards), [view, cards]);
+  const boardOf = (ids: readonly (string | null | undefined)[]) => sharedBoard(ids, opponentCards, foes, focus);
   const chipNames = useMemo(() => new Map([[model.player.id ?? own, model.player.name], ...(model.opponents ?? []).map((seat) => [seat.id, seat.name] as const)]),
     [model.player, model.opponents, own]);
   const seatName = (player: number) => player === view.viewer ? 'You'
@@ -436,7 +438,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
 
   const form = useLiveForm({
     asked, labels, explanation, current, identity, pick, pairing, attacking, binding,
-    checkDraft, cardAt, opponentCards, chipNames, payment, respond,
+    checkDraft, cardAt, boardOf, chipNames, payment, respond,
     onSplitAttack: (ids, seat) => {
       const next = declaring && asked ? dropTablePairs(asked, declaring, state.picks, ids, seat) : null;
       if (next) draftStep({ picks: next, armed: null });
@@ -446,14 +448,13 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
 
   // A pick whose every candidate sits on one other seat's board shows that board;
   // the table comes back to the viewer's own board when the decision moves on.
-  const pickBoards = current && pick && asked?.reason.reason !== 'priority'
-    ? new Set(pick.options.map((option) => (option.handle ? opponentCards.get(option.handle) : undefined) ?? null)) : null;
-  const pickBoard = pickBoards?.size === 1 ? [...pickBoards][0] : null;
-  // A payment, or a pick among the viewer's own permanents, shows the viewer's board.
+  const picking = !!current && !!pick && asked?.reason.reason !== 'priority';
+  const pickBoard = picking ? boardOf(pick!.options.map((option) => option.handle)) ?? null : null;
+  // A payment, or a pick among the viewer's own permanents or those in its front row, shows the viewer's board.
   const ownField = useMemo(() => new Set(view.objects.flatMap((o) => o.zone.zone === 'battlefield' && o.controller === view.viewer ? [o.handle] : [])), [view]);
-  const handles = pickBoards ? pick!.options.flatMap((o) => o.handle ? [o.handle] : []) : [];
+  const handles = picking ? pick!.options.flatMap((o) => o.handle ? [o.handle] : []) : [];
   const boardPick = handles.some((handle) => ownField.has(handle) || opponentCards.has(handle));
-  const ownBoard = !model.player.out && (!!payment.payment || current && asked?.shape.shape === 'pay' || handles.length > 0 && handles.every((handle) => ownField.has(handle)));
+  const ownBoard = !model.player.out && (!!payment.payment || current && asked?.shape.shape === 'pay' || handles.length > 0 && !pickBoard && [ownField, foes].some((all) => handles.every((handle) => all.has(handle))));
   const partner = partnerBoard(pairing, state.armed, opponentCards);
   useDecisionBoard(identity, form.splitBoard, pickBoard, partner, state.past.length, shownSince, ownBoard, catching || inFlight, !current && request?.player !== view.viewer, boardFocus);
 

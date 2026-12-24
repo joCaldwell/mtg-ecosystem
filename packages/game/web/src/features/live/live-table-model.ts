@@ -210,11 +210,11 @@ export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: D
 
 /** The table with each creature whose fight has its other end on a board not in
  * `shown`, where no line can go, naming it on its mark. The front row
- * (withFront) is on the viewer's board while that shows. */
+ * (withFront) is on the viewer's board, and its lines are there until damage. */
 export function withAway(model: PlayTableModel, view: View, cards: ReadonlyMap<string, PlayCard>, shown: ReadonlySet<string>): PlayTableModel {
   const badges = new Map<string, PlayBadge>(), blocking = new Map<string, string[]>();
   const crowded = linesCrowded(model.blocks?.map((pair) => pair.attacker) ?? []);
-  const front = new Set(model.fronted && !crowded && shown.has(seatHandle(view.viewer)) ? model.battlefield[0]!.flatMap((lane) => lane.cards.map((card) => card.id)) : []);
+  const front = new Set(model.fronted && model.blocks?.length && !crowded && shown.has(seatHandle(view.viewer)) ? model.battlefield[0]!.flatMap((lane) => lane.cards.map((card) => card.id)) : []);
   const away = (id: string) => { const seat = cards.get(id)?.seat; return seat !== undefined && !shown.has(seat) && !front.has(id); };
   const names = (ids: readonly string[]) => ids.map((id) => cards.get(id)?.face.name ?? 'a card');
   for (const { attacker, blockers } of view.combat) {
@@ -318,6 +318,25 @@ export function withSlotMarks(table: PlayTableModel, { view, chipNames, tones, r
   return table.stack ? { ...next, stack: { ...table.stack, cards: table.stack.cards.map(marked) } } : next;
 }
 
+/** The creatures attacking the viewer, and those blocking the viewer's own
+ * attackers with the attackers each blocks. */
+export function foesOf(view: View, cards: ReadonlyMap<string, PlayCard>): Map<string, string[]> {
+  const foes = new Map<string, string[]>(), own = seatHandle(view.viewer);
+  for (const { attacker, blockers, defender } of view.combat) {
+    if (defender === view.viewer) foes.set(attacker, []);
+    else if (cards.get(attacker)?.seat === own) for (const id of blockers) foes.set(id, [...foes.get(id) ?? [], attacker]);
+  }
+  return foes;
+}
+
+/** The one board all these cards show on: another seat's, null the viewer's,
+ * undefined several. The viewer's front row (withFront) holds `foes`, unless
+ * the board in `focus` holds them all. */
+export function sharedBoard(ids: readonly (string | null | undefined)[], boards: ReadonlyMap<string, string>, foes: ReadonlyMap<string, unknown>, focus: string | null): string | null | undefined {
+  const all = new Set(ids.map((id) => (id && boards.get(id)) ?? null)), one = all.size === 1 ? [...all][0]! : undefined;
+  return one !== focus && ids.length && ids.every((id) => id && foes.has(id)) ? null : one;
+}
+
 /** The creatures attacking the viewer, or blocking the viewer's own attackers,
  * as a front row on their board, so that each fight has both its ends there.
  * They keep their controller's seat: only core's offers act on them. One on
@@ -327,24 +346,26 @@ export function withSlotMarks(table: PlayTableModel, { view, chipNames, tones, r
  * combat, whoever is attacked, so its cards never move as attackers do; on
  * the viewer's own turn nothing moves until there are blocks. */
 export function withFront(model: PlayTableModel, view: View, cards: ReadonlyMap<string, PlayCard>, visibleSeats?: readonly string[], places: Map<string, number> = new Map()): PlayTableModel {
-  const own = seatHandle(view.viewer), blocked = view.turn_owner === view.viewer, foes = new Map<string, number>();
+  const blocked = view.turn_owner === view.viewer, foes = new Map<string, number>();
   // A pile stands where its first card does.
   const piles = new Map<string, number>(), stand = new Map(model.battlefield.flat().flatMap((lane) => lane.cards).map((card, i, all) => {
     const pile = card.stackKey ?? card.id;
     if (!piles.has(pile)) piles.set(pile, i);
     return [card.id, piles.get(pile)! + i / all.length];
   }));
-  for (const { attacker, blockers, defender } of view.combat) {
-    if (defender === view.viewer) foes.set(attacker, 0);
-    else if (cards.get(attacker)?.seat === own) for (const id of blockers) foes.set(id, Math.min(foes.get(id) ?? Infinity, stand.get(attacker) ?? Infinity));
-  }
+  for (const [id, attackers] of foesOf(view, cards)) foes.set(id, Math.min(...attackers.map((attacker) => stand.get(attacker) ?? Infinity)));
   for (const id of places.keys()) if (!foes.has(id)) places.delete(id);
   for (const [id, place] of foes) if (!places.has(id)) places.set(id, place);
+  const seats = new Map(model.opponents?.map((seat) => [seat.id, seat]));
   const row = [...foes.keys()].sort((a, b) => places.get(a)! - places.get(b)!).flatMap((id) => {
     const card = cards.get(id);
     if (!card || card.seat && visibleSeats?.includes(card.seat)) return [];
     // Equal blockers stand apart, each near its own attacker.
     return blocked && card.stackKey ? { ...card, stackKey: JSON.stringify([card.stackKey, card.stackPart]) } : card;
+  }).map((card, _, all): PlayCard => {
+    // Creatures of several seats in one row each say whose they are.
+    const seat = all.some((other) => other.seat !== card.seat) ? seats.get(card.seat ?? '') : undefined;
+    return seat ? { ...card, side: { seat: seat.id, tone: seat.tone ?? 0 }, marks: [...card.marks ?? [], { key: 'side', short: seat.name, label: `${seat.name}'s`, seat: seat.tone ?? 0, wraps: true, choice: true }] } : card;
   });
   const ahead = !blocked && (COMBAT_STEPS as readonly string[]).includes(view.turn.step) ? { ...model, rowsAhead: model.battlefield.length + 1 } : model;
   return !row.length ? ahead : { ...ahead, fronted: true, battlefield: [[blocked ? { id: 'blockers', label: 'Blocking you', cards: row } : { id: 'attackers', label: 'Attacking you', cards: row }], ...model.battlefield] };
