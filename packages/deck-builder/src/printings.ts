@@ -1,6 +1,6 @@
 // Scryfall Default Cards, https://scryfall.com/docs/api/cards and /card-faces.
 // Keep the printing identity on the deck independent of daily catalog churn.
-import { setImmediate } from "node:timers/promises";
+import { setImmediate, setTimeout } from "node:timers/promises";
 import type { Database } from "./sqlite.ts";
 import { withTransaction } from "./db.ts";
 import { ServiceError } from "./errors.ts";
@@ -56,33 +56,40 @@ export function stageCatalog(db: Database) {
     },
     async publish() {
       if (!rows.size) return;
-      const write = db.prepare(`INSERT INTO printing_catalog VALUES (?,?,?,?,?,?,?)
-        ON CONFLICT(id) DO UPDATE SET oracle_id=excluded.oracle_id, set_code=excluded.set_code,
-          number=excluded.number, front=excluded.front, back=excluded.back, facts=excluded.facts
-        WHERE (oracle_id,set_code,number,front,back,facts) IS NOT
-          (excluded.oracle_id,excluded.set_code,excluded.number,excluded.front,excluded.back,excluded.facts)`);
-      const remove = db.prepare("DELETE FROM printing_catalog WHERE id=?");
-      const page = db.prepare("SELECT id FROM printing_catalog WHERE id > ? ORDER BY id LIMIT 500");
-      const it = rows.values();
-      let next = it.next();
-      while (!next.done) {
-        withTransaction(db, () => {
-          for (let i = 0; i < 250 && !next.done; i++, next = it.next()) {
-            const r = next.value;
-            write.run(r.id, r.oracle_id, r.set_code, r.number, r.front, r.back, r.facts);
-          }
-        });
-        await setImmediate();
-      }
+      // Compare in read-only pages. Even a no-op upsert would contend with
+      // the serving process for SQLite's single writer lock.
+      const changed = new Map(rows);
+      const obsolete: string[] = [];
+      const page = db.prepare("SELECT * FROM printing_catalog WHERE id > ? ORDER BY id LIMIT 500");
       let cursor = "";
       for (;;) {
-        const ids = page.all(cursor) as { id: string }[];
-        if (!ids.length) break;
-        withTransaction(db, () => {
-          for (const { id } of ids) if (!rows.has(id)) remove.run(id);
-        });
-        cursor = ids.at(-1)!.id;
+        const current = page.all(cursor) as unknown as RecordRow[];
+        if (!current.length) break;
+        for (const old of current) {
+          const r = rows.get(old.id);
+          if (!r) obsolete.push(old.id);
+          else if (r.facts === old.facts && r.front === old.front && r.back === old.back
+              && r.oracle_id === old.oracle_id && r.set_code === old.set_code && r.number === old.number)
+            changed.delete(old.id);
+        }
+        cursor = current.at(-1)!.id;
         await setImmediate();
+      }
+      const write = db.prepare(`INSERT INTO printing_catalog VALUES (?,?,?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET oracle_id=excluded.oracle_id, set_code=excluded.set_code,
+          number=excluded.number, front=excluded.front, back=excluded.back, facts=excluded.facts`);
+      const remove = db.prepare("DELETE FROM printing_catalog WHERE id=?");
+      const ids = [...changed.keys(), ...obsolete].sort();
+      for (let start = 0; start < ids.length; start += 250) {
+        withTransaction(db, () => {
+          for (const id of ids.slice(start, start + 250)) {
+            const r = changed.get(id);
+            if (!r) remove.run(id);
+            else write.run(r.id, r.oracle_id, r.set_code, r.number, r.front, r.back, r.facts);
+          }
+        });
+        // Leave a window for an editor waiting on the job's write lock.
+        await setTimeout(8);
       }
     },
   };
@@ -112,21 +119,21 @@ export function listPrintings(db: Database, oracle: string, currency: Currency) 
   return rows.map(r => describe(r, currency)).sort((a,b) => b.released.localeCompare(a.released) || a.number.localeCompare(b.number, "en", { numeric: true }));
 }
 
-export function findPrinting(db: Database, oracle: string, pick: Pick<Allocation, "set"|"number"|"finish">, currency: Currency) {
+export function findPrinting(db: Database, oracle: string, pick: Pick<Allocation, "set" | "number" | "finish"> & { id?: string }, currency: Currency) {
   const r = db.prepare("SELECT * FROM printing_catalog WHERE oracle_id=? AND set_code=? AND number=?")
     .get(oracle, pick.set.toUpperCase(), pick.number) as unknown as RecordRow | undefined;
-  if (!r) return;
+  if (!r || (pick.id !== undefined && pick.id !== r.id)) return;
   const printing = describe(r, currency);
   if (printing.finishes.some(f => f.finish === pick.finish)) return printing;
 }
 
-export function validatePicks(db: Database, oracle: string, picks: Omit<Allocation, "id">[], quantity: number, previous: Allocation[] = []) {
+export function validatePicks(db: Database, oracle: string, picks: (Omit<Allocation, "id"> & { id?: string })[], quantity: number, previous: Allocation[] = []) {
   if (!Array.isArray(picks)) throw new ServiceError("Expected a list of printings.");
   const result: Allocation[] = [];
   for (const p of picks) {
     if (!p || typeof p.set !== "string" || typeof p.number !== "string" || !Number.isSafeInteger(p.quantity)
         || p.quantity < 1 || (quantity -= p.quantity) < 0) throw new ServiceError("Invalid printing or copy count.");
-    const found = findPrinting(db, oracle, p, "USD") ?? previous.find(x => x.set === p.set && x.number === p.number && x.finish === p.finish);
+    const found = findPrinting(db, oracle, p, "USD") ?? previous.find(x => x.id === p.id && x.set === p.set && x.number === p.number && x.finish === p.finish);
     if (!found) throw new ServiceError("That printing or finish is unavailable for this card.");
     const existing = result.find(x => x.id === found.id && x.finish === p.finish);
     if (existing) existing.quantity += p.quantity;
@@ -145,7 +152,7 @@ export function fitCopies(picks: Allocation[], count: number) {
 
 export function chosenPrinting(db: Database, oracle: string, p: Allocation, currency: Currency) {
   const printing = findPrinting(db, oracle, p, currency);
-  return { ...p, id: printing?.id ?? p.id, printing: printing ?? null,
+  return { ...p, printing: printing ?? null,
     cents: printing?.finishes.find(f => f.finish === p.finish)?.cents ?? null };
 }
 export type ChosenPrinting = ReturnType<typeof chosenPrinting>;

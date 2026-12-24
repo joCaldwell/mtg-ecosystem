@@ -60,6 +60,7 @@ interface PrintingChange { oracle_id: string; before: Allocation[]; after: Alloc
 
 export interface ChangeEntry {
   printings?: Map<string, Allocation[]>;
+  restoringGuest?: boolean;
   printingItems?: Map<string, { id: number; reason: string }>;
   kind: Exclude<LogKind, "reject">;
   summary?: string;
@@ -289,7 +290,7 @@ export function applyChanges(
     return withTransaction(db, () => {
       const read = db.prepare("SELECT quantity, printings FROM deck_cards WHERE deck_id=? AND oracle_id=?");
       const held = (id: string) => read.get(deckId, id) as { quantity: number; printings: string } | undefined;
-      const touched = new Set([...changes.map(c => c.oracle_id), ...entry.printings?.keys() ?? []]);
+      const touched = new Set([...changes.map(c => c.oracle_id), ...(entry.printings?.keys() ?? [])]);
       const saved = new Map([...touched].map(id => [id, held(id)?.printings ?? "[]"]));
       const logged: LogCardInput[] = [];
       for (const c of changes) {
@@ -310,9 +311,10 @@ export function applyChanges(
         const row = held(id);
         const before = JSON.parse(json) as Allocation[];
         const quantity = row?.quantity ?? 0;
-        const after = picks === undefined || entry.kind === "undo"
-          ? fitCopies(picks ?? before, quantity)
-          : validatePicks(db, id, picks, quantity, before);
+        const requested = entry.printingItems?.has(id) && picks ? fitCopies(picks, quantity) : picks;
+        const after = requested === undefined || entry.kind === "undo"
+          ? fitCopies(requested ?? before, quantity)
+          : validatePicks(db, id, requested, quantity, entry.restoringGuest ? requested : before);
         const value = JSON.stringify(after);
         if (row && row.printings !== value)
           db.prepare("UPDATE deck_cards SET printings=? WHERE deck_id=? AND oracle_id=?").run(value, deckId, id);
@@ -322,8 +324,7 @@ export function applyChanges(
 
       // The maybe list is outside the deck, so it alone makes no new revision.
       if (logged.length || edits.length) {
-        // Any of these can move a card into or out of the command zone.
-        recomputeIdentity(db, actor, deckId);
+        if (logged.length) recomputeIdentity(db, actor, deckId);
         db.prepare("UPDATE decks SET revision = revision + 1 WHERE id = ?").run(deckId);
       }
       for (const edit of edits) {
@@ -505,13 +506,15 @@ export function setQuantity(
   deckId: number,
   oracleId: string,
   quantity: number,
+  picks?: Allocation[],
 ): number | null {
+  const entry: ChangeEntry = { kind: "edit", printings: picks && new Map([[oracleId, picks]]) };
   requireDeckOwner(db, actor, deckId);
   checkCopies(quantity);
   const row = findDeckCard(db, actor, deckId, oracleId) as DeckCardRow | undefined;
   if (!row || row.maybe)
     throw new ServiceError(`${requireCardById(db, oracleId).name} is not in the deck`);
-  if (quantity === row.quantity) return null;
+  if (quantity === row.quantity) return picks ? applyChanges(db, actor, deckId, [], entry) : null;
   return applyChanges(
     db,
     actor,
@@ -521,6 +524,6 @@ export function setQuantity(
         ? { action: "add", oracle_id: oracleId, quantity: quantity - row.quantity }
         : { action: "cut", oracle_id: oracleId, quantity: row.quantity - quantity },
     ],
-    { kind: "edit" },
+    entry,
   );
 }

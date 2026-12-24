@@ -91,7 +91,7 @@ export function memoryLine(m: MemoryView): string {
 }
 
 export function decisionLine(r: CardDecision): string {
-  const what =
+  const what = r.action === "printing" ? `printing change (${r.kind})` :
     r.kind === "reject"
       ? `the owner rejected ${r.action === "add" ? "adding" : "cutting"} it`
       : r.kind === "accept"

@@ -1,8 +1,7 @@
 // Card prices (contract §4.4): one estimate per card and store — what its cheapest
 // playable paper printing costs.
 //
-// A deck holds cards, not printings (contract §4.1), so "what does this card
-// cost" needs a rule for which printing is meant. Scryfall's oracle-cards
+// Copies without a selection use the cheapest printing. Scryfall's oracle-cards
 // file prices one representative printing per card, chosen for recognisability
 // rather than cost, so the price comes from the default-cards file instead:
 // every printing, reduced here to the cheapest one per card.
@@ -25,7 +24,7 @@ import { ServiceError } from "./errors.ts";
 import { getSetting, setSetting, withTransaction } from "./db.ts";
 import { memoRead } from "./read-context.ts";
 
-export const PRICE_STORES_VERSION = "1";
+export const PRICE_STORES_VERSION = "2";
 
 export type Finish = "nonfoil" | "foil" | "etched";
 

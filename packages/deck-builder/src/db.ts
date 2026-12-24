@@ -1045,7 +1045,7 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
           id TEXT PRIMARY KEY, oracle_id TEXT NOT NULL, set_code TEXT NOT NULL,
           number TEXT NOT NULL, front INTEGER, back INTEGER, facts TEXT NOT NULL
         ) WITHOUT ROWID;
-        CREATE INDEX IF NOT EXISTS printing_card ON printing_catalog(oracle_id, set_code, number);`);
+        CREATE INDEX IF NOT EXISTS printing_card ON printing_catalog(oracle_id);`);
         if (version !== null && !db.prepare("SELECT 1 FROM pragma_table_info('proposal_items') WHERE name='printings'").get()) {
           db.exec(`ALTER TABLE proposal_items RENAME TO old_items;
             ${PROPOSAL_ITEMS}
@@ -1059,10 +1059,8 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
             CREATE INDEX idx_log_cards_card ON log_cards(deck_id, oracle_id);
             CREATE INDEX idx_log_cards_log ON log_cards(log_id);`);
         }
-        for (const table of ["deck_cards"]) {
-          if (!db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name='printings'`).get())
-            db.exec(`ALTER TABLE ${table} ADD COLUMN printings TEXT NOT NULL DEFAULT '[]'`);
-        }
+        if (!db.prepare("SELECT 1 FROM pragma_table_info('deck_cards') WHERE name='printings'").get())
+          db.exec("ALTER TABLE deck_cards ADD COLUMN printings TEXT NOT NULL DEFAULT '[]'");
       }
       if (version !== String(SCHEMA_VERSION))
         db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")

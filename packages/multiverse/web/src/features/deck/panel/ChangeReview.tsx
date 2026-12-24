@@ -268,7 +268,7 @@ function Phrase({ p }: { p: ChangePhrase }): ReactNode {
 
 /** A phrase in plain words, for labels and the skipped list. */
 function phraseWords(p: ChangePhrase): string {
-  if (p.printing) return <>Printing for {p.printing}</>;
+  if (p.printing) return `Printing for ${p.printing}`;
   if (p.add && p.cut) return `${p.add} for ${p.cut}`;
   if (p.add) return `adding ${p.add}`;
   return `${p.maybe ? "moving" : "cutting"} ${p.cut}${p.maybe ? " to Maybe" : ""}`;

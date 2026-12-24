@@ -24,7 +24,7 @@ const target = z.int().min(0).max(1000).nullable();
 const slot = z.strictObject({ name, target_min: target, target_max: target });
 const brief = z.strictObject({ thesis: z.string().max(16000), constraints_md: z.string().max(16000) });
 const fields = z.strictObject({
-  printings: z.array(z.strictObject({ id: oid, set: z.string().regex(/^[A-Z0-9]{1,10}$/), number: z.string().min(1).max(40),
+  printings: z.array(z.strictObject({ id: oid, set: z.string().regex(/^[A-Z0-9]{1,10}$/), number: z.string().regex(/^[^\s()[\]]{1,40}$/),
     quantity: z.int().min(1).max(MAX_COPIES), finish: z.enum(["nonfoil", "foil", "etched"]) })).max(MAX_COPIES).optional(),
   role: z.enum(["commander", "companion", "card"]), quantity: z.int().min(1).max(MAX_COPIES),
   maybe_note: z.string().max(2000), slot_id: key.nullable(),
@@ -107,12 +107,17 @@ export function guestDeck(db: Database, body: unknown) {
     const main = deck.cards.filter(c => !c.maybe);
     if (main.length) applyChanges(db, actor, id, main.map(c => ({
       action: "add", oracle_id: c.oracle_id, role: c.role, quantity: c.quantity, ...assignments(c),
-    })), { kind: "edit", printings: new Map(main.filter(c => c.printings).map(c => [c.oracle_id, c.printings!])) });
+    })), { kind: "edit" });
     for (const c of deck.cards) if (c.maybe) {
       shortlistCard(db, actor, id, c.oracle_id, c.maybe_note);
       const p = assignments(c);
       organizeCard(db, actor, id, c.oracle_id, { slotId: p.slot_id, secondarySlotIds: p.secondary_slot_ids, tagIds: p.tag_ids });
     }
+    // Only restore inert references from a saved snapshot. All artwork
+    // and quotes still come from the server catalog, with fallback for delisted IDs.
+    const selected = deck.cards.filter(c => c.printings?.length);
+    if (selected.length) applyChanges(db, actor, id, [], { kind: "edit", restoringGuest: true,
+      printings: new Map(selected.map(c => [c.oracle_id, c.printings!])) });
     if (deck.brief.thesis || deck.brief.constraints_md) updateBrief(db, actor, id, deck.brief);
     if (deck.category !== "theorycrafted") setDeckCategory(db, actor, id, deck.category);
     const projectDiff = (diff: ImportDiff) => {

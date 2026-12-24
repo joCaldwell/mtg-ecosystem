@@ -2,7 +2,7 @@ import { guestMode } from "./guest-mode.ts";
 import { guestMethods } from "./guest-client.ts";
 import type { BlockedDeck, BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameBoard, NoBoard, GameLaunchResult, GameRecord, GameServersView, GameServerView, GameServerStatus, HostedHumanSeat, Opponents, PreconSummary, SeatChoice, StoredReplay } from "@multiverse/game/contracts";
 import type {
-  CommandMeta,
+  CommandMeta, Allocation, Printing, ChosenPrinting,
   Focus as ServerFocus, FocusReport,
   AgentConnection,
   uiPreferences,
@@ -34,7 +34,7 @@ import type {
   FeedItem, JoinState, myPlaygroups, playgroupPage, playgroupInbox, previewLink, createLink,
   CommentRefusal, commentInbox, deckComments,
 } from "@mtg-ecosystem/deck-builder/contracts";
-export type { KnownToken, TokenPrinting };
+export type { KnownToken, TokenPrinting, Allocation, Printing, ChosenPrinting };
 export type { PlaytestView, PlaytestAction, PlaytestUiPatch, RulesChoices, PlaytestReply, LeanPlaytest, TableCard, TableObject, CardFace, Zone, TableRow, Mode, Phase };
 // Wire types come through the backend's public type-only contract. Product
 // browser code never reaches private backend files or bundles their runtime;
@@ -274,7 +274,7 @@ const accountApi = {
   suggest: (slug: string, input: { note: string; changes: Array<{ add?: string; cut?: string; reason?: string }> }) => request<{ ok: true }>("POST",`/api/public/decks/${encodeURIComponent(slug)}/suggestions`,input),
   moderationQueue: () => request<ModerationQueue>("GET","/api/admin/reports"),
   moderate: (id:number, action:ModerationAction, reason:string) => request<ModerationQueue>("POST",`/api/admin/reports/${id}`,{action,reason}),
-  paperPrintings: (oracleId: string) => request<{ printings: import("@mtg-ecosystem/deck-builder/contracts").Printing[] }>("GET", `/api/cards/${oracleId}/paper-printings`),
+  paperPrintings: (oracleId: string) => request<{ currency: Currency; printings: Printing[] }>("GET", `/api/cards/${oracleId}/paper-printings`),
   tableCard: (oracleId: string) => request<{ card: TableCard }>("GET", `/api/cards/${oracleId}/table`),
   /** With the table this tab holds, an unchanged one is not sent again. */
   getPlaytest: (deckId: number, held?: { id: string; version: number }) =>
@@ -334,7 +334,7 @@ const accountApi = {
     deckId: number,
     oracleId: string,
     patch: Partial<{
-      printings: import("@mtg-ecosystem/deck-builder/contracts").Allocation[];
+      printings: Allocation[];
       slot_id: number | null;
       secondary_slot_ids: number[];
       role: DeckCard["role"];

@@ -251,7 +251,7 @@ export interface ProposalView {
    * owner's own decisions during a review never make the rest stale. */
   stale: boolean;
   /** The cards those changes touched, newest first. */
-  changed_since: Array<{ oracle_id: string; card_name: string; action: "add" | "cut" | "role" }>;
+  changed_since: Array<{ oracle_id: string; card_name: string; action: "add" | "cut" | "role" | "printing" }>;
   disposition: "current" | "withdrawn" | "superseded";
   superseded_by: number | null;
   supersedes: number[];
@@ -350,7 +350,6 @@ interface ItemRow {
   proposal_id: number;
   deck_id: number;
   action: "add" | "cut" | "printing";
-  printings?: Allocation[];
   oracle_id: string;
   slot_id: number | null;
   secondary_slot_ids_json: string | null;

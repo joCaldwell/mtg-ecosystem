@@ -407,7 +407,10 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     state: state(actor, forkDeck(db, actor, { slug }, String(body.name ?? ""))),
   }));
 
-  publicRoute(/^\/api\/cards\/([0-9a-z-]+)\/paper-printings$/, (viewer, [id]) => ({ printings: listPrintings(db, id, priceResolver(db, viewer).currency) }));
+  publicRoute(/^\/api\/cards\/([0-9a-z-]+)\/paper-printings$/, (viewer, [id]) => {
+    const { currency } = priceResolver(db, viewer);
+    return { currency, printings: listPrintings(db, id, currency) };
+  });
   publicRoute(/^\/api\/cards\/([0-9a-z-]+)\/table$/, (viewer, [id]) => ({ card: tokenSource(db, viewer, id) }));
   // Owner's private solo table: capability-layer permissions and validation.
   // History comes as steps; a write answers lean when it can.

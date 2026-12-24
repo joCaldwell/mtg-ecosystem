@@ -44,6 +44,7 @@ function cardsPhrase(cards: LogCard[]): ReactNode {
   const parts: Array<[string, LogCard[]]> = [
     ["adding", cards.filter((c) => c.action === "add")],
     ["cutting", cards.filter((c) => c.action === "cut")],
+    ["changing the printing of", cards.filter(c => c.action === "printing")],
     ["changing the role of", cards.filter((c) => c.action === "role")],
   ];
   const used = parts.filter(([, list]) => list.length > 0);
@@ -62,7 +63,7 @@ function decisionPhrase(cards: LogCard[]): ReactNode {
   const shown = phrases.slice(0, MAX_NAMED);
   const more = phrases.length - shown.length;
   const one = (p: ChangePhrase) =>
-    p.add && p.cut ? <><CardRef name={p.add} /> for <CardRef name={p.cut} />{p.maybe && " (to Maybe)"}</>
+    p.printing ? <>changing the printing of <CardRef name={p.printing} /></> : p.add && p.cut ? <><CardRef name={p.add} /> for <CardRef name={p.cut} />{p.maybe && " (to Maybe)"}</>
       : p.add ? <>adding <CardRef name={p.add} /></>
       : <>{p.maybe ? "moving" : "cutting"} <CardRef name={p.cut!} />{p.maybe && " to Maybe"}</>;
   return <>{shown.map((p, i) => <span key={i}>{i > 0 && (i === shown.length - 1 && !more ? " and " : ", ")}{one(p)}</span>)}{more > 0 && ` and ${more} more`}</>;
@@ -100,7 +101,7 @@ function CardReasons({ cards }: { cards: LogCard[] }) {
     <div className={styles.reasons}>
       {shown.map((c) => (
         <div key={`${c.oracle_id}-${c.action}`} className={styles.cardReason}>
-          {cards.length > 1 && !shared && (
+          {cards.length > 1 && !shared && c.action !== "printing" && (
             <span className={styles.sign} aria-label={c.action === "cut" ? "cut" : "add"}>
               {c.action === "cut" ? "−" : "+"}
             </span>

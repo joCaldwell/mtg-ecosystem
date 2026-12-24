@@ -11,6 +11,7 @@ import { pendingOf } from "../../../domain/grouping.ts";
 import { CardImage, InlineText, ManaCost, OracleText, RichText, useCardLookup, type CardInfo } from "../../../mtg/index.ts";
 import { Box, Button, Chip, Loading, Text } from "../../../ui/index.ts";
 import { proposer } from "../../../domain/changeReview.ts";
+import { OwnerPrinting } from "../printing/OwnerPrinting.tsx";
 import { useDeckState } from "../DeckStore.tsx";
 import { useDeckUi, type OpenCard } from "../DeckUi.tsx";
 import { CardActions } from "./CardActions.tsx";
@@ -68,7 +69,7 @@ export function CardPanel({ card: open, backRef, bodyRef }: { card: OpenCard; ba
           <h2 className={styles.name}>{open.name}</h2>
           <div className={styles.status}>
             <Chip>{where}</Chip>
-            {proposal && <Chip>Proposed {proposal.action === "add" ? "add" : proposal.to_maybe ? "move to Maybe" : "cut"}</Chip>}
+            {proposal && <Chip>Proposed {proposal.action === "printing" ? "printing" : proposal.action === "add" ? "add" : proposal.to_maybe ? "move to Maybe" : "cut"}</Chip>}
           </div>
           {info && <span className={styles.cost}><ManaCost cost={info.mana_cost} /></span>}
         </div>
@@ -96,6 +97,7 @@ export function CardPanel({ card: open, backRef, bodyRef }: { card: OpenCard; ba
           <div className={styles.about}>
             {/* The type line, then the estimate and where it comes from: the
                 date is one unit, so it never breaks. */}
+            {owned && !owned.maybe && <OwnerPrinting key={owned.oracle_id} card={owned} editable={state.deck.category !== "archived"} />}
             {info && (type || info.cents != null) && <div className={styles.head}>
               {type && <Text as="p">{type}</Text>}
               {info.cents != null && <div className={styles.price}>

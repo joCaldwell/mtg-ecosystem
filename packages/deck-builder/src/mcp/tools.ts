@@ -171,7 +171,8 @@ const documentChange = z.strictObject({
 });
 const proposalItem = z.strictObject({
   action: z.enum(["add", "cut", "printing"]),
-            printings: allocations.optional().describe("Required for printing. Only for cards already in the deck."), card: cardRef, reason: z.string().trim().min(1),
+  printings: allocations.optional().describe("Required for printing. Only for cards already in the deck."),
+  card: cardRef, reason: z.string().trim().min(1),
   slot: z.string().optional(), secondary_slots: z.array(z.string()).optional(),
   to_maybe: z.boolean().optional(), group: z.string().optional(),
 });
@@ -601,8 +602,8 @@ export const TOOLS: ToolDef[] = [
     title: "Export a deck as text",
     readOnly: true,
     description:
-      "The deck as plain text that Archidekt and most other sites import: one line per card, " +
-      '"1 Card Name [Category]", command zone first. The maybe list is not included.',
+      "Export deck text, command zone first. Explicit printings get separate lines with set, number and finish. " +
+      "Use printings=false for names and counts. Omits the maybe list.",
     input: {
       deck: deckRef,
       printings: z.boolean().optional().describe("Include chosen printings (default true)."),
@@ -828,8 +829,9 @@ export const TOOLS: ToolDef[] = [
         adds.length ? `added ${adds.length}` : null,
         removes.length ? `removed ${removes.length}` : null,
         commanders ? "set commanders" : null,
+        a.printings?.length ? "set printings" : null,
       ].filter(Boolean);
-      if (!did.length) throw new ServiceError("Nothing to do: give cards to add or remove, or commanders");
+      if (!did.length) throw new ServiceError("Nothing to do: give cards to add or remove, commanders, or printings");
 
       return done(`Done (${did.join(", ")}).\n${afterWrite(db, actor, deck)}`, { log_id: logId });
     },
