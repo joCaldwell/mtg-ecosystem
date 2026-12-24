@@ -3,7 +3,7 @@
 //! - `walk`: tree walking, child addressing, and continuation provenance for `Cond` and `Node`.
 //! - `helpers`: helper methods and pattern queries on control nodes and choice types.
 use super::*;
-use crate::{ColorHybridSymbol, CostTerm, SpellProgram, TriggeredAbility};
+use crate::{ColorHybridSymbol, CostTerm, ModalSpell, SpellProgram, TriggeredAbility};
 
 mod helpers;
 mod walk;
@@ -516,6 +516,9 @@ pub enum Node {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         take: Vec<Take>,
         program: Box<SpellProgram>,
+        /// CR 700.2b: the modes `program` lets its controller choose among.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        modal: Option<Box<ModalSpell>>,
     },
     /// CR 608.2c: "repeat this process". Performs the sequence `body`, then
     /// reads `again` over that pass's own steps, as a condition printed

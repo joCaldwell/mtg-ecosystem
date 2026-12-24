@@ -220,7 +220,9 @@ impl OrderReads {
                 reads.players.extend(kir::event_players(condition));
             }
         } else if let Some(key) = ability.followup() {
-            add(txn.resolution_trigger_program(key)?)?;
+            for program in txn.resolution_trigger_programs(key)? {
+                add(program)?;
+            }
         }
 
         let mut objects: BTreeMap<_, Vec<_>> = BTreeMap::new();

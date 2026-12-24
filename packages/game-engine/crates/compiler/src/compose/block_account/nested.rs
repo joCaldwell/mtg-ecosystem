@@ -279,7 +279,8 @@ impl Walker<'_> {
         }
         let mut body = self.clone();
         body.printed_block = false;
-        body.player_rows.clear();
+        body.player_rows
+            .retain(|row| row.at.starts_with("/trigger"));
         body.player_anaphors.clear();
         body.copies.clear();
         body.permanent_targets.clear();
@@ -318,19 +319,13 @@ impl Walker<'_> {
         self.slots = std::mem::take(&mut body.slots);
         // CR 603.7c, 603.12, 608.2c: what the body itself announced or
         // made, or an earlier step left.
-        let own = |path: &str, r: &ResolvedRef| match r {
-            ResolvedRef::Target(target) => body.names_body_target(path, target.slot, &inner),
+        let own = |r: &ResolvedRef| match r {
+            ResolvedRef::Target(target) => {
+                (body.named.iter()).any(|(_, at)| body.announces(at, target.slot, &inner))
+            }
             ResolvedRef::StepResult(_) => true,
             ResolvedRef::BoundVar(var) => var.id.starts_with(&inner),
             _ => false,
-        };
-        // CR 400.3, 110.2a: "its owner's hand" relates the object its
-        // own instruction announced.
-        let moved = |path: &str, r: &ResolvedRef| {
-            matches!(r, ResolvedRef::Target(target)
-            if path.rsplit_once('/').is_some_and(|(step, _)| {
-                body.announces(&format!("{step}/what"), target.slot, &inner)
-            }))
         };
         for mut entry in entries {
             if entry_path(&entry).starts_with(&inner) {
@@ -345,9 +340,17 @@ impl Walker<'_> {
                         }
                         ResolvedRef::Controller(_)
                         | ResolvedRef::EventObject(_)
+                        | ResolvedRef::AttachedTo(_)
                         | ResolvedRef::Source(_) => {}
+                        // Still the player of the creator's event (CR
+                        // 508.5: "defending player").
+                        ResolvedRef::EventPlayer(_) => {}
+                        // CR 107.3f: the X its payment chose.
+                        ResolvedRef::BoundVar(var) if Some(&var.id) == self.payment_x.as_ref() => {
+                            *row.r#ref = announced_x()
+                        }
                         ResolvedRef::Target(_) if self.paths.selection_id(&row.path).is_some() => {}
-                        r if own(&row.path, r) => {}
+                        r if own(r) => {}
                         _ => return Err(no("scope:nested-ability")),
                     },
                     // CR 603.7d, 603.12: its controller is the creating
@@ -355,9 +358,7 @@ impl Walker<'_> {
                     RefEntry::Derived(row)
                         if matches!(row.derived.of.as_ref(), ResolvedRef::Controller(_)) => {}
                     // A relation of the body's own target or result.
-                    RefEntry::Derived(row)
-                        if own(&row.path, &row.derived.of) || moved(&row.path, &row.derived.of) => {
-                    }
+                    RefEntry::Derived(row) if own(&row.derived.of) => {}
                     // CR 608.2c: a set the body itself evaluates as it
                     // resolves.
                     RefEntry::Evaluated(_) => {}

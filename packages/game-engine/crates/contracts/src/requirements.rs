@@ -707,7 +707,9 @@ fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgr
         set.extend(kir::node_capabilities(node));
         kir::copy_capabilities(&program.targets, node, set);
         add_kernel_leaf_requirements(set, &program.targets, node);
-        if let Some((_, program)) = node.resolution_followup() {
+        for program in
+            (node.resolution_followup().into_iter()).flat_map(kir::Node::created_programs)
+        {
             add_program_requirements(set, program);
         }
     }

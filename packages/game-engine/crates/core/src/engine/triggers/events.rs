@@ -300,12 +300,21 @@ pub enum TriggerEventWitness {
     ResolutionPaid {
         player: PlayerId,
         payment: PaidResolutionCost,
+        /// CR 107.3f: the X the payer chose.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        x: Option<Quantity>,
+        /// The players of the creator's event, whom the text may still name.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        named: BTreeMap<kir::EventPlayerRole, PlayerId>,
     },
     /// CR 603.12: the action a "When you do" reads was performed. A move
     /// (`Verb::Move`) carries its one movement; a keyword action is that
     /// action wherever a replacement sent it (CR 614.6), so it carries none.
     ResolutionPerformed {
         movement: Option<MoveOutcome>,
+        /// The players of the creator's event, whom the text may still name.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        named: BTreeMap<kir::EventPlayerRole, PlayerId>,
     },
     /// CR 732.1a: it became `to`, and was the other one before.
     DayNightChanged {
@@ -848,6 +857,10 @@ impl TriggerEventWitness {
     ) -> Option<PlayerId> {
         use kir::EventPlayerRole as Role;
         match (self, role) {
+            (
+                Self::ResolutionPaid { named, .. } | Self::ResolutionPerformed { named, .. },
+                role,
+            ) => named.get(&role).copied(),
             (_, Role::ControllerOfEventObject) => frozen_controller,
             (Self::StepBegan { active, .. }, Role::ActivePlayer) => *active,
             (Self::SpellCast { cast }, Role::Caster) => Some(cast.caster),

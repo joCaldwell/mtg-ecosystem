@@ -160,7 +160,7 @@ pub(super) fn take_reflexive(txn: &RulesTxn, frame: &Resolving) -> Result<Vec<Ta
     let program = txn.program_for(txn.entry(frame.stack_id)?)?;
     let Instruction::Kernel { node, .. } = (program.instructions.get(frame.cursor as usize))
         .ok_or("invalid reflexive trigger creator cursor")?;
-    let (trigger, _) = (node.resolution_followup()).ok_or("missing reflexive trigger")?;
+    let trigger = (node.resolution_followup()).ok_or("missing reflexive trigger")?;
     Ok(take_entries(txn, frame, trigger.takes())?.0)
 }
 
@@ -184,7 +184,7 @@ fn performed_movement<'a>(
         return None;
     };
     match &row.firing.as_ref()?.witness {
-        TriggerEventWitness::ResolutionPerformed { movement } => movement
+        TriggerEventWitness::ResolutionPerformed { movement, .. } => movement
             .as_ref()
             .filter(|_| performed.kept_id() == Some(of)),
         _ => None,

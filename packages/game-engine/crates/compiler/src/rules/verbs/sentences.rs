@@ -38,6 +38,16 @@ fn resolve_sentence_x<'a>(
     // CR 107.3: an X this sentence reads from its optional payment is the
     // variable the payment's `IfPays` binds.
     let bound = match bound {
+        // CR 603.12: the text of "When you do" is an ability of its own,
+        // which has that X as a spell has its announced one.
+        None if matches!(
+            sentence.steps.as_slice(),
+            [ast::Effect::CreateReflexiveTrigger(_)]
+        ) =>
+        {
+            paid_x(cx, sentence)?;
+            None
+        }
         None if result_x.is_none() && x_readers.contains(&true) => paid_x(cx, sentence)?,
         bound => bound,
     };

@@ -10,7 +10,8 @@ use crate::engine::{
     PaidResolutionCost, PlayerId, Resolving, RulesTxn, StackId, StackKind, TriggerEventWitness,
     TriggerId, TriggerOccurrenceId, Zone, copiable_identity, publish, stored_history, triggers,
 };
-use mtg_contracts::kir::{NamedTurn, Node, Take};
+use mtg_contracts::Quantity;
+use mtg_contracts::kir::{EventPlayerRole, NamedTurn, Node, Take};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn register_resolution_trigger(
@@ -225,6 +226,7 @@ pub(super) fn create_delayed_trigger(
 pub(super) fn collect_reflexive_payment(
     txn: &mut RulesTxn,
     payment: &mtg_contracts::kir::ResolutionCost,
+    x: Option<Quantity>,
     batch: &CommittedBatch,
 ) -> Result<(), String> {
     let frame = txn.kernel_root()?.clone();
@@ -233,13 +235,15 @@ pub(super) fn collect_reflexive_payment(
         return Err("reflexive payment must have one occurrence".into());
     };
     let paid = PaidResolutionCost::of(controller, occurrence)
-        .filter(|paid| paid.pays(payment))
+        .filter(|paid| paid.pays(payment, x.as_ref()))
         .ok_or("reflexive trigger requires actual payment")?;
     let entries = taken::take_reflexive(txn, &frame)?;
     let key = txn.register_resolution_trigger(&frame, entries)?;
     let witness = TriggerEventWitness::ResolutionPaid {
         player: controller,
         payment: paid,
+        x,
+        named: event_players(txn, frame.stack_id)?,
     };
     // CR 603.12, 608.2h: the body reads a sacrificed permanent as it last
     // existed on the battlefield.
@@ -274,9 +278,22 @@ pub(super) fn collect_reflexive_performed(
             .checked_add(1)
             .ok_or("batch ID resource limit")?;
     }
-    let witness = TriggerEventWitness::ResolutionPerformed { movement };
+    let witness = TriggerEventWitness::ResolutionPerformed {
+        movement,
+        named: event_players(txn, frame.stack_id)?,
+    };
     let binding = txn.followup_event_binding(&witness)?;
     txn.fire_resolution_trigger(key, TriggerOccurrenceId::Batch(event), witness, binding)
+}
+
+/// The players the event of `creator` names, whom the text of a trigger it
+/// creates may still mean ("that player", CR 508.5: "defending player").
+pub(super) fn event_players(
+    txn: &RulesTxn,
+    creator: StackId,
+) -> Result<BTreeMap<EventPlayerRole, PlayerId>, String> {
+    let binding = txn.entry(creator)?.kind.event_binding();
+    Ok(binding.map_or_else(|_| BTreeMap::new(), |binding| binding.players().clone()))
 }
 
 pub(super) fn fire_resolution_trigger(

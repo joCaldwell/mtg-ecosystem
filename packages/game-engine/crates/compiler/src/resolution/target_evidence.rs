@@ -386,7 +386,7 @@ pub(super) fn verify(
     block: &BlockResolution,
     ability: &ast::Ability,
     targets: &[TargetSpec],
-    created: &[&[TargetSpec]],
+    created: &[Vec<TargetSpec>],
 ) -> Result<(), Failure> {
     if block.refs.is_empty() {
         return Ok(());
@@ -417,7 +417,7 @@ pub(super) fn verify(
             Some(ast::Effect::CreateDelayedTrigger(_) | ast::Effect::CreateReflexiveTrigger(_))
         )
         .then_some(())?;
-        created.iter().copied().find(|targets| {
+        created.iter().map(Vec::as_slice).find(|targets| {
             paths.nodes().any(|(at, _)| {
                 at.starts_with(scope)
                     && (paths.selection_id(at))

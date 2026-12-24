@@ -487,14 +487,34 @@ fn check_block_targets(
     for Instruction::Kernel { node, source_block } in program.iter().flat_map(|p| &p.instructions) {
         if *source_block == label {
             node.each_node(&mut |node| match node {
-                kir::Node::Delayed { ability, .. } => {
-                    created.push(ability.program.targets.as_slice())
+                kir::Node::Delayed { .. } | kir::Node::Reflexive { .. } => {
+                    created.push(created_targets(node));
                 }
-                kir::Node::Reflexive { program, .. } => created.push(program.targets.as_slice()),
                 _ => {}
             });
         }
     }
     face.resolution
         .target_slots_with_created(block, &face.typed_blocks[block], &targets, &created)
+}
+
+/// The targets of the trigger `node` creates, numbered as printed: across
+/// all its modes, which announce only their own (CR 603.3d, 700.2c).
+fn created_targets(node: &kir::Node) -> Vec<TargetSpec> {
+    let mut targets: Vec<TargetSpec> = vec![];
+    let modal = matches!(node, kir::Node::Reflexive { modal: Some(_), .. });
+    for target in node.created_programs().flat_map(|program| &program.targets) {
+        if !modal {
+            targets.push(target.clone());
+        } else if targets
+            .iter()
+            .all(|t| t.selection_id != target.selection_id)
+        {
+            targets.push(TargetSpec {
+                slot: targets.len() as u32,
+                ..target.clone()
+            });
+        }
+    }
+    targets
 }

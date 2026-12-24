@@ -116,6 +116,15 @@ impl EventRoles {
         self.source_objects != 0
     }
 
+    /// These roles and the players of `creator`, whom a trigger it creates
+    /// may still mean.
+    pub(crate) fn with_players_of(self, creator: Self) -> Self {
+        Self {
+            players: self.players | creator.players,
+            ..self
+        }
+    }
+
     pub(crate) fn supplies(self, role: kir::EventPlayerRole) -> bool {
         self.players & (1 << role as u32) != 0
     }

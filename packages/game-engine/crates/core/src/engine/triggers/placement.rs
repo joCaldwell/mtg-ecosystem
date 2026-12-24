@@ -737,7 +737,8 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     let ability = txn.effective_trigger(trigger.source_key, trigger.ability)?;
                     !ability.program.targets.is_empty() || ability.modal.is_some()
                 } else if let Some(key) = trigger.ability.followup() {
-                    !txn.resolution_trigger_program(key)?.targets.is_empty()
+                    let (program, modal) = txn.resolution_trigger_text(key)?;
+                    !program.targets.is_empty() || modal.is_some()
                 } else {
                     false
                 };

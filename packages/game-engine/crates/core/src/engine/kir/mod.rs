@@ -728,6 +728,11 @@ fn announced_x(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quantity>
             witness: TriggerEventWitness::SpellCast { cast },
             ..
         } if id.cast == cast.stack_id => Ok(cast.x.clone()),
+        // CR 107.3f, 603.12: "When you do" reads the X its payment chose.
+        StackKind::Triggered {
+            witness: TriggerEventWitness::ResolutionPaid { x, .. },
+            ..
+        } => Ok(x.clone()),
         StackKind::Triggered { witness, .. } => match entry.source {
             Some(source) => entry_x(txn, source, witness),
             None => Ok(None),

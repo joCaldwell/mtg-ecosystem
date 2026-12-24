@@ -491,7 +491,14 @@ fn paid(
 ) -> Result<(), String> {
     if let Some((_, payment, _)) = node.reflexive_payment() {
         let batch = batch.ok_or("reflexive payment without its event")?;
-        txn.collect_reflexive_payment(payment, batch)?;
+        // CR 107.3f: what the payer chose for X.
+        let x = match node {
+            Node::IfPays { x: Some(paid), .. } => {
+                Some(super::super::bound_number(&task, paid.var)?)
+            }
+            _ => None,
+        };
+        txn.collect_reflexive_payment(payment, x, batch)?;
     }
     txn.decide(task, node, true, true)
 }

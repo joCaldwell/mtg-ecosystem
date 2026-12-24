@@ -228,7 +228,7 @@ pub(crate) fn performed_producer(who: &ast::PlayerRef) -> Option<(String, Option
         let block = block.borrow();
         let table = block.as_ref()?;
         let path = table.held(Node::Player(who))?.path.as_str();
-        let step = path.strip_suffix("/event/who")?;
+        let (step, _) = path.split_once("/event/")?;
         let producer = table.performed.get(step)?;
         Some((producer.clone(), table.lowered.get(producer).copied()))
     })

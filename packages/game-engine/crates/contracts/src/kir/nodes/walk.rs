@@ -109,9 +109,13 @@ macro_rules! node_children {
                     }
                 }
             }
-            Node::Reflexive { program, .. } => {
+            Node::Reflexive { program, modal, .. } => {
                 if $edges.triggers {
-                    for crate::Instruction::Kernel { node, .. } in program.instructions.$iter() {
+                    let modes = modal.$iter().flat_map(|modal| modal.selections.$iter());
+                    let modes = modes.flat_map(|(_, program)| program.instructions.$iter());
+                    for crate::Instruction::Kernel { node, .. } in
+                        program.instructions.$iter().chain(modes)
+                    {
                         visit(node)?;
                     }
                 }

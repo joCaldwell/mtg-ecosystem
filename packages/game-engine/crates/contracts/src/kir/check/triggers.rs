@@ -127,7 +127,14 @@ impl Walk<'_, '_> {
         let event = created_condition(ability, &single)?;
         waiting(event, waits)?;
         let children = resolution_trigger_instructions(&ability.program)?;
-        self.resolution_trigger_children(&ability.program, &children, taken, Some(event))?;
+        self.resolution_trigger_children(
+            &ability.program,
+            &children,
+            taken,
+            Some(event),
+            false,
+            false,
+        )?;
         self.resolution_trigger();
         Ok(())
     }
@@ -234,9 +241,9 @@ impl Walk<'_, '_> {
 
     pub(super) fn reflexive_node(
         &mut self,
+        node: &Node,
         when: &ReflexiveWhen,
         take: &[Take],
-        program: &SpellProgram,
         in_control: bool,
     ) -> Result<(), KirError> {
         if self.scan {
@@ -245,7 +252,9 @@ impl Walk<'_, '_> {
             }
             self.scan_takes(take)?;
             if self.event_subject.is_some() {
-                self.program(program)?;
+                for program in node.created_programs() {
+                    self.program(program)?;
+                }
             }
             return Ok(());
         }
@@ -261,9 +270,6 @@ impl Walk<'_, '_> {
             // controller's own, whose result amount counts it
             // (`performed_producer`).
             ReflexiveWhen::Did { of } => {
-                if of.kept_id() != self.names.latest {
-                    return unaudited("reflexive trigger producer adjacency");
-                }
                 let Some(producer) = of.kept_id().and_then(|id| self.producer(id)) else {
                     return unaudited(signatures::PerformedRejection::Producer.detail());
                 };
@@ -286,11 +292,42 @@ impl Walk<'_, '_> {
                 moves.then_some(*of)
             }
         };
-        // CR 603.12: like a paid body, each instruction passes the
-        // ordinary audit.
-        let children = resolution_trigger_instructions(program)?;
-        let taken = self.taken_entries(take, performed)?;
-        self.resolution_trigger_children(program, &children, taken, None)?;
+        self.reflexive_texts(node, performed, None, false)
+    }
+
+    /// CR 603.12, 700.2b: each text the reflexive trigger `node` can have
+    /// passes the ordinary audit. `performed` is the movement and `event` the
+    /// payment it follows, whose X its text reads when `x`.
+    pub(super) fn reflexive_texts(
+        &mut self,
+        node: &Node,
+        performed: Option<Past>,
+        event: Option<&EventPattern>,
+        x: bool,
+    ) -> Result<(), KirError> {
+        let Node::Reflexive {
+            take,
+            program,
+            modal,
+            ..
+        } = node
+        else {
+            return unaudited("reflexive trigger outside its payment");
+        };
+        if let Some(modal) = modal {
+            crate::kir::tiers::modal_shape(program, modal, Context::Triggered)
+                .map_err(KirError::Unaudited)?;
+        }
+        for text in node.created_programs() {
+            // CR 700.2a: choosing no mode leaves the trigger no text.
+            if modal.is_some() && text == &**program {
+                continue;
+            }
+            let children = resolution_trigger_instructions(text)?;
+            let taken = self.taken_entries(take, performed)?;
+            let event = self.reflexive_event(text, event)?;
+            self.resolution_trigger_children(text, &children, taken, event, x, modal.is_some())?;
+        }
         self.resolution_trigger();
         Ok(())
     }
@@ -309,8 +346,11 @@ impl Walk<'_, '_> {
         children: &[&Node],
         taken: Vec<TakenEntry>,
         event: Option<&EventPattern>,
+        announced_x: bool,
+        modal: bool,
     ) -> Result<(), KirError> {
-        crate::kir::tiers::validate_resolution_targets(program).map_err(KirError::Unaudited)?;
+        crate::kir::tiers::validate_resolution_targets(program, event, announced_x, modal)
+            .map_err(KirError::Unaudited)?;
         let env = Env {
             in_combat: event.is_some_and(EventPattern::only_in_combat),
             cast_options: self.env.cast_options,
@@ -322,7 +362,7 @@ impl Walk<'_, '_> {
             source_zone: self.env.source_zone,
             targets: &program.targets,
             event,
-            announced_x: false,
+            announced_x,
             divided: program.division.is_some(),
             single_cost_object: false,
             exiles_graveyard_source: false,
@@ -341,5 +381,36 @@ impl Walk<'_, '_> {
             return unaudited("resolution trigger target use");
         }
         Ok(())
+    }
+}
+
+impl<'e> Walk<'_, 'e> {
+    /// The event the text of a reflexive trigger reads: `own`, what the
+    /// controller did, or the creator's when it reads only players of that
+    /// ("defending player", CR 508.5, 603.12).
+    pub(super) fn reflexive_event<'r>(
+        &self,
+        program: &SpellProgram,
+        own: Option<&'r EventPattern>,
+    ) -> Result<Option<&'r EventPattern>, KirError>
+    where
+        'e: 'r,
+    {
+        let mut reads = super::event_reads(program)?;
+        let filters = (program.targets.iter())
+            .filter_map(|target| target.filter.as_ref()?.predicate.as_ref());
+        let atoms = filters.flat_map(|filter| &filter.0);
+        reads.players.extend(atoms.filter_map(|atom| match atom {
+            Atom::ControlledBy {
+                player:
+                    PlayerExpr::Is {
+                        who: Ref::EventPlayer { role },
+                    },
+            } => Some(*role),
+            _ => None,
+        }));
+        let players = std::mem::take(&mut reads.players);
+        let creator = !players.is_empty() && reads == EventReads::default();
+        Ok(if creator { self.env.event } else { own })
     }
 }

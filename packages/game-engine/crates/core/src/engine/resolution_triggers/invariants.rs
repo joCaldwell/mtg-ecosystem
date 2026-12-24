@@ -123,9 +123,9 @@ fn validate_reflexive_paid(txn: &RulesTxn, row: &ResolutionTrigger) -> Result<()
         .reflexive_payment()
         .ok_or("reflexive trigger without its payment")?;
     if !matches!(&row.firing,
-        Some(Firing { occurrence: TriggerOccurrenceId::Batch(event), witness: TriggerEventWitness::ResolutionPaid { player, payment: paid }, .. })
+        Some(Firing { occurrence: TriggerOccurrenceId::Batch(event), witness: TriggerEventWitness::ResolutionPaid { player, payment: paid, x, .. }, .. })
         if event.path.is_empty() && event.batch.checked_add(1) == Some(row.first_batch)
-            && *player == row.controller && paid.pays(payment))
+            && *player == row.controller && paid.pays(payment, x.as_ref()))
     {
         return Err("reflexive trigger payment evidence invariant".into());
     }
@@ -140,7 +140,7 @@ fn validate_reflexive_did(
     let rules = &txn.state.rules;
     let Some(Firing {
         occurrence: TriggerOccurrenceId::Batch(event),
-        witness: TriggerEventWitness::ResolutionPerformed { movement },
+        witness: TriggerEventWitness::ResolutionPerformed { movement, .. },
         ..
     }) = &row.firing
     else {
@@ -328,6 +328,17 @@ pub(super) fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String>
                 validate_reflexive_did(txn, row, of)?;
             }
             _ => return Err("invalid resolution trigger origin node".into()),
+        }
+        if let Some(Firing {
+            witness:
+                TriggerEventWitness::ResolutionPaid { named, .. }
+                | TriggerEventWitness::ResolutionPerformed { named, .. },
+            ..
+        }) = &row.firing
+            && txn.entry(creator).is_ok()
+            && *named != super::lifecycle::event_players(txn, creator)?
+        {
+            return Err("reflexive trigger names other players".into());
         }
     }
     Ok(())

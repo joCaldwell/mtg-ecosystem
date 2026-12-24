@@ -126,6 +126,7 @@ impl Walk<'_, '_> {
             Node::IfPays {
                 node: child,
                 required,
+                x,
                 ..
             } if node.reflexive_payment().is_some() => {
                 if in_control {
@@ -134,8 +135,10 @@ impl Walk<'_, '_> {
                 if *required || !payer.is_you() {
                     return unaudited("reflexive trigger payer");
                 }
-                // CR 118.3a: a payment of nothing is no event.
+                // CR 118.3a: a payment of nothing is no event. A chosen X
+                // may be zero (CR 118.5).
                 let nonzero = match payment {
+                    ResolutionCost::Mana { .. } if x.is_some() => true,
                     ResolutionCost::Mana { cost } => {
                         cost.hybrid_mana.is_empty()
                             && cost.generic.as_fixed().is_some_and(|generic| {
@@ -145,6 +148,9 @@ impl Walk<'_, '_> {
                     ResolutionCost::PayLife { amount } => amount
                         .as_fixed()
                         .is_some_and(|amount| *amount > Quantity::zero()),
+                    ResolutionCost::RemovePlayerCounters { amount, .. } => {
+                        *amount > Quantity::zero()
+                    }
                     ResolutionCost::Object { .. } => true,
                     _ => false,
                 };
@@ -186,7 +192,7 @@ impl Walk<'_, '_> {
                 return unaudited("resolution payment X");
             };
             if !payer.is_you()
-                || reflexive.is_some()
+                || reflexive.is_some() && matches!(value, PaidXValue::Defined { .. })
                 || matches!(node, Node::IfPays { required: true, .. })
             {
                 return unaudited("resolution payment X");
@@ -195,8 +201,16 @@ impl Walk<'_, '_> {
             self.bind(*var, RefKind::Number)?;
             let result = self
                 .nonnegative_control_amount(price)
-                .and_then(|()| self.control_body(body, true));
+                .and_then(|()| match reflexive {
+                    // CR 107.3, 603.12: its own ability reads the same X.
+                    Some(_) => Ok(()),
+                    None => self.control_body(body, true),
+                });
             self.bound.pop();
+            if let Some(trigger) = reflexive {
+                result?;
+                return self.reflexive_texts(trigger, None, None, true);
+            }
             return result;
         }
         if let ResolutionCost::Object {
@@ -245,7 +259,6 @@ impl Walk<'_, '_> {
                 amount,
             } if *amount > Quantity::zero()
                 && payer.is_you()
-                && reflexive.is_none()
                 && matches!(
                     node,
                     Node::IfPays {
@@ -276,8 +289,7 @@ impl Walk<'_, '_> {
             _ => return unaudited("unsupported resolution payment"),
         }
         match reflexive {
-            Some(Node::Reflexive { take, program, .. }) => {
-                let children = resolution_trigger_instructions(program)?;
+            Some(trigger) => {
                 // CR 603.12, 608.2h: a sacrifice payment is the
                 // body's event; its sacrificed permanent is that
                 // event's object, read from last known information.
@@ -295,12 +307,9 @@ impl Walk<'_, '_> {
                     }),
                     _ => None,
                 };
-                let taken = self.taken_entries(take, None)?;
-                self.resolution_trigger_children(program, &children, taken, event.as_ref())?;
-                self.resolution_trigger();
-                Ok(())
+                self.reflexive_texts(trigger, None, event.as_ref(), false)
             }
-            _ => self.control_body(body, true),
+            None => self.control_body(body, true),
         }
     }
 }

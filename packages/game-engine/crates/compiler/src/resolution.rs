@@ -307,7 +307,7 @@ impl Resolution {
         index: usize,
         ability: &ast::Ability,
         targets: &[TargetSpec],
-        created: &[&[TargetSpec]],
+        created: &[Vec<TargetSpec>],
     ) -> Result<(), Failure> {
         let block = self
             .blocks()?

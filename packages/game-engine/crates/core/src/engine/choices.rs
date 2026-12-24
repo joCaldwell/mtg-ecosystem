@@ -459,8 +459,8 @@ fn origin_programs<'a>(
     // CR 603.7e, 603.12: a follow-up has the original source and its
     // own instruction cursor. Replay checks the actual invocation.
     let instructions = programs.iter().flat_map(|program| &program.instructions);
-    let followups = instructions.filter_map(|Instruction::Kernel { node, .. }| {
-        node.resolution_followup().map(|(_, program)| program)
-    });
+    let followups = instructions
+        .filter_map(|Instruction::Kernel { node, .. }| node.resolution_followup())
+        .flat_map(mtg_contracts::kir::Node::created_programs);
     Ok(programs.iter().copied().chain(followups).collect())
 }

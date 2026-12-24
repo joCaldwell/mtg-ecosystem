@@ -400,16 +400,27 @@ impl Node {
     }
 
     /// The final action may create one independent resolution trigger.
-    pub fn resolution_followup(&self) -> Option<(&Self, &SpellProgram)> {
+    pub fn resolution_followup(&self) -> Option<&Self> {
         match self {
-            Self::Delayed { ability, .. } => Some((self, &ability.program)),
-            Self::Reflexive { program, .. } => Some((self, program)),
+            Self::Delayed { .. } | Self::Reflexive { .. } => Some(self),
             Self::Seq(nodes) => nodes.last()?.resolution_followup(),
             Self::IfPays { .. } if let Some((_, _, trigger)) = self.reflexive_payment() => {
                 trigger.resolution_followup()
             }
             _ => self.guarded_delay()?.resolution_followup(),
         }
+    }
+
+    /// CR 603.7, 603.12, 700.2: each text the trigger this node creates can
+    /// have, one for every choice of its modes.
+    pub fn created_programs(&self) -> impl Iterator<Item = &SpellProgram> {
+        let text = match self {
+            Self::Delayed { ability, .. } => Some((&ability.program, ability.modal.as_ref())),
+            Self::Reflexive { program, modal, .. } => Some((&**program, modal.as_deref())),
+            _ => None,
+        };
+        text.into_iter()
+            .flat_map(|(program, modal)| crate::spell::modal_programs(program, modal))
     }
 
     /// CR 603.7a: the delayed trigger that is all a condition or payment

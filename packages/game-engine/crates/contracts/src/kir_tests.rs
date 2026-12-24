@@ -226,6 +226,7 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
         when: ReflexiveWhen::Paid,
         take: vec![],
         program: blank(),
+        modal: None,
     };
     assert!(
         matches!(check(&del, &e), Err(KirError::Unaudited(_)))
@@ -583,6 +584,7 @@ ua|{"seq":[{"keep":{"id":0,"node":{"do":{"verb":"create_tokens","controller":$YT
         },
         take: vec![],
         program: Box::new(rprog),
+        modal: None,
     };
     for (w, raw) in lines(r#"
 ok|{"optional":{"chooser":$YT,"node":{"do":{"verb":"mill","player":$YT,"amount":{"amount":"fixed","value":"4"}}}}}

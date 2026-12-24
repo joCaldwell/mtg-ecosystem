@@ -241,23 +241,26 @@ fn delayed_body(
         spell_source: context == Context::Spell,
         ..crate::rules::trigger_scope(&TriggerCondition::on(event.clone()))
     };
-    created_body(&effect.effects, source_block, scope, watched, creator)
+    created_body(&effect.effects, source_block, scope, watched, creator, &[])
 }
 
 /// A created trigger's own text, an ability with its own targets and names
-/// (CR 603.7, 603.12), and the entries it reads of `creator`.
+/// (CR 603.7, 603.12), and the entries it reads of `creator`. A name it
+/// gives is none that `before`, the modes before it, gave.
 fn created_body(
     effects: &[ast::Sentence],
     source_block: u32,
     scope: Scope,
     watched: Option<Source>,
     creator: Option<Rc<Creator>>,
+    before: &[Instruction],
 ) -> Result<(SpellProgram, Vec<(u32, Source)>), Failure> {
     let mut known = Vec::from_iter(watched);
     // The text is lowered again once its entries are known, so that their
     // names come before its own.
     loop {
         let vars = VarIds::taking(Takes::new(creator.clone(), &known));
+        vars.names.reserve(names::nodes(before));
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
         crate::references::own_program(|| {
             append_spell_effects(
@@ -405,10 +408,48 @@ fn delayed_step(
     }
 }
 
-/// "When you do": the event is the preceding action of "you".
-pub(crate) fn performed_by_you(trigger: &ast::EffectCreateReflexiveTrigger) -> bool {
-    matches!(trigger.event.as_ref(), ast::EffectCreateReflexiveTriggerEvent::PrecedingAction(action)
-        if action.performed && matches!(action.who.as_ref(), ast::PlayerRef::You(_)))
+/// The action a reflexive trigger's event names (CR 603.12).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Performed {
+    /// "When you do": the one printed just before.
+    Before,
+    /// "When you [verb] a card this way".
+    ThisWay(ast::ObjectRelationEventResultEvent),
+}
+
+/// The action of "you" that is the event of `trigger`, and that "you".
+pub(crate) fn performed_by_you(
+    trigger: &ast::EffectCreateReflexiveTrigger,
+) -> Option<(Performed, &ast::PlayerRef)> {
+    use ast::EffectCreateReflexiveTriggerEvent as Event;
+    let (performed, who) = match trigger.event.as_ref() {
+        Event::PrecedingAction(action) if action.performed => (Performed::Before, &*action.who),
+        Event::EventResult(result)
+            if matches!(&*result.comparison, ast::Comparison { op: ast::ComparisonOp::Ge, value }
+                if matches!(&**value, ast::Amount::Fixed(one) if one.value == 1))
+                && present_fields(&result.of)
+                    .iter()
+                    .all(|field| matches!(*field, "cls" | "relation"))
+                && result.of.cls == Some(ast::ObjectFilterCls::Card) =>
+        {
+            let Some(ast::ObjectRelation::EventResult(this_way)) = result.of.relation.as_deref()
+            else {
+                return None;
+            };
+            let ast::ObjectRelationEventResult {
+                period: None,
+                who: Some(who),
+                event,
+                scope: ast::ObjectRelationEventResultScope::ThisWay,
+            } = &**this_way
+            else {
+                return None;
+            };
+            (Performed::ThisWay(*event), &**who)
+        }
+        _ => return None,
+    };
+    matches!(who, ast::PlayerRef::You(_)).then_some((performed, who))
 }
 
 /// CR 603.12: "When you do, ...". After a resolution payment,
@@ -422,12 +463,13 @@ pub(crate) fn reflexive(
     cx: &mut crate::rules::StepCx<'_>,
     trigger: &ast::EffectCreateReflexiveTrigger,
 ) -> Result<Instruction, Failure> {
-    let you = reflexive_actor(trigger)?;
-    let when = match crate::references::performed_producer(you) {
-        Some((_, at)) => kir::ReflexiveWhen::Did {
-            of: performed_step(cx, at)?,
+    let (performed, you) = reflexive_actor(trigger)?;
+    let when = match (performed, crate::references::performed_producer(you)) {
+        (_, Some((_, at))) => kir::ReflexiveWhen::Did {
+            of: performed_step(cx, performed, at)?,
         },
-        None => kir::ReflexiveWhen::Paid,
+        (Performed::Before, None) => kir::ReflexiveWhen::Paid,
+        (Performed::ThisWay(_), None) => return Err(reject("producer")),
     };
     for sentence in &trigger.effects {
         direct_sentence(sentence)?;
@@ -445,54 +487,63 @@ pub(crate) fn reflexive(
             object: kir::Pred::default(),
         });
     }
+    scope.event = scope.event.with_players_of(cx.event);
     let creator = Rc::new(Creator::of(cx));
-    let (program, taken) = created_body(
-        &trigger.effects,
-        cx.source_block,
-        scope,
-        None,
-        Some(creator),
-    )?;
+    let text = |effects: &[ast::Sentence], before: &[Instruction]| {
+        let (scope, creator) = (scope.clone(), Some(creator.clone()));
+        created_body(effects, cx.source_block, scope, None, creator, before)
+    };
+    let ((program, taken), modal) = if modal::declared(&trigger.effects) {
+        let (modal, taken) = modal::reflexive(&trigger.effects, cx.source_block, cx.vars, text)?;
+        let base = SpellProgram::instructions(SpellTiming::Instant);
+        ((base, taken), Some(Box::new(modal)))
+    } else {
+        (text(&trigger.effects, &[])?, None)
+    };
     let take = takes(cx, taken);
     Ok(Instruction::Kernel {
         node: Node::Reflexive {
             when,
             take,
             program: Box::new(program),
+            modal,
         },
         source_block: cx.source_block,
     })
 }
 
-/// The "you" whose preceding action a reflexive trigger reads, once its body
-/// is admitted.
+/// The action a reflexive trigger reads and the "you" whose it is, once its
+/// body is admitted.
 fn reflexive_actor(
     trigger: &ast::EffectCreateReflexiveTrigger,
-) -> Result<&ast::PlayerRef, Failure> {
-    let ast::EffectCreateReflexiveTriggerEvent::PrecedingAction(action) = trigger.event.as_ref()
-    else {
-        return Err(reject("preceding_action"));
-    };
-    if !performed_by_you(trigger) {
-        return Err(reject("preceding_action"));
-    }
+) -> Result<(Performed, &ast::PlayerRef), Failure> {
+    let event = performed_by_you(trigger).ok_or_else(|| reject("preceding_action"))?;
     if trigger.effects.is_empty() {
         return Err(reject("body"));
     }
-    Ok(&action.who)
+    Ok(event)
 }
 
 /// CR 603.12, 608.2c: the producing action lowered to `at`, the block's
-/// last instruction, and is the controller's own admitted action
-/// ([`kir::performed_producer`]). A "may" the peel left for that action
+/// last instruction unless the event names its verb, and is the controller's
+/// own admitted action ([`kir::performed_producer`]). "When you discard a
+/// card this way" would trigger for each of several (CR 603.12a), so its
+/// action is one of a single object. A "may" the peel left for that action
 /// wraps only it later (`control::apply`); the checker then proves the
 /// chooser.
 fn performed_step(
     cx: &mut crate::rules::StepCx<'_>,
+    performed: Performed,
     at: Option<usize>,
 ) -> Result<kir::Past, Failure> {
     let instructions = &cx.program.instructions;
-    let Some(from) = at.filter(|at| at + 1 == instructions.len()) else {
+    let admitted = |at: usize| match performed {
+        Performed::Before => at + 1 == instructions.len(),
+        Performed::ThisWay(_) => {
+            crate::rules::step_supply(instructions, at).is_some_and(|supply| supply.one)
+        }
+    };
+    let Some(from) = at.filter(|&at| admitted(at)) else {
         return Err(reject("producer"));
     };
     let Instruction::Kernel { node, source_block } = &instructions[from];

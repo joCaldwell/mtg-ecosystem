@@ -348,13 +348,20 @@ fn modal_declaration<'txn>(
         entry.kind,
         StackKind::Triggered {
             // An emblem's trigger is never modal (`kir::emblem_triggered_supported`).
-            ability: EffectiveTriggerAbility::Rule { .. }
-                | EffectiveTriggerAbility::Emblem { .. }
-                | EffectiveTriggerAbility::Followup { .. },
+            ability: EffectiveTriggerAbility::Rule { .. } | EffectiveTriggerAbility::Emblem { .. },
             ..
         }
     ) {
         return Ok(None);
+    }
+    if let StackKind::Triggered {
+        ability: EffectiveTriggerAbility::Followup { creator, cursor },
+        ..
+    } = entry.kind
+    {
+        return Ok(txn
+            .resolution_trigger_text(ResolutionTriggerKey { creator, cursor })?
+            .1);
     }
     // CR 113.7a: an ability keeps the face it came from.
     let definition = txn.stack_definition(entry)?;
@@ -393,8 +400,6 @@ fn modal_declaration<'txn>(
         )?
         .modal
         .as_ref(),
-        // A follow-up trigger's program comes from its creator and is
-        // never modal.
         StackKind::Triggered {
             ability:
                 EffectiveTriggerAbility::Followup { .. }

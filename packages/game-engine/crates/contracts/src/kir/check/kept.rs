@@ -11,8 +11,6 @@ pub struct Names {
     kept: Vec<KeptStep>,
     /// Every name given, in scope or not. A name is given once.
     pub(super) given: BTreeSet<u32>,
-    /// CR 603.12: the name of the step just before the reader.
-    pub(super) latest: Option<u32>,
     /// CR 603.7c: the entries a created trigger took ([`Take`]).
     taken: Vec<TakenEntry>,
     /// Whether the program's first instruction is behind the reader.
@@ -300,7 +298,6 @@ impl Walk<'_, '_> {
 
     pub(super) fn gathering(&mut self, node: &Node) -> Result<(), KirError> {
         let id = self.give(node)?;
-        self.names.latest = None;
         if self.joins(node) {
             self.member(node.unnamed(), false, false)?;
         } else {
@@ -671,7 +668,6 @@ impl Walk<'_, '_> {
                 until: own_until.cloned(),
             });
         }
-        self.names.latest = kept;
         Ok(())
     }
 }

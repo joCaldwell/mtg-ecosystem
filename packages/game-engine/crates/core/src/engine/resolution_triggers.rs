@@ -560,11 +560,22 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn resolution_trigger_program(
+    pub(super) fn resolution_trigger_text(
         &self,
         key: ResolutionTriggerKey,
-    ) -> Result<&SpellProgram, String> {
-        resolution_trigger_program(self, key)
+    ) -> Result<(&SpellProgram, Option<&ModalSpell>), String> {
+        resolution_trigger_text(self, key)
+    }
+
+    /// Each text the trigger can have, one for every choice of its modes.
+    pub(super) fn resolution_trigger_programs(
+        &self,
+        key: ResolutionTriggerKey,
+    ) -> Result<impl Iterator<Item = &SpellProgram>, String> {
+        let row = self
+            .resolution_trigger_row(key)
+            .ok_or("missing resolution trigger creator")?;
+        Ok(self.resolution_trigger_node(row)?.created_programs())
     }
 
     /// The row of a resolution-created trigger.
@@ -638,9 +649,10 @@ impl RulesTxn {
     pub(super) fn collect_reflexive_payment(
         &mut self,
         payment: &mtg_contracts::kir::ResolutionCost,
+        x: Option<Quantity>,
         batch: &CommittedBatch,
     ) -> Result<(), String> {
-        collect_reflexive_payment(self, payment, batch)
+        collect_reflexive_payment(self, payment, x, batch)
     }
 
     /// CR 603.12: a performed action allows its independent trigger to
@@ -905,7 +917,6 @@ fn resolution_trigger_node<'a>(
 ) -> Result<&'a Node, String> {
     txn.resolution_trigger_root(row)?
         .resolution_followup()
-        .map(|(trigger, _)| trigger)
         .ok_or_else(|| "missing final resolution trigger".into())
 }
 fn resolution_trigger_key(
@@ -922,16 +933,17 @@ fn resolution_trigger_transforms(txn: &RulesTxn, key: ResolutionTriggerKey) -> R
         .ok_or("missing resolution trigger creator")?
         .source_transforms)
 }
-fn resolution_trigger_program(
+/// The program of the created trigger and the modes it offers (CR 700.2b).
+fn resolution_trigger_text(
     txn: &RulesTxn,
     key: ResolutionTriggerKey,
-) -> Result<&SpellProgram, String> {
+) -> Result<(&SpellProgram, Option<&ModalSpell>), String> {
     let row = txn
         .resolution_trigger_row(key)
         .ok_or("missing resolution trigger creator")?;
     match txn.resolution_trigger_node(row)? {
-        Node::Delayed { ability, .. } => Ok(&ability.program),
-        Node::Reflexive { program, .. } => Ok(program),
+        Node::Delayed { ability, .. } => Ok((&ability.program, ability.modal.as_ref())),
+        Node::Reflexive { program, modal, .. } => Ok((program, modal.as_deref())),
         _ => Err("invalid resolution trigger creator node".into()),
     }
 }
@@ -965,8 +977,8 @@ fn resolution_trigger_created_token(
         if row.source() != Some(source) || !(row.used || row.firing.is_some() || fires_again) {
             continue;
         }
-        let program = txn.resolution_trigger_program(key)?;
-        if tokens::matches_origin_recipe(program, origin, recipe) {
+        let mut programs = txn.resolution_trigger_programs(key)?;
+        if programs.any(|program| tokens::matches_origin_recipe(program, origin, recipe)) {
             return Ok(true);
         }
     }

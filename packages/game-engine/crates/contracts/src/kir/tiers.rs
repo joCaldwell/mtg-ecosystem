@@ -30,7 +30,7 @@ pub fn check_executes_program(
     executes::program(p, context, zone, event, announced_x)
 }
 pub(in crate::kir) use executes::given_cost_admitted;
-pub(super) use executes::validate_resolution_targets;
+pub(super) use executes::{modal_shape, validate_resolution_targets};
 
 /// CR 113.3: the `Executes` tier of a definition: its card shell and every
 /// non-kernel surface has an executor ([`executes`]) and every kernel node

@@ -50,12 +50,8 @@ fn followups<'a>(
     for program in definition.face_programs() {
         for Instruction::Kernel { node, .. } in &program.instructions {
             node.each_node(&mut |node| {
-                let program = match node {
-                    kir::Node::Delayed { ability, .. } => &ability.program,
-                    kir::Node::Reflexive { program, .. } => &**program,
-                    _ => return,
-                };
-                if let Some(first) = program.instructions.first() {
+                let mut texts = node.created_programs();
+                if let Some(first) = texts.find_map(|program| program.instructions.first()) {
                     let nodes = found.entry(first.source_block()).or_default();
                     // Both programs of a spell with a program for a paid
                     // cost can hold the one printed trigger.

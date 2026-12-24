@@ -219,8 +219,11 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
     visit_verbs(node, &mut |verb| {
         verb_desc(verb).capabilities(verb, &mut out)
     });
-    if node.resolution_followup().is_some() {
+    if let Some(trigger) = node.resolution_followup() {
         out.insert(Capability::ResolutionTriggerV1);
+        if matches!(trigger, Node::Reflexive { modal: Some(_), .. }) {
+            out.insert(Capability::ModalChoiceV1);
+        }
     }
     // CR 608.2d: a choice among public objects a player makes as the
     // instruction resolves; CR 705.1, 706.1, 608.2d: a coin flip, a die roll
@@ -315,15 +318,10 @@ fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnM
         | Node::Perform { body, .. }
         | Node::Inspect { body, .. }
         | Node::Repeat { body, .. } => visit_verbs_in(body, enter_triggers, visit),
-        Node::Delayed { ability, .. } if enter_triggers => {
+        Node::Delayed { .. } | Node::Reflexive { .. } if enter_triggers => {
             for Instruction::Kernel { node, .. } in
-                (ability.programs()).flat_map(|program| &program.instructions)
+                (node.created_programs()).flat_map(|program| &program.instructions)
             {
-                visit_verbs_in(node, enter_triggers, visit);
-            }
-        }
-        Node::Reflexive { program, .. } if enter_triggers => {
-            for Instruction::Kernel { node, .. } in &program.instructions {
                 visit_verbs_in(node, enter_triggers, visit);
             }
         }

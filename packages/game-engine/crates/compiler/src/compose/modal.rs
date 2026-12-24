@@ -20,13 +20,15 @@ pub(super) fn declared(effects: &[ast::Sentence]) -> bool {
 }
 
 /// Where the printed "choose" phrase starts: a spell's whole first line, a
-/// triggered ability's first line after its trigger condition (", choose")
-/// or an activated ability's after its cost (": Choose").
+/// triggered ability's first line after its trigger condition (", choose"),
+/// an activated ability's after its cost (": Choose"), or a reflexive
+/// trigger's own text ("When you do, choose").
 #[derive(Clone, Copy)]
 pub(super) enum Header {
     Spell,
     Triggered,
     Activated,
+    Reflexive,
 }
 
 /// The printed declaration: its count, its labels and each option's effects,
@@ -36,6 +38,8 @@ struct Printed<'a> {
     max: u32,
     labels: Vec<String>,
     options: &'a [ast::ModalOption],
+    /// The block that prints them.
+    block: u32,
     repeat: bool,
     conditional_count: Option<ConditionalModeCount>,
     /// CR 601.2c, 115.3: "Each mode must target a different player."
@@ -143,8 +147,10 @@ fn conditional(
     })
 }
 
+/// `root` is the archive path of the one sentence `effects`.
 fn printed<'a>(
     effects: &'a [ast::Sentence],
+    root: &str,
     line: &SourceLine,
     header: Header,
     site: &control::Site<'_>,
@@ -192,7 +198,7 @@ fn printed<'a>(
     else {
         return Err(unsupported_modal("declaration"));
     };
-    if conditional_count.is_some() && matches!(header, Header::Activated) {
+    if conditional_count.is_some() && matches!(header, Header::Activated | Header::Reflexive) {
         return Err(unsupported_modal("conditional-count-context"));
     }
     for option in options {
@@ -222,6 +228,9 @@ fn printed<'a>(
         Header::Activated => first
             .split_once(": Choose ")
             .filter(|(cost, _)| !cost.is_empty())
+            .map(|(_, rest)| rest),
+        Header::Reflexive => first
+            .rsplit_once("When you do, choose ")
             .map(|(_, rest)| rest),
     };
     let phrase = match (header, phrase) {
@@ -273,7 +282,7 @@ fn printed<'a>(
     let segments = site.resolution.segments(site.index)?;
     if (alternate.is_some() || repeat)
         && !segments.iter().any(|(fields, start, end)| {
-            fields.as_slice() == ["/effects/0"] && Some(*start) == choice && *end == first.len()
+            fields.as_slice() == [root] && Some(*start) == choice && *end == first.len()
         })
     {
         return Err(unsupported_modal(if repeat {
@@ -286,7 +295,7 @@ fn printed<'a>(
     // declaration's own.
     if distinct_players
         && !segments.iter().any(|(fields, start, end)| {
-            fields.as_slice() == ["/effects/0"]
+            fields.as_slice() == [root]
                 && *end == first.len()
                 && *start + DISTINCT_PLAYERS.len() < first.len()
         })
@@ -303,7 +312,7 @@ fn printed<'a>(
         {
             return Err(unsupported_modal("printed_option_label"));
         }
-        let path = format!("/effects/0/steps/0/options/{index}");
+        let path = format!("{root}/steps/0/options/{index}");
         let mut covered = segments
             .iter()
             .filter(|(fields, ..)| fields.as_slice() == [path.as_str()]);
@@ -332,15 +341,15 @@ fn printed<'a>(
             .collect::<Option<_>>()
             .ok_or_else(|| unsupported_modal("printed_label"))?,
         options,
+        block: source_block(site.index)?,
         repeat,
         conditional_count: alternate,
         distinct_players,
     })
 }
 
-/// Each legal set of distinct modes, its modes' targets and instructions in
-/// printed order (CR 700.2d, 608.2c). The archive numbers occurrences
-/// across all modes. Executable selections number only their chosen targets.
+/// [`selections`] of the block at `site`. The archive numbers target
+/// occurrences across all modes.
 fn declaration(
     modes: Vec<SpellProgram>,
     declared: Printed<'_>,
@@ -379,8 +388,21 @@ fn declaration(
     }
     site.resolution
         .target_slots(site.index, site.typed, &archive_targets)?;
+    selections(&modes, &declared, timing, mode_cost, combine)
+}
+
+/// Each legal set of distinct modes, its modes' targets and instructions in
+/// printed order (CR 700.2d, 608.2c). Executable selections number only
+/// their chosen targets.
+fn selections(
+    modes: &[SpellProgram],
+    declared: &Printed<'_>,
+    timing: SpellTiming,
+    mode_cost: Option<ModeCost>,
+    combine: impl Fn(&[usize]) -> Result<SpellProgram, Failure>,
+) -> Result<ModalSpell, Failure> {
     let mut modal = ModalSpell {
-        source_block: source_block(site.index)?,
+        source_block: declared.block,
         min: declared.min,
         max: declared.max,
         labels: declared.labels.clone(),
@@ -479,7 +501,7 @@ pub(super) fn lower(
     site: &control::Site<'_>,
     mode_cost: Option<ModeCost>,
 ) -> Result<ModalSpell, Failure> {
-    let declared = printed(effects, line, Header::Spell, site)?;
+    let declared = printed(effects, "/effects/0", line, Header::Spell, site)?;
     if declared.conditional_count.is_some() && mode_cost.is_some() {
         return Err(unsupported_modal("conditional-count-mode-cost"));
     }
@@ -571,7 +593,7 @@ pub(super) fn lower_ability<A: Clone + PartialEq>(
     append_mode: Option<&AppendMode<'_, A>>,
     program: impl Fn(&mut A) -> &mut SpellProgram,
 ) -> Result<(A, ModalSpell), Failure> {
-    let declared = printed(effects, line, header, site)?;
+    let declared = printed(effects, "/effects/0", line, header, site)?;
     let _names = site.vars.names.scope();
     let mut base: Option<A> = None;
     let mut modes = Vec::with_capacity(declared.options.len());
@@ -601,23 +623,7 @@ pub(super) fn lower_ability<A: Clone + PartialEq>(
     }) {
         return Err(unsupported_modal("mode_program_shape"));
     }
-    // CR 603.7c: a delayed or reflexive trigger an ability's mode creates
-    // finds its creating program again by the ability alone, which names no
-    // mode yet; refused until that address carries the chosen modes.
-    if modes.iter().any(|mode| {
-        mode.instructions
-            .iter()
-            .any(|Instruction::Kernel { node, .. }| {
-                node.any_node(&mut |node| {
-                    matches!(
-                        node,
-                        kir::Node::Delayed { .. } | kir::Node::Reflexive { .. }
-                    )
-                })
-            })
-    }) {
-        return Err(unsupported_modal("ability_mode_resolution_trigger"));
-    }
+    refuse_created_triggers(&modes)?;
     let options = declared.options;
     let firsts = modes.clone();
     let modal = declaration(modes, declared, timing, site, None, |indexes| {
@@ -632,4 +638,117 @@ pub(super) fn lower_ability<A: Clone + PartialEq>(
         Ok(selection)
     })?;
     Ok((base, modal))
+}
+
+/// CR 603.7c: a delayed or reflexive trigger an ability's mode creates
+/// finds its creating program again by the ability alone, which names no
+/// mode yet; refused until that address carries the chosen modes.
+fn refuse_created_triggers(modes: &[SpellProgram]) -> Result<(), Failure> {
+    if modes.iter().any(|mode| {
+        mode.instructions
+            .iter()
+            .any(|Instruction::Kernel { node, .. }| {
+                node.any_node(&mut |node| {
+                    matches!(
+                        node,
+                        kir::Node::Delayed { .. } | kir::Node::Reflexive { .. }
+                    )
+                })
+            })
+    }) {
+        return Err(unsupported_modal("ability_mode_resolution_trigger"));
+    }
+    Ok(())
+}
+
+/// The modes a reflexive trigger of one block offers, as its line prints
+/// them (CR 603.12, 700.2b).
+#[derive(Debug)]
+pub(crate) struct ReflexiveModes {
+    min: u32,
+    max: u32,
+    labels: Vec<String>,
+}
+
+/// Certify the modes of the one reflexive trigger among `effects`, the block
+/// at `site`, for the step that lowers it.
+pub(super) fn certify_reflexive(
+    effects: &[ast::Sentence],
+    line: &SourceLine,
+    site: &control::Site<'_>,
+) -> Result<(), Failure> {
+    let steps = effects.iter().enumerate().flat_map(|(at, sentence)| {
+        let steps = sentence.steps.iter().enumerate();
+        steps.map(move |(step, effect)| (format!("/effects/{at}/steps/{step}"), effect))
+    });
+    let mut modal = steps.filter_map(|(path, effect)| match effect {
+        ast::Effect::CreateReflexiveTrigger(trigger) if declared(&trigger.effects) => {
+            Some((path, trigger))
+        }
+        _ => None,
+    });
+    let Some((path, trigger)) = modal.next() else {
+        return Ok(());
+    };
+    if modal.next().is_some() {
+        return Err(unsupported_modal("siblings"));
+    }
+    let root = format!("{path}/effects/0");
+    let Printed {
+        min, max, labels, ..
+    } = printed(&trigger.effects, &root, line, Header::Reflexive, site)?;
+    let modes = ReflexiveModes { min, max, labels };
+    *site.vars.reflexive_modes.borrow_mut() = Some(modes);
+    Ok(())
+}
+
+/// The text of a modal reflexive trigger in `block`: each mode lowers on its
+/// own through `lower_mode`, which gets the instructions of the modes before
+/// it, and all must take the same of their creator.
+pub(super) fn reflexive<T: PartialEq>(
+    effects: &[ast::Sentence],
+    block: u32,
+    vars: &VarIds,
+    mut lower_mode: impl FnMut(&[ast::Sentence], &[Instruction]) -> Result<(SpellProgram, T), Failure>,
+) -> Result<(ModalSpell, T), Failure> {
+    let printed = vars.reflexive_modes.borrow_mut().take();
+    let (Some(printed), [sentence]) = (printed, effects) else {
+        return Err(unsupported_modal("unlowered"));
+    };
+    let [ast::Effect::Modal(step)] = sentence.steps.as_slice() else {
+        return Err(unsupported_modal("unlowered"));
+    };
+    let mut modes: Vec<SpellProgram> = vec![];
+    let mut taken: Option<T> = None;
+    for option in &step.options {
+        direct_sentences(&option.effects)?;
+        let before: Vec<_> = (modes.iter())
+            .flat_map(|mode| mode.instructions.iter().cloned())
+            .collect();
+        let (mode, takes) = lower_mode(&option.effects, &before)?;
+        if taken.as_ref().is_some_and(|first| *first != takes) {
+            return Err(unsupported_modal("mode_dependent_ability"));
+        }
+        taken = Some(takes);
+        if mode.has_optional_targets() && mode.variable_target_count().is_none() {
+            return Err(unsupported_modal("mode_program_shape"));
+        }
+        modes.push(mode);
+    }
+    refuse_created_triggers(&modes)?;
+    let taken = taken.ok_or_else(|| unsupported_modal("option_count"))?;
+    let declared = Printed {
+        min: printed.min,
+        max: printed.max,
+        labels: printed.labels,
+        options: &step.options,
+        block,
+        repeat: false,
+        conditional_count: None,
+        distinct_players: false,
+    };
+    let modal = selections(&modes, &declared, SpellTiming::Instant, None, |_| {
+        Err(unsupported_modal("multiple_targets_in_ability_selection"))
+    })?;
+    Ok((modal, taken))
 }
