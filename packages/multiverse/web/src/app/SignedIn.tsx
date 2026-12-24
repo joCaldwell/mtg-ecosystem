@@ -72,13 +72,13 @@ if (typeof location !== "undefined") {
 function screen(route: Route): ReactNode {
   switch (route.page) {
     case "home": return <HomePage />;
-    case "play": return <PlayPage deckId={route.deckId} server={route.server} />;
+    case "play": return <PlayPage {...route} />;
     case "live-game": {
       const Loaded = loadedLiveGameModule()?.LiveGamePage;
       return Loaded ? <Loaded gameId={route.gameId} replay={route.replay} key={route.gameId} /> : <LazyLiveGamePage gameId={route.gameId} replay={route.replay} key={route.gameId} />;
     }
-    case "server-connect": return <ConnectServerPage deckId={route.deckId} server={route.server} />;
-    case "servers": return <ServersPage deckId={route.deckId} server={route.server} />;
+    case "server-connect": return <ConnectServerPage {...route} />;
+    case "servers": return <ServersPage {...route} />;
     case "playtest":
       return <PlaytestPage deckId={route.deckId} key={route.deckId} />;
     case "deck":

@@ -42,8 +42,9 @@ export function SavedGames({ query, history, records }: {
   const library = new Map(decks.data?.map(d => [d.id, d]));
   // Removing a deck's last game removes its filter too.
   const deckId = records.some(r => r.deckId === picked) ? picked : null;
+  const deckName = (game: GameHistoryItem) => game.deckId === undefined ? game.preconName : library.get(game.deckId)?.name;
   const matches = games.filter(game => (deckId === null || game.deckId === deckId) && (filter === "All results" || gameResult(game) === filter) &&
-    [game.title, library.get(game.deckId)?.name, ...game.seats.flatMap(s => [...s.commanders, s.deckId && library.get(s.deckId)?.name])]
+    [game.title, deckName(game), ...game.seats.flatMap(s => [...s.commanders, s.deckId && library.get(s.deckId)?.name])]
       .join(" ").toLowerCase().includes(term.trim().toLowerCase()));
   const collapsed = records.filter((r, i) => i < CHIPS || r.deckId === deckId), hidden = records.length - collapsed.length;
   const pick = (id: number | null) => { setPicked(id); setCount(PAGE); };
@@ -67,9 +68,10 @@ export function SavedGames({ query, history, records }: {
       {hidden > 0 && <Button variant="ghost" aria-expanded={allDecks} onClick={() => setAllDecks(!allDecks)}>{allDecks ? "Fewer decks" : `${hidden} more`}</Button>}
     </div>
     {matches.slice(0, count).map(game => {
-      const deck = library.get(game.deckId)?.name, commander = game.seats[0]?.commanders.join(" + ");
+      const deck = deckName(game), commander = game.seats[0]?.commanders.join(" + ");
       const title = game.title || deck || commander || (game.seats.length ? "Deleted deck" : "Playtest");
-      const meta = [game.title && deck || (commander !== title && commander), !game.seats.length && "From a playtest"].filter(Boolean).join(", ");
+      const details = game.title && deck ? [deck, game.preconName && commander] : [commander !== title && commander];
+      const meta = [...details, !game.seats.length && "From a playtest"].filter(Boolean).join(", ");
       const result = gameResult(game), winner = game.outcome?.kind === "win" ? game.outcome.winner : null;
       return <div className={styles.row} key={game.id}>
         <button className={styles.open} onClick={() => setOpen({ game, action: "recap" })}>

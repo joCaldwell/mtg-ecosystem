@@ -169,7 +169,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
         // No blob URL, storage, broadcast or download: the public session performs
         // generated-schema and logical-origin/match/build checks on this File.
         const file = new File([result.bootstrap_file], "human-seat.json", { type: "application/json" });
-        setGrant({ gameId, attempt, deckId: result.deck_id, file, hand: stashed?.hand, ...(result.opening ? { opening: result.opening } : {}) });
+        setGrant({ gameId, attempt, ...(result.deck_id !== undefined ? { deckId: result.deck_id } : {}), file, hand: stashed?.hand, ...(result.opening ? { opening: result.opening } : {}) });
       } catch (error) {
         if (!current || revoked) return;
         const refused = error instanceof ApiError && error.status >= 500;
@@ -252,10 +252,11 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   }
   const practice = game?.practice;
   // A game begun from a playtest's board leads back to it, which starting left as it was.
-  const playtest = game && !practice && game.bots === null ? () => host.navigatePlaytest(game.deck.deck_id) : undefined;
+  const deckId = game ? ("deck_id" in game.deck ? game.deck.deck_id : undefined) : current?.deckId;
+  const playtest = game && !practice && game.bots === null && deckId !== undefined ? () => host.navigatePlaytest(deckId) : undefined;
   const rulesOff = playtest && endable ? () => setEnding({ busy: false, rulesOff: true }) : undefined;
   const fault = game?.pause === "rule_fault";
-  const keepBoard = rulesOff && { notNow: () => host.keepBoard.notNow(gameId, fault), kept: () => host.keepBoard.kept(gameId, game!.deck.deck_id), ask: (round: () => number | null) => setKeeping({ round }) };
+  const keepBoard = rulesOff && deckId !== undefined ? { notNow: () => host.keepBoard.notNow(gameId, fault), kept: () => host.keepBoard.kept(gameId, deckId), ask: (round: () => number | null) => setKeeping({ round }) } : undefined;
   const returnToReplay = practice && host.navigateReplay ? () => host.navigateReplay!(practice.game_id, practice.cursor) : undefined;
   const leavePractice = returnToReplay && endable ? () => setEnding({ busy: false, replayBack: true }) : returnToReplay;
   async function playFromHere(cursor: string, decisionToken: string) {
@@ -346,7 +347,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   // A reload or revisit after the end shows the server-archived replay or tab-kept final board, read-only.
   const finalData = archivedReplay ? { read: archivedReplay.read, metadata: archivedReplay.metadata } : kept;
   const final = !!finalData && !loadingReplay && !current?.file && game?.state === "completed";
-  return <TableAppearance deckId={game?.deck.deck_id ?? current?.deckId}><div className={styles.page}>
+  return <TableAppearance deckId={deckId}><div className={styles.page}>
     {current?.file || showShell || final ? <h1 className={styles.hidden}>Game</h1>
       : <header className={styles.header}><h1>Game</h1><ButtonLink href={host.backHref}>Back to Play</ButtonLink></header>}
     {/* Over a table that shows, its bar already says who won: a notice would only push the board down. */}
@@ -380,7 +381,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
         {denied ? <ErrorPanel title="This game is no longer available" onRetry={retry}>It may have been removed from your account.</ErrorPanel>
           : <ErrorPanel title={initialReplay !== undefined ? "Replay unavailable" : "Couldn't open this game"} onRetry={retry}>{current?.error}</ErrorPanel>}
       </div>}
-    {keeping && game && playtest && <Suspense fallback={null}><host.keepBoard.Dialog gameId={gameId} deckId={game.deck.deck_id} fault={fault} round={keeping.round} end={endKept} onDone={playtest} onClose={() => setKeeping(null)} /></Suspense>}
+    {keeping && game && playtest && deckId !== undefined && <Suspense fallback={null}><host.keepBoard.Dialog gameId={gameId} deckId={deckId} fault={fault} round={keeping.round} end={endKept} onDone={playtest} onClose={() => setKeeping(null)} /></Suspense>}
     {ending && <ConfirmDialog title={ending.rulesOff ? "Switch the rules off?" : ending.replayBack ? "End this practice game?" : "End this game?"} tone="danger" confirmLabel={ending.rulesOff ? "End game, go back" : ending.replayBack ? "End practice, back to replay" : "End game"} busy={ending.busy} onClose={() => setEnding(null)} onConfirm={() => void end()}>
       {ending.rulesOff ? "This game ends and can't be resumed. Your playtest opens as you left it."
         : ending.replayBack ? "You’ll return to this decision in the original replay. Your practice moves won’t be saved."

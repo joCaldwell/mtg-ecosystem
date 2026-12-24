@@ -7,26 +7,21 @@ import styles from './PlayMana.module.css';
 interface Slot {
   readonly color: PlayManaColor;
   readonly total: PlayAmount;
-  readonly restricted: readonly { readonly amount: PlayAmount; readonly label: string }[];
-}
-
-/** Exact amounts add exactly: a host's string quantities as big integers. */
-function add(a: PlayAmount, b: PlayAmount): PlayAmount {
-  if (typeof a === 'number' && typeof b === 'number') return a + b;
-  try { return String(BigInt(a) + BigInt(b)); } catch { return `${a} + ${b}`; }
+  readonly kinds: NonNullable<PlayManaPool['kinds']>;
 }
 
 function slots(pool: PlayManaPool): Slot[] {
-  return PLAY_MANA.map((color) => {
-    const restricted = (pool.restricted ?? []).filter((unit) => unit.color === color && !amountIsZero(unit.amount));
-    return { color, restricted, total: restricted.reduce((sum, unit) => add(sum, unit.amount), pool.mana[color] ?? 0) };
-  });
+  return PLAY_MANA.map((color) => ({ color, total: pool.mana[color] ?? 0, kinds: (pool.kinds ?? []).filter((kind) => kind.color === color) }));
 }
 
-/** "2 Red mana", then each restricted part on its own line with its use. */
+/** "2 Red mana", then what sets some of it apart, a line each. */
 function slotTitle(slot: Slot): string {
-  return [`${slot.total} ${MANA_NAMES[slot.color]} mana`, ...slot.restricted.map((unit) => `${unit.amount} restricted: ${unit.label}`)].join('\n');
+  return [`${slot.total} ${MANA_NAMES[slot.color]} mana`, ...slot.kinds.map(({ whole }) => spokenMana(whole))].join('\n');
 }
+const restricted = (slot: Slot) => slot.kinds.some((kind) => kind.restricted) || undefined;
+
+/** How many lines say what sets mana apart; with more, all but the first two wait for the pointer. */
+const KIND_LINES = 3;
 
 /** A mana symbol's file name: a cost token without braces or slashes,
  * as `G`, `GW` (from `G/W`), `2W`, `BP`, `X` or `12`. */
@@ -88,26 +83,28 @@ function SlotBody({ slot }: { slot: Slot }) {
 }
 
 /** A player's whole pool in six fixed slots, W U B R G then C: zeros dim
- * and nothing moves as amounts change. Restricted mana (CR 106.6) carries
- * a mark, its use in the slot's title. With `onAdjust` (a pool kept by
+ * and nothing moves as amounts change. Under them a line for each kind of
+ * mana that differs, while there is some. With `onAdjust` (a pool kept by
  * hand) a click adds one, Shift-click or right-click removes one, and Empty
  * clears it. */
-export function PlayManaPoolView({ pool, label, onAdjust, className }: {
+export function PlayManaPoolView({ pool, label, onAdjust, className, style }: {
   pool: PlayManaPool;
   label: string;
   onAdjust?: ((delta: Partial<Record<PlayManaColor, number>>) => void) | undefined;
   className?: string | undefined;
+  style?: CSSProperties | undefined;
 }) {
-  const all = slots(pool);
+  const all = slots(pool), kinds = pool.kinds ?? [];
+  const more = kinds.length > KIND_LINES ? kinds.length - KIND_LINES + 1 : 0;
   const held = all.filter((slot) => !amountIsZero(slot.total));
-  return <div className={[styles.pool, className].filter(Boolean).join(' ')} role="group" aria-label={label} data-play-pool="">
+  return <div className={[styles.pool, className].filter(Boolean).join(' ')} style={style} role="group" aria-label={label} data-play-pool="">
     {onAdjust && <div className={styles.head}>
       <button type="button" className={styles.empty} disabled={!held.length} title="Empty the mana pool"
         onClick={() => onAdjust(Object.fromEntries(held.map((slot) => [slot.color, -Number(slot.total)])))}>Empty</button>
     </div>}
     <div className={styles.grid}>
       {all.map((slot) => {
-        const state = { 'data-zero': amountIsZero(slot.total) || undefined, 'data-restricted': slot.restricted.length > 0 || undefined };
+        const state = { 'data-zero': amountIsZero(slot.total) || undefined };
         const title = slotTitle(slot);
         return onAdjust
           ? <button key={slot.color} type="button" className={styles.slot} {...state} title={`${title}\nClick adds one; Shift-click or right-click removes one`}
@@ -119,6 +116,10 @@ export function PlayManaPoolView({ pool, label, onAdjust, className }: {
           : <span key={slot.color} className={styles.slot} {...state} title={title} role="img" aria-label={title}><SlotBody slot={slot} /></span>;
       })}
     </div>
+    {kinds.length > 0 && <ul className={styles.kinds} aria-hidden="true">
+      {kinds.map(({ color, text, whole }, i) => <li key={i} title={spokenMana(whole)} data-rest={(more > 0 && i >= kinds.length - more) || undefined}><PlayManaSymbol symbol={color} /><span><PlayManaText text={text} /></span></li>)}
+      {more > 0 && <li className={styles.more}>+{more} more</li>}
+    </ul>}
   </div>;
 }
 
@@ -128,7 +129,7 @@ export function PlayManaChips({ pool, owner }: { pool: PlayManaPool | undefined;
   const held = pool ? slots(pool).filter((slot) => !amountIsZero(slot.total)) : [];
   if (!held.length) return null;
   return <span className={styles.chips} role="group" aria-label={`${owner}: mana pool`} data-play-pool="">
-    {held.map((slot) => <span key={slot.color} className={styles.chip} data-restricted={slot.restricted.length > 0 || undefined}
+    {held.map((slot) => <span key={slot.color} className={styles.chip} data-restricted={restricted(slot)}
       title={slotTitle(slot)} role="img" aria-label={slotTitle(slot)}><SlotBody slot={slot} /></span>)}
   </span>;
 }
@@ -138,8 +139,9 @@ export interface PlayReserveMana {
   readonly key: string;
   readonly color: PlayManaColor;
   readonly amount: PlayAmount;
-  /** The host's words for what restricted mana may pay (CR 106.6). */
-  readonly label?: string | undefined;
+  /** What sets it apart from its colour's other mana: a word beside it ("Snow"), and in full. */
+  readonly word?: string | undefined;
+  readonly note?: string | undefined;
   /** What one click pays with it, in words; null when it can pay nothing now. */
   readonly pays: string | null;
   /** It pays the part of the cost being pointed at. */
@@ -152,11 +154,11 @@ export interface PlayReserveMana {
 export function PlayManaReserve({ mana, label, onUse }: { mana: readonly PlayReserveMana[]; label: string; onUse: (key: string) => void }) {
   if (!mana.length) return null;
   return <span className={styles.chips} role="group" aria-label={label} data-play-pool="">
-    {mana.map(({ key, color, amount, label: use, pays, lit }) => {
-      const title = [`${MANA_NAMES[color]} mana, ${amount} in reserve`, use && `restricted: ${use}`, pays && `pays ${pays}`].filter(Boolean).join(', ');
-      return <button key={key} type="button" className={`${styles.chip} ${styles.reserve}`} data-restricted={use ? '' : undefined} data-zero={amountIsZero(amount) || undefined}
+    {mana.map(({ key, color, amount, word, note, pays, lit }) => {
+      const title = [`${MANA_NAMES[color]} mana, ${amount} in reserve`, note && spokenMana(note), pays && `pays ${pays}`].filter(Boolean).join(', ');
+      return <button key={key} type="button" className={`${styles.chip} ${styles.reserve}`} data-zero={amountIsZero(amount) || undefined}
         data-lit={lit || undefined} title={title} aria-label={title} aria-disabled={!pays || undefined} onMouseDown={(e) => e.preventDefault()} onClick={() => { if (pays) onUse(key); }}>
-        <PlayManaSymbol symbol={color} /><span className={styles.count}>{amount}</span>
+        <PlayManaSymbol symbol={color} /><span className={styles.count}>{amount}</span>{word && <span className={styles.word}><PlayManaText text={word} /></span>}
       </button>;
     })}
   </span>;

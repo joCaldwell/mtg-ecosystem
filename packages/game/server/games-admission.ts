@@ -8,6 +8,13 @@ import { validOpeningReads } from "./relay-protocol.ts";
 export type DiagnosticContext = Omit<Extract<GameDiagnosticEvent, { source: "coordinator" }>, "source" | "cause">;
 export type CallFn = <T>(work: (signal: AbortSignal) => Promise<T>, deadline?: number, context?: DiagnosticContext, caller?: AbortSignal) => Promise<T>;
 
+/** Freeze each precon as admitted, including the host's basic land substitutions. */
+export function playedDecks(seats: SeatDeck[], played: GameCards[]): [SeatDeck, SeatDeck, SeatDeck, SeatDeck] {
+  return seats.map((deck, i) => "precon" in deck
+    ? { ...deck, cards: played[i]!, sha256: hash(played[i]) }
+    : deck) as [SeatDeck, SeatDeck, SeatDeck, SeatDeck];
+}
+
 export const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 export function identityMismatch(a: GameIdentity, b: GameIdentity) {
   if (a.catalog_sha256 !== b.catalog_sha256) return "catalog_changed";

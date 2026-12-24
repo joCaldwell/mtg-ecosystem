@@ -42,8 +42,8 @@ function seats(value: unknown): SeatChoice[] {
   if (!Array.isArray(value) || value.length !== 4) throw new ServiceError("Choose a deck for each of the four seats.");
   return value.map((seat, index) => {
     const controller = index === 0 ? "human" as const : "bot" as const;
-    if (index > 0 && seat && typeof seat === "object" && "precon" in seat) return { precon: num(seat.precon, "precon", 1), controller };
     if (!seat || typeof seat !== "object") throw new ServiceError("Choose a deck for each of the four seats.");
+    if ("precon" in seat) return { precon: num(seat.precon, "precon", 1), controller };
     return { deck_id: num(seat.deck_id, "deck_id", 1), revision: num(seat.expected_revision, "expected_revision"), controller };
   });
 }
