@@ -213,17 +213,20 @@ try {
     assert.deepEqual(watch.errors, []);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
 
-    // 4. A deck opens on its slots and Brief, or card types and Stats while it has none; a picked grouping stays.
+    // 4. A deck opens on its slots and Brief; without slots, on card types and Stats, or Brief while empty.
+    //    A picked Type carries to every deck, a picked Slots to none without slots.
     const slotless = (await api("/api/decks")).find((deck) => deck.name === "Hail Caesar").id;
     const grouping = (name, pressed) => page.getByRole("group", { name: "Group the list" }).getByRole("button", { name, exact: true, pressed });
-    for (const [deck, grouped, view] of [[2, "Slots", "Brief"], [slotless, "Type", "Stats"]]) {
+    const created = await context.request.post(`${origin}/api/decks`, { headers: { Origin: origin }, data: { name: "No cards yet", category: "paper" } });
+    const empty = (await created.json()).state.deck.id;
+    for (const [deck, grouped, view, pick] of [
+      [2, "Slots", "Brief"], [empty, "Type", "Brief"], [slotless, "Type", "Stats", "Slots"], [slotless, "Type", "Stats", "Type"], [2, "Type", "Brief"],
+    ]) {
       await page.goto(`${origin}/deck/${deck}`);
       await page.getByRole("region", { name: view, exact: true }).waitFor();
       await grouping(grouped, true).waitFor();
+      if (pick) await grouping(pick).click();
     }
-    await grouping("Slots").click();
-    await page.reload();
-    await grouping("Slots", true).waitFor();
     await context.close();
   }
 

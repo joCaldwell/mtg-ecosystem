@@ -48,7 +48,7 @@ export interface ReadOnlyDeckProps {
 export function ReadOnlyDeck(props: ReadOnlyDeckProps) {
   return (
     <DeckListProvider state={props.model.list} tokens={props.model.tokens} readOnly viewer={props.model.viewer}>
-      <DeckUiProvider slotted={props.model.list.slots.length > 0} groupBy={props.lead ? "type" : undefined}>
+      <DeckUiProvider list={props.model.list} groupBy={props.lead ? "type" : undefined}>
         <ReadOnlyBody {...props} />
       </DeckUiProvider>
     </DeckListProvider>

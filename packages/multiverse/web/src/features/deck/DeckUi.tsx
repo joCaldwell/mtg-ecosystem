@@ -4,6 +4,7 @@
 // nothing, choosing a tab closes the card, and so on.
 
 import { createContext, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode, type RefObject } from "react";
+import type { DeckListState } from "../../api/client.ts";
 import type { SortBy } from "../../domain/cards.ts";
 import type { GroupBy } from "../../domain/grouping.ts";
 import type { TagMatch } from "../../domain/deckSearch.ts";
@@ -54,14 +55,9 @@ type Action =
   | { t: "clearSelection" }
   | { t: "dialog"; value: DeckDialog | null };
 
-/** Written only when the owner picks a grouping, so a deck they never regrouped can open its own way. */
-const GROUPING_KEY = "deck.grouping";
+/** Holds "type" once the owner picks it. Slots is never saved: a deck without any must not open on them. */
+const GROUP_BY_KEY = "deck.groupBy";
 const SORT_BY_KEY = "deck.sortBy";
-
-function storedGroupBy(): GroupBy | null {
-  const raw = localStorage.getItem(GROUPING_KEY);
-  return raw === "type" || raw === "slot" ? raw : null;
-}
 
 function storedSortBy(): SortBy {
   const raw = localStorage.getItem(SORT_BY_KEY);
@@ -125,22 +121,22 @@ const DeckUiActionsContext = /* @__PURE__ */ createContext<DeckUiActions | null>
 
 export type DeckUiActions = Omit<DeckUi, keyof DeckUiState>;
 
-/** Mount once the deck has loaded: `slotted` (it has slots) decides what opens. Without slots that is
- *  the card types and Stats. `groupBy` fixes a reader's first grouping and keeps their choice out of
- *  the owner's saved one. */
-export function DeckUiProvider({ children, slotted, groupBy: fixedGroupBy }: { children: ReactNode; slotted: boolean; groupBy?: GroupBy }) {
+/** Mount once the deck has loaded: what `list` holds decides what opens. Without slots that is the card
+ *  types, and Stats once there are cards to count. `groupBy` fixes a reader's first grouping and keeps
+ *  their choice out of the owner's saved one. */
+export function DeckUiProvider({ children, list, groupBy: fixedGroupBy }: { children: ReactNode; list: DeckListState; groupBy?: GroupBy }) {
   const cardOrigin = useRef<HTMLElement | null>(null);
   const reviewOrigin = useRef<HTMLElement | null>(null);
   const currentCard = useRef<OpenCard | null>(null);
   const inspectionEpoch = useRef(0);
   const [ui, dispatch] = useReducer(reducer, null, (): DeckUiState => ({
-    groupBy: fixedGroupBy ?? storedGroupBy() ?? (slotted ? "slot" : "type"),
+    groupBy: fixedGroupBy ?? (list.slots.length === 0 || localStorage.getItem(GROUP_BY_KEY) === "type" ? "type" : "slot"),
     sortBy: storedSortBy(),
     searchTerm: "",
     tagIds: [],
     tagMatch: "any",
     tagInverted: false,
-    tab: slotted ? "brief" : "stats",
+    tab: list.slots.length === 0 && list.computed.card_count > 0 ? "stats" : "brief",
     reviewing: false,
     openCard: null,
     selected: [],
@@ -165,7 +161,10 @@ export function DeckUiProvider({ children, slotted, groupBy: fixedGroupBy }: { c
     }
     return {
       setGroupBy: (value: GroupBy) => {
-        if (keepGroupBy) localStorage.setItem(GROUPING_KEY, value);
+        if (keepGroupBy) {
+          if (value === "type") localStorage.setItem(GROUP_BY_KEY, value);
+          else localStorage.removeItem(GROUP_BY_KEY);
+        }
         dispatch({ t: "groupBy", value });
       },
       setSortBy: (value: SortBy) => dispatch({ t: "sortBy", value }),
