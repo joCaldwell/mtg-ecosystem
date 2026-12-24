@@ -248,6 +248,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.out.announced_x = true;
                 RefKind::Number
             }
+            // CR 101.4: one of several answers is read by whose it is.
+            Ref::Answer { of, by }
+                if by.is_some()
+                    != matches!(of, Answered::Var { id } if self.each_values.contains(id)) =>
+            {
+                return scope("an answer read by whose it is");
+            }
             // CR 607.2d: the source keeps the answer.
             Ref::Answer {
                 of: Answered::Kept { link },
@@ -266,6 +273,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                 of: Answered::Var { id },
                 ..
             } => {
+                if let Ref::Answer { by: Some(by), .. } = reference {
+                    let who = PlayerExpr::Is {
+                        who: Ref::BoundVar { id: by.var() },
+                    };
+                    self.player(&who)?;
+                }
                 self.bound_reads.insert(*id);
                 match self.bound.iter().rev().find(|(bound, _)| bound == id) {
                     Some((_, kind)) => *kind,

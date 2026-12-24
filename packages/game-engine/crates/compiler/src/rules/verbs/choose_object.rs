@@ -389,8 +389,17 @@ pub(super) fn selected(
             },
         });
     };
-    let ast::Amount::Fixed(count) = count else {
-        return Err(reject("count"));
+    let count = match count {
+        ast::Amount::Fixed(count) => count,
+        // CR 107.1c: "any number", zero included.
+        ast::Amount::Chosen(any) if any.minimum == 0 && any.maximum.is_none() => {
+            return Ok(kir::ChoiceDomain::Objects {
+                minimum: kir::Amount::fixed(0),
+                maximum: kir::Amount::Count { set: set.clone() },
+                set,
+            });
+        }
+        _ => return Err(reject("count")),
     };
     if count.value < 1 {
         return Err(reject("count"));

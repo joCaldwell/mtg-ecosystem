@@ -1,0 +1,131 @@
+//! What a player chose, kept by a permanent or read later in the same effect.
+//! CR 101.4, 105.4, 400.7, 607.2d, 608.2c-d, 614.12, 614.12c, 702.16, 702.155, 707.2, 800.4a, 800.4i.
+use mtg_witness::{record, run_cases};
+
+const ADAPTIVE_AUTOMATON: &str = record!("53c730c6-2f8c-4af8-b400-b9d573a71e60");
+const MIRAGE_MIRROR: &str = record!("6a84eda1-7e72-4b5a-849f-b6e177565aeb");
+const CLONE: &str = record!("42226b87-0746-4ebf-9fd0-108d508462af");
+const PERMEATING_MASS: &str = record!("5e719329-612e-4ad5-ac95-6eb5328738ab");
+const SWORDS: &str = record!("b1544f21-7e98-461b-aed5-e748b0168c52");
+const GRAVE_SIFTER: &str = record!(witness_only "07a26388-773e-4614-a3de-f133c6694d59");
+const EXTINCTION_EVENT: &str = record!(witness_only "0a11a3a8-ee5f-4caf-bf84-c8248e07c825");
+const TRUE_NAME_NEMESIS: &str = record!(witness_only "112322ad-8f66-4cd4-98a1-f425d61a69ce");
+const CIRCLE_OF_SOLACE: &str = record!(witness_only "14ebedd1-7a2d-413b-9b76-8610511292a4");
+const TRIARCH_STALKER: &str = record!(witness_only "1b3ae9c3-1940-4fb8-a47c-2d9e1790f4a3");
+const THE_RACK: &str = record!(witness_only "3d873e1d-4fac-42c4-bb31-77e76099e1ef");
+const ELDER_DRAGON_WAR: &str = record!(witness_only "4945f03b-ff99-4923-b62d-3cdb60275ef1");
+const STUFFY_DOLL: &str = record!(witness_only "499dceab-1890-49c8-b35d-b059a1dc950f");
+const VOICE_OF_ALL: &str = record!(witness_only "b1631e9c-a993-4d44-b009-b2624d79560c");
+const SEWER_NEMESIS: &str = record!(witness_only "c7f1a49a-cc22-432f-bf3e-50ba61982b87");
+const BY_INVITATION_ONLY: &str = record!(witness_only "d64e96bf-6815-462c-93b4-c9c22dc43eda");
+const FROSTCLIFF_SIEGE: &str = record!(witness_only "e7af31ff-fa1b-4225-b3bc-fde80ac72d0a");
+
+#[test]
+fn an_answer_kept_by_a_permanent() {
+    run_cases(&[
+        (
+            "a permanent that becomes a copy chose nothing",
+            &[ADAPTIVE_AUTOMATON, MIRAGE_MIRROR],
+            "any; 0H Adaptive Automaton; 0B Mirage Mirror; 0B Grizzly Bears; 0B Island*5; libs Island*8",
+            "cast 0; pay 3..=5; choice; ctype Bear; settle; chk pt 2=3/3; act 1; t 0; pay 6,7; settle",
+            "kept 0=Bear; subtypes 1=Construct; kept 1=-; pt 2=3/3",
+        ),
+        (
+            "what a copy chose is gone once it copies something else",
+            &[ADAPTIVE_AUTOMATON, CLONE, PERMEATING_MASS],
+            "any; 0H Clone; 1B Adaptive Automaton; 1B Permeating Mass; 0B Grizzly Bears; 0B Island*4; libs Island*12",
+            "cast 0; pay 4..=7; choice; pickc 1; choice; ctype Bear; settle; chk kept 0=Bear; chk pt 3=3/3; to_turn 0; to Attackers; atk 0->1; to Blockers; blk 2->0; settle_stack; to PostcombatMain",
+            "pt 0=1/3; kept 0=-; pt 3=2/2",
+        ),
+        (
+            "the player chosen last counts",
+            &[TRIARCH_STALKER],
+            "any; 0B Triarch Stalker; 0B Grizzly Bears*2; libs Island*12",
+            "choice; pickp 1; settle_stack; to_turn 0; choice; pickp 2; settle_stack; to Attackers; atk 1->1,2->2; req",
+            "kept 0=2; kw 1=-; kw 2=menace",
+        ),
+        (
+            "a trigger whose source is gone still knows the chosen player",
+            &[STUFFY_DOLL, SWORDS],
+            "any; life 1=20; 0H Stuffy Doll; 0H Swords to Plowshares; 0B Plains*6; libs Island*12",
+            "cast 0; pay 2..=6; choice; pickp 1; settle; to_turn 0; act 0; settle_order; pass 4; cast 1; t 0; pay 7; settle",
+            "zone 0=E; life 1=19",
+        ),
+        (
+            "a static ability under an anchor word",
+            &[FROSTCLIFF_SIEGE],
+            "any; 0H Frostcliff Siege; 0B Grizzly Bears; 0B Island*2; 0B Mountain*2; libs Island*8",
+            "cast 0; pay 2..=5; choice; inst 1; settle",
+            "pt 1=3/2; kw 1=haste,trample",
+        ),
+        (
+            "protection from the chosen color",
+            &[VOICE_OF_ALL],
+            "any; 0H Voice of All; 0B Plains*4; 0B Mountain; 0H Lightning Bolt; libs Island*8",
+            "cast 0; pay 1..=4; choice; col R; settle; cast 6; req",
+            "no_offer=0",
+        ),
+        (
+            "protection from the chosen player: blocks, damage and targets",
+            &[TRUE_NAME_NEMESIS],
+            "any; 0H True-Name Nemesis; 0B Island*3; 1B Grizzly Bears; 2B Grizzly Bears; 1H Lightning Bolt; 1B Mountain; libs Island*12",
+            "cast 0; pay 1..=3; choice; pickp 1; settle; chk blocks 4=!0; chk blocks 5=0; to_main 1; cast 6; req",
+            "no_offer=0",
+        ),
+        (
+            "at the beginning of the chosen player's upkeep",
+            &[THE_RACK],
+            "any; life 1=20; life 2=20; 0H The Rack; 0B Island; 1H Grizzly Bears; libs Island*12",
+            "cast 0; pay 1; choice; pickp 1; settle; to_main 2",
+            "life 1=18; life 2=20",
+        ),
+        (
+            "the graveyard of a chosen player who left counts as it last was",
+            &[SEWER_NEMESIS],
+            "any; 0H Sewer Nemesis; 0B Swamp*4; 1G Grizzly Bears*2; libs Island*12",
+            "cast 0; pay 1..=4; choice; pickp 1; settle; chk pt 0=2/2; concede 1; settle",
+            "live 1=n; pt 0=2/2",
+        ),
+        (
+            "read ahead starts at the chosen chapter and skips those before it",
+            &[ELDER_DRAGON_WAR],
+            "any; life 1=20; 0H The Elder Dragon War; 0B Mountain*4; 1B Grizzly Bears; libs Island*12",
+            "cast 0; pay 1..=4; choice; num 2; settle; chk ctr 0:lore=2; chk life 1=20; chk zone 5=B; to_turn 0; to_main 0; settle_stack",
+            "tok 0=1; zone 0=G0",
+        ),
+        (
+            "the next damage by a creature of the chosen type",
+            &[CIRCLE_OF_SOLACE],
+            "any; life 0=20; 0H Circle of Solace; 0B Plains*6; 1B Grizzly Bears*2; libs Island*12",
+            "cast 0; pay 1..=4; choice; ctype Bear; settle; to_turn 1; to Attackers; atk 7->0,8->0; pass 3; act 0; pay 5,6; to_choice; pick 0; to PostcombatMain",
+            "life 0=18",
+        ),
+    ]);
+}
+
+#[test]
+fn an_answer_read_later_in_the_same_effect() {
+    run_cases(&[
+        (
+            "each player's own type, and a player who leaves is not asked",
+            &[GRAVE_SIFTER, ADAPTIVE_AUTOMATON],
+            "any; 0H Grave Sifter; 0B Forest*6; 0G Grizzly Bears; 0G Adaptive Automaton; 1G Grizzly Bears; 1G Adaptive Automaton; 2G Grizzly Bears; 3G Grizzly Bears; libs Island*8",
+            "cast 0; pay 1..=6; choice; ctype Bear; ctype Construct; concede 2; ctype Elf; pickc 7; pickc 10; settle",
+            "zone 7=H0; zone 8=G0; zone 9=G1; zone 10=H1; zone 12=G3",
+        ),
+        (
+            "odd mana values",
+            &[EXTINCTION_EVENT, ADAPTIVE_AUTOMATON],
+            "any; 0H Extinction Event; 0B Swamp*4; 1B Grizzly Bears; 2B Adaptive Automaton; libs Island*8",
+            "cast 0; pay 1..=4; choice; pick 0; settle",
+            "zone 5=B; zone 6=E",
+        ),
+        (
+            "that many creatures each",
+            &[BY_INVITATION_ONLY],
+            "any; 0H By Invitation Only; 0B Plains*5; 0B Grizzly Bears; 1B Grizzly Bears*2; libs Island*8",
+            "cast 0; pay 1..=5; choice; num 1; pickc 7; settle",
+            "zone 6=G0; zone 7=G1; zone 8=B",
+        ),
+    ]);
+}

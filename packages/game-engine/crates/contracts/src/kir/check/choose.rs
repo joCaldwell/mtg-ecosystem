@@ -120,6 +120,21 @@ impl Walk<'_, '_> {
             {
                 self.choose_each_may(*var, players, body)
             }
+            // CR 101.4: each player names a value of their own.
+            Node::Choose {
+                var,
+                chooser:
+                    ChoiceBy::Each {
+                        players,
+                        decider: None,
+                        start: None,
+                        vote: false,
+                        ..
+                    },
+                domain: ChoiceDomain::Value { kind: value },
+                body,
+                ..
+            } => self.choose_each_value(*var, players, value, body),
             // CR 101.4, 101.4b: one public choice of objects for each
             // player, in APNAP order, bound together for a body performed
             // once. A member's choice reads that member as `member`; the

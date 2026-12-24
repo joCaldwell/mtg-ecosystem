@@ -55,7 +55,10 @@ export function grantLines({ granted_abilities: grants = [] }: VisibleObject): s
 export function answerWords(value: NonNullable<VisibleObject['choices']>[number]['value'], name: (player: number) => string): string {
   switch (value.chosen) {
     case 'color': return COLOR_WORDS[value.color] ?? value.color;
-    case 'creature_type': return value.kind;
+    case 'creature_type': case 'land_type': return value.kind;
+    case 'card_type': return value.kind[0]!.toUpperCase() + value.kind.slice(1);
+    case 'number': return value.number;
+    case 'parity': return value.odd ? 'Odd' : 'Even';
     case 'word': return value.word;
     case 'player': return name(value.player);
   }

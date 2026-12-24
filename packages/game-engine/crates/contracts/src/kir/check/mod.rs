@@ -364,6 +364,8 @@ struct Walk<'a, 'e> {
     /// `Node::performed_once_at`); a durable result there is admitted only
     /// when it saves the chosen colors ([`ColorsValue::Chosen`]).
     value_choice: Option<(u32, ValueKind)>,
+    /// The enclosing choices that got one value from each player.
+    each_values: Vec<u32>,
     /// CR 608.2d: the variable of the innermost resolution division whose
     /// body places (or moves) each chosen member's share.
     division: Option<u32>,
@@ -488,6 +490,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             repeated: false,
             random_value: false,
             value_choice: None,
+            each_values: vec![],
             division: None,
             past_reads: BTreeSet::new(),
             out: DerivedRequirements::default(),

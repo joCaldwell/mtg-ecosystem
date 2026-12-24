@@ -4,7 +4,8 @@ use std::collections::BTreeSet;
 use crate::Capability;
 use crate::kir::check::{CardPool, KirError, RefKind, Walk, kind, unaudited};
 use crate::kir::{
-    Atom, CardTypeName, ChoiceDomain, Node, PlayerExpr, Ref, SetExpr, Verb, ZoneExpr,
+    Atom, CardTypeName, ChoiceDomain, Node, PlayerExpr, Ref, SetExpr, ValueDomain, Verb,
+    ZoneExpr,
 };
 
 impl Walk<'_, '_> {
@@ -32,6 +33,32 @@ impl Walk<'_, '_> {
         self.bind(var, RefKind::Players)?;
         // The body is performed once (`Node::performed_once_at`).
         let result = self.nested_with(body, true, false);
+        self.bound.pop();
+        result
+    }
+
+    pub(super) fn choose_each_value(
+        &mut self,
+        var: u32,
+        players: &PlayerExpr,
+        value: &ValueDomain,
+        body: &Node,
+    ) -> Result<(), KirError> {
+        self.control_player(players, false)?;
+        if !value.offers() {
+            return kind("a value choice offers distinct values");
+        }
+        if matches!(value, ValueDomain::CounterKind) {
+            return unaudited("counter kind for each player");
+        }
+        let Some(named) = value.kind() else {
+            return kind("no player names a coin or a die");
+        };
+        self.bind(var, RefKind::Value(named))?;
+        // The body is performed once and reads each answer by its player.
+        self.each_values.push(var);
+        let result = self.nested_with(body, true, false);
+        self.each_values.pop();
         self.bound.pop();
         result
     }

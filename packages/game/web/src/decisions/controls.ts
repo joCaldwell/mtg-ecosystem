@@ -243,10 +243,11 @@ export function candidateOption(
   const line = [saw, label?.hit?.label ?? source?.text].filter(Boolean).join(': ');
   const detail = [promised ? label?.text : null, toldApart(label, context?.candidates ?? [], nameOf), ...amounts, line].filter(Boolean).join(' · ');
   const named = name + ordinal + (lender ? ` (${lender})` : '');
+  const color = c?.candidate === 'color' ? c.color : c?.candidate === 'land_type' ? LAND_MANA[c.kind] : undefined;
   return {
     id: String(index), label: named + mana + terms + less, detail, ...(c?.candidate === 'cast_option' ? { bare: named + terms } : {}),
     ...(object ? { object } : {}), ...(oracle ? { oracle } : {}),
-    ...(c?.candidate === 'color' ? { color: c.color } : c?.candidate === 'land_type' && LAND_MANA[c.kind] ? { color: LAND_MANA[c.kind] } : {}),
+    ...(color ? { color } : {}),
   };
 }
 export function decisionSurface(

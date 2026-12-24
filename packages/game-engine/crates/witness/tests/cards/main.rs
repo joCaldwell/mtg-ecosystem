@@ -56,6 +56,7 @@ mod impulse_draw;
 mod installed_move_replacement;
 mod installed_rules;
 mod keyword_parts;
+mod kept_choices;
 mod keywords;
 mod lasting_durations;
 mod layered_reads;

@@ -25,10 +25,15 @@ pub enum Answered {
 )]
 #[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
 pub enum By {
-    #[serde(deserialize_with = "no_operands")]
-    You,
     /// The player an enclosing loop or choice bound to `id`.
     Var { id: u32 },
+}
+
+impl By {
+    pub fn var(self) -> u32 {
+        let Self::Var { id } = self;
+        id
+    }
 }
 
 impl Ref {

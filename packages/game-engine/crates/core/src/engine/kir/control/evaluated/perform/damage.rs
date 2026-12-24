@@ -448,6 +448,7 @@ fn collect_recipients(
             who:
                 who @ (Ref::Controller { .. }
                 | Ref::EventPlayer { .. }
+                | Ref::Answer { .. }
                 | Ref::Past {
                     role: StepRole::Player,
                     ..

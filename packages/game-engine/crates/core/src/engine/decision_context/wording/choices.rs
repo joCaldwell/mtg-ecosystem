@@ -834,7 +834,10 @@ pub(super) fn describe(
                 ChooseValueKind::CounterKind => "Choose a counter kind",
                 ChooseValueKind::CreatureType => "Choose a creature type",
                 ChooseValueKind::LandType => "Choose a land type",
-                ChooseValueKind::Number => "Choose a number",
+                ChooseValueKind::Number => {
+                    commit = Some("Choose");
+                    "Choose a number"
+                }
                 ChooseValueKind::Parity => "Choose odd or even",
                 ChooseValueKind::CardType => "Choose a card type",
                 ChooseValueKind::Colors if n > 1 => {

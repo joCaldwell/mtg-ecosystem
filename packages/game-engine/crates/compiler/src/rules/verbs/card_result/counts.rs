@@ -226,6 +226,11 @@ pub(in super::super) fn counted(
         });
     }
 
+    // CR 608.2c-d: "that many" of a number chosen, while what follows the
+    // choice is lowered inside it.
+    if references::instruction_of(&producer.step).is_none() {
+        return crate::operands::chosen_number(false).ok_or_else(unproved);
+    }
     let from = named::instruction(cx, &producer.step).ok_or_else(unproved)?;
     let Instruction::Kernel { node, .. } = &cx.program.instructions[from];
     if node.pays_any() {

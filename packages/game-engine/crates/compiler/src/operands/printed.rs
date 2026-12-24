@@ -87,10 +87,8 @@ fn printed_terms(
     depth: usize,
 ) -> Result<(Pred, bool), Failure> {
     use ast::PropertyConstraintProperty::{ManaValue, Power, Toughness};
-    let source_choice = matches!(
-        site,
-        PrintedSite::LinkedCard | PrintedSite::PickedCard { .. } | PrintedSite::Cast
-    ) && !crate::references::in_quoted();
+    let source_choice = matches!(site, PrintedSite::LinkedCard | PrintedSite::Cast)
+        && !crate::references::in_quoted();
     let spell = matches!(site, PrintedSite::Cast | PrintedSite::StackTarget { .. });
     let mut needs_creature = false;
     if spell {

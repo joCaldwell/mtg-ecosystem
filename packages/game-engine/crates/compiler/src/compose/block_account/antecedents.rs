@@ -687,6 +687,8 @@ impl Walker<'_> {
                 Some(&*e.who),
                 !matches!(e.costs.as_slice(), [ast::Cost::ManaAmount(_)])
             ),
+            // CR 608.2c-d: the number a player chose.
+            E::Number(e) => head!(e, Some(&*e.who), false),
             _ => return Err(no("amount:quantity:unsupported-producer")),
         };
         if iterated {

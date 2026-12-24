@@ -386,6 +386,16 @@ pub(super) fn order_answer(
             chosen: ReplacementAnswer::EntryQuestion { given },
         });
     }
+    if let ReplacementChoice::Entry { asked } = &request.choice {
+        let picked = kept::entry_picked(&asked.domain, input)?;
+        if !kept::entry_admits(&asked.domain, request.chooser, &picked) {
+            return Err("invalid entry choice".into());
+        }
+        return Ok(OrderAnswer {
+            request: request.clone(),
+            chosen: ReplacementAnswer::Entry { picked },
+        });
+    }
     let chosen = match (&request.choice, input.one()?) {
         (
             ReplacementChoice::Order { offered, .. },
@@ -418,13 +428,6 @@ pub(super) fn order_answer(
             ReplacementAnswer::Move {
                 key: accept.then_some(movement::COMMANDER),
             }
-        }
-        (ReplacementChoice::Entry { asked: choice }, _) => {
-            let picked = kept::entry_picked(&choice.domain, input)?;
-            if !kept::entry_admits(&choice.domain, request.chooser, &picked) {
-                return Err("invalid entry choice".into());
-            }
-            ReplacementAnswer::Entry { picked }
         }
         (
             ReplacementChoice::Destroy { offered },

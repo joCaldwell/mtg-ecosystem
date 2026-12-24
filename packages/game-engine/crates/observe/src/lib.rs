@@ -485,7 +485,7 @@ pub fn encode(
                 -1,
                 -1,
                 mtg_contracts::kir::LandType::all()
-                    .position(|t| t.name() == kind)
+                    .position(|t| t == *kind)
                     .map_or(-1, |t| t as i32),
                 4,
             ),

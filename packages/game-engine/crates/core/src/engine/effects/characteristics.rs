@@ -499,10 +499,7 @@ fn characteristic_amount(
             query,
             history_query::HistoryContext::for_controller(source.controller),
         )?,
-        Amount::Count { set } => {
-            let count = txn.static_members(source, set, at, &[])?.len();
-            Quantity::from(i64::try_from(count).map_err(|_| "CDA count exceeds object limit")?)
-        }
+        Amount::Count { set } => txn.static_count(source, set, at, &[])?,
         Amount::Times { factor, of } => {
             let mut value = txn.characteristic_amount(source, of, recipient, layer)?;
             value.multiply(factor);

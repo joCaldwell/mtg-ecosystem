@@ -201,6 +201,8 @@ pub(crate) struct ChosenObjects {
 struct OpenChoice {
     of: kir::Answered,
     named: Named,
+    /// CR 101.4: each player answered, so words read the answer of one.
+    each: bool,
     read: bool,
 }
 
@@ -209,6 +211,16 @@ thread_local! {
     /// can read, the nearest last: first what the card's own permanent keeps,
     /// then each choice of the resolution around those words.
     static OPEN_CHOICES: std::cell::RefCell<Vec<OpenChoice>> = const { std::cell::RefCell::new(vec![]) };
+    /// The player whose own instruction is being lowered ("the type they chose").
+    static MEMBER: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// Lowers words of the instruction that `member` of a player group performs.
+pub(crate) fn as_member<T>(member: u32, lower: impl FnOnce() -> T) -> T {
+    let outer = MEMBER.replace(Some(member));
+    let result = lower();
+    MEMBER.set(outer);
+    result
 }
 
 /// Closes the choices opened with it when their readers end.
@@ -217,12 +229,13 @@ pub(crate) struct ChoiceScope {
 }
 
 impl ChoiceScope {
-    fn open(choices: impl IntoIterator<Item = (kir::Answered, Named)>) -> Self {
+    fn open(choices: impl IntoIterator<Item = (kir::Answered, Named)>, each: bool) -> Self {
         OPEN_CHOICES.with_borrow_mut(|open| {
             let from = open.len();
             open.extend(choices.into_iter().map(|(of, named)| OpenChoice {
                 of,
                 named,
+                each,
                 read: false,
             }));
             Self { from }
@@ -243,8 +256,8 @@ impl Drop for ChoiceScope {
 
 /// Offers what a resolution choice binds as `var` to the steps lowered while
 /// the returned scope lives.
-pub(crate) fn open_choice(var: u32, named: Named) -> ChoiceScope {
-    ChoiceScope::open([(kir::Answered::Var { id: var }, named)])
+pub(crate) fn open_choice(var: u32, named: Named, each: bool) -> ChoiceScope {
+    ChoiceScope::open([(kir::Answered::Var { id: var }, named)], each)
 }
 
 /// CR 607.2d: offers the answers a card's permanent keeps, one for each of
@@ -254,6 +267,7 @@ pub(crate) fn open_kept(domains: &[kir::ChoiceDomain]) -> ChoiceScope {
         (0..)
             .zip(domains.iter().filter_map(Named::answer_of))
             .map(|(link, named)| (kir::Answered::Kept { link }, named)),
+        false,
     )
 }
 
@@ -280,17 +294,22 @@ pub(crate) fn next_link() -> u32 {
 }
 
 /// The nearest open choice that names what `wanted` accepts, marked read.
-fn read_choice(wanted: impl Fn(&kir::Answered, &Named) -> bool) -> Option<(kir::Answered, Named)> {
+fn read_choice(wanted: impl Fn(&kir::Answered, &Named) -> bool) -> Option<(Ref, Named)> {
     OPEN_CHOICES.with_borrow_mut(|open| {
         let choice = (open.iter_mut().rev()).find(|choice| wanted(&choice.of, &choice.named))?;
+        let by = match choice.each {
+            true => Some(kir::By::Var { id: MEMBER.get()? }),
+            false => None,
+        };
         choice.read = true;
-        Some((choice.of, choice.named.clone()))
+        let of = choice.of;
+        Some((Ref::Answer { of, by }, choice.named.clone()))
     })
 }
 
 fn read_objects() -> Option<(u32, ChosenObjects)> {
     match read_choice(|_, named| matches!(named, Named::Objects(_)))? {
-        (kir::Answered::Var { id }, Named::Objects(objects)) => Some((id, objects)),
+        (of, Named::Objects(objects)) => Some((of.answer_var()?, objects)),
         _ => None,
     }
 }
@@ -325,7 +344,7 @@ fn read_value(
     let Named::Value(kind) = named else {
         return None;
     };
-    Some((Ref::Answer { of, by: None }, kind))
+    Some((of, kind))
 }
 
 /// The terms of a filter that read a chosen value.
@@ -446,9 +465,7 @@ pub(crate) fn the_chosen_player(lasting: bool) -> Option<PlayerExpr> {
     let (of, _) = read_choice(|of, named| {
         *named == Named::Player && !(lasting && matches!(of, kir::Answered::Var { .. }))
     })?;
-    Some(PlayerExpr::Is {
-        who: Ref::Answer { of, by: None },
-    })
+    Some(PlayerExpr::Is { who: of })
 }
 
 /// Whether a resolution choice around these words names a type or a color.
@@ -469,8 +486,8 @@ pub(crate) fn read_die_result(result: &ast::AmountDiceResult) -> Result<Amount, 
             format!("dice-result:{}", result.measure.as_str()),
         ));
     }
-    let Some((kir::Answered::Var { id: var }, _)) =
-        read_choice(|_, named| matches!(named, Named::Die))
+    let Some(var) =
+        read_choice(|_, named| matches!(named, Named::Die)).and_then(|(of, _)| of.answer_var())
     else {
         return Err(operand("amount", "dice-result:unbound"));
     };
@@ -481,7 +498,7 @@ pub(crate) fn read_die_result(result: &ast::AmountDiceResult) -> Result<Amount, 
 
 /// CR 701.38a-b: the votes for `word` in the enclosing vote, marked read.
 pub(crate) fn read_vote_count(word: &str) -> Result<Amount, Failure> {
-    let Some((kir::Answered::Var { id: var }, Named::Votes(words))) =
+    let Some((Ref::Answer { of: kir::Answered::Var { id: var }, .. }, Named::Votes(words))) =
         read_choice(|_, named| matches!(named, Named::Votes(_)))
     else {
         return Err(operand("amount", "vote-count:unbound"));

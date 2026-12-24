@@ -1,11 +1,14 @@
 //! Static membership, counts, amounts, devotion, and pre-entry condition readers (`static_members`).
 use mtg_contracts::kir::{
-    Amount, Atom, Cond, DistinctCharacteristic, Layer, Needs, PlayerExpr, Pred, Ref, SetExpr,
-    ZoneExpr,
+    Amount, Atom, Cond, DistinctCharacteristic, Layer, Needs, PickedValue, PlayerExpr, Pred, Ref, Resolved,
+    SetExpr, ZoneExpr,
 };
 use mtg_contracts::{Color, PaidOptions, Quantity};
 
-use crate::engine::{CondCtx, Object, ObjectId, PlayerId, RulesTxn, Zone, effects, history_query};
+use crate::engine::described::Binder;
+use crate::engine::{
+    CondCtx, Object, ObjectId, PlayerId, RulesTxn, Zone, effects, history_query,
+};
 
 use super::{Holder, ReadAt};
 
@@ -34,6 +37,36 @@ impl RulesTxn {
         bound: Bound<'_>,
     ) -> Result<Vec<&'a Object>, String> {
         static_members(self, source, set, at, bound)
+    }
+
+    /// CR 800.4i: the size of a static set. The hand or graveyard of a chosen
+    /// player who has left is as it last was.
+    pub(in crate::engine) fn static_count(
+        &self,
+        source: &Object,
+        set: &SetExpr,
+        at: ReadAt<'_>,
+        bound: Bound<'_>,
+    ) -> Result<Quantity, String> {
+        if let SetExpr::Matching { zone, filter } = set
+            && let ZoneExpr::Hand { of } | ZoneExpr::Graveyard { of } = zone
+            && let Some(Some(player)) = self.seats(source).chosen(of)
+            && let Some(last) = &self.state.rules.players[usize::from(player.0)].last_known
+        {
+            if matches!(zone, ZoneExpr::Hand { .. }) {
+                return Ok(Quantity::from(i64::from(last.hand_count)));
+            }
+            let reader = Binder::sourced(source.controller, Some(source.id));
+            let Resolved::Present(meaning) = reader.bind(self, filter)? else {
+                return Ok(Quantity::zero());
+            };
+            let mut count = 0;
+            for card in &last.graveyard {
+                count += i64::from(meaning.held_by(self, card)?);
+            }
+            return Ok(Quantity::from(count));
+        }
+        count_of(&self.static_members(source, set, at, bound)?)
     }
 
     #[inline]
@@ -267,7 +300,7 @@ fn static_amount(
             query,
             history_query::HistoryContext::for_controller(source.controller),
         )?),
-        Amount::Count { set } => Some(count_of(&txn.static_members(source, set, at, bound)?)?),
+        Amount::Count { set } => Some(txn.static_count(source, set, at, bound)?),
         Amount::Times { factor, of } => {
             txn.static_amount(source, of, at, bound)?.map(|mut value| {
                 value.multiply(factor);
@@ -312,6 +345,13 @@ fn cost_amount(
 ) -> Result<Option<Quantity>, String> {
     use mtg_contracts::kir::Stat;
     let (set, stat) = match amount {
+        // CR 607.2d, 702.155a: the number chosen for the source.
+        Amount::Var { of } if let Some(link) = of.answer_link() => {
+            return Ok(match txn.kept(source).value(link) {
+                Some(PickedValue::Number { number }) => Some(number.clone()),
+                _ => None,
+            });
+        }
         // CR 601.2f, 602.2b: use current colors when locking the cost.
         Amount::Distinct {
             set,

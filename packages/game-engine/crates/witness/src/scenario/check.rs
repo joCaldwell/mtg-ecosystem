@@ -159,13 +159,20 @@ fn check_characteristics(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -
             let can = g.can_block(obj().id, attacker);
             assert_eq!(can, !rhs.starts_with('!'), "{raw}");
         }
-        "kw_changes" | "qualities" | "level" | "prepared" | "statics" | "limited" => {
+        "kw_changes" | "qualities" | "level" | "prepared" | "statics" | "limited" | "kept" => {
             let view = g.observe_seat(0).view;
             let handle = g.handle_for(view.viewer, resolve_obj(g, arg)).unwrap();
             let row = view.objects.iter().find(|o| o.handle == handle).unwrap();
             if key == "statics" {
                 let indices: Vec<_> = row.statics.iter().map(|s| s.index).collect();
                 assert_eq!(indices, parse_u32_list(rhs), "{raw}");
+            } else if key == "kept" {
+                let shown = row.choices.iter().map(|choice| {
+                    let shown = json!(choice.value);
+                    let named = shown.as_object().unwrap().iter().find(|(k, _)| *k != "chosen");
+                    named.unwrap().1.to_string().replace('"', "")
+                });
+                assert!(shown.eq(values(rhs)), "{raw}: {:?}", row.choices);
             } else if key == "limited" {
                 let rows = row.limited_abilities.iter();
                 let got: Vec<_> = rows

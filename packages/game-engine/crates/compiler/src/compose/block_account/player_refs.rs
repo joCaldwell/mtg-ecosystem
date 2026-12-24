@@ -189,7 +189,10 @@ impl Walker<'_> {
             // CR 508.3: these complete player filters are read by the
             // defender matcher, independently of a body player's scope.
             // CR 607.2d: the lowerers name it by the choice that is open.
-            P::ChosenPlayer(_) => self.evaluated(path.to_owned()),
+            P::ChosenPlayer(_) => match self.declared_player(path) {
+                Some(target) => self.refer(path.to_owned(), target),
+                None => self.evaluated(path.to_owned()),
+            },
             P::EnchantedPlayer(_)
                 if in_trigger
                     || (self.kind == "static" && path.ends_with("/filter/controlledBy")) =>
@@ -322,5 +325,23 @@ impl Walker<'_> {
             P::Definite(_) => return Err(Decline(format!("player:{printed}"))),
         }
         Ok(false)
+    }
+
+    /// CR 115.1, 608.2c: whom "the chosen player" names after "choose target
+    /// opponent": the one player an earlier step declared.
+    fn declared_player(&self, path: &str) -> Option<ResolvedRef> {
+        let mut declared = self.player_rows.iter().filter_map(|row| {
+            let step = row.at.strip_suffix("/what")?;
+            if !matches!(self.paths.effect(step), Some(ast::Effect::DeclareTarget(_)))
+                || self.before(&row.at, path) != Some(true)
+            {
+                return None;
+            }
+            match &row.named {
+                Ok(Candidate::Named(player)) => Some(player.clone()),
+                _ => None,
+            }
+        });
+        declared.next().filter(|_| declared.next().is_none())
     }
 }

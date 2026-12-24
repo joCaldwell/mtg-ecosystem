@@ -231,7 +231,9 @@ fn validate_choose_binding(
             ..
         } => {
             // CR 608.2d: a restored value is one the choice offers.
-            if !task.value(*var).is_some_and(|value| value.within(kind)) {
+            if !(task.values(*var))
+                .is_some_and(|values| values.iter().all(|value| value.within(kind)))
+            {
                 return Err("invalid chosen value binding".into());
             }
             if matches!(kind, kir::ValueDomain::CounterKind)

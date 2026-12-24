@@ -61,6 +61,14 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
                 .unwrap_or("activation_terms"),
         );
     }
+    // CR 607.2d: what may be paid with reads only choices this card asks for.
+    let read = (a.cost.chosen().map(|cost| &cost.filter)).into_iter();
+    if !read
+        .chain((a.cost.0.iter()).filter_map(CostTerm::chosen_counter_subject))
+        .all(|filter| kir::answers_linked(filter, d))
+    {
+        return cell("cost", "answer_not_asked");
+    }
     if a.cost.chosen_counter_removal().is_some()
         && (a.cost.has_source_object_cost(ChosenCostAction::Sacrifice)
             || a.cost

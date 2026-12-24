@@ -946,16 +946,6 @@
       ],
       "type": "object"
     },
-    "BasicLandType": {
-      "enum": [
-        "plains",
-        "island",
-        "swamp",
-        "mountain",
-        "forest"
-      ],
-      "type": "string"
-    },
     "BoardAnswer": {
       "description": "A running board match as a board (`BOARD_ROUTE`), or why not now.",
       "oneOf": [
@@ -3132,19 +3122,37 @@
         },
         {
           "additionalProperties": false,
-          "description": "CR 305.6: one basic land type a value choice names.",
+          "description": "CR 205.3i: one land type a value choice names.",
           "properties": {
             "candidate": {
-              "const": "basic_land_type",
+              "const": "land_type",
               "type": "string"
             },
             "kind": {
-              "$ref": "#/$defs/BasicLandType"
+              "type": "string"
             }
           },
           "required": [
             "candidate",
             "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "\"Choose odd or even.\"",
+          "properties": {
+            "candidate": {
+              "const": "parity",
+              "type": "string"
+            },
+            "odd": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "candidate",
+            "odd"
           ],
           "type": "object"
         },
@@ -4216,6 +4224,74 @@
           "additionalProperties": false,
           "properties": {
             "chosen": {
+              "const": "card_type",
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "chosen",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "chosen": {
+              "const": "land_type",
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "chosen",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "chosen": {
+              "const": "number",
+              "type": "string"
+            },
+            "number": {
+              "$ref": "#/$defs/ExactQuantity"
+            }
+          },
+          "required": [
+            "chosen",
+            "number"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "chosen": {
+              "const": "parity",
+              "type": "string"
+            },
+            "odd": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "chosen",
+            "odd"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "chosen": {
               "const": "player",
               "type": "string"
             },
@@ -4280,8 +4356,10 @@
       "enum": [
         "counter_kind",
         "creature_type",
-        "basic_land_type",
+        "land_type",
         "card_type",
+        "number",
+        "parity",
         "colors",
         "instruction",
         "vote"
@@ -6688,6 +6766,11 @@
         {
           "const": "decayed",
           "description": "CR 702.147a: block legality reads the name.",
+          "type": "string"
+        },
+        {
+          "const": "read ahead",
+          "description": "CR 702.155a: its Saga's chapters read the name the turn it enters.",
           "type": "string"
         },
         {

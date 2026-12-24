@@ -21,12 +21,17 @@ fn match_resolution_choice(
     if let Some((who, domain)) = crate::rules::chosen_domain(s, &you)?
         && let Some(kir::RefKind::Value(kind)) = domain.answer()
     {
-        if !matches!(who, ast::PlayerRef::You(_)) {
-            return Err(step("choose-value", "unlowered"));
-        }
+        let chooser = match who {
+            ast::PlayerRef::You(_) => kir::ChoiceBy::decision(you),
+            // CR 101.4: each player names a value of their own.
+            ast::PlayerRef::EachPlayer(_) | ast::PlayerRef::EachOpponent(_) => {
+                kir::ChoiceBy::each(cx.vars.bind().hold(), pilot_player(cx, who)?)
+            }
+            _ => return Err(step("choose-value", "unlowered")),
+        };
         return Ok(Some(ResolutionChoice {
             verb: "choose-value",
-            chooser: kir::ChoiceBy::decision(you),
+            chooser,
             domain,
             chosen: Named::Value(kind),
             places: None,
@@ -219,7 +224,10 @@ pub(super) fn try_lower_resolution_choice<'a>(
     // steps that read it are lowered.
     let bound = cx.vars.bind();
     let var = bound.id();
-    let scope = crate::operands::open_choice(var, chosen);
+    let scope = {
+        let each = value && matches!(chooser, kir::ChoiceBy::Each { .. });
+        crate::operands::open_choice(var, chosen, each)
+    };
     let mut body: Vec<kir::Node> = places
         .into_iter()
         .map(|(counter, amount)| {
@@ -240,6 +248,11 @@ pub(super) fn try_lower_resolution_choice<'a>(
         [] => (sentences.clone().enumerate())
             .all(|(i, next)| names_value(next) == (i == 0) && (i > 0 || next.bindings.is_none())),
     };
+    // "Choose a card of that color from it. That player discards that card."
+    let picks = |sentence: &&ast::Sentence| {
+        (sentence.steps.iter()).any(|step| matches!(step, ast::Effect::ChooseObject(_)))
+    };
+    let nearest = nearest && !sentences.peek().is_some_and(picks);
     let encloses = value && !own && !nearest;
     let read = |cx: &mut StepCx<'_>, body: &mut Vec<kir::Node>, next: &ast::Effect| {
         if choosers_place

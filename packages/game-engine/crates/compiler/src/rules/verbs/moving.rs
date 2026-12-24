@@ -138,7 +138,10 @@ pub(super) fn own_pick(
             filter: crate::operands::zoned_card_filter(&selection.filter)?,
         }
     } else {
-        choose_object::member_pool(cx, &selection.filter, who, &players, &subject)?.0
+        crate::operands::as_member(member.id(), || {
+            choose_object::member_pool(cx, &selection.filter, who, &players, &subject)
+        })?
+        .0
     };
     let count = (selection.count.as_ref(), selection.up_to == Some(true));
     let domain = choose_object::selected(set, Some(count), None)?;

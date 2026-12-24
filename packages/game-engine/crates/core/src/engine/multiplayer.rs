@@ -6,8 +6,8 @@ pub struct PlayerLastKnown {
     pub life: Quantity,
     #[serde(default, skip_serializing_if = "ManaUnits::is_empty")]
     pub mana: ManaUnits,
-    pub(super) hand_count: u32,
-    pub(super) graveyard: Vec<ObjectBefore>,
+    pub(in crate::engine) hand_count: u32,
+    pub(in crate::engine) graveyard: Vec<ObjectBefore>,
     /// Public mana symbols grouped by the colors each symbol contributes to.
     pub(super) devotion: Vec<(u8, u32)>,
     /// CR 104.3: why the player lost; none for a seat no one played.

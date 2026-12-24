@@ -2,7 +2,7 @@
 //! what. Every reader of a choice reads this record.
 use std::borrow::Cow;
 
-use mtg_contracts::kir::{PickedValue, Ref};
+use mtg_contracts::kir::{Answered, PickedValue, Ref};
 use serde::{Deserialize, Serialize};
 
 use super::{Binding, Task};
@@ -163,6 +163,16 @@ impl Task {
         Some(Cow::Owned(all))
     }
 
+    /// Every value the choice bound to `var` named, in the order they were.
+    pub(super) fn values(&self, var: u32) -> Option<Vec<&PickedValue>> {
+        (self.answers(var)?.iter())
+            .map(|answer| match &answer.picked {
+                Picked::Value(value) => Some(value),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The one value the choice bound to `var` named.
     pub(super) fn value(&self, var: u32) -> Option<&PickedValue> {
         match self.answers(var)? {
@@ -178,7 +188,27 @@ impl Task {
 
     /// The value `of` names, when an enclosing choice gave it.
     pub(super) fn answer(&self, of: &Ref) -> Option<&PickedValue> {
-        self.value(of.answer_var()?)
+        let Ref::Answer {
+            of: Answered::Var { id },
+            by,
+        } = of
+        else {
+            return None;
+        };
+        let Some(by) = by else {
+            return self.value(*id);
+        };
+        let player = match self.players(by.var())?[..] {
+            [player] => player,
+            _ => return None,
+        };
+        let theirs = self.answers(*id)?.iter();
+        theirs
+            .filter(|answer| answer.for_ == player)
+            .find_map(|answer| match &answer.picked {
+                Picked::Value(value) => Some(value),
+                _ => None,
+            })
     }
 
     /// CR 701.38a: the votes cast for the word at index `word`.

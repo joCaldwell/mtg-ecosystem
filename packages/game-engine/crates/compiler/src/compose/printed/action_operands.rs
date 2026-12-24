@@ -259,6 +259,7 @@ fn explicit_recipient(who: &ast::PlayerRef, head: &[&str]) -> bool {
         // CR 614.1a: the player whose event the ability replaces.
         ReplacementEventPlayer(_) => return matches!(head, ["that", "player"] | ["they"]),
         DefendingPlayer(_) => &["defending", "player"],
+        ChosenPlayer(_) => &["the", "chosen", "player"],
         Controller(player) => return related_recipient(head, "controller", &player.of),
         Owner(player) => return related_recipient(head, "owner", &player.of),
         // CR 608.2c, 609.3: this subject qualifies its printed group by
