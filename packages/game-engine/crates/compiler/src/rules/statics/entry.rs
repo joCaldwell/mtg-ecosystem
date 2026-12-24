@@ -1,39 +1,23 @@
 //! Entry replacement statics: tapped, choices and entry counters (CR 614.1c, 614.12).
 use super::*;
 
-pub(crate) fn kicked_entry_counters(
-    effect: &ast::StaticEffect,
-) -> Option<&ast::StaticEffectEntersWithCounters> {
-    let ast::StaticEffect::Conditional(clause) = effect else {
-        return None;
-    };
-    let ast::Condition::Kicked(kicked) = &*clause.condition else {
-        return None;
-    };
-    let ast::StaticEffect::EntersWithCounters(counters) = &*clause.effect else {
-        return None;
-    };
-    (clause.otherwise.is_none()
-        && crate::references::names_source(&kicked.what)
-        && kicked.kicker_cost.is_none()
-        && kicked.comparison.op == ast::ComparisonOp::Ge
-        && matches!(&*kicked.comparison.value, ast::Amount::Fixed(n) if n.value == 1)
-        && matches!(&*counters.what, ast::ObjectRef::It(_))
-        && counters.multiplier.is_none()
-        && counters.additional.is_none()
-        && counters.condition.is_none()
-        && counters.condition_kind.is_none()
-        && counters.bindings.is_none())
-    .then_some(counters)
-}
-
-/// CR 614.1c: "enters tapped [unless condition]".
-pub(super) fn enters_tapped(x: &ast::StaticEffectEntersTapped) -> Result<StaticAbility, Failure> {
+/// CR 614.1c: "enters tapped [unless / if condition]", or "if [only_if], it
+/// enters tapped".
+pub(super) fn enters_tapped(
+    x: &ast::StaticEffectEntersTapped,
+    only_if: Option<&ast::Condition>,
+) -> Result<StaticAbility, Failure> {
+    use ast::SentenceConditionKind as Kind;
     let affects = entry_scope(&x.what, "enters-tapped:source")?;
-    let condition = match (x.condition.as_deref(), x.condition_kind) {
+    let printed = match only_if {
+        Some(condition) if x.condition.is_none() => (Some(condition), Some(Kind::If)),
+        Some(_) => return Err(gap("enters-tapped:nested-conditional")),
+        None => (x.condition.as_deref(), x.condition_kind),
+    };
+    let condition = match printed {
         (None, None) => None,
-        (Some(condition), Some(ast::SentenceConditionKind::Unless)) if affects == Scope::Source => {
-            Some(entry_condition(condition)?)
+        (Some(condition), Some(kind @ (Kind::Unless | Kind::If))) if affects == Scope::Source => {
+            Some(entry_condition(condition, kind == Kind::Unless)?)
         }
         _ => return Err(gap("enters-tapped:conditional")),
     };
@@ -285,7 +269,8 @@ pub(super) fn enters_with_counters(
 ) -> Result<StaticAbility, Failure> {
     let affects = entry_scope(x.what, "enters-with-counters:scope")?;
     let own = affects == Scope::Source;
-    if own == x.additional {
+    // CR 702.33d: "if it was kicked, it enters with three additional ...".
+    if own == x.additional && !(own && only_if.is_some()) {
         return Err(gap("enters-with-counters:additional"));
     }
     // CR 400.7d, 601.2h: "for each mana from a Treasure spent to cast them"
@@ -322,7 +307,7 @@ pub(super) fn enters_with_counters(
     let condition = match printed {
         (None, None) => None,
         (Some(clause), Some(ast::SentenceConditionKind::If))
-            if x.multiplier.is_none() && matches!(x.count, ast::Amount::Fixed(_)) =>
+            if matches!(x.count, ast::Amount::Fixed(_)) =>
         {
             // CR 702.33d, 702.138c: "escapes with" / "if it was kicked, it enters with".
             if let Some((what, query)) = crate::compose::turn_facts::paid_cost_read(clause)
@@ -528,11 +513,15 @@ fn entry_reveal_filter(cost: &ast::CostReveal) -> Result<Pred, Failure> {
     Ok(pred)
 }
 
-/// CR 614.1d: "enters tapped unless [condition]": the condition read as the
+/// CR 614.1c, 614.1d: "enters tapped unless / if [condition]": the condition read as the
 /// permanent would enter ([`crate::compose::condition::lower`]); the entry
 /// site admits it.
-fn entry_condition(value: &ast::Condition) -> Result<Cond, Failure> {
-    Ok(Cond::Not {
-        condition: Box::new(super::conditions::lowered(value, "enters-tapped", None)?),
+fn entry_condition(value: &ast::Condition, unless: bool) -> Result<Cond, Failure> {
+    let condition = super::conditions::lowered(value, "enters-tapped", None)?;
+    Ok(match unless {
+        true => Cond::Not {
+            condition: Box::new(condition),
+        },
+        false => condition,
     })
 }

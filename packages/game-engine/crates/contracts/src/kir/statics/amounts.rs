@@ -216,7 +216,7 @@ impl<'a> Counting<'a> {
         match fact {
             // CR 119.1: your life total is public.
             OfPlayer::Life | OfPlayer::StartingLife => {
-                you && matches!(self.read, Read::Condition | Read::Define)
+                you && matches!(self.read, Read::Condition | Read::Define | Read::Entry(_))
             }
             OfPlayer::Counters => !entry && (member || counted_players(who)),
             // CR 700.5.
@@ -323,7 +323,9 @@ impl Knows for Counting<'_> {
             // CR 613.4c: "-1/-1 for each" is a change of its own.
             (Read::Modify(_), Math::Times(factor)) => !factor.is_zero(),
             (Read::Define | Read::Entry(_), Math::Times(factor)) => factor.is_positive(),
-            (Read::Condition | Read::Define | Read::Modify(_), Math::Sum(terms)) => terms >= 2,
+            (Read::Condition | Read::Define | Read::Modify(_) | Read::Entry(_), Math::Sum(n)) => {
+                n >= 2
+            }
             (Read::Condition, Math::Fraction | Math::Difference) => true,
             _ => false,
         })

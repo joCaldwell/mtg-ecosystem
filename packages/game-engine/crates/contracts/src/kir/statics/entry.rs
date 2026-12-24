@@ -313,13 +313,12 @@ pub(super) fn validate_entry(
                 Scope::Source => condition.as_ref().is_none_or(|c| {
                     let chosen = matches!(c, Cond::ChoseWord { of, .. }
                         if of.answer_link().is_some() && words_linked(c, definition));
-                    fixed
-                        && (chosen
-                            || c.entry_history_test().is_some_and(|(query, ..)| {
-                                query
-                                    .paid_options()
-                                    .is_none_or(|paid| definition.declares_paid(paid))
-                            }))
+                    chosen
+                        || c.entry_history_test().is_some_and(|(query, ..)| {
+                            query
+                                .paid_options()
+                                .is_none_or(|paid| definition.declares_paid(paid))
+                        })
                 }),
                 Scope::Matching {
                     filter,
