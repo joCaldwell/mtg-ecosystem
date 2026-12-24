@@ -142,8 +142,9 @@ export function useLiveAdapter({
     } } : {}),
     stackMenu,
     canDrag: (id, zone) => (zone === 'hand' && handIds.includes(id)) || (!!declaring && zone === 'battlefield' && subjectSlots(declaring, id).length > 0),
-    // Attackers take blockers dropped on them.
-    ...(declaring?.role === 'block' ? { cardDrops: true } : {}),
+    // Attackers take blockers dropped on them; planeswalkers and battles take
+    // attackers, a whole stack of them.
+    ...(declaring ? { cardDrops: attacking ? 'stack' as const : true } : {}),
     canDrop: (ids, place) => {
       if (place.zone === 'hand') return ids.length > 0 && ids.every((id) => handIds.includes(id));
       if (handDrop(ids, place)) return true;

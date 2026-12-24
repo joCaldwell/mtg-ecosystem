@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { usePlay } from './play-context.ts';
+import { useDrop } from './play-drag.tsx';
 import { candidateSplit, fitLane } from './play-groups.ts';
 import { FIT, fitMat, joinRows, type FitResult } from './play-fit.ts';
 import type { PlaySeat, PlayTableModel } from './play-model.ts';
@@ -70,10 +71,14 @@ function Mat({ seat, rows, fronted, opponents, panorama, onHome, dragged }: {
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+  // Cards dropped anywhere on a player's mat go where they would on their
+  // panel, such as creatures attacking them; a card the host takes them on,
+  // such as a planeswalker, comes first.
+  const drop = useDrop({ zone: seat?.id ?? '' }, false, true, !!seat);
   const split = candidateSplit(adapter);
   const fit = fitMat(rows.map(row => row.map(lane => fitLane(lane.cards, split, !!seat))), box.width, box.height, settings.rows, !!seat, settings.textCards, fronted);
   const accepts = seat && dragged && dragged !== seat.id;
-  return <div className={styles.mat} data-home={!seat || undefined} style={tone(seat)} data-over={!!accepts && over || undefined}
+  return <div ref={drop.ref} className={styles.mat} data-home={!seat || undefined} style={tone(seat)} data-over={!!accepts && over || undefined} {...drop.state}
     onDragOver={e => { if (accepts) { e.preventDefault(); setOver(true); } }}
     onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false); }}
     onDrop={e => { if (accepts) { e.preventDefault(); setOver(false); panorama.swap(seat.id, dragged); } }}>

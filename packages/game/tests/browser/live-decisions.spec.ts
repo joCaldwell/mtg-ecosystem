@@ -101,6 +101,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   if (options.full) read.state.observation.view.objects.push(...Array.from({ length: 30 - hand.length }, (_, i) => ({ ...structuredClone(hand[i % hand.length]!), handle: `full-${i}` })));
   // The first attacker stands on the battlefield, where its attack requirement's mark shows.
   if (mode === 'attack' || mode === 'split') hand[0]!.zone = { zone: 'battlefield' } as never;
+  if (mode === 'attack' && options.creatures) hand[1]!.zone = { zone: 'battlefield' } as never;
   if (mode === 'divide') for (const object of hand.slice(0, 2)) object.zone = { zone: 'battlefield' } as never;
   if (mode === 'sacrifice' || mode === 'stay') for (const object of hand.slice(1)) object.zone = { zone: 'battlefield' } as never;
   if (mode === 'keep' || mode === 'replace') for (const object of hand.slice(1, 3)) Object.assign(object, { zone: { zone: 'battlefield' }, controller: 1 });
@@ -1057,6 +1058,29 @@ test('attackers pair by clicking a creature, then the player it attacks', async 
   await page.getByRole('button', { name: 'Attack', exact: true }).click();
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[3],[3]]});
+});
+
+test('in Panorama a creature dropped on a player\'s mat attacks them; a mat it cannot attack stays dark', async ({ page }) => {
+  const proof = await host(page, 'attack', { creatures: true });
+  await page.keyboard.press('v');
+  const mat = (seat: string) => page.locator(`div:has(> [data-opponent-mat] > [aria-label="${seat}: battlefield"])`);
+  const lift = async (id: string, onto: Locator) => {
+    await settled(page);
+    const [from, to] = [(await page.locator(`[data-play-card][data-play-id="${id}"]`).boundingBox())!, (await onto.boundingBox())!];
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 10 });
+  };
+  // The second creature may attack only Seat 3.
+  await lift(proof.names[1]!, mat('Seat 2'));
+  await expect(mat('Seat 3')).toHaveAttribute('data-eligible', 'true');
+  await expect(mat('Seat 2')).not.toHaveAttribute('data-eligible');
+  await page.mouse.up();
+  await lift(proof.names[0]!, mat('Seat 2'));
+  await expect(mat('Seat 2')).toHaveAttribute('data-target', 'true');
+  await page.mouse.up();
+  await page.getByRole('button', { name: 'Attack', exact: true }).click();
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[2], []] }]);
 });
 
 test('No attacks needs no draft verdict and takes a click: Space declares nothing while the draft is empty', async ({ page }) => {

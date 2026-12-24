@@ -98,8 +98,9 @@ export interface PlayAdapter {
    * point instead, such as when a dropped card could mean several things. */
   move(ids: readonly string[], place: PlayPlace): PlayMenuTarget | void;
   /** Battlefield cards take drops (`PlayPlace.card`), such as a blocker
-   * dropped on the attacker it blocks. Off unless the host sets it. */
-  readonly cardDrops?: boolean;
+   * dropped on the attacker it blocks; `stack`, a dragged stack drops whole,
+   * as attackers on a planeswalker. Off unless the host sets it. */
+  readonly cardDrops?: boolean | 'stack';
   /** Whether a drop here would be carried out; targets highlight only then. */
   canDrop?(ids: readonly string[], place: PlayPlace): boolean;
   /** The cards a drop of these on the hand would put or reorder there: a

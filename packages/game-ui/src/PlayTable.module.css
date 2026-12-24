@@ -796,6 +796,10 @@
   border: 1px dashed rgb(245 236 211 / .27);
   box-shadow: 0 0 0 1px #0006;
 }
+/* A mat that takes the dragged cards lights as their player's panel does,
+   the one under the pointer clearly more. */
+.mat[data-eligible] > .felt::after { border: 2px solid rgb(245 236 211 / .7); background: rgb(255 255 255 / .05); }
+.mat[data-target] > .felt::after { border: 3px solid #ffcc7c; background: #fcb4522e; box-shadow: inset 0 0 2rem #ffb3474d; }
 .matArea {
   block-size: 100%;
   --game-peek: max(1.5rem, calc(var(--game-card-w) * 1.396 * .13));

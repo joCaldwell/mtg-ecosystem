@@ -74,7 +74,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   const draggable = play.adapter.canDrag(card.id, zone);
   // A battlefield card takes drops where the host asks for them, such as a
   // blocker dropped on the attacker it blocks.
-  const drop = useDrop({ zone, card: card.id }, false, false, size === 'field' && zone === 'battlefield' && !!play.adapter.cardDrops);
+  const drop = useDrop({ zone, card: card.id }, false, play.adapter.cardDrops === 'stack', size === 'field' && zone === 'battlefield' && !!play.adapter.cardDrops);
   const { textFace, onFail } = useTextFace(card.face.image), showText = textFace(card.face);
   const menuIds = () => (play.selected.has(card.id) ? [...play.selected] : [card.id]);
   // The host's own menu on a stack object replaces the card menu there.
