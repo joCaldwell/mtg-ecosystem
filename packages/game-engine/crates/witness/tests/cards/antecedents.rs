@@ -18,6 +18,11 @@ const WORMFANG_BEHEMOTH: &str = record!("77a000de-76d9-44f8-9789-875aa9f576e7");
 const SCARAB_GOD: &str = record!("c75e55f2-fd6c-4816-9d96-21eeb8369aff");
 const CLEAVER_SKAAB: &str = record!("9fa66e03-7b20-43f6-8c53-1ce18169c382");
 const FELDON: &str = record!("be094704-5232-4b10-beeb-aa9bbfae063d");
+const LEYLINE_OF_THE_VOID: &str = record!("f4e32fc1-1b8d-441e-8e76-71f19f98e925");
+const DECREE_OF_PAIN: &str = record!("932668fa-d6e3-41c0-ad0c-8e0a00e68d11");
+const ZERO_POINT_BALLAD: &str = record!(witness_only "835abd35-27ea-45fe-b55d-25081c57bd4a");
+const BLIGHTNING: &str = record!(witness_only "a6496440-dc0c-4d9b-bf37-f537b6f0187b");
+const ULTIMATE_NULLIFICATION: &str = record!(witness_only "2fe0ebf5-52ed-4e92-9b93-81e9ae564439");
 const PERMEATING_MASS: &str = record!("5e719329-612e-4ad5-ac95-6eb5328738ab");
 const UNIVERSAL_AUTOMATON: &str = record!("d50b1d2e-1825-432a-ab73-068fdc356f50");
 
@@ -313,4 +318,46 @@ fn a_later_paragraph_names_an_earlier_target_or_the_latest_object() {
         &g,
         "hand 0=2; has_kw 2=Indestructible; has_kw 3=Indestructible; no_kw 4=Indestructible",
     );
+}
+
+/// CR 400.7j, 608.2h, 608.2i: what an earlier step moved, hit or destroyed.
+#[test]
+fn later_words_name_what_an_earlier_step_did() {
+    run_cases(&[
+        (
+            "a creature exiled instead was not put into a graveyard this way",
+            &[ZERO_POINT_BALLAD, LEYLINE_OF_THE_VOID],
+            "any; 0H Zero Point Ballad; 0B Leyline of the Void; 0B Grizzly Bears*2; 1B Grizzly Bears; 0B Swamp*7; libs Swamp*4",
+            "cast 0; x 6; pay 5..=11; to_choice; recover; chk offer_objs=2,3; pickc 2; settle",
+            "zone 2=B; zone 3=G0; zone 4=E; life 0=34",
+        ),
+        (
+            "creatures destroyed this way count wherever they went",
+            &[DECREE_OF_PAIN, LEYLINE_OF_THE_VOID],
+            "any; 0H Decree of Pain; 0B Leyline of the Void; 0B Grizzly Bears; 1B Grizzly Bears*2; 0B Swamp*8; libs Swamp*4",
+            "cast 0; pay 5..=12; settle",
+            "zone 2=G0; zone 3=E; zone 4=E; hand 0=3",
+        ),
+        (
+            "the controller of a targeted planeswalker discards",
+            &[BLIGHTNING],
+            "any; 0H Blightning; 1B Jace Beleren; 1H Island*2; 0H Swamp; 0B Swamp*2; 0B Mountain; libs Swamp*4",
+            "cast 0; t 1; pay 5..=7; settle",
+            "zone 1=G1; hand 1=0; hand 0=1; life 1=40",
+        ),
+        (
+            "a targeted player discards",
+            &[BLIGHTNING],
+            "any; 0H Blightning; 1H Island*2; 0H Swamp; 0B Swamp*2; 0B Mountain; libs Swamp*4",
+            "cast 0; t p1; pay 4..=6; settle",
+            "hand 1=0; hand 0=1; life 1=37",
+        ),
+        (
+            "a spell puts itself under its owner's library after exiling creatures and graveyards",
+            &[ULTIMATE_NULLIFICATION],
+            "any; 0H Ultimate Nullification; 0B! Isamaru, Hound of Konda; 1B Grizzly Bears; 1G Forest; 0B Plains*5; libs Forest*4",
+            "cast 0; pay 4..=8; settle",
+            "zone 0=L0; lib 0=5; zone 2=E; zone 3=E; gy 0=0; gy 1=0",
+        ),
+    ]);
 }
