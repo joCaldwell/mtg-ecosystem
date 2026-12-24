@@ -149,6 +149,20 @@ export interface StageChoose {
   readonly off?: ReadonlySet<string> | undefined;
 }
 
+/** The cards as they stand in one line of several rows: one that changes row keeps its place, so
+ * the buttons under the others never move. New cards stand row by row, as do the
+ * cards of a row whose own order changed (or that a drag holds), in the places that row has. */
+function standing(was: { readonly ids: readonly string[]; readonly placement: LibraryPlacement } | null, rows: readonly (readonly [LibraryRow, readonly string[]])[], held: string | undefined): readonly string[] {
+  const all = rows.flatMap(([, ids]) => ids);
+  if (!was || was.ids.length !== all.length || !all.every((id) => was.ids.includes(id))) return all;
+  return rows.reduce((line, [row, ids]) => {
+    const before = was.placement[row.id] ?? [];
+    if (row.id !== held && (before.join() === ids.join() || before.length !== ids.length || !ids.every((id) => before.includes(id)))) return line;
+    let next = 0;
+    return line.map((id) => ids.includes(id) ? ids[next++]! : id);
+  }, was.ids);
+}
+
 const NO_ROWS: readonly LibraryRow[] = [];
 const NOWHERE: LibraryPlacement = {};
 /** Rows past this many pick from a menu, not a row of buttons. */
@@ -160,8 +174,8 @@ const PICK_BUTTONS = 3;
  * large with its source, moved from the bar when every row has a `put`;
  * otherwise each card shows its place ("Next draw", "Bottom 2") and a
  * pick of row. A card in an ordered row reorders within
- * it by drag or, focused, by ←/→, and a row's key moves it there; each
- * move is announced. A click inspects the card in the table's preview, and
+ * it by drag or, focused, by ←/→, and a row's key moves it there, without
+ * moving it on the stage; each move is announced. A click inspects the card in the table's preview, and
  * Space stays the bar's; with `choose` both choose the card, as its Choose
  * button does.
  * Stack objects to order that would be too narrow as cards are a list of the
@@ -244,7 +258,10 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
   // cards stood before this commit moves them. Only a change of order moves
   // them: the stage settling in or resizing does not.
   const painted = useRef<{ cards: Map<string, DOMRect>; ghost: { id: string; rect: DOMRect } | null } | null>(null);
-  const order = choose ? choose.ids.join() : listed.map(([row, ids]) => `${row.id}:${ids.join()}`).join('|');
+  const stood = useRef<{ readonly ids: readonly string[]; readonly placement: LibraryPlacement } | null>(null);
+  const line = choose || grouped ? [] : standing(stood.current, listed, drag?.moved && drag.row);
+  useLayoutEffect(() => { stood.current = { ids: line, placement }; });
+  const order = choose ? choose.ids.join() : !grouped ? line.join() : listed.map(([row, ids]) => `${row.id}:${ids.join()}`).join('|');
   const ordered = useRef(order);
   const element = box.current;
   if (element && moves(element)) {
@@ -362,7 +379,7 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
       slots = ids.map((id) => {
         const at = cardAt(id).getBoundingClientRect();
         return at.left + at.width / 2;
-      });
+      }).sort((a, b) => a - b);
     }
     setDrag({ ...d, moved: { slots, dx, dy } });
     pointerY.current = e.clientY;
@@ -496,7 +513,10 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
         </span>}
       </div>)}
     </div> : <div className={styles.row} role="group" aria-label={title}>
-      {choose ? choose.ids.map((id) => item(id, null, 0, false)) : listed.flatMap(([row, ids], r) => ids.map((id, i) => item(id, row, i, r > 0)))}
+      {choose ? choose.ids.map((id) => item(id, null, 0, false)) : line.map((id) => {
+        const row = rowOf(id);
+        return item(id, row, placement[row.id]!.indexOf(id), row !== rows[0]);
+      })}
     </div>}
     <span className={styles.said} role="status" aria-live="polite">{said}</span>
     {ghost && drag && <span className={`${list ? styles.entry : styles.card} ${styles.ghost}`} aria-hidden="true" data-ghost={drag.id}

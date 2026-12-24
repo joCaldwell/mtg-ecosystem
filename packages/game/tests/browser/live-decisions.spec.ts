@@ -1215,7 +1215,8 @@ test('Scry 3: keys and a drag reorder and move cards, View table and back keep t
   await page.keyboard.press('ArrowRight');
   await expect.poll(order).toEqual([`T:${b}`, `T:${a}`, `T:${c}`]);
   await page.keyboard.press('b');
-  await expect.poll(order).toEqual([`T:${b}`, `T:${c}`, `B:${a}`]);
+  // It stays where it stands: only its place changes.
+  await expect.poll(order).toEqual([`T:${b}`, `B:${a}`, `T:${c}`]);
   // A card let go on the next one takes its place.
   const face = (id?: string) => page.locator(`[data-stage-card="${id}"] [data-face]`);
   await settled(page);
@@ -1225,13 +1226,22 @@ test('Scry 3: keys and a drag reorder and move cards, View table and back keep t
   await page.mouse.move(to.x + 20, to.y + 20, { steps: 8 });
   await page.mouse.up();
   await expect(page.locator('[data-ghost]')).toHaveCount(0);
-  await expect.poll(order).toEqual([`T:${c}`, `T:${b}`, `B:${a}`]);
+  await expect.poll(order).toEqual([`T:${c}`, `B:${a}`, `T:${b}`]);
   await page.getByRole('button', { name: 'View table', exact: true }).click();
   await page.keyboard.press('Escape');
-  await expect.poll(order).toEqual([`T:${c}`, `T:${b}`, `B:${a}`]);
+  await expect.poll(order).toEqual([`T:${c}`, `B:${a}`, `T:${b}`]);
   expect(proof.commands).toEqual([]);
   await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[0]] }]);
+});
+
+test('Scry 2: Bottom under each card in turn puts both there, as neither moves', async ({ page }) => {
+  const proof = await host(page, 'scry', { looked: 2 }), bottoms = page.getByRole('button', { name: 'Bottom', exact: true });
+  await settled(page);
+  const at = await Promise.all([0, 1].map(async (i) => (await bottoms.nth(i).boundingBox())!));
+  for (const box of at) await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[0, 1]] }]);
 });
 
 test('Brainstorm: row keys put two hand cards on top, in order, and Set order sends them', async ({ page }) => {
@@ -1241,9 +1251,9 @@ test('Brainstorm: row keys put two hand cards on top, in order, and Set order se
   const [a, b] = (await order()).map((x) => x.slice(2));
   await card(1).focus();
   await page.keyboard.press('t');
-  await card(1).focus();
+  await card(0).focus();
   await page.keyboard.press('t');
-  await expect.poll(async () => (await order()).slice(0, 2)).toEqual([`T:${b}`, `T:${a}`]);
+  await expect.poll(async () => (await order()).slice(0, 2)).toEqual([`T:${a}`, `T:${b}`]);
   await page.getByRole('button', { name: 'Set order', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'order', order: [1, 0] }]);
 });
