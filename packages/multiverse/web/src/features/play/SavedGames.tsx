@@ -45,6 +45,7 @@ export function SavedGames({ query, history, records }: {
   const matches = games.filter(game => (deckId === null || game.deckId === deckId) && (filter === "All results" || gameResult(game) === filter) &&
     [game.title, library.get(game.deckId)?.name, ...game.seats.flatMap(s => [...s.commanders, s.deckId && library.get(s.deckId)?.name])]
       .join(" ").toLowerCase().includes(term.trim().toLowerCase()));
+  const collapsed = records.filter((r, i) => i < CHIPS || r.deckId === deckId), hidden = records.length - collapsed.length;
   const pick = (id: number | null) => { setPicked(id); setCount(PAGE); };
   return <section className={styles.history} aria-label="Game history">
     <div className={styles.heading}>
@@ -55,7 +56,7 @@ export function SavedGames({ query, history, records }: {
     </div>
     <div className={styles.decks} role="group" aria-label="Filter by deck">
       <button type="button" aria-pressed={deckId === null} onClick={() => pick(null)}>All decks <span>{games.length}</span></button>
-      {records.filter((r, i) => allDecks || i < CHIPS || r.deckId === deckId).map(record => {
+      {(allDecks ? records : collapsed).map(record => {
         const deck = library.get(record.deckId), seat = games.find(g => g.deckId === record.deckId && g.seats.length)?.seats[0];
         const name = deck?.name ?? (seat?.commanders.join(" + ") || "Deleted deck");
         return <button key={record.deckId} type="button" title={name} aria-pressed={record.deckId === deckId} onClick={() => pick(record.deckId === deckId ? null : record.deckId)}>
@@ -63,7 +64,7 @@ export function SavedGames({ query, history, records }: {
           <strong>{name}</strong><WinLoss record={record} />
         </button>;
       })}
-      {records.length > CHIPS && <Button variant="ghost" aria-expanded={allDecks} onClick={() => setAllDecks(!allDecks)}>{allDecks ? "Fewer decks" : `${records.length - CHIPS} more`}</Button>}
+      {hidden > 0 && <Button variant="ghost" aria-expanded={allDecks} onClick={() => setAllDecks(!allDecks)}>{allDecks ? "Fewer decks" : `${hidden} more`}</Button>}
     </div>
     {matches.slice(0, count).map(game => {
       const deck = library.get(game.deckId)?.name, commander = game.seats[0]?.commanders.join(" + ");

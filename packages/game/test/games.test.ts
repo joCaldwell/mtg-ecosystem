@@ -350,6 +350,8 @@ test("the playable list is served only as release.json pins it, and marks the de
   const f = fixture();
   add(f.db, f.id, "id-forest", { quantity: 98 });
   const other = newDeck(f.db); add(f.db, other, "id-atraxa", { role: "commander" }); add(f.db, other, "id-counterspell"); add(f.db, other, "id-forest", { quantity: 98 });
+  const pair = newDeck(f.db); add(f.db, pair, "id-atraxa", { role: "commander" }); add(f.db, pair, "id-solring", { role: "commander" }); add(f.db, pair, "id-forest", { quantity: 98 });
+  const twice = newDeck(f.db); add(f.db, twice, "id-atraxa", { role: "commander", quantity: 2 }); add(f.db, twice, "id-forest", { quantity: 98 });
   const bytes = new TextEncoder().encode(JSON.stringify({ oracle_ids: ["id-atraxa", "id-forest", "id-solring"] }));
   const asset = { url: "https://example.invalid/playable.json", sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length };
   assert.equal(await playableList(asset, async () => bytes.map(b => b === 0x61 ? 0x62 : b))(), null);
@@ -363,8 +365,8 @@ test("the playable list is served only as release.json pins it, and marks the de
     assert.deepEqual((await list.json()).oracle_ids, ["id-atraxa", "id-forest", "id-solring"]);
     assert.equal((await fetch(base + "/api/games/playable", { headers: { "If-None-Match": `"${asset.sha256}"` } })).status, 304);
     const marked = await fetch(base + "/api/games/playable/decks").then(r => r.json());
-    assert.deepEqual(marked.deck_ids, [f.id]);
-    assert.deepEqual(marked.blocked, [{ deck_id: other, reason: "cards", count: 1 }]);
+    assert.deepEqual(marked.deck_ids, [f.id, pair]);
+    assert.deepEqual(marked.blocked, [{ deck_id: other, reason: "cards", count: 1 }, { deck_id: twice, reason: "copies", count: 2 }]);
   } finally { await app.close(); await f.coordinator.close(); f.db.close(); }
 });
 test("public presentation artifact still requires owner UI, active identity and post-I/O authority", async () => {

@@ -14,6 +14,7 @@ import styles from "./DeckPicker.module.css";
 function whyBlocked({ reason, count }: Pick<BlockedDeck, "reason" | "count">): string {
   switch (reason) {
     case "commanders": return count ? `${count} commanders` : "No commander";
+    case "copies": return `${count} copies of a commander`;
     case "companion": return "Companion not playable yet";
     case "size": return count < 100 ? `${count} of 100 cards` : `${count - 100} over 100 cards`;
     case "cards": return `${count} card${count === 1 ? "" : "s"} not playable yet`;

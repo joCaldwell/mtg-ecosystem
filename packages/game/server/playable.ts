@@ -57,14 +57,14 @@ export function playableList(asset: PlayableAsset | null, fetchBytes: (url: stri
 }
 
 /** The actor's decks that live games admit now, by the list: one or two
- * commanders (admission checks the pair), no companion, 100 cards, every one playable; and why each other
+ * commanders (admission checks the pair), one copy of each, no companion, 100 cards, every one playable; and why each other
  * deck is held back (an empty deck is in neither). Launch admission decides. */
 export async function playableDecks(ports: ApplicationPorts, actor: Actor, list: PlayableList): Promise<{ deck_ids: number[]; blocked: BlockedDeck[] }> {
   const rows = await ports.sql(() => ports.ownedDeckCards(actor));
   const decks = new Map<number, Record<BlockedDeck["reason"], number>>();
   for (const row of rows) {
-    const deck = decks.get(row.deck_id) ?? { commanders: 0, companion: 0, size: 0, cards: 0 };
-    if (row.role === "commander") deck.commanders += 1;
+    const deck = decks.get(row.deck_id) ?? { commanders: 0, copies: 0, companion: 0, size: 0, cards: 0 };
+    if (row.role === "commander") { deck.commanders += 1; deck.copies = Math.max(deck.copies, row.quantity); }
     if (row.role === "companion") deck.companion += 1;
     else deck.size += row.quantity;
     if (!list.ids.has(row.oracle_id)) deck.cards += 1;
@@ -72,7 +72,7 @@ export async function playableDecks(ports: ApplicationPorts, actor: Actor, list:
   }
   const deck_ids: number[] = [], blocked: BlockedDeck[] = [];
   for (const [deck_id, deck] of [...decks].sort(([a], [b]) => a - b)) {
-    const reason = ![1, 2].includes(deck.commanders) ? "commanders" : deck.companion ? "companion" : deck.size !== 100 ? "size" : deck.cards ? "cards" : null;
+    const reason = ![1, 2].includes(deck.commanders) ? "commanders" : deck.copies !== 1 ? "copies" : deck.companion ? "companion" : deck.size !== 100 ? "size" : deck.cards ? "cards" : null;
     if (reason) blocked.push({ deck_id, reason, count: deck[reason] }); else deck_ids.push(deck_id);
   }
   return { deck_ids, blocked };
