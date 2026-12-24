@@ -19,8 +19,7 @@ try {
   await page.goto("/decks");
   await button(page, "Import deck").click();
   await page.locator("dialog textarea").fill("1 Sol Ring\n60 Forest");
-  await button(page, "Preview").click();
-  await button(page, "Apply the import").click();
+  await button(page, "Import 61 cards").click();
   await button(page, "Saved in this browser").waitFor();
   const url = page.url();
   await other.goto(url);

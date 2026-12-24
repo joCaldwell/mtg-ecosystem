@@ -4,7 +4,7 @@
 .side { display: flex; flex-direction: column; gap: var(--s-6); min-width: 0; min-height: 0; }
 .metadata { display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-columns: 12.5rem; grid-auto-flow: column; gap: var(--s-5); }
 .footer { display: flex; align-items: flex-end; justify-content: flex-end; gap: var(--s-4); width: 100%; flex-wrap: wrap; }
-.footer > :global(span) { align-self: center; }
+.confirm { line-height: var(--h-button); }
 .error { flex-basis: 100%; }
 .note { flex: 1; }
 @media (max-width: 1099px) {

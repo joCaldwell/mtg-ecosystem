@@ -192,6 +192,14 @@ test("an import proposes a lone near name and a lone possible commander, and app
   assert.equal(previewImport(db, OWNER, null, typo, { fixes: { "Sol Rng": null } }).card_count, 1, "left out");
   assert.deepEqual(previewImport(db, OWNER, null, `${typo}\n1 Kenrith, the Returned King`).commanders, [], "two could lead: ask");
 
+  // One bad count stays on its line; the list applies only once it is left out.
+  const counts = "600 Forest\n600 Forest\n0 Sol Ring\n1 Golos, Tireless Pilgrim";
+  const bad = previewImport(db, OWNER, null, counts);
+  assert.deepEqual([bad.card_count, bad.miscounted.map(l => l.line_no)], [601, [2, 3]]);
+  const some = newDeck(db);
+  assert.throws(() => applyImport(db, OWNER, some, counts, undefined, { fixes: { Forest: null } }), { status: 400 });
+  assert.equal(applyImport(db, OWNER, some, counts, undefined, { fixes: { Forest: null, "Sol Ring": null } }).applied.added, 601);
+
   const deck = newDeck(db);
   const roles = () => Object.fromEntries(getDeck(db, OWNER, deck).cards.map(c => [c.oracle_id, c.role]));
   assert.equal(applyImport(db, OWNER, deck, "1 Sol Rng\n1 Forest").applied.added, 1, "nothing is corrected silently");

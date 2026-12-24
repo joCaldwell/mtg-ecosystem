@@ -34,8 +34,8 @@
 .counts { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-6); margin: 0; color: var(--muted); font-size: var(--text-sm); }
 .counts b { color: var(--text); font-weight: 600; }
 .cards { columns: 20rem auto; column-gap: var(--s-7); margin: 0; padding: 0; font-size: var(--text-sm); list-style: none; --mana-gap: var(--mana-list-gap); }
-.cards li { display: flex; align-items: baseline; gap: var(--s-4); padding-block: var(--s-1); break-inside: avoid; }
+.cards li { display: flex; align-items: center; gap: var(--s-4); padding-block: var(--s-1); break-inside: avoid; }
 .quantity { flex: none; min-width: 2ch; color: var(--muted); text-align: right; }
 .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.name [data-card-ref]:not(:hover) { border-bottom-color: transparent; }
+:is(.name, .who) [data-card-ref]:not(:hover) { border-bottom-color: transparent; }
 .detail { max-width: 50%; overflow-wrap: anywhere; color: var(--muted); text-align: right; }

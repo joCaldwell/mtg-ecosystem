@@ -5,7 +5,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } f
 import { api, errorWords, type DeckCategory, type Envelope, type ImportChoices, type ImportDiff } from "../../api/client.ts";
 import { navigate } from "../../app/routes.ts";
 import { DECK_CATEGORY_OPTIONS } from "../../domain/deckCategory.ts";
-import { hasImportChanges, importName, shownChoices } from "../../domain/import.ts";
+import { canApply, importName, shownChoices } from "../../domain/import.ts";
 import { Button, Dialog, ErrorLine, Field, Select, Text, TextArea, TextField, useToast } from "../../ui/index.ts";
 import { ImportResult } from "./ImportResult.tsx";
 import { applyImportDraft } from "./workflow.ts";
@@ -40,7 +40,7 @@ export function ImportDialog({ folder, deckId = null, onClose, onApplied, onCrea
   const diff = shown?.diff ?? null;
   const current = shown?.paste === paste && shown.choices === choices;
   const deckName = name?.trim() || (diff ? importName(diff) : "");
-  const ready = !!diff && current && !busy && hasImportChanges(diff);
+  const ready = !!diff && current && !busy && canApply(diff);
   useLayoutEffect(() => { if (confirming) back.current?.focus(); }, [confirming]);
 
   useEffect(() => {
@@ -112,7 +112,7 @@ export function ImportDialog({ folder, deckId = null, onClose, onApplied, onCrea
       {deckId !== null && <Field label="Note for History (optional)" className={styles.note}><TextField form={formId} value={note} disabled={busy} onChange={e => setNote(e.target.value)} /></Field>}
       {unread ? <ErrorLine className={styles.error} action={{ label: "Try again", onAction: () => setChoices({ ...choices }) }}>{unread}</ErrorLine>
         : error && <ErrorLine className={styles.error}>{error}</ErrorLine>}
-      {confirming && <Text tone="cut">Cut {diff?.cut_count} {diff?.cut_count === 1 ? "card" : "cards"}?</Text>}
+      {confirming && <Text tone="cut" className={styles.confirm}>Cut {diff?.cut_count} {diff?.cut_count === 1 ? "card" : "cards"}?</Text>}
       <Button ref={back} variant="ghost" disabled={busy} onClick={confirming ? () => setConfirming(false) : close}>{confirming ? "Go back" : "Cancel"}</Button>
       <Button variant="primary" tone={confirming ? "cut" : undefined} type="submit" form={formId} disabled={!ready}>
         {busy ? "Importing…" : deckId === null && total ? `Import ${total} ${total === 1 ? "card" : "cards"}` : "Import"}

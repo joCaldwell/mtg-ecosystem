@@ -1,4 +1,4 @@
-import { checkCopies } from "./quantity.ts";
+import { checkCopies, MAX_COPIES } from "./quantity.ts";
 import { requireDeckOwner } from "../actor.ts";
 import { requireDeck } from "./service.ts";
 // Archidekt interop (contract §12). Deck construction happens here; playtesting
@@ -402,7 +402,7 @@ export function parseDeckList(text: string): ParseResult {
     }
 
     const name = line.trim();
-    if (!name || quantity < 1) {
+    if (!name) {
       unparsed.push({ line_no: lineNo, raw });
       return;
     }
@@ -412,7 +412,6 @@ export function parseDeckList(text: string): ParseResult {
       ignored.push({ line_no: lineNo, name, section: sectionLabel });
       return;
     }
-    checkCopies(quantity);
     const entry = { line_no: lineNo, raw, quantity, name, categories };
     entries.push(entry);
     blocks[block] ??= { labelled: blockLabelled, entries: [] };
@@ -473,7 +472,8 @@ function resolveListed(db: Database, name: string, suggest: boolean) {
 
 /** What the owner settled on the import screen. */
 export const importChoices = z.strictObject({
-  /** A written name that matched no single card, to the name or oracle_id used for it; null leaves it out. */
+  /** A written name whose line cannot be used as it stands, to the name or
+   * oracle_id used for it; null leaves the line out. */
   fixes: z.record(z.string().max(MAX_LINE_LENGTH), z.string().max(MAX_LINE_LENGTH).nullable()).optional(),
   /** The whole command zone, in place of what the list or the deck says. */
   commanders: z.array(z.string().max(80)).max(2).optional(),
@@ -544,6 +544,10 @@ export interface ImportDiff {
   // Lines in a Maybeboard or Sideboard category or section: shortlisted, not added.
   set_aside: Array<{ oracle_id: string; name: string; category: string }>;
   unparsed: Array<{ line_no: number; raw: string }>;
+  /** Lines that ask for no copy, or that take a card past `max_copies`. None
+   * is in the result, and the list cannot be applied until each is left out. */
+  miscounted: Array<{ line_no: number; name: string; quantity: number; left_out: boolean }>;
+  max_copies: number;
   ignored: ParseResult["ignored"];
   notes: string[];
   revision: number;
@@ -581,15 +585,27 @@ function diffAgainst(
 
   const unresolved: ImportDiff["unresolved"] = [];
   const ambiguous: ImportDiff["ambiguous"] = [];
+  const miscounted: ImportDiff["miscounted"] = [];
   const setAside = new Map<string, { oracle_id: string; name: string; category: string }>();
 
   // oracle_id → total quantity in the pasted list (a card may appear on more
   // than one line, e.g. split across categories).
   const pasted = new Map<string, { card: CardRow; name: string; quantity: number; categories: string[] }>();
 
+  const choice = (name: string) => choices.fixes && Object.hasOwn(choices.fixes, name) ? choices.fixes[name] : undefined;
+  // `total` is the card's count with this line. A preview reports a bad one on
+  // its line; applying refuses the list.
+  const miscounts = ({ line_no, name, quantity }: ParsedLine, total: number) => {
+    if (total >= 1 && total <= MAX_COPIES) return false;
+    const left_out = choice(name) === null;
+    if (!propose && !left_out) checkCopies(total);
+    miscounted.push({ line_no, name, quantity, left_out });
+    return true;
+  };
   const resolved = new Map<string, ReturnType<typeof resolveListed>>();
   let suggested = 0;
   for (const entry of entries) {
+    if (miscounts(entry, entry.quantity)) continue;
     // Each distinct name is resolved once per paste.
     const key = entry.name.toLowerCase();
     let hit = resolved.get(key);
@@ -601,7 +617,8 @@ function diffAgainst(
     let card: CardRow;
     if ("problem" in hit) {
       const failure = hit as ResolutionFailure;
-      const chosen = choices.fixes && Object.hasOwn(choices.fixes, entry.name) ? choices.fixes[entry.name]
+      const settled = choice(entry.name);
+      const chosen = settled !== undefined ? settled
         : propose && isNearMiss(entry.name, failure.suggestions) ? failure.suggestions[0] : null;
       const found = chosen ? tryResolveCard(db, chosen, { suggest: false }) : null;
       const fixed = found && !("problem" in found) ? found : null;
@@ -621,8 +638,8 @@ function diffAgainst(
     }
     const prev = pasted.get(card.oracle_id);
     if (prev) {
+      if (miscounts(entry, prev.quantity + entry.quantity)) continue;
       prev.quantity += entry.quantity;
-      checkCopies(prev.quantity);
       prev.categories.push(...entry.categories);
     } else {
       pasted.set(card.oracle_id, {
@@ -768,6 +785,8 @@ function diffAgainst(
     ambiguous,
     set_aside: [...setAside.values()].filter((c) => !pasted.has(c.oracle_id)),
     unparsed,
+    miscounted,
+    max_copies: MAX_COPIES,
     ignored,
     notes,
     revision: deck.revision,

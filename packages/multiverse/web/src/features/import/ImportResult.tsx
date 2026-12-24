@@ -77,7 +77,18 @@ function Names({ diff, choices, onChoose, onLine }: ResultProps) {
     })) })),
   ].sort((a, b) => a.line_no - b.line_no);
   const line = (n: number) => <button type="button" className={styles.line} onClick={() => onLine(n)}>line {n}</button>;
+  const leaveOut = (name: string, out: boolean) => {
+    const { [name]: _, ...fixes } = choices.fixes ?? {};
+    onChoose({ ...choices, fixes: out ? { ...fixes, [name]: null } : fixes });
+  };
   return <>
+    {diff.miscounted.length > 0 && <section className={styles.section}>
+      <Text as="h3" size="lg" weight="medium" tone="warn">A card can have 1 to {diff.max_copies.toLocaleString("en")} copies</Text>
+      <ul className={styles.names}>{diff.miscounted.map(({ line_no, name, quantity, left_out }) => <li key={line_no} role="group" aria-label={`Line ${line_no}, ${name}`}>
+        <span className={styles.written}>{line(line_no)} {left_out ? <s>{quantity} {name}</s> : <>{quantity} {name}</>}</span>
+        <span className={styles.options}><Button size="sm" variant="ghost" aria-pressed={left_out} className={styles.option} onClick={() => leaveOut(name, !left_out)}>Leave out</Button></span>
+      </li>)}</ul>
+    </section>}
     {missed.length > 0 && <section className={styles.section}>
       <Text as="h3" size="lg" weight="medium">{missed.length} {missed.length === 1 ? "name" : "names"} didn't match</Text>
       <ul className={styles.names}>{missed.map(({ line_no, name, used, offers }) => {
