@@ -14,7 +14,7 @@ function cardReason(code: string): string {
     case "unsupported_repeat_quantity": return "has too many copies for this game";
     case "invalid_oracle_id":
     case "archive_missing": return "wasn't found in the card catalog";
-    default: return "isn't supported by this game server";
+    default: return "isn't playable in live games yet";
   }
 }
 
