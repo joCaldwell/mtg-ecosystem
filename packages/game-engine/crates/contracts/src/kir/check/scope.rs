@@ -396,6 +396,12 @@ impl<'a, 'e> Walk<'a, 'e> {
         let found = self.reference(reference)?;
         if self.scan || wanted.contains(&found) {
             Ok(found)
+        } else if found == RefKind::Pool
+            && wanted.contains(&RefKind::Object)
+            && matches!(reference, Ref::BoundVar { id } if self.single_vars.contains(id))
+        {
+            // CR 608.2d: the one object an enclosing choice picked, if any.
+            Ok(RefKind::Object)
         } else {
             kind(format!("{operand} is a {found:?}"))
         }

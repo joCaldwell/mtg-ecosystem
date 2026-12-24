@@ -214,7 +214,7 @@ fn faces(range: &ast::DiceRange, sides: u32) -> Result<(u32, u32), Failure> {
 pub(super) fn pick(
     cx: &mut StepCx<'_>,
     s: &ast::Effect,
-) -> Result<(PlayerExpr, kir::ChoiceDomain, kir::Pred), Failure> {
+) -> Result<(PlayerExpr, kir::ChoiceDomain, SetExpr), Failure> {
     let ast::Effect::ChooseRandom(pick) = s else {
         return Err(reject_pick("unlowered"));
     };
@@ -239,17 +239,15 @@ pub(super) fn pick(
         ast::Amount::Fixed(count) if count.value >= 1 => count.value,
         _ => return Err(reject_pick("count")),
     };
-    // A random card in another zone is a hidden or library pick; a
-    // graveyard pick lowers with its move (`move_zone`).
-    if filter.zone.is_some() || filter.from_among.is_some() {
+    if filter.from_among.is_some() {
         return Err(reject_pick("pool"));
     }
-    let pool = crate::operands::board_filter(filter, cx.context, false)?;
+    let pool = choose_object::public_pool(cx, filter)?.ok_or_else(|| reject_pick("pool"))?;
     let count = Amount::fixed(count);
     Ok((
         PlayerExpr::you(cx.context),
         kir::ChoiceDomain::Objects {
-            set: SetExpr::battlefield(pool.clone()),
+            set: pool.clone(),
             minimum: count.clone(),
             maximum: count,
         },

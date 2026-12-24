@@ -288,8 +288,10 @@ pub(in crate::engine) fn measured_object(
             let ids = task
                 .and_then(|task| task.objects(*id))
                 .ok_or("missing measured binding")?;
-            let [id] = &ids[..] else {
-                return Err("expected one measured object".into());
+            let id = match &ids[..] {
+                [] => return Ok(None),
+                [id] => id,
+                _ => return Err("expected one measured object".into()),
             };
             txn.current(*id)
                 .ok()

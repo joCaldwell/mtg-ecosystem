@@ -3,9 +3,8 @@
 use super::*;
 use crate::rules::{acted_operand, object_choice};
 
-/// Whether the choice printed at `path` is read by the instruction right
-/// after it, which is what admits a choice of objects
-/// (`rules::verbs::choose_object::keep`).
+/// Whether the instruction at `path` is a public choice of objects. The words
+/// after it that name them prove it is read (`rules::verbs::choices`).
 pub(super) fn read_choice(tree: &Tree<'_>, path: &str) -> bool {
     let effect = |step: &str| {
         tree.nodes(step).find_map(|node| match node {
@@ -13,33 +12,10 @@ pub(super) fn read_choice(tree: &Tree<'_>, path: &str) -> bool {
             _ => None,
         })
     };
-    // A choice that is the whole body of "for each player" is read after it.
-    let instruction = match path.strip_suffix("/effects/0/steps/0") {
-        Some(each) if effect(each).is_some_and(|each| object_choice(each).is_some()) => each,
-        _ => path,
-    };
-    let Some((sentence, step)) = instruction.rsplit_once("/steps/") else {
-        return false;
-    };
-    let next = step
-        .parse::<usize>()
-        .ok()
-        .map(|step| format!("{sentence}/steps/{}", step + 1))
-        .filter(|next| effect(next).is_some())
-        .or_else(|| {
-            let (list, index) = sentence.rsplit_once('/')?;
-            Some(format!(
-                "{list}/{}/steps/0",
-                index.parse::<usize>().ok()? + 1
-            ))
-        });
-    let Some(printed) = effect(instruction).and_then(object_choice) else {
-        return false;
-    };
-    next.as_deref()
-        .and_then(effect)
-        .and_then(acted_operand)
-        .is_some_and(|what| role(&printed, what).is_some())
+    // A choice that is the whole body of "for each player" is that loop's.
+    (path.strip_suffix("/effects/0/steps/0").into_iter())
+        .chain([path])
+        .any(|step| effect(step).is_some_and(|effect| object_choice(effect).is_some()))
 }
 
 /// The choice of objects that the mention at `path`, the object an
@@ -89,6 +65,32 @@ pub(super) fn choice_read(
     }
 }
 
+/// The choice of objects right before the instruction that mentions one of
+/// them at `path`, when the words agree with it in number and noun. Asked
+/// only after the block's other antecedents left the mention without one.
+pub(super) fn just_chosen(
+    paths: &AbilityPaths<'_>,
+    path: &str,
+) -> Option<(String, StepResultRole)> {
+    let step = discourse::mode_step(path)?;
+    let before = before(paths, step)?;
+    let printed = object_choice(paths.effect(&before)?)?;
+    let role = role(&printed, paths.object(path)?)?;
+    Some((format!("{before}{}", printed.at), role))
+}
+
+/// The choice "the chosen [noun]" at `path` names: the nearest one before it
+/// that agrees in number.
+pub(super) fn chosen(paths: &AbilityPaths<'_>, path: &str, plural: bool) -> Option<String> {
+    let mut step = discourse::mode_step(path)?.to_owned();
+    loop {
+        step = before(paths, &step)?;
+        if let Some(printed) = paths.effect(&step).and_then(object_choice) {
+            return (printed.single() != plural).then(|| format!("{step}{}", printed.at));
+        }
+    }
+}
+
 /// Where the instruction at `step` prints its [`acted_operand`].
 fn operand_path(step: &str, effect: &ast::Effect) -> String {
     match effect {
@@ -117,20 +119,21 @@ fn role(printed: &crate::rules::ObjectChoice<'_>, what: &ast::ObjectRef) -> Opti
         ast::ObjectRef::Them(_) => !printed.single(),
         ast::ObjectRef::That(that) => {
             let noun = &that.filter;
-            let card = filter.zone.is_some();
+            let fields = crate::operands::present_fields(noun);
+            let card = (filter.zone.as_deref())
+                .is_some_and(|zone| zone.zone != ast::Zone::Battlefield)
+                || filter.cls == Some(ast::ObjectFilterCls::Card);
+            let class = match noun.cls {
+                Some(ast::ObjectFilterCls::Card) => card,
+                Some(ast::ObjectFilterCls::Permanent) => !card,
+                Some(cls) => filter.cls == Some(cls),
+                None => !card,
+            };
             (that.plural.is_none() == printed.single())
-                && match crate::operands::present_fields(noun).as_slice() {
-                    ["cls"] => {
-                        noun.cls
-                            == Some(if card {
-                                ast::ObjectFilterCls::Card
-                            } else {
-                                ast::ObjectFilterCls::Permanent
-                            })
-                    }
-                    ["types"] => !card && noun.types == filter.types,
-                    _ => false,
-                }
+                && !fields.is_empty()
+                && fields.iter().all(|field| ["cls", "types"].contains(field))
+                && class
+                && (noun.types.is_none() || noun.types == filter.types)
         }
         _ => false,
     };

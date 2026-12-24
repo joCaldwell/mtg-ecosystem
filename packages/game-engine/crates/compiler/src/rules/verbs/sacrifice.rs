@@ -39,7 +39,7 @@ pub(super) fn lower(
     {
         return Ok(instruction);
     }
-    if let Some((what, _)) = crate::operands::pile_set(what) {
+    if let Some((what, _)) = crate::operands::chosen_cards_of(what) {
         return Ok(wrap(
             cx,
             Verb::Sacrifice {

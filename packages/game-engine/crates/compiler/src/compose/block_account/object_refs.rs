@@ -209,7 +209,7 @@ impl Walker<'_> {
                 let named = match self.cast_spell(path) {
                     Some(cast) => step_result(cast, StepResultRole::Objects),
                     None => {
-                        let (named, at) = self.antecedent_at(&Anaphor {
+                        let found = self.antecedent_at(&Anaphor {
                             path,
                             it,
                             one,
@@ -227,7 +227,16 @@ impl Walker<'_> {
                                         .as_ref()
                                         .is_some_and(|group| !group.is_empty())
                             }),
-                        })?;
+                        });
+                        let (named, at) = match found {
+                            Ok(found) => found,
+                            // CR 608.2c: nothing but the choice just made.
+                            Err(unknown) => {
+                                let (choice, role) =
+                                    object_choice::just_chosen(self.paths, path).ok_or(unknown)?;
+                                (step_result(choice, role), None)
+                            }
+                        };
                         if let (ResolvedRef::Target(_), Some(at)) = (&named, at) {
                             self.target_pronouns.push((path.to_owned(), at));
                         }
@@ -299,6 +308,17 @@ impl Walker<'_> {
             }
             Reference::Object(ObjectRef::Related(related)) => {
                 self.related(path, related, printed_ref)?;
+            }
+            // CR 608.2c: "the chosen creature" of an earlier instruction.
+            Reference::Object(ObjectRef::ChoiceResult(choice))
+                if choice.which == ast::ObjectFilterChosenColorWhich::Chosen
+                    && let Some(step) = object_choice::chosen(
+                        self.paths,
+                        path,
+                        choice.number == ast::ObjectRefCopyResultNumber::Plural,
+                    ) =>
+            {
+                self.refer(path.to_owned(), step_result(step, StepResultRole::Selection));
             }
             // CR 115.1d, 608.2c: "Choose two target creature cards ...
             // return the chosen cards": the one target group the block

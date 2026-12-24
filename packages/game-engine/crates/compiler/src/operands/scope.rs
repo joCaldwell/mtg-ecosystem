@@ -191,6 +191,8 @@ pub(crate) struct ChosenObjects {
     /// The objects the choice was made among: "the rest" is this set without
     /// the chosen ones. `None` when no such set is named.
     pub(crate) rest: Option<SetExpr>,
+    /// Exactly one object is chosen, or none, so one mention names it.
+    pub(crate) single: bool,
     /// CR 700.3: the chosen objects are one of two piles.
     pub(crate) pile: bool,
     /// Whose permanents the pool is, when not every player had a choice.
@@ -201,6 +203,13 @@ pub(crate) struct ChosenObjects {
     /// The name of the step of the choice's body that put counters on the
     /// chosen objects, read by "that had counters put on it this way".
     pub(crate) placed: Option<u32>,
+}
+
+impl ChosenObjects {
+    /// Whether the choice, or the objects it prints, is at `path`.
+    fn at(&self, path: &str) -> bool {
+        self.step.as_deref() == Some(path.strip_suffix("/what").unwrap_or(path))
+    }
 }
 
 struct OpenChoice {
@@ -603,10 +612,19 @@ pub(crate) fn is_pile(what: &ast::ObjectRef) -> bool {
     pile(what) && names_chosen(what)
 }
 
-/// CR 700.3: the pile `what` names, the chosen one or the other, with the
-/// set the two were made of.
-pub(crate) fn pile_set(what: &ast::ObjectRef) -> Option<(SetExpr, SetExpr)> {
-    let of = open_objects(|chosen| chosen.rest.clone().filter(|_| chosen.pile))??;
+/// The cards `what` names of a choice among revealed or graveyard cards, or
+/// the pile (CR 700.3) it names, with the set the choice was made from.
+pub(crate) fn chosen_cards_of(what: &ast::ObjectRef) -> Option<(SetExpr, SetExpr)> {
+    let of = open_objects(|chosen| {
+        let board = matches!(
+            chosen.rest,
+            Some(SetExpr::Matching {
+                zone: kir::ZoneExpr::Battlefield,
+                ..
+            })
+        );
+        chosen.rest.clone().filter(|_| chosen.pile || !board)
+    })??;
     let named = picked_rest(what, false).or_else(|| chosen_objects(what))?;
     Some((named, of))
 }
@@ -643,15 +661,35 @@ pub(crate) fn names_chosen(what: &ast::ObjectRef) -> bool {
     let what = each_of(what).unwrap_or(what);
     matches!(
         what,
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::Them(_)
-    ) && open_objects(|chosen| {
-        (chosen.step.as_ref())
-            .zip(crate::references::step_result(what))
-            .is_some_and(|(step, result)| {
-                result.role == StepResultRole::Selection && result.step == *step
-            })
+        ast::ObjectRef::It(_)
+            | ast::ObjectRef::That(_)
+            | ast::ObjectRef::Them(_)
+            | ast::ObjectRef::ChoiceResult(_)
+    ) && crate::references::step_result(what).is_some_and(|result| {
+        result.role == StepResultRole::Selection
+            && open_objects(|chosen| chosen.at(&result.step)) == Some(true)
     })
-    .unwrap_or(false)
+}
+
+/// CR 608.2c: the open choice's own object, when the block account resolved a
+/// mention of one object to that choice's step.
+pub(crate) fn chosen_one(
+    result: &crate::resolution::vocabulary::ResolvedRefStepResult,
+) -> Option<Ref> {
+    chosen_result(result, true)
+}
+
+/// CR 608.2c: what "other" leaves out after a choice: every chosen object.
+pub(crate) fn chosen_result(
+    result: &crate::resolution::vocabulary::ResolvedRefStepResult,
+    single: bool,
+) -> Option<Ref> {
+    use crate::resolution::vocabulary::StepResultRole as Role;
+    let named = matches!(result.role, Role::Selection | Role::Objects)
+        && open_objects(|chosen| (chosen.single || !single) && chosen.at(&result.step))
+            == Some(true);
+    let (id, _) = named.then(read_objects)??;
+    Some(Ref::BoundVar { id })
 }
 
 /// CR 608.2c: "each creature that had counters put on it this way": the

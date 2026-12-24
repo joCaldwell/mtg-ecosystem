@@ -115,6 +115,7 @@ pub(super) fn member_choice(
         crate::operands::ChosenObjects {
             rest: rest.map(SetExpr::battlefield),
             pile: false,
+            single: false,
             whose: (players != PlayerExpr::EachPlayer).then_some(players),
             step: crate::references::step_path(s),
             placed: None,

@@ -60,7 +60,9 @@ fn match_resolution_choice(
                 chooser: kir::ChoiceBy::Random { player },
                 domain,
                 chosen: Named::Objects(crate::operands::ChosenObjects {
-                    rest: Some(SetExpr::battlefield(pool)),
+                    rest: Some(pool),
+                    step: crate::references::step_path(s),
+                    single: object_choice(s).is_some_and(|printed| printed.single()),
                     ..Default::default()
                 }),
                 places: None,
@@ -163,6 +165,14 @@ pub(super) fn try_lower_resolution_choice<'a>(
     // CR 608.2c: "this way" counts every earlier placement of the block, so
     // a choice's own is the whole set only when nothing came before it.
     let first = cx.program.instructions.len() == cx.floor.instructions;
+    // CR 608.2d: "you may choose ...": choosing none declines, and "if you
+    // do" is a choice that chose something.
+    let may = matches!(s, ast::Effect::ChooseObject(choice) if choice.optional.is_some());
+    let if_done = |next: &ast::Sentence| {
+        may && matches!(next.condition.as_deref(), Some(ast::Condition::YouDo(_)))
+            && next.condition_kind == Some(ast::SentenceConditionKind::If)
+            && next.otherwise.is_none()
+    };
     // CR 607.2d: a choice that is the whole of a triggered ability is kept.
     let you = PlayerExpr::you(cx.context);
     if first
@@ -291,14 +301,30 @@ pub(super) fn try_lower_resolution_choice<'a>(
     if at + taken == sentence.steps.len() {
         let mut first = taken == 1 && !placed && !own && !encloses;
         while let Some(next) = sentences.peek().copied().filter(|next| {
-            next.condition.is_none()
-                && next.condition_kind.is_none()
+            (next.condition.is_none() && next.condition_kind.is_none() || first && if_done(next))
                 && next.bindings.as_ref().is_none_or(Vec::is_empty)
                 && !next.steps.is_empty()
                 && (first || next.steps.iter().all(&names))
         }) {
+            let from = body.len();
             for step in &next.steps {
                 read(cx, &mut body, step)?;
+            }
+            if if_done(next) {
+                let done = kir::Node::Seq(body.drain(from..).collect());
+                body.push(kir::Node::If {
+                    condition: kir::Cond::Compare {
+                        left: Amount::Count {
+                            set: SetExpr::Pool {
+                                pool: Ref::BoundVar { id: var },
+                            },
+                        },
+                        cmp: kir::Cmp::AtLeast,
+                        right: Amount::fixed(1),
+                    },
+                    then: Box::new(done),
+                    otherwise: None,
+                });
             }
             sentences.next();
             first = false;

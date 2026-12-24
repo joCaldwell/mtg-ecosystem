@@ -2,6 +2,7 @@
 use std::collections::BTreeSet;
 
 use crate::Capability;
+use crate::Quantity;
 use crate::kir::check::{CardPool, KirError, RefKind, Walk, kind, unaudited};
 use crate::kir::{
     Atom, CardTypeName, ChoiceDomain, Node, PlayerExpr, Ref, SetExpr, ValueDomain, Verb, ZoneExpr,
@@ -207,6 +208,9 @@ impl Walk<'_, '_> {
                 .insert(Capability::ResolutionObjectChoiceV1);
         }
         self.bind(var, RefKind::Pool)?;
+        let one = matches!(domain, ChoiceDomain::Objects { maximum, .. }
+            if maximum.as_fixed() == Some(&Quantity::from(1)));
+        self.pick(var, one && Self::evaluated_singleton(players), false);
         if let Some(hand) = cards {
             self.card_pools.push(CardPool {
                 var,

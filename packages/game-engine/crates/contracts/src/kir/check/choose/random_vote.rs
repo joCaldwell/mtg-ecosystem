@@ -141,7 +141,15 @@ impl Walk<'_, '_> {
             SetExpr::Matching {
                 zone: zone @ ZoneExpr::Graveyard { of },
                 filter,
-            } if of.is_you() => self.reads(zone, filter)?,
+            } if Self::evaluated_singleton(of) => {
+                self.audit_evaluated_player(of)?;
+                self.reads(zone, filter)?;
+            }
+            SetExpr::Matching {
+                zone: zone @ ZoneExpr::Graveyards,
+                filter,
+            } => self.reads(zone, filter)?,
+            SetExpr::LinkedExile { .. } | SetExpr::Past { .. } if self.earlier_cards(set) => {}
             // A description would tell that the hand holds such a card.
             SetExpr::Matching {
                 zone: ZoneExpr::Hand { of },
