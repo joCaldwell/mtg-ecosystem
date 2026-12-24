@@ -1046,6 +1046,13 @@ fn payment_advice_pays_what_it_names() {
             "cast 0; x 3; t p1",
             Some((&[1, 2, 3, 4, 5], false)),
         ),
+        // The Swamp must pay for the filter land, not for X itself.
+        (
+            &filtered[..],
+            "0H Consume Spirit; 0B Fetid Heath; 0B Phyrexian Tower; 0B Swamp; 0B Lotus Petal",
+            "cast 0; x 1; t p1",
+            Some((&[1, 2, 3], false)),
+        ),
         // CR 611.3a: what a source always does to itself is no change.
         (
             &[record!("782c47c5-b108-415c-9b70-a033ac52956f")],

@@ -891,6 +891,7 @@ fn plan(
         careful: false,
         by_class: false,
         shuns: |_| false,
+        filters_first: false,
         targets: (view.stack.last().into_iter())
             .filter(|top| !top.cast_complete)
             .flat_map(own_targets)
@@ -1151,8 +1152,9 @@ impl Planner<'_> {
 
     /// CR 107.4h: pays the parts of `cost` that only some mana pays, from what
     /// floats and then from sources, those whose mana the rest needs least
-    /// first; one with a cost of its own comes last, and only in the careful
-    /// passes. What is left to plan; none when a part stays unpaid.
+    /// first; one with a cost of its own comes last (first with
+    /// `filters_first`), and only in the careful passes. What is left to plan;
+    /// none when a part stays unpaid.
     fn plan_parts(&mut self, cost: &ManaCost, work: &mut Work) -> Option<Option<ManaCost>> {
         let mut rest = cost.clone();
         if rest.parts.is_empty() {
@@ -1222,6 +1224,7 @@ impl Planner<'_> {
                             source.creature.is_some(),
                             source.creature == Some(CreaturePayer::Other),
                         ),
+                        source.cost.is_some() != self.filters_first,
                         source.cost.as_ref().map(|_| Reverse(gives(source))),
                         (needed, source.flex),
                         *index,
@@ -1499,17 +1502,23 @@ fn spare(
     // more than mana though others pay together.
     let costly = |found: &Found| found.score[..3].iter().any(|count| *count > 0);
     if best.as_ref().is_some_and(costly) {
-        let mut work = Work {
-            remaining: Some(MAX_STEPS),
-        };
         let shunned: [fn(&Source<'_>) -> bool; 2] =
             [|s| s.costly(), |s| s.sacrifices || s.removes_counters];
-        for shuns in shunned {
-            planner.shuns = shuns;
-            let Some(found) = without(&mut planner, &BTreeSet::new(), &mut work) else {
-                break;
+        // What a filter land needs may be what pays a part by itself.
+        let shape = &payment.decision.shape;
+        let in_parts = matches!(shape, Shape::Pay { cost, .. } if !cost.parts.is_empty());
+        let orders: &[bool] = if in_parts { &[false, true] } else { &[false] };
+        let passes = shunned
+            .into_iter()
+            .flat_map(|shuns| orders.iter().map(move |first| (shuns, *first)));
+        for (shuns, filters_first) in passes {
+            (planner.shuns, planner.filters_first) = (shuns, filters_first);
+            // One that runs out of work says nothing about the next.
+            let mut work = Work {
+                remaining: Some(MAX_STEPS),
             };
-            best = (best.into_iter().chain(found)).min_by_key(rank);
+            let found = without(&mut planner, &BTreeSet::new(), &mut work);
+            best = (best.into_iter().chain(found.flatten())).min_by_key(rank);
         }
     }
     best

@@ -204,6 +204,9 @@ struct Planner<'a> {
     by_class: bool,
     /// The sources this pass leaves out.
     shuns: fn(&Source<'_>) -> bool,
+    /// Whether a source with a cost of its own is the first to pay a part of
+    /// the cost that only some mana pays, not the last.
+    filters_first: bool,
     /// The view index of each object that what is being paid for targets:
     /// tapped after its equals.
     targets: BTreeSet<usize>,
@@ -2432,6 +2435,7 @@ fn plan_quote(
         careful: false,
         by_class: false,
         shuns: |_| false,
+        filters_first: false,
         targets: BTreeSet::new(),
         colorless_first: false,
         hand: BTreeMap::new(),
