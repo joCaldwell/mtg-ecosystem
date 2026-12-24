@@ -237,7 +237,8 @@ export function useLivePayment({
   const counted: readonly string[] = adviceRead ? (JSON.parse(adviceRead.staged) as [string[][]])[0].map(([source]) => source!) : [];
   const costs = (id: string) => manual.some(p => p.plan.source === id && optionCostText(p.ability));
   const awaiting = handed && told && readNow !== 'failed' ? waitingSources(counted, costs, told) : [];
-  const step = funding?.source ?? null;
+  // One just taken back waits no more, though core has yet to say what does.
+  const step = funding && awaiting.includes(funding.source) ? funding.source : null;
   /** Not paid for, or not yet known to be: it makes nothing, and is not used. */
   const unpaid = (id: string) => awaiting.includes(id) || handed && readNow === null && !laid && costs(id) && !counted.includes(id);
   /** The sources picked for one that waits. */
@@ -430,7 +431,7 @@ export function useLivePayment({
     const spare = spareOf(id);
     if (spare) { stage([...handPicks(), { key: spare.color, spare, amount: '1', pays: { use: 'source', source: step! } }]); return; }
     const back = handPicks(), group = new Set([id, ...funders(id, rows)]), goes = (p: HandPick) => isProduction(p) && group.has(p.plan.source);
-    const moved = [id, ...group].flatMap((source, i) => i === 1 ? [] : back.filter(isProduction).filter(p => p.plan.source === source)).map((was): Used => ({ ...was, ...(source === id && { plan: forStep(was).plan }), was, back: undefined }));
+    const moved = [id, ...group].flatMap((source, i) => i === 1 ? [] : back.filter(isProduction).filter(p => p.plan.source === source)).map((was): Used => ({ ...was, ...(was.plan.source === id && { plan: forStep(was).plan }), was, back: undefined }));
     stage([...back.filter(p => !goes(p) && !(isReserve(p) && p.spare?.source === id)), ...moved.slice(0, -1), { ...moved.at(-1)!, back }]);
   };
   const release = (id: string) => {

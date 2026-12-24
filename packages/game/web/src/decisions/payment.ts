@@ -80,8 +80,8 @@ export const costParts = (cost: ManaCost): CostPart[] => [...(cost.parts ?? []).
 /** Whether mana pays a part of the cost, not a planned source's own cost. */
 export const paysPart = (pays: PaidRow['pays']): pays is CostPart => pays === 'generic' || !('source' in pays);
 /** The part of the cost, or the source, that picked mana pays. */
-export const usePart = (pays: ManaUse | undefined): CostPart | null => pays?.use === 'part' ? pays.part : null;
-export const useSource = (pays: ManaUse | undefined): string | null => pays?.use === 'source' ? pays.source : null;
+export const usePart = (pays: ManaUse | null | undefined): CostPart | null => pays?.use === 'part' ? pays.part : null;
+export const useSource = (pays: ManaUse | null | undefined): string | null => pays?.use === 'source' ? pays.source : null;
 /** Mana core counted, and what it pays: a part of the cost, or a planned source's own cost. */
 export type PaidRow = PaymentProgress['left'][number] & { readonly pays: CostPart | { readonly source: string } };
 /** All that `progress` pays, by the parts of the `owed` cost it was told in, and what is picked for the source that waits. */
