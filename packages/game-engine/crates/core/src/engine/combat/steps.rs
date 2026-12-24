@@ -72,12 +72,11 @@ fn combat_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                     .iter()
                     .map(|object| Candidate::Object { object: *object }),
             );
+            let lethal = (recipients.iter())
+                .map(|&o| txn.lethal_requirement(source, o))
+                .collect::<Result<Vec<_>, _>>()?;
             if let Some(defender) = txn.trample_defender(source) {
-                let requires = recipients
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, o)| Ok((i as u32, txn.lethal_requirement(source, o)?)))
-                    .collect::<Result<Vec<_>, String>>()?;
+                let requires = (0..).zip(lethal.iter().cloned()).collect();
                 gates.push(Gate {
                     bucket: candidates.len() as u32,
                     requires,
@@ -105,7 +104,7 @@ fn combat_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                         .max(Quantity::zero()),
                 },
                 candidates,
-                Shape::distribution(total, buckets, gates),
+                Shape::distribution(total, buckets, gates, &lethal),
             )
         }
         Frame::Discard { count, .. } => {
