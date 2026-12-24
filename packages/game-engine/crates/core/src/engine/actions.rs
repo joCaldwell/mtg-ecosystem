@@ -793,8 +793,12 @@ fn validate_activation(
         )? {
             let taps = ability.cost.taps_source();
             let now = txn.eligible_cost_objects(player, object, cost, taps, true)?;
+            // Any other term may be paid with the source where it is.
+            let keeps = (ability.cost.0.iter()).any(|term| {
+                term.chosen_object().is_none() && !matches!(term, CostTerm::Mana { .. })
+            });
             if mana.is_some_and(|mana| mana == zero_mana_cost())
-                || !chosen_cost::count_in_reach(txn, player, cost, now, taps.then_some(object))?
+                || !chosen_cost::count_in_reach(txn, player, cost, now, keeps.then_some(object))?
             {
                 return Err("no payable chosen-object cost".into());
             }

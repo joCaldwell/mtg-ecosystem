@@ -15,6 +15,8 @@ const HERALD: &str = record!("e1890cbc-b15b-44bc-b1c0-ca3d9fd6028a");
 const SENTINELS_EYES: &str = record!("0a7d6489-b239-4ce8-aea3-7b5d0e436f70");
 const STRIDER: &str = record!("3adbd963-e85d-4569-963a-4472594f06f9");
 const LAVAMANCER: &str = record!("37445e06-88a1-4e2e-a432-383736c9b977");
+const LIONS_EYE: &str = record!("ee6099b0-fb1f-42f1-b862-7708c6e36d05");
+const TOWER: &str = record!("1861e642-21d5-4232-89f3-b5557f2946c1");
 const PETAL: &str = record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5");
 
 #[test]
@@ -96,6 +98,15 @@ fn entwine_escalate_overload_and_escape_scenarios() {
             "any; 0B Grim Lavamancer; 1B Grizzly Bears; 0H Lotus Petal; 0G Forest; 0B Mountain; libs Forest*4",
             "chk can_act 0=n; play 2; chk can_act 0=y; act 0; t 1; mana 2; col R; finish; req; pickc 2,3; settle",
             "zone 1=G1; zone 2=E; zone 3=E",
+        ),
+        // CR 602.5, 605.1a: the Diamond waits for priority, and the Tower taps
+        // for one creature only.
+        (
+            "but not by a mana ability that no payment can use, or use often enough",
+            &[LAVAMANCER, LIONS_EYE, TOWER],
+            "any; 0B Grim Lavamancer; 0B Lion's Eye Diamond; 0H Forest*3; 0B Phyrexian Tower; 0B Grizzly Bears*2; 0B Mountain; libs Forest*4",
+            "chk can_act 0=n",
+            "",
         ),
         (
             "escaped creature enters with its escape counters",

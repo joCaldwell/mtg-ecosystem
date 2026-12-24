@@ -105,11 +105,7 @@ impl SpellPayer {
     /// CR 118.5, 601.2g: whether a cast, with `option` if any, leaves mana to
     /// pay, and so time for mana abilities. A resolving instruction's cast does
     /// not say before it is on the stack.
-    pub(in crate::engine) fn asks_mana(
-        &self,
-        txn: &RulesTxn,
-        option: Option<&CastOption>,
-    ) -> Result<bool, String> {
+    fn asks_mana(&self, txn: &RulesTxn, option: Option<&CastOption>) -> Result<bool, String> {
         if let Some(option) = option.filter(|o| o.alternative() || o.mana.is_some()) {
             return Ok(option.mana.is_some());
         }
@@ -271,22 +267,19 @@ impl SpellPayer {
         if !judged(cost) || least == 0 {
             return Ok(None);
         }
-        // `None`: any number may come.
         let pool = |cost: &ChosenObjectCost| {
             let now = self.eligible(txn, cost)?;
             if to_come {
-                reach::with_objects_to_come(txn, self.player, cost, now, None)
+                reach::with_objects_to_come(txn, self.player, cost, now, Some(self.spell))
             } else {
-                Ok(Some(now))
+                Ok(now)
             }
         };
-        let Some(own) = pool(cost)? else {
-            return Ok(None);
-        };
+        let own = pool(cost)?;
         let most = own.len() / least;
         let mut groups = vec![];
         for rival in beside.iter().filter(|c| judged(c) && rivals(cost, c)) {
-            groups.extend(pool(rival)?.map(|pool| (pool, rival.least_count())));
+            groups.push((pool(rival)?, rival.least_count()));
         }
         let payments = if groups.is_empty() {
             most

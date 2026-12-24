@@ -2,39 +2,34 @@
 //! could still bring to a cost that takes objects.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::query::mana_steps::{steps_bring_objects, steps_move_source};
 use crate::query::{CharacteristicsFacts, Tri, matches_pred};
 
 /// Whether `cost` has too few objects in `now`, and those mana abilities could
-/// make up the rest. For a payment that asks for mana, and keeps `tapping` to
-/// tap it.
+/// make up the rest. For a payment that asks for mana; `kept` is what it needs
+/// where it is.
 pub(in crate::engine) fn count_in_reach(
     txn: &RulesTxn,
     player: PlayerId,
     cost: &ChosenObjectCost,
     now: Vec<ObjectId>,
-    tapping: Option<ObjectId>,
+    kept: Option<ObjectId>,
 ) -> Result<bool, String> {
     let least = cost.least_count();
     // A total power is short of creatures to tap, and no cost brings those.
-    let counted = cost.minimum_power.is_none();
-    if counted && now.len() >= least {
-        return Ok(false);
-    }
-    let pool = with_objects_to_come(txn, player, cost, now, tapping)?;
-    Ok(pool.is_none_or(|pool| counted && pool.len() >= least))
+    Ok(cost.minimum_power.is_none()
+        && now.len() < least
+        && with_objects_to_come(txn, player, cost, now, kept)?.len() >= least)
 }
 
-/// The objects `now` where `cost` takes them from, and the cards that a mana
-/// ability `player` can activate would put there as its own cost. `None` when
-/// the steps of one may bring any number.
+/// The objects `now` where `cost` takes them from, and the cards that the
+/// costs of `player`'s mana abilities would put there.
 pub(super) fn with_objects_to_come(
     txn: &RulesTxn,
     player: PlayerId,
     cost: &ChosenObjectCost,
     now: Vec<ObjectId>,
-    tapping: Option<ObjectId>,
-) -> Result<Option<Vec<ObjectId>>, String> {
+    kept: Option<ObjectId>,
+) -> Result<Vec<ObjectId>, String> {
     let brings = |action| match cost.action {
         Exile {
             from: CostCardZone::Graveyard | CostCardZone::BattlefieldOrGraveyard,
@@ -70,43 +65,56 @@ pub(super) fn with_objects_to_come(
             continue;
         }
         for (slot, ability) in txn.current_mana_abilities(object.id)? {
-            let unbounded = steps_bring_objects(&ability);
+            // How many objects each term takes in the whole payment, and which.
             let mut taken = vec![];
             for term in &ability.costs.0 {
                 match term {
                     CostTerm::Object {
                         cost: ObjectCost::Source { action },
-                    } if brings(*action) => taken.push(object.id),
+                    } if brings(*action) => taken.push((1, vec![object.id])),
                     CostTerm::Object {
                         cost: ObjectCost::Chosen(own),
                     } if brings(own.action) => {
                         let taps = ability.taps_source();
-                        taken
-                            .extend(txn.eligible_cost_objects(player, object.id, own, taps, true)?);
+                        let uses = if taps || ability.costs.moves_source() {
+                            Some(1)
+                        } else {
+                            txn.mana_uses_left(object.id, slot, &ability)
+                        };
+                        let most = match (uses, own.fixed_count()) {
+                            (Some(uses), Some(count)) => uses.saturating_mul(count) as usize,
+                            _ => usize::MAX,
+                        };
+                        let from = txn.eligible_cost_objects(player, object.id, own, taps, true)?;
+                        taken.push((most, from));
                     }
                     _ => {}
                 }
             }
-            if brings(Sacrifice) && steps_move_source(&ability) {
-                taken.push(object.id);
-            }
-            taken.retain(|id| Some(*id) != tapping);
-            if !unbounded && taken.is_empty()
+            // CR 602.5: one with a timing of its own waits for the payment
+            // to end.
+            if taken.is_empty()
+                || ability.timing.is_some()
                 || (txn.validate_permanent_mana_costs(player, object.id, slot)).is_err()
             {
                 continue;
             }
-            if unbounded {
-                return Ok(None);
-            }
-            for id in taken {
-                for &card in txn.current(id)?.components() {
-                    if fits(&card)? {
-                        pool.insert(card);
+            for (mut most, from) in taken {
+                for id in from {
+                    if most == 0 {
+                        break;
                     }
+                    if kept.is_some_and(|kept| kept.card == id.card) {
+                        continue;
+                    }
+                    let mut more = false;
+                    for &card in txn.current(id)?.components() {
+                        more |= fits(&card)? && pool.insert(card);
+                    }
+                    most -= usize::from(more);
                 }
             }
         }
     }
-    Ok(Some(pool.into_iter().collect()))
+    Ok(pool.into_iter().collect())
 }
