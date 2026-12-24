@@ -6,6 +6,7 @@ use mtg_witness::{exec, record, setup};
 const TRUE_CONVICTION: &str = record!("fc299c1c-50f3-492a-b6b8-a3664bb72ab7");
 const DREADMAW: &str = record!("08c7db90-c0cf-4482-b7ee-bb033e5996d2");
 const GLISTENER_ELF: &str = record!("9d95d173-5c7f-4e0c-bcdc-9b90fcd7339b");
+const SYPHONER: &str = record!(witness_only "1b27303b-756e-45b9-956f-6bbbd83d31ab");
 const DICTATE: &str = record!("3d960d33-623a-4415-ae00-f8cffbc15f5a");
 const URZAS_ARMOR: &str = record!("e5fa232a-c8f2-4532-88bf-60d1223181b0");
 const EMPERION: &str = record!("bcd2f70c-36c2-44b2-9d4b-1000e9bb62b6");
@@ -106,7 +107,7 @@ fn foretell((cards, board, attacks, block, want): Case, opening: &str) {
 #[test]
 fn a_forecast_says_what_the_attack_then_does() {
     let lethal = "1: 2 38 0 c21 CommanderDamage";
-    let cases: [Case; 6] = [
+    let cases: [Case; 7] = [
         // A double striking trampler kills its blocker first, then hits in full.
         (
             &[TRUE_CONVICTION, DREADMAW],
@@ -121,6 +122,14 @@ fn a_forecast_says_what_the_attack_then_does() {
             &[(0, 1), (1, 1)],
             None,
             ["1: 4 36 2"; 2],
+        ),
+        // CR 702.164c: toxic's poison comes in addition to the damage.
+        (
+            &[GLISTENER_ELF, SYPHONER],
+            "0B Glistener Elf; 0B Pestilent Syphoner",
+            &[(0, 1), (1, 1)],
+            None,
+            ["1: 1 39 2"; 2],
         ),
         (
             &[EMPERION],

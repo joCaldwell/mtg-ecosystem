@@ -54,6 +54,13 @@ fn reject_forged_search_found(g: &Game, ids: &[u32]) {
 fn library_search_scry_surveil_and_shuffle_scenarios() {
     run_cases(&[
         (
+            "only the searcher knows the card a hidden tutor puts on top",
+            &[record!("ededbdae-d9dc-4206-9335-d7158f2d7700")],
+            "empty; 0H Vampiric Tutor; 0B Swamp; 0L Forest; 0L Island; 0L Plains",
+            "cast 0; pay 1; choice; pickc 3; settle",
+            "known 0=0/0:1; known 1=0/; known 2=0/; life 0=38",
+        ),
+        (
             "a search finds only cards with mana value at most the announced X",
             &[
                 record!("152b91c9-cc07-4ca8-944f-9bc2242a2283"),

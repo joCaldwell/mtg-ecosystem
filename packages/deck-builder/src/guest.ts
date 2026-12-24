@@ -1,3 +1,4 @@
+import { MAX_COPIES } from "./deck/quantity.ts";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { Actor } from "./actor.ts";
@@ -23,7 +24,7 @@ const target = z.int().min(0).max(1000).nullable();
 const slot = z.strictObject({ name, target_min: target, target_max: target });
 const brief = z.strictObject({ thesis: z.string().max(16000), constraints_md: z.string().max(16000) });
 const fields = z.strictObject({
-  role: z.enum(["commander", "companion", "card"]), quantity: z.int().min(1).max(1000),
+  role: z.enum(["commander", "companion", "card"]), quantity: z.int().min(1).max(MAX_COPIES),
   maybe_note: z.string().max(2000), slot_id: key.nullable(),
   secondary_slot_ids: z.array(key).max(32), tag_ids: z.array(key).max(64),
 });

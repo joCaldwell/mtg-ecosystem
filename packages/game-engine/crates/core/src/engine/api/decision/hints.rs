@@ -326,7 +326,7 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
         };
         return insufficient.then_some(ManaHint::Insufficient);
     }
-    match (&d.reason, &txn.state.rules.frame) {
+    let offering = match (&d.reason, &txn.state.rules.frame) {
         (Reason::ManaCostChoices, Frame::HybridCost { cast }) => {
             return cost_outcomes(txn, d, cast);
         }
@@ -337,9 +337,11 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
         (Reason::OptionalEffect, Frame::ResolutionPayment { payment, .. }) => {
             return offer_short(txn, d, &payment.cost)?.then_some(ManaHint::Insufficient);
         }
-        (Reason::Priority, _) => {}
+        // CR 608.2g: a resolving instruction offers these casts.
+        (Reason::OptionalEffect, Frame::Kernel { task }) if task.has_play_choice() => Some(task),
+        (Reason::Priority, _) => None,
         _ => return None,
-    }
+    };
     let ceiling = chosen_cost::mana_ceiling(txn, player)?;
     let reach = Reach::of(txn, player).ok()?;
     let candidates: Vec<_> = d
@@ -391,8 +393,12 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
                 let supply = ceiling.for_use(|| Ok(use_on));
                 return short(txn, player, &due, supply.all, 0)?.then_some(i as u32);
             }
-            let action = proposals::CastAction::of(action, |object| Ok(*object)).ok()??;
-            cast_short(txn, player, (&ceiling, &reach), action)?.then_some(i as u32)
+            let cast = proposals::CastAction::of(action, |object| Ok(*object)).ok()??;
+            let ways = match offering {
+                Some(task) => proposals::propose_offered(txn, task, cast),
+                None => proposals::propose(txn, player, cast, proposals::Prices::All),
+            };
+            cast_short(txn, player, (&ceiling, &reach), ways.ok()?)?.then_some(i as u32)
         })
         .collect();
     (!candidates.is_empty()).then_some(ManaHint::ShortCasts {
@@ -474,9 +480,8 @@ fn cast_short(
     txn: &RulesTxn,
     player: PlayerId,
     (ceiling, reach): (&chosen_cost::ManaCeiling, &Reach<'_>),
-    action: proposals::CastAction,
+    ways: proposals::Ways,
 ) -> Option<bool> {
-    let ways = proposals::propose(txn, player, action, proposals::Prices::All).ok()?;
     let cast = ways.0.clone();
     if !casting::route_life_payable(txn, &cast, true).ok()? {
         return Some(true);
@@ -601,10 +606,7 @@ fn cost_outcomes(txn: &RulesTxn, d: &Decision<Rules>, cast: &Casting) -> Option<
     }
     let only = match open[..] {
         [(i, life)]
-            if *life == Quantity::zero()
-                && cast.origin.is_spell()
-                && cast.resume.is_none()
-                && txn.cancellable().ok()? =>
+            if *life == Quantity::zero() && cast.origin.is_spell() && txn.cancellable().ok()? =>
         {
             Some(i)
         }

@@ -6,9 +6,7 @@ use super::BoardRefusalCode as Code;
 use super::inspect::Lookup;
 use super::*;
 use crate::engine::tokens::{TOKEN_ID_START, TokenIdentity, TokenTemplate, token_copy_definition};
-use mtg_contracts::kir::{
-    Amount, EventChange, Node, Replacement, StaticEffect, StaticRule, TokenSpec, Verb,
-};
+use mtg_contracts::kir::Amount;
 use mtg_contracts::{PredefinedToken, PrintedAbilities, TokenRecipe};
 use serde::de::value::{Error as NameError, StrDeserializer};
 
@@ -346,39 +344,10 @@ fn at_size(given: &Option<Quantity>, printed: &Option<Amount>) -> Option<Option<
     agrees.then(|| printed.clone())
 }
 
-/// Every token recipe in the text of `card`: what it creates, what it makes
-/// other creations into, and what those tokens create themselves.
+/// Every token recipe in the text of `card` and of the tokens it makes.
 fn recipes_of(card: &Definition, out: &mut Vec<TokenRecipe>) {
-    let faces = [Some(card), card.back_face.as_deref(), card.fused.as_deref()];
-    for face in faces.into_iter().flatten() {
-        let mut found = vec![];
-        face.each_text_node(&mut |node| {
-            if let Node::Do(Verb::CreateTokens { parts, .. }) = node {
-                found.extend(parts.iter().filter_map(|part| match &part.token {
-                    TokenSpec::Recipe(recipe) => Some(recipe),
-                    TokenSpec::Copy { .. } => None,
-                }));
-            }
-        });
-        for ability in face.static_abilities.iter().chain(face.emblem_statics()) {
-            if let StaticEffect::Rule {
-                rule:
-                    StaticRule::Replacement {
-                        replacement:
-                            Replacement {
-                                change: EventChange::Tokens { change },
-                                ..
-                            },
-                    },
-                ..
-            } = &ability.effect
-            {
-                found.extend(change.recipes());
-            }
-        }
-        for recipe in found {
-            out.push(recipe.clone());
-            recipes_of(&recipe.definition(String::new()), out);
-        }
+    for recipe in card.token_recipes() {
+        out.push(recipe.clone());
+        recipes_of(&recipe.definition(String::new()), out);
     }
 }

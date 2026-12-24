@@ -105,8 +105,8 @@ export function fileLines(entries: readonly LogEntry[], open: OpenResolution | n
 }
 /** A line under another opens no further: what it caused reads after it. */
 const flat = ({ details, digest, ...line }: LogEntry): LogEntry[] => (details ? [line, ...details] : [digest ? { ...line, digest } : line]);
-/** True when core sent nothing but markers. */
-const quiet = (events: readonly VisibleTableEvent[]) => events.every((e) => e.kind === 'batch');
+/** True when core sent nothing that has a line: markers, and looks at cards this seat didn't see. */
+const quiet = (events: readonly VisibleTableEvent[]) => events.every((e) => e.kind === 'batch' || e.kind === 'looked_at');
 
 /** A view whose events were lost: a resolution still on the stack was only partly seen. */
 export const missed = (open: OpenResolution | null, view: View): OpenResolution | null =>

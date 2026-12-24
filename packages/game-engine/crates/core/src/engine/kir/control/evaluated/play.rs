@@ -5,7 +5,7 @@
 //! priority, and the resolution continues, which may cast another.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::engine::casting::{ResolutionCast, ResolutionCastEnd};
+use crate::engine::casting::{ResolutionCast, ResolutionCastEnd, SpellAnnouncement};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -77,6 +77,17 @@ impl RulesTxn {
     #[inline]
     fn play_spell(&self, task: &Task) -> Result<Resolved<Pred>, String> {
         play_spell(self, task)
+    }
+
+    /// CR 608.2g: the cast of this card and face that the open play step lets
+    /// its chooser make now, at the step's price.
+    #[inline]
+    pub(in crate::engine) fn offered_cast(
+        &self,
+        task: &Task,
+        card: (ObjectId, CardFace),
+    ) -> Result<Option<SpellAnnouncement>, String> {
+        offered_cast(self, task, card)
     }
 
     /// The cards and faces the chooser may cast or play now, in a stable
@@ -225,6 +236,23 @@ fn play_prompted(txn: &RulesTxn, task: &Task, play: &PlayProgress) -> Result<boo
             })
             || !txn.play_offers(task, play)?.is_empty()))
 }
+fn offered_cast(
+    txn: &RulesTxn,
+    task: &Task,
+    card: (ObjectId, CardFace),
+) -> Result<Option<SpellAnnouncement>, String> {
+    let Stage::Step(StepProgress::Plays { play }) = &task.stage else {
+        return Ok(None);
+    };
+    let Resolved::Present(spell) = txn.play_spell(task)? else {
+        return Ok(None);
+    };
+    let spell = (!spell.is_empty()).then_some(&spell);
+    let price = txn.play_operands(task)?.1;
+    let owner = txn.kernel_root()?.stack_id;
+    let (chooser, scope) = (play.chooser, &play.remaining);
+    txn.resolution_spell_announcement(chooser, card, owner, scope, spell, price)
+}
 fn play_offers(
     txn: &RulesTxn,
     task: &Task,
@@ -237,11 +265,9 @@ fn play_offers(
     let frame = Frame::Kernel {
         task: Box::new(task.clone()),
     };
-    let owner = txn.kernel_root()?.stack_id;
-    let Resolved::Present(spell) = txn.play_spell(task)? else {
+    if let Resolved::Absent(_) = txn.play_spell(task)? {
         return Ok(vec![]);
-    };
-    let spell = (!spell.is_empty()).then_some(spell);
+    }
     let mut offers = vec![];
     for &object in &play.remaining {
         // CR 702.102a: fused only from hand (`allows_cast_origin`).
@@ -250,16 +276,7 @@ fn play_offers(
                 && txn.resolution_land_face(play.chooser, (object, face), &frame)?
             {
                 offers.extend(Action::play_land(object, face));
-            } else if txn
-                .resolution_spell_announcement(
-                    play.chooser,
-                    (object, face),
-                    owner,
-                    &play.remaining,
-                    spell.as_ref(),
-                )?
-                .is_some()
-            {
+            } else if txn.offered_cast(task, (object, face))?.is_some() {
                 offers.push(Action::cast(object, face));
             }
         }
@@ -324,34 +341,25 @@ fn step_plays(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
         return play_resolution_land(txn, task, play, chosen, input.decision_id);
     }
     let object = chosen.0;
-    let spell = match txn.play_spell(&task)? {
-        Resolved::Present(spell) => (!spell.is_empty()).then_some(spell),
-        Resolved::Absent(_) => return Err("ineligible resolution play".into()),
-    };
-    let (action, cost, _, graveyard_exile) = txn.play_operands(&task)?;
+    let cast = (txn.offered_cast(&task, chosen)?).ok_or("ineligible resolution play")?;
+    let (action, _, _, graveyard_exile) = txn.play_operands(&task)?;
     if action != PlayAction::Cast && action != PlayAction::Play {
         return Err("unsupported resolution play action".into());
     }
     play.remaining.retain(|candidate| *candidate != object);
     play.casting = true;
-    let chooser = play.chooser;
     let owner = txn.kernel_root()?.stack_id;
     let mut saved = task;
     saved.stage = Stage::Step(StepProgress::Plays { play });
     let resume = txn.save_frame(Frame::Kernel {
         task: Box::new(saved),
     });
-    txn.announce_resolution_spell(
-        chooser,
-        chosen,
-        spell.as_ref(),
-        ResolutionCast {
-            owner,
-            resume,
-            cost,
-            graveyard_exile,
-        },
-    )
+    let resolution = ResolutionCast {
+        owner,
+        resume,
+        graveyard_exile,
+    };
+    txn.begin_spell_announcement(cast, Some(resolution))
 }
 /// CR 305.2a, 305.4, 608.2g: the chosen land is played. A land entry
 /// choice suspends this step, which resumes once the land has entered; the

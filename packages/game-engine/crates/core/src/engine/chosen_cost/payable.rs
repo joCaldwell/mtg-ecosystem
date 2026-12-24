@@ -115,9 +115,18 @@ impl SpellPayer {
             txn.quote_declared(entry, |_| ())?.0
         } else if let Some(cast) = &self.proposed {
             let (source, from) = (cast.source(), cast.cast_from);
-            let (printed, none) = (&PlayCost::Printed, &cast::Declaration::default());
+            let none = &cast::Declaration::default();
             let permission = cast.play_permission.as_ref();
-            costs::price_cast(txn, source, self.player, from, permission, printed, none)?.1
+            costs::price_cast(
+                txn,
+                source,
+                self.player,
+                from,
+                permission,
+                &cast.price,
+                none,
+            )?
+            .1
         } else {
             return Ok(false);
         };

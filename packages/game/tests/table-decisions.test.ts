@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision, DecisionContext, Observation } from '@multiverse/game-server-sdk';
-import { costText } from '../web/src/presentation/live-mana.ts';
+import { costText } from '../web/src/mana/cost.ts';
 import { adviceAt, autoPayState, loadAdvice, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor, planEffects, productions } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, unmarkTitle } from '../web/src/presentation/your-move.ts';
 import { admitsTablePick, cardOffers, pickProgress, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, costCuts, hasLeft, noneLabel, modeSlotNames, namedSlots, choiceNote, openingTableDraft, pilePrompt, noneOf, offeredPass, onTableHandles, ownTablePicks, playOffers, promptTableOptions, saysName, seatHandle, shortCasts, stepProgress, tableAnswer, tableDraftComplete, tiedTo, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
-import { handByName, pairChoose, undeclared, withFights, withReasons } from '../web/src/features/live/live-table-model.ts';
+import { handByName, pairChoose, undeclared, withFights, withPairs, withReasons } from '../web/src/features/live/live-table-model.ts';
 import { candidateSplit, groupCards } from '../../game-ui/src/play-groups.ts';
 import { placeAll, placementSteps } from '../../game-ui/src/stage-steps.ts';
 import { ownCreatureTypes } from '../web/src/presentation/creature-types.ts';
@@ -90,7 +90,8 @@ test('a card glows unless every action it offers activates a mana ability; its h
   // A hand card dropped on the board takes its one play or cast; an ability is not one.
   assert.deepEqual(playOffers(request, pick.options.filter(o => o.handle === 'h-b')).map(o => o.index), [5]);
   const short: Decision = { ...request, mana_hint: { kind: 'short_casts', candidates: [5] } };
-  assert.equal(cardOffers(short, pick.options.filter(o => o.index === 5)).quiet, true);
+  // CR 608.2g: at priority or offered by a resolving instruction.
+  for (const from of [short, { ...short, reason: { reason: 'optional_effect' } } as unknown as Decision]) assert.equal(cardOffers(from, pick.options.filter(o => o.index === 5)).quiet, true);
   // Listed in offered order; an action core says the player can't pay for says so on the card, as on the bar.
   assert.deepEqual(cardOffers(short, pick.options.filter(o => o.handle === 'h-b')), { quiet: false, offers: [{ label: row(4), quiet: false }, { label: `${row(5)}: not enough mana`, quiet: true }] });
   // An offer to pay mana that can't be paid marks Pay, not the refusal.
@@ -304,6 +305,21 @@ test('trigger order, additional costs as bar options, and attack/block combat pa
   assert.deepEqual(dropTablePairs(blk, blkPair, [[0]], ['b-c'], 'h-b'), [[1]]);
 });
 
+test('the next blocker clicked onto a pile of attackers takes one no one blocks, and a second goes on the blocked one only when that is clicked', () => {
+  const handles = ['b-1', 'b-2', 'a-1', 'a-2', 'a-3'], row = (subject: number) => ({ subject, allowed: [2, 3, 4], most: 1, wants: 0, others: 0 });
+  const asked = { reason: { reason: 'blockers' }, player: 0, token: 't-pile', candidates: handles.map((object) => ({ candidate: 'object', object })),
+    shape: { shape: 'declare', act: 'block', rows: [row(0), row(1)], pairs: [], ends: [], limits: [] } } as unknown as Decision;
+  const pairing = tablePairing(asked, handles.map((handle) => ({ handle, name: handle })), null)!;
+  const cards = handles.map((id) => ({ id, face: { name: id }, stackKey: id.startsWith('a') ? 'attacker' : null }));
+  const model = { battlefield: [[{ id: 'attackers', label: '', cards }]], hand: { cards: [] } } as unknown as Parameters<typeof withPairs>[0];
+  const piles = (picks: TableDraft) => groupCards(withPairs(model, pairing, asked, picks).battlefield[0]![0]!.cards).slice(2);
+  const block = (picks: TableDraft, blocker: string, at: number) =>
+    pairChoose(pairing, asked, pairChoose(pairing, asked, { picks, armed: null }, blocker)!, piles(picks)[at]!.card.id)!.picks;
+  const one = block(emptyTableDraft(asked), 'b-1', 0), counts = (picks: TableDraft) => piles(picks).map((pile) => [pile.ids.length, pile.card.marks?.[0]?.short]);
+  assert.deepEqual([counts(one), counts(block(one, 'b-2', 0)), counts(block(one, 'b-2', 1))],
+    [[[2, undefined], [1, 'Blocked ×1']], [[1, undefined], [1, 'Blocked ×1'], [1, 'Blocked ×1']], [[2, undefined], [1, 'Blocked ×2']]]);
+});
+
 test("only what fights shows the keywords that decide it, as core has them now", () => {
   const cards = ['h-a', 'h-b', 'b-c'].map((id) => ({ id, face: { name: id }, ...(id === 'b-c' ? { counters: [{ key: 'trample', short: 'Trample', label: 'Trample' }] } : {}) }));
   const model = { battlefield: [[{ id: 'creatures', label: '', cards }]], hand: { cards: [] } } as unknown as Parameters<typeof withFights>[0];
@@ -311,7 +327,7 @@ test("only what fights shows the keywords that decide it, as core has them now",
   const view = { combat: [{ attacker: 'h-a', blockers: ['b-c'] }], objects: [
     { handle: 'h-a', keywords: has('flying', 'trample', 'first strike', 'haste') }, { handle: 'h-b', keywords: has('menace') }, { handle: 'b-c', keywords: has('trample', 'deathtouch') }] } as unknown as Parameters<typeof withFights>[1];
   const shown = (blocking: boolean) => withFights(model, view, blocking).battlefield[0]![0]!.cards.map((card) => card.fights);
-  assert.deepEqual([shown(false), shown(true)], [[['First strike', 'Trample'], undefined, ['Deathtouch']], [['First strike', 'Trample', 'Flying'], undefined, ['Deathtouch']]]);
+  assert.deepEqual([shown(false), shown(true)], [[['First strike', 'Trample'], undefined, ['Deathtouch']], [['Flying', 'First strike', 'Trample'], undefined, ['Deathtouch']]]);
 });
 
 test('a cost core words at length is asked in those words', () => {

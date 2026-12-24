@@ -4,7 +4,7 @@ import type { PlayBadge, PlayCard, PlayCovered, PlayEffect, PlayIconName, PlayLa
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { byOther, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
 import { COLOR_WORDS, cardTypes, counters, faceOf, facesOf, grantLines, landTypeMark, limitedAbilities, LOST_ABILITIES, lostKeywordMark, objectState, roomDoors } from './live-faces.ts';
-import { livePool } from './live-mana.ts';
+import { manaPool } from '../mana/cost.ts';
 import { emblemMaker, namedApart, NO_TOKENS, printedCards, seatHandle, seatTones, sourceOracle, textOnlyImages, tokenPrinting, type CardImages, type Printings, type TokenPrintings, type View, type VisibleObject, type ZoneName } from './live-printings.ts';
 import { buildStack, stackAliases } from './live-stack.ts';
 import { lossWords, lower, seatWords, skipWords } from './log-lines.ts';
@@ -108,7 +108,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const pilesOf = createPileBuilder({ view, byHandle, graveyards, printed, images, inZone, card, pileCards });
   const { effects } = buildEffects({ view, byHandle, printed, images, name });
   // A seat that has left, or any seat once the game is over, holds no pool.
-  const pool = (player: View['players'][number]) => read.outcome || player.status === 'left' ? {} : { pool: livePool(player) };
+  const pool = (player: View['players'][number]) => read.outcome || player.status === 'left' ? {} : { pool: manaPool(player.mana) };
   return withPlayerAttachments({
     player: {
       id: seatHandle(view.viewer), name: name(view.viewer), ...commander(view.viewer), life: viewer?.life ?? '0', counters: viewer ? playerBadges(viewer) : [],
@@ -343,10 +343,12 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     // arrives. Its type line is already in rest.characteristics, even in hand.
     const previewLand = object.zone.zone === 'hand' && c?.basic && c.kind === 'land';
     const stackKey = (object.zone.zone === 'battlefield' || previewLand) && !object.attached_to && object.attached_player == null && !attached.length && !covered.length && !object.face_down
-      ? JSON.stringify([rest, attack ? attackLabel(attack) : null, blocking.get(object.handle) ?? null, attackers.get(object.handle) ?? null, facts.filter((fact) => fact !== ENTERED && fact !== now)]) : null;
+      ? JSON.stringify([rest, attackers.get(object.handle) ?? null, facts.filter((fact) => fact !== ENTERED && fact !== now && fact !== blocked?.label)]) : null;
+    // Whom it attacks or blocks stands it beside its like; each blocked attacker stands alone, as its blockers are its own.
+    const stackPart = attack || blocking.has(object.handle) ? JSON.stringify([attack ? attackLabel(attack) : null, blocked && (attack!.blockers.length ? object.handle : 'blocked'), blocking.get(object.handle) ?? null]) : null;
     return {
       id: object.handle,
-      ...(stackKey ? { stackKey } : {}),
+      ...(stackKey ? { stackKey, stackPart } : {}),
       ...shown,
       ...(object.zone.zone === 'battlefield' ? { tapped: object.tapped } : {}),
       ...(object.token ? { token: true } : {}),

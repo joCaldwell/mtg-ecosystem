@@ -782,6 +782,17 @@ fn payment_advice_pays_what_it_names() {
             "",
         ),
         (
+            // CR 111.3, 611.3a: a token's own text gives haste, which only the
+            // Elves' mana needs and no tap takes away.
+            &[
+                record!(witness_only "4b11e435-5888-4e3b-a255-db817392163f"),
+                ring[3],
+            ][..],
+            "any; 0H Mabel, Heir to Cragflame; 0H Llanowar Elves; 0H Grizzly Bears; 0B Mountain; 0B Plains; 0B Forest*5",
+            "play 0 pay=3,4,5; play 1 pay=6; use T0 t=1 pay=7,8; cast 2",
+            "chk tap 1=y",
+        ),
+        (
             // CR 302.6: only the Elves' mana needs haste.
             &ring[..],
             "any; 0H Llanowar Elves; 0H Grizzly Bears; 0B Invigorating Hot Spring; 0B Lotus Ring; 0B Forest*6",
@@ -1463,6 +1474,7 @@ fn mana_hints_match_the_payment_that_follows() {
         record!("4ea488b2-5ba0-4565-b928-570c8e03b926"),
         record!("043f869d-b11c-4c0d-9591-2bf0df7bde55"),
         record!("7e64b1dc-a238-4bff-98ff-2bea44340568"),
+        record!("4245ee98-2d4c-49d1-8d07-80760cae2bf9"),
         GLORIOUS_ANTHEM,
         COUNTED_SIZES[0],
         COUNTED_SIZES[1],
@@ -1666,6 +1678,19 @@ fn mana_hints_match_the_payment_that_follows() {
             "cast 0",
             true,
         ),
+        // CR 118.9, 608.2g: the resolving trigger's {1}{U}, not {3}{U}{U}.
+        (
+            "step=Upkeep; 0L Devastation Tide; 0B Island",
+            "to_choice; flag accept; to_choice",
+            "cast 0",
+            true,
+        ),
+        (
+            "step=Upkeep; 0L Devastation Tide; 0B Island*2",
+            "to_choice; flag accept; to_choice",
+            "cast 0",
+            false,
+        ),
     ] {
         let mut g = setup(&cards, &format!("any; {board}"));
         exec(&mut g, steps);
@@ -1701,6 +1726,34 @@ fn mana_hints_match_the_payment_that_follows() {
     }
 }
 
+/// CR 107.4e, 608.2g: the one hybrid outcome a player can pay is named alike
+/// for a cast with priority and for one a resolving ability offers.
+#[test]
+fn the_only_payable_hybrid_outcome_is_named_for_either_cast() {
+    use mtg_core::ManaHint;
+    let cards = [
+        record!("36b67014-0507-4976-ad52-a2a36676197d"),
+        record!("11838086-db2f-4588-ae18-4129c9e2b67d"),
+    ];
+    let board = "0B Swamp*4; 1G Lightning Bolt; 1B Grizzly Bears; 0H Lightning Bolt; \
+        0B Toshiro Umezawa; 0B Mountain";
+    for (zone, steps) in [
+        ("0H", "cast 0"),
+        ("0G", "cast 7; t 6; pay 9; choice; t 0; choice; cast 0"),
+    ] {
+        let mut g = setup(&cards, &format!("any; {zone} Memory Plunder; {board}"));
+        exec(&mut g, steps);
+        let d = read(&mut g, 0).decision.unwrap();
+        let Some(ManaHint::CostOutcomes { short, only }) = &d.mana_hint else {
+            panic!("{zone}: {:?}", d.mana_hint)
+        };
+        let only = only.expect("one outcome left");
+        assert_eq!((short.len(), short.contains(&only)), (4, false), "{zone}");
+        assert_recoverable((&g).into());
+        exec(&mut g, "hyb B,B,B,B; t 5; pay 1..=4");
+    }
+}
+
 /// CR 119.7, 605.3a: a mana ability can end what forbids paying life.
 #[test]
 fn life_a_mana_ability_opens_is_not_marked_short() {
@@ -1725,6 +1778,7 @@ fn life_a_mana_ability_opens_is_not_marked_short() {
 
 /// CR 605.1b, 602.5b, 122.1: a mana trigger, a use each turn and counters left
 /// bound the mana: the first card is out of reach, the second takes all of it.
+/// CR 611.2b: no payment here ends what either Rubinia stole.
 #[test]
 fn mana_hints_count_triggers_and_sources_that_stay() {
     use mtg_core::ManaHint;
@@ -1736,11 +1790,21 @@ fn mana_hints_count_triggers_and_sources_that_stay() {
         record!("69fd4ddf-9ed8-4c56-bef3-9944daf05e4f"),
         record!("14c8f55d-d177-4c25-a931-ebeb9e6062a0"),
         record!(witness_only "526cd570-046e-402a-986c-f6ece68eec47"),
+        record!("bd3eeaba-964b-49ea-bb11-5875a78b8a4c"),
+        record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
     ];
     for (board, stages) in [
         (
+            "0H Coiling Oracle; 0H Grizzly Bears; 0B Forest*2; 0B Llanowar Elves; 0B Rubinia Soulsinger; \
+             1B Rubinia Soulsinger; 1B Grizzly Bears; libs Forest*6",
+            &[
+                ("to_main 1; use 6 t=4; to_main 0", [true, false]),
+                ("use 5 t=7", [true, false]),
+            ][..],
+        ),
+        (
             "0H Coiling Oracle; 0H Grizzly Bears; 0H Wild Growth; 0B Forest*2",
-            &[("cast 2; t 3; pay 4; settle_stack", [true, false])][..],
+            &[("cast 2; t 3; pay 4; settle_stack", [true, false])],
         ),
         (
             "0H Sweltering Suns; 0H Grizzly Bears; 0H Mana Bloom; 0B Forest*4",

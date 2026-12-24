@@ -374,6 +374,20 @@ fn printed_hybrid(
     })
 }
 
+/// What turning this permanent face up costs now; none while a hybrid symbol
+/// leaves it open.
+pub(super) fn turn_up_price(
+    txn: &RulesTxn,
+    player: PlayerId,
+    object: ObjectId,
+    route: FaceUpRoute,
+) -> Option<ManaCost> {
+    let kind = SpecialActionKind::TurnFaceUp { route };
+    let hybrid = printed_hybrid(txn, kind, object).ok()?;
+    let cost = txn.special_action_cost(kind, player, object).ok()?;
+    hybrid.is_empty().then_some(cost)
+}
+
 /// CR 106.6, 702.37e, 702.143a: a special action's cost is paid by neither
 /// a spell nor an ability, so it spends mana as a resolution payment does.
 /// CR 107.3: only a manifested card's own mana cost can have an {X}; keyword

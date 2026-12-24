@@ -229,6 +229,8 @@ fn action_candidate_label(
         }
         Action::TurnFaceUp { object, route } => {
             source = describe(object, DecisionSourceKind::Spell, None);
+            mana = (txn.resolve_handle(viewer, object).ok())
+                .and_then(|id| face_down::turn_up_price(txn, viewer, id, *route));
             match route {
                 FaceUpRoute::Morph => match txn
                     .resolve_handle(viewer, object)

@@ -11,7 +11,7 @@ use crate::engine::{
 };
 use mtg_contracts::kir::{
     Atom, ChoiceBy, ChoiceDomain, Destination, Domain, LibraryPlace, Node, PlayerExpr, Pred, Ref,
-    SetExpr, Verb, ZoneExpr,
+    SearchGroup, SetExpr, Verb, ZoneExpr,
 };
 use mtg_view::{ChooseValueKind, LibraryPartitionEnd};
 use std::borrow::Cow;
@@ -81,7 +81,10 @@ pub(super) fn destination(to: &Destination) -> &'static str {
         OneTappedRestOwnerHand => "Put one into play tapped and the rest into hand",
         Battlefield { tapped: true, .. } => "Put into play tapped",
         Battlefield { .. } => "Put into play",
-        ExileLinkedToSource { face_down: true } => "Exile face down",
+        ExileLinkedToSource { face_down: true }
+        | Exile {
+            face_down: true, ..
+        } => "Exile face down",
         Exile { .. } | ExileUntilSourceLeaves | ExileLinkedToSource { .. } => "Exile",
     }
 }
@@ -220,26 +223,38 @@ fn fate(node: &Node) -> Option<VisiblePickFate> {
     moves_chosen(what, *var).then_some(fate)
 }
 
-/// CR 608.2c: where the next step puts the looked-at cards a pick leaves.
+/// CR 608.2c: where the looked-at cards a pick leaves go: in a later step of
+/// the pick itself, or in the step after it.
 fn left(txn: &RulesTxn, node: &Node) -> Option<String> {
     let Node::Choose {
+        var: picked,
         domain:
             ChoiceDomain::Objects {
                 set: SetExpr::Revealed { var: shown, .. },
                 ..
             },
+        body,
         ..
     } = node
     else {
         return None;
     };
-    match offers::next_step(txn, txn.active_kernel_task()?)?.verb()? {
+    let unpicked = |step: &Node, beside| match step.verb()? {
         Verb::Move {
-            what: SetExpr::Revealed { var, filter, .. },
+            what:
+                SetExpr::Revealed {
+                    var,
+                    filter,
+                    except,
+                },
             to,
-        } if var == shown && filter.is_empty() => Some(format!("The rest: {}", destination(to))),
+        } if var == shown && filter.is_empty() && *except == beside => Some(destination(to)),
         _ => None,
-    }
+    };
+    let to = (offers::steps(body).into_iter())
+        .find_map(|step| unpicked(step, Some(*picked)))
+        .or_else(|| unpicked(offers::next_step(txn, txn.active_kernel_task()?)?, None))?;
+    Some(format!("The rest: {to}"))
 }
 
 /// CR 608.2c: what a keeping choice's instruction does to what is not chosen.
@@ -439,6 +454,29 @@ fn chosen_kinds(node: Option<&Node>, min: u32, max: u32, fits: impl Fn(&str) -> 
     }
 }
 
+/// What ties the cards of a search that asks for them one at a time.
+fn found_so_far(
+    txn: &RulesTxn,
+    group: Option<&SearchGroup>,
+    so_far: Option<(&[ObjectId], u32)>,
+) -> Option<String> {
+    match group? {
+        SearchGroup::DifferentNames => {
+            let names: Vec<_> = (so_far?.0.iter())
+                .filter_map(|&card| txn.object_names(txn.current(card).ok()?).ok())
+                .flatten()
+                .collect();
+            Some(if names.is_empty() {
+                "With different names".into()
+            } else {
+                format!("With a name other than {}", names.join(" or "))
+            })
+        }
+        SearchGroup::SharedLandType => Some("Sharing a land type".into()),
+        SearchGroup::Separate { .. } => None,
+    }
+}
+
 /// The player whose library the cards of an order question go to: a card goes
 /// to its owner's (CR 400.3).
 fn ordered_library(txn: &RulesTxn, d: &Decision<Viewer>) -> Option<PlayerId> {
@@ -533,6 +571,14 @@ fn describe_library(
             commit = Some("Find");
             empty = Some("Find nothing");
             let mut full = None;
+            let so_far = txn.grouped_search_progress();
+            let find = |noun: &nouns::Noun| match so_far {
+                Some((found, most)) => {
+                    let one = noun.one(!found.is_empty());
+                    format!("Find {one} ({} of {most})", found.len() + 1)
+                }
+                None => format!("Find {}", noun.between(min, n)),
+            };
             let noun = if let Some(Verb::Search { search, .. }) = node.and_then(Node::verb) {
                 // CR 107.3a, 701.23a: the limit the search itself uses.
                 let measured = (txn.active_kernel_task())
@@ -547,16 +593,22 @@ fn describe_library(
                 full = compound
                     .then(|| nouns::object_noun(filter, "card"))
                     .flatten()
-                    .map(|noun| (format!("Find {}", noun.between(min, n)), noun.label()));
-                // A condition without words leaves the printed instruction.
+                    .map(|noun| (find(&noun), noun.label()));
+                let separate = matches!(search.group, Some(SearchGroup::Separate { .. }));
+                // A condition without words leaves the printed instruction,
+                // as do cards that must each fill a slot of their own.
                 let printed = (ctx.instruction.as_ref())
-                    .filter(|_| compound && full.is_none())
+                    .filter(|_| separate || compound && full.is_none())
                     .map(|instruction| instruction.text.clone());
                 let long = full.take_if(|(asked, _)| asked.chars().count() > PROMPT_LIMIT);
                 let detail = types
                     .filter(|_| n != 1 && !typed)
                     .or(long.map(|(_, label)| label));
-                ctx.detail = printed.or_else(|| both(detail, caption.map(Into::into)));
+                let tied = found_so_far(txn, search.group.as_ref(), so_far);
+                ctx.detail = match printed {
+                    Some(printed) => both(tied, Some(printed)),
+                    None => both(both(detail, tied), caption.map(Into::into)),
+                };
                 noun(filter, "card", n == 1)
             } else {
                 "card".into()
@@ -564,6 +616,7 @@ fn describe_library(
             let prompt = match full {
                 _ if n == 0 => "No matching cards".into(),
                 Some((asked, _)) => asked,
+                None if so_far.is_some() => find(&nouns::Noun::plain(&noun)),
                 None => counted(if min == n { "Find" } else { "Find up to" }, n, &noun),
             };
             ("Library", prompt)
