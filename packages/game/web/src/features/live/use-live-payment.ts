@@ -549,10 +549,14 @@ export function useLivePayment({
   // is due, else hold it disabled.
   const manualRoute = !payKey || !pilot || !advise || readNow === 'failed' || !asked?.cancel;
   // CR 702.66a: core counts the cards that can pay generic mana, and asks which only once mana can pay the rest.
-  const delve = produce?.delve ?? null, generic = Number(remaining?.generic ?? 0);
-  const afterDelve = delve && generic && remaining && !running && !insufficient && !told?.covered ? { ...remaining, generic: String(Math.max(0, generic - delve)) } : null;
-  /** How many cards delve can still exile, what mana has to pay besides, if anything, and whether Pay is ready without. */
-  const exile = afterDelve ? { cards: Math.min(delve!, generic), rest: costTotal(afterDelve) ? afterDelve : null, instead: payable } : null;
+  const delve = produce?.delve ?? null;
+  /** How many cards delve can exile for a cost, and what mana has to pay besides, if anything. */
+  const delved = (cost: PaymentProgress['remaining'] | null) => {
+    const generic = Number(cost?.generic ?? 0), rest = cost && { ...cost, generic: String(Math.max(0, generic - (delve ?? 0))) };
+    return delve && generic ? { cards: Math.min(delve, generic), rest: rest && costTotal(rest) ? rest : null, instead: payable } : null;
+  };
+  /** What delve can still pay, and what it could at first: the bar keeps the room for that. */
+  const exile = running || insufficient || told?.covered ? null : delved(remaining), exileRoom = insufficient ? null : delved(owed);
   const exiles = !!exile && !exile.rest && !payer;
   const continuing = (!payer || !!plan.length) && (delve === null || !!payer || exiles || plan.some(p => !p.mana.length)) && !insufficient && !paid?.covered && !paid?.funding && !chooser &&
     (plan.length ? (answered || !advise) && (manualRoute || exiles || offeredAdvice?.advice.kind === 'none' || !!adviceRead?.uncounted || plan.some(p => !p.mana.length))
@@ -675,7 +679,7 @@ export function useLivePayment({
     payKey, sources, production, payStack, payResolving, payment, running, shape, produce, ready, nameOf, available,
     edited, manual, chooser, stage, openChooser, resetEdit, equivalent, readNow, staging, answered, advised, suggested, fill, plan, payLabel, auto,
     paid, symbols, links, lines, step, probing, probe, movable, awaiting, leftOut, markOf, paysFor, reserveMana, takeReserve, poolLeft, dark, handed, tapPayers, tapReserved, tapSuggest, tapVerb, tappable, tapFor, tapsOnClick, alternative,
-    waterbend: produce?.waterbend ?? null, exile, exileCards: exiles ? exileCards : null, insufficient, undo, cancel, runPlan, chooseSource, choices, manaAmount, follow, orderAt, halvesPick,
+    waterbend: produce?.waterbend ?? null, exile, exileRoom, exileCards: exiles ? exileCards : null, insufficient, undo, cancel, runPlan, chooseSource, choices, manaAmount, follow, orderAt, halvesPick,
     pay, finishing, continuing, proceed, payable, paySpace, staged, used, tapKey, attention, unplanned, retryAdvice,
     stays: stays?.key === requestKey && stays.text || null,
   };

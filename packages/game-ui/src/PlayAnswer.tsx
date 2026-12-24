@@ -39,13 +39,13 @@ export function PlayAnswer({ table, layout, zone, card, lines, onClose, onOpen }
   const { art, onBroken } = useTopArt(card);
   const targets = card.onStack?.targets ?? [];
   const place = useRef(() => {});
-  // The object it was placed for, and since when: once the cards rest it moves only off what the viewer needs.
-  const placed = useRef({ id: '', at: 0 });
+  // The object and the players' mats it was placed for, and since when: once the cards rest it moves only off what the viewer needs.
+  const placed = useRef({ on: '', at: 0 });
   place.current = () => {
     const element = root.current, frame = layout.current;
     if (!element || !frame) return;
-    const now = performance.now(), fresh = placed.current.id !== card.id;
-    if (fresh) placed.current = { id: card.id, at: now };
+    const now = performance.now(), on = `${card.id} ${frame.querySelectorAll('[data-opponent-mat]').length}`, fresh = placed.current.on !== on;
+    if (fresh) placed.current = { on, at: now };
     stand(element, frame, targets.flatMap((target) => target.card && !target.gone ? [target.card] : []), fresh ? 'fresh' : now - placed.current.at > SETTLE_MS + 100 ? 'rests' : 'settles');
   };
   // After every render, as the board may have changed under it, and once the cards have glided to rest.
