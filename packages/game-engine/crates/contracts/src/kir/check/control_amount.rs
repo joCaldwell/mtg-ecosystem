@@ -89,7 +89,7 @@ impl Walk<'_, '_> {
                         return unaudited("control count controller");
                     }
                 }
-                self.audited_relative_filter(filter)
+                self.reads(&ZoneExpr::Battlefield, filter)
             }
             Amount::Count { set } => self.audit_control_set(set),
             // CR 205.2a, 404.2: the card types among the public cards of

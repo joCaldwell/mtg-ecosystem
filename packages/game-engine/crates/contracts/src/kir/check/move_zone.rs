@@ -263,7 +263,7 @@ impl Walk<'_, '_> {
                 SetExpr::Matching {
                     zone: ZoneExpr::Graveyards,
                     filter,
-                } => Self::graveyard_card_filter(filter)?,
+                } => self.reads(&ZoneExpr::Graveyards, filter)?,
                 SetExpr::Past {
                     reached: Some(ZoneExpr::Exile),
                     ..

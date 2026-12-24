@@ -36,13 +36,13 @@ pub use events::{AttackDestination, DeclaredAttacker, GroupMember, TriggerEventW
 use history_query::HistoryFact;
 pub use matching::CreatureTypeSet;
 pub(in crate::engine) use matching::{
-    Frozen, SharedValues, cast_facts_hold, cast_spell_holds, cast_zone_holds, frozen_role, holds,
-    predicate_holds, step_begins, step_pattern_holds,
+    Frozen, SharedValues, all_hold, cast_facts_hold, cast_spell_holds, cast_zone_holds,
+    frozen_role, holds, names, step_begins, step_pattern_holds,
 };
 use matching::{
     attack_count, attack_declaration_holds, attack_defender_holds, copy_spell_holds,
-    counter_pattern_holds, identity_holds, in_turn_window, mana_producer_holds,
-    produced_type_holds, spent_on, tap_payment_holds, type_comparison_sets,
+    counter_pattern_holds, identity_holds, in_turn_window, produced_type_holds, spent_on,
+    tap_payment_holds, type_comparison_sets,
 };
 use mtg_contracts::kir::{self, EventAmountRole, EventObjectRole, EventPattern, Pred, Ref};
 

@@ -208,7 +208,6 @@ fn validate_paid_objects(
         }
         let facts = triggers::Frozen {
             game: txn,
-            names: None,
             facts: &object.before,
             token: txn.is_token_card(object.before.components()),
             commander: None,

@@ -34,7 +34,8 @@ pub(crate) use facts::{CharacteristicsFacts, TryObjectFacts, counter_balance};
 pub(crate) use granted::ability_at;
 pub use granted::{GrantedRef, granted_ability};
 pub(crate) use matching::{
-    commander_colors, mana_among, matches_zone_pred_with, try_matches_atom, try_matches_pred,
+    commander_colors, mana_among, match_pred, matches_pred_with, matches_zone_pred_with,
+    try_matches_atom, try_matches_pred,
 };
 pub use matching::{
     is_controlled_permanent, matches_atom, matches_battlefield_pred, matches_pred,

@@ -143,9 +143,11 @@ impl Walk<'_, '_> {
             Amount::Count {
                 set: SetExpr::Matching { zone, filter },
             } => match zone {
-                ZoneExpr::Battlefield | ZoneExpr::Graveyards => Self::audited_filter(zone, filter)?,
+                ZoneExpr::Battlefield | ZoneExpr::Graveyards => {
+                    described(&Plain::within(zone), filter)?;
+                }
                 ZoneExpr::Graveyard { of } if *of == PlayerExpr::you(Context::Activated) => {
-                    Self::audited_filter(&ZoneExpr::Graveyards, filter)?;
+                    described(&Plain::within(zone), filter)?;
                 }
                 _ => return unaudited("counted mana zone"),
             },
@@ -163,7 +165,7 @@ impl Walk<'_, '_> {
                 if stat != Stat::ManaValue && !filter.only_creatures() {
                     return unaudited("greatest stat of noncreatures");
                 }
-                return Self::audited_filter(zone, &self.without_source_exclusion(filter)?);
+                return described(&Plain::within(zone), &filter.others());
             }
             Amount::CountersOn {
                 object: Ref::Source,
@@ -516,7 +518,7 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
                 return unaudited("mana colors outside battlefield");
             };
             if a.costs.chosen().is_some()
-                || super::super::events::any_atom(filter, &|atom| {
+                || filter.has(&|atom| {
                     matches!(
                         atom,
                         Atom::Tapped

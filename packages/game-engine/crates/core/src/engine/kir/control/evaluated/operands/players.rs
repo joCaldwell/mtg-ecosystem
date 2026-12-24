@@ -220,7 +220,7 @@ fn denoted_player_of(
     Ok(Resolved::Present(players))
 }
 
-pub(in crate::engine::kir) fn denoted_players_in_frame(
+pub(in crate::engine) fn denoted_players_in_frame(
     txn: &RulesTxn,
     frame: &Resolving,
     task: Option<&Task>,

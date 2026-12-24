@@ -229,7 +229,12 @@ pub fn matches_pred(object: &impl ObjectFacts, you: PlayerId, pred: &Pred) -> Tr
         .unwrap_or_else(|never| match never {})
 }
 
-fn match_pred<E>(pred: &Pred, leaf: &impl Fn(&Atom) -> Result<Tri, E>) -> Result<Tri, E> {
+/// CR 608.2h: a description read atom by atom: every one, or one of a list of
+/// alternatives.
+pub(crate) fn match_pred<E>(
+    pred: &Pred,
+    leaf: &impl Fn(&Atom) -> Result<Tri, E>,
+) -> Result<Tri, E> {
     let mut all = Tri::Yes;
     for atom in &pred.0 {
         let matched = match atom {
@@ -346,10 +351,21 @@ pub(crate) fn matches_zone_pred_with<E>(
     if there != Tri::Yes {
         return Ok(there);
     }
+    matches_pred_with(object, you.into(), pred, bound)
+}
+
+/// [`matches_pred`], where `bound` answers an atom that reads more than the
+/// object.
+pub(crate) fn matches_pred_with<E>(
+    object: &impl ObjectFacts,
+    view: PlayerView,
+    pred: &Pred,
+    bound: &impl Fn(&Atom) -> Result<Option<Tri>, E>,
+) -> Result<Tri, E> {
     match_pred(pred, &|atom| {
         Ok(match bound(atom)? {
             Some(answer) => answer,
-            None => matches_atom(object, you.into(), atom),
+            None => matches_atom(object, view, atom),
         })
     })
 }

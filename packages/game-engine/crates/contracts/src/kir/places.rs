@@ -131,7 +131,7 @@ impl TargetKind {
 /// Where the fact an atom tests exists. An atom asked elsewhere has no
 /// answer, so its description is refused when the card compiles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::kir) struct FoundOn {
+pub(crate) struct FoundOn {
     pub permanent: bool,
     pub card: bool,
     pub spell: bool,
@@ -139,7 +139,7 @@ pub(in crate::kir) struct FoundOn {
 }
 
 impl FoundOn {
-    const NOWHERE: Self = Self {
+    pub(crate) const NOWHERE: Self = Self {
         permanent: false,
         card: false,
         spell: false,
@@ -151,7 +151,7 @@ impl FoundOn {
         spell: true,
         ability: true,
     };
-    pub(in crate::kir) const CARD: Self = Self {
+    pub(crate) const CARD: Self = Self {
         permanent: false,
         spell: false,
         ..Self::CHARACTERISTIC
@@ -162,17 +162,17 @@ impl FoundOn {
         ..Self::ALL
     };
     /// Status, combat, counters and attachments (CR 110.5, 506.4).
-    pub(in crate::kir) const PERMANENT: Self = Self {
+    pub(crate) const PERMANENT: Self = Self {
         card: false,
         spell: false,
         ..Self::CHARACTERISTIC
     };
-    pub(in crate::kir) const SPELL: Self = Self {
+    pub(crate) const SPELL: Self = Self {
         spell: true,
         ..Self::NOWHERE
     };
 
-    pub(in crate::kir) fn or(self, other: Self) -> Self {
+    pub(crate) fn or(self, other: Self) -> Self {
         Self {
             permanent: self.permanent || other.permanent,
             card: self.card || other.card,
@@ -181,14 +181,24 @@ impl FoundOn {
         }
     }
 
+    /// Where the members of `zone` are.
+    pub(crate) fn within(zone: &ZoneExpr) -> Self {
+        match zone {
+            ZoneExpr::Battlefield => Self::PERMANENT,
+            ZoneExpr::Stack => Self::SPELL,
+            ZoneExpr::NotBattlefield => Self::CARD.or(Self::SPELL),
+            _ => Self::CARD,
+        }
+    }
+
     /// Whether the fact exists wherever `place` says the object may be.
-    pub(in crate::kir) fn covers(self, place: Self) -> bool {
+    pub(crate) fn covers(self, place: Self) -> bool {
         self.or(place) == self
     }
 }
 
 impl Atom {
-    pub(in crate::kir) fn found_on(&self) -> FoundOn {
+    pub(crate) fn found_on(&self) -> FoundOn {
         match self {
             Self::Type { .. }
             | Self::NotType { .. }
@@ -228,9 +238,6 @@ impl Atom {
             | Self::Attacking { .. }
             | Self::Blocking { .. } | Self::Blocked { .. }
             | Self::Unblocked
-            | Self::Token
-            | Self::NotToken
-            | Self::Counters { .. }
             | Self::Modified
             | Self::Equipped | Self::Enchanted | Self::Transformed
             | Self::AttachedTo { .. } => FoundOn::PERMANENT,
@@ -245,8 +252,10 @@ impl Atom {
                 ability: true,
                 ..FoundOn::NOWHERE
             },
-            // CR 400.7: the candidate's own events in this game.
-            Self::History { .. } => FoundOn {
+            // CR 111.7, 122.1, 400.7: a token is one until it ceases to exist,
+            // a card in exile can have counters, and each has its own events
+            // in this game.
+            Self::Token | Self::NotToken | Self::Counters { .. } | Self::History { .. } => FoundOn {
                 spell: false,
                 ..FoundOn::CHARACTERISTIC
             },

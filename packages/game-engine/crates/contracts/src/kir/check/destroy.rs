@@ -125,9 +125,7 @@ impl Walk<'_, '_> {
                 zone: ZoneExpr::Battlefield,
                 filter,
             } => {
-                let ordinary = self.battlefield_set_history(filter)?;
-                let ordinary = self.comparison_terms(&ordinary, false)?;
-                self.resolving_board_filter(&self.without_relations(&ordinary), true, &self.bound)?;
+                self.reads(&ZoneExpr::Battlefield, filter)?;
                 Ok(if *filter == Pred::creatures() && !regeneration_forbidden {
                     Tiers::HOSTING
                 } else {
@@ -181,47 +179,8 @@ impl Walk<'_, '_> {
         else {
             return unaudited("sacrifice permanent set");
         };
-        let mut measured = false;
-        for atom in &filter.0 {
-            // CR 608.2c-d: a resolution choice's value is read as the one
-            // type atom it names before the candidates are evaluated.
-            if matches!(atom, Atom::ChosenValue { .. }) {
-                continue;
-            }
-            // CR 608.2h: a computed stat comparison is measured once, as the
-            // sacrifice is performed, before each chooser's candidates are
-            // read.
-            if let Atom::Power { value, .. }
-            | Atom::Toughness { value, .. }
-            | Atom::ManaValue { value, .. } = atom
-                && value.as_fixed().is_none()
-            {
-                Self::audit_set_filter(
-                    &ZoneExpr::Battlefield,
-                    &Pred(vec![atom.clone()]),
-                    true,
-                    &self.bound,
-                    Controllers::Plain,
-                )?;
-                measured = true;
-                continue;
-            }
-            // CR 608.2c: "the rest" excludes an enclosing kept set (core
-            // `pool_exclusions`).
-            if let Atom::IsNot {
-                object: Ref::BoundVar { id },
-            } = atom
-                && self
-                    .bound
-                    .iter()
-                    .any(|(var, kind)| var == id && *kind == RefKind::Pool)
-            {
-                continue;
-            }
-            // Top-level source exclusion is evaluated by exact object ID.
-            TargetSite::default().permanent(atom)?;
-        }
-        if !measured
+        self.reads(&ZoneExpr::Battlefield, filter)?;
+        if filter.computed_bounds().next().is_none()
             && count == Some(&Quantity::from(1))
             && (self.player_target(player)?).is_some_and(TargetSpec::is_player)
         {

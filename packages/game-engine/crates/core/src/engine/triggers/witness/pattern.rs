@@ -5,8 +5,7 @@ use crate::engine::triggers::{
     ActualTriggerContext, EffectiveTriggerAbility, Frozen, TriggerEventWitness,
     TriggerOccurrenceId, attack_declaration_holds, attack_defender_holds, cast_spell_holds,
     cast_zone_holds, copy_spell_holds, counter_pattern_holds, entry_witness, grouping, holds,
-    identity_holds, mana_producer_holds, produced_type_holds, step_pattern_holds,
-    tap_payment_holds,
+    identity_holds, produced_type_holds, step_pattern_holds, tap_payment_holds,
 };
 use crate::engine::{
     Actual, DamageKind, DamageRecipient, MoveOutcome, Object, ObjectId, RulesTxn, Zone,
@@ -109,12 +108,11 @@ pub(super) fn pattern_holds(
                     players,
                 )
                 && witness.bound_facts().is_some_and(|producer| {
-                    mana_producer_holds(
-                        observers,
-                        object.map(|o| o.id),
+                    holds(
                         pred,
-                        observers.frozen_event_fact(producer),
+                        Some(&observers.frozen_event_fact(producer)),
                         players,
+                        producer.object,
                         &identity,
                     )
                 })

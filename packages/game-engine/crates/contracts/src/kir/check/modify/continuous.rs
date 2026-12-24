@@ -390,7 +390,7 @@ impl Walk<'_, '_> {
                 zone: ZoneExpr::Battlefield,
                 filter,
             } => {
-                self.resolving_board_filter(filter, false, &[])?;
+                self.reads(&ZoneExpr::Battlefield, filter)?;
                 Ok(Tiers::EXECUTES)
             }
             // CR 611.2c, 608.2c: "they" is the set an earlier step of this
@@ -435,7 +435,7 @@ impl Walk<'_, '_> {
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => self.resolving_board_filter(filter, false, &self.bound),
+            } => self.reads(&ZoneExpr::Battlefield, filter),
             // CR 608.2c, 611.2c: what an earlier step acted on or put there.
             what if self.earlier_permanents(what) => Ok(()),
             _ => unaudited("continuous effect objects"),

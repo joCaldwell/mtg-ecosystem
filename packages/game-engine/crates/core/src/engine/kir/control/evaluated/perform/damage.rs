@@ -506,7 +506,11 @@ fn collect_recipients(
                 SetExpr::Matching { zone, filter } => match filter.0.as_slice() {
                     [Atom::AnyOf { alternatives }] => alternatives
                         .iter()
-                        .map(|alternative| txn.evaluated_set(task, zone, alternative))
+                        .map(|alternative| SetExpr::Matching {
+                            zone: zone.clone(),
+                            filter: alternative.clone(),
+                        })
+                        .map(|alternative| txn.evaluated_set(task, &alternative))
                         .collect::<Result<_, _>>()?,
                     _ => vec![txn.evaluated_objects(task, set)?],
                 },

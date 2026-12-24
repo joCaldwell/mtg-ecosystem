@@ -568,13 +568,37 @@ impl Pred {
         self.0.iter().all(Atom::is_characteristic)
     }
 
+    /// CR 109.1: the description without "other": whoever reads the rest
+    /// leaves the source out.
+    pub fn others(&self) -> Pred {
+        let other = Atom::IsNot {
+            object: Ref::Source,
+        };
+        Pred(
+            self.0
+                .iter()
+                .filter(|atom| **atom != other)
+                .cloned()
+                .collect(),
+        )
+    }
+
+    /// Whether `is` holds of an atom at any depth.
+    pub fn has(&self, is: &impl Fn(&Atom) -> bool) -> bool {
+        self.0.iter().any(|atom| match atom {
+            Atom::AnyOf { alternatives } => alternatives.iter().any(|pred| pred.has(is)),
+            atom => is(atom),
+        })
+    }
+
     /// Whether the predicate tests the creature type its source chose.
     pub fn reads_source_type(&self) -> bool {
-        self.0.iter().any(|atom| match atom {
-            Atom::SourceChosenCreatureType {} => true,
-            Atom::AnyOf { alternatives } => alternatives.iter().any(Self::reads_source_type),
-            _ => false,
-        })
+        self.has(&|atom| matches!(atom, Atom::SourceChosenCreatureType {}))
+    }
+
+    /// Whether the predicate tests a value a choice around it bound.
+    pub fn reads_chosen_value(&self) -> bool {
+        self.has(&|atom| matches!(atom, Atom::ChosenValue { .. }))
     }
 
     /// CR 607.2d: the predicate with the source's linked "as this enters,

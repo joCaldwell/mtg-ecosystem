@@ -2,9 +2,9 @@
 use super::{AttackDestination, CastOccurrence, CopyOccurrence, TriggerEventWitness};
 use crate::engine::history_query;
 use crate::engine::{
-    BeginningStep, Characteristics, Color, CounterChange, KeywordAbility, ManaProductionFacts,
-    ObjectBefore, ObjectId, PlayerId, Quantity, RulesTxn, StackId, TurnState, TurnStep, Zone,
-    chosen_cost,
+    BeginningStep, Binder, Characteristics, Color, CounterChange, KeywordAbility,
+    ManaProductionFacts, ObjectBefore, ObjectId, PlayerId, Quantity, RulesTxn, StackId, TurnState,
+    TurnStep, Zone, chosen_cost,
 };
 use crate::query::{self, Attacked, ObjectFacts, PlayerView, Tri, player_in};
 use mtg_contracts::kir::{self, Atom, EventObjectRole, EventPattern, Place, Pred, Ref, TargetKind};
@@ -60,19 +60,29 @@ pub(in crate::engine) enum SharedValues<'a> {
 }
 
 impl<'a> SharedValues<'a> {
-    pub(in crate::engine) fn measured(
+    /// Every value `objects` have between them.
+    pub(in crate::engine) fn of(
         txn: &'a RulesTxn,
-        facts: &ObjectBefore,
         characteristic: kir::SharedCharacteristic,
+        objects: &[ObjectBefore],
     ) -> Result<Self, String> {
         Ok(match characteristic {
-            kir::SharedCharacteristic::Name => Self::Names(txn.fact_names(facts)?),
+            kir::SharedCharacteristic::Name => {
+                let names = objects.iter().map(|facts| txn.fact_names(facts));
+                Self::Names(names.collect::<Result<Vec<_>, _>>()?.concat())
+            }
             kir::SharedCharacteristic::CreatureType => {
                 let mut types = CreatureTypeSet::default();
-                types.add(&facts.characteristics);
+                for facts in objects {
+                    types.add(&facts.characteristics);
+                }
                 Self::CreatureTypes(types)
             }
-            kir::SharedCharacteristic::Color => Self::Colors(facts.characteristics.colors.clone()),
+            kir::SharedCharacteristic::Color => Self::Colors(
+                (objects.iter())
+                    .flat_map(|facts| facts.characteristics.colors.iter().copied())
+                    .collect(),
+            ),
         })
     }
 
@@ -155,7 +165,6 @@ pub(super) fn type_comparison_sets(spell: &Pred) -> impl Iterator<Item = &kir::S
 /// cast spell or the damage source's battlefield appearance.
 pub(in crate::engine) struct Frozen<'a> {
     pub(in crate::engine) game: &'a RulesTxn,
-    pub(in crate::engine) names: Option<Vec<&'a str>>,
     pub(in crate::engine) facts: &'a ObjectBefore,
     pub(in crate::engine) token: bool,
     pub(in crate::engine) live: bool,
@@ -201,7 +210,20 @@ impl ObjectFacts for Frozen<'_> {
         self.token.into()
     }
     fn names(&self) -> Option<Vec<&str>> {
-        self.names.clone()
+        self.game.fact_names(self.facts).ok()
+    }
+    fn shares(
+        &self,
+        what: kir::SharedCharacteristic,
+        set: &kir::SetExpr,
+        source: Option<ObjectId>,
+    ) -> Tri {
+        // CR 607.3: the linked cards are read as the event is matched.
+        let binder = Binder::sourced(self.facts.controller, source);
+        match binder.shared(self.game, what, set) {
+            Ok(values) => values.shared_by(self).into(),
+            Err(_) => Tri::Unknown,
+        }
     }
     fn copiable(&self) -> Option<Cow<'_, Characteristics>> {
         Some(Cow::Borrowed(&self.facts.characteristics))
@@ -265,9 +287,42 @@ pub(in crate::engine) fn holds<F: ObjectFacts>(
     subject: ObjectId,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
-    predicate_holds(pred, Some(subject), identity, &|atom| {
-        facts.is_some_and(|f| query::matches_atom(f, players, atom) == Tri::Yes)
+    all_hold(pred, &|atom| match (atom, facts) {
+        (
+            Atom::SharesValue {
+                characteristic,
+                set,
+            },
+            Some(facts),
+        ) => facts.shares(*characteristic, set, identity(&Ref::Source)),
+        _ => names(atom, Some(subject), identity).unwrap_or_else(|| match facts {
+            Some(facts) => query::matches_atom(facts, players, atom),
+            None => Tri::Unknown,
+        }),
     })
+}
+
+/// Whether `answer` says yes to all `pred` asks.
+pub(in crate::engine) fn all_hold(pred: &Pred, answer: &impl Fn(&Atom) -> Tri) -> bool {
+    query::match_pred(pred, &|atom| {
+        Ok::<_, std::convert::Infallible>(answer(atom))
+    })
+    .is_ok_and(Tri::is_yes)
+}
+
+/// CR 109.1, 400.7: what "this" and "another" answer for `subject`; `None`
+/// for any other term. An appearance with no identity is not the source.
+pub(in crate::engine) fn names(
+    atom: &Atom,
+    subject: Option<ObjectId>,
+    identity: &impl Fn(&Ref) -> Option<ObjectId>,
+) -> Option<Tri> {
+    let is = |object| subject.is_some_and(|id| identity(object) == Some(id));
+    match atom {
+        Atom::Is { object } => Some(is(object).into()),
+        Atom::IsNot { object } => Some((!is(object)).into()),
+        _ => None,
+    }
 }
 
 /// CR 106.12a: a settled production includes the type the event names,
@@ -284,47 +339,6 @@ pub(super) fn produced_type_holds(
                 .filter(|bucket| bucket.amount > Quantity::zero())
                 .map(|bucket| bucket.color),
         )
-    })
-}
-
-/// CR 106.12a, 607.3: one tap can match any linked name, once. The
-/// producer's appearance is frozen, the linked cards are read at match.
-pub(super) fn mana_producer_holds(
-    txn: &RulesTxn,
-    source: Option<ObjectId>,
-    pred: &Pred,
-    producer: Frozen<'_>,
-    players: PlayerView,
-    identity: &impl Fn(&Ref) -> Option<ObjectId>,
-) -> bool {
-    let subject = producer.facts.object;
-    if !pred.0.iter().any(Atom::shares_linked_name) {
-        return holds(pred, Some(&producer), players, subject, identity);
-    }
-    let Some(source) = source else { return false };
-    let Ok(names) = txn.fact_names(producer.facts) else {
-        return false;
-    };
-    if names.is_empty() {
-        return false;
-    }
-    let producer = Frozen {
-        names: Some(names),
-        ..producer
-    };
-    let names = txn
-        .linked_cards(source)
-        .into_iter()
-        .filter_map(|id| txn.current(id).ok())
-        .flat_map(|object| txn.object_names(object).unwrap_or_default())
-        .collect();
-    let comparison = SharedValues::Names(names);
-    predicate_holds(pred, Some(subject), identity, &|atom| {
-        if atom.shares_linked_name() {
-            comparison.shared_by(&producer)
-        } else {
-            query::matches_atom(&producer, players, atom) == Tri::Yes
-        }
     })
 }
 
@@ -500,7 +514,6 @@ pub(super) fn cast_facts<'a>(
 ) -> Frozen<'a> {
     Frozen {
         game: txn,
-        names: None,
         facts,
         token: copy,
         commander: None,
@@ -538,11 +551,11 @@ pub(super) fn spell_facts_hold(
         frozen: &frozen,
         mana_value,
     };
-    predicate_holds(spell, Some(object), identity, &|atom| {
-        told(atom)
-            || query::try_matches_atom(&spell_facts, players, atom)
-                .unwrap_or_else(|never| match never {})
-                == Tri::Yes
+    all_hold(spell, &|atom| match names(atom, Some(object), identity) {
+        Some(answer) => answer,
+        None if told(atom) => Tri::Yes,
+        None => query::try_matches_atom(&spell_facts, players, atom)
+            .unwrap_or_else(|never| match never {}),
     })
 }
 
@@ -590,23 +603,6 @@ pub(super) fn counter_pattern_holds(
         && holds(pred, Some(facts), players, facts.facts.object, identity)
 }
 
-pub(in crate::engine) fn predicate_holds(
-    pred: &Pred,
-    subject: Option<ObjectId>,
-    identity: &impl Fn(&Ref) -> Option<ObjectId>,
-    evaluates: &impl Fn(&Atom) -> bool,
-) -> bool {
-    pred.0.iter().all(|atom| match atom {
-        Atom::Is { object } => subject.is_some_and(|id| identity(object) == Some(id)),
-        // A sampled appearance without a handle cannot be a visible source incarnation.
-        Atom::IsNot { object } => !subject.is_some_and(|id| identity(object) == Some(id)),
-        Atom::AnyOf { alternatives } => alternatives
-            .iter()
-            .any(|p| predicate_holds(p, subject, identity, evaluates)),
-        _ => evaluates(atom),
-    })
-}
-
 /// The identity atoms alone: what a snapshot can recheck for an event that
 /// retained no facts for its object.
 pub(super) fn identity_holds(
@@ -614,13 +610,8 @@ pub(super) fn identity_holds(
     subject: ObjectId,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
-    pred.0.iter().all(|atom| match atom {
-        Atom::Is { object } => identity(object) == Some(subject),
-        Atom::IsNot { object } => identity(object) != Some(subject),
-        Atom::AnyOf { alternatives } => alternatives
-            .iter()
-            .any(|p| identity_holds(p, subject, identity)),
-        _ => true,
+    all_hold(pred, &|atom| {
+        names(atom, Some(subject), identity).unwrap_or(Tri::Yes)
     })
 }
 

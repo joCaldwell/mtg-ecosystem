@@ -155,7 +155,7 @@ impl Walk<'_, '_> {
                         SetExpr::Matching {
                             zone: zone @ ZoneExpr::Exile,
                             filter,
-                        } => Self::audited_filter(zone, filter)?,
+                        } => self.reads(zone, filter)?,
                         _ => return unaudited("choice union needs public object sets"),
                     }
                 }
@@ -174,7 +174,7 @@ impl Walk<'_, '_> {
             // CR 608.2d: the named player chooses among permanents
             // they control, read in the same frame as the choice.
             self.set(from)?;
-            self.resolving_board_filter(filter, false, &self.bound)?;
+            self.reads(&ZoneExpr::Battlefield, filter)?;
         } else {
             self.control_set(from)?;
         }

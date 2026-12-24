@@ -300,7 +300,7 @@ pub(super) fn validate_entry(
             if on_battlefield
                 && kind == CardKind::Land
                 && !filter.0.is_empty()
-                && super::super::check::hidden_card_filter(filter)
+                && described(&Plain::CARD, filter).is_ok()
             {
                 Ok(())
             } else {

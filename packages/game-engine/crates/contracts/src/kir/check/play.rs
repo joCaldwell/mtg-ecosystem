@@ -37,7 +37,7 @@ fn audited_quality(spell: &Pred) -> Result<(), KirError> {
         _ => unaudited("resolution cast quality"),
     })?;
     match fixed {
-        Resolved::Present(fixed) => Walk::audited_filter(&ZoneExpr::Graveyards, &fixed),
+        Resolved::Present(fixed) => described(&Plain::CARD, &fixed),
         Resolved::Absent(_) => unaudited("resolution cast quality"),
     }
 }
@@ -122,7 +122,7 @@ impl VerbDesc for Play {
                             zone: ZoneExpr::Graveyard { of },
                             filter,
                         } if of.is_you() => {
-                            Walk::audited_filter(&ZoneExpr::Graveyards, filter)?;
+                            walk.reads(&ZoneExpr::Graveyards, filter)?;
                             true
                         }
                         _ => false,

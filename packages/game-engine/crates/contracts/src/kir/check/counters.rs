@@ -486,7 +486,7 @@ impl Walk<'_, '_> {
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => self.audited_relative_filter(filter)?,
+            } => self.reads(&ZoneExpr::Battlefield, filter)?,
             SetExpr::Pool {
                 pool: Ref::BoundVar { .. },
             } => {}

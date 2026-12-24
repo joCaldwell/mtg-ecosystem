@@ -1,22 +1,21 @@
 //! What a target's printed description may test (CR 601.2c, 608.2b).
 use super::*;
-use crate::kir::places::FoundOn;
 
 /// Whose stats a target comparison may read besides X and fixed offsets.
 #[derive(Clone, Copy, Default)]
-pub(super) struct BoundReads {
+struct BoundReads {
     /// The source's stat, current or last known (CR 113.7a).
-    pub source: bool,
+    source: bool,
     /// The triggering spell's mana value, its X included (CR 202.3e).
-    pub cast_spell: bool,
+    cast_spell: bool,
     /// Public numbers of the table: a count, a life total, the source's
     /// counters.
-    pub table: bool,
+    table: bool,
 }
 
 /// CR 107.3a, 601.2c, 608.2b, 701.23a: whether a comparison reads only X,
 /// fixed offsets and what `reads` allows.
-pub(super) fn target_bound(value: &Amount, reads: BoundReads) -> bool {
+fn target_bound(value: &Amount, reads: BoundReads) -> bool {
     match value {
         Amount::Fixed { .. } => true,
         Amount::StatOf {
@@ -71,7 +70,7 @@ impl TargetSite<'_> {
                 Ok(())
             }
             Place::Stack { holds } => self.stack(holds, &kind.is),
-            Place::Battlefield => self.object(&kind.is, |found| found.permanent),
+            Place::Battlefield => described(&Aimed(self, FoundOn::PERMANENT), &kind.is),
             Place::Cards { zone } => {
                 let named = match zone {
                     ZoneExpr::Graveyards => true,
@@ -81,7 +80,7 @@ impl TargetSite<'_> {
                 if !named {
                     return unaudited("target card zone");
                 }
-                self.object(&kind.is, |found| found.card)
+                described(&Aimed(self, FoundOn::CARD), &kind.is)
             }
         }
     }
@@ -99,7 +98,7 @@ impl TargetSite<'_> {
                 Atom::AnyOf { alternatives } if !alternatives.iter().any(Pred::is_empty) => {
                     (alternatives.iter()).try_for_each(|is| self.stack(holds, is))
                 }
-                Atom::ControlledBy { player } if self.player(player) => Ok(()),
+                Atom::ControlledBy { player } if self.names(player) => Ok(()),
                 Atom::Targets { things, .. } => self.targeted(things),
                 // Read of a source that may be gone (CR 113.7a).
                 Atom::From { source } if here && source.characteristics_only() => Ok(()),
@@ -122,91 +121,15 @@ impl TargetSite<'_> {
             return unaudited("a target of nothing");
         }
         things.iter().try_for_each(|kind| match &kind.place {
-            Place::Players { who } if kind.is.is_empty() && self.player(who) => Ok(()),
+            Place::Players { who } if kind.is.is_empty() && self.names(who) => Ok(()),
             Place::Battlefield if kind.is == Pred::source() => Ok(()),
             _ => self.admits(kind),
         })
     }
 
-    /// One conjunct about a permanent.
-    pub(super) fn permanent(&self, atom: &Atom) -> Result<(), KirError> {
-        self.object(&Pred(vec![atom.clone()]), |found| found.permanent)
-    }
-
-    fn object(&self, is: &Pred, here: fn(FoundOn) -> bool) -> Result<(), KirError> {
-        is.0.iter().try_for_each(|atom| {
-            if let Atom::AnyOf { alternatives } = atom {
-                if alternatives.len() < 2 || alternatives.iter().any(Pred::is_empty) {
-                    return unaudited("target alternatives");
-                }
-                return alternatives.iter().try_for_each(|is| self.object(is, here));
-            }
-            if !here(atom.found_on()) {
-                return unaudited("a target fact its place lacks");
-            }
-            self.binds(atom, here(FoundOn::CARD))
-        })
-    }
-
-    /// Whether the players, objects and values `atom` compares the thing with
-    /// are known when a target is chosen; `card` for one in a graveyard.
-    fn binds(&self, atom: &Atom, card: bool) -> Result<(), KirError> {
-        let known = match atom {
-            atom if atom.unreadable_attack() => return kind("unreadable attack defender test"),
-            Atom::OwnedBy { player } | Atom::ControlledBy { player } => self.player(player),
-            Atom::CommanderOf { player } => *player == PlayerExpr::EachPlayer,
-            Atom::Power { value, .. }
-            | Atom::Toughness { value, .. }
-            | Atom::ManaValue { value, .. } => target_bound(value, self.stats()),
-            atom if let Some((_, other)) = atom.relation() => match other {
-                Ref::Source | Ref::AttachedTo => true,
-                Ref::EventObject { role } => self
-                    .event
-                    .is_some_and(|event| event.supplies_battlefield_object(*role)),
-                _ => false,
-            },
-            Atom::IsNot { object } => match object {
-                Ref::Source => true,
-                Ref::AttachedTo => !card,
-                // CR 400.7e, 603.3d: only a death supplies the graveyard
-                // incarnation to exclude when announcing a target.
-                Ref::EventObject { role } => self.event.is_some_and(|event| {
-                    if card {
-                        *role == EventObjectRole::ZoneChangeSuccessor
-                            && event.supplies_object(EventObjectRole::Died)
-                    } else {
-                        event.supplies_battlefield_object(*role)
-                    }
-                }),
-                _ => false,
-            },
-            Atom::Counters { counter, value, .. } => counter_test_valid(counter.as_ref(), value),
-            Atom::History { query, value, .. } => {
-                if card || value.is_negative() || !query.event.binds_candidate() {
-                    return unaudited("target history");
-                }
-                return query.check_at(super::HistoryReader::Candidate);
-            }
-            Atom::SourceChosenCreatureType {} => self.linked_type,
-            // Asked of a card by no printed target the game reads.
-            Atom::Keyword { .. } | Atom::NotKeyword { .. } => !card,
-            Atom::SourceChosenColor {}
-            | Atom::ChosenValue { .. }
-            | Atom::SharesValue { .. }
-            | Atom::ClassLevel { .. }
-            | Atom::Is { .. } => false,
-            _ => true,
-        };
-        if known {
-            Ok(())
-        } else {
-            unaudited("a target comparison nothing supplies")
-        }
-    }
-
     /// CR 109.5, 601.2c, 603.3d: you, your opponents, the player the
     /// trigger's event froze or the one a per-player pick is for.
-    fn player(&self, player: &PlayerExpr) -> bool {
+    fn names(&self, player: &PlayerExpr) -> bool {
         match player {
             PlayerExpr::Is {
                 who: Ref::PickPlayer,
@@ -214,9 +137,7 @@ impl TargetSite<'_> {
             PlayerExpr::Is {
                 who: Ref::EventPlayer { role },
             } => self.event.is_some_and(|event| event_supplies(event, *role)),
-            player => {
-                player.is_you() || player.is_opponents_of_you() || *player == PlayerExpr::EachPlayer
-            }
+            player => everyone(player),
         }
     }
 
@@ -233,5 +154,68 @@ impl TargetSite<'_> {
             cast_spell,
             table: true,
         }
+    }
+}
+
+/// A permanent or a card in a graveyard, asked about at a [`TargetSite`].
+struct Aimed<'s>(&'s TargetSite<'s>, FoundOn);
+
+impl Knows for Aimed<'_> {
+    fn here(&self) -> FoundOn {
+        self.1
+    }
+    fn player(&self, player: &PlayerExpr) -> bool {
+        self.0.names(player)
+    }
+    fn number(&self, value: &Amount) -> bool {
+        target_bound(value, self.0.stats())
+    }
+    fn object(&self, object: &Ref, names: Compared) -> bool {
+        let card = self.1.card;
+        match (names, object) {
+            (Compared::Same, _) => false,
+            (_, Ref::Source) => true,
+            (_, Ref::AttachedTo) => !card,
+            // CR 400.7e, 603.3d: only a death supplies the graveyard
+            // incarnation to exclude when announcing a target.
+            (_, Ref::EventObject { role }) => self.0.event.is_some_and(|event| {
+                if card {
+                    *role == EventObjectRole::ZoneChangeSuccessor
+                        && event.supplies_object(EventObjectRole::Died)
+                } else {
+                    event.supplies_battlefield_object(*role)
+                }
+            }),
+            _ => false,
+        }
+    }
+    fn shares(&self, _: SharedCharacteristic, set: &SetExpr) -> bool {
+        match set {
+            SetExpr::One { object } => match object {
+                Ref::Source => true,
+                Ref::EventObject { role } => {
+                    (self.0.event).is_some_and(|event| event.supplies_battlefield_object(*role))
+                }
+                _ => false,
+            },
+            SetExpr::Matching { zone, filter } => {
+                matches!(zone, ZoneExpr::Battlefield | ZoneExpr::Graveyards)
+                    && described(&Aimed(self.0, FoundOn::within(zone)), filter).is_ok()
+            }
+            _ => false,
+        }
+    }
+    fn choice(&self, atom: &Atom) -> bool {
+        matches!(atom, Atom::SourceChosenCreatureType {}) && self.0.linked_type
+    }
+    fn history(&self, query: &HistoryQuery) -> Result<(), KirError> {
+        if self.1.card || !query.event.binds_candidate() {
+            return unaudited("target history");
+        }
+        query.check_at(super::HistoryReader::Candidate)
+    }
+    // Asked of a card by no printed target the game reads.
+    fn closed(&self, atom: &Atom, _part: bool) -> bool {
+        self.1.card && matches!(atom, Atom::Keyword { .. } | Atom::NotKeyword { .. })
     }
 }

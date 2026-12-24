@@ -121,7 +121,6 @@ fn collect_target_drafts(
         }
         let facts = Frozen {
             game: txn,
-            names: None,
             facts: &target,
             token: txn.is_token_card(target.components()),
             commander: None,

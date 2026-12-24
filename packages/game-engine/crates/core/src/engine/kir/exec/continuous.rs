@@ -259,7 +259,7 @@ fn continuous_kind(
             Some(taken) => taken.live(txn).collect(),
             None => return Err("continuous effect over an untaken entry".into()),
         },
-        SetExpr::Matching { zone, filter } => txn.kernel_set(frame, zone, filter)?.0,
+        set @ SetExpr::Matching { .. } => txn.kernel_set(frame, set)?,
         // CR 608.2b: only the announced objects still legal, every member
         // of a variable occurrence included.
         SetExpr::Targets { slots } => txn.legal_kernel_object_targets(frame, slots)?,

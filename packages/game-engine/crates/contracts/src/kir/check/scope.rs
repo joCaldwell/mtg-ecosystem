@@ -13,15 +13,6 @@ pub(super) fn event_supplies(event: &EventPattern, role: EventPlayerRole) -> boo
     event.supplies_player(role)
 }
 
-/// Whether `id` is a player variable in `bound`, innermost binding first.
-pub(super) fn bound_player(bound: &[(u32, RefKind)], id: u32) -> bool {
-    bound
-        .iter()
-        .rev()
-        .find(|(var, _)| *var == id)
-        .is_some_and(|(_, kind)| *kind == RefKind::Player)
-}
-
 impl<'a, 'e> Walk<'a, 'e> {
     pub(super) fn target(&self, slot: u32) -> Result<&'e TargetSpec, KirError> {
         match self.env.targets.get(slot as usize) {
@@ -535,7 +526,9 @@ impl<'a, 'e> Walk<'a, 'e> {
     }
 
     pub(super) fn bound_player(&self, id: u32) -> bool {
-        bound_player(&self.bound, id)
+        (self.bound.iter().rev())
+            .find(|(var, _)| *var == id)
+            .is_some_and(|(_, kind)| *kind == RefKind::Player)
     }
 }
 

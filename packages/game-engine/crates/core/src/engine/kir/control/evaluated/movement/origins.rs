@@ -1,8 +1,8 @@
 //! Move origin classification, presence checks, stack/linked/manifest sources, and surviving members.
 
 use mtg_contracts::kir::{
-    self, ChoiceDomain, Destination, Domain, EntryFace, Node, Past, Place, Pred, Ref, Resolved,
-    SetExpr, TargetKind, Verb, ZoneExpr,
+    self, ChoiceDomain, Destination, Domain, EntryFace, Node, Past, Place, Ref, Resolved, SetExpr,
+    TargetKind, Verb, ZoneExpr,
 };
 
 use super::super::super::{Binding, Task};
@@ -392,26 +392,6 @@ pub(super) fn exiled_present(txn: &RulesTxn, object: ObjectId) -> bool {
 /// CR 607.2a, 400.7: the cards linked to the resolving object's source.
 pub(super) fn linked_members(txn: &RulesTxn) -> Result<Vec<ObjectId>, String> {
     Ok(txn.linked_cards(txn.entry(txn.kernel_root()?.stack_id)?.source_id()?))
-}
-
-/// [`linked_members`] matching `filter`, read as cards in exile (CR 406.3).
-pub(in crate::engine::kir::control::evaluated) fn linked_matching(
-    txn: &RulesTxn,
-    task: &Task,
-    filter: &Pred,
-) -> Result<Vec<ObjectId>, String> {
-    let mut members = linked_members(txn)?;
-    let Resolved::Present(filter) = txn.measured_filter(task, filter)? else {
-        return Ok(vec![]);
-    };
-    let you = txn.entry(txn.kernel_root()?.stack_id)?.controller;
-    members.retain(|id| {
-        txn.current(*id).is_ok_and(|object| {
-            filter.is_empty()
-                || crate::query::matches_pred(&txn.object_facts(object), you, &filter).is_yes()
-        })
-    });
-    Ok(members)
 }
 
 /// CR 712.11: the face a battlefield move brings its cards in with.

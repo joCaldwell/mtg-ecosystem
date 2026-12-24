@@ -2,7 +2,7 @@
 use crate::kir::{Atom, HistoryZone, KirError, Pred, Ref};
 
 use super::EventPattern;
-use super::check::{any_atom, mentions};
+use super::check::mentions;
 
 pub(super) fn check_shape(pattern: &EventPattern) -> Result<(), KirError> {
     match pattern {
@@ -100,7 +100,7 @@ pub(super) fn check_card_atoms(pattern: &EventPattern, object: &Pred) -> Result<
             pattern,
             EventPattern::Moves { .. } | EventPattern::Mills { .. }
         ))
-        && any_atom(object, &|a| {
+        && object.has(&|a| {
             if matches!(pattern, EventPattern::Moves { .. })
                 && matches!(a, Atom::NotToken | Atom::OwnedBy { .. })
             {

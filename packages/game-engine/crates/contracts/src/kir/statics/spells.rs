@@ -629,9 +629,7 @@ pub(super) fn validate_spell_or_player_rule(
         s.attachment().is_none()
             && action_scope_valid(s, definition)
             && s.filter().is_none_or(|p| {
-                !super::super::events::any_atom(&p, &|atom| {
-                    matches!(atom, Atom::Keyword { .. } | Atom::NotKeyword { .. })
-                })
+                !p.has(&|atom| matches!(atom, Atom::Keyword { .. } | Atom::NotKeyword { .. }))
             })
     };
     match rule {

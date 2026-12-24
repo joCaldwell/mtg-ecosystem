@@ -4,8 +4,7 @@ use crate::engine::history_query;
 use crate::engine::triggers::{
     ActivationOccurrence, CastOccurrence, CopyOccurrence, CreatureTypeSet, Frozen,
     TriggerEventWitness, cast_spell_holds, copy_spell_holds, counter_pattern_holds, holds,
-    mana_producer_holds, produced_type_holds, spent_on, step_pattern_holds, tap_payment_holds,
-    type_comparison_sets,
+    produced_type_holds, spent_on, step_pattern_holds, tap_payment_holds, type_comparison_sets,
 };
 use crate::engine::{
     CardKind, CounterChange, CounterHolder, EventId, ManaProductionFacts, ObjectBefore, ObjectId,
@@ -384,7 +383,7 @@ pub(super) fn validate_mana_produced(
                     produced,
                 } if player_in(who, Some(evidence.activator), players)
                     && produced_type_holds(*produced, production)
-                    && mana_producer_holds(txn, source, pred, branch_frozen(txn, facts), players,
+                    && holds(pred, Some(&branch_frozen(txn, facts)), players, facts.object,
                         &branch_identity(source, facts.object)))
         })
         && !production.buckets.is_empty()

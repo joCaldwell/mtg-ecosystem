@@ -478,7 +478,6 @@ fn settled_damage_source(
 fn frozen_event_fact<'a>(txn: &'a RulesTxn, facts: &'a ObjectBefore) -> Frozen<'a> {
     Frozen {
         game: txn,
-        names: None,
         facts,
         token: txn.is_token_card(facts.components()),
         live: txn.is_live(facts.controller),

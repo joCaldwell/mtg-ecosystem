@@ -363,23 +363,6 @@ pub(crate) fn object_facts_pred(filter: &Pred) -> bool {
     !filter.0.is_empty() && !combat(filter) && facts_pred(filter, 0, Subject::Source)
 }
 
-/// CR 404.2: a graveyard card's types and subtypes.
-pub(super) fn card_pred(filter: &Pred) -> bool {
-    filter.0.iter().all(|atom| match atom {
-        Atom::Type { .. }
-        | Atom::NotType { .. }
-        | Atom::AnyType { .. }
-        | Atom::Subtype { .. }
-        // CR 201.2: a graveyard card's names (CR 709.4a, 712.6a).
-        | Atom::Named { .. }
-        | Atom::NotNamed { .. } => true,
-        Atom::AnyOf { alternatives } => {
-            alternatives.len() >= 2 && alternatives.iter().all(|p| !p.0.is_empty() && card_pred(p))
-        }
-        _ => false,
-    })
-}
-
 /// The characteristic and status atoms the activation measures read with
 /// fully derived facts (CR 613).
 pub(super) fn permanent_atom(atom: &Atom) -> bool {

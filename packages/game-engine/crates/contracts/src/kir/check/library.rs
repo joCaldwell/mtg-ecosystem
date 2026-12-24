@@ -195,11 +195,7 @@ impl Walk<'_, '_> {
         let target_controller = self.library_player(player)?;
         // Only the search's main filter is measured. Separate slots and
         // other card choices still require printed, fixed comparisons.
-        search
-            .filter
-            .0
-            .iter()
-            .try_for_each(|atom| Self::library_card_atom(atom, true))?;
+        self.reads_cards(&search.filter)?;
         if search.maximum.as_fixed().is_some() {
             Self::fixed_at_least(&search.maximum, 1, "search maximum")?;
         } else if search.group.is_some() || search.filter.0.is_empty() {
@@ -231,7 +227,7 @@ impl Walk<'_, '_> {
                             == Some(&Quantity::from(slots.len() as i64))
                         && slots.iter().all(|slot| !slot.0.is_empty()) =>
                 {
-                    slots.iter().try_for_each(Self::library_card_filter)?;
+                    (slots.iter()).try_for_each(|slot| described(&Plain::CARD, slot))?;
                 }
                 _ => return unaudited("grouped search selection"),
             }
@@ -302,7 +298,7 @@ impl Walk<'_, '_> {
         if !admitted || search.reveal || search.group.is_some() {
             return unaudited("resolution card choice player");
         }
-        Self::library_card_filter(&search.filter)?;
+        self.reads_cards(&search.filter)?;
         Self::fixed_at_least(&search.maximum, 1, "card choice maximum")?;
         // CR 401.4, 609.3: the hand itself bounds a required ordered
         // choice, even when the printed number exceeds its size.
@@ -371,120 +367,6 @@ impl Walk<'_, '_> {
         }
         if amount.as_fixed().is_some_and(|n| n.to_u32().is_none()) {
             return kind("look amount exceeds the card bound");
-        }
-        Ok(())
-    }
-
-    /// The printed characteristics of a library card the core evaluates:
-    /// card types, supertypes, subtypes, colors, fixed power, toughness or
-    /// mana value comparisons, and alternatives of these (CR 205, 208,
-    /// 202.3). Status, control, ownership and keyword atoms reject.
-    pub(in crate::kir) fn library_card_filter(filter: &Pred) -> Result<(), KirError> {
-        filter
-            .0
-            .iter()
-            .try_for_each(|atom| Self::library_card_atom(atom, false))
-    }
-
-    /// The cards a public reveal "until" stops at: a library card's printed
-    /// characteristics, and at most one shared with an object the trigger
-    /// event supplies, measured once before the reveal (CR 608.2h).
-    pub(super) fn until_filter(&mut self, filter: &Pred) -> Result<(), KirError> {
-        let mut printed = filter.clone();
-        let shared = printed
-            .0
-            .iter()
-            .position(|atom| matches!(atom, Atom::SharesValue { .. }))
-            .map(|at| printed.0.remove(at));
-        if let Some(Atom::SharesValue { set, .. }) = &shared {
-            let SetExpr::One {
-                object: object @ Ref::EventObject { .. },
-            } = set
-            else {
-                return unaudited("revealed card comparison");
-            };
-            self.expect(object, &[RefKind::Object], "shared characteristic")?;
-        }
-        Self::library_card_filter(&printed)
-    }
-
-    /// A graveyard card's printed characteristics (as a library card's),
-    /// or its own departure from the battlefield this turn (CR 400.7).
-    pub(super) fn graveyard_card_filter(filter: &Pred) -> Result<(), KirError> {
-        filter.0.iter().try_for_each(|atom| {
-            if super::candidate_move(atom, CandidateRoute::Departure) {
-                super::candidate_move_check(atom)
-            } else {
-                Self::library_card_atom(atom, false)
-            }
-        })
-    }
-
-    pub(super) fn library_card_atom(atom: &Atom, search: bool) -> Result<(), KirError> {
-        match atom {
-            Atom::Type { .. }
-            | Atom::NotType { .. }
-            | Atom::AnyType { .. }
-            | Atom::Subtype { .. }
-            | Atom::NotSubtype { .. }
-            | Atom::Supertype { .. }
-            | Atom::NotSupertype { .. }
-            | Atom::ManaCostX {}
-            | Atom::Color { .. }
-            | Atom::NotColor { .. } => {}
-            // CR 201.2: a card's names are printed characteristics.
-            Atom::Named { .. } | Atom::NotNamed { .. } => {}
-            // CR 205.2a, 205.3, 608.2c-d: the bound value reads as the one
-            // type atom it names before the core reads the filter.
-            Atom::ChosenValue { .. } => {}
-            Atom::Power { value, .. }
-            | Atom::Toughness { value, .. }
-            | Atom::ManaValue { value, .. } => {
-                if value.as_fixed().is_none()
-                    && !(search && target_bound(value, BoundReads::default()))
-                {
-                    return unaudited("computed library comparison");
-                }
-            }
-            Atom::AnyOf { alternatives } => {
-                alternatives
-                    .iter()
-                    .flat_map(|pred| &pred.0)
-                    .try_for_each(|atom| Self::library_card_atom(atom, search))?;
-            }
-            Atom::ClassLevel { .. }
-            | Atom::Designated { .. }
-            | Atom::Tapped
-            | Atom::Untapped
-            | Atom::FaceUp
-            | Atom::FaceDown
-            | Atom::Attacking { .. }
-            | Atom::Unblocked
-            | Atom::Blocking { .. }
-            | Atom::Blocked { .. }
-            | Atom::Token
-            | Atom::NotToken
-            | Atom::Keyword { .. }
-            | Atom::NotKeyword { .. }
-            | Atom::ControlledBy { .. }
-            | Atom::OwnedBy { .. }
-            | Atom::CommanderOf { .. }
-            | Atom::SharesValue { .. }
-            | Atom::IsNot { .. }
-            | Atom::Is { .. }
-            | Atom::Counters { .. }
-            | Atom::Equipped
-            | Atom::Enchanted
-            | Atom::Transformed
-            | Atom::Modified
-            | Atom::SourceChosenColor {}
-            | Atom::SourceChosenCreatureType {}
-            | Atom::AttachedTo { .. }
-            | Atom::History { .. }
-            | Atom::Targets { .. }
-            | Atom::From { .. } => {
-                return unaudited("library card filter atom");
-            }
         }
         Ok(())
     }

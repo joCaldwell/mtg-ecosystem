@@ -294,7 +294,7 @@ impl Walk<'_, '_> {
                 filter,
             } = set
             {
-                Self::graveyard_card_filter(filter)?;
+                self.reads(&ZoneExpr::Graveyards, filter)?;
             } else if !linked {
                 self.audit_verb_count(set)?;
             }

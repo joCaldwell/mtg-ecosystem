@@ -99,17 +99,13 @@ fn begin_random_choice(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             kind: ValueDomain::Die { sides, .. },
         } => RandomPool::Die { sides: *sides },
         ChoiceDomain::Objects {
-            set: SetExpr::Matching { zone, filter },
+            set: set @ SetExpr::Matching { .. },
             ..
         } => {
-            let mut objects = match txn.evaluated_set(&task, zone, filter)? {
+            let mut objects = match txn.evaluated_set(&task, set)? {
                 Resolved::Present(objects) => objects,
                 Resolved::Absent(_) => Vec::new(),
             };
-            // CR 111.7: a token is never a graveyard card to pick.
-            if !matches!(zone, ZoneExpr::Battlefield) {
-                objects.retain(|id| !txn.state.rules.tokens.contains_key(&id.card));
-            }
             objects.sort();
             objects.dedup();
             RandomPool::Objects(objects)

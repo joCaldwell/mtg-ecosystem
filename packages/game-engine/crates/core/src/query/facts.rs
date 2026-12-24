@@ -4,9 +4,10 @@ use std::borrow::Cow;
 use std::convert::Infallible;
 
 use super::{Attacked, Tri};
-use crate::{PlayerId, Zone};
+use crate::{ObjectId, PlayerId, Zone};
 use mtg_contracts::kir::{
-    Amount, Cmp, CounterKind, CreatureType, ObjectDesignation, Ref, Relation,
+    Amount, Cmp, CounterKind, CreatureType, ObjectDesignation, Ref, Relation, SetExpr,
+    SharedCharacteristic,
 };
 use mtg_contracts::{Characteristics, Color, KeywordAbility, Quantity};
 
@@ -140,6 +141,17 @@ pub trait ObjectFacts {
     }
     /// CR 201.2: the object's names; empty when it has none (CR 708.2a).
     /// None means this reader cannot see them.
+    /// CR 201.2a, 607.2a: whether it shares a value with what `set` names,
+    /// which can be the cards exiled with `source`.
+    fn shares(
+        &self,
+        _what: SharedCharacteristic,
+        _set: &SetExpr,
+        _source: Option<ObjectId>,
+    ) -> Tri {
+        self.unsupplied();
+        Tri::Unknown
+    }
     fn names(&self) -> Option<Vec<&str>> {
         self.unsupplied();
         None

@@ -8,7 +8,9 @@
 //! (CR 106.6, 614.1c).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::kir::{Amount, Atom, CounterKind, CreatureType, HistoryQuery, Pred, SpendAs};
+use crate::kir::{
+    Amount, Atom, CounterKind, CreatureType, FoundOn, HistoryQuery, Knows, Pred, SpendAs, described,
+};
 use std::collections::BTreeMap;
 
 /// CR 106.6: permissions form a disjunction over purchases. A spend effect
@@ -120,7 +122,7 @@ impl ManaUnitRule {
         };
         let entry = match &self.on_spend {
             Some(ManaSpendEffect::EntryCounters { spell, amount, .. }) => {
-                valid_predicate_at(spell, linked, true) && Self::entry_amount(amount)
+                valid_predicate(spell, linked, true) && Self::entry_amount(amount)
             }
             _ => true,
         };
@@ -128,7 +130,9 @@ impl ManaUnitRule {
             && entry
             && !self.permit.is_empty()
             && self.permit.windows(2).all(|pair| pair[0] < pair[1])
-            && self.predicates().all(|pred| valid_predicate(pred, linked))
+            && self
+                .predicates()
+                .all(|pred| valid_predicate(pred, linked, false))
     }
 
     /// CR 106.6, 903.8: the amounts an entry-counter rider carries: a fixed
@@ -297,36 +301,38 @@ fn normalize(pred: &mut Pred) {
     pred.0.dedup();
 }
 
-fn valid_predicate(pred: &Pred, linked: bool) -> bool {
-    valid_predicate_at(pred, linked, false)
-}
-
 /// `commander`: the predicate is an entry-counter rider's spell test, the
 /// only one that reads designation (CR 903.3d).
-fn valid_predicate_at(pred: &Pred, linked: bool, commander: bool) -> bool {
-    pred.0.windows(2).all(|pair| pair[0] < pair[1])
-        && pred.0.iter().all(|atom| match atom {
-            Atom::AnyOf { alternatives } => {
-                (!linked || !alternatives.is_empty())
-                    && alternatives.windows(2).all(|pair| pair[0] < pair[1])
-                    && alternatives
-                        .iter()
-                        .all(|pred| valid_predicate_at(pred, linked, commander))
-            }
-            Atom::AnyType { kinds } => {
-                !kinds.is_empty() && kinds.windows(2).all(|pair| pair[0] < pair[1])
-            }
-            Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => !subtype.is_empty(),
-            Atom::Color { color } | Atom::NotColor { color } => *color != Color::C,
-            Atom::Type { .. }
-            | Atom::NotType { .. }
-            | Atom::Supertype { .. }
-            | Atom::NotSupertype { .. }
-            | Atom::ManaCostX {} => true,
-            Atom::SourceChosenCreatureType {} => linked,
-            Atom::CommanderOf { player } => commander && player.is_you(),
-            _ => false,
-        })
+fn valid_predicate(pred: &Pred, linked: bool, commander: bool) -> bool {
+    let mut normal = pred.clone();
+    normalize(&mut normal);
+    normal == *pred && described(&Payment { linked, commander }, pred).is_ok()
+}
+
+/// CR 106.6: the spell or ability the mana is spent on, as it is paid for.
+struct Payment {
+    linked: bool,
+    commander: bool,
+}
+
+impl Knows for Payment {
+    fn here(&self) -> FoundOn {
+        FoundOn::SPELL
+    }
+    fn choice(&self, atom: &Atom) -> bool {
+        self.linked && matches!(atom, Atom::SourceChosenCreatureType {})
+    }
+    fn unanswered(&self) -> bool {
+        !self.linked
+    }
+    fn closed(&self, atom: &Atom, _part: bool) -> bool {
+        match atom {
+            Atom::CommanderOf { player } => !(self.commander && player.is_you()),
+            Atom::Color { color } | Atom::NotColor { color } => *color == Color::C,
+            Atom::SourceChosenCreatureType {} => false,
+            atom => !atom.is_characteristic(),
+        }
+    }
 }
 
 fn reads_choice(pred: &Pred) -> bool {

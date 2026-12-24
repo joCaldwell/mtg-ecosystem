@@ -122,16 +122,13 @@ impl Walk<'_, '_> {
     ) -> Result<(), KirError> {
         match set {
             SetExpr::Matching {
-                zone: ZoneExpr::Battlefield,
+                zone: zone @ ZoneExpr::Battlefield,
                 filter,
-            } => self.bound_filter(
-                &ZoneExpr::Battlefield,
-                &self.without_source_exclusion(filter)?,
-            )?,
+            } => self.reads(zone, filter)?,
             SetExpr::Matching {
                 zone: zone @ ZoneExpr::Graveyard { of },
                 filter,
-            } if of.is_you() => self.bound_filter(zone, filter)?,
+            } if of.is_you() => self.reads(zone, filter)?,
             SetExpr::Matching {
                 zone: ZoneExpr::Hand { .. } | ZoneExpr::Library { .. } | ZoneExpr::Exile,
                 ..

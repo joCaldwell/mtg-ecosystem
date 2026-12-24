@@ -171,7 +171,7 @@ impl Walk<'_, '_> {
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => self.resolving_board_filter(&self.battlefield_set_history(filter)?, false, &[]),
+            } => self.reads(&ZoneExpr::Battlefield, filter),
             _ => unaudited("tap status needs a battlefield permanent set"),
         }
     }

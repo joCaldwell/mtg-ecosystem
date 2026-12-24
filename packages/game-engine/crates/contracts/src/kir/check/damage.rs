@@ -270,9 +270,7 @@ impl Walk<'_, '_> {
                 SetExpr::Matching {
                     zone: ZoneExpr::Battlefield,
                     filter,
-                } if filter.damageable() => {
-                    self.audited_relative_filter(self.comparison_terms(filter, false)?.as_ref())
-                }
+                } if filter.damageable() => self.reads(&ZoneExpr::Battlefield, filter),
                 SetExpr::Pool {
                     pool: Ref::BoundVar { .. },
                 } => Ok(()),

@@ -52,7 +52,7 @@ impl Walk<'_, '_> {
                 } => {
                     // CR 702.91a, 109.1: "each other": a permanent's own
                     // ability may exclude its exact source from the set.
-                    self.resolving_board_filter(filter, false, &[])
+                    self.reads(&ZoneExpr::Battlefield, filter)
                         .map(|()| Tiers::EXECUTES)
                 }
                 _ => unaudited("pump set"),
@@ -212,7 +212,7 @@ impl Walk<'_, '_> {
                 zone: ZoneExpr::Battlefield,
                 filter,
             } => self
-                .resolving_board_filter(filter, false, &[])
+                .reads(&ZoneExpr::Battlefield, filter)
                 .map(|()| Tiers::EXECUTES),
             _ => unaudited("counted pump recipient"),
         }

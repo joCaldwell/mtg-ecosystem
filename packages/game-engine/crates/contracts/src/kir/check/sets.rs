@@ -80,12 +80,9 @@ impl Walk<'_, '_> {
                 if self.scan
                     || matches!(self.env.context, Context::Activated | Context::Triggered) =>
             {
-                for atom in &filter.0 {
-                    match atom {
-                        Atom::OwnedBy { player } if player.is_you() => self.player(player)?,
-                        atom if self.scan => self.pred(&Pred(vec![atom.clone()]))?,
-                        atom => Self::library_card_atom(atom, false)?,
-                    }
+                self.pred(filter)?;
+                if !self.scan {
+                    self.reads_cards(filter)?;
                 }
                 self.reads_links = true;
                 self.linked_cards = true;
@@ -110,15 +107,7 @@ impl Walk<'_, '_> {
                 .map(drop),
             SetExpr::Matching { zone, filter } => {
                 self.zone(zone)?;
-                for atom in &filter.0 {
-                    if let Some((_, other)) = atom.relation() {
-                        if *zone != ZoneExpr::Battlefield {
-                            return unaudited("a relation outside the battlefield");
-                        }
-                        self.expect(other, &[RefKind::Object], "related object")?;
-                    }
-                }
-                self.pred(&without_relations(filter))
+                self.pred(filter)
             }
             SetExpr::Pool { pool } => self.expect(pool, &[RefKind::Pool], "pool").map(drop),
             // CR 115.3: every pick of distinct announced groups.
@@ -164,7 +153,7 @@ impl Walk<'_, '_> {
                     return unaudited("live result destination");
                 }
                 if cards {
-                    return Self::library_card_filter(filter);
+                    return self.reads_cards(filter);
                 }
                 Ok(())
             }
@@ -185,25 +174,11 @@ impl Walk<'_, '_> {
                         "excluded pool",
                     )?;
                 }
-                // CR 607.2d: the linked answer reads as one subtype atom (or
-                // none) before the core reads the hidden card.
-                self.reads_links |= filter.reads_source_type();
-                // CR 107.3a, 107.3c: a comparison reads the announced X.
-                for bound in filter.computed_bounds() {
-                    self.amount(bound)?;
-                }
+                self.pred(filter)?;
                 if self.scan {
                     return Ok(());
                 }
-                let printed = if self.env.linked_type {
-                    &filter.with_source_choice(None)
-                } else {
-                    filter
-                };
-                printed
-                    .0
-                    .iter()
-                    .try_for_each(|atom| Self::library_card_atom(atom, true))
+                self.reads_cards(filter)
             }
         }
     }
@@ -323,7 +298,7 @@ impl Walk<'_, '_> {
                 atom => printed.push(atom.clone()),
             }
         }
-        Self::library_card_filter(&Pred(printed))
+        self.reads_cards(&Pred(printed))
     }
 
     pub(super) fn event_members(&self, role: EventObjectRole) -> Result<(), KirError> {
@@ -359,11 +334,11 @@ impl Walk<'_, '_> {
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => self.resolving_board_filter(filter, true, &self.bound),
+            } => self.reads(&ZoneExpr::Battlefield, filter),
             SetExpr::Matching {
                 zone: zone @ ZoneExpr::Graveyards,
                 filter,
-            } => Self::audited_filter(zone, filter),
+            } => self.reads(zone, filter),
             SetExpr::One {
                 object: Ref::Source | Ref::BoundVar { .. },
             }
@@ -402,19 +377,15 @@ impl Walk<'_, '_> {
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => self.resolving_board_filter(
-                self.comparison_terms(filter, true)?.as_ref(),
-                false,
-                &self.bound,
-            ),
+            } => self.reads(&ZoneExpr::Battlefield, filter),
             SetExpr::Matching {
                 zone: zone @ ZoneExpr::Graveyards,
                 filter,
-            } => Self::audited_filter(zone, filter),
+            } => self.reads(zone, filter),
             SetExpr::Matching {
                 zone: ZoneExpr::Graveyard { of },
                 filter,
-            } if of.is_you() => Self::audited_filter(&ZoneExpr::Graveyards, filter),
+            } if of.is_you() => self.reads(&ZoneExpr::Graveyards, filter),
             SetExpr::Matching {
                 zone: ZoneExpr::Hand { of },
                 filter,

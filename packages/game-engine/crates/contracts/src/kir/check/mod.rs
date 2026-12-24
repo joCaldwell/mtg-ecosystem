@@ -40,9 +40,8 @@ mod union;
 
 use amount::{counts_distinct, counts_hidden_characteristics, public_event_object};
 pub(crate) use counters::counter_capabilities;
-use filter::{Controllers, candidate_move, candidate_move_check, without_relations};
+pub(in crate::kir) use filter::names_object;
 pub use filter::{cost_characteristic_predicate, excludes_source};
-pub(in crate::kir) use filter::{hidden_card_filter, names_object};
 use kept::StepProducer;
 pub use kept::{Names, check_next};
 pub(crate) use mana::{
@@ -62,9 +61,8 @@ pub(crate) use queries::{
 pub use reads::{
     CostRead, EventReads, cost_reads, event_players, event_reads, reads_event_subject,
 };
-use scope::{AbsentRead, bound_player, event_supplies};
+use scope::{AbsentRead, event_supplies};
 pub(super) use target::TargetSite;
-use target::{BoundReads, target_bound};
 #[doc(hidden)]
 pub use tokens::copy_capabilities;
 use triggers::resolution_trigger_instructions;

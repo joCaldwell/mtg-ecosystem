@@ -61,7 +61,7 @@ impl Walk<'_, '_> {
                             filter,
                             member: None,
                             zone: ZoneExpr::Battlefield,
-                        } => self.resolving_board_filter(filter, true, &[]),
+                        } => self.reads(&ZoneExpr::Battlefield, filter),
                         _ => unaudited("regeneration recipient"),
                     },
                     _ => unaudited("regeneration recipient"),

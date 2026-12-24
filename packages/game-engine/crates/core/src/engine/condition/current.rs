@@ -1,6 +1,6 @@
 //! Current-state board, graveyard, count, amount, and measure readers for conditions.
 use super::{CondCtx, Mode, TriggerStage, Walk, flag};
-use crate::engine::{Object, ObjectId, Quantity, Zone, triggers};
+use crate::engine::{Binder, Object, ObjectId, Quantity, Zone, triggers};
 use crate::query::{self, ObjectFacts, Tri};
 use mtg_contracts::kir::{
     Amount, Atom, DistinctCharacteristic, Measure, PlayerExpr, Pred, Ref, Resolved, SetExpr, Stat,
@@ -151,23 +151,17 @@ impl Walk<'_, '_, '_> {
                 zone: ZoneExpr::Graveyard { of },
                 filter,
             } => self.graveyard(of, filter)?.len(),
-            // CR 404.2: the cards in every graveyard.
+            // CR 404.2, 607.2a, 400.7: the cards in every graveyard, or those
+            // linked to the ability's source.
             SetExpr::Matching {
                 zone: ZoneExpr::Graveyards,
-                filter,
-            } => {
-                let you = self.ctx.you(txn)?;
-                txn.state
-                    .rules
-                    .objects
-                    .values()
-                    .filter(|o| {
-                        let facts = txn.object_facts(o);
-                        matches!(o.zone, Zone::Graveyard { .. })
-                            && facts.is_token() == Tri::No
-                            && query::matches_pred(&facts, you, filter) == Tri::Yes
-                    })
-                    .count()
+                ..
+            }
+            | SetExpr::LinkedExile { .. } => {
+                match Binder::sourced(self.ctx.you(txn)?, self.source()).evaluated_set(txn, set)? {
+                    Resolved::Present(cards) => cards.len(),
+                    Resolved::Absent(_) => 0,
+                }
             }
             // CR 402.3: the number of cards in a hand is public. CR 108.2:
             // a token isn't a card.
@@ -196,19 +190,6 @@ impl Walk<'_, '_, '_> {
                 .libraries
                 .get(&self.one_player(of)?)
                 .map_or(0, Vec::len),
-            // CR 607.2a, 400.7: the cards linked to the ability's source.
-            SetExpr::LinkedExile { filter } => {
-                let you = self.ctx.you(txn)?;
-                let mut cards =
-                    txn.linked_cards(self.source().ok_or("linked exile read has no source")?);
-                cards.retain(|id| {
-                    filter.is_empty()
-                        || txn.current(*id).is_ok_and(|card| {
-                            query::matches_pred(&txn.object_facts(card), you, filter) == Tri::Yes
-                        })
-                });
-                cards.len()
-            }
             _ => return Err("condition set has no current-state reader".into()),
         })
     }

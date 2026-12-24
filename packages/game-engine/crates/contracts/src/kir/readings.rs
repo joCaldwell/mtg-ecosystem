@@ -202,7 +202,7 @@ impl Moment {
 
     /// CR 613.8a: a fact of the same layer would want an order among the
     /// effects that change it; only layer 4 has one.
-    fn supplies(self, settled: Option<Layer>) -> bool {
+    pub(in crate::kir) fn supplies(self, settled: Option<Layer>) -> bool {
         match self {
             Self::Now => true,
             Self::Below(layer) => settled < Some(layer),
@@ -238,125 +238,19 @@ impl<'a> Site<'a> {
     }
 
     pub fn within(self, zone: &ZoneExpr) -> Self {
-        let place = match zone {
-            ZoneExpr::Battlefield => FoundOn::PERMANENT,
-            ZoneExpr::Stack => FoundOn::SPELL,
-            ZoneExpr::NotBattlefield => FoundOn::CARD.or(FoundOn::SPELL),
-            _ => FoundOn::CARD,
-        };
-        Self { place, ..self }
-    }
-
-    fn player(&self, player: &PlayerExpr) -> bool {
-        super::statics::player_is_bound(player)
-            || matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } } if self.players.contains(id))
+        Self {
+            place: FoundOn::within(zone),
+            ..self
+        }
     }
 
     /// Whether every term of `pred` has an answer here.
     pub fn answers(&self, pred: &Pred) -> bool {
-        pred.0.iter().all(|atom| self.answers_atom(atom))
+        described(self, pred).is_ok()
     }
 
-    fn answers_atom(&self, atom: &Atom) -> bool {
-        if let Atom::AnyOf { alternatives } = atom {
-            // A player bound around the description is told from the rest of
-            // it, so only a term of its own names one.
-            let part = Site {
-                players: &[],
-                ..*self
-            };
-            return !alternatives.is_empty() && alternatives.iter().all(|p| part.answers(p));
-        }
-        atom.found_on().covers(self.place)
-            && self.moment.supplies(atom.needs().settled)
-            && self.binds(atom)
-    }
-
-    /// Whether what `atom` compares the object with is known here.
-    fn binds(&self, atom: &Atom) -> bool {
-        let settled = self.moment == Moment::Now;
-        match atom {
-            Atom::AnyType { kinds } => !kinds.is_empty(),
-            Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => !subtype.is_empty(),
-            Atom::ControlledBy { player } => self.player(player),
-            Atom::OwnedBy { player } | Atom::CommanderOf { player } => {
-                super::statics::player_is_bound(player)
-            }
-            Atom::ManaValue { value, .. }
-            | Atom::Power { value, .. }
-            | Atom::Toughness { value, .. } => value.as_fixed().is_some(),
-            Atom::Counters { counter, value, .. } => counter_test_valid(counter.as_ref(), value),
-            Atom::IsNot { object } => *object == Ref::Source,
-            Atom::SourceChosenColor {} => self.chooser.is_some_and(|d| entry_choice(d, true)),
-            Atom::SourceChosenCreatureType {} => {
-                self.chooser.is_some_and(|d| entry_choice(d, false))
-            }
-            // CR 613.8: another permanent's controller isn't asked in layers.
-            Atom::Attacking {
-                defender: Some(test),
-            } => {
-                !self.entering
-                    && if settled {
-                        test.filter_readable()
-                    } else {
-                        !test.filter_reads_board()
-                    }
-            }
-            Atom::Attacking { defender: None } | Atom::Unblocked => !self.entering,
-            Atom::Blocking { attacker: other } | Atom::Blocked { by: other } => {
-                !self.entering
-                    && (other.as_ref())
-                        .is_none_or(|other| matches!(other, Ref::Source | Ref::AttachedTo))
-            }
-            // Closed: a goaded creature is told by other static abilities,
-            // which wait for these layers.
-            Atom::Designated {
-                designation: ObjectDesignation::Goaded,
-            } => settled && !self.entering,
-            // Closed: no reader here knows an unlocked door (CR 709.5c) or
-            // what exiled a card.
-            Atom::Designated {
-                designation: ObjectDesignation::Unlocked { .. } | ObjectDesignation::Exiled { .. },
-            } => false,
-            Atom::Designated {
-                designation:
-                    ObjectDesignation::Monstrous
-                    | ObjectDesignation::Prepared
-                    | ObjectDesignation::RingBearer,
-            }
-            | Atom::Tapped
-            | Atom::Untapped
-            | Atom::FaceUp
-            | Atom::FaceDown
-            | Atom::Transformed => !self.entering,
-            // CR 613.8: what is attached is told by types layer 4 settles.
-            Atom::Equipped | Atom::Enchanted | Atom::Modified => {
-                !self.entering && self.moment != Moment::InLayer4
-            }
-            Atom::Type { .. }
-            | Atom::NotType { .. }
-            | Atom::Supertype { .. }
-            | Atom::NotSupertype { .. }
-            | Atom::ManaCostX {}
-            | Atom::Named { .. }
-            | Atom::NotNamed { .. }
-            | Atom::Color { .. }
-            | Atom::NotColor { .. }
-            | Atom::Keyword { .. }
-            | Atom::NotKeyword { .. }
-            | Atom::Token
-            | Atom::NotToken => true,
-            // Closed: a static ability binds none of these.
-            Atom::ClassLevel { .. }
-            | Atom::Is { .. }
-            | Atom::SharesValue { .. }
-            | Atom::ChosenValue { .. }
-            | Atom::AttachedTo { .. }
-            | Atom::History { .. }
-            | Atom::Targets { .. }
-            | Atom::From { .. }
-            | Atom::AnyOf { .. } => false,
-        }
+    fn binds(&self, player: &PlayerExpr) -> bool {
+        matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } } if self.players.contains(id))
     }
 
     /// CR 400.2, 402.3, 404.2: whether the public set `set` can be counted
@@ -378,6 +272,77 @@ impl<'a> Site<'a> {
             | ZoneExpr::Exile
             | ZoneExpr::Stack
             | ZoneExpr::NotBattlefield => false,
+        }
+    }
+}
+
+impl Knows for Site<'_> {
+    fn here(&self) -> FoundOn {
+        self.place
+    }
+    fn moment(&self) -> Moment {
+        self.moment
+    }
+    fn player(&self, player: &PlayerExpr) -> bool {
+        self.owner(player) || self.binds(player)
+    }
+    fn owner(&self, player: &PlayerExpr) -> bool {
+        super::statics::player_is_bound(player)
+    }
+    fn object(&self, object: &Ref, names: Compared) -> bool {
+        match names {
+            Compared::Same => false,
+            Compared::Other => *object == Ref::Source,
+            Compared::Related => matches!(object, Ref::Source | Ref::AttachedTo),
+        }
+    }
+    fn choice(&self, atom: &Atom) -> bool {
+        match atom {
+            Atom::SourceChosenColor {} => self.chooser.is_some_and(|d| entry_choice(d, true)),
+            Atom::SourceChosenCreatureType {} => {
+                self.chooser.is_some_and(|d| entry_choice(d, false))
+            }
+            _ => false,
+        }
+    }
+
+    fn closed(&self, atom: &Atom, part: bool) -> bool {
+        let settled = self.moment == Moment::Now;
+        match atom {
+            // A player bound around the description is told from the rest of
+            // it, so only a term of its own names one.
+            Atom::ControlledBy { player } => part && self.binds(player),
+            // CR 613.8: another permanent's controller isn't asked in layers.
+            Atom::Attacking {
+                defender: Some(test),
+            } => self.entering || !settled && test.filter_reads_board(),
+            // Closed: a goaded creature is told by other static abilities,
+            // which wait for these layers.
+            Atom::Designated {
+                designation: ObjectDesignation::Goaded,
+            } => !settled || self.entering,
+            // Closed: no reader here knows an unlocked door (CR 709.5c) or
+            // what exiled a card, a host, or the counters of a card.
+            Atom::Designated {
+                designation: ObjectDesignation::Unlocked { .. } | ObjectDesignation::Exiled { .. },
+            }
+            | Atom::AttachedTo { .. } => true,
+            Atom::Counters { .. } => self.place.card,
+            // CR 613.8: what is attached is told by types layer 4 settles.
+            Atom::Equipped | Atom::Enchanted | Atom::Modified => {
+                self.entering || self.moment == Moment::InLayer4
+            }
+            Atom::Attacking { .. }
+            | Atom::Unblocked
+            | Atom::Blocking { .. }
+            | Atom::Blocked { .. }
+            | Atom::Designated { .. }
+            | Atom::Tapped
+            | Atom::Untapped
+            | Atom::FaceUp
+            | Atom::FaceDown
+            | Atom::Transformed => self.entering,
+            _ => false,
         }
     }
 }

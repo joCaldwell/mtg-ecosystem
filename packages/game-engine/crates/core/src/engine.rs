@@ -151,7 +151,7 @@ pub use crate::build_id;
 pub const TEST_OPT_LEVEL: &str = env!("MTG_CORE_OPT_LEVEL");
 #[cfg(feature = "testkit")]
 pub const TEST_PROFILE: &str = env!("MTG_CORE_PROFILE");
-use described::XBound;
+use described::{Binder, XBound};
 pub use effects::*;
 use mtg_contracts::kir::PlayCost;
 use mtg_contracts::*;

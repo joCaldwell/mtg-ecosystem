@@ -26,7 +26,6 @@ mod check_combat;
 mod check_damage;
 mod check_zones;
 
-pub(super) use check::any_atom;
 pub use check::{check_additional_trigger_cause, check_event};
 
 /// CR 602.2b, 702.122b: the ability whose cost a tap paid.
@@ -640,7 +639,7 @@ impl EventPattern {
         use EventPattern::*;
         let named = |p: &PlayerExpr| p == who;
         let filter = |p: &Pred| {
-            any_atom(p, &|a| {
+            p.has(&|a| {
                 matches!(a, Atom::ControlledBy { player }
                     | Atom::OwnedBy { player }
                     | Atom::CommanderOf { player } if named(player))
@@ -813,9 +812,8 @@ impl EventPattern {
 
     /// CR 607.2d: "a spell of the chosen color".
     pub(crate) fn reads_chosen_color(&self) -> bool {
-        self.object().is_some_and(|object| {
-            check::any_atom(object, &|atom| matches!(atom, Atom::SourceChosenColor {}))
-        })
+        self.object()
+            .is_some_and(|object| object.has(&|atom| matches!(atom, Atom::SourceChosenColor {})))
     }
 
     /// CR 702.29c: "when you discard (or cycle) this card", which triggers

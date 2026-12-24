@@ -496,7 +496,6 @@ fn trigger_source_satisfies(txn: &RulesTxn, read: &TriggerRead<'_>, filter: &Pre
         {
             let facts = triggers::Frozen {
                 game: txn,
-                names: None,
                 facts: read.last_known,
                 token: txn.is_token_card(read.last_known.components()),
                 commander: None,
@@ -567,7 +566,6 @@ fn resolution_target_satisfies(
                     .ok_or("missing last-known target")?;
                 let facts = triggers::Frozen {
                     game: txn,
-                    names: None,
                     facts,
                     token: txn.is_token_card(facts.components()),
                     commander: None,

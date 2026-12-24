@@ -1,11 +1,11 @@
 //! Amount, set, and board-filter admission per condition site.
 use crate::kir::{
-    Amount, Atom, DistinctCharacteristic, Domain, EventPattern, KirError, PlayerExpr, Pred, Ref,
-    SetExpr, Stat, ZoneExpr,
+    Amount, Atom, DistinctCharacteristic, Domain, EventPattern, KirError, Plain, PlayerExpr, Pred,
+    Ref, SetExpr, Stat, ZoneExpr, described,
 };
 
 use super::predicates::{
-    Subject, attachment_hosts, card_pred, collect_controllers, departure_role, facts_pred,
+    Subject, attachment_hosts, collect_controllers, departure_role, facts_pred,
 };
 use super::{Checker, CondSite, designation_domain, require, trigger_source, unread};
 
@@ -165,7 +165,7 @@ impl Checker<'_> {
                 characteristic: DistinctCharacteristic::CardType,
             } => {
                 self.player(of)?;
-                require(card_pred(filter), "graveyard_filter")
+                require(described(&Plain::CARD, filter).is_ok(), "graveyard_filter")
             }
             // CR 107.3m, 603.4: a self-entry trigger reads the X of the
             // spell that became its source, zero for any other entry.
@@ -268,14 +268,14 @@ impl Checker<'_> {
                     zone: ZoneExpr::Graveyards,
                     filter,
                 } if matches!(self.site, CondSite::Rule { .. }) => {
-                    require(card_pred(filter), "graveyard_filter")
+                    require(described(&Plain::CARD, filter).is_ok(), "graveyard_filter")
                 }
                 SetExpr::Matching {
                     zone: ZoneExpr::Graveyard { of },
                     filter,
                 } => {
                     self.player(of)?;
-                    require(card_pred(filter), "graveyard_filter")
+                    require(described(&Plain::CARD, filter).is_ok(), "graveyard_filter")
                 }
                 SetExpr::Matching {
                     zone: ZoneExpr::Hand { of },
@@ -303,7 +303,10 @@ impl Checker<'_> {
                             | CondSite::Rule { source: true }
                     ) =>
                 {
-                    require(card_pred(filter), "linked_exile_filter")
+                    require(
+                        described(&Plain::CARD, filter).is_ok(),
+                        "linked_exile_filter",
+                    )
                 }
                 _ => Err(unread("set")),
             },

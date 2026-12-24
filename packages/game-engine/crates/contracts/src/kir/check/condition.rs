@@ -355,7 +355,7 @@ impl ResolutionScope for Walk<'_, '_> {
             // CR 608.2c: a condition is read once, not per member, so no
             // member binds the candidate a move in its history names.
             SetExpr::Matching { filter, .. }
-                if crate::kir::events::any_atom(filter, &|atom| {
+                if filter.has(&|atom| {
                     matches!(atom, Atom::History { query, .. }
                         if matches!(query.event, HistoryEvent::Move { candidate: true, .. }))
                 }) =>

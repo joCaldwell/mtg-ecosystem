@@ -124,8 +124,8 @@ impl Walk<'_, '_> {
         // CR 701.20a: the found cards are revealed library cards;
         // their filter reads no hidden or private state.
         if let Some(until) = until {
-            let found = self
-                .until_filter(&until.filter)
+            let found = (self.pred(&until.filter))
+                .and_then(|()| self.reads_cards(&until.filter))
                 .and_then(|()| self.bind(until.found, RefKind::Inspected));
             if let Err(error) = found {
                 self.bound.pop();

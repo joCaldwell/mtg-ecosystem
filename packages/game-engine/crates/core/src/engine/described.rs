@@ -11,6 +11,9 @@ use mtg_contracts::kir::{
 };
 use targets::Targeting;
 
+mod meaning;
+pub(super) use meaning::Found;
+
 /// CR 601.2b-c: how a target bound reads X.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum XBound<'a> {
@@ -31,6 +34,11 @@ pub(super) struct Binder<'a> {
     owner: Option<PlayerId>,
     entry: Option<&'a StackInstance>,
     pick: Option<PlayerId>,
+    /// How a target's bound reads X, and the source's characteristics.
+    bound: Option<(XBound<'a>, &'a Characteristics)>,
+    /// The resolving instruction, and the step being performed.
+    frame: Option<&'a Resolving>,
+    task: Option<&'a kir::Task>,
 }
 
 impl<'a> Binder<'a> {
@@ -42,16 +50,53 @@ impl<'a> Binder<'a> {
             owner: None,
             entry: None,
             pick: None,
+            bound: None,
+            frame: None,
+            task: None,
         }
     }
 
-    fn targeting(by: &Targeting<'a>, pick: Option<PlayerId>) -> Self {
+    /// A description read for an ability of `source`.
+    pub(super) fn sourced(you: PlayerId, source: Option<ObjectId>) -> Self {
         Self {
-            you: by.controller,
+            source,
+            ..Self::you(you)
+        }
+    }
+
+    fn targeting(by: &'a Targeting<'a>, pick: Option<PlayerId>) -> Self {
+        Self {
             source: by.source,
             owner: by.owner,
             entry: by.entry,
             pick,
+            bound: by.characteristics.as_deref().map(|c| (by.x, c)),
+            ..Self::you(by.controller)
+        }
+    }
+
+    /// A description an instruction of `frame` reads as it is performed;
+    /// `task` is the step, with what the steps around it bound.
+    pub(super) fn resolving(
+        txn: &'a RulesTxn,
+        frame: &'a Resolving,
+        task: Option<&'a kir::Task>,
+    ) -> Result<Self, String> {
+        let entry = txn.entry(frame.stack_id)?;
+        Ok(Self {
+            source: entry.source,
+            entry: Some(entry),
+            frame: Some(frame),
+            task,
+            ..Self::you(entry.controller)
+        })
+    }
+
+    /// The same description where "you" is `player`, who chooses.
+    pub(super) fn for_player(self, player: PlayerId) -> Self {
+        Self {
+            you: player,
+            ..self
         }
     }
 
@@ -84,91 +129,6 @@ impl<'a> Binder<'a> {
         })
     }
 
-    /// Whether `object` is what `reference` names here; `None` when the
-    /// candidate alone answers it.
-    fn names(
-        &self,
-        txn: &RulesTxn,
-        reference: &Ref,
-        object: ObjectId,
-    ) -> Result<Option<Tri>, String> {
-        Ok(Some(match reference {
-            Ref::Source => (self.source == Some(object)).into(),
-            // CR 301.5, 303.4: "enchanted creature".
-            Ref::AttachedTo => (self.host(txn)? == Some(object)).into(),
-            // CR 400.7e, 603.3d, 608.2b: the exact object the trigger's event
-            // named, even if it has moved again. With none known, neither
-            // "that" nor "other than that" is answered.
-            Ref::EventObject { role } => {
-                let named = (self.event())
-                    .map(|event| event.captured_objects_at_match(*role))
-                    .unwrap_or_default();
-                if named.is_empty() {
-                    Tri::Unknown
-                } else {
-                    named.contains(&object).into()
-                }
-            }
-            _ => return Ok(None),
-        }))
-    }
-
-    /// What an atom that reads the source, its event or the game's history
-    /// answers for `row`.
-    fn answer(&self, txn: &RulesTxn, row: &Object, atom: &Atom) -> Result<Option<Tri>, String> {
-        let is = |player: Option<PlayerId>, who| (player == Some(who)).into();
-        Ok(match atom {
-            Atom::History { query, cmp, value } => {
-                let observed = txn.read_history(
-                    query,
-                    history_query::HistoryContext {
-                        candidate: Some(row.id),
-                        source: self.source,
-                        ..history_query::HistoryContext::for_controller(self.you)
-                    },
-                )?;
-                Some(condition::compare(&observed, *cmp, value).into())
-            }
-            Atom::ControlledBy { player } => {
-                (self.player(txn, player)).map(|player| is(player, row.controller))
-            }
-            Atom::OwnedBy { player } => match self.player(txn, player) {
-                Some(player) => {
-                    let card = txn.state.rules.cards.get(&row.id.card);
-                    Some(card.map_or(Tri::No, |card| is(player, card.owner)))
-                }
-                None => None,
-            },
-            Atom::Is { object } => self.names(txn, object, row.id)?,
-            Atom::IsNot { object } => self.names(txn, object, row.id)?.map(Tri::negate),
-            atom => match atom.relation() {
-                Some((how, other)) => self.stands(txn, row, how, other)?,
-                None => None,
-            },
-        })
-    }
-
-    /// CR 301.5, 303.4, 509.1g-h: whether `row` stands so to what `other`
-    /// names here.
-    fn stands(
-        &self,
-        txn: &RulesTxn,
-        row: &Object,
-        how: Relation,
-        other: &Ref,
-    ) -> Result<Option<Tri>, String> {
-        let others = match other {
-            Ref::Source => Vec::from_iter(self.source),
-            Ref::AttachedTo => Vec::from_iter(self.host(txn)?),
-            Ref::EventObject { role } => (self.event())
-                .map(|event| event.captured_objects_at_match(*role))
-                .unwrap_or_default(),
-            _ => return Ok(None),
-        };
-        let stands = |other: &ObjectId| txn.is_related(row, how, *other);
-        Ok(Some(others.iter().any(stands).into()))
-    }
-
     /// CR 301.5, 303.4: what the source is attached to.
     fn host(&self, txn: &RulesTxn) -> Result<Option<ObjectId>, String> {
         Ok(match (self.entry, self.source) {
@@ -197,13 +157,10 @@ impl<'a> Binder<'a> {
         let Ok(row) = txn.current(object) else {
             return Ok(Tri::No);
         };
-        crate::query::matches_zone_pred_with(
-            &txn.object_facts(row),
-            self.you,
-            zone,
-            &kind.is,
-            &|atom| self.answer(txn, row, atom),
-        )
+        match self.bind(txn, &kind.is)? {
+            Resolved::Present(meaning) => meaning.found(txn, row, zone),
+            Resolved::Absent(_) => Ok(Tri::No),
+        }
     }
 
     /// CR 112.1, 113.1c, 605.3b: whether `entry` is a complete spell or ability
@@ -221,6 +178,10 @@ impl<'a> Binder<'a> {
         {
             return Ok(false);
         }
+        let is = match self.values(txn, is)? {
+            Resolved::Present(is) => is,
+            Resolved::Absent(_) => return Ok(false),
+        };
         let facts = if entry.kind.is_spell() && !is.is_empty() {
             Some((
                 txn.targeting_characteristics(entry)?,
@@ -235,7 +196,7 @@ impl<'a> Binder<'a> {
                 .map(|(spell, mana_value)| (&**spell, mana_value)),
             entry.controller,
             self.you,
-            is,
+            &is,
             &|atom| self.stack_answer(txn, entry, atom),
         )
         .map(Tri::is_yes)
@@ -319,6 +280,101 @@ impl<'a> Binder<'a> {
             _ => false,
         })
     }
+
+    /// CR 601.2b-c, 608.2b: a target bound read when the target is chosen and
+    /// again as the entry starts to resolve: X as announced (`None` before
+    /// it is), the triggering spell's recorded mana value, or the source's own
+    /// stat, as it is now or, once it has left, from its last known
+    /// characteristics (CR 113.7a). A source with no identity (a copy not yet
+    /// on the stack) reads those too. CR 107.2: an object with no power or
+    /// toughness has 0.
+    fn target_bound(
+        &self,
+        txn: &RulesTxn,
+        value: &Amount,
+    ) -> Result<Option<Resolved<Quantity>>, String> {
+        if let Some(fixed) = value.as_fixed() {
+            return Ok(Some(Resolved::Present(fixed.clone())));
+        }
+        // Nothing reads a number here.
+        let Some((x, printed)) = self.bound else {
+            return Ok(Some(Resolved::Absent(AbsentReason::NotPerformed)));
+        };
+        Ok(Some(Resolved::Present(match value {
+            value if value.is_announced_x() => match x {
+                XBound::Unannounced => return Ok(None),
+                XBound::Entry(None) => {
+                    return Ok(Some(Resolved::Absent(AbsentReason::NotPerformed)));
+                }
+                XBound::Entry(Some(x)) => x.clone(),
+            },
+            Amount::StatOf {
+                object: Ref::Source,
+                stat,
+            } => {
+                let current = (self.source).and_then(|id| txn.current_source_facts(id).ok());
+                let c = (current.as_ref()).map_or(printed, |facts| &facts.characteristics);
+                match stat {
+                    Stat::Power => c.power.clone().unwrap_or_default(),
+                    Stat::Toughness => c.toughness.clone().unwrap_or_default(),
+                    Stat::ManaValue => (self.source)
+                        .map_or_else(|| c.printed_mana_value(), |id| txn.mana_value_of(id, c)),
+                }
+            }
+            // CR 202.3e: its X counts even once the spell has left the stack.
+            Amount::StatOf {
+                object:
+                    Ref::EventObject {
+                        role: EventObjectRole::CastSpell,
+                    },
+                stat: Stat::ManaValue,
+            } => self
+                .entry
+                .ok_or("triggering spell outside its trigger")?
+                .kind
+                .cast_mana_value()?,
+            Amount::Sum { terms } => {
+                let mut total = Quantity::zero();
+                for term in terms {
+                    match self.target_bound(txn, term)? {
+                        Some(Resolved::Present(term)) => total.add(&term),
+                        other => return Ok(other),
+                    }
+                }
+                total
+            }
+            Amount::Difference {
+                minuend,
+                subtrahend,
+            } => match (
+                self.target_bound(txn, minuend)?,
+                self.target_bound(txn, subtrahend)?,
+            ) {
+                (Some(Resolved::Present(mut total)), Some(Resolved::Present(less))) => {
+                    total.subtract(&less);
+                    total
+                }
+                (Some(Resolved::Absent(reason)), _) | (_, Some(Resolved::Absent(reason))) => {
+                    return Ok(Some(Resolved::Absent(reason)));
+                }
+                _ => return Ok(None),
+            },
+            // CR 903.4f: read only as an activation's locked life cost.
+            Amount::CommanderIdentityColors { .. } => {
+                return Err("commander identity colors outside an activation's life cost".into());
+            }
+            // CR 113.7a, 122.1: as last known once the source has left.
+            Amount::CountersOn {
+                object: Ref::Source,
+                counter,
+            } => match self.entry {
+                Some(entry) => txn.source_facts(entry)?,
+                None => txn.current_source_facts(self.source.ok_or("a bound's missing source")?)?,
+            }
+            .counter_balance(counter.as_ref()),
+            value => txn.table_amount(self.you, value)?,
+        })))
+    }
 }
 
 impl RulesTxn {
@@ -338,10 +394,6 @@ impl RulesTxn {
         };
         let binder = Binder::targeting(by, pick);
         for kind in &spec.things {
-            let Some(kind) = measured(self, by, source, kind)? else {
-                continue;
-            };
-            let kind = &*kind;
             // CR 702.11b, 702.16b, 702.18a: read only of what fits.
             if binder.is_kind(self, object, kind)?.is_yes() {
                 return Ok(self.protected_from(object, source) == Ok(false)
@@ -377,13 +429,12 @@ impl RulesTxn {
         entry: &StackInstance,
         pick: Option<PlayerId>,
     ) -> Result<bool, String> {
-        let Some(source) = by.characteristics.as_deref() else {
+        if by.characteristics.is_none() {
             return Ok(false);
-        };
+        }
         let binder = Binder::targeting(by, pick);
         for kind in &spec.things {
             if let Place::Stack { holds } = &kind.place
-                && let Some(kind) = measured(self, by, source, kind)?
                 && binder.is_stack_object(self, entry, holds, &kind.is)?
             {
                 return Ok(true);
@@ -396,38 +447,6 @@ impl RulesTxn {
         (self.card_definition(object.card).ok())
             .map(|d| d.card_characteristics().printed_mana_value())
     }
-}
-
-/// A description with its computed numbers read; `None` when a number it
-/// needs does not exist, so nothing meets it.
-fn measured<'k>(
-    txn: &RulesTxn,
-    by: &Targeting<'_>,
-    source: &Characteristics,
-    kind: &'k TargetKind,
-) -> Result<Option<std::borrow::Cow<'k, TargetKind>>, String> {
-    let is = &kind.is;
-    if is.computed_bounds().next().is_none() && !is.reads_source_type() {
-        return Ok(Some(std::borrow::Cow::Borrowed(kind)));
-    }
-    let stats = BoundSource {
-        facts: source,
-        object: by.source,
-        entry: by.entry,
-        you: by.controller,
-    };
-    let chosen = (is.reads_source_type())
-        .then(|| linked_type(txn, by.source, by.entry))
-        .flatten();
-    let linked = is.with_source_choice(chosen.as_ref());
-    Ok(
-        match linked.measured(&mut |value| target_bound(txn, stats, by.x, value))? {
-            Resolved::Present(is) => {
-                Some(std::borrow::Cow::Owned(TargetKind { is, ..kind.clone() }))
-            }
-            Resolved::Absent(_) => None,
-        },
-    )
 }
 
 /// CR 113.7a, 607.2d, 608.2b: the creature type the source chose as it
@@ -445,112 +464,6 @@ fn linked_type(
     .ok()?
     .entry_selection?
     .chosen_type()
-}
-
-/// What a target bound is read from: the targeting source's characteristics
-/// (last known once it has left) and identity, and the stack entry once
-/// there is one.
-#[derive(Clone, Copy)]
-struct BoundSource<'a> {
-    facts: &'a Characteristics,
-    object: Option<ObjectId>,
-    entry: Option<&'a StackInstance>,
-    you: PlayerId,
-}
-
-/// CR 601.2b-c, 608.2b: a target bound read when the target is chosen and
-/// again as the entry starts to resolve: X as announced (`None` before
-/// it is), the triggering spell's recorded mana value, or the source's own
-/// stat, as it is now or, once it has left, from its last known
-/// characteristics (CR 113.7a). A source with no identity (a copy not yet
-/// on the stack) reads those too. CR 107.2: an object with no power or
-/// toughness has 0.
-fn target_bound(
-    txn: &RulesTxn,
-    source: BoundSource<'_>,
-    x: XBound<'_>,
-    value: &Amount,
-) -> Result<Option<Resolved<Quantity>>, String> {
-    if let Some(fixed) = value.as_fixed() {
-        return Ok(Some(Resolved::Present(fixed.clone())));
-    }
-    Ok(Some(Resolved::Present(match value {
-        value if value.is_announced_x() => match x {
-            XBound::Unannounced => return Ok(None),
-            XBound::Entry(None) => return Ok(Some(Resolved::Absent(AbsentReason::NotPerformed))),
-            XBound::Entry(Some(x)) => x.clone(),
-        },
-        Amount::StatOf {
-            object: Ref::Source,
-            stat,
-        } => {
-            let current = source
-                .object
-                .and_then(|id| txn.current_source_facts(id).ok());
-            let c = current
-                .as_ref()
-                .map_or(source.facts, |facts| &facts.characteristics);
-            match stat {
-                Stat::Power => c.power.clone().unwrap_or_default(),
-                Stat::Toughness => c.toughness.clone().unwrap_or_default(),
-                Stat::ManaValue => source
-                    .object
-                    .map_or_else(|| c.printed_mana_value(), |id| txn.mana_value_of(id, c)),
-            }
-        }
-        // CR 202.3e: its X counts even once the spell has left the stack.
-        Amount::StatOf {
-            object:
-                Ref::EventObject {
-                    role: EventObjectRole::CastSpell,
-                },
-            stat: Stat::ManaValue,
-        } => source
-            .entry
-            .ok_or("triggering spell outside its trigger")?
-            .kind
-            .cast_mana_value()?,
-        Amount::Sum { terms } => {
-            let mut total = Quantity::zero();
-            for term in terms {
-                match target_bound(txn, source, x, term)? {
-                    Some(Resolved::Present(term)) => total.add(&term),
-                    other => return Ok(other),
-                }
-            }
-            total
-        }
-        Amount::Difference {
-            minuend,
-            subtrahend,
-        } => match (
-            target_bound(txn, source, x, minuend)?,
-            target_bound(txn, source, x, subtrahend)?,
-        ) {
-            (Some(Resolved::Present(mut total)), Some(Resolved::Present(less))) => {
-                total.subtract(&less);
-                total
-            }
-            (Some(Resolved::Absent(reason)), _) | (_, Some(Resolved::Absent(reason))) => {
-                return Ok(Some(Resolved::Absent(reason)));
-            }
-            _ => return Ok(None),
-        },
-        // CR 903.4f: read only as an activation's locked life cost.
-        Amount::CommanderIdentityColors { .. } => {
-            return Err("commander identity colors outside an activation's life cost".into());
-        }
-        // CR 113.7a, 122.1: as last known once the source has left.
-        Amount::CountersOn {
-            object: Ref::Source,
-            counter,
-        } => match source.entry {
-            Some(entry) => txn.source_facts(entry)?,
-            None => txn.current_source_facts(source.object.ok_or("a bound's missing source")?)?,
-        }
-        .counter_balance(counter.as_ref()),
-        value => txn.table_amount(source.you, value)?,
-    })))
 }
 
 /// CR 601.2c, 101.4: a per-player pick's place in turn order from

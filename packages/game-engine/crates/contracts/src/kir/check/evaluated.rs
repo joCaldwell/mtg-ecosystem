@@ -55,7 +55,7 @@ impl Walk<'_, '_> {
                     _,
                 )) = greatest.greatest_stat() =>
             {
-                self.audited_relative_filter(filter)
+                self.reads(&ZoneExpr::Battlefield, filter)
             }
             Amount::CountersOn {
                 object:
@@ -110,7 +110,7 @@ impl Walk<'_, '_> {
                         filter,
                     },
                 characteristic: DistinctCharacteristic::Color,
-            } => self.audited_relative_filter(filter),
+            } => self.reads(&ZoneExpr::Battlefield, filter),
             // CR 607.2a, 607.3: the total over the linked exiled cards.
             Amount::Total {
                 set: SetExpr::LinkedExile { .. },
@@ -150,69 +150,20 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// CR 608.2b,h: one permanent target for an action, or the bound
-    /// attacker for a count. Only that count can exclude the same occurrence.
-    pub(super) fn comparison_terms<'p>(
-        &self,
-        filter: &'p Pred,
-        count: bool,
-    ) -> Result<std::borrow::Cow<'p, Pred>, KirError> {
-        let mut terms = std::borrow::Cow::Borrowed(filter);
-        let mut relations = filter
-            .0
-            .iter()
-            .filter(|a| matches!(a, Atom::SharesValue { .. }));
-        let Some(relation) = relations.next() else {
-            return Ok(terms);
-        };
-        let Atom::SharesValue {
-            set: SetExpr::One { object },
-            ..
-        } = relation
-        else {
-            return unaudited("shared characteristic operand");
-        };
-        if relations.next().is_some() {
-            return unaudited("multiple shared characteristics");
-        }
-        match object {
-            Ref::Target { slot, .. } if !count && self.permanent_target(*slot)? => {}
-            Ref::EventObject {
-                role: EventObjectRole::Attacked,
-            } if count
-                && self
-                    .env
-                    .event
-                    .is_some_and(|e| matches!(e, EventPattern::Attacks { .. })) =>
-            {
-                if let Some(at) = terms
-                    .0
-                    .iter()
-                    .position(|a| matches!(a, Atom::IsNot { object: other } if other == object))
-                {
-                    terms.to_mut().0.remove(at);
-                }
-            }
-            _ => return unaudited("shared characteristic reference"),
-        }
-        terms.to_mut().0.retain(|a| a != relation);
-        Ok(terms)
-    }
-
     /// CR 608.2h, 109.5: a counted battlefield set relative to one denoted
     /// player, the controller's graveyard or hand size, or an audited set.
     fn audit_counted_set(&self, set: &SetExpr) -> Result<(), KirError> {
         match set {
             SetExpr::Matching {
-                zone: ZoneExpr::Battlefield,
+                zone: zone @ ZoneExpr::Battlefield,
                 filter,
-            } => self.audited_relative_filter(self.comparison_terms(filter, true)?.as_ref()),
+            } => self.reads(zone, filter),
             SetExpr::Matching {
                 zone: ZoneExpr::Graveyard { of },
                 filter,
             } if Self::evaluated_singleton(of) => {
                 self.audit_evaluated_player(of)?;
-                Self::audited_filter(&ZoneExpr::Graveyards, filter)
+                self.reads(&ZoneExpr::Graveyards, filter)
             }
             SetExpr::Matching {
                 zone: ZoneExpr::Hand { of },
@@ -222,27 +173,6 @@ impl Walk<'_, '_> {
             }
             _ => self.audit_verb_count(set),
         }
-    }
-
-    /// The battlefield atoms the evaluator reads, where a controller may be
-    /// any singleton player expression it can denote.
-    pub(super) fn audited_relative_filter(&self, filter: &Pred) -> Result<(), KirError> {
-        let mut rest = Vec::new();
-        for atom in &filter.0 {
-            match atom {
-                Atom::IsNot {
-                    object: Ref::Source,
-                } => {}
-                atom => rest.push(atom.clone()),
-            }
-        }
-        Self::audit_set_filter(
-            &ZoneExpr::Battlefield,
-            &Pred(rest),
-            true,
-            &self.bound,
-            Controllers::Evaluated,
-        )
     }
 
     /// A player expression that denotes at most one player when read.

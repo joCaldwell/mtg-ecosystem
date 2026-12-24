@@ -3,7 +3,7 @@
 use super::super::{KirError, RefKind, Tiers, Walk, unaudited, union_shape};
 use crate::kir::{
     Atom, Context, Destination, EntryFace, EventObjectRole, EventPattern, FaceDownEntry, Past,
-    PlayerExpr, Pred, Ref, SetExpr, ZoneExpr,
+    PlayerExpr, Ref, SetExpr, ZoneExpr,
 };
 use crate::{FunctioningZone, TargetRoute, TargetSpec};
 
@@ -124,8 +124,7 @@ impl Walk<'_, '_> {
                             .iter()
                             .any(|a| matches!(a, Atom::SharesValue { .. }))
                     {
-                        let rest = self.comparison_terms(filter, false)?;
-                        self.audited_relative_filter(&self.without_source_exclusion(&rest)?)?;
+                        self.reads(&ZoneExpr::Battlefield, filter)?;
                         return Ok(Tiers::EXECUTES);
                     }
                     self.audit_move(part, to)
@@ -510,7 +509,8 @@ impl Walk<'_, '_> {
                 || self.supplies_event_player(of)
                 || self.target_relation_player(of)? =>
             {
-                Self::graveyard_card_filter(filter).map(|()| Tiers::EXECUTES)
+                self.reads(&ZoneExpr::Graveyards, filter)
+                    .map(|()| Tiers::EXECUTES)
             }
             (
                 SetExpr::Matching {
@@ -518,7 +518,9 @@ impl Walk<'_, '_> {
                     filter,
                 },
                 Destination::OwnerHand,
-            ) if of.is_you() => Self::graveyard_card_filter(filter).map(|()| Tiers::EXECUTES),
+            ) if of.is_you() => self
+                .reads(&ZoneExpr::Graveyards, filter)
+                .map(|()| Tiers::EXECUTES),
             // CR 110.2a, 608.2f: your graveyard's matching cards, or every
             // graveyard's, enter under your control in one event.
             (
@@ -530,7 +532,8 @@ impl Walk<'_, '_> {
             ) if *controller == PlayerExpr::you(self.env.context)
                 && !matches!(zone, ZoneExpr::Graveyard { of } if !of.is_you()) =>
             {
-                Self::graveyard_card_filter(filter).map(|()| Tiers::EXECUTES)
+                self.reads(&ZoneExpr::Graveyards, filter)
+                    .map(|()| Tiers::EXECUTES)
             }
             // CR 400.3, 400.7: exile or return every matching permanent.
             (
@@ -540,7 +543,7 @@ impl Walk<'_, '_> {
                 },
                 Destination::Exile { .. } | Destination::OwnerHand,
             ) => self
-                .resolving_board_filter(&self.without_relations(filter), true, &self.bound)
+                .reads(&ZoneExpr::Battlefield, filter)
                 .map(|()| Tiers::EXECUTES),
             // CR 400.3, 608.2f: all matching cards return together.
             (
@@ -549,7 +552,9 @@ impl Walk<'_, '_> {
                     filter,
                 },
                 Destination::OwnerHand,
-            ) => Self::graveyard_card_filter(filter).map(|()| Tiers::EXECUTES),
+            ) => self
+                .reads(&ZoneExpr::Graveyards, filter)
+                .map(|()| Tiers::EXECUTES),
             // CR 406.2, 608.2f: every graveyard card, or every one an
             // opponent owns, goes to exile in one event.
             (
@@ -558,13 +563,9 @@ impl Walk<'_, '_> {
                     filter,
                 },
                 Destination::Exile { .. },
-            ) => {
-                let rest = filter.0.iter().filter(|atom| {
-                    !matches!(atom, Atom::OwnedBy { player } if player.is_opponents_of_you())
-                });
-                Self::graveyard_card_filter(&Pred(rest.cloned().collect()))
-                    .map(|()| Tiers::EXECUTES)
-            }
+            ) => self
+                .reads(&ZoneExpr::Graveyards, filter)
+                .map(|()| Tiers::EXECUTES),
             // CR 400.3, 400.7, 608.2c-d: the objects an enclosing object
             // choice named (its domain was audited as a current public
             // set) to exile or their owners' hands; a chosen object that

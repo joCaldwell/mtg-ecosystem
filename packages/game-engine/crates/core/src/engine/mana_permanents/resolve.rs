@@ -332,11 +332,7 @@ fn read_immediate_mana_count(
                 ManaCountSource::Settled(receipt) => Some(receipt.source.object),
                 ManaCountSource::Live(source) => source,
             };
-            let other = mtg_contracts::kir::Atom::IsNot {
-                object: Ref::Source,
-            };
-            let mut rest = filter.clone();
-            rest.0.retain(|atom| *atom != other);
+            let rest = filter.others();
             let excluded = if rest.0.len() < filter.0.len() {
                 Some(source.ok_or("\"other\" mana requires its source")?)
             } else {

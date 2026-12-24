@@ -417,7 +417,7 @@ impl Walk<'_, '_> {
                     _,
                 )) = greatest.greatest_stat() =>
             {
-                Self::audited_filter(zone, filter)
+                self.reads(zone, filter)
             }
             Amount::Devotion { player, colors }
                 if player.is_you() && !colors.is_empty() && !colors.contains(&Color::C) =>
