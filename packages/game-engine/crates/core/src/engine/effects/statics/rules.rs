@@ -366,11 +366,10 @@ fn object_activation_ban(
         return Ok(resolved);
     }
     // CR 602.5: read as an activation begins, on the object's values then.
-    let facts = txn.derived_characteristics_with_sources(target.id, sources)?;
-    let keywords = txn.current_keywords_with_sources(target.id, sources)?;
+    let facts = txn.facts_now(target, sources)?;
     let mut ban = resolved;
     for (source, affects, abilities) in rules {
-        if txn.action_scope_matches(affects, source, target, &facts, &keywords, None)? {
+        if txn.action_scope_matches(affects, source, &facts, None)? {
             ban = ban.max(Some(abilities));
         }
     }

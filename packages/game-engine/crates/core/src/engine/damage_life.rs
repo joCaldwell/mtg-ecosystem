@@ -171,14 +171,14 @@ fn retain_damage_control_facts(txn: &mut RulesTxn, fact: &ObjectBefore) {
 }
 fn object_before(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, String> {
     let o = txn.current(object)?;
+    let attack = (txn.state.rules.combat.iter()).find(|row| row.attacker == object);
     Ok(ObjectBefore {
-        attacked: txn
-            .state
-            .rules
-            .combat
-            .iter()
-            .find(|row| row.attacker == object)
-            .and_then(Attacker::destination),
+        combat: CombatBefore {
+            attacked: attack.map(Attacker::attacked),
+            unblocked: txn.unblocked_attacker(|attacker| attacker == object),
+            blocking: txn.state.rules.blocking_creatures.contains(&object),
+        },
+        attacked: attack.and_then(Attacker::destination),
         entry_selection: o.entry_selection.clone(),
         completion_costs: o.completion_costs.clone(),
         transforms: o.transforms,

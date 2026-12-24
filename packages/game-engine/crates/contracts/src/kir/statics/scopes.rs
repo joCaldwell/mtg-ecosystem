@@ -82,8 +82,12 @@ pub(super) fn declaration_scope_valid(
         && match scope {
             Scope::Source => kind == CardKind::Creature,
             // CR 508.1a, 509.1a: declarations already require a creature.
-            // A restriction can name a bare subtype such as "Survivors".
-            Scope::Matching { .. } => scope.filter().is_some_and(|f| f.creature_filter(true)),
+            // A restriction can name a bare subtype such as "Survivors", or
+            // the "enchanted permanent", creature or not.
+            Scope::Matching { .. } => {
+                scope.attachment().is_some_and(<[_]>::is_empty)
+                    || scope.filter().is_some_and(|f| f.creature_filter(true))
+            }
         }
 }
 
@@ -94,13 +98,28 @@ pub(super) fn host_bound(scope: &Scope, d: &crate::Definition) -> bool {
     scope.attachment().is_none() || d.attaches()
 }
 
-pub(super) fn scope_valid(scope: &Scope, d: &crate::Definition, layer: Layer) -> bool {
+/// CR 613.6: whether `scope` can be told at `moment`, for a card whose own
+/// entry choice it may name (CR 607.2d).
+pub(super) fn scope_told(scope: &Scope, d: &crate::Definition, moment: Moment) -> bool {
+    scope_answered(
+        scope,
+        d,
+        Site {
+            chooser: Some(d),
+            ..Site::permanents(moment)
+        },
+    )
+}
+
+pub(super) fn scope_answered(scope: &Scope, d: &crate::Definition, site: Site<'_>) -> bool {
+    let site = match scope {
+        Scope::Matching { zone, .. } => site.within(zone),
+        Scope::Source => site,
+    };
     host_bound(scope, d)
-        && scope.filter().is_none_or(|p| {
-            player_scope(p, d, |p| {
-                layered_predicate(p, layer, Some(d)) || layer == Layer::Type && layer4_scope(p)
-            })
-        })
+        && scope
+            .filter()
+            .is_none_or(|p| player_scope(p, d, |p| site.answers(p)))
 }
 
 /// CR 303.4m: an object-only Aura or Equipment cannot supply this player.

@@ -693,6 +693,8 @@ fn layer4_application(
     state: &Layer4<'_>,
 ) -> Result<Application, String> {
     let facts = |target: ObjectId| txn.layer4_facts(state, target);
+    let at = effects::ReadAt::InLayer4(state);
+    let told = |target| txn.facts_at(at, target, mtg_contracts::kir::Needs::default(), None);
     let recipients = match &effect.kind {
         // CR 611.2c: fixed as the effect began.
         EffKind::Resolved { targets } => targets.clone(),
@@ -704,13 +706,7 @@ fn layer4_application(
             affects: Scope::Matching { filter, zone, .. },
             ..
         } => in_zone(txn, state, zone, |target| {
-            txn.static_predicate(
-                filter,
-                effects::Holder::resolved(*owner),
-                target,
-                &*facts(target.id)?,
-                target.controller,
-            )
+            txn.static_predicate(filter, effects::Holder::resolved(*owner), &told(target)?)
         })?,
         EffKind::Emblem { .. } => return Err("emblem static outside its admitted form".into()),
         EffKind::Static { source, .. }
@@ -721,13 +717,7 @@ fn layer4_application(
         EffKind::Static {
             source, condition, ..
         } if let Some(condition) = condition
-            && !txn.evaluate_condition(
-                &CondCtx::Static {
-                    source,
-                    types: Some(state),
-                },
-                condition,
-            )? =>
+            && !txn.evaluate_condition(&CondCtx::Static { source, at }, condition)? =>
         {
             return Ok(vec![]);
         }
@@ -744,8 +734,7 @@ fn layer4_application(
                 .and_then(|t| txn.current(t).ok())
                 .filter(|t| t.present_on_battlefield())
                 .map(|target| {
-                    let facts = facts(target.id)?;
-                    let matches = txn.attachment_matches(rest, source, target, &facts)?;
+                    let matches = txn.attachment_matches(rest, source, &told(target)?)?;
                     Ok::<_, String>(matches.then_some(target.id))
                 })
                 .transpose()?
@@ -753,13 +742,7 @@ fn layer4_application(
                 .into_iter()
                 .collect(),
             Scope::Matching { zone, .. } => in_zone(txn, state, zone, |target| {
-                txn.static_matches(
-                    affects,
-                    source,
-                    target,
-                    &*facts(target.id)?,
-                    target.controller,
-                )
+                txn.static_matches(affects, source, &told(target)?)
             })?,
         },
     };
@@ -781,13 +764,13 @@ fn layer4_application(
 
 /// The objects `zone` reaches that `matches` takes, or the one object off
 /// the battlefield whose layer 4 is read.
-fn in_zone(
-    txn: &RulesTxn,
-    state: &Layer4<'_>,
-    zone: &ZoneExpr,
-    matches: impl Fn(&Object) -> Result<bool, String>,
+fn in_zone<'t>(
+    txn: &'t RulesTxn,
+    state: &'t Layer4<'_>,
+    zone: &'t ZoneExpr,
+    matches: impl Fn(&'t Object) -> Result<bool, String>,
 ) -> Result<Vec<ObjectId>, String> {
-    let candidates: Box<dyn Iterator<Item = &Object>> = match &state.off {
+    let candidates: Box<dyn Iterator<Item = &'t Object> + 't> = match &state.off {
         Some(off) => Box::new(std::iter::once(off)),
         None => Box::new(txn.state.rules.objects.values()),
     };

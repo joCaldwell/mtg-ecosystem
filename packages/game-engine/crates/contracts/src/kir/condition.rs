@@ -86,9 +86,9 @@ impl std::fmt::Debug for dyn ResolutionScope + '_ {
 /// Where a condition is read, with what that site binds.
 #[derive(Clone, Copy, Debug)]
 pub enum CondSite<'a> {
-    /// CR 604.1, 611.3a: a continuous effect's condition, read inside
-    /// layer application.
-    Static,
+    /// CR 604.1, 611.3a: a continuous effect's condition, read as its first
+    /// layer begins, or a cost change's, read as the cost is determined.
+    Static { moment: Moment },
     /// CR 604.1, 611.3a: a static rule's condition, read as the rule is
     /// applied: the current, fully layered game and turn history, with the
     /// static's controller as "you". `source` is true for a battlefield
@@ -179,6 +179,15 @@ struct Checker<'a> {
 }
 
 impl Checker<'_> {
+    /// What a static ability's condition can ask, with the players bound
+    /// around it.
+    fn static_site(&self, moment: Moment) -> Site<'_> {
+        Site {
+            players: &self.vars,
+            ..Site::permanents(moment)
+        }
+    }
+
     fn cond(&mut self, cond: &Cond, negated: bool) -> Result<(), KirError> {
         match cond {
             Cond::Not { condition } => self.cond(condition, true),
@@ -229,7 +238,7 @@ impl Checker<'_> {
             } if let CondSite::Trigger { pattern } = self.site => trigger_source(pattern),
             Cond::Exists { set } => {
                 match (self.site, predicates::attachment_condition(set, self.site)) {
-                    (CondSite::Static | CondSite::Rule { source: true }, Some(rest)) => {
+                    (CondSite::Static { .. } | CondSite::Rule { source: true }, Some(rest)) => {
                         self.set(&rest)
                     }
                     _ => self.set(set),
@@ -247,7 +256,7 @@ impl Checker<'_> {
                         "designation",
                     ),
                 },
-                CondSite::Static | CondSite::Rule { .. } => {
+                CondSite::Static { .. } | CondSite::Rule { .. } => {
                     require(super::statics::player_is_bound(players), "designation")
                 }
                 CondSite::Trigger { .. } => self.designation_players(players, negated),
@@ -323,7 +332,7 @@ impl Checker<'_> {
     ) -> Result<(), KirError> {
         if *player == PlayerExpr::active() {
             return match self.site {
-                CondSite::Static | CondSite::Rule { .. } => {
+                CondSite::Static { .. } | CondSite::Rule { .. } => {
                     require(super::statics::player_is_bound(players), "active_player")
                 }
                 CondSite::Resolution { scope } => scope.membership(player, players, negated),
@@ -414,7 +423,7 @@ impl Checker<'_> {
         let source = match self.site {
             CondSite::Activation { source } | CondSite::Rule { source } => source,
             CondSite::SpellAnnouncement => false,
-            CondSite::Resolution { .. } | CondSite::Static
+            CondSite::Resolution { .. } | CondSite::Static { .. }
                 if matches!(measure, Measure::LifeAboveStarting {}) =>
             {
                 false

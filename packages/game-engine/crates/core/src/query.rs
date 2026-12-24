@@ -82,7 +82,9 @@ impl From<bool> for Tri {
 
 /// CR 506.2, 508.1b, 508.4: whom an attacking creature attacks, from its
 /// combat record (declared or put onto the battlefield attacking).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[mtg_de::via_value]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Attacked {
     Player(PlayerId),
     Planeswalker(PlayerId),

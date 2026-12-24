@@ -493,7 +493,11 @@ pub(super) fn ability_rows<'a>(
         let timestamp = o.keyword_timestamp.ok_or("missing holder timestamp")?;
         let own = (timestamp, 0, txn.source_rank(source), Some(source), true);
         for (place, ability) in held {
-            if txn.condition_holds(o, Some(&ability.condition))? {
+            if txn.condition_holds(
+                o,
+                Some(&ability.condition),
+                crate::engine::effects::ReadAt::Below(Layer::Ability),
+            )? {
                 rows.push((place.max(own), AbilityRow::Grant(&ability.keywords)));
             }
         }

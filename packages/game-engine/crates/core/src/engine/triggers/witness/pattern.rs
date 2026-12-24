@@ -491,10 +491,10 @@ pub(super) fn additional_triggers<'a>(
         }
         single => vec![single],
     };
-    let facts = after.color_layer(object.id)?;
+    let facts = after.facts_now(object, None)?;
     let mut extra = 0u32;
     for &(source, affects, cause, count) in statics.iter() {
-        if !after.static_matches(affects, source, object, &facts, object.controller)? {
+        if !after.static_matches(affects, source, &facts)? {
             continue;
         }
         let observer = Observer {

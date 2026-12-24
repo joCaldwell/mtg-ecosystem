@@ -82,19 +82,6 @@ impl RulesTxn {
         characteristic_amount(self, source, amount, recipient)
     }
 
-    /// The objects a characteristic-defining count reads, with their
-    /// layer 1-5 characteristics. Tokens cease to exist in graveyards
-    /// (CR 111.7); phased-out permanents are treated as though they don't
-    /// exist (CR 702.26b).
-    #[inline]
-    pub(in crate::engine) fn characteristic_set(
-        &self,
-        source: &Object,
-        set: &SetExpr,
-    ) -> Result<Vec<(ObjectId, Characteristics)>, String> {
-        characteristic_set(self, source, set)
-    }
-
     #[cfg(feature = "testkit")]
     #[inline]
     pub(crate) fn derived_characteristics(
@@ -329,7 +316,7 @@ fn proposal_characteristics<'a>(
             .zone()
             .is_some_and(|zone| crate::engine::layers::types::zone_reaches(zone, &spell))
             || !changes.iter().any(|c| c.layer() == Layer::Color)
-            || !txn.static_matches(affects, source, &spell, &facts, spell.controller)?
+            || !txn.static_matches(affects, source, &Facts::draft(&spell, &facts, Layer::Type))?
             || !txn.static_exists(source, key, Some(Layer::Color), &[], setters)?
         {
             continue;
@@ -485,7 +472,7 @@ fn characteristic_amount(
             history_query::HistoryContext::for_controller(source.controller),
         )?,
         Amount::Count { set } => {
-            let count = txn.characteristic_set(source, set)?.len();
+            let count = txn.static_members(source, set, LAYER_7, &[])?.len();
             Quantity::from(i64::try_from(count).map_err(|_| "CDA count exceeds object limit")?)
         }
         Amount::Times { factor, of } => {
@@ -504,10 +491,12 @@ fn characteristic_amount(
         greatest @ Amount::Greatest { .. }
             if let Some((set, mtg_contracts::kir::Stat::ManaValue)) = greatest.greatest_stat() =>
         {
-            txn.characteristic_set(source, set)?
-                .into_iter()
-                .map(|(_, c)| c.printed_mana_value())
-                .fold(Quantity::zero(), Quantity::max)
+            let mut greatest = Quantity::zero();
+            for member in txn.static_members(source, set, LAYER_7, &[])? {
+                let c = txn.structural_characteristics(member.id)?;
+                greatest = greatest.max(c.printed_mana_value());
+            }
+            greatest
         }
         // CR 607.2a, 611.3a, 613.4c: the cards the source's linked ability
         // exiled, read each time. A card's own stats come from its defining
@@ -534,9 +523,10 @@ fn characteristic_amount(
         Amount::Distinct {
             set,
             characteristic,
-        } => distinct_values(
+        } => txn.distinct_among(
+            &txn.static_members(source, set, LAYER_7, &[])?,
             *characteristic,
-            txn.characteristic_set(source, set)?.iter().map(|(_, c)| c),
+            LAYER_7,
         )?,
         // CR 903.4f: read only as an activation's locked life cost.
         Amount::CommanderIdentityColors { .. } => {
@@ -593,44 +583,9 @@ pub(crate) fn distinct_values<'a>(
     Ok(Quantity::from((seen.len() + card_types) as i64))
 }
 
-fn characteristic_set(
-    txn: &RulesTxn,
-    source: &Object,
-    set: &SetExpr,
-) -> Result<Vec<(ObjectId, Characteristics)>, String> {
-    let SetExpr::Matching { zone, filter } = set else {
-        return Err("characteristic-defining set has no evaluation".into());
-    };
-    let mut members = Vec::new();
-    for target in txn.objects_for_static_counts() {
-        let present = match (zone, target.zone) {
-            (ZoneExpr::Battlefield, _) => target.present_on_battlefield(),
-            (ZoneExpr::Graveyards, Zone::Graveyard { .. }) => true,
-            (ZoneExpr::Graveyard { of }, Zone::Graveyard { owner })
-            | (ZoneExpr::Hand { of }, Zone::Hand { owner }) => {
-                txn.static_player(of, source.controller, owner)
-            }
-            _ => false,
-        };
-        if !present
-            || (target.zone != Zone::Battlefield
-                && txn.state.rules.tokens.contains_key(&target.id.card))
-        {
-            continue;
-        }
-        let characteristics = txn.color_layer(target.id)?;
-        if txn.static_predicate(
-            filter,
-            Holder::of(source),
-            target,
-            &characteristics,
-            target.controller,
-        )? {
-            members.push((target.id, characteristics.into_owned()));
-        }
-    }
-    Ok(members)
-}
+/// CR 604.3, 613.4: a defining ability and a change to power or toughness
+/// count as layer 7 begins.
+const LAYER_7: ReadAt = ReadAt::Below(Layer::PowerToughnessSet);
 
 #[cfg(feature = "testkit")]
 fn derived_characteristics(txn: &RulesTxn, object: ObjectId) -> Result<Characteristics, String> {

@@ -170,10 +170,13 @@ pub fn check(g: &Game, expected: &str) {
 /// Run a full witness scenario: `setup`, `exec`, `check`, and `checked_recoverable`.
 #[track_caller]
 pub fn run(cards: &[&str], board: &str, script: &str, expected: &str) -> Game {
+    let unsupplied = mtg_core::unsupplied_facts;
+    let before = unsupplied();
     let mut g = setup(cards, board);
     exec(&mut g, script);
     check(&g, expected);
     g.checked_recoverable();
+    assert_eq!(unsupplied(), before, "a card asked a fact its reader lacks");
     g
 }
 

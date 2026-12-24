@@ -33,6 +33,8 @@ pub mod testkit;
 // re-exports them (see testkit.rs).
 pub use engine::decision_context::refusal_reason;
 pub use engine::history_query::{HistoryFact, HistoryId, HistoryRecord};
+/// How often a description was asked a fact its reader lacks (CR 613).
+pub use engine::object_facts::unsupplied_facts;
 #[allow(unused_imports)]
 pub(crate) use engine::*;
 pub use engine::{

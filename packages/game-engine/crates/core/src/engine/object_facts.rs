@@ -4,6 +4,23 @@ use super::*;
 use crate::query::{ObjectFacts, Tri};
 use std::borrow::Cow;
 
+thread_local! {
+    static UNSUPPLIED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// CR 613: a description asked a fact its reader doesn't have. The card check
+/// should have refused it; the game goes on, and the answer is no.
+pub(in crate::engine) fn unsupplied<T>(answer: T) -> T {
+    UNSUPPLIED.with(|count| count.set(count.get() + 1));
+    answer
+}
+
+/// How often that happened on this thread. Tests and simulated games fail on
+/// more than none.
+pub fn unsupplied_facts() -> u64 {
+    UNSUPPLIED.with(std::cell::Cell::get)
+}
+
 pub struct DerivedObject<'a> {
     game: &'a RulesTxn,
     object: &'a Object,
@@ -102,6 +119,9 @@ impl DerivedObject<'_> {
 }
 
 impl ObjectFacts for DerivedObject<'_> {
+    fn unsupplied(&self) {
+        unsupplied(());
+    }
     /// CR 202.3e: a spell on the stack counts its own announced X.
     fn mana_value(&self) -> Option<Quantity> {
         let c = self.copiable()?;
@@ -326,30 +346,18 @@ impl ObjectFacts for BeforeFacts<'_> {
     fn player_is_live(&self, player: PlayerId) -> Tri {
         self.game.is_live(player).into()
     }
+    // CR 506.4, 608.2h: as it was then, whatever combat is like now.
     fn attacked(&self) -> Option<Option<crate::query::Attacked>> {
-        Some(
-            self.game
-                .state
-                .rules
-                .combat
-                .iter()
-                .find(|attack| same_incarnation(attack.attacker, self.fact.object))
-                .map(Attacker::attacked),
-        )
+        Some(self.fact.combat.attacked)
     }
     fn unblocked(&self) -> Tri {
-        self.game
-            .unblocked_attacker(|attacker| same_incarnation(attacker, self.fact.object))
-            .into()
+        self.fact.combat.unblocked.into()
     }
     fn blocking(&self) -> Tri {
-        self.game
-            .state
-            .rules
-            .blocking_creatures
-            .iter()
-            .any(|blocker| same_incarnation(*blocker, self.fact.object))
-            .into()
+        self.fact.combat.blocking.into()
+    }
+    fn unsupplied(&self) {
+        unsupplied(());
     }
     fn counters(&self, kind: Option<&mtg_contracts::kir::CounterKind>) -> Option<Quantity> {
         Some(self.fact.counter_balance(kind))

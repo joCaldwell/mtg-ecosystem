@@ -1,7 +1,7 @@
 //! Object satisfaction (`Satisfies`) and derived-facts, card, and permanent predicate admission.
 use crate::kir::{
-    Amount, Atom, Cmp, CounterKind, EventObjectRole, EventPattern, KirError, ObjectDesignation,
-    PlayerExpr, Pred, Ref, SetExpr, Stat, ZoneExpr,
+    Amount, Atom, Cmp, CounterKind, EventObjectRole, EventPattern, KirError, PlayerExpr, Pred, Ref,
+    SetExpr, Stat, ZoneExpr,
 };
 use crate::{KeywordAbility, Quantity};
 
@@ -13,7 +13,7 @@ impl Checker<'_> {
         require(!filter.0.is_empty(), "satisfies")?;
         match (self.site, object) {
             // CR 717.2a: the bar and its grant read only the source's level.
-            (CondSite::Static | CondSite::Activation { source: true }, Ref::Source)
+            (CondSite::Static { .. } | CondSite::Activation { source: true }, Ref::Source)
                 if matches!(
                     filter.0.as_slice(),
                     [Atom::ClassLevel {
@@ -24,20 +24,11 @@ impl Checker<'_> {
             {
                 Ok(false)
             }
-            // CR 701.37b, 110.5: a persistent marker or the tap status,
-            // independent of continuous layers.
-            (CondSite::Static, Ref::Source)
-                if filter.0.iter().all(|atom| {
-                    matches!(
-                        atom,
-                        Atom::Designated {
-                            designation: ObjectDesignation::Monstrous
-                        } | Atom::Tapped
-                            | Atom::Untapped
-                    )
-                }) =>
-            {
-                Ok(false)
+            // CR 604.1, 611.3a: the source itself, or what it is attached to
+            // (CR 301.5, 303.4), which it may not be.
+            (CondSite::Static { moment }, Ref::Source | Ref::AttachedTo) => {
+                require(self.static_site(moment).answers(filter), "static_filter")?;
+                Ok(*object == Ref::AttachedTo)
             }
             // CR 506.4, 110.5, 208.1: the source's own facts. At a trigger's
             // match the source may have left the battlefield.

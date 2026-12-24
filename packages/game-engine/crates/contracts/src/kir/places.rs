@@ -162,11 +162,29 @@ impl FoundOn {
         ..Self::ALL
     };
     /// Status, combat, counters and attachments (CR 110.5, 506.4).
-    const PERMANENT: Self = Self {
+    pub(in crate::kir) const PERMANENT: Self = Self {
         card: false,
         spell: false,
         ..Self::CHARACTERISTIC
     };
+    pub(in crate::kir) const SPELL: Self = Self {
+        spell: true,
+        ..Self::NOWHERE
+    };
+
+    pub(in crate::kir) fn or(self, other: Self) -> Self {
+        Self {
+            permanent: self.permanent || other.permanent,
+            card: self.card || other.card,
+            spell: self.spell || other.spell,
+            ability: self.ability || other.ability,
+        }
+    }
+
+    /// Whether the fact exists wherever `place` says the object may be.
+    pub(in crate::kir) fn covers(self, place: Self) -> bool {
+        self.or(place) == self
+    }
 }
 
 impl Atom {

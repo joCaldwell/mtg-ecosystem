@@ -11,6 +11,8 @@ use mtg_contracts::{Characteristics, Color, KeywordAbility, Quantity};
 /// The facts one object exposes to the predicates below. `None` and
 /// [`Tri::Unknown`] mean the reader does not know the fact.
 pub trait ObjectFacts {
+    /// Told each time a fact below is asked that this reader never has.
+    fn unsupplied(&self) {}
     fn zone(&self) -> Zone {
         Zone::Battlefield
     }
@@ -20,6 +22,7 @@ pub trait ObjectFacts {
     /// CR 903.3: the player whose deck designated this card as its commander.
     /// `None` means unknown; `Some(None)` means not a commander.
     fn commander_owner(&self) -> Option<Option<PlayerId>> {
+        self.unsupplied();
         None
     }
     fn controller(&self) -> PlayerId {
@@ -29,40 +32,51 @@ pub trait ObjectFacts {
         false
     }
     fn level_matches(&self, _cmp: Cmp, _level: u8) -> Tri {
+        self.unsupplied();
         Tri::Unknown
     }
     fn designated(&self, _designation: ObjectDesignation) -> Tri {
+        self.unsupplied();
         Tri::Unknown
     }
     fn face_down(&self) -> Tri {
+        self.unsupplied();
         Tri::Unknown
     }
     fn tapped(&self) -> Tri {
+        self.unsupplied();
         Tri::Unknown
     }
     fn is_token(&self) -> Tri {
+        self.unsupplied();
         Tri::Unknown
     }
     /// Card types of the object's copiable values (CR 707.2).
     fn copiable(&self) -> Option<Cow<'_, Characteristics>> {
+        self.unsupplied();
         None
     }
     /// Current card types, before color and power effects apply.
     fn structural(&self) -> Option<Cow<'_, Characteristics>> {
+        self.unsupplied();
         None
     }
     /// Current card types and colors.
     fn current(&self) -> Option<Cow<'_, Characteristics>> {
+        self.unsupplied();
         None
     }
     /// Fully derived characteristics, including power and toughness.
     fn derived(&self) -> Option<Cow<'_, Characteristics>> {
+        self.unsupplied();
         None
     }
     fn has_keyword(&self, _keyword: KeywordAbility) -> Tri {
+        self.unsupplied();
         Tri::Unknown
     }
     fn controller_is_live(&self) -> Tri {
+        self.unsupplied();
         Tri::Unknown
     }
     /// CR 102.2–102.3, 800.4a: whether `player` is still in the game.
@@ -76,33 +90,40 @@ pub trait ObjectFacts {
     /// CR 506.4: whom the object attacks; `Some(None)` when it is not
     /// attacking, `None` when the reader does not know.
     fn attacked(&self) -> Option<Option<Attacked>> {
+        self.unsupplied();
         None
     }
     /// CR 506.4: a blocker stays a blocking creature after its attacker leaves.
     fn blocking(&self) -> Tri {
+        self.unsupplied();
         Tri::Unknown
     }
     /// CR 509.1h: an unblocked attacking creature. Only the rules core's
     /// live reader knows it.
     fn unblocked(&self) -> Tri {
+        self.unsupplied();
         Tri::Unknown
     }
     /// CR 122.1: known battlefield counter balances. None means hidden facts.
     fn counters(&self, _kind: Option<&CounterKind>) -> Option<Quantity> {
+        self.unsupplied();
         None
     }
     /// CR 301.5a: only the live battlefield reader knows the attachments.
     fn equipped(&self) -> Tri {
+        self.unsupplied();
         Tri::Unknown
     }
     /// CR 700.9: whether the permanent is modified. Only the rules core's
     /// live reader knows its attachments; views and last-known facts don't.
     fn modified(&self) -> Tri {
+        self.unsupplied();
         Tri::Unknown
     }
     /// CR 201.2: the object's names; empty when it has none (CR 708.2a).
     /// None means this reader cannot see them.
     fn names(&self) -> Option<Vec<&str>> {
+        self.unsupplied();
         None
     }
     /// CR 202.3e: the mana value from the copiable values; None when
@@ -114,19 +135,23 @@ pub trait ObjectFacts {
     /// CR 607.2d: the source's linked color choice (`None` = unknown,
     /// `Some(None)` = source chose no color).
     fn source_chosen_color(&self) -> Option<Option<Color>> {
+        self.unsupplied();
         None
     }
     /// CR 607.2d: the source's linked creature-type choice (`None` = unknown,
     /// `Some(None)` = source chose no creature type).
     fn source_chosen_creature_type(&self) -> Option<Option<CreatureType>> {
+        self.unsupplied();
         None
     }
     /// CR 201.5, 301.5, 303.4, 400.7: whether this object is `reference`.
     fn matches_identity(&self, _reference: &Ref) -> Tri {
+        self.unsupplied();
         Tri::Unknown
     }
     /// CR 301.5, 303.4b: whether this object is attached to `host`.
     fn attached_to_ref(&self, _host: &Ref) -> Tri {
+        self.unsupplied();
         Tri::Unknown
     }
 }

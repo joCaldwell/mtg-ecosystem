@@ -475,7 +475,7 @@ fn activation_cost_lock(
     let mut locked = Vec::new();
     let mut reduced_by_targets = reduced_by_targets;
     for change in changes {
-        if !txn.condition_holds(object, change.condition.as_ref())? {
+        if !txn.condition_holds(object, change.condition.as_ref(), effects::ReadAt::Now)? {
             continue;
         }
         // CR 601.2c, 602.2b: "if it targets [a permanent]" reads the

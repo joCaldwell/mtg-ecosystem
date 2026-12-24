@@ -551,7 +551,7 @@ pub(super) fn source_status(status: &ast::ConditionStatus) -> Option<Atom> {
     status_atom(status)
 }
 
-fn status_atom(status: &str) -> Option<Atom> {
+pub(crate) fn status_atom(status: &str) -> Option<Atom> {
     match status {
         "monstrous" => Some(Atom::Designated {
             designation: kir::ObjectDesignation::Monstrous,
@@ -563,6 +563,8 @@ fn status_atom(status: &str) -> Option<Atom> {
         "blocking" => Some(Atom::Blocking),
         "tapped" => Some(Atom::Tapped),
         "untapped" => Some(Atom::Untapped),
+        // CR 700.9.
+        "modified" => Some(Atom::Modified),
         _ => None,
     }
 }

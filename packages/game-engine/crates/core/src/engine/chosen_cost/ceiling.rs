@@ -3,9 +3,7 @@
 //! can't all be made together, never less than can.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::query::production::{
-    BoardReads, moves_no_counter, pred_reads_pt, set_reads_pt, tap_stable,
-};
+use crate::query::production::{BoardReads, moves_no_counter, set_reads_pt, tap_stable};
 use crate::query::{CharacteristicsFacts, PlayerView, Tri, matches_atom, player_in};
 use mana::{BoardProduction, board_interference};
 use mtg_contracts::CostTerm;
@@ -497,7 +495,7 @@ fn takes_any(
                 continue;
             }
             // CR 611.3a: power may move, and with it what the cost takes.
-            ObjectCost::Chosen(cost) if pred_reads_pt(&cost.filter) => return Some(true),
+            ObjectCost::Chosen(cost) if cost.filter.needs().stats => return Some(true),
             ObjectCost::Chosen(cost) => txn
                 .eligible_cost_objects(player, source, cost, costs.taps_source(), true)
                 .ok()?,
@@ -774,7 +772,7 @@ fn lowers_only(amount: &Amount, board: BoardReads) -> bool {
                     zone: ZoneExpr::Battlefield,
                     filter,
                 },
-        } => tap_stable(filter, board.counters_move) && !pred_reads_pt(filter),
+        } => tap_stable(filter, board.counters_move) && !filter.needs().stats,
         Amount::CountersOn {
             object: Ref::Source,
             ..

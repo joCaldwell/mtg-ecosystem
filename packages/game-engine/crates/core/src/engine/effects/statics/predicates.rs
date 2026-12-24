@@ -1,25 +1,189 @@
-//! Static-effect and declaration filter matching (`Holder`, `StaticObject`, `static_predicate`, and scope helpers).
-use mtg_contracts::kir::{Amount, Atom, Cmp, Pred, Ref, Scope};
+//! The one reader of descriptions in static abilities and the rules they make:
+//! what an object is at a moment ([`Facts`]), for whom it is asked
+//! ([`Holder`]), and the scopes built on both.
+use std::borrow::Cow;
+
+use mtg_contracts::kir::{Amount, Atom, Cmp, Layer, Needs, Pred, Ref, Scope};
 use mtg_contracts::{Characteristics, Color, KeywordAbility, Quantity};
 
-use crate::engine::object_facts;
+use crate::engine::events::{CombatBefore, ObjectBefore};
+use crate::engine::layers::types::Layer4;
+use crate::engine::object_facts::{self, unsupplied};
 use crate::engine::{
-    AttachmentHost, EntrySelection, ExilePermission, Object, ObjectId, PlayerId, RulesTxn, Zone,
+    AttachmentHost, CardId, EntrySelection, ExilePermission, Object, ObjectId, PlayerId, RulesTxn,
+    Zone,
 };
 
 use super::enters_apart;
 
+/// CR 613: when an object is read. The card check allows a description only
+/// what its moment has settled (`kir::Moment`).
+#[derive(Clone, Copy)]
+pub(in crate::engine) enum ReadAt<'a> {
+    /// CR 613.8: among the type changes, after those applied so far.
+    InLayer4(&'a Layer4<'a>),
+    /// Before a layer begins, with every earlier one done.
+    Below(Layer),
+    /// All layers done.
+    Now,
+}
+
+/// One object as it is at one moment. Only the constructors here say which
+/// moment that is, so a value can't be taken for a later one.
+pub(in crate::engine) struct Facts<'a> {
+    object: Cow<'a, Object>,
+    controller: PlayerId,
+    characteristics: Cow<'a, Characteristics>,
+    /// The last layer the values include.
+    settled: Layer,
+    keywords: Option<Cow<'a, [KeywordAbility]>>,
+    /// CR 506.4, 608.2h: its part in combat, when that is past.
+    combat: Option<&'a CombatBefore>,
+}
+
+impl<'a> Facts<'a> {
+    fn new(object: Cow<'a, Object>, characteristics: Cow<'a, Characteristics>) -> Self {
+        Self {
+            controller: object.controller,
+            object,
+            characteristics,
+            settled: Layer::Type,
+            keywords: None,
+            combat: None,
+        }
+    }
+
+    /// CR 601.2f, 601.3e, 614.12: a spell being cast or a permanent about to
+    /// enter, with the values it would have through layer `settled`. Its
+    /// keywords aren't known.
+    pub(in crate::engine) fn draft(
+        object: &'a Object,
+        characteristics: &'a Characteristics,
+        settled: Layer,
+    ) -> Self {
+        Self {
+            settled,
+            ..Self::new(Cow::Borrowed(object), Cow::Borrowed(characteristics))
+        }
+    }
+
+    /// CR 603.10a, 608.2h: an object as it was just before an event, or as
+    /// it last existed.
+    pub(in crate::engine) fn was(before: &'a ObjectBefore) -> Self {
+        Self {
+            settled: Layer::PowerToughnessModify,
+            keywords: Some(Cow::Borrowed(&before.keywords)),
+            combat: Some(&before.combat),
+            ..Self::new(
+                Cow::Owned(before.restored_object()),
+                Cow::Borrowed(&before.characteristics),
+            )
+        }
+    }
+
+    /// The same values under another controller.
+    pub(in crate::engine) fn under(self, controller: PlayerId) -> Self {
+        Self { controller, ..self }
+    }
+
+    pub(in crate::engine) fn into_characteristics(self) -> Cow<'a, Characteristics> {
+        self.characteristics
+    }
+
+    fn through(&self, layer: Layer) -> Option<Cow<'_, Characteristics>> {
+        if self.settled < layer {
+            return unsupplied(None);
+        }
+        Some(Cow::Borrowed(self.characteristics.as_ref()))
+    }
+}
+
+fn facts_at<'a>(
+    txn: &'a RulesTxn,
+    at: ReadAt<'a>,
+    object: &'a Object,
+    needs: Needs,
+    sources: Option<&[CardId]>,
+) -> Result<Facts<'a>, String> {
+    let id = object.id;
+    let done = match at {
+        ReadAt::InLayer4(state) => {
+            return Ok(Facts::new(
+                Cow::Borrowed(object),
+                txn.layer4_facts(state, id)?,
+            ));
+        }
+        ReadAt::Below(layer) => layer,
+        ReadAt::Now => Layer::PowerToughnessModify,
+    };
+    let now = matches!(at, ReadAt::Now);
+    // CR 613.1: a value no later layer changes is read where it settles.
+    let reads = |layer| needs.waits_for(layer) && (now || done > layer);
+    let keywords = reads(Layer::Ability)
+        .then(|| txn.current_keywords_with_sources(id, sources))
+        .transpose()?
+        .map(Cow::Owned);
+    let (characteristics, settled) = if now && needs.waits_for(Layer::PowerToughnessSet) {
+        (
+            Cow::Owned(txn.derived_characteristics_with_sources(id, sources)?),
+            Layer::PowerToughnessModify,
+        )
+    } else if reads(Layer::Color) {
+        (txn.color_layer_with_sources(id, sources)?, Layer::Color)
+    } else {
+        (txn.structural_characteristics(id)?, Layer::Type)
+    };
+    Ok(Facts {
+        settled,
+        keywords,
+        ..Facts::new(Cow::Borrowed(object), characteristics)
+    })
+}
+
 impl RulesTxn {
+    /// `object` as it is at `at`, with the values `needs` asks for.
+    #[inline]
+    pub(in crate::engine) fn facts_at<'a>(
+        &'a self,
+        at: ReadAt<'a>,
+        object: &'a Object,
+        needs: Needs,
+        sources: Option<&[CardId]>,
+    ) -> Result<Facts<'a>, String> {
+        facts_at(self, at, object, needs, sources)
+    }
+
+    /// `object` as it is now, with every value.
+    #[inline]
+    pub(in crate::engine) fn facts_now<'a>(
+        &'a self,
+        object: &'a Object,
+        sources: Option<&[CardId]>,
+    ) -> Result<Facts<'a>, String> {
+        facts_at(self, ReadAt::Now, object, Needs::ALL, sources)
+    }
+
+    /// Whether `filter` describes `object` as it is at `at`.
+    #[inline]
+    pub(in crate::engine) fn described_at(
+        &self,
+        filter: &Pred,
+        holder: Holder,
+        object: &Object,
+        at: ReadAt<'_>,
+        sources: Option<&[CardId]>,
+    ) -> Result<bool, String> {
+        described_at(self, filter, holder, object, at, sources)
+    }
+
     #[inline]
     pub(in crate::engine) fn static_predicate(
         &self,
         filter: &Pred,
         holder: Holder,
-        target: &Object,
-        characteristics: &Characteristics,
-        controller: PlayerId,
+        facts: &Facts,
     ) -> Result<bool, String> {
-        static_predicate(self, filter, holder, target, characteristics, controller)
+        static_predicate(self, filter, holder, facts)
     }
 
     /// CR 509.1b, 613.11: a combat restriction's filter against the current
@@ -47,42 +211,17 @@ impl RulesTxn {
         holder_matches(self, filter, holder, target)
     }
 
-    /// CR 509.1b, 611.2c: a combat filter against `target`'s values and
-    /// keywords as they are now. "You" is `holder`'s player (CR 109.5).
-    #[inline]
-    pub(in crate::engine) fn declaration_predicate(
-        &self,
-        filter: &Pred,
-        holder: Holder,
-        target: &Object,
-        characteristics: &Characteristics,
-        keywords: &[KeywordAbility],
-    ) -> Result<bool, String> {
-        declaration_predicate(self, filter, holder, target, characteristics, keywords)
-    }
-
     /// CR 509.1b, 601.2f, 602.2b: whether a rule read at an action takes
-    /// `target` with these values and keywords. A spell passes no keywords;
-    /// the checker admits none in a spell scope.
+    /// the object `facts` describes.
     #[inline]
     pub(in crate::engine) fn action_scope_matches(
         &self,
         scope: &Scope,
         source: &Object,
-        target: &Object,
-        characteristics: &Characteristics,
-        keywords: &[KeywordAbility],
+        facts: &Facts,
         spell_x: Option<&Quantity>,
     ) -> Result<bool, String> {
-        action_scope_matches(
-            self,
-            scope,
-            source,
-            target,
-            characteristics,
-            keywords,
-            spell_x,
-        )
+        action_scope_matches(self, scope, source, facts, spell_x)
     }
 
     /// The objects a combat restriction affects, read like its filters.
@@ -101,11 +240,9 @@ impl RulesTxn {
         &self,
         scope: &Scope,
         source: &Object,
-        target: &Object,
-        characteristics: &Characteristics,
-        controller: PlayerId,
+        facts: &Facts,
     ) -> Result<bool, String> {
-        static_matches(self, scope, source, target, characteristics, controller)
+        static_matches(self, scope, source, facts)
     }
 
     /// CR 301.5f, 303.4m: whether an attachment static reaches `target`, the
@@ -117,10 +254,9 @@ impl RulesTxn {
         &self,
         rest: &[Atom],
         source: &Object,
-        target: &Object,
-        characteristics: &Characteristics,
+        facts: &Facts,
     ) -> Result<bool, String> {
-        attachment_matches(self, rest, source, target, characteristics)
+        attachment_matches(self, rest, source, facts)
     }
 
     /// CR 115.1, 601.2c: some chosen object target is a permanent in `scope`.
@@ -139,17 +275,14 @@ fn attachment_matches(
     txn: &RulesTxn,
     rest: &[Atom],
     source: &Object,
-    target: &Object,
-    characteristics: &Characteristics,
+    facts: &Facts,
 ) -> Result<bool, String> {
     let qualities = rest.iter().filter(|a| !matches!(a, Atom::Type { .. }));
-    Ok(!enters_apart(txn, source, target)
+    Ok(!enters_apart(txn, source, &facts.object)
         && txn.static_predicate(
             &Pred(qualities.cloned().collect()),
             Holder::of(source),
-            target,
-            characteristics,
-            target.controller,
+            facts,
         )?)
 }
 
@@ -230,16 +363,12 @@ impl<'a> Holder<'a> {
     }
 }
 
-/// `ObjectFacts` / `TryObjectFacts` view for static-effect and declaration
-/// filters over caller-supplied layer characteristics and optional settled
-/// layer-6 keywords.
+/// An object at a moment, asked for a holder.
 struct StaticObject<'a> {
     txn: &'a RulesTxn,
     holder: &'a Holder<'a>,
+    facts: &'a Facts<'a>,
     target: &'a Object,
-    characteristics: &'a Characteristics,
-    controller: PlayerId,
-    keywords: Option<&'a [KeywordAbility]>,
 }
 
 impl StaticObject<'_> {
@@ -259,7 +388,7 @@ impl crate::query::ObjectFacts for StaticObject<'_> {
         self.live().commander_owner()
     }
     fn controller(&self) -> PlayerId {
-        self.controller
+        self.facts.controller
     }
     fn phased_out(&self) -> bool {
         self.target.phased_out.is_some()
@@ -276,44 +405,60 @@ impl crate::query::ObjectFacts for StaticObject<'_> {
     fn is_token(&self) -> crate::query::Tri {
         self.live().is_token()
     }
-    fn copiable(&self) -> Option<std::borrow::Cow<'_, Characteristics>> {
-        Some(std::borrow::Cow::Borrowed(self.characteristics))
+    fn copiable(&self) -> Option<Cow<'_, Characteristics>> {
+        self.facts.through(Layer::Copy)
     }
-    fn structural(&self) -> Option<std::borrow::Cow<'_, Characteristics>> {
-        Some(std::borrow::Cow::Borrowed(self.characteristics))
+    fn structural(&self) -> Option<Cow<'_, Characteristics>> {
+        self.facts.through(Layer::Type)
     }
-    fn current(&self) -> Option<std::borrow::Cow<'_, Characteristics>> {
-        Some(std::borrow::Cow::Borrowed(self.characteristics))
+    fn current(&self) -> Option<Cow<'_, Characteristics>> {
+        self.facts.through(Layer::Color)
     }
-    fn derived(&self) -> Option<std::borrow::Cow<'_, Characteristics>> {
-        self.keywords
-            .map(|_| std::borrow::Cow::Borrowed(self.characteristics))
+    fn derived(&self) -> Option<Cow<'_, Characteristics>> {
+        self.facts.through(Layer::PowerToughnessModify)
     }
     fn has_keyword(&self, keyword: KeywordAbility) -> crate::query::Tri {
-        self.keywords.map_or(crate::query::Tri::Unknown, |kw| {
-            kw.contains(&keyword).into()
-        })
+        match &self.facts.keywords {
+            Some(keywords) => keywords.contains(&keyword).into(),
+            None => unsupplied(crate::query::Tri::Unknown),
+        }
+    }
+    fn unsupplied(&self) {
+        unsupplied(());
     }
     fn controller_is_live(&self) -> crate::query::Tri {
-        self.txn.is_live(self.controller).into()
+        self.txn.is_live(self.facts.controller).into()
     }
     fn player_is_live(&self, player: PlayerId) -> crate::query::Tri {
         self.txn.is_live(player).into()
     }
     fn attacked(&self) -> Option<Option<crate::query::Attacked>> {
-        self.live().attacked()
+        match self.facts.combat {
+            Some(combat) => Some(combat.attacked),
+            None => self.live().attacked(),
+        }
     }
     fn unblocked(&self) -> crate::query::Tri {
-        self.live().unblocked()
+        match self.facts.combat {
+            Some(combat) => combat.unblocked.into(),
+            None => self.live().unblocked(),
+        }
     }
     fn blocking(&self) -> crate::query::Tri {
-        self.live().blocking()
+        match self.facts.combat {
+            Some(combat) => combat.blocking.into(),
+            None => self.live().blocking(),
+        }
     }
     fn counters(&self, kind: Option<&mtg_contracts::kir::CounterKind>) -> Option<Quantity> {
         Some(self.target.counters_of(kind))
     }
     fn mana_value(&self) -> Option<Quantity> {
-        Some(self.characteristics.stack_mana_value(self.holder.spell_x))
+        Some(
+            self.facts
+                .characteristics
+                .stack_mana_value(self.holder.spell_x),
+        )
     }
     fn source_chosen_color(&self) -> Option<Option<Color>> {
         Some(match self.holder.selection {
@@ -387,7 +532,7 @@ impl crate::query::TryObjectFacts for StaticObject<'_> {
     }
     fn try_modified(&self) -> Result<crate::query::Tri, String> {
         self.txn
-            .is_modified(self.target, self.controller)
+            .is_modified(self.target, self.facts.controller)
             .map(Into::into)
     }
     fn try_equipped(&self) -> Result<crate::query::Tri, String> {
@@ -419,47 +564,35 @@ impl crate::query::TryObjectFacts for StaticObject<'_> {
     }
 }
 
-fn eval_static_predicate(
+fn described_at(
     txn: &RulesTxn,
     filter: &Pred,
     holder: Holder,
-    target: &Object,
-    characteristics: &Characteristics,
-    controller: PlayerId,
-    keywords: Option<&[KeywordAbility]>,
+    object: &Object,
+    at: ReadAt<'_>,
+    sources: Option<&[CardId]>,
 ) -> Result<bool, String> {
-    let facts = StaticObject {
-        txn,
-        holder: &holder,
-        target,
-        characteristics,
-        controller,
-        keywords,
-    };
-    let view = crate::query::PlayerView {
-        you: holder.you,
-        enchanted_player: holder.enchanted_player,
-    };
-    crate::query::try_matches_pred(&facts, view, filter).map(crate::query::Tri::is_yes)
+    let facts = txn.facts_at(at, object, filter.needs(), sources)?;
+    txn.static_predicate(filter, holder, &facts)
 }
 
 fn static_predicate(
     txn: &RulesTxn,
     filter: &Pred,
     holder: Holder,
-    target: &Object,
-    characteristics: &Characteristics,
-    controller: PlayerId,
+    facts: &Facts,
 ) -> Result<bool, String> {
-    eval_static_predicate(
+    let asked = StaticObject {
         txn,
-        filter,
-        holder,
-        target,
-        characteristics,
-        controller,
-        None,
-    )
+        holder: &holder,
+        facts,
+        target: &facts.object,
+    };
+    let view = crate::query::PlayerView {
+        you: holder.you,
+        enchanted_player: holder.enchanted_player,
+    };
+    crate::query::try_matches_pred(&asked, view, filter).map(crate::query::Tri::is_yes)
 }
 
 fn declaration_matches(
@@ -483,48 +616,21 @@ fn holder_matches(
     if !object.present_on_battlefield() {
         return Ok(false);
     }
-    let characteristics = txn.characteristics(target)?;
-    let keywords = txn.current_keywords(target)?;
-    txn.declaration_predicate(filter, holder, object, &characteristics, &keywords)
-}
-
-fn declaration_predicate(
-    txn: &RulesTxn,
-    filter: &Pred,
-    holder: Holder,
-    target: &Object,
-    characteristics: &Characteristics,
-    keywords: &[KeywordAbility],
-) -> Result<bool, String> {
-    eval_static_predicate(
-        txn,
-        filter,
-        holder,
-        target,
-        characteristics,
-        target.controller,
-        Some(keywords),
-    )
+    txn.described_at(filter, holder, object, ReadAt::Now, None)
 }
 
 fn action_scope_matches(
     txn: &RulesTxn,
     scope: &Scope,
     source: &Object,
-    target: &Object,
-    characteristics: &Characteristics,
-    keywords: &[KeywordAbility],
+    facts: &Facts,
     spell_x: Option<&Quantity>,
 ) -> Result<bool, String> {
     match scope {
-        Scope::Source => Ok(source.id == target.id),
-        Scope::Matching { filter, .. } => txn.declaration_predicate(
-            filter,
-            Holder::of(source).with_spell_x(spell_x),
-            target,
-            characteristics,
-            keywords,
-        ),
+        Scope::Source => Ok(source.id == facts.object.id),
+        Scope::Matching { filter, .. } => {
+            txn.static_predicate(filter, Holder::of(source).with_spell_x(spell_x), facts)
+        }
     }
 }
 
@@ -556,66 +662,14 @@ fn chosen_target_in(
     Ok(false)
 }
 
+/// CR 613.6, 614.12: whether a static ability of `source` reaches the object
+/// `facts` describes.
 fn static_matches(
     txn: &RulesTxn,
     scope: &Scope,
     source: &Object,
-    target: &Object,
-    characteristics: &Characteristics,
-    controller: PlayerId,
+    facts: &Facts,
 ) -> Result<bool, String> {
-    scope_matches(
-        txn,
-        scope,
-        source,
-        target,
-        characteristics,
-        controller,
-        None,
-    )
-}
-
-/// CR 613.1f-g, 613.4c: whether `pred` reads a keyword, which only a P/T
-/// effect may do once layer 6 has settled it.
-pub(super) fn reads_keyword(pred: &Pred) -> bool {
-    pred.0.iter().any(|atom| match atom {
-        Atom::Keyword { .. } | Atom::NotKeyword { .. } => true,
-        Atom::AnyOf { alternatives } => alternatives.iter().any(reads_keyword),
-        _ => false,
-    })
-}
-
-/// [`static_matches`], reading `keywords` (the recipient's settled layer-6
-/// keywords) for a filter's keyword atoms.
-pub(super) fn scope_matches(
-    txn: &RulesTxn,
-    scope: &Scope,
-    source: &Object,
-    target: &Object,
-    characteristics: &Characteristics,
-    controller: PlayerId,
-    keywords: Option<&[KeywordAbility]>,
-) -> Result<bool, String> {
-    if enters_apart(txn, source, target) {
-        return Ok(false);
-    }
-    match scope {
-        Scope::Source => Ok(source.id == target.id),
-        Scope::Matching { filter, .. } => match keywords {
-            Some(keywords) => txn.declaration_predicate(
-                filter,
-                Holder::of(source),
-                target,
-                characteristics,
-                keywords,
-            ),
-            None => txn.static_predicate(
-                filter,
-                Holder::of(source),
-                target,
-                characteristics,
-                controller,
-            ),
-        },
-    }
+    Ok(!enters_apart(txn, source, &facts.object)
+        && action_scope_matches(txn, scope, source, facts, None)?)
 }

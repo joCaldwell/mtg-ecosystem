@@ -56,6 +56,7 @@ mod installed_move_replacement;
 mod installed_rules;
 mod keywords;
 mod lasting_durations;
+mod layered_reads;
 mod library;
 mod library_exile_until;
 mod mana_production;

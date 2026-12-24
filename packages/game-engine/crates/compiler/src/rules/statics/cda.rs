@@ -339,18 +339,23 @@ fn cda_set(filter: &ast::ObjectFilter) -> Result<SetExpr, Failure> {
         }
         Some(_) => return Err(gap("cda-pt:zone")),
     };
-    if zone != ZoneExpr::Battlefield && terms.cls == Some(ast::ObjectFilterCls::Card) {
-        terms.cls = None;
+    let mut permanent = None;
+    if zone != ZoneExpr::Battlefield {
+        if terms.cls == Some(ast::ObjectFilterCls::Card) {
+            terms.cls = None;
+        }
+        permanent = terms.permanent.take().map(|_| kir::Atom::permanent_card());
     }
     // A filter term outside the static tables (snow, face-down, ...)
     // rejects in the CDA family.
-    let filter = lower_static_filter(&terms).map_err(|e| {
+    let mut filter = lower_static_filter(&terms).map_err(|e| {
         let term = e
             .reason
             .strip_prefix("operand:filter:")
             .unwrap_or(&e.reason);
         gap(&format!("cda-pt:filter:{term}"))
     })?;
+    filter.0.extend(permanent);
     if matches!(zone, ZoneExpr::Hand { .. }) && !filter.0.is_empty() {
         return Err(gap("cda-pt:filtered-hand"));
     }

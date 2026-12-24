@@ -336,10 +336,30 @@ pub enum EventGroup {
     Ordered { children: Vec<EventGroup> },
     Simultaneous { occurrences: Vec<ProposedEvent> },
 }
+/// CR 506.4, 509.1h: whether an object attacked or blocked, and whom.
+#[mtg_de::via_value]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CombatBefore {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attacked: Option<crate::query::Attacked>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unblocked: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub blocking: bool,
+}
+impl CombatBefore {
+    fn is_out(&self) -> bool {
+        *self == Self::default()
+    }
+}
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ObjectBefore {
+    /// CR 506.4, 509.1h: its part in combat at that moment.
+    #[serde(default, skip_serializing_if = "CombatBefore::is_out")]
+    pub combat: CombatBefore,
     /// CR 506.4c, 608.2h: the destination immediately before departure.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attacked: Option<DamageRecipient>,
@@ -464,6 +484,7 @@ impl ObjectBefore {
     /// captured and restored here.
     pub(crate) fn restored_object(&self) -> Object {
         let ObjectBefore {
+            combat: _,
             attacked: _,
             designations,
             effective_designations: _,

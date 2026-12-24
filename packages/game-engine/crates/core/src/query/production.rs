@@ -631,12 +631,12 @@ pub(crate) fn offer_reads_pt(ability: &ManaAbility) -> bool {
         || ability.costs.0.iter().any(|term| match term {
             CostTerm::Object {
                 cost: ObjectCost::Chosen(cost),
-            } => pred_reads_pt(&cost.filter),
+            } => cost.filter.needs().stats,
             CostTerm::PlaceCounters {
                 subject: CounterPlacementSubject::Chosen { filter },
                 ..
             }
-            | CostTerm::RemoveChosenCounters { filter, .. } => pred_reads_pt(filter),
+            | CostTerm::RemoveChosenCounters { filter, .. } => filter.needs().stats,
             _ => false,
         })
 }
@@ -682,7 +682,7 @@ fn amount_reads_pt(amount: &Amount) -> bool {
 /// Unknown sets read them.
 pub(crate) fn set_reads_pt(set: &SetExpr) -> bool {
     match set {
-        SetExpr::Matching { filter, .. } => pred_reads_pt(filter),
+        SetExpr::Matching { filter, .. } => filter.needs().stats,
         _ => true,
     }
 }
@@ -693,9 +693,9 @@ fn cond_reads_pt(cond: &Cond) -> bool {
     match cond {
         Cond::Compare { left, right, .. } => amount_reads_pt(left) || amount_reads_pt(right),
         Cond::Exists { set } => set_reads_pt(set),
-        Cond::Satisfies { filter, .. } => pred_reads_pt(filter),
+        Cond::Satisfies { filter, .. } => filter.needs().stats,
         Cond::Measured { measure, .. } => match measure {
-            Measure::SharedName { filter } => pred_reads_pt(filter),
+            Measure::SharedName { filter } => filter.needs().stats,
             Measure::LifeAboveStarting {} | Measure::SourceEnteredThisTurn {} => false,
         },
         Cond::Not { condition } => cond_reads_pt(condition),
@@ -725,19 +725,6 @@ fn players_read_pt(players: &PlayerExpr) -> bool {
         | PlayerExpr::OwnerOf { .. }
         | PlayerExpr::EachPlayer => false,
     }
-}
-
-pub(crate) fn pred_reads_pt(filter: &Pred) -> bool {
-    filter.0.iter().any(|atom| match atom {
-        Atom::AnyOf { alternatives } => alternatives.iter().any(pred_reads_pt),
-        Atom::Power { .. }
-        | Atom::Toughness { .. }
-        | Atom::ManaValue { .. }
-        | Atom::SharesValue { .. }
-        | Atom::History { .. }
-        | Atom::Attacking { .. } => true,
-        _ => false,
-    })
 }
 
 /// CR 603.3, 605.1b, 605.4a: a mana tap can trigger immediate production.

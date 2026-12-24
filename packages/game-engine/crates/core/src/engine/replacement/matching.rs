@@ -293,13 +293,7 @@ fn permanent_meets(
     object: ObjectId,
 ) -> Result<bool, String> {
     let before = txn.object_before(object)?;
-    txn.declaration_predicate(
-        filter,
-        holder,
-        &before.restored_object(),
-        &before.characteristics,
-        &before.keywords,
-    )
+    txn.static_predicate(filter, holder, &effects::Facts::was(&before))
 }
 
 /// The replacement effects instructions installed, by age, with what each

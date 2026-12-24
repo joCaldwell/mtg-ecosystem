@@ -435,7 +435,9 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","hold":{"what":$
             source: true,
             single: false,
         },
-        "stat" => CondSite::Static,
+        "stat" => CondSite::Static {
+            moment: Moment::Below(Layer::Ability),
+        },
         "ent" => CondSite::Entry,
         "open" => CondSite::Resolution { scope: &open_s },
         "closed" => CondSite::Resolution { scope: &closed_s },
@@ -616,7 +618,7 @@ reflexive trigger actor|{"do":{"verb":"mill","player":$OT,"amount":{"amount":"fi
         let c = Amount::Count {
             set: SetExpr::battlefield(f.clone()),
         };
-        assert!(pt_modifier_amount(&c) && cda_amount(&c));
+        assert!(pt_modifier_amount(&c, None) && cda_amount(&c, None));
         assert!(!damage_source_pred_valid(&f) && !cost_characteristic_predicate(&f, true));
         assert!(matches!(
             check_event(&EventPattern::Dies { object: f.clone() }, false, false),

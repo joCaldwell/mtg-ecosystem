@@ -41,7 +41,7 @@ impl Checker<'_> {
             CondSite::Duration { .. } => Err(unread("duration_amount")),
             // CR 119.1, 614.12: each existential member is a live seat
             // with public life and counters, including before the entrant moves.
-            CondSite::Static | CondSite::Entry
+            CondSite::Static { .. } | CondSite::Entry
                 if let Amount::LifeOf {
                     player:
                         PlayerExpr::Is {
@@ -58,8 +58,16 @@ impl Checker<'_> {
             {
                 require(self.vars.contains(id), "player")
             }
-            CondSite::Static => require(
-                crate::kir::statics::condition_amount(amount),
+            CondSite::Static { .. }
+                if let Amount::Greatest {
+                    over: Domain::Players { .. },
+                    ..
+                } = amount =>
+            {
+                return self.site_amount(amount);
+            }
+            CondSite::Static { moment } => require(
+                crate::kir::statics::condition_amount(amount, self.static_site(moment)),
                 "static_amount",
             ),
             CondSite::Entry => match amount {
@@ -218,11 +226,11 @@ impl Checker<'_> {
     pub(super) fn set(&self, set: &SetExpr) -> Result<(), KirError> {
         match self.site {
             CondSite::Resolution { scope } => scope.set(set),
-            CondSite::Static => {
+            CondSite::Static { moment } => {
                 if let SetExpr::Matching { filter, .. } = set {
                     attachment_hosts(filter, Subject::Board)?;
                 }
-                require(crate::kir::statics::condition_set(set), "static_set")
+                require(self.static_site(moment).counts(set), "static_set")
             }
             // CR 611.2b: a battlefield set the duration reader counts.
             CondSite::Duration { .. } => match set {
@@ -316,7 +324,7 @@ impl Checker<'_> {
             };
             let bound = match (self.site, object) {
                 (_, Ref::Source)
-                | (CondSite::Static | CondSite::Trigger { .. }, Ref::AttachedTo) => true,
+                | (CondSite::Static { .. } | CondSite::Trigger { .. }, Ref::AttachedTo) => true,
                 (CondSite::Trigger { pattern }, Ref::EventObject { role }) => {
                     pattern.supplies_object(*role)
                 }

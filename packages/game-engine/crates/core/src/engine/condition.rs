@@ -16,7 +16,7 @@
 //!
 //! | Site | Operand reader |
 //! | --- | --- |
-//! | Static | `static_amount` / `static_count` (type-layer facts) and public life totals |
+//! | Static | `static_amount` / `static_members`, at the moment the effect is read |
 //! | Resolution | `control_amount` / `control_objects` (the resolving frame) |
 //! | Entry | `entry_amount` / `entry_count` and public life totals before the move |
 //! | Trigger | the current-state reader and the trigger's frozen departure facts |
@@ -34,7 +34,6 @@
 //! reproduce `passed`. Committed spell facts are re-derived from the
 //! triggering cast or exact entry and checked against the recorded value.
 use super::*;
-use crate::engine::layers::types::Layer4;
 use mtg_contracts::CardKind as Kind;
 use mtg_contracts::kir::{
     Amount, AttackRead, Cmp, Cond, DistinctCharacteristic, HistoryAggregate, HistoryQuery,
@@ -86,12 +85,11 @@ pub(super) struct TriggerRead<'a> {
 
 /// The site a condition is read at, with the bindings that site supplies.
 pub(super) enum CondCtx<'a> {
-    /// CR 604.1: a static's condition. `types` is the in-progress layer-4
-    /// state when the condition gates a layer-4 effect (CR 613.1d, 613.8a);
-    /// otherwise counts read each object's layer-4 result.
+    /// CR 604.1: a static's condition, read as its effect's first layer
+    /// begins (CR 613.6), or as a cost it changes is determined.
     Static {
         source: &'a Object,
-        types: Option<&'a Layer4<'a>>,
+        at: effects::ReadAt<'a>,
     },
     Trigger(TriggerRead<'a>),
     Resolution {

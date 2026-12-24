@@ -213,6 +213,32 @@ impl Walk<'_, '_, '_> {
         })
     }
 
+    /// CR 102.2-102.3, 608.2h: the greatest value `read` gives with each of
+    /// `players` bound in turn as `var`; zero when there is none.
+    pub(super) fn greatest_among_players(
+        &self,
+        var: u32,
+        players: &PlayerExpr,
+        read: impl Fn(&Walk<'_, '_, '_>) -> Result<Option<Quantity>, String>,
+    ) -> Result<Option<Quantity>, String> {
+        let mut greatest = Quantity::zero();
+        for member in self.read_players(players)? {
+            let mut vars = self.vars.clone();
+            vars.push((var, member));
+            let walk = Walk {
+                txn: self.txn,
+                ctx: self.ctx,
+                mode: Mode::Live(None),
+                vars,
+            };
+            let Some(value) = read(&walk)? else {
+                return Ok(None);
+            };
+            greatest = greatest.max(value);
+        }
+        Ok(Some(greatest))
+    }
+
     pub(super) fn current_amount(&self, amount: &Amount) -> Result<Option<Quantity>, String> {
         let txn = self.txn;
         let quantity = |n: usize| {
@@ -221,30 +247,11 @@ impl Walk<'_, '_, '_> {
                 .map_err(|_| "condition count limit".to_string())
         };
         Ok(Some(match amount {
-            // CR 102.2-102.3, 608.2h: the greatest value of `of` with each
-            // player of the domain bound in turn; zero when there is none.
             Amount::Greatest {
                 var,
                 over: mtg_contracts::kir::Domain::Players { players },
                 of,
-            } => {
-                let mut greatest = Quantity::zero();
-                for member in self.read_players(players)? {
-                    let mut vars = self.vars.clone();
-                    vars.push((*var, member));
-                    let walk = Walk {
-                        txn,
-                        ctx: self.ctx,
-                        mode: Mode::Live(None),
-                        vars,
-                    };
-                    let Some(value) = walk.current_amount(of)? else {
-                        return Ok(None);
-                    };
-                    greatest = greatest.max(value);
-                }
-                greatest
-            }
+            } => return self.greatest_among_players(*var, players, |walk| walk.current_amount(of)),
             Amount::History { query } => self.current_history(query)?,
             Amount::Fixed { value } => value.clone(),
             Amount::Count { set } => quantity(self.current_count(set)?)?,

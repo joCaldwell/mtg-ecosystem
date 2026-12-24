@@ -205,11 +205,13 @@ pub fn emblem_static_supported(a: &crate::StaticAbility) -> bool {
                 let to = Holders::resolved(Holder::FromEmblem);
                 // CR 613.6: no card carries a layer-4 set to later layers,
                 // so a type change is the effect's only layer.
-                let typed = changes.iter().any(|c| c.layer() == Layer::Type);
+                let first_layer = changes.iter().map(Change::layer).min();
+                let typed = first_layer == Some(Layer::Type);
                 !super::super::check::names_object(filter)
-                    && (!typed
-                        || (layer4_scope(filter)
-                            && changes.iter().all(|c| c.layer() == Layer::Type)))
+                    && (!typed || changes.iter().all(|c| c.layer() == Layer::Type))
+                    && first_layer.is_some_and(|first| {
+                        Site::permanents(Moment::of_effect(first)).answers(filter)
+                    })
                     && changes.iter().all(|c| c.admitted(changes, &to))
             }
             StaticEffect::Rule {
@@ -419,7 +421,7 @@ pub(super) fn graveyard_grant(affects: &Scope, condition: Option<&Cond>) -> bool
         }
     }
     matches!(affects, Scope::Matching { zone: ZoneExpr::Battlefield, member: None, filter }
-        if predicate_in_layer(filter, Layer::Ability)
+        if Site::permanents(Moment::Below(Layer::Ability)).answers(filter)
             && filter.0.contains(&Atom::ControlledBy { player: PlayerExpr::static_controller() }))
         && condition.is_none_or(guard)
 }

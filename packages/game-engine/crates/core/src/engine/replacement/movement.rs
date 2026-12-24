@@ -272,7 +272,11 @@ pub(in crate::engine) fn entry_rules(
                     lookahead.insert((preview, characteristics, controller))
                 }
             };
-            if !preview.static_matches(affects, source, draft, characteristics, *controller)?
+            // CR 614.12: as the permanent would be on the battlefield.
+            let entering =
+                effects::Facts::draft(draft, characteristics, mtg_contracts::kir::Layer::Type)
+                    .under(*controller);
+            if !preview.static_matches(affects, source, &entering)?
                 || preview.printed_abilities_lost(source.id)?
             {
                 continue;
@@ -659,13 +663,8 @@ impl<'a> Mover<'a> {
                 }
             },
         };
-        self.txn.declaration_predicate(
-            filter,
-            holder,
-            &before.restored_object(),
-            &before.characteristics,
-            &before.keywords,
-        )
+        self.txn
+            .static_predicate(filter, holder, &effects::Facts::was(before))
     }
 
     /// CR 614.1a: the objects a move effect watches and where from, if its

@@ -143,8 +143,6 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
             Some(None) => Tri::No,
             Some(Some(owner)) => matches_player(base, view, player, owner, false),
         },
-        // CR 608.2h: the candidate alone cannot supply a comparison set.
-        Atom::SharesValue { .. } => Tri::Unknown,
         Atom::OwnedBy { player } => base.owner().map_or(Tri::Unknown, |owner| {
             matches_player(base, view, player, owner, false)
         }),
@@ -182,10 +180,16 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
         Atom::Is { object: reference } => base.matches_identity(reference),
         Atom::IsNot { object: reference } => base.matches_identity(reference).negate(),
         Atom::AttachedTo { host } => base.attached_to_ref(host),
-        Atom::ChosenValue { .. }
+        // CR 608.2h: these compare the object with something else, which
+        // whoever asks answers first.
+        Atom::SharesValue { .. }
+        | Atom::ChosenValue { .. }
         | Atom::History { .. }
         | Atom::Targets { .. }
-        | Atom::From { .. } => Tri::Unknown,
+        | Atom::From { .. } => {
+            base.unsupplied();
+            Tri::Unknown
+        }
         Atom::AnyOf { alternatives } => {
             match_alternatives(alternatives, &|atom| try_matches_atom(object, view, atom))?
         }

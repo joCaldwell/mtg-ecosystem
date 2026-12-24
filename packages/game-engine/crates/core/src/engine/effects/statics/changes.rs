@@ -7,8 +7,7 @@ use mtg_contracts::kir::{
 use crate::engine::effects::StaticChange;
 use crate::engine::{CardId, CondCtx, Object, ObjectId, RulesTxn, Zone, ability_layers};
 
-use super::Holder;
-use super::predicates::{reads_keyword, scope_matches};
+use super::{Holder, ReadAt};
 
 impl RulesTxn {
     /// CR 604.1, 611.3a: the battlefield static rules `wanted` takes whose
@@ -72,14 +71,29 @@ impl RulesTxn {
         rule_holds(self, source, condition)
     }
 
-    /// CR 604.1: a static with no condition, or whose condition holds now.
+    /// CR 604.1: a static with no condition, or whose condition holds at `at`.
     #[inline]
     pub(in crate::engine) fn condition_holds(
         &self,
         source: &Object,
         condition: Option<&Cond>,
+        at: ReadAt<'_>,
     ) -> Result<bool, String> {
-        condition_holds(self, source, condition)
+        condition_holds(self, source, condition, at)
+    }
+
+    /// CR 613.6: whether a printed effect whose first layer is `first`, and
+    /// is not layer 4, reaches `target`.
+    #[inline]
+    pub(in crate::engine) fn scope_reaches(
+        &self,
+        scope: &Scope,
+        source: &Object,
+        target: &Object,
+        first: Layer,
+        sources: Option<&[CardId]>,
+    ) -> Result<bool, String> {
+        scope_reaches(self, scope, source, target, first, sources)
     }
 
     /// The live rules of `statics`, keeping their order. Only a rule
@@ -225,8 +239,25 @@ fn condition_holds(
     txn: &RulesTxn,
     source: &Object,
     condition: Option<&Cond>,
+    at: ReadAt<'_>,
 ) -> Result<bool, String> {
-    condition.map_or(Ok(true), |c| txn.static_condition(source, c))
+    condition.map_or(Ok(true), |c| txn.static_condition(source, c, at))
+}
+
+fn scope_reaches(
+    txn: &RulesTxn,
+    scope: &Scope,
+    source: &Object,
+    target: &Object,
+    first: Layer,
+    sources: Option<&[CardId]>,
+) -> Result<bool, String> {
+    let Scope::Matching { filter, .. } = scope else {
+        return Ok(source.id == target.id);
+    };
+    let at = ReadAt::Below(first);
+    Ok(!super::enters_apart(txn, source, target)
+        && txn.described_at(filter, Holder::of(source), target, at, sources)?)
 }
 
 fn live_static_rules<'a>(
@@ -346,27 +377,8 @@ fn static_changes_bound<'a>(
                     .is_some_and(|t| t.applied.contains(&key))
             }
             _ => {
-                let facts = match first {
-                    Layer::Color => txn.structural_characteristics(target.id),
-                    _ => txn.color_layer_with_sources(target.id, sources),
-                };
-                // CR 613.1f-g, 613.4c: a P/T effect's keyword filter reads
-                // the keywords layer 6 settled, over the same sources.
-                let keywords = match affects.filter() {
-                    Some(filter) if first > Layer::Ability && reads_keyword(&filter) => {
-                        Some(txn.current_keywords_with_sources(target.id, sources)?)
-                    }
-                    _ => None,
-                };
-                scope_matches(
-                    txn,
-                    affects,
-                    source,
-                    target,
-                    facts?.as_ref(),
-                    target.controller,
-                    keywords.as_deref(),
-                )? && txn.condition_holds(source, condition.as_ref())?
+                txn.scope_reaches(affects, source, target, first, sources)?
+                    && txn.condition_holds(source, condition.as_ref(), ReadAt::Below(first))?
                     && txn.static_exists(source, key, Some(first), &alive, setters)?
             }
         };
@@ -432,14 +444,10 @@ fn emblem_static_changes<'a>(
         if !target.present_on_battlefield() || !changes.iter().any(|c| c.layer() == layer) {
             continue;
         }
-        let facts = txn.color_layer_with_sources(target.id, sources)?;
-        if txn.static_predicate(
-            filter,
-            Holder::resolved(emblem.owner),
-            target,
-            facts.as_ref(),
-            target.controller,
-        )? {
+        let first = changes.iter().map(Change::layer).min();
+        let at = ReadAt::Below(first.expect("checked static changes"));
+        let holder = Holder::resolved(emblem.owner);
+        if txn.described_at(filter, holder, target, at, sources)? {
             matching.extend(
                 (0u32..)
                     .zip(changes)

@@ -213,7 +213,7 @@ impl Change {
                     creatures
                         && [power, toughness].into_iter().all(|n| {
                             n.as_fixed().is_some()
-                                || pt_modifier_amount(n)
+                                || pt_modifier_amount(n, to.printed)
                                 || modifier_member(to.scope, n)
                         })
                 }
@@ -342,7 +342,13 @@ impl Change {
                         ..*to
                     };
                     at(&[H::Attached, H::Set, H::Captured])
-                        && check_cond(CondSite::Static, &held.condition).is_ok()
+                        && check_cond(
+                            CondSite::Static {
+                                moment: Moment::Below(Layer::Ability),
+                            },
+                            &held.condition,
+                        )
+                        .is_ok()
                         && own.admitted(std::slice::from_ref(&own), &holder)
                 }
             },
