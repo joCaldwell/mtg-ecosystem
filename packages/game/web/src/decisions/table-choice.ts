@@ -148,7 +148,8 @@ export function detailNote({ prompt, detail }: Pick<DecisionContext, 'prompt' | 
  * The whole text where no single sentence is the offer. */
 export function openPart(text: string): string {
   const bare = text.replace(/\([^)]*\)/g, (aside) => ' '.repeat(aside.length)), offers = [...bare.matchAll(/\byou may\b/gi)];
-  if (offers.length !== 1 || /["“]/.test(bare)) return text;
+  // Another "may" is another player's offer, which can be the one still open.
+  if (offers.length !== 1 || bare.match(/\bmay\b/gi)!.length > 1 || /["“]/.test(bare)) return text;
   const before = bare.slice(0, offers[0]!.index), start = Math.max(before.lastIndexOf('. ') + 2, before.lastIndexOf('\n') + 1, before.lastIndexOf('}: ') + 3, 0);
   if (start < 3) return text;
   const open = text.slice(start).trim().replace(/^Then /, '');
@@ -183,7 +184,7 @@ export function askedPrompt(request: Decision, { prompt, detail, source }: Pick<
   // CR 106.6: how much mana this adds, and what its source lets it pay for.
   if (request.reason.reason === 'mana_color' && request.shape.shape === 'pick') {
     const { amount } = request.reason, only = /\bSpend this mana only (to [^.]+)\./.exec(source?.text ?? '')?.[1];
-    const said = amount && amount !== '1' ? `Add ${numberWord(amount)} mana of one color` : prompt;
+    const said = amount && amount !== '1' && request.candidates.every((c) => c.candidate === 'color') ? `Add ${numberWord(amount)} mana of one color` : prompt;
     return only ? `${said} (only ${only})` : said;
   }
   const said = TAKES.has(request.reason.reason) && detail && STAND_INS.has(prompt) ? detail : prompt;
@@ -230,7 +231,7 @@ export function choiceNote(request: Decision, context: Pick<DecisionContext, 'pr
   if (offer) return none && detail ? `${none}. ${detail}` : none ?? (detail && openPart(detail));
   // Core lists every permanent a limit covers: like ones read once, with their number.
   if (request.reason.reason === 'untap_step') return detailNote({ prompt: context.prompt, detail: context.detail ?? null })
-    ?.replace(/(among |, )(.+?)((?:, \2(?=,| ·|$))+)/g, (_, before: string, name: string, more: string) => `${before}${name} ×${more.split(`, ${name}`).length}`) ?? null;
+    ?.replace(/(among |, )([^,·]+)((?:, \2(?=,| ·|$))+)/g, (_, before: string, name: string, more: string) => `${before}${name} ×${more.split(`, ${name}`).length}`) ?? null;
   if (request.reason.reason === 'choose_value' && request.reason.kind === 'vote') return shown ? null : context.instruction?.text || context.source?.text || null;
   return targetNote(request, context) || (shown ? null : resolvingNote(request, context));
 }

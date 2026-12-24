@@ -1,5 +1,6 @@
-import { Fragment, useEffect, type CSSProperties, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
+import { Fragment, useEffect, useLayoutEffect, type CSSProperties, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { PlayManaText, PlayReplacedCost, spokenMana, TableAction, TableActionFind, TableActionHeading, TableActionNote, TableActions, TableDecisionBar, TableMenu, TableSetAsideMark, useSpaceAction, useTableMenu } from '@multiverse/game-ui';
+import type { LateSpace } from '../../decisions/late-space.ts';
 import { finishAnswer } from '../../decisions/payment.ts';
 import { yieldLabel } from '../../decisions/priority-stops.ts';
 import { saysName } from '../../decisions/table-choice.ts';
@@ -36,6 +37,7 @@ export interface LiveDecisionBandInput extends DecisionRowInput {
   readonly setSpaceHeld: Dispatch<SetStateAction<string | null>>;
   readonly unseen: RefObject<boolean>;
   readonly hold: () => void;
+  readonly late: LateSpace;
 }
 
 /** Builds the decision band above the hand (`PaymentStrip`, `TableDecisionBar`,
@@ -44,7 +46,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   const {
     scope, model, view, request, asked, explanation, current, catching, identity, requestKey,
     status, limit, inFlight, answeredFor, pressed, cardAt, state, respond,
-    autopilot, payment, stage, bar, beatHurried, spaceHeld, setSpaceHeld, unseen, hold,
+    autopilot, payment, stage, bar, beatHurried, spaceHeld, setSpaceHeld, unseen, hold, late,
   } = input;
 
   const { row, refusal, stepNote } = useDecisionRow(input);
@@ -59,16 +61,20 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   // Browsing, Space presses the bar's Close and nothing else: never a payment or a pass.
   const space = limit ? null : payment.choices.length || autopilot.warn ? null : stage.browsed ? rowPrimary ? press(rowPrimary, true) : null
     : state.focus !== null ? spacePass : payment.paySpace ?? (row && !row.busy && rowPrimary ? press(rowPrimary, rowPrimary.id === row.primary) : row?.spaceIdle ? null : spacePass);
-  const onSpace = catching || beatHurried ? hold : space;
-  // The Space meant for a payment that already ran by itself does nothing more, whatever the bar offers by then.
-  useSpaceAction(scope, !limit && (onSpace || payment.spaceForPaid.awaited()) ? () => { if (!payment.spaceForPaid.taken()) onSpace?.(); } : null, { ctrl: true });
+  const held = catching || beatHurried, onSpace = held ? hold : space;
+  // A Space that comes late for what the table did by itself does nothing more, whatever the bar offers by then.
+  const declines = !held && rowPrimary && rowPrimary.id !== row?.primary ? requestKey : null;
+  const tooLate = () => late.takes(payment.payKey, declines, performance.now());
+  useSpaceAction(scope, !limit && (onSpace || late.awaitsPay(payment.payKey, performance.now())) ? () => { if (!tooLate()) onSpace?.(); } : null, { ctrl: true });
+  const attack = current && !held && asked?.reason.reason === 'attackers' && asked.candidates.length > 0;
+  useLayoutEffect(() => { if (attack) late.attackShown(requestKey, view.turn.number, performance.now()); }, [attack, requestKey]);
   // A held Space runs once its decision is current, as one press there; a
   // decision the game moves past drops it. Pressed before its bar showed,
   // it never declines (No attacks) a decision the player has not seen.
   useEffect(() => {
-    if (spaceHeld === null || ((catching || beatHurried) && spaceHeld === requestKey)) return;
+    if (spaceHeld === null || (held && spaceHeld === requestKey)) return;
     setSpaceHeld(null);
-    if (spaceHeld === requestKey && current && !(unseen.current && rowPrimary && rowPrimary.id !== row?.primary)) space?.();
+    if (spaceHeld === requestKey && current && !(unseen.current && rowPrimary && rowPrimary.id !== row?.primary) && !tooLate()) space?.();
   });
 
   // A yield the bar does not show, as another decision is open: its Cancel stays in reach.

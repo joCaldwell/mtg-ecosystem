@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { GALLERY_DISPLAY, HotkeySheet, PlayTable, TableDecisionBar, TableAction, TableActions, TableMenu, type GalleryDisplay, type PlayCard, type PlayCasts, type PlayFace, type PlayReveal, type PlayRows, type PlaySettings, type TableMenuItem } from '@multiverse/game-ui';
 import { seenFaceDown } from '@multiverse/game-ui/badges';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label } from '../../decisions/controls.ts';
+import { lateSpace } from '../../decisions/late-space.ts';
 import { castPool, libraryCards, libraryLayout } from '../../decisions/library-view.ts';
 import { poolText, type Advise, type Pilot, type PilotNamed } from '../../decisions/payment.ts';
 import type { HeldPasses, PriorityStops } from '../../decisions/priority-stops.ts';
@@ -310,6 +311,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const answeredFor = useRef('');
   // Set only while a pass is sent: a pass never closes a browse.
   const sendingPass = useRef(false);
+  const [late] = useState(lateSpace);
   // The request whose primary was pressed: only that press spins it.
   const pressed = useRef('');
   const requestKey = request ? `${request.player}:${request.token}` : '';
@@ -333,7 +335,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   /** Sends an answer to the current decision; false when nothing was sent. */
   function sendIntent(intent: DecisionIntent) {
     answeredFor.current = requestKey;
-    if (!autopilot.forcing) actedOnTurn?.();
+    if (!autopilot.forcing) { actedOnTurn?.(); late.acted(sendingPass.current ? leaving : null); }
     // An answer sent while browsing makes the browse serve this decision; a pass makes it serve none.
     const pass = sendingPass.current;
     setBrowse((was) => was && { ...was, served: pass ? undefined : requestKey });
@@ -378,18 +380,20 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
 
   // Combat playback has no draft. Only the host's current priority can pass.
   const live = beats?.liveDuringCombat;
+  // The turn whose main phase a pass now would leave.
+  const leaving = !view.stack.length && /main$|^beginning_combat$/.test(view.turn.step) ? view.turn.number : null;
   const actedOnTurn = view.turn_owner === view.viewer ? onCastsSeen : undefined;
   const pilotRequest = live ? live.decision : request;
   const autopilot = useLiveAutopilot({
     view: live?.view ?? view, request: pilotRequest, asked, current, command, stops, rules, onRulesChange, held, onHeldChange, manaWarning, pilot, printed, cardAt,
     requestKey: pilotRequest ? `${pilotRequest.player}:${pilotRequest.token}` : '', passKey, inFlight, move, send, respond, sendingPass,
-    onYield: actedOnTurn, onPassed: (token) => setMoved({ token, to: 'pass', id: '' }), holdDecisionToken: back?.holdDecisionToken,
+    onYield: () => { actedOnTurn?.(); late.acted(leaving); }, onPassed: (token) => setMoved({ token, to: 'pass', id: '' }), holdDecisionToken: back?.holdDecisionToken,
   });
   flushStops.current = autopilot.flushStops;
 
   const payment = useLivePayment({
     view, asked, draft, request, explanation, current, inFlight, identity, requestKey,
-    pick, browse, cardAt, advise, pilot, autopilot, respond, onTake: take,
+    pick, browse, cardAt, advise, pilot, autopilot, late, respond, onTake: take,
   });
 
   const stage = useLiveStage({
@@ -491,7 +495,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
     cardAt, chipNames, opponentCards, seatName, printed, departed, reachable, pick, pairing, declaring,
     declaration, state, draftStep, stepBack, take, takes, offered, openingAction, browse, setBrowse,
     send, respond, pilot, autopilot, payment, stage, stackDecision, form, bar, beatHurried: beat.hurried,
-    spaceHeld, setSpaceHeld, unseen, hold,
+    spaceHeld, setSpaceHeld, unseen, hold, late,
   });
 
   const { shown, table, rollNotice, revealNotice } = useLiveTableView({

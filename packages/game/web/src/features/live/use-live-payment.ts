@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PLAY_MANA, type PlayCard, type PlayManaChoice, type PlayManaColor, type PlayManaPool, type PlayReserveMana } from '@multiverse/game-ui';
 import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
-import { adviceAt, announce, autoPayState, costParts, finishAnswer, hybridPick, hybridToken, loadAdvice, optionCostText, paidItself, paidRows, paysPart, paymentAnchor, anchorKey, paymentSources, planEffects, productions, reservePicks, heldMana, heldPicks, samePart, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type CostPart, type PaidRow, type Pilot, type PlannedMana, type Production, type HeldMana } from '../../decisions/payment.ts';
+import { adviceAt, announce, autoPayState, costParts, finishAnswer, hybridPick, hybridToken, loadAdvice, optionCostText, paidRows, paysPart, paymentAnchor, anchorKey, paymentSources, planEffects, productions, reservePicks, heldMana, heldPicks, samePart, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type CostPart, type PaidRow, type Pilot, type PlannedMana, type Production, type HeldMana } from '../../decisions/payment.ts';
+import type { LateSpace } from '../../decisions/late-space.ts';
 import { costSymbols, costText, partKey, partSymbol } from '../../mana/cost.ts';
 import { partWords } from '../../presentation/live-mana.ts';
 import type { TableOption, TablePick } from '../../decisions/table-choice.ts';
@@ -54,6 +55,7 @@ export interface LivePaymentInput {
   readonly advise?: Advise | undefined;
   readonly pilot?: Pilot | undefined;
   readonly autopilot: LiveAutopilot;
+  readonly late: LateSpace;
   readonly respond: (response: DecisionCompletion['response']) => boolean;
   readonly onTake: (options: readonly TableOption[]) => void;
 }
@@ -65,7 +67,7 @@ const TAP_VERB = { convoke: 'Convoke', improvise: 'Improvise', waterbend: 'Water
  * hybrid-half announcements and source mana choosers. */
 export function useLivePayment({
   view, asked, draft, request, explanation, current, inFlight, identity, requestKey,
-  pick, browse, cardAt, advise, pilot, autopilot, respond, onTake,
+  pick, browse, cardAt, advise, pilot, autopilot, late, respond, onTake,
 }: LivePaymentInput) {
   const { exchange, settleStops, hostSent, waiting, topEntry } = autopilot;
   const sources = useMemo(() => asked ? paymentSources(asked) : null, [asked]);
@@ -98,11 +100,10 @@ export function useLivePayment({
   // New stops replace the host's auto-pay, so they wait for it to end; this
   // runs before the auto-pay effects below, as it must.
   useSyncHostStops(pilot, autopilot, !!running);
-  const [selfPaid] = useState(paidItself);
-  const stopRun = (from: AutoPayRun, text: string) => { selfPaid.stopped(); setRun((now) => now === from ? null : now); setNote({ key: anchorKey(from.anchor), resolving: from.resolving, text }); };
+  const stopRun = (from: AutoPayRun, text: string) => { late.payStopped(); setRun((now) => now === from ? null : now); setNote({ key: anchorKey(from.anchor), resolving: from.resolving, text }); };
   useEffect(() => {
     if (run && runState === 'stopped') stopRun(run, PAUSED);
-    else if (run && runState === 'done') { selfPaid.done(performance.now()); setRun(null); setResume(null); }
+    else if (run && runState === 'done') { late.payDone(performance.now()); setRun(null); setResume(null); }
   });
   const shape = asked?.shape.shape === 'pay' ? asked.shape : null;
   const produce = shape?.step.step === 'produce' ? shape.step : null;
@@ -310,7 +311,7 @@ export function useLivePayment({
   useEffect(() => {
     if (equivalent && !run && ready && !waiting && asked && attempted.current !== identity) {
       attempted.current = identity;
-      selfPaid.began(payKey!);
+      late.payBegan(payKey!);
       runPlan({ anchor: payAnchor!, resolving: payResolving, token: asked.token, plan: [], taps: [] }, false);
     }
   });
@@ -549,13 +550,8 @@ export function useLivePayment({
     && !!readNow && readNow !== 'failed' && readNow.advice.kind === 'none' && !paid?.covered;
   const retryAdvice = !insufficient && readNow === 'failed' ? () => { setAdviceRead(null); setRetries(n => n + 1); } : null;
 
-  const spaceForPaid = {
-    awaited: () => selfPaid.awaits(payKey, performance.now()),
-    taken: () => selfPaid.takes(payKey, performance.now()),
-  };
-
   return {
-    spaceForPaid, sources, production, payStack, payResolving, payment, running, shape, produce, ready, nameOf, available,
+    payKey, sources, production, payStack, payResolving, payment, running, shape, produce, ready, nameOf, available,
     edited, manual, chooser, stage, openChooser, resetEdit, equivalent, readNow, staging, answered, advised, suggested, fill, plan, payLabel, auto, laid, unseen, creatures,
     paid, symbols, links, markOf, reserveMana, takeReserve, poolLeft, dark, handed, tapPayers, tapReserved, tapSuggest, tapVerb, tappable, tapFor, tapsOnClick, alternative,
     waterbend: produce?.waterbend ?? null, delve: produce?.delve ?? null, insufficient, undo, cancel, runPlan, chooseSource, choices, manaAmount, follow, orderAt, activate, halvesPick,

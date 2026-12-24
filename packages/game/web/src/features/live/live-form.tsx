@@ -149,7 +149,7 @@ export function liveForm({ request, labels, context, control, draft, onDraft, on
         const mana = shape.shape === 'pay' ? shape.pool[i] : undefined, color = mana?.color, restricted = !!mana?.rule;
         return <TableActionStepper key={field.id} label={color ? `${COLOR_WORDS[color] ?? color}${restricted ? ' (restricted)' : ''}` : name(field)}
           media={color ? <PlayManaSymbol symbol={color} /> : mark(field)} value={min === '0' ? String(value(field.id)) : draftValue(draft, field.id)} min={min} max={most}
-          up={up} disabled={disabled} blankable={min !== '0'} sends
+          up={up} disabled={disabled} blankable={min !== '0'} sends={shape.shape !== 'pay'}
           onChange={(next) => onDraft(steps[i]!.to(next))}>{color ? restricted ? 'restricted' : undefined : <PlayManaText text={name(field)} />}</TableActionStepper>;
       };
       const shown = control.fields.flatMap((field, i) => inPlace?.has(field.id) ? [] : [[field, i] as const]);

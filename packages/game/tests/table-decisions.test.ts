@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision, DecisionContext, Observation } from '@multiverse/game-server-sdk';
 import { costText } from '../web/src/mana/cost.ts';
-import { adviceAt, autoPayState, loadAdvice, paidItself, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor, planEffects, productions } from '../web/src/decisions/payment.ts';
+import { adviceAt, autoPayState, loadAdvice, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor, planEffects, productions } from '../web/src/decisions/payment.ts';
+import { lateSpace } from '../web/src/decisions/late-space.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, sawAim, stackAims, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, unmarkTitle } from '../web/src/presentation/your-move.ts';
 import { admitsTablePick, cardOffers, pickProgress, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, costCuts, hasLeft, noneLabel, modeSlotNames, namedSlots, choiceNote, openingTableDraft, pilePrompt, noneOf, offeredPass, onTableHandles, ownTablePicks, playOffers, promptTableOptions, saysName, seatHandle, shortCasts, stepProgress, tableAnswer, tableDraftComplete, tiedTo, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
@@ -662,15 +663,6 @@ test('auto-pay starts only from advice for the open decision and ends when the h
   assert.deepEqual([produce('t9', {}, undefined, door), priority].map((d) => autoPayState(unlock, d, view())), ['stopped', 'done']);
   assert.equal(adviceAt({ revision: '7', token: 't1', staged: '[]', advice: plan('t1') }, '8', 't1'), null);
 
-  // Paid by itself: the Space for Pay comes late, and only the next one passes
-  const own = paidItself();
-  for (const [late, taken] of [[300, true], [1500, false]] as const) {
-    own.began('stack:a'); own.done(0);
-    assert.deepEqual([own.takes(null, late), own.takes(null, late + 100)], [taken, false], `${late} ms`);
-  }
-  own.began('stack:a'); own.done(0);
-  assert.equal(own.takes('stack:b', 300), false, 'another payment open keeps its own Space');
-
   // Advice read cancellation & mismatch
   const signals: AbortSignal[] = [], results: AdviceRead[] = [];
   let resolve: (advice: PaymentAdviceResponse) => void = () => {};
@@ -713,4 +705,22 @@ test('Pay totals the damage and the life its sources name, apart', () => {
   assert.deepEqual(planEffects([source(damage), source(life), source(damage, { effect: 'sacrifice', source: true }), source(life), source(damage)]), ['3 damage', '2 life', 'sacrifice Treasure']);
   const gone = source({ effect: 'sacrifice', source: true });
   assert.deepEqual(planEffects([gone, gone, gone]), ['sacrifice Treasure ×3']);
+});
+
+test('a Space late for what the table did by itself does nothing: one for a payment, any on the attack it opened', () => {
+  const late = lateSpace();
+  for (const [at, taken] of [[300, true], [1500, false]] as const) {
+    late.payBegan('stack:a'); late.payDone(0);
+    assert.deepEqual([late.takes(null, null, at), late.takes(null, null, at + 100)], [taken, false], `${at} ms`);
+  }
+  late.payBegan('stack:a'); late.payDone(0);
+  assert.equal(late.takes('stack:b', null, 300), false, 'another payment open keeps its own Space');
+  late.payBegan('stack:a'); late.payDone(0); late.acted(null);
+  assert.equal(late.takes(null, null, 300), false, 'the player has moved on');
+
+  late.attackShown('0:t1', 5, 0);
+  assert.deepEqual([late.takes(null, '0:t1', 300), late.takes(null, '0:t1', 600), late.takes(null, null, 600), late.takes(null, '0:t1', 1500)],
+    [true, true, false, false], 'only what gives the attack up, and only at first');
+  late.acted(6); late.attackShown('0:t2', 6, 0);
+  assert.equal(late.takes(null, '0:t2', 300), false, 'the player passed to get here');
 });

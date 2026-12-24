@@ -128,12 +128,13 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
       return { options: [option], card: { ...card, id: `effect:${option.index}`,
         onStack: { ability: true, tone: 0, controller: player, source: option.hit ? option.hit.source : option.handle, lines } } satisfies PlayCard }; })
     : null;
-  // For one target, triggers and copies that read alike are one card with
-  // their number, which takes the topmost.
+  // For one target, triggers and copies that read alike, with the very same
+  // targets, are one card with their number, which takes the topmost.
+  const alikeKey = ({ onStack: info }: PlayCard) => info?.run ? JSON.stringify([info.run, info.targets?.map((t) => [t.card, t.seat, t.stack])]) : '';
   const alike = new Map<string, string[]>();
-  for (const { id, onStack: info } of [...stack].reverse()) if (choosing?.single && info?.run && offers.some((option) => option.handle === id))
-    alike.set(info.run, [...alike.get(info.run) ?? [], id]);
-  const kin = (card: PlayCard) => alike.get(card.onStack?.run ?? '') ?? [card.id];
+  for (const card of [...stack].reverse()) if (choosing?.single && card.onStack?.run && offers.some((option) => option.handle === card.id))
+    alike.set(alikeKey(card), [...alike.get(alikeKey(card)) ?? [], card.id]);
+  const kin = (card: PlayCard) => alike.get(alikeKey(card)) ?? [card.id];
   const aimed = !effects && open && offers.every((option) => option.handle && onStack.has(option.handle))
     ? [...stack].reverse().filter((card) => kin(card)[0] === card.id).flatMap((card) => {
       // One card per candidate: a stack object offered twice shows each, by its label.
