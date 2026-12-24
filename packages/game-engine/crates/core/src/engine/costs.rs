@@ -259,7 +259,7 @@ fn mana_ability_lock(
     source: ObjectId,
     ability: &ManaAbility,
 ) -> Result<Option<CostLock>, String> {
-    if ability.costs.mana().is_none() && ability.hybrid_mana.is_empty() {
+    if ability.cost().base().is_none() && ability.cost().hybrid().is_empty() {
         return Ok(None);
     }
     Ok(activation_cost_lock(txn, source, activator, None, &[])?.0)
@@ -272,9 +272,9 @@ fn mana_ability_quote(
     ability: &ManaAbility,
 ) -> Result<Option<ManaCost>, String> {
     let Some(lock) = mana_ability_lock(txn, activator, source, ability)? else {
-        return Ok(ability.costs.mana().cloned());
+        return Ok(ability.cost().base().cloned());
     };
-    locked_activation_total(ability.costs.fixed_mana(), Some(&lock)).map(Some)
+    locked_activation_total(ability.cost().base_mana(), Some(&lock)).map(Some)
 }
 
 /// CR 601.2f, 602.2b: the fixed mana `activator` would announce for
@@ -296,11 +296,11 @@ fn activation_bound(
     activator: PlayerId,
     ability: &mtg_contracts::ActivatedAbility,
 ) -> Result<Option<(ManaCost, OpenCut)>, String> {
-    if ability.x_mana > 0 || !ability.hybrid_mana.is_empty() {
+    if ability.cost().xs() > 0 || !ability.cost().hybrid().is_empty() {
         return Ok(None);
     }
     let (lock, open) = activation_cost_lock(txn, source, activator, Some(ability), &[])?;
-    let total = locked_activation_total(ability.cost.fixed_mana(), lock.as_ref())?;
+    let total = locked_activation_total(ability.cost().base_mana(), lock.as_ref())?;
     Ok(Some((total, open)))
 }
 

@@ -1,10 +1,8 @@
 //! CR 118.8-9, 601.2b: the ways to cast a card besides its printed mana
 //! cost, and the costs its cast may or must add, as one list.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use crate::{
-    CardFace, ChosenCostAction, ChosenObjectCost, ColorHybridSymbol, CostQuantity, CostTerm,
-    ManaCost, SpellCostTerm, SpellProgram, kir,
-};
+use crate::kir::{Act, Cost, CostTerm, LockedCost, Price, Terms, Things};
+use crate::{CardFace, Quantity, SpellProgram, kir};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -266,22 +264,8 @@ pub struct CastOption {
     pub when: Option<kir::Cond>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timing: Option<CastTiming>,
-    /// CR 118.5: absent for an option that pays no mana, present for {0}.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mana: Option<ManaCost>,
-    /// CR 107.3a: the `{X}` symbols beside `mana`.
-    #[serde(default, skip_serializing_if = "crate::is_zero_u8")]
-    pub x: u8,
-    /// CR 107.4e-f: the hybrid and Phyrexian symbols beside `mana`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub hybrid: Vec<ColorHybridSymbol>,
-    /// CR 701.67a-b: untapped artifacts and creatures may tap for the
-    /// generic mana of this option, and for no other generic mana.
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub tap_generic: bool,
-    /// CR 601.2h: what it pays beside `mana`; never a mana term.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub terms: Vec<SpellCostTerm>,
+    /// CR 601.2h: what it pays.
+    pub price: Price,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub less: Option<PaidReduction>,
     /// CR 702.174a: paying it is choosing an opponent of the caster, whom
@@ -309,11 +293,7 @@ impl CastOption {
             usable_from: vec![],
             when: None,
             timing: None,
-            mana: None,
-            x: 0,
-            hybrid: vec![],
-            tap_generic: false,
-            terms: vec![],
+            price: Cost::default().into(),
             less: None,
             opponent: false,
             becomes: None,
@@ -386,64 +366,38 @@ impl CastOption {
         matches!(self.becomes, Some(CastForm::Aura(_)))
     }
 
-    /// The mana this option pays: {0} when it names none, to which a cost
-    /// increase still adds (CR 118.7, 118.9d).
-    pub fn mana_paid(&self) -> ManaCost {
-        self.mana
-            .clone()
-            .unwrap_or_else(|| ManaCost::new(0, vec![]))
-    }
-
-    /// The mana cost, when the option pays nothing else.
-    pub fn mana_only(&self) -> Option<&ManaCost> {
-        self.mana.as_ref().filter(|_| self.terms.is_empty())
+    pub fn cost(&self) -> &Cost {
+        self.price.first()
     }
 
     /// CR 601.2b: the cohort one payment of this cost chooses.
-    pub fn chosen_object(&self) -> Option<&ChosenObjectCost> {
-        self.terms.iter().find_map(CostTerm::chosen_object)
+    pub fn things(&self) -> Option<&Things> {
+        self.cost().terms.things()
     }
 
     /// CR 601.2b: its objects are picked while the spell is announced, since
     /// how many or which they are sets the price.
     pub fn picks_early(&self) -> bool {
-        (self.chosen_object()).is_some_and(|cost| cost.picked_count() || self.less.is_some())
-    }
-
-    /// CR 601.2b: its mana has a symbol the caster chooses a value for.
-    pub fn announces_mana(&self) -> bool {
-        self.x > 0 || !self.hybrid.is_empty()
+        (self.things()).is_some_and(|cost| cost.picked_count() || self.less.is_some())
     }
 
     /// The nonmana terms of an option that announces no X. An "any number"
     /// stays open until its objects are picked.
-    pub fn fixed_terms(&self) -> Vec<CostTerm> {
-        self.terms
-            .iter()
-            .filter_map(|term| term.locked(None).ok().flatten())
-            .collect()
+    pub fn fixed_terms(&self) -> Terms<Quantity> {
+        self.cost().terms.fixed()
     }
 
-    /// Every fixed term, the mana first.
-    pub fn cost_terms(&self) -> Vec<CostTerm> {
-        self.mana
-            .iter()
-            .map(|cost| CostTerm::Mana { cost: cost.clone() })
-            .chain(self.fixed_terms())
-            .collect()
+    /// Its fixed mana and terms.
+    pub fn fixed_cost(&self) -> LockedCost {
+        LockedCost {
+            mana: self.cost().base().cloned(),
+            terms: self.fixed_terms(),
+        }
     }
 
     /// CR 702.133a: this route discards one card of any kind.
     pub(crate) fn discards_any_card(&self) -> bool {
-        matches!(self.terms.as_slice(), [term] if term.chosen_object().is_some_and(|cost| {
-            cost.action == ChosenCostAction::Discard && cost.filter.is_empty()
-        }))
-    }
-}
-
-impl SpellCostTerm {
-    /// The same fixed term as a spell's own cost states it.
-    pub fn from_fixed(term: &CostTerm) -> Self {
-        term.map_life(|amount| CostQuantity::Fixed(amount.clone()))
+        matches!(self.cost().terms.as_slice(), [CostTerm::Things(cost)]
+            if cost.act == Act::Discard && cost.any_kind())
     }
 }

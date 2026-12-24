@@ -1,9 +1,9 @@
 //! Keyword-expanded triggered, static, activated, and continuous-change ability builders.
 use crate::kir::Context;
 use crate::{
-    ActivatedAbility, ActivationCost, BeginningStep, CardKind, CastOptionKey, FunctioningZone,
-    Instruction, KeywordAbility, ManaCost, PaidOptions, Quantity, SpellProgram, SpellTiming,
-    StaticAbility, TriggerCondition, TriggeredAbility, kir,
+    ActivatedAbility, BeginningStep, CardKind, CastOptionKey, FunctioningZone, Instruction,
+    KeywordAbility, ManaCost, PaidOptions, Quantity, SpellProgram, SpellTiming, StaticAbility,
+    TriggerCondition, TriggeredAbility, kir,
 };
 
 /// CR 118.12a: `node` unless `pay` is paid, as a keyword's own ability.
@@ -630,7 +630,7 @@ impl ActivatedAbility {
     /// beginning of the next end step. If it would leave the battlefield,
     /// exile it instead of putting it anywhere else. Activate only as a
     /// sorcery." The keyword line `block` prints it.
-    pub fn unearth(block: u32, cost: ActivationCost<kir::Amount>) -> Self {
+    pub fn unearth(block: u32, price: kir::Price) -> Self {
         let delayed = kir::Node::delayed_permanent_move(
             block,
             crate::BeginningStep::End,
@@ -690,12 +690,8 @@ impl ActivatedAbility {
             keyword: None,
             name: None,
             functioning_zone: FunctioningZone::Graveyard,
-            x_mana: 0,
-            spend_only: None,
-            tap_generic: false,
-            hybrid_mana: vec![],
             restriction: None,
-            cost,
+            price,
             program,
             modal: None,
             cost_changes: vec![],

@@ -148,7 +148,7 @@ pub(in crate::engine) fn record(
     ability: ability_layers::ActivatedKey,
 ) -> Result<Option<Box<TotalPowerPayment>>, String> {
     let program = txn.entry_activated(entry)?;
-    let Some(minimum) = program.cost.chosen().and_then(|c| c.minimum_power) else {
+    let Some(minimum) = program.cost().terms.things().and_then(Things::total_power) else {
         return Ok(None);
     };
     let payment = TotalPowerPayment {
@@ -202,8 +202,8 @@ impl TotalPowerPayment {
         if self.source.zone != Zone::Battlefield
             || self.source.controller != payer
             || program.keyword != self.label
-            || program.cost.0.len() != 1
-            || program.cost.chosen().and_then(|c| c.minimum_power) != Some(self.minimum)
+            || program.cost().terms.len() != 1
+            || program.cost().terms.things().and_then(Things::total_power) != Some(self.minimum)
         {
             return Ok(false);
         }

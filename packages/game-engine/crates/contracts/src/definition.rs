@@ -1,10 +1,10 @@
 use crate::{
     AcceptedArchive, ActivatedAbility, Capability, CardFace, CastForm, CastOption, CastOptionKey,
-    CastRole, CastZone, Characteristics, ChosenCostAction, ChosenObjectCost, CostTerm,
-    FaceDownCast, FaceLayout, FunctioningZone, HandExileAction, Instruction, Keyword, ManaAbility,
-    ModalSpell, OpeningHandAction, PaidOptions, RoomStates, SourceLabels, SourceProvenance,
-    SpellCostTerm, SpellProgram, SpendOnly, StaticAbility, StepAbility, TokenRecipe,
-    TriggeredAbility, grant_step_abilities, is_grant_step, kir, step_grants,
+    CastRole, CastZone, Characteristics, FaceDownCast, FaceLayout, FunctioningZone,
+    HandExileAction, Instruction, Keyword, ManaAbility, ModalSpell, OpeningHandAction, PaidOptions,
+    RoomStates, SourceLabels, SourceProvenance, SpellProgram, SpendOnly, StaticAbility,
+    StepAbility, TokenRecipe, TriggeredAbility, grant_step_abilities, is_grant_step, kir,
+    step_grants,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -108,27 +108,27 @@ impl Definition {
     }
 
     /// CR 601.2f-h: the terms every cast of this face pays beside its mana.
-    pub fn required_terms(&self) -> impl Iterator<Item = &SpellCostTerm> {
+    pub fn required_terms(&self) -> impl Iterator<Item = &kir::CostTerm> {
         self.cast_options
             .iter()
             .filter(|option| option.required())
-            .flat_map(|option| &option.terms)
+            .flat_map(|option| option.cost().terms.iter())
     }
 
     /// CR 601.2h: the chosen objects of [`Self::required_terms`].
-    pub fn required_objects(&self) -> impl Iterator<Item = &ChosenObjectCost> {
-        self.required_terms().filter_map(CostTerm::chosen_object)
+    pub fn required_objects(&self) -> impl Iterator<Item = &kir::Things> {
+        self.required_terms().filter_map(kir::CostTerm::things)
     }
 
     /// The only one of them, whose object the card's rules can name.
-    pub fn printed_cost_object(&self) -> Option<&ChosenObjectCost> {
+    pub fn printed_cost_object(&self) -> Option<&kir::Things> {
         let mut costs = self.required_objects();
         costs.next().filter(|_| costs.next().is_none())
     }
 
-    pub fn printed_sacrifice(&self) -> Option<&ChosenObjectCost> {
+    pub fn printed_sacrifice(&self) -> Option<&kir::Things> {
         self.printed_cost_object()
-            .filter(|cost| cost.action == ChosenCostAction::Sacrifice)
+            .filter(|cost| cost.act == kir::Act::Sacrifice)
     }
 
     /// CR 118.9, 601.2b: the alternative cost the caster may announce where
@@ -167,7 +167,10 @@ impl Definition {
     /// costs: its mana cost, an option's or a required additional cost.
     pub fn cost_announces_x(&self) -> bool {
         self.announces_x()
-            || self.cast_options.iter().any(|option| option.x > 0)
+            || self
+                .cast_options
+                .iter()
+                .any(|option| option.cost().xs() > 0)
             || self.required_terms_announce_x()
     }
 
@@ -180,12 +183,12 @@ impl Definition {
     pub fn required_mana_x(&self) -> bool {
         self.cast_options
             .iter()
-            .any(|option| option.required() && option.x > 0)
+            .any(|option| option.required() && option.cost().xs() > 0)
     }
 
     /// CR 107.3a: a required additional cost has an X beside its mana.
     pub fn required_terms_announce_x(&self) -> bool {
-        self.required_terms().any(SpellCostTerm::announces_x)
+        self.required_terms().any(kir::CostTerm::announces_x)
     }
 
     /// CR 107.3a, 107.3e, 601.2b: a cast trigger reads the X announced for
@@ -333,7 +336,7 @@ impl Definition {
         self.keyed_cast_options().find(|(_, option)| {
             self.transforms()
                 && option.becomes == Some(CastForm::Face(CardFace::Back))
-                && option.mana_only().is_some()
+                && option.cost().mana_only().is_some()
         })
     }
 

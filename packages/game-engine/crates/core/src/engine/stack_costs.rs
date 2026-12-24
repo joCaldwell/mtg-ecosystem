@@ -641,7 +641,7 @@ fn announce_ability(
         .activated_condition(defining, stacked)?
         .map(|c| txn.activation_condition_check(player, object, &c))
         .transpose()?;
-    let cost = txn.object_activated(object, ability)?.cost.clone();
+    let cost = txn.object_activated(object, ability)?.cost().clone();
     let source_handles = txn.capture_trigger_source_handles(object)?;
     // CR 113.7a: a granted ability keeps its grantor's face and facts; a
     // borrowed one is printed on the card `defining` names (CR 607.2a).
@@ -660,13 +660,13 @@ fn announce_ability(
         .checked_add(1)
         .ok_or("stack ID resource limit")?;
     // CR 601.2f, 602.2b: the total locks once targets are chosen.
-    let total_cost = cost.fixed_mana();
+    let total_cost = cost.base_mana();
     let activated = txn.object_activated(object, ability)?;
     // CR 107.3a, 107.4e-f, 602.2b: hybrid symbols, then X, are announced
     // before targets and the mana window.
-    let announces = activated.announces_x()
-        || !activated.hybrid_mana.is_empty()
-        || activated.cost.chosen_counter_removal().is_some();
+    let announces = activated.cost().announces_x()
+        || !activated.cost().hybrid().is_empty()
+        || activated.cost().terms.picked_removal().is_some();
     // CR 602.2b, 700.2a: modes are chosen first, then their targets.
     let targeted = !activated.program.targets.is_empty() || activated.modal.is_some();
     let source_facts = txn.object_before(object)?;
@@ -731,7 +731,7 @@ fn activated_announcement(txn: &mut RulesTxn, cast: Casting) -> Result<(), Strin
     }
     let activated = txn.entry_activated(entry)?.clone();
     if !entry.declaration.hybrid.is_empty() {
-        validate_hybrid_choice(&activated.hybrid_mana, &entry.declaration.hybrid)?;
+        validate_hybrid_choice(&activated.cost().hybrid(), &entry.declaration.hybrid)?;
     }
     if entry
         .declaration
@@ -742,7 +742,9 @@ fn activated_announcement(txn: &mut RulesTxn, cast: Casting) -> Result<(), Strin
         return Err("negative announced X".into());
     }
     let total = costs::locked_activation_total(
-        activated.announced_cost(&entry.declaration.hybrid, entry.declaration.x.as_ref()),
+        activated
+            .cost()
+            .announced_mana(&entry.declaration.hybrid, entry.declaration.x.as_ref()),
         entry.payment.lock.as_ref(),
     )?;
     txn.rules_mut()
@@ -754,12 +756,12 @@ fn activated_announcement(txn: &mut RulesTxn, cast: Casting) -> Result<(), Strin
     let entry = txn.top()?;
     txn.rules_mut().frame = if activated.modal.is_some() && entry.declaration.modes.is_none() {
         Frame::ChooseModes { cast }
-    } else if activated.announces_x() && entry.declaration.x.is_none() {
+    } else if activated.cost().announces_x() && entry.declaration.x.is_none() {
         // CR 601.2b, 602.2b: X before the hybrid symbols' payments.
         Frame::AnnounceX { cast }
-    } else if !activated.hybrid_mana.is_empty() && entry.declaration.hybrid.is_empty() {
+    } else if !activated.cost().hybrid().is_empty() && entry.declaration.hybrid.is_empty() {
         Frame::HybridCost { cast }
-    } else if activated.cost.chosen_counter_removal().is_some()
+    } else if activated.cost().terms.picked_removal().is_some()
         && entry.declaration.counter_removal.is_none()
     {
         Frame::AnnounceCounterRemoval { cast }
@@ -783,8 +785,9 @@ fn counter_removal_decision(txn: &RulesTxn, cast: &Casting) -> Result<Decision<R
     }
     let cost = txn
         .entry_activated(entry)?
-        .cost
-        .chosen_counter_removal()
+        .cost()
+        .terms
+        .picked_removal()
         .ok_or("missing chosen counter removal cost")?;
     payment::counter_removal_offer(txn, entry.controller, entry.source_id()?, cost)
 }
@@ -841,7 +844,7 @@ fn validate_activated_entry(
     // CR 606.3: payment consumes the turn's activation for this incarnation.
     if entry.payment.paid.is_some()
         && !copy
-        && activated.cost.loyalty().is_some()
+        && activated.cost().terms.loyalty().is_some()
         && txn.current(entry.source_id()?).is_ok_and(|source| {
             source.zone == Zone::Battlefield
                 && source.loyalty_used_turn != Some(txn.state.rules.turn.number)
@@ -853,7 +856,9 @@ fn validate_activated_entry(
         zero_mana_cost()
     } else {
         costs::locked_activation_total(
-            activated.announced_cost(&entry.declaration.hybrid, entry.declaration.x.as_ref()),
+            activated
+                .cost()
+                .announced_mana(&entry.declaration.hybrid, entry.declaration.x.as_ref()),
             entry.payment.lock.as_ref(),
         )?
     };
@@ -896,8 +901,8 @@ fn validate_activated_entry(
     let announcing = match stage {
         Frame::HybridCost { cast } | Frame::AnnounceX { cast }
             if cast.stack_id == entry.id
-                && !activated.announces_x()
-                && activated.hybrid_mana.is_empty() =>
+                && !activated.cost().announces_x()
+                && activated.cost().hybrid().is_empty() =>
         {
             return Err("snapshot activation announcement invariant".into());
         }
@@ -939,11 +944,10 @@ fn validate_activated_entry(
     {
         return Err("snapshot activated invocation invariant".into());
     }
-    if activated
-        .cost
-        .has_source_object_cost(ChosenCostAction::EXILE_FROM_BATTLEFIELD)
+    if activated.functioning_zone == FunctioningZone::Battlefield
+        && activated.cost().terms.source_act(Act::Exile)
     {
-        validate_source_exile(txn, entry, activator, &activated.cost)?;
+        validate_source_exile(txn, entry, activator, &activated.cost().terms)?;
     }
     if matches!(
         activated.functioning_zone,
@@ -956,19 +960,10 @@ fn validate_activated_entry(
         // CR 602.2b, 601.2h: the source card is the cost, so an unpaid
         // entry keeps it in place and a paid entry has moved it away; a
         // revealed one (CR 701.20b, 702.49a) stays in hand.
-        let reveals = activated
-            .cost
-            .has_source_object_cost(ChosenCostAction::Reveal);
-        let shape = if activated
-            .cost
-            .has_source_object_cost(ChosenCostAction::EXILE_FROM_GRAVEYARD)
-        {
+        let reveals = activated.cost().terms.source_act(Act::Reveal);
+        let shape = if activated.cost().terms.source_act(Act::Exile) {
             activated.functioning_zone == FunctioningZone::Graveyard
-        } else if reveals
-            || activated
-                .cost
-                .has_source_object_cost(ChosenCostAction::Discard)
-        {
+        } else if reveals || activated.cost().terms.source_act(Act::Discard) {
             activated.functioning_zone == FunctioningZone::Hand
         } else {
             // CR 113.6m, 702.84a: a graveyard or hand move of its own card
@@ -1004,7 +999,7 @@ fn validate_source_exile(
     txn: &RulesTxn,
     entry: &StackInstance,
     activator: PlayerId,
-    terms: &ActivationCost<Amount>,
+    terms: &Terms<Amount>,
 ) -> Result<(), String> {
     let source = entry.source_id()?;
     let fact = entry
@@ -1084,7 +1079,7 @@ fn validate_counter_removal_binding(
     unfinished: bool,
 ) -> Result<(), String> {
     let cost = if entry.kind.activated().is_some() {
-        txn.entry_activated(entry)?.cost.chosen_counter_removal()
+        txn.entry_activated(entry)?.cost().terms.picked_removal()
     } else {
         None
     };
@@ -1097,8 +1092,8 @@ fn validate_counter_removal_binding(
     match (cost, &entry.declaration.counter_removal) {
         (None, None) => Ok(()),
         (Some(_), None) if before_x || announcing || unfinished => Ok(()),
-        (Some(cost), Some(removal))
-            if !before_x && !announcing && removal.count >= *cost.amount.minimum() =>
+        (Some((kind, n)), Some(removal))
+            if !before_x && !announcing && removal.count >= n.least() =>
         {
             match (&entry.payment.paid, &removal.paid) {
                 (None, None) => Ok(()),
@@ -1108,7 +1103,7 @@ fn validate_counter_removal_binding(
                         && fact.object == entry.source_id()?
                         && fact.controller == entry.copy_of.unwrap_or(entry.controller)
                         && fact.zone == Zone::Battlefield
-                        && fact.counter_balance(Some(&cost.kind)) >= removal.count =>
+                        && fact.counter_balance(Some(kind)) >= removal.count =>
                 {
                     txn.validate_fact_identity(fact)
                 }
@@ -1239,7 +1234,7 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
     // CR 107.3a, 602.2b: a spell or activated ability announces its X.
     let x_spell = match entry.kind {
         StackKind::Spell => txn.stack_definition(entry)?.cost_announces_x(),
-        StackKind::Activated { .. } => txn.entry_activated(entry)?.announces_x(),
+        StackKind::Activated { .. } => txn.entry_activated(entry)?.cost().announces_x(),
         _ => false,
     };
     let announcing_x =

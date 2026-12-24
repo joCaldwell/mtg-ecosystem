@@ -12,7 +12,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use chosen_cost::{ChosenFunding, FundingVerdict};
-use mtg_contracts::{ChosenObjectCost, ModalSpell};
+use mtg_contracts::{ModalSpell, Things};
 
 /// The announced mode indexes in printed order and each mode's printed line.
 pub(super) type AnnouncedModes = (Vec<u8>, Vec<String>);
@@ -96,7 +96,7 @@ impl RulesTxn {
     pub(super) fn mode_payment_objects(
         &self,
         entry: &StackInstance,
-    ) -> Result<Option<(ChosenObjectCost, Vec<ObjectId>)>, String> {
+    ) -> Result<Option<(Things, Vec<ObjectId>)>, String> {
         mode_payment_objects(self, entry)
     }
 
@@ -286,7 +286,7 @@ fn legal_selections<'a>(
 fn mode_payment_objects(
     txn: &RulesTxn,
     entry: &StackInstance,
-) -> Result<Option<(ChosenObjectCost, Vec<ObjectId>)>, String> {
+) -> Result<Option<(Things, Vec<ObjectId>)>, String> {
     payment_objects_for_mode(txn, entry, entry.declaration.modes)
 }
 
@@ -294,7 +294,7 @@ fn payment_objects_for_mode(
     txn: &RulesTxn,
     entry: &StackInstance,
     mask: Option<u8>,
-) -> Result<Option<(ChosenObjectCost, Vec<ObjectId>)>, String> {
+) -> Result<Option<(Things, Vec<ObjectId>)>, String> {
     let (true, Some(mask)) = (entry.kind.is_spell(), mask) else {
         return Ok(None);
     };
@@ -302,12 +302,12 @@ fn payment_objects_for_mode(
         .modal_declaration(entry)?
         .ok_or("missing spell mode declaration")?;
     let cost = modal
-        .selected_cost_terms(mask, txn.is_spell_copy(entry))?
+        .selected_cost(mask, txn.is_spell_copy(entry))?
+        .terms
+        .0
         .into_iter()
         .find_map(|term| match term {
-            CostTerm::Object {
-                cost: ObjectCost::Chosen(cost),
-            } => Some(cost),
+            CostTerm::Things(cost) => Some(cost),
             _ => None,
         });
     let Some(cost) = cost else {

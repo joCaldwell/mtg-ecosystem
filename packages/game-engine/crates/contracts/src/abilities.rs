@@ -1,54 +1,10 @@
 use crate::{
-    ActivationCost, Color, ColorHybridSymbol, FunctioningZone, HybridPayment, Instruction,
-    KeywordAbility, ManaCost, ManaProduction, ManaUnitRule, ModalSpell, Quantity, SpellProgram,
-    SpendOnly, is_false, is_zero_u8, kir, modal_programs, x_part,
+    Color, FunctioningZone, Instruction, KeywordAbility, ManaProduction, ManaUnitRule, ModalSpell,
+    SpellProgram, is_false, kir, modal_programs,
 };
 use kir::PlayerExpr;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-
-/// CR 118.3, 122.1, 602.2b: remove this many counters of one kind from the source.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct RemoveCounterCost {
-    pub kind: kir::CounterKind,
-    pub amount: CounterCostAmount,
-}
-
-/// CR 107.1c, 601.2b, 602.2b: a variable removal count is announced as
-/// part of the activation. The fixed case retains its quantity encoding.
-#[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged, deny_unknown_fields)]
-pub enum CounterCostAmount {
-    Fixed(Quantity),
-    Chosen { minimum: Quantity },
-}
-
-impl CounterCostAmount {
-    pub fn minimum(&self) -> &Quantity {
-        match self {
-            Self::Fixed(amount) | Self::Chosen { minimum: amount } => amount,
-        }
-    }
-
-    pub fn fixed(&self) -> Option<&Quantity> {
-        match self {
-            Self::Fixed(amount) => Some(amount),
-            Self::Chosen { .. } => None,
-        }
-    }
-}
-
-impl RemoveCounterCost {
-    pub(crate) fn valid(&self) -> bool {
-        self.kind.admitted()
-            && match &self.amount {
-                CounterCostAmount::Fixed(amount) => *amount > Quantity::zero(),
-                CounterCostAmount::Chosen { minimum } => *minimum >= Quantity::zero(),
-            }
-    }
-}
 
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -69,12 +25,7 @@ pub struct ManaAbility {
     /// [`kir::check_cond`] at the activation site.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub condition: Option<kir::Cond>,
-    pub costs: ActivationCost,
-    /// CR 107.4e, 602.2b, 605.3a: two-color hybrid symbols of the mana
-    /// cost, in printed order, each announced as one of its colors before
-    /// the nested payment.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub hybrid_mana: Vec<ColorHybridSymbol>,
+    pub price: kir::Price,
     pub production: ManaProduction,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spend_restriction: Option<ManaUnitRule>,
@@ -97,8 +48,7 @@ impl ManaAbility {
             window: None,
             timing: None,
             condition: None,
-            costs: ActivationCost(vec![crate::CostTerm::TapSource]),
-            hybrid_mana: vec![],
+            price: kir::CostTerm::Tap.into(),
             production: ManaProduction::fixed([color]),
             spend_restriction: None,
             until: crate::ManaUntil::Step,
@@ -107,8 +57,12 @@ impl ManaAbility {
         }
     }
 
+    pub fn cost(&self) -> &kir::Cost {
+        self.price.first()
+    }
+
     pub fn taps_source(&self) -> bool {
-        self.costs.taps_source()
+        self.cost().terms.taps_source()
     }
 
     /// The nodes of [`Self::then`], in printed order.
@@ -162,26 +116,9 @@ pub struct ActivationRestriction {
 #[serde(deny_unknown_fields)]
 pub struct ActivatedAbility {
     pub functioning_zone: FunctioningZone,
-    /// CR 107.3a, 107.3i, 602.2b: the number of `{X}` symbols the mana cost
-    /// begins with. X is announced as the ability is activated, and each
-    /// symbol adds it to the generic mana.
-    #[serde(default, skip_serializing_if = "is_zero_u8")]
-    pub x_mana: u8,
-    /// What mana may pay its {X}.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub spend_only: Option<SpendOnly>,
-    /// CR 107.4e-f, 602.2b: two-color hybrid and single-color Phyrexian
-    /// symbols of the mana cost, in printed order, each announced as one of
-    /// its alternatives before targets.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub hybrid_mana: Vec<ColorHybridSymbol>,
-    /// CR 701.67a-b: untapped artifacts and creatures may tap for the
-    /// generic mana of this cost.
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub tap_generic: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restriction: Option<ActivationRestriction>,
-    pub cost: ActivationCost<kir::Amount>,
+    pub price: kir::Price,
     pub program: SpellProgram,
     /// CR 602.2b, 700.2: a modal ability chooses its modes as it is
     /// activated; `program` then carries timing only.
@@ -228,6 +165,10 @@ pub struct ActivationCostChange {
 }
 
 impl ActivatedAbility {
+    pub fn cost(&self) -> &kir::Cost {
+        self.price.first()
+    }
+
     /// CR 602.5b: how often one object may activate it.
     pub fn limit(&self) -> Option<Limit> {
         self.restriction.as_ref()?.limit
@@ -236,12 +177,6 @@ impl ActivatedAbility {
     /// Whether an effect that names `family` abilities means this one.
     pub fn counts_as(&self, family: KeywordAbility) -> bool {
         self.keyword.is_some_and(|k| k.counts_as(family))
-    }
-
-    /// CR 107.3a, 602.2b: the activation announces an X, for `{X}` mana or
-    /// a chosen-object count.
-    pub fn announces_x(&self) -> bool {
-        self.x_mana > 0 || self.cost.announces_x()
     }
 
     /// CR 506.1, 506.4, 602.1b: the ability can be activated only during a
@@ -257,18 +192,6 @@ impl ActivatedAbility {
             (r.window.as_ref()).is_some_and(crate::PlayWindow::only_in_combat)
                 || r.condition.as_ref().is_some_and(fights)
         })
-    }
-
-    /// CR 107.3a, 107.4e-f, 601.2f, 602.2b: the total mana cost of an
-    /// activation: its fixed mana, each announced hybrid color (a 2-life
-    /// Phyrexian payment adds none) and its announced X.
-    pub fn announced_cost(&self, hybrid: &[HybridPayment], x: Option<&Quantity>) -> ManaCost {
-        let mut total = self.cost.fixed_mana();
-        for payment in hybrid {
-            payment.add_to(&mut total);
-        }
-        SpendOnly::add_x(self.spend_only.as_ref(), &mut total, x_part(self.x_mana, x));
-        total
     }
 
     /// Executable versions of this ability's program: its selections when

@@ -205,7 +205,7 @@ pub(crate) fn format_projection_capture() -> String {
 }
 
 pub(crate) fn format_completion_capture() -> String {
-    let kick = r#"{"keyword":"kicker","label":"Kicker","role":{"extra":{}},"mana":{"generic":"1","colored":[]}}"#;
+    let kick = r#"{"keyword":"kicker","label":"Kicker","role":{"extra":{}},"price":[{"mana":{"base":{"generic":"1","colored":[]}}}]}"#;
     let cat = edit_def(FixtureCatalog::Witness, "Grizzly Bears", |b| {
         b.cast_options.push(serde_json::from_str(kick).unwrap())
     });

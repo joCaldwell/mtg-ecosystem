@@ -765,7 +765,7 @@ fn payment_advice_pays_what_it_names() {
             &chosen_tap[..],
             "any; 0B Selesnya Evangel; 0B Llanowar Elves; 0B Sol Ring",
             "act 0",
-            "chk reason=0:ChosenObjectCost; chk tap 1=n; pickc 1",
+            "chk reason=0:Things; chk tap 1=n; pickc 1",
         ),
         (
             // CR 601.2g-h: what makes the mana is then sacrificed with the rest.

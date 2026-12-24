@@ -275,23 +275,20 @@ struct PaymentBudget {
 }
 
 impl PaymentBudget {
-    fn consumes(&self, action: ChosenCostAction, id: ObjectId) -> bool {
+    fn consumes(&self, action: Act, id: ObjectId) -> bool {
         (matches!(
             action,
-            ChosenCostAction::Sacrifice
-                | ChosenCostAction::ReturnToHand
-                | ChosenCostAction::Discard
-                | ChosenCostAction::Exile { .. }
-        ) || (self.needs_untapped && action == ChosenCostAction::Tap))
+            Act::Sacrifice | Act::Return | Act::Discard | Act::Exile
+        ) || (self.needs_untapped && action == Act::Tap))
             && self.eligible.binary_search(&id).is_ok()
     }
 
     /// Whether `id` pays for the spell and couldn't if it paid this too.
-    fn committed(&self, action: ChosenCostAction, id: &ObjectId) -> bool {
-        self.staged.contains(id) || action != ChosenCostAction::Tap && self.kept.contains(id)
+    fn committed(&self, action: Act, id: &ObjectId) -> bool {
+        self.staged.contains(id) || action != Act::Tap && self.kept.contains(id)
     }
 
-    fn reserve(&mut self, action: ChosenCostAction, id: ObjectId) {
+    fn reserve(&mut self, action: Act, id: ObjectId) {
         self.conflict |= self.committed(action, &id);
         if self.consumes(action, id)
             && let Ok(index) = self.eligible.binary_search(&id)
@@ -300,13 +297,11 @@ impl PaymentBudget {
         }
     }
 
-    fn reserve_source(&mut self, source: ObjectId, terms: &ActivationCost) {
+    fn reserve_source(&mut self, source: ObjectId, terms: &Terms) {
         for term in &terms.0 {
             match term {
-                mtg_contracts::CostTerm::TapSource => self.reserve(ChosenCostAction::Tap, source),
-                mtg_contracts::CostTerm::Object {
-                    cost: mtg_contracts::ObjectCost::Source { action },
-                } => self.reserve(*action, source),
+                mtg_contracts::CostTerm::Tap => self.reserve(Act::Tap, source),
+                mtg_contracts::CostTerm::The { act, .. } => self.reserve(*act, source),
                 _ => {}
             }
         }
@@ -331,12 +326,12 @@ fn outer_payment_budget(txn: &RulesTxn, frame: &Frame) -> Result<Option<PaymentB
         }
         for (action, id) in chosen_cost::early_picks(txn, entry)? {
             match action {
-                ChosenCostAction::Tap => budget.staged.insert(id),
+                Act::Tap => budget.staged.insert(id),
                 _ => budget.kept.insert(id),
             };
         }
         if let Some((cost, eligible)) = txn.mode_payment_objects(entry)? {
-            budget.needs_untapped = cost.action == ChosenCostAction::Tap;
+            budget.needs_untapped = cost.act == Act::Tap;
             budget.eligible = eligible;
             budget.required = cost.least_count();
         } else if budget.staged.is_empty() && budget.kept.is_empty() {
@@ -353,7 +348,7 @@ fn outer_payment_budget(txn: &RulesTxn, frame: &Frame) -> Result<Option<PaymentB
         }
         if let Some(terms) = txn
             .stack_cost_terms(entry)
-            .filter(|cost| cost.has_source_object_cost(ChosenCostAction::EXILE_FROM_BATTLEFIELD))
+            .filter(|cost| cost.source_act(Act::Exile))
         {
             budget.needs_untapped = terms.taps_source();
             budget.eligible = vec![entry.source_id()?];
@@ -370,7 +365,7 @@ fn outer_payment_budget(txn: &RulesTxn, frame: &Frame) -> Result<Option<PaymentB
         match frame {
             Frame::ManaAbility { activation } => {
                 if activation.paid.is_none() {
-                    budget.reserve_source(activation.source, &activation.ability.costs);
+                    budget.reserve_source(activation.source, &activation.ability.cost().terms);
                 }
                 frame = txn.saved_frame(activation.resume)?;
             }
@@ -384,7 +379,7 @@ fn outer_payment_budget(txn: &RulesTxn, frame: &Frame) -> Result<Option<PaymentB
 fn can_reserve_intrinsic_tap(txn: &RulesTxn, source: ObjectId) -> Result<bool, String> {
     Ok(
         outer_payment_budget(txn, &txn.state.rules.frame)?.is_none_or(|mut budget| {
-            budget.reserve(ChosenCostAction::Tap, source);
+            budget.reserve(Act::Tap, source);
             budget.available()
         }),
     )
@@ -404,7 +399,7 @@ pub(super) fn check_energy_budget<'a>(
             Frame::ManaAbility { activation } => {
                 if activation.player == player
                     && activation.paid.is_none()
-                    && let Some(amount) = activation.ability.costs.energy()
+                    && let Some(amount) = activation.ability.cost().terms.energy()
                 {
                     required.add(amount);
                 }
@@ -414,8 +409,7 @@ pub(super) fn check_energy_budget<'a>(
             Frame::Mana { cast } if !cast.origin.is_spell() => {
                 let entry = txn.top()?;
                 if entry.controller == player
-                    && let Some(amount) =
-                        txn.stack_cost_terms(entry).and_then(ActivationCost::energy)
+                    && let Some(amount) = txn.stack_cost_terms(entry).and_then(Terms::energy)
                 {
                     required.add(amount);
                 }
@@ -453,7 +447,7 @@ fn validate_permanent_mana_costs(
         || o.controller != player
         || !txn.is_live(player)
         || txn
-            .check_activation_source_terms(player, source, &a.costs)
+            .check_activation_source_terms(player, source, &a.cost().terms)
             .is_err()
         || txn.mana_uses_left(source, slot, a) == Some(0)
         || (a.window.as_ref()).is_some_and(|window| !play_window::open(txn, player, window))
@@ -464,14 +458,14 @@ fn validate_permanent_mana_costs(
         return Err("invalid permanent mana source or tap eligibility".into());
     }
     let quote = txn.mana_ability_quote(player, source, a)?;
-    if let Some(cost) = a.costs.chosen()
+    if let Some(cost) = a.cost().terms.things()
         && !txn.can_choose_cost(
             player,
             source,
-            &a.costs,
+            &a.cost().terms,
             cost,
             None,
-            a.costs.mana().and(quote.as_ref()),
+            a.cost().base().and(quote.as_ref()),
         )?
     {
         return Err("no eligible object for mana cost".into());
@@ -497,19 +491,19 @@ fn validate_permanent_mana_costs(
         return Err("mana ability outside its timing".into());
     }
     unpaid_activations_allow(txn, frame, source, slot, a)?;
-    if let Some(amount) = a.costs.energy() {
+    if let Some(amount) = a.cost().terms.energy() {
         check_energy_budget(txn, frame, player, amount)?;
     }
-    if let Some(mut budget) = remaining_payment_budget(txn, frame, source, &a.costs)? {
+    if let Some(mut budget) = remaining_payment_budget(txn, frame, source, &a.cost().terms)? {
         // Its own steps would take the source from what it was picked for.
         if steps_move_source(a) {
-            budget.reserve(ChosenCostAction::Sacrifice, source);
+            budget.reserve(Act::Sacrifice, source);
         }
         if !budget.available() {
             return Err("mana source would consume a reserved payer".into());
         }
-        if let Some(cost) = a.costs.chosen()
-            && mana_cost_offer(txn, player, source, &a.costs, cost, Some(&budget))?.is_none()
+        if let Some(cost) = a.cost().terms.things()
+            && mana_cost_offer(txn, player, source, &a.cost().terms, cost, Some(&budget))?.is_none()
         {
             return Err("mana cost would consume a reserved payer".into());
         }
@@ -533,7 +527,7 @@ fn unpaid_activations_allow<'a>(
             Frame::ManaAbility { activation } => {
                 if activation.source == source
                     && (activation.slot == slot
-                        || ability.costs.moves_source()
+                        || ability.cost().terms.moves_source()
                         || steps_move_source(ability)
                         || ability.taps_source() && activation.ability.taps_source())
                 {
@@ -550,7 +544,7 @@ fn remaining_payment_budget(
     txn: &RulesTxn,
     frame: &Frame,
     source: ObjectId,
-    terms: &ActivationCost,
+    terms: &Terms,
 ) -> Result<Option<PaymentBudget>, String> {
     Ok(outer_payment_budget(txn, frame)?.map(|mut budget| {
         budget.reserve_source(source, terms);
@@ -568,8 +562,8 @@ fn mana_cost_offer(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-    terms: &ActivationCost,
-    cost: &ChosenObjectCost,
+    terms: &Terms,
+    cost: &Things,
     budget: Option<&PaymentBudget>,
 ) -> Result<Option<ManaCostOffer>, String> {
     let mut objects = txn.eligible_cost_objects(player, source, cost, terms.taps_source())?;
@@ -577,9 +571,8 @@ fn mana_cost_offer(
     if cost.takes_all() {
         let free = budget.is_none_or(|budget| {
             budget.available()
-                && (objects.iter()).all(|id| {
-                    !budget.committed(cost.action, id) && !budget.consumes(cost.action, *id)
-                })
+                && (objects.iter())
+                    .all(|id| !budget.committed(cost.act, id) && !budget.consumes(cost.act, *id))
         });
         return Ok(free.then_some((objects, None)));
     }
@@ -590,8 +583,8 @@ fn mana_cost_offer(
             return Ok(None);
         }
         let spare = budget.eligible.len() - budget.required;
-        let needed = |id: &ObjectId| budget.consumes(cost.action, *id);
-        objects.retain(|id| !budget.committed(cost.action, id) && (spare > 0 || !needed(id)));
+        let needed = |id: &ObjectId| budget.consumes(cost.act, *id);
+        objects.retain(|id| !budget.committed(cost.act, id) && (spare > 0 || !needed(id)));
         let shared = objects.iter().filter(|id| needed(id)).count();
         if objects.len() - shared + shared.min(spare) < count {
             return Ok(None);
@@ -612,15 +605,15 @@ fn mana_cost_request(
     txn: &RulesTxn,
     a: &ManaActivation,
 ) -> Result<Option<Decision<Rules>>, String> {
-    let terms = &a.ability.costs;
-    let cost = terms.chosen().ok_or("missing chosen mana cost")?;
+    let terms = &a.ability.cost().terms;
+    let cost = terms.things().ok_or("missing chosen mana cost")?;
     let budget = remaining_payment_budget(txn, txn.saved_frame(a.resume)?, a.source, terms)?;
     let Some((objects, rule)) =
         mana_cost_offer(txn, a.player, a.source, terms, cost, budget.as_ref())?
     else {
         return Ok(None);
     };
-    let reason = chosen_cost::pick_reason(cost.action);
+    let reason = chosen_cost::pick_reason(cost);
     let count = cost.locked_count()? as usize;
     let mut decision = txn.pick_objects(a.player, reason, objects, count);
     if let Shape::Pick { rules, .. } = &mut decision.shape {
@@ -841,9 +834,9 @@ fn start_mana_ability(
         spending: ManaUnits::new(),
         children: vec![],
         decision_id: input.decision_id,
-        stage: if ability.costs.chosen_counter_removal().is_some() {
+        stage: if ability.cost().terms.picked_removal().is_some() {
             ManaStage::CounterCount
-        } else if ability.hybrid_mana.is_empty() {
+        } else if ability.cost().hybrid().is_empty() {
             ManaStage::Payment
         } else {
             ManaStage::Hybrid
@@ -885,8 +878,8 @@ fn pay_other_costs(
         install(txn, a);
         return Ok(());
     }
-    let terms = &a.ability.costs;
-    let all = match terms.chosen() {
+    let terms = &a.ability.cost().terms;
+    let all = match terms.things() {
         Some(cost) => txn.eligible_cost_objects(a.player, a.source, cost, terms.taps_source())?,
         None => vec![],
     };
@@ -917,19 +910,20 @@ fn permanent_mana_request(
             txn.validate_permanent_mana_costs(a.player, a.source, a.slot())?;
             let cost = a
                 .ability
-                .costs
-                .chosen_counter_removal()
+                .cost()
+                .terms
+                .picked_removal()
                 .ok_or("missing chosen mana counter cost")?;
             payment::counter_removal_offer(txn, a.player, a.source, cost)
         }
-        ManaStage::Hybrid => txn.hybrid_pick(a.player, &a.ability.hybrid_mana),
+        ManaStage::Hybrid => txn.hybrid_pick(a.player, a.ability.cost().hybrid()),
         ManaStage::TapObject => return txn.mana_cost_request(a),
         // CR 605.3a: a mana ability's own cost belongs to its source.
         ManaStage::Payment | ManaStage::Spend => txn.payment_decision(
             a.player,
             Some(PaymentAnchor::Object { object: a.source }),
             a.payment_cost()?.ok_or("missing mana ability cost")?,
-            a.ability.costs.life().cloned(),
+            (a.ability.cost().terms.life().and_then(CostN::fixed)).cloned(),
             Some(a.source),
             a.stage == ManaStage::Payment,
         ),
@@ -983,13 +977,14 @@ fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
     match &input.answer {
         Answer::Number { value } if a.stage == ManaStage::CounterCount => {
             txn.validate_pending(&input)?;
-            let cost = a
+            let (kind, _) = a
                 .ability
-                .costs
-                .chosen_counter_removal()
+                .cost()
+                .terms
+                .picked_removal()
                 .ok_or("missing chosen mana counter cost")?;
             if !matches!(&input.decision.reason, Reason::CounterRemovalCost { source, counter }
-                if *source == a.source && *counter == cost.kind)
+                if *source == a.source && counter == kind)
             {
                 return Err("counter removal mana source or kind changed".into());
             }
@@ -1007,7 +1002,7 @@ fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
             if input.player != a.player {
                 return Err("hybrid announcement player invariant".into());
             }
-            a.hybrid = input.hybrid_colors(&a.ability.hybrid_mana)?;
+            a.hybrid = input.hybrid_colors(a.ability.cost().hybrid())?;
             a.stage = ManaStage::Payment;
             if !a.hybrid_bound() {
                 return Err(
@@ -1049,7 +1044,7 @@ fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
                     txn,
                     a.player,
                     a.source,
-                    &a.ability.costs,
+                    &a.ability.cost().terms.locked(None, None)?,
                     a.counter_count.as_ref(),
                 )
                 .is_ok()
@@ -1117,14 +1112,15 @@ fn bound_mana_payment(
     selection: &ManaOrder,
 ) -> Result<BoundPayment, String> {
     txn.validate_permanent_mana_costs(a.player, a.source, a.slot())?;
+    let locked = a.ability.cost().terms.locked(None, None)?;
     let terms = payment::bind_counter_removal_terms(
         txn,
         a.player,
         a.source,
-        &a.ability.costs,
+        &locked,
         a.counter_count.as_ref(),
     )?;
-    if let Some(cost) = a.ability.costs.chosen() {
+    if let Some(cost) = a.ability.cost().terms.things() {
         if !txn.chosen_cost_payable(
             a.player,
             a.source,
@@ -1134,11 +1130,14 @@ fn bound_mana_payment(
         )? {
             return Err("unpayable chosen mana cost".into());
         }
-        if let Some(mut budget) =
-            remaining_payment_budget(txn, txn.saved_frame(a.resume)?, a.source, &a.ability.costs)?
-        {
+        if let Some(mut budget) = remaining_payment_budget(
+            txn,
+            txn.saved_frame(a.resume)?,
+            a.source,
+            &a.ability.cost().terms,
+        )? {
             for &object in &selection.selected {
-                budget.reserve(cost.action, object);
+                budget.reserve(cost.act, object);
             }
             if !budget.available() {
                 return Err("chosen mana cost would consume a reserved payer".into());
@@ -1191,10 +1190,10 @@ fn settle_mana_ability(
     }
     // No costs are paid until the nested payment succeeds (601.2g-h).
     let written_taps = recorded_choice(&a.ability)
-        .filter(|cost| cost.action == ChosenCostAction::Tap)
+        .filter(|cost| cost.act == Act::Tap)
         .map_or(&[][..], |_| selection.selected.as_slice());
     let sacrifice = recorded_choice(&a.ability)
-        .filter(|cost| cost.action == ChosenCostAction::Sacrifice)
+        .filter(|cost| cost.act == Act::Sacrifice)
         .map(|_| {
             let [member] = selection.selected.as_slice() else {
                 return Err("chosen mana sacrifice requires one member");
@@ -1202,10 +1201,7 @@ fn settle_mana_ability(
             Ok((*member, rules_txn.fork()))
         })
         .transpose()?;
-    let sacrificed = a
-        .ability
-        .costs
-        .has_source_object_cost(ChosenCostAction::Sacrifice);
+    let sacrificed = a.ability.cost().terms.source_act(Act::Sacrifice);
     let sacrifice_handles = sacrifice
         .as_ref()
         .map(|(member, _)| *member)
@@ -1265,7 +1261,7 @@ fn settle_mana_ability(
     let history = rules_txn.state.rules.history.clone();
     let (batch, journal) = rules_txn.with_actual_journal(|txn| payment.settle(txn, order))?;
     let occurrences = batch.map_or_else(Vec::new, |batch| batch.occurrences);
-    if let Some(amount) = a.ability.costs.energy() {
+    if let Some(amount) = a.ability.cost().terms.energy() {
         // CR 107.14. Retain the exact debit, separate from the source tap.
         let mut debits = journal.actuals.iter().filter_map(|actual| {
             let change = actual.counters()?;
@@ -1286,16 +1282,17 @@ fn settle_mana_ability(
         });
     }
     if let Some(count) = a.counter_count.clone() {
-        let cost = a
+        let (kind, _) = a
             .ability
-            .costs
-            .chosen_counter_removal()
+            .cost()
+            .terms
+            .picked_removal()
             .ok_or("missing checked mana counter removal")?;
         let event = if count == Quantity::zero() {
             None
         } else {
             let (occurrence, _) =
-                payment::paid_counter_removal(a.source, a.player, cost, &count, &occurrences)?;
+                payment::paid_counter_removal(a.source, a.player, kind, &count, &occurrences)?;
             let actual = journal
                 .actuals
                 .iter()
@@ -1309,9 +1306,9 @@ fn settle_mana_ability(
             }
             Some(actual.id.clone())
         };
-        let mut expected = receipt.source.counter_balance(Some(&cost.kind));
+        let mut expected = receipt.source.counter_balance(Some(kind));
         expected.subtract(&count);
-        if rules_txn.current(a.source)?.counter_count(&cost.kind) != expected {
+        if rules_txn.current(a.source)?.counter_count(kind) != expected {
             return Err("mana counter removal changed an unexpected balance".into());
         }
         receipt.counter_removal = Some(PaidCounterRemoval { count, event });

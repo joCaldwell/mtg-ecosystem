@@ -3,11 +3,11 @@ use super::order::{BoundCostTerm, BoundPayment, refresh_order, validate_order_re
 use super::{PaymentBinding, PaymentOrder, bind_counter_removal_terms, paid_counter_removal};
 use crate::engine::payments::{AnnouncementCompleted, AnnouncementPayment};
 use crate::engine::{
-    ActivationCost, BatchCause, Candidate, Casting, ChosenCostAction, ChosenObjectCost, CostTerm,
-    Decision, Frame, ObjectBefore, ObjectId, OccurrenceResult, ProposedEvent, Quantity, Rules,
-    RulesTxn, StackInstance, StackKind, StackPaymentReceipt, chosen_cost, last_known,
-    payment_receipt, payments, publish, zero_mana_cost,
+    Act, BatchCause, Candidate, Casting, Decision, Frame, ObjectBefore, ObjectId, OccurrenceResult,
+    ProposedEvent, Quantity, Rules, RulesTxn, StackInstance, StackKind, StackPaymentReceipt, Terms,
+    Things, chosen_cost, last_known, payment_receipt, payments, publish, zero_mana_cost,
 };
+use mtg_contracts::CostTerm;
 use std::collections::BTreeSet;
 
 impl RulesTxn {
@@ -111,7 +111,7 @@ fn stack_activation_payment(
     }
     txn.validate_cost_lock(stack)?;
     let announcement = stack.declaration.counter_removal.as_ref();
-    if terms.chosen_counter_removal().is_some() != announcement.is_some()
+    if terms.picked_removal().is_some() != announcement.is_some()
         || announcement.is_some_and(|removal| removal.paid.is_some())
     {
         return Err("counter removal payment binding invariant".into());
@@ -135,21 +135,15 @@ fn stack_activation_payment(
     {
         return Ok(None);
     }
-    let counter_term = terms
-        .0
-        .iter()
-        .find(|term| term.chosen_counter_subject().is_some());
+    let counter_term = (terms.iter()).find(|term| term.counters_on_one().is_some());
     if binding.counter.is_some()
-        != matches!(
-            counter_term,
-            Some(CostTerm::RemoveChosenCounters { counter: None, .. })
-        )
+        != matches!(counter_term, Some(CostTerm::Counters { kind: None, .. }))
     {
         return Err("activation payment counter kind invariant".into());
     }
     let choosing = txn.choosing_terms(stack)?;
-    if let ([subjects], Some(chosen)) = (binding.selected.as_slice(), terms.chosen())
-        && chosen.action == ChosenCostAction::Tap
+    if let ([subjects], Some(chosen)) = (binding.selected.as_slice(), terms.things())
+        && chosen.act == Act::Tap
         && terms.taps_source()
         && subjects.contains(&source)
     {
@@ -206,14 +200,14 @@ fn complete_stack_payment(
     let riders = txn.cast_spending_riders(&stack, cast)?;
     let payment = &payment.bound_in(txn, order)?;
     let chosen: Vec<_> = (0_u8..)
-        .zip((payment.terms.iter()).filter_map(|term| Some((term, term.term.chosen_object()?))))
+        .zip((payment.terms.iter()).filter_map(|term| Some((term, term.term.things()?))))
         .collect();
     // Capture the same layered facts used to bind the cohort, before
     // a source tap can affect them. Departures retain positional facts.
     let mut tap_facts = vec![];
     let mut attacks = vec![];
     for (_, (term, cost)) in &chosen {
-        if cost.action == ChosenCostAction::Tap && cost.minimum_power.is_none() {
+        if cost.act == Act::Tap && cost.together.is_none() {
             for &id in &term.selected {
                 tap_facts.push(txn.object_before(id)?);
             }
@@ -237,8 +231,8 @@ fn complete_stack_payment(
         || !improvisers.is_empty()
         || !waterbenders.is_empty()
         || payment.terms.iter().any(|bound| {
-            matches!(bound.term, CostTerm::Object { .. })
-                || bound.term.chosen_counter_subject().is_some()
+            matches!(bound.term, CostTerm::The { .. } | CostTerm::Things(_))
+                || bound.term.counters_on_one().is_some()
         }))
     .then(|| txn.pre_event());
     let occurrences =
@@ -256,14 +250,14 @@ fn complete_stack_payment(
     if let Some(removal) = &stack.declaration.counter_removal
         && removal.count > Quantity::zero()
     {
-        let cost = txn
+        let (kind, _) = txn
             .stack_cost_terms(&stack)
-            .and_then(ActivationCost::chosen_counter_removal)
+            .and_then(Terms::picked_removal)
             .ok_or("missing checked counter removal")?;
         let (_, fact) = paid_counter_removal(
             stack.source_id()?,
             stack.controller,
-            cost,
+            kind,
             &removal.count,
             &occurrences,
         )?;
@@ -382,12 +376,12 @@ fn record_chosen_receipts(
     payment: &BoundPayment,
     before: Option<&RulesTxn>,
     occurrences: &[OccurrenceResult],
-    chosen: &[(u8, (&BoundCostTerm, &ChosenObjectCost))],
+    chosen: &[(u8, (&BoundCostTerm, &Things))],
     tap_facts: Vec<ObjectBefore>,
     attacks: &[(ObjectId, chosen_cost::PaidAttack)],
 ) -> Result<(), String> {
     let mut receipts = vec![];
-    if payment.terms.iter().any(|t| t.term == CostTerm::TapSource) {
+    if payment.terms.iter().any(|t| t.term == CostTerm::Tap) {
         let source = stack.source_id()?;
         receipts.extend(
             occurrences
@@ -400,7 +394,7 @@ fn record_chosen_receipts(
     // permanent as a later sacrifice or return. Match the proposal,
     // not the destination after replacement.
     for (group, (term, cost)) in chosen {
-        for proposed in term.chosen_events(before.unwrap_or(txn), cost.action) {
+        for proposed in term.chosen_events(before.unwrap_or(txn), cost.act) {
             let proposed = proposed?;
             let paid = occurrences
                 .iter()
@@ -477,7 +471,7 @@ fn undrawn(
     let entry = txn.top()?;
     let terms = txn.choosing_terms(entry)?;
     for (index, (term, picked)) in terms.iter().zip(&binding.selected).enumerate() {
-        if let Some(cost) = term.chosen_object()
+        if let Some(cost) = term.things()
             && cost.random
             && picked.len() < cost.locked_count()? as usize
         {

@@ -125,8 +125,8 @@ fn short(
 
 /// CR 118.3: the source, for an activation that taps it.
 fn tapped_source(txn: &RulesTxn, entry: &StackInstance) -> Option<Option<ObjectId>> {
-    let taps =
-        entry.kind.activated().is_some() && txn.entry_activated(entry).ok()?.cost.taps_source();
+    let taps = entry.kind.activated().is_some()
+        && txn.entry_activated(entry).ok()?.cost().terms.taps_source();
     Some(entry.source.filter(|_| taps))
 }
 
@@ -357,7 +357,7 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
                 let (cost, open) = txn.activation_bound(*object, player, activated).ok()??;
                 let open = drops::both(open, reach.activation_cut(*object, activated)?);
                 let cost = open.least(cost)?;
-                let marks = payments::CostMarks::of(&cost).with_x(activated.x_mana > 0);
+                let marks = payments::CostMarks::of(&cost).with_x(activated.cost().xs() > 0);
                 let use_on = payments::ManaUse::activation(
                     txn,
                     player,
@@ -369,7 +369,7 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
                 .ok()?;
                 let spend = use_on.spend();
                 let supply = ceiling.for_use(|| Ok(use_on));
-                let tapping = activated.cost.taps_source().then_some(*object);
+                let tapping = activated.cost().terms.taps_source().then_some(*object);
                 let ways = (false, payments::activation_tap_keywords(activated));
                 let purse = Purse::new(txn, player, ways, spend, tapping, &supply)?;
                 return purse.short(&cost)?.then_some(i as u32);
@@ -427,7 +427,7 @@ fn short_options(txn: &RulesTxn, entry: &StackInstance, purse: &Purse) -> Option
     let alternatives = txn.offers_alternative(entry).ok()?;
     let mut short = vec![];
     for (i, (key, option)) in (0..).zip(txn.offered_optional_costs(entry).ok()?) {
-        if !option.alternative() && alternatives || option.mana.is_none() {
+        if !option.alternative() && alternatives || option.cost().mana.is_none() {
             continue;
         }
         let mut declared = entry.declaration.clone();

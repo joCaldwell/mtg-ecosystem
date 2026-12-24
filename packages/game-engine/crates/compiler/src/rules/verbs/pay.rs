@@ -127,11 +127,7 @@ fn source(
     if what != Ref::Source {
         return Err(step("pay-cost", "object"));
     }
-    Ok(kir::CostTerm::Things {
-        act,
-        what: kir::What::The(what),
-    }
-    .into())
+    Ok(kir::CostTerm::The { act, what }.into())
 }
 
 /// CR 107.3c, 107.3f, 608.2h: the X the payment `s` prints, for the sentence

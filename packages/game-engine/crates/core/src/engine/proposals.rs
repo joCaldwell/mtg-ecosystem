@@ -436,7 +436,7 @@ pub(super) fn open_price(txn: &RulesTxn, way: &Proposal) -> Result<Option<OpenPr
     let definition = txn.proposal_definition(source, cast.face_down)?;
     let Some(x) = with_symbols(txn, way, |symbols| {
         let required = definition.cast_options.iter().filter(|o| o.required());
-        let x = required.fold(symbols.x, |x, o| x.saturating_add(o.x));
+        let x = required.fold(symbols.x, |x, o| x.saturating_add(o.cost().xs()));
         Ok(symbols.hybrid.is_empty().then_some(x))
     })?
     else {

@@ -470,7 +470,7 @@ fn validate_activation(
         return Err("activation restriction is not met".into());
     }
     activation_life::check_offered_terms(txn, player, object, ability)?;
-    if let Some(cost) = ability.cost.chosen() {
+    if let Some(cost) = ability.cost().terms.things() {
         // CR 601.2f, 602.2b: use the same fixed quote as the announcement.
         // Let the payment window check a cost that still needs an answer,
         // or one a reduction lowers only once targets are chosen.
@@ -478,17 +478,19 @@ fn validate_activation(
         if !txn.can_choose_cost(
             player,
             object,
-            &ability.cost,
+            &ability.cost().terms,
             cost,
             ability.keyword,
             mana.as_ref(),
         )? {
-            let taps = ability.cost.taps_source();
+            let taps = ability.cost().terms.taps_source();
             let now = txn.eligible_cost_objects(player, object, cost, taps)?;
             // Any other term may be paid with the source where it is.
-            let keeps = (ability.cost.0.iter()).any(|term| {
-                term.chosen_object().is_none() && !matches!(term, CostTerm::Mana { .. })
-            });
+            let keeps = ability
+                .cost()
+                .terms
+                .iter()
+                .any(|term| term.things().is_none());
             if mana.is_some_and(|mana| mana == zero_mana_cost())
                 || !chosen_cost::count_in_reach(txn, player, cost, now, keeps.then_some(object))?
             {
@@ -768,9 +770,7 @@ fn validate_activated_entries(txn: &RulesTxn) -> Result<(), String> {
     // CR 608.2m: a resolving invocation held by its frame keeps its
     // source-exile payment evidence after leaving the stack.
     let detached = rules.detached.values().filter(|entry| {
-        txn.stack_cost_terms(entry).is_some_and(|terms| {
-            terms.has_source_object_cost(ChosenCostAction::EXILE_FROM_BATTLEFIELD)
-        })
+        (txn.stack_cost_terms(entry)).is_some_and(|terms| terms.source_act(Act::Exile))
     });
     for entry in rules.stack.iter().chain(detached) {
         let StackKind::Activated {

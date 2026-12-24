@@ -232,10 +232,7 @@ pub(super) fn check_spell_programs(
             )?;
             modal_costs(d, modal)?;
             for &mask in modal.selections.keys() {
-                if modal
-                    .selected_cost_terms(mask, false)?
-                    .iter()
-                    .any(|term| term.chosen_object().is_some())
+                if (modal.selected_cost(mask, false)?.terms.things()).is_some()
                     && chosen_graveyard_cost
                 {
                     return cell("modal", "combined_object_cost");
@@ -310,8 +307,8 @@ fn modal_costs(d: &Definition, modal: &ModalSpell) -> Result<(), String> {
             (modal.min, modal.max) == (1, 1)
                 && (range.min, range.max) == (2, 2)
                 && modal.labels.len() == 2
-                && matches!(option.terms.as_slice(), [term]
-                    if term.chosen_counter_placement().is_some())
+                && matches!(option.cost().terms.as_slice(), [term]
+                    if term.places_on_one())
         });
     if !valid || !spell_costs(d) {
         return cell("modal", "conditional-count-cost");
@@ -399,15 +396,15 @@ pub(in crate::kir) fn modal_shape(
         return cell("modal", "announcement_shape");
     }
     if let Some(cost) = &modal.mode_cost {
-        let terms = match cost {
-            crate::ModeCost::All { terms } if (modal.max as usize) < count => terms,
-            crate::ModeCost::EachBeyondFirst { terms } if modal.max as usize == count => terms,
+        let cost = match cost {
+            crate::ModeCost::All { cost } if (modal.max as usize) < count => cost,
+            crate::ModeCost::EachBeyondFirst { cost } if modal.max as usize == count => cost,
             _ => return cell("modal", "mode_cost_shape"),
         };
         if ability || modal.repeat || modal.min != 1 {
             return cell("modal", "mode_cost_shape");
         }
-        crate::ModeCost::validate_terms(terms)?;
+        crate::ModeCost::validate(cost)?;
     }
     for (&mask, variant) in &modal.selections {
         if mask == 0 {

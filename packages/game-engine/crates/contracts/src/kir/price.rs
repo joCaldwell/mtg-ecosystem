@@ -1,11 +1,14 @@
 //! CR 118: what something costs, one form for every place that asks for a
 //! payment.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use super::{Amount, PlayerCounterKind, PlayerExpr, Pred, Ref};
-use crate::Quantity;
-use crate::{ColorHybridSymbol, CostCardZone, ManaCost};
+use super::{Amount, CounterKind, PlayerCounterKind, PlayerExpr, Pred, Ref};
+use crate::{ColorHybridSymbol, ManaCost, SpendOnly, Together};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+
+mod activation;
+mod terms;
+pub use terms::{CostNumber, LockedCost, LockedTerm, Terms, computed_life_cost};
 
 /// CR 118.12: the payment a resolving instruction asks for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -49,7 +52,7 @@ impl Pay {
         let one = Cost {
             mana: Some(ManaCost::new(1, vec![]).into()),
             x: Some(CostX::Chosen { most: None }),
-            terms: vec![],
+            terms: Terms::default(),
         };
         Self {
             times: Some(CostN::X),
@@ -85,8 +88,8 @@ pub struct Price(pub Vec<Cost>);
 pub struct Cost {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mana: Option<ManaPrice>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub terms: Vec<CostTerm>,
+    #[serde(default, skip_serializing_if = "Terms::none")]
+    pub terms: Terms,
     /// CR 107.3: what gives the X its parts read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x: Option<CostX>,
@@ -97,15 +100,22 @@ pub struct Cost {
 #[serde(deny_unknown_fields)]
 pub struct ManaPrice {
     pub base: ManaCost,
-    /// CR 107.4e: each is announced as one of its halves.
+    /// CR 107.4e-f: each is announced as one of its alternatives.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hybrid: Vec<ColorHybridSymbol>,
     /// CR 107.3: how many {X} it has.
     #[serde(default, skip_serializing_if = "crate::is_zero_u8")]
     pub xs: u8,
+    /// What mana may pay its {X}.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x_from: Option<SpendOnly>,
     /// CR 608.2h: generic mana the text counts ("{2} for each card").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plus: Option<Amount>,
+    /// CR 701.67a-b: untapped artifacts and creatures may tap for this
+    /// generic mana, and for no other.
+    #[serde(default, skip_serializing_if = "crate::is_false")]
+    pub by_tapping: bool,
 }
 
 /// CR 107.3: who says what X is. No other part of a cost does.
@@ -121,32 +131,73 @@ pub enum CostX {
     Is(Amount),
 }
 
-/// A number a cost asks for.
+/// A number a cost asks for: [`Amount`]s as it is written, a [`Quantity`]
+/// once it is locked (CR 601.2f).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum CostN {
-    Is(Amount),
+pub enum CostN<A = Amount> {
+    Is(A),
+    /// CR 107.3a: the cost's X, zero too.
     X,
+    /// CR 107.1c, 601.2b: "any number", one or more: choosing none is not
+    /// choosing the cost.
+    Any,
+    /// CR 107.1c, 601.2b: "up to" this many; none pays nothing.
+    UpTo(u32),
+    /// CR 118.3, 601.2h: "all", or "your hand": every object that matches as
+    /// the cost is paid and pays no other part of it. Nobody picks them, and
+    /// having none still pays it.
+    All,
 }
 
 /// CR 118.1: one action of a cost.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum CostTerm {
+pub enum CostTerm<A = Amount> {
+    /// CR 107.5, 302.6: the tap symbol, which has its own permission.
+    Tap,
     /// CR 119.4.
-    Life(CostN),
+    Life(CostN<A>),
     /// CR 107.14: counters the payer has.
     Player {
         kind: PlayerCounterKind,
-        n: CostN,
+        n: CostN<A>,
     },
-    Things {
+    /// CR 606.4: the loyalty symbol of the source.
+    Loyalty {
+        up: bool,
+        n: CostN<A>,
+    },
+    /// CR 118.11, 122.1, 122.6: counters put on or removed from one
+    /// permanent. No kind: the payer picks it.
+    Counters {
+        put: bool,
+        on: On,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<CounterKind>,
+        n: CostN<A>,
+    },
+    /// CR 400.7: this object alone, where its ability functions.
+    The {
         act: Act,
-        what: What,
+        what: Ref,
     },
+    Things(Things),
 }
 
-/// CR 701: what a cost does with the things it names.
+/// The permanent whose counters pay.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum On {
+    The(Ref),
+    /// One of the payer's, chosen as the cost is paid.
+    One(Pred),
+}
+
+/// CR 701: what a cost does with the things it names. A tapped one must be
+/// untapped; a returned one goes to its owner's hand (CR 400.3); a revealed
+/// one stays revealed until the spell or ability leaves the stack
+/// (CR 701.20a).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Act {
@@ -158,35 +209,33 @@ pub enum Act {
     Tap,
 }
 
-impl Act {
-    /// The act and the zone of what a stated cost does.
-    pub fn of(action: crate::ChosenCostAction) -> (Self, CostCardZone) {
-        use crate::ChosenCostAction as Stated;
-        match action {
-            Stated::Discard => (Self::Discard, CostCardZone::Hand),
-            Stated::Exile { from } => (Self::Exile, from),
-            Stated::Reveal => (Self::Reveal, CostCardZone::Hand),
-            Stated::ReturnToHand => (Self::Return, CostCardZone::Battlefield),
-            Stated::Sacrifice => (Self::Sacrifice, CostCardZone::Battlefield),
-            Stated::Tap => (Self::Tap, CostCardZone::Battlefield),
-        }
-    }
+/// Where the payer has what a cost takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CostCardZone {
+    Battlefield,
+    /// CR 702.167a-b: from among permanents the payer controls and cards in
+    /// their graveyard.
+    BattlefieldOrGraveyard,
+    Graveyard,
+    Hand,
 }
 
-/// The things an [`Act`] takes.
+/// As many as `n`, each fitting one of the parts; `n` is a plain number once
+/// the cost is locked.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum What {
-    /// CR 400.7: this object alone, on the battlefield.
-    The(Ref),
-    /// As many as `n`, each fitting one of the parts.
-    Chosen {
-        n: CostN,
-        /// CR 701.9b: the game picks them.
-        #[serde(default, skip_serializing_if = "crate::is_false")]
-        random: bool,
-        any_of: Vec<Part>,
-    },
+#[serde(deny_unknown_fields)]
+pub struct Things {
+    pub act: Act,
+    pub n: CostN,
+    /// CR 601.2h, 701.9b: the game picks them, after every cost that isn't
+    /// random is paid.
+    #[serde(default, skip_serializing_if = "crate::is_false")]
+    pub random: bool,
+    pub any_of: Vec<Part>,
+    /// What the group has to fit together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub together: Option<Together>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -231,6 +280,18 @@ impl Price {
     }
 }
 
+impl Price {
+    /// CR 602.1a: the cost of an activation, which has one.
+    pub fn first(&self) -> &Cost {
+        static NONE: Cost = Cost {
+            mana: None,
+            terms: Terms(vec![]),
+            x: None,
+        };
+        self.0.first().unwrap_or(&NONE)
+    }
+}
+
 impl From<Cost> for Price {
     fn from(cost: Cost) -> Self {
         Self(vec![cost])
@@ -256,41 +317,10 @@ impl From<ManaCost> for Price {
 impl From<CostTerm> for Price {
     fn from(term: CostTerm) -> Self {
         Cost {
-            terms: vec![term],
+            terms: Terms(vec![term]),
             ..Cost::default()
         }
         .into()
-    }
-}
-
-impl CostTerm {
-    /// How much of it the cost asks for.
-    pub fn number(&self) -> Option<&CostN> {
-        match self {
-            Self::Life(n) | Self::Player { n, .. } => Some(n),
-            Self::Things { what, .. } => match what {
-                What::The(_) => None,
-                What::Chosen { n, .. } => Some(n),
-            },
-        }
-    }
-}
-
-impl CostN {
-    /// The number printed.
-    pub fn fixed(&self) -> Option<&Quantity> {
-        match self {
-            Self::Is(amount) => amount.as_fixed(),
-            Self::X => None,
-        }
-    }
-
-    /// The number read as it is asked for.
-    pub fn amount(&self) -> Option<&Amount> {
-        match self {
-            Self::Is(amount) => Some(amount),
-            Self::X => None,
-        }
     }
 }
 

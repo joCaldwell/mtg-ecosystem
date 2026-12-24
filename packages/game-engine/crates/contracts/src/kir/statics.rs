@@ -141,7 +141,7 @@ pub enum StaticEffect {
     /// `each`, any number may be given and it enters with these counters for
     /// each one.
     GiveToEnter {
-        cost: crate::ChosenObjectCost,
+        cost: super::Things,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         optional: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]

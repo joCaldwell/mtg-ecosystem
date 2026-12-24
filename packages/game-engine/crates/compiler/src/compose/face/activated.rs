@@ -210,17 +210,15 @@ pub(super) fn lower_loyalty_block(
     definition.activated.push(ActivatedAbility {
         keyword: None,
         name: None,
-        x_mana: 0,
-        spend_only: None,
-        tap_generic: false,
-        hybrid_mana: vec![],
         modal: None,
         cost_changes: vec![],
         functioning_zone: FunctioningZone::Battlefield,
         restriction: None,
-        cost: ActivationCost(vec![CostTerm::Loyalty {
-            change: Quantity::from(sign * amount),
-        }]),
+        price: CostTerm::Loyalty {
+            up: sign > 0,
+            n: kir::CostN::of(amount),
+        }
+        .into(),
         program,
     });
     labels.activated.push(block.label);
@@ -419,7 +417,9 @@ pub(super) fn lower_activated_block(
             ability.keyword = keyword;
             ability.name = shown_name(word, ability.functioning_zone);
             ability.cost_changes = cost_changes;
-            ability.spend_only = spend_only;
+            if let Some(mana) = (ability.price.0.iter_mut()).find_map(|cost| cost.mana.as_mut()) {
+                mana.x_from = spend_only;
+            }
             labels.activated.push(label);
             definition.activated.push(ability);
             return Ok(false);
@@ -447,7 +447,7 @@ pub(super) fn lower_activated_block(
         Some(definition.triggered.len() as u32),
     )?
     .ok_or_else(|| unsupported("mana.activation", "unproved mana production"))?;
-    if mana.costs.chosen().is_some() {
+    if mana.cost().terms.things().is_some() {
         costs::printed(costs, printed_costs)?;
     }
     // CR 603.7a: the rider's delayed trigger is carried on the face at the

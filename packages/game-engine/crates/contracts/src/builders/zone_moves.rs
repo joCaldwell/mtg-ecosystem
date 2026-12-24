@@ -1,7 +1,6 @@
 //! Off-battlefield self-moving ability checks (CR 113.6m, 400.7).
 use crate::{
-    ActivatedAbility, CostTerm, FunctioningZone, Instruction, ObjectCost, TriggerCondition,
-    TriggeredAbility, kir,
+    ActivatedAbility, FunctioningZone, Instruction, TriggerCondition, TriggeredAbility, kir,
 };
 
 impl ActivatedAbility {
@@ -15,15 +14,11 @@ impl ActivatedAbility {
         matches!(
             self.functioning_zone,
             FunctioningZone::Graveyard | FunctioningZone::Hand
-        ) && self.cost.0.iter().all(|term| {
+        ) && self.cost().terms.iter().all(|term| {
+            use kir::CostTerm;
             matches!(
                 term,
-                CostTerm::Mana { .. }
-                    | CostTerm::PayLife { .. }
-                    | CostTerm::RemovePlayerCounters { .. }
-                    | CostTerm::Object {
-                        cost: ObjectCost::Chosen(_)
-                    }
+                CostTerm::Life(_) | CostTerm::Player { .. } | CostTerm::Things(_)
             )
         }) && self.modal.is_none()
             && moves_card(&self.program.instructions)

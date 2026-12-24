@@ -475,10 +475,10 @@ pub fn generate(
         let d = definition(catalog, object.values_oracle_id())?;
         for (ability, activated) in d.activated.iter().enumerate() {
             check()?;
-            if activated.cost.taps_source() && !crate::policy::available_tap(object) {
+            if activated.cost().terms.taps_source() && !crate::policy::available_tap(object) {
                 continue;
             }
-            let (mana_sources, spending) = if let Some(cost) = activated.cost.mana_only() {
+            let (mana_sources, spending) = if let Some(cost) = activated.cost().mana_only() {
                 let Some(payment) = funding(catalog, observation, cost) else {
                     continue;
                 };

@@ -18,7 +18,7 @@ enum PickPlace {
 pub(in crate::engine) struct PickSlot<'t> {
     place: PickPlace,
     pub option: &'t CastOption,
-    pub cost: &'t ChosenObjectCost,
+    pub cost: &'t Things,
     pub picked: Option<&'t EarlyPick>,
 }
 
@@ -43,9 +43,9 @@ impl PickSlot<'_> {
 }
 
 /// The most objects that answer `cost`.
-fn most_count(cost: &ChosenObjectCost) -> usize {
-    match &cost.count {
-        CostQuantity::UpTo(most) => *most as usize,
+fn most_count(cost: &Things) -> usize {
+    match cost.n {
+        CostN::UpTo(most) => most as usize,
         _ if cost.picked_count() => usize::MAX,
         _ => cost.least_count(),
     }
@@ -61,7 +61,7 @@ pub(in crate::engine) fn pick_slots<'t>(
         return Ok(vec![]);
     };
     let slot = |place, option: &'t CastOption, picked| {
-        let cost = option.chosen_object().filter(|_| option.picks_early())?;
+        let cost = option.things().filter(|_| option.picks_early())?;
         Some(PickSlot {
             place,
             option,
@@ -112,7 +112,7 @@ pub(in crate::engine) fn open_pick_decision(
     let count = objects.len().min(slot.most());
     let mut decision = txn.pick_objects(
         entry.controller,
-        chosen_cost::pick_reason(slot.cost.action),
+        chosen_cost::pick_reason(slot.cost),
         objects,
         count,
     );
@@ -163,7 +163,7 @@ pub(in crate::engine) fn most_reduction(
     entry: &StackInstance,
     option: &CastOption,
 ) -> Result<Quantity, String> {
-    let Some(cost) = option.chosen_object().filter(|_| option.less.is_some()) else {
+    let Some(cost) = option.things().filter(|_| option.less.is_some()) else {
         return Ok(Quantity::zero());
     };
     let objects = SpellPayer::of(txn, entry)?.eligible(txn, cost)?;
@@ -186,7 +186,7 @@ pub(in crate::engine) fn reduction_may_rise(
     entry: &StackInstance,
     option: &CastOption,
 ) -> Result<bool, String> {
-    let Some(cost) = option.chosen_object().filter(|_| option.less.is_some()) else {
+    let Some(cost) = option.things().filter(|_| option.less.is_some()) else {
         return Ok(false);
     };
     let player = entry.controller;

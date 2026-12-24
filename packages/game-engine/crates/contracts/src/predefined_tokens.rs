@@ -2,7 +2,7 @@
 //! 111.10), one row per entry whose abilities existing KIR expresses.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use kir::Amount;
+use kir::{Amount, Cost, CostTerm, Things};
 use std::sync::LazyLock;
 
 /// CR 111.10: the table key of a predefined token. KIR carries only the
@@ -416,7 +416,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
         row(
             P::Treasure,
             TokenRecipe::of(Artifact, &["Treasure"]).with(mana(
-                [CostTerm::TapSource, sacrifice()],
+                [CostTerm::Tap, sacrifice()],
                 ManaProduction::any_color(),
                 None,
             )),
@@ -426,7 +426,8 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
         row(
             P::Food,
             TokenRecipe::of(Artifact, &["Food"]).with(activated(
-                [generic(2), CostTerm::TapSource, sacrifice()],
+                2,
+                [CostTerm::Tap, sacrifice()],
                 SpellTiming::Instant,
                 vec![],
                 [Verb::GainLife {
@@ -463,7 +464,8 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
         row(
             P::Shard,
             TokenRecipe::of(Enchantment, &["Shard"]).with(activated(
-                [generic(2), sacrifice()],
+                2,
+                [sacrifice()],
                 SpellTiming::Instant,
                 vec![],
                 [
@@ -481,7 +483,8 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
         row(
             P::Clue,
             TokenRecipe::of(Artifact, &["Clue"]).with(activated(
-                [generic(2), sacrifice()],
+                2,
+                [sacrifice()],
                 SpellTiming::Instant,
                 vec![],
                 [draw_one()],
@@ -492,19 +495,10 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
         row(
             P::Blood,
             TokenRecipe::of(Artifact, &["Blood"]).with(activated(
+                1,
                 [
-                    generic(1),
-                    CostTerm::TapSource,
-                    CostTerm::Object {
-                        cost: ObjectCost::Chosen(ChosenObjectCost {
-                            action: ChosenCostAction::Discard,
-                            filter: kir::Pred(vec![]),
-                            count: CostQuantity::fixed(1),
-                            random: false,
-                            minimum_power: None,
-                            another: false,
-                        }),
-                    },
+                    CostTerm::Tap,
+                    CostTerm::Things(Things::new(kir::Act::Discard, kir::Pred(vec![]), 1)),
                     sacrifice(),
                 ],
                 SpellTiming::Instant,
@@ -524,7 +518,8 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
             P::Junk,
             TokenRecipe::of(Artifact, &["Junk"]).with(PrintedAbilities {
                 activated: vec![activated_ability(
-                    [CostTerm::TapSource, sacrifice()],
+                    0,
+                    [CostTerm::Tap, sacrifice()],
                     SpellTiming::MainPhase,
                     vec![],
                     vec![
@@ -565,7 +560,8 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
         row(
             P::Lander,
             TokenRecipe::of(Artifact, &["Lander"]).with(activated(
-                [generic(2), CostTerm::TapSource, sacrifice()],
+                2,
+                [CostTerm::Tap, sacrifice()],
                 SpellTiming::Instant,
                 vec![],
                 [
@@ -613,7 +609,8 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                     )
                 })),
                 ..TokenRecipe::of(Artifact, &["Incubator"]).with(activated(
-                    [generic(2)],
+                    2,
+                    [],
                     SpellTiming::Instant,
                     vec![],
                     [Verb::ChangeFace {
@@ -630,7 +627,8 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
             P::Map,
             TokenRecipe::of(Artifact, &["Map"]).with(PrintedAbilities {
                 activated: vec![activated_ability(
-                    [generic(1), CostTerm::TapSource, sacrifice()],
+                    1,
+                    [CostTerm::Tap, sacrifice()],
                     SpellTiming::MainPhase,
                     vec![TargetSpec::new(
                         0,
@@ -657,7 +655,8 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
         row(
             P::Mutagen,
             TokenRecipe::of(Artifact, &["Mutagen"]).with(activated(
-                [generic(1), CostTerm::TapSource, sacrifice()],
+                1,
+                [CostTerm::Tap, sacrifice()],
                 SpellTiming::MainPhase,
                 vec![TargetSpec::new(
                     0,
@@ -696,7 +695,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
             TokenRecipe {
                 colors: vec![Color::R, Color::G],
                 ..TokenRecipe::of(Artifact, &["Heartwood"]).with(mana(
-                    [CostTerm::TapSource],
+                    [CostTerm::Tap],
                     ManaProduction::one_of([Color::R, Color::G], kir::Amount::fixed(1)),
                     None,
                 ))
@@ -805,17 +804,10 @@ fn mana_cost(generic: u32) -> ManaCost {
     ManaCost::new(i64::from(generic), vec![])
 }
 
-fn generic<A>(amount: u32) -> CostTerm<ManaCost, A> {
-    CostTerm::Mana {
-        cost: mana_cost(amount),
-    }
-}
-
-fn sacrifice<A>() -> CostTerm<ManaCost, A> {
-    CostTerm::Object {
-        cost: ObjectCost::Source {
-            action: ChosenCostAction::Sacrifice,
-        },
+fn sacrifice() -> CostTerm {
+    CostTerm::The {
+        act: kir::Act::Sacrifice,
+        what: kir::Ref::Source,
     }
 }
 
@@ -837,7 +829,7 @@ fn mana(
 ) -> PrintedAbilities {
     PrintedAbilities {
         mana_abilities: vec![ManaAbility {
-            costs: ActivationCost(terms.into()),
+            price: Cost::of(None, terms.into()).into(),
             production,
             spend_restriction,
             ..ManaAbility::intrinsic(Color::C)
@@ -854,14 +846,15 @@ fn powerstone_mana() -> PrintedAbilities {
     }]);
     let forbid = vec![ManaPurchase::spell(nonartifact)];
     mana(
-        [CostTerm::TapSource],
+        [CostTerm::Tap],
         ManaProduction::fixed([Color::C]),
         Some(ManaUnitRule::forbidding(forbid, None)),
     )
 }
 
 fn activated(
-    terms: impl Into<Vec<CostTerm<ManaCost, Amount>>>,
+    generic: u32,
+    terms: impl Into<Vec<CostTerm>>,
     timing: SpellTiming,
     targets: Vec<TargetSpec>,
     verbs: impl IntoIterator<Item = Verb>,
@@ -869,6 +862,7 @@ fn activated(
     let instructions = verbs.into_iter().map(|verb| Instruction::act(verb, 0));
     PrintedAbilities {
         activated: vec![activated_ability(
+            generic,
             terms,
             timing,
             targets,
@@ -879,25 +873,23 @@ fn activated(
 }
 
 fn activated_ability(
-    terms: impl Into<Vec<CostTerm<ManaCost, Amount>>>,
+    generic: u32,
+    terms: impl Into<Vec<CostTerm>>,
     timing: SpellTiming,
     targets: Vec<TargetSpec>,
     instructions: Vec<Instruction>,
 ) -> ActivatedAbility {
     let mut program = SpellProgram::instructions(timing).with_instructions(instructions);
     program.targets = targets;
+    let mana = (generic > 0).then(|| mana_cost(generic));
     ActivatedAbility {
         keyword: None,
         name: None,
-        x_mana: 0,
-        spend_only: None,
-        tap_generic: false,
-        hybrid_mana: vec![],
         modal: None,
         cost_changes: vec![],
         functioning_zone: FunctioningZone::Battlefield,
         restriction: None,
-        cost: ActivationCost(terms.into()),
+        price: Cost::of(mana.map(Into::into), terms.into()).into(),
         program,
     }
 }

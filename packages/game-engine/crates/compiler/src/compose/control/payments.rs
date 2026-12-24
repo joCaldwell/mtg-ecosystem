@@ -87,7 +87,7 @@ impl Site<'_> {
                     return None;
                 };
                 let (filter, count) = crate::compose::costs::chosen_quantity(what)?;
-                let mtg_contracts::CostQuantity::Fixed(value) = count else {
+                let kir::CostN::Is(amount) = count else {
                     return None;
                 };
                 let any = filter.cls == Some(ast::ObjectFilterCls::Card)
@@ -95,7 +95,7 @@ impl Site<'_> {
                 any.then(|| {
                     Node::Do(Verb::Discard {
                         player: payer.clone(),
-                        amount: Some(kir::Amount::Fixed { value }),
+                        amount: Some(amount),
                         up_to: false,
                         random: true,
                         what: None,
@@ -112,18 +112,19 @@ impl Site<'_> {
                 }
                 what.filter.control = Some(ast::ObjectFilterControl::You);
                 let cost = crate::compose::costs::chosen::lower(&ast::Cost::Return(back)).ok()?;
-                let count = kir::Amount::fixed(i64::from(cost.fixed_count()?));
-                if cost.another {
+                let count = kir::Amount::fixed(i64::from(cost.count()?));
+                if cost.excludes_source() {
                     return None;
                 }
                 let picked = self.vars.bind();
+                let [part] = <[_; 1]>::try_from(cost.any_of).ok()?;
                 Some(Node::Choose {
                     chooser: kir::ChoiceBy::Decision {
                         player: payer.clone(),
                     },
                     var: picked.id(),
                     domain: kir::ChoiceDomain::Objects {
-                        set: SetExpr::battlefield(cost.filter),
+                        set: SetExpr::battlefield(part.filter),
                         minimum: count.clone(),
                         maximum: count,
                     },
@@ -274,7 +275,7 @@ pub(in super::super) fn priced_x<'e>(
 
 fn generic_mana(symbols: &[String]) -> Result<Quantity, Failure> {
     let mana = crate::ingest::activation_mana(symbols, "compose.control")?;
-    if mana.x > 0 || !mana.hybrid.is_empty() || mana.base.total() != mana.base.generic {
+    if mana.xs > 0 || !mana.hybrid.is_empty() || mana.base.total() != mana.base.generic {
         return reject("payment:mana_symbol");
     }
     Ok(mana.base.generic)
@@ -296,7 +297,6 @@ pub(crate) fn printed_price(
 }
 
 fn printed_cost(costs: &[ast::Cost], x: Option<kir::CostX>) -> Result<kir::Cost, Failure> {
-    let is = |value| kir::CostN::Is(kir::Amount::Fixed { value });
     let mut price = kir::Cost {
         x,
         ..kir::Cost::default()
@@ -310,15 +310,11 @@ fn printed_cost(costs: &[ast::Cost], x: Option<kir::CostX>) -> Result<kir::Cost,
                 }
                 let mana = crate::ingest::activation_mana(&mana.symbols, "compose.control")
                     .map_err(|_| unsupported("compose.control", "payment:mana_symbol"))?;
-                if mana.x > 0 && price.x.is_none() {
+                if mana.xs > 0 && price.x.is_none() {
                     return reject("payment:x_unread");
                 }
-                reads_x |= mana.x > 0;
-                price.mana = Some(kir::ManaPrice {
-                    xs: mana.x,
-                    hybrid: mana.hybrid,
-                    ..mana.base.into()
-                });
+                reads_x |= mana.xs > 0;
+                price.mana = Some(mana);
                 continue;
             }
             // CR 107.3c: "pay X life" pays exactly the X the payment defines.
@@ -332,38 +328,16 @@ fn printed_cost(costs: &[ast::Cost], x: Option<kir::CostX>) -> Result<kir::Cost,
                 kir::CostTerm::Life(kir::CostN::X)
             }
             ast::Cost::PayLife(life) if life.multiplier.is_none() => {
-                kir::CostTerm::Life(is(fixed_positive_amount(&life.amount)?))
+                kir::CostTerm::Life(kir::CostN::of(fixed_positive_amount(&life.amount)?))
             }
-            ast::Cost::Energy(pay) => {
-                let CostTerm::<(), ()>::RemovePlayerCounters { counter, amount } =
-                    crate::compose::costs::energy(pay)?
-                else {
-                    return reject("payment_shape");
-                };
-                kir::CostTerm::Player {
-                    kind: counter,
-                    n: is(amount),
-                }
-            }
+            ast::Cost::Energy(pay) => crate::compose::costs::energy(pay)?,
             _ => {
-                let cost = crate::compose::costs::chosen::lower(cost)
+                let things = crate::compose::costs::chosen::lower(cost)
                     .map_err(|_| unsupported("compose.control", "payment_shape"))?;
-                let Some(n) = cost.fixed_count() else {
+                if things.count().is_none() {
                     return reject("payment_shape");
-                };
-                let (act, zone) = kir::Act::of(cost.action);
-                kir::CostTerm::Things {
-                    act,
-                    what: kir::What::Chosen {
-                        n: is(i64::from(n).into()),
-                        random: cost.random,
-                        any_of: vec![kir::Part {
-                            filter: cost.filter,
-                            zone,
-                            another: cost.another,
-                        }],
-                    },
                 }
+                kir::CostTerm::Things(things)
             }
         };
         price.terms.push(term);

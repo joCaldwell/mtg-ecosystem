@@ -7,12 +7,12 @@ use crate::query::production::{
 };
 use costs::OpenCut;
 use effects::{Facts, ReadAt};
+use mtg_contracts::CostTerm;
 use mtg_contracts::kir::{
     Amount, Atom, Change, Cond, DistinctCharacteristic, HistoryEvent, Lasting, Layer, Measure,
     Node, Pred, Scope, SetExpr, SpellCostChange, Stat, StaticEffect, StaticRule, Until, Verb,
     ZoneExpr,
 };
-use mtg_contracts::{CostCardZone, ObjectCost, SpellCostTerm};
 
 /// This cut and `other` together.
 pub(super) fn both(cut: OpenCut, other: OpenCut) -> OpenCut {
@@ -80,19 +80,15 @@ impl<'t> Reach<'t> {
                 {
                     return Err("mana made only with priority".into());
                 }
-                reach.counters |= !moves_no_counter(&ability.costs);
+                reach.counters |= !moves_no_counter(&ability.cost().terms);
                 reach.steps(Some(object.id), ability.instructions())?;
-                for term in &ability.costs.0 {
+                for term in &ability.cost().terms {
                     let (action, taken) = match term {
-                        CostTerm::Mana { .. } | CostTerm::TapSource => continue,
-                        CostTerm::Object {
-                            cost: ObjectCost::Source { action },
-                        } => (Some(*action), vec![object.id]),
-                        CostTerm::Object {
-                            cost: ObjectCost::Chosen(cost),
-                        } => {
+                        CostTerm::Tap => continue,
+                        CostTerm::The { act, .. } => (Some(*act), vec![object.id]),
+                        CostTerm::Things(cost) => {
                             let own = txn.eligible_cost_objects(player, object.id, cost, taps);
-                            (Some(cost.action), own?)
+                            (Some(cost.act), own?)
                         }
                         _ => (None, vec![]),
                     };
@@ -149,7 +145,7 @@ impl<'t> Reach<'t> {
             return Err("a mana ability's steps could change anything".into());
         }
         match own.filter(|_| leaves) {
-            Some(source) => self.takes(ChosenCostAction::Sacrifice, &[source]),
+            Some(source) => self.takes(Act::Sacrifice, &[source]),
             None => Ok(()),
         }
     }
@@ -208,9 +204,9 @@ impl<'t> Reach<'t> {
         }
     }
 
-    fn takes(&mut self, action: ChosenCostAction, taken: &[ObjectId]) -> Result<(), String> {
-        use ChosenCostAction::{Discard, Exile, ReturnToHand, Reveal, Sacrifice, Tap};
-        self.returns |= action == ReturnToHand;
+    fn takes(&mut self, action: Act, taken: &[ObjectId]) -> Result<(), String> {
+        use Act::{Discard, Exile, Return, Reveal, Sacrifice, Tap};
+        self.returns |= action == Return;
         match action {
             Discard => self.buried.extend(taken),
             Sacrifice => {
@@ -224,11 +220,12 @@ impl<'t> Reach<'t> {
                     }
                 }
             }
-            ReturnToHand
-            | Exile {
-                from: CostCardZone::Battlefield | CostCardZone::BattlefieldOrGraveyard,
-            } => self.leaving.extend(taken),
-            Exile { .. } | Reveal | Tap => {}
+            Return => self.leaving.extend(taken),
+            Exile => {
+                let permanent = |id: &&ObjectId| self.txn.is_battlefield_object(**id);
+                self.leaving.extend(taken.iter().filter(permanent));
+            }
+            Reveal | Tap => {}
         }
         Ok(())
     }
@@ -392,19 +389,11 @@ impl<'t> Reach<'t> {
     /// CR 118.8-9, 601.2b: whether a cheaper way to cast it, not open now,
     /// could be: its condition starts to hold, or what it takes is there.
     pub(super) fn opens_way(&self, definition: &Definition) -> bool {
-        let arrives = |term: &SpellCostTerm| match term {
-            CostTerm::PayLife { .. } => self.gains,
-            CostTerm::Object {
-                cost: ObjectCost::Chosen(cost),
-            } => match cost.action {
-                ChosenCostAction::Exile {
-                    from: CostCardZone::Graveyard | CostCardZone::BattlefieldOrGraveyard,
-                } => self.ripples || !self.buried.is_empty(),
-                ChosenCostAction::Discard
-                | ChosenCostAction::Reveal
-                | ChosenCostAction::Exile {
-                    from: CostCardZone::Hand,
-                } => self.returns,
+        let arrives = |term: &CostTerm| match term {
+            CostTerm::Life(_) => self.gains,
+            CostTerm::Things(cost) => match cost.act {
+                _ if cost.takes_hand_cards() => self.returns,
+                Act::Exile => self.ripples || !self.buried.is_empty(),
                 _ => self.ripples || self.bestowed && !self.leaving.is_empty(),
             },
             _ => false,
@@ -412,7 +401,7 @@ impl<'t> Reach<'t> {
         definition.cast_options.iter().any(|option| {
             option.when.as_ref().is_some_and(|when| self.begins(when))
                 || (option.alternative() || option.branch() || option.less.is_some())
-                    && option.terms.iter().any(arrives)
+                    && option.cost().terms.iter().any(arrives)
         })
     }
 

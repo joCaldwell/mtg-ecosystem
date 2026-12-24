@@ -5,10 +5,10 @@ use crate::engine::decision_context::{
     identified_candidate_object, object_candidate_text, player_name, sources,
 };
 use crate::engine::{
-    Candidate, CandidateLabel, ChosenObjectCost, DamageEffectKind, Decision, DecisionContext,
-    DecisionSource, DecisionSourceKind, Flag, Frame, MoveRule, ObjectHandle, ObjectId, PlayerId,
+    Candidate, CandidateLabel, DamageEffectKind, Decision, DecisionContext, DecisionSource,
+    DecisionSourceKind, Flag, Frame, MoveRule, ObjectHandle, ObjectId, PlayerId,
     PlayerTargetEntity, Reason, ReplacementKey, ReplacementOption, ResolutionChoice, Rules,
-    RulesTxn, Shape, Viewer, Zone, battlefield_entry, kir, merge,
+    RulesTxn, Shape, Things, Viewer, Zone, battlefield_entry, kir, merge,
     replacement::{ReplacementAnswer, ReplacementChoice},
 };
 use mtg_contracts::kir::EntryChoiceSpec;
@@ -291,7 +291,7 @@ pub(super) fn entering(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> Optio
 }
 
 /// CR 614.12a: what is given for the entry the question is about.
-pub(super) fn entry_gift(frame: &Frame) -> Option<&ChosenObjectCost> {
+pub(super) fn entry_gift(frame: &Frame) -> Option<&Things> {
     match request(frame)? {
         ReplacementChoice::EntryQuestion {
             question: kir::EntryQuestion::Give { cost, .. },

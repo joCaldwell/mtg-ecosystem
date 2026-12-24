@@ -46,8 +46,8 @@ pub(in super::super) fn keeps_objects(node: &Node) -> bool {
 /// Whether a price is paid with objects.
 fn gives_things(pay: &kir::Pay) -> bool {
     (pay.price.0.iter())
-        .flat_map(|cost| &cost.terms)
-        .any(|term| matches!(term, kir::CostTerm::Things { .. }))
+        .flat_map(|cost| cost.terms.iter())
+        .any(|term| matches!(term, kir::CostTerm::Things(_) | kir::CostTerm::The { .. }))
 }
 
 /// CR 400.7, 608.2c: whether performing `node` may put any object into a

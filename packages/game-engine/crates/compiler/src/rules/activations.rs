@@ -82,7 +82,7 @@ pub(crate) fn removes_x_counters(cost: &ast::Cost) -> bool {
 /// counters distributed among several permanents are separate costs.
 pub(crate) fn lower_remove_counter_cost(
     cost: &ast::CostRemoveCounters,
-) -> Result<RemoveCounterCost, Failure> {
+) -> Result<kir::CostTerm, Failure> {
     let ast::CostRemoveCounters {
         counter,
         count,
@@ -105,21 +105,18 @@ pub(crate) fn lower_remove_counter_cost(
         ast::Amount::Chosen(chosen) if chosen.maximum.is_some() => {
             return Err(operand("amount", "chosen_counter_removal_maximum"));
         }
-        ast::Amount::Chosen(chosen) if chosen.minimum >= 0 => CounterCostAmount::Chosen {
-            minimum: chosen.minimum.into(),
-        },
+        // CR 107.1c: "any number of", none too, or "one or more".
+        ast::Amount::Chosen(chosen) if chosen.minimum == 0 => kir::CostN::X,
+        ast::Amount::Chosen(chosen) if chosen.minimum == 1 => kir::CostN::Any,
         ast::Amount::Chosen(_) => {
             return Err(operand("amount", "chosen_counter_removal_minimum"));
         }
         // CR 107.3a, 602.2b: X is chosen as the cost is paid, from zero up
         // to the counters present.
-        ast::Amount::X(_) => CounterCostAmount::Chosen {
-            minimum: Quantity::zero(),
-        },
-        count => CounterCostAmount::Fixed(Quantity::from(i64::from(
-            fixed_count(count)
-                .ok_or_else(|| unsupported("cost", "source counter removal of a variable count"))?,
-        ))),
+        ast::Amount::X(_) => kir::CostN::X,
+        count => kir::CostN::of(i64::from(fixed_count(count).ok_or_else(|| {
+            unsupported("cost", "source counter removal of a variable count")
+        })?)),
     };
     if distributed.is_some() {
         return Err(unsupported("cost", "distributed source counter removal"));
@@ -130,16 +127,14 @@ pub(crate) fn lower_remove_counter_cost(
         _ => false,
     };
     if source && amount.fixed().is_none_or(|count| count > &Quantity::zero()) {
-        return Ok(RemoveCounterCost {
-            kind: crate::operands::object_counter_kind(&counter.r#type)?,
-            amount,
+        return Ok(kir::CostTerm::Counters {
+            put: false,
+            on: kir::On::The(kir::Ref::Source),
+            kind: Some(crate::operands::object_counter_kind(&counter.r#type)?),
+            n: amount,
         });
     }
     Err(unsupported("cost", "unsupported source counter removal"))
-}
-
-fn zero_cost() -> ManaCost {
-    ManaCost::default()
 }
 
 /// CR 106.4, 608.2h: a repeated bundle of one mana type counts the set once.
@@ -182,7 +177,7 @@ pub(crate) fn mana_symbol(symbol: &str) -> Result<Color, Failure> {
 /// by this activation's checked cost.
 fn paid_counter_production(
     mana: &ast::ManaProduction,
-    cost: &RemoveCounterCost,
+    removed_kind: &kir::CounterKind,
 ) -> Result<ManaProduction, Failure> {
     let removed = Amount::Var {
         of: kir::Ref::Past {
@@ -219,7 +214,7 @@ fn paid_counter_production(
                 return Err(operand("amount", "chosen_counter_removal_reference"));
             };
             if removed.scope != ast::AmountVariantLifeChangeScope::ThisWay
-                || crate::operands::object_counter_kind(&counter.r#type)? != cost.kind
+                || crate::operands::object_counter_kind(&counter.r#type)? != *removed_kind
             {
                 return Err(operand("amount", "chosen_counter_removal_reference"));
             }
@@ -1239,34 +1234,28 @@ pub(crate) fn lower_mana_ability(
     if steps.next().is_some() {
         return Err(unsupported("mana", "extra mana steps"));
     }
-    let (costs, hybrid_mana, x) = crate::compose::costs::announced_terms(costs)?;
-    let costs = crate::compose::costs::printed_life(costs)?;
-    if x > 0 {
+    let cost = crate::compose::costs::activation(costs)?;
+    crate::compose::costs::printed_life(&cost)?;
+    if cost.xs() > 0 {
         return Err(unsupported("cost", "mana ability with X"));
     }
-    if hybrid_mana
+    if cost
+        .hybrid()
         .iter()
         .any(|h| h.colors.contains(&HybridPayment::PayTwoLife))
     {
         return Err(unsupported("cost", "mana ability with Phyrexian mana"));
     }
-    // CR 107.4e: with only hybrid symbols there is no fixed portion.
-    let mut costs = costs;
-    if !hybrid_mana.is_empty() {
-        costs
-            .0
-            .retain(|term| !matches!(term, CostTerm::Mana { cost } if *cost == zero_cost()));
-    }
     let (production, spend_restriction, until) = if let Some(output) = ordinary_output {
         output
-    } else if let Some(removal) = costs.chosen_counter_removal() {
+    } else if let Some((removed, _)) = cost.terms.picked_removal() {
         // CR 601.2b, 601.2g-h, 602.2b: the removal is announced, then paid
         // beside the source's tap or a fixed mana cost.
         if bound_x.is_some()
             || choice.is_some()
-            || costs.0.len() != 2
-            || !(costs.taps_source() || costs.mana().is_some())
-            || !hybrid_mana.is_empty()
+            || cost.terms.len() + usize::from(cost.mana.is_some()) != 2
+            || !(cost.terms.taps_source() || cost.mana.is_some())
+            || !cost.hybrid().is_empty()
         {
             return Err(unsupported(
                 "cost",
@@ -1274,11 +1263,11 @@ pub(crate) fn lower_mana_ability(
             ));
         }
         let production = match additional {
-            None => paid_counter_production(&added.mana, removal)?,
+            None => paid_counter_production(&added.mana, removed)?,
             Some(more) => {
                 let outputs = [
                     production(&added.mana, None)?,
-                    paid_counter_production(more, removal)?,
+                    paid_counter_production(more, removed)?,
                 ];
                 let outputs = outputs.into_iter().flat_map(|made| made.options.concat());
                 ManaProduction::of(outputs.collect::<Vec<_>>())
@@ -1314,8 +1303,7 @@ pub(crate) fn lower_mana_ability(
         window,
         timing,
         condition,
-        costs,
-        hybrid_mana,
+        price: cost.into(),
         production,
         spend_restriction,
         until,

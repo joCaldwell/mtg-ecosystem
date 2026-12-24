@@ -8,7 +8,7 @@ use crate::engine::decision_context::{identified_candidate_object, object_candid
 use crate::engine::{
     Candidate, CardKind, Decision, DecisionContext, Flag, Frame, HybridPayment, ObjectHandle,
     ObjectId, PlayerId, Quantity, RulesTxn, Shape, TargetUse, Viewer, Zone, battlefield_entry,
-    frame, kir, payment::LockedCost, replacement::ReplacementChoice,
+    frame, kir, replacement::ReplacementChoice,
 };
 use mtg_contracts::{
     Keyword,
@@ -882,18 +882,18 @@ fn question_subject(
 /// What the payer of `cost` at `node` is asked, and what the step after it
 /// does about the answer ([`Node::bought`]).
 fn payment_offer(
-    cost: &LockedCost,
+    cost: &mtg_contracts::kir::LockedCost,
     node: &Node,
     bought: Option<(&mtg_contracts::kir::Pay, bool, &Node)>,
 ) -> Offer {
     if node.payer_chooses_x() {
         return offer("Pay X?", "Choose X", "Don't pay");
     }
-    let object = (cost.picks().next()).filter(|_| cost.terms().len() == 1 && !cost.asks_mana());
+    let object = (cost.terms.things()).filter(|_| cost.terms.len() == 1 && cost.mana.is_none());
     let (action, verb, skip) = if let Some(cost) = object {
-        let (verb, skip) = payment::object_action(cost.action);
+        let (verb, skip) = payment::object_action(cost.act);
         (Some(payment::object_cost_name(cost)), verb, skip)
-    } else if !cost.terms().is_empty() {
+    } else if !cost.terms.is_empty() {
         (Some(payment::cost_words(cost)), "Pay", "Pay nothing")
     } else {
         (None, "Pay", "Don't pay")
@@ -957,8 +957,8 @@ pub(super) fn optional(
                 if let Ok(task) = payment.task(txn)
                     && let Some(node) = node
                 {
-                    mana = (payment.cost().asks_mana()
-                        && payment.cost().terms().is_empty()
+                    mana = (payment.cost().mana.is_some()
+                        && payment.cost().terms.is_empty()
                         && !node.payer_chooses_x())
                     .then(|| payment.due());
                     ctx.about = question_subject(txn, d.player, task, node);
@@ -1004,7 +1004,7 @@ pub(super) fn optional(
                 Some(ReplacementChoice::EntryQuestion {
                     question: kir::EntryQuestion::Give { cost, .. },
                 }) => {
-                    let (verb, skip) = payment::object_action(cost.action);
+                    let (verb, skip) = payment::object_action(cost.act);
                     offer(&format!("{}?", payment::object_cost_name(cost)), verb, skip)
                 }
                 // CR 702.98a, 702.136a.

@@ -332,7 +332,7 @@ fn offered_optional_costs<'a>(
         {
             continue;
         }
-        let placed = (cost.terms.iter()).any(|term| term.chosen_counter_placement().is_some());
+        let placed = (cost.cost().terms.iter()).any(CostTerm::places_on_one);
         if payer.pays(txn, cost, hand)?
             && target_payments(txn, entry, key, cost)? != Some(0)
             && (!placed || txn.modal_allows_optional_cost(entry, key)?)

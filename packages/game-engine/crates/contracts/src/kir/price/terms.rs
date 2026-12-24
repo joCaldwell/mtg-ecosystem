@@ -1,0 +1,760 @@
+//! CR 118.3, 601.2f-h, 602.2b, 605.3: what the actions of a cost say, as it
+//! is written and once its numbers are locked.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use super::{Act, Cost, CostCardZone, CostN, CostTerm, CostX, ManaPrice, On, Part, Things};
+use crate::kir::{
+    Amount, CounterKind, PlayerCounterKind, Pred, Ref, Stat, cost_characteristic_predicate,
+};
+use crate::{ColorHybridSymbol, FunctioningZone, HybridPayment, ManaCost, Quantity, SpendOnly};
+use crate::{Together, x_part};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::ops::{Deref, DerefMut};
+
+/// The actions of one cost, in printed order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct Terms<A = Amount>(pub Vec<CostTerm<A>>);
+
+/// CR 601.2f: a term being paid.
+pub type LockedTerm = CostTerm<Quantity>;
+
+/// CR 601.2f, 608.2h: a cost with its numbers read.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LockedCost {
+    /// Without the hybrid symbols still to be announced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mana: Option<ManaCost>,
+    #[serde(default, skip_serializing_if = "Terms::none")]
+    pub terms: Terms<Quantity>,
+}
+
+impl<A> Default for Terms<A> {
+    fn default() -> Self {
+        Self(vec![])
+    }
+}
+
+impl<A> Deref for Terms<A> {
+    type Target = Vec<CostTerm<A>>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<'a, A> IntoIterator for &'a Terms<A> {
+    type Item = &'a CostTerm<A>;
+    type IntoIter = std::slice::Iter<'a, CostTerm<A>>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<A> DerefMut for Terms<A> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl<A> From<Vec<CostTerm<A>>> for Terms<A> {
+    fn from(terms: Vec<CostTerm<A>>) -> Self {
+        Self(terms)
+    }
+}
+
+impl<A> FromIterator<CostTerm<A>> for Terms<A> {
+    fn from_iter<T: IntoIterator<Item = CostTerm<A>>>(terms: T) -> Self {
+        Self(terms.into_iter().collect())
+    }
+}
+
+/// CR 119.4: a number a cost asks for, printed or computed.
+pub trait CostNumber: Clone + PartialEq {
+    /// The number, when no game state decides it.
+    fn known(&self) -> Option<&Quantity>;
+    /// Whether an activation may ask for this much life.
+    fn admitted(&self) -> bool;
+}
+
+impl CostNumber for Quantity {
+    fn known(&self) -> Option<&Quantity> {
+        Some(self)
+    }
+    fn admitted(&self) -> bool {
+        self.is_positive()
+    }
+}
+
+impl CostNumber for Amount {
+    fn known(&self) -> Option<&Quantity> {
+        self.as_fixed()
+    }
+    fn admitted(&self) -> bool {
+        match self {
+            Amount::Fixed { value } => value.is_positive(),
+            amount => computed_life_cost(amount).is_ok(),
+        }
+    }
+}
+
+/// CR 119.4, 601.2f, 602.2b: the computed life an activation's cost admits,
+/// fixed as its total locks: half your own life with its printed rounding
+/// (CR 107.1a), or the number of colors in your commanders' color identity
+/// (CR 903.4f). The error names the refused amount.
+pub fn computed_life_cost(amount: &Amount) -> Result<(), &'static str> {
+    match amount {
+        Amount::Fraction { of, divisor: 2, .. } => match &**of {
+            Amount::LifeOf { player } if player.is_you() => Ok(()),
+            Amount::LifeOf { .. } => Err("half_other_life"),
+            _ => Err("half_of"),
+        },
+        Amount::CommanderIdentityColors { player } if player.is_you() => Ok(()),
+        Amount::CommanderIdentityColors { .. } => Err("other_commander_identity"),
+        Amount::Var { .. } => Err("x"),
+        Amount::LifeOf { .. } => Err("life_total"),
+        Amount::Sum { .. } => Err("sum"),
+        _ => Err("amount"),
+    }
+}
+
+impl<A> CostN<A> {
+    pub fn map<B>(&self, read: impl FnOnce(&A) -> B) -> CostN<B> {
+        match self {
+            Self::Is(amount) => CostN::Is(read(amount)),
+            Self::X => CostN::X,
+            Self::Any => CostN::Any,
+            Self::UpTo(most) => CostN::UpTo(*most),
+            Self::All => CostN::All,
+        }
+    }
+}
+
+impl<A: CostNumber> CostN<A> {
+    /// The number printed or locked.
+    pub fn fixed(&self) -> Option<&Quantity> {
+        match self {
+            Self::Is(amount) => amount.known(),
+            Self::X | Self::Any | Self::UpTo(_) | Self::All => None,
+        }
+    }
+
+    /// CR 107.1c: the least a number picked as the cost is announced can be.
+    pub fn least(&self) -> Quantity {
+        match self {
+            Self::Any => Quantity::from(1),
+            _ => self.fixed().cloned().unwrap_or_else(Quantity::zero),
+        }
+    }
+}
+
+impl<A: CostNumber> std::fmt::Display for CostN<A> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match (self, self.fixed()) {
+            (_, Some(n)) => n.fmt(f),
+            (Self::X, _) => f.write_str("X"),
+            (Self::Any, _) => f.write_str("one or more"),
+            (Self::UpTo(most), _) => write!(f, "up to {most}"),
+            (Self::All, _) => f.write_str("all"),
+            (Self::Is(_), None) => f.write_str("some"),
+        }
+    }
+}
+
+impl CostN {
+    pub fn of(n: impl Into<Quantity>) -> Self {
+        Self::Is(Amount::fixed(n))
+    }
+
+    /// The number read as it is asked for.
+    pub fn amount(&self) -> Option<&Amount> {
+        match self {
+            Self::Is(amount) => Some(amount),
+            Self::X | Self::Any | Self::UpTo(_) | Self::All => None,
+        }
+    }
+}
+
+impl<A> CostTerm<A> {
+    pub fn things(&self) -> Option<&Things> {
+        match self {
+            Self::Things(things) => Some(things),
+            _ => None,
+        }
+    }
+
+    pub fn life(&self) -> Option<&CostN<A>> {
+        match self {
+            Self::Life(n) => Some(n),
+            _ => None,
+        }
+    }
+
+    /// CR 601.2h: the filter of a counter cost whose permanent is chosen.
+    pub fn counters_on_one(&self) -> Option<&Pred> {
+        match self {
+            Self::Counters {
+                on: On::One(filter),
+                ..
+            } => Some(filter),
+            _ => None,
+        }
+    }
+
+    /// Counters put on a permanent the payer chooses.
+    pub fn places_on_one(&self) -> bool {
+        matches!(self, Self::Counters { put: true, .. }) && self.counters_on_one().is_some()
+    }
+
+    /// How much of it the cost asks for, of what isn't a thing.
+    pub fn number(&self) -> Option<&CostN<A>> {
+        match self {
+            Self::Life(n)
+            | Self::Player { n, .. }
+            | Self::Loyalty { n, .. }
+            | Self::Counters { n, .. } => Some(n),
+            Self::Tap | Self::The { .. } | Self::Things(_) => None,
+        }
+    }
+
+    /// The same term with its number read by `read`.
+    pub fn map<B>(&self, read: impl FnOnce(&A) -> B) -> CostTerm<B> {
+        match self {
+            Self::Tap => CostTerm::Tap,
+            Self::Life(n) => CostTerm::Life(n.map(read)),
+            Self::Player { kind, n } => CostTerm::Player {
+                kind: *kind,
+                n: n.map(read),
+            },
+            Self::Loyalty { up, n } => CostTerm::Loyalty {
+                up: *up,
+                n: n.map(read),
+            },
+            Self::Counters { put, on, kind, n } => CostTerm::Counters {
+                put: *put,
+                on: on.clone(),
+                kind: kind.clone(),
+                n: n.map(read),
+            },
+            Self::The { act, what } => CostTerm::The {
+                act: *act,
+                what: what.clone(),
+            },
+            Self::Things(things) => CostTerm::Things(things.clone()),
+        }
+    }
+}
+
+impl CostTerm {
+    /// CR 601.2f, 107.3a: the term with its X locked to the announced value.
+    /// `None` when that asks for nothing. Before the announcement a life X
+    /// counts as 0, its least value; an unannounced X of things is an error.
+    pub fn locked(&self, x: Option<&Quantity>) -> Result<Option<LockedTerm>, String> {
+        if let Some(CostN::Is(amount)) = self.number()
+            && amount.as_fixed().is_none()
+        {
+            return Err("computed cost not locked".into());
+        }
+        let term = self.map(|amount| amount.as_fixed().cloned().unwrap_or_default());
+        Ok(match term {
+            CostTerm::Life(CostN::X) => {
+                Some(CostTerm::Life(CostN::Is(x.cloned().unwrap_or_default())))
+            }
+            CostTerm::Things(things) => things.locked(x)?.map(CostTerm::Things),
+            term => Some(term),
+        })
+    }
+
+    /// CR 107.3a: the payer announces this term's X.
+    pub fn announces_x(&self) -> bool {
+        matches!(self.life(), Some(CostN::X)) || self.things().is_some_and(Things::announces_x)
+    }
+}
+
+impl LockedTerm {
+    /// CR 601.2f, 601.2h: one term paying this one `times` over; none when
+    /// it cannot be paid that often at once.
+    pub fn times(&self, times: u32) -> Option<Self> {
+        let mut term = self.clone();
+        match &mut term {
+            _ if times == 1 => {}
+            Self::Life(CostN::Is(amount)) => amount.multiply(&Quantity::from(i64::from(times))),
+            Self::Things(things) => {
+                let n = things.count()?.checked_mul(times)?;
+                things.n = CostN::of(i64::from(n));
+            }
+            _ => return None,
+        }
+        Some(term)
+    }
+
+    /// The term as a card states it.
+    pub fn written(&self) -> CostTerm {
+        self.map(|n| Amount::fixed(n.clone()))
+    }
+}
+
+impl Things {
+    /// `count` things that fit `filter`, from where `act` finds them; an
+    /// exile says its own zone ([`Self::from`]).
+    pub fn new(act: Act, filter: Pred, count: u32) -> Self {
+        Self {
+            act,
+            n: CostN::of(i64::from(count)),
+            random: false,
+            any_of: vec![Part {
+                filter,
+                zone: match act {
+                    Act::Discard | Act::Reveal => CostCardZone::Hand,
+                    Act::Exile | Act::Return | Act::Sacrifice | Act::Tap => {
+                        CostCardZone::Battlefield
+                    }
+                },
+                another: false,
+            }],
+            together: None,
+        }
+    }
+
+    /// CR 702.122a: "Tap any number of other untapped creatures you control
+    /// with total power N or greater".
+    pub fn crewed_by(power: u32) -> Self {
+        Self {
+            n: CostN::Any,
+            together: Some(Together::TotalAtLeast {
+                stat: Stat::Power,
+                amount: Amount::fixed(i64::from(power)),
+            }),
+            ..Self::new(Act::Tap, Pred::creatures(), 1).another(true)
+        }
+    }
+
+    pub fn from(mut self, zone: CostCardZone) -> Self {
+        self.any_of.iter_mut().for_each(|part| part.zone = zone);
+        self
+    }
+
+    pub fn another(mut self, another: bool) -> Self {
+        (self.any_of.iter_mut()).for_each(|part| part.another = another);
+        self
+    }
+
+    pub fn number(self, n: CostN) -> Self {
+        Self { n, ..self }
+    }
+
+    /// CR 601.2f, 107.3a: with its X locked to the announced value; none
+    /// when X is 0 (no action). An unannounced X is an error.
+    pub fn locked(self, x: Option<&Quantity>) -> Result<Option<Self>, String> {
+        if !self.announces_x() {
+            return Ok(Some(self));
+        }
+        let x = x.ok_or("chosen-object X not announced")?;
+        x.to_u32().ok_or("chosen-object X out of range")?;
+        Ok((!x.is_zero()).then(|| self.number(CostN::of(x.clone()))))
+    }
+
+    /// CR 107.3a: the count is the X announced with the cost.
+    pub fn announces_x(&self) -> bool {
+        matches!(self.n, CostN::X)
+    }
+
+    /// CR 601.2h: it takes every object that matches, asking nobody.
+    pub fn takes_all(&self) -> bool {
+        matches!(self.n, CostN::All)
+    }
+
+    /// CR 702.122a: "any number with total power N or greater".
+    pub fn total_power(&self) -> Option<u32> {
+        match &self.together {
+            Some(Together::TotalAtLeast {
+                stat: Stat::Power,
+                amount,
+            }) => amount.as_fixed().and_then(Quantity::to_u32),
+            _ => None,
+        }
+    }
+
+    /// CR 107.1c: how many objects there are is picked as the cost is
+    /// announced, with nothing else to tell.
+    pub fn picked_count(&self) -> bool {
+        matches!(self.n, CostN::Any | CostN::UpTo(_)) && self.together.is_none()
+    }
+
+    /// Some candidates are hidden hand cards (CR 402.3).
+    pub fn takes_hand_cards(&self) -> bool {
+        self.any_of
+            .iter()
+            .any(|part| part.zone == CostCardZone::Hand)
+    }
+
+    /// Each is a permanent.
+    pub fn takes_permanents(&self) -> bool {
+        self.only_from(CostCardZone::Battlefield)
+    }
+
+    /// Whether it takes them from this zone alone.
+    pub fn only_from(&self, zone: CostCardZone) -> bool {
+        self.any_of.iter().all(|part| part.zone == zone)
+    }
+
+    /// CR 109.1: it can't take the source.
+    pub fn excludes_source(&self) -> bool {
+        self.any_of.iter().all(|part| part.another)
+    }
+
+    /// No part says anything about the things.
+    pub fn any_kind(&self) -> bool {
+        self.any_of.iter().any(|part| part.filter.is_empty())
+    }
+
+    /// The one filter of a cost that names one kind of thing.
+    pub fn filter(&self) -> Option<&Pred> {
+        match self.any_of.as_slice() {
+            [part] => Some(&part.filter),
+            _ => None,
+        }
+    }
+
+    pub fn filters(&self) -> impl Iterator<Item = &Pred> {
+        self.any_of.iter().map(|part| &part.filter)
+    }
+
+    /// CR 601.2h: whether `act` beside this cost could change which objects
+    /// there are to take, so that their order decides them.
+    pub(crate) fn all_disturbed_by(&self, act: Act) -> bool {
+        self.takes_all()
+            && match act {
+                Act::Return => true,
+                Act::Sacrifice | Act::Exile => self.act == Act::Sacrifice,
+                Act::Discard => self.act == Act::Discard,
+                Act::Reveal | Act::Tap => false,
+            }
+    }
+
+    /// The printed or locked count; none for an unlocked one.
+    pub fn count(&self) -> Option<u32> {
+        self.n.fixed()?.to_u32()
+    }
+
+    /// CR 118.8, 702.122a. A variable cohort never names one paid object.
+    pub fn single(&self) -> bool {
+        self.together.is_none() && self.count() == Some(1)
+    }
+
+    /// CR 601.2h: the count a payment completes; an X not yet locked is an
+    /// error.
+    pub fn locked_count(&self) -> Result<u32, String> {
+        (self.count()).ok_or_else(|| "chosen-object X not locked".into())
+    }
+
+    /// CR 107.3a: the count, one not announced yet at its least legal value.
+    /// "All" of nothing is still paid.
+    pub fn least_count(&self) -> usize {
+        self.n.least().to_u32().unwrap_or(0) as usize
+    }
+
+    /// What it takes from where, whatever its number.
+    fn objects_valid(&self) -> bool {
+        let [part] = self.any_of.as_slice() else {
+            return false;
+        };
+        let zones = match self.act {
+            Act::Discard | Act::Reveal => part.zone == CostCardZone::Hand,
+            Act::Return | Act::Sacrifice | Act::Tap => part.zone == CostCardZone::Battlefield,
+            Act::Exile => part.zone != CostCardZone::Battlefield,
+        };
+        if !zones
+            || part.another && part.zone == CostCardZone::Hand
+            || self.random && self.act != Act::Discard
+        {
+            return false;
+        }
+        match &self.together {
+            None => {
+                cost_characteristic_predicate(&part.filter, part.zone == CostCardZone::Battlefield)
+            }
+            Some(_) => {
+                self.total_power().is_some_and(|power| power > 0)
+                    && matches!(self.n, CostN::Any)
+                    && self.act == Act::Tap
+                    && part.another
+                    && part.filter == Pred::creatures()
+            }
+        }
+    }
+
+    /// A stated number of them, or as many as reach a total.
+    pub(crate) fn valid(&self) -> bool {
+        self.objects_valid() && (self.together.is_some() || matches!(self.count(), Some(1..)))
+    }
+
+    /// One whose number may be announced or picked too.
+    pub(crate) fn valid_counting_x(&self) -> bool {
+        self.valid()
+            || self.objects_valid() && matches!(self.n, CostN::X | CostN::Any | CostN::UpTo(_))
+    }
+
+    /// CR 601.2h: a cost taking every matching hand card or permanent.
+    pub(crate) fn valid_taking_all(&self) -> bool {
+        self.takes_all()
+            && matches!(self.act, Act::Discard | Act::Sacrifice)
+            && !self.random
+            && !self.excludes_source()
+            && self.together.is_none()
+            && self.objects_valid()
+    }
+}
+
+impl<A> Terms<A> {
+    pub fn none(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn taps_source(&self) -> bool {
+        self.iter().any(|term| matches!(term, CostTerm::Tap))
+    }
+
+    /// The source is what this act takes.
+    pub fn source_act(&self, act: Act) -> bool {
+        self.source_acts().any(|own| own == act)
+    }
+
+    pub(super) fn source_acts(&self) -> impl Iterator<Item = Act> {
+        self.iter().filter_map(|term| match term {
+            CostTerm::The {
+                act,
+                what: Ref::Source,
+            } => Some(*act),
+            _ => None,
+        })
+    }
+
+    /// CR 601.2h: paying it moves the source to another zone.
+    pub fn moves_source(&self) -> bool {
+        (self.source_acts()).any(|act| !matches!(act, Act::Tap | Act::Reveal))
+    }
+
+    pub fn things(&self) -> Option<&Things> {
+        self.iter().find_map(CostTerm::things)
+    }
+
+    /// CR 107.3a, 602.2b: a term that counts chosen things asks for the
+    /// announced X.
+    pub fn announces_x(&self) -> bool {
+        self.things().is_some_and(Things::announces_x)
+    }
+
+    pub fn life(&self) -> Option<&CostN<A>> {
+        self.iter().find_map(CostTerm::life)
+    }
+
+    /// The counters of one kind removed from the source, and how many.
+    pub fn removed_counters(&self) -> Option<(&CounterKind, &CostN<A>)> {
+        self.iter().find_map(|term| match term {
+            CostTerm::Counters {
+                put: false,
+                on: On::The(Ref::Source),
+                kind: Some(kind),
+                n,
+            } => Some((kind, n)),
+            _ => None,
+        })
+    }
+
+    /// CR 107.1c, 601.2b: [`Self::removed_counters`] of a number the payer
+    /// says.
+    pub fn picked_removal(&self) -> Option<(&CounterKind, &CostN<A>)> {
+        (self.removed_counters()).filter(|(_, n)| matches!(n, CostN::X | CostN::Any))
+    }
+
+    pub(crate) fn can_order(&self) -> bool {
+        self.len() > 1
+    }
+}
+
+impl<A: CostNumber> Terms<A> {
+    pub fn energy(&self) -> Option<&Quantity> {
+        self.iter().find_map(|term| match term {
+            CostTerm::Player {
+                kind: PlayerCounterKind::Energy,
+                n,
+            } => n.fixed(),
+            _ => None,
+        })
+    }
+
+    /// CR 606.4: what the loyalty symbol adds.
+    pub fn loyalty(&self) -> Option<Quantity> {
+        self.iter().find_map(CostTerm::loyalty)
+    }
+
+    /// A chosen removal may spend counters on the source itself. Do not
+    /// admit a second term that can change that same balance (CR 601.2h).
+    pub(crate) fn competing_counter_cost(&self) -> Option<&'static str> {
+        let removes_chosen = |term: &CostTerm<A>| {
+            matches!(
+                term,
+                CostTerm::Counters {
+                    put: false,
+                    on: On::One(_),
+                    ..
+                }
+            )
+        };
+        if !self.iter().any(removes_chosen) {
+            return None;
+        }
+        self.iter().find_map(|term| match term {
+            CostTerm::Counters {
+                on: On::The(_),
+                put: false,
+                ..
+            } => Some("remove_chosen_and_source_counters"),
+            CostTerm::Loyalty { .. } => Some("remove_chosen_counters_and_loyalty"),
+            CostTerm::Counters { on: On::The(_), .. } => {
+                Some("remove_chosen_and_place_source_counters")
+            }
+            _ => None,
+        })
+    }
+}
+
+impl<A: CostNumber> CostTerm<A> {
+    pub fn loyalty(&self) -> Option<Quantity> {
+        let Self::Loyalty { up, n } = self else {
+            return None;
+        };
+        let mut change = Quantity::zero();
+        match up {
+            true => change.add(n.fixed()?),
+            false => change.subtract(n.fixed()?),
+        }
+        Some(change)
+    }
+}
+
+impl Terms {
+    /// The terms with the numbers they have before anything is announced.
+    pub fn fixed(&self) -> Terms<Quantity> {
+        (self.iter())
+            .filter_map(|term| term.locked(None).ok().flatten())
+            .collect()
+    }
+
+    /// CR 601.2f: the computed life amount, fixed as the total cost locks.
+    pub fn computed_life(&self) -> Option<&Amount> {
+        (self.life()?.amount()).filter(|amount| amount.as_fixed().is_none())
+    }
+
+    /// CR 601.2f, 602.2b: the terms being paid. A printed life number pays
+    /// itself; a computed one pays `life`, the number locked with the total
+    /// cost, and is no action at 0 (CR 119.4b). An unlocked one is an error.
+    pub fn locked(
+        &self,
+        life: Option<&Quantity>,
+        x: Option<&Quantity>,
+    ) -> Result<Terms<Quantity>, String> {
+        let mut terms = Terms::default();
+        for term in self.iter() {
+            let term = match term.life().and_then(CostN::amount) {
+                Some(amount) => {
+                    let paid = match amount.as_fixed() {
+                        Some(paid) => paid,
+                        None => life.ok_or("computed life cost not locked")?,
+                    };
+                    (!paid.is_zero()).then(|| CostTerm::Life(CostN::Is(paid.clone())))
+                }
+                None => term.locked(x)?,
+            };
+            terms.extend(term);
+        }
+        Ok(terms)
+    }
+}
+
+impl Cost {
+    pub fn mana(mana: impl Into<ManaPrice>) -> Self {
+        Self {
+            mana: Some(mana.into()),
+            ..Self::default()
+        }
+    }
+
+    pub fn of(mana: Option<ManaPrice>, terms: impl Into<Terms>) -> Self {
+        let terms = terms.into();
+        let x = (mana.iter().any(|mana| mana.xs > 0)
+            || terms.iter().any(CostTerm::announces_x)
+            || terms.picked_removal().is_some_and(|(_, n)| *n == CostN::X))
+        .then_some(CostX::Chosen { most: None });
+        Self { mana, terms, x }
+    }
+
+    /// Its mana without hybrid symbols and {X}.
+    pub fn base(&self) -> Option<&ManaCost> {
+        self.mana.as_ref().map(|mana| &mana.base)
+    }
+
+    pub fn base_mana(&self) -> ManaCost {
+        self.base().cloned().unwrap_or_default()
+    }
+
+    pub fn hybrid(&self) -> &[ColorHybridSymbol] {
+        self.mana.as_ref().map_or(&[], |mana| &mana.hybrid)
+    }
+
+    /// CR 107.3a: how many {X} its mana has.
+    pub fn xs(&self) -> u8 {
+        self.mana.as_ref().map_or(0, |mana| mana.xs)
+    }
+
+    /// Nothing but its source's tap, life and its source's sacrifice.
+    pub fn tap_life_sacrifice(&self) -> bool {
+        let terms = &self.terms;
+        self.mana.is_none()
+            && terms.len() == 3
+            && terms.taps_source()
+            && terms.life().is_some()
+            && terms.source_act(Act::Sacrifice)
+    }
+
+    /// CR 601.2b: its mana has a symbol the payer chooses a value for.
+    pub fn announces_mana(&self) -> bool {
+        self.xs() > 0 || !self.hybrid().is_empty()
+    }
+
+    /// CR 107.3a, 602.2b: paying it announces an X, for {X} mana or a number
+    /// of chosen things.
+    pub fn announces_x(&self) -> bool {
+        self.xs() > 0 || self.terms.announces_x()
+    }
+
+    pub fn by_tapping(&self) -> bool {
+        self.mana.as_ref().is_some_and(|mana| mana.by_tapping)
+    }
+
+    /// The printed mana, when it is all the cost has.
+    pub fn mana_only(&self) -> Option<&ManaCost> {
+        self.base().filter(|_| self.terms.is_empty())
+    }
+
+    /// CR 107.3a, 107.4e-f, 601.2f, 602.2b: the total mana cost of paying
+    /// it: its fixed mana, each announced hybrid color (a 2-life Phyrexian
+    /// payment adds none) and its announced X.
+    pub fn announced_mana(&self, hybrid: &[HybridPayment], x: Option<&Quantity>) -> ManaCost {
+        let mut total = self.base_mana();
+        for payment in hybrid {
+            payment.add_to(&mut total);
+        }
+        let only = self.mana.as_ref().and_then(|mana| mana.x_from.as_ref());
+        SpendOnly::add_x(only, &mut total, x_part(self.xs(), x));
+        total
+    }
+
+    /// CR 602.2b: what its terms allow beside its mana.
+    pub(crate) fn valid_activation(&self, zone: FunctioningZone, immediate: bool) -> bool {
+        self.base().is_none_or(ManaCost::is_valid)
+            && (self.mana.is_some() || !self.terms.is_empty())
+            && super::activation::valid_terms(&self.terms, self.mana.is_some(), zone, immediate)
+    }
+}

@@ -8,15 +8,16 @@ use crate::engine::decision_context::{
     identified_candidate_object, mana_symbols, object_candidate_text, sources,
 };
 use crate::engine::{
-    Action, Candidate, ChosenCostAction, ChosenObjectCost, CostChoiceAction, CostQuantity,
-    CounterPlacementSubject, Decision, DecisionContext, DeclarationProduction, Frame, JointRule,
-    KeywordAbility, ManaAbilityIdentity, ManaEffect, ManaHint, ObjectCost, OrderDirection, PayStep,
-    PlayerId, Quantity, Reason, Rules, RulesTxn, Shape, Viewer, face_down, payment, payments,
+    Act, Action, Candidate, CostChoiceAction, CostN, Decision, DecisionContext,
+    DeclarationProduction, Frame, JointRule, KeywordAbility, ManaAbilityIdentity, ManaEffect,
+    ManaHint, OrderDirection, PayStep, PlayerId, Quantity, Reason, Rules, RulesTxn, Shape, Things,
+    Viewer, face_down, payment, payments,
 };
 use mtg_contracts::{
-    CostCardZone, CostTerm,
+    CostCardZone, LockedTerm,
     kir::{CounterKind, Node, Pred, SetExpr, Verb},
 };
+use mtg_contracts::{CostTerm, On};
 use std::borrow::Cow;
 
 /// What a payment pays for, in the words its action was offered with. A mana
@@ -73,9 +74,9 @@ fn describe_sacrifice(
     };
     let cost = match (frame, node) {
         (Frame::ChosenObjectCost { .. } | Frame::AdditionalCosts { .. }, _) => {
-            asked.as_ref().and_then(CostTerm::chosen_object)
+            asked.as_ref().and_then(CostTerm::things)
         }
-        (Frame::ManaAbility { activation }, _) => activation.ability.costs.chosen(),
+        (Frame::ManaAbility { activation }, _) => activation.ability.cost().terms.things(),
         (Frame::ReplacementOrder { .. }, _) => replacement::entry_gift(frame),
         (Frame::Paying { payment }, _) => payment.asked(),
         _ => None,
@@ -83,7 +84,7 @@ fn describe_sacrifice(
     // CR 107.1c: any number, or at most `n`.
     let mut picked = None;
     let (filter, another) = if let Some(cost) = cost {
-        (Some(&cost.filter), cost.another)
+        (cost.filter(), cost.excludes_source())
     } else if let Some(Node::Do(Verb::Sacrifice {
         what: SetExpr::Matching { filter, .. },
         count,
@@ -309,14 +310,14 @@ fn chosen<C: PartialEq>(
     let spending = matches!(frame, Frame::SpendMana { .. });
     let cost = match frame {
         Frame::ChosenObjectCost { .. } | Frame::AdditionalCosts { .. } => {
-            (txn.asked_term().ok()).and_then(|term| term.chosen_object().cloned())
+            (txn.asked_term().ok()).and_then(|term| term.things().cloned())
         }
-        Frame::ManaAbility { activation } => activation.ability.costs.chosen().cloned(),
+        Frame::ManaAbility { activation } => activation.ability.cost().terms.things().cloned(),
         Frame::Paying { payment } => payment.asked().cloned(),
         _ => None,
     };
-    if let Some(cost) = cost.filter(|c| CostChoiceAction::<C>::from(c.action) == *action) {
-        if cost.minimum_power.is_some() {
+    if let Some(cost) = cost.filter(|c| CostChoiceAction::<C>::from(c) == *action) {
+        if cost.together.is_some() {
             let program = txn.top().ok().and_then(|e| txn.entry_activated(e).ok());
             if program.is_some_and(|p| p.keyword == Some(KeywordAbility::Crew)) {
                 return ("Tap creatures to crew".into(), "Crew", None);
@@ -325,7 +326,7 @@ fn chosen<C: PartialEq>(
         }
         let count = match frame {
             Frame::ChosenObjectCost { .. } | Frame::ManaAbility { .. } | Frame::Paying { .. } => {
-                cost.fixed_count()
+                cost.count()
             }
             Frame::AdditionalCosts { .. } => None,
             _ => Some(1),
@@ -389,24 +390,24 @@ fn chosen<C: PartialEq>(
 }
 
 /// CR 601.2f: nonmana terms in payment text order, each usable as a separate label.
-pub(super) fn term_words(terms: &[CostTerm]) -> Option<Vec<String>> {
-    use mtg_contracts::ObjectCost;
+pub(super) fn term_words(terms: &[LockedTerm]) -> Option<Vec<String>> {
     let mut words = Vec::new();
     for term in terms {
         words.push(match term {
-            CostTerm::Mana { .. } => continue,
-            CostTerm::PayLife { amount } => format!("Pay {amount} life"),
-            CostTerm::PlaceCounters {
-                counter: CounterKind::MinusOneMinusOne,
-                amount,
+            CostTerm::Life(n) => format!("Pay {n} life"),
+            CostTerm::Counters {
+                put: true,
+                kind: Some(CounterKind::MinusOneMinusOne),
+                n,
                 ..
-            } => format!("Blight {amount}"),
-            CostTerm::PlaceCounters {
-                counter, amount, ..
-            } => format!("Place {amount} {} counters", counter_name(counter)),
-            CostTerm::Object {
-                cost: ObjectCost::Chosen(chosen),
-            } => object_cost_name(chosen),
+            } => format!("Blight {n}"),
+            CostTerm::Counters {
+                put: true,
+                kind: Some(kind),
+                n,
+                ..
+            } => format!("Place {n} {} counters", counter_name(kind)),
+            CostTerm::Things(chosen) => object_cost_name(chosen),
             // Never show a partial cost for an unsupported activation term.
             _ => return None,
         });
@@ -463,48 +464,33 @@ pub(in crate::engine::decision_context) fn payment_order(
             menu::and_list(&words.collect::<Vec<_>>())
         };
         let mut label = match &bound.term {
-            CostTerm::Mana { .. } => return None,
-            CostTerm::TapSource => format!("Tap {}", source()),
-            CostTerm::Object { cost } => {
-                let (action, objects) = match cost {
-                    ObjectCost::Source { action } => (*action, source()),
-                    ObjectCost::Chosen(cost) if cost.takes_all() => (cost.action, all_words(cost)),
-                    ObjectCost::Chosen(cost) => (cost.action, chosen()),
+            CostTerm::Tap => format!("Tap {}", source()),
+            CostTerm::The { act, .. } => format!("{} {}", object_action(*act).0, source()),
+            CostTerm::Things(cost) => {
+                let objects = match cost.takes_all() {
+                    true => all_words(cost),
+                    false => chosen(),
                 };
-                format!("{} {objects}", object_action(action).0)
+                format!("{} {objects}", object_action(cost.act).0)
             }
-            CostTerm::RemovePlayerCounters { amount, .. } => format!("Pay {amount} energy"),
-            CostTerm::PayLife { amount } => format!("Pay {amount} life"),
-            CostTerm::RemoveSourceCounters { cost } => format!(
-                "Remove {} from {}",
-                counters(cost.amount.fixed()?, &cost.kind),
-                source()
-            ),
-            CostTerm::RemoveChosenCounters {
-                counter, amount, ..
-            } => format!(
-                "Remove {} from {}",
-                counters(amount, counter.as_ref().or(bound.counter.as_ref())?),
-                chosen()
-            ),
-            CostTerm::PlaceCounters {
-                subject,
-                counter,
-                amount,
-            } => {
-                let object = match subject {
-                    CounterPlacementSubject::Source => source(),
-                    CounterPlacementSubject::Chosen { .. } => chosen(),
+            CostTerm::Player { n, .. } => format!("Pay {n} energy"),
+            CostTerm::Life(n) => format!("Pay {n} life"),
+            CostTerm::Counters { put, on, kind, n } => {
+                let object = match on {
+                    On::The(_) => source(),
+                    On::One(_) => chosen(),
                 };
-                format!("Put {} on {object}", counters(amount, counter))
+                let counters = counters(n.fixed()?, kind.as_ref().or(bound.counter.as_ref())?);
+                match put {
+                    true => format!("Put {counters} on {object}"),
+                    false => format!("Remove {counters} from {object}"),
+                }
             }
-            CostTerm::Loyalty { change } => {
-                format!(
-                    "Change loyalty on {} by {}",
-                    source(),
-                    menu::loyalty(change)
-                )
-            }
+            CostTerm::Loyalty { .. } => format!(
+                "Change loyalty on {} by {}",
+                source(),
+                menu::loyalty(&bound.term.loyalty()?)
+            ),
         };
         if !labels.is_empty() {
             label.get_mut(..1)?.make_ascii_lowercase();
@@ -544,7 +530,7 @@ pub(super) fn object_prompt(verb: &str, n: u32, item: &str, another: bool) -> St
 /// CR 601.2h: a chosen cost's verb and objects with every condition
 /// ("Exile a blue card"), or its plain noun when a condition has no words.
 /// A count is `None` until X is announced (CR 107.3a).
-fn object_cost_words(cost: &ChosenObjectCost, count: Option<u32>) -> String {
+fn object_cost_words(cost: &Things, count: Option<u32>) -> String {
     let words = Detail::ALL.map(|detail| object_cost_detail(cost, count, detail));
     let fits = |words: &&String| words.chars().count() <= PROMPT_LIMIT;
     words.iter().find(fits).unwrap_or(&words[0]).clone()
@@ -564,31 +550,26 @@ impl Detail {
 }
 
 /// CR 118.3: "your hand", "all creatures you control".
-fn all_words(cost: &ChosenObjectCost) -> String {
-    if cost.action == ChosenCostAction::Discard && cost.filter.is_empty() {
+fn all_words(cost: &Things) -> String {
+    if cost.act == Act::Discard && cost.any_kind() {
         return "your hand".into();
     }
-    let (base, whose) = if cost.action.takes_permanents() {
+    let filter = cost.filter().unwrap_or(const { &Pred(vec![]) });
+    let (base, whose) = if cost.takes_permanents() {
         ("permanent", "you control")
     } else {
         ("card", "in your hand")
     };
-    format!(
-        "all {}",
-        cost_noun(&cost.filter, base, base, whose).plural()
-    )
+    format!("all {}", cost_noun(filter, base, base, whose).plural())
 }
 
-pub(super) fn object_cost_detail(
-    cost: &ChosenObjectCost,
-    count: Option<u32>,
-    detail: Detail,
-) -> String {
+pub(super) fn object_cost_detail(cost: &Things, count: Option<u32>, detail: Detail) -> String {
     let (verb, _, item) = object_terms(cost, count == Some(1));
+    let printed = cost.filter().unwrap_or(const { &Pred(vec![]) });
     if cost.takes_all() {
         return format!("{verb} {}", all_words(cost));
     }
-    let base = if cost.action.takes_permanents() {
+    let base = if cost.takes_permanents() {
         "permanent"
     } else {
         "card"
@@ -596,23 +577,23 @@ pub(super) fn object_cost_detail(
     let words = |filter: &Pred, item: &str, whose: &str| {
         let noun = cost_noun(filter, base, item, whose);
         let what = match count {
-            None if cost.picked_count() => match cost.count {
-                CostQuantity::UpTo(most) => noun.between(0, most),
+            None if cost.picked_count() => match cost.n {
+                CostN::UpTo(most) => noun.between(0, most),
                 _ => {
-                    let other = if cost.another { "other " } else { "" };
+                    let other = if cost.excludes_source() { "other " } else { "" };
                     format!("any number of {other}{}", noun.plural())
                 }
             },
-            _ => noun.spelled(count, cost.another),
+            _ => noun.spelled(count, cost.excludes_source()),
         };
         let at_random = if cost.random { " at random" } else { "" };
         format!("{verb} {what}{at_random}")
     };
-    if cost.action != ChosenCostAction::Tap || detail == Detail::Bare {
-        return words(&cost.filter, &item, "");
+    if cost.act != Act::Tap || detail == Detail::Bare {
+        return words(printed, &item, "");
     }
     // CR 107.5, 701.26a: only an untapped permanent its payer controls.
-    let mut filter = cost.filter.clone();
+    let mut filter = printed.clone();
     filter.0.insert(0, mtg_contracts::kir::Atom::Untapped);
     let whose = match detail {
         Detail::Controlled => "you control",
@@ -623,21 +604,16 @@ pub(super) fn object_cost_detail(
 
 /// "Pay {1} and sacrifice an artifact": a whole cost paid while something
 /// resolves.
-pub(in crate::engine) fn cost_words(cost: &payment::LockedCost) -> String {
-    let mana = cost
-        .mana()
-        .map(|mana| format!("Pay {}", mana_symbols(mana)));
-    let terms = cost.terms().iter().map(|term| match term {
-        CostTerm::RemovePlayerCounters { counter, amount } => {
-            format!("Pay {amount} {}", format!("{counter:?}").to_lowercase())
+pub(in crate::engine) fn cost_words(cost: &mtg_contracts::kir::LockedCost) -> String {
+    let mana = (cost.mana.as_ref()).map(|mana| format!("Pay {}", mana_symbols(mana)));
+    let terms = cost.terms.iter().map(|term| match term {
+        CostTerm::Player { kind, n } => {
+            format!("Pay {n} {}", format!("{kind:?}").to_lowercase())
         }
-        CostTerm::Object {
-            cost: ObjectCost::Chosen(cost),
-        } => object_cost_name(cost),
-        CostTerm::Object {
-            cost: ObjectCost::Source { action },
-        } => format!("{} it", object_action(*action).0),
-        term => format!("Pay {} life", term.life().cloned().unwrap_or_default()),
+        CostTerm::Things(cost) => object_cost_name(cost),
+        CostTerm::The { act, .. } => format!("{} it", object_action(*act).0),
+        CostTerm::Life(n) => format!("Pay {n} life"),
+        term => cost_term_words(term).unwrap_or_default(),
     });
     let mut words = String::new();
     for part in mana.into_iter().chain(terms) {
@@ -655,30 +631,30 @@ pub(in crate::engine) fn cost_words(cost: &payment::LockedCost) -> String {
     words
 }
 
-pub(super) fn object_cost_name(cost: &ChosenObjectCost) -> String {
-    if let Some(power) = cost.minimum_power {
-        let other = if cost.another { "other " } else { "" };
+pub(super) fn object_cost_name(cost: &Things) -> String {
+    if let Some(power) = cost.total_power() {
+        let other = if cost.excludes_source() { "other " } else { "" };
         return format!("Tap {other}creatures with total power {power} or greater");
     }
-    object_cost_words(cost, cost.fixed_count())
+    object_cost_words(cost, cost.count())
 }
 
-pub(super) fn object_action(action: ChosenCostAction) -> (&'static str, &'static str) {
+pub(super) fn object_action(action: Act) -> (&'static str, &'static str) {
     match action {
-        ChosenCostAction::Discard => ("Discard", "Skip discard"),
-        ChosenCostAction::Sacrifice => ("Sacrifice", "Skip sacrifice"),
-        ChosenCostAction::Exile { .. } => ("Exile", "Skip exile"),
-        ChosenCostAction::Reveal => ("Reveal", "Keep private"),
-        ChosenCostAction::ReturnToHand => ("Return", "Leave in play"),
-        ChosenCostAction::Tap => ("Tap", "Skip tapping"),
+        Act::Discard => ("Discard", "Skip discard"),
+        Act::Sacrifice => ("Sacrifice", "Skip sacrifice"),
+        Act::Exile => ("Exile", "Skip exile"),
+        Act::Reveal => ("Reveal", "Keep private"),
+        Act::Return => ("Return", "Leave in play"),
+        Act::Tap => ("Tap", "Skip tapping"),
     }
 }
 
-fn object_terms(cost: &ChosenObjectCost, single: bool) -> (&'static str, &'static str, String) {
-    let (verb, skip) = object_action(cost.action);
+fn object_terms(cost: &Things, single: bool) -> (&'static str, &'static str, String) {
+    let (verb, skip) = object_action(cost.act);
     let item = choices::noun(
-        &cost.filter,
-        if cost.action.takes_permanents() {
+        cost.filter().unwrap_or(const { &Pred(vec![]) }),
+        if cost.takes_permanents() {
             "permanent"
         } else {
             "card"
@@ -806,8 +782,10 @@ pub(super) fn hybrid_symbols(symbols: &[mtg_contracts::ColorHybridSymbol]) -> St
 
 /// CR 602.1a: one cost term's words; `None` for mana and life, which each
 /// caller says its own way.
-pub(super) fn cost_term_words<A>(term: &CostTerm<mtg_contracts::ManaCost, A>) -> Option<String> {
-    use mtg_contracts::{CounterCostAmount, kir::PlayerCounterKind};
+pub(super) fn cost_term_words<A: mtg_contracts::kir::CostNumber>(
+    term: &CostTerm<A>,
+) -> Option<String> {
+    use mtg_contracts::kir::PlayerCounterKind;
     let counters = |amount: &Quantity, counter: Option<&CounterKind>| {
         let kind = counter.map_or(String::new(), |c| format!("{} ", counter_name(c)));
         if *amount == Quantity::from(1) {
@@ -822,65 +800,44 @@ pub(super) fn cost_term_words<A>(term: &CostTerm<mtg_contracts::ManaCost, A>) ->
             .one(false)
     };
     Some(match term {
-        CostTerm::Mana { .. } | CostTerm::PayLife { .. } => return None,
-        CostTerm::TapSource => "{T}".into(),
-        CostTerm::Object {
-            cost: ObjectCost::Source { action },
-        } => format!("{} this", object_action(*action).0),
-        CostTerm::Object {
-            cost: ObjectCost::Chosen(cost),
-        } => {
+        CostTerm::Life(_) => return None,
+        CostTerm::Tap => "{T}".into(),
+        CostTerm::The { act, .. } => format!("{} this", object_action(*act).0),
+        CostTerm::Things(cost) => {
             let mut name = object_cost_name(cost);
-            match cost.action {
-                ChosenCostAction::EXILE_FROM_GRAVEYARD => name.push_str(" from your graveyard"),
-                ChosenCostAction::EXILE_FROM_EITHER => {
-                    name.push_str(" you control or from your graveyard");
-                }
-                ChosenCostAction::Exile {
-                    from: CostCardZone::Hand,
-                } => name.push_str(" from your hand"),
-                _ => {}
-            }
+            name.push_str(match cost.any_of.first().map(|part| part.zone) {
+                _ if cost.act != Act::Exile => "",
+                Some(CostCardZone::Graveyard) => " from your graveyard",
+                Some(CostCardZone::BattlefieldOrGraveyard) => " you control or from your graveyard",
+                Some(CostCardZone::Hand) => " from your hand",
+                Some(CostCardZone::Battlefield) | None => "",
+            });
             name
         }
-        CostTerm::RemovePlayerCounters { counter, amount } => match counter {
-            PlayerCounterKind::Energy => format!("Pay {amount} energy"),
-            _ => format!("Remove {amount} {}", counter.name()),
+        CostTerm::Player { kind, n } => match kind {
+            PlayerCounterKind::Energy => format!("Pay {n} energy"),
+            _ => format!("Remove {n} {}", kind.name()),
         },
-        CostTerm::RemoveSourceCounters { cost } => match &cost.amount {
-            CounterCostAmount::Fixed(n) => format!("Remove {}", counters(n, Some(&cost.kind))),
-            CounterCostAmount::Chosen { minimum } => {
-                let count = if *minimum == Quantity::zero() {
-                    "any number of".into()
-                } else if *minimum == Quantity::from(1) {
-                    "one or more".into()
-                } else {
-                    format!("{minimum} or more")
-                };
-                format!("Remove {count} {} counters", counter_name(&cost.kind))
-            }
-        },
-        CostTerm::RemoveChosenCounters {
-            filter,
-            counter,
-            amount,
-        } => format!(
-            "Remove {} from {}",
-            counters(amount, counter.as_ref()),
-            permanent(filter)
-        ),
-        CostTerm::PlaceCounters {
-            subject,
-            counter,
-            amount,
-        } => {
-            let on = match subject {
-                CounterPlacementSubject::Source => "this".into(),
-                CounterPlacementSubject::Chosen { filter } => permanent(filter),
+        CostTerm::Counters { put, on, kind, n } => {
+            let counters = match (n.fixed(), kind) {
+                (Some(n), kind) => counters(n, kind.as_ref()),
+                (None, Some(kind)) => {
+                    let count = match n {
+                        CostN::Any => "one or more",
+                        _ => "any number of",
+                    };
+                    format!("{count} {} counters", counter_name(kind))
+                }
+                (None, None) => return None,
             };
-            format!("Put {} on {on}", counters(amount, Some(counter)))
+            match (put, on) {
+                (true, On::The(_)) => format!("Put {counters} on this"),
+                (true, On::One(filter)) => format!("Put {counters} on {}", permanent(filter)),
+                (false, On::The(_)) => format!("Remove {counters}"),
+                (false, On::One(filter)) => format!("Remove {counters} from {}", permanent(filter)),
+            }
         }
-        CostTerm::Loyalty { change } => menu::loyalty(change),
+        CostTerm::Loyalty { .. } => menu::loyalty(&term.loyalty()?),
     })
 }
 
@@ -888,21 +845,14 @@ pub(super) fn cost_term_words<A>(term: &CostTerm<mtg_contracts::ManaCost, A>) ->
 /// mana, life, tap, sacrifice and steps, which the menu says apart.
 fn mana_ability_extras(ability: &mtg_contracts::ManaAbility) -> Vec<String> {
     let mut words = Vec::new();
-    for term in &ability.costs.0 {
+    for term in &ability.cost().terms {
         match term {
-            CostTerm::TapSource
-            | CostTerm::Object {
-                cost:
-                    ObjectCost::Source {
-                        action: ChosenCostAction::Sacrifice,
-                    },
+            CostTerm::Tap
+            | CostTerm::The {
+                act: Act::Sacrifice,
+                ..
             } => {}
-            CostTerm::Object {
-                cost: ObjectCost::Chosen(cost),
-            } if matches!(
-                cost.action,
-                ChosenCostAction::Sacrifice | ChosenCostAction::Tap
-            ) => {}
+            CostTerm::Things(cost) if matches!(cost.act, Act::Sacrifice | Act::Tap) => {}
             term => words.extend(cost_term_words(term)),
         }
     }

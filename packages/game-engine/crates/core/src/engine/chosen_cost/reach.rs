@@ -10,13 +10,13 @@ use crate::query::{CharacteristicsFacts, Tri, matches_pred};
 pub(in crate::engine) fn count_in_reach(
     txn: &RulesTxn,
     player: PlayerId,
-    cost: &ChosenObjectCost,
+    cost: &Things,
     now: Vec<ObjectId>,
     kept: Option<ObjectId>,
 ) -> Result<bool, String> {
     let least = cost.least_count();
     // A total power is short of creatures to tap, and no cost brings those.
-    Ok(cost.minimum_power.is_none()
+    Ok(cost.together.is_none()
         && now.len() < least
         && with_objects_to_come(txn, player, cost, now, kept)?.len() >= least)
 }
@@ -26,37 +26,30 @@ pub(in crate::engine) fn count_in_reach(
 pub(super) fn with_objects_to_come(
     txn: &RulesTxn,
     player: PlayerId,
-    cost: &ChosenObjectCost,
+    cost: &Things,
     now: Vec<ObjectId>,
     kept: Option<ObjectId>,
 ) -> Result<Vec<ObjectId>, String> {
-    let brings = |action| match cost.action {
-        Exile {
-            from: CostCardZone::Graveyard | CostCardZone::BattlefieldOrGraveyard,
-        } => matches!(action, Sacrifice | Discard),
-        Discard
-        | Reveal
-        | Exile {
-            from: CostCardZone::Hand,
-        } => action == ReturnToHand,
-        // No cost puts a permanent onto the battlefield or untaps one.
-        Tap
-        | Sacrifice
-        | ReturnToHand
-        | Exile {
-            from: CostCardZone::Battlefield,
-        } => false,
+    // No cost puts a permanent onto the battlefield or untaps one.
+    let brings = |action| {
+        (cost.any_of.iter()).any(|part| match part.zone {
+            CostCardZone::Graveyard | CostCardZone::BattlefieldOrGraveyard => {
+                matches!(action, Sacrifice | Discard)
+            }
+            CostCardZone::Hand => action == Return,
+            CostCardZone::Battlefield => false,
+        })
     };
     // CR 111.7, 400.3: a token is no card, and a card goes to its owner's zone.
     let fits = |id: &ObjectId| {
         Ok::<_, String>(
             txn.state.rules.cards[&id.card].owner == player
                 && !txn.state.rules.tokens.contains_key(&id.card)
-                && matches_pred(
-                    &CharacteristicsFacts(&txn.physical_definition(id.card)?.characteristics),
-                    player,
-                    &cost.filter,
-                ) != Tri::No,
+                && {
+                    let card = &txn.physical_definition(id.card)?.characteristics;
+                    (cost.filters())
+                        .any(|f| matches_pred(&CharacteristicsFacts(card), player, f) != Tri::No)
+                },
         )
     };
     let mut pool: BTreeSet<_> = now.into_iter().collect();
@@ -67,21 +60,17 @@ pub(super) fn with_objects_to_come(
         for (slot, ability) in txn.current_mana_abilities(object.id)? {
             // How many objects each term takes in the whole payment, and which.
             let mut taken = vec![];
-            for term in &ability.costs.0 {
+            for term in &ability.cost().terms {
                 match term {
-                    CostTerm::Object {
-                        cost: ObjectCost::Source { action },
-                    } if brings(*action) => taken.push((1, vec![object.id])),
-                    CostTerm::Object {
-                        cost: ObjectCost::Chosen(own),
-                    } if brings(own.action) => {
+                    CostTerm::The { act, .. } if brings(*act) => taken.push((1, vec![object.id])),
+                    CostTerm::Things(own) if brings(own.act) => {
                         let taps = ability.taps_source();
-                        let uses = if taps || ability.costs.moves_source() {
+                        let uses = if taps || ability.cost().terms.moves_source() {
                             Some(1)
                         } else {
                             txn.mana_uses_left(object.id, slot, &ability)
                         };
-                        let most = match (uses, own.fixed_count()) {
+                        let most = match (uses, own.count()) {
                             (Some(uses), Some(count)) => uses.saturating_mul(count) as usize,
                             _ => usize::MAX,
                         };

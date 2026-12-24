@@ -3,12 +3,13 @@ use super::{ILLEGAL_ORDER, PaymentBinding, life_cost_event, object_cost_event};
 use crate::engine::history_query::{HistoryId, HistoryLedger};
 use crate::engine::replacement::OrderAnswer;
 use crate::engine::{
-    BatchCause, Candidate, ChosenCostAction, CommittedBatch, CostTerm, CounterAmount, CounterCost,
-    CounterPlacementSubject, Decision, EventGroup, EventId, ObjectCost, ObjectId, OccurrenceId,
-    OccurrenceResult, PlayerId, ProposedEvent, Quantity, Reason, Rules, RulesState, RulesTxn,
-    Shared, TraceEvidence, TraceMode, capacities, chosen_cost,
+    Act, BatchCause, Candidate, CommittedBatch, CounterAmount, CounterCost, Decision, EventGroup,
+    EventId, LockedTerm, ObjectId, OccurrenceId, OccurrenceResult, PlayerId, ProposedEvent,
+    Quantity, Reason, Rules, RulesState, RulesTxn, Shared, TraceEvidence, TraceMode, capacities,
+    chosen_cost,
 };
 use mtg_contracts::kir::CounterKind;
+use mtg_contracts::{CostN, CostTerm, On};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -16,7 +17,7 @@ pub(in crate::engine) struct BoundCostTerm {
     player: PlayerId,
     /// `None` for an ability no object is the source of (CR 114.5).
     pub(in crate::engine) source: Option<ObjectId>,
-    pub(in crate::engine) term: CostTerm,
+    pub(in crate::engine) term: LockedTerm,
     pub(in crate::engine) selected: Vec<ObjectId>,
     pub(in crate::engine) counter: Option<CounterKind>,
 }
@@ -27,6 +28,12 @@ impl BoundCostTerm {
         Ok(self.source.ok_or("a cost without its source")?)
     }
 
+    /// CR 601.2f: the locked number of a term that isn't things.
+    fn number(&self) -> Result<&Quantity, String> {
+        let number = self.term.number().and_then(CostN::fixed);
+        Ok(number.ok_or("a cost whose number isn't locked")?)
+    }
+
     /// CR 602.2b, 702.122b. Only this chosen term can qualify the actual taps.
     pub(in crate::engine) fn bind_contributions(
         &self,
@@ -34,11 +41,7 @@ impl BoundCostTerm {
         cause: &BatchCause,
         events: &mut [OccurrenceResult],
     ) -> Result<(), String> {
-        let Some(cost) = self
-            .term
-            .chosen_object()
-            .filter(|c| c.minimum_power.is_some())
-        else {
+        let Some(cost) = self.term.things().filter(|c| c.together.is_some()) else {
             return Ok(());
         };
         let BatchCause::AbilityActivation {
@@ -59,7 +62,7 @@ impl BoundCostTerm {
             || entry.source != Some(*source)
             || entry.kind.activated() != Some(*ability)
             || entry.copy_of.is_some()
-            || program.cost.chosen() != Some(cost)
+            || program.cost().terms.things() != Some(cost)
             || self.selected.len() != events.len()
         {
             return Err("unbound total power payment".into());
@@ -98,9 +101,7 @@ impl BoundCostTerm {
         &Quantity,
     )> {
         match &self.term {
-            CostTerm::RemovePlayerCounters { counter, amount } => {
-                Some((self.player, self.source, *counter, amount))
-            }
+            CostTerm::Player { kind, n } => Some((self.player, self.source, *kind, n.fixed()?)),
             _ => None,
         }
     }
@@ -108,7 +109,11 @@ impl BoundCostTerm {
     pub(in crate::engine) fn pays_source_counters(&self) -> bool {
         matches!(
             self.term,
-            CostTerm::RemoveSourceCounters { .. } | CostTerm::Loyalty { .. }
+            CostTerm::Counters {
+                put: false,
+                on: On::The(_),
+                ..
+            } | CostTerm::Loyalty { .. }
         )
     }
 
@@ -116,7 +121,7 @@ impl BoundCostTerm {
     pub(super) fn chosen_events<'a>(
         &'a self,
         txn: &'a RulesTxn,
-        action: ChosenCostAction,
+        action: Act,
     ) -> impl Iterator<Item = Result<ProposedEvent, String>> + 'a {
         self.selected
             .iter()
@@ -133,91 +138,62 @@ impl BoundCostTerm {
 
     /// CR 601.2h: a cost with a random element is paid after all others.
     fn random(&self) -> bool {
-        (self.term.chosen_object()).is_some_and(|cost| cost.random)
+        (self.term.things()).is_some_and(|cost| cost.random)
     }
 
     fn group(&self, txn: &RulesTxn) -> Result<EventGroup, String> {
         let player = self.player;
         let proposed = match &self.term {
-            CostTerm::TapSource => ProposedEvent::Tap {
+            CostTerm::Tap => ProposedEvent::Tap {
                 object: self.subject()?,
             },
-            CostTerm::Object {
-                cost: ObjectCost::Source { action },
-            } => object_cost_event(txn, player, self.subject()?, *action, self.source)?,
-            CostTerm::Object {
-                cost: ObjectCost::Chosen(cost),
-            } => {
+            CostTerm::The { act, .. } => {
+                object_cost_event(txn, player, self.subject()?, *act, self.source)?
+            }
+            CostTerm::Things(cost) => {
                 return Ok(EventGroup::Simultaneous {
                     occurrences: self
-                        .chosen_events(txn, cost.action)
+                        .chosen_events(txn, cost.act)
                         .collect::<Result<_, _>>()?,
                 });
             }
-            CostTerm::RemovePlayerCounters { counter, amount } => {
-                ProposedEvent::RemovePlayerCounters {
-                    player,
-                    counter: *counter,
-                    amount: amount.clone(),
-                }
-            }
-            CostTerm::PayLife { amount } => life_cost_event(player, amount.clone()),
-            CostTerm::RemoveSourceCounters { cost } => ProposedEvent::PayCounterCost {
-                object: self.subject()?,
-                cost: CounterCost::Remove {
-                    counters: CounterAmount {
-                        counter: cost.kind.clone(),
-                        amount: cost.amount.fixed().expect("removal count is bound").clone(),
-                    },
-                },
+            CostTerm::Player { kind, .. } => ProposedEvent::RemovePlayerCounters {
+                player,
+                counter: *kind,
+                amount: self.number()?.clone(),
             },
-            CostTerm::Loyalty { change } => ProposedEvent::PayCounterCost {
+            CostTerm::Life(_) => life_cost_event(player, self.number()?.clone()),
+            CostTerm::Loyalty { .. } => ProposedEvent::PayCounterCost {
                 object: self.subject()?,
                 cost: CounterCost::Loyalty {
-                    change: change.clone(),
+                    change: self.term.loyalty().ok_or("unlocked loyalty cost")?,
                 },
             },
-            CostTerm::PlaceCounters {
-                subject,
-                counter,
-                amount,
-            } => ProposedEvent::PayCounterCost {
-                object: match subject {
-                    CounterPlacementSubject::Source => self.subject()?,
-                    CounterPlacementSubject::Chosen { .. } => self.selected[0],
-                },
-                cost: CounterCost::Place {
-                    counters: CounterAmount {
-                        counter: counter.clone(),
-                        amount: amount.clone(),
-                    },
-                },
-            },
-            // CR 601.2h: one event removes the counters from the chosen
-            // permanent. With no printed kind, the payer picks one present.
-            CostTerm::RemoveChosenCounters {
-                counter, amount, ..
-            } => {
-                let object = *self
-                    .selected
-                    .first()
-                    .ok_or("missing counter cost subject")?;
-                let counter = counter
-                    .as_ref()
-                    .or(self.counter.as_ref())
-                    .ok_or(ILLEGAL_ORDER)?
-                    .clone();
+            // CR 601.2h: one event moves the counters of the source or the
+            // chosen permanent. With no printed kind, the payer picks one
+            // present.
+            CostTerm::Counters { put, on, kind, .. } => {
+                let object = match on {
+                    On::The(_) => self.subject()?,
+                    On::One(_) => *self
+                        .selected
+                        .first()
+                        .ok_or("missing counter cost subject")?,
+                };
+                let counters = CounterAmount {
+                    counter: (kind.as_ref().or(self.counter.as_ref()))
+                        .ok_or(ILLEGAL_ORDER)?
+                        .clone(),
+                    amount: self.number()?.clone(),
+                };
                 ProposedEvent::PayCounterCost {
                     object,
-                    cost: CounterCost::Remove {
-                        counters: CounterAmount {
-                            counter,
-                            amount: amount.clone(),
-                        },
+                    cost: match put {
+                        true => CounterCost::Place { counters },
+                        false => CounterCost::Remove { counters },
                     },
                 }
             }
-            CostTerm::Mana { .. } => unreachable!("mana has a fixed position in payment"),
         };
         Ok(EventGroup::Occurrence { proposed })
     }
@@ -227,13 +203,10 @@ impl BoundCostTerm {
         txn: &RulesTxn,
         group: &EventGroup,
     ) -> Result<(), String> {
-        if let CostTerm::Object {
-            cost: ObjectCost::Chosen(cost),
-        } = &self.term
-        {
+        if let CostTerm::Things(cost) = &self.term {
             // CR 601.2h: bind the chosen tap predicate before the batch.
             // In each position, the same subject must still be able to tap.
-            let payable = if cost.action == ChosenCostAction::Tap {
+            let payable = if cost.act == Act::Tap {
                 self.selected.iter().all(|&id| {
                     txn.current(id).is_ok_and(|object| {
                         object.present_on_battlefield()
@@ -247,13 +220,13 @@ impl BoundCostTerm {
             if !payable {
                 return Err(ILLEGAL_ORDER.into());
             }
-        } else if self.term.chosen_counter_subject().is_some() {
+        } else if self.term.counters_on_one().is_some() {
             if !matches!(self.selected.as_slice(), [id] if chosen_cost::counter_term_recipient(txn, self.player, *id, &self.term, self.counter.as_ref()))
             {
                 return Err(ILLEGAL_ORDER.into());
             }
-        } else if !matches!(&self.term, CostTerm::PayLife { amount } if txn.can_pay_life(self.player, amount)?)
-            && !matches!(&self.term, CostTerm::RemovePlayerCounters { counter, amount } if txn.can_pay_counters(self.player, *counter, amount))
+        } else if !matches!(&self.term, CostTerm::Life(CostN::Is(life)) if txn.can_pay_life(self.player, life)?)
+            && !matches!(&self.term, CostTerm::Player { kind, n: CostN::Is(n) } if txn.can_pay_counters(self.player, *kind, n))
         {
             txn.check_cost_term(self.player, self.source.ok_or(ILLEGAL_ORDER)?, &self.term)?;
         }
@@ -278,7 +251,7 @@ pub(in crate::engine) struct BoundPayment {
 
 impl BoundPayment {
     pub(in crate::engine) fn new(
-        terms: &[CostTerm],
+        terms: &[LockedTerm],
         source: impl Into<Option<ObjectId>>,
         player: PlayerId,
         cause: BatchCause,
@@ -289,15 +262,9 @@ impl BoundPayment {
         // CR 400.7, 601.2h: a chosen subject is bound before ordering.
         // Every admitted term acts on that incarnation. An action seeking
         // a predecessor's newly created or moved object must reject in KIR.
-        let mut terms = terms
-            .iter()
-            .filter(|t| !matches!(t, CostTerm::Mana { .. }))
-            .cloned()
-            .collect::<Vec<_>>();
+        let mut terms = terms.to_vec();
         if additional_life > Quantity::zero() {
-            terms.push(CostTerm::PayLife {
-                amount: additional_life,
-            });
+            terms.push(CostTerm::Life(CostN::Is(additional_life)));
         }
         let source = source.into();
         let mut selected = binding.selected.into_iter();
@@ -311,14 +278,19 @@ impl BoundPayment {
                 .map(|term| BoundCostTerm {
                     player,
                     source,
-                    selected: if term.chosen_object().is_some()
-                        || term.chosen_counter_subject().is_some()
-                    {
+                    selected: if term.things().is_some() || term.counters_on_one().is_some() {
                         selected.next().unwrap_or_default()
                     } else {
                         vec![]
                     },
-                    counter: if matches!(term, CostTerm::RemoveChosenCounters { .. }) {
+                    counter: if matches!(
+                        term,
+                        CostTerm::Counters {
+                            put: false,
+                            on: On::One(_),
+                            ..
+                        }
+                    ) {
                         binding.counter.take()
                     } else {
                         None
@@ -342,7 +314,7 @@ impl BoundPayment {
         let mut bound = self.clone();
         for (position, &index) in order.iter().enumerate() {
             let term = &self.terms[index as usize].term;
-            if !(term.chosen_object()).is_some_and(|cost| cost.takes_all()) {
+            if !(term.things()).is_some_and(|cost| cost.takes_all()) {
                 continue;
             }
             let mut fork = txn.fork();
@@ -376,8 +348,7 @@ impl BoundPayment {
         for &index in order {
             let term = &self.terms[index as usize];
             // CR 118.3: "all" of nothing is paid without an event.
-            if term.selected.is_empty()
-                && (term.term.chosen_object()).is_some_and(|cost| cost.takes_all())
+            if term.selected.is_empty() && (term.term.things()).is_some_and(|cost| cost.takes_all())
             {
                 continue;
             }

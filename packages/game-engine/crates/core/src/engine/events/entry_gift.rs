@@ -144,7 +144,7 @@ pub(in crate::engine) fn settle(
     settled.gift = settled
         .given
         .iter()
-        .map(|&id| payment::object_cost_event(txn, player, id, cost.action, None))
+        .map(|&id| payment::object_cost_event(txn, player, id, cost.act, None))
         .collect::<Result<_, _>>()?;
     Ok(settled)
 }

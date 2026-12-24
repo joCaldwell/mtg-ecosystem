@@ -820,9 +820,9 @@ fn validate_nested_mana_frame(txn: &RulesTxn, frame: &Frame) -> Result<(), Strin
             // CR 601.2b, 601.2g-h: the count is announced first, then a mana
             // cost (if any) is paid in the ability's own window.
             || (a.counter_count.is_some()
-                != (a.ability.costs.chosen_counter_removal().is_some()
+                != (a.ability.cost().terms.picked_removal().is_some()
                     && a.stage != ManaStage::CounterCount))
-            || (a.ability.costs.chosen_counter_removal().is_some()
+            || (a.ability.cost().terms.picked_removal().is_some()
                 && (!matches!(
                     a.stage,
                     ManaStage::CounterCount
@@ -846,7 +846,7 @@ fn validate_nested_mana_frame(txn: &RulesTxn, frame: &Frame) -> Result<(), Strin
         open.push((a.source, a.slot));
         txn.validate_mana_receipt_conditions(&a.receipts)?;
         if a.paid.is_none()
-            && let Some(amount) = a.ability.costs.energy()
+            && let Some(amount) = a.ability.cost().terms.energy()
         {
             activate::check_energy_budget(txn, txn.saved_frame(a.resume)?, a.player, amount)?;
         }
@@ -859,7 +859,8 @@ fn validate_nested_mana_frame(txn: &RulesTxn, frame: &Frame) -> Result<(), Strin
         // condition.
         if let Some(paid) = &a.paid {
             if paid.ability != a.slot().identity()
-                || paid.energy_payment.as_ref().map(|p| &p.amount) != a.ability.costs.energy()
+                || paid.energy_payment.as_ref().map(|p| &p.amount)
+                    != a.ability.cost().terms.energy()
                 || !txn.mana_receipt_tap_matches(&a.ability, paid)
                 || paid.kept != paid.keeps_payment(&a.ability)
             {

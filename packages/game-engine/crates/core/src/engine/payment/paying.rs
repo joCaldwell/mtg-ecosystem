@@ -1,7 +1,7 @@
 //! CR 118.3, 118.12, 605.3a, 608.2g-h, 107.3f: one player asked for a cost
 //! that has no announcement of its own, from the offer to the settled batch.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use super::price::{LockedCost, can_pay, lock, mana_use};
+use super::price::{can_pay, lock, mana_use};
 use super::*;
 use crate::engine::kir::Task;
 use mtg_contracts::kir::{Cost, CostN, CostX, Node, Pay, Resolved, StepDecision};
@@ -134,18 +134,22 @@ impl Paying {
     }
 
     /// The one object that is the whole cost: picking it is the answer.
-    fn pick(&self) -> Option<&ChosenObjectCost> {
+    fn pick(&self) -> Option<&Things> {
         match self.cost.terms.as_slice() {
             [term] if self.cost.mana.is_none() => {
-                (term.chosen_object()).filter(|cost| cost.fixed_count() == Some(1))
+                (term.things()).filter(|cost| cost.count() == Some(1))
             }
             _ => None,
         }
     }
 
     /// The term that names the next things to pick.
-    pub(in crate::engine) fn asked(&self) -> Option<&ChosenObjectCost> {
-        self.cost.picks().nth(self.picked.len())
+    pub(in crate::engine) fn asked(&self) -> Option<&Things> {
+        self.cost
+            .terms
+            .iter()
+            .filter_map(CostTerm::things)
+            .nth(self.picked.len())
     }
 
     /// CR 118.10, 601.2h: what may be picked for [`Self::asked`], leaving the
@@ -153,7 +157,7 @@ impl Paying {
     fn choices(&self, txn: &RulesTxn) -> Result<Vec<ObjectId>, String> {
         let source = txn.entry(txn.kernel_root()?.stack_id)?.source;
         let terms: Vec<_> = (self.cost.terms.iter())
-            .filter(|term| term.chosen_object().is_some())
+            .filter(|term| term.things().is_some())
             .map(|term| (term.clone(), None))
             .collect();
         chosen_cost::open_choices(txn, (self.payer, source), false, &terms, &self.picked)
@@ -411,7 +415,7 @@ fn bound(txn: &RulesTxn, payment: &Paying) -> Result<BoundPayment, String> {
     };
     // CR 118.5: paying 0 life is no event.
     let terms: Vec<_> = (payment.cost.terms.iter())
-        .filter(|term| term.life().is_none_or(Quantity::is_positive))
+        .filter(|term| (term.life().and_then(CostN::fixed)).is_none_or(Quantity::is_positive))
         .cloned()
         .collect();
     Ok(BoundPayment::new(
@@ -506,9 +510,7 @@ pub(in crate::engine) fn request(
         PayStage::Offer => {
             let mut offered = if payment.pick().is_some() {
                 let objects = payment.choices(txn)?;
-                if objects.is_empty()
-                    && !payment.pick().is_some_and(|c| c.action.takes_hand_cards())
-                {
+                if objects.is_empty() && !payment.pick().is_some_and(|c| c.takes_hand_cards()) {
                     return Ok(None);
                 }
                 (objects.into_iter())
@@ -532,9 +534,9 @@ pub(in crate::engine) fn request(
             if objects.len() < count {
                 return Ok(None);
             }
-            let reason = match (step.must, cost.action) {
-                (true, ChosenCostAction::Sacrifice) => Reason::Sacrifice,
-                (_, action) => chosen_cost::pick_reason(action),
+            let reason = match (step.must, cost.act) {
+                (true, Act::Sacrifice) => Reason::Sacrifice,
+                _ => chosen_cost::pick_reason(cost),
             };
             txn.pick_objects(payment.payer, reason, objects, count)
         }
@@ -806,10 +808,8 @@ pub(crate) fn validate(txn: &RulesTxn, payment: &Paying) -> Result<(), String> {
     }
     if !exact {
         for (expected, term) in expected.terms.iter_mut().zip(&payment.cost.terms) {
-            if let (CostTerm::PayLife { amount }, CostTerm::PayLife { amount: saved }) =
-                (expected, term)
-            {
-                *amount = saved.clone();
+            if let (CostTerm::Life(life), CostTerm::Life(saved)) = (expected, term) {
+                *life = saved.clone();
             }
         }
     }

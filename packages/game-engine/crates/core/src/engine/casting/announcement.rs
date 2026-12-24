@@ -150,7 +150,7 @@ pub(in crate::engine) fn cast_offer_route<'a>(
     Ok(CastOfferRoute {
         keyword,
         aftermath,
-        terms: txn.route_terms(definition, from, permission),
+        terms: txn.route_terms(definition, from, permission).into(),
     })
 }
 pub(super) fn resolution_spell_announcement(

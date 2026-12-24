@@ -288,14 +288,15 @@ pub enum PaidAction {
     Tap,
 }
 
-impl From<mtg_contracts::ChosenCostAction> for PaidAction {
-    fn from(action: mtg_contracts::ChosenCostAction) -> Self {
-        use mtg_contracts::ChosenCostAction as A;
-        match action {
+impl PaidAction {
+    /// What a cost did with a thing it took from `from`.
+    pub fn new(act: mtg_contracts::Act, from: mtg_contracts::CostCardZone) -> Self {
+        use mtg_contracts::Act as A;
+        match act {
             A::Discard => Self::Discard,
-            A::Exile { from } => Self::Exile { from: from.into() },
+            A::Exile => Self::Exile { from: from.into() },
             A::Reveal => Self::Reveal,
-            A::ReturnToHand => Self::ReturnToHand,
+            A::Return => Self::ReturnToHand,
             A::Sacrifice => Self::Sacrifice,
             A::Tap => Self::Tap,
         }
@@ -522,7 +523,7 @@ pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle, E = EffectHandle
     /// CR 601.2f-h: what a spell being paid for owes beside its mana.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<Vec<PlainJson>>")]
-    pub terms: Option<Vec<mtg_contracts::CostTerm>>,
+    pub terms: Option<Vec<mtg_contracts::LockedTerm>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x: Option<Quantity>,
     /// CR 601.2d: the announced share of each target, in target order.

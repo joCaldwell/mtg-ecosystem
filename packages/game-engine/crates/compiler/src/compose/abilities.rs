@@ -88,25 +88,21 @@ pub(super) fn activation_header(
     costs::printed(costs, printed)?;
     let waterbend = costs::waterbend(costs);
     let costs = waterbend.as_deref().unwrap_or(costs);
-    let (cost, functioning_zone, hybrid_mana, x_mana) = match costs::source_zone(costs)? {
+    let (mut cost, functioning_zone) = match costs::source_zone(costs)? {
         Some(cost) => cost,
-        None => {
-            let (cost, hybrid, x) = costs::announced_terms(costs)?;
-            (cost, FunctioningZone::Battlefield, hybrid, x)
-        }
+        None => (costs::activation(costs)?, FunctioningZone::Battlefield),
     };
+    if let (true, Some(mana)) = (waterbend.is_some(), &mut cost.mana) {
+        mana.by_tapping = true;
+    }
     Ok(ActivatedAbility {
         keyword: None,
         name: None,
-        x_mana,
-        spend_only: None,
-        hybrid_mana,
-        tap_generic: waterbend.is_some(),
         modal: None,
         cost_changes: vec![],
         functioning_zone,
         restriction: None,
-        cost,
+        price: cost.into(),
         program: SpellProgram::instructions(timing),
     })
 }

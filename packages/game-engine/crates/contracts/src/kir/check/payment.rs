@@ -1,8 +1,8 @@
 //! Optional deciders and resolution payments (CR 608.2d, 118.12, 702.21a).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::kir::{Act, Cost, CostN, CostTerm, CostX, ManaPrice, Part, Pay, What};
-use crate::{CostCardZone, HybridPayment};
+use crate::HybridPayment;
+use crate::kir::{Act, Cost, CostCardZone, CostN, CostTerm, CostX, ManaPrice, Pay, Things};
 
 impl Walk<'_, '_> {
     /// CR 608.2d, 118.12: the one named player who decides an optional
@@ -44,38 +44,16 @@ impl Walk<'_, '_> {
 
     /// CR 118.12a: the payer pays with objects an activation cost could name.
     /// CR 400.2: a hand payment offers the payer's own hand, privately.
-    fn chosen_payment(&self, who: &PlayerExpr, act: Act, what: &What) -> Result<(), KirError> {
-        let refused = || unaudited("unsupported resolution object payment");
-        let What::Chosen {
-            n,
-            random: false,
-            any_of,
-        } = what
-        else {
-            return refused();
-        };
-        let [
-            Part {
-                filter,
-                zone,
-                another,
-            },
-        ] = any_of.as_slice()
-        else {
-            return refused();
-        };
-        // "Another" excludes the source of a permanent action only.
-        let permanents = *zone == CostCardZone::Battlefield;
-        if !n.fixed().is_some_and(Quantity::is_positive)
-            || !cost_characteristic_predicate(filter, permanents)
-            || *another && !permanents
-            || act == Act::Exile
-                && matches!(
-                    zone,
-                    CostCardZone::Battlefield | CostCardZone::BattlefieldOrGraveyard
-                )
+    fn chosen_payment(&self, who: &PlayerExpr, things: &Things) -> Result<(), KirError> {
+        let permanents = things.only_from(CostCardZone::Battlefield);
+        if !things.valid()
+            || things.random
+            || things.together.is_some()
+            // "Another" excludes the source of a permanent action only.
+            || things.excludes_source() && !permanents
+            || things.only_from(CostCardZone::BattlefieldOrGraveyard)
         {
-            return refused();
+            return unaudited("unsupported resolution object payment");
         }
         match who {
             PlayerExpr::ControllerOf { .. }
@@ -199,6 +177,9 @@ impl Walk<'_, '_> {
         match times {
             None => {}
             Some(CostN::Is(times)) => self.nonnegative_control_amount(times)?,
+            Some(CostN::Any | CostN::UpTo(_) | CostN::All) => {
+                return unaudited("repeated resolution payment");
+            }
             Some(CostN::X) => {
                 if !matches!(x, Some(CostX::Chosen { .. }))
                     || !terms.is_empty()
@@ -254,9 +235,9 @@ impl Walk<'_, '_> {
                     false => unaudited("unsupported resolution payment"),
                 }
             }
-            CostTerm::Things {
+            CostTerm::The {
                 act,
-                what: What::The(Ref::Source),
+                what: Ref::Source,
             } => {
                 // CR 400.7, 603.10a: a self-death trigger functions on the
                 // battlefield but its "it" would name the graveyard successor.
@@ -275,10 +256,11 @@ impl Walk<'_, '_> {
                     false => unaudited("unsupported source payment"),
                 }
             }
-            CostTerm::Things { act, .. } if *must && *act != Act::Sacrifice => {
+            CostTerm::Things(things) if *must && things.act != Act::Sacrifice => {
                 unaudited("unsupported required resolution payment")
             }
-            CostTerm::Things { act, what } => self.chosen_payment(who, *act, what),
+            CostTerm::Things(things) => self.chosen_payment(who, things),
+            _ => unaudited("unsupported resolution payment"),
         }
     }
 
@@ -304,15 +286,19 @@ impl Walk<'_, '_> {
             return unaudited("reflexive trigger payment");
         }
         Ok(match pay.price.sole_term() {
-            Some(CostTerm::Things {
-                act: Act::Sacrifice,
-                what: What::Chosen { any_of, .. },
-            }) if let [part] = any_of.as_slice() => Some(EventPattern::Sacrifices {
-                player: pay.who.clone(),
-                object: part.filter.clone(),
-            }),
+            Some(CostTerm::Things(things))
+                if things.act == Act::Sacrifice
+                    && let [part] = things.any_of.as_slice() =>
+            {
+                Some(EventPattern::Sacrifices {
+                    player: pay.who.clone(),
+                    object: part.filter.clone(),
+                })
+            }
             // CR 603.12: only a sacrifice's object has a reader.
-            Some(CostTerm::Things { .. }) => return unaudited("reflexive trigger object payment"),
+            Some(CostTerm::Things(_) | CostTerm::The { .. }) => {
+                return unaudited("reflexive trigger object payment");
+            }
             _ => None,
         })
     }

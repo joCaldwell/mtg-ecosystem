@@ -82,7 +82,7 @@ fn dead_creatures_return_to_hand_or_battlefield_and_read_lki() {
                 record!("a97e760a-99c8-47ea-a875-451aca913ee7"),
             ],
             "0H Angelic Destiny; 0B Grizzly Bears; 0H Collective Effort; 0B Llanowar Elves; 0B Plains*7; libs Island*6",
-            "play 0 t=1 pay=4,5,6,7 check; cast 2; mode 0,1; t 1 | 0; mana 8; mana 9; mana 10; finish_undo; req; chk reason=0:ChosenObjectCost; pickc 3; settle",
+            "play 0 t=1 pay=4,5,6,7 check; cast 2; mode 0,1; t 1 | 0; mana 8; mana 9; mana 10; finish_undo; req; chk reason=0:Things; pickc 3; settle",
             "zone 0=G0; zone 1=G0",
         ),
         (

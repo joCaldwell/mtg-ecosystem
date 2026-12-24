@@ -16,8 +16,8 @@ mod targets;
 use super::*;
 use crate::announced::{ability_program, spell_program};
 use mtg_contracts::{
-    CardFace, ChosenObjectCost, Definition, FaceLayout, Instruction as I, KeywordAbility,
-    KeywordList, SpellProgram, SpellResolution, SpellTiming, TargetRoute, announced_x, kernel,
+    CardFace, Definition, FaceLayout, Instruction as I, KeywordAbility, KeywordList, SpellProgram,
+    SpellResolution, SpellTiming, TargetRoute, Things, announced_x, kernel,
     kir::{self, SetExpr},
     target_object, target_player,
 };
@@ -69,7 +69,7 @@ fn reactive_spell(d: &Definition, p: &SpellProgram) -> bool {
 
 /// CR 601.2h: what the card's own spell sacrifices; an activated program's
 /// cost is its ability's.
-fn spell_sacrifice<'a>(d: &'a Definition, p: &SpellProgram) -> Option<&'a ChosenObjectCost> {
+fn spell_sacrifice<'a>(d: &'a Definition, p: &SpellProgram) -> Option<&'a Things> {
     d.printed_sacrifice()
         .filter(|_| d.spell.as_ref() == Some(p))
 }
@@ -137,7 +137,7 @@ fn tap_source_creature_untap(d: &Definition, p: &SpellProgram) -> bool {
         && d.activated.iter().any(|a| {
             a.program == *p
                 && a.functioning_zone == FunctioningZone::Battlefield
-                && a.cost.0.as_slice() == [mtg_contracts::CostTerm::TapSource]
+                && a.cost().terms.as_slice() == [mtg_contracts::CostTerm::Tap]
         })
 }
 
@@ -173,9 +173,9 @@ impl Strategy<'_> {
     pub(super) fn reserve_reactive_tap(&self, o: &VisibleObject) -> bool {
         self.def(o.values_oracle_id()).is_ok_and(|d| {
             d.activated.iter().any(|a| {
-                a.cost.taps_source()
-                    && a.cost.chosen().is_none()
-                    && !a.cost.tap_life_sacrifice()
+                a.cost().terms.taps_source()
+                    && a.cost().terms.things().is_none()
+                    && !a.cost().tap_life_sacrifice()
                     && a.program.timing == SpellTiming::Instant
                     && reactive_program(&a.program)
             })
@@ -332,7 +332,7 @@ impl Strategy<'_> {
         if let Some(cost) = spell_sacrifice(d, p)
             && !cost.announces_x()
             && !self
-                .sacrifice_objects(v, &cost.filter)
+                .sacrifice_objects(v, cost)
                 .iter()
                 .any(|o| self.sacrifice_worthwhile(v, p, o))
         {
@@ -369,7 +369,7 @@ impl Strategy<'_> {
 
     pub(super) fn definition_ready(&self, v: &PermittedView, d: &Definition) -> bool {
         // The worth of a whole hand or board given up isn't weighed here.
-        !d.required_objects().any(ChosenObjectCost::takes_all)
+        !d.required_objects().any(kir::Things::takes_all)
             && d.spell.as_ref().is_none_or(|p| self.program_ready(v, d, p))
     }
 
@@ -426,8 +426,8 @@ impl Strategy<'_> {
                     .is_some_and(|d| {
                         d.activated
                             .get(*ability as usize)
-                            .and_then(|a| a.cost.chosen())
-                            .is_some_and(|cost| cost.minimum_power.is_some())
+                            .and_then(|a| a.cost().terms.things())
+                            .is_some_and(|cost| cost.together.is_some())
                     })
             })
             .cloned()
@@ -447,11 +447,11 @@ impl Strategy<'_> {
             for (ability, a) in d.activated.iter().enumerate() {
                 if a.program.timing == SpellTiming::Instant
                     && (self.reactive_ready(v, d, &a.program)
-                        || a.cost
-                            .has_source_object_cost(mtg_contracts::ChosenCostAction::Sacrifice)
-                        || a.cost.chosen().is_some_and(|cost| {
-                            cost.action == mtg_contracts::ChosenCostAction::Sacrifice
-                        }))
+                        || a.cost().terms.source_act(mtg_contracts::Act::Sacrifice)
+                        || a.cost()
+                            .terms
+                            .things()
+                            .is_some_and(|cost| cost.act == mtg_contracts::Act::Sacrifice))
                     && let Some(r) = self.activation(v, o, d, ability)
                 {
                     return Some(r);

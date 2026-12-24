@@ -68,7 +68,7 @@ pub(crate) fn suspended_computed_payment() -> Game {
 pub(super) fn suspended_creature_payment(required: bool) -> Game {
     let req = if required { r#","must":true"# } else { "" };
     let inst = format!(
-        r#"{{"op":"kernel","node":{{"seq":[{{"keep":{{"id":10,"node":{{"pay":{{"who":{{"player":"is","who":{{"ref":"controller","role":"spell_controller"}}}},"price":[{{"terms":[{{"things":{{"act":"sacrifice","what":{{"chosen":{{"n":{{"is":{{"amount":"fixed","value":"1"}}}},"any_of":[{{"filter":[{{"atom":"type","kind":"creature"}}],"zone":"battlefield"}}]}}}}}}}}]}}]{req}}}}}}}}},{{"if":{{"condition":{{"cond":"past","of":{{"past":"kept","id":10}},"is":"accepted"}},"then":{{"do":{{"verb":"gain_life","player":{{"player":"is","who":{{"ref":"controller","role":"spell_controller"}}}},"amount":{{"amount":"fixed","value":"5"}}}}}}}}}}]}},"source_block":0}}"#
+        r#"{{"op":"kernel","node":{{"seq":[{{"keep":{{"id":10,"node":{{"pay":{{"who":{{"player":"is","who":{{"ref":"controller","role":"spell_controller"}}}},"price":[{{"terms":[{{"things":{{"act":"sacrifice","n":{{"is":{{"amount":"fixed","value":"1"}}}},"any_of":[{{"filter":[{{"atom":"type","kind":"creature"}}],"zone":"battlefield"}}]}}}}]}}]{req}}}}}}}}},{{"if":{{"condition":{{"cond":"past","of":{{"past":"kept","id":10}},"is":"accepted"}},"then":{{"do":{{"verb":"gain_life","player":{{"player":"is","who":{{"ref":"controller","role":"spell_controller"}}}},"amount":{{"amount":"fixed","value":"5"}}}}}}}}}}]}},"source_block":0}}"#
     );
     let mut g = cast_edict(edict_prep(|prep, p| {
         prep.config.cards[1].controller = PlayerId(0);

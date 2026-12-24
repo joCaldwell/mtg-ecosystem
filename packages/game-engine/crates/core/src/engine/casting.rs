@@ -85,7 +85,7 @@ pub(super) struct CastOfferRoute<'a> {
     pub keyword: Option<CastKeyword>,
     /// CR 702.127a.
     pub aftermath: bool,
-    pub terms: std::borrow::Cow<'a, [CostTerm]>,
+    pub terms: std::borrow::Cow<'a, [LockedTerm]>,
 }
 
 /// A permission that opens a card's zone, with the object a player names when
@@ -265,12 +265,12 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn route_terms<'d>(
-        &'d self,
-        definition: &'d Definition,
+    pub(super) fn route_terms(
+        &self,
+        definition: &Definition,
         from: Zone,
         permission: Option<&PlayPermissionId>,
-    ) -> std::borrow::Cow<'d, [CostTerm]> {
+    ) -> Vec<LockedTerm> {
         permissions::route_terms(self, definition, from, permission)
     }
 

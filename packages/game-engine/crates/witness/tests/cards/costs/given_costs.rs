@@ -34,7 +34,7 @@ fn a_spell_is_cast_with_what_a_permanent_gives_it() {
             "tapping two creatures of its color copies it, kicked as it is",
             &[WORT, BREATH, PIKER],
             "any; 0H Breath of Darigaaz; 0B Wort, the Raidmother; 0B Goblin Piker*2; 0B Mountain*4; 0B Grizzly Bears",
-            "cast 0; add_cost 0,1; pay 4..=7; chk reason=0:ChosenObjectCost; chk offer_objs=1,2,3; pickc 2,3; settle",
+            "cast 0; add_cost 0,1; pay 4..=7; chk reason=0:Things; chk offer_objs=1,2,3; pickc 2,3; settle",
             "life 1=32",
         ),
         (

@@ -20,11 +20,11 @@ use mtg_contracts::kir::{
 };
 use mtg_contracts::mana_spend::{Kept, pay_parts, spend};
 use mtg_contracts::{
-    CardKind, CastZone, Catalog, ChosenCostAction, ChosenObjectCost, Color, CostCardZone, CostTerm,
-    CounterPlacementSubject, FunctioningZone, ManaAbility, ManaColors, ManaCost, ManaSplit,
-    ObjectCost, Quantity, QuantityModification, SourceMarks, SpentRead, SpentReader,
-    TriggerCondition, TriggeredAbility, spent_reads,
+    Act, CardKind, CastZone, Catalog, Color, CostCardZone, FunctioningZone, ManaAbility,
+    ManaColors, ManaCost, ManaSplit, Quantity, QuantityModification, SourceMarks, SpentRead,
+    SpentReader, Things, TriggerCondition, TriggeredAbility, spent_reads,
 };
+use mtg_contracts::{CostTerm, On};
 use mtg_view::{
     Action, Answer, AskedMana, Candidate, CostPart, CreaturePayer, Debt, Decision, MadeMana,
     ManaEffect, ManaOption, ManaSource, ManaSteps, ManaText, ObjectHandle, Observation, PayAnswer,
@@ -384,12 +384,11 @@ fn best_plan<'m>(
 }
 
 /// CR 107.3a: `taps` with the announced X; one of 0 taps nothing.
-fn due_taps(
-    entry: Option<&VisibleStackEntry>,
-    taps: &[ChosenObjectCost],
-) -> Option<Vec<ChosenObjectCost>> {
+fn due_taps(entry: Option<&VisibleStackEntry>, taps: &[Things]) -> Option<Vec<Things>> {
     let x = entry.and_then(|entry| entry.x.as_ref());
-    let due = taps.iter().filter_map(|cost| cost.locked(x).transpose());
+    let due = taps
+        .iter()
+        .filter_map(|cost| cost.clone().locked(x).transpose());
     due.collect::<Result<_, _>>().ok()
 }
 
@@ -662,7 +661,7 @@ struct Payment<'a> {
     /// The source of the ability being activated.
     own: Option<&'a ObjectHandle>,
     /// The costs still due that tap permanents the seat chooses.
-    taps: &'a [ChosenObjectCost],
+    taps: &'a [Things],
     picked: Option<Picked<'a>>,
 }
 
@@ -684,7 +683,7 @@ impl Payment<'_> {
     fn left<'v>(
         &'v self,
         mut gone: BTreeSet<&'v ObjectHandle>,
-        fits: impl Fn(&ChosenObjectCost, &VisibleObject) -> bool,
+        fits: impl Fn(&Things, &VisibleObject) -> bool,
         work: &mut Work,
     ) -> Option<Vec<(usize, Option<u32>)>> {
         let reserved = match &self.decision.shape {
@@ -702,29 +701,32 @@ impl Payment<'_> {
             }
         }
         work.charge(gone.len() + self.taps.len() * self.view.objects.len())?;
-        let left = |cost: &ChosenObjectCost| {
+        let left = |cost: &Things| {
             let left = self.view.objects.iter().filter(|o| {
                 !o.tapped
                     && !gone.contains(&o.handle)
-                    && !(cost.another && Some(&o.handle) == self.own)
+                    && !(cost.excludes_source() && Some(&o.handle) == self.own)
                     && fits(cost, o)
             });
-            (left.count(), cost.fixed_count())
+            (left.count(), cost.count())
         };
         Some(self.taps.iter().map(left).collect())
     }
 
-    fn fits(&self, cost: &ChosenObjectCost, object: &VisibleObject) -> Tri {
+    fn fits(&self, cost: &Things, object: &VisibleObject) -> Tri {
         let you = self.view.viewer;
         let fits = |filter: &Pred| {
             let object = query::in_view(self.view, object);
             query::matches_zone_pred(&object, you, &ZoneExpr::Battlefield, filter)
         };
-        if !cost.filter.0.iter().any(Atom::shares_source_color) {
-            return fits(&cost.filter);
+        let Some(filter) = cost.filter() else {
+            return Tri::Unknown;
+        };
+        if !filter.0.iter().any(Atom::shares_source_color) {
+            return fits(filter);
         }
         // CR 702.78a: "that shares a color with it", of the spell being cast.
-        let mut rest = cost.filter.clone();
+        let mut rest = filter.clone();
         rest.0.retain(|atom| !atom.shares_source_color());
         let spell = self.view.stack.last().and_then(|top| top.spell.as_ref());
         let colors = |object: &VisibleObject| Some(object.characteristics.as_ref()?.colors.clone());
@@ -1195,13 +1197,13 @@ fn later_costs<'a>(
         work.charge(face.activated.len() + face.cast_options.len())?;
         let usable = (face.activated.iter())
             .filter(|ability| ability.functioning_zone == FunctioningZone::Graveyard);
-        costs.extend(usable.filter_map(|ability| ability.cost.mana()));
+        costs.extend(usable.filter_map(|ability| ability.cost().base()));
         let opening =
             (face.cast_options.iter()).filter(|option| option.opens.contains(&CastZone::Graveyard));
         costs.extend(opening.map(|option| {
             option
-                .mana
-                .as_ref()
+                .cost()
+                .base()
                 .unwrap_or(&face.characteristics.mana_cost)
         }));
         if face.only_from_graveyard {
@@ -1809,12 +1811,12 @@ enum Limit {
 /// remove `counters` from its sources. Those that tap chosen permanents join
 /// `taps`; beside a {T}, each means another permanent than the source.
 fn cost_limit<'t, A: 't>(
-    terms: impl IntoIterator<Item = &'t CostTerm<mtg_contracts::ManaCost, A>>,
+    terms: impl IntoIterator<Item = &'t CostTerm<A>>,
     counters: bool,
-    taps: &mut Vec<ChosenObjectCost>,
+    taps: &mut Vec<Things>,
     work: &mut Work,
 ) -> Option<Limit> {
-    let chosen = |filter| match taps_keep(filter) {
+    let chosen = |filter: &Pred| match taps_keep(filter) {
         _ if tap_stable(filter, counters) => Limit::Plain,
         Some(reads_pt) if !counters => {
             if reads_pt {
@@ -1829,61 +1831,47 @@ fn cost_limit<'t, A: 't>(
     let (before, mut taps_source) = (taps.len(), false);
     for term in terms {
         work.charge(1)?;
-        taps_source |= matches!(term, CostTerm::TapSource);
+        taps_source |= matches!(term, CostTerm::Tap);
         limit = limit.max(match term {
-            CostTerm::Mana { .. } => Limit::Free,
-            CostTerm::RemovePlayerCounters { .. } => Limit::Counters,
-            CostTerm::TapSource
-            | CostTerm::PayLife { .. }
-            | CostTerm::RemoveSourceCounters { .. }
-            | CostTerm::PlaceCounters {
-                subject: CounterPlacementSubject::Source,
-                ..
-            }
+            CostTerm::Player { .. } => Limit::Counters,
+            CostTerm::Tap
+            | CostTerm::Life(_)
+            | CostTerm::Counters { on: On::The(_), .. }
             | CostTerm::Loyalty { .. } => Limit::Plain,
             // The one counter that pays it might be the one a source removes.
-            CostTerm::RemoveChosenCounters { .. } if counters => Limit::Refuse,
-            CostTerm::PlaceCounters {
-                subject: CounterPlacementSubject::Chosen { filter },
+            CostTerm::Counters { put: false, .. } if counters => Limit::Refuse,
+            CostTerm::Counters {
+                on: On::One(filter),
                 ..
-            }
-            | CostTerm::RemoveChosenCounters { filter, .. } => chosen(filter),
+            } => chosen(filter),
+            CostTerm::The { act, .. } => match act {
+                Act::Discard | Act::Reveal => Limit::Free,
+                Act::Tap | Act::Sacrifice | Act::Return | Act::Exile => Limit::Plain,
+            },
             // CR 601.2h: "all" takes what is left, so no source is needed.
-            CostTerm::Object {
-                cost: ObjectCost::Chosen(cost),
-            } if cost.takes_all() => Limit::Free,
-            CostTerm::Object { cost } => {
-                let (action, filter) = match cost {
-                    ObjectCost::Source { action } => (*action, None),
-                    ObjectCost::Chosen(cost) => {
-                        if cost.action == ChosenCostAction::Tap {
-                            // CR 702.122a: total power may move as sources tap.
-                            if cost.minimum_power.is_some() {
-                                return Some(Limit::Refuse);
-                            }
-                            taps.push(cost.clone());
-                        }
-                        (cost.action, Some(&cost.filter))
+            CostTerm::Things(cost) if cost.takes_all() => Limit::Free,
+            CostTerm::Things(cost) => {
+                if cost.act == Act::Tap {
+                    // CR 702.122a: total power may move as sources tap.
+                    if cost.together.is_some() {
+                        return Some(Limit::Refuse);
+                    }
+                    taps.push(cost.clone());
+                }
+                let from = |part: &mtg_contracts::kir::Part| match part.zone {
+                    CostCardZone::Graveyard | CostCardZone::Hand => Limit::Free,
+                    CostCardZone::Battlefield | CostCardZone::BattlefieldOrGraveyard => {
+                        chosen(&part.filter)
                     }
                 };
-                match action {
-                    ChosenCostAction::Discard
-                    | ChosenCostAction::Reveal
-                    | ChosenCostAction::Exile {
-                        from: CostCardZone::Graveyard | CostCardZone::Hand,
-                    } => Limit::Free,
-                    ChosenCostAction::Tap
-                    | ChosenCostAction::Sacrifice
-                    | ChosenCostAction::ReturnToHand
-                    | ChosenCostAction::Exile {
-                        from: CostCardZone::Battlefield | CostCardZone::BattlefieldOrGraveyard,
-                    } => filter.map_or(Limit::Plain, chosen),
-                }
+                cost.any_of.iter().map(from).max().unwrap_or(Limit::Refuse)
             }
         });
     }
     for cost in &mut taps[before..] {
-        cost.another |= taps_source;
+        cost.any_of
+            .iter_mut()
+            .for_each(|part| part.another |= taps_source);
     }
     Some(limit)
 }
@@ -1895,7 +1883,7 @@ fn entry_limit(
     objects: &BTreeMap<&String, (usize, &VisibleObject)>,
     entry: &VisibleStackEntry,
     counters: bool,
-    taps: &mut Vec<ChosenObjectCost>,
+    taps: &mut Vec<Things>,
     work: &mut Work,
 ) -> Option<Limit> {
     let incomplete = |spell: bool| {
@@ -1935,7 +1923,7 @@ fn activation_limit(
     objects: &BTreeMap<&String, (usize, &VisibleObject)>,
     ability: &VisibleAbility,
     counters: bool,
-    taps: &mut Vec<ChosenObjectCost>,
+    taps: &mut Vec<Things>,
     work: &mut Work,
 ) -> Option<Limit> {
     let index = ability.ability.printed_index()?;
@@ -1956,7 +1944,7 @@ fn activation_limit(
     if activated.modal.is_some() {
         return None;
     }
-    cost_limit(&activated.cost.0, counters, taps, work)
+    cost_limit(&activated.cost().terms, counters, taps, work)
 }
 
 /// CR 605.3a: each output of the source's offered options that the plan
@@ -1991,13 +1979,12 @@ fn source<'a>(
     let printed = object_rows(catalog, object).and_then(|rows| rows.mana());
     let gates = |ability: &ManaAbility| {
         ability.condition.is_some()
-            || ability.costs.0.iter().any(|term| {
+            || ability.cost().terms.iter().any(|term| {
                 matches!(
                     term,
-                    CostTerm::Object {
-                        cost: ObjectCost::Chosen(_)
-                    } | CostTerm::PlaceCounters { .. }
-                        | CostTerm::RemoveChosenCounters { .. }
+                    CostTerm::Things(_)
+                        | CostTerm::Counters { put: true, .. }
+                        | CostTerm::Counters { on: On::One(_), .. }
                 )
             })
     };

@@ -12,7 +12,7 @@ pub(super) fn cumulative_upkeep(i: &Instance<'_>) -> Result<Vec<Piece>, Failure>
                 [ast::Cost::Mana(mana)] if mana.multiplier.is_none() => {
                     let mana = crate::ingest::activation_mana(&mana.symbols, "keyword").ok()?;
                     match (mana.base.generic.is_zero(), mana.base.colored.as_slice()) {
-                        (true, [color]) if mana.hybrid.is_empty() && mana.x == 0 => {
+                        (true, [color]) if mana.hybrid.is_empty() && mana.xs == 0 => {
                             Some(mtg_contracts::HybridPayment::Mana(*color))
                         }
                         _ => None,

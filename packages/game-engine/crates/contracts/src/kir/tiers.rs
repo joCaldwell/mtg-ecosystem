@@ -11,10 +11,7 @@
 //! | [`ExecutionTier::Search`] | its hidden-information behavior is reviewed for the sampler | search |
 //! | [`ExecutionTier::Hosting`] | every decision it raises has source labels and a client control | hosting |
 use super::*;
-use crate::{
-    AcceptedArchive, Capability, ChosenCostAction, Definition, FunctioningZone, Instruction,
-    SpellProgram,
-};
+use crate::{AcceptedArchive, Capability, Definition, FunctioningZone, Instruction, SpellProgram};
 
 mod executes;
 pub(crate) use executes::labels_fit;
@@ -373,15 +370,16 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
 /// names a cost object.
 pub(crate) fn spell_cost_object(d: &Definition) -> bool {
     d.printed_cost_object()
-        .is_some_and(crate::ChosenObjectCost::single_object)
+        .is_some_and(crate::kir::Things::single)
 }
 
 /// CR 602.2b, 118.8: an activation's cost records exactly one object when it
 /// sacrifices, discards, exiles, reveals, taps or returns one chosen object.
 pub(crate) fn activation_cost_object(a: &crate::ActivatedAbility) -> bool {
-    a.cost
-        .chosen()
-        .is_some_and(crate::ChosenObjectCost::single_object)
+    a.cost()
+        .terms
+        .things()
+        .is_some_and(crate::kir::Things::single)
 }
 
 /// Review of a definition’s checked execution paths, independent of its
@@ -484,10 +482,10 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 Context::Activated,
                 a.functioning_zone,
                 None,
-                a.announces_x(),
+                a.cost().announces_x(),
                 activation_cost_object(a),
-                a.cost.exiles_source(),
-                a.cost.chosen_counter_removal().is_some(),
+                a.cost().terms.source_act(crate::kir::Act::Exile),
+                a.cost().terms.picked_removal().is_some(),
                 false,
                 a.only_in_combat(),
                 super::statics::entry_choice(d, false),
@@ -538,9 +536,9 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 Context::Activated,
                 a.functioning_zone,
                 None,
-                a.announces_x(),
+                a.cost().announces_x(),
                 activation_cost_object(a),
-                a.cost.exiles_source(),
+                a.cost().terms.source_act(crate::kir::Act::Exile),
                 false,
                 true,
                 a.only_in_combat(),
@@ -672,32 +670,32 @@ fn reviewed_cast_and_activation_paths(d: &Definition) -> bool {
         && d.mana_abilities.len() <= 1
         && d.mana_abilities.iter().all(|a| {
             a.condition.is_none()
-                && a.costs.removed_counters().is_none()
-                && a.costs.chosen().is_none()
+                && a.cost().terms.removed_counters().is_none()
+                && a.cost().terms.things().is_none()
         })
         && d.activated.iter().all(reviewed_stack_activation)
 }
 
 fn reviewed_stack_activation(a: &crate::ActivatedAbility) -> bool {
-    !a.announces_x()
-        && a.hybrid_mana.is_empty()
+    !a.cost().announces_x()
+        && a.cost().hybrid().is_empty()
         && a.restriction.is_none()
         && !a.counts_as(crate::KeywordAbility::Cycling)
-        && !a.cost.exiles_source()
-        && a.cost.energy().is_none()
-        && a.cost.removed_counters().is_none()
-        && (a.cost.life().is_none() || a.cost.tap_life_sacrifice())
-        && a.cost.chosen().is_none_or(|cost| {
-            cost.action == ChosenCostAction::Sacrifice
-                && cost.fixed_count() == Some(1)
-                && cost.filter.0.iter().any(|atom| {
+        && !a.cost().terms.source_act(crate::kir::Act::Exile)
+        && a.cost().terms.energy().is_none()
+        && a.cost().terms.removed_counters().is_none()
+        && (a.cost().terms.life().is_none() || a.cost().tap_life_sacrifice())
+        && a.cost().terms.things().is_none_or(|cost| {
+            cost.act == crate::kir::Act::Sacrifice
+                && cost.count() == Some(1)
+                && cost.filters().flat_map(|filter| &filter.0).any(|atom| {
                     matches!(
                         atom,
                         Atom::Type { .. } | Atom::AnyType { .. } | Atom::Subtype { .. }
                     )
                 })
-                && !a.cost.taps_source()
-                && !cost.another
+                && !a.cost().terms.taps_source()
+                && !cost.excludes_source()
         })
 }
 

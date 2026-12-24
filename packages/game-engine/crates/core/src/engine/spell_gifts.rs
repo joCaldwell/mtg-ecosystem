@@ -282,7 +282,8 @@ pub(super) fn times_paid(
 fn priced(given: &SpellOptionGift, definition: &Definition) -> CastOption {
     let mut option = (*given.option).clone();
     if given.own_mana {
-        option.mana = Some(definition.characteristics.mana_cost.clone());
+        let own = definition.characteristics.mana_cost.clone();
+        (option.price.0.iter_mut()).for_each(|cost| cost.mana = Some(own.clone().into()));
     }
     option
 }

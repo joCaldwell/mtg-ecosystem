@@ -170,19 +170,19 @@ fn mana_option(
     };
     let ability = txn.mana_ability_at(source, slot)?;
     let mut effects = vec![];
-    let costs = &ability.costs;
-    if let Some(life) = costs.life() {
+    let costs = &ability.cost().terms;
+    if let Some(life) = costs.life().and_then(CostN::fixed) {
         effects.push(ManaEffect::Life {
             amount: Some(life.clone()),
         });
     }
-    let sacrificed = costs.has_source_object_cost(ChosenCostAction::Sacrifice);
+    let sacrificed = costs.source_act(Act::Sacrifice);
     if sacrificed {
         effects.push(ManaEffect::Sacrifice { source: true });
     }
-    let chosen = costs.chosen().map(|cost| cost.action);
+    let chosen = costs.things().map(|cost| cost.act);
     match chosen {
-        Some(ChosenCostAction::Tap) => effects.push(ManaEffect::TapOther),
+        Some(Act::Tap) => effects.push(ManaEffect::TapOther),
         // Each other action gives up a permanent or card the seat chooses.
         Some(_) => effects.push(ManaEffect::Sacrifice { source: false }),
         None => {}
@@ -191,7 +191,12 @@ fn mana_option(
     // number of the source's counters is a further choice or resource. Each
     // term `moves_no_counter` refuses is named or `Other`, which keeps
     // `tap_stable`'s counter arm sound for Auto.
-    let removes_fixed = |term: &CostTerm| matches!(term, CostTerm::RemoveSourceCounters { cost } if cost.amount.fixed().is_some());
+    let removes_fixed = |term: &CostTerm| {
+        matches!(
+            term,
+            CostTerm::Counters { put: false, on: On::The(_), n, .. } if n.fixed().is_some()
+        )
+    };
     if costs.0.iter().any(removes_fixed) {
         effects.push(ManaEffect::RemoveCounters);
     }
@@ -199,20 +204,15 @@ fn mana_option(
         effects.push(ManaEffect::Energy { amount });
     }
     if costs.0.iter().any(|term| match term {
-        CostTerm::RemoveSourceCounters { .. } => !removes_fixed(term),
-        CostTerm::RemovePlayerCounters { counter, .. } => *counter != PlayerCounterKind::Energy,
-        CostTerm::PlaceCounters { .. }
-        | CostTerm::RemoveChosenCounters { .. }
-        | CostTerm::Loyalty { .. } => true,
-        CostTerm::Object {
-            cost: ObjectCost::Source { action },
-        } => *action != ChosenCostAction::Sacrifice,
-        CostTerm::Mana { .. }
-        | CostTerm::TapSource
-        | CostTerm::PayLife { .. }
-        | CostTerm::Object {
-            cost: ObjectCost::Chosen(_),
-        } => false,
+        CostTerm::Counters {
+            put: false,
+            on: On::The(_),
+            ..
+        } => !removes_fixed(term),
+        CostTerm::Player { kind, .. } => *kind != PlayerCounterKind::Energy,
+        CostTerm::Counters { .. } | CostTerm::Loyalty { .. } => true,
+        CostTerm::The { act, .. } => *act != Act::Sacrifice,
+        CostTerm::Tap | CostTerm::Life(_) | CostTerm::Things(_) => false,
     }) {
         effects.push(ManaEffect::Other);
     }
@@ -243,13 +243,15 @@ fn mana_option(
         outputs,
         restricted: ability.spend_restriction.is_some(),
         eligible,
-        cost: txn.mana_ability_quote(player, source, &ability)?,
-        hybrid: ability.hybrid_mana.clone(),
+        // Hybrid symbols beside {0} are the whole cost.
+        cost: (txn.mana_ability_quote(player, source, &ability)?)
+            .filter(|cost| !cost.is_zero() || ability.cost().hybrid().is_empty()),
+        hybrid: ability.cost().hybrid().to_vec(),
         // CR 734.1: what `keeps_payment` keeps whole.
         reversible: cost_reverses(&ability)
             && ability.then.is_none()
             && !tap.keeps
-            && chosen != Some(ChosenCostAction::Sacrifice)
+            && chosen != Some(Act::Sacrifice)
             && !(sacrificed && !txn.current(source)?.merged.is_empty()),
         taps: ability.taps_source(),
         left: if ability.taps_source() {

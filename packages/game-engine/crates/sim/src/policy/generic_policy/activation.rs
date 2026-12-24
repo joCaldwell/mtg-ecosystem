@@ -157,38 +157,38 @@ impl Strategy<'_> {
                 .is_some_and(|actions| !actions.contains(&offered))
             || self.memory.payment.failed[usize::from(v.viewer.0)].contains(&action)
             // An X ability's readiness is judged at the X it announces.
-            || (a.x_mana == 0 && !self.program_ready(v, d, &a.program))
+            || (a.cost().xs() == 0 && !self.program_ready(v, d, &a.program))
         {
             return None;
         }
-        use mtg_contracts::ChosenCostAction::{Discard, Sacrifice};
-        let terms = &a.cost;
+        use mtg_contracts::Act::{Discard, Sacrifice};
+        let terms = &a.cost().terms;
         let tap = terms.taps_source();
-        let sac = terms.has_source_object_cost(Sacrifice);
-        if terms.tap_life_sacrifice()
+        let sac = terms.source_act(Sacrifice);
+        if a.cost().tap_life_sacrifice()
             || terms
                 .removed_counters()
-                .is_some_and(|cost| !o.can_remove_counters(cost))
-            || terms.life().is_some_and(|amount| {
+                .is_some_and(|(kind, n)| !o.can_remove_counters(kind, n))
+            || terms.life().is_some_and(|n| {
                 // CR 119.4: keep a margin above the payment; a commander
                 // color count is at most 5.
                 v.players
                     .iter()
                     .find(|r| r.player == v.viewer)
-                    .is_none_or(|r| match amount {
-                        kir::Amount::Fixed { value } => r.life <= *value,
-                        kir::Amount::Fraction { round_up, .. } => {
+                    .is_none_or(|r| match n.amount() {
+                        Some(kir::Amount::Fixed { value }) => r.life <= *value,
+                        Some(kir::Amount::Fraction { round_up, .. }) => {
                             r.life <= r.life.divided(2, *round_up)
                         }
                         // CR 105.1: at most five colors.
-                        kir::Amount::CommanderIdentityColors { .. } => {
+                        Some(kir::Amount::CommanderIdentityColors { .. }) => {
                             r.life <= mtg_contracts::Quantity::from(5)
                         }
                         // Not an admitted activation life cost.
                         _ => true,
                     })
             })
-            || (terms.has_source_object_cost(Discard)
+            || (terms.source_act(Discard)
                 && (self.library_count(v) < 2
                     || !a.program.instructions.iter().any(|i| {
                         matches!(
@@ -202,13 +202,13 @@ impl Strategy<'_> {
         {
             return None;
         }
-        if let Some(cost) = terms.chosen()
-            && (cost.action != Sacrifice
-                || cost.fixed_count() != Some(1)
+        if let Some(cost) = terms.things()
+            && (cost.act != Sacrifice
+                || cost.count() != Some(1)
                 || !self
-                    .sacrifice_objects(v, &cost.filter)
+                    .sacrifice_objects(v, cost)
                     .iter()
-                    .filter(|t| !cost.another || t.handle != o.handle)
+                    .filter(|t| !cost.excludes_source() || t.handle != o.handle)
                     .any(|t| self.sacrifice_worthwhile(v, &a.program, t)))
         {
             return None;
@@ -257,22 +257,26 @@ impl Strategy<'_> {
         // as the ability is activated. The total is the engine's own cost
         // construction over those announcements.
         let announce = |x: Option<&Quantity>| {
-            mana_policy::first_funded_announcement(v, &a.hybrid_mana, |choices, allow_sacrifice| {
-                mana_policy::plan_quotes(
-                    self.catalog,
-                    v,
-                    exclude,
-                    &[],
-                    &[mana_policy::FundingQuote {
-                        reserved_energy: terms.energy(),
-                        cost: &a.announced_cost(choices, x),
-                        reserved: &[],
-                    }],
-                    allow_sacrifice,
-                )
-            })
+            mana_policy::first_funded_announcement(
+                v,
+                &a.cost().hybrid(),
+                |choices, allow_sacrifice| {
+                    mana_policy::plan_quotes(
+                        self.catalog,
+                        v,
+                        exclude,
+                        &[],
+                        &[mana_policy::FundingQuote {
+                            reserved_energy: terms.energy(),
+                            cost: &a.cost().announced_mana(choices, x),
+                            reserved: &[],
+                        }],
+                        allow_sacrifice,
+                    )
+                },
+            )
         };
-        let (hybrid, x, plan) = if a.x_mana > 0 {
+        let (hybrid, x, plan) = if a.cost().xs() > 0 {
             // Each X this view funds (an X of 0 does nothing) is paired with
             // its first fundable hybrid announcement; the best-scoring ready
             // X wins: a wipe's smallest best X, else the largest.
@@ -298,13 +302,10 @@ impl Strategy<'_> {
             let (hybrid, plan) = announce(None)?;
             (hybrid, None, plan)
         };
-        let cost = a.announced_cost(&hybrid, x.as_ref());
+        let cost = a.cost().announced_mana(&hybrid, x.as_ref());
         // Nothing runs out when an ability costs nothing: once a turn is enough.
         // A symbol paid with life (CR 107.4f) leaves no mana but isn't free.
-        if hybrid.is_empty()
-            && cost.is_zero()
-            && (terms.0.iter()).all(|term| matches!(term, mtg_contracts::CostTerm::Mana { .. }))
-        {
+        if hybrid.is_empty() && cost.is_zero() && terms.is_empty() {
             self.memory.payment.failed[usize::from(v.viewer.0)].push(action.clone());
         }
         self.memory.mana_plan = plan;

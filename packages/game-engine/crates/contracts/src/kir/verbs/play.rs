@@ -46,8 +46,8 @@ pub enum PermissionMana {
 pub struct PermissionCost {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alternative: Option<PermissionMana>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub terms: Vec<crate::CostTerm>,
+    #[serde(default, skip_serializing_if = "crate::kir::Terms::none")]
+    pub terms: crate::kir::Terms,
     #[serde(default, skip_serializing_if = "is_false")]
     pub exile_on_leave: bool,
 }
@@ -67,20 +67,18 @@ impl PermissionCost {
         };
         let (mut life, mut chosen) = (0, 0);
         mana && self.terms.iter().all(|term| match term {
-            crate::CostTerm::PayLife { amount } => {
+            crate::kir::CostTerm::Life(n) => {
                 life += 1;
-                *amount > crate::Quantity::zero()
+                n.fixed().is_some_and(crate::Quantity::is_positive)
             }
-            crate::CostTerm::Object {
-                cost: crate::ObjectCost::Chosen(cost),
-            } => {
+            crate::kir::CostTerm::Things(cost) => {
                 chosen += 1;
                 cost.valid()
-                    && !cost.another
-                    && cost.minimum_power.is_none()
+                    && !cost.excludes_source()
+                    && cost.together.is_none()
                     && matches!(
-                        cost.action,
-                        crate::ChosenCostAction::Sacrifice | crate::ChosenCostAction::Discard
+                        cost.act,
+                        crate::kir::Act::Sacrifice | crate::kir::Act::Discard
                     )
             }
             _ => false,
@@ -92,7 +90,7 @@ impl PermissionCost {
     pub fn granted_flashback() -> Self {
         Self {
             alternative: Some(PermissionMana::OwnManaCost),
-            terms: vec![],
+            terms: crate::kir::Terms::default(),
             exile_on_leave: true,
         }
     }
@@ -106,7 +104,7 @@ impl PermissionCost {
     pub fn mana(cost: crate::ManaCost) -> Self {
         Self {
             alternative: Some(PermissionMana::Cost(cost)),
-            terms: vec![],
+            terms: crate::kir::Terms::default(),
             exile_on_leave: false,
         }
     }

@@ -34,7 +34,9 @@ impl Strategy<'_> {
         Vec<mtg_contracts::HybridPayment>,
         std::collections::VecDeque<mana_policy::PlannedMana>,
     )> {
-        let symbols = base.map_or(&definition.characteristics.hybrid_mana, |o| &o.hybrid);
+        let symbols = base.map_or(&*definition.characteristics.hybrid_mana, |o| {
+            o.cost().hybrid()
+        });
         let quote = quote.filter(|_| !symbols.is_empty());
         let tap_kind = if definition.convoke {
             Some(CardKind::Creature)
@@ -138,7 +140,7 @@ impl Strategy<'_> {
         let upper = if d.announces_x() || !d.required_terms_announce_x() {
             mana_upper
         } else if let Some(cost) = spell_sacrifice(d, p).filter(|cost| cost.announces_x()) {
-            self.sacrifice_objects(v, &cost.filter).len()
+            self.sacrifice_objects(v, cost).len()
         } else {
             v.players
                 .iter()
@@ -303,7 +305,7 @@ impl Strategy<'_> {
             .filter(|_| graveyard)
             .map(|(_, option)| option);
         let base = route.filter(|option| option.role == CastRole::Instead);
-        let route_mana = base.map(CastOption::mana_paid);
+        let route_mana = base.map(|option| option.cost().base_mana());
         // CR 601.2a-b: the ways the engine lets it be cast now.
         let ways = game.map(|game| {
             let action = Action::cast(o.handle.clone(), face);
@@ -322,7 +324,8 @@ impl Strategy<'_> {
             })
         };
         let x = if let Some(p) = &d.spell
-            && (base.map_or(d.announces_x(), |option| option.x > 0) || d.required_mana_x())
+            && (base.map_or(d.announces_x(), |option| option.cost().xs() > 0)
+                || d.required_mana_x())
         {
             let castable = game.is_none() || own.is_some();
             match castable
@@ -343,7 +346,7 @@ impl Strategy<'_> {
         if d.cast_options.iter().any(CastOption::branch) {
             let (game, way) = quote?;
             let mut payable = game.payable_branches(way).ok()?;
-            payable.sort_by_key(|key| d.cast_option(*key).is_none_or(|o| o.mana.is_none()));
+            payable.sort_by_key(|key| d.cast_option(*key).is_none_or(|o| o.cost().mana.is_none()));
             let branched = payable.into_iter().find(|key| {
                 let declared = Declaration::announcing([OptionRef::Printed(*key)], x.as_ref(), &[]);
                 game.quote(way, &declared).is_ok_and(|cost| {
@@ -359,7 +362,7 @@ impl Strategy<'_> {
             Some(game) => own.and_then(|way| game.quote(way, &declared).ok()),
             // CR 601.2f: use an engine quote for a graveyard cast with
             // nonmana payments, which the engine checks along with the mana.
-            None if route.is_some_and(|option| !option.terms.is_empty()) => return None,
+            None if route.is_some_and(|option| !option.cost().terms.is_empty()) => return None,
             None if d.static_abilities.iter().any(|a| {
                 matches!(
                     &a.effect,
@@ -377,7 +380,8 @@ impl Strategy<'_> {
             }
             None => {
                 let mut cost = route_mana.unwrap_or_else(|| d.characteristics.mana_cost.clone());
-                let printed = base.map_or(d.characteristics.mana_cost_x, |option| option.x);
+                let printed =
+                    base.map_or(d.characteristics.mana_cost_x, |option| option.cost().xs());
                 let part = mtg_contracts::x_part(printed, x.as_ref());
                 SpendOnly::add_x(d.spend_only.as_ref(), &mut cost, part);
                 if o.zone == (Zone::Command { owner: v.viewer })
@@ -391,7 +395,9 @@ impl Strategy<'_> {
                 Some(cost)
             }
         };
-        let symbols = base.map_or(&d.characteristics.hybrid_mana, |option| &option.hybrid);
+        let symbols = base.map_or(&*d.characteristics.hybrid_mana, |option| {
+            option.cost().hybrid()
+        });
         let unchanged_cost = symbols.is_empty() && !has_required_cost(d);
         let mut selected_cost = own.zip(branch).and_then(|(way, key)| way.option_id(&key));
         let (mut cost, choices, mut plan) = match ordinary_cost.clone().and_then(|cost| {
@@ -426,7 +432,7 @@ impl Strategy<'_> {
                         OptionRef::Printed(key) => d.cast_option(*key)?,
                         _ => return None,
                     };
-                    (option.x == 0).then_some((way, option))
+                    (option.cost().xs() == 0).then_some((way, option))
                 })?;
                 let alt = game?.quote(way, &Declaration::default()).ok()?;
                 let (choices, plan) =
@@ -443,7 +449,7 @@ impl Strategy<'_> {
             && let Some((game, way)) = quote
             && let Some((key, _)) = d
                 .keyed_cast_options()
-                .find(|(_, option)| option.repeats() && option.chosen_object().is_none())
+                .find(|(_, option)| option.repeats() && option.things().is_none())
                 .map(|(key, option)| (OptionRef::Printed(key), option))
             && let Ok(with_additional) = game.quote(
                 way,

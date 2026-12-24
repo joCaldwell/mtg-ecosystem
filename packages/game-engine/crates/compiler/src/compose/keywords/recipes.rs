@@ -42,7 +42,7 @@ impl Instance<'_> {
     }
 
     /// Its cost, as an activated ability pays it.
-    pub(super) fn cost(&self) -> Result<costs::Paid, Failure> {
+    pub(super) fn cost(&self) -> Result<Cost, Failure> {
         costs::keyword_paid(self.keyword, self.line)
     }
 

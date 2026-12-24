@@ -615,6 +615,7 @@ fn together_rule(
     let (by, same) = match together {
         Together::Same { by, .. } => (by, true),
         Together::Different { by } => (by, false),
+        Together::TotalAtLeast { .. } => return Err("targets with a least total".into()),
         // A cap is a floor on what is left of it.
         Together::TotalAtMost { stat: of, amount } => {
             let most = match (amount.as_fixed(), by.x, by.entry) {

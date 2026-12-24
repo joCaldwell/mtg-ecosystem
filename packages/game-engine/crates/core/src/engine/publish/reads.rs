@@ -135,12 +135,12 @@ impl PaymentReads {
     pub(in crate::engine) fn payment(
         txn: &RulesTxn,
         object: ObjectId,
-        action: ChosenCostAction,
+        action: Act,
         stat: Option<Quantity>,
     ) -> Option<Box<Self>> {
         // CR 400.7: a returned permanent has only its public receipt.
         // Never bind the new hand object, even for its owner or a copy.
-        if action == ChosenCostAction::ReturnToHand {
+        if action == Act::Return {
             return None;
         }
         let mut handles = txn.issued_object_handles(object);
@@ -160,7 +160,7 @@ impl PaymentReads {
         });
         // Sacrifices already have a named receipt in paid_costs.
         Self::new(
-            (action != ChosenCostAction::Sacrifice)
+            (action != Act::Sacrifice)
                 .then_some(read)
                 .into_iter()
                 .collect(),
@@ -207,7 +207,7 @@ impl PaymentReads {
         let action = (!objects.is_empty() && !entry.declaration.paid.is_empty())
             .then(|| txn.paid_object_cost(entry).ok().flatten())
             .flatten()
-            .map(|cost| cost.action.into());
+            .map(|cost| (&cost).into());
         (!objects.is_empty() || amount.is_some()).then_some(VisibleBound {
             objects,
             amount,

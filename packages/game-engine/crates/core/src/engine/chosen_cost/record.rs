@@ -1,10 +1,11 @@
 //! Recording paid chosen-object costs, attack facts, disclosure reads, and untapped tracking.
 use super::{CostOutcome, PaidAttack, PaidObject};
 use crate::engine::{
-    AttackDefender, ChosenCostAction, ChosenObjectCost, CostTerm, EventFacts, ObjectBefore,
-    ObjectCost, ObjectId, OccurrenceResult, PlayerId, ProposedEvent, Quantity, RulesTxn,
-    SpellProgram, StackInstance, StackKind, Zone, ZoneAction, actuals, payment_receipt, publish,
+    Act, AttackDefender, EventFacts, ObjectBefore, ObjectId, OccurrenceResult, PlayerId,
+    ProposedEvent, Quantity, RulesTxn, SpellProgram, StackInstance, StackKind, Things, Zone,
+    ZoneAction, actuals, payment_receipt, publish,
 };
+use mtg_contracts::CostTerm;
 
 impl RulesTxn {
     #[inline]
@@ -82,7 +83,7 @@ impl RulesTxn {
     pub(in crate::engine) fn chosen_paid_objects<'e>(
         &self,
         entry: &'e StackInstance,
-    ) -> Result<Vec<(ChosenObjectCost, &'e [PaidObject])>, String> {
+    ) -> Result<Vec<(Things, &'e [PaidObject])>, String> {
         chosen_paid_objects(self, entry)
     }
 
@@ -92,7 +93,7 @@ impl RulesTxn {
     pub(in crate::engine) fn paid_object_cost(
         &self,
         entry: &StackInstance,
-    ) -> Result<Option<ChosenObjectCost>, String> {
+    ) -> Result<Option<Things>, String> {
         paid_object_cost(self, entry)
     }
 }
@@ -100,7 +101,7 @@ impl RulesTxn {
 fn chosen_paid_objects<'e>(
     txn: &RulesTxn,
     entry: &'e StackInstance,
-) -> Result<Vec<(ChosenObjectCost, &'e [PaidObject])>, String> {
+) -> Result<Vec<(Things, &'e [PaidObject])>, String> {
     let costs = paid_object_costs(txn, entry)?;
     if costs.is_empty() {
         return Ok(vec![]);
@@ -156,7 +157,7 @@ fn chosen_cost_attacks(txn: &RulesTxn, selected: &[ObjectId]) -> Vec<(ObjectId, 
 
 fn paid_cost_attack(txn: &RulesTxn, entry: &StackInstance) -> Option<AttackDefender> {
     let paid = txn.chosen_paid_objects(entry).ok()?;
-    let returned = (paid.iter()).find(|(cost, _)| cost.action == ChosenCostAction::ReturnToHand)?;
+    let returned = (paid.iter()).find(|(cost, _)| cost.act == Act::Return)?;
     (returned.1.first()?.attack.as_ref())
         .filter(|attack| !attack.defender_removed)
         .map(|attack| attack.defender)
@@ -295,7 +296,7 @@ fn paid_cost_object<'e>(txn: &RulesTxn, entry: &'e StackInstance) -> Option<&'e 
 /// Scalar reads exclude total-power costs, even if one object paid.
 fn paid_object<'e>(txn: &RulesTxn, entry: &'e StackInstance) -> Option<&'e PaidObject> {
     match txn.chosen_paid_objects(entry).ok()?.first()? {
-        (cost, [object]) if cost.single_object() => Some(object),
+        (cost, [object]) if cost.single() => Some(object),
         _ => None,
     }
 }
@@ -308,10 +309,10 @@ fn copied_payment(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<PaidObjec
         _ => None,
     };
     match cost {
-        Some(c) if c.minimum_power.is_some() && entry.kind.activated().is_some() => {
+        Some(c) if c.together.is_some() && entry.kind.activated().is_some() => {
             Ok(chosen_payment(txn, entry)?.to_vec())
         }
-        Some(c) if c.single_object() => Ok(paid_object(txn, entry).cloned().into_iter().collect()),
+        Some(c) if c.single() => Ok(paid_object(txn, entry).cloned().into_iter().collect()),
         _ => Ok(vec![]),
     }
 }
@@ -327,33 +328,25 @@ fn paid_cost_amount(txn: &RulesTxn, entry: &StackInstance) -> Result<Quantity, S
     }
 }
 
-fn paid_object_cost(
-    txn: &RulesTxn,
-    entry: &StackInstance,
-) -> Result<Option<ChosenObjectCost>, String> {
+fn paid_object_cost(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Things>, String> {
     Ok(paid_object_costs(txn, entry)?.into_iter().next())
 }
 
 /// The chosen-object costs an invocation's payment pays. CR 707.10: a spell
 /// copy holds its original's one printed object.
-fn paid_object_costs(
-    txn: &RulesTxn,
-    entry: &StackInstance,
-) -> Result<Vec<ChosenObjectCost>, String> {
+fn paid_object_costs(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<Things>, String> {
     if txn.is_spell_copy(entry) {
         return Ok(txn
             .stack_definition(entry)?
             .printed_cost_object()
-            .filter(|cost| cost.single_object())
+            .filter(|cost| cost.single())
             .cloned()
             .into_iter()
             .collect());
     }
     Ok((txn.choosing_terms(entry)?.into_iter())
         .filter_map(|term| match term {
-            CostTerm::Object {
-                cost: ObjectCost::Chosen(cost),
-            } => Some(cost),
+            CostTerm::Things(cost) => Some(cost),
             _ => None,
         })
         .collect())
@@ -402,7 +395,7 @@ impl PaidObject {
         txn: &RulesTxn,
         program: &SpellProgram,
         context: mtg_contracts::kir::Context,
-        action: ChosenCostAction,
+        action: Act,
     ) -> Result<Option<Box<publish::PaymentReads>>, String> {
         use mtg_contracts::kir::{CostRead, cost_reads};
         let (object, stat_final) = match &self.outcome {
@@ -452,7 +445,7 @@ pub(in crate::engine) fn payment_reads(
     let action = txn
         .paid_object_cost(entry)?
         .ok_or("missing paid object cost")?
-        .action;
+        .act;
     let context = if entry.kind.is_spell() {
         Context::Spell
     } else {

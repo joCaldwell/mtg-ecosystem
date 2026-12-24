@@ -388,24 +388,19 @@ fn permission_cost(
         (None, Some(costs)) => (false, costs),
         _ => return Err(gap("play-permission:qualifier")),
     };
-    let (terms, hybrid, x) = crate::compose::costs::announced_terms(costs)?;
-    let terms = crate::compose::costs::printed_life(terms)?;
-    if !hybrid.is_empty() || x > 0 {
+    let paid = crate::compose::costs::activation(costs)?;
+    crate::compose::costs::printed_life(&paid)?;
+    if paid.announces_mana() {
         return Err(gap("play-permission:cost-announcement"));
     }
-    let mut cost = kir::PermissionCost {
-        alternative: alternative
-            .then(|| kir::PermissionMana::Cost(mtg_contracts::ManaCost::default())),
-        terms: vec![],
+    if !alternative && paid.mana.is_some() {
+        return Err(gap("play-permission:cost"));
+    }
+    let cost = kir::PermissionCost {
+        alternative: alternative.then(|| kir::PermissionMana::Cost(paid.base_mana())),
+        terms: paid.terms,
         exile_on_leave: false,
     };
-    for term in terms.0 {
-        match (term, &mut cost.alternative) {
-            (CostTerm::Mana { cost: mana }, Some(paid)) => *paid = kir::PermissionMana::Cost(mana),
-            (CostTerm::Mana { .. }, None) => return Err(gap("play-permission:cost")),
-            (term, _) => cost.terms.push(term),
-        }
-    }
     Ok(Some(cost))
 }
 
