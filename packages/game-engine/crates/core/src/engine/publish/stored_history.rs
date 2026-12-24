@@ -905,7 +905,7 @@ fn sync_visible_object_in_place(
         exiled_until_it_leaves,
         exile_permission,
         phased_out,
-        entry_selection,
+        choices,
         entered_this_turn,
         mana_ability_used,
         limited_abilities,
@@ -979,8 +979,8 @@ fn sync_visible_object_in_place(
     if old.exiled_by != *exiled_by {
         target.exiled_by = exiled_by.as_ref().map(ObjectHandle::from);
     }
-    if old.entry_selection != *entry_selection {
-        target.entry_selection.clone_from(entry_selection);
+    if old.choices != *choices {
+        target.choices.clone_from(choices);
     }
     if old.attached_to != *attached_to {
         target.attached_to = attached_to.as_ref().map(ObjectHandle::from);

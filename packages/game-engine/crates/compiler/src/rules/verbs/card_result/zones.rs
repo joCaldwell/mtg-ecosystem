@@ -217,6 +217,9 @@ pub(in super::super) fn excluded_result(
     cx: &mut StepCx<'_>,
     result: &crate::resolution::vocabulary::ResolvedRefStepResult,
 ) -> Result<Ref, Failure> {
+    if let Some(chosen) = crate::operands::chosen_result(result, false) {
+        return Ok(chosen);
+    }
     let found = named::step(cx, result).ok_or_else(|| operand("filter", "other:step_result"))?;
     Ok(Ref::kept(found.name(cx), kir::StepRole::Objects))
 }

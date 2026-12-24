@@ -193,7 +193,7 @@ pub(super) fn project_or_reuse_stored_object(
         exiled_until_it_leaves,
         exile_permission,
         phased_out,
-        entry_selection,
+        choices,
         entered_this_turn,
         mana_ability_used,
         limited_abilities,
@@ -245,11 +245,7 @@ pub(super) fn project_or_reuse_stored_object(
         && *marked_damage == object.marked_damage
         && *plus_one_counters == object.plus_one_counters
         && *loyalty_counters == object.loyalty_counters
-        && *entry_selection
-            == object
-                .entry_selection
-                .as_ref()
-                .map(EntrySelection::to_visible)
+        && *choices == txn.kept(object).visible(viewer)
         && *attached_player == object.attached_to.and_then(AttachmentHost::player)
         && *exile_permission == visible_exile_permission(object)
         && counters.len() == object.counters.len()
@@ -400,7 +396,7 @@ fn project_exiled_face_down<H, E>(
     // CR 607.2a, 610.3, 406.3: the permanent it is linked to is public.
     let link = txn.exile_link_source(object.id);
     Ok(VisibleObject {
-        entry_selection: None,
+        choices: vec![],
         entered_this_turn: false,
         faces: if identified {
             txn.visible_faces(object)?
@@ -559,10 +555,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         .then(|| txn.exile_link_source(object.id))
         .flatten();
     Ok(VisibleObject {
-        entry_selection: object
-            .entry_selection
-            .as_ref()
-            .map(EntrySelection::to_visible),
+        choices: txn.kept(object).visible(viewer),
         faces: faces.filter(|_| identified),
         face_down: object.face_down.is_some(),
         exiled_by: link.map(|(source, _)| handle(source)).transpose()?,

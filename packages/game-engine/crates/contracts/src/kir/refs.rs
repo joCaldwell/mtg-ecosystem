@@ -267,9 +267,17 @@ pub enum Ref {
     /// enters trigger of the permanent it became.
     #[serde(deserialize_with = "no_operands")]
     ChosenOpponent,
-    /// A variable bound by an enclosing [`Node::ForEach`] or [`Node::Choose`].
+    /// A variable bound by an enclosing [`Node::ForEach`] or [`Node::Choose`]:
+    /// a loop's member, or all that was picked.
     BoundVar {
         id: u32,
+    },
+    /// CR 607.2d, 608.2c-d: one answer to an earlier choice; `by` says whose,
+    /// when it had several.
+    Answer {
+        of: Answered,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<By>,
     },
     /// CR 107.3, 601.2b: the value announced for X. In a cast trigger,
     /// the X announced for the cast spell (CR 107.3e).

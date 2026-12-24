@@ -212,15 +212,14 @@ impl Atom {
             | Self::NotNamed { .. }
             | Self::Color { .. }
             | Self::NotColor { .. }
-            | Self::SourceChosenColor {}
-            | Self::SourceChosenCreatureType {}
-            | Self::ChosenValue { .. }
+            | Self::Chosen { .. }
             | Self::SharesValue { .. }
             | Self::Keyword { .. }
             | Self::NotKeyword { .. }
             | Self::Power { .. }
             | Self::Toughness { .. }
             | Self::ManaValue { .. }
+            | Self::Parity { .. }
             // CR 108.3, 903.3: about the card itself.
             | Self::OwnedBy { .. }
             | Self::CommanderOf { .. } => FoundOn::CHARACTERISTIC,

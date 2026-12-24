@@ -676,20 +676,22 @@ fn status_facts(
         at,
         Code::StatusUnknown,
     );
-    match first.entered.entry_choice() {
-        Some(_) if permanent.nothing_chosen => {
-            out.unless(permanent.remembered.is_none(), at, Code::BadValue);
-        }
-        Some(spec) => {
-            let ask = ChoiceAsk::of(spec);
-            let given = ask.as_ref().zip(permanent.remembered.as_ref());
-            let answered = given.is_some_and(|(ask, answer)| ask.admits(answer));
-            out.unless(answered, at, Code::RemembersChoice { ask });
-        }
-        None => {
-            let silent = permanent.remembered.is_none() && !permanent.nothing_chosen;
-            out.unless(silent, at, Code::BadValue);
-        }
+    let choices = first.entered.entry_choices().count();
+    if choices == 0 || permanent.nothing_chosen {
+        let silent = permanent.remembered.is_empty();
+        out.unless(
+            silent && (choices > 0 || !permanent.nothing_chosen),
+            at,
+            Code::BadValue,
+        );
+    } else {
+        let asks = kept::entry_asks(first.entered).unwrap_or_default();
+        let answered = kept::answers_all(&asks, &permanent.remembered);
+        out.unless(
+            answered && !asks.is_empty(),
+            at,
+            Code::RemembersChoice { asks },
+        );
     }
     let mut lasting = shown.iter().flat_map(|card| &card.lasting);
     let keeps = lasting.any(|face| face.remembered_facts().contains(&RememberedFact::Effect));

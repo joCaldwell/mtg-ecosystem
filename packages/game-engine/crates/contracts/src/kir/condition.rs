@@ -305,7 +305,10 @@ impl Checker<'_> {
                     CondSite::Resolution { scope } => scope.whole_declaration(),
                     _ => false,
                 };
-                require(whole && defender.filter_readable(), "declared_attackers")
+                require(
+                    whole && defender.filter_readable() && !defender.reads_chosen(),
+                    "declared_attackers",
+                )
             }
             // Only an added phase is named as a beginning phase.
             Cond::CurrentPhase { phase, .. } => require(
@@ -316,8 +319,18 @@ impl Checker<'_> {
                     ),
                 "current_phase",
             ),
-            // The game always answers it; an entry and a duration read it
-            // from no printing.
+            // The game always answers it; a duration reads it from no
+            // printing.
+            Cond::ChoseWord { of, .. } => require(
+                match self.site {
+                    CondSite::Static { .. }
+                    | CondSite::Rule { source: true }
+                    | CondSite::Trigger { .. } => of.answer_link().is_some(),
+                    CondSite::Resolution { .. } => of.answer_var().is_some(),
+                    _ => false,
+                },
+                "chosen_word",
+            ),
             Cond::DayNight { .. } => require(
                 !matches!(
                     self.site,

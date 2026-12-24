@@ -174,6 +174,8 @@ keywords! {
     Flanking "flanking" KeywordFacts { capability: Some(FlankingV1), ..made() };
     /// CR 702.147a: block legality reads the name.
     Decayed "decayed" KeywordFacts { capability: Some(DecayedV1), ..made() };
+    /// CR 702.155a: its Saga's chapters read the name the turn it enters.
+    ReadAhead "read ahead" printed(Permanent, SagaV1);
     /// CR 702.62b: "suspended" reads the name in exile.
     Suspend "suspend" KeywordFacts { capability: Some(SuspendV1), ..card() };
     /// CR 702.164a-c, 120.3g: combat damage reads the total number.
@@ -234,6 +236,7 @@ keywords! {
     Sunburst "sunburst" made();
     Training "training" made();
     Transmute "transmute" made();
+    Tribute "tribute" made();
     Typecycling "typecycling" made();
     UmbraArmor "umbra armor" made();
     Undying "undying" made();

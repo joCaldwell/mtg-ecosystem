@@ -87,17 +87,14 @@ pub(super) fn lower(vars: &VarIds, group: PlayerExpr, body: Node) -> Result<Node
     }
     Ok(Node::Choose {
         var: accepted.id(),
-        chooser: kir::ChoiceBy::Each {
-            member: member.id(),
-            players: group,
-            decider: None,
-        },
+        chooser: kir::ChoiceBy::each(member.id(), group),
         domain: kir::ChoiceDomain::Players {
             players: bound(member.id()),
             minimum: kir::Amount::fixed(0),
             maximum: kir::Amount::fixed(1),
         },
         body: Box::new(body),
+        keep: None,
     })
 }
 

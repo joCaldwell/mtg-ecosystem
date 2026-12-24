@@ -1,5 +1,7 @@
 use crate::kir::{Act, Cost, CostTerm, LockedCost};
-use crate::{CastOptionKey, Color, FunctioningZone, Instruction, Quantity, TargetSpec, kir};
+use crate::{
+    CastOptionKey, Color, FunctioningZone, Instruction, ManaCost, Quantity, TargetSpec, kir,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -76,7 +78,42 @@ pub struct ModalSpell {
     /// its controller paid.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub up_to_x: bool,
+    #[serde(default, skip_serializing_if = "ModeChooser::is_you")]
+    pub chooser: ModeChooser,
+    /// "Choose one that hasn't been chosen."
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unchosen: Option<Unchosen>,
     pub selections: BTreeMap<u8, SpellProgram>,
+}
+
+/// CR 700.2a-b, 700.2e: who chooses the modes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ModeChooser {
+    /// The controller of the spell or ability.
+    #[default]
+    You,
+    /// An opponent the controller decides on.
+    Opponent,
+    /// "Choose one at random."
+    Random,
+}
+
+impl ModeChooser {
+    fn is_you(&self) -> bool {
+        *self == Self::You
+    }
+}
+
+/// CR 607.2d: the modes this ability of the permanent already chose are out,
+/// even if the ability was countered. The permanent keeps them by `link`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Unchosen {
+    pub link: u32,
+    /// "This turn": only what was chosen since the turn began counts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub this_turn: bool,
 }
 
 /// CR 601.2b, 700.2a: the inclusive range to use if the condition holds
@@ -106,8 +143,16 @@ pub enum ModalCountCondition {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "for", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ModeCost {
-    All { cost: Cost },
-    EachBeyondFirst { cost: Cost },
+    All {
+        cost: Cost,
+    },
+    EachBeyondFirst {
+        cost: Cost,
+    },
+    /// CR 700.2h, 702.172a, 702.183a: what each printed mode costs.
+    PerMode {
+        costs: Vec<ManaCost>,
+    },
 }
 
 impl ModeCost {
@@ -223,6 +268,15 @@ impl ModalSpell {
         (min..=max).contains(&key.count_ones())
     }
 
+    /// The mode that adds the least mana, where each one has a cost.
+    pub fn cheapest_mode(&self) -> Option<u8> {
+        let Some(ModeCost::PerMode { costs }) = &self.mode_cost else {
+            return None;
+        };
+        let (index, _) = (costs.iter().enumerate()).min_by_key(|(_, cost)| cost.total())?;
+        Some(1 << index)
+    }
+
     /// CR 601.2f–h, 700.2g, 707.10: the selected modes fix the price on the
     /// original cast. A copy inherits the announcement and pays nothing.
     pub fn selected_cost(&self, mask: u8, is_copy: bool) -> Result<LockedCost, String> {
@@ -231,6 +285,18 @@ impl ModalSpell {
             _ if is_copy => return Ok(LockedCost::default()),
             Some(ModeCost::All { cost }) if count as usize == self.labels.len() => (cost, 1),
             Some(ModeCost::EachBeyondFirst { cost }) if count > 1 => (cost, count - 1),
+            Some(ModeCost::PerMode { costs }) => {
+                let mut mana = ManaCost::default();
+                for (index, each) in costs.iter().enumerate() {
+                    if mask & (1 << index) != 0 {
+                        mana.add(each);
+                    }
+                }
+                return Ok(LockedCost {
+                    mana: Some(mana),
+                    ..LockedCost::default()
+                });
+            }
             _ => return Ok(LockedCost::default()),
         };
         let refused = || "cell:modal:mode_cost_term:count".to_string();

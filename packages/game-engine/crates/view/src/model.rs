@@ -154,9 +154,14 @@ pub enum Candidate<S: Space> {
     CreatureType {
         kind: S::CreatureType,
     },
-    /// CR 305.6: one basic land type a value choice names.
-    BasicLandType {
-        kind: mtg_contracts::BasicLandType,
+    /// CR 205.3i: one land type a value choice names.
+    LandType {
+        #[schemars(with = "String")]
+        kind: mtg_contracts::kir::LandType,
+    },
+    /// "Choose odd or even."
+    Parity {
+        odd: bool,
     },
     /// CR 122.5: a kind present on the permanent supplying a counter.
     CounterKind {
@@ -651,6 +656,20 @@ impl<S: Space> Decision<S> {
             .get(index as usize)
             .ok_or_else(|| "index outside decision candidates".into())
     }
+    /// The one player a pick names.
+    pub fn picked_player(&self, answer: &Answer) -> Option<PlayerId> {
+        let Answer::Pick { picks } = answer else {
+            return None;
+        };
+        match (
+            &picks[..],
+            self.candidates.get(*picks.first()?.first()? as usize)?,
+        ) {
+            ([_], Candidate::Player { player }) => Some(*player),
+            _ => None,
+        }
+    }
+
     /// Read an indexed announcement in printed order, including repeats
     /// across all filled slots (CR 700.2d).
     pub fn selected_modes(&self, answer: &Answer) -> Result<Vec<u8>, String> {

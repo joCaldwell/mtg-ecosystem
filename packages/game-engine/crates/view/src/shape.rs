@@ -4,6 +4,7 @@ use crate::{GroupSpend, TapPayKind, VisibleMana};
 use mtg_contracts::mana_spend::{self, Fund};
 use mtg_contracts::{
     Color, ManaCost, Quantity,
+    card_names::CardNameFilter,
     kir::{Declaration, SpendAs},
 };
 use mtg_contracts::{ManaTest, SourceMark, SourceMarks};
@@ -50,6 +51,15 @@ pub enum Shape<S: Space = Viewer> {
         min: Quantity,
         max: Option<Quantity>,
     },
+    /// CR 201.4: the name of any card that fits `filter`, in this match or
+    /// not. The host's card name search finds them.
+    Name {
+        filter: CardNameFilter,
+        /// The fitting names of cards everyone can see, opponents' first.
+        suggestions: Vec<NameSuggestion>,
+        /// A name that fits, for a player who gives none.
+        fallback: String,
+    },
     Pay {
         /// What this payment is for, derived from the pending payment. Saved
         /// only inside a retained issued decision, which restore re-derives and
@@ -72,6 +82,14 @@ pub enum Shape<S: Space = Viewer> {
         pool: ManaPool,
         step: PayStep,
     },
+}
+
+/// One name of the card `candidate`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NameSuggestion {
+    pub candidate: u32,
+    pub name: String,
 }
 
 /// The symbols a spell owes and which mana may pay them.
@@ -139,6 +157,15 @@ impl<S: Space> Shape<S> {
                 default_amounts,
             },
             Self::Number { min, max } => Shape::Number { min, max },
+            Self::Name {
+                filter,
+                suggestions,
+                fallback,
+            } => Shape::Name {
+                filter,
+                suggestions,
+                fallback,
+            },
             Self::Pay {
                 anchor,
                 cost,
@@ -734,6 +761,9 @@ pub enum Answer {
     },
     Number {
         value: Quantity,
+    },
+    Name {
+        name: String,
     },
     Pay {
         pay: PayAnswer,

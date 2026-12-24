@@ -32,7 +32,8 @@ impl VerbDesc for MoveZone {
                     }
                     | Destination::Exile {
                         face_down: false, ..
-                    },
+                    }
+                    | Destination::OwnerHand,
             } if !walk.scan && walk.env.context == Context::Spell => Ok(()),
             Verb::Move {
                 what:
@@ -113,8 +114,9 @@ impl VerbDesc for MoveZone {
             return unaudited("cross-zone target in nested control");
         }
         // CR 608.2n: the resolving spell leaves the stack only as its final
-        // top-level instruction.
+        // instruction, whole or under one "if".
         if walk.env.context == Context::Spell
+            && !walk.departs
             && matches!(
                 verb,
                 Verb::Move {

@@ -7,7 +7,7 @@ use crate::query::production::{
     BoardReads, Holder, admits_noncreature, damage_moves_counters, moves_no_counter, own_change,
     set_reads_pt, static_interference, tap_stable,
 };
-use crate::query::{CharacteristicsFacts, PlayerView, Tri, matches_atom, player_in};
+use crate::query::{CharacteristicsFacts, Tri, matches_atom, player_in};
 use mana::{BoardProduction, EffectEnd, board_interference, effect_end, leaving_frees_mana};
 use mana_permanents::ManaReader;
 use mtg_contracts::kir::{
@@ -614,7 +614,7 @@ pub(in crate::engine) fn life_ceiling(
                 && matches!(rule, StaticRule::PlayerRestriction(PlayerRestriction {
                     player: who,
                     action: PlayerAction::LoseLife,
-                }) if txn.static_player(who, player, player))
+                }) if txn.static_player(who, txn.seats(source), player))
         })
         .map(|(source, _)| source)
         .collect();
@@ -803,15 +803,13 @@ fn triggered_bound(
         else {
             return None;
         };
-        let view = PlayerView {
-            you: holder.controller,
-            enchanted_player: holder.attached_to.and_then(AttachmentHost::player),
-        };
-        let chosen = (holder.entry_selection.as_ref()).and_then(EntrySelection::color);
+        let view = txn.seats(holder);
         let named = match produced {
             None => true,
             Some(ProducedType::Is { color }) => output.makes(*color),
-            Some(ProducedType::SourceChosen {}) => chosen.is_none_or(|color| output.makes(color)),
+            Some(ProducedType::Chosen { of }) => (of.answer_link())
+                .and_then(|link| txn.kept(holder).value(link)?.color())
+                .is_none_or(|color| output.makes(color)),
         };
         // Every other recipient is the player who taps their own source.
         if !named
@@ -841,7 +839,7 @@ fn triggered_bound(
         let types: Vec<_> = (WUBRG.into_iter().chain([Color::C]))
             .filter(|&color| output.makes(color))
             .collect();
-        let production = production.bind_color(chosen);
+        let production = production.bind_color(|link| txn.kept(holder).value(link).cloned());
         sum.add(production_bound(
             txn,
             player,
@@ -906,7 +904,7 @@ fn output_bound(
     };
     let colors = match &output.colors {
         ManaColors::Listed { colors } => colors.clone(),
-        ManaColors::SourceChosen {} => WUBRG.to_vec(),
+        ManaColors::Chosen { .. } => WUBRG.to_vec(),
         ManaColors::Produced {} => produced.to_vec(),
         ManaColors::CouldProduce { .. } if board.lands_read_pt => {
             WUBRG.into_iter().chain([Color::C]).collect()

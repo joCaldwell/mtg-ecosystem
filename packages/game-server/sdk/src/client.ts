@@ -1,10 +1,10 @@
 import type {
   AutopilotRequest, AutopilotResult, CommandEnvelope, CommandExecution,
-  DraftCheckRequest, DraftCheckResponse, Observation, PaymentAdviceRequest,
+  CardNamesRequest, CardNamesResponse, DraftCheckRequest, DraftCheckResponse, Observation, PaymentAdviceRequest,
   PaymentAdviceResponse, PublicManifest, SeatResume, StreamPage, SubmissionResult,
 } from '../generated/protocol-types.js';
 import type { SeatBootstrap } from '../generated/bootstrap.js';
-import { autopilotRequest, autopilotResult, command, commandIdentifier, counter, execution, manifest, stream, submission, resume, bootstrap, draftCheckRequest, draftCheckResponse, paymentAdviceRequest, paymentAdviceResponse, ProtocolError } from './validation.ts';
+import { autopilotRequest, autopilotResult, cardNamesRequest, cardNamesResponse, command, commandIdentifier, counter, execution, manifest, stream, submission, resume, bootstrap, draftCheckRequest, draftCheckResponse, paymentAdviceRequest, paymentAdviceResponse, ProtocolError } from './validation.ts';
 import { strictJSON } from './strict-json.ts';
 import { requestJSON } from './transport.ts';
 import { resolvePage, type ResolvedEntry } from './views.ts';
@@ -24,7 +24,7 @@ export type {
   CommandExecution, CommandExecutionStatus,
   PublicManifest, Decklist, DeckEntry,
   SeatResume, ResumeState,
-  DraftCheckRequest, DraftCheckResponse,
+  CardNamesRequest, CardNamesResponse, DraftCheckRequest, DraftCheckResponse,
   PaymentAdviceRequest, PaymentAdviceResponse, PaymentActivation,
   AutopilotRequest, PassStops,
   AutopilotResult, PilotNamed, PilotPass, PilotStatus, PilotWhy, StopWhy, Verdict,
@@ -160,6 +160,12 @@ export class GameClient {
    * decision, and core's judgement of the `staged` plan. */
   paymentAdvice(request: PaymentAdviceRequest, options: { signal?: AbortSignal } = {}): Promise<PaymentAdviceResponse> {
     return this.#decisionRead('get_payment_advice', request, 16_384, paymentAdviceRequest, paymentAdviceResponse, options.signal);
+  }
+  /** Card names a player may choose (CR 201.4) that hold `text`, from the
+   * host's table of all cards; it says nothing about this match. */
+  async cardNames(request: CardNamesRequest, options: { signal?: AbortSignal } = {}): Promise<CardNamesResponse> {
+    const body = JSON.stringify(cardNamesRequest(request));
+    return cardNamesResponse(await this.#request('find_card_names', body, options.signal));
   }
   /** Replace the seat's priority stops the host passes with, and start
    * auto-pay of the named payment decision (game-server/src/autopilot.rs). */

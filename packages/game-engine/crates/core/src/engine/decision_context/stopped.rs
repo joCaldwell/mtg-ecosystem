@@ -11,10 +11,13 @@ use mtg_contracts::{ActivatedAbility, CardFace, CastZone, Characteristics, Funct
 use mtg_view::StoppedCasts;
 
 /// A card the viewer could cast from where it is, and each spell it could be cast as.
-struct Held {
+struct Held<'a> {
     handle: ObjectHandle,
-    ways: Vec<Characteristics>,
+    ways: Vec<Way<'a>>,
 }
+
+/// CR 601.3e: the names and values of a spell a card could be cast as.
+type Way<'a> = (Vec<&'a str>, Characteristics);
 
 /// CR 101.2, 205.4e, 601.3, 602.5, 702.61a: one row for each rule that forbids
 /// `viewer` to cast a card they hold or could cast from where it is, or to
@@ -60,7 +63,9 @@ pub(super) fn rows(
         }
         rows.push(made_by(
             source(txn, viewer, effect),
-            stopped(&held, |spell| txn.forbids_cast(viewer, action, spell))?,
+            stopped(&held, |(names, spell)| {
+                txn.forbids_cast(viewer, action, names, spell)
+            })?,
             abilities,
         ));
     }
@@ -92,7 +97,7 @@ pub(super) fn rows(
         });
     }
     rows.push(StoppedCasts {
-        cards: stopped(&held, |spell| txn.lacks_legend(viewer, spell))?,
+        cards: stopped(&held, |(_, spell)| txn.lacks_legend(viewer, spell))?,
         abilities: vec![],
         permanents: false,
         by: None,
@@ -181,13 +186,13 @@ fn mana_sources(
 
 /// The cards `forbids` leaves no way to cast.
 fn stopped(
-    held: &[Held],
-    forbids: impl Fn(&Characteristics) -> Result<bool, String>,
+    held: &[Held<'_>],
+    forbids: impl Fn(&Way<'_>) -> Result<bool, String>,
 ) -> Result<Vec<ObjectHandle>, String> {
     let mut cards = vec![];
     'cards: for card in held {
-        for spell in &card.ways {
-            if !forbids(spell)? {
+        for way in &card.ways {
+            if !forbids(way)? {
                 continue 'cards;
             }
         }
@@ -224,11 +229,11 @@ fn source(txn: &RulesTxn, viewer: PlayerId, effect: &EffectKey) -> Option<Decisi
 /// The viewer's own nonland cards in hand and command zone, and the cards a
 /// permission or their own text lets them cast from another zone, that
 /// `decision` doesn't offer to cast, in handle order.
-fn held(
-    txn: &RulesTxn,
+fn held<'a>(
+    txn: &'a RulesTxn,
     viewer: PlayerId,
     decision: &Decision<Viewer>,
-) -> Result<Vec<Held>, String> {
+) -> Result<Vec<Held<'a>>, String> {
     let offered = |handle: &ObjectHandle| {
         decision.candidates.iter().any(|candidate| {
             matches!(candidate, Candidate::Action {
@@ -264,7 +269,7 @@ fn held(
 }
 
 /// CR 601.3e, 708.4: the values of each spell `id` could be cast as.
-fn ways(txn: &RulesTxn, player: PlayerId, id: ObjectId) -> Result<Vec<Characteristics>, String> {
+fn ways<'a>(txn: &'a RulesTxn, player: PlayerId, id: ObjectId) -> Result<Vec<Way<'a>>, String> {
     let object = txn.current(id)?;
     let root = txn.card_definition(id.card)?;
     let faces = (root.faces().map(|face| (face, false)))
@@ -299,7 +304,8 @@ fn ways(txn: &RulesTxn, player: PlayerId, id: ObjectId) -> Result<Vec<Characteri
             continue;
         }
         let values = casting::proposal_values(txn, object, face, face_down, player, printed)?;
-        ways.push(values.into_owned());
+        let names = casting::proposed_names(txn, object, face, face_down)?;
+        ways.push((names, values.into_owned()));
     }
     Ok(ways)
 }

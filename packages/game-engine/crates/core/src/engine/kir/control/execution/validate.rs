@@ -6,8 +6,10 @@ use mtg_contracts::kir::{
     Amount, ChoiceBy, ChoiceDomain, Domain, Node, PlayerExpr, Pred, SetExpr, Verb,
 };
 
-use super::super::{AskKind, Frame, FrameLink, REPEAT_LIMIT, Stage, StepProgress, Task, in_turn};
-use super::choose::{capped, current_pick, inspected_pick, vote_order};
+use super::super::{
+    AskKind, Frame, FrameLink, REPEAT_LIMIT, Stage, StepProgress, Task, choosing, in_turn,
+};
+use super::choose::{capped, current_pick, inspected_pick};
 use crate::engine::{ActionBinding, ObjectId, PlayerId, Quantity, RulesTxn, Zone};
 
 impl RulesTxn {
@@ -42,41 +44,6 @@ fn validate_finish_action(
         || !txn.state.rules.original_seating.contains(&binding.participant.controller)
     {
         return Err("invalid suspended action".into());
-    }
-    Ok(())
-}
-
-fn validate_vote_stage(
-    txn: &RulesTxn,
-    task: &Task,
-    starting: &PlayerExpr,
-    words: &[String],
-    remaining: &[PlayerId],
-    record: u64,
-) -> Result<(), String> {
-    let [starting] = txn.control_players(task, starting)?[..] else {
-        return Err("a vote starts with one player".into());
-    };
-    let cast = txn.own_ballots(record, words)?;
-    if vote_order(starting).any(|seat| {
-        txn.is_live(seat)
-            && !remaining.contains(&seat)
-            && cast.iter().all(|ballot| ballot.voter != seat)
-    }) {
-        return Err("a live seat is missing from its vote".into());
-    }
-    let mut ordered = cast
-        .iter()
-        .map(|ballot| ballot.voter)
-        .chain(remaining.iter().copied());
-    let mut next = ordered.next();
-    for seat in vote_order(starting) {
-        if next == Some(seat) {
-            next = ordered.next();
-        }
-    }
-    if remaining.is_empty() || next.is_some() {
-        return Err("invalid vote progress".into());
     }
     Ok(())
 }
@@ -126,6 +93,20 @@ fn validate_optional_draws_stage(
     Ok(())
 }
 
+/// CR 800.4g: the saved chooser is the one the node names, or stands in for
+/// them once they have left.
+fn chosen_by(
+    txn: &RulesTxn,
+    task: &Task,
+    named: &PlayerExpr,
+    chooser: PlayerId,
+) -> Result<(), String> {
+    match txn.control_players(task, named)?[..] {
+        [named] if choosing::chooses_for(txn, chooser, named) => Ok(()),
+        _ => Err("kernel choice differs from its chooser".into()),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn validate_pick_stage(
     txn: &RulesTxn,
@@ -147,9 +128,7 @@ fn validate_pick_stage(
             Err("kernel attachment pick differs from its legal pairs".into())
         };
     }
-    if txn.control_players(task, named)? != [chooser] {
-        return Err("kernel choice differs from its chooser".into());
-    }
+    chosen_by(txn, task, named, chooser)?;
     // CR 800.4a: a departure can change eligibility in either
     // direction. The saved bounds describe the original offer.
     let bound = |amount: &Amount| -> Result<usize, String> {
@@ -180,9 +159,7 @@ fn validate_pick_inspected_stage(
     admitted_minimum: &Amount,
     admitted_maximum: &Amount,
 ) -> Result<(), String> {
-    if txn.control_players(task, named)? != [chooser] {
-        return Err("kernel choice differs from its chooser".into());
-    }
+    chosen_by(txn, task, named, chooser)?;
     if !txn.is_live(chooser) {
         return Ok(());
     }
@@ -196,31 +173,12 @@ fn validate_pick_inspected_stage(
             .any(|object| txn.current(*object).is_ok() && !pool.contains(object))
         || txn.control_objects(task, from)? != txn.inspected_offer(eligible)
         || bound(txn.control_amount(task, admitted_minimum)?) != minimum
-        || bound(txn.control_amount(task, admitted_maximum)?) != maximum
+        // Any number of them is as many as there were when it was asked.
+        || !(node.separates() && maximum == eligible.len())
+            && bound(txn.control_amount(task, admitted_maximum)?) != maximum
         || minimum > maximum
     {
         return Err("invalid inspected choice".into());
-    }
-    Ok(())
-}
-
-fn validate_pick_players_stage(
-    txn: &RulesTxn,
-    task: &Task,
-    chooser: PlayerId,
-    candidates: &[PlayerId],
-    named: &PlayerExpr,
-    players: &PlayerExpr,
-) -> Result<(), String> {
-    if txn.control_players(task, named)? != [chooser] {
-        return Err("kernel choice differs from its chooser".into());
-    }
-    let permitted = txn.control_players(task, players)?;
-    if candidates
-        .iter()
-        .any(|player| txn.is_live(*player) && !permitted.contains(player))
-    {
-        return Err("kernel choice includes an unrelated player".into());
     }
     Ok(())
 }
@@ -234,6 +192,7 @@ fn validate_ask_stage(
     match (ask, node) {
         (AskKind::Divide { .. }, node) => txn.validate_division(task, node),
         (AskKind::Mana { .. }, node) => txn.validate_mana(task, node),
+        (AskKind::Choosing { .. }, node) => choosing::validate(txn, task, node),
         // The saved chooser is the one the admitted node names.
         (
             AskKind::Optional { chooser },
@@ -250,34 +209,6 @@ fn validate_ask_stage(
             }
             Ok(())
         }
-        (
-            AskKind::Value { chooser },
-            Node::Choose {
-                chooser: ChoiceBy::Decision { player: named },
-                domain: ChoiceDomain::Value { .. } | ChoiceDomain::Instructions { .. },
-                ..
-            },
-        ) if txn.control_players(task, named)? == [*chooser] => Ok(()),
-        (
-            AskKind::Each { .. },
-            node @ Node::Choose {
-                chooser: ChoiceBy::Each { .. },
-                ..
-            },
-        ) => txn.validate_each_stage(task, node),
-        // CR 701.38a: the vote is this resolution's own record between the
-        // node's words; the ballots cast and the voters left are a
-        // subsequence of the seats in turn order from the starting player,
-        // and every player still in the game is among them, so each votes.
-        // A ballot cast before its voter left stays (CR 800.4a).
-        (
-            AskKind::Vote { remaining, record },
-            Node::Choose {
-                chooser: ChoiceBy::Vote { starting },
-                domain: ChoiceDomain::Words { words },
-                ..
-            },
-        ) => validate_vote_stage(txn, task, starting, words, remaining, *record),
         (
             AskKind::OptionalDraws { remaining, choices },
             Node::Optional {
@@ -299,7 +230,7 @@ fn validate_ask_stage(
                 ..
             },
             Node::Choose {
-                chooser: ChoiceBy::Decision { player: named },
+                chooser: ChoiceBy::Decision { player: named, .. },
                 domain:
                     ChoiceDomain::Objects {
                         set: from,
@@ -337,7 +268,7 @@ fn validate_ask_stage(
                 maximum,
             },
             Node::Choose {
-                chooser: ChoiceBy::Decision { player: named },
+                chooser: ChoiceBy::Decision { player: named, .. },
                 domain:
                     ChoiceDomain::Objects {
                         set:
@@ -366,27 +297,6 @@ fn validate_ask_stage(
             admitted_minimum,
             admitted_maximum,
         ),
-        // CR 608.2d, 800.4a: the saved candidates are the admitted
-        // domain's players, less any who have since left the game.
-        (
-            AskKind::PickPlayers {
-                chooser,
-                candidates,
-                minimum,
-                maximum,
-            },
-            Node::Choose {
-                chooser: ChoiceBy::Decision { player: named },
-                domain: ChoiceDomain::Players { players, .. },
-                ..
-            },
-        ) if minimum <= maximum
-            && *maximum <= candidates.len()
-            && !candidates.is_empty()
-            && candidates.iter().collect::<BTreeSet<_>>().len() == candidates.len() =>
-        {
-            validate_pick_players_stage(txn, task, *chooser, candidates, named, players)
-        }
         _ => Err("invalid kernel suspension".into()),
     }
 }

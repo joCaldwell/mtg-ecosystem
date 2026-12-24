@@ -45,13 +45,9 @@ fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Pr
                 && !hand_choice(tree, path, effect)
                 && !object_choice::read_choice(tree, path)
                 && !opponent_choice(effect)
+                && !entry_choice(path, effect)
             {
                 return Err(match effect {
-                    // A secret choice is hidden until revealed; the public
-                    // choice never stands in for it.
-                    ast::Effect::ChooseObject(choice) if choice.secret.is_some() => {
-                        no("hidden-choice")
-                    }
                     ast::Effect::ChooseDirection(_) => no("seat-direction"),
                     _ => tag("effect"),
                 });
@@ -82,7 +78,6 @@ fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Pr
         N::Condition(condition) if !admitted_condition(condition) => {
             return Err(tag("condition"));
         }
-        N::Cost(ast::Cost::RevealChosenPlayer(_)) => return Err(no("hidden-choice")),
         N::Cost(cost) if !admitted_cost(cost) => return Err(tag("cost")),
         // CR 615.5: only a prevention's follow-up reads what it prevented.
         N::Amount(ast::Amount::PreventionEventQuantity(_))
@@ -123,9 +118,12 @@ fn instruction_position(tree: &Tree<'_>, path: &str) -> Proof<()> {
                     }))
         }
         "original" | "instead" => instruction(parent),
-        "options" => tree
-            .nodes(parent)
-            .any(|node| matches!(node, N::Effect(ast::Effect::Choice(_)))),
+        "options" => tree.nodes(parent).any(|node| {
+            matches!(
+                node,
+                N::Effect(ast::Effect::Choice(_) | ast::Effect::VillainousChoice(_))
+            )
+        }),
         _ => false,
     };
     if proved {
@@ -208,6 +206,11 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::CardType(_)
                 | E::Choice(_)
                 | E::Color(_)
+                | E::Number(_)
+                | E::Parity(_)
+                | E::CardName(_)
+                | E::Type(_)
+                | E::Variant20(_)
                 | E::CombatRule(_)
                 | E::PlayerCombatRule(_)
                 | E::CopyStackObject(_)
@@ -288,7 +291,11 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::LoseUnspentMana(_)
                 | E::SkipTime(_)
                 | E::Variant4(_)
+                | E::VillainousChoice(_)
+                | E::ChooseFriendOrFoe(_)
+                | ast::SecretChoice(_)
                 | E::Vote(_)
+                | E::Clash(_)
                 | E::Variant105(_)
                 | E::Variant111(_)
         ),
@@ -336,45 +343,44 @@ pub(super) fn opponent_choice(effect: &ast::Effect) -> bool {
             && matches!(choice.what.as_ref(), ast::AmountCounterCountOn::PlayerRef(who)
                 if matches!(**who, ast::PlayerRef::AnOpponent(_)))
             && choice.r#for.is_none()
-            && choice.secret.is_none()
             && choice.optional.is_none()
             && choice.per_permanent_type.is_none())
 }
 
-/// CR 700.3a: the paired moves read the preceding split, possibly via
-/// an explicit pile choice. Follow siblings only, including across sentences.
+/// CR 614.1c: "as this enters, choose a player"
+/// (`rules::statics::entry::as_enters`).
+fn entry_choice(path: &str, effect: &ast::Effect) -> bool {
+    path.starts_with("/effect/")
+        && matches!(effect, ast::Effect::ChooseObject(choice)
+            if matches!(choice.what.as_ref(), ast::AmountCounterCountOn::PlayerRef(_)))
+}
+
+/// CR 700.3a: the separation whose pile, or other pile, the mention at `path`
+/// names: the one before its instruction, in its sentence or an earlier one.
 pub(super) fn pile_operand(
     paths: &AbilityPaths<'_>,
     path: &str,
 ) -> Option<(String, StepResultRole)> {
-    let (group, role) = if let Some(group) = path.strip_suffix("/steps/0/what") {
-        (group, StepResultRole::Selection)
-    } else {
-        (
-            path.strip_suffix("/steps/1/what")?,
-            StepResultRole::Remainder,
-        )
+    let role = match paths.object(path)? {
+        ast::ObjectRef::Rest(_) => StepResultRole::Remainder,
+        _ => StepResultRole::Selection,
     };
-    if !matches!(paths.effect(group), Some(ast::Effect::Simultaneous(_)))
-        || !matches!(
-            paths.object(&format!("{group}/steps/0/what")),
-            Some(ast::ObjectRef::Variant(_))
-        )
-    {
-        return None;
-    }
-    let previous = |step: &str| {
-        previous_step(step).or_else(|| {
-            let prior = prior_sentence(step.strip_suffix("/steps/0")?)?;
+    let mut step = discourse::mode_step(path)?.to_owned();
+    loop {
+        step = previous_step(&step).or_else(|| {
+            let outer = step.strip_suffix("/steps/0")?;
+            // A step of several done together is preceded by what they are.
+            if paths.effect(outer).is_some() {
+                return Some(outer.to_owned());
+            }
+            let prior = prior_sentence(outer)?;
             let last = paths.sentence(&prior)?.steps.len().checked_sub(1)?;
             Some(format!("{prior}/steps/{last}"))
-        })
-    };
-    let mut split = previous(group)?;
-    if matches!(paths.effect(&split), Some(ast::Effect::ChoosePile(_))) {
-        split = previous(&split)?;
+        })?;
+        if matches!(paths.effect(&step), Some(ast::Effect::SeparatePiles(_))) {
+            return Some((step, role));
+        }
     }
-    matches!(paths.effect(&split), Some(ast::Effect::SeparatePiles(_))).then_some((split, role))
 }
 
 /// A reveal or look whose cards are one whole hand.
@@ -403,6 +409,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::CostModification(_)
             | S::EntersPrepared(_)
             | S::EntersTapped(_)
+            | S::EntersWithCounterChoice(_)
             | S::EntersWithCounters(_)
             | S::EntryChoice(_)
             | S::EntryCopy(_)
@@ -509,7 +516,9 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
 
 fn admitted_condition(condition: &ast::Condition) -> bool {
     use ast::Condition as C;
-    if super::super::turn_facts::paid_cost_read(condition).is_some() {
+    if super::super::turn_facts::paid_cost_read(condition).is_some()
+        || super::super::turn_facts::asks_tribute(condition)
+    {
         return true;
     }
     // CR 601.2c, 601.2f: "if it targets [an object]" reads the announcing
@@ -538,6 +547,7 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
             | C::RingBearerChoice(_)
             | C::StrictAttributeExtremum(_)
             | C::Designation(_)
+            | C::HasDamageDealt(_)
             | C::IsFilter(_)
             | C::Kicked(_)
             | C::LifeChange(_)
@@ -555,6 +565,7 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
             | C::Status(_)
             | C::TurnOf(_)
             | C::VoteResult(_)
+            | C::ClashResult(_)
             | C::Variant28(_)
             | C::WasAttacked(_)
             | C::WasCast(_)
@@ -582,6 +593,7 @@ fn admitted_cost(cost: &ast::Cost) -> bool {
             | C::PutCounters(_)
             | C::RemoveCounters(_)
             | C::Reveal(_)
+            | C::RevealChosenPlayer(_)
             | C::Sacrifice(_)
             | C::TapObjects(_)
             | C::TapSelf(_)
@@ -607,6 +619,7 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
             | A::CastCount(_)
             | A::CombatHistoryCount(_)
             | A::Chosen(_)
+            | A::ChosenNumber(_)
             | A::CommanderColorIdentityCount(_)
             | A::Count(_)
             | A::CounterCount(_)

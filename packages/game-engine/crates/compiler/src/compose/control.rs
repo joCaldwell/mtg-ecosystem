@@ -59,6 +59,7 @@ macro_rules! may_fields {
             E::Attach($effect) => $fields,
             E::Blight($effect) => $fields,
             E::CardType($effect) => $fields,
+            E::Clash($effect) => $fields,
             E::Choice($effect) => $fields,
             E::Connive($effect) => $fields,
             E::CopyCard($effect) => $fields,
@@ -97,6 +98,7 @@ macro_rules! may_fields {
     }};
 }
 
+mod accept;
 mod apply;
 mod condition;
 mod group_may;
@@ -124,7 +126,7 @@ use payments::{printed_x, reads_x};
 use peel::Repeat;
 use peel::pays_x;
 pub(crate) use peel::{announced_decider, may_decider, object_payment, reflexive_sacrifice};
-pub(super) use peel::{peel, peel_at, peel_branch, peel_triggered};
+pub(super) use peel::{peel, peel_at, peel_branch, peel_triggered, tests_chosen};
 
 fn reject<T>(detail: &str) -> Result<T, Failure> {
     Err(unsupported("compose.control", detail))
@@ -164,6 +166,13 @@ enum Kind<'e> {
         unless: bool,
         otherwise: bool,
     },
+    /// CR 608.2d: "unless [a player] has [it] deal N damage to them", or "if a
+    /// player does".
+    Accepts {
+        path: String,
+        condition: &'e ast::ConditionHasDamageDealt,
+        unless: bool,
+    },
     /// The step's original instructions precede its replacement's.
     Instead {
         path: String,
@@ -195,7 +204,10 @@ impl Peeled<'_> {
     pub(super) fn choices_only(&self) -> bool {
         self.repeat.is_none()
             && self.wraps.iter().all(|wrap| match wrap.kind {
-                Kind::Optional { .. } | Kind::Attempt { .. } | Kind::Asks { .. } => true,
+                Kind::Optional { .. }
+                | Kind::Attempt { .. }
+                | Kind::Asks { .. }
+                | Kind::Accepts { .. } => true,
                 Kind::Condition { condition, .. } => decision_read(condition).is_some(),
                 Kind::Instead { .. } | Kind::Branch => false,
             })

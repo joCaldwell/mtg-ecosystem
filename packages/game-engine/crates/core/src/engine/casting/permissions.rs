@@ -3,9 +3,9 @@
 use super::{ExilePermission, GrantRoute, PlayPermissionId, SpellAnnouncement};
 use crate::engine::{
     CardFace, CardId, CardKind, CastKeyword, CastZone, Definition, ExileDesignation, FaceLayout,
-    FunctioningZone, LockedTerm, Object, ObjectId, PlayerId, ResolvedEffect, ResolvedEffectKind,
-    RulesTxn, StackInstance, StaticEffect, Zone, attachments, cast_uses, effects, proposals,
-    tokens,
+    FunctioningZone, Kept, LockedTerm, Object, ObjectId, PlayerId, ResolvedEffect,
+    ResolvedEffectKind, RulesTxn, StackInstance, StaticEffect, Zone, attachments, cast_uses,
+    effects, proposals, tokens,
 };
 use mtg_contracts::kir::{
     PermissionRider, PlayAction, PlayHolder, PlayPrice, PlayZone, Pred, Scope, SetExpr, StaticRule,
@@ -131,10 +131,7 @@ pub(super) fn play_permission_matches(
         })
     };
     let rule_admits = |filter: &Pred| {
-        let PlayPermissionId::Static {
-            source, selection, ..
-        } = &permission.id
-        else {
+        let PlayPermissionId::Static { source, kept, .. } = &permission.id else {
             return Ok(false);
         };
         let object = Object {
@@ -148,7 +145,7 @@ pub(super) fn play_permission_matches(
             txn.spell_values(&object, player, definition, base.into_owned())?;
         txn.static_predicate(
             filter,
-            effects::Holder::permission(player, *source, selection.clone()),
+            effects::Holder::permission(player, *source, Kept::all(kept)),
             &effects::Facts::draft(
                 &spell,
                 &characteristics,
@@ -356,7 +353,7 @@ pub(super) fn play_permissions(
             source: source.id,
             key,
             ability,
-            selection: source.entry_selection.clone(),
+            kept: txn.kept(source).rows(),
         };
         if let Some(permission) = RulesTxn::static_play_permission(&id, rule)
             && txn.rule_holds(source, condition.as_ref())?
@@ -730,13 +727,11 @@ pub(super) fn valid_stack_play_permission(
             .iter()
             .find(|effect| effect.id == id && may_play(txn, effect, entry.controller, source.card))
             .and_then(RulesTxn::resolved_permission),
-        PlayPermissionId::Static {
-            source, selection, ..
-        } => {
+        PlayPermissionId::Static { source, kept, .. } => {
             // CR 601.2e-g: check the choice against the same incarnation
             // while it remains. A top-card grant survives its source leaving.
             let grantor = txn.current(*source).ok();
-            if grantor.is_some_and(|object| object.entry_selection != *selection) {
+            if grantor.is_some_and(|object| txn.kept(object).rows() != *kept) {
                 return Ok(false);
             }
             static_permission_rule(txn, &id)

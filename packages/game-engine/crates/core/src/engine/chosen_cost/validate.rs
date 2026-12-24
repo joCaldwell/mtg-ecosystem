@@ -239,7 +239,9 @@ fn zone_holds(zone: CostCardZone, at: Zone) -> bool {
 /// rest of the filter is checked against its last facts. The color it shared
 /// with the spell (CR 702.78a) was the spell's as it was paid.
 fn paid_filter(filter: &Pred, object: &PaidObject) -> Result<Pred, String> {
+    // CR 607.2d: the source, which it was read from, may have been the payment.
     let (combat, rest): (Vec<_>, Vec<_>) = filter
+        .without_answers()
         .0
         .iter()
         .filter(|atom| !atom.shares_source_color())

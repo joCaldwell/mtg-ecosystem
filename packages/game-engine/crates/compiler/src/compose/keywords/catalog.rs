@@ -15,7 +15,7 @@ pub(in crate::compose) fn unproved_form(keyword: &ast::KeywordInstance) -> Optio
         .is_some_and(|cost| cost.iter().any(|part| !matches!(part, ast::Cost::Mana(_))));
     match keyword.keyword.as_str() {
         "protection" => keyword.from.as_deref().and_then(|from| {
-            protection(from)
+            protection(from, true)
                 .err()
                 .map(|why| format!("keyword:protection:{why}"))
         }),

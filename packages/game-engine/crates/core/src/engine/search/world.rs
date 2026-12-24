@@ -442,7 +442,7 @@ impl SampleBuildWork {
             self.game.rules_mut().objects.insert(
                 object.card,
                 Object {
-                    entry_selection: history.entry_selection,
+                    choices: history.choices,
                     exiled_face_down: None,
                     phased_out: None,
                     attached_to,

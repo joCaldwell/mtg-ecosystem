@@ -7,10 +7,10 @@ use mtg_contracts::kir::{
 };
 
 use super::super::super::{
-    Binding, REPEAT_LIMIT, Shown, Stage, Task, attach, bound_player, in_turn,
+    Binding, ChoiceAnswer, Picked, REPEAT_LIMIT, Shown, Stage, Task, attach, bound_player, in_turn,
 };
 use super::super::random_choice;
-use crate::engine::{Quantity, RulesTxn, resolution_triggers};
+use crate::engine::{PlayerId, Quantity, RulesTxn, resolution_triggers, votes};
 
 impl RulesTxn {
     #[inline]
@@ -124,7 +124,7 @@ fn validate_distributed_address(
             {
                 // CR 608.2d, 800.4a: the selected set is the only outer binding.
                 let offered = txn.control_players(task, players)?;
-                if let Some(Binding::Players(chosen)) = task.bindings.get(var)
+                if let Some(chosen) = task.players(*var)
                     && task.bindings.len() == 1
                     && chosen.iter().collect::<BTreeSet<_>>().len() == chosen.len()
                     && chosen.iter().all(|p| {
@@ -207,24 +207,44 @@ fn validate_choose_binding(
         // of its words.
         Node::Choose {
             var,
+            chooser: kir::ChoiceBy::Each { vote: false, .. },
+            domain: domain @ ChoiceDomain::Words { .. },
+            ..
+        } => {
+            let Some(Binding::Answers {
+                answers,
+                vote: None,
+            }) = task.bindings.get(var)
+            else {
+                return Err("invalid chosen word binding".into());
+            };
+            if !answers
+                .iter()
+                .all(|answer| crate::engine::kir::control::choosing::fits(answer, domain))
+            {
+                return Err("invalid chosen word binding".into());
+            }
+            scope.insert(*var, kir::RefKind::Word);
+        }
+        Node::Choose {
+            var,
             domain: ChoiceDomain::Words { words },
             ..
         } => {
-            let Some(Binding::Ballots { record, ballots }) = task.bindings.get(var) else {
+            let Some(Binding::Answers {
+                answers,
+                vote: Some(record),
+            }) = task.bindings.get(var)
+            else {
                 return Err("invalid vote binding".into());
             };
-            let cast = txn.own_ballots(*record, words)?;
             if !vote_records.insert(*record) {
                 return Err("two votes bind one record".into());
             }
-            if cast.len() != ballots.len()
-                || cast.iter().zip(ballots).any(|(ballot, (voter, choice))| {
-                    (ballot.voter, ballot.choice) != (*voter, *choice)
-                })
-            {
+            if txn.own_ballots(*record, Some(words))? != answers {
                 return Err("vote binding differs from its record".into());
             }
-            scope.insert(*var, kir::RefKind::Votes);
+            scope.insert(*var, kir::RefKind::Votes { words: words.len() });
         }
         Node::Choose {
             var,
@@ -232,23 +252,18 @@ fn validate_choose_binding(
             ..
         } => {
             // CR 608.2d: a restored value is one the choice offers.
-            if let Some(Binding::Value(value)) = task.bindings.get(var)
-                && !value.within(kind)
+            if !(task.values(*var))
+                .is_some_and(|values| values.iter().all(|value| value.within(kind)))
             {
                 return Err("invalid chosen value binding".into());
             }
-            let bound = if matches!(kind, kir::ValueDomain::CounterKind) {
-                if !matches!(task.bindings.get(var), Some(Binding::Value(kir::ChosenValue::CounterKind { counter })) if prefix.movable_kinds(txn)?.contains(counter))
-                {
-                    return Err("invalid counter selection".into());
-                }
-                kir::RefKind::CounterKind
-            } else if matches!(kind, kir::ValueDomain::Colors { .. }) {
-                kir::RefKind::ChosenColors
-            } else {
-                kir::RefKind::ChosenValue
-            };
-            scope.insert(*var, bound);
+            if matches!(kind, kir::ValueDomain::CounterKind)
+                && !matches!(task.value(*var), Some(kir::PickedValue::CounterKind { counter }) if prefix.movable_kinds(txn)?.contains(counter))
+            {
+                return Err("invalid counter selection".into());
+            }
+            let kind = kind.kind().ok_or("invalid chosen value binding")?;
+            scope.insert(*var, kir::RefKind::Value(kind));
         }
         node @ Node::Choose {
             var,
@@ -261,26 +276,40 @@ fn validate_choose_binding(
             // CR 608.2d: a bound attachment or host came from the
             // legal pairs, even after the question was answered.
             if node.attachment_operands().is_some() {
-                let Some(Binding::Objects(chosen)) = task.bindings.get(var) else {
-                    return Err("missing attachment binding".into());
-                };
-                if !matches!(chosen.as_slice(), [id] if attach::pick(txn, prefix, node)?
+                let chosen = task.objects(*var).ok_or("missing attachment binding")?;
+                if !matches!(&chosen[..], [id] if attach::pick(txn, prefix, node)?
                     .is_some_and(|(_, candidates)| candidates.contains(id)))
                 {
                     return Err("invalid attachment binding".into());
                 }
             }
+            // CR 701.38a: a finished vote binds its own record's leaders.
+            if matches!(chooser, kir::ChoiceBy::Each { vote: true, .. }) {
+                let Some(Binding::Answers {
+                    answers,
+                    vote: Some(record),
+                }) = task.bindings.get(var)
+                else {
+                    return Err("invalid vote binding".into());
+                };
+                if !vote_records.insert(*record)
+                    || votes::leading(txn.own_ballots(*record, None)?) != *answers
+                {
+                    return Err("vote binding differs from its record".into());
+                }
+            }
             // CR 608.2d: a random pick takes at most its fixed count.
             if matches!(chooser, kir::ChoiceBy::Random { .. })
-                && !matches!(task.bindings.get(var), Some(Binding::Objects(objects))
+                && !matches!(task.objects(*var), Some(objects)
                     if maximum.as_fixed().is_some_and(|count| Quantity::from(objects.len() as i64) <= *count))
             {
                 return Err("invalid random pick binding".into());
             }
-            // CR 700.3a,c: the saved subset must be drawn entirely
+            // CR 700.3a,c: the saved pile must be drawn entirely
             // from the public reveal, including after a move has begun.
-            if let Some((pool, subset)) = node.pile_partition()
-                && !matches!((task.bindings.get(&pool), task.bindings.get(&subset)),
+            if node.separated().is_some()
+                && let SetExpr::Revealed { var: pool, .. } = from
+                && !matches!((task.bindings.get(pool), task.bindings.get(var)),
                     (Some(Binding::Inspected { cards, shown_to: Shown::All }),
                      Some(Binding::Inspected { cards: chosen, shown_to: Shown::All }))
                     if chosen.iter().all(|id| cards.contains(id)))
@@ -294,13 +323,24 @@ fn validate_choose_binding(
             };
             scope.insert(*var, kind);
         }
+        Node::Choose {
+            var,
+            domain: ChoiceDomain::Pile { set, .. },
+            ..
+        } => {
+            let kind = match set {
+                SetExpr::Revealed { .. } => kir::RefKind::Inspected,
+                _ => kir::RefKind::Pool,
+            };
+            scope.insert(*var, kind);
+        }
         // CR 101.4: the kept set of a per-type choice for each player.
         Node::Choose {
             var,
             domain: ChoiceDomain::PerType { .. },
             ..
         } => {
-            if !matches!(task.bindings.get(var), Some(Binding::Objects(_))) {
+            if task.objects(*var).is_none() {
                 return Err("missing kept set binding".into());
             }
             scope.insert(*var, kir::RefKind::Pool);
@@ -436,6 +476,29 @@ fn validate_ancestor_binding(
     Ok(())
 }
 
+/// CR 608.2d: the record of a finished choice holds one answer for each
+/// player asked, all of the kind its readers read.
+fn valid_answers(txn: &RulesTxn, answers: &[ChoiceAnswer], kind: kir::RefKind) -> bool {
+    use kir::RefKind;
+    let seated = |player: &PlayerId| txn.state.rules.original_seating.contains(player);
+    let members: BTreeSet<_> = answers.iter().map(|answer| answer.for_).collect();
+    members.len() == answers.len()
+        && answers.iter().all(|answer| {
+            seated(&answer.for_)
+                && answer.by.as_ref().is_none_or(seated)
+                && answer.picked.is_canonical()
+                && match (&answer.picked, kind) {
+                    (Picked::Things(objects), RefKind::Object) => objects.len() == 1,
+                    (Picked::Things(_) | Picked::Nothing, RefKind::Pool) => true,
+                    (Picked::Players(players), RefKind::Players) => players.iter().all(seated),
+                    (Picked::Nothing, RefKind::Players)
+                    | (Picked::Option(_), RefKind::Votes { .. }) => true,
+                    (Picked::Value(value), _) => value.kind() == kind,
+                    _ => false,
+                }
+        })
+}
+
 fn validate_scope_values(
     txn: &RulesTxn,
     task: &Task,
@@ -462,19 +525,10 @@ fn validate_scope_values(
                 kind == kir::RefKind::Inspected
                     && objects.iter().collect::<BTreeSet<_>>().len() == objects.len()
             }
-            Some(Binding::Value(value)) => {
-                kind == if matches!(value, kir::ChosenValue::CounterKind { .. }) {
-                    kir::RefKind::CounterKind
-                } else if matches!(value, kir::ChosenValue::Colors { .. }) {
-                    kir::RefKind::ChosenColors
-                } else {
-                    kir::RefKind::ChosenValue
-                }
-            }
+            Some(Binding::Answers { answers, .. }) => valid_answers(txn, answers, kind),
             Some(Binding::Coin(_) | Binding::Die { .. } | Binding::Number(_)) => {
                 kind == kir::RefKind::Number
             }
-            Some(Binding::Ballots { .. }) => kind == kir::RefKind::Votes,
             // CR 608.2d: distinct members, each given at least one.
             Some(Binding::Shares(shares)) => {
                 kind == kir::RefKind::Pool

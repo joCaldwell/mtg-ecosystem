@@ -348,8 +348,7 @@ pub(crate) fn read_card(row: &VerifiedRow) -> Result<CardSource, Failure> {
             faces.into()
         }
     };
-    // CR 715.1a, 715.3b: additional types are independent of chapters.
-    // Read ahead needs a separate entry choice.
+    // CR 715.1a: additional types are independent of chapters.
     for face in &printed {
         let (_, subtypes) = face.type_line.split_once(" — ").unwrap_or(("", ""));
         if !subtypes.split_whitespace().any(|s| s == "Saga") {
@@ -360,12 +359,6 @@ pub(crate) fn read_card(row: &VerifiedRow) -> Result<CardSource, Failure> {
             FaceLayout::Single | FaceLayout::Transforming | FaceLayout::ModalDoubleFaced
         ) {
             return Err(unsupported("source.layout", "layout:multiface_saga"));
-        }
-        if face.oracle_text.lines().any(|line| {
-            line.eq_ignore_ascii_case("Read ahead")
-                || line.to_ascii_lowercase().starts_with("read ahead (")
-        }) {
-            return Err(unsupported("source.keywords", "keyword:read_ahead"));
         }
     }
     if !parsed {

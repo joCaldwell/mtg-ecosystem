@@ -96,7 +96,7 @@ fn look_tops(
             continue;
         };
         for &owner in &players {
-            if txn.static_player(player, source.controller, owner) {
+            if txn.static_player(player, txn.seats(source), owner) {
                 let visible = owners.entry(owner).or_insert(audience);
                 if audience == LookAudience::AllPlayers {
                     *visible = audience;

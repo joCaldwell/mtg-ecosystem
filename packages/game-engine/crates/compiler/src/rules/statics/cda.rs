@@ -61,20 +61,17 @@ pub(crate) fn defined_characteristic(
                     subtypes: kir::SubtypesValue::list(kir::nonbasic_land_types()),
                 })
             }
-            change => match type_changes::of_chosen_type(change) {
-                Some(change) => Ok(change),
-                None => type_changes::lower(change, &|_| gap(reason), &mut |_| None).and_then(
-                    |changes| match changes.as_slice() {
-                        [
-                            one @ Change::Subtypes {
-                                op: kir::ChangeOp::Add,
-                                ..
-                            },
-                        ] => Ok(one.clone()),
-                        _ => Err(gap(reason)),
-                    },
-                ),
-            },
+            change => type_changes::lower(change, &|_| gap(reason), true, &mut |_| None).and_then(
+                |changes| match changes.as_slice() {
+                    [
+                        one @ Change::Subtypes {
+                            op: kir::ChangeOp::Add,
+                            ..
+                        },
+                    ] => Ok(one.clone()),
+                    _ => Err(gap(reason)),
+                },
+            ),
         },
         _ => Err(gap(reason)),
     })
@@ -314,6 +311,8 @@ fn cda_set(filter: &ast::ObjectFilter) -> Result<SetExpr, Failure> {
                     PlayerExpr::opponents_of(PlayerExpr::static_controller())
                 }
                 Some(Owner::AllPlayers | Owner::EachPlayer | Owner::Any) => PlayerExpr::EachPlayer,
+                Some(Owner::PlayerRef(who)) => crate::operands::chosen_player(who, true)
+                    .ok_or_else(|| gap("cda-pt:zone-owner"))?,
                 _ => return Err(gap("cda-pt:zone-owner")),
             };
             match zone {

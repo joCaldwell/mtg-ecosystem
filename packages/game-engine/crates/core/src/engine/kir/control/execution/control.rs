@@ -2,7 +2,7 @@
 
 use mtg_contracts::kir::{
     Amount, ChoiceDomain, Domain, InspectSource, InspectVisibility, KeywordAction, Node,
-    PlayerExpr, Pred, SetExpr, ValueDomain, Verb, ZoneExpr,
+    PlayerExpr, SetExpr, ValueDomain, Verb, ZoneExpr,
 };
 
 use super::super::{
@@ -48,6 +48,11 @@ pub(super) fn step_action_completion(
         && !txn.is_live(player)
     {
         return txn.return_kernel(task.resume);
+    }
+    if let Stage::FinishPlayerAction { player, .. } = task.stage
+        && txn.node_at(&task)?.0.done_by().is_some()
+    {
+        super::super::evaluated::record_players(txn, &task, vec![player])?;
     }
     let completion = Box::new(task.completion(txn)?);
     let actual = txn.commit(
@@ -129,10 +134,7 @@ pub(super) fn step_chooser_answer(
         | Stage::Repeat { .. }
         | Stage::Order { .. }
         | Stage::Complete { .. }
-        | Stage::Ask(AskKind::Value { .. })
-        | Stage::Ask(AskKind::Vote { .. })
-        | Stage::Ask(AskKind::Each { .. })
-        | Stage::Ask(AskKind::PickPlayers { .. })
+        | Stage::Ask(AskKind::Choosing { .. })
         | Stage::Ask(AskKind::Divide { .. })
         | Stage::Ask(AskKind::Mana { .. })
         | Stage::Ask(AskKind::PickInspected { .. }) => {
@@ -156,7 +158,10 @@ pub(super) fn step_perform_node(
                 chosen: None,
             },
         )
-    } else if action == KeywordAction::ManifestDread {
+    } else if matches!(
+        action,
+        KeywordAction::ManifestDread | KeywordAction::WinClash
+    ) {
         // CR 608.2b: a target with no controller to act leaves
         // nothing to perform.
         return txn.return_kernel(task.resume);
@@ -175,6 +180,12 @@ pub(super) fn step_perform_node(
     // CR 701.54a: The Ring comes before the choice of its bearer.
     if action == KeywordAction::Tempt {
         txn.grant_ring(player)?;
+    }
+    // CR 701.30d: a win has no steps of its own.
+    if action == KeywordAction::WinClash {
+        task.stage = finish;
+        txn.install_kernel(task);
+        return Ok(());
     }
     let mut body = task.child(0).with_player(actor, player)?;
     task.stage = finish;
@@ -423,7 +434,7 @@ pub(in crate::engine::kir::control) fn offered_without_private_read(node: &Node)
         } => true,
         Node::Seq(steps)
         | Node::Choose {
-            domain: ChoiceDomain::Instructions { options: steps },
+            domain: ChoiceDomain::Instructions { options: steps, .. },
             ..
         } => steps.iter().any(offered_without_private_read),
         Node::Inspect {
@@ -507,9 +518,7 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
         node if node.proliferate_choice() => true,
         // CR 700.3, 701.20a: before the reveal only existence matters,
         // never a hidden characteristic. Afterwards read the public set.
-        node if let Some(pool) = node.pile_source() => !txn
-            .revealed_objects(task, pool, &Pred::default(), None)?
-            .is_empty(),
+        node if let Some(set) = node.separated() => !txn.control_objects(task, set)?.is_empty(),
         Node::Inspect {
             viewer,
             source: source @ (InspectSource::LibraryTop { .. } | InspectSource::Hand { .. }),
@@ -545,6 +554,12 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
             body,
             ..
         } => txn.performable(task, body)?,
+        // CR 608.2d, 701.30b: with no opponent left there is no clash; the
+        // instructions after the choice are done with whoever is chosen.
+        Node::Choose {
+            domain: ChoiceDomain::Players { players, .. },
+            ..
+        } => !txn.control_players(task, players)?.is_empty(),
         // CR 608.2d: a value from a nonempty domain can always be chosen.
         Node::Choose {
             domain: ChoiceDomain::Value { .. },
@@ -555,9 +570,9 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
             ..
         } => txn.division_possible(task, node)?,
         Node::Choose {
-            domain: ChoiceDomain::Instructions { options },
+            domain: domain @ ChoiceDomain::Instructions { .. },
             ..
-        } => !txn.possible_options(task, options)?.is_empty(),
+        } => !txn.possible_options(task, domain)?.is_empty(),
         // CR 609.3: if accepted, do as much as possible on a match.
         node if offered_without_private_read(node) => true,
         // The checker admits optional bodies of the verbs above only

@@ -298,13 +298,9 @@ fn bind_mana_production(
     source: ObjectId,
     mut ability: ManaAbility,
 ) -> Result<ManaAbility, String> {
-    if ability.production.reads_source_chosen() {
-        let chosen = txn
-            .current(source)?
-            .entry_selection
-            .as_ref()
-            .and_then(EntrySelection::color);
-        ability.production = ability.production.bind_color(chosen);
+    if ability.production.reads_chosen_color() {
+        let kept = txn.kept(txn.current(source)?);
+        ability.production = (ability.production).bind_color(|link| kept.value(link).cloned());
     }
     Ok(ability)
 }
@@ -332,9 +328,9 @@ fn activation_matches(txn: &RulesTxn, a: &ManaActivation) -> Result<bool, String
                 || a.stage == ManaStage::Steps
                 || txn.current(a.source).is_err() =>
         {
-            let chosen = (paid.source.entry_selection.as_ref()).and_then(EntrySelection::color);
+            let kept = paid.source.kept();
             (txn.mana_receipt_printed_ability(paid)).map(|ability| ManaAbility {
-                production: ability.production.bind_color(chosen),
+                production: (ability.production).bind_color(|link| kept.value(link).cloned()),
                 ..ability
             })
         }

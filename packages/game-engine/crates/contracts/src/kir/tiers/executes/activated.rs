@@ -1,5 +1,5 @@
 use super::costs::hybrid_symbol;
-use super::programs::{modal_shape, program, validate_program};
+use super::programs::{modal_links, modal_shape, program, validate_program};
 use super::{attachment_source, cell};
 use crate::*;
 
@@ -47,6 +47,11 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
             return cell("cost", "computed_life:keyword_or_zone");
         }
     }
+    // Only what was chosen in secret is there to reveal.
+    let links = kir::Links::of(d);
+    if !(a.cost().terms.revealed_choices()).all(|link| links.is_secret(link)) {
+        return cell("cost", "reveal_choice");
+    }
     // CR 601.2h: restore finds the exile recorded directly before the
     // activation, so no Phyrexian life payment may come between them.
     if !a.cost().valid_activation(a.functioning_zone, false)
@@ -61,6 +66,14 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
                 .competing_counter_cost()
                 .unwrap_or("activation_terms"),
         );
+    }
+    // CR 607.2d: what may be paid with reads only choices this card asks for.
+    let terms = &a.cost().terms;
+    if !(terms.all_things().flat_map(kir::Things::filters))
+        .chain(terms.iter().filter_map(CostTerm::counters_on_one))
+        .all(|filter| kir::answers_linked(filter, d))
+    {
+        return cell("cost", "answer_not_asked");
     }
     if a.cost().terms.picked_removal().is_some()
         && (a.cost().terms.source_act(kir::Act::Sacrifice)
@@ -240,7 +253,7 @@ fn try_off_battlefield_activation(
             d.characteristics.kind == CardKind::Creature,
             false,
             false,
-            false,
+            kir::Links::default(),
             false,
         ));
     }
@@ -325,6 +338,7 @@ pub(super) fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), Stri
             return cell("modal", "announced_count");
         }
         modal_shape(&a.program, modal, Context::Activated)?;
+        modal_links(d, modal)?;
     }
     if let Some(result) = try_off_battlefield_activation(d, a) {
         return result;
@@ -362,7 +376,7 @@ pub(super) fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), Stri
                 a.cost().terms.source_act(kir::Act::Exile),
                 a.cost().terms.picked_removal().is_some(),
                 a.only_in_combat(),
-                kir::statics::entry_choice(d, false),
+                kir::Links::of(d).revealed_by(a.cost()),
                 false,
             )?;
         }

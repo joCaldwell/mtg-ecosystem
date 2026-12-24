@@ -180,6 +180,13 @@ fn evaluated_amount(
         Amount::Var {
             of: Ref::BoundVar { id },
         } => bound_number(task, *id)?,
+        // CR 607.2d, 608.2c-d: "the chosen number".
+        Amount::Var {
+            of: of @ Ref::Answer { .. },
+        } => match txn.named_value(task, of)? {
+            Some(kir::PickedValue::Number { number }) => number,
+            _ => return Ok(Resolved::Absent(AbsentReason::NotChosen)),
+        },
         // CR 701.38a: the votes a finished vote's word received.
         Amount::Votes { var, word } => bound_votes(task, *var, *word)?,
         // CR 608.2d: read only per recipient (`recipient_amount`).
@@ -199,13 +206,13 @@ fn evaluated_amount(
             set: set @ SetExpr::Matching { .. },
         } => return Binder::resolving(txn, frame, Some(task))?.size(txn, set),
         // CR 608.2h, 701.39a: the greatest or least current stat among the
-        // matching permanents, signed (CR 107.1b); zero when none match,
+        // matching permanents or cards, signed (CR 107.1b); zero when none match,
         // which a choice over the same set never acts on.
         extreme @ (Amount::Greatest { .. } | Amount::Least { .. })
             if let Some((
                 extremum,
                 set @ SetExpr::Matching {
-                    zone: ZoneExpr::Battlefield,
+                    zone: ZoneExpr::Battlefield | ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. },
                     ..
                 },
                 stat,

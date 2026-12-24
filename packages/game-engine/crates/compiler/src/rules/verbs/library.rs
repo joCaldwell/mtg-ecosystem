@@ -640,6 +640,10 @@ fn searcher(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Fai
         | ast::PlayerRef::TargetOpponent(_)
         | ast::PlayerRef::EachPlayer(_)
         | ast::PlayerRef::EachOpponent(_) => pilot_player(cx, who),
+        // CR 608.2d: "each friend searches their library".
+        ast::PlayerRef::Filtered(each) if each.filter.friend_or_foe.is_some() => {
+            pilot_player(cx, who)
+        }
         other => Err(operand("player", variant(other))),
     }
 }

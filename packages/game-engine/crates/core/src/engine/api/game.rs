@@ -156,7 +156,7 @@ impl RulesTxn {
                 (
                     c.id,
                     Object {
-                        entry_selection: None,
+                        choices: vec![],
                         completion_costs: None,
                         exiled_face_down: None,
                         phased_out: None,

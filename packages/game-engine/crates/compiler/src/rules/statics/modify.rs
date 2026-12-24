@@ -300,7 +300,8 @@ fn abilities_modifier(
                             Change::ColorProtection {
                                 colors: kir::ColorsValue::Listed { colors },
                             } => protection.extend(colors),
-                            grant @ Change::ColorProtection { .. } => changes.push(grant),
+                            grant @ (Change::ColorProtection { .. }
+                            | Change::PlayerProtection { .. }) => changes.push(grant),
                             Change::QualityProtection { qualities: granted } => {
                                 qualities.extend(granted)
                             }
@@ -464,10 +465,7 @@ pub(super) fn modify(
             M::Types(m) => {
                 plain!(m);
                 let gap = |reason: &str| gap(&format!("modifier:{reason}"));
-                match type_changes::of_chosen_type(&m.change) {
-                    Some(change) => changes.push(change),
-                    None => changes.extend(type_changes::lower(&m.change, &gap, &mut |_| None)?),
-                }
+                changes.extend(type_changes::lower(&m.change, &gap, true, &mut |_| None)?);
                 continue;
             }
             M::LoseAbilities(m) => {
@@ -611,7 +609,9 @@ pub(super) fn static_colors(
         // CR 607.2d: "the chosen color" is the source's linked entry
         // choice; the checker requires that choice.
         Colors::Choice(choice) if choice.which == ast::ObjectFilterChosenColorWhich::Chosen => {
-            Ok(kir::ColorsValue::SourceChosen {})
+            crate::operands::chosen_color(true)
+                .map(|of| kir::ColorsValue::Chosen { of })
+                .ok_or_else(|| gap("modifier:chosen-color:unchosen"))
         }
         Colors::Choice(_) => Err(gap("modifier:chosen-color:which")),
     }

@@ -36,7 +36,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
             reads_only(s, &["who", "what"])?;
             let path = crate::references::player_path(who).ok_or_else(|| reject("player"))?;
             return Ok(Instruction::Kernel {
-                node: decide(cx, who, Some(&path), |_| Ok(kir::Node::Seq(vec![])))?,
+                node: decide(cx, who, Some(&path), |_, _| Ok(kir::Node::Seq(vec![])))?,
                 source_block: cx.source_block,
             });
         }
@@ -95,6 +95,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
                 maximum: kir::Amount::fixed(maximum),
             },
             body: Box::new(kir::Node::Seq(vec![])),
+            keep: None,
         },
         source_block: cx.source_block,
     })
@@ -114,7 +115,17 @@ pub(crate) struct ObjectChoice<'a> {
 impl ObjectChoice<'_> {
     /// Whether it chooses exactly one object, so one mention names it.
     pub(crate) fn single(&self) -> bool {
-        self.members.is_none()
+        use ast::PlayerRef as P;
+        let one = |who: &ast::PlayerRef| {
+            matches!(
+                who,
+                P::TargetOpponent(_)
+                    | P::TargetPlayer(_)
+                    | P::DefendingPlayer(_)
+                    | P::ThatPlayer(_)
+            )
+        };
+        self.members.is_none_or(one)
             && matches!(self.what, ast::ObjectRef::Filter(selection)
                 if matches!(selection.count.as_ref(), ast::Amount::Fixed(count) if count.value == 1))
     }
@@ -139,6 +150,16 @@ pub(crate) fn object_choice(effect: &ast::Effect) -> Option<ObjectChoice<'_>> {
         return counters::member_placement(put).map(|_| ObjectChoice {
             what: &put.on,
             members: put.who.as_deref(),
+            at: "",
+        });
+    }
+    if let ast::Effect::ChooseRandom(pick) = effect {
+        let ast::AmountCounterCountOn::ObjectRef(what) = pick.what.as_ref() else {
+            return None;
+        };
+        return Some(ObjectChoice {
+            what,
+            members: None,
             at: "",
         });
     }
@@ -218,8 +239,11 @@ pub(super) fn keep(
     let Some((choice, printed)) = printed_choice(s) else {
         return Ok(None);
     };
+    // CR 608.2d: "you may choose" takes none to decline.
+    let may = printed.members.is_none() && choice.optional.is_some();
     if printed.at.is_empty() {
-        reads_only(s, &["who", "what", "for", "perPermanentType"])?;
+        let read = ["who", "what", "for", "perPermanentType", "optional"];
+        reads_only(s, &read[..if may { 5 } else { 4 }])?;
     } else {
         reads_only(s, &["each", "effects", "processing"])?;
         if choice.optional.is_some() || choice.decided_by.is_some() || choice.for_each.is_some() {
@@ -232,26 +256,26 @@ pub(super) fn keep(
         (ast::ObjectRef::Filter(selection), None)
             if selection.group_constraints.is_none() && selection.random.is_none() =>
         {
-            Some((selection.count.as_ref(), selection.up_to == Some(true)))
+            Some((
+                selection.count.as_ref(),
+                may || selection.up_to == Some(true),
+            ))
         }
         _ => return Err(reject("selection")),
     };
     let step = crate::references::step_path(s).map(|step| format!("{step}{}", printed.at));
     let Some(members) = printed.members else {
-        if filter.zone.is_some() || count.is_none() {
+        if count.is_none() {
             return Err(reject("pool"));
         }
-        let pool = pilot_filter_relative(cx, filter, None)?;
-        let domain = selected(
-            SetExpr::battlefield(pool.clone()),
-            count,
-            choice.per_permanent_type.as_deref(),
-        )?;
+        let set = public_pool(cx, filter)?.ok_or_else(|| reject("pool"))?;
+        let domain = selected(set.clone(), count, choice.per_permanent_type.as_deref())?;
         return Ok(Some((
             kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
             domain,
             crate::operands::ChosenObjects {
-                rest: Some(pool),
+                rest: Some(set),
+                single: printed.single(),
                 step,
                 ..Default::default()
             },
@@ -263,6 +287,21 @@ pub(super) fn keep(
         return Err(reject("chooser"));
     }
     let path = crate::references::player_path(members).ok_or_else(|| reject("chooser"))?;
+    if printed.single()
+        && filter.controlled_by.is_none()
+        && let Some(set) = public_pool(cx, filter)?
+    {
+        return Ok(Some((
+            kir::ChoiceBy::decision(players),
+            selected(set.clone(), count, None)?,
+            crate::operands::ChosenObjects {
+                rest: Some(set),
+                single: true,
+                step,
+                ..Default::default()
+            },
+        )));
+    }
     let member = cx.vars.bind_named(&path);
     let subject = PlayerExpr::Is {
         who: Ref::BoundVar { id: member.id() },
@@ -274,15 +313,41 @@ pub(super) fn keep(
             member: member.hold(),
             players: players.clone(),
             decider: you_choose.then(|| PlayerExpr::you(cx.context)),
+            start: None,
+            vote: false,
+            secret: false,
         },
         domain,
         crate::operands::ChosenObjects {
-            rest,
+            rest: rest.map(SetExpr::battlefield),
+            single: printed.single(),
             whose: (players != PlayerExpr::EachPlayer).then_some(players),
             step,
             ..Default::default()
         },
     )))
+}
+
+/// CR 400.2, 608.2d: the permanents or graveyard cards `filter` describes,
+/// which every player sees. `None` for a hidden zone.
+pub(super) fn public_pool(
+    cx: &mut StepCx<'_>,
+    filter: &ast::ObjectFilter,
+) -> Result<Option<SetExpr>, Failure> {
+    match filter.zone.as_deref().map(|zone| zone.zone) {
+        None => {}
+        Some(ast::Zone::Battlefield) => {
+            let mut there = filter.clone();
+            there.zone = None;
+            return Ok(Some(SetExpr::battlefield(pilot_filter_relative(
+                cx, &there, None,
+            )?)));
+        }
+        Some(_) => return graveyard_filter(cx, filter, None),
+    }
+    Ok(Some(SetExpr::battlefield(pilot_filter_relative(
+        cx, filter, None,
+    )?)))
 }
 
 /// CR 608.2c: one member's own objects matching `filter`: the permanents
@@ -386,8 +451,17 @@ pub(super) fn selected(
             },
         });
     };
-    let ast::Amount::Fixed(count) = count else {
-        return Err(reject("count"));
+    let count = match count {
+        ast::Amount::Fixed(count) => count,
+        // CR 107.1c: "any number", zero included.
+        ast::Amount::Chosen(any) if any.minimum == 0 && any.maximum.is_none() => {
+            return Ok(kir::ChoiceDomain::Objects {
+                minimum: kir::Amount::fixed(0),
+                maximum: kir::Amount::Count { set: set.clone() },
+                set,
+            });
+        }
+        _ => return Err(reject("count")),
     };
     if count.value < 1 {
         return Err(reject("count"));
@@ -405,38 +479,33 @@ pub(super) fn selected(
 /// chosen player by that path, and the inspection fold moves them in
 /// (`compose::inspection`).
 pub(super) fn decide(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     who: &ast::PlayerRef,
     block: Option<&str>,
-    body: impl FnOnce(PlayerExpr) -> Result<kir::Node, Failure>,
+    body: impl FnOnce(&mut StepCx<'_>, PlayerExpr) -> Result<kir::Node, Failure>,
 ) -> Result<kir::Node, Failure> {
     let you = PlayerExpr::you(cx.context);
     match who {
-        ast::PlayerRef::You(_) => body(you),
+        ast::PlayerRef::You(_) => body(cx, you),
         ast::PlayerRef::AnOpponent(_) => {
-            let players = cx.vars.bind();
-            let member = cx.vars.bind();
-            let bound = |id| PlayerExpr::Is {
-                who: Ref::BoundVar { id },
+            let chosen = cx.vars.bind();
+            let named = PlayerExpr::Is {
+                who: Ref::BoundVar { id: chosen.id() },
             };
             let node = kir::Node::Choose {
-                var: players.id(),
+                var: chosen.id(),
                 chooser: kir::ChoiceBy::decision(you),
                 domain: kir::ChoiceDomain::Players {
                     players: PlayerExpr::opponents(cx.context),
                     minimum: kir::Amount::fixed(1),
                     maximum: kir::Amount::fixed(1),
                 },
-                body: Box::new(kir::Node::ForEach {
-                    var: member.id(),
-                    over: kir::Domain::players(bound(players.id())),
-                    body: Box::new(body(bound(member.id()))?),
-                }),
+                body: Box::new(body(cx, named)?),
+                keep: None,
             };
             if let Some(path) = block {
-                member.name_opponent(path);
-                member.hold();
-                players.hold();
+                chosen.name_opponent(path);
+                chosen.hold();
             }
             Ok(node)
         }

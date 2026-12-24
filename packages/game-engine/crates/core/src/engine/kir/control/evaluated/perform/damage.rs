@@ -10,7 +10,7 @@ use mtg_contracts::{
     },
 };
 
-use super::super::super::{Binding, Stage, Task};
+use super::super::super::{Stage, Task};
 use super::super::{DamageRow, ResultObject, StepProgress, StepResult, operands};
 use crate::engine::{
     ActualJournal, Attacker, BatchCause, BatchCompletion, BodyCause, CommittedBatch, DamageGroup,
@@ -448,6 +448,7 @@ fn collect_recipients(
             who:
                 who @ (Ref::Controller { .. }
                 | Ref::EventPlayer { .. }
+                | Ref::Answer { .. }
                 | Ref::Past {
                     role: StepRole::Player,
                     ..
@@ -463,11 +464,8 @@ fn collect_recipients(
         }
         DamageTo::Ref {
             who: Ref::BoundVar { id },
-        } if matches!(task.bindings.get(id), Some(Binding::Players(_))) => {
-            let Some(Binding::Players(players)) = task.bindings.get(id) else {
-                unreachable!("bound player");
-            };
-            for &player in players {
+        } if let Some(players) = task.players(*id) => {
+            for &player in &players[..] {
                 push(TargetEntity::Player { player }, out)?;
             }
         }

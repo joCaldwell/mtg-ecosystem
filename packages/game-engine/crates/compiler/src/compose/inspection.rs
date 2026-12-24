@@ -17,7 +17,9 @@
 //! lowers with an empty body too, and takes the following siblings that
 //! read the cards it chose ("that player discards that card") the same
 //! way (CR 608.2d). So does a choice of a player ("choose an opponent"),
-//! through the last sibling that reads that player. A choice between
+//! through the last sibling that reads that player, and a chosen value only
+//! the conditions of later steps read ("if that card has the chosen name").
+//! A choice between
 //! instructions is never folded.
 //!
 //! A sibling whose reads the kernel scan cannot inspect rejects under
@@ -37,20 +39,8 @@ fn empty(body: &Node) -> bool {
     matches!(body, Node::Seq(members) if members.is_empty())
 }
 
-/// CR 608.2d: the variable of the player an unfolded player choice
-/// (`rules::verbs::choose_object::decide`) binds.
-fn chosen_player(domain: &kir::ChoiceDomain, body: &Node) -> Option<u32> {
-    match (domain, body) {
-        (kir::ChoiceDomain::Players { .. }, Node::ForEach { var, body, .. }) if empty(body) => {
-            Some(*var)
-        }
-        _ => None,
-    }
-}
-
-/// The node that binds cards or a player for the siblings that read them: an
-/// inspection or a choice among objects or players, before its body is
-/// folded. It may be optional ("you may look at"), or show what chance picked.
+/// The node that binds cards, a player or a value for the siblings that read
+/// them: an inspection or a choice, before its body is folded. It may be optional ("you may look at"), or show what chance picked.
 fn binder(node: &Node) -> Option<&Node> {
     let open = match node.unnamed() {
         Node::Optional { node, .. } if matches!(node.unnamed(), Node::Inspect { .. }) => {
@@ -63,11 +53,14 @@ fn binder(node: &Node) -> Option<&Node> {
         } if matches!(&**body, Node::Inspect { .. }) => return binder(body),
         Node::Inspect { body, .. }
         | Node::Choose {
-            domain: kir::ChoiceDomain::Objects { .. },
+            domain:
+                kir::ChoiceDomain::Objects { .. }
+                | kir::ChoiceDomain::Players { .. }
+                | kir::ChoiceDomain::Value { .. },
             body,
+            keep: None,
             ..
         } => empty(body),
-        Node::Choose { domain, body, .. } => chosen_player(domain, body).is_some(),
         _ => false,
     };
     open.then_some(node.unnamed())
@@ -91,11 +84,7 @@ fn shown_vars(node: &Node) -> Result<BTreeSet<u32>, Failure> {
             vars.insert(*var);
             Ok(vars)
         }
-        Node::Choose {
-            var, domain, body, ..
-        } => Ok(BTreeSet::from(
-            [chosen_player(domain, body).unwrap_or(*var)],
-        )),
+        Node::Choose { var, .. } => Ok(BTreeSet::from([*var])),
         _ => unreachable!("a binder"),
     }
 }
@@ -112,14 +101,6 @@ fn binder_body(node: &mut Node) -> &mut Box<Node> {
     }
     match node {
         Node::Keep { node, .. } | Node::Optional { node, .. } => binder_body(node),
-        Node::Choose {
-            domain: kir::ChoiceDomain::Players { .. },
-            body,
-            ..
-        } => match body.as_mut() {
-            Node::ForEach { body, .. } => body,
-            _ => unreachable!("a bound player"),
-        },
         Node::Inspect { body, .. } | Node::Choose { body, .. } => body,
         _ => unreachable!("a binder"),
     }

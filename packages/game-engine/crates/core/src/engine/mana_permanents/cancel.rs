@@ -5,10 +5,11 @@
 use super::*;
 
 impl RulesTxn {
-    /// Whether the decision on the current frame offers `Answer::Cancel`.
+    /// Whether the decision on the current frame offers `player`, who answers
+    /// it, `Answer::Cancel`.
     #[inline]
-    pub(in crate::engine) fn cancellable(&self) -> Result<bool, String> {
-        cancellable(self)
+    pub(in crate::engine) fn cancellable(&self, player: PlayerId) -> Result<bool, String> {
+        cancellable(self, player)
     }
 
     #[inline]
@@ -48,7 +49,7 @@ fn backable(txn: &RulesTxn) -> Result<bool, String> {
         && entry.payment.paid.is_none()
         && !entry.declaration.hybrid.is_empty()
         && entry.targets.count() == 0
-        && txn.cancellable()?)
+        && txn.cancellable(entry.controller)?)
 }
 
 fn back_to_hybrid(txn: &mut RulesTxn) -> Result<(), String> {
@@ -83,7 +84,7 @@ fn mana_root(txn: &RulesTxn) -> Result<&Frame, String> {
     }
 }
 
-fn cancellable(txn: &RulesTxn) -> Result<bool, String> {
+fn cancellable(txn: &RulesTxn, player: PlayerId) -> Result<bool, String> {
     // A kept cost (life, riders) is paid: the ability must produce its mana.
     if let Frame::ManaAbility { activation } = &txn.state.rules.frame
         && activation.paid.as_ref().is_some_and(|paid| paid.kept)
@@ -97,6 +98,8 @@ fn cancellable(txn: &RulesTxn) -> Result<bool, String> {
     Ok(match mana_root(txn)? {
         Frame::Priority => !matches!(txn.state.rules.frame, Frame::Priority),
         Frame::Paying { payment } => payment::paying::cancellable(txn, payment)?,
+        // CR 700.2e: an opponent who chooses the modes only chooses them.
+        Frame::ChooseModes { .. } => txn.top()?.controller == player,
         root => root.announcement().is_some(),
     })
 }

@@ -96,6 +96,7 @@ pub(super) fn lower(
             kind: kir::ValueDomain::Coin { called },
         },
         body: Box::new(body),
+        keep: None,
     };
     // CR 705.2: test the result of this pass, including the final loss.
     let node = if flip.until.is_some() {

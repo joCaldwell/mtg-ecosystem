@@ -1,7 +1,7 @@
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { DESIGNATED, rollLine } from '@multiverse/game-ui/badges';
 import { costText, costTotal } from '../mana/cost.ts';
-import { COLOR_WORDS } from './live-faces.ts';
+import { answerWords } from './live-faces.ts';
 import { causer, END_WORDS, eventAt, ZONE_WORDS, type Draft, type Lines, type Offer } from './live-log-drafts.ts';
 import { seatHandle, type View } from './live-printings.ts';
 import { fromTop } from './library-words.ts';
@@ -244,7 +244,7 @@ export function keyworded(lines: Lines, before: View, view: View, was: ReadonlyM
     // can still name a departed participant by this seat's receipt handle.
     const departed = !object && e.objects.length && (action.keyword === 'connive' || action.keyword === 'explore')
       ? [...view.stack, ...before.stack].flatMap((entry) => entry.paid_costs?.objects ?? []).find((row) => row.handle === e.objects[0])?.name : null;
-    const head: LogPart[] | null = action.keyword === 'surveil' ? ['Surveiled'] : action.keyword === 'manifest_dread' ? ['Manifested dread']
+    const head: LogPart[] | null = action.keyword === 'surveil' ? ['Surveiled'] : action.keyword === 'win_clash' ? ['Won the clash'] : action.keyword === 'manifest_dread' ? ['Manifested dread']
       // CR 701.22a: the count is public; the cards stay with their placement line.
       : action.keyword === 'scry' ? [`Scried ${action.looked}`]
       : action.keyword === 'tempt' ? (object ? ['Chose ', { object }, ` as ${player === view.viewer ? 'your' : 'their'} Ring-bearer`] : ['Got tempted by the Ring'])
@@ -315,17 +315,29 @@ export function answered(lines: Lines, view: View, events: readonly VisibleTable
   lines.at = undefined;
 }
 
-/** A permanent's choice as it entered (CR 614.12c): a color, a creature
- * type, a player or an anchor word, at the event that put it there. */
+/** What was chosen as a permanent entered (CR 614.12a), at the event that put
+ * it there. */
 export function chosen(lines: Lines, view: View, was: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
   for (const object of view.objects) {
-    const choice = object.entry_selection;
-    if (!choice || JSON.stringify(was.get(object.handle)?.entry_selection) === JSON.stringify(choice)) continue;
-    const word = choice.chosen === 'color' ? COLOR_WORDS[choice.color] ?? choice.color : choice.chosen === 'creature_type' ? choice.kind
-      : choice.chosen === 'anchor' ? choice.word : seatWords(view, choice.player);
+    if (JSON.stringify(was.get(object.handle)?.choices) === JSON.stringify(object.choices)) continue;
     lines.at = eventAt(events, (e) => ((e.kind === 'moved' || e.kind === 'departed') && e.successor === object.handle) || (e.kind === 'token_created' && e.object === object.handle));
-    lines.add(object.controller, [`Chose ${word} for `, { object }]);
+    // A secret answer shown now has a line of its own.
+    if (was.get(object.handle)?.choices?.length && events.some((e) => e.kind === 'choices_revealed')) continue;
+    for (const { by, value } of object.choices ?? []) {
+      const said = value.chosen === 'hidden' ? 'Chose in secret for ' : `Chose ${answerWords(value, (player) => seatWords(view, player))} for `;
+      lines.add(by ?? object.controller, [said, { object }]);
+    }
   }
+}
+
+/** What players had chosen in secret, as everyone is shown it. */
+export function unsealed(lines: Lines, view: View, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'choices_revealed') continue;
+    lines.at = i;
+    for (const { player, answer } of e.choices) lines.add(player, [`Revealed their choice: ${answerWords(answer, (seat) => seatWords(view, seat))}`]);
+  }
+  lines.at = undefined;
 }
 
 /** Each declaration at core's event for it (CR 508.1, 509.1); creatures put

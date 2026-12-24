@@ -682,7 +682,7 @@ fn spent_wishes(
             (ability.condition.event()).is_some_and(|event| {
                 (event.alternatives()).any(|event| {
                     matches!(event, EventPattern::Cast { caster, spell, .. }
-                        if query::player_in(caster, Some(view.viewer), you.into())
+                        if query::player_in(caster, Some(view.viewer), PlayerView::shown(holder))
                             && query::matches_pred(&facts, you, spell) != Tri::No)
                 })
             })
@@ -2131,7 +2131,8 @@ fn cost_limit<'t, A: 't>(
             CostTerm::Life(_)
             | CostTerm::Counters { on: On::The(_), .. }
             | CostTerm::Top { .. }
-            | CostTerm::Loyalty { .. } => Limit::Plain,
+            | CostTerm::Loyalty { .. }
+            | CostTerm::RevealChoice { .. } => Limit::Plain,
             // The one counter that pays it might be the one a source removes.
             CostTerm::Counters { put: false, .. } if counters => Limit::Refuse,
             CostTerm::Counters {
@@ -2831,7 +2832,7 @@ impl<'a> ManaTaps<'a> {
                 continue;
             };
             waits |= step_effects(trigger.ability.immediate_steps()).0 > ManaSteps::Harmless;
-            let production = production.bind_color(chosen_color(trigger.holder));
+            let production = production.bind_color(|link| chosen_color(trigger.holder, link));
             let output = production.outputs().next();
             let colors: Vec<Color> = match output.map(|output| &output.colors) {
                 Some(ManaColors::Listed { colors }) => colors.clone(),
@@ -2930,10 +2931,7 @@ impl TapTrigger<'_> {
         work: &mut Work,
     ) -> Option<Tri> {
         let holder = self.holder;
-        let players = PlayerView {
-            you: holder.controller,
-            enchanted_player: holder.attached_player,
-        };
+        let players = PlayerView::shown(holder);
         let facts = query::in_view(view, object).after_tap();
         let mut patterns: Vec<_> = self.ability.condition.event().into_iter().collect();
         while let Some(pattern) = patterns.pop() {
@@ -2958,9 +2956,9 @@ impl TapTrigger<'_> {
             let named = match produced {
                 None => true,
                 Some(ProducedType::Is { color }) => types.contains(color),
-                Some(ProducedType::SourceChosen {}) => {
-                    chosen_color(holder).is_some_and(|color| types.contains(&color))
-                }
+                Some(ProducedType::Chosen { of }) => (of.answer_link())
+                    .and_then(|link| chosen_color(holder, link)?.color())
+                    .is_some_and(|color| types.contains(&color)),
             };
             if !named || !query::player_in(activator, Some(view.viewer), players) {
                 continue;

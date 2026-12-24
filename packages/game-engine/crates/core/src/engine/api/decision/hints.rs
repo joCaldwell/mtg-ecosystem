@@ -639,7 +639,7 @@ fn cost_outcomes(txn: &RulesTxn, d: &Decision<Rules>, cast: &Casting) -> Option<
         }
     }
     let announce = match open.as_slice() {
-        _ if !free || !cast.origin.is_spell() || !txn.cancellable().ok()? => None,
+        _ if !free || !cast.origin.is_spell() || !txn.cancellable(player).ok()? => None,
         [(i, _)] => Some(*i),
         _ => any_colors(txn, player, &purse, &open),
     };

@@ -83,7 +83,7 @@ impl Walk<'_, '_, '_> {
                     _ => Some(*source),
                 };
                 read.map(|object| {
-                    let holder = crate::engine::effects::Holder::of(source);
+                    let holder = crate::engine::effects::Holder::of(txn, source);
                     txn.described_at(filter, holder, object, *at, None)
                 })
                 .transpose()?
@@ -118,7 +118,7 @@ impl Walk<'_, '_, '_> {
                 Some(
                     denoted
                         .into_iter()
-                        .any(|player| txn.static_player(players, source.controller, player)),
+                        .any(|player| txn.static_player(players, txn.seats(source), player)),
                 )
             }
             (CondCtx::Resolution { task }, Cond::Among { player, players }) => {
@@ -144,7 +144,7 @@ impl Walk<'_, '_, '_> {
                 },
             ) => Some(txn.live_players().into_iter().any(|holder| {
                 txn.holds_designation(holder, *designation)
-                    && txn.static_player(players, source.controller, holder)
+                    && txn.static_player(players, txn.seats(source), holder)
             })),
             (
                 CondCtx::Trigger(_) | CondCtx::Resolution { .. } | CondCtx::Rule { .. },
@@ -168,6 +168,28 @@ impl Walk<'_, '_, '_> {
             (_, Cond::DeclaredAttackers { .. }) => {
                 return Err("declared attackers are read with their witness".into());
             }
+            (CondCtx::Static { source, .. }, Cond::ChoseWord { of, word }) => {
+                Some(txn.kept(source).has_word(of, word))
+            }
+            (CondCtx::Rule { source, .. }, Cond::ChoseWord { of, word }) => Some(
+                (source.and_then(|id| txn.current(id).ok()))
+                    .is_some_and(|source| txn.kept(source).has_word(of, word)),
+            ),
+            // CR 113.7a: a source that left is read as it last existed.
+            (CondCtx::Trigger(read), Cond::ChoseWord { of, word }) => {
+                match txn.current(read.source) {
+                    Ok(source) => Some(txn.kept(source).has_word(of, word)),
+                    Err(_) if read.last_known.object == read.source => {
+                        Some(read.last_known.kept().has_word(of, word))
+                    }
+                    Err(_) => None,
+                }
+            }
+            // CR 608.2d: a player who left before answering has no word.
+            (CondCtx::Resolution { task }, Cond::ChoseWord { of, word }) => Some(
+                matches!(task.answer(of), Some(mtg_contracts::kir::PickedValue::Word { word: chosen }) if chosen == word),
+            ),
+            (_, Cond::ChoseWord { .. }) => return Err("a chosen word has no reader here".into()),
             (_, Cond::DayNight { is }) => Some(txn.state.rules.day_night == Some(*is)),
             (_, Cond::CurrentPhase { phase, ordinal }) => Some(txn.in_phase(*phase, *ordinal)),
             (_, Cond::Past { .. }) => return Err("decision has no reader at this site".into()),
@@ -275,6 +297,23 @@ impl Walk<'_, '_, '_> {
                 TargetUse::of(slot, member),
                 filter,
             )?,
+            // CR 608.2c: the one object the choice around the test took, as
+            // it is now; a choice that took none satisfies nothing.
+            (
+                CondCtx::Resolution { task },
+                Cond::Satisfies {
+                    object: Ref::BoundVar { id },
+                    filter,
+                },
+            ) => {
+                let you = self.ctx.you(txn)?;
+                let taken = task.objects(*id).ok_or("unbound tested object")?;
+                Some(taken.iter().any(|&id| {
+                    txn.current(id).is_ok_and(|o| {
+                        query::matches_pred(&txn.object_facts(o), you, filter) == Tri::Yes
+                    })
+                }))
+            }
             _ => return Err("condition leaf has no reader at this site".into()),
         })
     }

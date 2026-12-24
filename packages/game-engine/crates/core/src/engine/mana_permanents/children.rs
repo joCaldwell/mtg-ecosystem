@@ -157,10 +157,8 @@ fn mana_child(txn: &RulesTxn, trigger: &PendingTrigger) -> Result<Option<Child>,
     let last = trigger.source_facts.as_ref();
     // CR 113.7a, 607.2d: the color the source had chosen when this
     // triggered; the source may have left since.
-    let production = production.bind_color(
-        last.and_then(|facts| facts.entry_selection.as_ref())
-            .and_then(EntrySelection::color),
-    );
+    let kept = last.map(ObjectBefore::kept).unwrap_or_default();
+    let production = production.bind_color(|link| kept.value(link).cloned());
     // CR 106.1b, 605.4a: only the settled parent defines the types it
     // reads. Sibling credits and mana pools are separate.
     let produced: Vec<_> = parent.units.by_color().into_keys().collect();

@@ -414,8 +414,8 @@ pub(super) struct GraveyardGrant {
 pub(super) struct BattlefieldHistory {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) copy: Option<CopiedValues<ObjectHandle>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) entry_selection: Option<EntrySelection>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) choices: Vec<KeptChoice>,
     pub(super) attached_to: Option<ObjectHandle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) attached_player: Option<PlayerId>,
@@ -686,6 +686,10 @@ fn project_sampled_world(
                 "observation.view.objects[{i}].attached_to"
             )));
         }
+        // A sampled world would copy the real answer.
+        if txn.kept(object).has_hidden() {
+            return Err(unsupported("a secret choice still hidden"));
+        }
         times.extend(
             [
                 object.keyword_timestamp,
@@ -700,7 +704,7 @@ fn project_sampled_world(
             row.handle.0.clone(),
             BattlefieldHistory {
                 copy: object.copy.as_ref().map(project_copy).transpose()?,
-                entry_selection: object.entry_selection.clone(),
+                choices: object.choices.clone(),
                 attached_to: row.attached_to.clone(),
                 attached_player: row.attached_player,
                 bestowed: object.bestowed,

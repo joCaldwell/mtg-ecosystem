@@ -80,12 +80,12 @@ pub enum Atom {
         color: Color,
     },
     /// CR 607.2d: read the source's linked choice in a continuous scope.
-    SourceChosenColor {},
-    SourceChosenCreatureType {},
-    /// CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as
-    /// `var` ([`ChosenValue::atom`]); `negated`: "isn't of the chosen type".
-    ChosenValue {
-        var: u32,
+    /// CR 607.2d, 608.2c-d: has the value the answer `of` names, whose kind
+    /// `what` the card prints ("of the chosen type"); `negated`: "isn't of the
+    /// chosen type".
+    Chosen {
+        what: ValueKind,
+        of: Ref,
         #[serde(default, skip_serializing_if = "super::is_false")]
         negated: bool,
     },
@@ -176,6 +176,11 @@ pub enum Atom {
     ManaValue {
         cmp: Cmp,
         value: Amount,
+    },
+    /// CR 107.1: the value is odd, or even; zero is even.
+    Parity {
+        stat: Stat,
+        is: Parity,
     },
     /// CR 122.1: compare the current count of one kind, or of all counters.
     Counters {
@@ -322,6 +327,12 @@ impl Atom {
         Atom::AnyOf { alternatives }
     }
 
+    /// CR 607.2d, 508.1b: whether this asks if something attacks the player
+    /// its source chose.
+    pub(in crate::kir) fn attacks_chosen(&self) -> bool {
+        matches!(self, Self::Attacking { defender: Some(test) } if test.reads_chosen())
+    }
+
     /// An attacking test no object reader answers
     /// ([`AttackDefenderTest::filter_readable`]); every admission rejects it.
     pub fn unreadable_attack(&self) -> bool {
@@ -438,8 +449,16 @@ impl Pred {
         )
     }
 
+    /// CR 105.2c: no color.
+    pub fn colorless() -> Self {
+        Self(COLORS.map(|color| Atom::NotColor { color }).into())
+    }
+
     /// CR 702.16a: the quality as printed and shown in prevention choices.
     pub fn protection_name(&self) -> Option<String> {
+        if *self == Self::colorless() {
+            return Some("colorless".into());
+        }
         let mut words = vec![];
         let mut atoms = self.0.as_slice();
         if let [Atom::Type { kind }, rest @ ..] = atoms {
@@ -493,7 +512,7 @@ impl Pred {
                     _ => true,
                 })
         }
-        self.characteristics_only() && fixed(self)
+        self.told_characteristics() && fixed(self)
     }
 
     /// CR 702.11d, 702.16a: the words after "from": a colour's name or
@@ -578,9 +597,55 @@ impl Pred {
         Ok(Resolved::Present(Pred(atoms)))
     }
 
+    /// [`Self::matches_characteristics`], of a card or spell whose names are
+    /// `names`, so that a name is read too (CR 201.2).
+    pub fn matches_card(&self, names: &[&str], c: &crate::Characteristics) -> Option<bool> {
+        self.0.iter().try_fold(true, |all, atom| {
+            Some(
+                match atom {
+                    Atom::Named { name } => names.contains(&name.as_str()),
+                    Atom::NotNamed { name } => !names.contains(&name.as_str()),
+                    Atom::AnyOf { alternatives } if !alternatives.is_empty() => {
+                        alternatives.iter().try_fold(false, |any, alternative| {
+                            Some(alternative.matches_card(names, c)? || any)
+                        })?
+                    }
+                    atom => atom.matches_characteristics(c)?,
+                } && all,
+            )
+        })
+    }
+
+    /// Whether it names a card by the source's choice or outright.
+    pub fn reads_name(&self) -> bool {
+        self.has(&|atom| {
+            let what = ValueKind::CardName;
+            matches!(atom, Atom::Named { .. } | Atom::NotNamed { .. })
+                || matches!(atom, Atom::Chosen { what: read, .. } if *read == what)
+        })
+    }
+
+    /// Whether [`Self::matches_card`] reads it once what it says of a chosen
+    /// value is told.
+    pub fn told_card(&self) -> bool {
+        (self.0.iter()).all(|atom| match atom {
+            Atom::Chosen { .. } | Atom::Named { .. } | Atom::NotNamed { .. } => true,
+            Atom::AnyOf { alternatives } => {
+                !alternatives.is_empty() && alternatives.iter().all(Self::told_card)
+            }
+            atom => atom.is_characteristic(),
+        })
+    }
+
     /// Whether [`Self::matches_characteristics`] reads every atom.
     pub fn characteristics_only(&self) -> bool {
         self.0.iter().all(Atom::is_characteristic)
+    }
+
+    /// Whether it reads characteristics alone once what it says of a chosen
+    /// value is told: each such value names one.
+    pub fn told_characteristics(&self) -> bool {
+        self.told_card() && !self.reads_name()
     }
 
     /// CR 109.1: the description without "other": whoever reads the rest
@@ -604,46 +669,6 @@ impl Pred {
             Atom::AnyOf { alternatives } => alternatives.iter().any(|pred| pred.has(is)),
             atom => is(atom),
         })
-    }
-
-    /// Whether the predicate tests the creature type its source chose.
-    pub fn reads_source_type(&self) -> bool {
-        self.has(&|atom| matches!(atom, Atom::SourceChosenCreatureType {}))
-    }
-
-    /// Whether the predicate tests a value a choice around it bound.
-    pub fn reads_chosen_value(&self) -> bool {
-        self.has(&|atom| matches!(atom, Atom::ChosenValue { .. }))
-    }
-
-    /// CR 607.2d: the predicate with the source's linked "as this enters,
-    /// choose a creature type" or "choose a color" answer read in. A source
-    /// with no answer is of no chosen type, so the term matches nothing.
-    pub fn with_source_choice(&self, chosen: Option<&ChosenValue>) -> Pred {
-        Pred(
-            self.0
-                .iter()
-                .map(|atom| match atom {
-                    Atom::SourceChosenCreatureType {} => chosen
-                        .filter(|value| matches!(value, ChosenValue::CreatureType { .. }))
-                        .and_then(|value| value.atom(false))
-                        .unwrap_or(Atom::AnyType { kinds: vec![] }),
-                    Atom::SourceChosenColor {} => match chosen {
-                        Some(ChosenValue::Colors { colors }) if colors.len() == 1 => {
-                            Atom::Color { color: colors[0] }
-                        }
-                        _ => Atom::AnyType { kinds: vec![] },
-                    },
-                    Atom::AnyOf { alternatives } => Atom::AnyOf {
-                        alternatives: alternatives
-                            .iter()
-                            .map(|alternative| alternative.with_source_choice(chosen))
-                            .collect(),
-                    },
-                    other => other.clone(),
-                })
-                .collect(),
-        )
     }
 }
 
@@ -784,6 +809,32 @@ pub enum Stat {
     Power,
     Toughness,
     ManaValue,
+}
+
+/// "Odd", "even" or "of the chosen quality".
+#[mtg_de::via_value(crate)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(tag = "parity", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Parity {
+    #[serde(deserialize_with = "no_operands")]
+    Odd,
+    #[serde(deserialize_with = "no_operands")]
+    Even,
+    /// The one the answer `of` names.
+    Chosen { of: Ref },
+}
+
+impl Parity {
+    /// Whether `value` is so; `None` for one an answer names.
+    pub fn holds(self, value: &Quantity) -> Option<bool> {
+        match self {
+            Self::Odd => Some(value.is_odd()),
+            Self::Even => Some(!value.is_odd()),
+            Self::Chosen { .. } => None,
+        }
+    }
 }
 
 impl Pred {

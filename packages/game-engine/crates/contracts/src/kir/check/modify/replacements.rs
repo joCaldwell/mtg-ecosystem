@@ -12,6 +12,10 @@ impl Walk<'_, '_> {
     /// What a replacement record or a ban names as its instruction resolves.
     pub(super) fn replaced_names(&mut self, named: &[Ref]) -> Result<(), KirError> {
         for object in named {
+            // CR 607.2d, 608.2h: a value is saved as the effect is created.
+            if matches!(self.reference(object)?, RefKind::Value(_)) {
+                continue;
+            }
             self.expect(
                 object,
                 &[
@@ -162,7 +166,7 @@ impl Walk<'_, '_> {
             in_combat: false,
             cast_options: &[],
             given: None,
-            linked_type: false,
+            links: crate::kir::Links::default(),
             aura: false,
             granted: false,
             announced_x: false,
@@ -271,11 +275,17 @@ impl Walk<'_, '_> {
             EventChange::Prevent {
                 amount: PreventionAmount::All,
             } => {
-                (has_body || !event.each_source && !event.each_recipient)
+                // CR 615.8: "the next time a creature would" is one source's
+                // damage; its recipient chooses whose among simultaneous ones.
+                let next_of_any = replacement.uses == ReplacementUses::Next
+                    && !one_source
+                    && event.by.is_some()
+                    && !has_body;
+                (has_body || next_of_any || !event.each_source && !event.each_recipient)
                     && match &replacement.uses {
                         ReplacementUses::Each => true,
                         // CR 615.8: "the next time" that one source would.
-                        ReplacementUses::Next => one_source,
+                        ReplacementUses::Next => one_source || next_of_any,
                         ReplacementUses::Amount { amount } => *amount > Quantity::zero(),
                     }
             }
@@ -395,7 +405,7 @@ impl Walk<'_, '_> {
                 return Ok(false);
             }
         }
-        let rest = rest.without_named_controllers();
+        let rest = rest.without_named_controllers().without_answers();
         Ok(readable(&rest) && !names_object(&rest))
     }
 }

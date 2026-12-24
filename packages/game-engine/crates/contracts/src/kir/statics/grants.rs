@@ -80,7 +80,7 @@ pub fn borrowed_activated_supported(a: &crate::ActivatedAbility) -> bool {
             program
                 .targets
                 .iter()
-                .any(|target| (target.things.iter()).any(|kind| kind.is.reads_source_type()))
+                .any(|target| (target.things.iter()).any(|kind| kind.is.reads_kept_answer()))
                 || program
                     .instructions
                     .iter()
@@ -91,15 +91,15 @@ pub fn borrowed_activated_supported(a: &crate::ActivatedAbility) -> bool {
 /// [`borrowed_activated_supported`] for a mana ability (CR 605.1a). A spend
 /// effect's trigger is indexed by a printed face, so it stays with its card.
 pub fn borrowed_mana_supported(a: &crate::ManaAbility) -> bool {
-    !a.production.reads_source_chosen()
-        && !a.production.reads_source_type()
+    !a.production.reads_chosen_color()
+        && !a.production.counts_chosen()
         && !(a.production.conditions())
             .chain(&a.condition)
             .any(reads_linked)
         && !a.steps().any(super::super::uses_links)
         && a.spend_restriction
             .as_ref()
-            .is_none_or(|r| !r.reads_creature_type_choice() && r.on_spend.is_none())
+            .is_none_or(|r| !r.reads_choice() && r.on_spend.is_none())
 }
 
 /// CR 607.2a: a condition that asks about the cards linked to its source.
@@ -281,16 +281,18 @@ pub(in crate::kir) fn held_trigger_supported(
         && (a.condition.intervening_if()).is_none_or(|condition| {
             super::super::check_cond(super::super::CondSite::Trigger { pattern: event }, condition)
                 .is_ok()
+                // CR 607.5a: nor chose a word.
+                && !condition.any_cond(&mut |c| matches!(c, Cond::ChoseWord { .. }))
         })
         && !a.condition.action_once_each_turn()
         // CR 113.7a, 303.4: the source is the holder, never an Aura, so the
         // event must check as a non-attachment source's would.
-        && super::super::events::check_event(event, false, false).is_ok()
+        && super::super::events::check_event(event, false, Links::default()).is_ok()
         && !event
             .alternatives()
             .any(|event| matches!(event, super::super::EventPattern::ManaSpent { .. }))
-        // CR 607.2d: the holder made no linked color choice.
-        && !a.reads_source_chosen_color()
+        // CR 607.5a: the holder made no such choice.
+        && a.chosen_mana().next().is_none()
 }
 
 /// CR 603.7, 603.12: whether a program creates a delayed or reflexive
@@ -382,13 +384,13 @@ pub fn granted_mana_supported(
                 && a.timing.is_none()
                 && a.condition.is_none()
                 && a.then.is_none()
-                // CR 106.6: the holder carries no creature-type choice, and
+                // CR 106.6: the holder made no such choice, and
                 // a spend effect's trigger is indexed by a printed face.
                 && a.spend_restriction.as_ref().is_none_or(|r| {
-                    r.valid_production() && !r.reads_creature_type_choice() && r.on_spend.is_none()
+                    r.valid_production() && !r.reads_choice() && r.on_spend.is_none()
                 })
-                && !a.production.reads_source_chosen()
-                && !a.production.reads_source_type()
+                && !a.production.reads_chosen_color()
+                && !a.production.counts_chosen()
                 && super::super::mana_production_supported(&a.production)
     }
 }

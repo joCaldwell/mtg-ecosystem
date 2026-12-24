@@ -186,7 +186,8 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
     let entry = txn.entry(frame.stack_id)?;
     Ok(match set {
         SetExpr::DamageSources { filter } => {
-            let sources = txn.damage_sources(filter, entry.controller)?;
+            let filter = txn.told_in_frame(frame, Some(task), filter)?;
+            let sources = txn.damage_sources(&filter, entry.controller)?;
             sources.into_keys().collect()
         }
         // The checker proves that each part names a distinct public zone.
@@ -219,10 +220,11 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
             pool: Ref::BoundVar { id },
         } => {
             let objects = match task.bindings.get(id) {
-                Some(Binding::Objects(objects)) => objects.clone(),
                 // CR 608.2d: a division's chosen members.
                 Some(Binding::Shares(shares)) => shares.iter().map(|(object, _)| *object).collect(),
-                _ => return Err("missing kernel object binding".into()),
+                _ => (task.objects(*id))
+                    .ok_or("missing kernel object binding")?
+                    .into_owned(),
             };
             if let Some(zone) = txn.counted_zone(task, *id)? {
                 return Ok(objects
@@ -535,6 +537,7 @@ fn signed_control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result
         | Amount::Var {
             of:
                 Ref::EventAmount
+                | Ref::Answer { .. }
                 | Ref::Past {
                     role: mtg_contracts::kir::StepRole::Amount,
                     ..
@@ -561,6 +564,11 @@ fn signed_control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result
             Resolved::Present(objects) => Quantity::from(objects.len() as i64),
             Resolved::Absent(_) => Quantity::zero(),
         }),
+        // CR 701.20a, 701.30d: the total over cards every player sees.
+        Amount::Total {
+            set: set @ SetExpr::Revealed { .. },
+            stat,
+        } => txn.total_stat(txn.control_objects(task, set)?, *stat),
         // CR 608.2h: a player filter's member reads its own history.
         Amount::History { query } => {
             use mtg_contracts::kir::HistoryPlayer as P;

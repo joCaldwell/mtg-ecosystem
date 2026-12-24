@@ -148,9 +148,10 @@ impl RulesTxn {
     pub(in crate::engine) fn cast_prohibited(
         &self,
         player: PlayerId,
+        names: &[&str],
         spell: &Characteristics,
     ) -> Result<bool, String> {
-        cast_prohibited(self, player, spell)
+        cast_prohibited(self, player, names, spell)
     }
 
     /// The rules of [`Self::player_restrictions_with_sources`], each with the
@@ -168,9 +169,10 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         action: &PlayerAction,
+        names: &[&str],
         spell: &Characteristics,
     ) -> Result<bool, String> {
-        forbids_cast(self, player, action, spell)
+        forbids_cast(self, player, action, names, spell)
     }
 
     /// CR 101.2, 602.5: whether `action` forbids activating abilities of
@@ -283,7 +285,7 @@ fn untap_step_set(txn: &RulesTxn) -> Result<Option<UntapStepSet>, String> {
                     maximum,
                 },
         } = rule
-            && txn.static_player(players, source.controller, active)
+            && txn.static_player(players, txn.seats(source), active)
         {
             let mut members = vec![];
             for object in &set {
@@ -303,7 +305,7 @@ fn untap_step_set(txn: &RulesTxn) -> Result<Option<UntapStepSet>, String> {
         .filter_map(|(source, rule)| match rule {
             StaticRule::UntapStep {
                 step: UntapStepRule::Join { affects, players },
-            } if txn.static_player(players, source.controller, active) => Some((source, affects)),
+            } if txn.static_player(players, txn.seats(source), active) => Some((source, affects)),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -351,9 +353,9 @@ fn activation_ban(
 }
 
 /// CR 602.5, 109.2: the widest ban `player`'s player rules put on
-/// activating `object`'s abilities. A rule with no source description
-/// covers every zone; one with a description covers a battlefield
-/// permanent whose current characteristics it matches.
+/// activating `object`'s abilities. A rule with no source description, or
+/// one by name, covers every zone; any other description covers a
+/// battlefield permanent whose current characteristics it matches.
 fn player_activation_ban(
     txn: &RulesTxn,
     player: PlayerId,
@@ -377,7 +379,8 @@ fn player_activation_ban(
 }
 
 /// CR 109.2, 602.5: whether a player's ban on abilities of `described` reaches
-/// those of `object`: a described source is a permanent.
+/// those of `object`: a described source is a permanent, and a named one is
+/// wherever it is.
 fn bans_activation_of(
     txn: &RulesTxn,
     object: ObjectId,
@@ -387,9 +390,11 @@ fn bans_activation_of(
     let Some(filter) = described else {
         return Ok(true);
     };
-    Ok(txn.current(object)?.present_on_battlefield()
+    let source = txn.current(object)?;
+    let facts = txn.color_layer_with_sources(object, sources)?;
+    Ok((source.present_on_battlefield() || filter.reads_name())
         && filter
-            .matches_characteristics(&*txn.color_layer_with_sources(object, sources)?)
+            .matches_card(&txn.object_names(source)?, &facts)
             .ok_or("unread activation prohibition filter")?)
 }
 
@@ -493,13 +498,14 @@ fn player_bans(
                 player: who,
                 action,
             })) = txn.unpack_static_rule(source, effect, wanted)?
-                && txn.static_player(who, source.controller, player)
+                && txn.static_player(who, txn.seats(source), player)
             {
                 let effect = EffectKey::StaticAbility {
                     source: source.id,
                     ability: key.index,
                 };
-                bans.push((effect, action.clone()));
+                let kept = txn.kept(source);
+                bans.push((effect, action.with_kept(&|link| kept.value(link).cloned())));
             }
         }
     }
@@ -574,13 +580,14 @@ fn player_restricted(
 fn cast_prohibited(
     txn: &RulesTxn,
     player: PlayerId,
+    names: &[&str],
     spell: &Characteristics,
 ) -> Result<bool, String> {
     if lacks_legend(txn, player, spell)? {
         return Ok(true);
     }
     for action in player_restrictions(txn, player, None)? {
-        if forbids_cast(txn, player, &action, spell)? {
+        if forbids_cast(txn, player, &action, names, spell)? {
             return Ok(true);
         }
     }
@@ -592,13 +599,14 @@ fn forbids_cast(
     txn: &RulesTxn,
     player: PlayerId,
     action: &PlayerAction,
+    names: &[&str],
     spell: &Characteristics,
 ) -> Result<bool, String> {
     let PlayerAction::Cast { spells, after } = action else {
         return Ok(false);
     };
     Ok(spells
-        .matches_characteristics(spell)
+        .matches_card(names, spell)
         .ok_or("unread cast prohibition filter")?
         && (*after == 0
             || casts_this_turn(txn, player, spells.clone())? >= i64::from(*after).into()))
@@ -655,7 +663,7 @@ fn static_land_allowance(
             allowance,
         }) = txn.unpack_static_rule(source, effect, |r| {
             matches!(r, StaticRule::AdditionalLandPlays { .. })
-        })? && txn.static_player(who, source.controller, player)
+        })? && txn.static_player(who, txn.seats(source), player)
         {
             match allowance {
                 Allowance::Unlimited => return Ok(true),
@@ -680,7 +688,7 @@ fn static_skip(
     })?;
     let mut found = rules.into_iter().filter(|(source, rule)| {
         matches!(rule, StaticRule::Skip { player: who, what: skipped }
-            if *skipped == what && txn.static_player(who, source.controller, player))
+            if *skipped == what && txn.static_player(who, txn.seats(source), player))
     });
     Ok(found.next().map(|(source, _)| source.id))
 }
@@ -699,7 +707,7 @@ fn static_hand_size(txn: &RulesTxn, player: PlayerId) -> Result<Option<Quantity>
             else {
                 return None;
             };
-            txn.static_player(who, source.controller, player)
+            txn.static_player(who, txn.seats(source), player)
                 .then_some((
                     (source.keyword_timestamp.unwrap_or(0), source.keyword_rank),
                     change,

@@ -219,6 +219,9 @@ impl Walk<'_, '_> {
                 Ok(())
             }
             Cond::CurrentPhase { .. } | Cond::DayNight { .. } => Ok(()),
+            Cond::ChoseWord { of, .. } => {
+                self.expect(of, &[RefKind::Word], "chosen word").map(|_| ())
+            }
             // Your life total is always readable.
             Cond::Measured {
                 measure: crate::kir::Measure::LifeAboveStarting {},
@@ -398,6 +401,13 @@ impl ResolutionScope for Walk<'_, '_> {
             }
             Ref::Target { slot, .. }
                 if self.target(*slot)?.route() == Some(TargetRoute::Object)
+                    && crate::kir::condition::object_facts_pred(filter) =>
+            {
+                Ok(())
+            }
+            // CR 608.2c: the one object an enclosing choice took.
+            Ref::BoundVar { id }
+                if self.single_vars.contains(id)
                     && crate::kir::condition::object_facts_pred(filter) =>
             {
                 Ok(())

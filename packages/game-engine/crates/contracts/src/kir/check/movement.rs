@@ -108,9 +108,8 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
         | Atom::NotNamed { .. }
         | Atom::Color { .. }
         | Atom::NotColor { .. }
-        | Atom::SourceChosenColor {}
-        | Atom::SourceChosenCreatureType {}
-        | Atom::ChosenValue { .. }
+        | Atom::Chosen { .. }
+        | Atom::Parity { .. }
         | Atom::History { .. }
         | Atom::ClassLevel { .. }
         | Atom::Designated { .. }

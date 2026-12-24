@@ -55,6 +55,12 @@ pub(super) fn describe(
                 .into(),
             )
         }
+        // CR 700.2e: an opponent chooses the modes.
+        ChooseModes if matches!(d.candidates[..], [Candidate::Player { .. }, ..]) => {
+            commit = None;
+            empty = None;
+            ("Modes", "Choose the opponent who chooses the mode".into())
+        }
         ChooseModes => {
             commit = Some("Choose modes");
             empty = Some("No modes");

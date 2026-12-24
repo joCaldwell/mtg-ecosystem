@@ -208,6 +208,11 @@ pub enum CostTerm<A = Amount> {
         exile: bool,
         n: CostN<A>,
     },
+    /// "Reveal the player you chose": the source shows everyone what its
+    /// secret choosing ability `link` got. Only the player who chose can.
+    RevealChoice {
+        link: u32,
+    },
 }
 
 /// The permanent whose counters pay.

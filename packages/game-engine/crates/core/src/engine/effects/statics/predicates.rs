@@ -4,14 +4,13 @@
 use std::borrow::Cow;
 
 use mtg_contracts::kir::{Amount, Atom, Cmp, Layer, Needs, Pred, Ref, Relation, Scope};
-use mtg_contracts::{Characteristics, Color, KeywordAbility, KeywordList, Quantity};
+use mtg_contracts::{Characteristics, KeywordAbility, KeywordList, Quantity};
 
 use crate::engine::events::{BaseStats, ObjectBefore};
 use crate::engine::layers::types::Layer4;
 use crate::engine::object_facts::{self, unsupplied};
 use crate::engine::{
-    AttachmentHost, CardId, EntrySelection, ExilePermission, Object, ObjectId, PlayerId, RulesTxn,
-    Zone,
+    AttachmentHost, CardId, ExilePermission, Kept, Object, ObjectId, PlayerId, RulesTxn, Zone,
 };
 
 use super::enters_apart;
@@ -290,7 +289,7 @@ fn attachment_matches(
     Ok(!enters_apart(txn, source, &facts.object)
         && txn.static_predicate(
             &Pred(qualities.cloned().collect()),
-            Holder::of(source),
+            Holder::of(txn, source),
             facts,
         )?)
 }
@@ -301,7 +300,7 @@ fn attachment_matches(
 pub(crate) struct Holder<'a> {
     you: PlayerId,
     source: Option<ObjectId>,
-    selection: Option<EntrySelection>,
+    kept: Kept<'a>,
     attached_to: Option<ObjectId>,
     enchanted_player: Option<PlayerId>,
     /// CR 509.1b: the creature a declaration rule affects (`Ref::Recipient`).
@@ -311,7 +310,7 @@ pub(crate) struct Holder<'a> {
 }
 
 impl<'a> Holder<'a> {
-    pub(in crate::engine) fn of(source: &Object) -> Self {
+    pub(in crate::engine) fn of(txn: &RulesTxn, source: &'a Object) -> Self {
         Self {
             enchanted_player: source.attached_to.and_then(AttachmentHost::player),
             attached_to: source.attached_to.and_then(AttachmentHost::object),
@@ -322,20 +321,16 @@ impl<'a> Holder<'a> {
                     _ => source.controller,
                 },
                 source.id,
-                source.entry_selection.clone(),
+                txn.kept(source),
             )
         }
     }
 
-    pub(in crate::engine) fn permission(
-        you: PlayerId,
-        source: ObjectId,
-        selection: Option<EntrySelection>,
-    ) -> Self {
+    pub(in crate::engine) fn permission(you: PlayerId, source: ObjectId, kept: Kept<'a>) -> Self {
         Self {
             you,
             source: Some(source),
-            selection,
+            kept,
             enchanted_player: None,
             attached_to: None,
             recipient: None,
@@ -347,7 +342,7 @@ impl<'a> Holder<'a> {
         Self {
             you,
             source: None,
-            selection: None,
+            kept: Kept::default(),
             enchanted_player: None,
             attached_to: None,
             recipient: None,
@@ -475,17 +470,8 @@ impl crate::query::ObjectFacts for StaticObject<'_> {
                 .stack_mana_value(self.holder.spell_x),
         )
     }
-    fn source_chosen_color(&self) -> Option<Option<Color>> {
-        Some(match self.holder.selection {
-            Some(EntrySelection::Color { color }) => Some(color),
-            _ => None,
-        })
-    }
-    fn source_chosen_creature_type(&self) -> Option<Option<mtg_contracts::kir::CreatureType>> {
-        Some(match self.holder.selection {
-            Some(EntrySelection::CreatureType { kind }) => Some(kind),
-            _ => None,
-        })
+    fn answer(&self, of: &Ref) -> Option<Option<mtg_contracts::kir::PickedValue>> {
+        Some(self.holder.kept.value(of.answer_link()?).cloned())
     }
     fn matches_identity(&self, reference: &Ref) -> crate::query::Tri {
         use crate::query::Tri;
@@ -622,6 +608,7 @@ fn static_predicate(
     let view = crate::query::PlayerView {
         you: holder.you,
         enchanted_player: holder.enchanted_player,
+        chosen: holder.kept.players(),
     };
     crate::query::try_matches_pred(&asked, view, filter).map(crate::query::Tri::is_yes)
 }
@@ -632,7 +619,7 @@ fn declaration_matches(
     source: &Object,
     target: ObjectId,
 ) -> Result<bool, String> {
-    holder_matches(txn, filter, Holder::of(source), target)
+    holder_matches(txn, filter, Holder::of(txn, source), target)
 }
 
 fn holder_matches(
@@ -660,7 +647,7 @@ fn action_scope_matches(
     match scope {
         Scope::Source => Ok(source.id == facts.object.id),
         Scope::Matching { filter, .. } => {
-            txn.static_predicate(filter, Holder::of(source).with_spell_x(spell_x), facts)
+            txn.static_predicate(filter, Holder::of(txn, source).with_spell_x(spell_x), facts)
         }
     }
 }
@@ -673,7 +660,9 @@ fn declaration_scope(
 ) -> Result<bool, String> {
     match scope {
         Scope::Source => Ok(source.id == target && txn.current(target).is_ok()),
-        Scope::Matching { filter, .. } => txn.holder_matches(filter, Holder::of(source), target),
+        Scope::Matching { filter, .. } => {
+            txn.holder_matches(filter, Holder::of(txn, source), target)
+        }
     }
 }
 
@@ -700,7 +689,7 @@ fn chosen_target_in(
                 there
                     && txn.static_predicate(
                         filter,
-                        Holder::of(source),
+                        Holder::of(txn, source),
                         &txn.facts_now(object, None)?,
                     )?
             }

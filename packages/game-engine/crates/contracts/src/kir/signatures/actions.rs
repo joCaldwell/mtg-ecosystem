@@ -288,7 +288,7 @@ pub fn performed_producer(node: &Node) -> Result<&Verb, PerformedRejection> {
                 body,
                 ..
             } => (
-                matches!(chooser, ChoiceBy::Decision { player } if player.is_you()),
+                matches!(chooser, ChoiceBy::Decision { player, .. } if player.is_you()),
                 body,
             ),
             _ => return Err(PerformedRejection::Producer),

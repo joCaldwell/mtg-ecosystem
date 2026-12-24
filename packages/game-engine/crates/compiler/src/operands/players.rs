@@ -20,6 +20,7 @@ pub(crate) fn selector(who: &ast::PlayerRef) -> Option<bool> {
         | P::ActivePlayer(_)
         | P::They(_)
         | P::EnchantedPlayer(_)
+        | P::ChosenPlayer(_)
         | P::DefendingPlayer(_)
         | P::AttackingPlayer(_) => Some(false),
         P::TargetPlayer(target)
@@ -79,7 +80,12 @@ pub(crate) fn filtered_players(
     let who = PlayerExpr::Is {
         who: Ref::BoundVar { id: var },
     };
-    let condition = if crate::compose::reads_player_history(filter) {
+    let condition = if let (Some(word), ["friendOrFoe"]) =
+        (filter.friend_or_foe, &player_filter_fields(filter)[..])
+    {
+        crate::operands::scope::given_word(var, word.as_str())
+            .ok_or_else(|| operand("player", "friendOrFoe"))?
+    } else if crate::compose::reads_player_history(filter) {
         crate::compose::player_history(
             filter,
             kir::HistoryPlayer::BoundVar { id: var },
@@ -257,7 +263,8 @@ pub(crate) fn lower_player_ref(
             )?)),
             _ => Err(operand("player", "target_player:qualified")),
         },
-        other => Err(operand("player", variant(&other))),
+        other => crate::operands::chosen_player(&other, false)
+            .ok_or_else(|| operand("player", variant(&other))),
     }
 }
 

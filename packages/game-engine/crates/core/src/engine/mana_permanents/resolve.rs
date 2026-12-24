@@ -222,10 +222,7 @@ fn produce_mana_units(
     // CR 113.7a: a sacrifice cost can move the source, but production
     // retains the incarnation that activated the ability.
     let source = a.source;
-    let kind = match receipt.source.entry_selection {
-        Some(EntrySelection::CreatureType { kind }) => Some(kind),
-        _ => None,
-    };
+    let kept = receipt.source.kept();
     let rule = a
         .ability
         .spend_restriction
@@ -233,7 +230,7 @@ fn produce_mana_units(
         // CR 603.7e: the activated object is the delayed trigger's source.
         .map(|rule| {
             Arc::new(
-                rule.bind_creature_type(kind)
+                rule.bind_answers(|link| kept.value(link).cloned())
                     .bind_origin(triggers::mana_origin(a.source)),
             )
         });

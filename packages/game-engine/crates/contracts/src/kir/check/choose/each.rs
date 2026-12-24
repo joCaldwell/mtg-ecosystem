@@ -2,9 +2,10 @@
 use std::collections::BTreeSet;
 
 use crate::Capability;
+use crate::Quantity;
 use crate::kir::check::{CardPool, KirError, RefKind, Walk, kind, unaudited};
 use crate::kir::{
-    Atom, CardTypeName, ChoiceDomain, Node, PlayerExpr, Ref, SetExpr, Verb, ZoneExpr,
+    Atom, CardTypeName, ChoiceDomain, Node, PlayerExpr, Ref, SetExpr, ValueDomain, Verb, ZoneExpr,
 };
 
 impl Walk<'_, '_> {
@@ -28,7 +29,7 @@ impl Walk<'_, '_> {
         {
             return unaudited("optional action feasibility");
         }
-        self.control_player(players, false)?;
+        self.control_player(players, !players.is_group())?;
         self.bind(var, RefKind::Players)?;
         // The body is performed once (`Node::performed_once_at`).
         let result = self.nested_with(body, true, false);
@@ -36,6 +37,56 @@ impl Walk<'_, '_> {
         result
     }
 
+    pub(super) fn choose_each_value(
+        &mut self,
+        var: u32,
+        players: &PlayerExpr,
+        value: &ValueDomain,
+        body: &Node,
+    ) -> Result<(), KirError> {
+        self.control_player(players, false)?;
+        if !value.offers() {
+            return kind("a value choice offers distinct values");
+        }
+        if matches!(value, ValueDomain::CounterKind) {
+            return unaudited("counter kind for each player");
+        }
+        let Some(named) = value.kind() else {
+            return kind("no player names a coin or a die");
+        };
+        self.each_answer(var, RefKind::Value(named), body)
+    }
+
+    /// CR 608.2d: "for each player, choose friend or foe".
+    pub(super) fn choose_each_word(
+        &mut self,
+        var: u32,
+        players: &PlayerExpr,
+        decider: Option<&PlayerExpr>,
+        words: &[String],
+        body: &Node,
+    ) -> Result<(), KirError> {
+        self.control_player(players, false)?;
+        if let Some(decider) = decider {
+            self.control_player(decider, true)?;
+        }
+        if !crate::kir::distinct_words(words) {
+            return kind("a choice is between distinct named words");
+        }
+        self.each_answer(var, RefKind::Word, body)
+    }
+
+    /// The body is performed once and reads each answer by its player.
+    fn each_answer(&mut self, var: u32, answer: RefKind, body: &Node) -> Result<(), KirError> {
+        self.bind(var, answer)?;
+        self.each_values.push(var);
+        let result = self.nested_with(body, true, false);
+        self.each_values.pop();
+        self.bound.pop();
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn choose_each_objects(
         &mut self,
         var: u32,
@@ -43,14 +94,12 @@ impl Walk<'_, '_> {
         players: &PlayerExpr,
         decider: Option<&PlayerExpr>,
         domain: &ChoiceDomain,
+        vote: bool,
         body: &Node,
     ) -> Result<(), KirError> {
         self.control_player(players, false)?;
         if let Some(decider) = decider {
             self.control_player(decider, true)?;
-        }
-        if !self.scan && decider.is_some_and(|decider| !decider.is_you()) {
-            return unaudited("one chooser for each player needs its controller");
         }
         self.bind(member, RefKind::Player)?;
         let set = match domain {
@@ -86,6 +135,17 @@ impl Walk<'_, '_> {
         };
         let mut cards = None;
         let result = match set {
+            // CR 701.38a: every voter picks among the same public objects.
+            SetExpr::Matching {
+                zone: zone @ (ZoneExpr::Battlefield | ZoneExpr::Graveyard { .. }),
+                filter,
+            } if vote => {
+                cards = (*zone != ZoneExpr::Battlefield).then_some(false);
+                (self.set(set)).and_then(|()| match self.scan {
+                    true => Ok(()),
+                    false => self.reads(zone, filter),
+                })
+            }
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
@@ -161,6 +221,9 @@ impl Walk<'_, '_> {
                 .insert(Capability::ResolutionObjectChoiceV1);
         }
         self.bind(var, RefKind::Pool)?;
+        let one = matches!(domain, ChoiceDomain::Objects { maximum, .. }
+            if maximum.as_fixed() == Some(&Quantity::from(1)));
+        self.pick(var, one && Self::evaluated_singleton(players), false);
         if let Some(hand) = cards {
             self.card_pools.push(CardPool {
                 var,

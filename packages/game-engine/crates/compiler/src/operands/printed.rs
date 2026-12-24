@@ -87,10 +87,8 @@ fn printed_terms(
     depth: usize,
 ) -> Result<(Pred, bool), Failure> {
     use ast::PropertyConstraintProperty::{ManaValue, Power, Toughness};
-    let source_choice = matches!(
-        site,
-        PrintedSite::LinkedCard | PrintedSite::PickedCard { .. } | PrintedSite::Cast
-    ) && !crate::references::in_quoted();
+    let source_choice = matches!(site, PrintedSite::LinkedCard | PrintedSite::Cast)
+        && !crate::references::in_quoted();
     let spell = matches!(site, PrintedSite::Cast | PrintedSite::StackTarget { .. });
     let mut needs_creature = false;
     if spell {
@@ -113,7 +111,7 @@ fn printed_terms(
                 .cls
                 .is_some_and(|class| class != ast::ObjectFilterCls::Spell)
             || present_fields(filter).into_iter().any(|field| {
-                if matches!(field, "chosen_type" | "chosen_color") {
+                if CHOSEN_TERMS.contains(&field) {
                     return !source_choice;
                 }
                 if matches!(field, "other" | "own") {
@@ -159,13 +157,6 @@ fn printed_terms(
     };
     if spell {
         (plain.targets, plain.targets_only) = (None, None);
-        // CR 607.2d: "the chosen color" is the source's linked choice.
-        if let Some(chosen) = plain.chosen_color.take() {
-            if chosen_value_bound() || chosen.which != ast::ObjectFilterChosenColorWhich::Chosen {
-                return Err(operand("filter", "chosen_color"));
-            }
-            told.push(Atom::SourceChosenColor {});
-        }
         if plain.other.is_some() {
             told.extend(excluded_object(&plain)?.map(|object| Atom::IsNot { object }));
             plain.other = None;
@@ -246,7 +237,7 @@ fn printed_terms(
 /// The chosen-cost action supplies the zone and controller (CR 118.1).
 /// Preserve conjunctions and alternatives from the printed qualifier.
 pub(crate) fn lower_cost_permanent_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
-    let site = FilterSite::new(PlayerExpr::you(Context::Activated));
+    let site = FilterSite::linked(PlayerExpr::you(Context::Activated));
     if let Ok(pred) = lower_filter_for(filter, &site) {
         return Ok(pred);
     }
@@ -303,22 +294,12 @@ pub(crate) fn lower_static_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fa
     let any = &filter.any_of;
     plain.other = None;
     let mut other = excluded_object(filter)?;
-    let chosen_color = plain.chosen_color.take();
     if excludes_this(&plain) {
         plain.other_than = None;
         other = Some(kir::Ref::Source);
     }
     let plain = crate::references::copied(filter, plain);
     let mut pred = lower_filter_for(&plain, &FilterSite::linked(PlayerExpr::static_controller()))?;
-    if let Some(chosen) = chosen_color {
-        if chosen_value_bound() {
-            return Err(operand("filter", "chosen-color:resolution"));
-        }
-        if chosen.which != ast::ObjectFilterChosenColorWhich::Chosen {
-            return Err(operand("filter", "chosen-color:which"));
-        }
-        pred.0.push(Atom::SourceChosenColor {});
-    }
     if let Some(children) = each {
         if children.is_empty() {
             return Err(operand("filter", "all_of:empty"));

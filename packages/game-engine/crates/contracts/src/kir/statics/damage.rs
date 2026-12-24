@@ -171,24 +171,15 @@ pub enum PreventionAmount {
 }
 
 /// CR 609.7a, 120.1: a damage source's damage-time facts carry its
-/// characteristics, keywords, counters, controller, owner, tapped and combat
-/// status, but no name, and no source of a damage rule chose on entry.
-/// Filters read nothing else.
+/// characteristics, names, keywords, counters, controller, owner, tapped and
+/// combat status. Filters read nothing else.
 pub fn damage_source_pred_valid(filter: &Pred) -> bool {
     declaration_pred_valid(filter)
-        && !filter.has(&|atom| {
-            matches!(
-                atom,
-                Atom::Named { .. }
-                    | Atom::NotNamed { .. }
-                    | Atom::SourceChosenColor {}
-                    | Atom::SourceChosenCreatureType {}
-            )
-        })
 }
 
 fn damage_scope_valid(scope: &Scope, d: &crate::Definition) -> bool {
-    host_bound(scope, d) && scope.filter().is_none_or(|p| damage_source_pred_valid(&p))
+    host_bound(scope, d)
+        && (scope.filter()).is_none_or(|p| damage_source_pred_valid(&p) && answers_linked(&p, d))
 }
 
 pub(super) fn damage_event_valid(event: &DamageEvent, d: &crate::Definition) -> bool {

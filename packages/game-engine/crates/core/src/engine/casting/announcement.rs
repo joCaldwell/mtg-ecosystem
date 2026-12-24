@@ -27,7 +27,11 @@ pub(in crate::engine) fn begin_cast_values<'a>(
     definition.spell.as_ref().ok_or("missing cast program")?;
     let printed = &definition.characteristics;
     let values = proposal_values(txn, object, face, face_down, player, printed)?;
-    if txn.cast_prohibited(player, &values)? {
+    if txn.cast_prohibited(
+        player,
+        &proposed_names(txn, object, face, face_down)?,
+        &values,
+    )? {
         return Err(RuleError::illegal(
             "a rule says this player can't cast this spell",
         ));
@@ -36,6 +40,26 @@ pub(in crate::engine) fn begin_cast_values<'a>(
         return Err(RuleError::illegal("this spell can't be cast now"));
     }
     Ok(values)
+}
+
+/// CR 201.2a, 708.2a, 709.4b: the names of the spell `face` would be: none
+/// face down, and both halves' when they are fused.
+pub(in crate::engine) fn proposed_names<'a>(
+    txn: &'a RulesTxn,
+    object: &Object,
+    face: CardFace,
+    face_down: bool,
+) -> Result<Vec<&'a str>, String> {
+    if face_down {
+        return Ok(vec![]);
+    }
+    let card = txn.card_definition(object.id.card)?;
+    let named = |face| card.face(face).map(|face| face.name.as_str());
+    let names = match face {
+        CardFace::Fused => [Some(CardFace::Front), Some(CardFace::Back)],
+        face => [Some(face), None],
+    };
+    Ok(names.into_iter().flatten().filter_map(named).collect())
 }
 
 /// Whether a proposal is legal; an error of any other kind passes through.
@@ -113,7 +137,7 @@ pub(in crate::engine) fn proposal_values<'a>(
     printed: &'a Characteristics,
 ) -> Result<std::borrow::Cow<'a, Characteristics>, String> {
     let spell = Object {
-        entry_selection: None,
+        choices: vec![],
         completion_costs: None,
         id: ObjectId { face, ..object.id },
         controller: player,

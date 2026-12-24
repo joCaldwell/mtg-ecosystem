@@ -84,6 +84,10 @@ pub enum Change {
     QualityProtection {
         qualities: Vec<Pred>,
     },
+    /// CR 702.16k: protection from a player the source keeps.
+    PlayerProtection {
+        player: PlayerExpr,
+    },
     /// Layer 6 (CR 113.10b): every instance of each listed keyword the
     /// recipient has when the change applies.
     RemoveKeywords {
@@ -325,14 +329,11 @@ impl Supertype {
 pub enum SubtypesValue {
     /// The printed subtypes.
     Listed { subtypes: Vec<String> },
-    /// CR 608.2d, 608.2h: the type an enclosing decided [`Node::Choose`]
-    /// over creature or basic land types bound to `var`, saved as listed
-    /// when the effect begins.
-    Chosen { var: u32 },
-    /// CR 607.2d, 614.12: the creature type the static's source chose as it
-    /// entered (`StaticEffect::ChooseOnEntry`); with none chosen the change
-    /// does nothing.
-    SourceChosen {},
+    /// CR 607.2d, 608.2d: the creature or basic land type the answer `of`
+    /// names. A resolving effect saves it as listed when it begins
+    /// (CR 608.2h); a static ability reads what its source keeps, and with no
+    /// answer the change does nothing.
+    Chosen { of: Ref },
 }
 
 impl SubtypesValue {
@@ -346,7 +347,7 @@ impl SubtypesValue {
     pub fn listed(&self) -> Option<&[String]> {
         match self {
             Self::Listed { subtypes } => Some(subtypes),
-            Self::Chosen { .. } | Self::SourceChosen {} => None,
+            Self::Chosen { .. } => None,
         }
     }
 }
@@ -360,13 +361,10 @@ pub enum ColorsValue {
     OutsideCommanderIdentity {},
     /// The printed colors.
     Listed { colors: Vec<Color> },
-    /// CR 608.2d, 608.2h: the colors an enclosing decided
-    /// [`Node::Choose`] over [`ValueDomain::Colors`] bound to `var`, chosen
-    /// as the effect is applied and saved with it for as long as it lasts.
-    Chosen { var: u32 },
-    /// CR 607.2d, 614.12: the color the static's source chose as it entered
-    /// (`StaticEffect::ChooseOnEntry`); with none chosen it sets nothing.
-    SourceChosen {},
+    /// CR 607.2d, 608.2d: the colors the answer `of` names. A resolving
+    /// effect saves them for as long as it lasts (CR 608.2h); a static ability
+    /// reads what its source keeps, and with no answer it sets nothing.
+    Chosen { of: Ref },
 }
 
 impl ColorsValue {
@@ -374,7 +372,7 @@ impl ColorsValue {
     pub fn listed(&self) -> Option<&[Color]> {
         match self {
             Self::Listed { colors } => Some(colors),
-            Self::Chosen { .. } | Self::SourceChosen {} | Self::OutsideCommanderIdentity {} => None,
+            Self::Chosen { .. } | Self::OutsideCommanderIdentity {} => None,
         }
     }
 }
@@ -399,7 +397,11 @@ impl Change {
 
     /// CR 613.1f: unquoted grants precede any quoted abilities.
     pub fn grants_unquoted(&self) -> bool {
-        self.grants_keywords() || matches!(self, Self::QualityProtection { .. })
+        self.grants_keywords()
+            || matches!(
+                self,
+                Self::QualityProtection { .. } | Self::PlayerProtection { .. }
+            )
     }
 
     /// CR 113.10a, 607.2a: whether this gives an ability other than a
@@ -443,6 +445,7 @@ impl Change {
             Self::AddKeywords { .. }
             | Self::ColorProtection { .. }
             | Self::QualityProtection { .. }
+            | Self::PlayerProtection { .. }
             | Self::RemoveKeywords { .. }
             | Self::RemoveAllAbilities
             | Self::ForbidKeywords { .. }

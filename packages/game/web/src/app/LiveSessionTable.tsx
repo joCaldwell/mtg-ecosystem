@@ -7,6 +7,7 @@ import type { TrailStep } from '../session/read-state.ts';
 import type { ReadSession, ReadSnapshot } from '../session/controller.ts';
 import { departedCandidate, faceOf } from '../presentation/live-faces.ts';
 import { livePlayModel, liveStackCards } from '../presentation/live-play.ts';
+import { cardsNamed } from '../presentation/live-names.ts';
 import { departedSource, printedCards, printedSources, seatHandle, textOnlyImages, type CardImages, type NamedSource } from '../presentation/live-printings.ts';
 import { SessionStatus } from '../features/table/SessionStatus.tsx';
 import { galleryDisplay, GameSurface, TableAction, TableActionNote, TableMinWidth } from '@multiverse/game-ui';
@@ -326,6 +327,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const heldEffects = playback.stack ? effects.current.was ?? NO_EFFECTS : model?.effects;
   const shown = useMemo(() => model && heldEffects !== model.effects ? { ...model, effects: heldEffects ?? NO_EFFECTS } : model, [model, heldEffects]);
   const printed = useMemo(() => printedSources(snapshot.metadata, images), [snapshot.metadata, images]);
+  const findNames = useMemo(() => cardsNamed(session.cardNames, images), [session, images]);
   const emblems = view?.emblems;
   const passedSource = useCallback((named: NamedSource) => departedSource(named, prints, images, emblems), [prints, images, emblems]);
   // Each committed view's stack zone, once per view, for the resolution beats.
@@ -436,7 +438,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         held={kept.current?.passes ?? null} onHeldChange={holdPasses}
         rules={rules.rules} onRulesChange={(next) => { setRules({ game, rules: next }); saveRules(account, game, next, ended); }}
         {...display} log={logPanel}
-        checkDraft={session.checkDraft} advise={interactive && !limit ? session.paymentAdvice : undefined} pilot={interactive ? pilot : undefined} back={back} over={frame ? null : over} ended={!frame && ended} winner={frame ? undefined : winner}
+        checkDraft={session.checkDraft} findNames={findNames} advise={interactive && !limit ? session.paymentAdvice : undefined} pilot={interactive ? pilot : undefined} back={back} over={frame ? null : over} ended={!frame && ended} winner={frame ? undefined : winner}
         beats={beats} departed={departed} casts={casts} onCastsSeen={clearCasts}
         // The session, not the shown snapshot: a kept final table has no running seat to release.
         menu={[

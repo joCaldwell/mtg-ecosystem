@@ -94,21 +94,6 @@ pub(super) fn pilot_count(
     subject: Option<&PlayerExpr>,
 ) -> Result<Amount, Failure> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
-    if let Some(chosen) = &of.chosen_type
-        && crate::operands::chosen_value_bound()
-    {
-        if of.zone.is_some() {
-            return Err(operand("result", "qualified_chosen_type"));
-        }
-        let mut filter = of.clone();
-        filter.chosen_type = None;
-        let filter = crate::references::copied(of, filter);
-        let mut pred = pilot_filter_relative(cx, &filter, subject)?;
-        pred.0.push(crate::operands::read_chosen_value(chosen)?);
-        return Ok(Amount::Count {
-            set: SetExpr::battlefield(pred),
-        });
-    }
     // CR 608.2c, 608.2h: "they controlled" in a group member's count names
     // that member, read against each result's last-known controller.
     if let (Some(ast::PlayerRef::They(_)), Some(member)) = (of.controlled_by.as_deref(), subject)
@@ -198,6 +183,9 @@ pub(super) fn pilot_amount_relative(
             _ => Err(operand("amount", "mutation-count-subject")),
         },
         ast::Amount::DiceResult(result) => crate::operands::read_die_result(result),
+        ast::Amount::ChosenNumber(_) => {
+            crate::operands::chosen_number(false).ok_or_else(|| operand("amount", "chosen-number"))
+        }
         ast::Amount::VoteCount(count) => crate::operands::read_vote_count(&count.choice),
         ast::Amount::Variant(event) if let ast::AmountVariant::CoinFlip(wins) = event.as_ref() => {
             coin::wins(cx, wins)

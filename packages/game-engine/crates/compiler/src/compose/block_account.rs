@@ -165,8 +165,8 @@ use spans::spans;
 use tree::{
     Choice, EventObjectRole, Member, ScalarEvidence, Tree, ability_node, acts_on, after,
     alternative, announced_x, aura, bound_var, controller, direct, enters_replacement,
-    entry_choices, event_members, event_mention, event_object, event_player_ref, first_instruction,
-    holder, in_quoted, in_scope, index, instruction_scope, kernel_player_ref, letters,
+    event_members, event_mention, event_object, event_player_ref, first_instruction, holder,
+    in_quoted, in_scope, index, instruction_scope, kept_choices, kernel_player_ref, letters,
     names_choice, operand, path_and_scope, permanent, previous_step, printed_number, quoted_at,
     reference_entry, reroot, source, source_nouns, step_of, step_position, step_result, target_ref,
 };
@@ -176,14 +176,22 @@ use walker::{Payer, Walker, XCosts, You, refs};
 /// The account Rust proves for `card` with each face's typed abilities,
 /// decoded and split once (each face's lines become its split lines), or
 /// the located shape it declines, which rejects the card.
-pub(super) fn account(
-    card: &mut CardSource,
-) -> Result<(resolution::Resolution, Vec<SplitBlocks>), Failure> {
+pub(super) fn account(card: &mut CardSource) -> Result<Account, Failure> {
     let mut faces = Vec::with_capacity(card.faces.len());
     let mut abilities = Vec::with_capacity(card.faces.len());
-    for (index, (source, face)) in card.faces.iter_mut().enumerate() {
+    let splits: Vec<_> = (card.faces.iter_mut().enumerate())
+        .map(|(index, (_, face))| {
+            super::probe::at_face(index);
+            super::anchor_words::split(face)
+        })
+        .collect::<Result<_, _>>()?;
+    // CR 607.1b, 607.2d: what a permanent of the card keeps, either face reads.
+    let kept: Vec<_> = (splits.iter().filter_map(|split| split.typed.as_deref()))
+        .flat_map(crate::rules::kept_domains)
+        .collect();
+    let kept = crate::operands::open_kept(&kept);
+    for (index, ((source, face), split)) in card.faces.iter().zip(splits).enumerate() {
         super::probe::at_face(index);
-        let split = super::anchor_words::split(face)?;
         let blocks = match face_account(source, face, split.typed)? {
             Ok((blocks, typed)) => {
                 abilities.push((typed, split.anchors));
@@ -204,8 +212,16 @@ pub(super) fn account(
         schema_version: ast::Int,
         faces,
     };
-    Ok((resolution::Resolution::proved(account), abilities))
+    Ok((resolution::Resolution::proved(account), abilities, kept))
 }
+
+/// The proved account, each face's typed blocks, and the answers a permanent
+/// of the card keeps, which its words read for as long as this lives.
+pub(super) type Account = (
+    resolution::Resolution,
+    Vec<SplitBlocks>,
+    crate::operands::ChoiceScope,
+);
 
 type FaceAccount = (Vec<resolution::BlockResolution>, Vec<ast::Ability>);
 
@@ -229,7 +245,7 @@ fn face_account(
         return Ok(Err(no("face:line-count")));
     }
     let permanent = permanent(&source.type_line);
-    let entry_choices = entry_choices(&typed);
+    let kept_choices = kept_choices(&typed);
     let cost_object = cost_object(&typed);
     // CR 107.3a: X is announced for the mana cost, a required "pay X
     // life", "waterbend {X}" or a required "X [objects]" term.
@@ -287,7 +303,7 @@ fn face_account(
         if let Err(decline) = unadmitted(&tree) {
             return Ok(Err(decline));
         }
-        let linked: Vec<_> = entry_choices
+        let linked: Vec<_> = kept_choices
             .iter()
             .filter(|c| c.block != block)
             .cloned()

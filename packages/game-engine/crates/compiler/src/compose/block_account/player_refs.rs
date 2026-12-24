@@ -8,6 +8,15 @@ impl Walker<'_> {
         use ast::{AbilityNode, ObjectRef, PlayerRef as P};
 
         let tree = self.tree;
+        // "Each opponent secretly chooses ...": those who choose.
+        if path
+            .strip_suffix("/who")
+            .is_some_and(|step| matches!(self.paths.effect(step), Some(ast::SecretChoice(_))))
+        {
+            self.evaluated(path.to_owned());
+            self.member_row(path);
+            return Ok(true);
+        }
         let Some(player) = self.paths.player(path) else {
             return Err(Decline(format!("player:{printed}")));
         };
@@ -196,6 +205,11 @@ impl Walker<'_> {
             }
             // CR 508.3: these complete player filters are read by the
             // defender matcher, independently of a body player's scope.
+            // CR 607.2d: the lowerers name it by the choice that is open.
+            P::ChosenPlayer(_) => match self.declared_player(path) {
+                Some(target) => self.refer(path.to_owned(), target),
+                None => self.evaluated(path.to_owned()),
+            },
             P::EnchantedPlayer(_)
                 if in_trigger
                     || (self.kind == "static" && path.ends_with("/filter/controlledBy")) =>
@@ -257,6 +271,12 @@ impl Walker<'_> {
                     && path.starts_with("/effects/")
                     && (path
                         .strip_suffix("/who")
+                        .or_else(|| {
+                            // "Each friend" acts, chooses and shuffles.
+                            (group.filter.friend_or_foe)?;
+                            (path.strip_suffix("/chosenBy"))
+                                .or_else(|| path.strip_suffix("/library/owner"))
+                        })
                         .is_some_and(|p| self.paths.effect(p).is_some())
                         || path.strip_suffix("/to/ref").is_some_and(|p| {
                             matches!(self.paths.effect(p), Some(ast::Effect::Damage(_)))
@@ -270,7 +290,10 @@ impl Walker<'_> {
                     return Err(no("player:filtered:base"));
                 }
                 match fields.as_slice() {
-                    ["controls" | "handSize" | "counterConstraints" | "otherThan"] => {}
+                    [
+                        "controls" | "friendOrFoe" | "handSize" | "counterConstraints"
+                        | "otherThan",
+                    ] => {}
                     ["other"]
                         if matches!(group.base.as_ref(), P::EachOpponent(_))
                             && matches!(self.trigger, Some(ast::Trigger::DealsDamage(d)) if super::super::events::damage_to_opponent(d)) =>
@@ -299,7 +322,7 @@ impl Walker<'_> {
             }
             // Located boundaries, each with its owner: other filtered
             // groups, "those players" and "a player" groups
-            // (CAP-5 PRs 3 and 5); the chosen player, "any one of" and
+            // (CAP-5 PRs 3 and 5); "any one of" and
             // "a player of choice" (S2); the enchanted player (S4); the
             // attacking player (S3); an event's player in a replacement
             // or prevention (S5); the monarch and the initiative
@@ -309,7 +332,6 @@ impl Walker<'_> {
             P::Filtered(_)
             | P::ThosePlayers(_)
             | P::Group(_)
-            | P::ChosenPlayer(_)
             | P::AnyOneOf(_)
             | P::PlayerOfChoice(_)
             | P::EnchantedPlayer(_)
@@ -329,5 +351,23 @@ impl Walker<'_> {
             P::Definite(_) => return Err(Decline(format!("player:{printed}"))),
         }
         Ok(false)
+    }
+
+    /// CR 115.1, 608.2c: whom "the chosen player" names after "choose target
+    /// opponent": the one player an earlier step declared.
+    fn declared_player(&self, path: &str) -> Option<ResolvedRef> {
+        let mut declared = self.player_rows.iter().filter_map(|row| {
+            let step = row.at.strip_suffix("/what")?;
+            if !matches!(self.paths.effect(step), Some(ast::Effect::DeclareTarget(_)))
+                || self.before(&row.at, path) != Some(true)
+            {
+                return None;
+            }
+            match &row.named {
+                Ok(Candidate::Named(player)) => Some(player.clone()),
+                _ => None,
+            }
+        });
+        declared.next().filter(|_| declared.next().is_none())
     }
 }

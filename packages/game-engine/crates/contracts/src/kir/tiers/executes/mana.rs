@@ -18,7 +18,7 @@ pub(super) fn check_printed_mana(d: &Definition) -> Result<(), String> {
                 false,
                 false,
                 false,
-                kir::statics::entry_choice(d, false),
+                kir::Links::of(d),
                 false,
             )?;
         }

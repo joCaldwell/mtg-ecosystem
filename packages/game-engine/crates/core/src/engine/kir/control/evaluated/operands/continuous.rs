@@ -2,11 +2,11 @@
 
 use mtg_contracts::Keyword;
 use mtg_contracts::kir::{
-    Amount, Change, ChangeOp, ChosenValue, ColorsValue, Evaluated, Fixed, Lasting, PlayerExpr, Ref,
+    Amount, Change, ChangeOp, ColorsValue, Evaluated, Fixed, Lasting, PickedValue, PlayerExpr, Ref,
     Resolved, SetExpr, SubtypeFamily, SubtypesValue, Verb, ZoneExpr,
 };
 
-use super::super::super::{Binding, Task, attach};
+use super::super::super::{Task, attach};
 use super::{battlefield_result, in_result_zone};
 use crate::engine::{
     InstructionOutcome, ObjectId, ResolvedChange, ResolvedEffectKind, RulesTxn, day_night,
@@ -282,10 +282,9 @@ fn resolve_nested_change(
         // as the effect begins.
         Change::Colors {
             op,
-            colors: ColorsValue::Chosen { var },
+            colors: ColorsValue::Chosen { of },
         } => {
-            let Some(Binding::Value(ChosenValue::Colors { colors })) = task.bindings.get(var)
-            else {
+            let Some(PickedValue::Colors { colors }) = task.answer(of) else {
                 return Err("missing chosen colors".into());
             };
             ResolvedChange::Colors {
@@ -298,13 +297,10 @@ fn resolve_nested_change(
         Change::Subtypes {
             op,
             family,
-            subtypes: SubtypesValue::Chosen { var },
+            subtypes: SubtypesValue::Chosen { of },
         } => {
-            let subtype = match task.bindings.get(var) {
-                Some(Binding::Value(value)) => value.subtype(),
-                _ => None,
-            };
-            let subtype = subtype.ok_or("missing chosen subtype")?;
+            let subtype =
+                (task.answer(of).and_then(PickedValue::subtype)).ok_or("missing chosen subtype")?;
             ResolvedChange::Types {
                 types: Change::Subtypes {
                     op: *op,
@@ -316,10 +312,9 @@ fn resolve_nested_change(
         // CR 608.2d, 105.4: the colour the enclosing choice named, saved
         // as its protection keyword.
         Change::ColorProtection {
-            colors: ColorsValue::Chosen { var },
+            colors: ColorsValue::Chosen { of },
         } => {
-            let Some(Binding::Value(ChosenValue::Colors { colors })) = task.bindings.get(var)
-            else {
+            let Some(PickedValue::Colors { colors }) = task.answer(of) else {
                 return Err("missing chosen colors".into());
             };
             ResolvedChange::AddKeywords {
@@ -331,6 +326,16 @@ fn resolve_nested_change(
                             .ok_or("protection colour")
                     })
                     .collect::<Result<_, _>>()?,
+            }
+        }
+        Change::QualityProtection { qualities }
+            if qualities.iter().any(mtg_contracts::kir::Pred::reads_answer) =>
+        {
+            let told = |q: &mtg_contracts::kir::Pred| {
+                q.answered(&mut |of| Ok::<_, String>(Some(task.answer(of).cloned())))
+            };
+            ResolvedChange::QualityProtection {
+                qualities: qualities.iter().map(told).collect::<Result<_, _>>()?,
             }
         }
         Change::GrantAbility { .. } => ResolvedChange::GrantAbility {
@@ -403,10 +408,14 @@ fn nested_continuous_kind(
         };
         resolved.push(change);
     }
+    let announced_x = match changes.iter().any(RulesTxn::reads_announced_x) {
+        true => txn.announced_x(txn.entry(txn.kernel_root()?.stack_id)?)?,
+        false => None,
+    };
     Ok(Some(ResolvedEffectKind::Continuous {
         targets,
         changes: resolved,
-        announced_x: None,
+        announced_x,
     }))
 }
 
@@ -429,8 +438,8 @@ fn nested_continuous(
     // CR 608.2c, 611.2c: the step's objects are the set the effect
     // captured ("them"), all on the battlefield as it begins.
     let targets = match &kind {
-        ResolvedEffectKind::Continuous { targets, .. } => targets.as_slice(),
-        ResolvedEffectKind::Copy { target, .. } => std::slice::from_ref(target),
+        ResolvedEffectKind::Continuous { targets, .. }
+        | ResolvedEffectKind::Copy { targets, .. } => targets.as_slice(),
         _ => return Err("unexpected nested continuous effect".into()),
     };
     let result = battlefield_result(txn, targets)?;

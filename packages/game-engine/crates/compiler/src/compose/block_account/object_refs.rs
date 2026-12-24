@@ -214,7 +214,7 @@ impl Walker<'_> {
                 let named = match self.cast_spell(path) {
                     Some(cast) => step_result(cast, StepResultRole::Objects),
                     None => {
-                        let (named, at) = self.antecedent_at(&Anaphor {
+                        let found = self.antecedent_at(&Anaphor {
                             path,
                             it,
                             one,
@@ -232,7 +232,16 @@ impl Walker<'_> {
                                         .as_ref()
                                         .is_some_and(|group| !group.is_empty())
                             }),
-                        })?;
+                        });
+                        let (named, at) = match found {
+                            Ok(found) => found,
+                            // CR 608.2c: nothing but the choice just made.
+                            Err(unknown) => {
+                                let (choice, role) =
+                                    object_choice::just_chosen(self.paths, path).ok_or(unknown)?;
+                                (step_result(choice, role), None)
+                            }
+                        };
                         if let (ResolvedRef::Target(_), Some(at)) = (&named, at) {
                             self.target_pronouns.push((path.to_owned(), at));
                         }
@@ -304,6 +313,23 @@ impl Walker<'_> {
             }
             Reference::Object(ObjectRef::Related(related)) => {
                 self.related(path, related, printed_ref)?;
+            }
+            // CR 608.2c: "the chosen creature" of an earlier instruction.
+            Reference::Object(ObjectRef::ChoiceResult(choice))
+                if choice.which == ast::ObjectFilterChosenColorWhich::Chosen
+                    && let Some(step) = object_choice::chosen(
+                        self.paths,
+                        path,
+                        choice.number == ast::ObjectRefCopyResultNumber::Plural,
+                    ) =>
+            {
+                self.refer(path.to_owned(), step_result(step, StepResultRole::Selection));
+            }
+            // CR 701.38b: "each [object] with the most votes".
+            Reference::Object(ObjectRef::VoteLeaders(_))
+                if let Some(vote) = object_choice::vote(self.paths, path) =>
+            {
+                self.refer(path.to_owned(), step_result(vote, StepResultRole::Selection));
             }
             // CR 115.1d, 608.2c: "Choose two target creature cards ...
             // return the chosen cards": the one target group the block
@@ -382,8 +408,16 @@ impl Walker<'_> {
                 })?;
                 self.refer(path.to_owned(), step_result(&copy, StepResultRole::Objects));
             }
-            // "If two or more are tied, <player> chooses one": no
-            // compiled choice picks one of the tied objects.
+            // CR 608.2d: "if two or more are tied, you choose one of them":
+            // the instruction's own choice names the one it acts on
+            // (`rules::verbs::choices::tied`).
+            Reference::Object(ObjectRef::Extremum(one))
+                if matches!(one.tie_chooser.as_deref(), Some(ast::PlayerRef::You(_)))
+                    && step_of(path).is_some() =>
+            {
+                let step = step_of(path).unwrap_or(path);
+                self.refer(path.to_owned(), step_result(step, StepResultRole::Selection));
+            }
             Reference::Object(ObjectRef::Extremum(_)) => return Err(no("extremum:tie-choice")),
             // CR 615.5: a prevention's follow-up names the object that would
             // have dealt the prevented damage, or been dealt it.

@@ -1,6 +1,6 @@
 import { FACE_DOWN_COPY, heldSinceTurnBegan, makeOpponent, playedCard } from "@mtg-ecosystem/deck-builder/playtest";
 import type { BoardExport, BoardStart, DropKind, NoBoard, PlaytestAction, TableCard, TableObject, TokenPrinting, Zone } from "../../api/client.ts";
-import { ADDED_WASTES, COUNTERS, dealtDeck, engineSeats, hasType, shownBy, STEPS, tokenFacts, type Frame, type Session, type Token } from "./boardStart.ts";
+import { ADDED_WASTES, COUNTERS, dealtDeck, engineSeats, hasType, shownBy, STEPS, tokenFacts, type Chosen, type Frame, type Session, type Token } from "./boardStart.ts";
 
 // A rules game's board as the playtest's own, the inverse of `boardStart`.
 // Every field the engine sends is read here or named in a row: the typecheck
@@ -269,7 +269,8 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
       nothingLeft(rest);
       return { part, card: cardOf(part), down: faceDown(part) };
     });
-    const answer = nothing_chosen ? "nothing" as const : remembered?.chosen === "player" ? lose(at, DROPPED.remembered_choice) : remembered;
+    const answer = nothing_chosen ? "nothing" as const : remembered?.some((one) => one.chosen === "player") ? lose(at, DROPPED.remembered_choice)
+      : remembered?.length ? remembered as Chosen[] : undefined;
     const isRoom = (one: typeof card) => { const played = playedCard(cards, one) as TableCard | undefined; return !!played && hasType(played, "Room"); };
     const locked = [{ card, down }, ...under].some((part) => !part.down.face_down && isRoom(part.card)) ? (["left", "right"] as const).filter((half) => !unlocked.includes(half)) : [];
     const goaded = [...new Set(goaded_by.map(seatOf))].sort((a, b) => a - b);

@@ -190,6 +190,9 @@ impl SeatPolicy for Scripted {
                 Ok(Answer::Number { value: max.clone() })
             }
             (_, Shape::Number { min, .. }) => Ok(Answer::Number { value: min.clone() }),
+            (_, Shape::Name { fallback, .. }) => Ok(Answer::Name {
+                name: fallback.clone(),
+            }),
             (_, Shape::Order { items, min, .. }) => Ok(Answer::Order {
                 order: items.iter().take(*min as usize).copied().collect(),
             }),
@@ -388,6 +391,9 @@ fn minimum_pick(shape: &Shape) -> Result<Answer, String> {
     let answer = match shape {
         Shape::Pick { slots, rules } => greedy(slots, rules, |_, _| (vec![], 0)),
         Shape::Declare(problem) => problem.default_answer(),
+        Shape::Name { fallback, .. } => Answer::Name {
+            name: fallback.clone(),
+        },
         _ => return Err("unexpected decision shape".into()),
     };
     shape.check(&answer)?;
@@ -410,6 +416,9 @@ pub fn alternatives(decision: &Decision<Viewer>) -> Vec<Answer> {
             out
         }
         Shape::Declare(problem) => vec![problem.default_answer()],
+        Shape::Name { fallback, .. } => vec![Answer::Name {
+            name: fallback.clone(),
+        }],
         Shape::Number { min, max } => [Some(min.clone()), max.clone()]
             .into_iter()
             .flatten()

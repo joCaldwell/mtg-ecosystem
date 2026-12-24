@@ -160,12 +160,15 @@ export interface TableObject {
    * (CR 707.2). The table shows the card itself. Only on the battlefield. */
   copied?: string;
 }
-/** A choice made as a permanent entered, in the rules engine's own words. */
+/** What a permanent's choices were answered as it entered, in the rules
+ * engine's own words and order, or that none was made. */
 const rememberedChoice = z.union([
   z.literal("nothing"),
-  z.object({ chosen: z.literal("color"), color: z.enum(["W", "U", "B", "R", "G", "C"]) }).strict(),
-  z.object({ chosen: z.literal("creature_type"), kind: z.string().min(1).max(60) }).strict(),
-  z.object({ chosen: z.literal("anchor"), word: z.string().min(1).max(60) }).strict(),
+  z.array(z.discriminatedUnion("chosen", [
+    z.object({ chosen: z.literal("color"), color: z.enum(["W", "U", "B", "R", "G", "C"]) }).strict(),
+    z.object({ chosen: z.literal("creature_type"), kind: z.string().min(1).max(60) }).strict(),
+    z.object({ chosen: z.literal("word"), word: z.string().min(1).max(60) }).strict(),
+  ])).min(1).max(4),
 ]);
 export type RememberedChoice = z.infer<typeof rememberedChoice>;
 export const rememberedMark = z.object({ answer: rememberedChoice, shown: z.string().max(100_000) });

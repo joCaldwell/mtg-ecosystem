@@ -310,6 +310,7 @@ fn choose(
                 maximum: kir::Amount::fixed(i64::from(selection.maximum)),
             },
             body: Box::new(kir::Node::Seq(vec![])),
+            keep: None,
         },
         source_block: cx.source_block,
     }
@@ -578,7 +579,7 @@ fn picked(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<Picked>, 
 /// Where a selecting move puts cards of the inspection `pool`: onto the
 /// battlefield under the mover's control (CR 110.2a), or one of their
 /// owner's zones.
-fn destination(
+pub(super) fn destination(
     cx: &mut StepCx<'_>,
     movement: &ast::EffectMoveZone,
     pool: u32,
@@ -768,6 +769,7 @@ pub(super) fn earlier_cards(
                 },
                 to,
             })),
+            keep: None,
         },
         source_block: cx.source_block,
     }))

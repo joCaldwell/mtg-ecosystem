@@ -45,7 +45,7 @@ pub(in crate::kir) fn condition_amount(amount: &Amount, site: Site<'_>) -> bool 
 /// them, is read as its layer begins.
 fn as_begins<'a>(layer: Layer, source: Option<&'a crate::Definition>) -> Site<'a> {
     Site {
-        chooser: source,
+        links: source.map(Links::of).unwrap_or_default(),
         ..Site::permanents(Moment::Below(layer))
     }
 }

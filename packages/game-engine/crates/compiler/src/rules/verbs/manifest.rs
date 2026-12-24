@@ -196,6 +196,7 @@ pub(super) fn dread(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
                     maximum: Amount::fixed(1),
                 },
                 body: Box::new(entry),
+                keep: None,
             },
             Node::Do(Verb::Move {
                 what: revealed(pool.id()),

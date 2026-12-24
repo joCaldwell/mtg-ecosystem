@@ -770,8 +770,7 @@ mod cut_tests {
     use super::*;
 
     /// CAP-105: an unparsed line reports its failing construct; pooled play
-    /// permissions, secret choices, seat directions and extremum tie choices
-    /// parse and refuse by name.
+    /// permissions and seat directions parse and refuse by name.
     #[test]
     fn unparsed_constructs_and_named_refusals() {
         let arc = mtg_contracts::accepted_manifest(crate::tests::CURRENT).unwrap();
@@ -799,24 +798,10 @@ mod cut_tests {
             ),
             (
                 include_str!(
-                    "../../../tests/fixtures/cards/6ec98a34-5c04-423c-98e5-8cf3047135c1.json"
-                ),
-                0,
-                "account:account_hidden_choice",
-            ),
-            (
-                include_str!(
                     "../../../tests/fixtures/cards/3a30089d-cd2d-49be-9b06-7a2454117692.json"
                 ),
                 2,
                 "account:account_seat_direction",
-            ),
-            (
-                include_str!(
-                    "../../../tests/fixtures/cards/264e60a3-3191-497d-ab06-1411e668b4aa.json"
-                ),
-                0,
-                "account:account_extremum_tie_choice",
             ),
         ] {
             let row = row(raw);

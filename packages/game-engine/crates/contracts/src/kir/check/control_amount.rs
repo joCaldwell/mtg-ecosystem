@@ -48,6 +48,11 @@ impl Walk<'_, '_> {
             Amount::Var {
                 of: Ref::EventAmount,
             } if self.env.event.is_some() => Ok(()),
+            // CR 607.2d, 608.2c-d: the chosen number, which the reference
+            // audit proves.
+            Amount::Var {
+                of: Ref::Answer { .. },
+            } => Ok(()),
             // A control step's numeric projection is local to this sequence.
             Amount::Var {
                 of:
@@ -105,6 +110,11 @@ impl Walk<'_, '_> {
                     },
                 stat: Stat::Power | Stat::Toughness,
             } => self.audit_control_set(set),
+            // CR 701.20a, 701.30d: the total over cards every player sees.
+            Amount::Total {
+                set: set @ SetExpr::Revealed { var, .. },
+                ..
+            } if self.shown_vars.contains(var) => self.audit_control_set(set),
             // CR 607.2a, 607.3: the total over the linked exiled cards.
             Amount::Total {
                 set: SetExpr::LinkedExile { .. },

@@ -99,9 +99,7 @@ impl Site<'_> {
                 let picked = self.vars.bind();
                 let [part] = <[_; 1]>::try_from(cost.any_of).ok()?;
                 Some(Node::Choose {
-                    chooser: kir::ChoiceBy::Decision {
-                        player: payer.clone(),
-                    },
+                    chooser: kir::ChoiceBy::decision(payer.clone()),
                     var: picked.id(),
                     domain: kir::ChoiceDomain::Objects {
                         set: SetExpr::battlefield(part.filter),
@@ -114,6 +112,7 @@ impl Site<'_> {
                         },
                         to: kir::Destination::OwnerHand,
                     })),
+                    keep: None,
                 })
             }
             _ => None,

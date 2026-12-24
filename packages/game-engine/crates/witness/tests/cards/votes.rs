@@ -1,9 +1,10 @@
 //! Votes between two named words: turn-order voting, public incremental ballots, majority vs tie,
 //! mid-vote voter concession, and per-option vote counting. CR 101.4b, 122.1, 701.38a-b, 800.4a.
 use mtg_core::{Ballot, DecisionSourceKind, testkit::*};
-use mtg_witness::{check, exec, record, setup};
+use mtg_witness::{check, exec, record, run_cases, setup};
 
 const ORCHARD_ELEMENTAL: &str = record!("189b7c2b-81df-41c3-94ae-6b32dbd48cec");
+const COUNCILS_JUDGMENT: &str = record!(witness_only "acf4d685-a718-42f7-9a7a-dee069ae8db2");
 const TYRANTS_CHOICE: &str = record!("ee7d2c2f-e32f-4be6-82ac-ff1e32055376");
 
 fn ballots(cast: &[(u8, u32)]) -> Vec<Ballot> {
@@ -52,6 +53,8 @@ fn settle_vote(g: &mut Game, plan: [Option<u32>; 4]) -> Vec<u8> {
                             },
                         );
                         cast.push((d.player.0, c));
+                        // A save between two ballots asks the rest.
+                        g.checked_recoverable();
                     }
                     None => g.concede(d.player).unwrap(),
                 }
@@ -130,4 +133,33 @@ fn tyrants_choice_and_orchard_elemental_voting_contracts() {
         );
         g.checked_recoverable();
     }
+}
+
+/// CR 701.38a-b: a vote for permanents exiles every one tied for the most.
+#[test]
+fn a_vote_for_permanents_keeps_the_ties() {
+    let board = "any; 0H Council's Judgment; 0B Plains*3; 1B Grizzly Bears; 2B Grizzly Bears; 3B Grizzly Bears";
+    run_cases(&[
+        (
+            "two of three are tied",
+            &[COUNCILS_JUDGMENT],
+            board,
+            "play 0 pay=1,2,3 prio; choice; pickc 4; choice; pickc 5; recover; choice; pickc 5; choice; pickc 4; settle",
+            "zone 4=E; zone 5=E; zone 6=B",
+        ),
+        (
+            "one leads",
+            &[COUNCILS_JUDGMENT],
+            board,
+            "play 0 pay=1,2,3 prio; choice; pickc 4; choice; pickc 5; choice; pickc 6; choice; pickc 4; settle",
+            "zone 4=E; zone 5=B; zone 6=B",
+        ),
+        (
+            "nobody votes once what was voted for has left",
+            &[COUNCILS_JUDGMENT],
+            "any; 0H Council's Judgment; 0B Plains*3; 2B Grizzly Bears*2",
+            "play 0 pay=1,2,3 prio; choice; pickc 4; concede 2; settle",
+            "stack=0; zone 0=G0",
+        ),
+    ]);
 }

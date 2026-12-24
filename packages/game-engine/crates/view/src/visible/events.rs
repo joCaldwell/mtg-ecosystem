@@ -78,6 +78,7 @@ pub enum TableKeywordAction {
     Tempt,
     ManifestDread,
     Exert,
+    WinClash,
 }
 
 impl TableKeywordAction {
@@ -92,6 +93,7 @@ impl TableKeywordAction {
             Kir::Tempt => Self::Tempt,
             Kir::ManifestDread => Self::ManifestDread,
             Kir::Exert => Self::Exert,
+            Kir::WinClash => Self::WinClash,
             Kir::Scry
             | Kir::Shuffle
             | Kir::Search
@@ -561,6 +563,10 @@ pub enum VisibleTableEvent {
         player: PlayerId,
         pile: u8,
     },
+    /// What players chose in secret, shown to everyone at once.
+    ChoicesRevealed {
+        choices: Vec<RevealedChoice>,
+    },
     /// CR 104.2b: an effect made `player` win. Its source is named as in
     /// `damage_dealt`. Winning as the last player left sends none.
     GameWon {
@@ -582,4 +588,12 @@ pub enum VisibleTableEvent {
         objects: Vec<ObjectHandle>,
         permanents: u32,
     },
+}
+
+/// One answer given in secret and now public.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RevealedChoice {
+    pub player: PlayerId,
+    pub answer: VisibleAnswer,
 }

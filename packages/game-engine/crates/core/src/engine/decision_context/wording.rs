@@ -291,6 +291,7 @@ fn needs_commit(shape: &Shape, pairing: bool, library: bool) -> bool {
         Shape::Declare(problem) => !problem.rows.is_empty(),
         Shape::Pay { .. } => false,
         Shape::Number { .. }
+        | Shape::Name { .. }
         | Shape::Order { .. }
         | Shape::Distribute { .. }
         | Shape::CombatDistribute { .. } => true,
@@ -524,7 +525,7 @@ pub(super) fn describe(
         ChooseValue {
             kind: ChooseValueKind::Instruction
         }
-    ) && node.is_some_and(|n| n.pile_pair().is_some());
+    ) && node.is_some_and(|n| n.pile_first().is_some());
 
     let part = dispatch_reason(
         txn,

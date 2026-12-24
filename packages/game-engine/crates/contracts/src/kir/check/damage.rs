@@ -94,8 +94,8 @@ impl Walk<'_, '_> {
             // for damage and prevention alike. A one-member player set would
             // be a second form of it with another capability and tier.
             DamageTo::Players {
-                players: PlayerExpr::Is { .. },
-            } => kind("one damaged player as a player set"),
+                players: PlayerExpr::Is { who },
+            } => (self.expect(who, &[RefKind::Players], "damaged players")).map(drop),
             DamageTo::Players { players } => self.player(players),
             // CR 115.4: the members of an "any target" group, players and
             // permanents alike.
@@ -306,6 +306,7 @@ impl Walk<'_, '_> {
             | Ref::EventPlayer { .. }
             | Ref::EventObject { .. }
             | Ref::BoundVar { .. }
+            | Ref::Answer { .. }
             | Ref::Past {
                 role: StepRole::Player,
                 ..

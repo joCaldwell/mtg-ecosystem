@@ -375,6 +375,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name, stopp
         ...(object.designations?.prepared ? [PREPARED] : []),
         ...(goaded ? [goaded] : []),
         ...(exerted ? [exerted] : []),
+        ...(object.choices ?? []).flatMap(({ label, value }) => value.chosen === 'card_name' ? [{ key: `named:${value.name}`, short: value.name, label: `${label}: ${value.name}`, wraps: true }] : []),
         ...(regenerates ? [{ key: 'regenerates', short: 'Regenerates', label: 'Regenerates this turn', effect: regenerates }] : []),
         ...(aside ? [aside] : []),
         ...(object.marked_damage !== '0' ? [damageBadge(object.marked_damage)] : []),

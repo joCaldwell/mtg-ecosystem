@@ -215,7 +215,7 @@ pub enum StepEntryEventAstEffect {
     #[serde(rename = "vote")]
     Vote,
     #[serde(rename = "secret-choice-damage")]
-    SecretChoiceDamage,
+    SecretChoice,
     #[serde(rename = "create-role")]
     CreateRole,
     #[serde(rename = "discover")]
@@ -458,7 +458,7 @@ impl StepEntryEventAstEffect {
             StepEntryEventAstEffect::EmpowerJace => "empower-jace",
             StepEntryEventAstEffect::Clash => "clash",
             StepEntryEventAstEffect::Vote => "vote",
-            StepEntryEventAstEffect::SecretChoiceDamage => "secret-choice-damage",
+            StepEntryEventAstEffect::SecretChoice => "secret-choice-damage",
             StepEntryEventAstEffect::CreateRole => "create-role",
             StepEntryEventAstEffect::Discover => "discover",
             StepEntryEventAstEffect::Amass => "amass",

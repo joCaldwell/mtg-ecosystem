@@ -79,8 +79,12 @@ impl RulesTxn {
     /// a CR 615.7 shield offered for several simultaneous events lets the
     /// recipient choose which damage it prevents.
     #[inline]
-    pub(in crate::engine) fn automatic_damage_pair(&self, pairs: &[DamageEffectCandidate]) -> bool {
-        automatic_damage_pair(self, pairs)
+    pub(in crate::engine) fn automatic_damage_pair(
+        &self,
+        tx: &DamageGroup,
+        pairs: &[DamageEffectCandidate],
+    ) -> bool {
+        automatic_damage_pair(self, tx, pairs)
     }
 }
 
@@ -206,6 +210,11 @@ fn intrinsic_protection_keys(
     if !held.qualities.is_empty() {
         keys.push(EffectKey::IntrinsicProtectionFromQuality { source: object });
     }
+    let from = |player| EffectKey::IntrinsicProtectionFromPlayer {
+        source: object,
+        player,
+    };
+    keys.extend(held.players.into_iter().map(from));
     if txn.printed_protection_from_everything(object)? {
         keys.push(EffectKey::IntrinsicProtectionFromEverything { source: object });
     }
@@ -277,6 +286,26 @@ fn damage_application(
             };
             qualification = Some(Box::new(DamageReplacementQualification {
                 quality: Some(quality),
+                effect_source: txn.object_before(*source)?,
+                damage_source,
+            }));
+            (Quantity::zero(), d.amount.clone())
+        }
+        // CR 702.16e, 702.16k: a source the player controls, or owns while
+        // nobody controls it.
+        EffectKey::IntrinsicProtectionFromPlayer { source, player } => {
+            let damage_source = txn.damage_source_appearance(d)?;
+            if d.recipient != (DamageRecipient::Permanent { object: *source })
+                || damage_source.controller != *player
+                || !(txn.current(*source)).is_ok_and(|o| o.present_on_battlefield())
+                || !attachments::current_abilities::<KeywordAbility>(txn, *source, None)?
+                    .players
+                    .contains(player)
+            {
+                return Ok(None);
+            }
+            qualification = Some(Box::new(DamageReplacementQualification {
+                quality: None,
                 effect_source: txn.object_before(*source)?,
                 damage_source,
             }));
@@ -446,7 +475,11 @@ fn damage_offer(
     Ok(None)
 }
 
-fn automatic_damage_pair(txn: &RulesTxn, pairs: &[DamageEffectCandidate]) -> bool {
+fn automatic_damage_pair(
+    txn: &RulesTxn,
+    tx: &DamageGroup,
+    pairs: &[DamageEffectCandidate],
+) -> bool {
     let Some(first) = pairs.first() else {
         return false;
     };
@@ -456,6 +489,7 @@ fn automatic_damage_pair(txn: &RulesTxn, pairs: &[DamageEffectCandidate]) -> boo
     let protection = |pair: &DamageEffectCandidate| match pair.effect {
         EffectKey::IntrinsicProtectionFromColor { .. }
         | EffectKey::IntrinsicProtectionFromQuality { .. }
+        | EffectKey::IntrinsicProtectionFromPlayer { .. }
         | EffectKey::IntrinsicProtectionFromEverything { .. } => true,
         EffectKey::Resolved { id } => txn
             .state
@@ -481,5 +515,18 @@ fn automatic_damage_pair(txn: &RulesTxn, pairs: &[DamageEffectCandidate]) -> boo
         }),
         _ => false,
     };
-    pairs.iter().all(|pair| pair.effect == first.effect) && (pairs.len() == 1 || !shield)
+    // CR 615.8: so does "the next time" of one of several sources.
+    let source = |pair: &DamageEffectCandidate| {
+        (tx.entries.iter().find(|d| d.id == pair.damage)).map(|d| d.source.object)
+    };
+    let next = match first.effect {
+        EffectKey::Resolved { id } => txn.state.rules.effects.iter().any(|e| {
+            e.id == id
+                && matches!(&e.kind, ResolvedEffectKind::Replacement { replacement, .. }
+                    if replacement.uses == mtg_contracts::kir::ReplacementUses::Next)
+        }),
+        _ => false,
+    };
+    let which = next && pairs.iter().any(|pair| source(pair) != source(first));
+    pairs.iter().all(|pair| pair.effect == first.effect) && (pairs.len() == 1 || !(shield || which))
 }

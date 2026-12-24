@@ -2,46 +2,6 @@
 //! bindings and loops.
 use super::*;
 
-/// Whether `verb` is a continuous effect one of whose changes sets the
-/// colors bound to `var`.
-fn saves_choice(verb: &Verb, var: u32) -> bool {
-    matches!(verb, Verb::Continuous(Lasting { changes, .. }) if changes.iter().any(|change| matches!(
-        change,
-        Change::Colors { colors: ColorsValue::Chosen { var: read }, .. }
-        | Change::ColorProtection { colors: ColorsValue::Chosen { var: read } }
-        | Change::Subtypes { subtypes: SubtypesValue::Chosen { var: read }, .. } if *read == var
-    )))
-}
-
-/// CR 611.2c: whether `verb` is a continuous effect that locks its affected
-/// set as it begins (core `nested_continuous_kind`) and whose every change
-/// is fixed, so nothing it reads later depends on an enclosing choice.
-fn locks_its_reads(verb: &Verb) -> bool {
-    let fixed = |amount: &Amount| amount.as_fixed().is_some();
-    matches!(verb, Verb::Continuous(Lasting { hold: Fixed { what: SetExpr::Matching { .. } | SetExpr::Targets { .. } | SetExpr::Pool { .. }, .. }, changes })
-    if changes.iter().all(|change| match change {
-        Change::PowerToughness { power, toughness } => fixed(power) && fixed(toughness),
-        Change::SetPowerToughness { power, toughness } => {
-            power.iter().chain(toughness).all(fixed)
-        }
-        Change::Colors { colors, .. } | Change::ColorProtection { colors } => {
-            matches!(colors, ColorsValue::Listed { .. })
-        }
-        Change::AddKeywords { .. }
-        | Change::QualityProtection { .. }
-        | Change::RemoveKeywords { .. }
-        | Change::ForbidKeywords { .. }
-        | Change::RemoveAllAbilities
-        | Change::AddSupertype { .. } | Change::RemoveSupertype { .. } | Change::AddTypes { .. }
-        | Change::Subtypes { subtypes: SubtypesValue::Listed { .. }, .. }
-        | Change::SetCardTypes { .. }
-        | Change::RemoveCardTypes { .. }
-        | Change::AllCreatureTypes
-        | Change::SwitchPowerToughness => true,
-        _ => false,
-    }))
-}
-
 impl Walk<'_, '_> {
     pub(super) fn control_player(
         &mut self,
@@ -82,12 +42,16 @@ impl Walk<'_, '_> {
             {
                 Ok(())
             }
+            PlayerExpr::Union { members } if !single => members
+                .iter()
+                .try_for_each(|player| self.control_player(player, false)),
             // CR 608.2c: the members of an audited group that satisfy a
             // condition `player` has already checked.
             PlayerExpr::Where { players, .. } if !single => self.control_player(players, false),
-            // Object-derived players can need an absent object's last
-            // known information (CR 608.2h). The continuation has no such
-            // lookup, and a target may already be illegal at resolution.
+            // CR 608.2h: an object's owner or controller, if it can be read.
+            player if single && Self::evaluated_singleton(player) => {
+                self.audit_evaluated_player(player)
+            }
             _ => unaudited("control player expression"),
         }
     }
@@ -121,7 +85,13 @@ impl Walk<'_, '_> {
     ) -> Result<(), KirError> {
         let iterated = self.iterated;
         self.iterated |= iterates;
-        let result = self.without_names(|walk| walk.node(node, in_control));
+        // CR 608.2c: what one choice leads to is performed once, after the
+        // steps before it.
+        let result = if in_control && !iterates {
+            self.node(node, true)
+        } else {
+            self.without_names(|walk| walk.node(node, in_control))
+        };
         self.iterated = iterated;
         result
     }
@@ -143,29 +113,15 @@ impl Walk<'_, '_> {
 
     /// CR 111.1, 611.2: a durable result records the node address that
     /// performed it (core `TokenOrigin`, `EffectOrigin`). That names one
-    /// performance only outside iteration and choice bodies
-    /// (`Node::performed_once_at`); inside one, its member or choice would
-    /// be part of the provenance. A flip's or roll's body is performed once
-    /// and a token recipe reads no binding, so its tokens are admitted there
-    /// (`reads_random` false); an effect may read the number.
-    pub(super) fn nested_durable(&self, verb: &Verb, reads_random: bool) -> Result<(), KirError> {
-        // CR 608.2c: every pass of a repeat makes a fixed recipe's same
-        // tokens (`Node::repeated_recipe_at`), each pass its own creation.
-        if self.iterated
-            || (reads_random && self.random_value)
-            || (self.repeated && !verb.fixed_token_recipe())
-        {
-            return unaudited("durable result inside an iteration or choice body");
-        }
-        // CR 608.2d, 608.2h, 611.2c: a decided value's body is performed
-        // once; a durable result there is admitted only when everything it
-        // reads of the choice is saved as it begins (the chosen colors or type, or
-        // the affected set it locks), so its origin needs no binding.
-        if self
-            .value_choice
-            .is_some_and(|(var, _)| !saves_choice(verb, var) && !locks_its_reads(verb))
-        {
-            return unaudited("durable result inside a value choice that does not read it");
+    /// performance only outside a body performed once for each member
+    /// (`Node::performed_once_at`). The body of one choice, flip, roll or
+    /// vote is performed once: tokens and effects there save what they read of
+    /// it as they begin (CR 608.2h, 611.2c-d).
+    pub(super) fn nested_durable(&self, verb: &Verb) -> Result<(), KirError> {
+        // CR 608.2c: every pass makes a fixed recipe's same tokens
+        // (`Node::repeated_recipe_at`), each pass its own creation.
+        if (self.iterated || self.repeated) && !verb.fixed_token_recipe() {
+            return unaudited("durable result inside an iteration body");
         }
         Ok(())
     }
@@ -541,18 +497,21 @@ impl Walk<'_, '_> {
             (Domain::Players { .. }, _) => {
                 // CR 608.2d: one member needs no distribution. Only
                 // the proved actions have a durable address here.
-                distributable = self.at_most_one_member(over)
+                // CR 701.55d: villainous choices are faced one at a time.
+                distributable = over.event_controller()
                     || node.pays_any()
-                    || signatures::asks_each_player(var, body);
-                let once = self
-                    .chosen_opponent
-                    .is_some_and(|(_, member)| member == var)
-                    && body.durable_for(var);
-                self.nested_with(
-                    body,
-                    true,
-                    !(once || node.creates_after_controller_declines()),
-                )
+                    || signatures::asks_each_player(var, body)
+                    || matches!(
+                        body,
+                        Node::Choose {
+                            domain: ChoiceDomain::Instructions {
+                                may_be_impossible: true,
+                                ..
+                            },
+                            ..
+                        }
+                    );
+                self.nested_with(body, true, !node.creates_after_controller_declines())
             }
             // CR 120.3, 608.2f, 608.2h: every member deals its damage,
             // or is copied, in the one simultaneous event; a copied

@@ -55,6 +55,7 @@ fn no_operands<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<(), 
 
 mod activation;
 mod amount;
+mod answers;
 mod check;
 mod condition;
 mod described;
@@ -77,6 +78,7 @@ mod verbs;
 
 pub use activation::*;
 pub use amount::*;
+pub use answers::*;
 pub use check::*;
 pub(crate) use condition::activation_reads;
 pub use condition::{CondSite, ResolutionScope, check_cond, check_trigger_gate};
@@ -99,8 +101,8 @@ pub use verbs::*;
 mod creature_types;
 mod subtype_plural;
 pub use creature_types::{
-    CreatureType, basic_land_types, is_basic_land_type, is_creature_subtype, is_land_subtype,
-    land_subtype_named, nonbasic_land_types, subtype_card_type,
+    CreatureType, LandType, basic_land_types, is_basic_land_type, is_creature_subtype,
+    is_land_subtype, land_subtype_named, nonbasic_land_types, subtype_card_type,
 };
 pub use subtype_plural::subtype_plural;
 

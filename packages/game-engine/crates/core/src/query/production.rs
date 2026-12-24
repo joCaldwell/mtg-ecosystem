@@ -135,7 +135,9 @@ pub(crate) fn static_interference(
                     | Change::SwitchPowerToughness
                     | Change::SetPowerToughness { .. } => moves_power,
                     // CR 702.16: protection never changes what a tap can do.
-                    Change::ColorProtection { .. } | Change::QualityProtection { .. } => false,
+                    Change::ColorProtection { .. }
+                    | Change::QualityProtection { .. }
+                    | Change::PlayerProtection { .. } => false,
                     Change::AddKeywords { .. }
                     | Change::RemoveKeywords { .. }
                     | Change::ForbidKeywords { .. } => {
@@ -432,7 +434,8 @@ pub(crate) fn holds_mana_back(effect: &StaticEffect) -> bool {
                 | Change::AbilitiesOf { .. }
                 | Change::AddKeywords { .. }
                 | Change::ColorProtection { .. }
-                | Change::QualityProtection { .. } => false,
+                | Change::QualityProtection { .. }
+                | Change::PlayerProtection { .. } => false,
             })
         }
         StaticEffect::Rule { rule, .. } => match rule {
@@ -501,7 +504,8 @@ pub(crate) fn gives_mana_from_graveyard(definition: &Definition) -> bool {
         | Change::RemoveKeywords { .. }
         | Change::ForbidKeywords { .. }
         | Change::ColorProtection { .. }
-        | Change::QualityProtection { .. } => false,
+        | Change::QualityProtection { .. }
+        | Change::PlayerProtection { .. } => false,
         _ => true,
     };
     definition.static_abilities.iter().any(|ability| {
@@ -570,10 +574,9 @@ fn atom_stable(atom: &Atom, counters_move: bool) -> bool {
         // are unaudited here.
         Atom::History { .. }
         | Atom::ManaValue { .. }
+        | Atom::Parity { .. }
         | Atom::SharesValue { .. }
-        | Atom::SourceChosenColor {}
-        | Atom::SourceChosenCreatureType {}
-        | Atom::ChosenValue { .. }
+        | Atom::Chosen { .. }
         | Atom::ClassLevel { .. }
         | Atom::Designated { .. }
         | Atom::Attacking { .. }
@@ -630,7 +633,7 @@ fn cond_stable(cond: &Cond, counters_move: bool, may_leave: &impl Fn(&Pred) -> b
         | Cond::Past { .. }
         | Cond::DeclaredAttackers { .. } => false,
         // CR 605.1a: no mana ability changes the phase, or makes it day or night.
-        Cond::CurrentPhase { .. } | Cond::DayNight { .. } => true,
+        Cond::CurrentPhase { .. } | Cond::DayNight { .. } | Cond::ChoseWord { .. } => true,
     }
 }
 
@@ -675,7 +678,9 @@ fn amount_stable(amount: &Amount, counters_move: bool, may_leave: &impl Fn(&Pred
 /// [`tap_stable`] sound.
 pub(crate) fn moves_no_counter(costs: &Terms) -> bool {
     costs.0.iter().all(|term| match term {
-        CostTerm::Counters { .. } | CostTerm::Loyalty { .. } => false,
+        CostTerm::Counters { .. } | CostTerm::Loyalty { .. } | CostTerm::RevealChoice { .. } => {
+            false
+        }
         CostTerm::Tap
         | CostTerm::Top { .. }
         | CostTerm::The { .. }
@@ -877,7 +882,8 @@ fn cond_reads_pt(cond: &Cond) -> bool {
         Cond::Past { .. }
         | Cond::DeclaredAttackers { .. }
         | Cond::CurrentPhase { .. }
-        | Cond::DayNight { .. } => false,
+        | Cond::DayNight { .. }
+        | Cond::ChoseWord { .. } => false,
     }
 }
 

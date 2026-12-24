@@ -110,14 +110,12 @@ pub(super) fn member_choice(
     let up_to = may || selection.up_to == Some(true);
     let domain = choose_object::selected(set, Some((&selection.count, up_to)), None)?;
     Ok(Some((
-        kir::ChoiceBy::Each {
-            member: member.hold(),
-            players: players.clone(),
-            decider: None,
-        },
+        kir::ChoiceBy::each(member.hold(), players.clone()),
         domain,
         crate::operands::ChosenObjects {
-            rest,
+            rest: rest.map(SetExpr::battlefield),
+            pile: false,
+            single: false,
             whose: (players != PlayerExpr::EachPlayer).then_some(players),
             step: crate::references::step_path(s),
             placed: None,
@@ -341,9 +339,7 @@ pub(super) fn transfer(
                 source_block: cx.source_block,
                 node: Node::Choose {
                     var,
-                    chooser: kir::ChoiceBy::Decision {
-                        player: PlayerExpr::you(cx.context),
-                    },
+                    chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
                     domain: kir::ChoiceDomain::Value {
                         kind: kir::ValueDomain::CounterKind,
                     },
@@ -351,8 +347,11 @@ pub(super) fn transfer(
                         from,
                         to: SetExpr::One { object: to },
                         amount: Amount::Fixed { value: amount },
-                        counter: CounterSelection::Chosen { var },
+                        counter: CounterSelection::Chosen {
+                            of: Ref::answer(var),
+                        },
                     })),
+                    keep: None,
                 },
             })
         }
@@ -379,9 +378,7 @@ fn division(
         source_block: cx.source_block,
         node: kir::Node::Choose {
             var,
-            chooser: kir::ChoiceBy::Decision {
-                player: PlayerExpr::you(cx.context),
-            },
+            chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
             domain: kir::ChoiceDomain::Division {
                 among,
                 total,
@@ -393,6 +390,7 @@ fn division(
                 },
                 var,
             ))),
+            keep: None,
         },
     }
 }

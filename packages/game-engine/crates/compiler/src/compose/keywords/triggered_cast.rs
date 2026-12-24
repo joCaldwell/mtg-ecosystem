@@ -128,15 +128,10 @@ pub(crate) fn cast_keyword_trigger(keyword: &str, block: u32) -> Option<Triggere
                                 maximum: kir::Amount::fixed(1),
                                 players: PlayerExpr::opponents(Context::Triggered),
                             },
-                            body: Box::new(kir::Node::ForEach {
-                                var: 1,
-                                over: kir::Domain::players(PlayerExpr::Is {
-                                    who: Ref::BoundVar { id: 0 },
-                                }),
-                                body: Box::new(copy(PlayerExpr::Is {
-                                    who: Ref::BoundVar { id: 1 },
-                                })),
-                            }),
+                            body: Box::new(copy(PlayerExpr::Is {
+                                who: Ref::BoundVar { id: 0 },
+                            })),
+                            keep: None,
                         }),
                         otherwise: None,
                     },

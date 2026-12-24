@@ -3,17 +3,21 @@
 use super::vocabulary::StepResultRole;
 use super::*;
 
-/// CR 700.2: the mode a path lies in, and the path within it.
+/// CR 700.2: the mode a path lies in, and the path within it. The steps an
+/// option of a villainous choice lists (CR 701.55a) are no mode.
 pub(crate) fn mode_split(path: &str) -> (&str, &str) {
     let (mut end, mut from) = (0, 0);
+    let step_list = |rest: &str| {
+        (rest.strip_prefix('/')).is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+    };
     while let Some(at) = path[from..].find("/options/") {
         let start = from + at + "/options/".len();
         match split_index(&path[start..]) {
-            Some((_, rest)) => {
+            Some((_, rest)) if !step_list(rest) => {
                 end = path.len() - rest.len();
                 from = end;
             }
-            None => from = start,
+            _ => from = start,
         }
     }
     path.split_at(end)
@@ -190,12 +194,28 @@ impl<'a> Paths<'a> {
         self.prior_step(path, "player_result:unproved", false)
     }
 
+    /// CR 701.55a: the villainous choice one of whose options holds `path`,
+    /// with that option's list and the place in it.
+    pub(crate) fn faced_option<'p>(&self, path: &'p str) -> Option<(&'p str, usize)> {
+        let (choice, rest) = path.rsplit_once("/options/")?;
+        self.effect(choice)
+            .filter(|effect| matches!(effect, ast::Effect::VillainousChoice(_)))?;
+        let (option, rest) = rest.split_once('/')?;
+        let at = rest.split('/').next()?.parse().ok()?;
+        Some((&path[..choice.len() + "/options/".len() + option.len()], at))
+    }
+
     fn prior_step(
         &self,
         path: &str,
         unproved: &'static str,
         quantity: bool,
     ) -> Result<Option<(String, &'a ast::Effect)>, &'static str> {
+        if let Some((option, at @ 1..)) = self.faced_option(path) {
+            let previous = format!("{option}/{}", at - 1);
+            let effect = self.effect(&previous).ok_or(unproved)?;
+            return Ok(Some((previous, effect)));
+        }
         let (mode, rest) = mode_split(path);
         let (sentence, rest) = rest
             .strip_prefix("/effects/")
@@ -508,6 +528,7 @@ pub(super) fn verify(
         // CR 608.2h: a set's controller and a counted zone's owner
         // both require the same announced player in this scope and mode.
         let named_player = paths.count_owner(path)
+            || matches!(paths.player(path), Some(ast::PlayerRef::ChosenPlayer(_)))
             || path.strip_suffix("/to/owner").is_some_and(|step| {
                 matches!(paths.effect(step), Some(ast::Effect::MoveZone(movement))
                     if matches!(movement.to.owner.as_deref(), Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::ThatPlayer)))
@@ -539,7 +560,8 @@ pub(super) fn verify(
                 || modal_anaphor
                 || set_other
                 // CR 608.2c: "their" names the player the sentence targets.
-                || paths.their_zone(path))
+                || paths.their_zone(path)
+                || paths.faced_option(path).is_some())
             .then_some(())?;
             block.refs.iter().find_map(|entry| match entry {
                 RefEntry::Ref(occurrence)

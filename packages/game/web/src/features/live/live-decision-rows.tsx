@@ -57,6 +57,8 @@ export interface RowAction {
   readonly title?: string | undefined;
   /** A toggle, such as a candidate drafted into the answer. */
   readonly pressed?: boolean;
+  /** The keys that press it, when not the bar's own. */
+  readonly keys?: readonly string[];
   /** A small picture before the label, such as the card the action names. */
   readonly media?: ReactNode;
   /** Its place in an order, once placed. */
@@ -388,6 +390,12 @@ export function useDecisionRow({
     if (pick && openingAction) return openingActionRow(pick);
     if (stackDecision.shown) return { ...words, ...question(!!stackDecision.stage?.open), options: stackDecision.view ? [stackDecision.view] : [], busy: !current, primary: 'confirm',
       commits: [{ id: 'confirm', label: explanation.submit!, disabled: !current, onSelect: () => send([[...stackDecision.shown!].reverse()]) }] };
+    if (stage.naming) {
+      const { open, picked, nameIt } = stage.naming;
+      return { ...words, options: [galleryToggle('names', open, stage.toggleGallery)], busy: !current, primary: 'confirm',
+        // Space types a space in the search: Enter names the card.
+        space: null, commits: [{ id: 'confirm', label: explanation.submit!, keys: ['Enter'], disabled: picked === null, onSelect: nameIt }] };
+    }
     if (!pick) return formRow();
     const focusId = state.focus;
     const focused = focusId ? offered(focusId) : null;

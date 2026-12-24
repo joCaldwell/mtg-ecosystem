@@ -473,6 +473,9 @@ fn object_core(
         } else {
             held.qualities
         };
+        // CR 702.16k: the permanent shows whom it keeps.
+        let from_player = (!held.players.is_empty() && object.face_down.is_none())
+            .then(|| "the chosen player".to_owned());
         let printed: &[_] = match object.face_down {
             Some(_) => &[],
             None => &txn.copiable_definition(object.id)?.protection_qualities,
@@ -485,7 +488,9 @@ fn object_core(
         let changes = mtg_view::VisibleKeywordChanges {
             gained: keyword_difference(&current, &copiable),
             lost: keyword_difference(&copiable, &current),
-            gained_qualities: fmt_q(&quality_difference(&qualities, printed)),
+            gained_qualities: (fmt_q(&quality_difference(&qualities, printed)).into_iter())
+                .chain(from_player.clone())
+                .collect(),
             lost_qualities: fmt_q(&quality_difference(printed, &qualities)),
         };
         let changed = !(changes.gained.is_empty()
@@ -496,7 +501,7 @@ fn object_core(
             (current.iter())
                 .filter_map(mtg_view::VisibleKeyword::shown)
                 .collect(),
-            fmt_q(&qualities),
+            fmt_q(&qualities).into_iter().chain(from_player).collect(),
             changed.then_some(changes),
         )
     } else {

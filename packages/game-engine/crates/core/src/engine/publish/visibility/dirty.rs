@@ -16,9 +16,11 @@ fn mark_effect_dirty(
         }
         // CR 707.2, 613.2a: a copy effect changes layer-1 copiable values and
         // can add, remove, or replace any static ability on the recipient.
-        ResolvedEffectKind::Copy { target, .. } => {
-            dirty.insert(target.card);
-            effect_dirty.insert(target.card);
+        ResolvedEffectKind::Copy { targets, .. } => {
+            for id in targets {
+                dirty.insert(id.card);
+                effect_dirty.insert(id.card);
+            }
             true
         }
         ResolvedEffectKind::ActivationProhibition { target, .. }

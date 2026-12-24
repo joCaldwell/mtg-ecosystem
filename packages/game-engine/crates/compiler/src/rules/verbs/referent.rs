@@ -887,6 +887,11 @@ fn convert(cx: &mut StepCx<'_>, object: &ast::ObjectRef, acting: bool) -> Result
         }
         // CR 110.1: nor on a spell or ability.
         ResolvedRef::EventStackObject(_) if !acting => Ref::EventStackObject,
+        ResolvedRef::StepResult(result)
+            if let Some(chosen) = crate::operands::chosen_one(result) =>
+        {
+            chosen
+        }
         ResolvedRef::StepResult(result) => match acting {
             true => named::one(cx, result)?,
             false => named::facts(cx, result, named::names_card(object))?,

@@ -293,15 +293,12 @@ pub(super) fn lower_anchor_words_block(
     definition.static_abilities.push(StaticAbility {
         functioning_zone: FunctioningZone::Battlefield,
         effect: StaticEffect::ChooseOnEntry {
-            choice: kir::EntryChoiceSpec::Anchor {
-                options: words
-                    .iter()
-                    .map(|word| kir::AnchorOption {
-                        word: word.clone(),
-                        triggered: vec![],
-                    })
-                    .collect(),
-            },
+            choice: kir::EntryChoice::yours(
+                crate::operands::next_link(),
+                kir::ChoiceDomain::Words {
+                    words: words.clone(),
+                },
+            ),
         },
     });
     labels.statics.push(block.label);

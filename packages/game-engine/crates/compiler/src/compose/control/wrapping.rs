@@ -228,6 +228,11 @@ impl Site<'_> {
                     Node::Seq(Node::paying(id, pay, paid, *node).into())
                 })
             }
+            Kind::Accepts {
+                path,
+                condition,
+                unless,
+            } => return self.accepts(path, condition, *unless, node),
             Kind::Condition {
                 path,
                 condition,

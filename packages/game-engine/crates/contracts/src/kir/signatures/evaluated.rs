@@ -311,8 +311,8 @@ impl Verb {
     }
 
     /// CR 608.2n, 701.24c: in a spell's program, the resolving spell's own
-    /// departure from the stack (a shuffle into its owner's library or
-    /// "exile [this spell]"). The executes tier and the core kernel route
+    /// departure from the stack (a shuffle into its owner's library, "exile
+    /// [this spell]" or a return to its owner's hand). The executes tier and the core kernel route
     /// both read it, each with its own "this is a spell" fact; elsewhere a
     /// source's exile is the ordinary evaluated movement.
     pub fn spell_departure(&self) -> Option<&Destination> {
@@ -322,7 +322,11 @@ impl Verb {
                     object: Ref::Source,
                 },
                 to,
-            } if matches!(to, Destination::Exile { .. }) || to.shuffles().is_some() => Some(to),
+            } if matches!(to, Destination::Exile { .. } | Destination::OwnerHand)
+                || to.shuffles().is_some() =>
+            {
+                Some(to)
+            }
             _ => None,
         }
     }

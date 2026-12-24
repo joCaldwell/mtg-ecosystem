@@ -197,13 +197,21 @@ pub(super) fn is_filter(
     if site.at == ReadAt::Duration && object != Ref::Recipient {
         return Err(reject("is_filter"));
     }
-    Ok(Cond::Satisfies {
-        object,
-        filter: match filter.cls {
-            Some(ast::ObjectFilterCls::Card) => crate::operands::lower_card_filter(filter)?,
-            _ => crate::operands::lower_object_filter(filter, site.you.clone())?,
-        },
-    })
+    let filter = match filter.cls {
+        Some(ast::ObjectFilterCls::Card) => crate::operands::lower_card_filter(filter)?,
+        _ => crate::operands::lower_object_filter(filter, site.you.clone())?,
+    };
+    // CR 607.2d: "if it's controlled by the chosen player".
+    if site.at == ReadAt::Resolution
+        && let [kir::Atom::ControlledBy { player }] = filter.0.as_slice()
+        && player.answer_link().is_some()
+    {
+        return Ok(Cond::Among {
+            player: kir::PlayerExpr::ControllerOf { object },
+            players: player.clone(),
+        });
+    }
+    Ok(Cond::Satisfies { object, filter })
 }
 
 pub(super) fn status_clause(

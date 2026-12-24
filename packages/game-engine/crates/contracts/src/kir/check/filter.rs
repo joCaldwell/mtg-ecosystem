@@ -13,7 +13,7 @@ pub(super) struct Reading<'w, 'a, 'e> {
 
 impl Reading<'_, '_, '_> {
     /// CR 107.3, 608.2h: fixed, X, a count, the source's counters, a stat of
-    /// an object, or the greatest or least among permanents, combined by sums
+    /// an object, or the greatest or least among permanents or graveyard cards, combined by sums
     /// and differences.
     fn measures(&self, value: &Amount) -> bool {
         match value {
@@ -41,8 +41,10 @@ impl Reading<'_, '_, '_> {
             } => self.measures(minuend) && self.measures(subtrahend),
             // CR 608.2h, 701.39a: measured once before this set is read.
             value => value.extremum_stat().is_some_and(|(_, set, _)| {
-                matches!(set, SetExpr::Matching { zone: zone @ ZoneExpr::Battlefield, filter }
-                    if self.walk.reads(zone, filter).is_ok())
+                matches!(set, SetExpr::Matching {
+                    zone: zone @ (ZoneExpr::Battlefield | ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. }),
+                    filter,
+                } if self.walk.reads(zone, filter).is_ok())
             }),
         }
     }
@@ -116,8 +118,8 @@ impl Knows for Reading<'_, '_, '_> {
         }
     }
     // [`Walk::pred`] proves the choice is linked or encloses it.
-    fn choice(&self, atom: &Atom) -> bool {
-        !matches!(atom, Atom::SourceChosenColor {})
+    fn answer(&self, _: ValueKind, _: &Ref) -> bool {
+        true
     }
     fn history(&self, query: &HistoryQuery) -> Result<(), KirError> {
         if query.event.binds_candidate() {
@@ -163,6 +165,8 @@ pub fn cost_characteristic_predicate(filter: &Pred, battlefield: bool) -> bool {
         Atom::Tapped | Atom::Untapped | Atom::FaceUp | Atom::FaceDown => battlefield,
         // CR 113.3: a permanent's abilities, read live and kept likewise.
         Atom::Keyword { .. } | Atom::NotKeyword { .. } if battlefield => true,
+        // CR 607.2d: read from the permanent whose ability it is.
+        atom if atom.reads_kept() => battlefield,
         // CR 702.78a: read as the colors the spell has once it is proposed.
         atom if atom.shares_source_color() => battlefield,
         // CR 506.4, 509.1h: a permanent's combat status, read live as the
@@ -189,10 +193,9 @@ pub fn excludes_source(filter: &Pred) -> bool {
 /// inside alternatives.
 pub(in crate::kir) fn names_object(filter: &Pred) -> bool {
     filter.0.iter().any(|atom| match atom {
+        atom if atom.reads_kept() => true,
         Atom::Is { .. }
         | Atom::IsNot { .. }
-        | Atom::SourceChosenColor {}
-        | Atom::SourceChosenCreatureType {}
         | Atom::Power {
             value:
                 Amount::SignedStatOf {
@@ -269,6 +272,10 @@ impl Walk<'_, '_> {
                 Atom::Power { value, .. }
                 | Atom::Toughness { value, .. }
                 | Atom::ManaValue { value, .. } => {
+                    if let Some((of, what)) = atom.answer_read() {
+                        self.expect(&of, &[RefKind::Value(what)], "chosen number")?;
+                        continue;
+                    }
                     if counts_distinct(value) {
                         return kind("distinct count inside a filter comparison");
                     }
@@ -305,25 +312,18 @@ impl Walk<'_, '_> {
                 Atom::Targets { .. } | Atom::From { .. } => {
                     return unaudited("a spell's or ability's term in a resolving set");
                 }
-                // CR 607.2d: the source's linked answer.
-                Atom::SourceChosenCreatureType {} if self.env.linked_type => {
-                    self.reads_links = true;
+                // CR 607.2d, 608.2c-d: a value the source keeps, or an
+                // enclosing choice named.
+                Atom::Chosen { what, of, .. } => {
+                    self.expect(of, &[RefKind::Value(*what)], "chosen value")?;
                 }
-                Atom::SourceChosenColor {} | Atom::SourceChosenCreatureType {} => {
-                    return unaudited("linked static choice in resolving set");
+                Atom::Parity {
+                    is: Parity::Chosen { of },
+                    ..
+                } => {
+                    self.expect(of, &[RefKind::Value(ValueKind::Parity)], "chosen value")?;
                 }
-                // CR 608.2c-d: a value chosen by an enclosing choice.
-                Atom::ChosenValue { var, .. } => {
-                    if !self
-                        .bound
-                        .iter()
-                        .rev()
-                        .find(|(id, _)| id == var)
-                        .is_some_and(|(_, kind)| *kind == RefKind::ChosenValue)
-                    {
-                        return scope("chosen value outside its choice");
-                    }
-                }
+                Atom::Parity { .. } => {}
                 Atom::AnyOf { alternatives } => {
                     if alternatives.is_empty() {
                         return kind("empty predicate alternatives");

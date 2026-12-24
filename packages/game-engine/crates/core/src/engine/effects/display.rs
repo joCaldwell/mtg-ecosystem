@@ -979,6 +979,7 @@ pub(in crate::engine) fn format_condition(
                 .collect();
             Some(parts?.join(" and "))
         }
+        Cond::ChoseWord { word, .. } => Some(format!("{word} was chosen")),
         Cond::DayNight { is } => Some(match is {
             mtg_contracts::kir::DayNight::Day => "it\u{2019}s day".into(),
             mtg_contracts::kir::DayNight::Night => "it\u{2019}s night".into(),
@@ -1544,8 +1545,7 @@ where
             _ => None,
         },
         ResolvedEffectKind::ActivationProhibition { target, .. }
-        | ResolvedEffectKind::UntapSkip { target, .. }
-        | ResolvedEffectKind::Copy { target, .. } => Some(*target),
+        | ResolvedEffectKind::UntapSkip { target, .. } => Some(*target),
         ResolvedEffectKind::Combat {
             affects: CombatScope::Target { target },
             ..
@@ -1823,7 +1823,8 @@ where
             text = format!("Doesn\u{2019}t untap during {whose} {step}");
             (cards, affects) = one_target(*target)?;
         }
-        ResolvedEffectKind::Copy { target, values } => {
+        ResolvedEffectKind::Copy { targets, values } => {
+            let target = targets.first().ok_or("copy effect on nothing")?;
             mark = EffectMark::new(EffectMarkIcon::Shift, EffectMarkTone::Neutral);
             let copied_oid = txn.copied_name(viewer, *target, values)?;
             let copied = copied_oid
@@ -1837,7 +1838,14 @@ where
                 Some(name) => format!("Copy of {name}"),
                 None => fallback("Copy", &source_name),
             };
-            (cards, affects) = one_target(*target)?;
+            if targets.len() == 1 {
+                (cards, affects) = one_target(*target)?;
+            } else {
+                for (_, current, handle) in set_views(targets)? {
+                    cards.extend(current.map(|_| handle));
+                }
+                affects = Some(format!("{} permanents", cards.len()));
+            }
         }
         ResolvedEffectKind::Combat {
             affects: scope,

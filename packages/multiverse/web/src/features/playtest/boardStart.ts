@@ -14,8 +14,10 @@ export type Permanent = BoardStart["battlefield"][number];
 export type Token = Extract<Permanent["kind"], { token: unknown }>["token"];
 type Fact = BoardStart["unexplained"][number];
 export type FaceDownKind = Exclude<NonNullable<Permanent["face_down"]>, "unknown">;
-/** What a card remembers being chosen as it entered, or that nothing was; the engine never asks for a player. */
-export type Remembered = Exclude<NonNullable<Permanent["remembered"]>, { chosen: "player" }> | "nothing";
+/** One answer to a choice made as a card entered; the engine never asks for a player. */
+export type Chosen = Exclude<NonNullable<Permanent["remembered"]>[number], { chosen: "player" }>;
+/** What a card remembers being chosen as it entered, a choice at a time, or that nothing was. */
+export type Remembered = Chosen[] | "nothing";
 
 /** A deck dealt to a seat in the panel: its cards, the library shuffled. */
 export interface Deal {
@@ -220,7 +222,7 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
       attached_to: obj.attached_player === undefined ? host : { player: at(obj.attached_player) },
       class_level: obj.class_level ?? null, prepared: !!obj.prepared, monstrous: !!obj.monstrous, goaded_by: (obj.goaded ?? []).map(at),
       unlocked: pileCards(f, id).some((card) => !f.objects[card]!.face_down && hasType(playedCard(cards, f.objects[card]!), "Room")) ? (["left", "right"] as const).filter((half) => !obj.locked?.includes(half)) : [],
-      phased_out: !!obj.phased_out, ring_bearer: bearers.has(id), ...(answer === "nothing" ? { nothing_chosen: true } : { remembered: answer }), ...(exiled ? { exiled_with: exiled } : {}), ...(saidNoEffect(f, choices, id) ? { no_effect_running: true } : {}),
+      phased_out: !!obj.phased_out, ring_bearer: bearers.has(id), ...(answer === "nothing" ? { nothing_chosen: true } : { remembered: answer ?? [] }), ...(exiled ? { exiled_with: exiled } : {}), ...(saidNoEffect(f, choices, id) ? { no_effect_running: true } : {}),
       ...(obj.covered?.length ? { merged: obj.covered.map(component) } : {}),
       unexplained: [...sizeSet(obj), ...noted((effect) => effect.cards.includes(id)),
         ...(obj.attacking !== null ? ["attacking" as const] : []), ...(obj.blocking ? ["blocking" as const] : [])],

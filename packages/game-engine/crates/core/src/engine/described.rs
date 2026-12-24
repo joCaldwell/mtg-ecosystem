@@ -125,6 +125,10 @@ impl<'a> Binder<'a> {
             PlayerExpr::Is {
                 who: Ref::PickPlayer,
             } => self.pick.filter(|player| txn.is_live(*player)),
+            // CR 113.7a, 607.2d: the player the source chose last.
+            player if let Some(link) = player.answer_link() => {
+                Kept::all(&self.source_kept(txn)).player(link)
+            }
             _ => return None,
         })
     }
@@ -428,21 +432,18 @@ impl RulesTxn {
     }
 }
 
-/// CR 113.7a, 607.2d, 608.2b: the creature type the source chose as it
-/// entered, read from the source as it is now or, once it has left, as it
-/// last existed. `None` when it chose none.
-fn linked_type(
-    txn: &RulesTxn,
-    source_object: Option<ObjectId>,
-    entry: Option<&StackInstance>,
-) -> Option<mtg_contracts::kir::ChosenValue> {
-    match entry {
-        Some(entry) => txn.source_facts(entry),
-        None => txn.current_source_facts(source_object?),
+impl Binder<'_> {
+    /// The answers the source of these words keeps; none once nothing is
+    /// known of it.
+    fn source_kept(&self, txn: &RulesTxn) -> Vec<KeptChoice> {
+        match (self.entry, self.source) {
+            (Some(entry), _) => txn.source_facts(entry).ok(),
+            (None, Some(source)) => txn.current_source_facts(source).ok(),
+            (None, None) => None,
+        }
+        .map(|facts| facts.kept().rows())
+        .unwrap_or_default()
     }
-    .ok()?
-    .entry_selection?
-    .chosen_type()
 }
 
 /// CR 601.2c, 101.4: a per-player pick's place in turn order from

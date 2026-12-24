@@ -86,6 +86,12 @@ pub enum Cond {
     DayNight {
         is: DayNight,
     },
+    /// CR 607.2m, 608.2d, 614.12c: whether `word` is the answer `of` names:
+    /// "each friend", or whether the abilities an anchor word marks exist.
+    ChoseWord {
+        of: Ref,
+        word: String,
+    },
     Not {
         condition: Box<Cond>,
     },
@@ -156,17 +162,18 @@ impl Domain {
 #[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChoiceBy {
     /// CR 608.2d: `player` decides.
-    Decision { player: PlayerExpr },
+    Decision {
+        player: PlayerExpr,
+        /// "Secretly choose": only the player who chose knows the answer, until
+        /// the cost of the ability that reads it reveals it.
+        #[serde(default, skip_serializing_if = "is_false")]
+        secret: bool,
+    },
     /// CR 705.1-705.2, 706.1, 608.2d: the outcome is random. `player`
     /// performs the random action (flips the coin, rolls the die, picks at
     /// random); nobody is asked, and the result comes from the match's
     /// seeded sampler.
     Random { player: PlayerExpr },
-    /// CR 701.38a, 800.4a: each player still in the game votes once, in
-    /// turn order starting with `starting`. Every ballot is public as it is
-    /// cast (CR 101.4b). A player who has left casts nothing and their vote
-    /// is not reassigned; a ballot cast before its voter left still counts.
-    Vote { starting: PlayerExpr },
     /// CR 101.4, 101.4b: one choice from `domain` for each live player of
     /// `players`, made in APNAP order (the active player first, then turn
     /// order). While a member's choice is made, `BoundVar { id: member }` is
@@ -178,11 +185,26 @@ pub enum ChoiceBy {
     /// one `decider` for every member the order is still APNAP: each member's
     /// choice is independent and known to the one chooser, so no order a
     /// chooser could take (CR 101.4c) reaches another outcome.
+    ///
+    /// `start` is asked first, and the others in turn order after them. With
+    /// `vote` the choices are votes (CR 701.38a): each is entered in the
+    /// public record of votes as it is made. A player who has left casts
+    /// nothing and their vote is not reassigned (CR 800.4a); a ballot cast
+    /// before its voter left still counts. A vote for objects binds the ones
+    /// with the most votes, ties included, or none when nobody voted.
     Each {
         member: u32,
         players: PlayerExpr,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         decider: Option<PlayerExpr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start: Option<PlayerExpr>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        vote: bool,
+        /// "Secretly chooses": nobody sees another's answer until all are
+        /// given, and then everyone sees them all.
+        #[serde(default, skip_serializing_if = "is_false")]
+        secret: bool,
     },
 }
 
@@ -207,10 +229,20 @@ pub enum ChoiceDomain {
     /// One public value of a kind (CR 608.2d), not an object.
     Value { kind: ValueDomain },
     /// CR 608.2d: one of `options`, each an instruction, chosen while
-    /// resolving. Only an option that is possible now can be chosen; when
-    /// none is, the choice does nothing. The chosen option is performed;
-    /// nothing is bound, so the enclosing `Choose`'s body is empty.
-    Instructions { options: Vec<Node> },
+    /// resolving. Only an option that is possible now can be chosen, and when
+    /// none is, the choice does nothing, unless it `may_be_impossible`
+    /// (CR 701.55b: as much of the chosen one is done as is possible). The
+    /// chosen option is performed; nothing is bound, so the enclosing
+    /// `Choose`'s body is empty.
+    Instructions {
+        options: Vec<Node>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        may_be_impossible: bool,
+    },
+    /// CR 700.3: one of the two piles `set` was separated into: the objects
+    /// the enclosing choice `first` picked, or the others. Either may be
+    /// empty (CR 700.3d). The pile is bound as a set.
+    Pile { set: SetExpr, first: u32 },
     /// One member of `set` with each of `types`, picked in that order
     /// (CR 101.4c); a type no member has is skipped, and a member already
     /// picked may be picked again for a later type (Tragic Arrogance and
@@ -230,9 +262,10 @@ pub enum ChoiceDomain {
         #[serde(default, skip_serializing_if = "is_false")]
         up_to: bool,
     },
-    /// CR 701.38b: one of two named words, cast as a ballot by each voter
-    /// of a [`ChoiceBy::Vote`]. The tally is bound as `var` and read only
-    /// through [`super::Amount::Votes`].
+    /// CR 608.2d, 701.38b: one of the named words. Each voter of a choice
+    /// whose [`ChoiceBy::Each`] is a vote casts one as a ballot, and the tally
+    /// is read only through [`super::Amount::Votes`]; any other answer is read
+    /// by [`Cond::ChoseWord`].
     Words { words: Vec<String> },
 }
 
@@ -243,10 +276,26 @@ pub enum ChoiceDomain {
 pub enum ValueDomain {
     /// CR 122.5: existing kinds that the enclosed transfer can move.
     CounterKind,
-    /// CR 205.3m: one creature type.
-    CreatureType,
-    /// CR 305.6: one basic land type.
-    BasicLandType,
+    /// CR 205.3m: one creature type: any, or one of the types the card lists,
+    /// and none of `except` ("other than Wall").
+    CreatureType {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        among: Vec<CreatureType>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        except: Vec<CreatureType>,
+    },
+    /// CR 205.3i, 305.6: one land type among `among`: every one, the basic
+    /// ones, or those the card lists.
+    LandType { among: Vec<LandType> },
+    /// CR 107.1: one whole number between `minimum` and `maximum`. Its binding
+    /// reads as a number through [`Amount::Var`].
+    Number {
+        minimum: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        maximum: Option<u32>,
+    },
+    /// Odd or even.
+    Parity,
     /// CR 205.2a: one card type among `among`; "a permanent type" is the
     /// CR 110.4 list.
     CardType { among: Vec<CardTypeName> },
@@ -266,8 +315,20 @@ pub enum ValueDomain {
     },
     /// CR 105.4: between `minimum` and `maximum` distinct colors among the
     /// five; colorless is not a color and is never offered. Its binding is
-    /// read only through [`ColorsValue::Chosen`].
-    Colors { minimum: u32, maximum: u32 },
+    /// read as a set of colors by [`ColorsValue::Chosen`], and one color also
+    /// as a quality ([`Atom::Chosen`]). None of `except` may be named ("a
+    /// color other than green").
+    Colors {
+        minimum: u32,
+        maximum: u32,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        except: Vec<Color>,
+    },
+    /// CR 201.4: the name of any card that fits, in this match or not.
+    CardName {
+        #[serde(default)]
+        filter: crate::card_names::CardNameFilter,
+    },
 }
 
 /// The kind of a chosen value, without its domain.
@@ -278,10 +339,14 @@ pub enum ValueDomain {
 pub enum ValueKind {
     CounterKind,
     CreatureType,
-    BasicLandType,
+    LandType,
     CardType,
+    Number,
+    Parity,
     /// CR 105.4: one or more of the five colors.
     Colors,
+    /// CR 201.4.
+    CardName,
     /// CR 608.2d: one instruction of a [`ChoiceDomain::Instructions`].
     Instruction,
     /// CR 701.38a-b: one voter's ballot over a [`ChoiceDomain::Words`].
@@ -312,15 +377,15 @@ pub enum CardTypeName {
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ChosenValue {
+pub enum PickedValue {
     CounterKind {
         counter: CounterKind,
     },
     CreatureType {
         kind: CreatureType,
     },
-    BasicLandType {
-        kind: crate::BasicLandType,
+    LandType {
+        kind: LandType,
     },
     CardType {
         kind: CardTypeName,
@@ -328,6 +393,19 @@ pub enum ChosenValue {
     /// CR 105.4: distinct colors, in the order chosen.
     Colors {
         colors: Vec<Color>,
+    },
+    Number {
+        number: Quantity,
+    },
+    Parity {
+        odd: bool,
+    },
+    CardName {
+        name: String,
+    },
+    /// CR 614.12c: a printed word.
+    Word {
+        word: String,
     },
 }
 
@@ -435,7 +513,7 @@ pub enum Node {
     },
     /// CR 608.2d: `chooser` chooses from `domain` while resolving; the
     /// answer is bound as `var` while `body` is performed (objects as
-    /// `BoundVar { id: var }`, a value through [`Atom::ChosenValue`]). An
+    /// `BoundVar { id: var }`, a value through [`Ref::Answer`]). An
     /// instruction choice performs the chosen option and binds nothing.
     /// Targets never come from a choice (CR 601.2c, 115).
     Choose {
@@ -443,6 +521,10 @@ pub enum Node {
         chooser: ChoiceBy,
         domain: ChoiceDomain,
         body: Box<Node>,
+        /// CR 607.2d: the source keeps the answer too, for the card's linked
+        /// abilities to read by this link.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        keep: Option<u32>,
     },
     /// CR 701.20a-b, 701.20e: show cards in a hidden zone in place and bind
     /// them as `var` for `body`. A public inspection is a reveal, shown to

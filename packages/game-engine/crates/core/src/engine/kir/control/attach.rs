@@ -25,7 +25,7 @@ fn pair(
         && present(target)
         && txn.current(object)?.attached_to != Some(AttachmentHost::Object(target))
         && txn.attachment_legal(object, target)?
-        && !txn.protected_from(target, txn.color_layer(object)?.as_ref())?)
+        && !txn.protected_from_object(target, object)?)
     .then_some((object, target)))
 }
 
@@ -66,9 +66,10 @@ pub(super) fn pick(
 ) -> Result<Option<(PlayerId, Vec<ObjectId>)>, String> {
     let Node::Choose {
         var,
-        chooser: ChoiceBy::Decision { player },
+        chooser: ChoiceBy::Decision { player, .. },
         domain: ChoiceDomain::Objects { set, .. },
         body,
+        ..
     } = node
     else {
         return Err("expected an attachment choice".into());

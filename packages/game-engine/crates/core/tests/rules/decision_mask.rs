@@ -44,6 +44,9 @@ fn sample(shape: &Shape, seed: &mut u64) -> Answer {
                 picks: declare::repair(problem, &draft),
             }
         }
+        S::Name { fallback, .. } => A::Name {
+            name: fallback.clone(),
+        },
         S::Order { items, min, max } => {
             let mut order = items.clone();
             shuffle(&mut order, seed);

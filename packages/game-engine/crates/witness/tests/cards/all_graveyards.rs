@@ -63,7 +63,7 @@ fn every_graveyard_moves_in_one_event() {
 /// after an exile asks it again. No printed creature or artifact card asks
 /// one, so this spell exiles enchantments instead.
 #[test]
-fn a_return_after_an_exile_saves_its_entry_choice() {
+fn a_return_after_an_exile_saves_its_host_question() {
     let mut spell = serde_json::to_value(lower(LIVING_DEATH)).unwrap();
     let exile = &mut spell["spell"]["instructions"][0]["node"]["keep"]["node"]["do"];
     let kind = &mut exile["what"]["filter"][0]["kind"];

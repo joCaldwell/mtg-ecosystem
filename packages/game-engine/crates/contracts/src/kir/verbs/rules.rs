@@ -211,6 +211,11 @@ impl ReplacedEvent {
         for who in self.scopes().into_iter().flat_map(Scope::controllers) {
             name(who);
         }
+        for filter in self.scopes().into_iter().filter_map(Scope::filter) {
+            let mut read = vec![];
+            filter.answers_read(&mut read);
+            read.iter().for_each(|(of, _)| name(of));
+        }
         named
     }
 

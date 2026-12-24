@@ -499,6 +499,19 @@ fn eligible_cost_objects(
     {
         return Ok(vec![]);
     }
+    // CR 607.2d: "a creature of the chosen type".
+    let told;
+    let cost = if cost.filters().any(Pred::reads_kept_answer) {
+        let kept = txn.kept(txn.current(source.ok_or("a choice kept by no object")?)?);
+        let mut bound = cost.clone();
+        for part in &mut bound.any_of {
+            part.filter = (part.filter).with_kept(&|link| kept.value(link).cloned());
+        }
+        told = bound;
+        &told
+    } else {
+        cost
+    };
     // CR 702.78a: it shares a color with the spell being cast.
     let colored;
     let cost = if (cost.filters()).any(|filter| filter.0.iter().any(Atom::shares_source_color)) {

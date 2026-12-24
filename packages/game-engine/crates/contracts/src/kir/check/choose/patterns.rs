@@ -1,8 +1,7 @@
-//! Choice-shape queries on [`Node`] (chosen-opponent recipes and pile partitions).
+//! Choice-shape queries on [`Node`] (one chosen player and pile partitions).
 use crate::TokenRecipe;
 use crate::kir::{
-    Amount, Change, ChoiceDomain, Destination, Domain, Node, PlayerExpr, Ref, SetExpr, TokenPart,
-    TokenSpec, Verb,
+    Amount, ChoiceBy, ChoiceDomain, Node, PlayerExpr, Ref, SetExpr, TokenPart, TokenSpec, Verb,
 };
 
 impl Node {
@@ -13,74 +12,24 @@ impl Node {
             && matches!(body.as_ref(), Self::Seq(steps) if matches!(steps.as_slice(),
                 [pay, next] if matches!(pay.bought(next), Some((pay, false, made))
                     if pay.who == PlayerExpr::Is { who: Ref::BoundVar { id: *var } }
-                        && made.creates_chosen_recipes()))))
+                        && made.creates_fixed_tokens()))))
     }
 
-    /// CR 608.2d: the bound member and its action, for exactly one opponent.
-    pub(super) fn chosen_opponent_action(&self) -> Option<(u32, &Node)> {
-        let Node::Choose {
-            var,
-            domain:
-                ChoiceDomain::Players {
-                    players,
-                    minimum,
-                    maximum,
-                },
-            body,
-            ..
-        } = self
-        else {
-            return None;
-        };
-        let Node::ForEach {
-            var: member,
-            over:
-                Domain::Players {
-                    players:
-                        PlayerExpr::Is {
-                            who: Ref::BoundVar { id },
-                        },
-                    ..
-                },
-            body,
-        } = body.as_ref()
-        else {
-            return None;
-        };
-        (var == id
-            && players.is_opponents_of_you()
-            && *minimum == Amount::fixed(1)
-            && minimum == maximum)
-            .then_some((*member, body))
-    }
-
-    /// The variables a choice of exactly one opponent binds: the chosen set, and
-    /// that opponent as the action's one member.
-    pub fn chosen_opponent_vars(&self) -> Option<(u32, u32)> {
-        let Node::Choose { var, .. } = self else {
-            return None;
-        };
-        self.chosen_opponent_action()
-            .map(|(member, _)| (*var, member))
-    }
-
-    /// CR 608.2d, 104.2a: a choice of exactly one opponent performs its body
-    /// once. A body that only creates tokens from recipes the choice doesn't
-    /// change ([`Self::creates_chosen_recipes`]), or only gives that player
-    /// control (CR 611.2c: the saved effect names the player), has one
-    /// durable address ([`Self::performed_once_at`]).
-    pub(in crate::kir) fn acts_once_for_chosen_opponent(&self) -> bool {
-        self.chosen_opponent_action()
-            .is_some_and(|(member, action)| action.durable_for(member))
-    }
-
-    /// [`Self::acts_once_for_chosen_opponent`]: what is done for `member`.
-    pub(in crate::kir::check) fn durable_for(&self, member: u32) -> bool {
-        self.creates_chosen_recipes()
-            || matches!(self, Node::Do(Verb::Continuous(effect))
-                if matches!(effect.changes.as_slice(),
-                    [Change::Controller { player: PlayerExpr::Is { who: Ref::BoundVar { id } } }]
-                        if *id == member))
+    /// CR 608.2d: the variable of a choice of exactly one player, which names
+    /// that player.
+    pub fn chosen_player(&self) -> Option<u32> {
+        match self {
+            Node::Choose {
+                var,
+                chooser: ChoiceBy::Decision { .. },
+                domain:
+                    ChoiceDomain::Players {
+                        minimum, maximum, ..
+                    },
+                ..
+            } => (*minimum == Amount::fixed(1) && minimum == maximum).then_some(*var),
+            _ => None,
+        }
     }
 
     /// CR 111.1, 608.2h: one token creation, or a sequence of only those,
@@ -88,7 +37,7 @@ impl Node {
     /// the announced X (CR 107.3). A player bound around it is read only as
     /// who creates the tokens. The fields are listed in full, so a new one
     /// that could read that player must be considered here.
-    pub(in crate::kir::check) fn creates_chosen_recipes(&self) -> bool {
+    fn creates_fixed_tokens(&self) -> bool {
         let unbound = |amount: &Amount| amount.as_fixed().is_some() || amount.is_announced_x();
         let recipe = |part: &TokenPart| {
             let TokenPart { count, token } = part;
@@ -125,87 +74,50 @@ impl Node {
                 !steps.is_empty()
                     && steps
                         .iter()
-                        .all(|step| matches!(step, Node::Do(_)) && step.creates_chosen_recipes())
+                        .all(|step| matches!(step, Node::Do(_)) && step.creates_fixed_tokens())
             }
             _ => false,
         }
     }
 
-    /// The pool to be divided, including when its separator is a chosen opponent.
-    pub fn pile_source(&self) -> Option<u32> {
-        let action = self
-            .chosen_opponent_action()
-            .map_or(self, |(_, action)| action);
-        action.pile_partition().map(|(pool, _)| pool)
+    /// What a choice of one player is made for, or the node itself.
+    fn for_chosen_player(&self) -> &Node {
+        match self {
+            Node::Choose { body, .. } if self.chosen_player().is_some() => body,
+            _ => self,
+        }
     }
 
-    /// CR 700.3a,c,d: the entire revealed set and the subset chosen in place.
-    pub fn pile_partition(&self) -> Option<(u32, u32)> {
+    /// CR 700.3a: the set this choice separates into two piles, of which its
+    /// body has a player choose one, also when an opponent chosen first is
+    /// the one who separates or chooses.
+    pub fn separated(&self) -> Option<&SetExpr> {
         let Node::Choose {
             var,
-            domain:
-                ChoiceDomain::Objects {
-                    set:
-                        SetExpr::Revealed {
-                            var: pool,
-                            filter,
-                            except: None,
-                        },
-                    minimum,
-                    ..
-                },
+            domain: ChoiceDomain::Objects { set, .. },
             body,
             ..
-        } = self
+        } = self.for_chosen_player()
         else {
             return None;
         };
-        let disposition = body
-            .chosen_opponent_action()
-            .map_or(&**body, |(_, action)| action);
-        let pair = (*pool, *var);
-        (filter.is_empty() && *minimum == Amount::fixed(0) && disposition.pile_pair() == Some(pair))
-            .then_some(pair)
+        (body.for_chosen_player().pile_first()? == *var).then_some(set)
     }
 
-    /// CR 700.3a: exchange which group goes to hand, always moving the
-    /// complement to the graveyard second (CR 608.2c,f).
-    pub fn pile_pair(&self) -> Option<(u32, u32)> {
-        let Node::Choose {
-            domain: ChoiceDomain::Instructions { options },
-            ..
-        } = self
-        else {
-            return None;
-        };
-        let [Node::Seq(first), Node::Seq(second)] = options.as_slice() else {
-            return None;
-        };
-        let group = |node: &Node, destination| {
-            let Verb::Move {
-                what:
-                    SetExpr::Revealed {
-                        var,
-                        filter,
-                        except,
-                    },
-                to,
-            } = node.verb()?
-            else {
-                return None;
-            };
-            (filter.is_empty() && *to == destination).then_some((*var, *except))
-        };
-        let moves = |steps: &[Node]| {
-            let [hand, grave] = steps else { return None };
-            Some((
-                group(hand, Destination::OwnerHand)?,
-                group(grave, Destination::OwnerGraveyard)?,
-            ))
-        };
-        let (a @ (subset, None), b @ (pool, Some(except))) = moves(first)? else {
-            return None;
-        };
-        (subset == except && moves(second)? == (b, a)).then_some((pool, subset))
+    /// Whether this choice separates objects into two piles.
+    pub fn separates(&self) -> bool {
+        self.separated().is_some()
+    }
+
+    /// CR 700.3: the choice whose objects are the first pile, when this is a
+    /// choice between two piles.
+    pub fn pile_first(&self) -> Option<u32> {
+        match self {
+            Node::Choose {
+                domain: ChoiceDomain::Pile { first, .. },
+                ..
+            } => Some(*first),
+            _ => None,
+        }
     }
 }

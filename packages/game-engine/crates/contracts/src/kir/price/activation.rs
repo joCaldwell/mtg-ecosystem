@@ -18,10 +18,11 @@ pub(super) fn valid_terms<A: CostNumber>(
     let battlefield = zone == FunctioningZone::Battlefield;
     let alone = terms.len() == 1 && !mana;
     let positive = |n: &CostN<A>| n.fixed().is_some_and(Quantity::is_positive);
-    let mut seen = [false; 9];
+    let mut seen = [false; 10];
     for (at, term) in terms.iter().enumerate() {
         let (slot, valid) = match term {
             CostTerm::Tap => (0, battlefield),
+            CostTerm::RevealChoice { .. } => (9, battlefield && !immediate && alone),
             CostTerm::The { act, what } => (
                 1,
                 *what == Ref::Source

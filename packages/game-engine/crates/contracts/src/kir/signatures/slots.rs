@@ -160,6 +160,7 @@ const SACRIFICE_SLOTS: &[OperandSlot] = &[
             OperandClass::EventObject,
             OperandClass::Measure,
             OperandClass::StepResult,
+            OperandClass::Bound,
         ],
         quantity: None,
         absent: Absent::SkipMember,

@@ -56,7 +56,7 @@ pub(super) fn picked(
             chooser: if cards.random {
                 kir::ChoiceBy::Random { player }
             } else {
-                kir::ChoiceBy::Decision { player }
+                kir::ChoiceBy::decision(player)
             },
             domain: kir::ChoiceDomain::Objects {
                 set: SetExpr::Matching {
@@ -75,6 +75,7 @@ pub(super) fn picked(
                 },
                 to,
             })),
+            keep: None,
         },
         source_block: cx.source_block,
     }
@@ -137,7 +138,10 @@ pub(super) fn own_pick(
             filter: crate::operands::zoned_card_filter(&selection.filter)?,
         }
     } else {
-        choose_object::member_pool(cx, &selection.filter, who, &players, &subject)?.0
+        crate::operands::as_member(member.id(), || {
+            choose_object::member_pool(cx, &selection.filter, who, &players, &subject)
+        })?
+        .0
     };
     let count = (selection.count.as_ref(), selection.up_to == Some(true));
     let domain = choose_object::selected(set, Some(count), None)?;
@@ -152,13 +156,10 @@ pub(super) fn own_pick(
     Ok(Some(Instruction::Kernel {
         node: kir::Node::Choose {
             var: picks.id(),
-            chooser: kir::ChoiceBy::Each {
-                member: member.id(),
-                players,
-                decider: None,
-            },
+            chooser: kir::ChoiceBy::each(member.id(), players),
             domain,
             body: Box::new(body),
+            keep: None,
         },
         source_block: cx.source_block,
     }))

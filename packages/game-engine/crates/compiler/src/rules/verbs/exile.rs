@@ -95,6 +95,10 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
     if let Some(counters) = counters {
         return with_counters(cx, what, optional.is_some(), counters);
     }
+    if let (None, None, Some((what, _))) = (who, optional, crate::operands::chosen_cards_of(what)) {
+        let to = Destination::exile();
+        return Ok(cx.act(Verb::Move { what, to }));
+    }
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     let mover = if let Some(who) = who {
         if let Some(pick) = moving::own_pick(cx, who, what, Destination::exile())? {
@@ -114,11 +118,12 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
     } else {
         None
     };
-    // CR 608.2d, 607.2a: or a card you choose from your own hand.
+    // CR 608.2d, 607.2a: or a card you choose from your own hand, or chance
+    // does from your graveyard.
     let chosen = crate::operands::chosen_cards(what, &Owner::Your)
         .ok()
         .flatten()
-        .filter(|c| c.from == ast::Zone::Hand && mover.is_none());
+        .filter(|c| (c.from == ast::Zone::Hand || c.random) && mover.is_none());
     let movement = match chosen {
         Some(cards) => moving::picked(cx, PlayerExpr::you(cx.context), cards, Destination::exile()),
         None => exile_object(cx, what, mover)?,

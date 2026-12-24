@@ -3,8 +3,8 @@
 //! players however the state changes later (CR 400.7).
 use super::*;
 use mtg_contracts::kir::{
-    Past, PlayerExpr, Pred, Ref, ReplacedEvent, Replacement, ReplacementUses, SetExpr, StepRole,
-    ZoneExpr,
+    Past, PickedValue, PlayerExpr, Pred, Ref, ReplacedEvent, Replacement, ReplacementUses, SetExpr,
+    StepRole, ZoneExpr,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,6 +24,10 @@ pub enum Bound {
     /// The objects an earlier instruction affected.
     Objects {
         objects: Vec<ObjectId>,
+    },
+    /// CR 607.2d, 608.2c-d: a chosen value.
+    Value {
+        value: PickedValue,
     },
 }
 
@@ -61,7 +65,7 @@ impl Bindings {
         match self.get(of) {
             Some(Bound::One { entity }) => *entity == TargetEntity::Object { object },
             Some(Bound::Objects { objects }) => objects.contains(&object),
-            None => false,
+            Some(Bound::Value { .. }) | None => false,
         }
     }
 
@@ -73,6 +77,17 @@ impl Bindings {
             }) => Some(*player),
             _ => None,
         }
+    }
+
+    /// `is` with the chosen values in the place of what reads them.
+    pub(in crate::engine) fn told(&self, is: &Pred) -> Pred {
+        let read = &mut |of: &Ref| {
+            Ok::<_, std::convert::Infallible>(Some(match self.get(of) {
+                Some(Bound::Value { value }) => Some(value.clone()),
+                _ => None,
+            }))
+        };
+        is.answered(read).unwrap_or_else(|never| match never {})
     }
 
     /// The one player `who` was, if it names one.
@@ -91,7 +106,7 @@ impl Bindings {
                 Bound::One {
                     entity: TargetEntity::Object { object },
                 } => objects.push(*object),
-                Bound::One { .. } => {}
+                Bound::One { .. } | Bound::Value { .. } => {}
                 Bound::Objects { objects: each } => objects.extend(each),
             }
         }
@@ -243,6 +258,23 @@ pub(in crate::engine) fn bind(
                     to: Bound::Objects { objects },
                 });
                 continue;
+            }
+            Ref::Answer { .. } => {
+                let value = txn.value_in_frame(frame, task, &of)?;
+                match (value, of.answer_link()) {
+                    (Some(value), _) => {
+                        bound.push(Binding {
+                            of,
+                            to: Bound::Value { value },
+                        });
+                        continue;
+                    }
+                    (None, Some(link)) => match txn.source_facts(entry)?.kept().player(link) {
+                        Some(player) => TargetEntity::Player { player },
+                        None => return Ok(None),
+                    },
+                    (None, None) => return Ok(None),
+                }
             }
             _ => return Err("unchecked name in an installed replacement".into()),
         };

@@ -79,7 +79,7 @@ fn pending_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
     }
     let mut decision = txn.frame_decision()?;
     if let Some(decision) = &mut decision {
-        decision.cancel = txn.cancellable()?;
+        decision.cancel = txn.cancellable(decision.player)?;
         decision.back = txn.backable()?;
     }
     Ok(decision)
@@ -381,6 +381,7 @@ fn check_response(
         .decision_for(player)?
         .ok_or("stale or unauthorized decision")?;
     decision.check(&answer)?;
+    txn.check_name(&decision.shape, &answer)?;
     Ok(ValidatedResponse {
         executor: txn.executor,
         revision: decision_id,

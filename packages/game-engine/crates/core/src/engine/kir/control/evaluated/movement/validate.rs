@@ -248,9 +248,9 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
         }
         SetExpr::One {
             object: Ref::BoundVar { id },
-        } => {
-            matches!(task.bindings.get(id), Some(Binding::Objects(members)) if members.as_slice() == [*object])
-        }
+        } => task
+            .objects(*id)
+            .is_some_and(|members| members[..] == [*object]),
         SetExpr::Past { .. } => result.as_ref().is_some_and(|result| {
             result.objects.iter().any(|member| {
                 member.destination.is_none() && member.prior == *object

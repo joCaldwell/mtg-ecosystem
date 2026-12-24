@@ -20,7 +20,7 @@ use super::*;
 
 /// The one object operand of a step that may hold a counted occurrence.
 /// Up-to tap and untap bind their exact filter in the tap lowerer.
-fn field(step: &mut ast::Effect) -> Option<&mut ast::ObjectRef> {
+pub(super) fn field(step: &mut ast::Effect) -> Option<&mut ast::ObjectRef> {
     Some(match step {
         ast::Effect::Destroy(destroy) => &mut destroy.what,
         ast::Effect::Pump(pump) => &mut pump.what,

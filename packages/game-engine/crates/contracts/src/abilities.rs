@@ -389,15 +389,13 @@ impl TriggeredAbility {
         }
     }
 
-    /// CR 607.2d: whether its event or its immediate mana is of the color
-    /// its source chose as it entered.
-    pub fn reads_source_chosen_color(&self) -> bool {
-        self.condition
-            .event_alternatives()
-            .any(kir::EventPattern::names_source_chosen)
-            || self
-                .immediate_mana_output()
-                .is_some_and(|(_, production)| production.reads_source_chosen())
+    /// CR 607.2d: the answers of its source whose color its event or its
+    /// immediate mana has.
+    pub fn chosen_mana(&self) -> impl Iterator<Item = kir::Ref> {
+        let events =
+            (self.condition.event_alternatives()).filter_map(kir::EventPattern::names_chosen_mana);
+        let made = self.immediate_mana_output().into_iter();
+        events.chain(made.flat_map(|(_, production)| production.chosen_colors().copied()))
     }
 
     /// Executable versions of this ability's program: its selections when

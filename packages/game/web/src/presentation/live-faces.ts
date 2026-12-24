@@ -52,6 +52,21 @@ export function grantLines({ granted_abilities: grants = [] }: VisibleObject): s
   return [...said].map(([text, n]) => n > 1 ? `${text} (×${n})` : text);
 }
 
+/** What one answer to a choice names. */
+export function answerWords(value: NonNullable<VisibleObject['choices']>[number]['value'], name: (player: number) => string): string {
+  switch (value.chosen) {
+    case 'color': return COLOR_WORDS[value.color] ?? value.color;
+    case 'creature_type': case 'land_type': return value.kind;
+    case 'card_type': return value.kind[0]!.toUpperCase() + value.kind.slice(1);
+    case 'number': return value.number;
+    case 'parity': return value.odd ? 'Odd' : 'Even';
+    case 'word': return value.word;
+    case 'card_name': return value.name;
+    case 'player': return name(value.player);
+    case 'hidden': return 'Not revealed';
+  }
+}
+
 type DecisionContext = NonNullable<Observation['decision_context']>;
 /** What core says forbids casting `card`, or using its abilities, now (CR 101.2, 601.3, 602.5, 702.61a): each rule in
  * its words, after the card that makes it where `named` knows one. */
@@ -74,7 +89,6 @@ export function objectState(object: VisibleObject, name: (player: number) => str
   // Core's granting lines; a count by kind while any lacks one.
   const lines = grantLines(object), granted = new Map<string, number>();
   if (!lines) for (const grant of object.granted_abilities ?? []) granted.set(grant.kind, (granted.get(grant.kind) ?? 0) + 1);
-  const choice = object.entry_selection;
   return [
     gained ? `Gained: ${gained}` : null,
     ...(lines ?? []),
@@ -84,9 +98,7 @@ export function objectState(object: VisibleObject, name: (player: number) => str
     ...object.activation_ban ? stopped : [],
     stopped.length ? null : object.activation_ban === 'all' ? "Its activated abilities can't be activated"
       : object.activation_ban === 'non_mana' ? "Its non-mana activated abilities can't be activated" : null,
-    !choice ? null : choice.chosen === 'color' ? `Chosen color: ${COLOR_WORDS[choice.color] ?? choice.color}`
-      : choice.chosen === 'creature_type' ? `Chosen creature type: ${choice.kind}`
-      : choice.chosen === 'anchor' ? `Chosen: ${choice.word}` : `Chosen player: ${name(choice.player)}`,
+    ...(object.choices ?? []).map(({ label, value }) => `${label}: ${answerWords(value, name)}`),
   ].filter((fact): fact is string => fact !== null);
 }
 
