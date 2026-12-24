@@ -124,11 +124,17 @@ pub(super) fn announced(unpaid: Vec<TargetSpec>, paid: Vec<TargetSpec>) -> Vec<T
         } else {
             &paid
         };
+        let moved = |named: u32| {
+            let named = own.iter().find(|t| t.slot == named)?;
+            let at = ids.iter().position(|id| *id == named.selection_id)?;
+            u32::try_from(at).ok()
+        };
         target.distinct_from = (target.distinct_from.iter())
-            .filter_map(|prior| own.iter().find(|t| t.slot == *prior))
-            .filter_map(|prior| ids.iter().position(|id| *id == prior.selection_id))
-            .filter_map(|at| u32::try_from(at).ok())
+            .filter_map(|prior| moved(*prior))
             .collect();
+        if let Some(Together::Same { with, .. }) = &mut target.together {
+            *with = with.and_then(moved);
+        }
         target.slot = slot;
     }
     all

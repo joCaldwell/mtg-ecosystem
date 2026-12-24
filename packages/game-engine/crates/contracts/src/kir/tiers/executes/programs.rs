@@ -203,6 +203,12 @@ pub(super) fn validate_program(
                 .target_slots,
         );
     }
+    // CR 601.2c: a player only another target's description names is announced.
+    used.extend(
+        (p.targets.iter())
+            .filter_map(|target| target.owned_by())
+            .filter_map(|player| player.target_slot()),
+    );
     if used.len() != p.targets.len() {
         return Err("unused target occurrence".into());
     }

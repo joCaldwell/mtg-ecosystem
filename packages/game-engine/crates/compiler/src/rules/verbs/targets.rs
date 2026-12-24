@@ -160,7 +160,23 @@ pub(super) fn graveyard_group(
     let (printed, ..) = crate::operands::target_occurrence(what)?;
     let zone = crate::operands::target_zone(printed);
     let owner = match zone.and_then(|zone| zone.owner.as_deref()) {
-        Some(Owner::ThatPlayer | Owner::PlayerRef(_)) if !own_only => {
+        // CR 601.2c: "target cards from target player's graveyard" announces
+        // the cards, then the player, in the order printed.
+        Some(Owner::PlayerRef(player))
+            if !own_only
+                && matches!(
+                    **player,
+                    ast::PlayerRef::TargetPlayer(_) | ast::PlayerRef::TargetOpponent(_)
+                ) =>
+        {
+            let next = PlayerExpr::target(cx.program.targets.len() as u32 + 1);
+            let cards = owned_graveyard_target(cx, what, own_only, Some(next.clone()))?;
+            if pilot_player(cx, player)? != next {
+                return Err(operand("target", "own_graveyard_filter"));
+            }
+            return Ok(cards);
+        }
+        Some(Owner::ThatPlayer | Owner::Their | Owner::PlayerRef(_)) if !own_only => {
             referent::zone_owner(cx, printed)?
         }
         _ => None,

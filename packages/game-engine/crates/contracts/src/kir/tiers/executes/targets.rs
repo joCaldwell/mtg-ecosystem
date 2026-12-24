@@ -133,7 +133,17 @@ fn validate_together(p: &SpellProgram, target: &TargetSpec) -> Result<(), String
         return cell("target", "together:group");
     }
     let valid = match together {
-        Together::Same { by } | Together::Different { by } => match by {
+        Together::Same {
+            by,
+            with: Some(player),
+        } => {
+            *by == Compared::Owner
+                && graveyard
+                && (p.targets.get(*player as usize)).is_some_and(|spec| {
+                    spec.is_player() && spec.number.is_one() && spec.mode == target.mode
+                })
+        }
+        Together::Same { by, with: None } | Together::Different { by } => match by {
             Compared::Owner => graveyard,
             Compared::Controller => battlefield,
             Compared::Name | Compared::Power | Compared::ManaValue => true,

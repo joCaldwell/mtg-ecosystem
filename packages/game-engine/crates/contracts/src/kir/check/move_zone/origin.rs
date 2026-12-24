@@ -88,8 +88,6 @@ pub(super) struct Origin<'a> {
     pub(super) whole: bool,
     /// Only creatures or creature cards.
     pub(super) creature: bool,
-    /// The program's only target, and a required one.
-    pub(super) sole: bool,
     /// Only you have seen the cards (CR 406.3).
     pub(super) looked: bool,
     /// CR 110.2a: the one player who chose the cards.
@@ -112,7 +110,6 @@ impl<'a> Origin<'a> {
             one: false,
             whole: false,
             creature: false,
-            sole: false,
             looked: false,
             taker: None,
             owner: None,
@@ -152,6 +149,9 @@ impl Walk<'_, '_> {
                     .into_iter()
                     .find(|at| all(&|part| within(part, *at)));
                 Origin {
+                    owner: (parts.first())
+                        .and_then(|first| first.owner.clone())
+                        .filter(|owner| all(&|part| part.owner.as_ref() == Some(owner))),
                     whose: if all(&|part| part.whose == Whose::You) {
                         Whose::You
                     } else {
@@ -264,10 +264,9 @@ impl Walk<'_, '_> {
             }
             Ref::Target { slot, .. } => {
                 let part = self.announced(*slot)?;
-                let targets = self.env.targets;
                 Origin {
                     creature: part.creature,
-                    sole: targets.len() == 1 && self.target(*slot)?.number.is_one(),
+                    owner: part.owner,
                     ..Origin::one(Named::Target, part.at, object).of(part.whose)
                 }
             }
@@ -364,6 +363,7 @@ impl Walk<'_, '_> {
                 Whose::Unsaid
             },
             creature: target.things.iter().all(|kind| kind.is.only_creatures()),
+            owner: target.owned_by(),
         })
     }
 
@@ -392,11 +392,12 @@ impl Walk<'_, '_> {
     }
 }
 
-pub(super) const CROSS_ZONE: &str = "cross-zone move requires one required owner-hand target";
+pub(super) const CROSS_ZONE: &str = "cross-zone move requires an owner-hand target";
 
 /// What an announced slot can hold.
 struct Announced {
     at: At,
     whose: Whose,
     creature: bool,
+    owner: Option<PlayerExpr>,
 }

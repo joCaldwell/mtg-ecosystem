@@ -103,8 +103,8 @@ use sentences::lower_step;
 use tap::choose_permanents;
 pub(crate) use tap::tap_x;
 use targets::{
-    graveyard_target, owned_graveyard_target, printed_set, printed_target, printed_target_zone,
-    zoned_target,
+    announced_set, graveyard_group, graveyard_target, owned_graveyard_target, printed_set,
+    printed_target, printed_target_zone, zoned_target,
 };
 
 /// What every verb lowerer reads besides its own step.

@@ -35,8 +35,13 @@ pub struct TargetSpec {
 #[serde(tag = "rule", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Together {
     /// "From a single graveyard" (CR 404.1: the owner's), "controlled by the
-    /// same player".
-    Same { by: Compared },
+    /// same player". `with` is the target that names that player: "target
+    /// cards from target player's graveyard".
+    Same {
+        by: Compared,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        with: Option<u32>,
+    },
     /// "With different names", "controlled by different players".
     Different { by: Compared },
     /// "With total mana value 8 or less".
@@ -252,6 +257,15 @@ impl TargetSpec {
     /// Only cards in the graveyard of the player who announces them.
     pub fn is_own_graveyard(&self) -> bool {
         matches!(self.graveyard(), Some((ZoneExpr::Graveyard { of }, _)) if of.is_you())
+    }
+
+    /// CR 404.1: the one player announced to own every card of this group.
+    pub fn owned_by(&self) -> Option<PlayerExpr> {
+        match (self.graveyard()?.0, &self.together) {
+            (ZoneExpr::Graveyard { of }, _) if of.is_you() => Some(of.clone()),
+            (_, Some(Together::Same { with, .. })) => with.map(PlayerExpr::target),
+            _ => None,
+        }
     }
 
     /// CR 112.1, 113.1c: the sorts of objects on the stack this group names,

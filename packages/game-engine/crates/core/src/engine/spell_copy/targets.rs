@@ -411,7 +411,11 @@ pub(super) fn tuple_offer(
         let members: Vec<u32> = (own.iter())
             .flat_map(|index| slots[*index].allowed.iter().copied())
             .collect();
-        let own = own.into_iter().map(|index| index as u32).collect();
+        let owner = spec.owned_by().and_then(|player| player.target_slot());
+        let own = (0..original.len())
+            .filter(|index| own.contains(index) || Some(original[*index].0) == owner)
+            .map(|index| index as u32)
+            .collect();
         rules.extend(txn.together_rule(by, spec, own, &candidates, &members)?);
     }
     Ok(Some(txn.decision(
@@ -455,7 +459,9 @@ pub(super) fn changed_target(
 /// Whether some of the picks must differ from others, so that they are
 /// chosen together.
 fn constrained(program: &SpellProgram) -> bool {
-    (program.targets.iter()).any(|spec| spec.number.is_several() || !spec.distinct_from.is_empty())
+    (program.targets.iter()).any(|spec| {
+        spec.number.is_several() || !spec.distinct_from.is_empty() || spec.together.is_some()
+    })
 }
 
 fn copy_target_step(

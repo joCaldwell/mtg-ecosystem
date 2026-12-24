@@ -309,12 +309,10 @@ impl Walk<'_, '_> {
         let covered = match what {
             SetExpr::One { object } => {
                 owns(object)
-                    || from.whose == Whose::You
-                        && from.at == At::Graveyard
-                        && names(&PlayerExpr::is_you)
+                    || (from.owner.as_ref()).is_some_and(|owner| names(&|player| player == owner))
             }
             SetExpr::Targets { slots } => {
-                from.whose == Whose::You && from.at == At::Graveyard && names(&PlayerExpr::is_you)
+                (from.owner.as_ref()).is_some_and(|owner| names(&|player| player == owner))
                     || slots.iter().all(|slot| owns(&Ref::target(*slot)))
             }
             SetExpr::Matching {
@@ -517,9 +515,6 @@ impl Walk<'_, '_> {
             }
             Place::Hand => match from.named {
                 Named::Target if from.at == At::StackOrBattlefield => {
-                    if !from.sole || from.refusal.is_some() {
-                        return unaudited(CROSS_ZONE);
-                    }
                     if self.env.context == Context::Activated {
                         return unaudited("move target destination");
                     }
@@ -561,7 +556,12 @@ impl Walk<'_, '_> {
                 }
                 true
             }
-            Place::Top | Place::Bottom | Place::Nth if to.orderer().is_some() => false,
+            Place::Top | Place::Bottom | Place::Nth
+                if to.orderer().is_some()
+                    && !matches!(from.named, Named::Target | Named::Targets) =>
+            {
+                false
+            }
             // CR 401.1, 404.1, 701.24c: a set of a hand is all of it, even
             // if no card moves. A death's card is where it went.
             Place::Shuffled => match from.named {

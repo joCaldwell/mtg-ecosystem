@@ -357,15 +357,29 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         let own_library = to.owner.as_deref() == Some(&Owner::Your);
         let destination = moving::place(to, *order, |owner| match owner {
             Owner::Your | Owner::ItsOwner => true,
-            Owner::Their => graveyard_owner == Some(&Owner::AnOpponent),
+            Owner::Their => matches!(
+                graveyard_owner,
+                Some(Owner::AnOpponent | Owner::PlayerRef(_))
+            ),
             _ => false,
         })
         .ok_or_else(|| operand("destination", variant(&to.zone)))?;
+        // CR 608.2c: you put them there "in any order", and their owner
+        // isn't shown it (Misinformation's ruling, 2008-10-01).
+        let ordered = *order == Some(ast::EffectMoveZoneOrder::Any) && !own_library;
+        let destination = if ordered {
+            destination.ordered_by(PlayerExpr::you(cx.context))
+        } else {
+            destination
+        };
         if !matches!(destination, Destination::Library { .. }) {
             return Err(step("move-zone", "graveyard_target_destination"));
         }
-        let slot = graveyard_target(cx, what, own_library)?;
-        return Ok(Instruction::move_target(slot, destination, cx.source_block));
+        let slot = graveyard_group(cx, what, own_library)?;
+        return Ok(cx.act(Verb::Move {
+            what: announced_set(cx, slot),
+            to: destination,
+        }));
     }
     // CR 400.3, 400.7e: a permanent put into your graveyard became a card you
     // own, so "your library" is its owner's.

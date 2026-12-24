@@ -465,6 +465,17 @@ fn shuffle_part(
                 SetExpr::target(slot)
             }
         }
+        // CR 601.2c, 701.24d: a target player's cards are targets too.
+        (ast::PlayerRef::TargetPlayer(_), ast::ObjectRef::Target(target))
+            if into(Owner::Their) && crate::operands::target_zone(&target.filter).is_some() =>
+        {
+            let player = pilot_player(cx, who)?;
+            let slot = graveyard_group(cx, what, false)?;
+            if cx.program.targets[slot as usize].owned_by() != Some(player) {
+                return Err(reject());
+            }
+            announced_set(cx, slot)
+        }
         // CR 109.2, 301.5f, 303.4m: a target permanent, or the source's host.
         (ast::PlayerRef::You(_), ast::ObjectRef::Target(target))
             if into(Owner::ItsOwner) && crate::operands::target_zone(&target.filter).is_none() =>

@@ -603,7 +603,7 @@ fn together_rule(
     };
     let stat = |object: &Object, stat| txn.total_stat([object.id], stat);
     let (by, same) = match together {
-        Together::Same { by } => (by, true),
+        Together::Same { by, .. } => (by, true),
         Together::Different { by } => (by, false),
         // A cap is a floor on what is left of it.
         Together::TotalAtMost { stat: of, amount } => {
@@ -634,7 +634,10 @@ fn together_rule(
     let keys = (0..candidates.len())
         .map(|index| {
             let key = match object(index) {
-                None => format!("none {index}"),
+                None => match candidates[index] {
+                    Candidate::Player { player } => player.0.to_string(),
+                    _ => format!("none {index}"),
+                },
                 Some(object) => match by {
                     Compared::Owner => {
                         let card = txn.state.rules.cards.get(&object.id.card);
@@ -849,7 +852,12 @@ fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
         let members: Vec<u32> = (own.iter())
             .flat_map(|slot| slots[*slot as usize].allowed.iter().copied())
             .collect();
-        rules.extend(txn.together_rule(&by, spec, own.clone(), &candidates, &members)?);
+        let mut together = own.clone();
+        // The target that names the owner of these cards answers with them.
+        if let Some(player) = spec.owned_by().and_then(|player| player.target_slot()) {
+            together.extend(asked.get(player as usize).ok_or("unasked target group")?);
+        }
+        rules.extend(txn.together_rule(&by, spec, together, &candidates, &members)?);
     }
     Ok(txn.decision(
         entry.controller,

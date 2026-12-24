@@ -20,9 +20,11 @@ impl SpellProgram {
             },
             _ => node,
         };
+        let shuffler = Self::target_shuffler(node);
         kir::target_slots(node).iter().all(|&slot| {
             self.targets.get(slot as usize).is_some_and(|target| {
-                target.permanent().is_some()
+                shuffler == Some(slot)
+                    || target.permanent().is_some()
                     || target.route() == Some(TargetRoute::Object)
                     // CR 115.4, 120.3: only damage acts on players and
                     // permanents alike.
@@ -32,13 +34,23 @@ impl SpellProgram {
         }) && node.batches_targets()
     }
 
+    /// CR 701.24c: the target player a move tells to shuffle cards in.
+    fn target_shuffler(node: &kir::Node) -> Option<u32> {
+        match node.verb()? {
+            kir::Verb::Move { to, .. } => to.shuffles()?.target_slot(),
+            _ => None,
+        }
+    }
+
     /// CR 608.2b: an instruction that needs a pick which was not chosen, or
     /// is now an illegal target, does nothing. Any other still executes, and
-    /// its own actions on that pick do nothing.
+    /// its own actions on that pick do nothing. A player who is an illegal
+    /// target performs no action, so shuffles no card in.
     pub fn skips_without(&self, node: &kir::Node, target: kir::TargetUse) -> bool {
-        !self.whole_target_set(node)
-            && !node.acts_without_target(target)
-            && kir::needs_target(node, target)
+        Self::target_shuffler(node) == Some(target.slot)
+            || !self.whole_target_set(node)
+                && !node.acts_without_target(target)
+                && kir::needs_target(node, target)
     }
 
     /// CR 608.2b-c: whether an instruction does exactly its other work when

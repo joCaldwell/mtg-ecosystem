@@ -94,6 +94,7 @@ fn target_together(what: &ast::ObjectRef, announced: bool) -> Result<Option<Toge
         None => None,
         Some([ast::GroupConstraint::SameController(_)]) => Some(Together::Same {
             by: Compared::Controller,
+            with: None,
         }),
         Some([ast::GroupConstraint::PairwiseDifferent(different)]) => Some(Together::Different {
             by: match different.property {
@@ -125,6 +126,7 @@ fn target_together(what: &ast::ObjectRef, announced: bool) -> Result<Option<Toge
         (printed, false) => Ok(printed),
         (None, true) => Ok(Some(Together::Same {
             by: Compared::Owner,
+            with: None,
         })),
         (Some(_), true) => Err(refused()),
     }
@@ -621,6 +623,15 @@ pub(crate) fn bind_graveyard_target(
     let slot = bind_target_group(program, slots, selection, things, &reads.number)?;
     let target = &mut program.targets[slot as usize];
     target.together = target_together(what, reads.announced)?;
+    if let Some(player) = reads.owner.and_then(PlayerExpr::target_slot) {
+        if target.together.is_some() {
+            return Err(operand("target", "group_constraints"));
+        }
+        target.together = Some(Together::Same {
+            by: Compared::Owner,
+            with: Some(player),
+        });
+    }
     distinguish(program, slot, distinct_from);
     Ok(slot)
 }
@@ -659,17 +670,19 @@ fn graveyard_kind(
             of: PlayerExpr::opponents(reads.context),
         },
         // CR 404.1: "cards from graveyards" names no owner.
-        None | Some(Owner::Any | Owner::AnySingle | Owner::ThatPlayer | Owner::PlayerRef(_))
-            if !own_only =>
-        {
-            ZoneExpr::Graveyards
-        }
+        None
+        | Some(
+            Owner::Any | Owner::AnySingle | Owner::ThatPlayer | Owner::Their | Owner::PlayerRef(_),
+        ) if !own_only => ZoneExpr::Graveyards,
         _ => return Err(invalid_filter()),
     };
     // CR 601.2c, 603.3d: a named owner is the player the trigger bound or
-    // the one a per-player pick is made for. Other players stay refused.
+    // the one a per-player pick is made for. Another target is a condition
+    // on the whole group ([`Together::Same`]). Other players stay refused.
     let named = match zone.owner.as_deref() {
-        Some(Owner::ThatPlayer | Owner::PlayerRef(_)) => {
+        Some(Owner::ThatPlayer | Owner::Their | Owner::PlayerRef(_))
+            if !reads.owner.is_some_and(PlayerExpr::is_target) =>
+        {
             let player = reads.owner.ok_or_else(invalid_filter)?;
             let pick = matches!(
                 player,

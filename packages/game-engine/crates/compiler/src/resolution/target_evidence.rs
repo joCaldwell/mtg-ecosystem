@@ -501,8 +501,10 @@ pub(super) fn verify(
                 || paths.ability_recipient(path)
                 || named_player
                 || modal_anaphor
-                || set_other)
-                .then_some(())?;
+                || set_other
+                // CR 608.2c: "their" names the player the sentence targets.
+                || paths.their_zone(path))
+            .then_some(())?;
             block.refs.iter().find_map(|entry| match entry {
                 RefEntry::Ref(occurrence)
                     if occurrence.scope == reference.scope
