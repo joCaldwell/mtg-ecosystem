@@ -444,13 +444,12 @@ export function topped(lines: Lines, view: View, events: readonly VisibleTableEv
 }
 
 /** This seat's search that found nothing, before the shuffle that ends it: core sends no event for it.
- * Shown cards, the seat chose none if by that shuffle none left the library, was revealed or lies in a known place. */
+ * Shown cards it may leave, the seat chose none if none left the library or was revealed. */
 export function searched(lines: Lines, view: View, events: readonly VisibleTableEvent[], offer: Offer): void {
   const own = view.viewer, shuffle = eventAt(events, (e) => e.kind === 'shuffled' && e.player === own);
   const at = offer.search === 'empty' ? shuffle ?? eventAt(events, (e) => e.kind === 'departed') : offer.search === 'open' ? shuffle : undefined;
   if (at === undefined) return;
-  if (offer.search === 'open' && (view.known_library_positions?.some((k) => k.library_owner === own)
-    || events.some((e) => e.kind === 'library_placed' ? e.owner === own : (e.kind === 'moved' || e.kind === 'revealed') && e.from.zone === 'library' && e.from.owner === own))) return;
+  if (offer.search === 'open' && events.some((e) => e.kind === 'library_placed' ? e.owner === own : (e.kind === 'moved' || e.kind === 'revealed') && e.from.zone === 'library' && e.from.owner === own)) return;
   const [said, phrase] = offer.search === 'empty' ? ['Found no matching cards', 'found no matching cards'] : ['Chose to find nothing', 'chose to find nothing'];
   lines.at = at - .5;
   lines.add(own, [said], { did: { what: 'keyword', cards: [], phrase: [phrase] } });

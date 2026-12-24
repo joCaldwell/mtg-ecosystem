@@ -6,7 +6,7 @@ import type { View } from './live-printings.ts';
 
 export type ZoneName = VisibleObject['zone']['zone'];
 export type Offer = { readonly [answer in 'accept' | 'decline']?: string | undefined } & {
-  /** Whether this seat's search was shown a card it could find. */
+  /** This seat's search was shown no card it could find, or cards it may leave. */
   readonly search?: 'empty' | 'open';
 };
 
