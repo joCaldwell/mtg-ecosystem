@@ -1,0 +1,452 @@
+//! CR 601.2f-g, 602.2b, 605.3a: how much lower a cost could be once the
+//! player has used mana abilities before the cast or activation. They have the
+//! mana, and what they gave up can change what a cost counts.
+use super::*;
+use crate::query::production::{
+    admits_noncreature, moves_no_counter, own_change, pred_reads_pt, tap_stable,
+};
+use costs::OpenCut;
+use mtg_contracts::kir::{
+    Amount, Atom, Change, Cond, DistinctCharacteristic, HistoryEvent, Lasting, Pred, SetExpr,
+    SpellCostChange, Stat, StaticEffect, StaticRule, ZoneExpr,
+};
+use mtg_contracts::{CostCardZone, ObjectCost};
+
+/// This cut and `other` together.
+pub(super) fn both(cut: OpenCut, other: OpenCut) -> OpenCut {
+    match other {
+        OpenCut::UpTo(less) => cut.and(&less),
+        other => cut.max(other),
+    }
+}
+
+/// What the mana abilities a player controls could change. Their riders only
+/// deal damage and gain life (`kir::mana_rider`).
+pub(super) struct Reach<'t> {
+    txn: &'t RulesTxn,
+    player: PlayerId,
+    /// The permanents they could take off the battlefield.
+    leaving: BTreeSet<ObjectId>,
+    /// The cards they could put into a graveyard.
+    buried: BTreeSet<ObjectId>,
+    counters: bool,
+    /// Whether one does more than tap its source for mana.
+    acts: bool,
+    /// CR 702.103f: a bestowed Aura is a creature once what it enchants left.
+    bestowed: bool,
+    /// CR 611.3a, 704.5f: whether what a continuous effect changes could be
+    /// different, or a creature could die, once they are used.
+    ripples: bool,
+}
+
+impl<'t> Reach<'t> {
+    pub(super) fn of(txn: &'t RulesTxn, player: PlayerId) -> Result<Self, String> {
+        let mut reach = Self {
+            txn,
+            player,
+            leaving: BTreeSet::new(),
+            buried: BTreeSet::new(),
+            counters: false,
+            acts: false,
+            bestowed: false,
+            ripples: false,
+        };
+        for object in (txn.state.rules.objects.values())
+            .filter(|o| o.present_on_battlefield() && o.controller == player)
+        {
+            reach.bestowed |= object.bestowed;
+            for (_, ability) in txn.current_mana_abilities(object.id)? {
+                let taps = ability.taps_source();
+                if taps && object.tapped {
+                    continue;
+                }
+                reach.counters |= !moves_no_counter(&ability.costs);
+                reach.acts |= !ability.riders.is_empty();
+                for term in &ability.costs.0 {
+                    let (action, taken) = match term {
+                        CostTerm::Mana { .. } | CostTerm::TapSource => continue,
+                        CostTerm::Object {
+                            cost: ObjectCost::Source { action },
+                        } => (Some(*action), vec![object.id]),
+                        CostTerm::Object {
+                            cost: ObjectCost::Chosen(cost),
+                        } => {
+                            let own =
+                                txn.eligible_cost_objects(player, object.id, cost, taps, true);
+                            (Some(cost.action), own?)
+                        }
+                        _ => (None, vec![]),
+                    };
+                    reach.acts = true;
+                    if let Some(action) = action {
+                        reach.takes(action, &taken)?;
+                    }
+                }
+            }
+        }
+        if reach.acts {
+            reach.follow()?;
+        }
+        Ok(reach)
+    }
+
+    /// What goes along with the permanents that leave.
+    fn follow(&mut self) -> Result<(), String> {
+        let txn = self.txn;
+        let rules = &txn.state.rules;
+        let board = || (rules.objects.values()).filter(|o| o.present_on_battlefield());
+        // CR 704.5m: an Aura whose host left. A bestowed one stays, for the
+        // next such ability to take.
+        for object in board() {
+            if let Some(AttachmentHost::Object(host)) = object.attached_to
+                && self.leaving.contains(&host)
+                && (txn.physical_definition(object.id.card))
+                    .map_or(true, |c| c.characteristics.has_type(CardKind::Enchantment))
+            {
+                self.leaving.insert(object.id);
+                self.buried.insert(object.id);
+            }
+        }
+        self.ripples = self.counters
+            || (rules.effects.iter()).any(|e| matches!(e.duration.until, Until::AsLongAs { .. }));
+        for object in board() {
+            let statics = txn.static_abilities_in(object, FunctioningZone::Battlefield)?;
+            // CR 604.3a: what defines its own size functions in every zone.
+            let sizes = txn.static_abilities_in(object, FunctioningZone::Any)?;
+            self.ripples |= (statics.chain(sizes)).any(|effect| self.ripple(object, effect));
+        }
+        Ok(())
+    }
+
+    fn ripple(&self, holder: &Object, effect: &StaticEffect) -> bool {
+        let moves = |toughness: &Amount| toughness.as_fixed().is_none();
+        match effect {
+            StaticEffect::DefinePowerToughness { toughness, .. } => {
+                toughness.as_ref().is_some_and(moves)
+            }
+            StaticEffect::Continuous(Lasting { hold, changes }) => {
+                self.leaving.contains(&holder.id)
+                    || hold.condition.is_some() && own_change(effect, self.counters).is_none()
+                    || changes.iter().any(|change| match change {
+                        Change::PowerToughness { toughness, .. } => moves(toughness),
+                        Change::SetPowerToughness { toughness, .. } => {
+                            toughness.as_ref().is_some_and(moves)
+                        }
+                        _ => false,
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    fn takes(&mut self, action: ChosenCostAction, taken: &[ObjectId]) -> Result<(), String> {
+        use ChosenCostAction::{Discard, Exile, ReturnToHand, Reveal, Sacrifice, Tap};
+        match action {
+            Discard => self.buried.extend(taken),
+            Sacrifice => {
+                self.leaving.extend(taken);
+                for &id in taken {
+                    let object = self.txn.current(id)?;
+                    // CR 111.7: a token is gone before the next cast.
+                    if !self.txn.is_token_card(object.components()) || object.components().len() > 1
+                    {
+                        self.buried.extend(object.components());
+                    }
+                }
+            }
+            ReturnToHand
+            | Exile {
+                from: CostCardZone::Battlefield,
+            } => self.leaving.extend(taken),
+            Exile { .. } | Reveal | Tap => {}
+        }
+        Ok(())
+    }
+
+    /// How many cards could join those a graveyard count takes; none when
+    /// nothing bounds them.
+    pub(super) fn buried(&self, filter: &Pred) -> Option<usize> {
+        let fits = |id: &&ObjectId| {
+            filter.0.iter().all(|atom| match atom {
+                Atom::Type { kind } => (self.txn.physical_definition(id.card))
+                    .map_or(true, |card| card.characteristics.has_type(kind.clone())),
+                _ => true,
+            })
+        };
+        (!self.ripples).then(|| self.buried.iter().filter(fits).count())
+    }
+
+    /// Whether no permanent could begin to match; each could still leave.
+    fn steady(&self, filter: &Pred) -> bool {
+        fn reads_taps(filter: &Pred) -> bool {
+            filter.0.iter().any(|atom| match atom {
+                Atom::Tapped | Atom::Untapped => true,
+                Atom::AnyOf { alternatives } => alternatives.iter().any(reads_taps),
+                _ => false,
+            })
+        }
+        !self.ripples
+            && !reads_taps(filter)
+            && !pred_reads_pt(filter)
+            && (!self.acts || tap_stable(filter, self.counters))
+            && (self.leaving.is_empty() || !self.bestowed && !admits_noncreature(filter))
+    }
+
+    /// The most `amount` could rise by; none when nothing bounds it.
+    fn rise(&self, amount: &Amount) -> Option<usize> {
+        use SetExpr::Matching;
+        use ZoneExpr::{Battlefield, Graveyard, Graveyards};
+        let still = |stays: bool| stays.then_some(0);
+        if let Some((set, stat)) = match amount {
+            Amount::Total { set, stat } if *stat != Stat::ManaValue => Some((set, *stat)),
+            greatest => greatest.greatest_stat(),
+        } {
+            let Matching {
+                zone: Battlefield,
+                filter,
+            } = set
+            else {
+                return None;
+            };
+            let all: Vec<_> = (self.txn.state.rules.objects.values())
+                .filter(|object| object.present_on_battlefield())
+                .map(|object| object.id)
+                .collect();
+            return still(
+                self.steady(filter)
+                    && (stat == Stat::Power || self.leaving.is_empty())
+                    && !chosen_cost::power_may_rise(self.txn, self.player, &all).ok()?,
+            );
+        }
+        match amount {
+            Amount::Fixed { .. }
+            | Amount::CountPlayers { .. }
+            | Amount::SpellTargets { .. }
+            | Amount::Devotion { .. } => Some(0),
+            Amount::History { query } => {
+                still(match query.event {
+                HistoryEvent::Cast { .. } => true,
+                HistoryEvent::Activate { .. } => false,
+                _ => !self.acts,
+            })
+            }
+            Amount::Count {
+                set:
+                    Matching {
+                        zone: Graveyard { .. } | Graveyards,
+                        filter,
+                    },
+            } => self.buried(filter),
+            Amount::Count { set }
+            | Amount::Total { set, .. }
+            | Amount::Distinct {
+                set,
+                characteristic: DistinctCharacteristic::Color | DistinctCharacteristic::CardType,
+            } => match set {
+                Matching {
+                    zone: Battlefield,
+                    filter,
+                } => still(self.steady(filter)),
+                Matching {
+                    zone: Graveyard { .. } | Graveyards,
+                    ..
+                } => still(self.buried.is_empty() && !self.ripples),
+                _ => still(!self.acts),
+            },
+            _ => still(!self.acts),
+        }
+    }
+
+    /// Whether `amount` could neither rise nor fall.
+    fn keeps(&self, amount: &Amount) -> bool {
+        self.rise(amount) == Some(0)
+            && (!self.acts
+                || matches!(
+                    amount,
+                    Amount::Fixed { .. }
+                        | Amount::CountPlayers { .. }
+                        | Amount::SpellTargets { .. }
+                        | Amount::History { .. }
+                ))
+    }
+
+    /// Whether no mana ability could change the answer.
+    fn settled(&self, cond: &Cond) -> bool {
+        let fixed = |amount| self.keeps(amount);
+        match cond {
+            Cond::Among { .. }
+            | Cond::CurrentPhase { .. }
+            | Cond::DayNight { .. }
+            | Cond::DeclaredAttackers { .. } => true,
+            Cond::Not { condition } => self.settled(condition),
+            Cond::All { conditions } => conditions.iter().all(|c| self.settled(c)),
+            Cond::Compare { left, right, .. } => fixed(left) && fixed(right),
+            Cond::Exists {
+                set: SetExpr::Matching { filter, .. },
+            }
+            | Cond::Satisfies { filter, .. } => !self.acts && self.steady(filter),
+            _ => !self.acts,
+        }
+    }
+
+    /// Whether a condition that fails now could hold later.
+    fn begins(&self, cond: &Cond) -> bool {
+        match cond {
+            Cond::Exists {
+                set:
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        filter,
+                    },
+            } => !self.steady(filter),
+            cond => !self.settled(cond),
+        }
+    }
+
+    /// CR 118.9: whether an alternative cost with a condition could open.
+    pub(super) fn opens_alternative(&self, definition: &Definition) -> bool {
+        (definition.cast_options.iter())
+            .filter_map(|option| option.when.as_ref())
+            .any(|when| self.begins(when))
+    }
+
+    /// How much lower one change of `holder`, applied when `condition` holds,
+    /// could leave the cost.
+    fn change(
+        &self,
+        holder: &Object,
+        change: &SpellCostChange,
+        multiplier: Option<&Amount>,
+        (condition, holds): (Option<&Cond>, bool),
+    ) -> Option<OpenCut> {
+        let now = || match multiplier {
+            None => Some(Quantity::from(1)),
+            // CR 601.2c: the cut its targets leave open covers these.
+            Some(Amount::SpellTargets { .. }) => None,
+            Some(amount) => self.txn.cost_amount(holder, amount).ok()?,
+        };
+        let rise = || multiplier.map_or(Some(0), |amount| self.rise(amount));
+        let times = match change {
+            SpellCostChange::Reduce { .. } if holds => rise().map(|n| Quantity::from(n as i64)),
+            SpellCostChange::Reduce { .. } if condition.is_some_and(|c| self.begins(c)) => rise()
+                .and_then(|n| {
+                    let mut times = now()?;
+                    times.add(&Quantity::from(n as i64));
+                    Some(times)
+                }),
+            SpellCostChange::Increase { .. }
+                if holds
+                    && (self.leaving.contains(&holder.id)
+                        || condition.is_some_and(|c| !self.settled(c))
+                        || multiplier.is_some_and(|amount| !self.keeps(amount))) =>
+            {
+                now()
+            }
+            _ => Some(Quantity::zero()),
+        };
+        let mana = change.mana();
+        Some(match times {
+            Some(times) if times.is_zero() => OpenCut::None,
+            Some(mut less) if mana.colored.is_empty() => {
+                less.multiply(&mana.generic);
+                OpenCut::UpTo(less)
+            }
+            _ if mana.colored.is_empty() => OpenCut::Generic,
+            _ => OpenCut::Any,
+        })
+    }
+
+    /// Every static rule of a permanent, whether its condition holds now or
+    /// not; none when a rule lost to another permanent could come back.
+    fn statics(&self) -> Option<Vec<(&'t Object, &'t StaticEffect)>> {
+        let statics = self.txn.battlefield_statics(None).ok()?;
+        let hides = |(holder, effect): &(&Object, &StaticEffect)| {
+            self.leaving.contains(&holder.id)
+                && matches!(effect, StaticEffect::Continuous(Lasting { changes, .. })
+                    if changes.contains(&Change::RemoveAllAbilities))
+        };
+        (!statics.iter().any(hides)).then_some(statics)
+    }
+
+    /// CR 601.2f: how much lower the changes to a cast of `spell`, with these
+    /// values and this definition, could leave its cost.
+    pub(super) fn cast_cut(
+        &self,
+        spell: &Object,
+        values: &Characteristics,
+        definition: &Definition,
+    ) -> Option<OpenCut> {
+        let own = (definition.static_abilities.iter())
+            .filter(|ability| ability.functioning_zone == FunctioningZone::Stack)
+            .map(|ability| (spell, &ability.effect));
+        let mut cut = OpenCut::None;
+        for (holder, effect) in self.statics()?.into_iter().chain(own) {
+            let StaticEffect::Rule {
+                rule:
+                    StaticRule::SpellCost {
+                        affects,
+                        caster,
+                        change,
+                        multiplier,
+                        cast_if,
+                        ..
+                    },
+                condition,
+            } = effect
+            else {
+                continue;
+            };
+            // `cast_if` counts earlier casts, which no mana ability changes.
+            if self
+                .txn
+                .static_player(caster, holder.controller, self.player)
+                && (self.txn)
+                    .action_scope_matches(affects, holder, spell, values, &[], None)
+                    .ok()?
+                && self.txn.condition_holds(holder, cast_if.as_ref()).ok()?
+            {
+                let holds = self.txn.rule_holds(holder, condition.as_ref()).ok()?;
+                let when = (condition.as_ref(), holds);
+                cut = both(cut, self.change(holder, change, multiplier.as_ref(), when)?);
+            }
+        }
+        Some(cut)
+    }
+
+    /// CR 602.2b: the same for an activation. Which abilities a permanent's
+    /// rule changes is left open.
+    pub(super) fn activation_cut(
+        &self,
+        source: ObjectId,
+        ability: &mtg_contracts::ActivatedAbility,
+    ) -> Option<OpenCut> {
+        let source = self.txn.current(source).ok()?;
+        let mut cut = OpenCut::None;
+        for own in &ability.cost_changes {
+            let condition = own.condition.as_ref();
+            let when = (condition, self.txn.condition_holds(source, condition).ok()?);
+            let change = self.change(source, &own.change, own.multiplier.as_ref(), when)?;
+            cut = both(cut, change);
+        }
+        for (holder, effect) in self.statics()? {
+            if let StaticEffect::Rule {
+                rule:
+                    StaticRule::ActivationCost {
+                        abilities,
+                        activator,
+                        change,
+                        ..
+                    },
+                condition,
+            } = effect
+                && abilities.covers(false)
+                && (self.txn).static_player(activator, holder.controller, self.player)
+            {
+                let holds = self.txn.rule_holds(holder, condition.as_ref()).ok()?;
+                let when = (condition.as_ref(), holds);
+                cut = both(cut, self.change(holder, change, None, when)?);
+            }
+        }
+        Some(cut)
+    }
+}
