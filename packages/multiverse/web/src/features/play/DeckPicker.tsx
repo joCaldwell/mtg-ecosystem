@@ -77,7 +77,7 @@ export function DeckPicker({ index, decks, current, precons, blocked, records, e
     <div className={styles.grid} key={JSON.stringify([source, query, colors, category, folder.value])}>
       {match && <button type="button" className={styles.tile} aria-current={current === "self" || undefined} onClick={() => onPick("self")}>
         <span className={styles.mirror}><Icon name="decks" size={24} /></span>
-        <span className={styles.caption}><strong>Match your deck</strong><span className={styles.facts}>Follows your choice if you switch decks</span></span>
+        <span className={styles.caption}><strong>Match your deck</strong><span className={styles.note}>Follows your choice if you switch decks</span></span>
       </button>}
       {!mine && !pool ? precons.error ? <ErrorLine action={{ label: "Try again", onAction: precons.reload }}>Couldn't load precons.</ErrorLine> : <Loading /> :
         !rows.length ? <p>No matching decks</p> : rows.map(deck => {
@@ -89,7 +89,7 @@ export function DeckPicker({ index, decks, current, precons, blocked, records, e
             <span className={styles.caption}>
               <strong>{deck.name}</strong>
               <span className={styles.facts}>{reason ? <span className={styles.reason}>{reason}</span>
-                : record ? <>Played {playedWhen(record.last)}<WinLoss record={record} /></> : <span>{commanderNames(deck)}</span>}</span>
+                : record ? <><span>Played {playedWhen(record.last)}</span><WinLoss record={record} /></> : <span>{commanderNames(deck)}</span>}</span>
             </span>
           </button>;
         })}

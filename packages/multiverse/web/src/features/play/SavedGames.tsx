@@ -12,7 +12,7 @@ import styles from "./SavedGames.module.css";
 
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const results = ["All results", "Won", "Lost", "Draw", "Ended"].map(label => ({ value: label, label }));
-const PAGE = 10, CHIPS = 6;
+const PAGE = 10, CHIPS = 5;
 
 export function SavedGames({ query, history, records }: {
   query: ReturnType<typeof gameBrowserHost.useSavedGames>; history: Query<{ games: GameHistoryItem[] }>;
