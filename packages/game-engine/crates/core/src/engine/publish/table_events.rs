@@ -79,7 +79,7 @@ pub(in crate::engine) enum Beat {
     /// CR 701.3a: a permanent and what it became attached to.
     Attached(ObjectId, AttachmentHost),
     /// CR 104.2b: the winner, and the winning effect's source with its zone.
-    Won(PlayerId, Option<(ObjectId, Zone)>),
+    Won(PlayerId, Option<(ObjectId, Zone)>, Option<String>),
     /// CR 401.4: owner, end, count, each seat's already shown names, whether
     /// the owner's are in the order they chose, and who put them there.
     Placed(
@@ -961,16 +961,13 @@ impl Beat {
                     },
                 },
             },
-            Self::Won(player, source) => {
-                let named = source
-                    .and_then(|(id, zone)| facts::source_names(before, after, seat, id, zone));
-                let (source, oracle_id) = named.unzip();
-                Event::GameWon {
-                    player,
-                    source,
-                    oracle_id: oracle_id.flatten(),
-                }
-            }
+            Self::Won(player, source, ref oracle_id) => Event::GameWon {
+                player,
+                source: source
+                    .and_then(|(id, zone)| facts::source_names(before, after, seat, id, zone))
+                    .map(|(handle, _)| handle),
+                oracle_id: oracle_id.clone(),
+            },
             Self::Move(
                 from,
                 to,

@@ -4,7 +4,7 @@
 use super::{identified_candidate_object, sources};
 use crate::engine::{
     Action, Candidate, Decision, DecisionSource, DecisionSourceKind, EffectKey, ObjectHandle,
-    ObjectId, PlayerId, RulesTxn, Viewer, Zone, casting,
+    ObjectId, PlayerId, RulesTxn, StackId, Viewer, Zone, casting,
 };
 use mtg_contracts::kir::PlayerAction;
 use mtg_contracts::{CardFace, Characteristics};
@@ -43,7 +43,8 @@ pub(super) fn rows(
         rows.push(StoppedCasts {
             cards: stopped(&held, |spell| txn.forbids_cast(viewer, action, spell))?,
             abilities: bans.iter().any(|(other, action)| {
-                other == effect && matches!(action, PlayerAction::Activate { sources: None, .. })
+                matches!(action, PlayerAction::Activate { sources: None, .. })
+                    && maker(txn, other) == maker(txn, effect)
             }),
             text: by.as_ref().map_or_else(
                 || "An effect forbids casting this".into(),
@@ -77,6 +78,20 @@ fn stopped(
         cards.push(card.handle.clone());
     }
     Ok(cards)
+}
+
+/// CR 611.2, 611.3: the object whose text makes the rule `effect`, and for a
+/// resolved one which part of the text: one sentence can make several.
+fn maker(txn: &RulesTxn, effect: &EffectKey) -> Option<(ObjectId, Option<(StackId, u32)>)> {
+    match effect {
+        EffectKey::StaticAbility { source, .. } => Some((*source, None)),
+        EffectKey::Resolved { id } => {
+            let effect = txn.state.rules.effects.iter().find(|e| e.id == *id)?;
+            let origin = &effect.origin;
+            Some((origin.source, Some((origin.stack_id, origin.source_block))))
+        }
+        _ => None,
+    }
 }
 
 /// What the rule `effect` makes comes from, by its own words where the card
@@ -133,7 +148,12 @@ fn ways(txn: &RulesTxn, player: PlayerId, id: ObjectId) -> Result<Vec<Characteri
     let faces = (root.faces().map(|face| (face, false)))
         .chain((root.face_down.is_some()).then_some((CardFace::Front, true)));
     let mut ways = vec![];
+    // CR 702.146a: a back face only another zone opens isn't cast from here.
+    let elsewhere = (root.transformed_cast()).is_some_and(|(_, option)| !option.opens.is_empty());
     for (face, face_down) in faces {
+        if elsewhere && face == CardFace::Back {
+            continue;
+        }
         let definition = casting::proposal_definition(txn, ObjectId { face, ..id }, face_down)?;
         let printed = &definition.characteristics;
         if printed.has_type(mtg_contracts::CardKind::Land) {

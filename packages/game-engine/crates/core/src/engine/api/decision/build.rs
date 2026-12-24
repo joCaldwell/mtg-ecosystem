@@ -95,7 +95,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn beginning_candidates(
+    pub(in crate::engine) fn beginning_candidates(
         &self,
         player: PlayerId,
         priority: bool,

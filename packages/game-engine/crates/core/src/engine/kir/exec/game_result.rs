@@ -48,10 +48,16 @@ fn kernel_game_result(
     match (result, players.as_slice()) {
         (_, []) => {}
         (PlayerResult::Wins, [winner]) => {
-            let source = txn.entry(frame.stack_id)?.source;
-            let source = source.and_then(|id| Some((id, txn.zone(id)?)));
-            if let Some(events) = &mut txn.table_events {
-                events.push(publish::table_events::Beat::Won(*winner, source));
+            if txn.table_events.is_some() {
+                // CR 113.7a: the card the stack showed it as, though it has left.
+                let entry = txn.entry(frame.stack_id)?;
+                let oracle_id = (entry.source)
+                    .map(|id| txn.kept_ability_oracle_id(id, entry.source_facts.as_ref()))
+                    .transpose()?
+                    .filter(|oracle| !oracle.is_empty());
+                let source = entry.source.and_then(|id| Some((id, txn.zone(id)?)));
+                let beat = publish::table_events::Beat::Won(*winner, source, oracle_id);
+                txn.table_events.get_or_insert_default().push(beat);
             }
             txn.finish_game(*winner)?;
             return Ok(());

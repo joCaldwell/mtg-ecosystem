@@ -624,7 +624,8 @@ fn cost_outcomes(txn: &RulesTxn, d: &Decision<Rules>, cast: &Casting) -> Option<
 
 /// CR 601.2f, 107.4e: of `open` outcomes whose totals differ only in color,
 /// which no text can read, the one that takes the most floating mana, then
-/// leaves the most of the color it leaves least of.
+/// leaves the most of the color it leaves least of. None when mana of such a
+/// color may come with a rule or a price: then the color is the player's say.
 fn any_colors(
     txn: &RulesTxn,
     player: PlayerId,
@@ -643,13 +644,37 @@ fn any_colors(
     if !totals.iter().all(|(_, total)| alike(total)) || spent_colors_read(txn, player)? {
         return None;
     }
+    let asks = |total: &ManaCost, color| total.colored.iter().filter(|c| **c == color).count();
+    let varies = |color: Color| {
+        totals
+            .iter()
+            .any(|(_, t)| asks(t, color) != asks(first, color))
+    };
     let pool = &txn.state.rules.players[usize::from(player.0)].mana;
+    if (pool.iter()).any(|unit| unit.kind.rule.is_some() && varies(unit.kind.color)) {
+        return None;
+    }
+    for candidate in txn.beginning_candidates(player, false).ok()? {
+        let Candidate::Action {
+            action: Action::ActivateMana { object },
+        } = candidate
+        else {
+            continue;
+        };
+        for option in txn.mana_options(player, object, None) {
+            let known = !option.outputs.is_empty();
+            let free = !option.restricted
+                && option.then <= mtg_view::ManaSteps::Harmless
+                && (option.effects.iter())
+                    .all(|effect| matches!(effect, mtg_view::ManaEffect::Step { .. }));
+            if !free && (!known || option.outputs.iter().flatten().any(|c| varies(*c))) {
+                return None;
+            }
+        }
+    }
     let floating = |total: &ManaCost| -> usize {
         let taken = |unit: &mtg_contracts::ManaUnit| {
-            let asked = (total.colored.iter()).filter(|color| **color == unit.kind.color);
-            asked
-                .count()
-                .min(unit.amount.to_usize().unwrap_or(usize::MAX))
+            asks(total, unit.kind.color).min(unit.amount.to_usize().unwrap_or(usize::MAX))
         };
         pool.iter().map(taken).sum()
     };
