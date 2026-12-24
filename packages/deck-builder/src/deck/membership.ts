@@ -48,8 +48,8 @@ export type Change =
       quantity?: number | "all";
       /** Move the card to the maybe list instead of out of the deck. */
       park?: boolean;
-      /** Private shortlist text restored only when undoing a promotion. */
-      restore_maybe_note?: string;
+      /** Undoing a promotion: how the card sat on the maybe list. */
+      restore?: MaybeBefore;
       item_id?: number;
       reason?: string;
     }
@@ -63,6 +63,14 @@ export interface ChangeEntry {
   undo_of?: number;
   /** Cards for the maybe list, as part of the same act. One already held stays as it is. */
   shortlist?: Array<{ oracle_id: string; note: string }>;
+}
+
+// How a promoted card sat on the maybe list. The slots are kept only when the
+// promotion filed it anew, so undo leaves later filing alone.
+interface MaybeBefore {
+  maybe_note?: string;
+  slot_id?: number | null;
+  secondary_slot_ids?: number[];
 }
 
 // What a cut removed, so undo can put it back as it was.
@@ -84,6 +92,15 @@ function tagIdsOf(db: Database, actor: Actor, deckId: number, oracleId: string):
 
 function slotExists(db: Database, actor: Actor, deckId: number, slotId: number): boolean {
   return !!db.prepare("SELECT 1 FROM slots WHERE id = ? AND deck_id = ?").get(slotId, deckId);
+}
+
+/** A card's earlier slots, without any deleted since. */
+function liveSlots(db: Database, actor: Actor, deckId: number, before: Pick<MaybeBefore, "slot_id" | "secondary_slot_ids">) {
+  const live = (id: number) => slotExists(db, actor, deckId, id);
+  return {
+    slotId: before.slot_id != null && live(before.slot_id) ? before.slot_id : null,
+    secondarySlotIds: (before.secondary_slot_ids ?? []).filter(id => live(id) && id !== before.slot_id),
+  };
 }
 
 function assertRoleCapacity(db: Database, actor: Actor, deckId: number, role: "commander" | "companion") {
@@ -169,7 +186,9 @@ function applyAdd(
     quantity,
     item_id: c.item_id ?? null,
     reason: c.reason ?? "",
-    before: existing?.maybe ? { was_maybe: true, maybe_note: existing.maybe_note } : { was_maybe: false },
+    before: existing?.maybe ? { was_maybe: true, maybe_note: existing.maybe_note,
+      ...(c.slot_id === undefined && c.secondary_slot_ids === undefined ? {}
+        : { slot_id: existing.slot_id, secondary_slot_ids: existing.secondary_slot_ids }) } : { was_maybe: false },
   };
 }
 
@@ -200,7 +219,9 @@ function applyCut(
     db.prepare(
       `UPDATE deck_cards SET maybe = 1, quantity = 1, role = 'card', maybe_note = ?
        WHERE deck_id = ? AND oracle_id = ?`,
-    ).run(c.restore_maybe_note ?? "", deckId, c.oracle_id);
+    ).run(c.restore?.maybe_note ?? "", deckId, c.oracle_id);
+    if (c.restore?.slot_id !== undefined)
+      organizeCard(db, actor, deckId, c.oracle_id, liveSlots(db, actor, deckId, c.restore));
   } else if (quantity >= row.quantity) {
     db.prepare("DELETE FROM deck_cards WHERE deck_id = ? AND oracle_id = ?").run(
       deckId,
@@ -370,7 +391,7 @@ export function undo(db: Database, actor: Actor, logId: number, options: { parti
       }
       inverse.push(
         before.was_maybe
-          ? { action: "cut", oracle_id: r.oracle_id, park: true, restore_maybe_note: before.maybe_note }
+          ? { action: "cut", oracle_id: r.oracle_id, park: true, restore: before }
           : { action: "cut", oracle_id: r.oracle_id, quantity: r.quantity },
       );
     } else if (r.action === "cut") {
@@ -386,12 +407,13 @@ export function undo(db: Database, actor: Actor, logId: number, options: { parti
         if (b.role && b.role !== "card")
           roles.push({ action: "role", oracle_id: r.oracle_id, role: b.role });
       } else {
+        const slots = liveSlots(db, actor, deckId, b);
         inverse.push({
           action: "add",
           oracle_id: r.oracle_id,
           quantity: r.quantity,
-          slot_id: b.slot_id != null && slotExists(db, actor, deckId, b.slot_id) ? b.slot_id : null,
-          secondary_slot_ids: (b.secondary_slot_ids ?? []).filter(id => slotExists(db, actor, deckId, id) && id !== b.slot_id),
+          slot_id: slots.slotId,
+          secondary_slot_ids: slots.secondarySlotIds,
           tag_ids: b.tag_ids ?? [],
         });
         if (b.role && b.role !== "card")

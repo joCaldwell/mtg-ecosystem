@@ -117,6 +117,26 @@ try {
   }
   await button(slots, "Close").last().click();
 
+  // A new deck that gained a card before its import landed: the retry names the card it cuts.
+  await page.goto("/decks");
+  await button(page, "Import deck").click();
+  const importing = page.getByRole("dialog", { name: "Import deck", exact: true });
+  await input(importing, "List to import").fill("2 Forest");
+  const [ring] = (await (await context.request.get("/api/resolve?name=Sol+Ring")).json()).matches;
+  await page.route(/\/api\/decks\/\d+\/import$/, async route => {
+    const added = await context.request.post(route.request().url().replace(/import$/, "cards"), { headers: { Origin: origin }, data: { oracle_id: ring.oracle_id } });
+    assert.ok(added.ok(), await added.text());
+    await route.continue();
+  }, { times: 1 });
+  await button(importing, "Import 2 cards").click();
+  await importing.getByText(/^This deck changed/).waitFor();
+  await importing.getByText("Sol Ring", { exact: true }).waitFor();
+  await button(importing, "Import").click();
+  await importing.getByText("Cut 1 card?").waitFor();
+  await button(importing, "Go back").click();
+  await button(importing, "Cancel").click();
+  await page.waitForURL(/\/deck\/\d+$/);
+
   await page.goto(`/deck/${shared.deck.id}`);
   await page.getByRole("button", { name: /^Share(?:,|$)/ }).click();
   const sharing = page.getByRole("dialog", { name: "Share this deck", exact: true });

@@ -27,7 +27,7 @@ export function ImportDialog({ folder, deckId = null, onClose, onApplied, onCrea
   const [paste, setPaste] = useState("");
   const [note, setNote] = useState("");
   const [choices, setChoices] = useState<ImportChoices>({});
-  const [shown, setShown] = useState<{ diff: ImportDiff; paste: string; choices: ImportChoices } | null>(null);
+  const [shown, setShown] = useState<{ diff: ImportDiff; fresh: boolean; paste: string; choices: ImportChoices } | null>(null);
   const [busy, setBusy] = useState(false);
   const destination = useDestination(folder, busy);
   const [unread, setUnread] = useState<string | null>(null);
@@ -38,6 +38,8 @@ export function ImportDialog({ folder, deckId = null, onClose, onApplied, onCrea
   const textarea = useRef<HTMLTextAreaElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   const diff = shown?.diff ?? null;
+  // Read against no deck. Once a failed import has made the deck, it can hold cards to cut.
+  const fresh = shown?.fresh ?? deckId === null;
   const current = shown?.paste === paste && shown.choices === choices;
   const deckName = name?.trim() || (diff ? importName(diff) : "");
   const ready = !!diff && current && !busy && canApply(diff);
@@ -48,8 +50,9 @@ export function ImportDialog({ folder, deckId = null, onClose, onApplied, onCrea
     if (!paste.trim()) { setShown(null); return; }
     const abort = new AbortController();
     const timer = setTimeout(() => {
-      api.previewImport(deckId ?? created.current, paste, choices, abort.signal).then(
-        diff => { if (!abort.signal.aborted) setShown({ diff, paste, choices }); },
+      const target = deckId ?? created.current;
+      api.previewImport(target, paste, choices, abort.signal).then(
+        diff => { if (!abort.signal.aborted) setShown({ diff, fresh: target === null, paste, choices }); },
         e => { if (!abort.signal.aborted) setUnread(`Couldn't read this list. ${errorWords(e)}`); },
       );
     }, shown?.paste === paste ? 0 : TYPING_PAUSE_MS);
@@ -81,11 +84,11 @@ export function ImportDialog({ folder, deckId = null, onClose, onApplied, onCrea
       }, id => { created.current = id; setName(deckName); });
       const id = result.state.deck.id;
       // The import is in: a folder that can't take the deck is no reason to send it again.
-      if (deckId === null) await destination.file(id).catch(e => toast(`Couldn't file the deck. ${errorWords(e)}`, { tone: "error" }));
+      const filed = deckId !== null || await destination.file(id);
       onApplied?.(result); onClose();
       if (deckId === null) { if (onCreated) onCreated(id); else navigate({ page: "deck", deckId: id }); }
       const { applied, log_id } = result.import;
-      toast(`Imported: ${applied.added} added, ${applied.cut} cut${applied.shortlisted ? `, ${applied.shortlisted} to the maybe list` : ""}.`, {
+      toast(`Imported: ${applied.added} added, ${applied.cut} cut${applied.shortlisted ? `, ${applied.shortlisted} to the maybe list` : ""}.${filed ? "" : " The deck couldn't be filed, so it's under Unfiled."}`, {
         duration: 12000,
         ...(log_id === null ? {} : { action: {
           label: "Undo",
@@ -127,7 +130,7 @@ export function ImportDialog({ folder, deckId = null, onClose, onApplied, onCrea
       {confirming && <Text tone="cut" className={styles.confirm}>Cut {diff?.cut_count} {diff?.cut_count === 1 ? "card" : "cards"}?</Text>}
       <Button ref={back} variant="ghost" disabled={busy} onClick={confirming ? () => setConfirming(false) : close}>{confirming ? "Go back" : "Cancel"}</Button>
       <Button variant="primary" tone={confirming ? "cut" : undefined} type="submit" form={formId} disabled={!ready}>
-        {busy ? "Importing…" : deckId === null && total ? `Import ${total} ${total === 1 ? "card" : "cards"}` : "Import"}
+        {busy ? "Importing…" : fresh && total ? `Import ${total} ${total === 1 ? "card" : "cards"}` : "Import"}
       </Button>
     </div>}>
     <form id={formId} className={styles.form} onSubmit={submit}
@@ -140,7 +143,7 @@ export function ImportDialog({ folder, deckId = null, onClose, onApplied, onCrea
           <Field label="Lifecycle"><Select options={DECK_CATEGORY_OPTIONS.filter(o => o.value !== "archived").map(({ value, label }) => ({ value, label }))} value={category} disabled={busy || created.current !== null} onChange={value => setCategory(value as DeckCategory)} /></Field>
           {destination.field}
         </div>}
-        {diff && <ImportResult diff={diff} fresh={deckId === null} choices={choices} onChoose={next => { if (!busy) setChoices(next); }} onLine={showLine} />}
+        {diff && <ImportResult diff={diff} fresh={fresh} choices={choices} onChoose={next => { if (!busy) setChoices(next); }} onLine={showLine} />}
       </fieldset>
     </form>
   </Dialog>;

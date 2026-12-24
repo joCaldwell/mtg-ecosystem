@@ -226,15 +226,16 @@ test("an import proposes a lone near name and a lone possible commander, and app
   assert.deepEqual(roles(), { "id-forest": "card", "id-golos": "commander" });
 
   // Undo takes off only what the import shortlisted, and returns whole what it moved in or out.
-  const board = newDeck(db), slot = createSlot(db, OWNER, board, "Ramp"), tag = createTag(db, OWNER, board, "rock");
+  const board = newDeck(db), slot = createSlot(db, OWNER, board, "Ramp"), other = createSlot(db, OWNER, board, "Other"), tag = createTag(db, OWNER, board, "rock");
   add(db, board, "id-solring", { slotId: slot });
   add(db, board, "id-forest", { quantity: 7 });
   organizeCard(db, OWNER, board, "id-solring", { tagIds: [tag] });
   shortlistCard(db, OWNER, board, "id-kenrith", "mine");
+  organizeCard(db, OWNER, board, "id-kenrith", { slotId: slot, secondarySlotIds: [other], tagIds: [tag] });
   shortlistCard(db, OWNER, board, "id-counterspell", "mine too");
-  const held = () => getDeck(db, OWNER, board).cards.map(c => [c.oracle_id, c.quantity, c.maybe, c.maybe_note, c.slot_id, c.tag_ids]).sort();
+  const held = () => getDeck(db, OWNER, board).cards.map(c => [c.oracle_id, c.quantity, c.maybe, c.maybe_note, c.slot_id, c.secondary_slot_ids, c.tag_ids]).sort();
   const before = held(), aside = "1 Sol Ring\n1 Forest\n1 Counterspell\n1 Golos, Tireless Pilgrim";
-  const moved = applyImport(db, OWNER, board, `1 Kenrith, the Returned King\n\nMaybeboard\n${aside}`);
+  const moved = applyImport(db, OWNER, board, `1 Kenrith, the Returned King [Other]\n\nMaybeboard\n${aside}`);
   assert.deepEqual([moved.applied.shortlisted, held().filter(c => c[2]).length], [3, 4]);
   undo(db, OWNER, moved.log_id!);
   assert.deepEqual(held(), before);

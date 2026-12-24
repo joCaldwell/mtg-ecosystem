@@ -54,7 +54,7 @@ try {
   await adding.fill('!"Ornithopter"');
   await other.getByRole("option").first().waitFor();
   await adding.press("Enter");
-  await other.getByText("Ornithopter", { exact: true }).first().waitFor();
+  await other.getByText(/^Added Ornithopter/).first().waitFor();
   await list.getByRole("button", { name: "Import", exact: true }).click();
   await list.getByText(/^This deck changed/).waitFor();
   await list.getByText("Ornithopter", { exact: true }).waitFor();

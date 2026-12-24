@@ -113,7 +113,8 @@ export function useDestination(initial = "", disabled = false) {
   const target = layout.folders.some(f => f.id === id) ? id : "";
   return {
     field: layout.folders.length ? <Field label="Folder"><FolderSelect value={target} disabled={disabled} onChange={setId} /></Field> : null,
-    file: async (deckId: number) => { if (target) await move([deckId], target); },
+    /** False when the chosen folder didn't take the deck. */
+    file: async (deckId: number) => !target || await move([deckId], target),
   };
 }
 
