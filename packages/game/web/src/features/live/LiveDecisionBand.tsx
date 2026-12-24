@@ -4,6 +4,7 @@ import { finishAnswer } from '../../decisions/payment.ts';
 import { yieldLabel } from '../../decisions/priority-stops.ts';
 import { saysName } from '../../decisions/table-choice.ts';
 import { useDecisionRow, type DecisionRowInput, type RowAction, type RowGroup } from './live-decision-rows.tsx';
+import { Held } from './LimitPause.tsx';
 import { PaymentStrip } from './PaymentStrip.tsx';
 import type { LiveBarState } from './use-live-bar.tsx';
 import styles from './LivePlayTable.module.css';
@@ -49,7 +50,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   const { row, refusal, stepNote } = useDecisionRow(input);
 
   const spaceId = row?.space ?? row?.primary;
-  const rowPrimary = spaceId ? row!.commits.find((action) => action.id === spaceId && !action.disabled) : undefined;
+  const rowPrimary = spaceId && !row!.spaceIdle ? row!.commits.find((action) => action.id === spaceId && !action.disabled) : undefined;
   const press = (action: RowAction, main: boolean) => () => { pressed.current = main ? requestKey : ''; action.onSelect(); };
   // A card with several choices open in the row leaves Space to pass, as
   // its choices take a click. Space with Ctrl held counts too, so holding
@@ -57,7 +58,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   const spacePass = bar.primary.kind === 'pass' && !bar.primary.disabled ? bar.primary.onPass : null;
   // Browsing, Space presses the bar's Close and nothing else: never a payment or a pass.
   const space = limit ? null : payment.choices.length || autopilot.warn ? null : stage.browsed ? rowPrimary ? press(rowPrimary, true) : null
-    : state.focus !== null ? spacePass : payment.paySpace ?? (row && !row.busy && rowPrimary ? press(rowPrimary, rowPrimary.id === row.primary) : spacePass);
+    : state.focus !== null ? spacePass : payment.paySpace ?? (row && !row.busy && rowPrimary ? press(rowPrimary, rowPrimary.id === row.primary) : row?.spaceIdle ? null : spacePass);
   useSpaceAction(scope, catching || beatHurried ? hold : space, { ctrl: true });
   // A held Space runs once its decision is current, as one press there; a
   // decision the game moves past drops it. Pressed before its bar showed,
@@ -84,10 +85,10 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   const rowButton = (action: RowAction, main: boolean) => {
     const disabled = action.id === 'cancel' ? action.disabled : row!.busy || action.disabled;
     const busy = main && answering;
-    return <TableAction key={action.id} tone={main ? 'go' : 'quiet'} keys={action.id === spaceId ? ['Space'] : undefined} badge={action.badge} disabled={disabled} busy={busy} card={action.card} lights={action.lights}
+    return <TableAction key={action.id} tone={main ? 'go' : 'quiet'} keys={action.id === spaceId ? ['Space'] : undefined} keysIdle={row!.spaceIdle} badge={action.badge} disabled={disabled} busy={busy} card={action.card} lights={action.lights}
       className={[action.owner !== undefined && styles.owned, action.short && styles.short].filter(Boolean).join(' ') || undefined}
       style={action.owner !== undefined ? { '--game-seat': `var(--game-seat-${action.owner})` } as CSSProperties : undefined}
-      title={action.title && spokenMana(action.title)} aria-pressed={action.pressed} aria-current={action.current || undefined} onClick={press(action, main)}>{action.media}<PlayManaText text={action.label} />{action.was && <PlayReplacedCost cost={action.was} />}</TableAction>;
+      title={action.title && spokenMana(action.title)} aria-pressed={action.pressed} aria-current={action.current || undefined} onClick={press(action, main)}>{action.media}{action.room ? <Held text={action.label} room={action.room} /> : <PlayManaText text={action.label} />}{action.was && <PlayReplacedCost cost={action.was} />}</TableAction>;
   };
   const rowOptions = row && (row.content || row.options.length) ? <>
     {row.content}
