@@ -181,6 +181,12 @@ impl VerbDesc for Player {
                         name: MarkName::Monarch | MarkName::CitysBlessing,
                         change: MarkChange::Give,
                     } if !holder.is_group() => walk.names(holder),
+                    // CR 702.179d.
+                    Verb::Mark {
+                        on: MarkHolder::Player(holder),
+                        name: MarkName::Speed,
+                        change: MarkChange::Raise(1..),
+                    } if !holder.is_group() => walk.names(holder),
                     Verb::Mark { .. } => unaudited("a player's mark"),
                     // CR 104.2b, 104.3e: any denoted player; the core reads "can't
                     // win" and "can't lose" where the result lands.

@@ -166,6 +166,10 @@ impl<'a> Binder<'a> {
                 };
                 txn.player_counter_sum(&players, *counter)
             }
+            Amount::PlayerMark { player, name } => {
+                let player = present!(self.one(txn, player)?);
+                i64::from(txn.player(player).marks.number(*name)).into()
+            }
             Amount::Party { player } => return self.party(txn, player),
             Amount::StartingLife { player } => txn
                 .prepared

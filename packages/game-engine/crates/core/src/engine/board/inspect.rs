@@ -434,7 +434,11 @@ impl<'a> Shown<'a> {
             MarkName::Monstrous => self.gives(MarkName::Monstrous),
             // Another card's text gives these.
             MarkName::Goaded | MarkName::Exerted | MarkName::RingBearer => true,
-            MarkName::CitysBlessing | MarkName::EnduringStory | MarkName::Monarch => false,
+            MarkName::Solved => self.subtype("Case"),
+            MarkName::CitysBlessing
+            | MarkName::EnduringStory
+            | MarkName::Monarch
+            | MarkName::Speed => false,
         }
     }
 }

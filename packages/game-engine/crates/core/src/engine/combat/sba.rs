@@ -400,6 +400,7 @@ fn state_based_sweep(
                 .filter_map(|o| txn.cessation(o)),
         );
     }
+    occurrences.extend(crate::engine::marks::starting_engines(txn)?);
     let may_restrict_loss =
         summary.unresolved || summary.player_restrictions || !txn.state.rules.effects.is_empty();
     let mut spent_draws = vec![];

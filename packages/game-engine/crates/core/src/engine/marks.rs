@@ -4,10 +4,10 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{
-    Amount, Atom, Context, EventObjectRole, MarkChange, MarkHolder, Node, Past, PlayerCounterKind,
+    Amount, Atom, Cmp, Context, EventObjectRole, MarkChange, MarkHolder, Node, Past, PlayerCounterKind,
     PlayerExpr, Pred, Ref, SetExpr, StaticRule, Verb,
 };
-use mtg_contracts::marks::MarkShare;
+use mtg_contracts::marks::{MAX_SPEED, MarkShare};
 use std::sync::LazyLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -18,6 +18,8 @@ pub enum RuleTriggeredAbility {
     /// CR 729.1: the active player's rad counters, as their precombat main
     /// phase begins.
     Radiation,
+    /// CR 702.179d.
+    SpeedRises,
 }
 
 impl RuleTriggeredAbility {
@@ -26,6 +28,7 @@ impl RuleTriggeredAbility {
             Self::MonarchDraws => "The monarch draws a card",
             Self::MonarchIsDealtDamage => "The creature's controller becomes the monarch",
             Self::Radiation => "Rad counters: mill, then lose life for each nonland card",
+            Self::SpeedRises => "Your speed increases by 1",
         }
     }
 
@@ -80,10 +83,31 @@ impl RuleTriggeredAbility {
                 }),
             ]))
         });
+        // CR 603.4: it rises only if it is still below the maximum.
+        static SPEED: LazyLock<SpellProgram> = LazyLock::new(|| {
+            let you = || PlayerExpr::you(Context::Triggered);
+            program(Node::If {
+                condition: mtg_contracts::kir::Cond::Marked {
+                    name: MarkName::Speed,
+                    is: Some(MarkIs::Number {
+                        cmp: Cmp::AtMost,
+                        number: MAX_SPEED - 1,
+                    }),
+                    players: you(),
+                },
+                then: Box::new(Node::Do(Verb::Mark {
+                    on: MarkHolder::Player(you()),
+                    name: MarkName::Speed,
+                    change: MarkChange::Raise(1),
+                })),
+                otherwise: None,
+            })
+        });
         match self {
             Self::MonarchDraws => &DRAW,
             Self::MonarchIsDealtDamage => &TRANSFER,
             Self::Radiation => &RADIATION,
+            Self::SpeedRises => &SPEED,
         }
     }
 }
@@ -134,7 +158,47 @@ const AUTOMATIC: [Automatic; 2] = [
 /// Whether a card printing one of `keywords` can ever give its controller a
 /// mark.
 pub(super) fn automatic(keywords: &[mtg_contracts::Keyword]) -> bool {
-    (AUTOMATIC.iter()).any(|one| keywords.has(one.keyword))
+    (AUTOMATIC.iter().map(|one| one.keyword))
+        .chain([KeywordAbility::StartYourEngines])
+        .any(|keyword| keywords.has(keyword))
+}
+
+/// Whether no card or effect in this game can give a permanent such a keyword.
+fn none_automatic(txn: &RulesTxn) -> bool {
+    let summary = txn.static_summary();
+    Arc::ptr_eq(&txn.state.rules.cards, &txn.card_index.cards)
+        && !txn.card_index.data.has_automatic_marks
+        && txn.state.rules.tokens.is_empty()
+        && txn.state.rules.effects.is_empty()
+        && txn.state.rules.emblems.is_empty()
+        && !summary.unresolved
+        && !summary.layer_ability
+}
+
+/// CR 704.5aa: who has no speed and controls a permanent that starts it.
+pub(super) fn starting_engines(txn: &RulesTxn) -> Result<Vec<ProposedEvent>, String> {
+    let without = |player: PlayerId| !txn.player(player).marks.has(MarkName::Speed);
+    if none_automatic(txn) || !txn.live_players().into_iter().any(without) {
+        return Ok(vec![]);
+    }
+    let mut starts = BTreeSet::new();
+    for permanent in txn.state.rules.objects.values() {
+        let player = permanent.controller;
+        if permanent.present_on_battlefield()
+            && txn.is_live(player)
+            && without(player)
+            && !starts.contains(&player)
+            && txn.has_keyword(permanent.id, KeywordAbility::StartYourEngines)?
+        {
+            starts.insert(player);
+        }
+    }
+    let start = |player| ProposedEvent::Mark {
+        holder: AttachmentHost::Player { player },
+        mark: Mark::number(MarkName::Speed, 1),
+        by: player,
+    };
+    Ok(starts.into_iter().map(start).collect())
 }
 
 /// CR 702.131b-d, 702.195a-c, 702.26b. Read all recipients from the same
@@ -148,15 +212,7 @@ pub(super) fn grant_automatic(txn: &mut RulesTxn) -> Result<(), String> {
         if !(txn.seating().all()).any(|p| AUTOMATIC.iter().any(|one| wants(p, one))) {
             return Ok(());
         }
-        let summary = txn.static_summary();
-        if Arc::ptr_eq(&txn.state.rules.cards, &txn.card_index.cards)
-            && !txn.card_index.data.has_automatic_marks
-            && txn.state.rules.tokens.is_empty()
-            && txn.state.rules.effects.is_empty()
-            && txn.state.rules.emblems.is_empty()
-            && !summary.unresolved
-            && !summary.layer_ability
-        {
+        if none_automatic(txn) {
             return Ok(());
         }
         let mut held = txn.seating().seats(|_| Vec::new());
@@ -237,47 +293,52 @@ pub(super) fn pass_on(txn: &mut RulesTxn, left: PlayerId) -> Result<(), String> 
 fn monarch(txn: &RulesTxn) -> Option<PlayerId> {
     (txn.seating().all()).find(|p| txn.holds_mark(*p, MarkName::Monarch))
 }
-fn monarch_trigger(
+/// What the rules' own abilities watch, and whose ability it is.
+fn rule_triggered(
     witness: &TriggerEventWitness,
-    monarch: PlayerId,
-) -> Option<RuleTriggeredAbility> {
+    monarch: Option<PlayerId>,
+) -> Option<(RuleTriggeredAbility, PlayerId)> {
     match witness {
         TriggerEventWitness::StepBegan {
             turn,
             active: Some(active),
             owner,
-        } if turn.step == TurnStep::End && *active == monarch && *owner == monarch => {
-            Some(RuleTriggeredAbility::MonarchDraws)
-        }
+        } if active == owner => match turn.step {
+            TurnStep::End if monarch == Some(*active) => {
+                Some((RuleTriggeredAbility::MonarchDraws, *active))
+            }
+            // CR 505.1, 729.1.
+            TurnStep::PrecombatMain => Some((RuleTriggeredAbility::Radiation, *active)),
+            _ => None,
+        },
         // CR 726.2: "Whenever a creature deals combat damage to the monarch, ..."
         TriggerEventWitness::DamageDealt {
             kind: DamageKind::Combat,
             damage,
             match_source,
             ..
-        } if damage.recipient == (DamageRecipient::Player { player: monarch })
-            && damage.amount > Quantity::zero()
-            && match_source
-                .as_deref()
-                .unwrap_or(&damage.source)
-                .characteristics
-                .has_type(CardKind::Creature) =>
-        {
-            Some(RuleTriggeredAbility::MonarchIsDealtDamage)
+        } => {
+            let player = monarch?;
+            let source = match_source.as_deref().unwrap_or(&damage.source);
+            (damage.recipient == DamageRecipient::Player { player }
+                && damage.amount > Quantity::zero()
+                && source.characteristics.has_type(CardKind::Creature))
+            .then_some((RuleTriggeredAbility::MonarchIsDealtDamage, player))
         }
         _ => None,
     }
 }
-/// CR 505.1, 729.1: the player whose precombat main phase began.
-fn precombat_main_player(witness: &TriggerEventWitness) -> Option<PlayerId> {
-    match witness {
-        TriggerEventWitness::StepBegan {
-            turn,
-            active: Some(active),
-            owner,
-        } if turn.step == TurnStep::PrecombatMain && active == owner => Some(*active),
-        _ => None,
-    }
+/// CR 702.179d: whose speed a loss of life can raise.
+fn speeding(txn: &RulesTxn, witness: &TriggerEventWitness) -> Option<PlayerId> {
+    let TriggerEventWitness::LifeChanged {
+        player,
+        gain: false,
+        ..
+    } = witness
+    else {
+        return None;
+    };
+    (txn.state.rules.active).filter(|active| active != player && txn.is_live(*active))
 }
 fn validate_rule_trigger(
     txn: &RulesTxn,
@@ -285,17 +346,19 @@ fn validate_rule_trigger(
     controller: PlayerId,
     witness: &TriggerEventWitness,
 ) -> Result<(), String> {
+    // The counters or the crown it triggered on may have gone since (CR 603.4).
     let matches = match ability {
-        // The counters it triggered on may have gone since (CR 603.4).
-        RuleTriggeredAbility::Radiation => precombat_main_player(witness) == Some(controller),
-        RuleTriggeredAbility::MonarchDraws | RuleTriggeredAbility::MonarchIsDealtDamage => {
-            monarch_trigger(witness, controller) == Some(ability)
-        }
+        RuleTriggeredAbility::SpeedRises => matches!(
+            witness,
+            TriggerEventWitness::LifeChanged { player, gain: false, .. } if *player != controller
+        ),
+        _ => rule_triggered(witness, Some(controller)) == Some((ability, controller)),
     };
     if !txn.seating().has(controller) || !matches {
         return Err("rule trigger does not match its occurrence".into());
     }
     match witness {
+        TriggerEventWitness::LifeChanged { .. } => Ok(()),
         TriggerEventWitness::StepBegan { turn, .. }
             if turn.number <= txn.state.rules.turn.number =>
         {
@@ -319,38 +382,42 @@ fn collect_rule_trigger(
     occurrence: &OccurrenceId,
     witness: &TriggerEventWitness,
 ) -> Result<(), String> {
-    if let Some(player) = precombat_main_player(witness)
-        && txn
-            .player_counter_total(player, Some(PlayerCounterKind::Rad))
-            .is_positive()
-    {
-        return enqueue_rule_trigger(
-            txn,
-            occurrence,
-            RuleTriggeredAbility::Radiation,
-            player,
-            witness.clone(),
-        );
-    }
-    let Some(monarch) = monarch(txn) else {
+    if let Some(player) = speeding(txn, witness) {
+        let turn = txn.state.rules.turn.number;
+        let row = txn.player(player);
+        let speed = row.marks.number(MarkName::Speed);
+        if (1..MAX_SPEED).contains(&speed) && row.speed_rose != Some(turn) {
+            txn.player_mut(player).speed_rose = Some(turn);
+            let ability = RuleTriggeredAbility::SpeedRises;
+            return enqueue_rule_trigger(txn, occurrence, ability, player, witness.clone());
+        }
         return Ok(());
-    };
+    }
+    let monarch = monarch(txn);
     let mut witness = witness.clone();
-    if let TriggerEventWitness::DamageDealt {
-        damage,
-        match_source,
-        ..
-    } = &mut witness
+    if monarch.is_some()
+        && let TriggerEventWitness::DamageDealt {
+            damage,
+            match_source,
+            ..
+        } = &mut witness
         && txn
             .current(damage.source.object)
             .is_ok_and(|object| object.present_on_battlefield())
     {
         *match_source = Some(Box::new(txn.object_before(damage.source.object)?));
     }
-    let Some(ability) = monarch_trigger(&witness, monarch) else {
+    let Some((ability, player)) = rule_triggered(&witness, monarch) else {
         return Ok(());
     };
-    enqueue_rule_trigger(txn, occurrence, ability, monarch, witness)
+    if ability == RuleTriggeredAbility::Radiation
+        && !txn
+            .player_counter_total(player, Some(PlayerCounterKind::Rad))
+            .is_positive()
+    {
+        return Ok(());
+    }
+    enqueue_rule_trigger(txn, occurrence, ability, player, witness)
 }
 fn enqueue_rule_trigger(
     txn: &mut RulesTxn,
@@ -476,18 +543,21 @@ pub(super) fn proposed(
         Verb::Mark { on, name, change } => (on, *name, *change),
         _ => return Err("not a mark instruction".into()),
     };
-    let mark = match change {
+    let changed = |marks: &Marks| match change {
         MarkChange::Give => given_by(name, by),
         MarkChange::Set(number) => Mark::number(name, number.into()),
+        MarkChange::Raise(more) => Mark::number(name, marks.number(name) + u32::from(more)),
     };
-    if !mark.formed() {
+    if !changed(&Marks::default()).formed() {
         return Err("a mark no instruction gives".into());
     }
     let mut objects = vec![];
     match on {
         MarkHolder::Player(player) => {
             for player in txn.control_players(task, player)? {
-                if txn.is_live(player) && !txn.player(player).marks.contains(&mark) {
+                let marks = &txn.player(player).marks;
+                let mark = changed(marks);
+                if txn.is_live(player) && !marks.contains(&mark) {
                     let holder = AttachmentHost::Player { player };
                     events.push(ProposedEvent::Mark { holder, mark, by });
                 }
@@ -504,7 +574,9 @@ pub(super) fn proposed(
                     continue;
                 };
                 // CR 723.3a: only one with a prepare spell becomes prepared.
-                if !txn.effective_marks(current)?.contains(&mark)
+                let marks = txn.effective_marks(current)?;
+                let mark = changed(&marks);
+                if !marks.contains(&mark)
                     && (name != MarkName::Prepared || tokens::prepare_spell(txn, object)?.is_some())
                 {
                     let holder = AttachmentHost::Object(object);

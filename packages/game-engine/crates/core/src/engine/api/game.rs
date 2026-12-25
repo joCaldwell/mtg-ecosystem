@@ -246,6 +246,7 @@ impl RulesTxn {
                         counters: BTreeMap::new(),
                         steps: StepCounts::default(),
                         failed_draw: false,
+                        speed_rose: None,
                         life: prepared.config.initial_life(player),
                         mana: ManaUnits::new(),
                         status: PlayerStatus::Live,

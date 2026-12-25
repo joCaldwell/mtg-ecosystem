@@ -72,6 +72,9 @@ impl StepCounts {
 pub struct Player {
     #[serde(default, skip_serializing_if = "Marks::is_empty")]
     pub marks: Marks,
+    /// CR 702.179d: the turn whose loss of life last raised their speed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed_rose: Option<u64>,
     #[serde(default, skip_serializing_if = "tokens::quantity_is_zero")]
     pub temptations: Quantity,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

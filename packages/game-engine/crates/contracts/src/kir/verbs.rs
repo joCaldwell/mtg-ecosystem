@@ -900,6 +900,8 @@ pub enum MarkChange {
     Give,
     /// CR 717.2a: its number becomes this one.
     Set(u8),
+    /// CR 702.179c: its number goes up by this, from nothing if it has none.
+    Raise(u8),
 }
 
 /// What [`Verb::GameResult`] does to its player.

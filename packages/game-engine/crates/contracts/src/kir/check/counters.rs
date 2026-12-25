@@ -202,6 +202,13 @@ impl VerbDesc for Counters {
                         },
                     ) if walk.env.source_zone == FunctioningZone::Battlefield
                         && walk.env.context == Context::Activated => {}
+                    // CR 720.3a: a Case solves itself.
+                    (
+                        MarkName::Solved,
+                        SetExpr::One {
+                            object: Ref::Source,
+                        },
+                    ) if walk.env.source_zone == FunctioningZone::Battlefield => {}
                     // CR 723.3a checks for a prepare spell at resolution.
                     (MarkName::Prepared, _) => {}
                     (

@@ -400,6 +400,7 @@ impl Export<'_> {
             mana,
             // `ready` tells what it is compared with (CR 702.30a).
             steps: _,
+            speed_rose,
             // The check before priority reads it (CR 704.5b).
             failed_draw: _,
             // Live, by the caller.
@@ -412,6 +413,9 @@ impl Export<'_> {
             }
         }
         let mana = mana.only(|kind| kind.rule.is_none()).by_color();
+        if *speed_rose == Some(txn.state.rules.turn.number) {
+            self.drop_fact(At::Player(seat), None, DropKind::UsedThisTurn);
+        }
 
         let rules = &txn.state.rules;
         let mut commanders = vec![];

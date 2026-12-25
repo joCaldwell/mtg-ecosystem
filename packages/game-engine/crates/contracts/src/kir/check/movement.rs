@@ -154,6 +154,7 @@ fn amount_names(amount: &Amount, named: Ref) -> bool {
         | Amount::Party { player }
         | Amount::StartingLife { player }
         | Amount::CommanderIdentityColors { player }
+        | Amount::PlayerMark { player, .. }
         | Amount::PlayerCounters { player, .. } => player_names(player, named),
         Amount::UpkeepsInControl { object, player } => {
             *object == named || player_names(player, named)

@@ -142,6 +142,8 @@ keywords! {
     /// CR 702.195a: any time you control three artifacts, Sagas and legendary
     /// permanents.
     Storied "storied" whole(Permanent, PlayerDesignationV1);
+    /// CR 702.179a: a player who controls one and has no speed gets speed 1.
+    StartYourEngines "start your engines!" whole(Permanent, PlayerDesignationV1);
     /// CR 702.145: day and night turn these permanents over.
     Daybound "daybound" printed(Permanent, DayNightV1);
     Nightbound "nightbound" printed(Permanent, DayNightV1);
@@ -211,6 +213,7 @@ keywords! {
     Bushido "bushido" made();
     Craft "craft" made();
     Crew "crew" made();
+    Station "station" made();
     /// CR 702.29f: typecycling abilities are cycling abilities.
     Cycling "cycling" made();
     Dethrone "dethrone" made();

@@ -127,6 +127,11 @@ pub enum Amount {
         player: PlayerExpr,
         counter: Option<PlayerCounterKind>,
     },
+    /// CR 702.179f: the number of a player's mark, or of none.
+    PlayerMark {
+        player: PlayerExpr,
+        name: MarkName,
+    },
     /// CR 509.1g, 702.23a: the number of creatures blocking `object` as the
     /// verb is performed, less `beyond`, never below zero.
     BlockersOf {

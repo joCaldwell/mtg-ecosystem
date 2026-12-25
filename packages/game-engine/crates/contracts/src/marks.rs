@@ -25,10 +25,14 @@ pub enum MarkName {
     Level,
     /// CR 709.5c: an unlocked door of a Room.
     Unlocked,
+    /// CR 720.3b.
+    Solved,
     /// CR 702.131c.
     CitysBlessing,
     /// CR 702.195b.
     EnduringStory,
+    /// CR 702.179b: a player without it has no speed.
+    Speed,
     /// CR 726.1.
     Monarch,
 }
@@ -66,6 +70,9 @@ pub enum MarkShare {
     OnePerController,
 }
 
+/// CR 702.179e: "max speed".
+pub const MAX_SPEED: u32 = 4;
+
 impl MarkName {
     pub fn share(self) -> MarkShare {
         match self {
@@ -77,14 +84,16 @@ impl MarkName {
             | Self::Exerted
             | Self::Level
             | Self::Unlocked
+            | Self::Solved
             | Self::CitysBlessing
-            | Self::EnduringStory => MarkShare::Many,
+            | Self::EnduringStory
+            | Self::Speed => MarkShare::Many,
         }
     }
     pub fn of_player(self) -> bool {
         matches!(
             self,
-            Self::CitysBlessing | Self::EnduringStory | Self::Monarch
+            Self::CitysBlessing | Self::EnduringStory | Self::Speed | Self::Monarch
         )
     }
     pub fn form(self) -> MarkForm {
@@ -92,11 +101,12 @@ impl MarkName {
             Self::Monstrous
             | Self::Prepared
             | Self::RingBearer
+            | Self::Solved
             | Self::CitysBlessing
             | Self::EnduringStory
             | Self::Monarch => MarkForm::Flag,
             Self::Goaded | Self::Exerted => MarkForm::Giver,
-            Self::Level => MarkForm::Number,
+            Self::Level | Self::Speed => MarkForm::Number,
             Self::Unlocked => MarkForm::Half,
         }
     }
@@ -109,8 +119,10 @@ impl MarkName {
             | Self::Prepared
             | Self::Level
             | Self::Unlocked
+            | Self::Solved
             | Self::CitysBlessing
             | Self::EnduringStory
+            | Self::Speed
             | Self::Monarch => MarkEnd::Never,
         }
     }
