@@ -78,21 +78,25 @@ fn monocolored_hybrid_announcements_mv_and_develop_convoke_planning() {
         &mut g,
         "cast 0; hyb W,W; reserve 2; announce U,U; req; chk cost=2+U,U; restore; pay 3,4,5; chk zone 0=S; chk tap 2=y",
     );
-    // A source that is used up doesn't ask for the colors before it pays.
-    let mut g = setup(
-        &[MERROW_SKYSWIMMER, PHYREXIAN_ALTAR],
-        "any; 0H Merrow Skyswimmer; 0B Phyrexian Altar; 0B Storm Crow; 0B Island*4",
-    );
-    exec(&mut g, "cast 0");
-    g.req();
-    let hint = g.observe_seat(0).decision.unwrap().mana_hint;
-    assert!(matches!(
-        hint,
-        Some(mtg_core::ManaHint::CostOutcomes {
-            announce: Some(_),
-            ..
-        })
-    ));
+    // A source that is used up doesn't ask for the colors before it pays, but
+    // a creature that could tap for one of them does.
+    for (creature, named) in [("Grizzly Bears", true), ("Storm Crow", false)] {
+        let mut g = setup(
+            &[MERROW_SKYSWIMMER, PHYREXIAN_ALTAR],
+            &format!("any; 0H Merrow Skyswimmer; 0B Phyrexian Altar; 0B {creature}; 0B Island*5"),
+        );
+        exec(&mut g, "cast 0");
+        g.req();
+        let hint = g.observe_seat(0).decision.unwrap().mana_hint;
+        let announced = matches!(
+            hint,
+            Some(mtg_core::ManaHint::CostOutcomes {
+                announce: Some(_),
+                ..
+            })
+        );
+        assert_eq!(announced, named, "{creature}");
+    }
 
     // A tap that needn't move leaves the new symbol to the mana picked for it.
     let mut g = setup(

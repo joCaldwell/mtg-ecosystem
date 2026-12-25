@@ -655,6 +655,7 @@ fn cost_outcomes(txn: &RulesTxn, d: &Decision<Rules>, cast: &Casting) -> Option<
 /// which no text can read, the one that takes the most floating mana, then
 /// leaves the most of the color it leaves least of. What a source charges for
 /// a color is no reason to ask: the player turns each symbol until mana is made.
+/// None when no tap or floating mana of a rule can turn it for them.
 fn any_colors(
     txn: &RulesTxn,
     player: PlayerId,
@@ -674,7 +675,24 @@ fn any_colors(
         return None;
     }
     let asks = |total: &ManaCost, color| total.colored.iter().filter(|c| **c == color).count();
+    let varies = |color: Color| {
+        totals
+            .iter()
+            .any(|(_, t)| asks(t, color) != asks(first, color))
+    };
     let pool = &txn.state.rules.players[usize::from(player.0)].mana;
+    // CR 106.6: the table turns no symbol to restricted mana that floats.
+    if (pool.iter()).any(|unit| unit.kind.rule.is_some() && varies(unit.kind.color)) {
+        return None;
+    }
+    // CR 702.51a: nor does tapping a creature turn one.
+    let keywords = payments::open_tap_keywords(txn, txn.top().ok()?).ok()?;
+    let taps = payments::tap_candidates_for(txn, player, keywords).ok()?;
+    if (taps.iter().flat_map(|(_, pays)| pays))
+        .any(|pay| matches!(pay.symbol, CostPart::Color(color) if varies(color)))
+    {
+        return None;
+    }
     let floating = |total: &ManaCost| -> usize {
         let taken = |unit: &mtg_contracts::ManaUnit| {
             asks(total, unit.kind.color).min(unit.amount.to_usize().unwrap_or(usize::MAX))
