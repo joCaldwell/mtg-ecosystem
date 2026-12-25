@@ -86,9 +86,9 @@ fn printed_group(
     }
     let things = aimed_at(cx, what, None)?;
     let admits = |kind: &TargetKind| match (&kind.place, requirement) {
-        (_, TargetRequirement::Object) => true,
         (kir::Place::Players { .. }, _) => damage,
-        (kir::Place::Battlefield, TargetRequirement::Permanent) => true,
+        // What each verb may do off the battlefield, the contracts say.
+        (_, TargetRequirement::Permanent) => true,
         (kir::Place::Battlefield, _) => kind.is.only_creatures() || damage && kind.damageable(),
         _ => false,
     };

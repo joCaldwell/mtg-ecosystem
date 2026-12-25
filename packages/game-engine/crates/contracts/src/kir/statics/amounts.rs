@@ -137,6 +137,9 @@ impl<'a> Counting<'a> {
 
     /// CR 400.2: how many things a public set has.
     fn size(&self, set: &SetExpr) -> bool {
+        if let SetExpr::Union { parts } = set {
+            return parts.iter().all(|set| self.size(set));
+        }
         let counted = || {
             attachment_count(set)
                 .map_or_else(|| self.site.counts(set), |set| self.site.counts(&set))
@@ -159,6 +162,9 @@ impl<'a> Counting<'a> {
 
     /// CR 208.1, 202.3, 205.2a: one number over the things of a public set.
     fn over(&self, set: &SetExpr, fact: OfThings) -> bool {
+        if let SetExpr::Union { parts } = set {
+            return parts.iter().all(|set| self.over(set, fact));
+        }
         // CR 607.2a, 613.8a: an exiled card's stats wait for no layer.
         if let (
             SetExpr::Past {

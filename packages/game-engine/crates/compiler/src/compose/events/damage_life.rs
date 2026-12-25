@@ -56,25 +56,19 @@ pub(super) fn deals_damage(
                 return Ok(hit(None, Some(subject(card, to)?)));
             };
             // CR 120.3, 603.2c: "a player or planeswalker" is either
-            // recipient; each damaged one is its own occurrence. Other
-            // `or_player` filters keep their refusal.
-            let mut walker = filter.clone();
-            walker.or_player = None;
-            if filter.or_player == Some(true)
-                && crate::operands::present_fields(&walker) == ["types"]
-                && matches!(walker.types.as_deref(), Some([kind]) if kind == "planeswalker")
-            {
-                let first = Box::new(hit(Some(PlayerExpr::EachPlayer), None));
-                let second = Box::new(hit(
-                    None,
-                    Some(Printed::event().describe(&walker, Thing::Permanent)?),
-                ));
-                return Ok(EventPattern::AnyOf { first, second });
-            }
-            return Ok(hit(
-                None,
-                Some(Printed::event().describe(filter, Thing::Permanent)?),
-            ));
+            // recipient; each damaged one is its own occurrence.
+            let to = crate::operands::recipients(filter, &mut Printed::event())?;
+            let permanents = match to.permanents {
+                Some(kir::Scope::Matching { filter, .. }) => Some(hit(None, Some(filter))),
+                _ => None,
+            };
+            let players = to.players.map(|who| hit(Some(who), None));
+            return (players.into_iter().chain(permanents))
+                .reduce(|first, second| EventPattern::AnyOf {
+                    first: Box::new(first),
+                    second: Box::new(second),
+                })
+                .ok_or_else(|| trigger_field(name, "to"));
         }
     };
     let pattern = hit(Some(recipient), None);

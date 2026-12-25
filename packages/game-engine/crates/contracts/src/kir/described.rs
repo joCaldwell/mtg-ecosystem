@@ -269,7 +269,7 @@ impl Ask<'_> {
     /// Whether `test` holds of an object this names.
     pub(crate) fn names_missing(self, test: &impl Fn(&Ref) -> bool) -> bool {
         match self {
-            Self::Things { set, .. } => match set {
+            Self::Things { set, .. } => set.parts().iter().any(|part| match part {
                 SetExpr::One { object } => test(object),
                 SetExpr::Matching { filter, .. }
                 | SetExpr::Past {
@@ -278,7 +278,7 @@ impl Ask<'_> {
                     ..
                 } => filter.any_object(test),
                 _ => false,
-            },
+            }),
             // CR 702.30a: its controller may no longer be that player.
             Self::Thing {
                 fact: OfThing::Upkeeps(_),

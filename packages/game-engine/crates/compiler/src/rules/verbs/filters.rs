@@ -164,6 +164,10 @@ pub(super) fn cards_elsewhere(
         ast::ObjectRef::Each(set) => &set.filter,
         _ => return Ok(None),
     };
+    // CR 607.2a: what an ability exiled is not told by where it is.
+    if filter.relation.is_some() {
+        return Ok(None);
+    }
     let set = cx.set(filter, None)?;
     let there = !matches!(&set, SetExpr::Matching { zone, .. } if zone.is_battlefield());
     Ok(there.then_some(set))

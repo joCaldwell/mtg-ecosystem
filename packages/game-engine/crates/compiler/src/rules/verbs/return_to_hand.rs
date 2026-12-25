@@ -182,6 +182,6 @@ pub(super) fn lower(
         }));
     }
     let to = Destination::OwnerHand;
-    let what = moving::which(cx, what, TargetRequirement::Object)?;
+    let what = moving::which(cx, what, TargetRequirement::Permanent)?;
     Ok(cx.act(Verb::Move { what, to }))
 }

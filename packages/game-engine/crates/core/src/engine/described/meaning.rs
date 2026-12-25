@@ -647,6 +647,16 @@ impl<'a> Binder<'a> {
         set: &'t SetExpr,
     ) -> Result<Resolved<Vec<Found<'t>>>, String> {
         let (zone, filter) = match set {
+            // CR 608.2h: a part that names nobody's cards adds none.
+            SetExpr::Union { parts } => {
+                let mut found = vec![];
+                for part in parts {
+                    if let Resolved::Present(part) = self.found(txn, part)? {
+                        found.extend(part);
+                    }
+                }
+                return Ok(Resolved::Present(found));
+            }
             SetExpr::Matching { zone, filter } => (Some(zone), filter),
             SetExpr::Past {
                 of: Past::Linked { .. },
@@ -848,6 +858,15 @@ impl<'a> Binder<'a> {
         set: &SetExpr,
     ) -> Result<Resolved<Quantity>, String> {
         let count = match set {
+            SetExpr::Union { parts } => {
+                let mut sum = Quantity::zero();
+                for part in parts {
+                    if let Resolved::Present(part) = self.size(txn, part)? {
+                        sum.add(&part);
+                    }
+                }
+                return Ok(Resolved::Present(sum));
+            }
             SetExpr::One {
                 object: Ref::Source,
             } if self.holder.is_some() => 1,

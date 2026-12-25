@@ -429,7 +429,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
     if yours && !owned && referent::successor(cx, what)?.is_none() {
         return Err(operand("destination", "library"));
     }
-    let what = moving::which(cx, what, TargetRequirement::Object)?;
+    let what = moving::which(cx, what, TargetRequirement::Permanent)?;
     // CR 400.3: "its owner puts it" there: into their own library or hand.
     if let Some(mover) = mover
         && !matches!(&what, SetExpr::One { object }

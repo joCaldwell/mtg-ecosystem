@@ -496,7 +496,15 @@ impl<'a, 'e> Walk<'a, 'e> {
                 )
                 .map(drop),
             PlayerExpr::OwnerOf { object } => self
-                .expect(object, &[RefKind::Object], "owned object")
+                .expect(
+                    object,
+                    &[
+                        RefKind::Object,
+                        RefKind::StackObject,
+                        RefKind::StackOrBattlefield,
+                    ],
+                    "owned object",
+                )
                 .map(drop),
             PlayerExpr::EachPlayer => Ok(()),
             PlayerExpr::OpponentsOf { player } => self.single_player(player),

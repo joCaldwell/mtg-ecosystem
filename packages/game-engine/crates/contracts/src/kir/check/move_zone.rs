@@ -58,9 +58,9 @@ impl VerbDesc for MoveZone {
                     SetExpr::One {
                         object: object @ Ref::Target { .. },
                     },
-                to: Destination::OwnerHand,
-            } => walk
-                .expect(
+                to: to @ (Destination::OwnerHand | Destination::Library { .. }),
+            } => {
+                walk.expect(
                     object,
                     &[
                         RefKind::Object,
@@ -68,9 +68,10 @@ impl VerbDesc for MoveZone {
                         RefKind::StackOrBattlefield,
                         RefKind::Entity,
                     ],
-                    "owner-hand move target",
-                )
-                .map(drop),
+                    "owner move target",
+                )?;
+                walk.move_destination(to, false, false)
+            }
             Verb::Move { what, to } => {
                 walk.set(what)?;
                 walk.move_destination(to, false, walk.hand_pick(what))

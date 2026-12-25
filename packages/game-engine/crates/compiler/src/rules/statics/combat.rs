@@ -19,6 +19,10 @@ impl Named for Static {
         PlayerExpr::static_controller()
     }
 
+    fn lasting(&self) -> bool {
+        true
+    }
+
     fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
         player(who)
             .ok()

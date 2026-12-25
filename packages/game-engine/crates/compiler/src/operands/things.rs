@@ -110,7 +110,12 @@ pub(crate) fn things(
 ) -> Result<Vec<TargetKind>, Failure> {
     let mut kinds: Vec<TargetKind> = vec![];
     let mut stack: Vec<(StackPlace, Pred)> = vec![];
-    for (site, is) in sites(filter, at)? {
+    // Battle cards are not admitted: "a player or battle" is a player.
+    let battles = (filter.or_player.or(filter.or_opponent)).is_some()
+        && strings(&filter.types) == ["battle"]
+        && present_fields(filter).len() == 2;
+    let sites = if battles { vec![] } else { sites(filter, at)? };
+    for (site, is) in sites {
         match site {
             Site::Stack(place) => match stack.iter_mut().find(|(_, other)| *other == is) {
                 Some((alike, _)) => *alike = alike.or(place),

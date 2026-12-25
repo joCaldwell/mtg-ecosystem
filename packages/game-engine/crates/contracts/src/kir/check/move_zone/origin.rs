@@ -389,7 +389,7 @@ impl Walk<'_, '_> {
         })
     }
 
-    /// CR 108.3, 608.2h: the owner of a target off the stack, or the
+    /// CR 108.3, 608.2h: the owner of a target that may be a permanent, or the
     /// controller of a target whose frame records it, names one player.
     fn target_relation_player(&self, of: &PlayerExpr) -> Result<bool, KirError> {
         Ok(match of {
@@ -398,10 +398,7 @@ impl Walk<'_, '_> {
             } => self.target_records_controller(*slot),
             PlayerExpr::OwnerOf {
                 object: Ref::Target { slot, .. },
-            } => !matches!(
-                self.announced(*slot)?.at,
-                At::Stack | At::StackObject | At::StackOrBattlefield
-            ),
+            } => !matches!(self.announced(*slot)?.at, At::StackObject),
             _ => false,
         })
     }
@@ -414,7 +411,7 @@ impl Walk<'_, '_> {
     }
 }
 
-pub(super) const CROSS_ZONE: &str = "cross-zone move requires an owner-hand target";
+pub(super) const CROSS_ZONE: &str = "cross-zone move requires a hand or library";
 
 /// What an announced slot can hold.
 struct Announced {

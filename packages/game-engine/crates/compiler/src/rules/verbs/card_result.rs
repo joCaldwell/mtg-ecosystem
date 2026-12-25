@@ -351,13 +351,13 @@ impl ThisWay<'_> {
             describe(
                 &self.filter,
                 Thing::Permanent,
-                &mut Printed::by(you.clone()),
+                &mut Printed::by(you.clone()).lasting_if(false),
             )?
         } else {
             describe(
                 &self.filter,
                 Thing::Card(None),
-                &mut Printed::by(you.clone()),
+                &mut Printed::by(you.clone()).lasting_if(false),
             )?
         };
         filter

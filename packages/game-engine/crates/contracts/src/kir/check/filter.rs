@@ -31,16 +31,17 @@ impl<'w, 'a, 'e> Reading<'w, 'a, 'e> {
         match value {
             Amount::Fixed { .. } => true,
             value if value.is_announced_x() => true,
-            Amount::Count {
-                set: SetExpr::Matching { zone, filter },
-            } => match zone {
-                ZoneExpr::Hand { .. } => filter.is_empty(),
-                ZoneExpr::Battlefield | ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. } => {
-                    self.walk.reads(zone, filter).is_ok()
-                }
-                _ => false,
-            },
-            Amount::Count { .. } => true,
+            Amount::Count { set } => set.parts().iter().all(|part| match part {
+                SetExpr::Matching { zone, filter } => match zone {
+                    ZoneExpr::Hand { .. } => filter.is_empty(),
+                    ZoneExpr::Battlefield
+                    | ZoneExpr::Graveyards
+                    | ZoneExpr::Graveyard { .. }
+                    | ZoneExpr::Exile => self.walk.reads(zone, filter).is_ok(),
+                    _ => false,
+                },
+                _ => true,
+            }),
             Amount::CountersOn {
                 object: Ref::Source,
                 counter,

@@ -198,10 +198,9 @@ pub(crate) fn target_number(
 /// printed filter supplies the target's characteristics.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TargetRequirement {
+    /// Any object (CR 109.2-b); the contracts say what each verb may do to a
+    /// spell or a card.
     Permanent,
-    /// A permanent, a spell or a card in a graveyard (CR 109.2-b): a verb
-    /// that reaches them all, and one of them beside another.
-    Object,
     /// The compiler currently admits only a creature in this operand.
     AdmittedCreature,
     /// A creature or planeswalker, including "target player or planeswalker".
@@ -211,7 +210,7 @@ pub(crate) enum TargetRequirement {
 impl TargetRequirement {
     pub(crate) fn noncreature_rejection(self) -> Option<&'static str> {
         match self {
-            Self::Permanent | Self::Object => None,
+            Self::Permanent => None,
             Self::AdmittedCreature => Some("recipient_type_not_admitted"),
             Self::DamageRecipient => Some("damage_recipient_type"),
         }

@@ -174,7 +174,7 @@ pub(super) fn lower(
             None => named::live(cx, what)?,
             Some(_) => None,
         }
-        .map_or_else(|| named::acts_on(cx, what, TargetRequirement::Object), Ok),
+        .map_or_else(|| named::acts_on(cx, what, TargetRequirement::Permanent), Ok),
         // CR 611.2c, 608.2c: "they" is the set an earlier step captured.
         ast::EffectGainAbilitiesWhat::Recipient(_) => card_result::recipient_result(cx, what)
             .and_then(|set| set.ok_or_else(|| operand("grant_recipient", "step_result"))),

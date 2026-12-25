@@ -45,6 +45,10 @@ impl Named for StepCx<'_> {
         PlayerExpr::you(self.context)
     }
 
+    fn lasting(&self) -> bool {
+        false
+    }
+
     fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
         let who = pilot_player(self, who)?;
         Ok(if who == PlayerExpr::opponents_of(self.you()) {
@@ -122,7 +126,9 @@ fn affected(
         return Err(operand("describe", "postmodified_alternatives"));
     }
     Ok(CombatScope::Matching {
-        filter: describe(&filter, Thing::Permanent, &mut Printed::rule())?,
+        filter: Printed::rule()
+            .lasting_if(false)
+            .describe(&filter, Thing::Permanent)?,
         of,
         except,
     })

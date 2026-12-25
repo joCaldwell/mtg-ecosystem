@@ -161,6 +161,9 @@ impl<'a> Asker<'a> {
 
     /// CR 400.2, 402.3, 404.2: whether the things of `set` are public.
     fn set(&self, set: &SetExpr) -> Result<(), KirError> {
+        if let SetExpr::Union { parts } = set {
+            return parts.iter().try_for_each(|set| self.set(set));
+        }
         match set {
             SetExpr::Matching { zone, filter } => match zone {
                 ZoneExpr::Battlefield | ZoneExpr::Graveyards | ZoneExpr::Exile => {}

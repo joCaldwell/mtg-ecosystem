@@ -101,7 +101,7 @@ macro_rules! keywords {
         use KeywordAbility::*;
         matches!(
             self,
-            Cycling | Embalm | Encore | Escape | Eternalize | Flashback | Foretell | Harmonize
+            Embalm | Encore | Escape | Eternalize | Flashback | Foretell | Harmonize
                 | JumpStart | Madness | Mayhem | Miracle | Plot | Retrace | Scavenge
                 | Unearth | Warp
         )

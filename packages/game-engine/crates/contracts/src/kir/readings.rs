@@ -326,6 +326,9 @@ impl Site {
     /// CR 400.2, 402.3, 404.2: whether the public set `set` can be counted
     /// here: permanents, cards in graveyards, or how many cards a hand holds.
     pub fn counts(&self, set: &SetExpr) -> bool {
+        if let SetExpr::Union { parts } = set {
+            return parts.iter().all(|set| self.counts(set));
+        }
         let SetExpr::Matching { zone, filter } = set else {
             return *set
                 == SetExpr::One {
@@ -334,13 +337,14 @@ impl Site {
         };
         let members = self.within(zone);
         match zone {
-            ZoneExpr::Battlefield | ZoneExpr::Graveyards => members.answers(filter),
+            ZoneExpr::Battlefield | ZoneExpr::Graveyards | ZoneExpr::Exile => {
+                members.answers(filter)
+            }
             ZoneExpr::Graveyard { of } => self.player(of) && members.answers(filter),
             ZoneExpr::Hand { of } => self.player(of) && filter.is_empty(),
             ZoneExpr::Anywhere
             | ZoneExpr::Library { .. }
             | ZoneExpr::Command { .. }
-            | ZoneExpr::Exile
             | ZoneExpr::Stack
             | ZoneExpr::NotBattlefield => false,
         }

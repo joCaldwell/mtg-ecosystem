@@ -108,7 +108,11 @@ const CLOSED: &[Closed] = {
             &[Battlefield],
             &[&[P::ExileUntil, P::Graveyard, P::BottomRandom]],
         ),
-        (&[Target], &[Stack], &[EXILES, LIBRARY, &[P::Graveyard]]),
+        (
+            &[Target],
+            &[Stack],
+            &[EXILES, &[P::Nth, P::BottomRandom, P::Shuffled, P::Graveyard]],
+        ),
         (
             &[Target],
             &[StackObject],
@@ -589,6 +593,10 @@ impl Walk<'_, '_> {
                 }
                 _ => from.at != At::StackOrBattlefield && from.at != At::Unproven,
             },
+            // CR 401.7: a spell or permanent goes to its owner's library.
+            Place::Top | Place::Bottom if from.at == At::StackOrBattlefield => {
+                from.named == Named::Target && self.env.context != Context::Activated
+            }
             Place::Top | Place::Bottom | Place::Nth | Place::BottomRandom => {
                 from.at != At::StackOrBattlefield && from.at != At::Unproven
             }

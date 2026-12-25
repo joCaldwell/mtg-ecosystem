@@ -13,6 +13,8 @@ use kir::{
 pub(crate) trait Named {
     fn gap(&self, detail: &str) -> Failure;
     fn you(&self) -> PlayerExpr;
+    /// CR 608.2d: whether its words outlast every choice they could name.
+    fn lasting(&self) -> bool;
     fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure>;
     fn creature(&mut self, what: &ast::ObjectRef) -> Result<Ref, Failure>;
     /// CR 107.3a: the X announced for the sentence's own spell or ability.
@@ -554,6 +556,7 @@ pub(crate) fn declared_creatures(named: &impl Named, what: &ast::ObjectRef) -> R
         return Err(named.gap("set:ambiguous_nouns"));
     }
     Printed::rule()
+        .lasting_if(named.lasting())
         .describe(filter, Thing::Permanent)
         .map_err(|e| named.gap(&format!("set:{}", e.reason)))
 }
