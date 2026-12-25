@@ -281,10 +281,12 @@ impl<'a> Leave<'a> {
         if self.permit.spell.is_empty() {
             return Ok(true);
         }
-        let Some(definition) = txn.card_definition(object.id.card)?.face(face) else {
+        if (txn.card_definition(object.id.card)?.face(face)).is_none() {
             return Ok(false);
-        };
+        }
         let (spell, characteristics) = cast_values(txn, player, object, face)?;
+        // CR 702.37c: face down, it has none of its printed keywords.
+        let definition = txn.proposal_definition(spell.id, object.face_down.is_some())?;
         txn.static_predicate(
             &self.permit.spell,
             self.holder(),

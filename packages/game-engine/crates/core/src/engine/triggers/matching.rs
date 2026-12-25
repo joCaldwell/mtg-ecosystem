@@ -333,7 +333,10 @@ impl ObjectFacts for Frozen<'_> {
         self.game.was_transformed(self.facts).into()
     }
     fn layout(&self) -> Option<Option<mtg_contracts::FaceLayout>> {
-        Some(self.game.printed_layout(self.facts.view()))
+        Some(
+            self.game
+                .printed_layout(self.facts.object, self.facts.view()),
+        )
     }
     fn base(&self) -> Option<Cow<'_, Characteristics>> {
         Some(self.facts.base_characteristics())
@@ -473,9 +476,10 @@ pub(in crate::engine) fn cast_spell_holds(
                 Atom::Targets { things, only } => Some(cast_targets_hold(
                     txn, things, *only, cast, players, identity,
                 )),
-                Atom::History { query, .. } => Some(
-                    (query.paid_options()).is_some_and(|paid| txn.cast_paid(cast.stack_id, paid)),
-                ),
+                Atom::History { query, cmp, value } => query.paid_options().map(|paid| {
+                    let paid = i64::from(txn.cast_paid(cast.stack_id, paid));
+                    condition::compare(&Quantity::from(paid), *cmp, value)
+                }),
                 _ => None,
             },
         )

@@ -329,7 +329,9 @@ impl Walk<'_, '_> {
         // CR 608.2d: any number up to a limit, one after another, of what
         // everyone sees: a stop is always lawful.
         let public = match together {
-            Together::Different { by } => *by != Compared::LandType,
+            Together::Different { by } => {
+                matches!(by, Compared::Name | Compared::Power | Compared::ManaValue)
+            }
             Together::TotalAtMost { amount, .. } => {
                 self.question_amount(amount)?;
                 true

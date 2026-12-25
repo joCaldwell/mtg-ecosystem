@@ -183,6 +183,10 @@ impl Knows for ObjectReads<'_> {
             Atom::Subtype { subtype } => !crate::cast_subtype::subtype_spelling(subtype),
             Atom::FaceUp | Atom::FaceDown | Atom::BackFaceUp => !self.permanent,
             Atom::Equipped | Atom::Enchanted | Atom::Modified => !(self.permanent || self.fighting),
+            // Restore asks again, when more may have happened to it.
+            Atom::History { cmp, .. } => !self.cast && (part || *cmp != crate::kir::Cmp::AtLeast),
+            // The frozen facts name its host and say nothing of it.
+            Atom::Attached { .. } => true,
             // The frozen facts don't say whom it blocked.
             Atom::Blocking { attacker: Some(_) } | Atom::Blocked { by: Some(_) } => true,
             Atom::Attacking { .. }
@@ -220,6 +224,20 @@ pub(super) fn told(is: &Pred, reads: ObjectReads<'_>) -> Result<(), KirError> {
     described(&reads, is)
 }
 
+/// Whether `is` says of the source's host that the object isn't it.
+fn excludes_host(is: &Pred, denied: bool) -> bool {
+    let host = |object: &Ref| *object == Ref::AttachedTo;
+    is.0.iter().any(|atom| match atom {
+        Atom::Is { object } => denied && host(object),
+        Atom::IsNot { object } => !denied && host(object),
+        Atom::AnyOf { .. } | Atom::Not { .. } => {
+            let denied = denied != matches!(atom, Atom::Not { .. });
+            atom.parts().iter().any(|is| excludes_host(is, denied))
+        }
+        _ => false,
+    })
+}
+
 /// Apply the same host evidence rules to the event object and the
 /// ability source whose cost caused the tap (CR 301.5, 303.4, 702.122b).
 pub(super) fn check_event_object(
@@ -235,14 +253,7 @@ pub(super) fn check_event_object(
     }
     // A snapshot records no historical host, so recovery can prove
     // that an object was the host but never that it was not.
-    if object.has(&|a| {
-        matches!(
-            a,
-            Atom::IsNot {
-                object: Ref::AttachedTo
-            }
-        )
-    }) {
+    if excludes_host(object, false) {
         return Err(KirError::Unaudited("event object excludes the host".into()));
     }
     Ok(())

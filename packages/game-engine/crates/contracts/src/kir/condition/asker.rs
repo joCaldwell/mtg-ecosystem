@@ -248,6 +248,14 @@ impl Knows for Asker<'_> {
         match ask {
             Ask::Things { set, fact } => {
                 self.set(set)?;
+                // CR 401.3, 402.3: only how many there are is public.
+                let hidden =
+                    |set: &SetExpr| matches!(set, SetExpr::Matching { zone, .. } if zone.hidden());
+                let any_hidden = match set {
+                    SetExpr::Union { parts } => parts.iter().any(hidden),
+                    one => hidden(one),
+                };
+                open(fact == OfThings::Number || !any_hidden, "hidden_zone")?;
                 let stat = match fact {
                     OfThings::Greatest(stat) | OfThings::Least(stat) | OfThings::Total(stat) => {
                         stat != Stat::ManaValue
