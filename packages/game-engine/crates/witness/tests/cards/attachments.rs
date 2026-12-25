@@ -191,7 +191,7 @@ fn attach_on_resolution_skullclamp_and_protection() {
             "an enchanted creature that died is read as it last was: its owner shuffles",
             &[record!("677b9c19-4886-4e06-88f8-9afa94e58aa8"), MURDER],
             "any; 0H Dramatic Accusation; 0H Murder; 1B Grizzly Bears; 0B Island*5; 0B Swamp*3; libs Island*4",
-            "play 0 t=2 pay=3..=5; settle; act 0; pay 6,7; play 1 t=2 pay=8..=10 prio; pass 4; chk zone 2=G1; recover; settle",
+            "play 0 t=2 pay=3..=5; settle; act 0; pay 6,7; play 1 t=2 pay=8..=10 prio; pass 4; req; chk zone 2=G1; recover; settle",
             "shuffles 1=1; zone 2=G1; zone 0=G0",
         ),
         (
