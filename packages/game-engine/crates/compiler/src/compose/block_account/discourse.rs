@@ -49,7 +49,7 @@
 //!
 //! A **player anaphor** ("that player", "the player", "they", "their") is
 //! resolved by [`Walker::player_antecedent`] once the walk has recorded
-//! every player mention ([`PlayerRow`]): the trigger's event player, target
+//! every player mention ([`Participant`]): the trigger's event player, target
 //! players, a target's controller or owner, the defending player and each
 //! group's member. "You" is a role, never a mention. In order:
 //!
@@ -99,7 +99,8 @@ pub(super) enum Named {
         moved: Vec<(Named, String)>,
         onto_battlefield: bool,
     },
-    Player,
+    /// A player, as an object's sentence may name one too.
+    Player(Participant),
     /// CR 301.5, 303.4: the permanent the source is attached to.
     Attached,
 }
@@ -118,13 +119,23 @@ pub(super) enum Candidate {
 
 /// A player mention (CR 608.2c): what it names, or why this account
 /// cannot name it yet.
-#[derive(Clone)]
-pub(super) struct PlayerRow {
-    pub(super) at: String,
-    pub(super) named: Result<Candidate, &'static str>,
-    /// A member of a group the mention evaluates ("each opponent"): in
-    /// scope only within its own instruction.
-    pub(super) member: bool,
+#[derive(Clone, PartialEq)]
+pub(super) struct Participant {
+    pub(super) who: Result<Candidate, &'static str>,
+    pub(super) reach: Reach,
+}
+
+/// How far a player mention reaches.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reach {
+    /// The words after it.
+    Text,
+    /// A member of a group the mention evaluates ("each opponent"): its own
+    /// instruction.
+    Member,
+    /// CR 400.3: a player no word names, whom an instruction concerns ("its
+    /// owner's hand"): "that player", when no other player was named.
+    Implied,
 }
 
 /// How a player anaphor finds its antecedent.
@@ -231,7 +242,7 @@ impl Walker<'_> {
         let (trigger, named) = match &local {
             Some((trigger, named)) if anaphor.one => (Some(*trigger), named.as_slice()),
             Some(_) => return Err(no("ref:unrepresented")),
-            None => (self.trigger, self.named.as_slice()),
+            None => (self.trigger, self.mentions.as_slice()),
         };
         let grouped = trigger.is_some_and(ast::Trigger::grouped);
         let mut agreement = Agreement::default();
@@ -399,7 +410,7 @@ impl Walker<'_> {
     ) -> super::super::meanings::Meaning {
         let path = anaphor.path;
         let (scope, _) = instruction_scope(path);
-        let nearest = (self.named.iter())
+        let nearest = (self.mentions.iter())
             .filter(|(named, other)| {
                 let (mode, _) = instruction_scope(other);
                 order(other) < order(path)
@@ -491,7 +502,7 @@ impl Walker<'_> {
     /// not there to restate: "instead create two tokens that are copies of
     /// it" names an earlier object.
     fn restated(&self, anaphor: &Anaphor<'_>, trigger: Option<&ast::Trigger>) -> Option<&str> {
-        let chosen = self.named.iter().find_map(|(named, at)| {
+        let chosen = self.mentions.iter().find_map(|(named, at)| {
             let base = self.replaced_half(at, anaphor.path)?;
             let one = match self.paths.object(at) {
                 Some(ast::ObjectRef::Each(_)) => Some(false),
@@ -549,7 +560,7 @@ impl Walker<'_> {
     }
 
     /// Whether the object at `at` is printed as one object.
-    fn one_object(&self, at: &str) -> bool {
+    pub(super) fn one_object(&self, at: &str) -> bool {
         self.paths.object(at).and_then(printed_number) == Some(true)
     }
 

@@ -488,43 +488,17 @@ pub(super) fn affected_player(
 }
 
 impl Walker<'_> {
-    /// The decider a decision condition's subject at `path` names (see
-    /// [`decider_field`]): the player accounted at the decider's printed
-    /// path, an accounted object's controller or owner evaluated there
-    /// included (CR 608.2h). `None` when `path` is no such subject or the
-    /// decider has no accounted player.
-    pub(super) fn decision_subject(&self, path: &str) -> Option<Candidate> {
+    /// Where the decider a decision condition's subject at `path` names is
+    /// printed (see [`decider_field`]).
+    pub(super) fn decider(&self, path: &str) -> Option<String> {
         let sentence = path.strip_suffix("/condition/who")?;
         let condition = self.paths.condition(&format!("{sentence}/condition"))?;
         let (Some(_), outcome) = super::super::control::decision_read(condition)? else {
             return None;
         };
         let prior = read_sentence(self.paths, sentence)?;
-        let decider = format!("{prior}/{}", decider_field(self.paths, &prior, outcome)?);
-        let of = format!("{decider}/of");
-        self.out.iter().find_map(|entry| match entry {
-            RefEntry::Ref(r) if r.path == decider && r.scope.is_none() => {
-                Some(Candidate::Named((*r.r#ref).clone()))
-            }
-            RefEntry::Derived(d) if d.path == decider && d.scope.is_none() => Some(
-                Candidate::Related(d.derived.relation, (*d.derived.of).clone()),
-            ),
-            RefEntry::Evaluated(e) if e.path == decider && e.scope.is_none() => {
-                let relation = match self.paths.player(&decider)? {
-                    ast::PlayerRef::Controller(_) => PlayerRelation::Controller,
-                    ast::PlayerRef::Owner(_) => PlayerRelation::Owner,
-                    ast::PlayerRef::ThatPlayerOrController(_) => PlayerRelation::ItselfOrController,
-                    _ => return None,
-                };
-                self.out.iter().find_map(|entry| match entry {
-                    RefEntry::Ref(r) if r.path == of && r.scope.is_none() => {
-                        Some(Candidate::Related(relation, (*r.r#ref).clone()))
-                    }
-                    _ => None,
-                })
-            }
-            _ => None,
-        })
+        let field = decider_field(self.paths, &prior, outcome)?;
+        Some(format!("{prior}/{field}"))
     }
 
     /// CR 608.2c, 609.3: the named players come from the preceding action

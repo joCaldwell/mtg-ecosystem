@@ -38,7 +38,7 @@ impl Walker<'_> {
                     },
                     None => Named::Source,
                 };
-                self.named.push((named, path.to_owned()));
+                self.mentions.push((named, path.to_owned()));
                 // CR 113.7a, 608.2h, 603.10a: a source that left through
                 // its own trigger event is read by its last known
                 // information, and can still deal damage. An instruction
@@ -93,7 +93,7 @@ impl Walker<'_> {
                     && !in_trigger
                     && let Some(relation) = target_relation(target)
                 {
-                    self.player_row(path, Ok(Candidate::Related(relation, target_ref(slot))));
+                    self.player_mention(path, Ok(Candidate::Related(relation, target_ref(slot))));
                 }
                 self.refer(path.to_owned(), target_ref(slot));
                 let named = if in_trigger {
@@ -101,7 +101,7 @@ impl Walker<'_> {
                 } else {
                     Named::Target(slot)
                 };
-                self.named.push((named, path.to_owned()));
+                self.mentions.push((named, path.to_owned()));
             }
             // CR 301.5f, 303.4m: what the source is attached to. A
             // source that its trigger event or a cost moved names its
@@ -139,7 +139,7 @@ impl Walker<'_> {
                     // when the pattern supplies no event-object role.
                     None => Named::Attached,
                 };
-                self.named.push((named, path.to_owned()));
+                self.mentions.push((named, path.to_owned()));
             }
             // CR 608.2c, 701.20a: "all land cards revealed this way" are
             // those of the cards an earlier instruction revealed.
@@ -154,7 +154,7 @@ impl Walker<'_> {
                     path.to_owned(),
                     ResolvedRef::Past(Past::Step(reveal.into())),
                 );
-                self.named.push((Named::Selection, path.to_owned()));
+                self.mentions.push((Named::Selection, path.to_owned()));
             }
             // CR 601.2c, 601.2f: "the creature it targets" is read as the
             // price is determined.
@@ -168,7 +168,7 @@ impl Walker<'_> {
                     None if in_trigger => Named::UnprovedTriggerObject,
                     None => Named::Selection,
                 };
-                self.named.push((named, path.to_owned()));
+                self.mentions.push((named, path.to_owned()));
             }
             // CR 509.1b: the source measured by this blocker's power
             // comparison is the only singular antecedent of "it".
@@ -346,7 +346,7 @@ impl Walker<'_> {
                 if choice.which == ast::ObjectFilterChosenColorWhich::Chosen =>
             {
                 let declared: Vec<i64> = self
-                    .named
+                    .mentions
                     .iter()
                     .filter_map(|(named, at)| match named {
                         Named::Target(slot)

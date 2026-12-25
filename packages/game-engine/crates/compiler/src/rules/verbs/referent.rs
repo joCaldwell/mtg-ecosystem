@@ -106,9 +106,10 @@ pub(super) fn board_set(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Se
     })
 }
 
-/// The antecedent `printed`'s "other" excludes (the account is keyed by
-/// the printed node), taken out of the copy `plain` so its lowering does
-/// not read it as the source.
+/// CR 608.2c: what `printed`'s "other" excludes when the account proved that
+/// it isn't the source (the account is keyed by the printed node): taken out
+/// of the copy `plain`, whose lowering reads the word as the source
+/// (CR 109.1, 201.5).
 pub(super) fn excluded_other(
     cx: &mut StepCx<'_>,
     printed: &ast::ObjectFilter,
@@ -117,11 +118,21 @@ pub(super) fn excluded_other(
     if printed.other != Some(true) {
         return Ok(None);
     }
-    let excluded = other_antecedent(cx, printed)?;
-    if excluded.is_some() {
-        plain.other = None;
+    let Some(resolved) = references::other(printed) else {
+        return Ok(None);
+    };
+    let of = referent(&resolved)?;
+    if matches!(of, ResolvedRef::Source(_)) {
+        return Ok(None);
     }
-    Ok(excluded)
+    plain.other = None;
+    if let Some(one) = standing(cx, of)? {
+        return Ok(Some(one));
+    }
+    let past = of
+        .past()
+        .ok_or_else(|| operand("filter", "other:referent"))?;
+    super::card_result::excluded_result(cx, past).map(Some)
 }
 
 /// Whether `filter`'s "other" leaves out an object besides the source.
@@ -434,10 +445,6 @@ pub(super) fn live(
             super::grantor_allowed()?;
             Ref::Grantor
         }
-        ResolvedRef::Source(_) => Ref::Source,
-        ResolvedRef::Target(target) => Ref::target(slot(cx, target.slot)?),
-        ResolvedRef::SpellTarget(target) => Ref::target(spell_slot(cx, target)?),
-        ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
         ResolvedRef::EventObject(row) => {
             let role = accounted_event_object(cx, row)?;
             if role.departed() {
@@ -450,10 +457,7 @@ pub(super) fn live(
                 .ok_or_else(|| operand("object", "event_members:unbound"))?;
             return Ok(Some(Referent::Group(SetExpr::event(role))));
         }
-        ResolvedRef::EventStackObject(_) => Ref::EventStackObject,
         ResolvedRef::Together(_) => return together(cx, of).map(|set| Some(Referent::Group(set))),
-        // CR 608.2h: the member its instruction is being performed for.
-        ResolvedRef::BoundVar(bound) => bound_ref(cx, bound)?,
         ResolvedRef::Past(result) if result.own() => {
             if let Some(chosen) = crate::operands::chosen_one(result) {
                 return Ok(Some(Referent::One(chosen)));
@@ -465,10 +469,7 @@ pub(super) fn live(
                 named::earlier(cx, object)?.ok_or_else(|| operand("object", "step_result"))?;
             return named::acted(cx, &found).map(|set| Some(Referent::Group(set)));
         }
-        ResolvedRef::Controller(_)
-        | ResolvedRef::EventPlayer(_)
-        | ResolvedRef::Past(_)
-        | ResolvedRef::AnnouncedX(_) => return Err(operand("object", "referent")),
+        _ => standing(cx, of)?.ok_or_else(|| operand("object", "referent"))?,
     };
     // CR 115.1d, 608.2b: the targets of a group, each while it is legal.
     let several = match one {
@@ -710,11 +711,11 @@ pub(super) fn answer(cx: &mut StepCx<'_>, resolved: &Resolved) -> Result<PlayerE
             let of = &*derived.derived.of;
             match (derived.derived.relation, of) {
                 (PlayerRelation::Controller, _) => {
-                    let object = related(cx, of)?;
+                    let object = read(cx, of, false)?;
                     Ok(controller_of(cx, object))
                 }
                 (PlayerRelation::Owner, _) => Ok(PlayerExpr::OwnerOf {
-                    object: related(cx, of)?,
+                    object: read(cx, of, false)?,
                 }),
                 (PlayerRelation::ItselfOrController, ResolvedRef::Target(target)) => {
                     Ok(PlayerExpr::target_or_controller(slot(cx, target.slot)?))
@@ -747,32 +748,44 @@ fn bound_ref(
     Ok(Ref::BoundVar { id })
 }
 
-/// The object a related player's relation reads.
-fn related(cx: &mut StepCx<'_>, of: &ResolvedRef) -> Result<Ref, Failure> {
+/// The object `of` names by the word for it; `None` for what an earlier step
+/// left, which only that step tells.
+fn standing(cx: &StepCx<'_>, of: &ResolvedRef) -> Result<Option<Ref>, Failure> {
+    Ok(Some(match of {
+        ResolvedRef::Source(_) => Ref::Source,
+        ResolvedRef::Target(row) => Ref::target(slot(cx, row.slot)?),
+        ResolvedRef::SpellTarget(row) => Ref::target(spell_slot(cx, row)?),
+        ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
+        ResolvedRef::EventObject(row) => Ref::EventObject {
+            role: accounted_event_object(cx, row)?,
+        },
+        ResolvedRef::EventStackObject(_) => Ref::EventStackObject,
+        // CR 608.2h: the member its instruction is being performed for.
+        ResolvedRef::BoundVar(bound) => bound_ref(cx, bound)?,
+        ResolvedRef::Past(Past::Next) => Ref::NEXT_OF_SOURCE,
+        ResolvedRef::Past(past) if past.own() => return Ok(None),
+        ResolvedRef::Controller(_)
+        | ResolvedRef::Together(_)
+        | ResolvedRef::EventPlayer(_)
+        | ResolvedRef::Past(_)
+        | ResolvedRef::AnnouncedX(_) => return Err(operand("object", "referent")),
+    }))
+}
+
+/// CR 608.2h: the facts of the one object `of` names; `card` when the text
+/// calls it a card.
+fn read(cx: &mut StepCx<'_>, of: &ResolvedRef, card: bool) -> Result<Ref, Failure> {
     if let Some(taken) = creators_facts(cx, of) {
         return Ok(taken);
     }
-    Ok(match of {
-        ResolvedRef::Source(_) => Ref::Source,
-        ResolvedRef::Target(target) => Ref::Target {
-            slot: slot(cx, target.slot)?,
-            member: None,
-        },
-        ResolvedRef::SpellTarget(target) => Ref::Target {
-            slot: spell_slot(cx, target)?,
-            member: None,
-        },
-        ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
-        ResolvedRef::Past(Past::Next) => Ref::NEXT_OF_SOURCE,
-        ResolvedRef::EventObject(object) => Ref::EventObject {
-            role: accounted_event_object(cx, object)?,
-        },
-        ResolvedRef::EventStackObject(_) => Ref::EventStackObject,
-        ResolvedRef::Past(result) => named::facts(cx, result, false)?
-            .ok_or_else(|| operand("player", "related:step_result"))?,
-        ResolvedRef::BoundVar(bound) => bound_ref(cx, bound)?,
-        _ => return Err(operand("player", "related:referent")),
-    })
+    if let Some(one) = standing(cx, of)? {
+        return Ok(one);
+    }
+    let past = of.past().ok_or_else(|| operand("object", "referent"))?;
+    if let Some(chosen) = crate::operands::chosen_one(past) {
+        return Ok(chosen);
+    }
+    named::facts(cx, past, card)?.ok_or_else(|| operand("object", "step_result"))
 }
 
 fn accounted_event_object(
@@ -789,73 +802,13 @@ pub(super) fn facts(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref,
     let Some(resolved) = references::object(object) else {
         return Err(operand("object", "unresolved"));
     };
-    let reference = referent(&resolved)?;
-    if let Some(taken) = creators_facts(cx, reference) {
-        return Ok(taken);
+    let of = referent(&resolved)?;
+    // CR 201.5a: the card's name inside a quoted ability.
+    if matches!(of, ResolvedRef::Source(_)) && references::grantor(object) {
+        super::grantor_allowed()?;
+        return Ok(Ref::Grantor);
     }
-    Ok(match reference {
-        // CR 201.5a: the card's name inside a quoted ability.
-        ResolvedRef::Source(_) if references::grantor(object) => {
-            super::grantor_allowed()?;
-            Ref::Grantor
-        }
-        ResolvedRef::Source(_) => Ref::Source,
-        ResolvedRef::Target(target) => Ref::Target {
-            slot: slot(cx, target.slot)?,
-            member: None,
-        },
-        ResolvedRef::SpellTarget(target) => Ref::Target {
-            slot: spell_slot(cx, target)?,
-            member: None,
-        },
-        ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
-        ResolvedRef::Past(Past::Next) => Ref::NEXT_OF_SOURCE,
-        ResolvedRef::EventObject(object) => Ref::EventObject {
-            role: accounted_event_object(cx, object)?,
-        },
-        ResolvedRef::EventStackObject(_) => Ref::EventStackObject,
-        ResolvedRef::Past(result) if let Some(chosen) = crate::operands::chosen_one(result) => {
-            chosen
-        }
-        ResolvedRef::Past(result) => named::facts(cx, result, named::names_card(object))?
-            .ok_or_else(|| operand("object", "step_result"))?,
-        // CR 608.2h: the member its instruction is being performed for.
-        ResolvedRef::BoundVar(bound) => bound_ref(cx, bound)?,
-        ResolvedRef::Controller(_)
-        | ResolvedRef::Together(_)
-        | ResolvedRef::EventPlayer(_)
-        | ResolvedRef::AnnouncedX(_) => return Err(operand("object", "referent")),
-    })
-}
-
-/// CR 608.2c: what a set's printed "other" excludes when the block account
-/// proved an antecedent other than the source: an announced target, the
-/// attack subject or the objects the preceding instruction recorded. `None` for the source
-/// (CR 109.1, 201.5), which the filter lowerers exclude themselves.
-pub(super) fn other_antecedent(
-    cx: &mut StepCx<'_>,
-    filter: &ast::ObjectFilter,
-) -> Result<Option<Ref>, Failure> {
-    let Some(resolved) = references::other(filter) else {
-        return Ok(None);
-    };
-    Ok(Some(match referent(&resolved)? {
-        ResolvedRef::Source(_) => return Ok(None),
-        ResolvedRef::Target(target) => Ref::Target {
-            slot: slot(cx, target.slot)?,
-            member: None,
-        },
-        ResolvedRef::SpellTarget(target) => Ref::Target {
-            slot: spell_slot(cx, target)?,
-            member: None,
-        },
-        ResolvedRef::EventObject(event) => Ref::EventObject {
-            role: accounted_event_object(cx, event)?,
-        },
-        ResolvedRef::Past(result) => super::card_result::excluded_result(cx, result)?,
-        ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
-        _ => return Err(operand("filter", "other:referent")),
-    }))
+    read(cx, of, named::names_card(object))
 }
 
 fn referent(resolved: &Resolved) -> Result<&ResolvedRef, Failure> {

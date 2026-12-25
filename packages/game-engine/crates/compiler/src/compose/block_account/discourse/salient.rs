@@ -129,9 +129,9 @@ impl Walker<'_> {
                 .any(|entry| matches!(entry, RefEntry::Ref(_)) && entry_path(entry) == at)
         };
         if self
-            .named
+            .mentions
             .iter()
-            .any(|(_, at)| earlier(at) && !referenced(at))
+            .any(|(named, at)| !matches!(named, Named::Player(_)) && earlier(at) && !referenced(at))
         {
             return None;
         }
@@ -146,7 +146,7 @@ impl Walker<'_> {
                 | ResolvedRef::EventPlayer(_)
                 | ResolvedRef::AnnouncedX(_) => false,
                 ResolvedRef::Target(target) => self
-                    .named
+                    .mentions
                     .iter()
                     .any(|(named, _)| *named == Named::Target(target.slot)),
                 _ => true,
@@ -161,58 +161,100 @@ impl Walker<'_> {
         }
     }
 
-    /// Stage 4, CR 400.7, 608.2h: an instruction's objects and the
-    /// earlier mention it acted on are one entity, which the anaphor
-    /// names as the latest object. A permanent's noun after a move off
-    /// the battlefield ("exile it. If you do, create a token that's a
-    /// copy of that creature") reads the permanent it was.
-    fn collapse_produced(&self, anaphor: &Anaphor<'_>, candidates: &mut Vec<Referent>) {
-        let permanent_noun = !anaphor.types.is_empty() && anaphor.cls.is_none();
-        if candidates.len() <= 1 {
-            return;
+    /// What the instruction the anaphor stands in can act on, as things are
+    /// when it does.
+    fn usable(&self, anaphor: &Anaphor<'_>, candidates: &mut Vec<Referent>) {
+        // CR 400.7, 608.2c: what left the battlefield can't be put a counter
+        // on, so the words name something still there.
+        if self.acts_in_play(anaphor) && candidates.iter().any(|c| !departed(c)) {
+            candidates.retain(|c| !departed(c));
         }
-        let chained: Vec<(usize, usize, bool)> = candidates
+        // CR 701.3a: what is attached is not what it is attached to.
+        if let Some(step) = anaphor.path.strip_suffix("/to")
+            && matches!(self.paths.effect(step), Some(ast::Effect::Attach(_)))
+            && let Some(attached) = self.acted_on(step)
+            && candidates.len() > 1
+        {
+            candidates.retain(|c| c.named.as_ref() != Ok(&attached));
+        }
+    }
+
+    /// CR 608.2c: in the instructions of "for each creature token you
+    /// control", "it" is the token they are being done for, whatever an
+    /// earlier sentence made.
+    fn inner_circle(&self, candidates: &mut Vec<Referent>) {
+        let each = candidates
             .iter()
-            .enumerate()
+            .filter(|c| matches!(c.named, Ok(ResolvedRef::BoundVar(_))))
+            .filter_map(|c| c.at.strip_suffix("/each"))
+            .max_by_key(|step| step.len())
+            .map(str::to_owned);
+        if let Some(step) = each {
+            candidates.retain(|c| within(&step, &c.at));
+        }
+    }
+
+    /// Stage 4: several mentions of one thing are one mention.
+    fn same_thing(&self, anaphor: &Anaphor<'_>, candidates: &mut Vec<Referent>) {
+        // CR 111.1, 608.2c: "those tokens", and "them" after a loop, are what
+        // it made, not the group it was performed for.
+        if anaphor.types.is_empty() {
+            let made: Vec<_> = (candidates.iter())
+                .filter(|c| matches!(self.paths.effect(&c.at), Some(ast::Effect::ForEach(_))))
+                .map(|c| format!("{}/each", c.at))
+                .collect();
+            candidates.retain(|c| !made.contains(&c.at));
+        }
+        // CR 201.5: an event about the source and the source are one object.
+        if candidates.len() > 1 && candidates.iter().all(|c| self.prints_source(&c.at)) {
+            let event = candidates
+                .iter()
+                .position(|c| self.left && matches!(c.named, Ok(ResolvedRef::EventObject(_))));
+            let kept = candidates.swap_remove(event.unwrap_or(candidates.len() - 1));
+            *candidates = vec![kept];
+        }
+        // "Creatures you control get +1/+1 and gain lifelink": the later
+        // instructions of a sentence repeat its one printed subject.
+        if let [first, rest @ ..] = candidates.as_slice()
+            && !rest.is_empty()
+            && let Some(subject @ ast::ObjectRef::All(_)) = self.paths.object(&first.at)
+            && rest.iter().all(|c| {
+                sentence_of(&c.at) == sentence_of(&first.at)
+                    && self.paths.object(&c.at) == Some(subject)
+            })
+        {
+            candidates.truncate(1);
+        }
+        // CR 400.7, 608.2h: "exile target creature, then return that card":
+        // what an instruction acted on and what it became are one entity,
+        // named as the latest object. A permanent's noun after a move off the
+        // battlefield ("create a token that's a copy of that creature") reads
+        // the permanent it was.
+        let permanent = !anaphor.types.is_empty()
+            && anaphor.cls.is_none()
+            && !operand(mode_split(anaphor.path).1);
+        let before = |from: &ResolvedRef| {
+            let past = from.past().filter(|past| past.own())?;
+            let at = past.path()?;
+            let next = self.acted_on(at)?;
+            let earlier = |next: &str| order(next) < order(at);
+            (next.past().and_then(Past::path))
+                .is_none_or(earlier)
+                .then_some(next)
+        };
+        let replaced: Vec<usize> = (candidates.iter().enumerate())
             .filter_map(|(later, c)| {
                 let (from, card) = c.produced_from.as_ref()?;
-                // "Exile target creature, then return that card": each
-                // instruction's object replaced the one before.
-                let earlier = std::iter::successors(Some(from.clone()), |from| match from {
-                    ResolvedRef::Past(past) if past.own() => {
-                        let at = past.path()?;
-                        self.acted_on(at).filter(|next| {
-                            !(next.past().and_then(Past::path))
-                                .is_some_and(|before| order(before) >= order(at))
-                        })
-                    }
-                    _ => None,
-                })
-                .find_map(|from| {
-                    candidates
-                        .iter()
-                        .position(|e| e.named.as_ref() == Ok(&from))
-                })
-                .filter(|earlier| *earlier != later)?;
-                Some((later, earlier, *card))
+                let earlier = std::iter::successors(Some(from.clone()), before)
+                    .find_map(|from| {
+                        (candidates.iter()).position(|e| e.named.as_ref() == Ok(&from))
+                    })
+                    .filter(|earlier| *earlier != later)?;
+                Some(if *card && permanent { later } else { earlier })
             })
             .collect();
-        let (_, path_local) = mode_split(anaphor.path);
-        let drop: Vec<usize> = chained
-            .iter()
-            .map(|&(later, earlier, card)| {
-                if card && permanent_noun && !operand(path_local) {
-                    later
-                } else {
-                    earlier
-                }
-            })
-            .collect();
-        let mut index = 0;
-        candidates.retain(|_| {
-            index += 1;
-            !drop.contains(&(index - 1))
-        });
+        let mut index = 0..;
+        candidates.retain(|_| !index.next().is_some_and(|at| replaced.contains(&at)));
     }
 
     /// Stage 5: the one most salient candidate.
@@ -254,12 +296,8 @@ impl Walker<'_> {
         if candidates.iter().any(|c| c.tier != Tier::Fallback) {
             candidates.retain(|c| c.tier != Tier::Fallback);
         }
-        // CR 400.7, 608.2c: what left the battlefield can't be put a counter
-        // on, so the words name something still there.
-        if self.acts_in_play(anaphor) && candidates.iter().any(|c| !departed(c)) {
-            candidates.retain(|c| !departed(c));
-        }
-        self.set_aside(anaphor, &mut candidates);
+        self.usable(anaphor, &mut candidates);
+        self.inner_circle(&mut candidates);
         // CR 701.23a: "search their library for a card, put that card (it)
         // onto the battlefield": the pronoun names the card the sentence's
         // search found, over objects an earlier sentence named; an object a
@@ -272,7 +310,7 @@ impl Walker<'_> {
         {
             candidates.retain(|c| c.named.as_ref() == Ok(card));
         }
-        self.collapse_produced(anaphor, &mut candidates);
+        self.same_thing(anaphor, &mut candidates);
         // CR 701.14a: a creature fights another one.
         if let Some(step) = path.strip_suffix("/b")
             && candidates.len() > 1
@@ -337,10 +375,10 @@ impl Walker<'_> {
         });
         if path.contains("/amount")
             && subject != pick.named.as_ref().ok()
-            && self.named.iter().any(|(named, at)| {
+            && self.mentions.iter().any(|(named, at)| {
                 // CR 109.1: a player is no object, nor is what the pick names
                 // another one.
-                !matches!(named, Named::Player)
+                !matches!(named, Named::Player(_))
                     && !matches!(named, Named::Target(slot)
                         if pick.named.as_ref() == Ok(&target_ref(*slot)))
                     // CR 201.5: the source names itself "this creature", so
@@ -547,61 +585,6 @@ impl Walker<'_> {
             Some(E::MoveZone(to)) => to.to.zone != ast::Zone::Battlefield,
             Some(E::Exile(_) | E::ReturnToHand(_) | E::Sacrifice(_)) => true,
             _ => false,
-        }
-    }
-
-    /// Candidates that are the same object as another, or that the anaphor's
-    /// place in its instruction rules out.
-    fn set_aside(&self, anaphor: &Anaphor<'_>, candidates: &mut Vec<Referent>) {
-        let path = anaphor.path;
-        // CR 608.2c: in the instructions of "for each creature token you
-        // control", "it" is the token they are being done for, whatever an
-        // earlier sentence made.
-        let each = candidates
-            .iter()
-            .filter(|c| matches!(c.named, Ok(ResolvedRef::BoundVar(_))))
-            .filter_map(|c| c.at.strip_suffix("/each"))
-            .max_by_key(|step| step.len())
-            .map(str::to_owned);
-        if let Some(step) = each {
-            candidates.retain(|c| within(&step, &c.at));
-        }
-        // CR 111.1, 608.2c: "those tokens", and "them" after a loop, are what
-        // it made, not the group it was performed for.
-        if anaphor.types.is_empty() {
-            let made: Vec<_> = (candidates.iter())
-                .filter(|c| matches!(self.paths.effect(&c.at), Some(ast::Effect::ForEach(_))))
-                .map(|c| format!("{}/each", c.at))
-                .collect();
-            candidates.retain(|c| !made.contains(&c.at));
-        }
-        // CR 701.3a: what is attached is not what it is attached to.
-        if let Some(step) = path.strip_suffix("/to")
-            && matches!(self.paths.effect(step), Some(ast::Effect::Attach(_)))
-            && let Some(attached) = self.acted_on(step)
-            && candidates.len() > 1
-        {
-            candidates.retain(|c| c.named.as_ref() != Ok(&attached));
-        }
-        // CR 201.5: an event about the source and the source are one object.
-        if candidates.len() > 1 && candidates.iter().all(|c| self.prints_source(&c.at)) {
-            let event = candidates
-                .iter()
-                .position(|c| self.left && matches!(c.named, Ok(ResolvedRef::EventObject(_))));
-            let kept = candidates.swap_remove(event.unwrap_or(candidates.len() - 1));
-            *candidates = vec![kept];
-        }
-        // "Creatures you control get +1/+1 and gain lifelink": the later
-        // instructions of a sentence repeat its one printed subject.
-        if let [first, rest @ ..] = candidates.as_slice()
-            && !rest.is_empty()
-            && let Some(subject @ ast::ObjectRef::All(_)) = self.paths.object(&first.at)
-            && rest.iter().all(|c| {
-                sentence_of(&c.at) == sentence_of(&first.at)
-                    && self.paths.object(&c.at) == Some(subject)
-            })
-        {
-            candidates.truncate(1);
         }
     }
 

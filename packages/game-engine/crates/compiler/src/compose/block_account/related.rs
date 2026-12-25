@@ -94,7 +94,7 @@ impl Walker<'_> {
                 let reference = match (selected.as_slice(), cost) {
                     ([step], None)
                         if event == ast::ObjectRelationEventResultEvent::Sacrifice
-                            && self.named.iter().any(|(name, at)| {
+                            && self.mentions.iter().any(|(name, at)| {
                                 at == *step
                                     && matches!(
                                         name,

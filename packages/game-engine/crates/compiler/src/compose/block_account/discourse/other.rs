@@ -271,7 +271,7 @@ impl Walker<'_> {
             || !self.introduced.is_empty()
             || !self.moves.is_empty()
             || self
-                .named
+                .mentions
                 .iter()
                 .any(|(named, _)| matches!(named, Named::Produced { .. }))
             || object.strip_prefix(step) != Some("/what")
@@ -344,7 +344,7 @@ impl Walker<'_> {
             })
             && (self.unordered > 0
                 || !self.moves.is_empty()
-                || self.named.iter().any(|(named, at)| {
+                || self.mentions.iter().any(|(named, at)| {
                     matches!(named, Named::Produced { .. } | Named::Selection)
                         && at != step
                         && in_scope(at, object)

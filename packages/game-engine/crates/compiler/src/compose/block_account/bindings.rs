@@ -223,7 +223,7 @@ impl Walker<'_> {
             ast::DamageTarget::AnyTarget(_) => {
                 let slot = self.target(path)?;
                 self.refer(path.to_owned(), target_ref(slot));
-                self.named.push((Named::Target(slot), path.to_owned()));
+                self.mentions.push((Named::Target(slot), path.to_owned()));
             }
             ast::DamageTarget::Object(_)
             | ast::DamageTarget::Player(_)
@@ -361,6 +361,19 @@ impl Walker<'_> {
     pub(super) fn record_produced_objects(&mut self, path: &str, effect: Option<&ast::Effect>) {
         use object_evidence as evidence;
 
+        if let Some(ast::Effect::ReturnToHand(back)) = effect
+            && back.to == ast::EffectReturnToHandTo::Owner
+        {
+            let what = format!("{path}/what");
+            let returned = self.mentions.iter().find_map(|(named, at)| match named {
+                Named::Target(slot) if *at == what => Some(*slot),
+                _ => None,
+            });
+            if let Some(slot) = returned.filter(|_| self.one_object(&what)) {
+                let owner = Candidate::Related(PlayerRelation::Owner, target_ref(slot));
+                self.participant(&what, Ok(owner), Reach::Implied);
+            }
+        }
         let (_, local) = instruction_scope(path);
         if !local.is_empty()
             && step_of(local) == Some(local)
@@ -369,10 +382,12 @@ impl Walker<'_> {
             // The instruction's objects replace what it named, which stays
             // known by its last known information (CR 608.2h).
             let inside = format!("{path}/");
-            let (moved, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.named)
+            let (moved, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.mentions)
                 .into_iter()
-                .partition(|(_, at)| at.starts_with(&inside));
-            self.named = kept;
+                .partition(|(named, at)| {
+                    !matches!(named, Named::Player(_)) && at.starts_with(&inside)
+                });
+            self.mentions = kept;
             // CR 608.2c: the group a loop runs over is still there after it.
             let (over, moved): (Vec<_>, Vec<_>) = match effect {
                 Some(ast::Effect::ForEach(_)) => {
@@ -383,7 +398,7 @@ impl Walker<'_> {
                 }
                 _ => (vec![], moved),
             };
-            self.named.extend(over);
+            self.mentions.extend(over);
             // CR 701.20a, 608.2d: cards revealed or chosen in place are the
             // instruction's objects, not an earlier object it moved.
             let moved = if produced == evidence::Produced::InPlace {
@@ -394,7 +409,7 @@ impl Walker<'_> {
             // CR 400.7: a card put onto the battlefield is known afterwards
             // only as the new permanent.
             let onto_battlefield = produced == evidence::Produced::Battlefield;
-            self.named.push((
+            self.mentions.push((
                 Named::Produced {
                     moved,
                     onto_battlefield,
@@ -406,7 +421,8 @@ impl Walker<'_> {
             // card" names the found card and "the rest" the others.
             if let Some(ast::Effect::ScanLibrary(_)) = effect {
                 self.refined.push(path.to_owned());
-                self.named.push((Named::Selection, format!("{path}/until")));
+                self.mentions
+                    .push((Named::Selection, format!("{path}/until")));
             }
         } else if let Some(effect) = effect {
             if evidence::introduces(effect) {
@@ -415,7 +431,7 @@ impl Walker<'_> {
                 // makes objects a later pronoun may mean, ranked with the
                 // rest (CR 608.2c).
                 self.introduced.push(path.to_owned());
-                self.named.push((
+                self.mentions.push((
                     Named::Produced {
                         moved: vec![],
                         onto_battlefield: false,

@@ -307,7 +307,7 @@ impl Walker<'_> {
                         // CR 109.2: "a creature you control" is a permanent.
                         None => matches!(named, Named::Target(_)),
                     }),
-                Named::Produced { .. } | Named::Attached | Named::Player => false,
+                Named::Produced { .. } | Named::Attached | Named::Player(_) => false,
             };
             if !stack {
                 return false;
@@ -604,7 +604,7 @@ impl Walker<'_> {
                 produced_from: self.acted_on(at).map(|from| (from, !onto_battlefield)),
                 ..referent(Ok(ResolvedRef::Past(Past::Step(at.into()))), Tier::Acted)
             },
-            Named::Player => return Ok(None),
+            Named::Player(_) => return Ok(None),
         }))
     }
 
@@ -663,7 +663,7 @@ impl Walker<'_> {
             ..*anaphor
         };
         let mut found: Vec<(&str, Referent)> = vec![];
-        for (named, at) in &self.named {
+        for (named, at) in &self.mentions {
             let counts = matches!(named, Named::Target(_) | Named::Produced { .. });
             if counts
                 && order(at) < order(anaphor.path)

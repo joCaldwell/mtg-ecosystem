@@ -157,7 +157,7 @@ use antecedents::{
     affected_move, affected_player, decisions_linked, prior_sentence, target_relation,
     trigger_object_mentions,
 };
-use discourse::{Anaphor, Candidate, Named, PlayerAnaphor, PlayerRow, Pronoun};
+use discourse::{Anaphor, Candidate, Named, Participant, PlayerAnaphor, Pronoun, Reach};
 use groups::{SpellMention, spell_mentions};
 use related::{CostObject, cost_object};
 use relations::{KeywordCost, Pregame, Relation, keyword_cost, relation};
