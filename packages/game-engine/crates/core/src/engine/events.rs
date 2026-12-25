@@ -432,6 +432,9 @@ pub struct ObjectBefore {
     /// CR 702.103b: `Object::bestowed` as last known.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bestowed: bool,
+    /// CR 702.151b: `Object::reconfigured` as last known.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reconfigured: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keyword_timestamp: Option<u64>,
     /// `Object::keyword_rank` as last known.
@@ -561,6 +564,7 @@ impl ObjectBefore {
             copy_ends,
             merged,
             bestowed,
+            reconfigured,
             keyword_timestamp,
             keyword_rank,
             battlefield_entry_turn,
@@ -614,6 +618,7 @@ impl ObjectBefore {
             copy_ends,
             merged,
             bestowed,
+            reconfigured,
             marked_damage,
             deathtouch_damage,
             entry_haste,

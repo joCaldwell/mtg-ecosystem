@@ -8,6 +8,8 @@ pub enum ClearedStatus {
     Damage,
     /// CR 506.4: it is no longer attacking or blocking.
     Combat,
+    /// CR 701.3d: it is no longer attached to anything.
+    Attachment,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

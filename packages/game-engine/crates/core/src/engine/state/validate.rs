@@ -238,6 +238,10 @@ pub(in crate::engine) fn validate_object_row(
     if object.bestowed && (object.zone != Zone::Battlefield || object.attached_to.is_none()) {
         return Err("snapshot has an impossible bestowed object".into());
     }
+    // CR 702.151b: nor is any other called attached that way.
+    if object.reconfigured && (object.zone != Zone::Battlefield || object.attached_to.is_none()) {
+        return Err("snapshot has an impossible reconfigured object".into());
+    }
     if object.exiled_face_down.is_some() && object.zone != Zone::Exile {
         return Err("snapshot has a face-down card outside exile".into());
     }

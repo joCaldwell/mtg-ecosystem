@@ -142,6 +142,9 @@ fn new_zone_object(
         copy_ends: None,
         merged: Vec::new(),
         bestowed: modifiers.bestowed,
+        // CR 301.5c, 702.151b: put onto the battlefield attached.
+        reconfigured: modifiers.attached_to.is_some()
+            && (txn.physical_definition(id.card)).is_ok_and(attachments::prints_reconfigure),
         tapped: modifiers.tapped,
         attached_to: modifiers.attached_to,
         attachment_timestamp: timestamp.filter(|_| modifiers.attached_to.is_some()),

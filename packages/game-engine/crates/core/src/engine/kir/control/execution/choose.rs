@@ -414,7 +414,7 @@ fn bind_pick(
     selected: Vec<ObjectId>,
 ) -> Result<(), String> {
     let node = txn.node_at(&task)?.0;
-    let taps = node.tap_choice().is_some();
+    let free = node.free_choice().is_some();
     // CR 118.12: a pick no one was asked for had nothing to pick from.
     if node.decided_choice().is_some() {
         let decision = match &task.stage {
@@ -425,7 +425,7 @@ fn bind_pick(
         txn.record_decision(&task, decision)?;
     }
     // CR 107.1c: choosing zero performs no step.
-    if taps && selected.is_empty() {
+    if free && selected.is_empty() {
         return txn.return_kernel(task.resume);
     }
     // CR 701.54d: save the selection even when the designation already holds.

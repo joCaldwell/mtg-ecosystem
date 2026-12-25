@@ -469,7 +469,13 @@ fn validate_activation(
     {
         return Err("activation restriction is not met".into());
     }
-    activation_life::check_offered_terms(txn, player, object, ability)?;
+    activation_life::check_offered_terms(
+        txn,
+        player,
+        object,
+        payment::grantor_of(&identity),
+        ability,
+    )?;
     for cost in ability.cost().terms.all_things() {
         // CR 601.2f, 602.2b: use the same fixed quote as the announcement.
         // Let the payment window check a cost that still needs an answer,

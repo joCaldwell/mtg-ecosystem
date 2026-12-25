@@ -340,7 +340,9 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             txn.nested_effect(task, &verb, block)?;
         }
         Node::Do(Verb::Attach { what, to }) => {
-            txn.nested_attach(task, *what, *to, block)?;
+            let what = what.clone();
+            let to = *to;
+            txn.nested_attach(task, &what, &to, block)?;
         }
         Node::Do(Verb::AddPhases { phases }) => {
             let phases = phases.clone();

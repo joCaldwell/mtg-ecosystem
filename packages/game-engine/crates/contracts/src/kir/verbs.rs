@@ -399,9 +399,10 @@ pub enum Verb {
         player: PlayerExpr,
         amount: Amount,
     },
-    /// CR 701.3.
+    /// CR 701.3: each member that can be attached to `to` moves there, all
+    /// together; the others don't move (CR 701.3b).
     Attach {
-        what: Ref,
+        what: SetExpr,
         to: Ref,
     },
     /// CR 611.2a-c, 613.1, 613.7b: one resolving continuous effect. Its

@@ -197,6 +197,10 @@ pub struct Object {
     /// spell's from its declaration.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bestowed: bool,
+    /// CR 702.151b: it was attached as an Equipment with reconfigure, so it
+    /// isn't a creature until it becomes unattached.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reconfigured: bool,
     pub marked_damage: Quantity,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deathtouch_damage: bool,

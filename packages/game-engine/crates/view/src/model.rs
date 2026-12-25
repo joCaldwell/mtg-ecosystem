@@ -369,6 +369,7 @@ pub enum CostChoiceAction<C = String> {
     Untap,
     Exert,
     Behold,
+    Unattach,
     PlaceCounters {
         counter: C,
         amount: Quantity,
@@ -393,6 +394,7 @@ impl<C> CostChoiceAction<C> {
             Self::Untap => CostChoiceAction::Untap,
             Self::Exert => CostChoiceAction::Exert,
             Self::Behold => CostChoiceAction::Behold,
+            Self::Unattach => CostChoiceAction::Unattach,
             Self::PlaceCounters { counter, amount } => CostChoiceAction::PlaceCounters {
                 counter: f(counter),
                 amount,
@@ -439,6 +441,7 @@ impl<C> From<&mtg_contracts::Things> for CostChoiceAction<C> {
             Act::Untap => Self::Untap,
             Act::Exert => Self::Exert,
             Act::Behold => Self::Behold,
+            Act::Unattach => Self::Unattach,
         }
     }
 }

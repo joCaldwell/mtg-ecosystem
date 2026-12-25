@@ -123,8 +123,8 @@ impl RulesTxn {
     pub(in crate::engine) fn nested_attach(
         &mut self,
         task: Task,
-        what: Ref,
-        to: Ref,
+        what: &SetExpr,
+        to: &Ref,
         block: u32,
     ) -> Result<(), String> {
         nested_attach(self, task, what, to, block)
@@ -566,10 +566,10 @@ fn nested_add_skips(
 fn nested_attach(
     txn: &mut RulesTxn,
     task: Task,
-    what: Ref,
-    to: Ref,
+    what: &SetExpr,
+    to: &Ref,
     block: u32,
 ) -> Result<(), String> {
-    let actual = attach::attach_during_resolution(txn, &task, &what, &to, block)?;
-    txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual }])
+    attach::attach_during_resolution(txn, &task, what, to, block)?;
+    txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
 }

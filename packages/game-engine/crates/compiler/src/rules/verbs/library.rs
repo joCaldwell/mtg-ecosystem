@@ -226,7 +226,14 @@ pub(super) fn search(
         return Err(search_error("destination"));
     }
     at += 1;
-    validate_search_shuffle(steps.get(at).ok_or_else(|| search_error("shuffle"))?, who)?;
+    // CR 608.2c: "attach it to ..., then shuffle" are steps of their own.
+    let attached = matches!(
+        &steps[at..],
+        [ast::Effect::Attach(_), ast::Effect::Shuffle(_)]
+    );
+    if !attached {
+        validate_search_shuffle(steps.get(at).ok_or_else(|| search_error("shuffle"))?, who)?;
+    }
     let search = cx.act(Verb::Search {
         player: player.clone(),
         search: kir::SearchSpec {
@@ -241,6 +248,9 @@ pub(super) fn search(
     // its own instruction and never supplies the found permanent.
     if matches!(search.verb(), Some(Verb::Search { search, .. }) if search.battlefield_result()) {
         crate::references::lowered(&steps[at - 1], cx.program.instructions.len());
+    }
+    if attached {
+        return Ok((vec![search], at));
     }
     let shuffle = cx.act(Verb::Shuffle { player });
     Ok((vec![search, shuffle], at + 1))

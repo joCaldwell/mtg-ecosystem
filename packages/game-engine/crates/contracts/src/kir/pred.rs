@@ -873,6 +873,13 @@ impl Pred {
             .any(|atom| matches!(atom, Atom::Subtype { subtype } if subtype == "Vehicle"))
     }
 
+    /// CR 301.5, 303.4: everything the filter admits can be attached.
+    pub fn only_attachments(&self) -> bool {
+        (self.0.iter()).any(|atom| {
+            matches!(atom, Atom::Subtype { subtype } if subtype == "Equipment" || subtype == "Aura")
+        })
+    }
+
     /// CR 115.9b: "that targets this permanent".
     pub fn aims_at_source(&self) -> bool {
         let source = |kind: &TargetKind| {

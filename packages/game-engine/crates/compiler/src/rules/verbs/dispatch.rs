@@ -64,6 +64,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Variant25(_)
         | E::Variant37(_)
         | E::RemoveFromCombat(_)
+        | E::Unattach(_)
         | E::Destroy(_)
         | E::CreateToken(_)
         | E::Incubate(_)
@@ -153,7 +154,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Variant31(_)
         | E::Variant32(_)
         | E::BecomeStatus(_)
-        | E::Unattach(_)
         | E::OptionalGroup(_)
         | E::RepeatProcess(_)
         | E::VillainousChoice(_)
@@ -596,6 +596,10 @@ fn dispatch_combat_and_counters(
                 what,
                 status: kir::ClearedStatus::Combat,
             }))
+        }
+        E::Unattach(e) => {
+            reads_only(s, &["what", "from", "who"])?;
+            attach::unattach(cx, e)
         }
         E::Destroy(e) => {
             reads_only(s, &["what", "optional", "regenerationForbidden"])?;

@@ -375,6 +375,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         Verb::Untap { what } => objects("Untap", what),
         Verb::PhaseOut { what } => objects("Phase out", what),
         Verb::ClearStatus { what, status } => match status {
+            ClearedStatus::Attachment => objects("Unattach", what),
             ClearedStatus::Damage => objects("Remove damage from", what),
             ClearedStatus::Combat => format!("{} from combat", objects("Remove", what)),
         },
@@ -417,7 +418,12 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         .unwrap_or_else(|| "Counter".into()),
         Verb::AdditionalLandPlays { .. } => "Play extra lands".into(),
         Verb::Attach { what, to } => match (what, to) {
-            (Ref::Target { slot, .. }, _) => target("Attach", *slot),
+            (
+                SetExpr::One {
+                    object: Ref::Target { slot, .. },
+                },
+                _,
+            ) => target("Attach", *slot),
             (_, Ref::Target { slot, .. }) => target("Attach to", *slot),
             _ => None,
         }

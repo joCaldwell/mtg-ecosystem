@@ -491,6 +491,7 @@ fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
         && !summary.unresolved
         && !summary.layer_type
         && !summary.bestowed
+        && !summary.reconfigured
         && !summary.zoned_continuous
     {
         return Ok(GlobalTypes {
@@ -556,6 +557,30 @@ fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
                 order: (since, 0, 0, effects.len()),
                 changes: vec![],
                 kind: EffKind::Bestowed { object: aura.id },
+            });
+        }
+    }
+    // CR 702.151b, 613.7e: it starts as the Equipment is attached.
+    if summary.reconfigured {
+        for card in txn.static_source_index() {
+            let Some(equipment) = (txn.state.rules.objects.get(card))
+                .filter(|o| o.reconfigured && o.present_on_battlefield())
+            else {
+                continue;
+            };
+            effects.push(Eff {
+                order: (
+                    equipment.attachment_timestamp.unwrap_or(0),
+                    0,
+                    0,
+                    effects.len(),
+                ),
+                changes: vec![Cow::Owned(Change::RemoveCardTypes {
+                    kinds: vec![CardKind::Creature],
+                })],
+                kind: EffKind::Resolved {
+                    targets: vec![equipment.id],
+                },
             });
         }
     }

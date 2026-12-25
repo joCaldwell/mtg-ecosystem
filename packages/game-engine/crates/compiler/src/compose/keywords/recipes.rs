@@ -279,6 +279,7 @@ fn row(name: K) -> Option<Row> {
             ],
             equip,
         ),
+        K::Reconfigure => permanent(COST, reconfigure),
         K::LevelUp | K::Outlast => permanent(COST, counter_activation),
         K::Unearth => permanent(COST, unearth),
 

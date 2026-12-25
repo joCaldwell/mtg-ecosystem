@@ -468,6 +468,7 @@ impl SampleBuildWork {
                     copy_ends: None,
                     merged: Vec::new(),
                     bestowed: history.bestowed,
+                    reconfigured: history.reconfigured,
                     deathtouch_damage: false,
                     entry_haste: false,
                     id: object,

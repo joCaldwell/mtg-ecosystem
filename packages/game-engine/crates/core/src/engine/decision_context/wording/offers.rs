@@ -927,7 +927,9 @@ fn named_prompt(
         } => target_slot(target)?,
         Verb::PutCounters { .. } => target_slot(&verb.sole_counter_part()?.on)?,
         Verb::Attach {
-            what: Ref::Target { slot, member },
+            what: SetExpr::One {
+                object: Ref::Target { slot, member },
+            },
             ..
         } => TargetUse::of(slot, member),
         _ => return None,

@@ -559,7 +559,9 @@ impl Things {
                 Act::Return => true,
                 Act::Sacrifice | Act::Exile => self.act == Act::Sacrifice,
                 Act::Discard => self.act == Act::Discard,
-                Act::Behold | Act::Exert | Act::Reveal | Act::Tap | Act::Untap => false,
+                Act::Behold | Act::Exert | Act::Reveal | Act::Tap | Act::Unattach | Act::Untap => {
+                    false
+                }
             }
     }
 
@@ -616,7 +618,7 @@ impl Things {
                 part.zone == CostCardZone::Battlefield
             }
             Act::Exile => true,
-            Act::Behold | Act::Exert => false,
+            Act::Behold | Act::Exert | Act::Unattach => false,
         };
         if !zones
             || part.another && part.zone == CostCardZone::Hand

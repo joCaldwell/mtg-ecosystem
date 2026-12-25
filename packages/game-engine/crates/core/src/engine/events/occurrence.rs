@@ -218,6 +218,7 @@ fn apply_occurrence_leaf(
                 return Err("invalid attachment event".into());
             }
             let previous = current.attached_to;
+            let reconfigures = target.is_some() && attachments::reconfigures(prior, *object)?;
             let target = target.map(AttachmentHost::Object);
             let rank = prior.apnap_rank(current.controller);
             let allocation = if previous != target && target.is_some() {
@@ -234,6 +235,8 @@ fn apply_occurrence_leaf(
                 o.attached_to = target;
                 // CR 702.103f.
                 o.bestowed &= target.is_some();
+                // CR 702.151b.
+                o.reconfigured = target.is_some() && reconfigures;
                 o.attachment_timestamp = allocation;
                 if let Some(timestamp) = allocation {
                     o.keyword_timestamp = Some(timestamp);

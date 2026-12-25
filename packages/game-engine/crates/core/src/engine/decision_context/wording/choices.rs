@@ -207,7 +207,7 @@ fn attached(txn: &RulesTxn, viewer: PlayerId, node: &Node) -> Option<String> {
                 },
         } if moves_chosen(host, *var) => object,
         Verb::Attach {
-            what,
+            what: SetExpr::One { object: what } | SetExpr::Pool { pool: what },
             to: Ref::BoundVar { id },
         } if id == var => what,
         _ => return None,

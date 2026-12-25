@@ -535,9 +535,7 @@ fn exploit(block: u32) -> TriggeredAbility {
         })),
     };
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
-    program
-        .instructions
-        .push(kernel(sacrifice, block));
+    program.instructions.push(kernel(sacrifice, block));
     trigger_on(EventPattern::self_enters(), program)
 }
 

@@ -225,7 +225,7 @@ impl<'t> Reach<'t> {
                 let permanent = |id: &&ObjectId| self.txn.is_battlefield_object(**id);
                 self.leaving.extend(taken.iter().filter(permanent));
             }
-            Act::Behold | Act::Exert | Act::Reveal | Act::Tap | Act::Untap => {}
+            Act::Behold | Act::Exert | Act::Reveal | Act::Tap | Act::Unattach | Act::Untap => {}
         }
         Ok(())
     }

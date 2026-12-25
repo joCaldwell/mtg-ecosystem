@@ -530,6 +530,7 @@ impl Export<'_> {
             completion_costs: _,
             // `attached_to` tells it (CR 702.103f).
             bestowed: _,
+            reconfigured: _,
             // By `component_face_down` and `components`.
             face_down: _,
             merged: _,
@@ -982,6 +983,7 @@ impl Export<'_> {
             if txn.lost_host(object) {
                 object.attached_to = None;
                 object.bestowed = false;
+                object.reconfigured = false;
             }
         }
         load::load_held(&mut loaded, &held)?;

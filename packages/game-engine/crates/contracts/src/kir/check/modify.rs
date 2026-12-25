@@ -30,7 +30,7 @@ impl VerbDesc for Modify {
             }
             Verb::ExchangeControl { what } => walk.set(what),
             Verb::Attach { what, to } => {
-                walk.expect(what, &[RefKind::Object, RefKind::Pool], "attachment")?;
+                walk.battlefield_recipient(what)?;
                 walk.expect(to, &[RefKind::Object, RefKind::Pool], "attachment host")
                     .map(drop)
             }
@@ -199,24 +199,16 @@ impl VerbDesc for Modify {
                 _ => unaudited("an exchange of control needs two permanents"),
             },
             Verb::Attach { what, to } => {
-                // CR 400.7, 608.2b, 701.3: each operand independently
-                // denotes one permanent, possibly absent at resolution.
-                for reference in [what, to] {
-                    match reference {
-                        Ref::Source
-                            if walk.env.context != Context::Spell
-                                && walk.env.source_zone == FunctioningZone::Battlefield => {}
-                        Ref::Target { slot, .. } if walk.permanent_target(*slot)? => {}
-                        Ref::EventObject { role }
-                            if walk.scan
-                                || walk.env.event.is_some_and(|event| {
-                                    event.supplies_battlefield_object(*role)
-                                }) => {}
-                        Ref::BoundVar { id } if walk.attachment_choices.contains(id) => {}
-                        _ => return unaudited("attachment needs a single battlefield object"),
-                    }
+                walk.attachment_end(to)?;
+                match what {
+                    SetExpr::One { object } => walk.attachment_end(object),
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        filter,
+                    } if filter.only_attachments() => walk.reads(&ZoneExpr::Battlefield, filter),
+                    _ if walk.chosen_permanents(what) || walk.earlier_permanents(what) => Ok(()),
+                    _ => unaudited("attachment needs battlefield attachments"),
                 }
-                Ok(())
             }
             _ => foreign(verb),
         }?;
@@ -332,25 +324,69 @@ impl VerbDesc for Modify {
 }
 
 impl Walk<'_, '_> {
-    /// CR 301.5c, 608.2d: the printed decision selects an Equipment.
-    /// Only that Equipment's controller chooses among multiplied hosts.
+    /// CR 400.7, 608.2b, 701.3: one permanent, possibly absent at
+    /// resolution, as an attachment or its host.
+    fn attachment_end(&self, object: &Ref) -> Result<(), KirError> {
+        match object {
+            Ref::Source
+                if self.env.context != Context::Spell
+                    && self.env.source_zone == FunctioningZone::Battlefield =>
+            {
+                Ok(())
+            }
+            // CR 201.5a, 303.4: "attach [the granting Aura]".
+            Ref::Grantor if self.env.granted => Ok(()),
+            Ref::Target { slot, .. } if self.permanent_target(*slot)? => Ok(()),
+            Ref::EventObject { role }
+                if self.scan
+                    || (self.env.event)
+                        .is_some_and(|event| event.supplies_battlefield_object(*role)) =>
+            {
+                Ok(())
+            }
+            Ref::BoundVar { id }
+                if self.attachment_choices.contains(id)
+                    || (self.permanent_choices.iter()).any(|(var, _, one)| var == id && *one) =>
+            {
+                Ok(())
+            }
+            _ => unaudited("attachment needs a single battlefield object"),
+        }
+    }
+
+    /// CR 301.5c, 303.4d, 608.2d: the printed decision selects an Equipment
+    /// or a host. Only the attachment's controller chooses among multiplied
+    /// hosts.
     pub(super) fn attachment_choice(
         &mut self,
         var: u32,
         chooser: &PlayerExpr,
         from: &SetExpr,
-        what: Ref,
+        what: &SetExpr,
         to: Ref,
     ) -> Result<(), KirError> {
         if to == (Ref::BoundVar { id: var }) {
-            self.expect(&what, &[RefKind::Object, RefKind::Pool], "attachment")?;
+            self.battlefield_recipient(what)?;
+            let printed = matches!(
+                from,
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    ..
+                }
+            );
+            if printed {
+                self.control_player(chooser, true)?;
+            }
+            let object = match what {
+                SetExpr::One { object } | SetExpr::Pool { pool: object } => Some(*object),
+                _ => None,
+            };
             if !self.scan
+                && !(printed && chooser.is_you())
                 && (!self.earlier_permanents(from)
-                    || *chooser != (PlayerExpr::ControllerOf { object: what })
-                    || !(what == Ref::Source
-                        || matches!(what, Ref::BoundVar { id } if self.attachment_choices.contains(&id))))
+                    || object.is_none_or(|object| *chooser != PlayerExpr::ControllerOf { object }))
             {
-                return unaudited("live host choice requires its Equipment controller");
+                return unaudited("live host choice requires its attachment's controller");
             }
         } else {
             self.control_player(chooser, true)?;
