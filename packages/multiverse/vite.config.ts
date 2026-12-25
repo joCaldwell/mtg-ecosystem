@@ -83,6 +83,7 @@ export default defineConfig({
           || /\/web\/src\/ui\/(?:Text|Stack|Box|Byline|Eyebrow|Chip|Tabs|Segmented|EmptyState|IconButton|Banner|hooks|useNearView|useLocalStorage|floating|tokens|Button|Icon|Loading|Toast|ErrorPanel|ErrorLine|Chevron|Dot|Kbd|Meter|Row|Section|Spacer|Page|Dialog|internal)\.(?:ts|tsx)$/.test(p)
           || /\/web\/src\/mtg\/(?:RichText|InlineText|CardRef|ManaCost|ManaSymbol|TokenRow|ColorIdentity|DeckCard|DeckPlate|DeckArt|CardHover|CardLookup|CardHoverView|Price|cardImage)\.(?:ts|tsx)$/.test(p)
           || /\/game-ui\/src\/symbol-base\.ts$/.test(p)
+          || /\/(?:deck-builder\/src\/formats\.ts|contracts\/formats\.json)$/.test(p)
           || /\/web\/src\/domain\/(?:art|power|price|tokens|time|cards|deckCategory|visibility|grouping|deckSearch|marks|readOnlyDeck|inbox|changeReview)\.(?:ts|tsx)$/.test(p)
           || /\/web\/src\/app\/(?:breakpoints|windowScroll|BrandMark|Session|routes|CardProviders|ErrorBoundary|routeAccessibility)\.(?:ts|tsx)$/.test(p)
           || /\/web\/src\/api\/(?:transport|reader|guest-mode)\.(?:ts|tsx)$/.test(p)

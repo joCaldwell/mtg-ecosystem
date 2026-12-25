@@ -1,5 +1,6 @@
 // Statistics are distinct from validation findings. Both readers and editors
 // arrange the same server-computed values here.
+import { formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import { TYPE_GROUPS } from "../../../domain/cards.ts";
 import { lazy, Suspense, type CSSProperties } from "react";
 import { Loading, Text } from "../../../ui/index.ts";
@@ -21,7 +22,7 @@ export function StatsPanel({ headingLevel = 2 }: { headingLevel?: 2 | 3 }) {
       <section className={styles.section}>
         <Heading className="visually-hidden">Deck totals</Heading>
         <dl className={styles.totals}>
-          <div><dt>Cards</dt><dd>{computed.card_count}<span className={styles.maximum}> / 100</span></dd></div>
+          <div><dt>Cards</dt><dd>{computed.card_count}<span className={styles.maximum}> / {formatOf(state.deck.format).deck.min}</span></dd></div>
           <div><dt>Lands</dt><dd>{computed.land_count}</dd></div>
           <div><dt>Avg. nonland MV</dt><dd>{computed.average_mana_value == null ? "—" : computed.average_mana_value.toFixed(1)}</dd></div>
         </dl>

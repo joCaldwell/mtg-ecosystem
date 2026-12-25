@@ -154,6 +154,7 @@ impl RulesTxn {
         after_entity_targets(self, cast)
     }
 
+    /// CR 601.2c-d, 603.2: goes on from the top entry's stored targets.
     #[inline]
     pub(super) fn continue_activation_after_targets(
         &mut self,
@@ -218,6 +219,7 @@ fn own_facts(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, String> {
         copy_ends: o.copy_ends.clone(),
         merged: o.merged.clone(),
         bestowed: o.bestowed,
+        reconfigured: o.reconfigured,
         battlefield_entry_turn: o.battlefield_entry_turn,
         battlefield_entry_timestamp: o.battlefield_entry_timestamp,
         control_upkeeps: o.control_upkeeps,

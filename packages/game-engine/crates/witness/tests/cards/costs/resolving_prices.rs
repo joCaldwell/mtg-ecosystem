@@ -101,6 +101,16 @@ fn resolving_prices() {
             "zone 0=G0",
         ),
         (
+            "a counter can be the price on a permanent its payer no longer controls",
+            &[
+                record!("044be66d-9334-4d4b-b420-b97a18698e95"),
+                record!("9d7624ea-ffff-470b-928b-bbac66ddbd1c"),
+            ],
+            "any; players=2; 0H Junk Golem; 0B Mountain*4; 1H Act of Aggression; 1B Mountain*5; libs Forest*30",
+            "cast 0; pay 1..=4; settle_stack; to_main 1; to Upkeep; pass; cast 5; hyb R,R; t 0; pay 6..=10; to_choice; opt y; settle_stack",
+            "ctrl 0=1; ctr 0:+1/+1=2",
+        ),
+        (
             "\"all\" of nothing is a price that can be paid",
             &[record!("904f9e0c-cb7f-4611-8bf7-2e408e8ab237")],
             "any; 0H Perplex; 0H Grizzly Bears; 0B Forest*2; 0B Swamp; 0B Island*2; libs Forest*9",

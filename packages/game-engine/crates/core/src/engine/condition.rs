@@ -69,7 +69,7 @@ pub(super) struct TriggerRead<'a> {
     pub stage: TriggerStage,
 }
 
-pub(super) fn compare(left: &Quantity, cmp: Cmp, right: &Quantity) -> bool {
+pub(crate) fn compare(left: &Quantity, cmp: Cmp, right: &Quantity) -> bool {
     match cmp {
         Cmp::AtLeast => left >= right,
         Cmp::AtMost => left <= right,

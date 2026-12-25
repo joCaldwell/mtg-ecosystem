@@ -37,7 +37,7 @@ fn color_cardinality_player_antecedents_and_private_draw_discard() {
         "life 0=40; life 1=36",
     );
 
-    // Coerced Confession: hybrid before target; mills 4 of P1's library (2 creatures -> P0 draws 2).
+    // Coerced Confession: hybrid before target, announced again after it; mills 4 of P1's library (2 creatures -> P0 draws 2).
     let mut g = setup(
         &[COERCED_CONFESSION],
         "any; empty; 0H Coerced Confession; 0B Island; 0B Forest*4; \
@@ -45,7 +45,7 @@ fn color_cardinality_player_antecedents_and_private_draw_discard() {
     );
     exec(&mut g, "cast 0");
     assert_eq!(g.req().reason, Reason::ManaCostChoices);
-    exec(&mut g, "hyb U; t p1; pay 1,2,3,4,5; settle");
+    exec(&mut g, "hyb B; t p1; announce U; pay 1,2,3,4,5; settle");
     check(
         &g,
         "zone 6=G1; zone 7=G1; zone 8=G1; zone 9=G1; zone 10=L1; zone 11=H0; zone 12=H0; zone 13=L0",

@@ -183,7 +183,9 @@ impl ModeCost {
                     Act::Exile => return refuse("exile"),
                     Act::Return => return refuse("return_to_hand"),
                     Act::Reveal => return refuse("reveal"),
-                    Act::Behold | Act::Exert | Act::Untap => return refuse("action"),
+                    Act::Behold | Act::Exert | Act::Unattach | Act::Untap => {
+                        return refuse("action");
+                    }
                 }
                 if cost.together.is_some() {
                     return refuse("minimum_power");

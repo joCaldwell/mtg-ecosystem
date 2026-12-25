@@ -638,6 +638,7 @@ fn branch_forks_verified_decision_through_lifecycle_and_recovers() {
         full: false,
         yields: vec![],
         rules: vec![],
+        answers: vec![],
         mutes: vec![],
     };
     let pilot = |stops, answer| AutopilotRequest {

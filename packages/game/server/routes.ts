@@ -1,11 +1,12 @@
-import { ServiceError, type ApplicationRequest } from "@mtg-ecosystem/deck-builder/application";
-import { gameView, launchView } from "./game-view.ts";
+import { ServiceError, type ApplicationRequest, type LobbyRequests } from "@mtg-ecosystem/deck-builder/application";
+import { DEFAULT_FORMAT, findFormat, FORMAT_IDS, playersFit, type Format } from "@mtg-ecosystem/deck-builder/formats";
 import type { createGameCoordinator } from "./games.ts";
-import { seatCountOk, type Opponents, type SeatChoice } from "../shared/contracts.ts";
+import { type GameLaunchResult, type Opponents, type SeatChoice, type SharedStart, type StoredGame } from "../shared/contracts.ts";
 import type { BoardStart } from "@multiverse/game-server-sdk";
 import { gunzipSync, gzipSync } from "node:zlib";
 import type { ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
 import { playableDecks, type PlayableList } from "./playable.ts";
+import { preconPictures } from "./bot-decks.ts";
 /** Gzip (RFC 9110 §8.4.1.3) when the client accepts it: a page of views shrinks many-fold. */
 function gzipped(accept: string | undefined, body: string): Buffer | null {
   return body.length >= 1024 && acceptsGzip(accept) ? gzipSync(body, { level: 3 }) : null;
@@ -43,7 +44,7 @@ function board(value: unknown): BoardStart {
 }
 /** One mode for each seat but 0. */
 function opponents(value: unknown): Opponents {
-  if (!Array.isArray(value) || !seatCountOk(value.length + 1) || !value.every(mode => mode === "bot" || mode === "passive")) throw new ServiceError("Choose how each opponent plays.");
+  if (!Array.isArray(value) || !playersFit(DEFAULT_FORMAT, value.length + 1) || !value.every(mode => mode === "bot" || mode === "passive")) throw new ServiceError("Choose how each opponent plays.");
   return value as Opponents;
 }
 /** The playtest's seat for each of a board's players, yours first. */
@@ -52,19 +53,34 @@ function boardSeats(value: unknown, players: number): number[] {
       || !value.every((seat, at) => Number.isSafeInteger(seat) && seat < 100 && (at === 0 || seat > value[at - 1]))) throw new ServiceError("Those are not the board's seats.");
   return value as number[];
 }
+function format(value: unknown): Format {
+  const found = findFormat(value);
+  if (!found) throw new ServiceError(`Choose a format: ${FORMAT_IDS.join(", ")}.`);
+  return found;
+}
 /** Seat 0 is the human's deck; every other seat is an explicit bot seat. */
-function seats(value: unknown): SeatChoice[] {
-  if (!Array.isArray(value) || !seatCountOk(value.length)) throw new ServiceError("Choose a deck for each of two to six players.");
+function seats(value: unknown, game: Format): SeatChoice[] {
+  if (!Array.isArray(value) || !playersFit(game, value.length)) throw new ServiceError(`Choose a deck for each player of a ${game.name} game.`);
   return value.map((seat, index) => {
     const controller = index === 0 ? "human" as const : "bot" as const;
-    if (!seat || typeof seat !== "object") throw new ServiceError("Choose a deck for each of two to six players.");
+    if (!seat || typeof seat !== "object") throw new ServiceError(`Choose a deck for each player of a ${game.name} game.`);
     if ("precon" in seat) return { precon: num(seat.precon, "precon", 1), controller };
     return { deck_id: num(seat.deck_id, "deck_id", 1), revision: num(seat.expected_revision, "expected_revision"), controller };
   });
 }
+/** Only the lobby's host may ask. They name it and what they saw of it; its people and decks come from the site. */
+function sharedStart(isHost: (lobby: string) => boolean, body: Record<string, unknown>): LobbyRequests["start"] {
+  const { lobby_id, request_id } = body;
+  if (typeof lobby_id !== "string" || !/^[a-f0-9]{32}$/.test(lobby_id) || !isHost(lobby_id)) throw new ServiceError("This table is no longer available.", 404);
+  if (typeof request_id !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(request_id)) throw new ServiceError("Use a stable launch request ID (16–128 letters, numbers, _ or -)");
+  return { lobby_id, revision: num(body.revision, "revision"), request_id };
+}
 /** The offered release's playable list, and the ports its deck marks read. */
 export interface PlayableRoutes { list: () => Promise<PlayableList | null>; ports: ApplicationPorts }
 export async function handleGameRequest(games: ReturnType<typeof createGameCoordinator>, playable: PlayableRoutes, { req, res, url, actor, json, readJson, readRequestBody }: ApplicationRequest): Promise<void> {
+  const view = async (game: StoredGame) => (await games.views(actor, [game]))[0]!;
+  const launched = async <A,>({ admission, game, opening }: GameLaunchResult<A, StoredGame>): Promise<GameLaunchResult<A>> =>
+    ({ admission, ...(game && { game: await view(game) }), ...(opening && { opening }) });
   const nativePath = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})\/native\/(client-config\.json|v1\/.*)$/);
   if (nativePath) {
     if (req.method !== "GET" && req.method !== "POST") return json(405, { error: "Native operation unavailable" });
@@ -116,32 +132,44 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
     return json(405, { error: "Replay operation unavailable" });
   }
   const body = req.method === "POST" ? await readJson(req) : {};
-  const match = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})(\/(resume|seat|end|report|recap|title|rounds|branch|board|board\/ready))?$/);
+  const match = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})(\/(resume|seat|end|leave|report|recap|title|rounds|branch|board|board\/ready))?$/);
   if (req.method === "GET" && url.pathname === "/api/games/history") return json(200, { games: await games.history(actor) });
   if (match && req.method === "GET" && match[3] === "recap") return json(200, await games.recap(actor, match[1]));
   if (match && req.method === "POST" && match[3] === "title") return json(200, await games.renameGame(actor, match[1], body.title));
   if (match && req.method === "POST" && match[3] === "rounds") return json(200, await games.recordRounds(actor, match[1], body.rounds));
-  if (match && req.method === "POST" && match[3] === "branch") return json(200, launchView(await games.branch(actor, match[1], body.cursor, body.decision_token, body.request_id)));
+  if (match && req.method === "POST" && match[3] === "branch") return json(200, await launched(await games.branch(actor, match[1], body.cursor, body.decision_token, body.request_id)));
   const checksBoard = url.pathname === "/api/games/board/check";
   if (req.method === "POST" && (checksBoard || url.pathname === "/api/games/admission")) {
     const gone = new AbortController();
     res.once("close", () => { if (!res.writableFinished) gone.abort(); });
+    const game = checksBoard ? DEFAULT_FORMAT : format(body.format);
     const admission = checksBoard
       ? await games.checkBoard(actor, board(body.board), server(body.server_id), gone.signal)
-      : await games.admission(actor, seats(body.seats), server(body.server_id), gone.signal);
+      : await games.admission(actor, game, seats(body.seats, game), server(body.server_id), gone.signal);
     if (!gone.signal.aborted) json(200, { admission });
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/games" && body.board !== undefined) {
     const modes = opponents(body.opponents);
-    return json(200, launchView(await games.launchBoard(actor, board(body.board), modes, boardSeats(body.board_seats, modes.length + 1), num(body.deck_id, "deck_id", 1), body.request_id, server(body.server_id), boardPrintings(body.printings))));
+    return json(200, await launched(await games.launchBoard(actor, board(body.board), modes, boardSeats(body.board_seats, modes.length + 1), num(body.deck_id, "deck_id", 1), body.request_id, server(body.server_id), boardPrintings(body.printings))));
   }
+  if (req.method === "POST" && url.pathname === "/api/games/shared") {
+    playable.ports.authorizeHuman(actor);
+    const started = await games.startShared(actor, await playable.ports.sql(() => sharedStart(lobby => playable.ports.lobbies.caller(actor, lobby) === "host", body)));
+    return json(200, ("problem" in started ? started : { game: await view(started.game), ...(started.opening && { opening: started.opening }) }) satisfies SharedStart);
+  }
+  if (match && req.method === "POST" && match[3] === "leave") return json(200, { game: await view(await games.leaveGame(actor, match[1])) });
   if (req.method === "POST" && url.pathname === "/api/games" && body.again !== undefined) {
     if (typeof body.again !== "string" || !/^[a-f0-9]{32}$/.test(body.again)) throw new ServiceError("This game is no longer available.", 404);
-    return json(200, launchView(await games.rematch(actor, body.again, body.request_id)));
+    return json(200, await launched(await games.rematch(actor, body.again, body.request_id)));
   }
-  if (req.method === "POST" && url.pathname === "/api/games") return json(200, launchView(await games.launch(actor, seats(body.seats), body.request_id, server(body.server_id), body.title)));
-  if (req.method === "GET" && url.pathname === "/api/games/precons") return json(200, { precons: await games.precons((await playable.list())?.ids) });
+  if (req.method === "POST" && url.pathname === "/api/games") {
+    const game = format(body.format);
+    return json(200, await launched(await games.launch(actor, game, seats(body.seats, game), body.request_id, server(body.server_id), body.title)));
+  }
+  if (req.method === "GET" && url.pathname === "/api/games/precons") return json(200, { precons: await games.precons(format(url.searchParams.get("format")), (await playable.list())?.ids) });
+  const pictured = /^\/api\/games\/precons\/(\d{1,9})\/pictures$/.exec(url.pathname);
+  if (req.method === "GET" && pictured) return json(200, { cards: await playable.ports.sql(() => preconPictures(playable.ports, Number(pictured[1]))) });
   // The deck builder's "playable now" marks: the list (revalidated by its
   // SHA-256 ETag, so a new release shows at once) and the owner's decks it admits or holds back.
   if (req.method === "GET" && (url.pathname === "/api/games/playable" || url.pathname === "/api/games/playable/decks")) {
@@ -157,16 +185,16 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
     res.writeHead(200, { ...cache, "Content-Type": "application/json", "Content-Length": body.length, ...(zipped ? { "Content-Encoding": "gzip" } : {}) });
     res.end(body); return;
   }
-  if (req.method === "GET" && url.pathname === "/api/games") return json(200, { games: (await games.list(actor)).map(gameView) });
+  if (req.method === "GET" && url.pathname === "/api/games") return json(200, { games: await games.views(actor, await games.list(actor)) });
   // The owner's self-hosted servers: status and games; pause and restart.
   if (req.method === "GET" && url.pathname === "/api/games/servers") return json(200, await games.servers(actor));
   const serverAction = url.pathname.match(/^\/api\/games\/servers\/([a-f0-9]{32})\/(pause|restart)$/);
   if (serverAction && req.method === "POST") return json(200, serverAction[2] === "pause" ? await games.pauseServer(actor, serverAction[1]) : await games.restartServer(actor, serverAction[1]));
-  if (match && req.method === "GET" && !match[2]) return json(200, { game: gameView(await games.get(actor, match[1])) });
-  if (match && req.method === "POST" && match[3] === "resume") return json(200, launchView(await games.resume(actor, match[1])));
+  if (match && req.method === "GET" && !match[2]) return json(200, { game: await view(await games.get(actor, match[1])) });
+  if (match && req.method === "POST" && match[3] === "resume") return json(200, await launched(await games.resume(actor, match[1])));
   if (match && req.method === "POST" && match[3] === "seat") return json(200, await games.humanSeat(actor, match[1]));
   // The owner ends a game (no result), then removes it once ended.
-  if (match && req.method === "POST" && match[3] === "end") return json(200, { game: gameView(await games.endGame(actor, match[1])) });
+  if (match && req.method === "POST" && match[3] === "end") return json(200, { game: await view(await games.endGame(actor, match[1])) });
   if (match && req.method === "POST" && match[3] === "report") return json(200, await games.report(actor, match[1], body.request_id, body.note));
   // The board shows every hand, so asking only whether it can be had leaves it out.
   if (match && req.method === "GET" && match[3]?.startsWith("board")) {

@@ -273,6 +273,8 @@ pub(in crate::engine) struct StaticSummary {
     pub layer_type: bool,
     /// CR 702.103b: a permanent is bestowed, a layer-4 effect of its own.
     pub bestowed: bool,
+    /// CR 702.151b: an attached Equipment isn't a creature, likewise.
+    pub reconfigured: bool,
     pub layer_color: bool,
     pub layer_ability: bool,
     pub grant_ability: bool,

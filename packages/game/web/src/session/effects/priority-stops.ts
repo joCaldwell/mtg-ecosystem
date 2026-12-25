@@ -1,6 +1,6 @@
-import { DEFAULT_STOPS, STOP_PRESETS, migrateStops, parseMutes, parseRules, parseStops, type AbilityMute, type PassRule, type PriorityStops } from '../../decisions/priority-stops.ts';
+import { DEFAULT_STOPS, STOP_PRESETS, migrateStops, parseMutes, parseRules, parseStops, type AbilityMute, type PriorityStops, type TriggerRule } from '../../decisions/priority-stops.ts';
 
-export type { AbilityMute, PassRule, PriorityStops };
+export type { AbilityMute, PriorityStops };
 
 /** Stops and trigger rules are one account's preference in this browser
  * only: never journaled or sent to the host, and keyed by the product
@@ -47,8 +47,8 @@ export function saveStops(account: string | undefined, stops: PriorityStops, sto
 /** Trigger rules, every game's and this game's, and this game's ability
  * mutes, by game id. */
 export interface PassRules {
-  readonly every: readonly PassRule[];
-  readonly game: readonly PassRule[];
+  readonly every: readonly TriggerRule[];
+  readonly game: readonly TriggerRule[];
   readonly mutes: readonly AbilityMute[];
 }
 export const NO_RULES: PassRules = { every: [], game: [], mutes: [] };

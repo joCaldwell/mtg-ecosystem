@@ -419,6 +419,7 @@ impl CopiedValues {
             host: copy.map(Box::new),
             covered,
             component,
+            down: false,
             over,
             timestamp,
             gained,
@@ -428,11 +429,15 @@ impl CopiedValues {
 
     /// CR 702.140e, 708.2: the values `host` gives a permanent that is face
     /// down as `origin`: its own are the face-down ones, and each card merged
-    /// under it, all face up, keeps its abilities. Only the first card over
-    /// it covers it, as nothing turns a permanent in play face down, so no
-    /// merge in `host` has `covered` set.
+    /// under it face up keeps its abilities. Only the first card over it
+    /// covers it, and turning it face down again clears that, so no merge in
+    /// `host` has `covered` set.
     fn while_face_down(host: Option<&Self>, origin: FaceDown) -> Self {
         match host {
+            // A component that is face down too has no abilities.
+            Some(Self::Merged {
+                host, down: true, ..
+            }) => Self::while_face_down(host.as_deref(), origin),
             Some(Self::Merged {
                 host,
                 component,
@@ -443,6 +448,7 @@ impl CopiedValues {
                 host: Some(Box::new(Self::while_face_down(host.as_deref(), origin))),
                 covered: None,
                 component: *component,
+                down: false,
                 over: *over,
                 timestamp: *timestamp,
                 gained: vec![],
@@ -470,6 +476,7 @@ impl CopiedValues {
                 host,
                 covered,
                 component,
+                down,
                 over,
                 timestamp: at,
                 changes,
@@ -486,6 +493,7 @@ impl CopiedValues {
                     host: Some(Box::new(host)),
                     covered: *covered,
                     component: *component,
+                    down: *down,
                     over: *over,
                     timestamp: *at,
                     changes: changes.clone(),
@@ -507,6 +515,7 @@ impl CopiedValues {
                 host,
                 covered,
                 component,
+                down,
                 over,
                 timestamp,
                 changes,
@@ -521,6 +530,7 @@ impl CopiedValues {
                     host: host.map(Box::new),
                     covered,
                     component,
+                    down,
                     over,
                     timestamp,
                     changes,
@@ -567,6 +577,7 @@ impl CopiedValues {
             host,
             covered,
             component,
+            down,
             over,
             timestamp,
             gained,
@@ -588,6 +599,7 @@ impl CopiedValues {
             host: Some(Box::new(host)),
             covered: None,
             component: *component,
+            down: *down,
             over: *over,
             timestamp: *timestamp,
             gained: gained.clone(),

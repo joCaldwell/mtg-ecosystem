@@ -178,7 +178,7 @@ export function applyAction(
     from.pop();
     to.push(stepTo(next, session.frame));
     session.frame = next;
-    if (next.game) session.deck_revision = next.game.deck_revision;
+    if (next.game) ({ deck_revision: session.deck_revision, starting_life: session.starting_life } = next.game);
     return;
   }
   const before = structuredClone(session.frame);
@@ -217,9 +217,9 @@ export function applyAction(
     } catch {
       throw new ServiceError(UNREADABLE, 422);
     }
-    for (const old of [before, ...past]) old.game ??= { step: 0, deck_revision: session.deck_revision };
+    for (const old of [before, ...past]) old.game ??= { step: 0, deck_revision: session.deck_revision, starting_life: session.starting_life };
     session.past = stepsOf(before, past);
-    session.deck_revision = next!.deck_revision;
+    ({ deck_revision: session.deck_revision, starting_life: session.starting_life } = session.frame.game!);
   }
   session.past.push(stepTo(session.frame, before));
   if (session.past.length > 100) session.past.shift();

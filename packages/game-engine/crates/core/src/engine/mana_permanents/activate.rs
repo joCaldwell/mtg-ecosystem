@@ -473,7 +473,7 @@ fn validate_permanent_mana_costs(
         || o.controller != player
         || !txn.is_live(player)
         || txn
-            .check_activation_source_terms(player, source, &a.cost().terms)
+            .check_activation_source_terms(player, source, None, &a.cost().terms)
             .is_err()
         || txn.mana_uses_left(source, slot, a) == Some(0)
         || (a.window.as_ref()).is_some_and(|window| !play_window::open(txn, player, window))
@@ -1153,7 +1153,6 @@ fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
                 // CR 601.2h: the announced counters are still there to remove.
                 && payment::bind_counter_removal_terms(
                     txn,
-                    a.player,
                     a.source,
                     &a.ability.cost().terms.locked(None, None)?,
                     a.counter_count.as_ref(),
@@ -1224,13 +1223,8 @@ fn bound_mana_payment(
 ) -> Result<BoundPayment, String> {
     txn.validate_permanent_mana_costs(a.player, a.source, a.slot())?;
     let locked = a.ability.cost().terms.locked(None, None)?;
-    let terms = payment::bind_counter_removal_terms(
-        txn,
-        a.player,
-        a.source,
-        &locked,
-        a.counter_count.as_ref(),
-    )?;
+    let terms =
+        payment::bind_counter_removal_terms(txn, a.source, &locked, a.counter_count.as_ref())?;
     if let Some(cost) = a.ability.cost().terms.things() {
         if !txn.chosen_cost_payable(
             a.player,

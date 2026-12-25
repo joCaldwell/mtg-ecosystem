@@ -580,9 +580,12 @@ fn finish(txn: &mut RulesTxn, mut task: Task, choice: &Choice<'_>) -> Result<(),
     {
         txn.keep_choice(source, link, answer.clone(), choice.chooser.is_secret());
     }
-    // What each chose in secret is shown once all have chosen.
-    if choice.keep.is_none() && choice.chooser.is_secret() {
-        publish::table_events::choices_revealed(txn, &answers);
+    // What each chose in secret is shown once all have chosen; one a
+    // permanent keeps stays secret. Ballots and each "you may" are told as
+    // they are given.
+    let secretly = choice.chooser.is_secret();
+    if !(secretly && choice.keep.is_some()) && vote.is_none() && !choice.yes_or_no() {
+        publish::table_events::choices_made(txn, secretly, &answers);
     }
     let mut child = task.child(0);
     let picked: Vec<_> = (answers.iter())

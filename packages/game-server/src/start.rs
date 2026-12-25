@@ -1,6 +1,6 @@
 //! How a match starts: a deck for each player, or a board set up by hand. Every saved
 //! start (registry, lifecycle, worker bootstrap) is this one type.
-use mtg_contracts::Catalog;
+use mtg_contracts::{Catalog, format::FormatId};
 use mtg_core::{
     BOARD_PROFILE, BoardCopyOf, BoardHandle, BoardHost, BoardPermanentKind, BoardStart, CardId,
     DeckEntry, Decklist, HOSTED_DYNAMIC_PROFILE, MatchConfig, PlayerId, Prepared,
@@ -140,10 +140,13 @@ impl MatchStart {
     }
     /// A board plays any card the dynamic profile does, under its policy.
     pub fn policy_digest(&self) -> Result<String, String> {
-        mtg_core::policy_digest(match self {
-            Self::Decks { config, .. } => &config.profile,
-            Self::Board { .. } => HOSTED_DYNAMIC_PROFILE,
-        })
+        match self {
+            Self::Decks { config, .. } => mtg_core::policy_digest(&config.profile, config.format),
+            // A board names its own life and commanders: no format's row reaches it.
+            Self::Board { .. } => {
+                mtg_core::policy_digest(HOSTED_DYNAMIC_PROFILE, FormatId::of_fixed_profiles())
+            }
+        }
     }
     /// Its catalog is a projection of the shipped bulk catalog.
     pub fn is_projected(&self) -> bool {

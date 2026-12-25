@@ -753,9 +753,7 @@ fn activated_announcement(txn: &mut RulesTxn, cast: Casting) -> Result<(), Strin
     // "Remove all" leaves nothing to ask, nor does the X announced.
     let entry = txn.top()?;
     let count = match activated.cost().terms.picked_removal() {
-        Some((kind, CostN::All)) => {
-            Some(txn.counter_removal_balance(entry.controller, entry.source_id()?, kind)?)
-        }
+        Some((kind, CostN::All)) => Some(txn.counter_removal_balance(entry.source_id()?, kind)?),
         Some((_, CostN::X)) => entry.declaration.x.clone(),
         _ => None,
     };

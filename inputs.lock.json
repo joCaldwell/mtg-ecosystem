@@ -31,10 +31,10 @@
       "captured": "2026-12-08",
       "usedBy": "R7 archive writer and rules citations"
     },
-    "oracle-ast-amb15-5.jsonl": {
-      "sha256": "f81ce808ca8e09e90fb8bb1bfb68067b32f84547ff46c44cb4ce6b5414ae5e1e",
-      "bytes": 435249719,
-      "origin": "Frozen parser cut with header SHA-256 9981d2f39c94502827655a2778a6678f93d73046446416dc2519682692e4c2d3",
+    "oracle-ast-amb17-1.jsonl": {
+      "sha256": "b74488e294127da2a8b7113676f6a65813bac85635a84cfbd6b9d647df3d5214",
+      "bytes": 435223344,
+      "origin": "Frozen parser cut with header SHA-256 ad82c38aa91d9a41dd667efa975136e89c23d0c3088adfdab79f1c0dcf026ac9",
       "captured": "2026-12-25",
       "usedBy": "Registered archive admission, witnesses and cut comparisons"
     },
@@ -45,6 +45,13 @@
       "captured": "2026-11-27",
       "usedBy": "Pool B exclusion provenance and the historical Sweep 5 coverage",
       "legacyPath": "generated/rl-train/poolb/poolb-decks.sweep5.json"
+    },
+    "AllDeckFiles-20261225.tar.xz": {
+      "sha256": "7750fbb5727370c0c8d1946619f3ec34fdca773a08d5c3573a8785e5f3cc4061",
+      "bytes": 149803932,
+      "origin": "https://mtgjson.com/api/v5/AllDeckFiles.tar.xz (5.3.0+20261225)",
+      "captured": "2026-12-25",
+      "usedBy": "Bot decks without commanders (packages/game/scripts/bot-decks.py)"
     },
     "node-v26.11.1-linux-x64.tar.gz": {
       "sha256": "15fc043a51a5783f2f4b634561091658f5a7f0e3db03f997dca3a8033a33e45b",

@@ -146,6 +146,17 @@ fn a_resolved_effect_changes_the_next_spells() {
             "pass; cast 1; add_cost 0; settle",
             "zone 1=B; tap 2=n",
         ),
+        (
+            "a free price is no way around a rule against the creature a bestow card is",
+            &[
+                ALUREN,
+                record!("b5cd9c55-34ad-4e1f-92b2-527c9babc4d4"),
+                record!("57b3f7fc-1812-4134-a645-6cef48a8aa71"),
+            ],
+            "any; 0B Aluren; 0B Steel Golem; 0H Nighthowler; 1H Nighthowler; 0B Swamp*5",
+            "chk can_cast 2=y; pass; chk can_cast 3=y; to_main 1; pass 3; chk can_cast 2=n",
+            "",
+        ),
     ]);
 }
 
@@ -160,6 +171,13 @@ fn permissions_with_a_limit_a_price_or_a_consequence() {
             "any; 0G Lightning Bolt*2; 0B Maestros Ascendancy; 0B Goblin Piker*2; 0B Mountain*2",
             "chk can_cast_grant 0@2=Cast Lightning Bolt from your graveyard=0+R=Sacrifice a creature@Maestros Ascendancy; cast_grant 0@2; t p1; cancel; cast_grant 0@2; t p1; pay 5; pickc 3; settle; chk can_cast_grant 1@2=n",
             "life 1=37; zone 0=E; zone 3=G0; zone 4=B",
+        ),
+        (
+            "the spell's own X counts toward the mana value a permission allows",
+            &[PARAGON, record!("4b515bb0-f275-4400-8032-3173b799ab40")],
+            "any; 0G Walking Ballista; 0B Serra Paragon; 0B Mountain*4",
+            "cast_grant 0@1; chk x_max=1; x 1; pay 2,3; settle",
+            "zone 0=B; ctr 0:+1/+1=1",
         ),
         (
             "a land uses up the cast",

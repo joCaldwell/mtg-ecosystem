@@ -252,7 +252,15 @@ impl RulesTxn {
         &self,
         entry: &StackInstance,
     ) -> Result<bool, String> {
-        permits::valid_stack_play_permission(self, entry)
+        permits::valid_stack_play_permission(self, entry, entry.declaration.x.as_ref())
+    }
+
+    #[inline]
+    pub(super) fn permission_x_limit(
+        &self,
+        entry: &StackInstance,
+    ) -> Result<Option<Quantity>, String> {
+        permits::permission_x_limit(self, entry)
     }
 
     /// CR 716.3b: the spell is on the stack as an Adventure.

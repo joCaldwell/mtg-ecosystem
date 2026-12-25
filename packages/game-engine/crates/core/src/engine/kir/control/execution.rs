@@ -19,7 +19,7 @@ mod performable;
 mod validate;
 mod verbs;
 
-pub(super) use choose::{capped, current_pick, hidden_pick, ordered};
+pub(super) use choose::{capped, current_pick, hidden_pick, ordered, pickable};
 pub(in crate::engine) use payment::Paid;
 pub(in crate::engine::kir::control) use payment::{action_spent, spend_action};
 pub(super) use performable::offered_without_private_read;
@@ -358,7 +358,9 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             txn.nested_effect(task, &verb, block)?;
         }
         Node::Do(Verb::Attach { what, to }) => {
-            txn.nested_attach(task, *what, *to, block)?;
+            let what = what.clone();
+            let to = *to;
+            txn.nested_attach(task, &what, &to, block)?;
         }
         Node::Do(Verb::AddPhases { phases }) => {
             let phases = phases.clone();

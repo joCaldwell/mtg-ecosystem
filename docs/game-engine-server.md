@@ -4,7 +4,7 @@ Kind: Contract.
 
 ## Hosted profiles
 
-`commander-foundations-v1` uses its reviewed pool. `commander-dynamic` requires legal decks with every card executable. The profile pins the bulk manifest digest under install-root `catalog/` or `MULTIVERSE_CATALOG_DIR`. Validate the whole deck or board projection at registration. Match and worker pin that projection’s digest.
+`commander-foundations-v1` uses its reviewed pool. `dynamic` requires decks legal in the request’s format with every card executable. The profile pins the bulk manifest digest under install-root `catalog/` or `MULTIVERSE_CATALOG_DIR`. Validate the whole deck or board projection at registration. Match and worker pin that projection’s digest.
 
 Limits pause play without deciding outcomes. At table capacity all seats receive `stop`. Only the owner may use `go_on` when offered to retry with more room. Keep the game active without think time while `status.json` reports `limit_stop`.
 
@@ -14,11 +14,11 @@ Limits pause play without deciding outcomes. At table capacity all seats receive
 
 - `admit` checks two to six decks. Return each admitted deck or reject its seat. Dynamic inspections list deck issues and all card gaps. Dynamic precon `fill` replaces unplayable main-deck cards with basics in commander colours or Wastes if colourless.
 - Dynamic `check_board` returns all refusals. An empty checked list permits play. Request failures are separate. Never echo hidden cards.
-- `mtg-server playable` lists dynamic Oracle IDs with profile and catalog digest.
+- `mtg-server playable` lists every executable Oracle ID, legal in a format or not, with profile and catalog digest.
 
 ## Product native lifecycle
 
-`mtg-server lifecycle ROOT` takes one bounded strict binding line (decks or board, human seat 0). Ready gives the match catalog digest. `lifecycle-stop ROOT` advances generation and stops cleanly. `lifecycle-join ROOT` joins the owner. `lifecycle-profile PROFILE` reports executable pins and reviewed pod configuration. Only lifecycle’s own operator pause authorizes automatic recovery.
+`mtg-server lifecycle ROOT` takes one bounded strict binding line (decks with a mode per seat, or a board, whose person is seat 0) and writes one owner-only `seat-N.json` per person. Ready gives the match catalog digest. `lifecycle-stop ROOT` advances generation and stops cleanly. `lifecycle-join ROOT` joins the owner. `lifecycle-profile PROFILE` reports executable pins and reviewed pod configuration. Only lifecycle’s own operator pause authorizes automatic recovery.
 
 ## Protocol authority and private streams
 
@@ -28,6 +28,11 @@ Limits pause play without deciding outcomes. At table capacity all seats receive
 - Encode transport counters and core quantities as exact decimal strings. Stale payment advice returns 409. Search names from pinned `names.json`, never match state.
 - Private streams are revisioned per seat. Cap pages at 64 entries and polls at 20 seconds. Resume and expired cursors return latest publications by kind. Recovery retains stream entries only after the snapshot.
 - Expect `view_replaced` initially and each turn. Accept it mid-turn too. Apply `view_changed` to that seat’s previous permitted view. Verify canonical JSON SHA-256 of the result or resume. Missing `events` means unknown, including replay, resume, expired cursors and oversized payloads. An empty list means none.
+
+- The site's coordinator names the seat in every call for a person (`SeatCall`, [together.ts](../packages/game/shared/together.ts)), never the browser. The seat comes from `game_grants` alone, read again after every wait: whoever lost it gets 404, and their open poll ends. The host gets a `HostGame`: modes, decks and pins, no account, handle or title. It checks that a bearer belongs to the seat named, and passes on no worker output of a shared game.
+- Every person has their own 30-minute clock. Whoever's runs out, leaves or is removed ends the game for all, without a result. A clock stands still while the host is away.
+- In a game with two or more people no idle stop is skipped, whatever the browser sends: skipping would tell that a seat can do nothing. Losing floating mana always asks. A game with one person follows the browser's settings.
+- Someone is online while their browser asked for something, such as its next event poll, under 30 seconds ago. Held polls have their own room on the relay.
 
 ## Automated seats
 

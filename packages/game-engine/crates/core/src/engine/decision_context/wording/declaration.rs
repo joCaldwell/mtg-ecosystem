@@ -1,13 +1,14 @@
 //! Combat prompts, attacker/blocker requirements, and declaration refusal reasons (CR 508.1c-d, 509.1b-c).
 
-use super::{Prompt, nouns::number, replacement};
+use super::{PROMPT_LIMIT, Prompt, nouns::number, replacement};
 use crate::engine::decision_context::{object_candidate_text, player_name};
 use crate::engine::{
     Answer, Broken, Candidate, CandidateLabel, Decision, DecisionContext, ObjectHandle, PlayerId,
-    Reason, RulesTxn, Shape, SlotLabel, Viewer,
+    PlayerTargetEntity, Reason, RulesTxn, Shape, SlotLabel, Viewer,
     combat::{Asked, BoundPlayer, RuleSource},
 };
 use mtg_contracts::kir::{CombatAct, CombatOther, CombatRule, CombatSays, Declaration};
+use mtg_view::TokenOf;
 use mtg_view::{Closing, Declare, DeclareRow, Requirement, Unmet};
 use std::borrow::Cow;
 
@@ -41,19 +42,41 @@ pub(super) fn describe_combat(
             empty = Some("No blocks");
             ("Blocks", "Choose creatures to block with".into())
         }
-        AttackDestination => {
+        AttackDestination { token, previous } => {
             verb = Some("Attack");
             let frame = &txn.state.rules.frame;
             name = replacement::mover(txn, viewer, frame).or(name);
-            let entrant = replacement::entering(txn, viewer, frame);
+            let entrant = replacement::entering(txn, viewer, frame)
+                .or_else(|| replacement::entering_token(frame).map(str::to_owned));
             let moved = replacement::holder(frame)
                 .is_some_and(|id| txn.state.rules.objects.contains_key(&id.card));
             let unnamed = if moved { "the creature" } else { "the token" };
             let entrant = entrant.as_deref().unwrap_or(unnamed);
-            (
-                "Entering attacker",
-                format!("Choose what {entrant} attacks"),
-            )
+            let mut details = vec![];
+            let mut prompt = format!("Choose what {entrant} attacks");
+            if let Some(TokenOf { number, of }) = token {
+                let short = entrant.strip_suffix(" Token").unwrap_or(entrant);
+                prompt = format!("Choose what {short} ({number} of {of}) attacks");
+                // The bar holds no long name, but which one asks always shows.
+                if prompt.chars().count() > PROMPT_LIMIT {
+                    prompt = format!("Choose what token {number} of {of} attacks");
+                    details.push(entrant.to_owned());
+                }
+            }
+            if !previous.is_empty() {
+                let named = |defender: &PlayerTargetEntity| match defender {
+                    PlayerTargetEntity::Player { player } => player_name(*player),
+                    PlayerTargetEntity::Object { object } => {
+                        object_candidate_text(txn, viewer, object, false)
+                    }
+                };
+                let previous: Vec<_> = previous.iter().map(named).collect();
+                details.push(format!("Already attacking: {}", previous.join(", ")));
+            }
+            if !details.is_empty() {
+                ctx.detail = Some(details.join(". "));
+            }
+            ("Entering attacker", prompt)
         }
         CombatDamage { source, .. } => {
             commit = Some("Assign");

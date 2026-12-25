@@ -23,6 +23,8 @@ import { extname, join, resolve, sep } from "node:path";
 import { brotliCompressSync, constants as zlib, gzipSync } from "node:zlib";
 import type { Database } from "./sqlite.ts";
 import { type Actor, PermissionError, requireAdmin, requireDeckOwner } from "./actor.ts";
+import { handleLobby, lobbyPort } from "./lobbies.ts";
+import { LOBBY_ROUTES, routePattern, type TogetherRoute } from "./together.ts";
 import { commentInbox, deckComments, deleteComment, markCommentsSeen, postComment, setCommentsOff } from "./comments.ts";
 import { readRequestBody } from "./http-body.ts";
 import { databaseGate } from "./auth-database.ts";
@@ -68,8 +70,10 @@ import {
   requireViewableDeck,
   renameTag,
   setDeckCategory,
+  setDeckCover,
   setDeckParent,
   updateSlot,
+  requireFormat,
 } from "./deck/service.ts";
 import { getProfile, getDocumentEdit, listDocumentEdits, ruleDocumentEdit, setProfile } from "./documents.ts";
 import { MCP_PATH, createAgentEndpoint } from "./mcp/http.ts";
@@ -174,7 +178,7 @@ const GAME_NATIVE = /^\/api\/games\/[a-f0-9]{32}\/native\//;
 /** What a suspended account may still write (§19.6): leave, cut off its
  * agents and servers, block people, leave a playgroup, mark mentions and
  * comments read, delete comments, report focus, make a deck private and turn its comments off. */
-const SUSPENDED_WRITES = /^(?:DELETE \/api\/(?:account|account\/oauth|settings\/tokens\/\d+|servers\/[a-f0-9]{32}|blocks\/[a-z0-9_-]+)|POST \/api\/(?:blocks|playgroups\/\d+\/leave|playgroups\/mentions\/seen|comments\/seen)|DELETE \/api\/comments\/\d+|(?:PUT|POST) \/api\/focus)$/;
+const SUSPENDED_WRITES = /^(?:DELETE \/api\/(?:account|account\/oauth|settings\/tokens\/\d+|servers\/[a-f0-9]{32}|blocks\/[a-z0-9_-]+)|POST \/api\/(?:blocks|playgroups\/\d+\/leave|(?:lobbies|games)\/[a-f0-9]{32}\/leave|playgroups\/mentions\/seen|comments\/seen)|DELETE \/api\/comments\/\d+|(?:PUT|POST) \/api\/focus)$/;
 function stillWritable(method: string, path: string, body: Record<string, unknown>): boolean {
   if (SUSPENDED_WRITES.test(`${method} ${path}`)) return true;
   if (method === "PATCH" && /^\/api\/public\/decks\/[0-9A-Za-z]+\/comments$/.test(path)) return body.off === true;
@@ -212,7 +216,6 @@ function compressed(req: IncomingMessage, body: string, preferBrotli: boolean): 
 }
 
 export function createApp(db: Database, opts: AppOptions = {}) {
-  const application = opts.application?.(applicationPorts(db));
   const mode = opts.mode ?? getMode();
   const auth = mode === "hosted" ? opts.auth ?? (process.env.BETTER_AUTH_SECRET ? createHostedAuth(db) : undefined) : undefined;
   const rateLimit = createRateLimiter();
@@ -231,6 +234,9 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   const notify = (userId: number, change: Change) => {
     for (const res of listeners.get(userId) ?? []) res.write(`data: ${JSON.stringify(change)}\n\n`);
   };
+  const lobbyPresence = new Map<string, number>();
+  const lobbyChanged = (user: number) => notify(user, { kind: "lobbies", resources: ["lobbies"] });
+  const application = opts.application?.({ ...applicationPorts(db), lobbies: lobbyPort(db, lobbyChanged) });
   const notifyAll = (change: Change) => { for (const id of listeners.keys()) notify(id, change); };
   const agents = createAgentEndpoint(db, { mode, version: APP_VERSION, onChange: notify, verifyOAuth: auth?.verifyAccessToken, rateLimit, withDatabase: work => withDatabase(work) });
 
@@ -246,7 +252,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     route("PATCH", /^\/api\/account\/handle$/, (actor,_p,body) => chooseHandle(db,actor,String(body.handle ?? "")));
     // Profile art must be a printing the lookup below offered; saving reads only its cache.
     route("PATCH", /^\/api\/account\/profile$/, (actor,_p,body) => updateProfile(db,actor,body,id => artPrintings.cached(actor.user_id, id)));
-    route("GET", /^\/api\/account\/export$/, actor => exportAccount(db,actor));
+    route("GET", /^\/api\/account\/export$/, actor => exportAccount(db,actor,application?.tables?.game));
     route("DELETE", /^\/api\/account$/, (actor,_p,body) => {
       deleteAccount(db,actor,String(body.handle ?? ""));
       for (const stream of listeners.get(actor.user_id) ?? []) stream.end();
@@ -308,6 +314,15 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   });
   route("DELETE", /^\/api\/playgroups\/posts\/(\d+)$/, (actor, [id]) => (tell(deletePost(db, actor, num(id)).members), { ok: true }));
   route("POST", /^\/api\/playgroups\/mentions\/seen$/, (actor, _p, body) => markMentionsSeen(db, actor, body));
+  // ---------- playing with friends (contract §18.9); UI only, no MCP tool ----------
+  for (const [name, { method, path }] of Object.entries(LOBBY_ROUTES) as [keyof typeof LOBBY_ROUTES, TogetherRoute][]) {
+    const handler: PublicHandler = (actor, [id], body, _url, req) => handleLobby(db, name, actor, id, body, {
+      tables: application?.tables, seen: lobbyPresence, notify: lobbyChanged,
+      guessed: () => { if (mode === "hosted") rateLimit("claim", clientIp(req)); },
+    });
+    if (name === "preview") publicRoute(routePattern(path), handler);
+    else route(method, routePattern(path), handler);
+  }
   // ---------- deck comments and suggestions (contract §19.1, §19.3); UI only, no MCP tool ----------
   // Told: the deck's owner and people mentioned (their Inbox), and fellow members whose feed shows it.
   const told = (inboxes: number[], feeds: number[]) => {
@@ -343,7 +358,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   route("GET", /^\/api\/decks$/, (actor) => listDecks(db, actor));
   route("POST", /^\/api\/decks$/, (actor, _p, body) => withTransaction(db, () => {
     spend(actor, "deck");
-    const id = createDeck(db, actor, String(body.name ?? ""), { category: body.category });
+    const id = createDeck(db, actor, String(body.name ?? ""), { category: body.category, format: body.format });
     if (body.category !== undefined) setDeckCategory(db, actor, id, body.category);
     // A deck started from its commander: one act, so a failed add leaves no deck.
     if (body.commander != null) applyChanges(db, actor, id, [{ action: "add", oracle_id: String(body.commander), role: "commander" }], { kind: "edit" });
@@ -353,6 +368,8 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   route("PATCH", /^\/api\/decks\/(\d+)$/, (actor, [id], body) => withTransaction(db, () => {
     if (body.name !== undefined) renameDeck(db, actor, num(id), String(body.name));
     if (body.category !== undefined) setDeckCategory(db, actor, num(id), body.category);
+    if (body.cover_oracle_id !== undefined) setDeckCover(db, actor, num(id), body.cover_oracle_id === null ? null : String(body.cover_oracle_id));
+    if (body.format !== undefined) applyChanges(db, actor, num(id), [], { kind: "edit", format: requireFormat(String(body.format)) });
     if (body.parent_id !== undefined)
       setDeckParent(db, actor, num(id), body.parent_id == null ? null : num(body.parent_id));
     return { state: state(actor, num(id)) };
@@ -388,7 +405,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   publicRoute(/^\/api\/public\/decks$/, (viewer, _p, _b, url) => {
     const q = url.searchParams, int = (key: string, min = 0) => q.get(key) ? num(q.get(key), key, min) : undefined;
     return listPublicDecks(db, viewer, {
-      q: q.get("q") ?? undefined, colors: q.get("colors") ?? undefined, commander: q.get("commander") ?? undefined,
+      q: q.get("q") ?? undefined, colors: q.get("colors") ?? undefined, commander: q.get("commander") ?? undefined, format: q.get("format") ?? undefined,
       name: q.get("name") ?? undefined, creator: q.get("creator") ?? undefined,
       include: q.getAll("include"), exclude: q.getAll("exclude"), complete: q.get("complete") === "true",
       sort: (q.get("sort") ?? undefined) as PublicDeckSort | undefined,
@@ -682,7 +699,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     }),
   );
   route("POST", /^\/api\/decks\/import\/preview$/, (actor, _ids, body) =>
-    previewImport(db, actor, null, String(body.text ?? ""), readImportChoices(body.choices)),
+    previewImport(db, actor, null, String(body.text ?? ""), readImportChoices(body.choices), body.format),
   );
   route("POST", /^\/api\/decks\/(\d+)\/import\/preview$/, (actor, [id], body) =>
     previewImport(db, actor, num(id), String(body.text ?? ""), readImportChoices(body.choices)),
@@ -966,7 +983,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         if (mode === "hosted") {
           // A live game's moves and reads are many and cheap, like table writes.
           rateLimit(GAME_NATIVE.test(url.pathname) ? "game" : "ui", String(actor.user_id));
-          if (!["GET", "HEAD"].includes(req.method ?? "")) await withDatabase(() => requireWritable(db, actor));
+          if (!["GET", "HEAD"].includes(req.method ?? "") && !stillWritable(req.method ?? "", url.pathname, {})) await withDatabase(() => requireWritable(db, actor));
           if (!["GET", "HEAD"].includes(req.method ?? "") && req.headers.origin !== publicOrigin()) return json(403, { error: "Origin is required" });
         }
         res.setHeader("Cache-Control", "no-store");
@@ -1073,7 +1090,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         // Showing or hiding UI controls changes no data any view displays, so it
         // must not make every open view refetch (a price-source change still does).
         const preferenceOnly = url.pathname === "/api/preferences/sleeves" || url.pathname === "/api/preferences/table" || url.pathname === "/api/preferences/folders" || url.pathname === "/api/settings" && Object.keys(body).length > 0 && Object.keys(body).every(k => k === "sidebar_collapsed");
-        if (r.mutates && !outcome?.command.replayed && url.pathname !== "/api/account" && !quiet.has(url.pathname)) notify(actor!.user_id, {
+        if (r.mutates && !outcome?.command.replayed && url.pathname !== "/api/account" && !url.pathname.startsWith("/api/lobbies/") && !quiet.has(url.pathname)) notify(actor!.user_id, {
           kind: url.pathname.split("/")[2] ?? "change",
           resources: preferenceOnly ? ["preferences"] : outcome?.command.resources ?? commandResources(operation),
           global_resources: outcome?.command.global_resources,

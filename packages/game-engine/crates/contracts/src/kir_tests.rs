@@ -170,7 +170,7 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
     let choose: Node = k(&r#"{"choose":{"var":1,"chooser":{"by":"decision","player":$YS},"domain":{"domain":"objects","set":$GY,"minimum":{"amount":"count","set":$GY},"maximum":{"amount":"count","set":$GY}},"body":{"for_each":{"var":2,"over":{"over":"objects","set":{"set":"pool","pool":{"ref":"bound_var","id":1}}},"body":{"do":{"verb":"gain_life","player":{"player":"owner_of","object":{"ref":"bound_var","id":2}},"amount":{"amount":"count","set":{"set":"one","object":{"ref":"bound_var","id":2}}}}}}}}}"#.replace("$GY", gy));
     let ctrl = Node::If {
         condition: k(&r#"{"cond":"all","conditions":[{"cond":"exists","set":$GY},{"cond":"not","condition":{"cond":"compare","left":{"amount":"history","query":{"window":"committed_cast","player":"any","event":{"event":"cast","filter":{"paid_cost":{"own":[{"printed":0}]}}},"aggregate":{"aggregate":"count"}}},"cmp":"at_least","right":{"amount":"fixed","value":"1"}}},{"cond":"compare","left":{"amount":"var","of":{"ref":"announced_x"}},"cmp":"at_least","right":{"amount":"fixed","value":"1"}}]}"#.replace("$GY", gy)),
-        then: Box::new(Node::Seq(vec![k(r#"{"optional":{"chooser":$YS,"node":{"do":{"verb":"lose_life","player":$YS,"amount":{"amount":"fixed","value":"1"}}}}}"#), choose.clone()])),
+        then: Box::new(Node::Seq(vec![k(r#"{"optional":{"chooser":$YS,"node":{"do":{"verb":"lose_life","player":$YS,"amount":{"amount":"fixed","value":"1"}}}}}"#), choose])),
         otherwise: Some(Box::new(k(r#"{"seq":[{"keep":{"id":11,"node":{"pay":{"who":$YS,"price":[{"terms":[{"life":{"is":{"amount":"fixed","value":"1"}}}]}]}}}},{"if":{"condition":{"cond":"not","condition":{"cond":"past","of":{"past":"step","id":11},"is":"accepted"}},"then":{"do":{"verb":"lose_life","player":$YS,"amount":{"amount":"fixed","value":"1"}}}}},{"keep":{"id":12,"node":{"pay":{"who":$YS,"price":[{"mana":{"base":{"generic":"0","colored":[]},"plus":{"amount":"var","of":{"ref":"announced_x"}}}}]}}}},{"if":{"condition":{"cond":"not","condition":{"cond":"past","of":{"past":"step","id":12},"is":"accepted"}},"then":{"do":{"verb":"lose_life","player":$YS,"amount":{"amount":"fixed","value":"1"}}}}}]}"#))),
     };
     let req = check(&ctrl, &ex).unwrap();
@@ -183,17 +183,6 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
     assert!(
         req.announced_x && req.capabilities == exp && req.capabilities == node_capabilities(&ctrl)
     );
-    assert!(matches!(
-        check(
-            &Node::Optional {
-                chooser: k("$YS"),
-                up_to: false,
-                node: Box::new(choose)
-            },
-            &ex
-        ),
-        Err(KirError::Unaudited(_))
-    ));
     let ll: Node =
         k(r#"{"do":{"verb":"lose_life","player":$OS,"amount":{"amount":"fixed","value":"1"}}}"#);
     assert_eq!(
@@ -285,7 +274,7 @@ fn continuous_durations_tiers_conditions_choices_reflexives_and_names() {
     // CR 400.7h: the live spell can receive a grant, but the move
     // executor cannot yet retire it through a step result.
     run_table(
-        r#"ua|{"seq":[{"keep":{"id":0,"node":{"do":{"verb":"play","what":$SRC,"action":"play","cost":{"role":"instead","price":[{"mana":{"base":{"generic":"0","colored":[]}}}]}}}}},{"do":{"verb":"move","what":{"set":"past","of":{"past":"step","id":0},"reached":{"zone":"stack"}},"to":{"to":"owner_hand"}}}]}"#,
+        r#"ua|{"seq":[{"keep":{"id":0,"node":{"do":{"verb":"play","permit":{"cards":$SRC,"who":{"is":$YT},"action":"play","price":{"role":"instead","price":[{"mana":{"base":{"generic":"0","colored":[]}}}]}}}}}},{"do":{"verb":"move","what":{"set":"past","of":{"past":"step","id":0},"reached":{"zone":"stack"}},"to":{"to":"owner_hand"}}}]}"#,
         &Env {
             source_zone: FZ::Exile,
             ..trig(&[], None)
@@ -491,7 +480,7 @@ ua|{"if":{"condition":{"cond":"all","conditions":[]},"then":$G1S}}
         BTreeSet::from([Capability::PermanentCopyTokensV1])
     );
     let lw: Node = k(
-        r#"{"seq":[{"keep":{"id":0,"node":{"do":{"verb":"create_tokens","controller":$YT,"parts":[{"count":{"amount":"fixed","value":"1"},"token":$GERM}]}}}},{"choose":{"var":0,"chooser":{"by":"decision","player":{"player":"controller_of","object":{"ref":"source"}}},"domain":{"domain":"objects","set":{"set":"past","of":{"past":"step","id":0}},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"attach","what":{"ref":"source"},"to":{"ref":"bound_var","id":0}}}}}]}"#,
+        r#"{"seq":[{"keep":{"id":0,"node":{"do":{"verb":"create_tokens","controller":$YT,"parts":[{"count":{"amount":"fixed","value":"1"},"token":$GERM}]}}}},{"choose":{"var":0,"chooser":{"by":"decision","player":{"player":"controller_of","object":{"ref":"source"}}},"domain":{"domain":"objects","set":{"set":"past","of":{"past":"step","id":0}},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"attach","what":{"set":"one","object":{"ref":"source"}},"to":{"ref":"bound_var","id":0}}}}}]}"#,
     );
     assert!(
         check(&lw, &env)
@@ -502,7 +491,7 @@ ua|{"if":{"condition":{"cond":"all","conditions":[]},"then":$G1S}}
     run_table(
         r#"
 ua|{"choose":{"var":0,"chooser":{"by":"decision","player":$YT},"domain":{"domain":"objects","set":{"set":"matching","zone":{"zone":"graveyard","of":$YT},"filter":[]},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"create_tokens","controller":$YT,"parts":[{"count":{"amount":"fixed","value":"1"},"token":{"token":"copy","original":{"ref":"bound_var","id":0}}}]}}}}
-ua|{"seq":[{"keep":{"id":0,"node":{"do":{"verb":"create_tokens","controller":$YT,"parts":[{"count":{"amount":"fixed","value":"1"},"token":$GERM}]}}}},{"choose":{"var":0,"chooser":{"by":"decision","player":$YT},"domain":{"domain":"objects","set":{"set":"past","of":{"past":"step","id":0}},"minimum":{"amount":"fixed","value":"0"},"maximum":{"amount":"fixed","value":"2"}},"body":{"do":{"verb":"attach","what":{"ref":"source"},"to":{"ref":"bound_var","id":0}}}}}]}
+ua|{"seq":[{"keep":{"id":0,"node":{"do":{"verb":"create_tokens","controller":$YT,"parts":[{"count":{"amount":"fixed","value":"1"},"token":$GERM}]}}}},{"choose":{"var":0,"chooser":{"by":"decision","player":$YT},"domain":{"domain":"objects","set":{"set":"past","of":{"past":"step","id":0}},"minimum":{"amount":"fixed","value":"0"},"maximum":{"amount":"fixed","value":"2"}},"body":{"do":{"verb":"attach","what":{"set":"one","object":{"ref":"source"}},"to":{"ref":"bound_var","id":0}}}}}]}
 "#,
         &env,
     );

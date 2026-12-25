@@ -16,6 +16,9 @@ fn mandatory_choice_loses_every_candidate() {
         &mut g,
         "play 0 t=3 pay=6..=8; play 1 t=4 pay=9..=11; cast 2; pay 12; choice; chk has_offer=3; recover",
     );
+    let seat = g.req().player.0;
+    let asked = g.observe_seat(seat).decision_context.unwrap().prompt;
+    assert_eq!(asked, "Choose your Ring-bearer");
     let v = g.observe_seat(2).view;
     assert_eq!(v.emblems[0].name.as_deref(), Some("The Ring"));
     assert_eq!(v.players[0].temptations, 0.into());

@@ -3,6 +3,7 @@
 // and one Apply that sends every decision at once. Nothing changes before
 // Apply, and one Undo takes the whole review back.
 
+import { formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, type Proposal, type ProposalItem } from "../../../api/client.ts";
 import { errorWords } from "../../../api/transport.ts";
@@ -47,7 +48,7 @@ export function ChangeReview({ heading = "h1", embedded = false }: { heading?: "
   const copies = (oracleId: string) => state.cards.filter((c) => c.oracle_id === oracleId && !c.maybe).reduce((n, c) => n + c.quantity, 0);
   const before = state.computed.card_count;
   const count = tally(changes, verdicts, before, copies);
-  const note = countNote(before, count.after);
+  const note = countNote(formatOf(state.deck.format), before, count.after);
   const H = heading;
 
   const decide = (keys: string[], verdict: Verdict | null) => setVerdicts((old) => {

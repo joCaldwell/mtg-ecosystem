@@ -1,7 +1,7 @@
 // Release witness for docs/self-hosted-server.md: the unpacked download
 // connects to a hosted-mode site on localhost with an account, a game starts on
 // it from the site's New game flow with a real deck (lib/real-deck.ts) in all
-// four seats, and the table opens through the relay (client config,
+// four seats, then a Pioneer game of two over the API, and each table opens through the relay (client config,
 // seat grant), names the opening hand from the cards it was
 // sent, and the server accepts one human command (Keep). The hello's payload digest must match the download's build.json.
 // Disposable data only.
@@ -21,8 +21,9 @@ import { chromium, type Response } from "@playwright/test";
 import type { Observation, PrintedCard, SeatBootstrap } from "@multiverse/game-server-sdk";
 import { gameApplication } from "../server/index.ts";
 import { freePort, isLazyLiveGameSplit, repository } from "./lib/product-session-fixture.ts";
+import { DEFAULT_FORMAT, formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import { ORACLE_SOURCE, INSTALL_ENV, installedBuild, realDeck } from "./lib/real-deck.ts";
-import type { GameIdentity, GameRecord } from "../shared/contracts.ts";
+import type { GameIdentity, StoredGame } from "../shared/contracts.ts";
 import { schemaSha256, trackedSchema } from "../../game-server/sdk/scripts/protocol-schema.mjs";
 
 const started = Date.now();
@@ -106,7 +107,8 @@ const bundled = cached ? Promise.resolve() : new Promise<void>((done, fail) => {
 });
 const browserLaunch = chromium.launch();
 const profileRead = promisify(execFile)(native, ["lifecycle-profile", download.identity.profile], { encoding: "utf8", maxBuffer: 64 << 20, env: INSTALL_ENV });
-const deckRead = realDeck(native);
+const PIONEER = formatOf("pioneer");
+const deckRead = Promise.all([DEFAULT_FORMAT, PIONEER].map(format => realDeck(native, format)));
 // Awaited below; these keep an early failure from ending the run unhandled.
 for (const job of [bundled, browserLaunch, profileRead, deckRead]) job.catch(() => {});
 
@@ -169,12 +171,16 @@ try {
   const profile = JSON.parse((await profileRead).stdout);
   const identity: GameIdentity = { profile: profile.profile, catalog_sha256: profile.catalog_sha256, engine_build_id: profile.engine_build_id, server_build_id: profile.server_build_id };
   check(sameIdentity(download.identity, identity), "download_identity");
-  const selected = await deckRead;
-  const names = new Map(selected.records.map(c => [c.oracle_id, c.name]));
-  ingestCards(db, selected.records as Parameters<typeof ingestCards>[1]);
+  const [selected, duel] = await deckRead as [Awaited<ReturnType<typeof realDeck>>, Awaited<ReturnType<typeof realDeck>>];
+  const names = new Map([...selected.records, ...duel.records].map(c => [c.oracle_id, c.name]));
+  ingestCards(db, [...new Map([...selected.records, ...duel.records].map(c => [c.oracle_id, c])).values()] as Parameters<typeof ingestCards>[1]);
   const actor = { user_id: owner.user_id, via: "ui" as const, label: "ui" };
-  const deck = createDeck(db, actor, "Self-hosted witness");
-  applyChanges(db, actor, deck, selected.cards.map(c => ({ action: "add", oracle_id: c.oracle_id, quantity: c.count, role: c.oracle_id === selected.commander ? "commander" : "card" })), { kind: "import" });
+  const saveDeck = (name: string, format: string, { cards, commander }: typeof selected) => {
+    const deck = createDeck(db, actor, name, { format });
+    applyChanges(db, actor, deck, cards.map(c => ({ action: "add", oracle_id: c.oracle_id, quantity: c.count, role: c.oracle_id === commander ? "commander" : "card" })), { kind: "import" });
+    return deck;
+  };
+  const deck = saveDeck("Self-hosted witness", DEFAULT_FORMAT.id, selected), duelDeck = saveDeck("Pioneer witness", PIONEER.id, duel);
 
   // The server connects to the owner's account with its printed code.
   const code = await until(() => output.map(l => /enter ([A-Z]{4}-[A-Z]{4})$/.exec(l)?.[1]).find(Boolean), "pairing code");
@@ -262,7 +268,8 @@ try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, serviceWorkers: "block", reducedMotion: "reduce" });
   await context.addCookies([{ name: "better-auth.session_token", value: cookie, url: site, httpOnly: true, sameSite: "Lax" }]);
   context.on("page", page => page.on("pageerror", error => { pageErrors++; console.error(`page error: ${error.message}`); }));
-  context.on("response", response => void inspect(response).catch(error => faults.push(error instanceof Error && error.message.startsWith("audit failed: ") ? error.message.slice(14) : `observer: ${error}`)));
+  // Leaving a table cuts off its open reads, whose bodies are then gone.
+  context.on("response", response => void inspect(response).catch(error => String(error).includes("No data found for resource") || faults.push(error instanceof Error && error.message.startsWith("audit failed: ") ? error.message.slice(14) : `observer: ${error}`)));
   const page = await context.newPage();
 
   // New game: the picker offers the connected server; automatic admission enables Start game.
@@ -276,35 +283,51 @@ try {
   await start.click();
   await page.waitForURL(/\/play\/games\/[a-f0-9]{32}/, { timeout: 150_000 });
   const game = /\/play\/games\/([a-f0-9]{32})/.exec(page.url())![1]!;
-  const record = () => (db.prepare("SELECT record_json FROM game_launches WHERE id=? AND user_id=?").all(game, owner.user_id) as { record_json: string }[])
-    .map(row => JSON.parse(row.record_json) as GameRecord)[0];
-  const active = await until(() => record()?.state === "active" && record(), "game active", 150_000);
-  check(active.server === box.id && sameIdentity(active.identity, identity), "game_on_picked_server");
-  step(`game ${game} active on ${box.name}, started from New game`);
+  const record = (id: string) => (db.prepare("SELECT record_json FROM game_launches WHERE id=? AND user_id=?").all(id, owner.user_id) as { record_json: string }[])
+    .map(row => JSON.parse(row.record_json) as StoredGame)[0];
 
-  // The table loads its grant, client config, artifact and opening
-  // observation through the relay and names the opening hand.
-  await until(() => seen.grants.length > 0 && seen.clientConfig > 0 && seen.cards > 0 && seen.observation?.decision?.reason.reason === "opening_hand", "opening table over the relay", 150_000);
-  check(seen.lazy && seen.grants.every(g => g.match_id === game), "table_seat");
-  const opening = seen.observation!.view.objects.filter(o => o.owner === 0 && (o.zone.zone === "hand" || o.zone.zone === "command"));
-  check(opening.some(o => o.zone.zone === "hand") && opening.some(o => o.zone.zone === "command"), "opening_hand_and_commander");
-  const faces = opening.map(o => names.get(o.oracle_id)?.split(" // ")[0]);
-  check(faces.every(Boolean), "frozen_card_name");
-  await until(async () => (await Promise.all(faces.map(async face => await page.locator(`[aria-label*=${JSON.stringify(face)}]`).count() > 0 || await page.getByText(face!).count() > 0))).every(Boolean), "opening hand named", 20_000);
-  step(`table open over the relay: ${faces.length} opening cards named from the artifact (deck from "${selected.precon}")`);
+  // The table loads its grant, client config, artifact and opening observation
+  // through the relay, names the opening hand and sends one command: Keep.
+  const openTable = async (id: string, format: typeof PIONEER, players: number, source: string) => {
+    const active = await until(() => record(id)?.state === "active" && record(id), "game active", 150_000);
+    check(active.server === box.id && active.format === format.id && sameIdentity(active.identity, identity), "game_on_picked_server");
+    step(`${format.name} game ${id} active on ${box.name}`);
+    await until(() => seen.grants.length > 0 && seen.clientConfig > 0 && seen.cards > 0 && seen.observation?.decision?.reason.reason === "opening_hand", "opening table over the relay", 150_000);
+    check(seen.lazy && seen.grants.every(g => g.match_id === id), "table_seat");
+    const { view } = seen.observation!;
+    check(view.players.length === players && view.players.every(player => Number(player.life) === format.life), "players_and_life");
+    const opening = view.objects.filter(o => o.owner === 0 && (o.zone.zone === "hand" || o.zone.zone === "command"));
+    check(opening.filter(o => o.zone.zone === "hand").length === 7 && opening.some(o => o.zone.zone === "command") === !!format.commanders, "opening_hand_and_commander");
+    const faces = opening.map(o => names.get(o.oracle_id)?.split(" // ")[0]);
+    check(faces.every(Boolean), "frozen_card_name");
+    await until(async () => (await Promise.all(faces.map(async face => await page.locator(`[aria-label*=${JSON.stringify(face)}]`).count() > 0 || await page.getByText(face!).count() > 0))).every(Boolean), "opening hand named", 20_000);
+    step(`table open over the relay: ${faces.length} opening cards named from the artifact (deck from "${source}")`);
+    const accepted = seen.accepted;
+    await page.getByRole("button", { name: /^Keep/ }).first().click();
+    await until(() => seen.accepted > accepted, "Keep accepted", 60_000);
+    check(seen.submitted === seen.accepted && pageErrors === 0 && faults.length === 0, "table_healthy");
+    await page.screenshot({ path: join(out, `table-${format.id}.png`) });
+    step("Keep accepted by the server");
+  };
+  await openTable(game, DEFAULT_FORMAT, 4, selected.precon);
 
-  // One human command: Keep.
-  await page.getByRole("button", { name: /^Keep/ }).first().click();
-  await until(() => seen.accepted > 0, "Keep accepted", 60_000);
-  check(seen.submitted === seen.accepted && pageErrors === 0 && faults.length === 0, "table_healthy");
-  await page.screenshot({ path: join(out, "table.png") });
-  step("Keep accepted by the server");
+  // The Play page starts no Pioneer games yet, so this one comes from the API.
+  await page.goto(`${site}/`);
+  await api(`/api/games/${game}/end`, {});
+  Object.assign(seen, { grants: [], clientConfig: 0, cards: 0, observation: null });
+  const { revision } = db.prepare("SELECT revision FROM decks WHERE id=?").get(duelDeck) as { revision: number };
+  const seat = { deck_id: duelDeck, expected_revision: revision };
+  const launched = await api("/api/games", { format: PIONEER.id, seats: [seat, seat], request_id: randomUUID(), server_id: box.id }) as { admission: unknown; game?: { id: string } };
+  if (!launched.game) throw new Error(`Pioneer game refused: ${JSON.stringify(launched.admission)}`);
+  const second = launched.game.id;
+  await page.goto(`${site}/play/games/${second}`);
+  await openTable(second, PIONEER, 2, duel.precon);
 
   Object.assign(summary, { site_mode: "hosted", server: packaged, download: { build: download.build, release: download.release, payload_sha256: download.payload_sha256 },
     hello_payload_sha256: hellos[0]!.payload_sha256, native, oracle_source: ORACLE_SOURCE, identity, protocol_schema_sha256: PROTOCOL,
     web_manifest_sha256: fileHash(join(dist, ".vite/manifest.json")), sdk_build_sha256: fileHash(sdkBuild), site_bundle: cached ? "cached" : "built",
     checker_sources: ["self-hosted-witness.ts", "lib/product-session-fixture.ts", "lib/real-deck.ts"].map(path => ({ path, sha256: fileHash(fileURLToPath(new URL(path, import.meta.url))) })),
-    game, grants: seen.grants.length, human_commands: seen.accepted, native_status_counts: seen.statuses, elapsed_ms: Date.now() - started, steps });
+    games: [game, second], grants: seen.grants.length, human_commands: seen.accepted, native_status_counts: seen.statuses, elapsed_ms: Date.now() - started, steps });
   writeFileSync(join(out, "witness.json"), JSON.stringify(summary, null, 2) + "\n");
 } catch (error) {
   console.error(output.join("\n"));

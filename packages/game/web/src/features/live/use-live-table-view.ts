@@ -1,3 +1,6 @@
+import { voteLines } from '../../presentation/live-log-panel.ts';
+import type { Vote } from '../../presentation/reveal-feed.ts';
+import { seatName as tableName } from '../../presentation/seat-names.ts';
 import { useMemo, useState } from 'react';
 import type { PlayCard, PlayPile, PlayReveal, PlayTableModel } from '@multiverse/game-ui';
 import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
@@ -8,7 +11,7 @@ import { seatForecasts, walkerForecast, type CombatForecast } from '../../presen
 import { heldSeat } from '../../presentation/live-beats.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import { decisionImage, type PrintedSource, type View } from '../../presentation/live-printings.ts';
-import { declareStep, mapCards, undeclared, withAway, withCosts, withCurrent, withCuts, withFights, withFront, withMove, withPairs, withReasons, withSlotMarks, withTapped, withUncrossed, type Declaration, type Move } from './live-table-model.ts';
+import { declareStep, mapCards, undeclared, withAway, withCosts, withCurrent, withCuts, withFights, withFront, withGivenUp, withMove, withPairs, withReasons, withSlotMarks, withTapped, withUncrossed, type Declaration, type Move } from './live-table-model.ts';
 import type { LivePayment } from './use-live-payment.ts';
 
 export interface LiveTableViewInput {
@@ -50,7 +53,7 @@ export interface LiveTableViewInput {
   readonly coin?: QueuedCoin | undefined;
   readonly coinSources?: ReadonlyMap<string, PrintedSource> | undefined;
   readonly onCoinDone?: ((id: number) => void) | undefined;
-  readonly reveal?: (Omit<PlayReveal, 'seat' | 'player'> & { readonly player: number }) | undefined;
+  readonly reveal?: (Omit<PlayReveal, 'seat' | 'player' | 'votes'> & { readonly player: number; readonly vote?: Vote }) | undefined;
   readonly onRevealDone?: ((id: number) => void) | undefined;
 }
 
@@ -108,7 +111,7 @@ export function useLiveTableView({
     const marked = withSlotMarks(withReasons(withFights(base, view, !!current && pairing?.role === 'block'), choosing ? view : null, done.filter((id) => id !== about)), { view, chipNames, tones, request, current, pick, asked, explanation, picks, aliases });
     const pooled = payment.poolLeft && marked.player.pool ? { ...marked, player: { ...marked.player, pool: payment.poolLeft } } : marked;
     const paying = payment.lines.length ? { ...pooled, funds: payment.lines } : pooled;
-    return withTapped(withMove(paying, move), new Set([...payment.used, ...costTaps, ...payment.tapHeld]), payment.payment?.tapped ?? null);
+    return withTapped(withMove(withGivenUp(paying, payment.givenUp), move), new Set([...payment.used, ...costTaps, ...payment.tapHeld, ...payment.givenUp.keys()]), payment.payment?.tapped ?? null);
   }, [current, fronted, pairing, declared, exerted, asked, picks, bottoming, pick, payment.tapKey, JSON.stringify([payment.poolLeft, payment.lines]), move, payment.payment, aliases, explanation, chipNames, view.choosing, tones, request, choosing, answered]);
 
   // The table waits on another seat: its chip says so.
@@ -144,7 +147,7 @@ export function useLiveTableView({
   const flipPlayer = flipSeat === own ? model.player.name : model.opponents?.find((seat) => seat.id === flipSeat)?.name;
   const rollNotice = coin && flip && onCoinDone ? {
     outcome: { id: flip.id, instant: flip.id <= beat.skipRollThrough, coins: flip.kind === 'coin' ? flip.coins : [],
-      dice: flip.kind === 'dice' ? flip.dice.map((die) => ({ sides: die.sides, value: die.natural })) : undefined, seat: flipSeat, player: flipPlayer ?? `Seat ${flip.player + 1}`,
+      dice: flip.kind === 'dice' ? flip.dice.map((die) => ({ sides: die.sides, value: die.natural })) : undefined, seat: flipSeat, player: flipPlayer ?? tableName(flip.player),
       source: { card: flipCard?.id ?? null, name: flipCard?.face.name ?? flipPrinted?.name ?? null,
         image: decisionImage(flipCard, flipPrinted) } },
     early: coinPromptInterrupts(coin.prompt, current && request?.player === view.viewer ? request.token : null, passing),
@@ -152,7 +155,7 @@ export function useLiveTableView({
     clear: current && !passing && (!!pairing || boardPick || !!payment.payment || asked?.shape.shape === 'pay'),
     onLand: beat.onRollLand, onDone: onCoinDone,
   } : null;
-  const revealNotice = reveal && onRevealDone ? { reveal: { ...reveal, seat: seatHandle(reveal.player), player: seatName(reveal.player) }, onDone: onRevealDone } : null;
+  const revealNotice = reveal && onRevealDone ? { reveal: { ...reveal, seat: seatHandle(reveal.player), player: seatName(reveal.player), votes: reveal.vote && voteLines(reveal.vote, seatName) }, onDone: onRevealDone } : null;
 
   return { shown, table, rollNotice, revealNotice };
 }

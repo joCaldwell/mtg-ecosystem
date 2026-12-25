@@ -65,6 +65,8 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Variant25(_)
         | E::Variant37(_)
         | E::RemoveFromCombat(_)
+        | E::TurnFace(_)
+        | E::Unattach(_)
         | E::Destroy(_)
         | E::CreateToken(_)
         | E::Incubate(_)
@@ -150,11 +152,9 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::CardName(_)
         | E::Type(_)
         | E::Flip(_)
-        | E::TurnFace(_)
         | E::Variant31(_)
         | E::Variant32(_)
         | E::BecomeStatus(_)
-        | E::Unattach(_)
         | E::OptionalGroup(_)
         | E::RepeatProcess(_)
         | E::VillainousChoice(_)
@@ -548,7 +548,7 @@ fn dispatch_combat_and_counters(
             ast::EffectVariant25Effect::Transform => {
                 reads_only(s, &["what", "who"])?;
                 let who = e.who.as_deref().ok_or_else(|| step(name, "who"))?;
-                transform::lower(cx, &e.what, who)
+                transform::lower(cx, &e.what, Some(who), kir::FaceTurn::Other)
             }
             ast::EffectVariant25Effect::Convert => Err(unlowered(s)),
         },
@@ -567,6 +567,23 @@ fn dispatch_combat_and_counters(
                 what,
                 status: kir::ClearedStatus::Combat,
             }))
+        }
+        E::TurnFace(e) => {
+            reads_only(s, &["what", "who", "face", "characteristics"])?;
+            let to = match (e.face, e.characteristics.as_deref()) {
+                (ast::EffectTurnFaceFace::Up, None) => kir::FaceTurn::Up,
+                (ast::EffectTurnFaceFace::Up, Some(_)) => {
+                    return Err(step(name, "characteristics"));
+                }
+                (ast::EffectTurnFaceFace::Down, listing) => {
+                    kir::FaceTurn::Down(move_zone::face_down(listing)?)
+                }
+            };
+            transform::lower(cx, &e.what, e.who.as_deref(), to)
+        }
+        E::Unattach(e) => {
+            reads_only(s, &["what", "from", "who"])?;
+            attach::unattach(cx, e)
         }
         E::Destroy(e) => {
             reads_only(s, &["what", "regenerationForbidden"])?;

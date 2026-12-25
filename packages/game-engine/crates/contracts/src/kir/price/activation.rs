@@ -25,7 +25,9 @@ pub(super) fn valid_terms<A: CostNumber>(
             CostTerm::RevealChoice { .. } => (9, battlefield && !immediate && alone),
             CostTerm::The { act, what } => (
                 1,
-                *what == Ref::Source
+                // CR 201.5a: "unattach [the Equipment that granted this]".
+                (*what == Ref::Source
+                    || *what == Ref::Grantor && *act == Act::Unattach && !immediate)
                     && match act {
                         // CR 602.2a, 701.20a: a hand card reveals itself.
                         Act::Discard | Act::Reveal => zone == FunctioningZone::Hand,
@@ -43,7 +45,9 @@ pub(super) fn valid_terms<A: CostNumber>(
                                 }
                         }
                         Act::Exile => zone == FunctioningZone::Graveyard,
-                        Act::Sacrifice | Act::Return | Act::Exert | Act::Untap => battlefield,
+                        Act::Sacrifice | Act::Return | Act::Exert | Act::Unattach | Act::Untap => {
+                            battlefield
+                        }
                         Act::Behold | Act::Tap => false,
                     },
             ),

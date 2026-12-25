@@ -1,0 +1,130 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { createApp } from "../src/app.ts";
+import { openDb } from "../src/db.ts";
+import { applyChanges, undo } from "../src/deck/membership.ts";
+import { forkDeck } from "../src/deck/fork.ts";
+import { createDeck, getDeck, listDecks, setDeckCover } from "../src/deck/service.ts";
+import { listPublicDecks } from "../src/discover.ts";
+import { deckProblems, FORMATS, type CheckedCard } from "../src/formats.ts";
+import { ingestCards, type ScryfallCard } from "../src/ingest.ts";
+import { setVisibility } from "../src/sharing.ts";
+import { dealtDeck } from "../src/playtest/service.ts";
+import { newSession } from "../src/playtest/session.ts";
+import { search } from "../src/search/index.ts";
+import { createToken } from "../src/tokens.ts";
+import { OWNER } from "./actors.ts";
+
+// The decks the engine checks too (sim/src/pod_cli/tests.rs), over the same card facts.
+const fixtures = new URL("../../game-engine/tests/fixtures/", import.meta.url);
+const read = (file: string) => JSON.parse(readFileSync(new URL(file, fixtures), "utf8"));
+const table = read("format-decks.json") as {
+  cards: Record<string, string>; unplayable: Omit<ScryfallCard, "layout">[];
+  decks: { name: string; format: string; cards: Record<string, number>; commander: string | null; problems: [string, string | null][] }[];
+};
+function cardDb(path = ":memory:") {
+  const db = openDb(path);
+  ingestCards(db, [...Object.values(table.cards).map(id => read(`cards/${id}.json`).source), ...table.unplayable.map(card => ({ layout: "normal", ...card }))]);
+  return db;
+}
+
+test("each format refuses what its row says, the deck page and the engine alike", () => {
+  const db = cardDb();
+  const facts = new Map((db.prepare("SELECT oracle_id, name, type_line, oracle_text, color_identity, legalities FROM cards").all() as any[]).map(c => [c.name, c]));
+  for (const deck of table.decks) {
+    const { legality } = FORMATS.find(f => f.id === deck.format)!;
+    const cards = Object.entries(deck.cards).map(([name, quantity]): CheckedCard => ({ ...facts.get(name), quantity,
+      legality: JSON.parse(facts.get(name).legalities)[legality], role: name === deck.commander ? "commander" : "card" }));
+    const problems = deckProblems(FORMATS.find(f => f.id === deck.format)!, cards).map(p => [p.code, "name" in p ? p.name : null]);
+    assert.deepEqual(problems.sort(), deck.problems.sort(), deck.name);
+  }
+  // A copy limit counts every card of that English name (CR 201.3b).
+  const bolt = { ...facts.get("Lightning Bolt"), quantity: 3, legality: "legal", role: "card" } as CheckedCard;
+  assert.deepEqual(deckProblems(FORMATS[3]!, [bolt, { ...bolt, oracle_id: "twin" }]).map(p => p.code), ["size", "copies"]);
+
+  const names = (query: string) => search(db, OWNER, query).cards.map(c => c.name);
+  assert.deepEqual([names("banned:modern"), names("restricted:vintage"), names("f:vintage t:sorcery")], Array(3).fill(["Treasure Cruise"]));
+  assert.deepEqual(names("f:pioneer t:creature"), ["Llanowar Elves"]);
+  db.close();
+});
+
+test("over MCP a deck is made in a format, its banned card named and a legal one found; changing format keeps every card", async () => {
+  const db = cardDb(), app = createApp(db, {});
+  await new Promise<void>(resolve => app.server.listen(0, "127.0.0.1", resolve));
+  const client = new Client({ name: "test-client", version: "1.0.0" }, {});
+  const headers = { Authorization: `Bearer ${createToken(db, OWNER, "agent").token}` };
+  await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${(app.server.address() as AddressInfo).port}/mcp`), { requestInit: { headers } }));
+  const call = async (name: string, args: object) => ((await client.callTool({ name, arguments: args as any })).content as { text: string }[]).map(c => c.text).join("\n");
+  try {
+    assert.match(await call("create_deck", { name: "Elves", format: "modern", list: "55 Forest\n4 Llanowar Elves\n1 Treasure Cruise" }), /60\/60\+ cards[^]*Treasure Cruise is banned in Modern/);
+    const deck = (db.prepare("SELECT id FROM decks").get() as { id: number }).id;
+    assert.match(await call("edit_cards", { deck, format: "pioneer" }), /format Pioneer[^]*Checks: no problems/);
+    assert.match(await call("search_cards", { deck, query: "mv=1" }), /Llanowar Elves[^]*Lightning Bolt[^]*not legal in Pioneer/);
+    assert.match(await call("edit_cards", { deck, commanders: ["Isamaru, Hound of Konda"] }), /has no commander/);
+    assert.match(await call("edit_cards", { deck, remove: [{ card: "Treasure Cruise" }], add: [{ card: "Forest" }] }), /Checks: no problems/);
+    assert.equal(newSession(dealtDeck(db, OWNER, deck), "practice", 1, null).frame.opponents[0]!.life, 20);
+
+    const led = createDeck(db, OWNER, "Hound");
+    applyChanges(db, OWNER, led, [{ action: "add", oracle_id: table.cards["Isamaru, Hound of Konda"]!, role: "commander" }, { action: "add", oracle_id: table.cards.Plains!, quantity: 59 }], { kind: "edit" });
+    const before = getDeck(db, OWNER, led).deck.revision;
+    assert.match(await call("edit_cards", { deck: led, format: "modern" }), /format Modern[^]*Checks: no problems/);
+    const { deck: after, cards } = getDeck(db, OWNER, led);
+    assert.deepEqual([after.format, after.color_identity, after.revision > before, cards.map(c => [c.name, c.role, c.quantity])],
+      ["modern", "W", true, [["Isamaru, Hound of Konda", "card", 1], ["Plains", "card", 59]]]);
+    undo(db, OWNER, (db.prepare("SELECT max(id) id FROM log WHERE deck_id = ?").get(led) as { id: number }).id);
+    const undone = getDeck(db, OWNER, led);
+    assert.deepEqual([undone.deck.format, undone.cards.map(c => [c.name, c.role])], ["commander", [["Isamaru, Hound of Konda", "commander"], ["Plains", "card"]]]);
+
+    // The commander leaves with its format in one edit, and joins with it in another; undo takes each back whole.
+    const last = () => (db.prepare("SELECT max(id) id FROM log WHERE deck_id = ?").get(led) as { id: number }).id;
+    const shape = () => { const { deck, cards } = getDeck(db, OWNER, led); return [deck.format, ...cards.map(c => c.name + " " + c.role)]; };
+    const isamaru = ["Isamaru, Hound of Konda"], whole = shape();
+    await call("edit_cards", { deck: led, format: "modern", remove: [{ card: isamaru[0] }] });
+    const without = shape(), left = last();
+    await call("edit_cards", { deck: led, format: "commander", commanders: isamaru });
+    assert.deepEqual(shape(), whole);
+    undo(db, OWNER, last());
+    assert.deepEqual(shape(), without);
+    undo(db, OWNER, left);
+    assert.deepEqual(shape(), whole);
+  } finally { await client.close(); await app.close(); db.close(); }
+});
+
+test("a deck without commanders goes by its chosen cover or its rarest legend, and Browse finds it by format and colours", () => {
+  const dir = mkdtempSync(join(tmpdir(), "deck-builder-formats-")), path = join(dir, "decks.db");
+  let db = cardDb(path);
+  const deck = createDeck(db, OWNER, "Dogs", { format: "pioneer" }), id = (name: string) => table.cards[name]!;
+  applyChanges(db, OWNER, deck, [["Lightning Bolt", 4], ["Isamaru, Hound of Konda", 1], ["Forest", 20]].map(([name, quantity]) =>
+    ({ action: "add", oracle_id: id(name as string), quantity: quantity as number })), { kind: "edit" });
+  const shown = () => listDecks(db, OWNER)[0]!.commander_art.map(art => art.name);
+  assert.deepEqual(shown(), ["Isamaru, Hound of Konda"]);
+  setDeckCover(db, OWNER, deck, id("Lightning Bolt"));
+  assert.deepEqual([shown(), getDeck(db, OWNER, deck).deck.cover_oracle_id], [["Lightning Bolt"], id("Lightning Bolt")]);
+  applyChanges(db, OWNER, deck, [{ action: "cut", oracle_id: id("Lightning Bolt"), quantity: 4 }], { kind: "edit" });
+  assert.deepEqual(shown(), ["Isamaru, Hound of Konda"]);
+  setVisibility(db, OWNER, deck, "public");
+  const found = (query: object) => listPublicDecks(db, null, query).decks.map(tile => [tile.name, tile.commander_art[0]?.name]);
+  assert.deepEqual([found({ format: "pioneer", colors: "W" }), found({ format: "commander" })], [[["Dogs", "Isamaru, Hound of Konda"]], []]);
+  // A choice the shared deck doesn't show never reaches someone else's fork.
+  db.prepare("INSERT INTO users(id, handle, display_name) VALUES (2, 'other', 'Other')").run();
+  const copied = (name: string) => {
+    const copy = forkDeck(db, { ...OWNER, user_id: 2 }, { slug: getDeck(db, OWNER, deck).deck.slug! }, name);
+    return (db.prepare("SELECT cover_oracle_id FROM decks WHERE id = ?").get(copy) as { cover_oracle_id: string | null }).cover_oracle_id;
+  };
+  assert.equal(copied("Cut"), null);
+  setDeckCover(db, OWNER, deck, id("Isamaru, Hound of Konda"));
+  const format = db.prepare("UPDATE decks SET format = ? WHERE id = ?");
+  format.run("commander", deck);
+  assert.equal(copied("Led"), null);
+  format.run("pioneer", deck);
+  // Version 39 kept no colours for these decks.
+  db.exec("ALTER TABLE cards DROP COLUMN rarity; UPDATE decks SET color_identity = ''; UPDATE meta SET value = '39' WHERE key = 'schema_version'");
+  db.close(); db = openDb(path);
+  assert.deepEqual(found({ format: "pioneer", colors: "W" }), [["Dogs", "Isamaru, Hound of Konda"]]);
+  db.close(); rmSync(dir, { recursive: true });
+});

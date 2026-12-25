@@ -22,6 +22,13 @@ fn everyone_decides_before_anyone_acts() {
             "zone 1=G0; zone 2=G1; life 0=42; life 1=38",
         ),
         (
+            "one who leaves pays nothing, nor does one whose creature left with its owner",
+            &[MAULER, BEARS, PIKER],
+            "any; players=4; 0B Bellowing Mauler; 3>1B Grizzly Bears; 2B Goblin Piker",
+            "to_choice; pick 0; pick 1; leaves; concede 3; recover; pick 1; settle_stack",
+            "zone 2=G2; life 0=36; life 1=36; life 2=40",
+        ),
+        (
             "a card to discard stays hidden until everyone has chosen",
             &[ORB, BEARS, PIKER],
             "any; players=3; 0B Polygraph Orb; 0B Swamp*2; 0G Grizzly Bears*2; 1H Goblin Piker; 2H Goblin Piker",

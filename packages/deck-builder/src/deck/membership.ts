@@ -15,13 +15,15 @@ import { ServiceError } from "../errors.ts";
 import { withTransaction } from "../db.ts";
 import { type Actor, PermissionError, requireUi } from "../actor.ts";
 import { requireCardById } from "../cards.ts";
-import { type LogCardInput, type LogKind, getLogEntry, summaryCards, writeLog } from "./log.ts";
+import { formatOf, type Format } from "../formats.ts";
+import { type LogCardInput, type LogInput, type LogKind, getLogEntry, summaryCards, writeLog } from "./log.ts";
 import {
   type DeckCardRow,
   type Role,
   findDeckCard,
   recomputeIdentity,
   requireEditableDeck,
+  requireDeck,
   requireDirectCardEdit,
   organizeCard,
   shortlistCard,
@@ -69,6 +71,9 @@ export interface ChangeEntry {
   undo_of?: number;
   /** Cards for the maybe list, as part of the same act. One already held stays as it is. */
   shortlist?: Array<{ oracle_id: string; note: string }>;
+  /** Puts the deck in this format first. Every card stays; where there are no
+   * commanders, cards in those roles become ordinary ones. */
+  format?: Format;
 }
 
 // How a promoted card sat on the maybe list. The slots are kept only when the
@@ -110,10 +115,12 @@ function liveSlots(db: Database, actor: Actor, deckId: number, before: Pick<Mayb
 }
 
 function assertRoleCapacity(db: Database, actor: Actor, deckId: number, role: "commander" | "companion") {
+  const format = formatOf(requireDeck(db, actor, deckId).format);
+  if (!format.commanders) throw new ServiceError(`A ${format.name} deck has no ${role}.`);
   const { n } = db
     .prepare("SELECT COUNT(*) n FROM deck_cards WHERE deck_id = ? AND role = ? AND maybe = 0")
     .get(deckId, role) as { n: number };
-  const cap = role === "commander" ? 2 : 1;
+  const cap = role === "commander" ? format.commanders.max : 1;
   if (n >= cap)
     throw new ServiceError(
       role === "commander"
@@ -279,15 +286,22 @@ export function applyChanges(
   db: Database,
   actor: Actor,
   deckId: number,
-  changes: Change[],
+  asked: Change[],
   entry: ChangeEntry,
 ): number | null {
+  let { summary } = entry;
   return withActivity(db, actor, "applyChanges", () => {
     requireDirectCardEdit(db, actor, deckId);
     if (actor.via === "agent" && entry.kind !== "edit")
       throw new PermissionError("Only the owner can decide proposals, import over a deck, or undo.");
 
     return withTransaction(db, () => {
+      const was = formatOf(requireDeck(db, actor, deckId).format).id;
+      const format = entry.format && entry.format.id !== was ? { before: was, after: entry.format.id } : undefined;
+      if (format) db.prepare("UPDATE decks SET format = ? WHERE id = ?").run(format.after, deckId);
+      const led = !format || entry.format!.commanders ? [] : db.prepare("SELECT oracle_id FROM deck_cards WHERE deck_id = ? AND maybe = 0 AND role <> 'card'")
+        .all(deckId) as { oracle_id: string }[];
+      const changes: Change[] = [...led.map(c => ({ action: "role" as const, oracle_id: c.oracle_id, role: "card" as const })), ...asked];
       const read = db.prepare("SELECT quantity, printings FROM deck_cards WHERE deck_id=? AND oracle_id=?");
       const held = (id: string) => read.get(deckId, id) as { quantity: number; printings: string } | undefined;
       const touched = new Set([...changes.map(c => c.oracle_id), ...(entry.printings?.keys() ?? [])]);
@@ -320,11 +334,11 @@ export function applyChanges(
           db.prepare("UPDATE deck_cards SET printings=? WHERE deck_id=? AND oracle_id=?").run(value, deckId, id);
         if (json !== value || entry.printingItems?.has(id)) edits.push({ oracle_id: id, before, after });
       }
-      if (!logged.length && !shortlisted.length && !edits.length) return null;
+      if (!logged.length && !shortlisted.length && !edits.length && !format) return null;
 
       // The maybe list is outside the deck, so it alone makes no new revision.
-      if (logged.length || edits.length) {
-        if (logged.length) recomputeIdentity(db, actor, deckId);
+      if (logged.length || edits.length || format) {
+        if (logged.length || format) recomputeIdentity(db, actor, deckId);
         db.prepare("UPDATE decks SET revision = revision + 1 WHERE id = ?").run(deckId);
       }
       for (const edit of edits) {
@@ -332,13 +346,18 @@ export function applyChanges(
         logged.push({ action: "printing", oracle_id: edit.oracle_id,
           card_name: requireCardById(db, edit.oracle_id).name, before: edit, item_id: item?.id, reason: item?.reason });
       }
+      summary ??= [
+        format && `Changed the format from ${formatOf(format.before).name} to ${formatOf(format.after).name}`,
+        logged.length > led.length || !format ? summarize(summaryCards(logged.slice(led.length))) : null,
+      ].filter(Boolean).join("; ");
       return writeLog(
         db,
         actor,
         {
           deck_id: deckId,
           kind: entry.kind,
-          summary: entry.summary ?? summarize(summaryCards(logged)),
+          summary,
+          format,
           decision_reason: entry.decision_reason,
           proposal_id: entry.proposal_id,
           undo_of: entry.undo_of,
@@ -349,7 +368,7 @@ export function applyChanges(
 
     });
 
-  }, result => result === null ? null : ({ deckId, summary: entry.summary ?? "Changed deck cards" }));
+  }, result => result === null ? null : ({ deckId, summary: entry.summary ?? (entry.format && summary) ?? "Changed deck cards" }));
 }
 
 function summarize(cards: LogCardInput[]): string {
@@ -405,17 +424,19 @@ export function undo(db: Database, actor: Actor, logId: number, options: { parti
     quantity: number;
     before_json: string | null;
   }>;
-  const { shortlisted } = db.prepare("SELECT shortlisted FROM log WHERE id = ?").get(logId) as { shortlisted: string };
+  const { shortlisted, format_json } = db.prepare("SELECT shortlisted, format_json FROM log WHERE id = ?").get(logId) as { shortlisted: string; format_json: string | null };
+  const change = JSON.parse(format_json ?? "null") as LogInput["format"] | null;
   const edits: PrintingChange[] = [];
   const added = JSON.parse(shortlisted) as string[];
-  if (!rows.length && !added.length) throw new ServiceError("This entry changed no cards, so there is nothing to undo");
+  if (!rows.length && !added.length && !change) throw new ServiceError("This entry changed no cards, so there is nothing to undo");
 
   const inverse: Change[] = [];
   const skipped: string[] = [];
   // Role reversals wait until the adds and cuts are planned: restoring a
   // commander needs the command zone to have room, which the reversal of a
-  // later role change may be what frees.
-  const roles: Change[] = [];
+  // later role change may be what frees. Rows run latest first, so a card's
+  // last word here is the role it had before the act.
+  const roles = new Map<string, Role>();
 
   for (const r of rows) {
     const before = r.before_json ? JSON.parse(r.before_json) : {};
@@ -442,7 +463,7 @@ export function undo(db: Database, actor: Actor, logId: number, options: { parti
       } else if (current?.maybe) {
         inverse.push({ action: "add", oracle_id: r.oracle_id, quantity: r.quantity });
         if (b.role && b.role !== "card")
-          roles.push({ action: "role", oracle_id: r.oracle_id, role: b.role });
+          roles.set(r.oracle_id, b.role);
       } else {
         const slots = liveSlots(db, actor, deckId, b);
         inverse.push({
@@ -454,14 +475,10 @@ export function undo(db: Database, actor: Actor, logId: number, options: { parti
           tag_ids: b.tag_ids ?? [],
         });
         if (b.role && b.role !== "card")
-          roles.push({ action: "role", oracle_id: r.oracle_id, role: b.role });
+          roles.set(r.oracle_id, b.role);
       }
     } else {
-      if (!current || current.maybe) {
-        skipped.push(`${r.card_name} is no longer in the deck`);
-        continue;
-      }
-      roles.push({ action: "role", oracle_id: r.oracle_id, role: before.from ?? "card" });
+      roles.set(r.oracle_id, before.from ?? "card");
     }
   }
 
@@ -472,11 +489,22 @@ export function undo(db: Database, actor: Actor, logId: number, options: { parti
     return false;
   });
 
+  const now = requireDeck(db, actor, deckId).format;
+  if (change && change.after !== now) skipped.push(`The deck is now in ${formatOf(now).name}`);
+  const format = formatOf(change?.after === now ? change.before : now);
+  // Only a card the deck holds once the adds and cuts are reversed takes its
+  // role back, and only where the format has commanders.
+  const seated: Extract<Change, { action: "role" }>[] = [];
+  for (const [oracle_id, role] of roles) {
+    const row = findDeckCard(db, actor, deckId, oracle_id), turned = inverse.filter(c => c.oracle_id === oracle_id);
+    const held = turned.reduce((n, c) => c.action === "add" ? n + (c.quantity ?? 1) : c.action === "cut" ? c.park ? 0 : n - Number(c.quantity ?? 1) : n,
+      row && !row.maybe ? row.quantity : 0);
+    if (held > 0 && (role === "card" || format.commanders)) seated.push({ action: "role", oracle_id, role });
+    else if (held > 0) skipped.push(`A ${format.name} deck has no ${role} for ${requireCardById(db, oracle_id).name} to be`);
+    else if (!turned.length && !rows.some(r => r.oracle_id === oracle_id && r.action === "add")) skipped.push(`${requireCardById(db, oracle_id).name} is no longer in the deck`);
+  }
   // Demotions before promotions, so a swapped commander frees its seat first.
-  roles.sort(
-    (a, b) =>
-      Number((a as { role: Role }).role !== "card") - Number((b as { role: Role }).role !== "card"),
-  );
+  seated.sort((a, b) => Number(a.role !== "card") - Number(b.role !== "card"));
 
   return withTransaction(db, () => {
     const log = { deck_id: deckId, kind: "undo" as const, summary: `Undo of #${logId}: ${entry.summary}`, undo_of: logId };
@@ -487,7 +515,7 @@ export function undo(db: Database, actor: Actor, logId: number, options: { parti
       if ((current?.printings ?? "[]") === JSON.stringify(e.after)) restore.set(e.oracle_id, e.before);
       else skipped.push(`${requireCardById(db, e.oracle_id).name} has newer printing choices`);
     }
-    const undoId = applyChanges(db, actor, deckId, [...inverse, ...roles], { ...log, printings: restore })
+    const undoId = applyChanges(db, actor, deckId, [...inverse, ...seated], { ...log, printings: restore, format })
       ?? (options.partial || unlist.length ? writeLog(db, actor, log) : null);
     if (undoId == null)
       throw new ServiceError(

@@ -1,0 +1,86 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createInvite } from "../src/accounts.ts";
+import { withTransaction } from "../src/db.ts";
+import { lobbyPort } from "../src/lobbies.ts";
+import type { LobbyView } from "../src/together.ts";
+import { OWNER } from "./actors.ts";
+import { enroll, env, fixture } from "./hosted-fixture.ts";
+
+test("an invite seats one guest, and a start holds both people only for the lineup they accepted", async () => {
+  const f = await fixture(undefined, () => ({
+    matches: () => false, async handle() {}, start() {}, async close() {},
+    tables: { serverStatus: () => "online", game: () => undefined,
+      precon: precon => ({ kind: "precon", precon, name: "Deck", commanders: [], art: [], cards: [] }) },
+  }));
+  const notified: number[] = [], port = lobbyPort(f.db, user => notified.push(user));
+  try {
+    enroll(f.db, "owner", env.DECKBUILDER_CLAIM_CODE, "Private name");
+    const [guest, otherId] = ["guest", "other"].map(name => enroll(f.db, name, createInvite(f.db, OWNER).code).user_id);
+    const [host, one, two] = await Promise.all(["owner", "guest", "other"].map(f.session));
+    const server_id = "b".repeat(32);
+    f.db.prepare("INSERT INTO game_servers(id,user_id,name,key_hash,platform,version) VALUES(?,1,'Home','k','linux','1')").run(server_id);
+    const ask = (Cookie: string, path: string, body?: object) => f.call("/api/lobbies"+path,
+      { headers: { Cookie, "Content-Type": "application/json" }, ...(body && { method: "POST", body: JSON.stringify(body) }) });
+    const create = { server_id, players: 2, request_id: "one_request_0001" };
+    assert.equal((await ask(one, "", create)).status, 404);
+    const { lobby: { id, code } } = await (await ask(host, "", create)).json();
+    assert.equal((await (await ask(host, "", create)).json()).lobby.id, id);
+    const preview = (key: string) => f.call("/api/public/lobby-links/"+key);
+    const link = await (await preview(code)).json();
+    assert.equal(link.preview.state, "open"); assert.ok(!JSON.stringify(link).includes("Private name"));
+    const joins = await Promise.all([one, two].map(who => ask(who, "/join", { code })));
+    assert.deepEqual(joins.map(r => r.status).sort(), [200, 409]);
+    const winner = joins[0].ok ? one : two, other = winner === one ? two : one;
+    const member = async (who: string, action = "", body?: object): Promise<LobbyView> => {
+      const response = await ask(who, "/"+id+action, body);
+      assert.equal(response.status, 200);
+      return (await response.json()).lobby;
+    };
+    assert.equal((await member(winner)).code, undefined);
+    assert.equal((await ask(other, "/"+id)).status, 404);
+    assert.equal((await ask(winner, "/"+id+"/link", {})).status, 404);
+    await member(host, "/remove", { seat: 1, revision: (await member(host)).revision });
+    const fresh = (await member(host, "/link", {})).code!;
+    assert.equal((await preview(code)).status, 404);
+    assert.equal((await ask(winner, "/join", { code: fresh })).status, 404);
+    const next = await (await ask(other, "/join", { code: fresh })).json();
+    const deck = await member(other, "/deck", { revision: next.lobby.revision, precon: 98 });
+    await member(other, "/ready", { revision: deck.revision, ready: true });
+    const agreed = await member(host, "/deck", { revision: deck.revision, precon: 98 });
+    assert.equal(agreed.seats[1].ready, false);
+    assert.equal((await ask(other, "/"+id+"/ready", { revision: deck.revision, ready: true })).status, 409);
+    const ready = async (revision: number) => {
+      for (const who of [host, other]) await member(who, "/ready", { revision, ready: true });
+      assert.ok("seats" in port.freeze(OWNER, id, revision));
+    };
+    await ready(agreed.revision);
+    assert.equal((await preview(fresh)).status, 404);
+    assert.deepEqual(port.busy([OWNER.user_id]), [OWNER.user_id]);
+    f.db.prepare("UPDATE game_lobbies SET used_at=used_at-120001 WHERE id=?").run(id);
+    const retry = await member(host);
+    assert.ok(retry.code && retry.code !== fresh && retry.seats.every(s => !s.ready));
+    await ready(retry.revision);
+    port.release(id, agreed.revision, { kind: "failed" });
+    assert.equal((await member(host)).state, "starting");
+    f.db.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json) VALUES('match',1,'req','hash',?)")
+      .run(JSON.stringify({ shared: true, modes: ["person", "person"] }));
+    notified.length = 0;
+    const commit = () => withTransaction(f.db, () => port.commit(id, retry.revision, "match"));
+    assert.throws(() => withTransaction(f.db, () => { commit(); throw new Error("rollback"); }));
+    await Promise.resolve();
+    assert.deepEqual(notified, []);
+    commit();
+    assert.equal((await member(other)).game_id, "match");
+    assert.deepEqual(notified, [OWNER.user_id, other === one ? guest : otherId]);
+    port.ended("match");
+    const reopened = await member(host);
+    assert.ok(reopened.seats.every(s => !s.ready));
+    await ready(reopened.revision);
+    f.db.prepare("UPDATE users SET standing='suspended' WHERE id=?").run(other === one ? guest : otherId);
+    assert.throws(() => port.commit(id, reopened.revision, "match"), { status: 409 });
+    assert.equal((await ask(other, "/"+id+"/leave", { revision: reopened.revision })).status, 200);
+    port.release(id, reopened.revision, { kind: "changed" });
+    assert.equal((await member(host)).seats[1].person, null);
+  } finally { await f.close(); }
+});

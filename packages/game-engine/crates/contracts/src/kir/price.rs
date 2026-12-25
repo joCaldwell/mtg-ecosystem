@@ -270,6 +270,8 @@ pub enum Act {
     Reveal,
     Sacrifice,
     Tap,
+    /// CR 701.3d: an attached permanent stops being attached.
+    Unattach,
     Untap,
 }
 

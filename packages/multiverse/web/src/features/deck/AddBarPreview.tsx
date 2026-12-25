@@ -1,3 +1,4 @@
+import { formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import { useId } from "react";
 import type { Slot } from "../../api/client.ts";
 import { ptString } from "../../domain/cards.ts";
@@ -21,7 +22,7 @@ export interface AddBarPreviewProps {
 
 /** The highlighted result in full, and where to put it. */
 export function AddBarPreview({ result, slot, onSlot, leads, pending, onView, onAdd }: AddBarPreviewProps) {
-  const { slots, computed } = useDeckState();
+  const { slots, computed, deck } = useDeckState();
   const group = useId();
   const { card, inDeck, onMaybe, legal, unplayable, proposed, memories, lastRejection } = result;
   const said = lastRejection?.reason.trim();
@@ -39,7 +40,7 @@ export function AddBarPreview({ result, slot, onSlot, leads, pending, onView, on
           <Text as="p" className={styles.name}>{card.name}</Text>
           <Text as="p" tone="soft">{[card.type_line, ptString(card)].filter(Boolean).join(", ")}</Text>
           <div className={styles.flags}>
-            {!legal && <Chip tone="cut">not legal in Commander</Chip>}
+            {!legal && <Chip tone="cut">not legal in {formatOf(deck.format).name}</Chip>}
             {legal && unplayable && <Chip tone="warn">not playable in live games yet</Chip>}
             {inDeck && <Chip>in deck</Chip>}
             {onMaybe && <Chip>maybe list</Chip>}

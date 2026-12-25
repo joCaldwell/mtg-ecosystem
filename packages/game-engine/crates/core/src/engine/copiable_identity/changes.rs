@@ -53,6 +53,7 @@ impl<C> CopiedValues<C> {
                 host,
                 covered,
                 component,
+                down,
                 over,
                 timestamp,
                 ..
@@ -63,6 +64,7 @@ impl<C> CopiedValues<C> {
                     .transpose()?,
                 covered: *covered,
                 component: remap(component)?,
+                down: *down,
                 over: *over,
                 timestamp: *timestamp,
                 gained,
@@ -250,6 +252,48 @@ impl CopiedValues {
             }
             _ => None,
         }
+    }
+
+    /// CR 731.2f: turn every component of a merged permanent face up, or
+    /// down with it; `own` is what the permanent's own values had gained.
+    pub(in crate::engine) fn turn_components(&mut self, to: Option<FaceDown>, own: &[AbilityKey]) {
+        let Self::Merged {
+            host,
+            covered,
+            down,
+            gained,
+            ..
+        } = self
+        else {
+            return;
+        };
+        if let Some(host) = host {
+            host.turn_components(to, own);
+        }
+        *down = to.is_some();
+        // What a face-up component covered shows its own values again.
+        if covered.take().is_some() {
+            *gained = (host.as_ref()).map_or(own, |host| host.gained()).to_vec();
+        }
+    }
+
+    /// CR 731.2f: the cards merged with it that are face down.
+    pub(crate) fn turned_components(&self) -> Vec<CardId> {
+        let mut turned = vec![];
+        let mut values = Some(self);
+        while let Some(Self::Merged {
+            host,
+            component,
+            down,
+            ..
+        }) = values
+        {
+            if *down {
+                turned.push(component.card);
+            }
+            values = host.as_deref();
+        }
+        turned
     }
 
     /// Check saved characteristics and all origin locations on restore.

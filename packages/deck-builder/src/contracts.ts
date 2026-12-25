@@ -1,5 +1,6 @@
 /** Type-only application contracts. Runtime capabilities stay behind the host;
  * these aliases preserve the existing server authority and create no new DTOs. */
+export type * from "./together.ts";
 export type { CommandMeta } from "./commands.ts";
 export type { Focus, FocusReport } from "./focus.ts";
 export type { AgentConnection } from "./agent-status.ts";

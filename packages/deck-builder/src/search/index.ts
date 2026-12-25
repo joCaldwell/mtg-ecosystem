@@ -3,6 +3,7 @@ import type { Actor } from "../actor.ts";
 import type { Database } from "../sqlite.ts";
 import { ACCOUNT_QUERY_LIMITS, ANONYMOUS_QUERY_LIMITS, parse, nameText, SearchError, type Node } from "./parse.ts";
 import { typedNames } from "../card-names.ts";
+import { DEFAULT_FORMAT, formatOf, legalitySql, NEVER_LEGAL, type Format, type Legality } from "../formats.ts";
 import { closestNames } from "./closest.ts";
 import { compile } from "./compile.ts";
 import { priceResolver, type ResolvedPrice } from "../prices.ts";
@@ -20,7 +21,8 @@ export interface SearchResult extends ResolvedPrice {
   toughness: string | null;
   loyalty: string | null;
   color_identity: string;
-  commander_legality: string;
+  /** In the deck's format, or the default one; null until its card data is loaded. */
+  legality: Legality | null;
   is_commander: number;
   image_small: string | null;
   image_normal: string | null;
@@ -31,9 +33,9 @@ export interface SearchResult extends ResolvedPrice {
   token?: 1;
 }
 
-const RESULT_COLUMNS =
+const resultColumns = (format: Format) =>
   "oracle_id, name, mana_cost, cmc, type_line, oracle_text, power, toughness, loyalty, color_identity, " +
-  `commander_legality, is_commander, image_small, image_normal, image_art_crop, artist, retired`;
+  `${legalitySql(format)} AS legality, is_commander, image_small, image_normal, image_art_crop, artist, retired`;
 
 export interface SearchPage {
   cards: SearchResult[];
@@ -79,14 +81,15 @@ const TOKEN_CARDS = `WITH facts AS (
   cards AS (SELECT oracle_id, name, NULL AS mana_cost, 0 AS cmc, type_line, oracle_text, power, toughness, NULL AS loyalty,
       ${NUMERIC("power")} AS power_num, ${NUMERIC("toughness")} AS toughness_num, NULL AS loyalty_num,
       colors, colors AS color_identity, ${COLOR_MASK} AS colors_mask, ${COLOR_MASK} AS ci_mask,
-      length(colors) AS colors_count, length(colors) AS ci_count, 'not_legal' AS commander_legality, 0 AS is_commander,
+      length(colors) AS colors_count, length(colors) AS ci_count, '${NEVER_LEGAL}' AS legalities, 0 AS is_commander,
       image_small, image_normal, image_art_crop, NULL AS artist, 0 AS retired, oracle_text AS search_text, oracle_text AS full_search_text,
       '|' || lower(replace(replace(replace(replace(name, '''', ''), ',', ''), ' // ', ' '), '-', ' ')) || '|' AS search_name FROM facts)`;
 
 /** Card facts are global; a viewer without an account searches them too (§18.6),
  * priced USD/lowest. A deck context is the owner's. */
 export function search(db: Database, actor: Actor | null, query: string, opts: SearchOptions = {}): SearchPage {
-  if (opts.deckId !== undefined) requireDeck(db, actor!, opts.deckId);
+  const format = opts.deckId === undefined ? DEFAULT_FORMAT : formatOf(requireDeck(db, actor!, opts.deckId).format);
+  const allowed = `coalesce(${legalitySql(format)} IN ('legal', 'restricted'), 0)`, RESULT_COLUMNS = resultColumns(format);
   const prices = priceResolver(db, actor);
   const parsed = parse(query, actor && !opts.anonymousLimits ? ACCOUNT_QUERY_LIMITS : ANONYMOUS_QUERY_LIMITS);
   const context = { deckId: opts.deckId, prices: { USD: priceResolver(db, actor, "USD").sql("cards.oracle_id"), EUR: priceResolver(db, actor, "EUR").sql("cards.oracle_id") } };
@@ -115,7 +118,7 @@ export function search(db: Database, actor: Actor | null, query: string, opts: S
     const named = compile({ kind: "and", children: names }, context);
     if (sources.some((source) => db.prepare(`${source} SELECT 1 FROM cards WHERE ${named.sql} LIMIT 1`).get(...named.params))) return [];
     const filter = rest.length ? compile({ kind: "and", children: rest }, context) : { sql: "1", params: [] };
-    const rows = sources.flatMap((source) => db.prepare(`${source} SELECT oracle_id, search_name, commander_legality = 'legal' AS legal
+    const rows = sources.flatMap((source) => db.prepare(`${source} SELECT oracle_id, search_name, ${allowed} AS legal
       FROM cards WHERE ${[filter.sql, ...scope].join(" AND ")}`).all(...filter.params, ...scopeParams) as unknown as Array<{ oracle_id: string; search_name: string; legal: number }>);
     const ids = closestNames(names.map((term) => term.value).join(" "), rows), marks = ids.map(() => "?").join(", ");
     const found = new Map(sources.flatMap((source) => db.prepare(`${source} SELECT ${RESULT_COLUMNS}${source && ", 1 AS token"} FROM cards WHERE oracle_id IN (${marks})`)
@@ -132,15 +135,15 @@ export function search(db: Database, actor: Actor | null, query: string, opts: S
     const tokens = opts.tokens ? (db.prepare(`${TOKEN_CARDS} SELECT ${RESULT_COLUMNS}, 1 AS token FROM cards ${where}
       ORDER BY name = ? COLLATE NOCASE DESC, name LIKE ? || '%' DESC, instr(name, ' // ') > 0, name LIMIT ?`)
       .all(...params, typed, typed, limit) as unknown as SearchResult[]) : [];
-    // Cards Commander does not allow follow the rest, unless named exactly.
+    // Cards the format does not allow follow the rest, unless named exactly.
     const text = nameText(parsed), typedText = typedNames(text)[0] ?? "", price = prices.sql("cards.oracle_id");
     const orders: Record<SearchSort, [order: string, ...named: string[]]> = {
       match: [`search_name LIKE ? DESC, oracle_id IN (SELECT oracle_id FROM card_names WHERE name_norm = ?) DESC,
-        commander_legality = 'legal' DESC, search_name LIKE ? DESC`, `%|${typedText}|%`, text.toLowerCase().normalize("NFC"), `%|${typedText}%`],
-      name: ["commander_legality = 'legal' DESC"],
-      mana: ["commander_legality = 'legal' DESC, cmc"],
-      price: [`commander_legality = 'legal' DESC, ${price} DESC NULLS LAST`],
-      cheap: [`commander_legality = 'legal' DESC, ${price} ASC NULLS LAST`],
+        ${allowed} DESC, search_name LIKE ? DESC`, `%|${typedText}|%`, text.toLowerCase().normalize("NFC"), `%|${typedText}%`],
+      name: [`${allowed} DESC`],
+      mana: [`${allowed} DESC, cmc`],
+      price: [`${allowed} DESC, ${price} DESC NULLS LAST`],
+      cheap: [`${allowed} DESC, ${price} ASC NULLS LAST`],
     };
     const [order, ...named] = orders[opts.sort ?? "match"];
     const room = limit - tokens.length;

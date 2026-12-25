@@ -242,6 +242,31 @@ fn offered_effect(txn: &RulesTxn, key: &ReplacementKey) -> Result<Candidate<Rule
     })
 }
 
+fn attacks(choice: &ReplacementChoice) -> bool {
+    matches!(
+        choice,
+        ReplacementChoice::EntryQuestion {
+            question: kir::EntryQuestion::Attack { .. }
+        }
+    )
+}
+
+/// CR 508.4: what an entrant asked about before now attacks.
+fn attacked(answer: &OrderAnswer) -> Option<TargetEntity> {
+    let ReplacementAnswer::EntryQuestion {
+        given: kir::EntryAnswer::Attack { defender },
+    } = &answer.chosen
+    else {
+        return None;
+    };
+    Some(match defender.planeswalker {
+        Some(object) => TargetEntity::Object { object },
+        None => TargetEntity::Player {
+            player: defender.player,
+        },
+    })
+}
+
 pub(super) fn replacement_order_request(
     txn: &RulesTxn,
     order: &PendingOrder,
@@ -262,10 +287,11 @@ pub(super) fn replacement_order_request(
     }
     // CR 614.12a: the token doesn't exist yet, so no slot names it.
     if let ReplacementChoice::EntryQuestion { question } = &request.choice {
-        return Ok(Some(txn.unshown_entry_question_decision(
-            request.chooser,
-            question.clone(),
-        )));
+        let mut asked = txn.unshown_entry_question_decision(request.chooser, question.clone());
+        if let Reason::AttackDestination { previous, .. } = &mut asked.reason {
+            *previous = order.answers.iter().filter_map(attacked).collect();
+        }
+        return Ok(Some(asked));
     }
     let mut candidates = txn.replacement_candidates(request)?;
     let counted = match &request.choice {
@@ -496,11 +522,15 @@ pub(super) fn revalidate_replacement_departure(txn: &mut RulesTxn) -> Result<(),
     }
     let live = (order.answers.iter()).map(|answer| live_order_keys(txn, &answer.request));
     let mut live = live.collect::<Result<Vec<_>, _>>()?.into_iter();
+    // CR 508.4a: the entrants after one asked again are asked after it, too.
+    let mut attack_asked = false;
     order.answers.retain_mut(|answer| {
         let rules = live.next().unwrap_or_default();
         let request = &mut answer.request;
         let holder = request.object();
-        txn.is_live(request.chooser)
+        let attack = attacks(&request.choice);
+        let stands = !(attack && attack_asked)
+            && txn.is_live(request.chooser)
             && request
                 .shown
                 .is_none_or(|object| txn.current(object).is_ok())
@@ -565,7 +595,9 @@ pub(super) fn revalidate_replacement_departure(txn: &mut RulesTxn) -> Result<(),
                     _ => true,
                 },
                 _ => false,
-            }
+            };
+        attack_asked |= attack && !stands;
+        stands
     });
     txn.rules_mut().frame = Frame::ReplacementOrder {
         order: Box::new(order),
@@ -621,6 +653,16 @@ pub(super) fn suspend_for_replacement_order(
     };
     if order.answers.iter().any(|answer| answer.request == request) {
         return Err("replacement order asked twice".into());
+    }
+    // CR 508.4a: a player or planeswalker that left changes what the entrants
+    // may attack, so the first is asked again, and those after it in turn.
+    if attacks(&request.choice)
+        && let Some(at) = (order.answers.iter())
+            .position(|old| old.request.holder == request.holder && attacks(&old.request.choice))
+    {
+        let mut index = 0..;
+        (order.answers)
+            .retain(|old| index.next().is_some_and(|i| i < at) || !attacks(&old.request.choice));
     }
     order.request = Some(request);
     txn.rules_mut().frame = Frame::ReplacementOrder {

@@ -65,8 +65,19 @@ class StructureTests(unittest.TestCase):
             planner.write_text('mod live;')
             live = core / 'mana_advice/live.rs'
             live.parent.mkdir()
-            live.write_text('use super::{Planner, Work};')
+            live.write_text('use super::{Planner, Work}; pub(super) fn helper() {}')
             self.assertEqual(structure.mana_advice_errors(root), [])
+            nested = core / 'mana_advice/live/plan.rs'
+            nested.parent.mkdir()
+            nested.write_text('use super::Payment; use crate::mana_advice::Work; pub(super) fn plan() {}')
+            self.assertEqual(structure.mana_advice_errors(root), [])
+            for expression in ('use super::super::Game;', 'use crate::engine::RulesTxn;'):
+                with self.subTest(expression=expression):
+                    nested.write_text(expression)
+                    self.assertEqual(structure.mana_advice_errors(root), [
+                        f'{nested.relative_to(root)}: mana advice may only use permitted inputs and public queries'
+                    ])
+            nested.unlink()
             live.write_text('use super::{Planner, super::Game};')
             self.assertEqual(structure.mana_advice_errors(root), [
                 f'{live.relative_to(root)}: mana advice may only use permitted inputs and public queries'

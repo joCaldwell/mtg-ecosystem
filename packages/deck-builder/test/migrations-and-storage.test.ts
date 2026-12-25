@@ -7,8 +7,10 @@ import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { backupDatabase, restoreDatabase } from "../src/backups.ts";
 import { openDb, SCHEMA_VERSION, SchemaError } from "../src/db.ts";
-import { createDeck, listDecks } from "../src/deck/service.ts";
+import { applyChanges } from "../src/deck/membership.ts";
+import { createDeck, getDeck, listDecks } from "../src/deck/service.ts";
 import { ownershipEvidence } from "../src/deck/sourcing.ts";
+import { formatOf } from "../src/formats.ts";
 import { ingestCards } from "../src/ingest.ts";
 import { acquireProcessLock } from "../src/process-lock.ts";
 import { Database } from "../src/sqlite.ts";
@@ -87,8 +89,10 @@ test("a version 21 file with appended columns upgrades to a new file's exact sha
     INSERT INTO deck_cards(deck_id,oracle_id,quantity) VALUES (7,'id-forest',3);
     INSERT INTO ownership_evidence(oracle_id,status,basis,author,author_label) VALUES ('id-forest','owned','Have tag','migration','migration');`);
   const record = { id: "kept-match", identity, consumers_stopped: false };
-  old.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json) VALUES(?,?,?,?,?)").run(record.id, 1, "req", "in", JSON.stringify(record));
-  const before = { decks: rows(old, "decks"), cards: rows(old, "deck_cards").map(row => ({ ...row, printings: "[]" })), launches: rows(old, "game_launches").map(row => ({ ...row, title: null })) };
+  const played = { bots: null, opponents: ["passive", "bot"], human_waiting_since: 5, host_waiting_since: 7 };
+  old.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json) VALUES(?,?,?,?,?)").run(record.id, 1, "req", "in", JSON.stringify({ ...record, ...played }));
+  const before = { decks: rows(old, "decks").map(row => ({ ...row, format: "commander", cover_oracle_id: null })), cards: rows(old, "deck_cards").map(row => ({ ...row, printings: "[]" })), launches: rows(old, "game_launches").map(row => ({ ...row, title: null, shared: 0,
+    record_json: JSON.stringify({ ...record, others: null, modes: ["person", "passive", "bot"], waits: [{ seat: 0, since: 5, host_since: 7 }], format: "commander" }) })) };
   const items = rows(old, "proposal_items").map(row => ({ ...row, printings: null }));
   const history = rows(old, "log_cards");
   old.close();
@@ -103,6 +107,11 @@ test("a version 21 file with appended columns upgrades to a new file's exact sha
     assert.ok(listDecks(upgraded, OWNER).some(d => d.name === "Kept deck"));
     assert.equal(ownershipEvidence(upgraded, OWNER, "id-forest")[0]!.author_display, "System migration");
     assert.equal(search(upgraded, OWNER, "urzas").total, 1);
+    // Only Commander's legality was kept, so a deck of another format waits for the next refresh.
+    const list = () => getDeck(upgraded, OWNER, 7).computed.problems.map(p => p.code);
+    assert.deepEqual(list(), ["size", "commanders", "copies"]);
+    applyChanges(upgraded, OWNER, 7, [], { kind: "edit", format: formatOf("pioneer") });
+    assert.deepEqual(list(), ["size", "legality_unknown"]);
     assert.ok(createDeck(upgraded, OWNER, "Next list") > 100);
     upgraded.prepare("DELETE FROM game_launches WHERE id=?").run(record.id);
     assert.deepEqual(JSON.parse((upgraded.prepare("SELECT target_json FROM game_stop_jobs WHERE id=?").get(record.id) as { target_json: string }).target_json), { id: record.id, identity });
@@ -110,7 +119,12 @@ test("a version 21 file with appended columns upgrades to a new file's exact sha
     // Version 36 kept every deck's cards in a saved replay.
     const face = { name: "Seen", image_url: null }, card = (oracle_id: string) => ({ oracle_id, printing_id: "p", source_sha256: "s", ability_mapping: "unavailable", faces: [{ face_index: 0, ...face }] });
     const replay = { schema_version: 2, read: { match_id: "m", catalog_sha256: "c" }, metadata: { catalog_sha256: "c", cards: [card("seen"), card("revealed"), card("in-hand"), card("never-seen")] }, steps: [{ oracle_id: "seen", text: "never-seen", events: [{ cards: ["revealed"] }], view: { known_searched_hand: [[1, "in-hand"]] } }] };
-    upgraded.exec("PRAGMA foreign_keys = OFF; UPDATE meta SET value='36' WHERE key='schema_version'");
+    upgraded.exec(`PRAGMA foreign_keys = OFF; UPDATE meta SET value='36' WHERE key='schema_version';
+      DROP VIEW game_grants; DROP TRIGGER blocks_part_people; DROP TRIGGER users_banned; DROP TRIGGER game_launches_stays_shared;
+      DROP TABLE lobby_seats; DROP TABLE lobby_removed; DROP TABLE game_people; DROP TABLE game_lobbies; ALTER TABLE game_launches DROP COLUMN shared;
+      DROP TRIGGER edit_version_decks; ALTER TABLE decks DROP COLUMN format; ALTER TABLE decks DROP COLUMN cover_oracle_id; ALTER TABLE log DROP COLUMN format_json;
+      CREATE TRIGGER edit_version_decks AFTER UPDATE OF name ON decks BEGIN SELECT 1; END;
+      ALTER TABLE cards ADD COLUMN commander_legality TEXT NOT NULL DEFAULT 'legal'; ALTER TABLE cards DROP COLUMN legalities; ALTER TABLE cards DROP COLUMN rarity`);
     upgraded.prepare("INSERT INTO game_replays VALUES('m',2,'[]',0,1,'1',0,1,?,0)").run(gzipSync(JSON.stringify(replay)));
     for (const [id, bytes] of [["unreadable", gzipSync(JSON.stringify(replay)).subarray(0, -8)], ["malformed", gzipSync('{"metadata":{"cards":{}}}')], ["empty", gzipSync("null")]] as const)
       upgraded.prepare("INSERT INTO game_replays VALUES(?,2,'[]',0,1,'1',0,1,?,0)").run(id, bytes);

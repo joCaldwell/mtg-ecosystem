@@ -401,7 +401,7 @@ impl EventPattern {
                 amount: true,
                 ..Facts::by("loses_life", Who::ActingPlayer, player)
             },
-            Self::Sacrifices { player, object } => Facts {
+            Self::Sacrifices { player, object, .. } => Facts {
                 player: Some(player),
                 players: controller.with(Who::ActingPlayer, true),
                 ..Facts::of("sacrifices", Role::Sacrificed, object).back()

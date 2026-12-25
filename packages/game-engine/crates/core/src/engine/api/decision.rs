@@ -249,12 +249,13 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             vec![],
             Shape::Number {
                 min: txn.x_target_selection_minimum()?,
-                // CR 107.3a, 601.2b-c: the least of the target, life and
-                // cost-object bounds.
+                // CR 107.3a, 601.2b-c: the least of the target, life,
+                // cost-object and permission bounds.
                 max: [
                     txn.x_target_selection_limit()?,
                     txn.life_x_limit(txn.top()?)?,
                     txn.object_x_limit(txn.top()?)?,
+                    txn.permission_x_limit(txn.top()?)?,
                 ]
                 .into_iter()
                 .flatten()

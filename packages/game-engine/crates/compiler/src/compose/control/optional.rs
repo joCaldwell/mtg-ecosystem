@@ -215,7 +215,7 @@ pub(crate) fn optional(chooser: PlayerExpr, node: Box<Node>) -> Result<Node, Fai
         return Ok(*node);
     }
     // CR 107.1c: the empty selection declines this one offer.
-    if node.tap_choice() == Some(&chooser) {
+    if node.free_choice() == Some(&chooser) {
         return Ok(*node);
     }
     // CR 608.2d: "you may put a card from your hand", your graveyard, among

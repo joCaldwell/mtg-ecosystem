@@ -1,3 +1,4 @@
+import { seatName } from '../presentation/seat-names.ts';
 import { nothingToChoose } from '../features/live/live-table-model.ts';
 import { Recording } from '../presentation/replay.ts';
 import { ReplayTable } from '../features/live/ReplayTable.tsx';
@@ -59,7 +60,7 @@ const leave = (back: LiveBack | undefined) => back && { label: back.label, href:
 
 /** Shared standalone/product composition. Host owns routing; one session owns
  * all authorization, reads, discovery, journal and command effects. */
-export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, stopped, closed = false, images = textOnlyImages, tokenPrintings, requestFetch, account, back: way, startHand, savedRecording, initialReplay }: {
+export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, stopped, closed = false, away, images = textOnlyImages, tokenPrintings, requestFetch, account, back: way, startHand, savedRecording, initialReplay }: {
   readonly session: ReadSession<File>; readonly snapshot: ReadSnapshot;
   readonly headingLevel?: 1 | 2; readonly emptyActions?: ReactNode; readonly diagnostics?: boolean;
   /** The host's word for a game that is not live ("Paused", "Seat 4 wins"):
@@ -67,6 +68,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   readonly stopped?: string | undefined;
   /** The host ended the game for good: a question left open is not asked. */
   readonly closed?: boolean;
+  /** Players whose browser is not at the table. */
+  readonly away?: readonly number[] | undefined;
   /** Where card images come from: the product's own origin, or text only. */
   readonly images?: CardImages;
   /** Same-origin token printings route; without it tokens stay bare. */
@@ -96,7 +99,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const request = closed || limit ? null : observation?.decision ?? null;
   const coinPrompt = observation && request?.player === observation.view.viewer ? request.token : null;
   const [coinFeed, setCoinFeed] = useState<CoinFeed | null>(null);
-  const coinScope = snapshot.read && observation ? JSON.stringify([snapshot.read.match_id, observation.view.viewer]) : null;
+  const coinScope = snapshot.read && observation ? JSON.stringify([account ?? null, snapshot.read.match_id, observation.view.viewer]) : null;
   const coin = coinFeed?.scope === coinScope ? coinFeed.queue[0] : undefined;
   // The log reads every committed view since this tab opened the table.
   const [log, setLog] = useState<LiveLog | null>(null);
@@ -353,8 +356,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const pace = shownReveal && revealPace(revealFeed!, asked);
   const reveal = useMemo(() => {
     if (!shownReveal) return undefined;
-    const { id, player, looked, from, cards, source } = shownReveal;
-    return { id, player, looked, pace, zone: ZONE_NAMES[from], source: source && faceOf(source, prints, images).name, cards: cards.map((oracle) => oracleCard(prints, images, oracle)) };
+    const { id, player, looked, from, cards, source, vote } = shownReveal, faces = cards.map((oracle) => oracleCard(prints, images, oracle));
+    return { id, player, looked, pace, zone: ZONE_NAMES[from], source: vote ? faces[0]?.name : source && faceOf(source, prints, images).name, cards: faces, ...(vote && { vote }) };
   },
     [shownReveal, pace, prints, images]);
   const departed = useCallback((handle: string, oracle?: string | null, name?: string) => departedCandidate(prints, images, handle, oracle, name), [prints, images]);
@@ -376,7 +379,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const won = shownLog?.won;
   const by = outcome?.outcome !== 'win' || !view ? null : won && won.player === outcome.player ? won.oracle_id ?? 'an effect' : wonBy(view, outcome.player);
   const how = by && ` by ${prints.cards.get(by)?.faces[0]?.name ?? 'an effect'}`;
-  const over = outcome ? outcome.outcome === 'draw' ? 'Draw' : `${outcome.player === (snapshot.binding?.viewer ?? view?.viewer) ? 'You win' : `Seat ${outcome.player + 1} wins`}${how ?? ''}`
+  const over = outcome ? outcome.outcome === 'draw' ? 'Draw' : `${outcome.player === (snapshot.binding?.viewer ?? view?.viewer) ? 'You win' : `${seatName(outcome.player)} wins`}${how ?? ''}`
     : stopped ?? (limit ? limit.go_on ? 'Paused' : 'Stopped' : null);
   // Before a table shows: still on the way to one, or stopped (a game that ended says who won).
   const waiting: ReturnType<typeof waitingMessage> = stopped ? { title: stopped, busy: false } : waitingMessage(snapshot);
@@ -396,7 +399,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   </>;
   const display = {
     stops, onStopsChange: (next) => { setStops(next); saveStops(account, next); },
-    manaWarning, onManaWarningChange: (on: boolean) => { setManaWarning(on); saveManaWarning(account, on); },
+    // Between people it always asks, as their host does: not asking would tell.
+    manaWarning: manaWarning || away !== undefined, onManaWarningChange: away ? undefined : (on: boolean) => { setManaWarning(on); saveManaWarning(account, on); },
     moveSound, onMoveSoundChange: (on: boolean) => { setMoveSound(on); saveMoveSound(account, on); },
     effectsAuto, onEffectsAutoChange: (on: boolean) => { setEffectsAuto(on); saveEffectsPanel(account, on); },
     effectMarks, onEffectMarksChange: (on: boolean) => { setEffectMarks(on); saveEffectMarks(account, on); },
@@ -435,7 +439,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
       {!ended && over === null && <div className={styles.hidden} role="status" aria-live="polite"><h2>{connectionLabel(snapshot)}</h2></div>}
       <LivePlayTable key={coinScope} model={shown} view={displayed.view} forecast={displayed.combat_forecast} startHand={startHand} keptHand={keptHand.current?.order} onHandOrder={holdHand} draft={frame ? null : draft} request={frame ? null : request} enabled={!frame && openingEnabled}
         limit={frame || !limit ? null : ((flushStops) => <LimitPause stop={limit} running={snapshot.read?.lifecycle?.status === 'running'} card={cause ? passedSource(cause)?.name ?? null : null}
-          owner={!limit.go_on || limit.go_on.player === displayed.view.viewer} waiting={shown.opponents?.find((seat) => seat.id === seatHandle(limit.go_on?.player ?? -1))?.name ?? `Seat ${(limit.go_on?.player ?? 0) + 1}`}
+          owner={!limit.go_on || limit.go_on.player === displayed.view.viewer} waiting={shown.opponents?.find((seat) => seat.id === seatHandle(limit.go_on?.player ?? -1))?.name ?? seatName(limit.go_on?.player ?? 0)}
           back={back} onGoOn={async (to) => { await flushStops(); return session.goOn(to); }} />)}
         status={notes.length ? notes : null} command={snapshot.command} printed={printed} passedSource={passedSource}
         coin={coin} coinSources={coinSources} onCoinDone={dismissCoin}
@@ -443,7 +447,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         held={kept.current?.passes ?? null} onHeldChange={holdPasses}
         rules={rules.rules} onRulesChange={(next) => { setRules({ game, rules: next }); saveRules(account, game, next, ended); }}
         {...display} log={logPanel}
-        checkDraft={session.checkDraft} findNames={findNames} advise={interactive && !limit ? session.paymentAdvice : undefined} pilot={interactive ? pilot : undefined} back={back} over={frame ? null : over} ended={!frame && ended} winner={frame ? undefined : winner}
+        checkDraft={session.checkDraft} findNames={findNames} advise={interactive && !limit ? session.paymentAdvice : undefined} pilot={interactive ? pilot : undefined} back={back} over={frame ? null : over} away={away} ended={!frame && ended} winner={frame ? undefined : winner}
         beats={beats} departed={departed} casts={casts} onCastsSeen={clearCasts}
         // The session, not the shown snapshot: a kept final table has no running seat to release.
         menu={[

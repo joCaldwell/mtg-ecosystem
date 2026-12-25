@@ -1,7 +1,7 @@
 import { attackedBadge, attackedShort, blockedBadge, blockingBadge, castCostMark, commanderShort, costCutMark, exertedBadge, groupCards, linesCrowded, spokenMana } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayLane, PlayPile, PlayTableModel } from '@multiverse/game-ui';
 import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
-import { COMBAT_STEPS, type AbilityMute, type PassRule } from '../../decisions/priority-stops.ts';
+import { COMBAT_STEPS, type AbilityMute, type TriggerRule } from '../../decisions/priority-stops.ts';
 import { seatHandle, namedSlots, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
 import { draftedPairs, dropped, dropTablePairs, pairCharge, pairPrice, pairTablePick, subjectSlots, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { BeatSpeed } from '../../presentation/live-beats.ts';
@@ -32,8 +32,8 @@ export interface LiveBeats {
 /** Trigger rules as the host keeps them, every game's and this game's, and
  * this game's ability mutes. */
 export interface TableRules {
-  readonly every: readonly PassRule[];
-  readonly game: readonly PassRule[];
+  readonly every: readonly TriggerRule[];
+  readonly game: readonly TriggerRule[];
   readonly mutes: readonly AbilityMute[];
 }
 
@@ -479,6 +479,21 @@ export function withTapped(model: PlayTableModel, ids: ReadonlySet<string>, held
     return { ...c, ...(attachments && { attachments }), ...(held && c.tapped && !held.has(c.id) && { tapped: false, committed: true }) };
   };
   return { ...model, battlefield: model.battlefield.map((row) => row.map((lane) => ({ ...lane, cards: lane.cards.map(card) }))) };
+}
+
+/** The viewer's cards that a source used for the payment gives up or taps, marked with the word for it. A stack
+ * with free copies left says how many go, for its face is one of those. */
+export function withGivenUp(model: PlayTableModel, given: ReadonlyMap<string, { readonly word: string; readonly label: string }>): PlayTableModel {
+  if (!given.size) return model;
+  const { opponents: _, ...own } = model, going = new Map<string, number>();
+  const stack = (c: PlayCard) => JSON.stringify([c.stackKey, given.get(c.id)?.label]);
+  own.battlefield.flat(2).flatMap(({ cards }) => cards).forEach((c) => { if (c.stackKey && given.has(c.id)) going.set(stack(c), (going.get(stack(c)) ?? 0) + 1); });
+  const uses = [...new Map([...given.values()].map((use) => [use.label, use])).values()];
+  return { ...model, ...mapCards(own, (c) => {
+    const use = given.get(c.id), marks = use ? [{ key: 'given', short: use.word, label: use.label, choice: true }]
+      : c.stackKey ? uses.flatMap(({ word, label }, i) => { const n = going.get(JSON.stringify([c.stackKey, label])); return n ? [{ key: `given:${i}`, short: `${word} ×${n}`, label: `${n} ${label.charAt(0).toLowerCase()}${label.slice(1)}`, choice: true }] : []; }) : [];
+    return marks.length ? { ...c, marks: [...marks, ...c.marks ?? []] } : c;
+  }) };
 }
 
 /** Handles a click on the visible table reaches: cards that take a choice

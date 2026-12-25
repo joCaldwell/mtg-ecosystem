@@ -21,8 +21,9 @@ import { chromium, type Response } from "@playwright/test";
 import type { Observation, PrintedCard, SeatBootstrap } from "@multiverse/game-server-sdk";
 import { gameApplication } from "../server/index.ts";
 import { freePort, isLazyLiveGameSplit, repository } from "./lib/product-session-fixture.ts";
+import { DEFAULT_FORMAT } from "@mtg-ecosystem/deck-builder/formats";
 import { INSTALL_ENV, installedBuild, realDeck } from "./lib/real-deck.ts";
-import type { GameIdentity, GameRecord } from "../shared/contracts.ts";
+import type { GameIdentity, StoredGame } from "../shared/contracts.ts";
 import { schemaSha256, trackedSchema } from "../../game-server/sdk/scripts/protocol-schema.mjs";
 
 const started = Date.now();
@@ -107,7 +108,7 @@ const bundled = cached ? Promise.resolve() : new Promise<void>((done, fail) => {
 });
 const browserLaunch = chromium.launch();
 const profileRead = promisify(execFile)(native, ["lifecycle-profile", download.identity.profile], { encoding: "utf8", maxBuffer: 64 << 20, env: INSTALL_ENV });
-const deckRead = realDeck(native);
+const deckRead = realDeck(native, DEFAULT_FORMAT);
 // Awaited below; these keep an early failure from ending the run unhandled.
 for (const job of [bundled, browserLaunch, profileRead, deckRead]) job.catch(() => {});
 
@@ -306,7 +307,7 @@ try {
   await page.waitForURL(/\/play\/games\/[a-f0-9]{32}/, { timeout: 150_000 });
   const game = /\/play\/games\/([a-f0-9]{32})/.exec(page.url())![1]!;
   const record = () => (db.prepare("SELECT record_json FROM game_launches WHERE id=? AND user_id=?").all(game, owner.user_id) as { record_json: string }[])
-    .map(row => JSON.parse(row.record_json) as GameRecord)[0];
+    .map(row => JSON.parse(row.record_json) as StoredGame)[0];
   const active = await until(() => record()?.state === "active" && record(), "game active", 150_000);
   check(active.server === box.id && sameIdentity(active.identity, identity), "game_on_picked_server");
   step(`game ${game} active on ${box.name}, started from New game`);

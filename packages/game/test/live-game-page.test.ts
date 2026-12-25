@@ -1,3 +1,4 @@
+import { DEFAULT_FORMAT } from "@mtg-ecosystem/deck-builder/formats";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
@@ -5,6 +6,7 @@ import vm from "node:vm";
 import ts from "typescript";
 
 import * as admission from "../web/src/hosted/admission.ts";
+import * as statusWords from "../web/src/hosted/status.ts";
 import { opened, openGame, REPORT_NOTE_MAX } from "../shared/open-game.ts";
 
 // Execute the actual component/effect with deterministic hooks and deferred API
@@ -92,9 +94,11 @@ function rig(boot = true, final: unknown = null, host: Record<string, unknown> =
       if (name === "react") return hooks;
       if (name === "./LiveGamePage.module.css" || name === "./GameLaunch.module.css") return { default: {} };
       if (name === "./admission.ts") return admission;
+      if (name === "./status.ts") return statusWords;
+      if (name === "@mtg-ecosystem/deck-builder/formats") return { formatOf: () => ({ life: 40 }) };
       if (name === "../../../shared/open-game.ts") return { opened, openGame, REPORT_NOTE_MAX };
       if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
-      if (name === "../app/session.ts") return { GameSession: "GameSession", LiveTableShell: "LiveTableShell", ReportForm: "ReportForm", useReport: () => ({ form: null }), FinalGameTable: "FinalGameTable",
+      if (name === "../app/session.ts") return { GameSession: "GameSession", LiveTableShell: "LiveTableShell", nameSeats: () => {}, setTable: () => {}, ReportForm: "ReportForm", useReport: () => ({ form: null }), FinalGameTable: "FinalGameTable",
         unpackReplay: (raw: any) => raw?.recording ? raw : null,
         loadFinalGame: () => final, keepFinal: () => {}, forgetFinalGame: (id: string) => forgotten.push(id) };
       if (name === "../../api/client.ts") return { ApiError, api: {
@@ -109,14 +113,14 @@ function rig(boot = true, final: unknown = null, host: Record<string, unknown> =
   const render = () => {
     cursor = 0;
     const view = exported.LiveGamePage({ gameId, TableAppearance: "TableAppearance", host: {
-      api: { getGame() { const d = deferred(); reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); grants.push(d); return d.promise; }, endGame: host.endGame }, ApiError, ...host,
+      api: { getGame() { const d = deferred(); reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); grants.push(d); return d.promise; }, endGame: host.endGame, leaveGame: host.leaveGame }, ApiError, ...host,
       backHref: "/play", startRequestBudget, ui: { ...Object.fromEntries(["Button", "ButtonLink", "ConfirmDialog", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])), useErrorToast: () => () => {} },
     } });
     flushEffects(); return view;
   };
   if (boot) { new vm.Script(code).runInContext(context); render(); }
   return { reads, grants, render, ApiError, budget, forgotten, context, exported, flushEffects, resetCursor: () => { cursor = 0; },
-    status(state: string, outcome: unknown = null) { return { game: { id: gameId, deck: { deck_id: 7 }, state, outcome, pause: state === "paused" ? "human_timeout" : null } }; },
+    status(state: string, outcome: unknown = null) { return { game: { id: gameId, viewer: 0, owner: true, shared: false, seats: [], deck: { deck_id: 7 }, state, outcome, pause: state === "paused" ? "human_timeout" : null } }; },
     nextPoll() {
       const entry = [...timers].sort((a, b) => a[1].at - b[1].at)[0];
       assert.ok(entry, "Expected a scheduled status read");
@@ -145,10 +149,11 @@ test("durable outcomes disable only commands; transport failure does not invent 
   const r = rig();
   try {
     r.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); await flush();
+    assert.equal(elements(r.render()).some(node => node.type === "GameSession"), false, "The table waits to know whose seat it is");
+    r.reads[0]!.resolve(r.status("active")); await flush();
     const active = elements(r.render());
     assert.equal(active.find(node => node.type === "TableAppearance")?.props.deckId, 7);
     const originalFile = active.find(node => node.type === "GameSession")!.props.bootstrapFile;
-    r.reads[0]!.resolve(r.status("active")); await flush();
     r.nextPoll(); r.reads[1]!.reject(new Error("network")); await flush();
     assert.equal(elements(r.render()).find(node => node.type === "GameSession")?.props.over, false);
     r.nextPoll(); r.reads[2]!.resolve(r.status("completed", { kind: "win", winner: 0 })); await flush();
@@ -212,18 +217,39 @@ test("keeping the board ends the game once the playtest has it: one already over
   } finally { r.stop(); }
 });
 test("a reload of a finished game shows the final table this tab kept, read-only, until the tab leaves it", async () => {
-  const r = rig(true, { read: {}, cards: [] });
+  const r = rig(true, { read: { viewer: 0 }, cards: [] });
   r.reads[0]!.resolve(r.status("completed", { kind: "win", winner: 0 })); await flush();
   const view = r.render();
   assert.equal(elements(view).find(node => node.type === "FinalGameTable")?.props.stopped, "You win");
   r.stop(); assert.deepEqual(r.forgotten, [gameId]);
+});
+test("a guest of a shared game is told who is away and whose computer is offline, may only leave a paused game, and is offered no recap", async () => {
+  const left: string[] = [];
+  const r = rig(true, null, { onRecap: () => {}, onRename: () => {}, leaveGame: async (id: string) => { left.push(id); return shared("interrupted", { pause: "person_gone", pause_seat: 1 }); } });
+  const shared = (state: string, more: Record<string, unknown> = {}, online = true) => ({ game: { ...r.status(state).game, pause: null, viewer: 1, owner: false, shared: true,
+    seats: [{ seat: 0, handle: "josh", online }, { seat: 1, handle: "maya", online: true }], ...more } });
+  const find = (type: string) => elements(r.render()).find(node => node.type === type);
+  try {
+    r.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); r.reads[0]!.resolve(shared("active", {}, false)); await flush();
+    const { viewer, away, back } = find("GameSession")!.props;
+    assert.deepEqual([viewer, [...away]], [1, [0]]);
+    for (const own of ["end", "recap", "rename", "saveReplay", "report"]) assert.equal(back[own], undefined, own);
+    r.nextPoll(); r.reads[1]!.resolve(shared("paused", { pause: "native_unavailable", absent_since: 1, starting: true })); await flush();
+    assert.match(text(r.render()), /josh’s computer is offline/);
+    const buttons = elements(r.render()).filter(node => node.type === "Button" && text(node) !== "Try again");
+    assert.deepEqual(buttons.map(text), ["Leave game"]);
+    buttons[0]!.props.onClick(); find("ConfirmDialog")!.props.onConfirm(); await flush();
+    assert.deepEqual(left, [gameId]);
+    assert.equal(find("GameSession")!.props.stopped, "Ended");
+    assert.match(text(r.render()), /You left this game/);
+  } finally { r.stop(); }
 });
 for (const [] of [["human_timeout", "human decision time limit"], ["lifetime_exceeded", "game time limit"]]) {
 }
 
 test("GameLaunch removes manual check, debounces and fences stale admission, and shows refusals inline", async () => {
   const r = rig(false), calls: Array<{ server?: string; signal?: AbortSignal; d: ReturnType<typeof deferred> }> = [];
-  const host = { api: { gameAdmission(_s: unknown, server?: string, signal?: AbortSignal) { const d = deferred(); calls.push({ server, signal, d }); return d.promise; } }, ui: { Button: "Button", ErrorLine: "ErrorLine", useErrorToast: () => () => {} } };
+  const host = { api: { gameAdmission(_f: string, _s: unknown, server?: string, signal?: AbortSignal) { const d = deferred(); calls.push({ server, signal, d }); return d.promise; } }, ui: { Button: "Button", ErrorLine: "ErrorLine", useErrorToast: () => () => {} } };
   new vm.Script(launchCode).runInContext(r.context);
   const render = (server?: string, deck = 1) => { r.resetCursor(); const v = r.exported.GameLaunch({ seats: [{ deck_id: deck, revision: 1 }], server, host }); r.flushEffects(); return v; };
   try {
@@ -236,7 +262,7 @@ test("GameLaunch removes manual check, debounces and fences stale admission, and
     assert.equal(elements(render("srv-b", 2)).find(n => n.type === "Button")!.props.disabled, true);
     r.nextPoll();
     const card = { oracle_id: "o1", name: "Dimir Doppelganger", reasons: ["unsupported_commander_type"] };
-    calls[1]!.d.resolve({ admission: { state: "unsupported", code: "deck", seat: 0, unplayable: [card] } }); await flush();
+    calls[1]!.d.resolve({ admission: { state: "unsupported", format: DEFAULT_FORMAT.id, code: "deck", seat: 0, unplayable: [card] } }); await flush();
     const refused = render("srv-b", 2);
     assert.equal(elements(refused).find(n => n.type === "Button")!.props.disabled, true);
     assert.equal(elements(refused).some(n => n.type === "ErrorLine"), false);
@@ -254,7 +280,7 @@ test("LiveGameStarting renders immediate table shell, preserves requestId on unc
   const host = {
     account: "42", backHref: "/play", ApiError: r.ApiError,
     api: { getGame() { const d = deferred(); r.reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); r.grants.push(d); return d.promise; }, listGames: async () => ({ games: [] }) },
-    beginLaunch(_s: unknown, reqId: string) { retries.push({ reqId }); return true; },
+    beginLaunch(_format: string, _s: unknown, reqId: string) { retries.push({ reqId }); return true; },
     navigateGame(id: string, _opening: unknown, game: unknown) { navs.push({ id, hasGame: Boolean(game) }); },
     takeLaunch: () => ({ game: r.status("active").game, opening: { bootstrap_file: "{}", client_config: "{}", resume: "{}" } }),
     ui: { ...Object.fromEntries(["Button", "ButtonLink", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])), useErrorToast: () => () => {} },
@@ -262,14 +288,14 @@ test("LiveGameStarting renders immediate table shell, preserves requestId on unc
   new vm.Script(code).runInContext(r.context);
   const renderStarting = (launch: unknown) => { r.resetCursor(); const v = r.exported.LiveGameStarting({ launch, host, onBack: () => {}, onConflict: () => {} }); r.flushEffects(); return v; };
   try {
-    const l1 = { id: 1, seats: [{ deck_id: 1, revision: 1 }], requestId: "req-1", promise: d1.promise };
+    const l1 = { id: 1, format: "commander", seats: [{ deck_id: 1, revision: 1 }], requestId: "req-1", promise: d1.promise };
     assert.equal(elements(renderStarting(l1)).find(n => n.type === "LiveTableShell")?.props.busy, true);
     d1.reject(new Error("network")); await flush();
     const errShell = elements(renderStarting(l1)).find(n => n.type === "LiveTableShell")!;
     assert.equal(errShell.props.busy, false);
     elements(errShell.props.body).find(n => n.type === "ErrorPanel")!.props.onRetry();
     assert.deepEqual(retries, [{ reqId: "req-1" }], "uncertain failure retry keeps exact requestId");
-    const l2 = { id: 2, seats: l1.seats, requestId: "req-1", promise: d2.promise };
+    const l2 = { id: 2, format: "commander", seats: l1.seats, requestId: "req-1", promise: d2.promise };
     renderStarting(l2);
     d2.resolve({ admission: { state: "supported", launch_ready: true }, game: { ...r.status("paused").game, pause: "native_unavailable", starting: true } }); await flush();
     assert.deepEqual(navs, [{ id: gameId, hasGame: true }], "a game its server has no room for yet opens its page too");

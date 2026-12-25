@@ -1,5 +1,5 @@
 //! Trusted match driver. Only an acting player's Observation crosses into the encoder.
-use mtg_contracts::{Catalog, bulk_catalog::BulkArtifact};
+use mtg_contracts::{Catalog, bulk_catalog::BulkArtifact, format::FormatId};
 use mtg_core::*;
 use mtg_observe::{
     Row,
@@ -50,9 +50,12 @@ impl Source {
         let decks = pods
             .iter()
             .map(|p| {
-                let decks = bulk_input::read_pod_decks(Path::new(p))?;
-                admit_players(decks.seating())?;
-                Ok(decks)
+                let pod = bulk_input::read_pod_decks(Path::new(p))?;
+                admit_players(pod.decks.seating())?;
+                if pod.format != FormatId::of_fixed_profiles() {
+                    return Err(format!("the environment does not play {}", pod.format.name));
+                }
+                Ok(pod.decks)
             })
             .collect::<Result<_, String>>()?;
         Ok(Self {
@@ -80,6 +83,7 @@ impl Source {
             DeckSource::Bulk(a, pods) => admit_dynamic_pod(
                 a,
                 &DynamicMatchConfig {
+                    format: FormatId::of_fixed_profiles(),
                     decks: pods[index % pods.len()].clone(),
                     starting_player: start,
                     seed,

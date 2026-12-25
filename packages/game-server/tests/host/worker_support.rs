@@ -154,9 +154,13 @@ pub(crate) fn follow(w: &Worker, seat: u8, stream: &mut Followed) -> serde_json:
 /// A match of `players` of the dynamic profile, on exactly its decks' cards.
 pub(crate) fn dynamic_match(players: usize) -> (Temp, Catalog, Worker) {
     let mut config = crate::support::pod_config();
-    config.profile = mtg_core::HOSTED_DYNAMIC_PROFILE.into();
     let decks = config.decks.iter().cycle().take(players).cloned();
     config.decks = mtg_core::Seats::from_vec(decks.collect()).unwrap();
+    hosted_match(config)
+}
+/// A match of the dynamic profile with this config's format and decks.
+pub(crate) fn hosted_match(mut config: mtg_core::MatchConfig) -> (Temp, Catalog, Worker) {
+    config.profile = mtg_core::HOSTED_DYNAMIC_PROFILE.into();
     let mut projection = catalog();
     let rows = || config.decks.iter().flat_map(|deck| &deck.cards);
     (projection.definitions).retain(|d| rows().any(|row| row.oracle_id == d.oracle_id));
@@ -310,6 +314,7 @@ pub(crate) fn main_pilot() -> mtg_server::protocol::AutopilotRequest {
             full: false,
             yields: vec![],
             rules: vec![],
+            answers: vec![],
             mutes: vec![],
         }),
         pay: None,

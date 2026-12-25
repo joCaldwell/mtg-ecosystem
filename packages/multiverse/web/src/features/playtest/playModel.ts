@@ -493,10 +493,12 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
     // A seat playing a deck holds a hand; a board-only seat has none.
     ...(playsDeck(view, seat) ? [handBadge(ownedIds(view, "hand", seat).length)] : [])];
   };
-  // Each seat's commanders by their printed front face, partners together.
-  const commanderOf = (seat: number): { commander?: string } => {
+  // Each seat's commanders by their printed front face, partners together;
+  // its deck's name where it has none. Life reads low at a quarter of the start.
+  const commanderOf = (seat: number): { commander?: string; low: number } => {
     const names = commanders.filter((id) => f.objects[id].owner === seat).map((id) => faceOf(view.session.cards[f.objects[id].oracle_id], 0).name);
-    return names.length ? { commander: names.join(" & ") } : {};
+    const shown = names.join(" & ") || (seat ? opponentsOf(view)[seat - 1]?.deck?.name : view.session.deck_name);
+    return { ...(shown ? { commander: shown } : {}), low: Math.floor(view.session.starting_life / 4) };
   };
   const designations = (seat: number) => {
     const p = playerState(view, seat);
@@ -506,9 +508,10 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       { key: "initiative", short: "Initiative", label: seat ? `${p.name} has the initiative` : "You have the initiative", icon: "initiative" as const, active: p.initiative },
     ];
   };
+  // The command zone shows while a deck has a commander or something is in it.
   // The companion zone stays a destination once the deck has a companion.
   const smallZones = (seat: number, suffix: string): PlayZone[] => (["command", "companion"] as const)
-    .filter((zone) => zone === "command" || hasCompanion(view, seat))
+    .filter((zone) => zone === "command" ? commanders.length > 0 || ownedIds(view, zone, seat).length > 0 : hasCompanion(view, seat))
     .map((zone) => {
       const cards: PlayCard[] = [], emblems = [];
       for (const id of ownedIds(view, zone, seat)) {

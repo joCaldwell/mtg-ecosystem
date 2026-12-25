@@ -1,3 +1,4 @@
+import { findFormat, FORMATS, wrongSize } from "@mtg-ecosystem/deck-builder/formats";
 import { useFolders } from "../../app/Folders.tsx";
 import { usePlaySetup } from "../../app/PlaySetup.tsx";
 import { useEffect, useMemo, useState } from "react";
@@ -14,6 +15,7 @@ import { OpenGame, openGame } from "./GameLaunch.tsx";
 import { SavedGames } from "./SavedGames.tsx";
 import { RenameGame } from "./Recap.tsx";
 import { ImportDialog } from "../import/index.tsx";
+import { FriendsLobby } from "./FriendsLobby.tsx";
 import { Lobby } from "./Lobby.tsx";
 import styles from "./PlayPage.module.css";
 
@@ -31,14 +33,23 @@ function hostOptions(view: GameServersView | null): SelectOption[] {
   ];
 }
 
-export function PlayPage({ deckId: requested, precon: requestedPrecon, server }: PlaySelection) {
-  const { decks } = useFolders();
+export function PlayPage({ lobby, ...selection }: PlaySelection & { lobby?: string }) {
+  return lobby ? <FriendsLobby key={lobby} id={lobby} /> : <Setup {...selection} />;
+}
+
+function Setup({ deckId: requested, precon: requestedPrecon, format: requestedFormat, server }: PlaySelection) {
+  const { player, setPlayer, fallback, setFallback, format, setFormat } = usePlaySetup();
+  const { decks: all } = useFolders();
+  const decks = useMemo(() => ({ ...all, data: all.data?.filter(d => d.format === format.id) }), [all, format]);
+  // A link to a deck plays that deck's format; a precon plays in several, so its link says which.
+  const linked = requested === undefined ? findFormat(requestedFormat)?.id : all.data?.find(d => d.id === requested)?.format;
+  const switching = linked !== undefined && linked !== format.id;
+  useEffect(() => { if (switching) setFormat(linked); }, [requested, requestedPrecon, linked, switching]);
   const servers = useGameServers();
   const games = gameBrowserHost.useSavedGames();
   // Keep setup accessible while an open game blocks launching another.
   const open = games.data ? openGame(games.data.games) : undefined;
   const [launching, setLaunching] = useState<string | null>(null);
-  const { player, setPlayer, fallback, setFallback } = usePlaySetup();
   const listed = hostOptions(servers.data);
   // Keep a listed host even when offline. Replace a removed default only
   // once the server list offers a usable host.
@@ -61,8 +72,12 @@ export function PlayPage({ deckId: requested, precon: requestedPrecon, server }:
   const [importing, setImporting] = useState(false);
   const listedDecks = useQuery(api.playableDecks, [], "decks");
   const playable = useMemo(() => listedDecks.data && new Set(listedDecks.data.deck_ids), [listedDecks.data]);
-  const precons = useQuery(api.listPrecons, [], { resources: [] });
-  const explicit = requestedPrecon ? `precon:${requestedPrecon}` : requested ? `deck:${requested}` : undefined;
+  const dealt = useQuery(async () => ({ format: format.id, ...await api.listPrecons(format.id) }), [format.id], { resources: [] });
+  // The last format's precons are no answer for this one.
+  const precons = useMemo(() => dealt.data && dealt.data.format !== format.id ? { ...dealt, data: null, loading: !dealt.error } : dealt, [dealt.data, dealt.error, dealt.loading, format.id]);
+  // A precon link this format doesn't have chooses nothing.
+  const dealtHere = switching ? undefined : precons.data?.precons.some(p => p.id === requestedPrecon);
+  const explicit = requestedPrecon ? dealtHere === false ? undefined : `precon:${requestedPrecon}` : requested ? `deck:${requested}` : undefined;
   const playerKey = explicit ?? player;
   const deckId = playerKey.startsWith("deck:") ? Number(playerKey.slice(5)) : undefined;
   const precon = playerKey.startsWith("precon:") ? Number(playerKey.slice(7)) : undefined;
@@ -70,19 +85,22 @@ export function PlayPage({ deckId: requested, precon: requestedPrecon, server }:
   const records = useMemo(() => deckRecords(history.data?.games ?? []), [history.data]);
   // An explicit link wins. Never discard a saved choice while its catalog is pending.
   useEffect(() => {
-    if (explicit) { setPlayer(explicit); return; }
+    if (switching) return;
+    // Save a linked choice only once it is known to be this format's.
+    if (explicit) { if (requested ? all.data?.some(d => d.id === requested) : dealtHere) setPlayer(explicit); return; }
     if (listedDecks.loading || !decks.data) return;
     if (precon && (!precons.data || precons.data.precons.some(p => p.id === precon && p.commanders_playable !== false))) return;
     if (deckId && decks.data.some(d => d.id === deckId) && (!playable || playable.has(deckId))) return;
     const recent = decks.data.filter(d => d.category !== "archived").sort((a, b) => (b.edited_at ?? "").localeCompare(a.edited_at ?? ""));
-    const suggested = recent.find(d => playable?.has(d.id)) ?? recent.find(d => d.card_count === 100) ?? recent[0] ?? decks.data[0];
+    const suggested = recent.find(d => playable?.has(d.id)) ?? recent.find(d => !wrongSize(d.format, d.card_count)) ?? recent[0] ?? decks.data[0];
     setPlayer(suggested ? `deck:${suggested.id}` : "");
-  }, [explicit, deckId, precon, listedDecks.loading, decks.data, playable, precons.data, setPlayer]);
-  const selectDeck = (selection: { deckId: number } | { precon: number }) => navigate({ page: "play", ...selection, server });
+  }, [explicit, dealtHere, all.data, switching, format, deckId, precon, listedDecks.loading, decks.data, playable, precons.data, setPlayer]);
+  const selectDeck = (selection: { deckId: number } | { precon: number }) => navigate({ page: "play", ...selection, ...("precon" in selection && { format: format.id }), server });
   const pickedDeck = !open && deckId !== undefined ? decks.data?.find(deck => deck.id === deckId) : undefined;
   const owned = open && "deck_id" in open.deck ? open.deck : undefined;
-  const openDeck = owned && decks.data?.find(deck => deck.id === owned.deck_id);
-  const prefetchDeckId = open ? (openDeck && openDeck.revision === owned?.revision ? openDeck.id : undefined) : deckId;
+  const openDeck = owned && all.data?.find(deck => deck.id === owned.deck_id);
+  const openPrecon = open ? "precon" in open.deck ? open.deck.precon : undefined : precon;
+  const prefetchDeckId = openPrecon ? `precon:${openPrecon}` as const : open ? (openDeck && openDeck.revision === owned?.revision ? openDeck.id : undefined) : deckId;
   const prefetchRevision = open ? openDeck?.revision : pickedDeck?.revision;
   useEffect(() => () => cancelDeckImagePrefetch(), []);
   // Warm the picked deck's (or unchanged open game's) card images in document
@@ -90,7 +108,7 @@ export function PlayPage({ deckId: requested, precon: requestedPrecon, server }:
   // deck id is known, overlapping with `/play` setup so the opening hand paints
   // with zero image fetch delay.
   useEffect(() => {
-    if (prefetchDeckId === undefined || (decks.data && !open && !pickedDeck)) {
+    if (prefetchDeckId === undefined || (decks.data && !open && !pickedDeck && !openPrecon)) {
       cancelDeckImagePrefetch();
       return;
     }
@@ -112,17 +130,19 @@ export function PlayPage({ deckId: requested, precon: requestedPrecon, server }:
   }, [decks.loading, servers.loading]);
   return <Page width="lg" header={<PageHeader hideTitle title="New game" />}>
     <div className={styles.setup}>
-      {open && <DeckArt variant="game" cards={openDeck?.commander_art} priority="high" named>
+      {open && <DeckArt variant="game" cards={openDeck?.commander_art ?? open.seats[open.viewer]?.art} priority="high" named>
         <OpenGame game={open} deckName={"precon" in open.deck ? open.deck.name : decks.loading ? undefined : openDeck?.name ?? null} onChanged={games.reload}
-          rename={!open.practice && <IconButton label="Rename game" onClick={() => setRenaming(true)}><Icon name="pencil" /></IconButton>} />
+          rename={open.owner && !open.practice && <IconButton label="Rename game" onClick={() => setRenaming(true)}><Icon name="pencil" /></IconButton>} />
       </DeckArt>}
       <div className={styles.controls}>
-        <strong>{open ? "Next game" : "Commander"}</strong>
+        {open && <strong>Next game</strong>}
+        <Select aria-label="Format" fitLabel value={format.id} disabled={launching !== null} options={FORMATS.map(({ id, name }) => ({ value: id, label: name }))}
+          onChange={id => { if (requested || requestedPrecon) navigate({ page: "play", server }); setFormat(id); }} />
         {servers.error && !servers.data ? <ErrorLine action={{ label: "Try again", onAction: servers.reload }}>Couldn't load your servers.</ErrorLine> : !servers.data ? <Loading /> : <>
           {hosts.length > 0 && <Select aria-label="Server" fitLabel value={host?.value ?? ""} disabled={launching !== null}
-            options={hosts} onChange={value => navigate({ page: "play", deckId, precon, server: value })} />}
+            options={hosts} onChange={value => navigate({ page: "play", deckId, precon, format: precon ? format.id : undefined, server: value })} />}
           {blocked && <span role="status">{blocked}</span>}
-          <ButtonLink variant="ghost" href={href({ page: "servers", deckId, precon, server })} aria-label={hosts.length ? "Manage servers" : "Add server"} title="Manage servers">
+          <ButtonLink variant="ghost" href={href({ page: "servers", deckId, precon, format: precon ? format.id : undefined, server })} aria-label={hosts.length ? "Manage servers" : "Add server"} title="Manage servers">
             <Icon name="settings" />{!hosts.length && "Add server"}
           </ButtonLink>
         </>}
@@ -132,8 +152,8 @@ export function PlayPage({ deckId: requested, precon: requestedPrecon, server }:
           <Button title="Import deck" icon={<Icon name="import" />} disabled={!!launching} onClick={() => setImporting(true)} aria-label="Import deck"><span>Import deck</span></Button>
         </div>
       </div>
-      {decks.error && !decks.data ? <ErrorLine action={{ label: "Try again", onAction: decks.reload }}>Couldn't load your decks.</ErrorLine> : decks.loading ? <Loading /> : decks.data &&
-        <Lobby playerKey={playerKey} precons={precons} decks={decks.data} playable={listedDecks.loading ? undefined : playable} blocked={listedDecks.data?.blocked} records={records} host={games.loading ? null : runOn}
+      {decks.error && !decks.data ? <ErrorLine action={{ label: "Try again", onAction: decks.reload }}>Couldn't load your decks.</ErrorLine> : decks.loading || switching ? <Loading /> : decks.data &&
+        <Lobby key={format.id} playerKey={playerKey} precons={precons} decks={decks.data} playable={listedDecks.loading ? undefined : playable} blocked={listedDecks.data?.blocked} records={records} host={games.loading ? null : runOn}
           gameOpen={!!open} onConflict={games.reload}
           onLaunching={on => {
             if (on) void preloadLiveGameModule();
@@ -142,7 +162,7 @@ export function PlayPage({ deckId: requested, precon: requestedPrecon, server }:
           onDeck={deck => selectDeck("revision" in deck ? { deckId: deck.id } : { precon: deck.id })} onImport={() => setImporting(true)} />}
       <SavedGames query={games} history={history} records={records} />
       {open && renaming && <RenameGame item={open} onSave={games.reload} onClose={() => setRenaming(false)} />}
-      {importing && <ImportDialog onClose={() => setImporting(false)} onCreated={id => { decks.reload(); selectDeck({ deckId: id }); }} />}
+      {importing && <ImportDialog format={format.id} onClose={() => setImporting(false)} onCreated={id => { decks.reload(); selectDeck({ deckId: id }); }} />}
     </div>
   </Page>;
 }

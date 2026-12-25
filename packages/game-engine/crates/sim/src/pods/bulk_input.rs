@@ -3,6 +3,7 @@ use mtg_contracts::{
     JsonByteProof,
     bulk_catalog::{BulkArtifact, is_sha256, read_bulk_file},
     canonical,
+    format::FormatId,
 };
 use mtg_core::BuildIdentity;
 use mtg_core::{
@@ -29,13 +30,16 @@ pub fn load(build: BuildIdentity, directory: &Path, pin: &str) -> Result<BulkArt
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct PodDecks {
-    decks: Seats<Vec<DynamicDeckEntry>>,
+pub struct PodDecks {
+    /// Left out by the files of decks to train on.
+    #[serde(default = "FormatId::of_fixed_profiles")]
+    pub format: FormatId,
+    pub decks: Seats<Vec<DynamicDeckEntry>>,
 }
 
-pub fn read_pod_decks(path: &Path) -> Result<Seats<Vec<DynamicDeckEntry>>, String> {
-    let (pod, _): (PodDecks, _) = read_file(path, (PlayerCount::MAX * DECK_MAX) as u64)?;
-    Ok(pod.decks)
+pub fn read_pod_decks(path: &Path) -> Result<PodDecks, String> {
+    let (pod, _) = read_file(path, (PlayerCount::MAX * DECK_MAX) as u64)?;
+    Ok(pod)
 }
 
 // Accept the existing frozen production snapshot shape. Only exact identity,
@@ -50,6 +54,7 @@ struct DeckSnapshot {
 struct SnapshotDeck {
     id: u64,
     name: String,
+    format: FormatId,
     cards: Vec<SnapshotCard>,
 }
 #[derive(Deserialize)]
@@ -106,7 +111,7 @@ pub fn inspect_snapshot(artifact: &BulkArtifact, path: &Path) -> Result<Inspecti
                 deck.id
             ));
         }
-        let inspection = inspect_dynamic_deck(artifact, &rows)?;
+        let inspection = inspect_dynamic_deck(artifact, deck.format, &rows);
         let entry = InspectionRow {
             id: deck.id,
             name: deck.name,

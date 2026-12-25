@@ -1,7 +1,8 @@
 import type { Actor, ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
-import { seatCountOk } from "../shared/contracts.ts";
-import type { GameAdmission, GameCards, GameIdentity, GameOpening, GameRecord, GameStopTarget, NativeGameAdapter, NativeGameStatus, SeatChoice, SeatDeck } from "../shared/contracts.ts";
+import { playersFit, type Format } from "@mtg-ecosystem/deck-builder/formats";
+import type { GameAdmission, GameCards, GameIdentity, GameOpening, StoredGame, GameStopTarget, NativeGameAdapter, NativeGameStatus, SeatChoice, SeatDeck } from "../shared/contracts.ts";
 import { hash, playedDecks, sameIdentity, statusValid, validateOpening, type CallFn } from "./games-admission.ts";
+import { hostGame, hostRef, seatCall } from "./host-game.ts";
 import { collectOpening } from "./relay-protocol.ts";
 
 export interface SpeculativeEntry {
@@ -10,7 +11,7 @@ export interface SpeculativeEntry {
   deckKey: string;
   server: string | undefined;
   adapter: NativeGameAdapter;
-  record: GameRecord;
+  record: StoredGame;
   controller: AbortController;
   timer: ReturnType<typeof setTimeout>;
   expiresAt: number;
@@ -23,7 +24,7 @@ export interface SpeculativeEntry {
 }
 
 export const deckKeyOf = (decks: readonly SeatDeck[]) => hash(decks.map(d => "precon" in d ? ["precon", d.precon, d.sha256] : ["deck", d.deck_id, d.revision, d.sha256]));
-export const seatsInputHash = (seats: readonly SeatChoice[], server: string | undefined) => server ? hash([seats, server]) : hash([seats]);
+export const seatsInputHash = (format: Format, seats: readonly SeatChoice[], server: string | undefined) => hash([format.id, seats, server ?? null]);
 
 export interface SpeculativeContext {
   db: ApplicationPorts["database"];
@@ -36,12 +37,12 @@ export interface SpeculativeContext {
   adapterFor: (game: { server?: string }) => NativeGameAdapter | undefined;
   browserQualified: (game: { server?: string }, adapter: NativeGameAdapter) => boolean;
   call: CallFn;
-  newRecord: (deck: SeatDeck, bots: GameRecord["bots"], identity: GameIdentity, server: string | undefined, at?: number) => GameRecord;
-  insertLaunch: (actor: Actor, requestId: string, inputHash: string, record: GameRecord) => void;
-  writeRecord: (record: GameRecord) => boolean;
-  save: (record: GameRecord) => Promise<boolean>;
-  owned: Map<string, GameRecord>;
-  inflight: Map<string, Promise<GameRecord>>;
+  newRecord: (format: string, deck: SeatDeck, others: SeatDeck[], identity: GameIdentity, server: string | undefined, at?: number) => StoredGame;
+  insertLaunch: (actor: Actor, requestId: string, inputHash: string, record: StoredGame) => void;
+  writeRecord: (record: StoredGame) => boolean;
+  save: (record: StoredGame) => Promise<boolean>;
+  owned: Map<string, StoredGame>;
+  inflight: Map<string, Promise<StoredGame>>;
 }
 
 export function createSpeculativeManager(ctx: SpeculativeContext) {
@@ -79,6 +80,7 @@ export function createSpeculativeManager(ctx: SpeculativeContext) {
 
   function startSpeculation(
     actor: Actor,
+    format: Format,
     seats: readonly SeatChoice[],
     server: string | undefined,
     latest: SeatDeck[],
@@ -87,7 +89,7 @@ export function createSpeculativeManager(ctx: SpeculativeContext) {
   ): void {
     // Fairness gate (fail-closed): speculate only when every opponent seat is
     // explicitly marked as a bot. Any missing or non-bot seat turns it off.
-    if (!seatCountOk(seats.length) || seats.slice(1).some(seat => seat.controller !== "bot")) {
+    if (!playersFit(format, seats.length) || seats.slice(1).some(seat => seat.controller !== "bot")) {
       void evictOwnerSpeculative(actor.user_id);
       return;
     }
@@ -97,7 +99,7 @@ export function createSpeculativeManager(ctx: SpeculativeContext) {
       void evictOwnerSpeculative(actor.user_id);
       return;
     }
-    const inputHash = seatsInputHash(seats, server);
+    const inputHash = seatsInputHash(format, seats, server);
     const deckKey = deckKeyOf(latest);
     const existing = speculativeByOwner.get(actor.user_id);
     if (existing && existing.state !== "dead" && existing.inputHash === inputHash && existing.deckKey === deckKey
@@ -111,9 +113,9 @@ export function createSpeculativeManager(ctx: SpeculativeContext) {
       const oldest = speculativeByOwner.keys().next().value;
       if (oldest !== undefined) void evictOwnerSpeculative(oldest);
     }
-    const [player, ...bots] = playedDecks(latest, played);
+    const [player, ...others] = playedDecks(latest, played);
     const created = now();
-    const record = newRecord(player, bots, identity, server, created);
+    const record = newRecord(format.id, player, others, identity, server, created);
     const controller = new AbortController();
     const expiresAt = created + speculativeTtl;
     const entry: SpeculativeEntry = {
@@ -141,14 +143,14 @@ export function createSpeculativeManager(ctx: SpeculativeContext) {
         let status: NativeGameStatus;
         let bundledOpening: GameOpening | undefined;
         if (native.ensureWithStatus) {
-          const ensured = await call(signal => native.ensureWithStatus!(structuredClone(record), { opening: true, speculative: true }, signal), timeout, undefined, controller.signal);
+          const ensured = await call(signal => native.ensureWithStatus!(hostGame(record), { opening: true, speculative: true }, signal), timeout, undefined, controller.signal);
           status = ensured.status;
           bundledOpening = ensured.opening;
         } else {
-          await call(signal => native.ensure(structuredClone(record), signal), timeout, undefined, controller.signal);
-          status = await call(signal => native.status(structuredClone(record), signal), timeout, undefined, controller.signal);
+          await call(signal => native.ensure(hostGame(record), signal), timeout, undefined, controller.signal);
+          status = await call(signal => native.status(hostRef(record), signal), timeout, undefined, controller.signal);
           if (native.proxy) {
-            const collected = await call(signal => collectOpening(native, structuredClone(record), signal), timeout, undefined, controller.signal).catch(() => undefined);
+            const collected = await call(signal => collectOpening(native, seatCall(record, 0), signal), timeout, undefined, controller.signal).catch(() => undefined);
             if (collected?.opening) bundledOpening = { bootstrap_file: collected.bootstrap_file, ...collected.opening };
           }
         }
@@ -157,7 +159,7 @@ export function createSpeculativeManager(ctx: SpeculativeContext) {
           return false;
         }
         const validStatus = statusValid(status, record, now);
-        if (!validStatus || !sameIdentity(record.identity, status.identity) || status.outcome !== null || status.human_clock_expired || status.rule_fault || status.consumers.some(v => v !== "running")) {
+        if (!validStatus || !sameIdentity(record.identity, status.identity) || status.outcome !== null || status.people.some(person => person.clock_expired) || status.rule_fault || status.consumers.some(v => v !== "running")) {
           void evictSpeculative(entry);
           return false;
         }
@@ -217,7 +219,7 @@ export function createSpeculativeManager(ctx: SpeculativeContext) {
     latest: SeatDeck[],
     admitted: Extract<GameAdmission, { state: "supported" }>,
     host: NativeGameAdapter | undefined,
-  ): { kind: "claimed"; record: GameRecord; opening: GameOpening; adapter: NativeGameAdapter } | null {
+  ): { kind: "claimed"; record: StoredGame; opening: GameOpening; adapter: NativeGameAdapter } | null {
     const claimedSpec = candidate
       && speculativeByOwner.get(actor.user_id) === candidate
       && candidate.state === "ready"
@@ -236,10 +238,11 @@ export function createSpeculativeManager(ctx: SpeculativeContext) {
     // game lifetime or human think time.
     const claimTime = now();
     const status = claimedSpec.status!;
-    const record: GameRecord = {
-      id: claimedSpec.record.id,
+    const record: StoredGame = {
+      id: claimedSpec.record.id, format: claimedSpec.record.format,
       deck: claimedSpec.record.deck,
-      bots: claimedSpec.record.bots,
+      others: claimedSpec.record.others,
+      modes: claimedSpec.record.modes,
       identity: claimedSpec.record.identity,
       ...(claimedSpec.record.catalog_sha256 ? { catalog_sha256: claimedSpec.record.catalog_sha256 } : {}),
       state: "active",
@@ -247,8 +250,7 @@ export function createSpeculativeManager(ctx: SpeculativeContext) {
       outcome: null,
       created_at: claimTime,
       updated_at: claimTime,
-      human_waiting_since: status.human_waiting_since !== null ? claimTime : null,
-      host_waiting_since: status.human_waiting_since,
+      waits: status.people.flatMap(({ seat, waiting_since }) => waiting_since === null ? [] : [{ seat, since: claimTime, host_since: waiting_since }]),
       consumers_stopped: false,
       ...(server ? { server } : {}),
     };
@@ -260,7 +262,7 @@ export function createSpeculativeManager(ctx: SpeculativeContext) {
     return { kind: "claimed", record, opening: claimedSpec.opening!, adapter: claimedSpec.adapter };
   }
 
-  function settleClaim(record: GameRecord, adapter: NativeGameAdapter): void {
+  function settleClaim(record: StoredGame, adapter: NativeGameAdapter): void {
     owned.set(record.id, record);
     if (!adapter.claim) return;
     // Send claim synchronously over the FIFO relay WebSocket before
@@ -268,7 +270,7 @@ export function createSpeculativeManager(ctx: SpeculativeContext) {
     // and hold this game's inflight slot until claim settles so no sweep
     // can race ahead of it.
     const initialClaim = call(signal => adapter.claim!(record.id, signal), timeout);
-    const settleClaim = (async (): Promise<GameRecord> => {
+    const settleClaim = (async (): Promise<StoredGame> => {
       let ok = false;
       try {
         ok = await initialClaim;
@@ -286,7 +288,7 @@ export function createSpeculativeManager(ctx: SpeculativeContext) {
       const interrupted = await sql(() => transaction(() => {
         const saved = db.prepare("SELECT record_json FROM game_launches WHERE id=?").get(record.id) as { record_json: string } | undefined;
         if (!saved) return null;
-        const row = JSON.parse(saved.record_json) as GameRecord;
+        const row = JSON.parse(saved.record_json) as StoredGame;
         if (row.state !== "active") return null;
         row.state = "interrupted"; row.pause = "native_unavailable"; row.outcome = null; row.absent_since = null;
         writeRecord(row);

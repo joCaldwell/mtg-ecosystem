@@ -5,6 +5,7 @@
 import { gunzipSync } from "node:zlib";
 import type { ApplicationPorts, ApplicationUpgrade } from "@mtg-ecosystem/deck-builder/application";
 import type { GameIdentity, GameOpening, GameServerAdapters, HumanSeatResult, NativeBoard, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
+import { heldPoll } from "./native-routes.ts";
 import { acceptWebSocket, refuseUpgrade, type WebSocketPeer } from "./websocket.ts";
 import { CLOSE, parseHello, RELAY_LIMITS, validOpeningReads, validRemoteSeat, type Hello, type RelayOperation, type ServerRelease, type SiteMessage } from "./relay-protocol.ts";
 
@@ -15,15 +16,15 @@ interface Connection {
   hello?: Hello;
   greeted?: boolean;
   adapter?: NativeGameAdapter;
-  pending: Map<number, { op: RelayOperation; speculative?: boolean; resolve(value: unknown): void; reject(error: Error): void }>;
+  pending: Map<number, { op: RelayOperation; speculative?: boolean; held: boolean; resolve(value: unknown): void; reject(error: Error): void }>;
   next: number;
   heard: number;
   tokens: number;
   refilled: number;
   /** Data frames of the message being received, charged once it is read. */
   fragments: number;
-  /** Cancelled requests whose replies are still owed; each holds its slot. */
-  cancelled: Set<number>;
+  /** Cancelled requests whose replies are still owed; each holds its slot. The value: a held poll's. */
+  cancelled: Map<number, boolean>;
 }
 export interface ServerRelayOptions {
   /** Whether this site launches games on a server's exact build. */
@@ -104,17 +105,19 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
 
   function request(connection: Connection, op: RelayOperation, args: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
     if (!connection.peer.open || online.get(connection.server) !== connection) return Promise.reject(failure());
-    if (connection.pending.size + connection.cancelled.size >= limits.pending) return Promise.reject(failure());
+    const held = op === "proxy" && heldPoll((args.request as { path: string }).path);
+    const waiting = [...[...connection.pending.values()].map(call => call.held), ...connection.cancelled.values()].filter(poll => poll === held).length;
+    if (waiting >= (held ? limits.held : limits.pending)) return Promise.reject(failure());
     signal.throwIfAborted();
     const id = connection.next++;
     return new Promise<unknown>((resolve, reject) => {
       const abort = () => {
-        if (connection.pending.delete(id)) { connection.cancelled.add(id); connection.peer.send(JSON.stringify({ type: "cancel", id })); }
+        if (connection.pending.delete(id)) { connection.cancelled.set(id, held); connection.peer.send(JSON.stringify({ type: "cancel", id })); }
         reject(failure());
       };
       signal.addEventListener("abort", abort, { once: true });
       const settle = <T>(done: (value: T) => void) => (value: T) => { signal.removeEventListener("abort", abort); connection.pending.delete(id); done(value); };
-      connection.pending.set(id, { op, ...(op === "ensure" && args.speculative === true ? { speculative: true } : {}), resolve: settle(resolve), reject: settle(reject) });
+      connection.pending.set(id, { op, held, ...(op === "ensure" && args.speculative === true ? { speculative: true } : {}), resolve: settle(resolve), reject: settle(reject) });
       if (!connection.peer.send(JSON.stringify({ type: "request", id, op, args }))) connection.pending.get(id)?.reject(failure());
     });
   }
@@ -124,7 +127,7 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
       identity: hello.identity,
       // The server reports whether its native lifecycle is the qualified one.
       lifecycle_qualified: hello.lifecycle_qualified,
-      admit: async (decks, signal) => await call("admit", { decks }, signal) as Awaited<ReturnType<NativeGameAdapter["admit"]>>,
+      admit: async (format, decks, signal) => await call("admit", { format, decks }, signal) as Awaited<ReturnType<NativeGameAdapter["admit"]>>,
       checkBoard: async (board, signal) => await call("check_board", { board }, signal) as Awaited<ReturnType<NativeGameAdapter["checkBoard"]>>,
       branch: async (source, target, locator, signal) => {
         const result = await call("branch", { source, target, locator }, signal) as { catalog_sha256?: unknown; initial_boundary?: unknown } | null;
@@ -145,13 +148,13 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
         return result.claimed;
       },
       stop: async (game, reason, signal) => { await call("stop", { game: { id: game.id, identity: game.identity }, reason }, signal); },
-      board: async (game, signal) => {
-        const result = unpackJson(await call("board", { game }, signal)) as NativeBoard | null;
+      board: async (game, fault, signal) => {
+        const result = unpackJson(await call("board", { game, fault }, signal)) as NativeBoard | null;
         if (!result?.answer || !result.started) throw failure();
         return result;
       },
       lastAnswer: async (game, signal) => await call("last_answer", { game }, signal) as number,
-      proxy: async (game, proxied, signal) => unpack(await call("proxy", { game, request: proxied }, signal)),
+      proxy: async ({ request, ...game }, signal) => unpack(await call("proxy", { game, request }, signal)),
       humanBootstrap: async (game, signal) => {
         const bytes = await call("bootstrap", { game }, signal);
         if (typeof bytes !== "string") throw failure();
@@ -229,7 +232,7 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
         frame: control => { if (!connection) return; if (control) charge(connection); else connection.fragments++; },
       });
       if (!peer) return;
-      connection = { server: principal.server_id, user: principal.user_id, peer, pending: new Map(), next: 1, heard: now(), tokens: limits.frames_per_second, refilled: now(), fragments: 0, cancelled: new Set() };
+      connection = { server: principal.server_id, user: principal.user_id, peer, pending: new Map(), next: 1, heard: now(), tokens: limits.frames_per_second, refilled: now(), fragments: 0, cancelled: new Map() };
       connections.add(connection);
       const helloTimer = setTimeout(() => { if (!connection!.hello) peer.close(CLOSE.protocol, "hello"); }, limits.hello_ms);
       helloTimer.unref();

@@ -236,6 +236,16 @@ impl BoundCostTerm {
         txn: &RulesTxn,
         group: &EventGroup,
     ) -> Result<(), String> {
+        self.payable(txn)?;
+        if self.group(txn)? != *group {
+            return Err("cost term settlement evidence mismatch".into());
+        }
+        Ok(())
+    }
+
+    /// CR 118.3: whether it can be paid as chosen. What replaces the payment
+    /// is settled as it is made.
+    fn payable(&self, txn: &RulesTxn) -> Result<(), String> {
         if let CostTerm::Things(cost) = &self.term {
             // CR 601.2h: bind the chosen tap predicate before the batch.
             // In each position, the same subject must still be able to tap.
@@ -268,10 +278,8 @@ impl BoundCostTerm {
         } else if !matches!(&self.term, CostTerm::Life(CostN::Is(life)) if txn.can_pay_life(self.player, life)?)
             && !matches!(&self.term, CostTerm::Player { kind, n: CostN::Is(n) } if txn.can_pay_counters(self.player, *kind, n))
         {
-            txn.check_cost_term(self.player, self.source.ok_or(ILLEGAL_ORDER)?, &self.term)?;
-        }
-        if self.group(txn)? != *group {
-            return Err("cost term settlement evidence mismatch".into());
+            let source = self.source.ok_or(ILLEGAL_ORDER)?;
+            txn.check_cost_term(self.player, source, Some(source), &self.term)?;
         }
         Ok(())
     }
@@ -309,6 +317,11 @@ impl BoundPayment {
             terms.push(CostTerm::Life(CostN::Is(additional_life)));
         }
         let source = source.into();
+        // CR 201.5a: a cost that names the grantor acts on it.
+        let grantor = match &cause {
+            BatchCause::AbilityActivation { ability, .. } => super::grantor_of(ability),
+            _ => None,
+        };
         let mut selected = binding.selected.into_iter();
         Self {
             player,
@@ -320,7 +333,13 @@ impl BoundPayment {
                 .into_iter()
                 .map(|term| BoundCostTerm {
                     player,
-                    source,
+                    source: match term {
+                        CostTerm::The {
+                            what: mtg_contracts::kir::Ref::Grantor,
+                            ..
+                        } => grantor,
+                        _ => source,
+                    },
                     selected: if term.things().is_some() || term.counters_on_one().is_some() {
                         selected.next().unwrap_or_default()
                     } else {
@@ -379,6 +398,14 @@ impl BoundPayment {
                 chosen_cost::left_for(&fork, payer, &terms, &selected, index as usize)?;
         }
         Ok(bound)
+    }
+
+    /// CR 118.3: each of its costs can still be paid as it was chosen.
+    pub(in crate::engine) fn stands(&self, txn: &RulesTxn) -> bool {
+        // What a cost that takes all of something takes is read as it is paid.
+        let mut chosen = (self.terms.iter())
+            .filter(|bound| !(bound.term.things()).is_some_and(|cost| cost.takes_all()));
+        chosen.all(|term| term.payable(txn).is_ok())
     }
 
     /// CR 101.4, 608.2f: several players' payments, each in its order, whose

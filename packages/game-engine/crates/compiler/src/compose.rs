@@ -89,13 +89,8 @@ impl Card<'_> {
             ast::ObjectRefVariant29Ref::Enchanted => {
                 self.bestows || self.subtypes.iter().any(|s| s == "Aura")
             }
-            ast::ObjectRefVariant29Ref::Equipped => self.subtypes == ["Equipment"],
+            ast::ObjectRefVariant29Ref::Equipped => self.subtypes.iter().any(|s| s == "Equipment"),
         }
-    }
-    /// The attachment subtype among others (a Clue Equipment, a reconfigure
-    /// creature), outside the reviewed sole-subtype rows.
-    pub fn attaches_among_others(&self, kind: ast::ObjectRefVariant29Ref) -> bool {
-        self.subtypes.len() > 1 && self.subtypes.iter().any(|s| *s == attachment_subtype(kind))
     }
     fn has_type(&self, kind: CardKind) -> bool {
         self.kind == kind || self.additional_types.contains(&kind)

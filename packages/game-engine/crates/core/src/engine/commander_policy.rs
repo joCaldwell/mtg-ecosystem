@@ -1,8 +1,10 @@
-//! Commander policy is selected by each profile's dated data reference.
+//! The digest of what a match is admitted under: a reviewed profile's dated ban
+//! list, or for the dynamic profile its format's row and execution tier.
 use super::match_profile;
-pub fn policy_digest(profile: &str) -> Result<String, String> {
+use mtg_contracts::format::FormatId;
+pub fn policy_digest(profile: &str, format: FormatId) -> Result<String, String> {
     if profile == super::HOSTED_DYNAMIC_PROFILE {
-        return super::dynamic_admission::policy().map(|p| p.digest.clone());
+        return super::dynamic_admission::dynamic_policy_digest(format);
     }
     match_profile(profile)
         .map(|p| p.policy_digest())

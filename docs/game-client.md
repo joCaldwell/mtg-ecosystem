@@ -17,6 +17,8 @@ Browser client contract for authorized game sessions, command journaling, live t
 ## Authorization, reads and ownership
 
 - Bootstrap identity must match the host's pinned builds. The match's catalog digest is host-private: it names every deck.
+- The table opens for the seat the site's `GameView` names, never one a file claims. What a tab keeps of a game is keyed by account, match and seat.
+- A shared game names people by handle. Core and the log keep saying "Seat N"; names are put in where text is shown. It has no recap, replay, rounds or report. Only the host resumes or ends it; anyone else can leave it while it is paused.
 - Seat capabilities live in memory only (discarded on unmount or reload).
 - Acquire the exclusive Web Lock before every session network or journal operation.
 - Cap `Retry-After` cooldowns at ≤60 s.
@@ -31,7 +33,7 @@ Browser client contract for authorized game sessions, command journaling, live t
 ## Core action discovery
 
 - Enforce only host-supplied counts and constraints; never infer legality from card text.
-- Host `autopilot.rs` alone decides automatic passes and empty declarations from stops, yields, Always pass rules and Full control. Client sends settings, reads per-seat status and requests answers only for the token that status judged. Yields cover current stack items and targets; usable emptying mana passes only after warning; outside Full control, unpayable optional payments are refused. Added stops send at once; removed stops send after a pause or before the next command; both affect later steps only (Always pass rules and ability mutes apply at once).
+- Host `autopilot.rs` alone decides automatic passes and empty declarations from stops, yields, Always pass rules and Full control. Client sends settings, reads per-seat status and requests answers only for the token that status judged. Yields cover current stack items and targets; usable emptying mana passes only after warning; outside Full control, unpayable optional payments are refused. A standing answer covers one question of a card's own trigger, matched by its exact words, and is offered from the second trigger that asks it on; never a payment, target or mode, never under Full control. Added stops send at once; removed stops send after a pause or before the next command; both affect later steps only (Always pass rules, standing answers and ability mutes apply at once).
 - On an auto-pay mismatch, hand payment selection back to the player.
 - **Combat forecast (Josh, 2026-12-22):** Attacked chips show only core's damage forecast; client computes nothing and shows nothing or no hint when core has no result.
 - **Board focus (Josh, 2026-12-14):** A picked board holds until the turn changes; unpicked, an eliminated player sees the turn player's board and a finished game shows the winner's.

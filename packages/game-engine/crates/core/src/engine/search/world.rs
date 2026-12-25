@@ -140,13 +140,18 @@ impl SampleBuildWork {
             || profile.engine_build_id != build_id()
             || profile.rules_digest != RULES_SHA256
             || profile.commander_policy_digest
-                != policy_digest(&profile.match_profile).map_err(invariant)?
+                != policy_digest(
+                    &profile.match_profile,
+                    mtg_contracts::format::FormatId::of_fixed_profiles(),
+                )
+                .map_err(invariant)?
             || profile.catalog_digest != digest(&catalog).map_err(invariant)?
         {
             return Err(invalid("catalog or public profile identity"));
         }
         let config = MatchConfig {
             profile: profile.match_profile.clone(),
+            format: mtg_contracts::format::FormatId::of_fixed_profiles(),
             decks: profile.decks.clone(),
             starting_player: profile.starting_player,
             seed: proposal.future_seed,
@@ -468,6 +473,7 @@ impl SampleBuildWork {
                     copy_ends: None,
                     merged: Vec::new(),
                     bestowed: history.bestowed,
+                    reconfigured: history.reconfigured,
                     deathtouch_damage: false,
                     entry_haste: false,
                     id: object,

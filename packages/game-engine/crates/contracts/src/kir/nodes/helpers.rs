@@ -856,8 +856,9 @@ impl Node {
         bare
     }
 
-    /// CR 107.1c, 608.2d: one pick of any number, tapping just that pool.
-    pub fn tap_choice(&self) -> Option<&PlayerExpr> {
+    /// CR 107.1c, 608.2d: one pick of any number, tapping or attaching just
+    /// that pool. An empty pick does nothing.
+    pub fn free_choice(&self) -> Option<&PlayerExpr> {
         let Self::Choose {
             var,
             chooser: ChoiceBy::Decision { player, .. },
@@ -875,7 +876,7 @@ impl Node {
             return None;
         };
         (minimum.as_fixed() == Some(&Quantity::zero()) && set == counted &&
-            matches!(body.verb(), Some(Verb::Tap { what: SetExpr::Pool { pool: Ref::BoundVar { id } } }) if id == var)).then_some(player)
+            matches!(body.verb(), Some(Verb::Tap { what } | Verb::Attach { what, .. }) if matches!(what, SetExpr::Pool { pool: Ref::BoundVar { id } } if id == var))).then_some(player)
     }
 
     /// CR 118.12, 608.2d: one player's pick of objects, which was made if
@@ -1051,11 +1052,32 @@ impl Node {
             }) if on == objects && who == players)
     }
 
+    /// CR 608.2d: the attaching, unattaching or turning over that is all this
+    /// choice does with the permanents picked.
+    pub fn done_to_pick(&self) -> Option<&Node> {
+        let Self::Choose { var, body, .. } = self.unnamed() else {
+            return None;
+        };
+        match &**body {
+            Self::Do(
+                Verb::Attach { what, .. }
+                | Verb::ChangeFace { what, .. }
+                | Verb::ClearStatus {
+                    what,
+                    status: super::super::ClearedStatus::Attachment,
+                },
+            ) if matches!(what, SetExpr::Pool { pool: Ref::BoundVar { id } } if id == var) => {
+                Some(body)
+            }
+            _ => None,
+        }
+    }
+
     /// CR 608.2d, 701.3: the two objects of an attachment, possibly
     /// under singleton choices binding either side of that very action.
-    pub fn attachment_operands(&self) -> Option<(Ref, Ref)> {
+    pub fn attachment_operands(&self) -> Option<(&SetExpr, Ref)> {
         match self.unnamed() {
-            Self::Do(Verb::Attach { what, to }) => Some((*what, *to)),
+            Self::Do(Verb::Attach { what, to }) => Some((what, *to)),
             Self::Choose {
                 var,
                 chooser: ChoiceBy::Decision { .. },
@@ -1068,7 +1090,8 @@ impl Node {
             } if minimum == maximum && minimum.as_fixed() == Some(&Quantity::from(1)) => {
                 let pair = body.attachment_operands()?;
                 let bound = Ref::BoundVar { id: *var };
-                ((pair.0 == bound) ^ (pair.1 == bound)).then_some(pair)
+                let picked = matches!(pair.0, SetExpr::Pool { pool } if *pool == bound);
+                (picked ^ (pair.1 == bound)).then_some(pair)
             }
             _ => None,
         }

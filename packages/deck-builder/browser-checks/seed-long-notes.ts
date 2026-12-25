@@ -14,6 +14,7 @@ export async function buildLongNotes(base: string, directory: string) {
   const ro = new Database(join(base, "seed.db"), { readOnly: true });
   await backup(ro, target); ro.close();
   const { openDb } = await import("../src/db.ts");
+  const { DEFAULT_FORMAT, legalitySql } = await import("../src/formats.ts");
   const { forkDeck } = await import("../src/deck/fork.ts");
   const { getDeck, shortlistCard, organizeCard } = await import("../src/deck/service.ts");
   const db = openDb(target); installSqliteClock(db as any);
@@ -24,7 +25,7 @@ export async function buildLongNotes(base: string, directory: string) {
   const originalMaybe = initial.cards.filter(card => card.maybe);
   const needed = 20 - originalMaybe.length;
   if (needed < 3) throw Error("Expected the standard shortlist to leave room for blank-note cases");
-  const extra = db.prepare(`SELECT oracle_id, name FROM cards WHERE retired = 0 AND commander_legality = 'legal'
+  const extra = db.prepare(`SELECT oracle_id, name FROM cards WHERE retired = 0 AND ${legalitySql(DEFAULT_FORMAT)} = 'legal'
     AND oracle_id NOT IN (SELECT oracle_id FROM deck_cards WHERE deck_id = ?)
     ORDER BY (mana_cost IS NULL) DESC, name LIMIT ?`).all(deck, needed) as unknown as { oracle_id: string; name: string }[];
   if (extra.length !== needed) throw Error("Not enough verified card facts");

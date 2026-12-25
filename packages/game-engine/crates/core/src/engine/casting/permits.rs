@@ -11,11 +11,11 @@ use crate::engine::{
     ResolvedEffectKind, RulesTxn, StackInstance, StaticEffect, Zone, attachments, cast_uses,
     described::Binder, effects, proposals, tokens,
 };
-use mtg_contracts::HandExiled;
 use mtg_contracts::kir::{
     CastBy, Follows, Permit, PermitHolder, PlayAction, PlayPrice, PlayerExpr, SetExpr, StaticRule,
     Then, UsesPer, ZoneExpr,
 };
+use mtg_contracts::{HandExiled, Quantity};
 use std::borrow::Cow;
 
 /// One permit as it stands for the cards it names.
@@ -37,6 +37,8 @@ pub(super) struct Leave<'a> {
     /// CR 702.170d: only during its player's main phase while the stack is
     /// empty, whatever the card's own timing.
     main_phase: bool,
+    /// CR 202.3e: the X announced for the spell cast under it.
+    spell_x: Option<&'a Quantity>,
 }
 
 /// CR 601.2a: a way a player may play a card now.
@@ -65,6 +67,7 @@ impl<'a> Leave<'a> {
             of: None,
             after_turn: None,
             main_phase: false,
+            spell_x: None,
         }
     }
 
@@ -179,12 +182,13 @@ impl<'a> Leave<'a> {
     }
 
     fn holder(&self) -> effects::Holder<'_> {
-        match &self.id {
+        let holder = match &self.id {
             PlayPermissionId::Static { source, kept, .. } => {
                 effects::Holder::permission(self.you, *source, Kept::all(kept))
             }
             _ => effects::Holder::resolved(self.you),
-        }
+        };
+        holder.with_spell_x(self.spell_x)
     }
 
     /// CR 611.2c, 400.7: whether `player` may play `object` as `face` under
@@ -759,9 +763,33 @@ pub(in crate::engine) fn casts_face_down(
     };
     mana_cost && (public || txn.state.rules.commanders.history(object.id.card).is_none())
 }
+/// CR 202.3e, 601.2e: the most X the permission a spell is cast under leaves
+/// it, or `None` without a bound.
+pub(super) fn permission_x_limit(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Result<Option<Quantity>, String> {
+    let asks = (entry.permission().and_then(|id| permit(txn, id)))
+        .is_some_and(|permit| !permit.spell.is_empty());
+    let admits = |x: u64| valid_stack_play_permission(txn, entry, Some(&Quantity::from_u64(x)));
+    // No mana value a text names comes near this.
+    let (mut least, mut over) = (0, 1 << 20);
+    if !asks || admits(over)? {
+        return Ok(None);
+    }
+    while over - least > 1 {
+        let middle = (least + over) / 2;
+        match admits(middle)? {
+            true => least = middle,
+            false => over = middle,
+        }
+    }
+    Ok(Some(Quantity::from_u64(least)))
+}
 pub(super) fn valid_stack_play_permission(
     txn: &RulesTxn,
     entry: &StackInstance,
+    spell_x: Option<&Quantity>,
 ) -> Result<bool, String> {
     let (Some(source), Some(from), Some(id)) =
         (entry.source, entry.cast_zone(), entry.permission().cloned())
@@ -788,6 +816,7 @@ pub(super) fn valid_stack_play_permission(
         return Ok(false);
     }
     let admits = |leave: Leave<'_>| -> Result<bool, String> {
+        let leave = Leave { spell_x, ..leave };
         Ok(
             leave.admits(txn, entry.controller, &prior, source.face, false)?
                 && match (&leave.permit.uses, txn.stack_entry_complete(entry)) {

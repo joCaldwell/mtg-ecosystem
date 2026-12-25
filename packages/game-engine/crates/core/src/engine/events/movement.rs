@@ -297,7 +297,6 @@ fn leave_merged(
     }
     forget_uses(txn, o.id);
     depart(txn, o)?;
-    let hidden = o.face_down_component();
     let mut components = Vec::with_capacity(arrivals.len());
     let settled: Vec<_> = arrivals.iter().map(|(previous, _)| *previous).collect();
     // The last placed in a pile is its top, and under a library its bottom.
@@ -309,7 +308,7 @@ fn leave_merged(
         let (successor, zone) = (entering.id, entering.zone);
         land(txn, entering, on_top)?;
         tokens::settle_entry(txn, successor, tokens::Entry::Moved { cast: None })?;
-        let shown = hidden == Some(previous) || revealed;
+        let shown = o.hides(previous) || revealed;
         show_arrival(txn, previous, o, shown, successor)?;
         components.push(ComponentMove {
             previous,

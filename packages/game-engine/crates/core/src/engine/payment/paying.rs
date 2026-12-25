@@ -81,6 +81,15 @@ struct Agreed {
     order: Vec<u8>,
 }
 
+impl Agreed {
+    /// CR 118.3, 800.4a: one who left since, or whose choice did, pays
+    /// nothing.
+    fn stands(&self, txn: &RulesTxn) -> bool {
+        txn.is_live(self.payment.payer)
+            && bound(txn, &self.payment).is_ok_and(|payment| payment.stands(txn))
+    }
+}
+
 /// CR 118.12: the price the step `node` asks for.
 fn priced(node: &Node) -> Result<&Pay, String> {
     match node {
@@ -369,6 +378,7 @@ fn next_payer(
     let Frame::Kernel { task } = txn.saved_frame(resume)?.clone() else {
         return Err("missing payment step".into());
     };
+    agreed.retain(|payer| payer.stands(txn));
     while !left.is_empty() {
         let payer = left.remove(0);
         if !txn.is_live(payer) {
@@ -385,9 +395,11 @@ fn next_payer(
         }
         why = StepDecision::Unable;
     }
-    // CR 800.4a: one who left since pays nothing.
-    agreed.retain(|payer| txn.is_live(payer.payment.payer));
     if agreed.is_empty() {
+        let why = match why {
+            StepDecision::Accepted => StepDecision::Unable,
+            why => why,
+        };
         return txn.finish_paying(&task, why);
     }
     pay_all(txn, &task, &agreed)?;
@@ -997,6 +1009,21 @@ pub(in crate::engine) fn revalidate_departure(txn: &mut RulesTxn) -> Result<(), 
     };
     let payer = txn.control_players(payment.task(txn)?, &step.who)?;
     if payer.contains(&payment.payer) && txn.is_live(payment.payer) {
+        let stand: Vec<_> = (payment.agreed.iter())
+            .map(|payer| payer.stands(txn))
+            .collect();
+        if stand.contains(&false) {
+            let rules = txn.rules_mut();
+            let slot = frame::retained_effect_slot(&rules.frames, &rules.frame);
+            let frame = match slot {
+                Some(at) => &mut rules.frames[at],
+                None => &mut rules.frame,
+            };
+            if let Frame::Paying { payment } = frame {
+                let mut stand = stand.into_iter();
+                (payment.agreed).retain(|_| stand.next().unwrap_or_default());
+            }
+        }
         return Ok(());
     }
     match &txn.state.rules.frame {
@@ -1044,7 +1071,7 @@ pub(crate) fn validate(txn: &RulesTxn, payment: &Paying) -> Result<(), String> {
             || earlier.stage != PayStage::Order
             || !earlier.agreed.is_empty()
             || !earlier.left.is_empty()
-            || !(bound(txn, earlier)?.orders(txn).contains(order) || !txn.is_live(payer))
+            || !bound(txn, earlier)?.orders(txn).contains(order)
         {
             return Err(INVARIANT.into());
         }

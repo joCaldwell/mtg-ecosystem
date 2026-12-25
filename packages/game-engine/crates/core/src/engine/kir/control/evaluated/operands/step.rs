@@ -14,7 +14,8 @@ use super::battlefield_result;
 use crate::engine::kir::exec::{exchange_control, exchange_life};
 use crate::engine::{
     EventFacts, EventGroup, InstructionOutcome, Object, ObjectId, PlayerDrawAttempts, PlayerId,
-    ProposedEvent, Quantity, ResolvedEffectKind, RulesTxn, Zone, combat, linked_returns, publish,
+    ProposedEvent, Quantity, ResolvedEffectKind, RulesTxn, Zone, attachments, combat,
+    linked_returns, publish,
 };
 
 impl RulesTxn {
@@ -212,8 +213,16 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
             matches!(txn.evaluated_objects(task, what)?, Resolved::Present(objects) if
                     objects.iter().any(|&id| combat::in_combat(txn, id)))
         }
+        // CR 701.3d: only something attached can become unattached.
+        Evaluated::ClearStatus {
+            what,
+            status: kir::ClearedStatus::Attachment,
+        } => {
+            matches!(txn.evaluated_objects(task, what)?, Resolved::Present(objects) if
+                    objects.iter().any(|&id| attachments::attached(txn, id)))
+        }
         // CR 701.27d-g: a member can still turn over.
-        Evaluated::ChangeFace { what } => !txn.turning_members(task, what)?.is_empty(),
+        Evaluated::ChangeFace { what, to } => !txn.turning_members(task, what, to)?.is_empty(),
         Evaluated::Destroy { what, .. } => {
             let Resolved::Present(objects) = txn.evaluated_objects(task, what)? else {
                 return Ok(false);

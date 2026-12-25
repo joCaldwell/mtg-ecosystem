@@ -2,6 +2,7 @@
 // Public decks and their comments on Public decks, nothing else. Playgroups
 // and online status never show here (§19.1). Readable signed out.
 
+import { wrongSize } from "@mtg-ecosystem/deck-builder/formats";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { api, ApiError, errorWords } from "../../api/reader.ts";
 import type { PublicProfile } from "../../api/client.ts";
@@ -10,7 +11,7 @@ import { useSession } from "../../app/Session.tsx";
 import { useSignOut } from "../../app/useSignOut.ts";
 import { useIsPhone } from "../../app/breakpoints.ts";
 import { ago } from "../../domain/time.ts";
-import { Avatar, DeckCard, DeckGrid, DeckArt, DeckThumbnail, useDeckView } from "../../mtg/index.ts";
+import { Avatar, DeckCard, DeckGrid, DeckArt, DeckThumbnail, useDeckView, DeckLead } from "../../mtg/index.ts";
 import { EmptyState, ErrorPanel, Loading, Menu, type MenuItem, Tabs, Text, useToast } from "../../ui/index.ts";
 import { PostBody } from "../playgroups/post.tsx";
 import { PublicFrame } from "./PublicShell.tsx";
@@ -111,9 +112,9 @@ function Profile({ profile }: { profile: PublicProfile }) {
         <DeckGrid view={view}>
           {profile.decks.map(d => <DeckCard key={d.slug} name={d.name} href={href({ page: "shared", slug: d.slug })}
             art={d.commander_art} identity={d.color_identity}
-            commanders={d.commanders.join(" + ") || <Text tone="faint">No commander yet</Text>}
+            commanders={<DeckLead format={d.format}>{d.commanders.join(" + ")}</DeckLead>}
             lineage={d.parent && <>Fork of {d.parent.slug ? <a href={href({ page: "shared", slug: d.parent.slug })}>{d.parent.owner_handle}/{d.parent.name}</a> : `${d.parent.owner_handle}/${d.parent.name}`}</>}>
-            {d.card_count !== 100 && <span data-wide>{d.card_count} of 100</span>}
+            {wrongSize(d.format, d.card_count) && <span data-wide>{wrongSize(d.format, d.card_count)}</span>}
           </DeckCard>)}
         </DeckGrid>
       )) : !profile.comments?.length ? <EmptyState icon="log" title="No comments on public decks" /> : (

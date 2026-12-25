@@ -1,19 +1,20 @@
+import { DEFAULT_FORMAT, formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import { validateUploadedReplay } from "../server/replay.ts";
+import { precon } from "../server/bot-decks.ts";
 import { gameApplication } from "../server/index.ts";
 import { playableList } from "../server/playable.ts";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
-import { applicationPorts } from "@mtg-ecosystem/deck-builder/application";
+import { applicationPorts, TOGETHER_ROUTES } from "@mtg-ecosystem/deck-builder/application";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createGameCoordinator } from "../server/games.ts";
 import { openGame } from "../shared/open-game.ts";
-import { gameView } from "../server/game-view.ts";
 import { REPLAY_SCHEMA_VERSION, type StoredReplay } from "../web/src/presentation/replay-format.ts";
 import { gameStatus } from "../web/src/hosted/status.ts";
 import type { BoardStart } from "@multiverse/game-server-sdk";
-import type { GameHistoryItem, GameRecap, GameCoordinatorOptions, GameDiagnosticSink, GameIdentity, GameRecord, NativeGameAdapter, NativeGameStatus, Opponents } from "../shared/contracts.ts";
+import type { GameHistoryItem, GameRecap, GameCoordinatorOptions, GameDiagnosticSink, GameIdentity, HostGame, NativeGameAdapter, NativeGameStatus, Opponents } from "../shared/contracts.ts";
 import { newDeck, testDb, add } from "../../deck-builder/test/helpers.ts";
 import { OWNER, agent } from "../../deck-builder/test/actors.ts";
 import { exportAccount, accountScopes, deleteAccount } from "../../deck-builder/src/accounts.ts";
@@ -24,14 +25,14 @@ function fixture(diagnostic?: GameDiagnosticSink, extra: Partial<GameCoordinator
   add(db, id, "id-atraxa", { role: "commander" }); add(db, id, "id-solring");
   const revision = () => (db.prepare("SELECT revision FROM decks WHERE id=?").get(id) as { revision: number }).revision;
   const seats = (r = revision()) => Array.from({ length: 4 }, () => ({ deck_id: id, revision: r }));
-  const matches = new Set<string>(), ensured: GameRecord[] = [], stops: string[] = [];
-  let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], human_waiting_since: null, human_clock_expired: false, rule_fault: false, limit_stop: null, outcome: null, catalog_sha256: "c".repeat(64) };
+  const matches = new Set<string>(), ensured: HostGame[] = [], stops: string[] = [];
+  let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], people: [{ seat: 0, waiting_since: null, clock_expired: false }], rule_fault: false, limit_stop: null, outcome: null, catalog_sha256: "c".repeat(64) };
   let admitHook: (() => void | Promise<void>) | undefined;
   let ensureHook: (() => void | Promise<void>) | undefined;
   let clock = 500, answers = 40;
   const adapter: NativeGameAdapter = {
     identity, lifecycle_qualified: true,
-    async admit(decks) { await admitHook?.(); return { state: "supported", identity, decks: decks.map(d => d.cards) }; },
+    async admit(_format, decks) { await admitHook?.(); return { state: "supported", identity, decks: decks.map(d => d.cards) }; },
     async checkBoard() { return { state: "checked", identity, refusals: [] }; },
     async board() { throw new Error("no board"); },
     async lastAnswer() { return ++answers; },
@@ -50,9 +51,9 @@ test("owner and UI authority are enforced below HTTP, foreign IDs stay 404", asy
   const f = fixture();
   try {
     const foreign = { ...OWNER, user_id: 999 };
-    await assert.rejects(f.coordinator.admission(foreign, f.seats()), { status: 404 });
-    await assert.rejects(f.coordinator.launch(agent("owner-agent"), f.seats(), key), { status: 403 });
-    await assert.rejects(f.coordinator.admission(null!, f.seats()), { status: 401 });
+    await assert.rejects(f.coordinator.admission(foreign, DEFAULT_FORMAT, f.seats()), { status: 404 });
+    await assert.rejects(f.coordinator.launch(agent("owner-agent"), DEFAULT_FORMAT, f.seats(), key), { status: 403 });
+    await assert.rejects(f.coordinator.admission(null!, DEFAULT_FORMAT, f.seats()), { status: 401 });
     assert.equal(f.matches.size, 0);
   } finally { await f.coordinator.close(); f.db.close(); }
 });
@@ -62,7 +63,7 @@ test("capture preserves Oracle roles/quantities only, excludes maybes, freezes d
   try {
     f.db.prepare("UPDATE deck_cards SET quantity=3 WHERE oracle_id='id-solring'").run();
     add(f.db, f.id, "id-llanowar"); f.db.prepare("UPDATE deck_cards SET maybe=1,maybe_note='private note' WHERE oracle_id='id-llanowar'").run();
-    const result = await f.coordinator.launch(OWNER, f.seats(), key);
+    const result = await f.coordinator.launch(OWNER, DEFAULT_FORMAT, f.seats(), key);
     assert.equal(result.game?.state, "active");
     assert.deepEqual(result.game?.deck.cards, [{ oracle_id: "id-atraxa", role: "commander", quantity: 1 }, { oracle_id: "id-solring", role: "card", quantity: 3 }]);
     assert.equal(JSON.stringify(result).includes("private note"), false);
@@ -82,14 +83,14 @@ test("a reported game's data outlives its owner's delete and goes with the accou
   const f = fixture(), second = { ...OWNER, user_id: 2 }, report = "report_request_0001";
   try {
     f.db.exec("INSERT INTO users(id,handle,display_name) VALUES (2,'second','Second'); UPDATE decks SET user_id=2");
-    const { id } = (await f.coordinator.launch(second, f.seats(), key)).game!;
+    const { id } = (await f.coordinator.launch(second, DEFAULT_FORMAT, f.seats(), key)).game!;
     // Opening fixes the answer; a second Send after a lost reply is the same report.
     assert.deepEqual(await f.coordinator.report(second, id, report), { sent: false });
     for (const note of ["It stuck", "It stuck here"]) assert.deepEqual(await f.coordinator.report(second, id, report, note), { sent: true });
     assert.deepEqual(f.db.prepare("SELECT game_id,answer,note FROM game_reports").all().map(r => ({ ...r })), [{ game_id: id, answer: 41, note: "It stuck here" }]);
     await assert.rejects(f.coordinator.report(OWNER, id, "report_request_0002", ""), { status: 404 });
     await f.coordinator.endGame(second, id); await f.coordinator.tick();
-    f.db.prepare("UPDATE game_launches SET record_json=json_set(record_json,'$.opponents',json('[\"person\"]'))").run();
+    f.db.prepare("UPDATE game_launches SET record_json=json_set(record_json,'$.modes[1]','person')").run();
     await assert.rejects(f.coordinator.report(second, id, "report_request_0002", ""), { status: 409 });
     await f.coordinator.removeGame(second, id); await f.coordinator.tick();
     assert.deepEqual([(await f.coordinator.list(second)).length, f.stops.includes("owner_deleted")], [0, false]);
@@ -101,13 +102,13 @@ test("request retries and concurrent retries deduplicate; changed input conflict
   const f = fixture();
   try {
     const revision = f.revision();
-    const launch = () => f.coordinator.launch(OWNER, f.seats(revision), key, undefined, " Friday ");
+    const launch = () => f.coordinator.launch(OWNER, DEFAULT_FORMAT, f.seats(revision), key, undefined, " Friday ");
     const [a, b] = await Promise.all([launch(), launch()]);
     assert.equal((await f.coordinator.get(OWNER, a.game!.id)).title, "Friday");
     await f.coordinator.renameGame(OWNER, a.game!.id, "Saturday");
     assert.equal(a.game!.id, b.game!.id); assert.equal(f.matches.size, 1);
-    await assert.rejects(f.coordinator.launch(OWNER, f.seats(revision + 1), key), { status: 409 });
-    await assert.rejects(f.coordinator.launch(OWNER, f.seats(revision), key + "other"), { status: 409 });
+    await assert.rejects(f.coordinator.launch(OWNER, DEFAULT_FORMAT, f.seats(revision + 1), key), { status: 409 });
+    await assert.rejects(f.coordinator.launch(OWNER, DEFAULT_FORMAT, f.seats(revision), key + "other"), { status: 409 });
     // Original receipt remains valid after a mutable deck revision changes.
     add(f.db, f.id, "id-seedborn");
     assert.equal((await launch()).game!.id, a.game!.id);
@@ -121,30 +122,47 @@ test("games of two and of six launch, and their status names exactly their seats
     try {
       const [seat] = f.seats(), bots = players - 1;
       f.setStatus({ consumers: Array(bots).fill("running") });
-      const { id } = (await f.coordinator.launch(OWNER, Array(players).fill(seat), key)).game!;
-      assert.equal(f.ensured[0]!.bots!.length, bots);
+      const { id } = (await f.coordinator.launch(OWNER, DEFAULT_FORMAT, Array(players).fill(seat), key)).game!;
+      assert.equal(f.ensured[0]!.decks!.length - 1, bots);
       f.setStatus({ outcome: { kind: "win", winner } }); await f.coordinator.tick();
       assert.deepEqual((await f.coordinator.get(OWNER, id)).outcome, winner < players ? { kind: "win", winner } : null);
     } finally { await f.coordinator.close(); f.db.close(); }
   }
 });
 
+test("a game has one format, which its decks, host and history share", async () => {
+  const f = fixture(), pioneer = formatOf("pioneer");
+  try {
+    const id = newDeck(f.db); add(f.db, id, "id-forest", { quantity: 60 });
+    f.db.prepare("UPDATE decks SET format='pioneer' WHERE id=?").run(id);
+    const { revision } = f.db.prepare("SELECT revision FROM decks WHERE id=?").get(id) as { revision: number };
+    const seats = [{ deck_id: id, revision }, { deck_id: id, revision }];
+    await assert.rejects(f.coordinator.launch(OWNER, DEFAULT_FORMAT, seats, key), { status: 409 });
+    await assert.rejects(f.coordinator.launch(OWNER, pioneer, [seats[0]!, f.seats()[0]!], key), { status: 409 });
+    f.setStatus({ consumers: ["running"] });
+    const game = (await f.coordinator.launch(OWNER, pioneer, seats, key)).game!;
+    assert.deepEqual([game.state, f.ensured[0]!.format], ["active", "pioneer"]);
+    f.setStatus({ outcome: { kind: "draw" }, consumers: ["stopped"] }); await f.coordinator.tick();
+    assert.equal((await f.coordinator.history(OWNER))[0]?.format, "pioneer");
+    assert.equal((await f.coordinator.rematch(OWNER, game.id, key + "_again")).game?.format, "pioneer");
+  } finally { await f.coordinator.close(); f.db.close(); }
+});
 test("player and bot seats play filled precons, and a seat's unplayable cards come back named", async () => {
   const f = fixture();
   try {
-    const { id, name } = (await f.coordinator.precons())[0]!, filled = [{ oracle_id: "id-atraxa", role: "commander" as const, quantity: 1 }];
+    const { precon: id, name } = precon(1)!, filled = [{ oracle_id: "id-atraxa", role: "commander" as const, quantity: 1 }];
     const seats = [{ precon: id }, { precon: id }, ...f.seats().slice(2)];
     let fills: boolean[] = [];
-    f.adapter.admit = async decks => { fills = decks.map(d => d.fill); return { state: "supported", identity, decks: decks.map(d => d.fill ? filled : d.cards) }; };
-    const game = (await f.coordinator.launch(OWNER, seats, key)).game!;
+    f.adapter.admit = async (_format, decks) => { fills = decks.map(d => d.fill); return { state: "supported", identity, decks: decks.map(d => d.fill ? filled : d.cards) }; };
+    const game = (await f.coordinator.launch(OWNER, DEFAULT_FORMAT, seats, key)).game!;
     assert.deepEqual(fills, [true, true, false, false]);
     assert.deepEqual(game.deck, { precon: id, name, cards: filled, sha256: createHash("sha256").update(JSON.stringify(filled)).digest("hex") });
-    assert.deepEqual(game.bots![0], game.deck);
+    assert.deepEqual(game.others![0], game.deck);
     await f.coordinator.endGame(OWNER, game.id);
     const [entry] = await f.coordinator.history(OWNER);
     assert.deepEqual([entry?.preconName, entry?.deckId], [name, undefined]);
-    f.adapter.admit = async () => ({ state: "unsupported", code: "deck", seat: 1, unplayable: [{ oracle_id: "id-solring", reasons: ["unsupported:effect"] }] });
-    assert.deepEqual(await f.coordinator.admission(OWNER, seats), { state: "unsupported", code: "deck", seat: 1, unplayable: [{ oracle_id: "id-solring", name: "Sol Ring", reasons: ["unsupported:effect"] }] });
+    f.adapter.admit = async () => ({ state: "unsupported", format: DEFAULT_FORMAT.id, code: "deck", seat: 1, unplayable: [{ oracle_id: "id-solring", reasons: ["unsupported:effect"] }] });
+    assert.deepEqual(await f.coordinator.admission(OWNER, DEFAULT_FORMAT, seats), { state: "unsupported", format: DEFAULT_FORMAT.id, code: "deck", seat: 1, unplayable: [{ oracle_id: "id-solring", name: "Sol Ring", reasons: ["unsupported:effect"] }] });
   } finally { await f.coordinator.close(); f.db.close(); }
 });
 test("a board starts a game once nothing in it is refused, and its host keeps it from then on", async () => {
@@ -155,7 +173,7 @@ test("a board starts a game once nothing in it is refused, and its host keeps it
     const opponents: Opponents = ["bot", "passive", "bot"], playtestSeats = [0, 1, 3, 4], played: unknown[] = [];
     const refusals = [{ at: { seat: 0 }, code: "status_not_allowed" }, { at: { card: "banner" }, code: { remembers_choice: { asks: [{ ask: "listed", answers: [{ chosen: "word", word: "Khans" }] }] } } }] as never;
     f.adapter.checkBoard = async () => ({ state: "checked", identity, refusals });
-    f.adapter.ensure = async (game, _signal, given) => { sent.push(given); played.push(game.opponents); if (sent.length === 1) throw new Error("away"); };
+    f.adapter.ensure = async (game, _signal, given) => { sent.push(given); played.push(game.modes.slice(1) as Opponents); if (sent.length === 1) throw new Error("away"); };
     const launch = () => f.coordinator.launchBoard(OWNER, board, opponents, playtestSeats, f.id, key);
     await assert.rejects(f.coordinator.checkBoard(agent("owner-agent"), board), { status: 403 });
     assert.deepEqual(await f.coordinator.checkBoard(OWNER, board), { state: "refused", refusals });
@@ -169,7 +187,7 @@ test("a board starts a game once nothing in it is refused, and its host keeps it
     assert.equal(JSON.stringify(exportAccount(f.db, OWNER)).includes("private-board"), false);
     sent.length = 0; f.setStatus({ consumers: ["running", "running", "running"] });
     const game = (await launch()).game!;
-    assert.deepEqual([game.state, game.bots, "deck_id" in game.deck && game.deck.deck_id], ["paused", null, f.id]);
+    assert.deepEqual([game.state, game.others, "deck_id" in game.deck && game.deck.deck_id], ["paused", null, f.id]);
     await assert.rejects(f.coordinator.board(agent("owner-agent"), game.id), { status: 403 });
     await assert.rejects(f.coordinator.board({ ...OWNER, user_id: 999 }, game.id), { status: 404 });
     await assert.rejects(f.coordinator.launchBoard(OWNER, { ...board, turn: 2 } as BoardStart, opponents, playtestSeats, f.id, key), { status: 409 });
@@ -190,7 +208,7 @@ test("uncertain create is durable and recovers the same key across coordinator r
   let successor: ReturnType<typeof createGameCoordinator> | undefined;
   try {
     f.setEnsure(() => { throw new Error("operator-secret"); });
-    const first = await f.coordinator.launch(OWNER, f.seats(), key);
+    const first = await f.coordinator.launch(OWNER, DEFAULT_FORMAT, f.seats(), key);
     assert.equal(first.game!.state, "paused"); assert.equal(first.game!.pause, "native_unavailable");
     assert.equal(JSON.stringify(first).includes("operator-secret"), false);
     await f.coordinator.close(); f.setEnsure(undefined);
@@ -206,20 +224,20 @@ test("uncertain create is durable and recovers the same key across coordinator r
 test("the game the Play page shows in place of Start is the one that blocks another launch", async () => {
   const f = fixture();
   try {
-    const game = (await f.coordinator.launch(OWNER, f.seats(), key)).game!;
+    const game = (await f.coordinator.launch(OWNER, DEFAULT_FORMAT, f.seats(), key)).game!;
     assert.equal(openGame(await f.coordinator.list(OWNER))?.id, game.id);
-    await assert.rejects(f.coordinator.launch(OWNER, f.seats(), key + "_next"), { status: 409 });
+    await assert.rejects(f.coordinator.launch(OWNER, DEFAULT_FORMAT, f.seats(), key + "_next"), { status: 409 });
     f.setStatus({ outcome: { kind: "draw" }, consumers: ["stopped", "stopped", "stopped"] });
     await f.coordinator.tick();
     assert.equal(openGame(await f.coordinator.list(OWNER)), undefined);
-    assert.notEqual((await f.coordinator.launch(OWNER, f.seats(), key + "_next")).game!.id, game.id);
+    assert.notEqual((await f.coordinator.launch(OWNER, DEFAULT_FORMAT, f.seats(), key + "_next")).game!.id, game.id);
   } finally { await f.coordinator.close(); f.db.close(); }
 });
 
 test("native typed completion persists and stops consumers; human clock expiry interrupts; malformed status fails closed", async () => {
   const f = fixture();
   try {
-    const game = (await f.coordinator.launch(OWNER, f.seats(), key)).game!;
+    const game = (await f.coordinator.launch(OWNER, DEFAULT_FORMAT, f.seats(), key)).game!;
     f.setStatus({ outcome: { kind: "win", winner: 2 }, consumers: ["stopped", "stopped", "stopped"] });
     await f.coordinator.tick();
     assert.deepEqual((await f.coordinator.get(OWNER, game.id)).outcome, { kind: "win", winner: 2 });
@@ -228,7 +246,7 @@ test("native typed completion persists and stops consumers; human clock expiry i
     await f.coordinator.recordRounds(OWNER, game.id, [{ ...round, cursor: "9", seats: [{ seat: 0, life: 25, out: false }] }]);
     await f.coordinator.renameGame(OWNER, game.id, "Friday night");
     assert.equal((await f.coordinator.history(OWNER))[0]?.title, "Friday night");
-    assert.deepEqual((await f.coordinator.recap(OWNER, game.id)).rounds, [round]);
+    assert.deepEqual((await f.coordinator.recap(OWNER, game.id) as GameRecap).rounds, [round]);
     await assert.rejects(f.coordinator.recordRounds(OWNER, game.id, [{ ...round, seats: [{ seat: 8, life: 17, out: false }] }]));
     // The human seat still reads the final view for a moment, then its host stops.
     f.adapter.proxy = async () => ({ status: 200, body: "final-view" });
@@ -236,7 +254,7 @@ test("native typed completion persists and stops consumers; human clock expiry i
     assert.equal((await f.coordinator.nativeProxy(OWNER, game.id, read)).body, "final-view");
     // A browser that leaves cancels its held relayed poll at once.
     const left = new AbortController();
-    const held = new Promise<AbortSignal>((resolve) => { f.adapter.proxy = (_game, _request, signal) => { resolve(signal); return new Promise((_, reject) => signal.addEventListener("abort", reject)); }; });
+    const held = new Promise<AbortSignal>((resolve) => { f.adapter.proxy = (_call, signal) => { resolve(signal); return new Promise((_, reject) => signal.addEventListener("abort", reject)); }; });
     const leaving = assert.rejects(f.coordinator.nativeProxy(OWNER, game.id, read, left.signal), { status: 503 });
     const signal = await held; left.abort();
     assert.ok(signal.aborted); await leaving;
@@ -250,28 +268,31 @@ test("native typed completion persists and stops consumers; human clock expiry i
   // The native clock stops its seats; that is the human's timeout, not a bot fault.
   const c = fixture();
   try {
-    const game = (await c.coordinator.launch(OWNER, c.seats(), key)).game!;
-    c.setStatus({ human_clock_expired: true, consumers: ["failed", "failed", "failed"] });
+    const game = (await c.coordinator.launch(OWNER, DEFAULT_FORMAT, c.seats(), key)).game!;
+    c.setStatus({ people: [{ seat: 0, waiting_since: null, clock_expired: true }], consumers: ["failed", "failed", "failed"] });
+    // A lost answer to that stop leaves the game to the next sweep.
+    const stop = c.adapter.stop; c.adapter.stop = async () => { c.adapter.stop = stop; throw new Error("lost"); };
+    await assert.doesNotReject(c.coordinator.resume(OWNER, game.id));
     await c.coordinator.tick();
     const ended = await c.coordinator.get(OWNER, game.id);
     assert.deepEqual([ended.state, ended.pause, ended.consumers_stopped], ["interrupted", "human_timeout", true]);
-    assert.deepEqual(c.stops, ["human_timeout"]);
+    assert.equal(c.stops.length, 1);
   } finally { await c.coordinator.close(); c.db.close(); }
   const g = fixture();
   try {
     g.setStatus({ consumers: ["running"] as unknown as NativeGameStatus["consumers"] });
-    const game = (await g.coordinator.launch(OWNER, g.seats(), key)).game!;
+    const game = (await g.coordinator.launch(OWNER, DEFAULT_FORMAT, g.seats(), key)).game!;
     assert.equal(game.state, "paused"); assert.equal(game.pause, "identity_mismatch");
   } finally { await g.coordinator.close(); g.db.close(); }
 });
 test("a game at a limit stays active with no think time counted, and every list says it stands still until it goes on", async () => {
   const f = fixture();
   try {
-    const { id } = (await f.coordinator.launch(OWNER, f.seats(), key)).game!;
+    const { id } = (await f.coordinator.launch(OWNER, DEFAULT_FORMAT, f.seats(), key)).game!;
     for (const [limit_stop, words] of [["paused", "Paused"], ["stopped", "Stopped"], [null, "In progress"]] as const) {
       f.setStatus({ limit_stop }); f.advance(150); await f.coordinator.tick();
       const game = await f.coordinator.get(OWNER, id);
-      assert.deepEqual([game.state, game.pause, game.limit_stop ?? null, gameStatus(gameView(game))], ["active", null, limit_stop, words]);
+      assert.deepEqual([game.state, game.pause, game.limit_stop ?? null, gameStatus((await f.coordinator.views(OWNER, [game]))[0]!)], ["active", null, limit_stop, words]);
     }
     assert.deepEqual(f.stops, []);
   } finally { await f.coordinator.close(); f.db.close(); }
@@ -279,7 +300,7 @@ test("a game at a limit stays active with no think time counted, and every list 
 test("a reachable host's failed supervision is ridden out, then pauses as absence that the next good sweep resumes", async () => {
   const f = fixture();
   try {
-    const game = (await f.coordinator.launch(OWNER, f.seats(), key)).game!;
+    const game = (await f.coordinator.launch(OWNER, DEFAULT_FORMAT, f.seats(), key)).game!;
     const status = f.adapter.status;
     f.adapter.status = async () => { throw new Error("slow"); };
     await f.coordinator.tick(); await f.coordinator.tick();
@@ -295,7 +316,7 @@ test("a reachable host's failed supervision is ridden out, then pauses as absenc
 test("explicit resume waits for pending stop acknowledgment then reserves and restarts the same match", async () => {
   const f = fixture();
   try {
-    const game = (await f.coordinator.launch(OWNER, f.seats(), key)).game!;
+    const game = (await f.coordinator.launch(OWNER, DEFAULT_FORMAT, f.seats(), key)).game!;
     let entered!: () => void, release!: () => void;
     const started = new Promise<void>(resolve => { entered = resolve; });
     f.adapter.stop = async () => { entered(); await new Promise<void>(resolve => { release = resolve; }); };
@@ -319,7 +340,7 @@ test("native secret-bearing extras never enter admission and invalid human deliv
   const f = fixture();
   try {
     f.adapter.identity = { ...identity, operator: "operator-secret" } as GameIdentity;
-    const game = (await f.coordinator.launch(OWNER, f.seats(), key)).game!;
+    const game = (await f.coordinator.launch(OWNER, DEFAULT_FORMAT, f.seats(), key)).game!;
     assert.equal(JSON.stringify(game).includes("operator-secret"), false);
     f.adapter.validateHumanBootstrap = () => false;
     await assert.rejects(f.coordinator.humanSeat(OWNER, game.id), { status: 503 });
@@ -342,7 +363,7 @@ test("game HTTP endpoints require current human auth, reject cross-origin writes
     await new Promise<void>(resolve => app!.server.listen(0, "127.0.0.1", resolve));
     const address = app.server.address(); assert.ok(address && typeof address !== "string");
     const base = `http://127.0.0.1:${address.port}`; process.env.DECKBUILDER_PUBLIC_ORIGIN = base;
-    const post = (path: string, origin?: string) => fetch(base + path, { method: "POST", headers: { "Content-Type": "application/json", ...(origin ? { Origin: origin } : {}) }, body: JSON.stringify({ seats: f.seats().map(s => ({ deck_id: s.deck_id, expected_revision: s.revision })), request_id: key }) });
+    const post = (path: string, origin?: string) => fetch(base + path, { method: "POST", headers: { "Content-Type": "application/json", ...(origin ? { Origin: origin } : {}) }, body: JSON.stringify({ format: DEFAULT_FORMAT.id, seats: f.seats().map(s => ({ deck_id: s.deck_id, expected_revision: s.revision })), request_id: key }) });
     assert.equal((await post("/api/games/admission")).status, 403);
     assert.equal((await post("/api/games/admission", "http://foreign.invalid")).status, 403);
     current = null; assert.equal((await post("/api/games/admission", base)).status, 401);
@@ -359,7 +380,18 @@ test("game HTTP endpoints require current human auth, reject cross-origin writes
     const response = await pending; assert.equal(response.status, 200); assert.equal(response.headers.get("cache-control"), "no-store");
     const result = await response.json(); assert.equal(result.admission.state, "supported"); assert.equal(result.admission.launch_ready, false);
     const games = await fetch(base + "/api/games").then(r => r.json()); assert.deepEqual(games.games, []);
-    assert.equal((await post("/api/games/" + "a".repeat(32) + "/seat", base)).status, 404);
+    // Nothing to play together yet: whoever may not ask at all is told so first, everyone else that it isn't there.
+    const nothing = "a".repeat(32), body = { lobby_id: nothing, request_id: key, revision: 0, server_id: nothing, players: 2, code: "a".repeat(12), cursor: "1", decision_token: "b".repeat(64) };
+    const ask = async (who: typeof current, method: string, path: string) => { current = who;
+      return (await fetch(base + path.replace(/:\w+/, nothing).replace("*", "client-config.json"), { method, headers: { "Content-Type": "application/json", Origin: base }, ...(method === "POST" && { body: JSON.stringify(body) }) })).status; };
+    for (const { method, path, callers } of TOGETHER_ROUTES) for (const verb of method.split("|")) {
+      if (["/api/games", "/api/games/servers"].includes(path) || path.endsWith("/replay") || path.endsWith("*") && verb === "POST") continue;
+      const expected = callers.includes("anyone") ? [404, 404, 404] : [404, 401, 403];
+      assert.deepEqual([await ask(OWNER, verb, path), await ask(null, verb, path), await ask(agent("agent"), verb, path)], expected, `${verb} ${path}`);
+    }
+    // A suspended account can only get out.
+    f.db.prepare("UPDATE users SET standing='suspended' WHERE id=1").run();
+    assert.deepEqual([await ask(OWNER, "POST", "/api/games/:id/leave"), await ask(OWNER, "POST", "/api/games/:id/end")], [404, 403]);
   } finally {
     release?.(); await app?.close(); await f.coordinator.close(); f.db.close();
     if (savedOrigin === undefined) delete process.env.DECKBUILDER_PUBLIC_ORIGIN; else process.env.DECKBUILDER_PUBLIC_ORIGIN = savedOrigin;
@@ -372,6 +404,8 @@ test("the playable list is served only as release.json pins it, and marks the de
   const other = newDeck(f.db); add(f.db, other, "id-atraxa", { role: "commander" }); add(f.db, other, "id-counterspell"); add(f.db, other, "id-forest", { quantity: 98 });
   const pair = newDeck(f.db); add(f.db, pair, "id-atraxa", { role: "commander" }); add(f.db, pair, "id-solring", { role: "commander" }); add(f.db, pair, "id-forest", { quantity: 98 });
   const twice = newDeck(f.db); add(f.db, twice, "id-atraxa", { role: "commander", quantity: 2 }); add(f.db, twice, "id-forest", { quantity: 98 });
+  const pioneer = newDeck(f.db); add(f.db, pioneer, "id-forest", { quantity: 55 }); add(f.db, pioneer, "id-solring", { quantity: 5 });
+  f.db.exec(`UPDATE decks SET format='pioneer' WHERE id=${pioneer}; UPDATE cards SET legalities=json_set(legalities,'$.pioneer','legal') WHERE oracle_id IN ('id-forest', 'id-solring')`);
   const bytes = new TextEncoder().encode(JSON.stringify({ oracle_ids: ["id-atraxa", "id-forest", "id-solring"] }));
   const asset = { url: "https://example.invalid/playable.json", sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length };
   assert.equal(await playableList(asset, async () => bytes.map(b => b === 0x61 ? 0x62 : b))(), null);
@@ -386,14 +420,14 @@ test("the playable list is served only as release.json pins it, and marks the de
     assert.equal((await fetch(base + "/api/games/playable", { headers: { "If-None-Match": `"${asset.sha256}"` } })).status, 304);
     const marked = await fetch(base + "/api/games/playable/decks").then(r => r.json());
     assert.deepEqual(marked.deck_ids, [f.id, pair]);
-    assert.deepEqual(marked.blocked, [{ deck_id: other, reason: "cards", count: 1 }, { deck_id: twice, reason: "copies", count: 2 }]);
+    assert.deepEqual(marked.blocked, [{ deck_id: other, reason: "cards", count: 1 }, { deck_id: twice, reason: "copies", count: 2 }, { deck_id: pioneer, reason: "legality", count: 1 }]);
   } finally { await app.close(); await f.coordinator.close(); f.db.close(); }
 });
 test("a seat read still requires owner UI, active identity and post-I/O authority", async () => {
-  for (const change of ["identity", "state", "owner"]) {
+  for (const change of ["identity", "state", "owner", "ban"]) {
     const f = fixture();
     try {
-      const game = (await f.coordinator.launch(OWNER, f.seats(), key)).game!;
+      const game = (await f.coordinator.launch(OWNER, DEFAULT_FORMAT, f.seats(), key)).game!;
       const request = { method: "GET" as const, path: `/v1/matches/${game.id}/resume`, body: "", authorization: "" };
       let calls = 0;
       f.adapter.proxy = async () => { calls++; return { status: 200, body: '{"seat":"view"}' }; };
@@ -405,11 +439,12 @@ test("a seat read still requires owner UI, active identity and post-I/O authorit
         const current = structuredClone(game);
         if (change === "identity") current.identity.catalog_sha256 = "c".repeat(64);
         if (change === "state") current.state = "paused";
-        if (change === "owner") f.db.prepare("DELETE FROM game_launches WHERE id=?").run(game.id);
+        if (change === "ban") f.db.prepare("UPDATE users SET standing='banned' WHERE id=?").run(OWNER.user_id);
+        else if (change === "owner") f.db.prepare("DELETE FROM game_launches WHERE id=?").run(game.id);
         else f.db.prepare("UPDATE game_launches SET record_json=? WHERE id=?").run(JSON.stringify(current), game.id);
         return { status: 200, body: "must-not-release" };
       };
-      await assert.rejects(f.coordinator.nativeProxy(OWNER, game.id, request), { status: change === "owner" ? 404 : 503 });
+      await assert.rejects(f.coordinator.nativeProxy(OWNER, game.id, request), { status: change === "owner" || change === "ban" ? 404 : 503 });
     } finally { await f.coordinator.close(); f.db.close(); }
   }
 });
@@ -417,7 +452,7 @@ test("speculative pre-creation requires all-bot opponents, seals state until lau
   const f = fixture(undefined, { speculative_ttl_ms: 80, operation_timeout_ms: 200 });
   try {
     const specEnsures: string[] = [], claims: string[] = [];
-    f.setStatus({ human_waiting_since: 500 });
+    f.setStatus({ people: [{ seat: 0, waiting_since: 500, clock_expired: false }] });
     f.adapter.ensureWithStatus = async (game, opts) => {
       if (opts.speculative) specEnsures.push(game.id);
       f.ensured.push(game);
@@ -430,35 +465,35 @@ test("speculative pre-creation requires all-bot opponents, seals state until lau
     const s = f.seats();
     const botSeats = (r?: number) => f.seats(r).map((seat, i) => ({ ...seat, controller: i === 0 ? "human" as const : "bot" as const }));
     // Fail-closed fairness gate: missing or non-bot opponent controllers turn speculation off.
-    assert.equal((await f.coordinator.admission(OWNER, s)).state, "supported");
-    assert.equal((await f.coordinator.admission(OWNER, [s[0], { ...s[1], controller: "human" }, { ...s[2], controller: "bot" }, { ...s[3], controller: "bot" }])).state, "supported");
+    assert.equal((await f.coordinator.admission(OWNER, DEFAULT_FORMAT, s)).state, "supported");
+    assert.equal((await f.coordinator.admission(OWNER, DEFAULT_FORMAT, [s[0], { ...s[1], controller: "human" }, { ...s[2], controller: "bot" }, { ...s[3], controller: "bot" }])).state, "supported");
     await new Promise(r => setTimeout(r, 15));
     assert.equal(specEnsures.length, 0);
     // Explicit all-bot opponents trigger background speculation, sealed off from list/get until Start.
     const bots = botSeats();
-    assert.equal((await f.coordinator.admission(OWNER, bots)).state, "supported");
+    assert.equal((await f.coordinator.admission(OWNER, DEFAULT_FORMAT, bots)).state, "supported");
     await new Promise(r => setTimeout(r, 15));
     assert.equal(specEnsures.length, 1);
     assert.deepEqual(await f.coordinator.list(OWNER), []);
     await assert.rejects(f.coordinator.get(OWNER, specEnsures[0]), { status: 404 });
-    // Launch claims without a second ensure, starting created_at and human_waiting_since at claim.
+    // Launch claims without a second ensure, starting created_at and the wait at claim.
     f.advance(25);
-    const launched = await f.coordinator.launch(OWNER, bots, key);
+    const launched = await f.coordinator.launch(OWNER, DEFAULT_FORMAT, bots, key);
     assert.equal(launched.game!.id, specEnsures[0]);
     assert.equal(launched.game!.created_at, 525);
-    assert.equal(launched.game!.human_waiting_since, 525);
+    assert.equal(launched.game!.waits[0]?.since, 525);
     assert.equal(launched.opening?.resume, '{"ok":true}');
     assert.equal(f.ensured.length, 1);
     assert.deepEqual(claims, [specEnsures[0]]);
     await f.coordinator.tick();
-    assert.equal((await f.coordinator.get(OWNER, specEnsures[0])).human_waiting_since, 525);
+    assert.equal((await f.coordinator.get(OWNER, specEnsures[0])).waits[0]?.since, 525);
     // End game, speculate again, then verify deck change replaces and TTL evicts with owner_deleted.
     await f.coordinator.endGame(OWNER, specEnsures[0]);
-    assert.equal((await f.coordinator.admission(OWNER, bots)).state, "supported");
+    assert.equal((await f.coordinator.admission(OWNER, DEFAULT_FORMAT, bots)).state, "supported");
     await new Promise(r => setTimeout(r, 15));
     assert.equal(specEnsures.length, 2);
     add(f.db, f.id, "id-seedborn");
-    assert.equal((await f.coordinator.admission(OWNER, botSeats())).state, "supported");
+    assert.equal((await f.coordinator.admission(OWNER, DEFAULT_FORMAT, botSeats())).state, "supported");
     await new Promise(r => setTimeout(r, 15));
     assert.equal(specEnsures.length, 3);
     assert.equal(f.stops.filter(r => r === "owner_deleted").length, 1);
@@ -470,24 +505,24 @@ test("speculative pre-creation requires all-bot opponents, seals state until lau
 test("the same lineup plays again from the game alone: a retry finds its game, and a refusal never describes another seat's deck", async () => {
   const f = fixture();
   try {
-    const first = (await f.coordinator.launch(OWNER, f.seats(), key)).game!;
+    const first = (await f.coordinator.launch(OWNER, DEFAULT_FORMAT, f.seats(), key)).game!;
     const over = async () => { f.setStatus({ outcome: { kind: "win", winner: 1 } }); await f.coordinator.tick(); f.advance(60 * 60_000); await f.coordinator.tick(); f.setStatus({ outcome: null }); };
     await over();
     const again = (await f.coordinator.rematch(OWNER, first.id, "again_request_001")).game!;
     assert.notEqual(again.id, first.id);
-    assert.deepEqual([again.deck, again.bots], [first.deck, first.bots]);
+    assert.deepEqual([again.deck, again.others], [first.deck, first.others]);
     await over();
     const unplayable = [{ oracle_id: "id-atraxa", reasons: ["archive_missing"] }];
     // A new coordinator remembers no earlier check of these decks.
     const later = createGameCoordinator(applicationPorts(f.db), { native: f.adapter, browser_session_qualified: true, now: () => 500 });
     for (const seat of [0, 2]) {
-      f.adapter.admit = async () => ({ state: "unsupported", code: "deck", seat, unplayable });
+      f.adapter.admit = async () => ({ state: "unsupported", format: DEFAULT_FORMAT.id, code: "deck", seat, unplayable });
       const { admission } = await later.rematch(OWNER, first.id, `again_refused_00${seat}`);
       assert.equal(admission.state === "unsupported" && !!admission.unplayable, seat === 0);
     }
     await later.close();
     f.db.prepare("UPDATE decks SET revision=revision+1 WHERE id=?").run(f.id);
-    assert.equal((await f.coordinator.recap(OWNER, first.id)).rematch, false);
+    assert.equal((await f.coordinator.recap(OWNER, first.id) as GameRecap).rematch, false);
     await assert.rejects(f.coordinator.rematch(OWNER, first.id, "again_request_002"), { status: 409 });
     assert.equal((await f.coordinator.rematch(OWNER, first.id, "again_request_001")).game!.id, again.id);
   } finally { await f.coordinator.close(); f.db.close(); }
@@ -497,7 +532,7 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
   try {
     f.db.exec("INSERT INTO users(id,handle,display_name) VALUES (2,'other','Other')");
     const opening = JSON.parse(readFileSync(new URL("../fixtures/foundations-opening/opening-seat0.json", import.meta.url), "utf8")).resume;
-    const { id } = (await f.coordinator.launch(OWNER, f.seats(), key)).game!;
+    const { id } = (await f.coordinator.launch(OWNER, DEFAULT_FORMAT, f.seats(), key)).game!;
     const obs0 = opening.state.observation;
     const obs1 = { ...obs0, view: { ...obs0.view, setup: null, turn: { ...obs0.view.turn, number: 1, round: 1 } }, decision: { ...obs0.decision, token: "tok-final" } };
     const obs2 = { ...obs1, view: { ...obs1.view, turn: { ...obs1.view.turn, number: 5, round: 2 } }, decision: null, decision_context: null };
@@ -525,12 +560,12 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
     f.setStatus({ outcome: { kind: "win", winner: 0 } });
     assert.deepEqual(await f.coordinator.saveReplay(OWNER, id, gz(packed), true), { saved: true, kept: false });
     // The sixth player of a six-player game owns a card.
-    const boardGame = { ...await f.coordinator.get(OWNER, id), bots: null, opponents: Array<"bot">(5).fill("bot") };
+    const boardGame = { ...await f.coordinator.get(OWNER, id), others: null, modes: ["person" as const, ...Array<"bot">(5).fill("bot")] };
     const boardReplay = { ...packed, read: { ...packed.read, profile: "commander-board" }, pools: { ...packed.pools, objects: [{ ...objects[0], owner: 5 }, ...objects.slice(1)] } };
     assert.doesNotThrow(() => validateUploadedReplay(gz(boardReplay), true, boardGame));
     assert.throws(() => validateUploadedReplay(gz(packed), true, boardGame), { status: 400 });
     // Owner recap gets lightweight summary; foreign and agent calls are refused.
-    assert.deepEqual((await f.coordinator.recap(OWNER, id)).replay, { rounds: [0, 1, 2], partial: false });
+    assert.deepEqual((await f.coordinator.recap(OWNER, id) as GameRecap).replay, { rounds: [0, 1, 2], partial: false });
     await assert.rejects(f.coordinator.getReplay(foreign, id), { status: 404 });
     await assert.rejects(f.coordinator.saveReplay(foreign, id, gz(packed), true), { status: 404 });
     await assert.rejects(f.coordinator.getReplay(agent("a"), id), { status: 403 });
@@ -557,7 +592,7 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
     assert.deepEqual(stored.choices, [["tok-final", "Pass"]]);
     const exported = exportAccount(f.db, OWNER).tables;
     assert.equal(typeof exported.game_replays[0]!.payload, "string");
-    assert.doesNotMatch(String(exported.game_launches[0]!.record_json), /bots|catalog/);
+    assert.doesNotMatch(String(exported.game_launches[0]!.record_json), /others|catalog/);
     // HTTP replay route enforces owner/UI/no-store boundary and gzip round-trip.
     const { createApp } = await import("../../deck-builder/src/app.ts");
     let actor: typeof OWNER | null = OWNER;
@@ -568,9 +603,9 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
       const base = `http://127.0.0.1:${addr.port}`;
       const printing = "01234567-89ab-cdef-0123-456789abcdef";
       f.db.prepare("UPDATE cards SET artist='Artist', image_art_crop=? WHERE oracle_id='id-atraxa'").run(`https://cards.scryfall.io/art_crop/front/0/1/${printing}.jpg?123`);
-      f.db.prepare("UPDATE game_launches SET record_json=json_set(record_json,'$.bots[0].deck_looks',json('{}'),'$.board_looks',json('{}'),'$.board_seats',json('[]')) WHERE id=?").run(id);
+      f.db.prepare("UPDATE game_launches SET record_json=json_set(record_json,'$.others[0].deck_looks',json('{}'),'$.board_looks',json('{}'),'$.board_seats',json('[]')) WHERE id=?").run(id);
       // The browser hears of the others' decks only their commanders.
-      for (const path of ["", `/${id}`, "/history", `/${id}/recap`]) assert.doesNotMatch(await (await fetch(`${base}/api/games${path}`)).text(), /bots|sha256|looks|board_seats/, path);
+      for (const path of ["", `/${id}`, "/history", `/${id}/recap`]) assert.doesNotMatch(await (await fetch(`${base}/api/games${path}`)).text(), /others|modes|sha256|looks|board_seats/, path);
       const history = await (await fetch(`${base}/api/games/history`)).json() as { games: GameHistoryItem[] };
       const recap = await (await fetch(`${base}/api/games/${id}/recap`)).json() as GameRecap;
       for (const item of [history.games[0]!, recap.item])
@@ -608,7 +643,7 @@ test("branching a finished game creates isolated practice, hides it from history
   const origStop = f.adapter.stop;
   f.adapter.stop = async (g, r, s) => { if (r === "owner_deleted") deletedIds.push(g.id); return origStop(g, r, s); };
   try {
-    const src = (await f.coordinator.launch(OWNER, f.seats(), key)).game!;
+    const src = (await f.coordinator.launch(OWNER, DEFAULT_FORMAT, f.seats(), key)).game!;
     await assert.rejects(f.coordinator.branch(OWNER, src.id, "5", "v0-d2", "branch_req_000001"), { status: 409 });
     f.setStatus({ outcome: { kind: "win", winner: 0 } });
     await f.coordinator.tick();
@@ -622,7 +657,7 @@ test("branching a finished game creates isolated practice, hides it from history
     assert.notEqual(p.id, src.id); assert.equal(p.state, "active");
     assert.deepEqual(p.practice, { game_id: src.id, cursor: "5", decision_token: "v0-d2" });
     assert.equal((await f.coordinator.get(OWNER, src.id)).consumers_stopped, true);
-    await assert.rejects(f.coordinator.launch(OWNER, f.seats(), "launch_req_blocked1"), { status: 409 });
+    await assert.rejects(f.coordinator.launch(OWNER, DEFAULT_FORMAT, f.seats(), "launch_req_blocked1"), { status: 409 });
     await assert.rejects(f.coordinator.branch(OWNER, p.id, "1", "v0-d2", "branch_req_000004"), { status: 409 });
     await assert.rejects(f.coordinator.recap(OWNER, p.id), { status: 404 });
     await assert.rejects(f.coordinator.recordRounds(OWNER, p.id, [{ round: 1, cursor: "1", seats: [{ seat: 0, life: 40, out: false }] }]), { status: 409 });

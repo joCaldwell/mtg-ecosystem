@@ -605,6 +605,7 @@ pub(crate) fn reflexive(
         scope.event = crate::operands::EventRoles::of(&kir::EventPattern::Sacrifices {
             player: PlayerExpr::you(cx.context),
             object: kir::Pred::default(),
+            during: None,
         });
     }
     scope.event = scope.event.with_players_of(cx.event);

@@ -320,7 +320,7 @@ pub(in crate::engine::kir::control) fn offered_pick(
     else {
         return Err("missing object choice".into());
     };
-    let permitted: BTreeSet<_> = txn.control_objects(task, set)?.into_iter().collect();
+    let permitted: BTreeSet<_> = (execution::pickable(txn, task, node, set)?.into_iter()).collect();
     let objects: Vec<_> = remaining
         .iter()
         .copied()

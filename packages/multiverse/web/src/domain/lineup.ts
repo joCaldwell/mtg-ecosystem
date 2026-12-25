@@ -1,3 +1,4 @@
+import { formatOf, playersFit, wrongSize, type Format } from "@mtg-ecosystem/deck-builder/formats";
 import type { DeckSummary, PreconSummary } from "../api/client.ts";
 
 export type MatchDeck = DeckSummary | PreconSummary;
@@ -5,8 +6,8 @@ export type BotSeat = { key: string; locked: boolean };
 export type Strength = "relaxed" | "balanced" | "challenging";
 export const deckKey = (deck: MatchDeck) => ("revision" in deck ? "deck:" : "precon:") + deck.id;
 export const DECK_KEY = /^(deck|precon):[1-9]\d*$/;
-/** How many can play one game, you included. */
-export const PLAYER_COUNTS = [2, 3, 4, 5, 6];
+/** How many can play one game of the format, you included. */
+export const playerCounts = ({ players: { min, max } }: Format) => Array.from({ length: max - min + 1 }, (_, i) => min + i);
 /** The bots' seats at a table of `players`: those of `kept` in their order, then open ones.
  * With too few seats for `kept`, locked bots stay before others. */
 export function botSeats(players: number, kept: readonly BotSeat[] = []): BotSeat[] {
@@ -15,20 +16,25 @@ export function botSeats(players: number, kept: readonly BotSeat[] = []): BotSea
   while (seats.length < players - 1) seats.push({ key: "", locked: false });
   return seats;
 }
-/** The bots this browser saved; their number is the table's. Four players until one is chosen. */
-export function savedBots(saved: unknown): BotSeat[] {
-  if (!Array.isArray(saved) || !PLAYER_COUNTS.includes(saved.length + 1)) return botSeats(4);
+/** The bots this browser saved; their number is the table's. Up to four players until one is chosen. */
+export function savedBots(saved: unknown, format: Format): BotSeat[] {
+  if (!Array.isArray(saved) || !playersFit(format, saved.length + 1)) return botSeats(Math.min(4, format.players.max));
   return botSeats(saved.length + 1, saved.map(bot => typeof bot?.key === "string" && (bot.key === "self" || DECK_KEY.test(bot.key))
     ? { key: bot.key, locked: bot.locked === true } : { key: "", locked: false }));
 }
-export const commanderNames = (deck: MatchDeck) => deck.commanders.join(" + ") || "No commander";
+/** What a deck is, in a line under its name: its commanders, or where a format has none its size or what it was sold as. */
+export function deckLine(deck: MatchDeck): string {
+  if ("revision" in deck && !formatOf(deck.format).commanders) return deck.card_count === 1 ? "1 card" : `${deck.card_count} cards`;
+  return ("kind" in deck && deck.kind) || deck.commanders.join(" + ") || "No commander";
+}
 
 export function randomDeck<T>(choices: readonly T[]) {
   return choices[Math.floor(Math.random() * choices.length)];
 }
 
 /** Deal without replacement. Manual seats, including an intentional mirror, stay put.
- * Brackets guide selection only. The selected host still checks every deck. */
+ * Brackets guide selection, and among decks without commanders how strong a
+ * precon is. The selected host still checks every deck. */
 export function dealBots(player: MatchDeck, seats: BotSeat[], library: Map<string, MatchDeck>,
   ratings: Map<number, number>, strength: Strength, shuffle: boolean): BotSeat[] {
   const previous = new Set(seats.map(s => s.key));
@@ -51,8 +57,8 @@ export function dealBots(player: MatchDeck, seats: BotSeat[], library: Map<strin
   const pool = [...library.values()].flatMap(deck => {
     const owned = "revision" in deck;
     if (!owned && deck.commanders_playable === false) return [];
-    if (owned && (!ratings.has(deck.id) || deck.card_count !== 100 || deck.category === "archived")) return [];
-    return [{ key: deckKey(deck), deck, distance: Math.abs(target - (owned ? ratings.get(deck.id)! : 2)) }];
+    if (owned && (!ratings.has(deck.id) || wrongSize(deck.format, deck.card_count) || deck.category === "archived")) return [];
+    return [{ key: deckKey(deck), deck, distance: Math.abs(target - (owned ? ratings.get(deck.id)! : 2)) + (owned || deck.commanders.length || deck.strong ? 0 : 1) }];
   });
   return seats.map(seat => {
     if (keep(seat)) return seat;

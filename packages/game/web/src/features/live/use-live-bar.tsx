@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import type { PlayCard, PlayFace, TableMenuItem } from '@multiverse/game-ui';
 import type { DecisionBinding, DecisionRequest } from '../../decisions/controls.ts';
 import type { PilotNamed, PilotPass } from '../../decisions/payment.ts';
-import { DECLARE_LABELS, pausedLabel, sameKey, stepName, toggleStop, yieldLabel, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey, type TurnStep } from '../../decisions/priority-stops.ts';
+import { DECLARE_LABELS, answerLabel, passes, pausedLabel, sameKey, stepName, toggleStop, yieldLabel, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey, type TurnStep } from '../../decisions/priority-stops.ts';
 import { offeredPass, seatHandle } from '../../decisions/table-choice.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import { decisionImage, type PrintedSource, type View } from '../../presentation/live-printings.ts';
@@ -42,8 +42,8 @@ interface PassEntry {
   /** The object's picture as it was passed: it has usually left since. */
   readonly image: string | null;
   readonly times: number;
-  /** A rule's key: Remove drops the rule. */
-  readonly rule?: TriggerKey;
+  /** The rule that did it, and the words of the button that drops it. */
+  readonly rule?: { readonly of: Parameters<LiveAutopilot['removeRule']>[0]; readonly drop: string };
   /** A step without a stop: Stop here adds it. */
   readonly stop?: { readonly side: 'own' | 'others'; readonly step: StopStep };
 }
@@ -61,7 +61,8 @@ function passEntry(pass: PilotPass, index: number, names: PassNames): PassEntry 
   const why = pass.why;
   const base = { id: `${index}`, image: pass.object ? names.image(pass) ?? null : null, times: pass.times };
   const source = pass.object ? names.object(pass.object, pass.named) : undefined;
-  if (why.kind === 'rule') return { ...base, name: names.name(why.key, source), sub: `Always pass, ${WHOSE_WORDS[why.whose]}`, rule: why.key };
+  if (why.kind === 'rule') return { ...base, name: names.name(why.key, source), sub: `Always pass, ${WHOSE_WORDS[why.whose]}`, rule: { of: why, drop: 'Remove' } };
+  if (why.kind === 'answer') return { ...base, name: names.name(why.question.key, source), sub: answerLabel({ ...why.question, accept: why.accept }), rule: { of: why.question, drop: 'Ask me again' } };
   if (why.kind === 'declare') return { ...base, image: null, name: why.attack ? 'No attacks' : 'No blocks',
     sub: why.why === 'none' ? (why.attack ? 'Nothing can attack' : 'Nothing can block') : DECLARE_LABELS[why.why],
     ...(why.why === 'stops' ? { stop: { side: 'own', step: 'declare_attackers' } as const } : {}) };
@@ -89,6 +90,7 @@ export interface LiveBarInput {
   readonly current: boolean;
   readonly catching: boolean;
   readonly over: string | null;
+  readonly away?: readonly number[] | undefined;
   readonly requestKey: string;
   readonly stops: PriorityStops;
   readonly onStopsChange: (stops: PriorityStops) => void;
@@ -115,7 +117,7 @@ export interface LiveBarInput {
 /** Top bar status (`LivePrimary`, stop/valve notice, ↷ passed chip, combat
  * step flags) and the stack object context menu. */
 export function useLiveBar({
-  model, view, request, asked, draft, binding, current, catching, over, requestKey,
+  model, view, request, asked, draft, binding, current, catching, over, away, requestKey,
   stops, onStopsChange, rules, onRulesChange, printed, passedSource, cardAt, chipNames, seatName,
   beats, beat, move, declaring, paymentRunning, autopilot, mutable, unplaced, onHold,
 }: LiveBarInput) {
@@ -134,7 +136,7 @@ export function useLiveBar({
     if (!stackMenu) return [];
     const { id, draft: ruleDraft } = stackMenu;
     const key = onRulesChange ? stackKey(id) : null, card = cardAt(id), entry = stackEntry(id);
-    const saved = key && ruleList.find((r) => sameKey(r.key, key));
+    const saved = key && ruleList.filter(passes).find((r) => sameKey(r.key, key));
     const set = (next: Partial<RuleDraft>) => setStackMenu({ ...stackMenu, draft: { ...ruleDraft, ...next } });
     const oracle = entry?.triggered?.oracle_id ?? null;
     return [
@@ -155,8 +157,8 @@ export function useLiveBar({
   };
   const openStackMenu = (id: string, anchor: HTMLElement) => {
     const key = stackKey(id);
-    const saved = key ? rules.game.find((r) => sameKey(r.key, key)) : undefined;
-    const every = key ? rules.every.find((r) => sameKey(r.key, key)) : undefined;
+    const saved = key ? rules.game.filter(passes).find((r) => sameKey(r.key, key)) : undefined;
+    const every = key ? rules.every.filter(passes).find((r) => sameKey(r.key, key)) : undefined;
     const rule = saved ?? every;
     stackEnter.current = anchor.matches(':focus-visible') ? 'first' : null;
     setStackMenu({ id, anchor, draft: rule ? { whose: rule.whose, stopIfTargeted: rule.stopIfTargeted, keep: saved ? 'game' : 'every' }
@@ -186,7 +188,10 @@ export function useLiveBar({
   // its pass in flight included.
   const priorityAsked = !!asked && offeredPass(asked) !== null;
   const holding = !!yieldPrimary && (waiting || !draft || !binding || (priorityAsked && (passing || askState === 'sent' || !current)));
+  // Nobody can act for a player who is away, so the bar says that before a held yield.
+  const missing = waiting && over === null ? away?.find((player) => acting === null || acting === player) : undefined;
   const primary: LivePrimary = over !== null ? { kind: 'status', text: <b>{over}</b> }
+    : missing !== undefined ? { kind: 'status', busy: true, seat: seatOf(missing)?.tone ?? 1, text: <><b>{seatName(missing)}</b> is away</> }
     : holding ? yieldPrimary! : waiting ? (actingSeat
       ? { kind: 'status', busy: true, seat: actingSeat.tone ?? 1,
         title: declaring ? undefined : choosing ? `${actingSeat.name} is ${choosing.doing}` : `${actingSeat.name} has priority`,
@@ -195,7 +200,7 @@ export function useLiveBar({
       : { kind: 'status', busy: true, text: waitingTitle(view, chipNames) })
     : paymentRunning ? { kind: 'status', busy: true, text: 'Auto-paying' }
     : skipping ? { kind: 'status', busy: true, text: request.reason.reason === 'attackers' ? 'No attacks' : 'No blocks' }
-    : passing || move?.to === 'pass' || askState === 'sent' ? { kind: 'status', busy: true, text: 'Passing' }
+    : passing || move?.to === 'pass' || askState === 'sent' ? { kind: 'status', busy: true, text: asked && !priorityAsked && askState === 'sent' ? 'Answering' : 'Passing' }
     : catching ? offeredPass(request) !== null ? { kind: 'pass', id: requestKey, disabled: false, onPass: onHold, offers: [] }
       : { kind: 'status', busy: true, text: 'Your move', move: requestKey }
     : passIndex !== null ? { kind: 'pass', id: requestKey, disabled: !current,
@@ -253,12 +258,12 @@ export function useLiveBar({
   const last = turnLog.at(-1);
   const latestPass = shownPasses.at(-1);
   const feedback = last && latestPass && !(notice && stopAfter) && !warning && latestPass.why.kind !== 'declare'
-    ? latestPass.why.kind === 'unpaid' ? `${latestPass.object ? last.name : 'Cost'} not paid: not enough mana` : latestPass.object ? `Let ${last.name} resolve` : `Passed through ${stepName(latestPass.step)}`
+    ? latestPass.why.kind === 'unpaid' ? `${latestPass.object ? last.name : 'Cost'} not paid: not enough mana` : latestPass.why.kind === 'answer' ? `${last.name}: ${answerLabel({ ...latestPass.why.question, accept: latestPass.why.accept }).toLowerCase()}` : latestPass.object ? `Let ${last.name} resolve` : `Passed through ${stepName(latestPass.step)}`
     : null;
   const passed: LivePassed | null = yields.length || last ? {
     total: turnLog.reduce((n, e) => n + e.times, 0),
     entries: [...turnLog].reverse().map((e) => ({ id: e.id, name: e.times > 1 ? `${e.name} ×${e.times}` : e.name, sub: e.sub,
-      media: livePicture(e.image), action: e.rule ? { label: 'Remove', run: () => removeRule(e.rule!) }
+      media: livePicture(e.image), action: e.rule ? { label: e.rule.drop, run: () => removeRule(e.rule!.of) }
         : e.stop && !stops[e.stop.side].includes(e.stop.step) ? { label: 'Stop here', run: () => onStopsChange(toggleStop(stops, e.stop!.side, e.stop!.step)) }
         : undefined })),
   } : null;
@@ -269,7 +274,7 @@ export function useLiveBar({
   const combats = begun.filter((p) => p.phase === 'combat').length, inCombat = begun.at(-1)?.phase === 'combat';
   // From the 2nd combat on, the bar says which one is on in place of the turn; its title says both.
   const turnWord = view.turn.extra ? 'extra turn' : 'turn', nthCombat = inCombat && combats > 1 ? `${nth(combats)} combat` : null;
-  const [whose, own] = view.turn_owner === view.viewer ? ['', 'Your '] : [owner?.name ?? `Seat ${view.turn_owner + 1}`, "'s "];
+  const [whose, own] = view.turn_owner === view.viewer ? ['', 'Your '] : [owner?.name ?? seatName(view.turn_owner), "'s "];
   const ownerLabel = view.setup ? { name: '', turn: 'Opening hands', title: 'Opening hands' }
     : { name: whose, turn: own + (nthCombat ?? turnWord), title: whose + own + turnWord + (nthCombat ? `, ${nthCombat}` : '')
       // The bar has no Untap step to strike through.

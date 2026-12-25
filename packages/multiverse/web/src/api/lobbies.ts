@@ -1,0 +1,18 @@
+import type { LobbyPreview, LobbyRequests, LobbyView } from "@mtg-ecosystem/deck-builder/contracts";
+import type { SharedStart } from "@multiverse/game/contracts";
+import { request } from "./transport.ts";
+
+export type { LobbyPreview, LobbyProblem, LobbySeat, LobbyView, PublicDeck } from "@mtg-ecosystem/deck-builder/contracts";
+
+type Update = "deck" | "ready" | "link" | "remove";
+type Response = { lobby: LobbyView };
+export const lobbies = {
+  preview: (code: string) => request<{ preview: LobbyPreview }>("GET", `/api/public/lobby-links/${code}`),
+  join: (code: string) => request<Response>("POST", "/api/lobbies/join", { code }),
+  create: (body: LobbyRequests["create"]) => request<Response>("POST", "/api/lobbies", body),
+  get: (id: string, signal: AbortSignal) => request<Response>("GET", `/api/lobbies/${id}`, undefined, signal),
+  update: <K extends Update>(id: string, action: K, body: LobbyRequests[K]) =>
+    request<Response>("POST", `/api/lobbies/${id}/${action}`, body),
+  leave: ({ id, revision }: LobbyView) => request<{ ok: true }>("POST", `/api/lobbies/${id}/leave`, { revision }),
+  start: (body: LobbyRequests["start"]) => request<SharedStart>("POST", "/api/games/shared", body),
+};

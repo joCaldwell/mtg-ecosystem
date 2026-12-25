@@ -202,6 +202,7 @@ impl RulesTxn {
                         copy_ends: None,
                         merged: Vec::new(),
                         bestowed: false,
+                        reconfigured: false,
                         marked_damage: Quantity::zero(),
                         deathtouch_damage: false,
                         entry_haste: false,

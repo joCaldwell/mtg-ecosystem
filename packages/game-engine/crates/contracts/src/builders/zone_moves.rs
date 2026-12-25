@@ -105,7 +105,13 @@ fn discard_moves_source(discard: &kir::Node, moved: &kir::Node) -> bool {
 
 /// CR 400.7: the move of this ability's own card, optionally ("you may").
 fn moves_own_card(node: &kir::Node) -> bool {
-    moves_source(node) || matches!(node, kir::Node::Optional { node, .. } if moves_source(node))
+    let first = |node: &kir::Node| match node {
+        // CR 608.2c, 701.3a: "return this card ..., then attach it to".
+        kir::Node::Seq(steps) => matches!(&steps[..], [moved, attached]
+            if moves_source(moved) && matches!(attached.verb(), Some(kir::Verb::Attach { .. }))),
+        node => moves_source(node),
+    };
+    first(node) || matches!(node, kir::Node::Optional { node, .. } if first(node))
 }
 
 /// Moves this ability's own card, or offers to cast it (CR 608.2g).

@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import { ServiceError, type Actor, type ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
+import { commandersFit, type Format } from "@mtg-ecosystem/deck-builder/formats";
 import type { BoardStart } from "@multiverse/game-server-sdk";
 import { playerCount } from "../shared/contracts.ts";
-import type { BoardAdmission, GameAdmission, GameCards, GameCoordinatorOptions, GameDiagnosticEvent, GameIdentity, GameOpening, GameRecord, NativeGameAdapter, NativeGameStatus, SeatDeck } from "../shared/contracts.ts";
+import type { BoardAdmission, GameAdmission, GameCards, GameCoordinatorOptions, GameDiagnosticEvent, GameIdentity, GameOpening, StoredGame, NativeGameAdapter, NativeGameStatus, SeatDeck } from "../shared/contracts.ts";
+import { seatCall } from "./host-game.ts";
 import { limitStop } from "./native-status.ts";
 import { validOpeningReads } from "./relay-protocol.ts";
 
@@ -28,7 +30,7 @@ export const sameIdentity = (a: GameIdentity, b: GameIdentity) => identityMismat
 export const publicIdentity = (i: GameIdentity): GameIdentity => ({ catalog_sha256: i.catalog_sha256, profile: i.profile, engine_build_id: i.engine_build_id, server_build_id: i.server_build_id });
 export const validIdentity = (i: GameIdentity) => i && /^[a-f0-9]{64}$/.test(i.catalog_sha256) && [i.profile, i.engine_build_id, i.server_build_id].every(v => typeof v === "string" && v.length > 0 && v.length <= 256);
 export const unavailable = (reason: Extract<GameAdmission, { state: "unavailable" }>["reason"]): Extract<GameAdmission, { state: "unavailable" }> => ({ state: "unavailable", reason });
-export const ended = (game: GameRecord) => game.state === "completed" || game.state === "interrupted";
+export const ended = (game: StoredGame) => game.state === "completed" || game.state === "interrupted";
 
 /** Allowlisted copy of an adapter's per-card failures, bounded to a deck;
  * `name` is the site's own card name. */
@@ -40,9 +42,9 @@ export const unplayable = (a: Extract<GameAdmission, { state: "unsupported" }>, 
   ...(a.deck_issues ? { deck_issues: a.deck_issues.slice(0, 16).map(String) } : {}),
 });
 
-export function validateOpening(native: NativeGameAdapter, record: GameRecord, candidate: GameOpening | undefined): GameOpening | undefined {
+export function validateOpening(native: NativeGameAdapter, record: StoredGame, candidate: GameOpening | undefined): GameOpening | undefined {
   if (!candidate || typeof candidate.bootstrap_file !== "string" || candidate.bootstrap_file.length === 0 || Buffer.byteLength(candidate.bootstrap_file) > 4096) return undefined;
-  if (!validOpeningReads(candidate) || native.validateHumanBootstrap(candidate.bootstrap_file, structuredClone(record)) !== true) return undefined;
+  if (!validOpeningReads(candidate) || native.validateHumanBootstrap(candidate.bootstrap_file, seatCall(record, 0)) !== true) return undefined;
   return {
     bootstrap_file: candidate.bootstrap_file,
     client_config: candidate.client_config,
@@ -51,18 +53,19 @@ export function validateOpening(native: NativeGameAdapter, record: GameRecord, c
 }
 
 const seatOf = (seat: number, players: number) => Number.isInteger(seat) && seat >= 0 && seat < players;
-export function statusValid(status: NativeGameStatus, game: GameRecord, now: () => number): boolean {
-  const remote = !!game.server, players = playerCount(game);
+export function statusValid(status: NativeGameStatus, game: StoredGame, now: () => number): boolean {
+  const remote = !!game.server, players = playerCount(game), people = Array.isArray(status?.people) ? status.people : [];
   // A server's clock is its own, so only the site's host is held to `now()`.
-  return !!status && validIdentity(status.identity) && /^[a-f0-9]{64}$/.test(status.catalog_sha256) && Array.isArray(status.consumers) && status.consumers.length === players - 1 && status.consumers.every(v => ["running", "failed", "stopped"].includes(v)) &&
-    typeof status.human_clock_expired === "boolean" && typeof status.rule_fault === "boolean" && limitStop(status.limit_stop) &&
-    (status.human_waiting_since === null || Number.isSafeInteger(status.human_waiting_since) && status.human_waiting_since >= 0 && (remote || status.human_waiting_since <= now())) &&
+  return !!status && validIdentity(status.identity) && /^[a-f0-9]{64}$/.test(status.catalog_sha256) && Array.isArray(status.consumers) && status.consumers.length === game.modes.filter(mode => mode !== "person").length && status.consumers.every(v => ["running", "failed", "stopped"].includes(v)) &&
+    typeof status.rule_fault === "boolean" && limitStop(status.limit_stop) &&
+    JSON.stringify(people?.map(person => person.seat)) === JSON.stringify(game.modes.flatMap((mode, seat) => mode === "person" ? [seat] : [])) &&
+    people.every(({ waiting_since: since, clock_expired }) => typeof clock_expired === "boolean" && (since === null || Number.isSafeInteger(since) && since >= 0 && (remote || since <= now()))) &&
     (status.outcome === null || status.outcome.kind === "draw" || status.outcome.kind === "win" && seatOf(status.outcome.winner, players));
 }
 
 const sorted = (cards: GameCards) => JSON.stringify(cards.map(c => [c.oracle_id, c.role === "commander", c.quantity]).sort());
-const admissionKey = (server: string | undefined, identity: GameIdentity, request: readonly { cards: GameCards; fill: boolean }[]) =>
-  hash([server ?? "", identity.catalog_sha256, identity.profile, identity.engine_build_id, identity.server_build_id,
+const admissionKey = (format: Format, server: string | undefined, identity: GameIdentity, request: readonly { cards: GameCards; fill: boolean }[]) =>
+  hash([format.id, server ?? "", identity.catalog_sha256, identity.profile, identity.engine_build_id, identity.server_build_id,
     request.map(r => [r.fill, r.cards.map(c => [c.oracle_id, c.role, c.quantity]).sort()])]);
 
 export interface AdmissionContext {
@@ -100,12 +103,14 @@ export function createAdmissionChecker(ctx: AdmissionContext) {
 
   /** `fill`: precons are a launch's raw lists, whose unplayable cards the
    * host replaces; a game's recorded decks are already filled. */
-  async function check(decks: readonly SeatDeck[], server: string | undefined, fill: boolean, useCache = false, caller?: AbortSignal): Promise<{ admission: GameAdmission; decks?: GameCards[] }> {
+  async function check(format: Format, decks: readonly SeatDeck[], server: string | undefined, fill: boolean, useCache = false, caller?: AbortSignal): Promise<{ admission: GameAdmission; decks?: GameCards[] }> {
     const native = adapterFor({ server });
     if (!native) return { admission: unavailable(server ? "server_offline" : "native_unconfigured") };
+    // A server on another build may judge by other rules, or not know the format.
+    if (server && options.servers?.status(server).status === "update_required") return { admission: unavailable("update_required") };
     if (!validIdentity(native.identity)) return { admission: unavailable("identity_mismatch") };
     const request = decks.map(deck => ({ cards: deck.cards, fill: fill && "precon" in deck }));
-    const serverKey = server ?? "", cacheKey = admissionKey(server, native.identity, request);
+    const serverKey = server ?? "", cacheKey = admissionKey(format, server, native.identity, request);
     if (useCache) {
       const bucket = admissionCache.get(serverKey);
       const cached = bucket?.get(cacheKey);
@@ -116,16 +121,16 @@ export function createAdmissionChecker(ctx: AdmissionContext) {
       }
     }
     try {
-      const answer = await ask(native, signal => native.admit(structuredClone(request), signal), caller);
+      const answer = await ask(native, signal => native.admit(format.id, structuredClone(request), signal), caller);
       if (!answer) return { admission: unavailable("native_unavailable") };
       if (answer.state === "supported") {
         if (!validIdentity(answer.identity) || !sameIdentity(answer.identity, native.identity) || !Array.isArray(answer.decks) || answer.decks.length !== decks.length) return { admission: unavailable("identity_mismatch") };
         // Construct an allowlist: adapter fields and credentials never enter JSON.
         const admitted = answer.decks.map(cards => Array.isArray(cards) ? cards.map(c => ({ oracle_id: String(c?.oracle_id), role: c?.role === "commander" ? "commander" as const : "card" as const, quantity: Number(c?.quantity) })) : []);
-        // A server's admitted deck is the one stored and replayed: one or
-        // two commanders, whole counts, and a seat not filled comes back as sent.
+        // A server's admitted deck is the one stored and replayed: the
+        // format's commanders, whole counts, and a seat not filled comes back as sent.
         if (admitted.some((cards, i) => cards.some(c => !Number.isSafeInteger(c.quantity) || c.quantity < 1)
-          || ![1, 2].includes(cards.filter(c => c.role === "commander").length) || !request[i]!.fill && sorted(cards) !== sorted(request[i]!.cards)))
+          || !commandersFit(format, cards.filter(c => c.role === "commander").length) || !request[i]!.fill && sorted(cards) !== sorted(request[i]!.cards)))
           return { admission: unavailable("native_unavailable") };
         let bucket = admissionCache.get(serverKey);
         if (!bucket) {
@@ -141,7 +146,7 @@ export function createAdmissionChecker(ctx: AdmissionContext) {
         return { admission: { state: "supported", identity: publicIdentity(native.identity), launch_ready: native.lifecycle_qualified === true && browserQualified({ server }, native) }, decks: admitted };
       }
       admissionCache.get(serverKey)?.delete(cacheKey);
-      if (answer.state === "unsupported" && ["deck", "companion", "catalog"].includes(answer.code) && seatOf(answer.seat, decks.length)) return { admission: { state: "unsupported", code: answer.code, seat: answer.seat, ...await sql(() => unplayable(answer, ports.cardName)) } };
+      if (answer.state === "unsupported" && ["deck", "companion", "catalog"].includes(answer.code) && seatOf(answer.seat, decks.length)) return { admission: { state: "unsupported", format: format.id, code: answer.code, seat: answer.seat, ...await sql(() => unplayable(answer, ports.cardName)) } };
       if (answer.state === "unavailable" && answer.reason === "identity_mismatch") return { admission: unavailable("identity_mismatch") };
       return { admission: unavailable("native_unavailable") };
     } catch { return { admission: unavailable("native_unavailable") }; }

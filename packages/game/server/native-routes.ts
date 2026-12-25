@@ -16,3 +16,6 @@ export function nativeRequestAllowed(match: string, method: string, path: string
   return method === "GET" ? /^(resume|events|commands\/[a-f0-9]{32})$/.test(tail)
     : method === "POST" && /^(commands|commands\/[a-f0-9]{32}\/cancel|payment-advice|draft-check|card-names|autopilot)$/.test(tail);
 }
+
+/** A read of the seat's events that waits for the next one: a browser's poll. */
+export const heldPoll = (path: string): boolean => /\/events\?(?:.*&)?wait_ms=[1-9]/.test(path);

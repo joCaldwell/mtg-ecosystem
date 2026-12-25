@@ -55,14 +55,14 @@ fn cell<T>(surface: &str, detail: impl AsRef<str>) -> Result<T, String> {
 // type. Only Equipment can have a choice among multiplied hosts.
 fn attachment_source(d: &Definition, program: &SpellProgram) -> Result<(), String> {
     let c = &d.characteristics;
-    if c.subtypes != ["Equipment"]
+    if !c.has_subtype("Equipment")
         && program
             .instructions
             .iter()
             .any(|Instruction::Kernel { node, .. }| {
                 node.any_verb(&mut |verb| {
                     matches!(verb,
-            kir::Verb::Attach { what: kir::Ref::Source, to }
+            kir::Verb::Attach { what: kir::SetExpr::One { object: kir::Ref::Source }, to }
                 if !c.is_aura() || matches!(to, kir::Ref::BoundVar { .. }))
                 })
             })

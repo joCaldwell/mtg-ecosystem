@@ -99,9 +99,9 @@ export function buildStack({ view, cursor, byHandle, printed, images, tones, nam
   };
 }
 
-/** A trigger's text as its source prints it: core sends a keyword's bare name, whose reminder text is on the card. */
+/** An ability's text as its source prints it: core sends a keyword's bare name and cost, whose reminder text is on the card. */
 export function withReminder<T extends string | null | undefined>(text: T, printed: string | null | undefined): T | string {
-  return text && /^[A-Z][a-z' -]+$/.test(text) && printed?.split('\n').find((line) => line.startsWith(`${text} (`)) || text;
+  return text && /^[A-Z][a-z' -]+(?: (?:\{[^}]+\})+)?$/.test(text) && printed?.split('\n').find((line) => line.startsWith(`${text} (`)) || text;
 }
 
 /** What a trigger does, without what set it off (CR 603.1): "draw a card". A keyword leads its reminder text's
@@ -187,7 +187,7 @@ function paidLine(verb: string, names: readonly (string | null)[], unnamed: stri
 const paidVerb: Record<Exclude<PaidAction, { exile: unknown }>, [string, string]> = {
   convoke: ['Convoked by', ''], improvise: ['Improvised with', ''], waterbend: ['Waterbent with', ''], discard: ['Discarded', ''], reveal: ['Revealed', ''],
   return_to_hand: ['Returned', ' to hand'], sacrifice: ['Sacrificed', ''], tap: ['Tapped', ''],
-  untap: ['Untapped', ''], exert: ['Exerted', ''], behold: ['Beheld', ''],
+  untap: ['Untapped', ''], exert: ['Exerted', ''], behold: ['Beheld', ''], unattach: ['Unattached', ''],
 };
 /** What only pays mana: no cost of its own. */
 const PAYS_MANA = ['convoke', 'improvise', 'waterbend'] as const;
@@ -229,6 +229,7 @@ function boundLine(action: CostChoiceAction | null | undefined, names: string): 
       case 'untap': return `Untapped ${names}`;
       case 'exert': return `Exerted ${names}`;
       case 'behold': return `Beheld ${names}`;
+      case 'unattach': return `Unattached ${names}`;
       default: return action satisfies never;
     }
   }
