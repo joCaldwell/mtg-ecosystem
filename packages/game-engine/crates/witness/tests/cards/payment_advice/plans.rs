@@ -801,14 +801,14 @@ fn payment_advice_pays_what_it_names() {
          1B Colossal Dreadmaw; 1B Glorious Anthem";
     let two =
         "0H Centaur Courser; 0B Springleaf Drum; 0B Grizzly Bears; 0B Forest*2; 0B Wild Cantor";
-    let ring = "0H Centaur Courser; 0B Sol Ring; 0B Springleaf Drum; 0B Grizzly Bears";
+    let lone = "0H Centaur Courser; 0B Sol Ring; 0B Springleaf Drum; 0B Grizzly Bears";
     let drummers = [
         &takers[..],
         &[record!("6ad8011d-3471-4369-9d68-b264cc027487")],
     ]
     .concat();
     for (board, steps, taken) in [
-        (ring, "cast 0", Some(3)),
+        (lone, "cast 0", Some(3)),
         (two, "cast 0", None),
         (alone, "cast 0; mode 0,1; t 5 | 6", None),
     ] {
