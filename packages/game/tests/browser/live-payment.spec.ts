@@ -166,3 +166,20 @@ test('a source with a mana cost is not used before it is paid for, and mana alre
   await page.keyboard.press('Space');
   await expect.poll(() => proof.payments).toMatchObject([{ plan: [{ pays: { use: 'part', part: 'generic' } }, { source: proof.names[5] }, { option: 0 }] }]);
 });
+
+test('what a source gives up is picked before it is used, goes out with the advice and with Pay, and Undo takes it back', async ({ page }) => {
+  const proof = await host(page, 'board', { altar: true }), altar = page.locator(`[data-play-id="${proof.names[6]}"]`), asks = page.getByRole('status').filter({ hasText: /^Choose what to sacrifice for / });
+  const taken = { source: proof.names[6], takes: [proof.names[5]] }, give = page.locator(`[data-play-id="${proof.names[5]}"]`), plains = page.getByRole('button', { name: /^Choosable: .*4 × / });
+  const pick = async () => { await altar.click(); await expect(asks).toBeAttached(); await give.click(); await expect(asks).toHaveCount(0); };
+  await pick();
+  await expect.poll(() => proof.advised.at(-1)).toMatchObject({ staged: [taken] });
+  await page.keyboard.press('Control+z');
+  await expect(page.getByRole('button', { name: 'Pay black next' })).toBeVisible();
+  await expect(give).not.toHaveAccessibleName(/sacrificed/);
+  await pick();
+  await plains.click();
+  await plains.click();
+  await expect(page.getByRole('status').filter({ hasText: /^Paid$/ })).toBeAttached();
+  await page.keyboard.press('Space');
+  await expect.poll(() => proof.payments).toMatchObject([{ plan: [taken, {}, {}] }]);
+});
