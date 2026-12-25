@@ -72,6 +72,14 @@ export function waitClock(clock: Clock | undefined, key: string, person: TablePe
   return told < kept.start ? { ...kept, start: told } : kept;
 }
 
+export interface Opened { readonly cursor: string; readonly stands: boolean }
+/** The event this page found the game at: where it opened, or where the game last
+ * stood still. A paused game names nobody, so its clocks are gone when it goes on. */
+export function openedAt(was: Opened | undefined, cursor: string, company: Company | undefined): Opened {
+  const stands = company?.people.length === 0;
+  return { cursor: was && (was.stands || !stands) ? was.cursor : cursor, stands };
+}
+
 /** 0:42, 12:05, 1:02:03. */
 export function clockText(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000)), two = (n: number) => String(n).padStart(2, '0');
