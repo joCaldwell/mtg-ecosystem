@@ -121,6 +121,18 @@ impl<'a> CurrentEvidence<'a> {
     pub(crate) fn finish(self) -> Result<(), String> {
         self.0.finish()
     }
+
+    /// Verify a single archive row after the archive file's SHA-256 has been
+    /// checked against its registered manifest.
+    pub(crate) fn verify_one(
+        archive: &'a AcceptedArchive,
+        raw: &str,
+        line_bytes: usize,
+        line: usize,
+    ) -> Result<VerifiedRow, String> {
+        checked_pins(archive)?;
+        verify(raw, line_bytes, line).map(|checked| checked.row)
+    }
 }
 
 impl<'a> Schema5Evidence<'a> {
