@@ -1,5 +1,6 @@
 //! CR 303.4m, 603.2, 113.7a: the Aura's player at observation and during continuous effects.
 use super::*;
+use mtg_sim::policy::{Policy, Strategy};
 
 #[test]
 fn enchanted_player() {
@@ -81,8 +82,9 @@ fn a_bot_curses_an_opponent() {
         &[record!("dc66dbed-f979-4ad1-b5f9-08538886167f")],
         "0H Curse of Shallow Graves; 0B Swamp*3",
     );
-    exec(&mut g, "cast 0; to_choice");
-    let d = g.expect_decision(0, Reason::targets());
+    exec(&mut g, "cast 0");
+    let d = g.req();
+    assert!(matches!(d.reason, Reason::Targets { .. }));
     let prepared = g.prepared.clone();
     let answer = Strategy::new(&prepared.catalog, Policy::Develop)
         .choose_with_game(&g.observe_seat(0), &g)
