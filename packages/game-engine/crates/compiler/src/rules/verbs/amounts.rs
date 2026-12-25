@@ -205,9 +205,12 @@ impl crate::operands::Place for Step<'_, '_> {
                     .ok_or_else(|| operand("amount", "among"))
                     .and_then(crate::operands::counted)
             }
-            one => Ok(SetExpr::One {
-                object: self.object(one)?,
-            }),
+            one => match referent::acted_together(self.cx, one) {
+                Some(group) => crate::operands::counted(self.count(&group)?),
+                None => Ok(SetExpr::One {
+                    object: self.object(one)?,
+                }),
+            },
         }
     }
     fn own(&mut self, amount: &ast::Amount) -> Result<Option<Amount>, Failure> {

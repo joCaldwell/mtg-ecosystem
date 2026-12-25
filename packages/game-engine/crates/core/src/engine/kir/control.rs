@@ -1153,10 +1153,15 @@ impl Task {
 impl RulesTxn {
     /// CR 608.2d: a player chooses among the options it is possible to
     /// perform; each option is a checked verb, judged by
-    /// the same feasibility as an optional instruction.
+    /// the same feasibility as an optional instruction, as `by` knows.
     #[inline]
-    fn possible_options(&self, task: &Task, domain: &ChoiceDomain) -> Result<Vec<u8>, String> {
-        possible_options(self, task, domain)
+    fn possible_options(
+        &self,
+        task: &Task,
+        domain: &ChoiceDomain,
+        by: Option<PlayerId>,
+    ) -> Result<Vec<u8>, String> {
+        possible_options(self, task, domain, by)
     }
 
     #[inline]
@@ -1199,7 +1204,12 @@ impl RulesTxn {
     }
 }
 
-fn possible_options(txn: &RulesTxn, task: &Task, domain: &ChoiceDomain) -> Result<Vec<u8>, String> {
+fn possible_options(
+    txn: &RulesTxn,
+    task: &Task,
+    domain: &ChoiceDomain,
+    by: Option<PlayerId>,
+) -> Result<Vec<u8>, String> {
     let ChoiceDomain::Instructions {
         options,
         may_be_impossible,
@@ -1209,7 +1219,13 @@ fn possible_options(txn: &RulesTxn, task: &Task, domain: &ChoiceDomain) -> Resul
     };
     let mut possible = Vec::new();
     for (index, option) in options.iter().enumerate() {
-        if *may_be_impossible || txn.performable(&task.child(index as u32 + 1), option)? {
+        let child = task.child(index as u32 + 1);
+        let possible_now = match by {
+            _ if *may_be_impossible => true,
+            Some(by) => txn.performable_by(&child, option, by)?,
+            None => txn.performable(&child, option)?,
+        };
+        if possible_now {
             possible.push(u8::try_from(index).map_err(|_| "too many options")?);
         }
     }
