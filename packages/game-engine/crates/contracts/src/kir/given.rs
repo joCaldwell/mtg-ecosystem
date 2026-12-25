@@ -299,6 +299,10 @@ fn apart(effect: &StaticEffect) -> Given {
             {
                 refused("rule:gift")
             }
+            // CR 508.1g: so is the offer an attacker makes.
+            StaticRule::Combat { rules, .. } if rules.iter().any(CombatRule::optional) => {
+                refused("rule:offer")
+            }
             StaticRule::Permit(permit) if !permit.then.is_empty() => refused("rule:then"),
             _ => Ok(()),
         },
