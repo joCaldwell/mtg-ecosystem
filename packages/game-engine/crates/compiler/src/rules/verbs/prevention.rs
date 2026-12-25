@@ -2,7 +2,8 @@
 //! created by a resolving spell or ability, lasting this turn.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use kir::{DamageEvent, DamageKindFilter, EventRecipients, ReplacementUses, Scope};
+use crate::rules::statics::Replacing;
+use kir::{DamageEvent, DamageKindFilter, ReplacementUses, Scope};
 
 /// The archived damage kind of a prevention or damage event.
 pub(crate) fn damage_kind(kind: ast::ReplacementEventDamageKind) -> DamageKindFilter {
@@ -68,20 +69,13 @@ pub(super) fn lower(
         _ => return Err(reject("shield")),
     };
     let mut event = DamageEvent {
-        to: p
-            .to
-            .as_deref()
-            .map(|to| recipients(cx, to, &reject))
-            .transpose()?,
+        to: p.to.as_deref().map(|to| cx.recipients(to)).transpose()?,
         involving: (p.involving.as_deref())
-            .map(|what| objects(cx, what, &reject))
+            .map(|what| cx.source(what))
             .transpose()?,
         ..DamageEvent::new(damage_kind(p.kind))
     };
-    event.by =
-        p.by.as_deref()
-            .map(|by| source(cx, by, &reject))
-            .transpose()?;
+    event.by = p.by.as_deref().map(|by| source(cx, by)).transpose()?;
     if p.after.is_some() && uses != ReplacementUses::Next {
         event = crate::rules::statics::read_apart(event, &p.event_scope);
     }
@@ -124,7 +118,7 @@ pub(super) fn redirect(
     };
     let watched = r.to.as_deref().ok_or_else(|| reject("any-recipient"))?;
     let mut event = DamageEvent {
-        to: Some(recipients(cx, watched, &reject)?),
+        to: Some(cx.recipients(watched)?),
         ..DamageEvent::new(damage_kind(r.kind))
     };
     let to = match &*r.redirect_to {
@@ -133,14 +127,11 @@ pub(super) fn redirect(
         }
         ast::AmountCounterCountOn::ObjectRef(what) => match any_target(cx, what)? {
             Some(slot) => kir::Ref::Target { slot, member: None },
-            None => object(cx, what, &reject)?,
+            None => object(cx, what)?,
         },
         _ => return Err(reject("destination")),
     };
-    event.by =
-        r.by.as_deref()
-            .map(|by| source(cx, by, &reject))
-            .transpose()?;
+    event.by = r.by.as_deref().map(|by| source(cx, by)).transpose()?;
     Ok(cx.act(Verb::InstallReplacement {
         replacement: kir::Replacement {
             uses,
@@ -153,10 +144,11 @@ pub(super) fn redirect(
     }))
 }
 
-type Reject<'a> = &'a dyn Fn(&str) -> Failure;
-
 /// CR 115.4: the slot of an unqualified "any target".
-fn any_target(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<u32>, Failure> {
+pub(super) fn any_target(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+) -> Result<Option<u32>, Failure> {
     let ast::ObjectRef::AnyTarget(target) = what else {
         return Ok(None);
     };
@@ -179,11 +171,7 @@ fn any_target(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<u32>,
 }
 
 /// One object the effect names as it is created (CR 608.2h).
-fn object(
-    cx: &mut StepCx<'_>,
-    what: &ast::ObjectRef,
-    reject: Reject<'_>,
-) -> Result<kir::Ref, Failure> {
+pub(super) fn object(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<kir::Ref, Failure> {
     if let Some(host) = attached_host(cx, what, TargetRequirement::Permanent)? {
         return Ok(host);
     }
@@ -191,52 +179,21 @@ fn object(
         ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
             if !crate::references::names_source(what) =>
         {
-            Err(reject("source"))
+            Err(operand("object", "source"))
         }
         ast::ObjectRef::SelfObject(_)
         | ast::ObjectRef::This(_)
         | ast::ObjectRef::It(_)
         | ast::ObjectRef::That(_)
         | ast::ObjectRef::Target(_) => pilot_object(cx, what),
-        other => Err(reject(&format!("object:{}", variant(other)))),
+        other => Err(operand("object", variant(other))),
     }
-}
-
-/// The objects damage is dealt by or to: one named as the effect is created,
-/// or every one that matches as the damage would be dealt (CR 609.7b).
-pub(super) fn objects(
-    cx: &mut StepCx<'_>,
-    what: &ast::ObjectRef,
-    reject: Reject<'_>,
-) -> Result<Scope, Failure> {
-    let filter = match what {
-        ast::ObjectRef::Each(each) => &each.filter,
-        ast::ObjectRef::All(all) => &all.filter,
-        ast::ObjectRef::Filter(one)
-            if crate::operands::fixed_count(&one.count) == Some(1)
-                && one.up_to.is_none()
-                && one.group_constraints.is_none()
-                && one.random.is_none() =>
-        {
-            &one.filter
-        }
-        one => return object(cx, one, reject).map(Scope::one),
-    };
-    let filter = match names_controller(filter) {
-        true => named_board_filter(cx, filter)?,
-        false => crate::rules::statics::source_filter(filter)?,
-    };
-    Ok(Scope::matching(filter))
 }
 
 /// CR 609.7a: a source chosen as the effect is created, or the sources it
 /// names. The shield checks a chosen source's description again as it would
 /// deal damage (CR 609.7b).
-fn source(
-    cx: &mut StepCx<'_>,
-    by: &ast::DamagePreventionBy,
-    reject: Reject<'_>,
-) -> Result<Scope, Failure> {
+fn source(cx: &mut StepCx<'_>, by: &ast::DamagePreventionBy) -> Result<Scope, Failure> {
     let choice = match by {
         ast::DamagePreventionBy::ObjectRef(what) => {
             return match &**what {
@@ -244,15 +201,23 @@ fn source(
                     slot: printed_target(cx, what, TargetRequirement::AdmittedCreature)?,
                     member: None,
                 })),
-                what => objects(cx, what, reject),
+                what => cx.source(what),
             };
         }
         ast::DamagePreventionBy::DamageSourceChoice(choice) => choice,
     };
     if !matches!(*choice.who, ast::PlayerRef::You(_)) || cx.choice.is_some() {
-        return Err(reject("by:chooser"));
+        return Err(step("prevent-damage", "by:chooser"));
     }
-    let filter = crate::rules::statics::source_filter(&choice.filter)?;
+    let mut at = Printed::rule().lasting_if(false);
+    let Scope::Matching {
+        filter,
+        zone: kir::ZoneExpr::Battlefield,
+        ..
+    } = crate::operands::sources(&choice.filter, &mut at)?
+    else {
+        return Err(step("prevent-damage", "by:spell"));
+    };
     let var = cx.vars.bind().hold();
     let mut chosen = Scope::one(kir::Ref::BoundVar { id: var });
     if let Scope::Matching { filter: facts, .. } = &mut chosen {
@@ -269,69 +234,4 @@ fn source(
         },
     ));
     Ok(chosen)
-}
-
-/// The players whose event the effect watches.
-pub(super) fn watched_player(
-    cx: &mut StepCx<'_>,
-    who: &ast::PlayerRef,
-    reject: Reject<'_>,
-) -> Result<PlayerExpr, Failure> {
-    Ok(match who {
-        ast::PlayerRef::You(_) => PlayerExpr::you(cx.context),
-        ast::PlayerRef::EachPlayer(_) | ast::PlayerRef::APlayer(_) => PlayerExpr::EachPlayer,
-        ast::PlayerRef::AnOpponent(_) | ast::PlayerRef::EachOpponent(_) => {
-            PlayerExpr::opponents(cx.context)
-        }
-        ast::PlayerRef::TargetPlayer(_)
-        | ast::PlayerRef::TargetOpponent(_)
-        | ast::PlayerRef::ThatPlayer(_) => pilot_player(cx, who)?,
-        other => return Err(reject(&format!("to:{}", variant(other)))),
-    })
-}
-
-/// CR 120.1: the players and permanents damage would be dealt to.
-pub(super) fn recipients(
-    cx: &mut StepCx<'_>,
-    to: &[ast::AmountCounterCountOn],
-    reject: Reject<'_>,
-) -> Result<EventRecipients, Failure> {
-    // CR 115.4: one announced player or permanent.
-    if let [ast::AmountCounterCountOn::ObjectRef(what)] = to {
-        let slot = match &**what {
-            ast::ObjectRef::Target(target) => {
-                let requirement = if target.filter.or_player == Some(true)
-                    || target.filter.or_opponent == Some(true)
-                {
-                    TargetRequirement::DamageRecipient
-                } else {
-                    TargetRequirement::Permanent
-                };
-                Some(printed_target(cx, what, requirement)?)
-            }
-            what => any_target(cx, what)?,
-        };
-        if let Some(slot) = slot {
-            return Ok(EventRecipients::target(
-                slot,
-                &cx.program.targets[slot as usize],
-            ));
-        }
-    }
-    let mut out = EventRecipients {
-        players: None,
-        permanents: None,
-    };
-    for item in to {
-        match item {
-            ast::AmountCounterCountOn::PlayerRef(who) if out.players.is_none() => {
-                out.players = Some(watched_player(cx, who, reject)?);
-            }
-            ast::AmountCounterCountOn::ObjectRef(what) if out.permanents.is_none() => {
-                out.permanents = Some(objects(cx, what, reject)?);
-            }
-            _ => return Err(reject("to:repeated")),
-        }
-    }
-    Ok(out)
 }

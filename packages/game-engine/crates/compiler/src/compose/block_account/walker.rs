@@ -875,7 +875,12 @@ impl<'a> Walker<'a> {
         }
         // CR 201.5: "other"/"another", after the object's own members so
         // that every reference it prints counts as context.
-        if resolution::other_polarity(self.paths, path) == Some(true) {
+        // CR 102.1: "each other player" leaves "you" out.
+        let but_you = path.strip_suffix("/filter").is_some_and(|who| {
+            matches!(self.paths.player(who), Some(ast::PlayerRef::Filtered(group))
+                if matches!(*group.base, ast::PlayerRef::EachPlayer(_) | ast::PlayerRef::APlayer(_)))
+        });
+        if !but_you && resolution::other_polarity(self.paths, path) == Some(true) {
             self.other(path, &format!("{path}/other"))?;
         }
         // CR 601.2h, 608.2h: "creatures sacrificed this way" that no

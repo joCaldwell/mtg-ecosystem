@@ -12,6 +12,7 @@ use crate::compose::block_account::{
     in_scope, instruction_scope, mode_split, no, operand, previous_step, printed_number, source,
     target_ref,
 };
+use crate::operands::{Printed, Thing};
 
 impl Walker<'_> {
     /// CR 700.2, 706.3a: whether `at` stands in a mode or a die result that
@@ -480,7 +481,7 @@ impl Walker<'_> {
                 || self
                     .paths
                     .filter(&format!("{at}/filter"))
-                    .and_then(|filter| crate::operands::lower_event_filter(filter).ok())
+                    .and_then(|filter| Printed::event().describe(filter, Thing::Permanent).ok())
                     .is_some_and(|pred| pred.only_creatures()))
     }
 

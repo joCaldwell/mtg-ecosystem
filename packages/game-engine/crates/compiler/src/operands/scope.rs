@@ -406,33 +406,26 @@ fn read_value(
     let Named::Value(kind) = named else {
         return None;
     };
+    // CR 113.10: a quoted ability can't read a choice its giver kept.
+    if crate::references::in_quoted() && of.answer_var().is_none() {
+        return None;
+    }
     Some((of, kind))
 }
-
-/// The terms of a filter that read a chosen value.
-pub(crate) const CHOSEN_TERMS: [&str; 6] = [
-    "chosen_type",
-    "not_chosen_type",
-    "chosen_color",
-    "value_of_choice",
-    "parity",
-    "chosen_name",
-];
 
 /// CR 205.3, 607.2d, 608.2c-d: what `filter` says of a chosen value ("of the
 /// chosen type", "that isn't of the chosen type", "of the color of your
 /// choice", "with mana value of the chosen quality"), read as [`read_value`]
-/// does, and "with odd power". `kind` starts the reason of a refusal.
+/// does, and "with odd power".
 pub(crate) fn chosen_terms(
     filter: &ast::ObjectFilter,
     lasting: bool,
-    kind: &str,
 ) -> Result<Vec<Atom>, Failure> {
     use ast::ObjectFilterValueOfChoiceCategory as Category;
     let read = |field: &str, negated, wanted: &dyn Fn(kir::ValueKind) -> bool| {
         read_value(lasting, wanted)
             .map(|(of, what)| Atom::Chosen { what, of, negated })
-            .ok_or_else(|| operand(kind, field))
+            .ok_or_else(|| operand("describe", field))
     };
     let color = |value| value == kir::ValueKind::Colors;
     let mut atoms = vec![];
@@ -451,7 +444,7 @@ pub(crate) fn chosen_terms(
     ] {
         match given {
             None => {}
-            Some(true) => return Err(operand(kind, format!("{field}:kind"))),
+            Some(true) => return Err(operand("describe", format!("{field}:kind"))),
             Some(false) => atoms.push(read(field, negated, &any_type)?),
         }
     }
@@ -476,7 +469,7 @@ pub(crate) fn chosen_terms(
             ast::ObjectFilterParityParity::Even => kir::Parity::Even,
             ast::ObjectFilterParityParity::Choice(_) => kir::Parity::Chosen {
                 of: (read_value(lasting, |value| value == kir::ValueKind::Parity))
-                    .ok_or_else(|| operand(kind, "parity"))?
+                    .ok_or_else(|| operand("describe", "parity"))?
                     .0,
             },
         };

@@ -201,21 +201,16 @@ impl Atom {
     pub(crate) fn found_on(&self) -> FoundOn {
         match self {
             Self::Type { .. }
-            | Self::NotType { .. }
             | Self::AnyType { .. }
             | Self::Subtype { .. }
-            | Self::NotSubtype { .. }
             | Self::Supertype { .. }
-            | Self::NotSupertype { .. }
             | Self::ManaCostX {}
+            | Self::Layout { .. }
             | Self::Named { .. }
-            | Self::NotNamed { .. }
             | Self::Color { .. }
-            | Self::NotColor { .. }
             | Self::Chosen { .. }
             | Self::SharesValue { .. }
             | Self::Keyword { .. }
-            | Self::NotKeyword { .. }
             | Self::Power { .. }
             | Self::Toughness { .. }
             | Self::ManaValue { .. }
@@ -237,7 +232,8 @@ impl Atom {
             | Self::Unblocked
             | Self::Modified
             | Self::Equipped | Self::Enchanted | Self::BackFaceUp
-            | Self::AttachedTo { .. } => FoundOn::PERMANENT,
+            | Self::AttachedTo { .. }
+            | Self::Attached { .. } => FoundOn::PERMANENT,
             // CR 708.4: a spell may be cast face down.
             Self::FaceUp | Self::FaceDown => FoundOn {
                 spell: true,
@@ -257,13 +253,14 @@ impl Atom {
             // CR 111.7, 122.1, 400.7: a token is one until it ceases to exist,
             // a card in exile can have counters, and each has its own events
             // in this game.
-            Self::Token | Self::NotToken | Self::Counters { .. } | Self::History { .. } => FoundOn {
+            Self::Token | Self::Counters { .. } | Self::History { .. } => FoundOn {
                 spell: false,
                 ..FoundOn::CHARACTERISTIC
             },
-            Self::AnyOf { alternatives } => alternatives
+            Self::AnyOf { .. } | Self::Not { .. } => self
+                .parts()
                 .iter()
-                .flat_map(|alternative| &alternative.0)
+                .flat_map(|part| &part.0)
                 .map(Self::found_on)
                 .fold(FoundOn::ALL, |all, one| FoundOn {
                     permanent: all.permanent && one.permanent,

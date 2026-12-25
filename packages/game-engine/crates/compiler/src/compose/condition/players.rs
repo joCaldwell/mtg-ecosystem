@@ -4,7 +4,8 @@ use mtg_contracts::kir::{self, Cond, PlayerExpr};
 
 use super::{Site, compare_amounts, compared, fixed, fixed_compare, is_zone, not, require};
 use crate::ast;
-use crate::compose::{Context, Failure, VarIds, present_fields, variant};
+use crate::compose::{Context, Failure, VarIds, present_fields};
+use crate::operands::Who;
 
 /// CR 500.8, 505.1, 603.4: "if it's [your / the first] combat phase
 /// [of the turn]".
@@ -58,7 +59,7 @@ pub(super) fn cards_in_hand(
                 && (of_you.zone.as_deref()).is_some_and(|z| is_zone(z, ast::Zone::Hand, true)),
             "comparison",
         )?;
-        let you = OneOf::Is(site.you.clone());
+        let you = Who::One(site.you.clone());
         return than(site, of, comparison.op, you, &|player| {
             Ok(hand_size(player))
         });
@@ -89,20 +90,7 @@ pub(super) fn life_total(
     let total = |player| Ok(kir::Amount::LifeOf { player });
     match comparison.value.as_ref() {
         ast::Amount::LifeTotal(other) => {
-            // CR 603.4: "that opponent" never has less life than themself, so
-            // "another of your opponents" needs no exclusion.
-            let other = match another_opponent(&other.of) {
-                Some(than) => {
-                    require(
-                        site,
-                        comparison.op == ast::ComparisonOp::Gt
-                            && event_participant(site, who)? == event_participant(site, than)?,
-                        "comparison",
-                    )?;
-                    OneOf::Some(PlayerExpr::opponents_of(site.you.clone()))
-                }
-                None => one_of(site, &format!("{path}/comparison/value/of"), &other.of)?,
-            };
+            let other = one_of(site, &format!("{path}/comparison/value/of"), &other.of)?;
             than(site, of, comparison.op, other, &total)
         }
         value if fixed(value).is_none() => {
@@ -242,110 +230,126 @@ pub(super) fn designation(
     })
 }
 
-/// A printed player at `path`: "you", each opponent or player, or "that
-/// player" at a trigger whose event names one.
-pub(super) fn player(
-    site: &Site<'_>,
-    path: &str,
-    who: &ast::PlayerRef,
-) -> Result<PlayerExpr, Failure> {
-    let lowered = match who {
-        ast::PlayerRef::You(_) => site.you.clone(),
-        ast::PlayerRef::EachOpponent(_) => PlayerExpr::opponents_of(site.you.clone()),
-        ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
+/// The players a condition names, each as its site knows it.
+struct Named<'a> {
+    site: &'a Site<'a>,
+    /// Where the player is printed.
+    path: &'a str,
+}
+
+impl crate::operands::Place for Named<'_> {
+    fn you(&self) -> PlayerExpr {
+        self.site.you.clone()
+    }
+    fn member(&self) -> u32 {
+        self.site.vars.bind().id()
+    }
+    fn vars(&self) -> Option<&VarIds<'_>> {
+        Some(self.site.vars)
+    }
+    fn object(&mut self, _: &ast::ObjectRef) -> Result<kir::Ref, Failure> {
+        Err((self.site.reject)("player"))
+    }
+    fn count(&mut self, _: &ast::ObjectFilter) -> Result<kir::Amount, Failure> {
+        Err((self.site.reject)("player"))
+    }
+    fn that_one(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+        let site = self.site;
         // CR 508.5, 509.1a: of each creature a rule of declaration is on.
-        ast::PlayerRef::DefendingPlayer(_) if let Some(member) = &site.defending => {
+        if let ast::PlayerRef::DefendingPlayer(_) = who
+            && let Some(member) = &site.defending
+        {
             return Ok(member.clone());
         }
         // CR 608.2c: the opponent an earlier choice named.
-        ast::PlayerRef::ThatPlayer(_)
-            if let Some(crate::references::Resolved {
+        if let ast::PlayerRef::ThatPlayer(_) = who
+            && let Some(crate::references::Resolved {
                 entry: crate::resolution::RefEntry::Ref(row),
             }) = crate::references::player(who)
-                && let crate::resolution::ResolvedRef::BoundVar(bound) = row.r#ref.as_ref()
-                && let Some(id) = site.vars.opponent_at(&bound.id) =>
+            && let crate::resolution::ResolvedRef::BoundVar(bound) = row.r#ref.as_ref()
+            && let Some(id) = site.vars.opponent_at(&bound.id)
         {
             return Ok(PlayerExpr::Is {
                 who: kir::Ref::BoundVar { id },
             });
         }
         // CR 603.2, 608.2h: the player the account or the event names.
-        _ => {
-            return match site.resolved {
-                Some(resolved) => resolved(path)?.ok_or_else(|| (site.reject)("player")),
-                None => event_participant(site, who),
-            };
+        let path = crate::references::player_path(who);
+        let named = match site.resolved {
+            Some(resolved) => resolved(path.as_deref().unwrap_or(self.path))?,
+            None => crate::references::player(who)
+                .and_then(|answer| answer.event_role())
+                .filter(|&role| {
+                    site.event_pattern
+                        .is_some_and(|pattern| pattern.supplies_player(role))
+                })
+                .map(PlayerExpr::event),
+        };
+        // CR 506.2: the attacking player of a rule of declaration.
+        match (named, who) {
+            (Some(named), _) => Ok(named),
+            (None, ast::PlayerRef::AttackingPlayer(_)) => Ok(PlayerExpr::active()),
+            (None, _) => Err((site.reject)("player")),
         }
-    };
-    if let Some(resolved) = site.resolved {
-        require(site, resolved(path)? == Some(lowered.clone()), "player")?;
     }
-    Ok(lowered)
 }
 
-/// "Another of your opponents" beside "that opponent": the player it sets
-/// aside.
-pub(in super::super) fn another_opponent(who: &ast::PlayerRef) -> Option<&ast::PlayerRef> {
-    let ast::PlayerRef::Filtered(who) = who else {
-        return None;
-    };
-    let than = who.filter.other_than.as_deref()?;
-    (who.random.is_none()
-        && matches!(*who.base, ast::PlayerRef::AnOpponent(_))
-        && crate::operands::player_filter_fields(&who.filter) == ["otherThan"]
-        && matches!(than, ast::PlayerRef::ThatPlayer(_)))
-    .then_some(than)
+/// Whom a printed player at `path` names in a condition: one player, or
+/// several asked one by one.
+pub(super) fn one_of(site: &Site<'_>, path: &str, who: &ast::PlayerRef) -> Result<Who, Failure> {
+    // CR 508.5a, 802.2: apart from an attacker, every opponent of the player
+    // whose combat it is defends, and one that fits is enough.
+    if let ast::PlayerRef::DefendingPlayer(_) = who
+        && site.defending.is_none()
+        && crate::references::player(who)
+            .is_none_or(|one| matches!(one.entry, crate::resolution::RefEntry::Evaluated(_)))
+    {
+        return Ok(Who::Some(PlayerExpr::opponents_of(PlayerExpr::active())));
+    }
+    crate::operands::players(who, &mut Named { site, path })
 }
 
-fn event_participant(site: &Site<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
-    crate::references::player(who)
-        .and_then(|answer| answer.event_role())
-        .filter(|&role| {
-            site.event_pattern
-                .is_some_and(|pattern| pattern.supplies_player(role))
-        })
-        .map(PlayerExpr::event)
-        .ok_or_else(|| (site.reject)("player"))
-}
-
-/// Whom a printed player names in a condition: one player, or several asked
-/// one by one (CR 102.2-102.3).
-#[derive(Clone)]
-pub(super) enum OneOf {
-    Is(PlayerExpr),
-    /// "A player", "an opponent": at least one of them.
-    Some(PlayerExpr),
-    /// "Each player", "each opponent".
-    Each(PlayerExpr),
-}
-
-pub(super) fn one_of(site: &Site<'_>, path: &str, who: &ast::PlayerRef) -> Result<OneOf, Failure> {
-    let opponents = || PlayerExpr::opponents_of(site.you.clone());
-    Ok(match who {
-        ast::PlayerRef::APlayer(_) => OneOf::Some(PlayerExpr::EachPlayer),
-        ast::PlayerRef::AnOpponent(_) => OneOf::Some(opponents()),
-        ast::PlayerRef::EachPlayer(_) => OneOf::Each(PlayerExpr::EachPlayer),
-        ast::PlayerRef::EachOpponent(_) => OneOf::Each(opponents()),
-        who => OneOf::Is(player(site, path, who)?),
-    })
+/// [`one_of`], where a clause is said of them all together.
+pub(super) fn player(
+    site: &Site<'_>,
+    path: &str,
+    who: &ast::PlayerRef,
+) -> Result<PlayerExpr, Failure> {
+    (one_of(site, path, who)?.doing()).ok_or_else(|| (site.reject)("player"))
 }
 
 /// What `test` says of one player, asked of whom `of` names.
 pub(super) fn those(
     site: &Site<'_>,
-    of: OneOf,
+    of: Who,
     test: &dyn Fn(PlayerExpr) -> Result<Cond, Failure>,
 ) -> Result<Cond, Failure> {
     let (players, each) = match of {
-        OneOf::Is(player) => return test(player),
-        OneOf::Some(players) => (players, false),
-        OneOf::Each(players) => (players, true),
+        Who::One(player) => return test(player),
+        Who::Some(players) => (players, false),
+        Who::Each(players) => (players, true),
     };
     let member = site.vars.bind();
+    // CR 608.2h: "another opponent": who they are is one more thing asked.
+    let (players, who) = match players {
+        PlayerExpr::Where {
+            players,
+            var,
+            condition,
+        } if var == member.id() => (*players, Some(*condition)),
+        players => (players, None),
+    };
     let held = test(PlayerExpr::Is {
         who: kir::Ref::BoundVar { id: member.id() },
     })?;
-    let some = |held| Cond::some_player(member.id(), players, held);
+    let some = |held| {
+        let conditions = who.into_iter().chain([held]).collect::<Vec<_>>();
+        let held = match <[Cond; 1]>::try_from(conditions) {
+            Ok([held]) => held,
+            Err(conditions) => Cond::All { conditions },
+        };
+        Cond::some_player(member.id(), players, held)
+    };
     Ok(match each {
         true => not(some(not(held))),
         false => some(held),
@@ -355,9 +359,9 @@ pub(super) fn those(
 /// CR 608.2c, 608.2h: one player's number against another's.
 pub(super) fn than(
     site: &Site<'_>,
-    left: OneOf,
+    left: Who,
     op: ast::ComparisonOp,
-    right: OneOf,
+    right: Who,
     read: &dyn Fn(PlayerExpr) -> Result<kir::Amount, Failure>,
 ) -> Result<Cond, Failure> {
     those(site, left, &|one| {
@@ -367,44 +371,42 @@ pub(super) fn than(
     })
 }
 
-/// CR 608.2c, 608.2h: the players a printed filter leaves of its group, each
-/// tested alone. Only a resolving instruction can supply a player `excluded`.
-pub(crate) fn who(
-    filtered: &ast::PlayerRefFiltered,
-    context: Context,
+/// The players a printed filter names itself, already read.
+pub(crate) struct Whom {
+    /// "Other than" these.
+    pub(crate) but: Option<PlayerExpr>,
+    /// CR 508.3b: those attacking the player it names.
+    pub(crate) attackers: Option<PlayerExpr>,
+}
+
+/// CR 122.1f, 608.2h: what a printed player filter, beside `who`, asks of the
+/// member `var`.
+pub(crate) fn of_member(
+    filter: &ast::PlayerFilter,
+    who: Whom,
+    you: PlayerExpr,
     vars: &VarIds,
-    excluded: Option<PlayerExpr>,
-) -> Result<PlayerExpr, Failure> {
+    var: u32,
+) -> Result<Cond, Failure> {
     let reject = |detail: &str| crate::operands::operand("player", detail);
-    if filtered.random.is_some() {
-        return Err(reject("random"));
-    }
-    let you = PlayerExpr::you(context);
-    let players = match &*filtered.base {
-        ast::PlayerRef::EachOpponent(_) => PlayerExpr::opponents_of(you.clone()),
-        ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
-        other => return Err(reject(&format!("base:{}", variant(other)))),
-    };
     let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| {
-        super::public_set(filter, &you, controller, || reject("controls:controller"))
+        super::public_set(filter, &you, controller, vars)
     };
     let site = plain_site(you.clone(), &set, &reject, vars);
-    let member = vars.bind();
-    let var = member.id();
-    let condition = match excluded {
-        Some(excluded) => not(Cond::Among {
-            player: PlayerExpr::Is {
-                who: kir::Ref::BoundVar { id: var },
-            },
-            players: excluded,
-        }),
-        None => passes(&site, &filtered.filter, var)?,
+    let mut asked = vec![];
+    let among = |players| Cond::Among {
+        player: PlayerExpr::Is {
+            who: kir::Ref::BoundVar { id: var },
+        },
+        players,
     };
-    Ok(PlayerExpr::Where {
-        players: Box::new(players),
-        var,
-        condition: Box::new(condition),
-    })
+    asked.extend(who.attackers.map(among));
+    asked.extend(who.but.map(among).map(not));
+    passes(&site, filter, var, &mut asked)?;
+    match asked.len() {
+        1 => Ok(asked.remove(0)),
+        _ => Ok(Cond::All { conditions: asked }),
+    }
 }
 
 /// The site of words with no printed block of their own.
@@ -437,17 +439,43 @@ pub(crate) fn of_choice(
     vars: &VarIds,
 ) -> Result<Cond, Failure> {
     let reject = |detail: &str| crate::operands::operand("condition", detail);
-    let you = PlayerExpr::you(context);
     let set = |_: &ast::ObjectFilter, _: Option<PlayerExpr>| Err(reject("set"));
-    super::lower(&plain_site(you, &set, &reject, vars), "", clause)
+    super::lower(
+        &plain_site(PlayerExpr::you(context), &set, &reject, vars),
+        "",
+        clause,
+    )
 }
 
-/// CR 122.1f, 608.2h: what a printed player filter asks of the member `var`.
-fn passes(site: &Site<'_>, filter: &ast::PlayerFilter, var: u32) -> Result<Cond, Failure> {
+/// Puts every term of `filter` in `asked`, each about the member `var`.
+fn passes(
+    site: &Site<'_>,
+    filter: &ast::PlayerFilter,
+    var: u32,
+    asked: &mut Vec<Cond>,
+) -> Result<(), Failure> {
     if crate::compose::reads_player_history(filter) {
         let player = kir::HistoryPlayer::BoundVar { id: var };
-        return crate::compose::player_history(filter, player, site.reject);
+        asked.push(crate::compose::player_history(filter, player, site.reject)?);
+        return Ok(());
     }
+    for part in filter.all_of.iter().flatten() {
+        passes(site, part, var, asked)?;
+    }
+    for field in crate::operands::player_filter_fields(filter) {
+        if !matches!(field, "allOf" | "other" | "otherThan" | "attackingPlayer") {
+            asked.push(passes_one(site, filter, field, var)?);
+        }
+    }
+    Ok(())
+}
+
+fn passes_one(
+    site: &Site<'_>,
+    filter: &ast::PlayerFilter,
+    field: &str,
+    var: u32,
+) -> Result<Cond, Failure> {
     let player = PlayerExpr::Is {
         who: kir::Ref::BoundVar { id: var },
     };
@@ -455,19 +483,18 @@ fn passes(site: &Site<'_>, filter: &ast::PlayerFilter, var: u32) -> Result<Cond,
         let value = super::board::amount(site, "", &comparison.value)?;
         Ok(compare_amounts(held, comparison.op, value))
     };
-    let fields = crate::operands::player_filter_fields(filter);
-    match fields.as_slice() {
-        ["controls"] if let Some(controls) = &filter.controls => {
+    match field {
+        "controls" if let Some(controls) = &filter.controls => {
             let set = (site.set)(&controls.filter, Some(player))?;
             against(kir::Amount::Count { set }, &controls.comparison)
         }
-        ["handSize"] if let Some(comparison) = &filter.hand_size => {
+        "handSize" if let Some(comparison) = &filter.hand_size => {
             against(hand_size(player), comparison)
         }
-        ["lifeTotal"] if let Some(comparison) = &filter.life_total => {
+        "lifeTotal" if let Some(comparison) = &filter.life_total => {
             against(kir::Amount::LifeOf { player }, comparison)
         }
-        ["counterConstraints"] if let Some([held]) = filter.counter_constraints.as_deref() => {
+        "counterConstraints" if let Some([held]) = filter.counter_constraints.as_deref() => {
             let counter = crate::operands::named_player_counter(&held.counter)
                 .ok_or_else(|| (site.reject)("counter_constraints:kind"))?;
             let counter = Some(counter);
@@ -476,14 +503,14 @@ fn passes(site: &Site<'_>, filter: &ast::PlayerFilter, var: u32) -> Result<Cond,
                 &held.comparison,
             )
         }
-        ["choseOption"] if let Some(chosen) = &filter.chose_option => {
+        "choseOption" if let Some(chosen) = &filter.chose_option => {
             crate::operands::given_word(var, &chosen.option)
                 .ok_or_else(|| (site.reject)("choseOption"))
         }
-        ["friendOrFoe"] if let Some(word) = filter.friend_or_foe => {
+        "friendOrFoe" if let Some(word) = filter.friend_or_foe => {
             crate::operands::given_word(var, word.as_str())
                 .ok_or_else(|| (site.reject)("friendOrFoe"))
         }
-        _ => Err((site.reject)(&format!("filter:{}", fields.join("+")))),
+        _ => Err((site.reject)(&format!("filter:{}", field))),
     }
 }

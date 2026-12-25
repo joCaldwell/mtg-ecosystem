@@ -1,124 +1,111 @@
 use super::*;
 
-/// CR 102.2, 102.3, 806.1, 903.2: "each other player" is a player-set word:
-/// the each-player base with only "other", every player but the block's
-/// controller.
-pub(crate) fn each_other_player(player: &ast::PlayerRef) -> bool {
-    let ast::PlayerRef::Filtered(filtered) = player else {
-        return false;
-    };
-    filtered.random.is_none()
-        && matches!(*filtered.base, ast::PlayerRef::EachPlayer(_))
-        && crate::operands::player_filter_fields(&filtered.filter) == ["other"]
-}
-
-pub(in crate::rules) fn pilot_player(
-    cx: &mut StepCx<'_>,
-    who: &ast::PlayerRef,
-) -> Result<PlayerExpr, Failure> {
-    if let Some(path) = crate::references::player_path(who)
-        && let Some(id) = cx.vars.named(&path)
-    {
-        return Ok(PlayerExpr::Is {
-            who: Ref::BoundVar { id },
-        });
+impl<'a> StepCx<'a> {
+    /// CR 101.4, 608.2c: the player or players who do what is said of `who`
+    /// here.
+    pub(crate) fn doer(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+        crate::operands::players(who, &mut self.at(None))?
+            .doing()
+            .ok_or_else(|| operand("player", variant(who)))
     }
-    match who {
-        // CR 508.3b: the declaring opponent attacking the enchanted player.
-        who if crate::compose::attached_player::attacking_opponent(who) => {
-            referent::player(cx, who)?
-                .filter(|p| *p == PlayerExpr::event(kir::EventPlayerRole::AttackingOpponent))
-                .ok_or_else(|| operand("player", "attacking_opponent"))
-        }
-        // CR 608.2c, 608.2h: "that player" or "they" is the player the
-        // block account resolved it to.
-        ast::PlayerRef::ThatPlayer(_)
-        | ast::PlayerRef::ThePlayer(_)
-        | ast::PlayerRef::They(_)
-        | ast::PlayerRef::AttackingPlayer(_)
-        | ast::PlayerRef::DefendingPlayer(_)
-        | ast::PlayerRef::ReplacementEventPlayer(_)
-        | ast::PlayerRef::PreventionEventPlayer(_) => {
-            referent::player(cx, who)?.ok_or_else(|| operand("player", "unresolved"))
-        }
-        // CR 608.2c: "choose target opponent. ... the chosen player".
-        ast::PlayerRef::ChosenPlayer(_)
-            if crate::references::player(who).is_some_and(|named| {
-                matches!(named.entry, crate::resolution::RefEntry::Ref(_))
-            }) =>
+
+    /// CR 608.2c, 608.2h: the player a result or a member of the instruction
+    /// around it is, before the words are read.
+    pub(super) fn known_player(
+        &mut self,
+        who: &ast::PlayerRef,
+    ) -> Result<Option<PlayerExpr>, Failure> {
+        if let Some(path) = crate::references::player_path(who)
+            && let Some(id) = self.vars.named(&path)
         {
-            referent::player(cx, who)?.ok_or_else(|| operand("player", "unresolved"))
+            return Ok(Some(PlayerExpr::Is {
+                who: Ref::BoundVar { id },
+            }));
         }
-        ast::PlayerRef::Controller(relation) => {
-            let object = pilot_object(cx, &relation.of)?;
-            Ok(referent::controller_of(cx, object))
-        }
-        ast::PlayerRef::Owner(relation) => Ok(PlayerExpr::OwnerOf {
-            object: pilot_object(cx, &relation.of)?,
-        }),
-        // CR 115.4, 608.2h: "that player or that planeswalker's controller".
-        ast::PlayerRef::ThatPlayerOrController(either) => {
-            match referent::resolve(cx, &either.of)? {
+        let ast::PlayerRef::Filtered(filtered) = who else {
+            return Ok(None);
+        };
+        card_result::player_result_read(filtered)
+            .map(|read| card_result::reported_players(self, who, filtered, read))
+            .transpose()
+    }
+
+    /// CR 601.2c, 608.2c, 608.2h: the player a reference names here.
+    pub(super) fn that_player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+        use ast::PlayerRef as P;
+        match who {
+            P::ThatPlayer(_)
+            | P::ThePlayer(_)
+            | P::They(_)
+            | P::DefendingPlayer(_)
+            | P::ReplacementEventPlayer(_)
+            | P::PreventionEventPlayer(_)
+            | P::ChosenPlayer(_) => {
+                referent::player(self, who)?.ok_or_else(|| operand("player", "unresolved"))
+            }
+            // CR 506.2: without an event that names one, the player whose
+            // combat it is.
+            P::AttackingPlayer(_) => match crate::references::player(who).map(|one| one.entry) {
+                Some(crate::resolution::RefEntry::Ref(_)) => {
+                    referent::player(self, who)?.ok_or_else(|| operand("player", "unresolved"))
+                }
+                _ => Ok(PlayerExpr::active()),
+            },
+            P::Controller(relation) => {
+                let object = pilot_object(self, &relation.of)?;
+                Ok(referent::controller_of(self, object))
+            }
+            P::Owner(relation) => Ok(PlayerExpr::OwnerOf {
+                object: pilot_object(self, &relation.of)?,
+            }),
+            // CR 115.4, 608.2h: "that player or that planeswalker's controller".
+            P::ThatPlayerOrController(either) => match referent::resolve(self, &either.of)? {
                 Ref::Target { slot, member: None } => Ok(PlayerExpr::target_or_controller(slot)),
                 _ => Err(operand("player", "CR 115.4:target")),
+            },
+            P::TargetPlayer(target) => {
+                let target = target.as_ref();
+                self.target_players(
+                    (&target.count, target.up_to.is_some()),
+                    (target.random, &target.selection_id),
+                    PlayerExpr::EachPlayer,
+                )
             }
-        }
-        ast::PlayerRef::EachPlayer(_) => Ok(PlayerExpr::EachPlayer),
-        ast::PlayerRef::Filtered(filtered)
-            if let Some(read) = card_result::player_result_read(filtered) =>
-        {
-            card_result::reported_players(cx, who, filtered, read)
-        }
-        ast::PlayerRef::Filtered(filtered) => {
-            use kir::EventPlayerRole::DamagedPlayer;
-            let excluded = match crate::operands::player_filter_fields(&filtered.filter).as_slice()
-            {
-                ["other"] if each_other_player(who) => Some(PlayerExpr::you(cx.context)),
-                ["other"]
-                    if matches!(*filtered.base, ast::PlayerRef::EachOpponent(_))
-                        && cx.event.supplies(DamagedPlayer) =>
-                {
-                    Some(PlayerExpr::event(DamagedPlayer))
-                }
-                ["otherThan"] => match filtered.filter.other_than.as_deref() {
-                    Some(player @ ast::PlayerRef::TargetPlayer(_)) => {
-                        Some(pilot_player(cx, player)?)
-                    }
-                    _ => return Err(operand("player", "other_than")),
-                },
-                _ => None,
-            };
-            crate::compose::condition::who(filtered, cx.context, cx.vars, excluded)
-        }
-        ast::PlayerRef::Group(group) if listed_player_group(group) => Ok(PlayerExpr::Union {
-            members: group
-                .members
-                .iter()
-                .map(|player| pilot_player(cx, player))
-                .collect::<Result<_, _>>()?,
-        }),
-        ast::PlayerRef::EachOpponentOf(relative) => {
-            let player = pilot_player(cx, &relative.of)?;
-            if player.is_group() {
-                return Err(operand("player", "opponents_of:multiple_players"));
+            P::TargetOpponent(target) => {
+                let target = target.as_ref();
+                self.target_players(
+                    (&target.count, target.up_to.is_some()),
+                    (target.random, &target.selection_id),
+                    PlayerExpr::opponents(self.context),
+                )
             }
-            Ok(PlayerExpr::opponents_of(player))
+            who => Err(operand("player", variant(who))),
         }
-        ast::PlayerRef::TargetOpponent(target) => match target.as_ref() {
-            ast::PlayerRefTargetOpponent {
-                count: None,
-                up_to: None,
-                random: None,
-                selection_id: Some(id),
-            } => Ok(PlayerExpr::target(bind_target(
-                cx.program,
-                cx.slots,
-                id,
-                vec![kir::TargetKind::player(PlayerExpr::opponents(cx.context))],
-            )?)),
-            _ => Err(operand("player", "target_opponent:qualified")),
-        },
-        who => lower_player_ref(cx.program, cx.slots, who.clone(), cx.context),
+    }
+
+    /// CR 115.1, 601.2c: one announced group of players.
+    fn target_players(
+        &mut self,
+        (count, up_to): (&Option<Box<ast::Amount>>, bool),
+        (random, id): (Option<ast::True>, &Option<String>),
+        among: PlayerExpr,
+    ) -> Result<PlayerExpr, Failure> {
+        let (None, Some(id)) = (random, id) else {
+            return Err(operand("player", "target_player:qualified"));
+        };
+        let number = match count {
+            None => mtg_contracts::TargetNumber::exactly(1),
+            Some(count) => {
+                crate::operands::target_number(count, up_to.then_some(true), self.bound_x())?
+            }
+        };
+        let things = vec![kir::TargetKind::player(among)];
+        let slot =
+            crate::operands::bind_target_group(self.program, self.slots, id, things, &number)?;
+        Ok(match !number.is_several() {
+            true => PlayerExpr::target(slot),
+            false => PlayerExpr::Targets { slot },
+        })
     }
 }
 
@@ -136,16 +123,5 @@ pub(super) fn names_each(
     let member = PlayerExpr::Is {
         who: Ref::BoundVar { id: bound.id() },
     };
-    Ok(pilot_player(cx, named)? == member && pilot_player(cx, who)? == member)
-}
-
-/// CR 608.2c: a controller and an opponent cannot be the same player, so
-/// the printed occurrences can be lowered as a set. The block account
-/// proves that "that player" is an opponent (`Walker::player_antecedent`).
-pub(crate) fn listed_player_group(group: &ast::PlayerRefGroup) -> bool {
-    use ast::PlayerRef::{TargetOpponent, ThatPlayer, You};
-    matches!(
-        group.members.as_slice(),
-        [You(_), TargetOpponent(_) | ThatPlayer(_)] | [TargetOpponent(_) | ThatPlayer(_), You(_)]
-    )
+    Ok(cx.doer(named)? == member && cx.doer(who)? == member)
 }

@@ -285,14 +285,12 @@ impl<'a> Leave<'a> {
             return Ok(false);
         }
         let (spell, characteristics) = cast_values(txn, player, object, face)?;
+        // CR 702.37c: face down, it has none of its printed keywords.
+        let definition = txn.proposal_definition(spell.id, object.face_down.is_some())?;
         txn.static_predicate(
             &self.permit.spell,
             self.holder(),
-            &effects::Facts::draft(
-                &spell,
-                &characteristics,
-                mtg_contracts::kir::Layer::PowerToughnessModify,
-            ),
+            &effects::Facts::spell(&spell, &characteristics, definition),
         )
     }
 }

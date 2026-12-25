@@ -1,12 +1,5 @@
 use super::*;
 
-/// CR 122.1: a static ability counts the counters its controller has, or
-/// those the controller's opponents have among them.
-pub(super) fn counted_players(player: &PlayerExpr) -> bool {
-    let you = PlayerExpr::static_controller();
-    *player == you || *player == PlayerExpr::opponents_of(you)
-}
-
 /// CR 301.5, 303.4: a battlefield count whose filter names one top-level
 /// attachment host, the source or what the source is attached to ("each
 /// Aura attached to it"), without that atom; `None` for any other set.
@@ -137,6 +130,9 @@ impl<'a> Counting<'a> {
 
     /// CR 400.2: how many things a public set has.
     fn size(&self, set: &SetExpr) -> bool {
+        if let SetExpr::Union { parts } = set {
+            return parts.iter().all(|set| self.size(set));
+        }
         let counted = || {
             attachment_count(set)
                 .map_or_else(|| self.site.counts(set), |set| self.site.counts(&set))
@@ -159,6 +155,9 @@ impl<'a> Counting<'a> {
 
     /// CR 208.1, 202.3, 205.2a: one number over the things of a public set.
     fn over(&self, set: &SetExpr, fact: OfThings) -> bool {
+        if let SetExpr::Union { parts } = set {
+            return parts.iter().all(|set| self.over(set, fact));
+        }
         // CR 607.2a, 613.8a: an exiled card's stats wait for no layer.
         if let (
             SetExpr::Past {
@@ -219,15 +218,16 @@ impl<'a> Counting<'a> {
     }
 
     fn of_player(&self, who: &PlayerExpr, fact: OfPlayer<'_>) -> bool {
-        let member = self.site.members.names(who);
-        let you = *who == PlayerExpr::static_controller() || member;
+        let you = *who == PlayerExpr::static_controller() || self.site.members.names(who);
         let entry = matches!(self.read, Read::Entry(_));
         match fact {
             // CR 119.1: your life total is public.
             OfPlayer::Life | OfPlayer::StartingLife => {
                 you && matches!(self.read, Read::Condition | Read::Define | Read::Entry(_))
             }
-            OfPlayer::Counters => !entry && (member || counted_players(who)),
+            OfPlayer::Counters => {
+                !entry && (you || *who == PlayerExpr::opponents_of(PlayerExpr::static_controller()))
+            }
             // CR 700.5.
             OfPlayer::Devotion(colors) => {
                 you && !entry && !colors.is_empty() && colors.iter().all(|c| *c != Color::C)

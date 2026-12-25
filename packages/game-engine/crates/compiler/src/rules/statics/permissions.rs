@@ -157,13 +157,11 @@ pub(super) fn granted_graveyard_flashback(
     {
         return Err(gap("modifier:grant:cost-definition"));
     }
-    let mut filter = each.filter.clone();
-    filter.cls = None;
-    filter.zone = None;
+    let cards = Thing::Card(each.filter.zone.as_deref());
     Ok(Some(rule(
         FunctioningZone::Battlefield,
         StaticRule::Permit(kir::Permit {
-            spell: static_filter(&filter)?,
+            spell: Printed::rule().describe(&each.filter, cards)?,
             ..kir::Permit::flashback(
                 SetExpr::Matching {
                     zone: kir::ZoneExpr::Graveyard {

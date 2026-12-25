@@ -3,8 +3,7 @@ use crate::engine::described::Binder;
 use mtg_contracts::KeywordAbility;
 use mtg_contracts::kir::Resolved;
 use mtg_contracts::kir::{
-    CastOrigin, Layer, Pred, Priced, PricedAction, SpellRuleGift, StaticEffect, StaticRule,
-    ZoneExpr,
+    CastOrigin, Pred, Priced, PricedAction, SpellRuleGift, StaticEffect, StaticRule, ZoneExpr,
 };
 use mtg_contracts::{CardFace, Characteristics, Definition, FunctioningZone, Quantity};
 use std::borrow::Cow;
@@ -214,7 +213,7 @@ fn has_uncounterable_static(
         txn.color_layer(target)?.into_owned(),
     )?;
     let x = txn.spell_x_on_stack(target);
-    let spell = Facts::draft(&object, &characteristics, Layer::PowerToughnessModify);
+    let spell = Facts::spell(&object, &characteristics, definition);
     for (source, rule) in txn.spell_static_rules(&object, definition, |r| {
         matches!(r, StaticRule::CantBeCountered { .. })
     })? {
@@ -258,7 +257,7 @@ fn static_cost_changes(
         txn.proposal_characteristics(&object, &definition.characteristics)?
             .into_owned(),
     )?;
-    let spell = Facts::draft(&object, &characteristics, Layer::PowerToughnessModify);
+    let spell = Facts::spell(&object, &characteristics, definition);
     let mut changes = Vec::new();
     let mut open = costs::OpenCut::None;
     for (source, rule) in txn.spell_static_rules(&object, definition, |r| {
@@ -519,6 +518,6 @@ fn spell_told(
     txn.static_predicate(
         &told,
         Holder::of(txn, source).with_spell_x(x),
-        &Facts::draft(&spell, &values, Layer::PowerToughnessModify),
+        &Facts::spell(&spell, &values, definition),
     )
 }

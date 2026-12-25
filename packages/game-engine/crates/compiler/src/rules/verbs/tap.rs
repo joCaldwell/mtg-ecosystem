@@ -2,50 +2,30 @@
 use super::*;
 
 /// CR 608.2c-d, 609.3: keep the binding in scope through this step.
-/// A fixed pick keeps its printed minimum; `any_number` admits "any number
-/// of" (CR 107.1c). The control peel owns "you may".
+/// A fixed pick keeps its printed minimum; `free` when the pick itself says
+/// how many X is (CR 107.3f). The control peel owns "you may".
 pub(super) fn choose_permanents(
     cx: &mut StepCx<'_>,
     selection: &ast::ObjectRefFilter,
     chooser: PlayerExpr,
-    any_number: bool,
+    free: bool,
 ) -> Result<Ref, Failure> {
-    let ast::ObjectRefFilter {
-        filter,
-        count,
-        up_to,
-        group_constraints: None,
-        random: None,
-    } = selection
-    else {
+    if selection.random.is_some() || selection.filter.zone.is_some() {
         return Err(operand("permanent_choice", "qualified"));
-    };
+    }
     if cx.choice.is_some() {
         return Err(operand("permanent_choice", "multiple"));
     }
-    let fixed = crate::operands::fixed_count(count)
-        .filter(|n| *n > 0)
-        .map(i64::from);
-    if fixed.is_none() && !(any_number && up_to.is_none()) {
-        return Err(operand("permanent_choice", "count"));
-    }
-    let set = SetExpr::battlefield(if chooser.is_you() {
-        board_filter(filter, cx.context, false)?
+    let domain = if free {
+        let set = SetExpr::battlefield(cx.permanents(&selection.filter, None)?);
+        kir::ChoiceDomain::Objects {
+            minimum: Amount::fixed(0),
+            maximum: Amount::Count { set: set.clone() },
+            set,
+            together: None,
+        }
     } else {
-        named_board_filter(cx, filter)?
-    });
-    let domain = kir::ChoiceDomain::Objects {
-        minimum: Amount::fixed(if *up_to == Some(true) {
-            0
-        } else {
-            fixed.unwrap_or(0)
-        }),
-        maximum: match fixed {
-            Some(n) => Amount::fixed(n),
-            None => Amount::Count { set: set.clone() },
-        },
-        set,
-        together: None,
+        choose_object::group(cx, selection, None)?
     };
     let id = cx.vars.bind().hold();
     cx.choice = Some((id, chooser, domain));
@@ -143,34 +123,27 @@ pub(super) fn untap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instru
     Ok(cx.act(Verb::Untap { what }))
 }
 
-/// CR 508.3a, 608.2h: tap status for the declaring opponent's live set.
-pub(super) fn attacking_opponent_untap(
+/// CR 701.26b: what a player the text names untaps: all or some of what they
+/// control, or one thing it names.
+pub(super) fn untap_by(
     cx: &mut StepCx<'_>,
-    step: &ast::EffectVariant104,
+    who: &ast::PlayerRef,
+    what: &ast::ObjectRef,
 ) -> Result<Instruction, Failure> {
-    let role = kir::EventPlayerRole::AttackingOpponent;
-    let reject = || operand("untap_player", "attacking_opponent_nonland_set");
-    let who = step.who.as_deref().ok_or_else(reject)?;
-    let player = pilot_player(cx, who)?;
-    if player != PlayerExpr::event(role) {
-        return Err(reject());
+    let player = cx.doer(who)?;
+    // CR 101.4: all that a group controls untaps at once; which of them, each
+    // would have to choose.
+    let own = matches!(what, ast::ObjectRef::All(_) | ast::ObjectRef::Filter(_));
+    let chosen = player.is_group() && matches!(what, ast::ObjectRef::Filter(_));
+    if chosen || own && !referent::mover_matches(cx, who, &player, what)? {
+        return Err(step("untap", "who"));
     }
-    let ast::ObjectRef::All(group) = &*step.what else {
-        return Err(reject());
+    let what = match what {
+        ast::ObjectRef::All(_) => pilot_board_set(cx, what, Some(&player))?,
+        ast::ObjectRef::Filter(selection) => SetExpr::Pool {
+            pool: choose_permanents(cx, selection, player, false)?,
+        },
+        what => named::acts_on(cx, what, TargetRequirement::Permanent)?,
     };
-    let mut filter = (*group.filter).clone();
-    if !matches!(
-        filter.controlled_by.take().as_deref(),
-        Some(ast::PlayerRef::They(_))
-    ) || filter.cls != Some(ast::ObjectFilterCls::Permanent)
-        || filter
-            .non_types
-            .as_deref()
-            .is_none_or(|types| types != ["land"])
-        || present_fields(&filter).len() != 2
-    {
-        return Err(reject());
-    }
-    let what = pilot_board_set(cx, &step.what, Some(&player))?;
     Ok(cx.act(Verb::Untap { what }))
 }

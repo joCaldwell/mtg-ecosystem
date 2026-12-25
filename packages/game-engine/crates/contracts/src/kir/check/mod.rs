@@ -41,8 +41,8 @@ mod union;
 
 use amount::public_event_object;
 pub(crate) use counters::counter_capabilities;
+pub use filter::excludes_source;
 pub(in crate::kir) use filter::names_object;
-pub use filter::{cost_characteristic_predicate, excludes_source};
 use kept::StepProducer;
 pub use kept::{Names, check_next};
 pub(crate) use mana::{
@@ -68,7 +68,7 @@ use scope::{AbsentRead, event_supplies};
 pub(super) use target::TargetSite;
 #[doc(hidden)]
 pub use tokens::copy_capabilities;
-use union::union_shape;
+pub(super) use union::union_shape;
 
 // ---------------------------------------------------------------------------
 // Checking

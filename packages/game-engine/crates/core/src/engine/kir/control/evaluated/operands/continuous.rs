@@ -545,7 +545,6 @@ fn nested_game_result(
 ) -> Result<(), String> {
     if let Resolved::Present(players) = txn.evaluated_players(&task, player)? {
         let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
-        // The game ends in the middle of the instruction.
         if txn.game_result(players, result, cause)? {
             return Ok(());
         }

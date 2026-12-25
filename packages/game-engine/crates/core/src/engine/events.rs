@@ -529,6 +529,15 @@ impl ObjectBefore {
             .flat_map(|attached| &attached.characteristics.subtypes)
             .any(|kind| kind == attachment)
     }
+    /// CR 700.9: an Aura modifies it only under its controller.
+    pub(super) fn modified(&self) -> bool {
+        self.counter_balance(None) > Quantity::zero()
+            || self.bore("Equipment")
+            || (self.bearing.iter()).any(|attached| {
+                attached.controller == self.controller
+                    && attached.characteristics.has_subtype("Aura")
+            })
+    }
     pub(super) fn counter_balance(
         &self,
         kind: Option<&mtg_contracts::kir::CounterKind>,

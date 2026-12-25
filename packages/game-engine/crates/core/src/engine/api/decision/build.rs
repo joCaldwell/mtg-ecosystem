@@ -91,6 +91,18 @@ impl RulesTxn {
         candidates: Vec<Candidate<Rules>>,
         count: u32,
     ) -> Decision<Rules> {
+        order(self, player, reason, candidates, count..=count)
+    }
+
+    /// CR 107.1c, 401.4: as many of them as `count` admits, in order.
+    #[inline]
+    pub(in crate::engine) fn order_some(
+        &self,
+        player: PlayerId,
+        reason: Reason<Rules>,
+        candidates: Vec<Candidate<Rules>>,
+        count: std::ops::RangeInclusive<u32>,
+    ) -> Decision<Rules> {
         order(self, player, reason, candidates, count)
     }
 
@@ -605,7 +617,7 @@ fn order(
     player: PlayerId,
     reason: Reason<Rules>,
     candidates: Vec<Candidate<Rules>>,
-    count: u32,
+    count: std::ops::RangeInclusive<u32>,
 ) -> Decision<Rules> {
     let items = (0..candidates.len() as u32).collect();
     txn.decision(
@@ -614,8 +626,8 @@ fn order(
         candidates,
         Shape::Order {
             items,
-            min: count,
-            max: count,
+            min: *count.start(),
+            max: *count.end(),
         },
     )
 }

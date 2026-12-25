@@ -121,7 +121,7 @@ impl<'a> Binder<'a> {
                 characteristic,
             } => return self.distinct(txn, set, *characteristic),
             Amount::MostAlike { set, sharing } => {
-                let members = present!(self.found(txn, set)?);
+                let members = present!(self.known_things(txn, set)?);
                 counted(match sharing {
                     SharedCharacteristic::Name => {
                         triggers::most(self.names(txn, &members)?.into_iter().flatten())
@@ -512,7 +512,7 @@ impl<'a> Binder<'a> {
         set: &SetExpr,
         stat: Stat,
     ) -> Result<Resolved<Vec<Quantity>>, String> {
-        let members = present!(self.found(txn, set)?).into_iter();
+        let members = present!(self.known_things(txn, set)?).into_iter();
         let values = members.map(|member| match member {
             Found::Now(row) => self.stat_now(txn, row, stat),
             Found::Last(facts) => Ok(txn.stat_of(&facts, stat)),
@@ -523,7 +523,7 @@ impl<'a> Binder<'a> {
     /// CR 105.1, 205.2a, 205.3i: how many different values the things `set`
     /// names have.
     fn distinct(&self, txn: &RulesTxn, set: &SetExpr, what: DistinctCharacteristic) -> Number {
-        let members = present!(self.found(txn, set)?);
+        let members = present!(self.known_things(txn, set)?);
         match what {
             DistinctCharacteristic::Name => {
                 let names = self.names(txn, &members)?.into_iter().collect();

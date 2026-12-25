@@ -125,13 +125,34 @@ fn validate_pick_stage(
     // CR 800.4a: a departure can change eligibility in either
     // direction. The saved bounds describe the original offer.
     let bound = |amount: &Amount| -> Result<usize, String> {
-        if matches!(amount, Amount::Count { set } if set == from) {
+        if amount.counts_all_of(from) {
             return Ok(remaining.len());
         }
         Ok(capped(&txn.amount(task, amount)?, remaining.len()))
     };
-    if minimum != bound(admitted_minimum)? || maximum != bound(admitted_maximum)? {
+    // CR 608.2h: a computed number was read once, before anyone left.
+    let left = || remaining.iter().any(|card| txn.current(*card).is_err());
+    let known = |amount: &Amount| amount.as_fixed().is_some() || amount.counts_all_of(from);
+    let same = |now: usize, amount| Ok::<_, String>(bound(amount)? == now);
+    let lawful = match known(admitted_minimum) && known(admitted_maximum) {
+        true => same(minimum, admitted_minimum)? && same(maximum, admitted_maximum)?,
+        false => {
+            maximum <= remaining.len()
+                && (left() || same(minimum, admitted_minimum)? && same(maximum, admitted_maximum)?)
+        }
+    };
+    if !lawful {
         return Err("kernel choice differs from its bounds".into());
+    }
+    if let Some((picked, _)) = task.found_so_far()
+        && let Some(together) = node.found_together()
+        && !picked.is_empty()
+        && !(picked.len() < maximum
+            && picked.iter().all(|card| remaining.contains(card))
+            && (picked.iter().any(|card| txn.current(*card).is_err())
+                || finding::fits(txn, task, together, picked)?))
+    {
+        return Err("picked objects don't fit together".into());
     }
     Ok(())
 }
@@ -286,7 +307,7 @@ fn validate_ask_stage(
             && (*maximum > 0
                 || node.card_pick().is_some_and(|pick| pick.hidden())
                 || task.finds(node))
-            && (picked.is_empty() || task.finds(node))
+            && (picked.is_empty() || task.finds(node) || node.found_together().is_some())
             && remaining.iter().collect::<BTreeSet<_>>().len() == remaining.len() =>
         {
             if task.finds(node) {

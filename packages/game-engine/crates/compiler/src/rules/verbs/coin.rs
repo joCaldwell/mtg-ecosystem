@@ -43,7 +43,7 @@ pub(super) fn lower(
     if !last && flip.until.is_none() {
         return Err(reject("following_steps"));
     }
-    let player = pilot_player(cx, &flip.who)?;
+    let player = cx.doer(&flip.who)?;
     if !player.is_you() {
         return Err(reject("flipper"));
     }

@@ -44,6 +44,9 @@ fn matches_player(
             Tri::from(candidate != you).and(live())
         }
         PlayerExpr::EachPlayer => live(),
+        expr if let Some(designation) = expr.designated() => {
+            object.player_has(candidate, designation)
+        }
         expr => {
             (view.chosen(expr)).map_or(Tri::Unknown, |chosen| (chosen == Some(candidate)).into())
         }
@@ -125,29 +128,20 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
     }
     Ok(match atom {
         Atom::Type { .. }
-        | Atom::NotType { .. }
         | Atom::AnyType { .. }
         | Atom::Subtype { .. }
-        | Atom::NotSubtype { .. }
-        | Atom::Supertype { .. }
-        | Atom::NotSupertype { .. } => known(object.try_structural()?, |c| {
+        | Atom::Supertype { .. } => known(object.try_structural()?, |c| {
             atom.matches_characteristics(c).unwrap()
         }),
         // CR 202.1, 613.2a: the mana cost is a copiable value.
         Atom::ManaCostX {} => known(base.copiable(), |c| {
             atom.matches_characteristics(c).unwrap()
         }),
-        Atom::Color { .. } | Atom::NotColor { .. } => {
-            known(base.current(), |c| atom.matches_characteristics(c).unwrap())
-        }
-        // CR 201.2, 708.2a: one of the object's names is (or none is) the
-        // printed name; an object with no name is named nothing.
+        Atom::Color { .. } => known(base.current(), |c| atom.matches_characteristics(c).unwrap()),
+        // CR 201.2, 708.2a: one of the object's names is the printed name; an object with no name is named nothing.
         Atom::Named { name } => object
             .try_names()?
             .map_or(Tri::Unknown, |names| names.contains(&name.as_str()).into()),
-        Atom::NotNamed { name } => object.try_names()?.map_or(Tri::Unknown, |names| {
-            (!names.contains(&name.as_str())).into()
-        }),
         Atom::Chosen { .. } => Tri::Unknown,
         Atom::ControlledBy { player } => {
             matches_player(base, view, player, base.controller(), true)
@@ -164,7 +158,12 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
         Atom::ClassLevel { cmp, level } => base.level_matches(*cmp, *level),
         Atom::Designated { designation } => object.try_designated(*designation)?,
         // CR 110.5d: neither status applies to a card or spell.
-        Atom::FaceUp | Atom::FaceDown if base.zone() != Zone::Battlefield => Tri::No,
+        // CR 708.4: a spell may be cast face down.
+        Atom::FaceUp | Atom::FaceDown
+            if !matches!(base.zone(), Zone::Battlefield | Zone::Stack) =>
+        {
+            Tri::No
+        }
         Atom::FaceDown => base.face_down(),
         Atom::FaceUp => base.face_down().negate(),
         Atom::Tapped => base.tapped(),
@@ -174,9 +173,7 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
         Atom::Blocking { attacker: None } => base.blocking(),
         Atom::Blocked { by: None } => base.blocked(),
         Atom::Token => base.is_token(),
-        Atom::NotToken => base.is_token().negate(),
         Atom::Keyword { keyword } => base.has_keyword(*keyword),
-        Atom::NotKeyword { keyword } => base.has_keyword(*keyword).negate(),
         Atom::Power { cmp, value, base } => stat(|c| c.power.as_ref(), *cmp, value, *base)?,
         Atom::Toughness { cmp, value, base } => stat(|c| c.toughness.as_ref(), *cmp, value, *base)?,
         Atom::Parity { stat, is } => {
@@ -217,8 +214,10 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
         Atom::Equipped => object.try_bears("Equipment")?,
         Atom::Enchanted => object.try_bears("Aura")?,
         Atom::BackFaceUp => base.transformed(),
+        Atom::Layout { layout } => base.printed_as(*layout),
         Atom::Is { object: reference } => base.matches_identity(reference),
         Atom::IsNot { object: reference } => base.matches_identity(reference).negate(),
+        Atom::Attached { to } => base.on_a(view, to),
         Atom::AttachedTo { .. }
         | Atom::Blocking { attacker: Some(_) }
         | Atom::Blocked { by: Some(_) } => {
@@ -237,6 +236,7 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
         Atom::AnyOf { alternatives } => {
             match_alternatives(alternatives, &|atom| try_matches_atom(object, view, atom))?
         }
+        Atom::Not { is } => match_pred(is, &|atom| try_matches_atom(object, view, atom))?.negate(),
     })
 }
 
@@ -258,8 +258,12 @@ pub(crate) fn try_matches_pred<F: TryObjectFacts>(
 /// CR 608.2h: whether an object satisfies every conjunct of a kernel
 /// predicate, relative to `you`. Zone membership is the caller's question.
 pub fn matches_pred(object: &impl ObjectFacts, you: PlayerId, pred: &Pred) -> Tri {
-    try_matches_pred(&InfallibleFacts(object), you.into(), pred)
-        .unwrap_or_else(|never| match never {})
+    matches_view(object, you.into(), pred)
+}
+
+/// [`matches_pred`] for everyone `view` knows.
+pub(crate) fn matches_view(object: &impl ObjectFacts, view: PlayerView, pred: &Pred) -> Tri {
+    try_matches_pred(&InfallibleFacts(object), view, pred).unwrap_or_else(|never| match never {})
 }
 
 /// CR 608.2h: a description read atom by atom: every one, or one of a list of
@@ -272,6 +276,7 @@ pub(crate) fn match_pred<E>(
     for atom in &pred.0 {
         let matched = match atom {
             Atom::AnyOf { alternatives } => match_alternatives(alternatives, leaf)?,
+            Atom::Not { is } => match_pred(is, leaf)?.negate(),
             _ => leaf(atom)?,
         };
         all = all.and(matched);

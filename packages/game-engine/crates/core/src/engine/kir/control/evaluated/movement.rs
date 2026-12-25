@@ -196,6 +196,7 @@ fn move_members(
             zone:
                 ZoneExpr::Battlefield
                 | ZoneExpr::Hand { .. }
+                | ZoneExpr::Library { .. }
                 | ZoneExpr::Graveyards
                 | ZoneExpr::Graveyard { .. },
             ..

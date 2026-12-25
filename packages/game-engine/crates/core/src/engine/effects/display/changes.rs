@@ -1,16 +1,14 @@
 //! Continuous effect change wording, marks, and unmet keyword reporting.
 use crate::engine::effects::{EffectKey, ResolvedChange, ResolvedEffectKind};
 use crate::engine::{ObjectHandle, ObjectId, PlayerId, RulesTxn, Zone, attachments};
+use mtg_contracts::kir::nouns::{self, capital};
 use mtg_contracts::kir::{Change, ChangeOp, Pred, SubtypeFamily};
 use mtg_contracts::{Color, Keyword, Quantity};
 use mtg_view::{EffectMark, EffectMarkIcon, EffectMarkTone, VisibleUnmet, keyword_name};
 
 use super::becomes::changes_text;
 use super::names::{effect_source_name, viewer_object_name};
-use super::phrases::{
-    alternatives, capital, controls, granted_keywords, kind_word, list, player_name,
-    protection_text, signed,
-};
+use super::phrases::{controls, granted_keywords, list, player_name, protection_text, signed};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ChangeDir {
@@ -150,7 +148,7 @@ pub(super) fn change_text(
         }),
         ResolvedChange::ForbidKeywords { keywords } => (!keywords.is_empty()).then(|| {
             let words: Vec<String> = keywords.iter().copied().map(keyword_name).collect();
-            format!("can\u{2019}t have {}", alternatives(&words))
+            format!("can\u{2019}t have {}", nouns::alternatives(&words))
         }),
         ResolvedChange::GrantAbility { .. } => {
             Some(format!("{} an ability", verb("gains", "gain")))
@@ -213,7 +211,7 @@ fn type_text(change: &Change, plural: bool) -> Option<String> {
             supertype.word()
         )),
         Change::RemoveCardTypes { kinds } => {
-            let words: Vec<String> = kinds.iter().map(|&k| kind_word(k).into()).collect();
+            let words: Vec<String> = kinds.iter().map(|&k| nouns::kind_word(k).into()).collect();
             (!words.is_empty()).then(|| format!("no longer {}", list(&words)))
         }
         Change::Subtypes {
@@ -310,7 +308,7 @@ pub(super) fn compute_unmet_keywords<O: Clone + PartialEq>(
             };
             let text = format!(
                 "no {} now{cause_suffix}",
-                alternatives(&granted_keywords(&missing))
+                nouns::alternatives(&granted_keywords(&missing))
             );
             push_say(text, (*oid, handle.clone()));
         }

@@ -48,7 +48,7 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
         return Err(reject("unlowered"));
     };
     reads_only(step, &["who", "what"])?;
-    let viewer = pilot_player(cx, &looked.who)?;
+    let viewer = cx.doer(&looked.who)?;
     if viewer.is_group() {
         return Err(reject("viewer"));
     }
@@ -65,7 +65,7 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
             };
             let player = match owner.as_deref() {
                 Some(Owner::Your) => PlayerExpr::you(cx.context),
-                Some(Owner::PlayerRef(player)) => pilot_player(cx, player)?,
+                Some(Owner::PlayerRef(player)) => cx.doer(player)?,
                 Some(Owner::EachPlayer | Owner::AllPlayers) => PlayerExpr::EachPlayer,
                 Some(Owner::ThatPlayer | Owner::Their)
                     if let Some(player) =
@@ -84,7 +84,7 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
         }
         ast::EffectLookAtWhat::ObjectRef(object) => match object.as_ref() {
             ast::ObjectRef::ZoneCards(cards) if cards.zone == ast::ObjectRefZoneCardsZone::Hand => {
-                let player = pilot_player(cx, &cards.owner)?;
+                let player = cx.doer(&cards.owner)?;
                 kir::InspectSource::Hand { player }
             }
             ast::ObjectRef::ZoneCards(cards)

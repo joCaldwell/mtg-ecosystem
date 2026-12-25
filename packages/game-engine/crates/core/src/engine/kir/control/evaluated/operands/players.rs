@@ -7,8 +7,8 @@ use mtg_contracts::kir::{self, AbsentReason, Past, PlayerExpr, Ref, Resolved, St
 use super::super::super::Task;
 use super::measured_object;
 use crate::engine::{
-    AttackDefender, Binder, EntryAttack, PlayerId, Resolving, RulesTxn, StackInstance, TargetUse,
-    history_query,
+    AttachmentHost, AttackDefender, Binder, EntryAttack, PlayerId, Resolving, RulesTxn,
+    StackInstance, TargetUse, history_query,
 };
 
 impl RulesTxn {
@@ -104,6 +104,13 @@ fn denoted_player_is(
             .ok_or("missing kernel player binding")?
             .into_owned(),
         Ref::ActivePlayer => txn.state.rules.active.into_iter().collect(),
+        // CR 303.4m, 608.2h: an Aura that left still knows whom it enchanted.
+        Ref::AttachedPlayer => {
+            match (txn.source_facts(entry)?.attached_to).and_then(AttachmentHost::player) {
+                Some(player) => vec![player],
+                None => return Ok(Resolved::Absent(AbsentReason::NoEventMember)),
+            }
+        }
         // CR 113.7a, 607.2d, 608.2h: the player the source chose last, read
         // from it as it is now, or last was.
         who if let Some(link) = who.answer_link() => {
@@ -113,16 +120,7 @@ fn denoted_player_is(
             vec![player]
         }
         Ref::EventPlayer { role } => {
-            // CR 603.2, 508.5: the attack on an enchanted player records
-            // the attacking player in the occurrence's binding.
-            let player = entry
-                .kind
-                .event_binding()?
-                .role_player(*role)
-                .filter(|player| {
-                    *role != kir::EventPlayerRole::AttackingOpponent || *player != entry.controller
-                });
-            let Some(player) = player else {
+            let Some(player) = entry.kind.event_binding()?.role_player(*role) else {
                 return Ok(Resolved::Absent(AbsentReason::NoEventMember));
             };
             vec![player]
@@ -275,6 +273,14 @@ pub(in crate::engine) fn denoted_players_in_frame(
     let players = match player {
         PlayerExpr::Is { who } => return denoted_player_is(txn, frame, task, entry, who),
         PlayerExpr::EachPlayer => txn.apnap_players(),
+        PlayerExpr::Targets { slot } => {
+            let picked: BTreeSet<_> = (frame.legal_picks(entry, &[*slot]))
+                .filter_map(|pick| pick.target.player())
+                .collect();
+            (txn.apnap_players().into_iter())
+                .filter(|player| picked.contains(player))
+                .collect()
+        }
         PlayerExpr::OpponentsOf { player } => {
             match denoted_players_in_frame(txn, frame, task, player)? {
                 Resolved::Present(players) => match players.as_slice() {
@@ -314,7 +320,6 @@ pub(in crate::engine) fn denoted_players_in_frame(
             var,
             condition,
         } => {
-            task.ok_or("player filter requires a resolving task")?;
             return Binder::resolving(txn, frame, task)?.those_who(txn, players, *var, condition);
         }
         PlayerExpr::ControllerOf { .. } | PlayerExpr::OwnerOf { .. } => {

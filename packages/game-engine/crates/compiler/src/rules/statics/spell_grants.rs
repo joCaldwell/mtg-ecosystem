@@ -60,19 +60,20 @@ fn spells_cast(
     filter: &ast::ObjectFilter,
     cast: &ast::ObjectFilterCast,
 ) -> Result<(PlayerExpr, Pred, Option<HistoryZone>), Failure> {
-    let caster = player(&cast.by)?;
+    let caster = whom(&cast.by)?;
     let from = cast
         .from
         .as_deref()
         .map(|zone| cast_zone(zone, &caster))
         .transpose()?;
-    let mut copy = filter.clone();
-    copy.cls = None;
-    copy.cast = None;
-    let counted = super::scope::take_counted(filter, &mut copy)?;
-    let mut spells = static_filter(&copy)?;
-    spells.0.extend(counted);
-    Ok((caster, spells, from))
+    let mut spells = filter.clone();
+    spells.cast = None;
+    let spells = crate::references::copied(filter, spells);
+    Ok((
+        caster,
+        Printed::rule().describe(&spells, Thing::Spell)?,
+        from,
+    ))
 }
 
 /// One rule for each gift, while `when` holds. A tap payment is read before X
@@ -88,7 +89,7 @@ fn grants(
 ) -> Result<Vec<StaticAbility>, Failure> {
     let gives = |is: fn(&SpellRuleGift) -> bool| gifts.iter().any(is);
     if gives(|gift| matches!(gift, SpellRuleGift::Trigger { .. }))
-        && !kir::cast_spell_filter_admitted(&spells)
+        && !kir::Acting::Spell.reads(&spells)
     {
         return Err(gap("spell-grant:spell-filter"));
     }
@@ -172,8 +173,8 @@ fn bound(
     }
     filter.properties = Some(kept).filter(|kept| !kept.is_empty());
     let bounds = (read.iter())
-        .map(|property| crate::operands::measured_property(property, x.clone()))
-        .collect::<Result<_, _>>()?;
+        .map(|property| crate::operands::bound(property, x.clone()))
+        .collect();
     Ok((filter, bounds))
 }
 
@@ -260,7 +261,7 @@ pub(super) fn given_to_casts(
         let from = hand.then_some(HistoryZone::OwnHand);
         let when = when.as_deref().map(condition).transpose()?;
         grants(
-            player(who)?,
+            whom(who)?,
             spells(filter, true)?,
             from,
             None,
@@ -386,7 +387,7 @@ fn casts(scope: &ast::EffectModifySpellsCastScope, name: &str) -> Result<Casts, 
     if scope.not_from.is_some() {
         return Err(refuse("not-from"));
     }
-    let caster = scope.caster.as_deref().map(player).transpose()?;
+    let caster = scope.caster.as_deref().map(whom).transpose()?;
     let from = match scope.from.as_deref() {
         None => None,
         Some(ast::CostModificationScopeCastFrom::ZoneRef(zone)) => Some(cast_zone(

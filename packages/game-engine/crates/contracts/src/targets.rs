@@ -361,14 +361,10 @@ impl TargetSpec {
         }
         fn term(atom: &Atom) -> bool {
             match atom {
-                Atom::Type { kind: k } | Atom::NotType { kind: k } => kind(k),
+                Atom::Type { kind: k } => kind(k),
+                Atom::Not { is } => matches!(is.0.as_slice(), [one] if term(one)),
                 Atom::AnyType { kinds } => kinds.iter().all(kind),
-                Atom::Supertype { .. }
-                | Atom::NotSupertype { .. }
-                | Atom::Color { .. }
-                | Atom::NotColor { .. }
-                | Atom::Subtype { .. }
-                | Atom::NotSubtype { .. } => true,
+                Atom::Supertype { .. } | Atom::Color { .. } | Atom::Subtype { .. } => true,
                 _ => false,
             }
         }

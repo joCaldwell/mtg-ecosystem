@@ -4,7 +4,7 @@ use mtg_contracts::mana_spend::CostMark;
 use mtg_contracts::{ManaKind, ManaPurchase, ManaSpendEffect, ManaUnit, ManaUnitRule};
 use mtg_view::{VisibleMana, VisibleManaRule};
 
-use super::phrases::{NounBase, cast_zone, noun_phrase};
+use super::phrases::{cast_zone, listed};
 
 /// The [`VisibleMana::key`] of mana of this kind: its color, then whatever
 /// sets it apart.
@@ -54,8 +54,8 @@ fn purchase_text(purchase: &ManaPurchase, viewer: PlayerId, owner: PlayerId) -> 
             has,
             paid,
         } => {
-            let mut noun = noun_phrase(filter, NounBase::Spells, Some(viewer), owner)
-                .unwrap_or_else(|| "certain spells".into());
+            let mut noun =
+                listed(filter, "spell", viewer, owner).unwrap_or_else(|| "certain spells".into());
             if let Some(keyword) = paid {
                 noun = format!("{noun} paying {}", keyword.label(false).to_lowercase());
             }
@@ -74,12 +74,12 @@ fn purchase_text(purchase: &ManaPurchase, viewer: PlayerId, owner: PlayerId) -> 
             if source.is_empty() {
                 return format!("activate {what}");
             }
-            let of = noun_phrase(source, NounBase::Sources, Some(viewer), owner)
-                .unwrap_or_else(|| "certain sources".into());
+            let of =
+                listed(source, "source", viewer, owner).unwrap_or_else(|| "certain sources".into());
             format!("activate {what} of {of}")
         }
         ManaPurchase::TurnFaceUp { permanent } => {
-            let what = noun_phrase(permanent, NounBase::Permanents, Some(viewer), owner)
+            let what = listed(permanent, "permanent", viewer, owner)
                 .unwrap_or_else(|| "certain permanents".into());
             format!("turn {what} face up")
         }
@@ -121,7 +121,7 @@ fn format_mana_rule(rule: &ManaUnitRule, viewer: PlayerId, owner: PlayerId) -> V
                 clauses.push("spending it triggers an ability".into());
             }
             ManaSpendEffect::EntryCounters { spell, .. } => {
-                let noun = noun_phrase(spell, NounBase::Spells, Some(viewer), owner)
+                let noun = listed(spell, "spell", viewer, owner)
                     .unwrap_or_else(|| "certain spells".into());
                 clauses.push(format!(
                     "spent on {noun}, its permanent enters with additional counters"

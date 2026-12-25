@@ -409,7 +409,7 @@ impl CombatRule {
                     && self.players().all(player)
             }
             Creatures { filter, .. } => {
-                *act != Attack && block_filter_valid(filter) && linked(filter)
+                *act != Attack && Acting::Block.reads(filter) && linked(filter)
             }
             Creature { object: creature } => *act != Attack && object(creature),
         };
@@ -530,31 +530,6 @@ impl Pred {
     }
 }
 
-/// CR 509.1b: a block restriction's filter, read at declaration. A power or
-/// toughness term may compare with the affected creature's own value (bound
-/// as `Recipient`) or the source's, read at the same declaration.
-fn block_filter_valid(filter: &Pred) -> bool {
-    filter.0.iter().all(|atom| match atom {
-        Atom::Power {
-            value:
-                Amount::StatOf {
-                    object: Ref::Recipient | Ref::Source,
-                    stat: Stat::Power | Stat::Toughness,
-                },
-            ..
-        }
-        | Atom::Toughness {
-            value:
-                Amount::StatOf {
-                    object: Ref::Recipient | Ref::Source,
-                    stat: Stat::Power | Stat::Toughness,
-                },
-            ..
-        } => true,
-        atom => declaration_pred_valid(&Pred(vec![atom.clone()])),
-    })
-}
-
 pub(super) fn validate_combat_rule(
     rule: &StaticRule,
     condition: Option<&Cond>,
@@ -613,7 +588,7 @@ pub(super) fn validate_combat_rule(
             on_battlefield
                 && (*players == PlayerExpr::EachPlayer
                     || *players == PlayerExpr::static_controller())
-                && declaration_pred_valid(filter)
+                && Acting::Permanent.reads(filter)
         }
         StaticRule::UntapStep {
             step: UntapStepRule::Optional,

@@ -217,7 +217,7 @@ fn player_body(
 ) -> Result<Instruction, Failure> {
     let reported = matches!(who, ast::PlayerRef::Filtered(filtered)
         if card_result::player_result_read(filtered).is_some());
-    let players = pilot_player(cx, who)?;
+    let players = cx.doer(who)?;
     if !players.is_group() {
         return Err(operand("for_each", "not_a_player_group"));
     }

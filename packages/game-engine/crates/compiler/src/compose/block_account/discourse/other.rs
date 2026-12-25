@@ -89,7 +89,7 @@ impl Walker<'_> {
             && parent
                 .strip_suffix("/filter")
                 .and_then(|object| self.paths.object(object))
-                .and_then(recipient_filter)
+                .and_then(crate::operands::group_filter)
                 .is_some()
         {
             self.refer(path.to_owned(), event_object(EventObjectRole::Attacked));
@@ -117,9 +117,12 @@ impl Walker<'_> {
         {
             return Ok(());
         }
-        let set = parent
-            .strip_suffix("/filter")
-            .and_then(|object| Some((object, recipient_filter(self.paths.object(object)?)?)));
+        let set = parent.strip_suffix("/filter").and_then(|object| {
+            Some((
+                object,
+                crate::operands::group_filter(self.paths.object(object)?)?,
+            ))
+        });
         if let Some((object, filter)) = set
             && self.source_is_only_set_antecedent(object, filter)
         {
@@ -315,7 +318,11 @@ impl Walker<'_> {
             if prior == step || at.strip_prefix(prior) != Some("/what") {
                 return false;
             }
-            let Some(earlier) = self.paths.object(at).and_then(recipient_filter) else {
+            let Some(earlier) = self
+                .paths
+                .object(at)
+                .and_then(crate::operands::group_filter)
+            else {
                 return false;
             };
             let exclusion = format!("{at}/filter/other");
@@ -394,14 +401,5 @@ impl Walker<'_> {
                 }),
             }
         })
-    }
-}
-
-/// The membership test of an "all" or "each" recipient set.
-fn recipient_filter(object: &ast::ObjectRef) -> Option<&ast::ObjectFilter> {
-    match object {
-        ast::ObjectRef::All(set) => Some(&set.filter),
-        ast::ObjectRef::Each(set) => Some(&set.filter),
-        _ => None,
     }
 }

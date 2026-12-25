@@ -235,10 +235,14 @@ pub(crate) fn optional(chooser: PlayerExpr, node: Box<Node>) -> Result<Node, Fai
                         ..
                     }
                     | SetExpr::Matching {
-                        zone: kir::ZoneExpr::Hand { .. } | kir::ZoneExpr::Graveyard { .. },
+                        zone:
+                            kir::ZoneExpr::Hand { .. }
+                            | kir::ZoneExpr::Graveyard { .. }
+                            | kir::ZoneExpr::Graveyards,
                         ..
                     }),
                 maximum,
+                together,
                 ..
             },
         body,
@@ -253,7 +257,7 @@ pub(crate) fn optional(chooser: PlayerExpr, node: Box<Node>) -> Result<Node, Fai
                 set: set.clone(),
                 minimum: kir::Amount::fixed(0),
                 maximum: maximum.clone(),
-                together: None,
+                together: together.clone(),
             },
             body: body.clone(),
             keep: None,

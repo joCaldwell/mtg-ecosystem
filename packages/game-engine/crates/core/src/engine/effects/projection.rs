@@ -625,7 +625,7 @@ fn visible_damage_effect_candidate(
         EffectKey::IntrinsicProtectionFromQuality { .. } => a
             .qualification
             .as_deref()
-            .and_then(|q| q.quality.as_ref()?.protection_name())
+            .and_then(|q| mtg_contracts::kir::nouns::quality(q.quality.as_ref()?))
             .map(|name| format!("Protection from {name}")),
         EffectKey::IntrinsicProtectionFromColor { color, .. } => {
             fixed_color_protection::color_name(color).map(|name| format!("Protection from {name}"))

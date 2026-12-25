@@ -279,12 +279,16 @@ pub(super) fn collect_activation_triggers(
 ) -> Result<(), String> {
     let entry = txn.entry(activation)?;
     let source = (entry.source_facts.clone()).ok_or("missing activation source facts")?;
+    let ability = txn.entry_activated(entry)?;
+    let (loyalty, keyword) = (ability.cost().terms.is_loyalty(), ability.keyword);
     let witness = TriggerEventWitness::AbilityActivated {
         activation: Box::new(ActivationOccurrence {
             stack_id: activation,
             player,
             from: source.zone,
             source,
+            loyalty,
+            keyword,
         }),
     };
     txn.collect_trigger_witness(

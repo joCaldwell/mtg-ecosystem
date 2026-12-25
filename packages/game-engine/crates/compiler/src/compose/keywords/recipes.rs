@@ -3,6 +3,7 @@
 //! printed, given, on a token or by a copy, only says where these go.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::operands::{Printed, Thing};
 use KeywordAbility as K;
 use mtg_contracts::{Keyword, KeywordHolder};
 
@@ -35,10 +36,7 @@ impl Instance<'_> {
         match self.keyword.bindings.as_deref() {
             None => Ok(Amount::fixed(i64::from(self.n()?))),
             Some([bound]) if is_x(self.keyword) => crate::operands::lower_number(
-                &mut crate::operands::Printed {
-                    context: Context::Triggered,
-                    vars: &VarIds::default(),
-                },
+                &mut Printed::within(Context::Triggered, &VarIds::default()),
                 &bound.value,
             ),
             Some(_) => Err(self.refuse("amount")),
@@ -54,10 +52,8 @@ impl Instance<'_> {
     pub(super) fn payment(&self) -> Result<kir::Price, Failure> {
         self.cost()?;
         let costs = self.keyword.cost.as_deref().unwrap_or_default();
-        let mut at = crate::operands::Printed {
-            context: Context::Triggered,
-            vars: &VarIds::default(),
-        };
+        let vars = VarIds::default();
+        let mut at = crate::operands::Printed::within(Context::Triggered, &vars);
         costs::resolving(&mut at, costs, None, None).map_err(|_| self.refuse("resolving:cost"))
     }
 
@@ -438,9 +434,9 @@ fn walked_land(filter: &ast::ObjectFilter) -> Option<Pred> {
     }
     match strings(&filter.non_supertypes) {
         [] => {}
-        [basic] if basic == "basic" => atoms.push(Atom::NotSupertype {
+        [basic] if basic == "basic" => atoms.push(Atom::isnt(Atom::Supertype {
             supertype: kir::Supertype::Basic,
-        }),
+        })),
         _ => return None,
     }
     match strings(&filter.subtypes) {
@@ -461,10 +457,14 @@ fn hexproof_from(from: &[ast::ProtectionScope]) -> Result<(Vec<Pred>, String), S
     {
         let mut qualities = vec![];
         for kind in kinds {
-            qualities.push(crate::operands::lower_card_filter(kind).map_err(|_| "filter")?);
+            qualities.push(
+                Printed::event()
+                    .describe(kind, Thing::Source)
+                    .map_err(|_| "filter")?,
+            );
         }
         let mut names = (qualities.iter())
-            .map(|q| q.quality_words().ok_or("unspellable_quality"))
+            .map(|q| kir::nouns::quality(q).ok_or("unspellable_quality"))
             .collect::<Result<Vec<_>, _>>()?;
         let last = names.pop().ok_or("empty")?;
         let comma = if names.len() > 1 { "," } else { "" };

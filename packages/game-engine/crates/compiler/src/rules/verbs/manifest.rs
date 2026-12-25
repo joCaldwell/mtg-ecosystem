@@ -87,7 +87,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
             (you, referent::answer(cx, &owner)?)
         }
         (who @ ast::PlayerRef::Controller(_), Owner::Their) => {
-            let player = pilot_player(cx, who)?;
+            let player = cx.doer(who)?;
             (player.clone(), player)
         }
         _ => return Err(reject("library_owner")),
@@ -142,7 +142,7 @@ pub(super) fn dread(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
     };
     let participant = match dread.who.as_ref() {
         ast::PlayerRef::You(_) => Ref::controller(cx.context),
-        who @ ast::PlayerRef::Controller(_) => match pilot_player(cx, who)? {
+        who @ ast::PlayerRef::Controller(_) => match cx.doer(who)? {
             PlayerExpr::ControllerOf {
                 object: object @ Ref::Target { .. },
             } => object,

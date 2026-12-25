@@ -69,7 +69,7 @@ pub(crate) use instead::doubled_damage;
 use instead::{Instead, instead, names_only_the_originals, names_result_of, referent, sides};
 pub(crate) use optional::{asks_itself, offer, optional, optional_or, with_decider};
 use optional::{may_move, on_decline};
-pub(crate) use payments::any_player;
+pub(crate) use payments::asked;
 pub(super) use payments::priced_x;
 use payments::{printed_x, reads_x};
 use peel::Repeat;
