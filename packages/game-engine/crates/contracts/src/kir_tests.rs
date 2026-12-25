@@ -178,11 +178,11 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
         Capability::KernelControlV1,
         Capability::LifeGainV1,
         Capability::LifeLossV1,
-        Capability::ResolutionObjectChoiceV1,
+        Capability::ResolutionCardChoiceV1,
     ]);
-    assert!(
-        req.announced_x && req.capabilities == exp && req.capabilities == node_capabilities(&ctrl)
-    );
+    assert!(req.announced_x);
+    assert_eq!(req.capabilities, exp);
+    assert_eq!(req.capabilities, node_capabilities(&ctrl));
     let ll: Node =
         k(r#"{"do":{"verb":"lose_life","player":$OS,"amount":{"amount":"fixed","value":"1"}}}"#);
     assert_eq!(

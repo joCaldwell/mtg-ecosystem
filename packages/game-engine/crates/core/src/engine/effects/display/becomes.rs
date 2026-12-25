@@ -134,12 +134,11 @@ fn becomes(changes: &[ResolvedChange], plural: bool) -> Option<(Vec<usize>, Stri
     words.extend(subtypes);
     let last = kinds.len().saturating_sub(1);
     words.extend(kinds.iter().enumerate().map(|(at, &kind)| {
-        let word = if many && at == last {
+        if many && at == last {
             nouns::plural(nouns::kind_word(kind))
         } else {
             nouns::kind_word(kind).to_owned()
-        };
-        word
+        }
     }));
     let noun = words.join(" ");
     let verb = match (many, plural) {

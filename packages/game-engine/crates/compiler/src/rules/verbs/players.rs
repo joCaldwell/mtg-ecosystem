@@ -73,24 +73,16 @@ impl<'a> StepCx<'a> {
             P::TargetPlayer(target) => {
                 let target = target.as_ref();
                 self.target_players(
-                    (
-                        &target.count,
-                        target.up_to,
-                        target.random,
-                        &target.selection_id,
-                    ),
+                    (&target.count, target.up_to.is_some()),
+                    (target.random, &target.selection_id),
                     PlayerExpr::EachPlayer,
                 )
             }
             P::TargetOpponent(target) => {
                 let target = target.as_ref();
                 self.target_players(
-                    (
-                        &target.count,
-                        target.up_to,
-                        target.random,
-                        &target.selection_id,
-                    ),
+                    (&target.count, target.up_to.is_some()),
+                    (target.random, &target.selection_id),
                     PlayerExpr::opponents(self.context),
                 )
             }
@@ -101,12 +93,8 @@ impl<'a> StepCx<'a> {
     /// CR 115.1, 601.2c: one announced group of players.
     fn target_players(
         &mut self,
-        (count, up_to, random, id): (
-            &Option<Box<ast::Amount>>,
-            Option<ast::True>,
-            Option<ast::True>,
-            &Option<String>,
-        ),
+        (count, up_to): (&Option<Box<ast::Amount>>, bool),
+        (random, id): (Option<ast::True>, &Option<String>),
         among: PlayerExpr,
     ) -> Result<PlayerExpr, Failure> {
         let (None, Some(id)) = (random, id) else {
@@ -115,7 +103,7 @@ impl<'a> StepCx<'a> {
         let number = match count {
             None => mtg_contracts::TargetNumber::exactly(1),
             Some(count) => {
-                crate::operands::target_number(count, up_to.map(|_| true), self.bound_x())?
+                crate::operands::target_number(count, up_to.then_some(true), self.bound_x())?
             }
         };
         let things = vec![kir::TargetKind::player(among)];

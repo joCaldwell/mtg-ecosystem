@@ -63,11 +63,8 @@ pub(crate) fn attacked_player(
         }
         _ => return Err(reject("defenders")),
     };
-    let who = match &*defender.who {
-        who => {
-            (players(who, &mut Printed::by(you.clone()))?.any()).ok_or_else(|| reject("player"))?
-        }
-    };
+    let who = (players(&defender.who, &mut Printed::by(you.clone()))?.any())
+        .ok_or_else(|| reject("player"))?;
     let test = kir::AttackDefenderTest {
         player: Some(kir::AttackPlayerTest::Player { who }),
         planeswalker_controller,
