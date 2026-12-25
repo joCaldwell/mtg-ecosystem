@@ -42,14 +42,18 @@ export function InviteFriends({ server, precon, bots, precons, disabled }: {
   const { session } = useSession();
   const { toast } = useToast();
   const [pending, setPending] = useState(false);
-  const request = useRef<{ server: string; id: string } | null>(null);
+  const request = useRef<{ key: string; body: Parameters<typeof lobbies.create>[0] } | null>(null);
   if (!session.user?.is_admin) return null;
   async function create() {
-    if (request.current?.server !== server) request.current = { server, id: crypto.randomUUID() };
     setPending(true);
     try {
-      const { lobby } = await lobbies.create({ server_id: server, players: bots.length + 1, request_id: request.current.id,
-        bots: botChoices(1, bots, precons, precon ? [precon] : []) });
+      // Compare seats before dealing so a lost reply retries the same random decks and request ID.
+      const key = JSON.stringify([server, bots.map(d => d && ("revision" in d ? [d.id, d.revision] : d.id))]);
+      if (request.current?.key !== key) {
+        request.current = { key, body: { server_id: server, players: bots.length + 1, request_id: crypto.randomUUID(),
+          bots: botChoices(1, bots, precons, precon ? [precon] : []) } };
+      }
+      const { lobby } = await lobbies.create(request.current.body);
       if (precon && !lobby.seats[lobby.you].deck) {
         try { await lobbies.update(lobby.id, "deck", { revision: lobby.revision, precon }); }
         catch { toast("Choose a precon in the lobby.", { tone: "error" }); }
@@ -143,7 +147,7 @@ function problemText(problem: LobbyProblem, lobby: LobbyView) {
   const who = seat?.bot ? `Bot ${seat.seat}` : problem.seat === lobby.you ? "You" : seat?.person?.handle ?? "A player";
   return ({
     changed: "The table changed. Check the decks and mark yourself ready again.",
-    not_open: "The lobby is no longer open.", empty_seat: "Waiting for a friend to join.",
+    not_open: "The lobby is no longer open.", empty_seat: "Choose a bot or invite a friend for the open seat.",
     no_deck: "Each player needs a deck.", not_ready: "Everyone must be ready.",
     busy: who === "You" ? "Finish your open game first." : `${who} has another game open.`,
     not_allowed: `${who} can’t play right now.`, deck: who === "You" ? "Choose another deck." : `${who} needs a different deck.`,
