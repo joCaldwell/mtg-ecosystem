@@ -25,7 +25,7 @@
 //!             `leaves` (try each player leaving now: play goes on and can be saved), `chk <expectation>`
 //!
 //! Expectations (`;` separated; `<c>` may be a card id or `T0`/`T-1` for tokens):
-//!   `life <s>=<N>`, `poison|energy|experience|rad <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`, `level <c>=<N|->`, `prepared <c>=<y|n>`, `statics <c>=<index,...|->`, `kept <c>=<answer,...|->`,
+//!   `life <s>=<N>`, `poison|energy|experience|rad <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`, `level <c>=<N|->`, `prepared <c>=<y|n>`, `statics <c>[@<viewer>]=<index[+|-|?],...|->` (its condition holds, doesn't, or no answer), `kept <c>=<answer,...|->`,
 //!   `ctr <c>:<kind>=<N>`, `tap <c>=<y|n>`, `dmg <c>=<N>`, `ctrl <c>=<s>`, `inc <c>=<N>`,
 //!   `attach <c>=<t|p0|->`, `phased <c>=<y|n>`, `hand <s>=<N>`, `gy <s>=<N>`, `lib <s>=<N>`, `exile=<N>`,
 //!   `stack=<N>`, `triggers=<N>`, `reads <s>=<role:c,…|->`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `player_kw <s>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
