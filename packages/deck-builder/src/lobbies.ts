@@ -10,7 +10,7 @@ import { avatar } from "./profile-art.ts";
 import { blockedEitherWay, isAdmin, requireWritable, spendAction, type Standing } from "./safety.ts";
 import { requireOwnedServer } from "./servers.ts";
 import type { Database } from "./sqlite.ts";
-import { LOBBY_ROUTES, type LobbyPreview, type LobbyProblem, type LobbyRequests, type LobbyView } from "./together.ts";
+import { LOBBY_ROUTES, type DeckChoice, type LobbyPreview, type LobbyProblem, type LobbyView } from "./together.ts";
 
 const gone = () => new ServiceError("This table is no longer available.", 404);
 const ID = /^[a-f0-9]{32}$/, REQUEST = /^[A-Za-z0-9_-]{16,128}$/;
@@ -25,16 +25,46 @@ function text(value: unknown, shape: RegExp, problem: string): string {
   return value;
 }
 const revision = (body: Body) => whole(body.revision, "revision", 0);
-function creation(body: Body): LobbyRequests["create"] {
-  if (body.players !== 2) throw new ServiceError("Choose two players.");
-  return { server_id: text(body.server_id, ID, "Choose one of your servers"), players: body.players,
-    request_id: text(body.request_id, REQUEST, "Use a stable request ID (16–128 letters, numbers, _ or -)") };
+function playerCount(value: unknown) {
+  const players = whole(value, "players", 2);
+  if (players > 6) throw new ServiceError("Choose two to six players.");
+  return players;
+}
+
+// A real player masks the configured bot. Leaving, removal, a ban or a block
+// all uncover that same bot without a second change to the lineup.
+type Bots = Record<number, DeckChoice>;
+const lineup = (lobby: Lobby): Bots => JSON.parse(lobby.bots);
+
+function botDeck(tables: Tables, owner: number, server: string, body: Body): DeckChoice {
+  if ("precon" in body && !("deck_id" in body)) {
+    const precon = whole(body.precon, "precon", 1);
+    if (tables?.precon(precon)) return { precon };
+  } else if (!("precon" in body)) {
+    const choice = { deck_id: whole(body.deck_id, "deck", 1), revision: whole(body.deck_revision, "deck revision", 0) };
+    const deck = tables?.deck?.(owner, server, choice);
+    if (deck && deck.check.state !== "changed" && deck.check.state !== "blocked") return choice;
+  }
+  throw new ServiceError("Choose a playable deck for this bot.");
+}
+
+/** Validate only the new seats. A resize never silently changes a retained bot. */
+function addedBots(tables: Tables, owner: number, server: string, raw: unknown, first: number, players: number): Bots {
+  const bots: Bots = {};
+  if (raw === undefined) return bots;
+  if (!Array.isArray(raw) || raw.length > 5) throw new ServiceError("Choose up to five bots.");
+  for (const entry of raw) {
+    const seat = whole(entry?.seat, "seat", first);
+    if (seat >= players || bots[seat]) throw new ServiceError("Choose a different seat for each bot.");
+    bots[seat] = botDeck(tables, owner, server, entry);
+  }
+  return bots;
 }
 
 const DAY = 86_400_000, START_TTL = 120_000;
 const changed = () => new ServiceError("The table changed. Check the seats and decks again.", 409);
 type Lobby = {
-  id: string; user_id: number; server_id: string; server: string; players: number;
+  id: string; user_id: number; server_id: string; server: string; players: number; bots: string;
   state: LobbyView["state"]; revision: number; starting_revision: number | null;
   code: string | null; code_expires_at: number | null; game_id: string | null;
   used_at: number; problem: string | null;
@@ -97,12 +127,20 @@ function reserved(db: Database, users: readonly number[], except?: string) {
 function checkStart(db: Database, lobby: Lobby, revision: number): FrozenLobby | { problem: LobbyProblem } {
   if (lobby.revision !== revision) return { problem: { kind: "changed" } };
   const members = people(db, lobby.id);
-  if (members.length !== 2 || members[0]?.user_id !== lobby.user_id || members[1]?.seat !== 1 || lobby.players !== 2)
-    return { problem: { kind: "empty_seat" } };
-  if (blockedEitherWay(db, members[0].user_id, members[1].user_id)) return { problem: { kind: "not_allowed" } };
+  if (members[0]?.seat !== 0 || members[0].user_id !== lobby.user_id || members.some(m => m.seat >= lobby.players))
+    return { problem: { kind: "changed" } };
   const busy = reserved(db, members.map(p => p.user_id), lobby.id);
   const seats: FrozenLobby["seats"][number][] = [];
-  for (const { seat, user_id, handle, standing, precon, ready_for } of members) {
+  const bots = lineup(lobby);
+  for (let seat = 0; seat < lobby.players; seat++) {
+    const member = members.find(m => m.seat === seat);
+    if (!member) {
+      if (!bots[seat]) return { problem: { kind: "empty_seat", seat } };
+      seats.push({ seat, bot: true, deck: bots[seat] });
+      continue;
+    }
+    const { user_id, handle, standing, precon, ready_for } = member;
+    if (members.some(m => m.seat < seat && blockedEitherWay(db, m.user_id, user_id))) return { problem: { kind: "not_allowed" } };
     if (standing !== "active") return { problem: { kind: "not_allowed", seat } };
     if (precon === null) return { problem: { kind: "no_deck", seat } };
     if (ready_for !== revision) return { problem: { kind: "not_ready", seat } };
@@ -162,6 +200,7 @@ function view(db: Database, lobby: Lobby, actor: Actor, { tables, seen }: Channe
   const now = Date.now();
   for (const [key, until] of seen) if (until <= now) seen.delete(key);
   if (lobby.state !== "closed") seen.set(`${lobby.id}:${actor.user_id}`, now + 30_000);
+  const bots = lineup(lobby);
   const status = tables?.serverStatus(lobby.server_id) ?? "offline";
   const problems: LobbyProblem[] = lobby.problem ? [JSON.parse(lobby.problem)] : [];
   if (status !== "online") problems.push({ kind: status === "offline" ? "server_offline" : "update_required" });
@@ -172,6 +211,13 @@ function view(db: Database, lobby: Lobby, actor: Actor, { tables, seen }: Channe
     server: { name: lobby.server, online: status === "online" }, problems,
     seats: Array.from({ length: lobby.players }, (_, seat) => {
       const member = members.find(m => m.seat === seat);
+      if (!member && bots[seat]) {
+        const choice = bots[seat];
+        const checked = tables?.deck?.(lobby.user_id, lobby.server_id, choice);
+        const deck = checked?.check.state === "changed" ? null : checked?.shown ?? ("precon" in choice ? tables?.precon(choice.precon) : null) ?? null;
+        return { seat, host: false, person: null, bot: true, deck, ready: true,
+          works: !!deck && checked?.works !== false };
+      }
       const person = member ? { handle: member.handle, art: avatar(db, member.user_id), online: lobby.state !== "closed" && seen.has(`${lobby.id}:${member.user_id}`) } : null;
       const deck = member?.precon ? tables?.precon(member.precon) ?? null : null;
       return { seat, host: seat === 0, person, deck, ready: member?.ready_for === lobby.revision };
@@ -179,19 +225,22 @@ function view(db: Database, lobby: Lobby, actor: Actor, { tables, seen }: Channe
   };
 }
 
-function create(db: Database, actor: Actor, body: Body, now: number) {
+function create(db: Database, actor: Actor, body: Body, now: number, tables: Tables) {
   if (!isAdmin(db, actor)) throw gone();
-  const { server_id, players, request_id } = creation(body);
+  const server_id = text(body.server_id, ID, "Choose one of your servers");
+  const request_id = text(body.request_id, REQUEST, "Use a stable request ID (16–128 letters, numbers, _ or -)");
+  const players = playerCount(body.players);
   const prior = db.prepare(`${SELECT} WHERE l.user_id=? AND l.request_id=?`).get(actor.user_id, request_id) as Lobby | undefined;
   if (prior) {
     if (prior.server_id !== server_id) throw changed();
     return prior;
   }
   requireOwnedServer(db, actor, server_id);
+  const bots = addedBots(tables, actor.user_id, server_id, body.bots, 1, players);
   spendAction(db, actor, "link", now);
   const id = randomBytes(16).toString("hex");
-  db.prepare(`INSERT INTO game_lobbies (id,user_id,server_id,players,request_id,used_at,code,code_expires_at)
-    VALUES (?,?,?,?,?,?,?,?)`).run(id, actor.user_id, server_id, players, request_id, now, newLinkCode(), now + DAY);
+  db.prepare(`INSERT INTO game_lobbies (id,user_id,server_id,players,request_id,used_at,code,code_expires_at,bots)
+    VALUES (?,?,?,?,?,?,?,?,?)`).run(id, actor.user_id, server_id, players, request_id, now, newLinkCode(), now + DAY, JSON.stringify(bots));
   db.prepare("INSERT INTO lobby_seats(lobby_id,seat,user_id) VALUES (?,0,?)").run(id, actor.user_id);
   return find(db, id)!;
 }
@@ -214,16 +263,20 @@ function preview(db: Database, actor: Actor | null, code: string, now: number, c
   const host = members[0];
   if (!host || host.seat !== 0) throw gone();
   const art = host.precon ? channel.tables?.precon(host.precon)?.art[0] : null;
+  const bots = Object.keys(lineup(row)).filter(seat => !members.some(m => m.seat === Number(seat))).length;
   return { host: { handle: host.handle, art: art ?? avatar(db, row.user_id) },
-    players: row.players, taken: members.length, state: expired ? "expired" : members.length === row.players ? "full" : "open" };
+    players: row.players, bots, taken: members.length, state: expired ? "expired" : members.length === row.players ? "full" : "open" };
 }
 
 function join(db: Database, actor: Actor, body: Body, now: number, channel: Channel) {
   const { row, members, expired } = invite(db, actor, body.code, now, channel);
-  if (expired || row.players !== 2 || members[0]?.seat !== 0) throw gone();
+  if (expired || members[0]?.seat !== 0) throw gone();
   if (members.some(m => m.user_id === actor.user_id)) return row;
   if (members.length >= row.players) throw new ServiceError("The table is full.", 409);
-  db.prepare("INSERT INTO lobby_seats(lobby_id, seat, user_id) VALUES (?,1,?)").run(row.id, actor.user_id);
+  const bots = lineup(row);
+  const free = Array.from({ length: row.players }, (_, i) => i).filter(i => !members.some(m => m.seat === i));
+  const seat = free.find(i => !bots[i]) ?? free.at(-1)!;
+  db.prepare("INSERT INTO lobby_seats(lobby_id, seat, user_id) VALUES (?,?,?)").run(row.id, seat, actor.user_id);
   db.prepare("UPDATE game_lobbies SET used_at=?, problem=NULL WHERE id=?").run(now, row.id);
   tell(db, row.id, channel.notify);
   return find(db, row.id)!;
@@ -239,12 +292,30 @@ function update(db: Database, actor: Actor, lobby: Lobby, action: Action, body: 
   if (action === "close" || action === "leave" && lobby.user_id === actor.user_id) {
     close(db, id);
   } else if (action === "remove" || action === "leave") {
-    if (action === "remove" && body.seat !== 1) throw new ServiceError("Choose the guest seat.");
-    const guest = people(db, id).find(m => m.seat === 1);
-    if (!guest || action === "leave" && guest.user_id !== actor.user_id) throw changed();
+    const guest = people(db, id).find(m => m.seat > 0 && (action === "leave" ? m.user_id === actor.user_id : m.seat === body.seat));
+    if (!guest) throw changed();
     departed = guest.user_id;
     if (action === "remove") db.prepare("INSERT INTO lobby_removed(lobby_id,user_id) VALUES(?,?)").run(id, departed);
     db.prepare("DELETE FROM lobby_seats WHERE lobby_id=? AND user_id=?").run(id, departed);
+  } else if (action === "bot") {
+    const seat = whole(body.seat, "seat", 1);
+    if (seat >= lobby.players || people(db, id).some(p => p.seat === seat)) throw changed();
+    const bots = lineup(lobby);
+    if (body.precon === null) delete bots[seat];
+    else bots[seat] = botDeck(channel.tables, actor.user_id, lobby.server_id, body);
+    db.prepare("UPDATE game_lobbies SET bots=? WHERE id=?").run(JSON.stringify(bots), id);
+  } else if (action === "size") {
+    const players = playerCount(body.players), members = people(db, id);
+    if (players < members.length) throw new ServiceError("Choose enough seats for everyone at the table.");
+    const bots = { ...lineup(lobby), ...addedBots(channel.tables, actor.user_id, lobby.server_id, body.bots, lobby.players, players) };
+    for (let seat = players; seat < lobby.players; seat++) delete bots[seat];
+    for (const guest of members.filter(m => m.seat >= players)) {
+      let target = players - 1;
+      while (members.some(m => m.seat === target)) target--;
+      db.prepare("UPDATE lobby_seats SET seat=? WHERE lobby_id=? AND user_id=?").run(target, id, guest.user_id);
+      guest.seat = target;
+    }
+    db.prepare("UPDATE game_lobbies SET players=?,bots=? WHERE id=?").run(players, JSON.stringify(bots), id);
   } else if (action === "deck") {
     const precon = whole(body.precon, "precon", 1);
     if (!channel.tables?.precon(precon)) throw new ServiceError("Choose a preconstructed deck.");
@@ -255,7 +326,7 @@ function update(db: Database, actor: Actor, lobby: Lobby, action: Action, body: 
     const result = db.prepare(`UPDATE lobby_seats SET ready_for=? WHERE lobby_id=? AND user_id=? AND precon IS NOT NULL`)
       .run(ready ? lobby.revision : null, id, actor.user_id);
     if (!result.changes) throw new ServiceError("Choose a deck before marking yourself ready.");
-  } else {
+  } else if (action === "link") {
     spendAction(db, actor, "link", now);
     db.prepare("UPDATE game_lobbies SET code=?, code_expires_at=? WHERE id=?").run(newLinkCode(), now + DAY, id);
   }
@@ -273,7 +344,7 @@ export function handleLobby(db: Database, name: keyof typeof LOBBY_ROUTES, actor
     requireUi(actor, "play with friends");
     if (name !== "read" && name !== "leave") requireWritable(db, actor);
     if (name === "join") return { lobby: view(db, join(db, actor, body, now, channel), actor, channel) };
-    if (name === "create") return { lobby: view(db, recover(db, create(db, actor, body, now), now, channel.notify), actor, channel) };
+    if (name === "create") return { lobby: view(db, recover(db, create(db, actor, body, now, channel.tables), now, channel.notify), actor, channel) };
     const who = caller(db, actor, id!);
     if (!who || !LOBBY_ROUTES[name].callers.includes(who)) throw gone();
     const row = find(db, id!);
