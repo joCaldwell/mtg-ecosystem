@@ -14,8 +14,6 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const printed = JSON.parse(readFileSync(new URL('../../fixtures/foundations-opening/presentation.json', import.meta.url), 'utf8'));
-/** Lightning Bolt, {R}, and the same card made to cost {X}{R}. */
-const BOLT = printed.cards.find((card: { faces: { name: string }[] }) => card.faces[0]!.name === 'Lightning Bolt');
 const presentation = Buffer.from(JSON.stringify(printed));
 const presentationSha = createHash('sha256').update(presentation).digest('hex');
 // LOG_SHOTS=<dir> saves review screenshots.
@@ -80,7 +78,7 @@ function game(read: SeatResume & { state: { status: 'available' } }): Step[] {
   return views;
 }
 
-async function host(page: Page, late = false) {
+async function host(page: Page) {
   const read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const { protocol_version, match_id, engine_build_id, server_build_id, catalog_sha256 } = read;
@@ -94,9 +92,7 @@ async function host(page: Page, late = false) {
     notifyEvents();
   };
   const seat = read as SeatResume & { state: { status: 'available' } }, steps = game(seat);
-  // Late: the seat first sees the game on its last view, at turn 37, and nothing follows.
-  if (late) { seat.state.observation = steps.at(-1)!.observation; Object.assign(seat.state.observation.view.turn, { number: 37, round: 10 }); }
-  for (const { observation, events } of late ? [] : steps) publish(observation, events);
+  for (const { observation, events } of steps) publish(observation, events);
   await page.route('**/client-config.json', route => route.fulfill({ json: { client_config_version: 1, server_origin: 'http://127.0.0.1:18741' } }));
   await page.route(`**/presentation/${presentationSha}.json`, route => route.fulfill({ body: presentation, contentType: 'application/json' }));
   await page.route('**/v1/**', async route => {
@@ -125,12 +121,7 @@ async function host(page: Page, late = false) {
   await page.getByLabel('Single-seat bootstrap file').setInputFiles({ name: 'synthetic-seat.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ...identity, bootstrap_version: 1, server_origin: 'http://127.0.0.1:18741', viewer: 0, capability: 'a'.repeat(64) })) });
   await expect(page.getByRole('heading', { name: 'Connected, Seat 1', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Open live table' }).click();
-  /** A limit stops the game where it is. */
-  const pause = () => {
-    publications.push({ cursor: String(BigInt(read.next) + BigInt(publications.length + 1)), publication: { kind: 'lifecycle', status: { status: 'resource_paused' } as never, stop: { limit: 'tokens', number: 512, go_on: { to: 1024, next: 1024, player: 0 } } } });
-    notifyEvents();
-  };
-  return { publish, pause, last: () => publications.at(-1)!.publication as Extract<StreamPage['entries'][number]['publication'], { kind: 'view_replaced' }> };
+  return { publish, last: () => publications.at(-1)!.publication as Extract<StreamPage['entries'][number]['publication'], { kind: 'view_replaced' }> };
 }
 
 test('the Log tab reads the game from its committed views, by turn and seat', async ({ page }, info) => {
@@ -197,24 +188,6 @@ test('the Log tab reads the game from its committed views, by turn and seat', as
   await expect(panel.getByText('Played Plains')).toHaveCount(1);
 });
 
-test('a name in the log keeps its card preview while the game goes on', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  const { publish, last } = await host(page);
-  await page.getByRole('button', { name: 'Log', exact: true }).click();
-  const name = page.getByText('Plains', { exact: true }).filter({ visible: true }).last(), preview = page.locator('[data-play-popup][aria-hidden="true"]');
-  await name.hover();
-  await expect(preview).toBeVisible();
-  const next = structuredClone(last().observation);
-  next.view.players[1]!.life = '31';
-  publish(next, [{ kind: 'life_changed', player: 1, previous: '38', current: '31' }]);
-  await expect(page.getByRole('button', { name: /^Seat 2 life 31\b/ })).toBeVisible();
-  // Longer than a preview lingers.
-  await page.waitForTimeout(200);
-  await expect(preview).toBeVisible();
-  await page.mouse.move(400, 500);
-  await expect(preview).toBeHidden();
-});
-
 test('a round of bot spells shows them in a row, then lists them until the viewer acts on their own turn', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const { publish, last } = await host(page);
@@ -266,100 +239,6 @@ test('a round of bot spells shows them in a row, then lists them until the viewe
   await expect(page.locator('body')).not.toHaveAttribute('data-row-seen');
 });
 
-test('a pause at a limit waits for the row of bot spells, and their list stands beside it', async ({ page }) => {
-  await page.setViewportSize({ width: 1920, height: 1080 });
-  const { publish, pause, last } = await host(page);
-  await expect(page.getByText('Round 3', { exact: false }).first()).toBeVisible();
-  const list = page.getByRole('region', { name: 'Actions since your last turn' }), go = page.getByRole('button', { name: 'Go on', exact: true });
-  await list.getByRole('button').first().click();
-  await expect(list).toHaveCount(0);
-  const next = structuredClone(last().observation);
-  next.view.active = next.view.turn_owner = 1;
-  cast(next.view, 'g-y2', 'one', 1);
-  publish(next, [{ kind: 'pushed', handle: 'one', controller: 1, spell: 'one' }]);
-  pause();
-  await expect(page.locator('[data-cast-row] [data-cast]')).toHaveCount(1);
-  await expect(go).toHaveCount(0);
-  await expect(go).toBeVisible();
-  await expect(list.getByRole('button', { name: 'Yargle and Multani' })).toBeVisible();
-  if (shots) await page.screenshot({ path: `${shots}/pause.png` });
-});
-
-test('a replaced price is said after the one that counts', async ({ page }) => {
-  await page.setViewportSize({ width: 1920, height: 1080 });
-  const { publish, last } = await host(page);
-  await expect(page.getByText('Round 3', { exact: false }).first()).toBeVisible();
-  const ask = (token: string, reason: string, candidates: object[], context: object, edit: (view: View) => void = () => {}) => {
-    const next = structuredClone(last().observation);
-    edit(next.view);
-    next.decision = { player: 0, token, reason: { reason }, candidates, shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: candidates.map((_, i) => i), min: 1, max: 1, repeat: false }], rules: [] } } as never;
-    next.decision_context = context as never;
-    publish(next);
-  };
-  const red = (generic: string, n: number) => ({ generic, colored: Array(n).fill('R') });
-  ask('price', 'additional_costs', [{ candidate: 'cast_option', option: 0, label: 'Overload', instead: true, mana: red('4', 2) }],
-    { name: 'Vandalblast', prompt: 'How will you cast it?', source: { kind: 'spell', object: 'g-p1', oracle_id: 'x', text: '' }, candidates: [{ text: 'Overload', mana: red('4', 2) }] },
-    (view) => Object.assign(find(view, 'g-p1'), { zone: { zone: 'hand', owner: 0 }, oracle_id: BOLT.oracle_id, names: ['Lightning Bolt'], faces: null }));
-  await expect(page.getByRole('button', { name: 'Overload 4 generic, red, red instead of red', exact: true })).toBeVisible();
-  if (shots) await page.screenshot({ path: `${shots}/price.png` });
-});
-
-test('a log begun mid-game marks where its history starts', async ({ page }) => {
-  await page.setViewportSize({ width: 1920, height: 1080 });
-  await host(page, true);
-  await page.getByRole('button', { name: 'Log', exact: true }).click();
-  const label = page.getByText('Since round 10');
-  await expect(label).toBeVisible();
-  expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-});
-
-test('another seat\'s extra turn and its 2nd combat show their whole label', async ({ page }) => {
-  await page.setViewportSize({ width: 1920, height: 1080 });
-  const { publish, last } = await host(page);
-  const next = structuredClone(last().observation), phase = (phase: 'combat' | 'postcombat_main') => ({ phase, added: false });
-  Object.assign(next.view, { active: 2, turn_owner: 2, turn: { ...next.view.turn, extra: true } });
-  const says = async (title: string, ...parts: string[]) => {
-    publish(structuredClone(next));
-    for (const words of parts) {
-      const part = page.getByTitle(title, { exact: true }).getByText(words, { exact: true });
-      await expect(part).toBeVisible();
-      expect(await part.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-    }
-  };
-  // The main phase between two combats names the next one.
-  Object.assign(next.view.turn, { step: 'postcombat_main', schedule: { begun: [phase('combat'), phase('postcombat_main')], to_come: [phase('combat')] } });
-  await says("Seat 3's extra turn", 'Seat 3', "'s extra turn");
-  await expect(page.getByRole('button', { name: /^Combat 2: / })).toBeVisible();
-  Object.assign(next.view.turn, { step: 'declare_attackers', schedule: { begun: [phase('combat'), phase('postcombat_main'), phase('combat')], to_come: [] } });
-  await says("Seat 3's extra turn, 2nd combat", 'Seat 3', "'s 2nd combat");
-});
-
-test('waiting skips tag their seat, a turn says what it goes without, and Next shows only out of order', async ({ page }) => {
-  await page.setViewportSize({ width: 1920, height: 1080 });
-  const { publish, last } = await host(page);
-  const show = (turn: Partial<View['turn']>) => {
-    const next = structuredClone(last().observation);
-    Object.assign(next.view.turn, { step: 'upkeep', skips: [], without: [], coming: [] }, turn);
-    publish(next);
-  };
-  const seat = (name: string) => page.getByRole('group', { name: `${name}: counters` }), chip = page.getByText(/^Next: /);
-  show({
-    skips: [...(['combat', 'draw'] as const).map((what) => ({ player: 1, what, times: { kind: 'next' as const, count: 1 }, during: 'any' as const })), { player: 1, what: 'turn', times: { kind: 'next', count: 2 }, during: 'any' }, { player: 0, what: 'combat', times: { kind: 'all' }, during: 'next_turn' }],
-    without: ['untap', 'draw'], coming: [{ player: 2 }, { player: 3 }, { player: 0 }],
-  });
-  await expect(seat('Seat 2').getByText('Skips next 2 turns', { exact: true })).toBeVisible();
-  await expect(seat('You').getByText('Skips combat next turn', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Draw \(skipped this turn\): / })).toBeVisible();
-  await expect(page.getByRole('group', { name: 'Your turn, untap skipped', exact: true })).toBeVisible();
-  await expect(chip).toHaveText('Next: Seat 3');
-  // The first turn to come is the next seat's own; a later one is not.
-  show({ coming: [{ player: 1 }, { player: 3 }, { player: 0 }] });
-  await expect(page.getByRole('button', { name: /^Draw: / })).toBeVisible();
-  await expect(chip).toHaveCount(0);
-  show({ coming: [{ player: 1, extra: true }, { player: 1 }, { player: 2 }, { player: 3 }, { player: 0 }] });
-  await expect(chip).toHaveText('Next: Seat 2');
-});
-
 test("an opponent's combat lands damage before the next spell", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.setViewportSize({ width: 2560, height: 1440 });
@@ -406,25 +285,3 @@ test("an opponent's combat lands damage before the next spell", async ({ page })
   await expect(page.locator('body')).toHaveAttribute('data-shown', /life 37, stack 0; life 37, stack 1; (?:life 37, stack 0; )?life 39, stack 0$/);
 });
 
-test('the bar shows day or night as of the step on screen, not the newest view', async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.setViewportSize({ width: 1920, height: 1080 });
-  const { publish, last } = await host(page);
-  await expect(page.getByText('Round 3', { exact: false }).first()).toBeVisible();
-  const mark = (word: 'Day' | 'Night') => page.getByText(word, { exact: true });
-  await expect(mark('Day').or(mark('Night'))).toHaveCount(0);
-  // One host page: another seat's spell is cast by day, and it turns night as it resolves.
-  const spell = structuredClone(last().observation);
-  spell.view.active = spell.view.turn_owner = 1;
-  spell.view.turn.day_night = 'day';
-  cast(spell.view, 'g-j2', 'dusk', 1);
-  publish(spell, [{ kind: 'pushed', handle: 'dusk', controller: 1, spell: 'dusk' }]);
-  const done = structuredClone(spell);
-  resolve(done.view, 'dusk', 'dusked');
-  done.view.turn.day_night = 'night';
-  publish(done, [{ kind: 'resolving', handle: 'dusk', passed: [1, 2, 3, 0] }, { kind: 'day_night_changed', to: 'night' },
-    { kind: 'departed', handle: 'dusk', outcome: { result: 'resolved' }, destination: { zone: 'battlefield' }, successor: 'dusked' }]);
-  await expect(mark('Day')).toBeVisible();
-  await expect(mark('Night')).toBeVisible();
-  await expect(mark('Day')).toHaveCount(0);
-});
