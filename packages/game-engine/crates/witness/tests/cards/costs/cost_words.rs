@@ -247,7 +247,7 @@ fn changed_prices() {
                 record!("22a33139-a730-4792-9dd5-2c0f99f96855"),
             ],
             "any; 0B Lion's Eye Diamond; 0H Vitu-Ghazi Inspector; 0H Forest; 0B Forest*2",
-            "cast 1; pay 3,4; settle_stack",
+            "cast 1; req; chk reason=Mana; pay 3,4; settle_stack",
             "zone 1=B; hand 0=1",
         ),
         (
@@ -282,6 +282,7 @@ fn evidence_leaves_escape_payable() {
     spell
         .cast_options
         .extend(lower(record!("0a7d6489-b239-4ce8-aea3-7b5d0e436f70")).cast_options);
+    spell.capabilities = spell.requirements();
     let yard = Zone::Graveyard { owner: PlayerId(0) };
     let mut g = board_defs([
         spell,
@@ -296,6 +297,6 @@ fn evidence_leaves_escape_payable() {
     .start();
     exec(
         &mut g,
-        "cast 0; add_cost 0; pay 4; chk offer_slot 0=1..1; pickc 1; pickc 2,3; chk zone 3=E",
+        "cast 0; add_cost 0; pay 4; chk offer_slot 0=1..1; pickc 1; pickc 2,3; req; chk zone 3=E; chk zone 1=E",
     );
 }

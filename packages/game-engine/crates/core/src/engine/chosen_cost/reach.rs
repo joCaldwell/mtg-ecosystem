@@ -65,6 +65,11 @@ pub(super) fn with_objects_to_come(
             continue;
         }
         for (slot, ability) in txn.current_mana_abilities(object.id)? {
+            // CR 602.5: an ability with its own timing cannot be used here,
+            // even when reading the hand would otherwise be necessary.
+            if ability.timing.is_some() {
+                continue;
+            }
             let of_hand = |own: &Things| own.takes_hand_cards() && brings(own.act);
             if !hand && holds_more && ability.cost().terms.all_things().any(of_hand) {
                 return Ok(None);
@@ -91,12 +96,7 @@ pub(super) fn with_objects_to_come(
                     _ => {}
                 }
             }
-            // CR 602.5: one with a timing of its own waits for the payment
-            // to end.
-            if taken.is_empty()
-                || ability.timing.is_some()
-                || (txn.validate_new_mana_costs(player, object.id, slot)).is_err()
-            {
+            if taken.is_empty() || (txn.validate_new_mana_costs(player, object.id, slot)).is_err() {
                 continue;
             }
             for (mut most, from) in taken {

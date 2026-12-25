@@ -183,37 +183,15 @@ impl SpellPayer {
             }
         }
         beside.retain(|(_, count)| *count > 0);
-        // By Hall's theorem, as in `coverable`: no set of the other costs may
-        // be left fewer objects than it needs.
-        let mut shared = vec![];
-        for set in 1_u32..1 << beside.len() {
-            let members = (0..)
-                .zip(&beside)
-                .filter(|(index, _)| set & (1 << index) != 0);
-            let mut needs = 0;
-            let mut takes = BTreeSet::new();
-            for (_, (eligible, count)) in members {
-                needs += count;
-                takes.extend(eligible.iter().copied());
-            }
-            let Some(spare) = takes.len().checked_sub(needs) else {
-                return Ok(None);
-            };
-            if spare == 0 {
-                own.retain(|id| !takes.contains(id));
-            } else {
-                shared.push((takes, spare));
-            }
-        }
-        let rules = (shared.iter())
-            .filter(|(takes, spare)| own.iter().filter(|id| takes.contains(id)).count() > *spare)
-            .map(|(takes, spare)| JointRule::WeightAtLeast {
-                weights: (own.iter())
-                    .map(|id| Quantity::from(-i64::from(takes.contains(id))))
-                    .collect(),
-                min: Quantity::from(-(*spare as i64)),
-            })
-            .collect();
+        let Some(limits) = reservations(&beside).collect::<Option<Vec<_>>>() else {
+            return Ok(None);
+        };
+        own.retain(|id| {
+            !limits
+                .iter()
+                .any(|(pool, spare)| *spare == 0 && pool.contains(id))
+        });
+        let rules = reservation_rules(&own, &limits);
         Ok((!own.is_empty()).then_some((own, rules)))
     }
 
@@ -277,10 +255,6 @@ impl SpellPayer {
         let Some(own) = pool(cost)? else {
             return Ok(None);
         };
-        if let Some(total) = cost.total() {
-            let reached = !total_choices(txn, &own, total, None)?.is_empty();
-            return Ok(Some(u32::from(reached)));
-        }
         let most = own.len() / least;
         let mut groups = vec![];
         for rival in beside.iter().filter(|c| judged(c) && rivals(cost, c)) {
@@ -288,6 +262,10 @@ impl SpellPayer {
                 return Ok(None);
             };
             groups.push((objects, rival.least_count()));
+        }
+        if let Some(total) = cost.total() {
+            let reached = choose::total_offer(txn, &own, total, None, &groups)?.is_some();
+            return Ok(Some(u32::from(reached)));
         }
         let payments = if groups.is_empty() {
             most
@@ -330,4 +308,41 @@ pub(in crate::engine) fn apart(
         let groups = costs[first..].iter().filter(rival);
         coverable(&groups.map(|(_, group)| group.clone()).collect::<Vec<_>>())
     }))
+}
+
+/// CR 601.2h: by Hall's theorem each union of rival pools must retain
+/// enough objects to pay every cost in that subset.
+pub(super) fn reservations(
+    beside: &[(Vec<ObjectId>, usize)],
+) -> impl Iterator<Item = Option<(BTreeSet<ObjectId>, usize)>> {
+    debug_assert!(beside.len() < u8::BITS as usize);
+    (1_u32..1 << beside.len()).map(|set| {
+        let members = (0..)
+            .zip(beside)
+            .filter(|(index, _)| set & (1 << index) != 0);
+        let mut needs = 0;
+        let mut takes = BTreeSet::new();
+        for (_, (eligible, count)) in members {
+            needs += count;
+            takes.extend(eligible.iter().copied());
+        }
+        let spare = takes.len().checked_sub(needs)?;
+        Some((takes, spare))
+    })
+}
+
+/// Limit picks from shared pools to the surplus over rival costs.
+pub(super) fn reservation_rules(
+    own: &[ObjectId],
+    shared: &[(BTreeSet<ObjectId>, usize)],
+) -> Vec<JointRule> {
+    (shared.iter())
+        .filter(|(takes, spare)| own.iter().filter(|id| takes.contains(id)).count() > *spare)
+        .map(|(takes, spare)| JointRule::WeightAtLeast {
+            weights: (own.iter())
+                .map(|id| Quantity::from(-i64::from(takes.contains(id))))
+                .collect(),
+            min: Quantity::from(-(*spare as i64)),
+        })
+        .collect()
 }
