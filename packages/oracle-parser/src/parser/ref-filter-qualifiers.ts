@@ -3,7 +3,7 @@
 import type { Amount, Comparison, ObjectFilter, ObjectRef, PlayerRef, PropertyConstraint, ZoneRef } from "../ast.ts";
 import { wordNumber } from "../vocab.ts";
 import { Cursor } from "./cursor.ts";
-import { parseCharacteristicRelationQualifier } from "./characteristic-relations.ts";
+import { parseComparedQualifier } from "./compared.ts";
 import { parseBaseStatQualifier } from "./base-stats.ts";
 import { parseHappenedObjectQualifier } from "./happened.ts";
 import { CONDITION_GRAMMAR } from "./ref-conditions.ts";
@@ -14,7 +14,6 @@ import { parseKeywordName, parseLandwalkName } from "./keywords.ts";
 import { parseNegatedPredicate } from "./negated-predicates.ts";
 import { parseChosenNameQualifier, parseThatChoiceQualifier, parseValueOfChoiceQualifier } from "./choices.ts";
 import { parseColorSetPredicate } from "./color-predicates.ts";
-import { parseComparativeAttribute, parseSameController } from "./implicit-comparisons.ts";
 import { parseZoneChangeRelation } from "./zone-history.ts";
 import { parseCostTapperQualifier } from "./cost-tappers.ts";
 import { parseParityQualifier } from "./parity.ts";
@@ -50,8 +49,8 @@ function parseHasAttachedQualifier(c: Cursor): ObjectFilter | null {
 }
 
 function parseHistoryAndPredicateQualifier(c: Cursor, head: ObjectFilter): ObjectFilter | null {
-    const characteristicRelation = parseCharacteristicRelationQualifier(c, { parseObjectRef });
-    if (characteristicRelation) return characteristicRelation;
+    const compared = parseComparedQualifier(c, { parseObjectRef });
+    if (compared) return compared;
     const happened = parseHappenedObjectQualifier(c, head, CONDITION_GRAMMAR);
     if (happened) return happened;
     const controllerMatches = head.controllerMatches || head.control || head.controlledBy ? null
@@ -359,10 +358,6 @@ function parseStatAndRelationQualifier(c: Cursor, head: ObjectFilter): ObjectFil
     // CR 716.1: an Adventurer card has an Adventure (a second set of
     // characteristics); "has an Adventure" tests for that.
     if (c.words("that", "has", "an", "adventure") || c.words("that", "have", "an", "adventure") || c.words("with", "an", "adventure")) return { adventure: true };
-    const comparative = parseComparativeAttribute(c, { parseObjectRef });
-    if (comparative) return comparative;
-    const sameController = parseSameController(c);
-    if (sameController) return sameController;
     const tied = parseTiedExtremum(c, head);
     if (tied) return tied;
     const property = parsePropertyConstraint(c);

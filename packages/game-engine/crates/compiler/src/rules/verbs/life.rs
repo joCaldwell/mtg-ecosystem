@@ -67,7 +67,7 @@ pub(super) fn lower_exchange(
     name: &str,
     exchange: &ast::EffectExchangeValues,
 ) -> Result<Instruction, Failure> {
-    use ast::ConditionStrictAttributeExtremumAttribute as Attribute;
+    use ast::ExchangeValueVariant1Value as Attribute;
     let ast::EffectExchangeValues {
         optional: None,
         decided_by: None,

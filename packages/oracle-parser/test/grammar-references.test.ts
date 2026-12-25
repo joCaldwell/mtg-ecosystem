@@ -62,11 +62,16 @@ test("object/player references, filters, branches, negated predicates, stat and 
     ["Creatures and nonbasic lands your opponents control enter tapped.", a => assert.match(JSON.stringify(a), /"control":"opponent","anyOf"/)],
     ["Green creatures and white creatures can't block.", a => assert.match(JSON.stringify(a), /"ref":"each","filter":{"anyOf":/)],
     ["Destroy all Auras and Equipment attached to target creature.", a => assert.match(JSON.stringify(a), /"allOf":\[{"anyOf":\[{"subtypes":\["Aura"\]},{"subtypes":\["Equipment"\]}\]}\],"attachedTo"/)],
+    ["Whenever a creature you control enters, if it has greater power than each other creature you control, draw a card.", a => assert.match(JSON.stringify(a), /"is":{"compared":"extremum","attribute":"power","extremum":"maximum","among":{"types":\["creature"\],"control":"you"}}/), "Enchantment"],
+    ["Whenever you attack, if you control eight or more artifacts with the same name as one another, draw a card.", a => assert.match(JSON.stringify(a), /"groupConstraints":\[{"compared":"shares","characteristic":"name","with":{"operand":"each-other"}}\]/), "Enchantment"],
+    ["Destroy target nonland permanent if another permanent with the same name is on the battlefield.", a => assert.match(JSON.stringify(a), /"compared":\[{"compared":"shares","characteristic":"name","with":{"operand":"unstated"}}\]/), "Instant"],
     ["Destroy target Elf or Goblin creature.", a => assert.match(JSON.stringify(a), /"anyOf":\[{"subtypes":\["Elf"\]},{"subtypes":\["Goblin"\]}\]}\],"types":\["creature"\]/)],
   ]);
   runRejects([
     ["Destroy target artifact or enchantment creature."],
     ["Destroy target Elf or artifact creature."],
+    ["Whenever a creature you control enters, if it has greater power than another creature you control, draw a card.", "Enchantment"],
+    ["Destroy target creature with greater power and toughness.", "Instant"],
     ["Attacking Ninjas and Rogues you control get +1/+1.", "Enchantment"],
     ["White creatures and nonbasic lands your opponents control enter tapped.", "Enchantment"],
     ["Destroy all white creatures and black creatures you control."],

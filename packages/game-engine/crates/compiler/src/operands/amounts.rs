@@ -256,7 +256,7 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
             stat: attribute_stat(sum.attribute),
         },
         A::AttributeExtremum(extremum) => {
-            if extremum.extremum != ast::ConditionStrictAttributeExtremumExtremum::Maximum {
+            if extremum.extremum != ast::ComparedExtremumExtremum::Maximum {
                 return Err(operand("amount", "attribute_extremum:minimum"));
             }
             let set = counted(at.count(&extremum.among)?)?;
@@ -349,7 +349,7 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
         },
         // CR 102.2-102.3, 608.2h: one player's total, the highest in a group.
         A::LifeTotalExtremum(highest)
-            if highest.extremum == ast::ConditionStrictAttributeExtremumExtremum::Maximum =>
+            if highest.extremum == ast::ComparedExtremumExtremum::Maximum =>
         {
             let over = kir::Domain::players(players::player(&highest.among, at)?);
             let var = at.member();
@@ -432,8 +432,8 @@ pub(crate) fn measured_attribute(amount: &ast::Amount) -> Option<(&ast::ObjectRe
 }
 
 /// CR 202.3, 208.1: the number a printed attribute names.
-pub(crate) fn attribute_stat(attribute: ast::ObjectFilterImplicitComparisonAttribute) -> kir::Stat {
-    use ast::ObjectFilterImplicitComparisonAttribute as Attribute;
+pub(crate) fn attribute_stat(attribute: ast::ComparedRanksAttribute) -> kir::Stat {
+    use ast::ComparedRanksAttribute as Attribute;
     match attribute {
         Attribute::Power => kir::Stat::Power,
         Attribute::Toughness => kir::Stat::Toughness,

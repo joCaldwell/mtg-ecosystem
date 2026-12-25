@@ -135,15 +135,15 @@ pub(crate) fn source_blocker_power(
 /// text names none ("creatures with greater power"). The comparison is its
 /// complement, so the creatures left keep equality and sign (CR 107.1b).
 fn strict_power(filter: &ast::ObjectFilter) -> Option<(Cmp, Option<&ast::ObjectRef>)> {
-    use ast::ObjectFilterImplicitComparisonAttribute as Attribute;
-    use ast::ObjectFilterImplicitComparisonOp as Op;
+    use ast::ComparedRanksAttribute as Attribute;
+    use ast::ComparedRanksOp as Op;
     use ast::PropertyConstraintProperty::Power;
     if filter.types.as_deref() != Some(&["creature".to_owned()])
         || present_fields(filter).len() != 2
     {
         return None;
     }
-    if let Some(implicit) = filter.implicit_comparison.as_deref() {
+    if let Some([ast::Compared::Ranks(implicit)]) = filter.compared.as_deref() {
         let cmp = match (implicit.attribute, implicit.op) {
             (Attribute::Power, Op::Lt) => Cmp::AtLeast,
             (Attribute::Power, Op::Gt) => Cmp::AtMost,

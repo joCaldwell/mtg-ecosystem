@@ -23,7 +23,7 @@ pub(super) fn greatest_term(
     kir::Extremum,
     &ast::ObjectFilter,
 )> {
-    use ast::ObjectFilterImplicitComparisonAttribute as Stat;
+    use ast::ComparedRanksAttribute as Stat;
     use ast::PropertyConstraintProperty as Property;
     let [property] = filter.properties.as_deref()? else {
         return None;
@@ -38,8 +38,8 @@ pub(super) fn greatest_term(
         _ => return None,
     };
     let end = match extremum.extremum {
-        ast::ConditionStrictAttributeExtremumExtremum::Maximum => kir::Extremum::Greatest,
-        ast::ConditionStrictAttributeExtremumExtremum::Minimum => kir::Extremum::Least,
+        ast::ComparedExtremumExtremum::Maximum => kir::Extremum::Greatest,
+        ast::ComparedExtremumExtremum::Minimum => kir::Extremum::Least,
     };
     (property.comparison.op == ast::ComparisonOp::Eq).then_some((
         property,

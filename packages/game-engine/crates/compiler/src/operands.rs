@@ -30,7 +30,7 @@ pub(crate) use amounts::{
     lower_counter_amount, lower_number, matching, measured_attribute, object_counter_kind,
     per_count, printed_x, signed_fixed,
 };
-use compare::implied_comparison;
+use compare::comparison;
 pub(crate) use compare::{bound, characteristic, held_keyword, lower_counter_comparison};
 pub(crate) use defenders::{attacked_planeswalker, attacked_player};
 use describe::{Taken, aims, everywhere, one_of, terms};

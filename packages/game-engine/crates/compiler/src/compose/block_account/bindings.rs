@@ -266,7 +266,7 @@ impl Walker<'_> {
         if field == Some("condition") {
             match self.paths.condition(path) {
                 Some(ast::Condition::Pays(pays)) => self.names_payer(path, &pays.who),
-                Some(ast::Condition::Variant21(_)) => {
+                Some(ast::Condition::Variant20(_)) => {
                     return Err(no("payer:condition"));
                 }
                 _ => {}

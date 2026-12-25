@@ -5,7 +5,7 @@
 import type { Amount, DamageTarget, Effect, ObjectFilter, ObjectRef } from "../ast.ts";
 import { wordNumber } from "../vocab.ts";
 import type { Cursor } from "./cursor.ts";
-import { validSelectionCount } from "./selection-constraints.ts";
+import { validSelectionCount } from "./compared.ts";
 import { targetSelectionProvenance } from "./refs.ts";
 
 /** Does this reference denote a group that a distributive "each" can range

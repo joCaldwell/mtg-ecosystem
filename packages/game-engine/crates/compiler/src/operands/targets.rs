@@ -97,28 +97,28 @@ pub(crate) fn target_together(
 /// CR 601.2c, 608.2d: what several objects picked at once have in common.
 /// `number` reads the most their total may be.
 pub(crate) fn together(
-    constraints: Option<&[ast::GroupConstraint]>,
+    constraints: Option<&[ast::Compared]>,
     number: &mut dyn FnMut(&ast::Amount) -> Result<Amount, Failure>,
 ) -> Result<Option<Together>, Failure> {
-    use ast::GroupConstraintPairwiseDifferentProperty as Property;
-    use ast::ObjectFilterImplicitComparisonAttribute as Attribute;
+    use ast::ComparedRanksAttribute as Attribute;
+    use ast::{ComparedDiffersCharacteristic as Property, ComparedSharesCharacteristic as Shared};
     Ok(match constraints {
         None => None,
-        Some([ast::GroupConstraint::SameController(_)]) => Some(Together::Same {
-            by: Compared::Controller,
-            with: None,
-        }),
-        Some([ast::GroupConstraint::PairwiseDifferent(different)]) => Some(Together::Different {
-            by: match different.property {
+        Some([ast::Compared::Shares(shared)]) if shared.characteristic == Shared::Controller => {
+            Some(Together::Same {
+                by: Compared::Controller,
+                with: None,
+            })
+        }
+        Some([ast::Compared::Differs(different)]) => Some(Together::Different {
+            by: match different.characteristic {
                 Property::Controller => Compared::Controller,
                 Property::Power => Compared::Power,
                 Property::ManaValue => Compared::ManaValue,
                 Property::Name => Compared::Name,
             },
         }),
-        Some([ast::GroupConstraint::AttributeSum(sum)])
-            if sum.comparison.op == ast::ComparisonOp::Le =>
-        {
+        Some([ast::Compared::Total(sum)]) if sum.comparison.op == ast::ComparisonOp::Le => {
             Some(Together::TotalAtMost {
                 stat: match sum.attribute {
                     Attribute::Power => kir::Stat::Power,

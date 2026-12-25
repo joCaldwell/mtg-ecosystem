@@ -298,7 +298,7 @@ export interface KeywordInstance {
  * zones are the keyword's rule and are not repeated in `filter`. `count` is
  * exact, or a chosen number with a minimum ("one or more"). Several listed
  * descriptions are met by that many different objects. */
-export interface CraftMaterial { count: Amount; filter: ObjectFilter; groupConstraints?: GroupConstraint[] }
+export interface CraftMaterial { count: Amount; filter: ObjectFilter; groupConstraints?: Compared[] }
 
 /** CR 702.139a-b: what the owner's starting deck (after sideboard cards are
  * set aside) must fulfil before the game for this card to be their companion.
@@ -308,7 +308,7 @@ export interface CraftMaterial { count: Amount; filter: ObjectFilter; groupConst
  * constraint (all different names, or one card type common to all). */
 export type CompanionCondition =
   | { deck: "each"; of: ObjectFilter; matches: ObjectFilter }
-  | { deck: "group"; of: ObjectFilter; constraint: GroupConstraint };
+  | { deck: "group"; of: ObjectFilter; constraint: Compared };
 
 export type ProtectionScope =
   /** The fresh color fixed by another modifier of this same effect (CR 611.2d). */
@@ -1217,9 +1217,9 @@ export type Effect = EffectBase &
     | { effect: "sacrifice"; who: PlayerRef; what: ObjectRef; chosenBy?: PlayerRef }
     | { effect: "discard"; who: PlayerRef; what: ObjectRef | "hand"; random?: boolean }
     | { effect: "mill"; who: PlayerRef; amount: Amount;
-        /** CR 105.2, 608.2c, 701.17a: check the two cards from this iteration
-         * only. Repeat the mill on the same player while they share a color. */
-        repeatWhile?: { from: "last-iteration"; condition: "two-cards-share-color" } }
+        /** CR 608.2c, 701.17a: repeat the mill on the same player while the cards
+         * of the iteration just made compare this way with each other. */
+        repeatWhile?: { from: "last-iteration"; compared: Compared } }
     | { effect: "scry" | "surveil"; amount: Amount; who?: PlayerRef }
     /** CR 701.29a: `who` looks at the top `amount` cards of an opponent's library
      * (the opponent is chosen as it is performed) and rearranges them. */
@@ -2778,10 +2778,8 @@ export type Condition =
    * most one other (702.95d) and unpairing follows 702.95e. */
   | { condition: "paired"; what: ObjectRef; with: ObjectFilter }
   | { condition: "targets"; what: ObjectRef; target: ObjectRef | PlayerRef }
-  | { condition: "characteristic-relation"; what: ObjectRef; test: CharacteristicRelation }
+  | { condition: "compared"; what: ObjectRef; is: Compared }
   | { condition: "compare"; value: Amount; comparison: Comparison }
-  /** Compare the identified object with every other member, excluding its own incarnation. */
-  | { condition: "strict-attribute-extremum"; what: ObjectRef; attribute: "power" | "toughness"; extremum: "maximum" | "minimum"; among: ObjectFilter }
   /** Quantified players retain their quantifier: an opponent is existential,
    * while each player is tested independently, never a combined counter sum. */
   | { condition: "player-counters"; who: PlayerRef; counter: CounterSpec | "any"; comparison: Comparison }
@@ -2831,7 +2829,7 @@ export type Condition =
    * minimum size satisfying all group constraints. This makes no choice and
    * need not include every controlled object. Names obey CR201.2b, including
    * objects with multiple names and nameless objects. */
-  | { condition: "controls-subset"; who: PlayerRef; of: ObjectFilter; minimum: Amount; groupConstraints: GroupConstraint[] }
+  | { condition: "controls-subset"; who: PlayerRef; of: ObjectFilter; minimum: Amount; groupConstraints: Compared[] }
   /** CR 701.38: the result of the preceding vote. "more" is strictly more
    * votes than the other choice; "most" is strictly the most votes;
    * "-or-tied" also holds when the vote is tied (for "more": "or the vote is
@@ -3005,7 +3003,7 @@ export interface Happened {
   /** Absent in a condition or filter: it happened at all. */
   comparison?: Comparison;
   /** "with creatures with total power 6 or greater": the attackers together. */
-  groupConstraints?: GroupConstraint[];
+  groupConstraints?: Compared[];
   /** "the second creature spell you cast this turn": `what` is that one among
    * the matching spells, counted as cast (CR 601.2i). */
   ordinal?: { nth: number; among: ObjectFilter };
@@ -3249,26 +3247,13 @@ export interface PlayerFilter {
   votedFor?: { as: PlayerRef; same: boolean };
 }
 
-/** Conjunctive restrictions on the complete selected group. These never
- * restrict a single candidate independently. Different names uses CR201.2b:
- * every object has at least one name and no pair shares a name. Sums include
- * signed values (CR107.1b); zero selected objects have an empty sum of zero. */
-export type GroupConstraint =
-  | { constraint: "shared-value"; characteristic: SharedCharacteristic }
-  | { constraint: "attribute-sum"; attribute: "power" | "toughness" | "mana-value"; comparison: Comparison }
-  /** "controlled by the same player": one player controls every selected
-   * object. With "controlled by different players" (pairwise-different
-   * "controller") no player controls two of them (CR 108.4). */
-  | { constraint: "same-controller" }
-  | { constraint: "pairwise-different"; property: "name" | "power" | "mana-value" | "controller" };
-
 /** A separately counted, untargeted card-extraction slot. A fixed count is
  * not weakened to up-to by hidden-zone search's failure-to-find rule. */
 export interface CardExtractionSlot {
   filter: ObjectFilter;
   count: Amount;
   upTo?: boolean;
-  groupConstraints?: GroupConstraint[];
+  groupConstraints?: Compared[];
 }
 
 export type ObjectRef =
@@ -3311,7 +3296,7 @@ export type ObjectRef =
    * As a trigger's subject ("whenever either of those creatures deals …") it
    * matches any one member of the pool that performs the event, like "a
    * creature you control" with count 1. */
-  | { ref: "from-pool"; pool: ObjectRef; count: Amount; upTo?: true; groupConstraints?: GroupConstraint[]; random?: true }
+  | { ref: "from-pool"; pool: ObjectRef; count: Amount; upTo?: true; groupConstraints?: Compared[]; random?: true }
   /** Distinct card allocations for search/reveal/move instructions, e.g.
    * "a creature card and/or an enchantment card". This is not a filter OR
    * under one count, nor reusable representative roles (Tragic Arrogance).
@@ -3324,7 +3309,7 @@ export type ObjectRef =
    * choice"): that player, not the controller, chooses this target as the
    * spell or ability is put on the stack (CR 601.2c, 603.3d); it is still a
    * target of that spell or ability. "their" stays the pronoun `they`. */
-  | ({ ref: "target"; filter: ObjectFilter; count: Amount; upTo?: boolean; groupConstraints?: GroupConstraint[]; random?: true; chosenBy?: PlayerRef } & TargetSelection)
+  | ({ ref: "target"; filter: ObjectFilter; count: Amount; upTo?: boolean; groupConstraints?: Compared[]; random?: true; chosenBy?: PlayerRef } & TargetSelection)
   /** CR 115.4: "any target", "another target", "two targets". `other` is the
    * unresolved lexical contrast, exactly as ObjectFilter.other. */
   /** `excluding` ("any target that isn't a Dragon"): an object matching it
@@ -3358,7 +3343,7 @@ export type ObjectRef =
   | { ref: "all"; filter: ObjectFilter }
   /** `random`: the game selects the stated number at random from the matching
    * objects ("a card at random from your hand"); no player chooses. */
-  | { ref: "filter"; filter: ObjectFilter; count: Amount; upTo?: boolean; groupConstraints?: GroupConstraint[]; random?: true } // "a creature", "up to seven lands"
+  | { ref: "filter"; filter: ObjectFilter; count: Amount; upTo?: boolean; groupConstraints?: Compared[]; random?: true } // "a creature", "up to seven lands"
   /** CR 702.55b: the object targeted by this card's haunt ability ("the
    * creature it haunts", "the creature this card haunts"), whether or not it
    * still is a creature; never a description of haunted creatures in general. */
@@ -3453,20 +3438,44 @@ export type CharacteristicOperand =
    * "it" in "for each other creature that shares a creature type with it"
    * (CR 611.3a). */
   | { operand: "object"; what: ObjectRef | { ref: "affected-object" } }
-  | { operand: "matching-set"; filter: ObjectFilter; quantifier: "any" | "every" };
-export type CharacteristicRelation =
-  | { relation: "shared-value"; characteristic: SharedCharacteristic; with: CharacteristicOperand;
+  | { operand: "matching-set"; filter: ObjectFilter; quantifier: "any" | "every" }
+  /** The other members of the group being picked, counted or tested. They
+   * share one value common to all of them; they differ pair by pair. */
+  | { operand: "each-other" }
+  /** An object the words leave out ("with the same controller", "with the
+   * same name"): one named earlier, which has to be found and is never
+   * assumed to be the source. */
+  | { operand: "unstated" };
+
+/** How one thing compares with others, or the members of a group with each
+ * other. As a restriction on a picked group (`groupConstraints`) it holds for
+ * the complete group and never restricts one candidate by itself; an empty
+ * group satisfies it (CR 601.2c, 608.2d). */
+export type Compared =
+  /** At least one value in common (CR 105.2, 201.2a, 205). Same controller:
+   * CR 108.4. */
+  | { compared: "shares"; characteristic: SharedCharacteristic | "controller"; with: CharacteristicOperand;
       /** "shares one of those types with it": only the card types listed in
        * the nearest preceding type list count as shared; that list is not
        * resolved here, like a pronoun's antecedent. */
       among?: "those-types" }
-  /** Candidate must have a name and share none with the compared object(s).
-   * This is NOT the negation of shared-name for a nameless candidate. */
-  | { relation: "different-name"; from: CharacteristicOperand }
-  | { relation: "not"; of: CharacteristicRelation };
+  /** Each has a value and they have none in common. For names this is NOT the
+   * negation of sharing one: a nameless object neither shares a name nor has
+   * a different one (CR 201.2b-c). */
+  | { compared: "differs"; characteristic: "name" | "power" | "mana-value" | "controller"; with: CharacteristicOperand }
+  /** "with greater power", "with equal or lesser mana value": against the same
+   * attribute of an unstated standard (CR 208.1, 202.3). */
+  | { compared: "ranks"; attribute: "power" | "toughness" | "mana-value"; op: "gt" | "lt" | "ge" | "le" }
+  /** Strictly more, or less, than every other member; a tie fails. */
+  | { compared: "extremum"; attribute: "power" | "toughness" | "mana-value"; extremum: "maximum" | "minimum"; among: ObjectFilter }
+  /** A group's sum; it includes signed values (CR 107.1b). */
+  | { compared: "total"; attribute: "power" | "toughness" | "mana-value"; comparison: Comparison }
+  | { compared: "not"; of: Compared };
 
 export interface ObjectFilter {
-  characteristicRelations?: CharacteristicRelation[];
+  /** How it compares with other things; every entry holds. A comparison with
+   * a stated number is in `properties`. */
+  compared?: Compared[];
   allOf?: ObjectFilter[];
   /** What the object did, or had done to it, as it was then (CR 608.2i); every
    * entry holds. It does not say where the object is now: a selection only
@@ -3609,19 +3618,6 @@ export interface ObjectFilter {
   /** In any zone other than this one ("that aren't on the battlefield"). */
   outsideZone?: ZoneRef;
   properties?: PropertyConstraint[];
-  /** "with greater power", "with lesser mana value": strictly greater (gt)
-   * or less (lt) — "with equal or lesser/greater …": at most (le) or at
-   * least (ge) — than the same attribute of a standard the text leaves
-   * unstated — the creature a blocking restriction applies to, the spell
-   * that was cast, the creature that died … (CR 208.1, 202.3). That standard
-   * is contextual and must be bound; it is never assumed to be the source. */
-  implicitComparison?: { attribute: "power" | "toughness" | "mana-value"; op: "gt" | "lt" | "ge" | "le" };
-  /** "with the same controller" (Bioshift, Fear, Fire, Foes!): controlled by
-   * the same player as a standard the text leaves unstated — an object named
-   * earlier in the same instruction ("target creature"). Like
-   * implicitComparison, that standard is contextual, must be bound, and is
-   * never assumed to be the source (CR 108.4, 110.2). */
-  implicitSameController?: true;
   /** "that targets …" */
   targets?: ObjectRef | PlayerRef;
   /** "that targets only …" (CR 115.9c): the different objects and players

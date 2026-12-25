@@ -59,17 +59,15 @@ pub(crate) fn attack_count(paths: &AbilityPaths<'_>, refs: &[RefEntry], path: &s
     if !matches!(paths.trigger("/trigger"), Some(ast::Trigger::Attacks(t)) if t.grouping.is_none())
         || !matches!(paths.effect(step), Some(ast::Effect::Pump(_)))
         || !matches!(
-            paths
-                .filter(path)
-                .and_then(|f| f.characteristic_relations.as_deref()),
-            Some([ast::CharacteristicRelation::SharedValue(_)])
+            paths.filter(path).and_then(|f| f.compared.as_deref()),
+            Some([ast::Compared::Shares(_)])
         )
     {
         return false;
     }
     [
         format!("{step}/what"),
-        format!("{path}/characteristicRelations/0/with/what"),
+        format!("{path}/compared/0/with/what"),
     ]
     .iter()
     .all(|at| attack_subject(refs, at))

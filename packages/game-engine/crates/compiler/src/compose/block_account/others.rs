@@ -187,8 +187,8 @@ impl Walker<'_> {
         }
         // "Other creatures that share a creature type with it", "all other
         // cards with the same name as that card": the object compared with.
-        for index in 0..noun.characteristic_relations.iter().flatten().count() {
-            let with = format!("{parent}/characteristicRelations/{index}/with/what");
+        for index in 0..noun.compared.iter().flatten().count() {
+            let with = format!("{parent}/compared/{index}/with/what");
             let compared = self.out.iter().find_map(|entry| match entry {
                 RefEntry::Ref(row) if row.path == with => Some(row.r#ref.as_ref().clone()),
                 _ => None,

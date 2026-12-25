@@ -32,7 +32,7 @@ pub(super) fn only_field(filter: &ast::ObjectFilter) -> Option<&'static str> {
 /// it is named.
 pub(crate) fn present_fields(filter: &ast::ObjectFilter) -> Vec<&'static str> {
     let ast::ObjectFilter {
-        characteristic_relations,
+        compared,
         all_of,
         any_of,
         none_of,
@@ -95,8 +95,6 @@ pub(crate) fn present_fields(filter: &ast::ObjectFilter) -> Vec<&'static str> {
         drafted_not_in_deck,
         outside_zone,
         properties,
-        implicit_comparison,
-        implicit_same_controller,
         targets,
         targets_only,
         single_target,
@@ -109,11 +107,8 @@ pub(crate) fn present_fields(filter: &ast::ObjectFilter) -> Vec<&'static str> {
         relation,
         from_among,
     } = filter;
-    let fields: [(&'static str, bool); 76] = [
-        (
-            "characteristic_relations",
-            characteristic_relations.is_some(),
-        ),
+    let fields: [(&'static str, bool); 74] = [
+        ("compared", compared.is_some()),
         ("all_of", all_of.is_some()),
         ("any_of", any_of.is_some()),
         ("none_of", none_of.is_some()),
@@ -176,11 +171,6 @@ pub(crate) fn present_fields(filter: &ast::ObjectFilter) -> Vec<&'static str> {
         ("drafted_not_in_deck", drafted_not_in_deck.is_some()),
         ("outside_zone", outside_zone.is_some()),
         ("properties", properties.is_some()),
-        ("implicit_comparison", implicit_comparison.is_some()),
-        (
-            "implicit_same_controller",
-            implicit_same_controller.is_some(),
-        ),
         ("targets", targets.is_some()),
         ("targets_only", targets_only.is_some()),
         ("single_target", single_target.is_some()),
@@ -211,7 +201,7 @@ pub(crate) fn cast_object(what: &ast::TriggerCastWhatObjectFilter) -> Copied<ast
         }};
     }
     let copy = twin!(
-        characteristic_relations,
+        compared,
         all_of,
         any_of,
         none_of,
@@ -274,8 +264,6 @@ pub(crate) fn cast_object(what: &ast::TriggerCastWhatObjectFilter) -> Copied<ast
         drafted_not_in_deck,
         outside_zone,
         properties,
-        implicit_comparison,
-        implicit_same_controller,
         targets,
         targets_only,
         single_target,

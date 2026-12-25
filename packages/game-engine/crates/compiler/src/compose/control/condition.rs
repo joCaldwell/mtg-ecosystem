@@ -627,7 +627,7 @@ impl Site<'_> {
             {
                 was
             }
-            C::Variant22(_)
+            C::Variant21(_)
                 if self.context == Context::Spell
                     && crate::compose::costs::this_spell_cost_paid(condition)
                     && self.optional_sentence =>

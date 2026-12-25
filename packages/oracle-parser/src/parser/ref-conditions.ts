@@ -48,7 +48,10 @@ function parseTargetingAndTurnCondition(c: Cursor): Condition | null {
     if (targeting) return targeting;
     const compared = c.attempt((c): Condition | null => {
       const value = parseAmount(c);
-      if (!value || c.word("is", "are") === null) return null;
+      // "the amount of mana spent to cast it was less than its mana value": what
+      // was paid is a fixed fact of the casting (CR 601.2h), so the past tense
+      // states the same comparison. An object's past power is another question.
+      if (!value || (c.word("is", "are") === null && !(value.amount === "mana-spent" && c.word("was") !== null))) return null;
       // "~'s power is odd": the object's characteristic has that parity, the
       // same test as "with odd power" (zero is even).
       const parity = value.amount === "attribute" && (value.attribute === "power" || value.attribute === "mana-value")

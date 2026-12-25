@@ -414,14 +414,7 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
             }
         }
         C::IsFilter(is) => board::is_filter(site, path, is)?,
-        C::CharacteristicRelation(shares) => board::characteristic_relation(site, path, shares)?,
-        C::StrictAttributeExtremum(strict) if let Some(object) = site.object => {
-            board::strict_extremum(
-                site,
-                object(&format!("{path}/what"), &strict.what, Read::Now)?,
-                strict,
-            )?
-        }
+        C::Compared(said) => board::compared_with(site, path, said)?,
         C::Designation(held) => players::designation(site, path, held)?,
         C::Status(status) => board::status_clause(site, path, status)?,
         C::HasKeyword(has) => {

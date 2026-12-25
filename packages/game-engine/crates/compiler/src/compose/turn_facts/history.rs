@@ -64,9 +64,8 @@ pub(super) fn declared(
     let aggregate = match (said.measure, said.group_constraints.as_deref()) {
         (None, None) if said.comparison.is_none() => HistoryAggregate::Exists {},
         // "Creatures with total power 6 or greater".
-        (None, Some([ast::GroupConstraint::AttributeSum(sum)]))
-            if sum.attribute == ast::ObjectFilterImplicitComparisonAttribute::Power
-                && said.comparison.is_none() =>
+        (None, Some([ast::Compared::Total(sum)]))
+            if sum.attribute == ast::ComparedRanksAttribute::Power && said.comparison.is_none() =>
         {
             HistoryAggregate::Sum {
                 field: HistoryField::Power {},

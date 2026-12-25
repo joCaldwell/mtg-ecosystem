@@ -123,8 +123,7 @@ pub(super) fn terms(
         without_ability,
         non_token,
         properties,
-        implicit_comparison: _,
-        characteristic_relations,
+        compared,
         counter_constraints,
         status,
         non_status,
@@ -160,7 +159,6 @@ pub(super) fn terms(
         outside_game,
         drafted_not_in_deck,
         outside_zone,
-        implicit_same_controller,
         single_target,
         or_player,
         or_opponent,
@@ -189,10 +187,6 @@ pub(super) fn terms(
         ("outside_game", outside_game.is_some()),
         ("drafted_not_in_deck", drafted_not_in_deck.is_some()),
         ("outside_zone", outside_zone.is_some() && !taken.first),
-        (
-            "implicit_same_controller",
-            implicit_same_controller.is_some(),
-        ),
         ("single_target", single_target.is_some() && !taken.first),
         ("or_player", or_player.is_some() && !taken.first),
         ("or_opponent", or_opponent.is_some() && !taken.first),
@@ -315,18 +309,8 @@ pub(super) fn terms(
             }
         }
     }
-    let than = at.than();
-    is.extend(implied_comparison(filter, than.as_ref())?);
-    match characteristic_relations.as_deref() {
-        None => {}
-        Some([ast::CharacteristicRelation::SharedValue(shared)]) if shared.among.is_none() => {
-            is.push(Atom::SharesValue {
-                characteristic: characteristic(shared.characteristic)
-                    .ok_or_else(|| refused("characteristic_relations"))?,
-                set: at.shared(&shared.with)?,
-            });
-        }
-        Some(_) => return Err(refused("characteristic_relations")),
+    for how in listed(compared, "compared")? {
+        is.push(comparison(how, at)?);
     }
     for constraint in listed(counter_constraints, "counter_constraints")? {
         let (counter, cmp, value) = lower_counter_comparison(constraint, "describe")?;

@@ -584,8 +584,8 @@ function parseSharedColorPrevention(c: Cursor): StaticEffect | null {
       shield: { shield: "events", occurrence: "each", prevent: { prevent: "all" } },
       by: { ref: "filter", filter: { types: ["creature"], otherThan: recipient }, count },
       to: [{ ref: "filter", filter: { types: ["creature"] }, count }],
-      condition: { condition: "characteristic-relation", what: source, test: {
-        relation: "shared-value", characteristic: "color", with: { operand: "object", what: recipient },
+      condition: { condition: "compared", what: source, is: {
+        compared: "shares", characteristic: "color", with: { operand: "object", what: recipient },
       } },
     } };
   });

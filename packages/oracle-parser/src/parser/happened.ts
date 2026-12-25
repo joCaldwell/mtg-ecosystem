@@ -6,12 +6,12 @@
 // (life), 107.14 (energy), 601.2i (casting), 400.7 (new objects), 700.4 (dies),
 // 700.11 (descended), 700.13 (crimes), 702.29a (cycling), 702.185c (warp):
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-import type { Amount, Comparison, Condition, GroupConstraint, Happened, HappenedAct, HappenedPeriod, HappenedThing, ObjectFilter, ObjectRef, PhaseName, PlayerFilter, PlayerRef, Trigger, ZoneRef } from "../ast.ts";
+import type { Amount, Comparison, Condition, Compared, Happened, HappenedAct, HappenedPeriod, HappenedThing, ObjectFilter, ObjectRef, PhaseName, PlayerFilter, PlayerRef, Trigger, ZoneRef } from "../ast.ts";
 import { type ConditionGrammar, negated, parseComparison } from "./conditions.ts";
 import { hasFilterZone } from "./condition-state.ts";
 import { Cursor } from "./cursor.ts";
 import { parseRelationObject } from "./ref-filter-heads.ts";
-import { parseGroupConstraint } from "./selection-constraints.ts";
+import { parseGroupConstraint } from "./compared.ts";
 import { parseExcludedOrigin } from "./zone-origins.ts";
 
 export type HappenedGrammar = Omit<ConditionGrammar, "parseAtomic" | "parseCount">;
@@ -178,8 +178,8 @@ function parseAttack(c: Cursor, clause: Clause): Part | null {
   if (!filter) return null;
   // "attacked with creatures with total power 6 or greater" (pack tactics): a
   // total over the creatures attacked with, not each one.
-  const total: GroupConstraint | null = !article && !clause.negate && c.isWord("with") ? parseGroupConstraint(c, c => parseComparison(c, g as ConditionGrammar)) : null;
-  if (total && total.constraint !== "attribute-sum") return null;
+  const total: Compared | null = !article && !clause.negate && c.isWord("with") ? parseGroupConstraint(c, { ...g, parseComparison: c => parseComparison(c, g as ConditionGrammar) }) : null;
+  if (total && total.compared !== "total") return null;
   return { act: "attack", who, what: { match: "filter", filter }, ...(count ? { measure: "attackers" as const, comparison: count } : {}),
     ...(total ? { groupConstraints: [total] } : {}) };
 }

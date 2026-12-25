@@ -94,31 +94,38 @@ fn fixed_comparison(
 }
 
 pub(crate) fn characteristic(
-    printed: ast::SharedCharacteristic,
+    printed: ast::ComparedSharesCharacteristic,
 ) -> Option<kir::SharedCharacteristic> {
+    use ast::ComparedSharesCharacteristic as Printed;
     Some(match printed {
-        ast::SharedCharacteristic::Name => kir::SharedCharacteristic::Name,
-        ast::SharedCharacteristic::Color => kir::SharedCharacteristic::Color,
-        ast::SharedCharacteristic::CreatureType => kir::SharedCharacteristic::CreatureType,
-        ast::SharedCharacteristic::CardType => kir::SharedCharacteristic::CardType,
-        _ => return None,
+        Printed::Name => kir::SharedCharacteristic::Name,
+        Printed::Color => kir::SharedCharacteristic::Color,
+        Printed::CreatureType => kir::SharedCharacteristic::CreatureType,
+        Printed::CardType => kir::SharedCharacteristic::CardType,
+        Printed::LandType | Printed::PermanentType | Printed::Controller => return None,
     })
 }
 
-/// CR 608.2h: "with lesser power", "with equal or lesser mana value": compared
-/// with `than`, the one object the sentence is about.
-pub(crate) fn implied_comparison(
-    filter: &ast::ObjectFilter,
-    than: Option<&Ref>,
-) -> Result<Option<Atom>, Failure> {
-    use ast::ObjectFilterImplicitComparisonAttribute as Attribute;
-    use ast::ObjectFilterImplicitComparisonOp as Op;
-    let Some(implied) = filter.implicit_comparison.as_deref() else {
-        return Ok(None);
+/// CR 201.2a, 608.2h: what a described thing has in common with the others the
+/// words name, or how it ranks against `at.than()`, the one object the
+/// sentence is about, where they name none ("with lesser power").
+pub(crate) fn comparison<P: Place + ?Sized>(
+    how: &ast::Compared,
+    at: &mut P,
+) -> Result<Atom, Failure> {
+    use ast::{Compared, ComparedRanksAttribute as Attribute, ComparedRanksOp as Op};
+    let refused = || operand("describe", "compared");
+    let implied = match how {
+        Compared::Shares(shared) if shared.among.is_none() => {
+            return Ok(Atom::SharesValue {
+                characteristic: characteristic(shared.characteristic).ok_or_else(refused)?,
+                set: at.shared(&shared.with)?,
+            });
+        }
+        Compared::Ranks(implied) => implied,
+        _ => return Err(refused()),
     };
-    let object = than
-        .cloned()
-        .ok_or_else(|| operand("filter", "implicit_comparison"))?;
+    let object = at.than().ok_or_else(refused)?;
     let (cmp, by) = match implied.op {
         Op::Gt => (Cmp::AtLeast, 1),
         Op::Ge => (Cmp::AtLeast, 0),
@@ -128,9 +135,9 @@ pub(crate) fn implied_comparison(
     let stat = attribute_stat(implied.attribute);
     let value = beyond(Amount::StatOf { object, stat }, by);
     let base = false;
-    Ok(Some(match implied.attribute {
+    Ok(match implied.attribute {
         Attribute::Power => Atom::Power { cmp, value, base },
         Attribute::Toughness => Atom::Toughness { cmp, value, base },
         Attribute::ManaValue => Atom::ManaValue { cmp, value },
-    }))
+    })
 }

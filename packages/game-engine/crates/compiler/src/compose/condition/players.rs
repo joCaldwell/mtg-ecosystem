@@ -2,7 +2,7 @@
 
 use mtg_contracts::kir::{self, Cond, PlayerExpr};
 
-use super::{Site, compare_amounts, compared, fixed, fixed_compare, is_zone, not, require};
+use super::{Site, compare_amounts, compared, fixed, fixed_compare, not, require};
 use crate::ast;
 use crate::compose::{Context, Failure, VarIds, present_fields};
 use crate::operands::Who;

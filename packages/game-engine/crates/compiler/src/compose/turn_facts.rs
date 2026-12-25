@@ -299,7 +299,7 @@ fn said(said: &ast::Happened, reject: &dyn Fn(&str) -> Failure) -> Result<Option
     };
     let mut check = match said.group_constraints.as_deref() {
         // "Creatures with total power 6 or greater".
-        Some([ast::GroupConstraint::AttributeSum(sum)]) => {
+        Some([ast::Compared::Total(sum)]) => {
             Check::compared(query, &sum.comparison).ok_or_else(|| refuse("comparison"))?
         }
         _ => Check::asked(query, said).map_err(refuse)?,

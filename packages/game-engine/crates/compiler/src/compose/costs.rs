@@ -1152,6 +1152,6 @@ fn paid_reduction(
 }
 
 pub(super) fn this_spell_cost_paid(condition: &ast::Condition) -> bool {
-    matches!(condition, ast::Condition::Variant22(paid)
+    matches!(condition, ast::Condition::Variant21(paid)
         if matches!(paid.what.as_ref(), ast::ObjectRef::This(source) if source.noun == "spell"))
 }

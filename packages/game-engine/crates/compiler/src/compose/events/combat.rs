@@ -23,7 +23,7 @@ pub(in super::super) fn attack_player(whom: &ast::PlayerRef) -> Option<kir::Atta
                     if matches!(who.filter.life_total.as_deref(),
                     Some(ast::Comparison { op: ast::ComparisonOp::Eq, value })
                         if matches!(value.as_ref(), ast::Amount::LifeTotalExtremum(x)
-                            if x.extremum == ast::ConditionStrictAttributeExtremumExtremum::Maximum
+                            if x.extremum == ast::ComparedExtremumExtremum::Maximum
                             && matches!(*x.among, P::EachPlayer(_)))) =>
                 {
                     Some(Test::MostLife)

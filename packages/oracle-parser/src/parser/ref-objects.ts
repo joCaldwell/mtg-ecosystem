@@ -1,11 +1,11 @@
 // Object references, selections, targets, and related/chosen object refs.
 
 import { parseDefiniteDescription, parseDefiniteExtremum } from "./definite-refs.ts";
-import type { Amount, GroupConstraint, ObjectFilter, ObjectRef, ObjectRelation, PlayerRef } from "../ast.ts";
+import type { Amount, Compared, ObjectFilter, ObjectRef, ObjectRelation, PlayerRef } from "../ast.ts";
 import type { Token } from "../lexer.ts";
 import { COLORS, STATUS_WORDS, SUPERTYPES, canonicalSubtypeName, singularize } from "../vocab.ts";
 import { Cursor } from "./cursor.ts";
-import { parseGroupConstraint, validSelectionCount } from "./selection-constraints.ts";
+import { liftGroup, parseGroupConstraint, validSelectionCount } from "./compared.ts";
 import { parseCardExtraction as parseCardExtractionReference } from "./card-selections.ts";
 import { isPluralObjectRef, parseBareTargets, parseEachOf, parseTheOther } from "./quantified-selections.ts";
 import { parseExceptFor } from "./filter-exceptions.ts";
@@ -50,24 +50,24 @@ export function parseObjectRef(c: Cursor): ObjectRef | null {
   return parseObjectRefInternal(c, false);
 }
 
-function parseSelectionFilter(c: Cursor, enabled: boolean): { filter: ObjectFilter; groupConstraints?: GroupConstraint[] } | null {
+function parseSelectionFilter(c: Cursor, enabled: boolean, count?: Amount): { filter: ObjectFilter; groupConstraints?: Compared[] } | null {
   return c.attempt(c => {
     const filter = parseFilter(c);
     if (!filter) return null;
     if (!enabled) return { filter };
-    const groupConstraints: GroupConstraint[] = [];
+    const groupConstraints: Compared[] = count && (count.amount !== "fixed" || count.value !== 1) ? liftGroup(filter) : [];
     // "controlled by the same opponent": each is controlled by an opponent,
     // and one player controls them all.
     const controlAt = c.pos;
     if (!filter.control && !filter.controlledBy && c.words("controlled", "by", "the", "same", "opponent")) {
       filter.control = "opponent";
       c.fold(filter, controlAt);
-      groupConstraints.push({ constraint: "same-controller" });
+      groupConstraints.push({ compared: "shares", characteristic: "controller", with: { operand: "each-other" } });
     }
     for (;;) {
       const group = c.attempt(c => {
         c.word("and");
-        return parseGroupConstraint(c, parseComparison);
+        return parseGroupConstraint(c, { parseObjectRef, parseComparison });
       });
       if (group) { groupConstraints.push(group); continue; }
       // After a collective constraint, later qualifiers still restrict each
@@ -148,7 +148,7 @@ function parsePoolAndZoneObjectRef(c: Cursor, groups: boolean): ObjectRef | null
       if (!count || c.word("of") === null) return null;
       const pool = parseObjectRef(c);
       if (!pool || !validSelectionCount(count)) return null;
-      const constraint = groups ? parseGroupConstraint(c, parseComparison) : null;
+      const constraint = groups ? parseGroupConstraint(c, { parseObjectRef, parseComparison }) : null;
       return { ref: "from-pool", pool, count, ...(upTo ? { upTo: true } : {}), ...(constraint ? { groupConstraints: [constraint] } : {}) };
     });
     if (selection) return selection;
@@ -258,7 +258,7 @@ function parseTargetAndDemonstrativeRef(c: Cursor, groups: boolean): ObjectRef |
       const other = c.word("other") !== null;
       const targetToken = c.peek();
       const target = c.word("target") !== null;
-      const selected = parseSelectionFilter(c, groups);
+      const selected = parseSelectionFilter(c, groups, count);
       if (!selected) return null;
       if (other) {
         selected.filter.other = true;
@@ -324,7 +324,7 @@ function parseTargetAndDemonstrativeRef(c: Cursor, groups: boolean): ObjectRef |
       const other = c.word("other") !== null;
       const token = c.peek();
       if (c.word("target") === null) return null;
-      const selected = parseSelectionFilter(c, groups);
+      const selected = parseSelectionFilter(c, groups, count);
       if (!selected || !validSelectionCount(count)) return null;
       if (another || other) {
         selected.filter.other = true;
@@ -406,7 +406,7 @@ function parseQuantifiedAndBareObjectRef(c: Cursor, groups: boolean): ObjectRef 
       const another = c.word("another") !== null;
       const count: Amount | null = another ? c.mark({ amount: "fixed", value: 1 }, c.pos - 1) : parseAmount(c);
       if (!count) return null;
-      const selected = parseSelectionFilter(c, groups);
+      const selected = parseSelectionFilter(c, groups, count);
       if (!selected || !validSelectionCount(count)) return null;
       if (another) {
         selected.filter.other = true;
