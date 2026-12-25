@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "packages/game-engine/crates/build-id",
+    "packages/game-engine/crates/catalog",
     "packages/game-engine/crates/compiler",
     "packages/game-engine/crates/contracts",
     "packages/game-engine/crates/core",
@@ -48,6 +49,7 @@ sha2 = "0.10"
 mtg-contracts = { path = "packages/game-engine/crates/contracts" }
 mtg-de = { path = "packages/game-engine/crates/de" }
 mtg-build-id = { path = "packages/game-engine/crates/build-id" }
+mtg-catalog = { path = "packages/game-engine/crates/catalog" }
 mtg-oracle-ast = { path = "packages/game-engine/crates/oracle-ast" }
 mtg-compiler = { path = "packages/game-engine/crates/compiler" }
 mtg-core = { path = "packages/game-engine/crates/core" }

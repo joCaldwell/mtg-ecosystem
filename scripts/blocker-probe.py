@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """List every blocker of every commander-legal card, labelled by concept.
 
-`run` builds this checkout's mtg-sim (dev profile), runs `catalog coverage`
+`run` builds this checkout's mtg-catalog (dev profile), runs `coverage`
 and writes OUT/blockers.jsonl and OUT/summary.md from its blockers.tsv, one
 row per blocker the compiler's probe finds. With `--base REF` it also labels
 REF's coverage from the shared sweep baseline (scripts/rework-baseline.py,
@@ -175,11 +175,12 @@ def compare(old_path, new_path, table, top=15):
 
 def coverage_here(archive, out, only=None):
     """This checkout's coverage of `archive` (dev build) in OUT/coverage."""
-    for stale in ('bin', 'coverage'):
-        shutil.rmtree(out / stale, ignore_errors=True)
-    built = subprocess.check_output(['sh', 'scripts/engine-env.sh', 'python3', '-B', 'scripts/rework-baseline.py',
-                                     'build', str(out / 'bin'), '--profile', 'dev'], cwd=ROOT, text=True)
-    command = [json.loads(built)['sim'], 'catalog', 'coverage', str(archive), '--out', str(out / 'coverage')]
+    shutil.rmtree(out / 'coverage', ignore_errors=True)
+    subprocess.run(['sh', 'scripts/engine-dev.sh', 'build', '-p', 'mtg-catalog', '--bin', 'mtg-catalog'],
+                   cwd=ROOT, check=True)
+    target = subprocess.check_output(['sh', 'scripts/engine-env.sh', 'printenv', 'CARGO_TARGET_DIR'],
+                                     cwd=ROOT, text=True).strip()
+    command = [str(Path(target) / 'debug/mtg-catalog'), 'coverage', str(archive), '--out', str(out / 'coverage')]
     if only:
         command += ['--only-oracle-ids', str(Path(only).resolve())]
     subprocess.run(command, cwd=ROOT, check=True, stdout=subprocess.DEVNULL)

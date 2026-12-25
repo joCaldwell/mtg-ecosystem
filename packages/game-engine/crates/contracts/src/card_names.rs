@@ -213,6 +213,8 @@ fn folded(name: &str) -> String {
             'ò' | 'ó' | 'ô' | 'ö' | 'õ' | 'ō' => out.push('o'),
             'ù' | 'ú' | 'û' | 'ü' => out.push('u'),
             'ñ' => out.push('n'),
+            'æ' => out.push_str("ae"),
+            'œ' => out.push_str("oe"),
             '\'' | '’' | ',' | '.' => {}
             c if c.is_alphanumeric() => out.push(c),
             _ if out.ends_with(' ') || out.is_empty() => {}

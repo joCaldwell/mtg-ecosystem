@@ -7189,6 +7189,34 @@
             "index"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 607.2d: a mode, from zero as printed, of the modal ability that\nkeeps what it chose under `link`.",
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "mode",
+              "type": "string"
+            },
+            "link": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "link",
+            "index"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -11341,7 +11369,7 @@
     },
     "RevealedChoice": {
       "additionalProperties": false,
-      "description": "One answer given in secret and now public.",
+      "description": "One answer everyone knows, and the player it is about.",
       "properties": {
         "answer": {
           "$ref": "#/$defs/ChoiceAnswer"
@@ -14193,6 +14221,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "named": {
+          "description": "CR 101.4b: what was named for each earlier player of the same choice,\nsuch as \"top\", in the order asked. A choice made in secret lists none.",
+          "items": {
+            "$ref": "#/$defs/RevealedChoice"
+          },
+          "type": "array"
+        },
         "paying": {
           "description": "CR 601.2g-h, 602.2b, 605.3a, 118.12: the chooser is paying a cost.\nPublic and the same for every seat; it names no pick or payment.",
           "type": "boolean"
@@ -15181,7 +15216,7 @@
     },
     "VisibleLimitedAbility": {
       "additionalProperties": false,
-      "description": "CR 602.5b, 702.177a: an ability with a limit on how often it is used.",
+      "description": "CR 602.5b, 607.2d, 702.177a: an ability or mode with a limit on how often it is used.",
       "properties": {
         "ability": {
           "$ref": "#/$defs/LimitedAbilityId"
@@ -15191,7 +15226,7 @@
           "type": "boolean"
         },
         "text": {
-          "description": "The line it is printed in, without its reminder text.",
+          "description": "The line it is printed in, without its reminder text; for a mode, its\nown line.",
           "type": [
             "string",
             "null"
@@ -15517,7 +15552,7 @@
           "type": "array"
         },
         "limited_abilities": {
-          "description": "CR 602.5b, 702.177a: the activated abilities, mana abilities\nincluded, this permanent has now that can be used only once while it\nis this permanent, used or not, and any other it can't use again this\nturn. Public to every player.",
+          "description": "CR 602.5b, 702.177a: the activated abilities, mana abilities\nincluded, this permanent has now that can be used only once while it\nis this permanent, used or not, and any other it can't use again this\nturn; then the modes that can be chosen only once, by the same rule.\nPublic to every player.",
           "items": {
             "$ref": "#/$defs/VisibleLimitedAbility"
           },

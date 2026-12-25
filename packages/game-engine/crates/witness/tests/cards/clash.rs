@@ -12,7 +12,7 @@ fn a_clash_is_won_by_the_higher_mana_value() {
             "a win returns the spell and triggers, after both cards are placed",
             cards,
             "any; 0H Release the Ants; 0B Sylvan Echoes; 1B Sylvan Echoes; 0B Mountain*2; 0L Grizzly Bears; 0L Island; 1L Forest*2",
-            "cast 0; t p1; pay 3,4; choice; pickp 1; choice; chk prompt 0=Put Grizzly Bears on top or bottom; chk vote 0=-; inst 1; choice; recover; inst 0; choice; flag y; settle",
+            "cast 0; t p1; pay 3,4; choice; pickp 1; choice; chk prompt 0=Put Grizzly Bears on top or bottom; chk vote 0=-; inst 1; choice; recover; chk choosing 1=1,1,0,0=bottom; inst 0; choice; flag y; settle",
             "life 1=39; zone 0=H0; zone 6=H0; zone 5=L0",
         ),
         (

@@ -52,8 +52,7 @@ pub(super) fn lower(
             costs => printed_price(costs, x)?,
         }
     };
-    // CR 118.3c: no one is made to pay mana.
-    let must = pay.optional.is_none() && price.0.iter().all(|cost| cost.mana.is_none());
+    let must = pay.optional.is_none();
     let node = kir::Node::Pay(kir::Pay {
         who,
         price,
