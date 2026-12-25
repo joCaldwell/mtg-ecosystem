@@ -91,19 +91,25 @@ export interface LobbyView {
 export interface LobbyPreview {
   host: { handle: string; art: CommanderArt | null };
   players: number;
-  /** Bots included. */
+  /** People only. */
   taken: number;
+  /** Seats a bot sits in: free for whoever joins once no other is. Absent: none. */
+  bots?: number;
+  /** `full`: a person sits in every seat. */
   state: "open" | "full" | "expired";
 }
 
 /** Requests. Every one that names a revision is refused when it is stale. */
 export interface LobbyRequests {
   /** Two to six seats, as in `size`. */
-  create: { server_id: string; players: number; request_id: string };
+  create: { server_id: string; players: number; bots?: { seat: number; precon: number }[]; request_id: string };
+  /** Takes a free seat, or else the bot's with the highest number: that bot is
+   * gone. Either way the revision rises and nobody is Ready any more. */
   join: { code: string };
   /** For one's own seat. `revision` is the lobby's, as everywhere here; an own deck says its own beside it. */
   deck: { revision: number; precon: number } | { revision: number; deck_id: number; deck_revision: number };
-  /** The host's: a bot with this precon takes a free seat or changes its deck; null takes it away. */
+  /** The host's: a bot with this precon takes a free seat or changes its deck; null takes it away.
+   * Refused for a person's seat. Seats keep their numbers, so one a person left is free for a bot. */
   bot: { revision: number; seat: number; precon: number | null };
   /** The host's. Refused while somebody, a bot too, sits in a seat that would go. */
   size: { revision: number; players: number };
