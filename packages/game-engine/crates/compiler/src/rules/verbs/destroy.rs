@@ -82,7 +82,8 @@ fn destroy_set(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Fa
                 kir::HistoryWindow::Turn,
                 kir::HistoryEvent::Damage {
                     source: Pred::source(),
-                    combat: true,
+                    kind: kir::DamageKindFilter::Combat,
+                    candidate: false,
                 },
                 kir::HistoryPlayer::CandidateController,
             )

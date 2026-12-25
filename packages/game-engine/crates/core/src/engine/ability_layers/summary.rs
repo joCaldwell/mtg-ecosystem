@@ -88,6 +88,7 @@ pub(in crate::engine) fn is_self_pt_only_continuous(affects: &Scope, changes: &[
             matches!(
                 change,
                 Change::PowerToughness { .. }
+                    | Change::MultiplyPowerToughness { .. }
                     | Change::SetPowerToughness { .. }
                     | Change::SwitchPowerToughness
             )

@@ -5,7 +5,7 @@ import { amountIsZero, spokenMana, type PlayAttack, type PlayAttackCount, type P
 import { limitedLine, usedMarks } from './play-badges.ts';
 import { PlayEffectMarks } from './PlayEffects.tsx';
 import { PlayArrow, PlayArrowText } from './PlayArrow.tsx';
-import { PlayManaText } from './PlayMana.tsx';
+import { PlayManaSymbol, PlayManaText } from './PlayMana.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import type { PlayCardSize } from './PlayCard.tsx';
 import styles from './PlayCard.module.css';
@@ -57,10 +57,26 @@ export function PlayBadgeView({ badge, onAdjust, focusable = false, hover = fals
 /** A covered card's name as this viewer may know it. */
 export const coveredName = ({ face, faceDown, hiddenFace }: PlayCovered) => faceDown && hiddenFace ? `${hiddenFace.name} (face down)` : face.name;
 
+/** What an offer says aloud: what choosing it does, then its price. */
+export const candidateWords = ({ label, price, dear }: PlayCandidate): string =>
+  [label, price && `costs ${spokenMana(price)}`, dear && 'not enough mana'].filter(Boolean).join(', ');
+
+/** An activated ability of the card is switched off (PlayCard.off): a struck-out turn arrow. */
+function PlayOffMark() {
+  return <span className={styles.off} data-play-off="" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" strokeLinecap="round">
+    <path d="M7 9a7 7 0 1 1-1 7M7 4v5h5" stroke="currentColor" strokeWidth="2.6" /><path d="M4 20 20 4" stroke="#ff6a55" strokeWidth="3" />
+  </svg></span>;
+}
+
+/** The price choosing it makes (PlayCandidate.price). */
+export function PlayPrice({ price }: { price: string }) {
+  return <span className={styles.price} data-play-price="" aria-hidden="true">{price.match(/[^{}]+(?=})/g)?.map((symbol, i) => <PlayManaSymbol key={i} symbol={symbol} />)}</span>;
+}
+
 export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks: readonly PlayAttackCount[] = [], candidate: PlayCandidate | null = null,
   spent = 0, suggest: readonly string[] = [], chosen?: string, downName?: string): string {
   return [
-    candidate ? candidate.dark ? candidate.label : `${candidate.picked ? 'Chosen' : 'Choosable'}: ${candidate.label}` : null,
+    candidate ? candidate.dark ? candidate.label : `${candidate.picked ? 'Chosen' : 'Choosable'}: ${candidateWords(candidate)}` : null,
     selected ? 'Selected' : null,
     count > 1 ? `${count} × ${card.face.name}` : downName ? `${downName}, face down` : card.face.name,
     chosen ?? null,
@@ -255,6 +271,8 @@ export function PlayCardOverlays({ card, size, ids, attacks, spent, edge, showTe
   const counters = card.counters ?? [], marks = [...fights, ...play.settings.cardMarks === false ? [] : [...(card.marks ?? []).filter((m) => !effects.some((e) => e.id === m.effect)), ...usedMarks(card.limited)], ...doorMarks];
   const mark = (badge: PlayBadge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.mark} />;
   const stats = card.liveStats ?? card.manualStats;
+  // Standing art keeps its lower-left corner free for it; elsewhere it is one of the marks, and folds with them.
+  const off = !!card.off && play.settings.cardMarks !== false && size !== 'tucked', offInRow = off && (showText || edge || !!card.tapped);
   const attack = card.attack;
   // The player it is attached to wears the attack's place when it attacks no one.
   const enchanting = attack ? null : card.enchanting;
@@ -278,7 +296,7 @@ export function PlayCardOverlays({ card, size, ids, attacks, spent, edge, showTe
   const oneRow = showText && beside, column = !showText && beside || edge;
   const folds = oneRow || column;
   const badgeKey = [aim ? `${attack?.short}|${enchanting?.short}|${attacks?.length}` : '', coveredCount, tuckedCount, ids.length, spent,
-    marks.map((m) => `${m.key}:${m.value}`).join(), effects.map((e) => e.id).join(), counterButton, counters.map((c) => `${c.key}:${c.value}`).join()].join('/');
+    marks.map((m) => `${m.key}:${m.value}`).join(), effects.map((e) => e.id).join(), counterButton, counters.map((c) => `${c.key}:${c.value}`).join(), offInRow].join('/');
   const folded = useCardBadgesFit(badgesRef, folds, column, edge, badgeKey, stats);
   // On a split's edge the power/toughness is the column's first badge, folding like the rest.
   const statsPill = stats && <span className={styles.stats} data-play-stats="" title={card.manualStats ? 'Power/toughness set on the table' : 'Current power/toughness'}>{stats}</span>;
@@ -293,7 +311,7 @@ export function PlayCardOverlays({ card, size, ids, attacks, spent, edge, showTe
         seat owns, a dot in that seat's colour in the top-left corner. */}
     {card.token && <span className={styles.token} title="Token" aria-hidden="true" />}
     {card.owner && !edge && <span className={styles.owner} style={{ '--game-owner': `var(--game-seat-${card.owner.tone})` } as CSSProperties} aria-hidden="true" />}
-    {((edge && stats) || coveredCount > 0 || aim || tuckedCount > 0 || ids.length > 1 || marks.length > 0 || effects.length > 0 || counters.length > 0) && <div className={styles.badges} data-play-badges="" data-above={stats && !edge ? '' : undefined} ref={badgesRef}>
+    {((edge && stats) || coveredCount > 0 || aim || tuckedCount > 0 || ids.length > 1 || marks.length > 0 || effects.length > 0 || counters.length > 0 || offInRow) && <div className={styles.badges} data-play-badges="" data-above={stats && !edge ? '' : undefined} ref={badgesRef}>
       {edge && statsPill}
       {coveredCount > 0 && <span className={styles.chain} data-merged="" title={`${coveredCount + 1} cards merged`} aria-hidden="true">
         <PlayIcon name="layers" />{coveredCount + 1}
@@ -310,6 +328,7 @@ export function PlayCardOverlays({ card, size, ids, attacks, spent, edge, showTe
           {counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
         </button>
         : <span className={styles.counters} data-counters="">{counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}</span>)}
+      {offInRow && <PlayOffMark />}
       {marks.filter((m) => !m.choice).map(mark)}
       {effects.length > 0 && <PlayEffectMarks effects={effects} place="card"
         onTip={(group, element) => play.tip(group ? { cards: ids, group } : null, element)} />}
@@ -323,5 +342,6 @@ export function PlayCardOverlays({ card, size, ids, attacks, spent, edge, showTe
       </button>}
     </div>}
     {!edge && statsPill}
+    {off && !offInRow && <PlayOffMark />}
   </>;
 }

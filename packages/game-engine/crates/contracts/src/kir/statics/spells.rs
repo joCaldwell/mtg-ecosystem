@@ -517,11 +517,7 @@ impl CostChange {
     fn admitted(&self) -> bool {
         let mana = self.by.mana();
         if self.own_mana_cost {
-            let entered = Cond::Measured {
-                measure: Measure::SourceEnteredThisTurn {},
-                cmp: Cmp::AtLeast,
-                value: 1.into(),
-            };
+            let entered = Cond::source_entered();
             return matches!(self.by, ManaChange::Reduce { .. })
                 && !self.by.floored()
                 && !self.by.colored_only()
@@ -544,7 +540,7 @@ impl CostChange {
                 !mana.colored.contains(&Color::C)
                     && (matches!(m, Amount::SpellTargets { .. })
                         || self.reads_target()
-                        || cost_amount(m) && !m.as_fixed().is_some_and(Quantity::is_negative))
+                        || Counting::cost().supplies(m) && !m.as_fixed().is_some_and(Quantity::is_negative))
             })
             && (self.when.as_ref()).is_none_or(|c| condition_supported(c, Moment::Now))
             && self.targets.as_ref().is_none_or(chosen_scope)
@@ -693,65 +689,13 @@ pub(super) fn ordinal_cast_if(cast_if: &Cond, affects: &Scope, caster: &PlayerEx
                     ..HistoryCast::default()
                 },
             )
-        && query.static_read()
+        && query.check().is_ok()
 }
 
 /// CR 402.3: the public number of cards in all players' hands together.
-fn all_hands(set: &SetExpr) -> bool {
+pub(super) fn all_hands(set: &SetExpr) -> bool {
     matches!(set, SetExpr::Matching { zone: ZoneExpr::Hand { of: PlayerExpr::EachPlayer }, filter }
         if filter.0.is_empty())
-}
-
-/// CR 601.2f: a cost change's count is read once, as the total cost is
-/// determined, outside the layer system; besides the static counts it may
-/// read a history read once, the cards in all hands, the greatest or total
-/// power or toughness of public battlefield permanents by their current
-/// characteristics, and the total mana value (CR 202.3) of public
-/// permanents or graveyard cards.
-pub(crate) fn cost_amount(amount: &Amount) -> bool {
-    let site = Site::permanents(Moment::Now);
-    match amount {
-        Amount::History { query } => query.command_zone_casts() || query.read_once(),
-        Amount::Count { set } => site.counts(set) || all_hands(set),
-        Amount::Total {
-            set:
-                set @ SetExpr::Matching {
-                    zone: ZoneExpr::Battlefield | ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. },
-                    ..
-                },
-            stat: Stat::ManaValue,
-        } => site.counts(set),
-        Amount::Distinct {
-            set:
-                SetExpr::Matching {
-                    zone: ZoneExpr::Battlefield,
-                    filter,
-                },
-            characteristic: DistinctCharacteristic::Color | DistinctCharacteristic::BasicLandType,
-        } => site.answers(filter),
-        Amount::CountPlayers { players } => players.is_opponents_of_you(),
-        greatest @ Amount::Greatest { .. }
-            if let Some((
-                SetExpr::Matching {
-                    zone: ZoneExpr::Battlefield,
-                    filter,
-                },
-                Stat::Power | Stat::Toughness,
-            )) = greatest.greatest_stat() =>
-        {
-            site.answers(filter)
-        }
-        Amount::Total {
-            set:
-                SetExpr::Matching {
-                    zone: ZoneExpr::Battlefield,
-                    filter,
-                },
-            stat: Stat::Power | Stat::Toughness,
-        } => site.answers(filter),
-        Amount::LifeOf { .. } => false,
-        other => condition_amount(other, site),
-    }
 }
 
 /// CR 115.1, 601.2c: a cost change's chosen-target scope names permanents,

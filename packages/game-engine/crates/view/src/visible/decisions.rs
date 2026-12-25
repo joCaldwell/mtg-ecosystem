@@ -338,13 +338,10 @@ pub struct StoppedCasts {
     /// rules forbid is in each row.
     pub cards: Vec<ObjectHandle>,
     /// This seat's permanents, and its cards in hand and graveyard, whose
-    /// activated abilities it forbids. Those with only mana abilities are
-    /// listed where `permanents` holds and it forbids these too.
+    /// activated abilities it forbids; none with only mana abilities. A rule
+    /// about the permanents themselves is in their `activation_bans` instead.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub abilities: Vec<ObjectHandle>,
-    /// CR 602.5: the rule is about the permanents, not about this seat.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub permanents: bool,
     /// The spell or permanent whose rule it is, or the source of the effect;
     /// absent when a rule of the game forbids it.
     #[serde(default, skip_serializing_if = "Option::is_none")]

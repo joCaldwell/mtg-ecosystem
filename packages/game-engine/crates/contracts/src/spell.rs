@@ -52,6 +52,12 @@ impl SpellProgram {
             instructions: vec![Instruction::Kernel { node, source_block }],
         }
     }
+
+    /// Whether it asks how often its own ability was used this turn.
+    pub fn counts_its_uses(&self) -> bool {
+        (self.instructions.iter())
+            .any(|Instruction::Kernel { node, .. }| kir::counts_its_uses(node))
+    }
 }
 
 /// CR 601.2b, 602.2b, 603.3c and 700.2a–d: one announcement or placement

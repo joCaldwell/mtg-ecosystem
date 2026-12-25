@@ -3,7 +3,7 @@
 //! the engine as it creates an effect and restore ask too.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::statics::{
-    borrowed_abilities_supported, held_trigger_supported, member_read, modifier_member,
+    Counting, borrowed_abilities_supported, held_trigger_supported, member_mana_value,
 };
 use super::*;
 
@@ -221,8 +221,7 @@ impl Change {
                     creatures
                         && [power, toughness].into_iter().all(|n| {
                             n.as_fixed().is_some()
-                                || pt_modifier_amount(n, to.printed)
-                                || modifier_member(to.scope, n)
+                                || Counting::modifying(to.printed, to.scope.member()).supplies(n)
                         })
                 }
                 H::FromEmblem => self.fixed_amounts(),
@@ -234,13 +233,19 @@ impl Change {
                     creatures
                         && (power.is_some() || toughness.is_some())
                         && (power.iter().chain(toughness))
-                            .all(|n| n.as_fixed().is_some() || member_read(to.scope, n))
+                            .all(|n| n.as_fixed().is_some() || member_mana_value(to.scope, n))
                 }
                 // CR 611.2d: a value is read once, as the effect begins.
                 H::Captured => power.is_some() || toughness.is_some(),
                 H::Entering => (power.is_some() || toughness.is_some()) && self.fixed_amounts(),
                 _ => false,
             },
+            Self::MultiplyPowerToughness { power, toughness } => {
+                let printed = |times: &u8| (1..=3).contains(times);
+                at(&[H::Captured])
+                    && [power, toughness].into_iter().all(printed)
+                    && power.max(toughness) > &1
+            }
             Self::SwitchPowerToughness => at(&[H::Captured]) && alone,
             Self::AddKeywords { keywords } => match to.holder {
                 H::Source | H::Attached | H::Set | H::FromGraveyard | H::FromEmblem => {
@@ -338,13 +343,10 @@ impl Change {
                         ..*to
                     };
                     at(&[H::Attached, H::Set, H::Captured])
-                        && check_cond(
-                            CondSite::Static {
-                                moment: Moment::Below(Layer::Ability),
-                            },
+                        && super::statics::condition_supported(
                             condition,
+                            Moment::Below(Layer::Ability),
                         )
-                        .is_ok()
                         && own.admitted(std::slice::from_ref(&own), &holder)
                 }
                 GrantedAbility::Static(a) => {
@@ -524,7 +526,10 @@ impl Change {
     pub(super) fn moves_or_modifies(&self) -> bool {
         matches!(
             self,
-            Self::Controller { .. } | Self::PowerToughness { .. } | Self::SwitchPowerToughness
+            Self::Controller { .. }
+                | Self::PowerToughness { .. }
+                | Self::MultiplyPowerToughness { .. }
+                | Self::SwitchPowerToughness
         )
     }
 

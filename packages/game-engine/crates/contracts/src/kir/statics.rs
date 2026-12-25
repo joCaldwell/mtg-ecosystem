@@ -15,15 +15,15 @@ mod replacement;
 mod scopes;
 mod spells;
 
-pub(super) use amounts::condition_amount;
-pub use amounts::{cda_amount, pt_modifier_amount};
-use amounts::{condition_supported, pt_operand};
+pub(in crate::kir) use amounts::condition_supported;
+use amounts::entry_condition;
+pub use amounts::size_reads;
+pub(super) use amounts::{Counting, Read, member_mana_value};
 use combat::validate_combat_rule;
 pub use combat::{
     CombatAct, CombatObstacle, CombatOther, CombatRule, CombatSays, CombatWanted,
     ContributionValue, CostContribution, DamageAssignment, Declaration, UntapStepRule,
 };
-pub(super) use continuous::{member_read, modifier_member};
 use continuous::{validate_continuous, validate_define_power_toughness};
 use damage::damage_event_valid;
 pub use damage::{
@@ -50,6 +50,8 @@ pub(in crate::kir) use replacement::{counted_change, move_subject, uncast_entran
 pub(crate) use scopes::declaration_pred_valid;
 pub(super) use scopes::enchants_player;
 use scopes::{action_scope_valid, declaration_scope_valid, host_bound, scope_answered, scope_told};
+use spells::all_hands;
+pub(crate) use spells::counts_all_counter_kinds;
 use spells::validate_spell_or_player_rule;
 pub use spells::{
     ActivationBan, ActivationProhibition, Allowance, CastOrigin, CostChange, HandSizeChange,
@@ -57,7 +59,6 @@ pub use spells::{
     SpellAbilityGrant, SpellOptionGift, SpellRule, SpellRuleGift, TapKeyword,
     cast_spell_filter_admitted, cast_trigger_admitted, program_grants_ability,
 };
-pub(crate) use spells::{cost_amount, counts_all_counter_kinds};
 
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -889,10 +890,11 @@ fn validate_rule(
     }
     // CR 604.1, 611.3a: read as the rule applies, over the
     // current game; a battlefield static reads its permanent.
-    let site = CondSite::Rule {
-        source: functioning_zone == crate::FunctioningZone::Battlefield,
+    let asker = match functioning_zone {
+        crate::FunctioningZone::Battlefield => Asker::PERMANENT,
+        _ => Asker::GAME,
     };
-    if condition.is_some_and(|c| check_cond(site, c).is_err()) {
+    if condition.is_some_and(|c| asker.check(c).is_err()) {
         return invalid("rule-condition");
     }
     // A member is bound only by a continuous effect's `affects`.

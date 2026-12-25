@@ -9,7 +9,7 @@ use super::record::{
 use super::{
     Action, AdvanceStop, CandidateState, ClockControl, CommandStamp, CoreOperation, HostState,
     PauseReason, PendingCommand, QUANTUM, Worker, WorkerPhase, buffer_table_events, debit,
-    kept_board, limit_stop, query, rule_fault,
+    kept_board, limit_stop, observe, query, rule_fault,
 };
 use crate::protocol::{
     CommandBody, CommandEnvelope, CommandExecutionStatus, ExecutionStatus, RejectionReason,
@@ -22,7 +22,8 @@ use crate::store::{
 use crate::views::Staged;
 use mtg_contracts::{canonical, sha256};
 use mtg_core::{
-    Answer, Budget, CoreInputIdentity, Game, InputProcessingCause, InputProcessingFact, QueryValue,
+    Answer, BackTo, Budget, CoreInputIdentity, Game, InputProcessingCause, InputProcessingFact,
+    QueryValue,
 };
 
 impl Worker {
@@ -258,13 +259,16 @@ impl Worker {
         }
         let execution_updates =
             accept_input(&candidate, &mut host, &operation, &request.command_id)?;
+        // Only a cost announcement taken back is the seat's to make again.
         let backed = matches!(
             &request.command,
             CommandBody::Decision {
                 answer: Answer::Back,
                 ..
             }
-        );
+        ) && observe(&self.game, seat)?
+            .decision
+            .is_some_and(|decision| decision.back == Some(BackTo::Announcement));
         let result = SubmissionResult::Accepted {
             command_id: request.command_id.clone(),
         };

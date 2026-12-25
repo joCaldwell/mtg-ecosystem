@@ -111,8 +111,8 @@ mod wrapping;
 use crate::references::PrintedX;
 use apply::give;
 pub(super) use apply::{admitted, apply, bind_counted, capture_scope, counted_operand};
+use condition::Siblings;
 pub(super) use condition::compare_fixed;
-use condition::{OwnRead, Siblings, acts_only_on, negates_target};
 pub(crate) use condition::{decision_read, decision_sentence, required_action};
 pub(super) use instead::by_cost;
 pub(crate) use instead::doubled_damage;
@@ -197,24 +197,10 @@ impl Peeled<'_> {
     pub(super) fn is_plain(&self) -> bool {
         self.wraps.is_empty() && self.repeat.is_none()
     }
-
-    /// CR 608.2d, 118.12: no repeat, and only choices, payments and what
-    /// reads them ("you may", "unless [a player] pays", "if you do"): what a
-    /// spell's mode admits.
-    pub(super) fn choices_only(&self) -> bool {
-        self.repeat.is_none()
-            && self.wraps.iter().all(|wrap| match wrap.kind {
-                Kind::Optional { .. }
-                | Kind::Attempt { .. }
-                | Kind::Asks { .. }
-                | Kind::Accepts { .. } => true,
-                Kind::Condition { condition, .. } => decision_read(condition).is_some(),
-                Kind::Instead { .. } | Kind::Branch => false,
-            })
-    }
 }
 
 /// What lowering a block's peeled control needs from its block.
+#[derive(Clone, Copy)]
 pub(super) struct Site<'a> {
     pub resolution: &'a resolution::Resolution,
     pub index: usize,
@@ -228,6 +214,46 @@ pub(super) struct Site<'a> {
     /// A non-modal triggered block's lowered event and functioning zone,
     /// which let a resolving "if" read the ability's own source.
     pub trigger: Option<Trigger>,
+    /// The program's targets, once the sentences being controlled are lowered.
+    pub targets: &'a [TargetSpec],
+}
+
+impl Site<'_> {
+    /// The program's slot of the target announced for the mention at `path`.
+    fn target_slot(&self, path: &str) -> Result<Option<u32>, Failure> {
+        let slot = self.resolution.target_slot_at(self.index, path)?;
+        Ok(slot.map(|slot| self.program_slot(slot)))
+    }
+
+    /// [`resolution::Resolution::control_player`], with the program's slots.
+    fn named_player(&self, path: &str) -> Result<Option<PlayerExpr>, Failure> {
+        let mut player =
+            self.resolution
+                .control_player(self.index, self.typed, path, self.context)?;
+        if let Some(
+            PlayerExpr::Is {
+                who: Ref::Target { slot, .. },
+            }
+            | PlayerExpr::ControllerOf {
+                object: Ref::Target { slot, .. },
+            },
+        ) = &mut player
+        {
+            *slot = self.program_slot(*slot);
+        }
+        Ok(player)
+    }
+
+    /// CR 601.2c, 700.2c-d: the account numbers the targets of every printed
+    /// mode in one row; a program holds only its chosen modes', the mode
+    /// being lowered last.
+    fn program_slot(&self, slot: u32) -> u32 {
+        (self.targets.iter())
+            .rposition(|target| {
+                crate::references::slot_of_selection(&target.selection_id) == Some(i64::from(slot))
+            })
+            .map_or(slot, |at| self.targets[at].slot)
+    }
 }
 
 /// CR 113.6, 603.2: what a triggered block's lowered event proves about its

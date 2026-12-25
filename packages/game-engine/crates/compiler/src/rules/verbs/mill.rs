@@ -27,7 +27,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, mill: &ast::EffectMill) -> Result<Instr
     let player = pilot_player(cx, who)?;
     let amount = match for_each {
         Some(filter) => pilot_each_filter(cx, filter, amount, Some(&player))?,
-        None => pilot_amount(cx, amount)?,
+        None => cx.number(amount)?,
     };
     let verb = Verb::Mill { player, amount };
     if optional.is_some() {

@@ -65,7 +65,7 @@ fn build() -> (Vec<TriggeredAbility>, Vec<StaticAbility>) {
                     other: CombatOther::Creatures {
                         filter: Pred(vec![Atom::Power {
                             cmp: Cmp::AtMost,
-                            value: Amount::SignedStatOf {
+                            value: Amount::StatOf {
                                 object: Ref::Recipient,
                                 stat: Stat::Power,
                             },

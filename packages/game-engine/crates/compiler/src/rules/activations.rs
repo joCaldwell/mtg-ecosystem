@@ -212,6 +212,17 @@ fn paid_counter_production(
     ))
 }
 
+/// A number an activated ability reads of its source and the game.
+fn own_number(amount: &ast::Amount) -> Result<Amount, Failure> {
+    crate::operands::lower_number(
+        &mut crate::operands::Printed {
+            context: kir::Context::Activated,
+            vars: &crate::compose::vars::VarIds::default(),
+        },
+        amount,
+    )
+}
+
 /// CR 608.2h: a printed mana count, read as the mana is added. X is the
 /// ability's bound count; without one it rejects by name.
 fn mana_amount(amount: &ast::Amount, x: Option<&Amount>) -> Result<Amount, Failure> {
@@ -247,11 +258,7 @@ fn mana_amount(amount: &ast::Amount, x: Option<&Amount>) -> Result<Amount, Failu
                 crate::operands::lower_filter_for(filter, &site)
             })
         }
-        (amount, _) => crate::operands::lower_number(
-            amount,
-            kir::Context::Activated,
-            &crate::compose::vars::VarIds::default(),
-        ),
+        (amount, _) => own_number(amount),
     }
 }
 
@@ -340,10 +347,9 @@ fn production(mana: &ast::ManaProduction, x: Option<&Amount>) -> Result<ManaProd
             ast::ObjectRef::Each(each) => one_among(color_set(&each.filter)?),
             _ => return Err(unsupported("mana", "mana color set")),
         },
-        M::ScaledSymbol(scaled) => ManaProduction::repeated(
-            [mana_symbol(&scaled.symbol)?],
-            source_counter_amount(&scaled.amount, &PlayerExpr::you(kir::Context::Activated))?,
-        ),
+        M::ScaledSymbol(scaled) => {
+            ManaProduction::repeated([mana_symbol(&scaled.symbol)?], own_number(&scaled.amount)?)
+        }
         M::AnyColor(any) if one(&any.amount) => ManaProduction::any_color(),
         M::DifferentColors(different) => ManaProduction::of([ManaOutput::listed(
             ManaProduction::COLORS,
@@ -1140,11 +1146,9 @@ pub(crate) fn lower_mana_ability(
     // CR 107.3, 608.2h: "where X is [a number]" on the producing sentence
     // binds the count of "X mana in any combination", read as it resolves.
     let bound_x = match effects {
-        [sentence] => crate::operands::lower_x_binding(
-            sentence.bindings.as_deref().unwrap_or_default(),
-            kir::Context::Activated,
-            &crate::compose::vars::VarIds::default(),
-        )?,
+        [sentence] => crate::operands::printed_x(sentence.bindings.as_deref().unwrap_or_default())?
+            .map(own_number)
+            .transpose()?,
         _ if effects
             .iter()
             .any(|s| !s.bindings.as_ref().is_none_or(Vec::is_empty)) =>

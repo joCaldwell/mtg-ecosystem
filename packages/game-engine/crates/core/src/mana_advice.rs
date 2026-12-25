@@ -1242,11 +1242,12 @@ fn condition_holds(
     source: &VisibleObject,
     condition: Option<&mtg_contracts::kir::Cond>,
 ) -> bool {
-    use mtg_contracts::kir::{CondSite, check_cond};
     let Some(condition) = condition else {
         return true;
     };
-    check_cond(CondSite::Activation { source: true }, condition).is_ok()
+    mtg_contracts::kir::Asker::PERMANENT
+        .check(condition)
+        .is_ok()
         && view_condition(view, view.viewer, Some(source), condition, true) == Some(true)
 }
 
@@ -1344,11 +1345,18 @@ fn view_condition(
             .map(|held| held.into_iter().all(|h| h)),
         Cond::Exists { set } => count(set).map(|n| n > 0),
         Cond::Compare {
-            left: Amount::Count { set },
+            left,
             cmp,
             right: Amount::Fixed { value },
-        } => {
-            let actual = Quantity::from(count(set)?);
+        } if *condition != Cond::lands_played() => {
+            let actual = match left {
+                Amount::Count { set } => Quantity::from(count(set)?),
+                Amount::CountersOn {
+                    object: Ref::Source,
+                    counter: Some(counter),
+                } => source?.counter_count(counter),
+                _ => return None,
+            };
             Some(match cmp {
                 Cmp::AtLeast => actual >= *value,
                 Cmp::AtMost => actual <= *value,
@@ -2240,13 +2248,13 @@ fn plan_quote(
     let mut sources = vec![];
     let loss = possible_ability_loss(catalog, view);
     for (object_index, o) in view.objects.iter().enumerate() {
-        // CR 602.5, 605.1a: the view proves each permanent's activation ban.
+        // CR 602.5, 605.1a: the view proves each permanent's activation bans.
         // One that covers mana abilities forbids all of them, printed,
         // granted and intrinsic (CR 305.6) alike.
         if !controlled_permanent(view, o)
             || exclude == Some(&o.handle)
             || reserved.contains(&&o.handle)
-            || o.activation_ban.is_some_and(|ban| ban.covers(true))
+            || (o.activation_bans.iter()).any(|ban| ban.abilities.covers(true))
         {
             continue;
         }

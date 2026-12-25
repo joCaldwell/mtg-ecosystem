@@ -3,7 +3,7 @@ import { attachedKind, attackedBadge, attackedShort, blockedBadge, blockingBadge
 import type { PlayBadge, PlayCard, PlayCovered, PlayEffect, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { byOther, isRegeneration, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
-import { COLOR_WORDS, cardTypes, counters, faceOf, facesOf, grantLines, landTypeMark, limitedAbilities, LOST_ABILITIES, lostKeywordMark, objectState, roomDoors, stoppedCast } from './live-faces.ts';
+import { COLOR_WORDS, cardTypes, counters, faceOf, facesOf, grantLines, landTypeMark, limitedAbilities, LOST_ABILITIES, lostKeywordMark, objectState, roomDoors } from './live-faces.ts';
 import { manaPool, unasked } from '../mana/cost.ts';
 import { emblemMaker, namedApart, NO_TOKENS, printedCards, seatHandle, seatTones, sourceOracle, textOnlyImages, tokenPrinting, type CardImages, type Printings, type TokenPrintings, type View, type VisibleObject, type ZoneName } from './live-printings.ts';
 import { buildStack, stackAliases } from './live-stack.ts';
@@ -53,7 +53,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   });
   const byHandle = new Map(view.objects.map((object) => [object.handle, object]));
   const graveyards = buildGraveyards(view, byHandle);
-  const card = createCardBuilder({ view, byHandle, printed, images, tones, name, stopped: read.state.observation.decision_context });
+  const card = createCardBuilder({ view, byHandle, printed, images, tones, name });
   const field = view.objects.filter((object) => object.zone.zone === 'battlefield' && !object.attached_to);
   const lanes = (controller: number): PlayLane[][] => {
     const mine = field.filter((object) => object.controller === controller);
@@ -209,15 +209,13 @@ function buildGraveyards(view: View, byHandle: ReadonlyMap<string, VisibleObject
   return graveyards;
 }
 
-function createCardBuilder({ view, byHandle, printed, images, tones, name, stopped }: {
+function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
   view: View;
   byHandle: ReadonlyMap<string, VisibleObject>;
   printed: Printings;
   images: CardImages;
   tones: ReadonlyMap<number, number>;
   name: (player: number) => string;
-  /** The rules core lists for the viewer's decision, if there is one. */
-  stopped?: Parameters<typeof stoppedCast>[0];
 }) {
   // A commander card, by Oracle identity and owner (CR 903.3), in any zone.
   // A merged permanent is each commander that is one of its cards (CR 903.3c).
@@ -234,10 +232,6 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name, stopp
     names[object.exiled_until_it_leaves ? 'held' : 'linked'].push(faceOf(object, printed, images).name);
     exiles.set(object.exiled_by, names);
   }
-  const makerName: Parameters<typeof stoppedCast>[2] = ({ object, oracle_id }) => {
-    const maker = object ? byHandle.get(object) : undefined;
-    return maker ? faceOf(maker, printed, images).name : printed.cards.get(oracle_id)?.faces[0]?.name;
-  };
   const attacks = new Map(view.combat.map((attack) => [attack.attacker, attack]));
   // Each blocker by the attackers it blocks (CR 509.1).
   const blocking = new Map<string, string[]>();
@@ -334,7 +328,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name, stopp
       object.attached_player != null ? `Attached to ${name(object.attached_player)}` : null,
       blocked ? blocked.label : null,
       object.phased_out ? 'Phased out' : null,
-      ...objectState(object, name, stoppedCast(stopped, object.handle, makerName)),
+      ...objectState(object, name),
       object.loyalty_used_this_turn ? 'Loyalty ability used this turn' : null,
       object.permission_used_this_turn ? 'Permission to play a card used this turn' : null,
       object.entered_this_turn ? ENTERED : null,
@@ -389,6 +383,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name, stopp
       ],
       ...(object.limited_abilities?.length ? { limited: limitedAbilities(object.limited_abilities, shown.face.text) } : {}),
       ...(stats && object.zone.zone === 'battlefield' ? { liveStats: stats } : {}),
+      ...(object.activation_bans?.length ? { off: true } : {}),
       ...(facts.length ? { facts } : {}), ...(rules.length || object.granted_abilities?.length ? { rules } : {}),
       ...(now && shown.face.image && object.copy_exceptions ? { imageFact: now } : {}),
       seat: seatHandle(object.controller),

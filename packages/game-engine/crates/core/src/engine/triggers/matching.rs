@@ -1,11 +1,11 @@
 //! Trigger event predicate evaluation and frozen-fact matching helpers.
 use super::{AttackDestination, CastOccurrence, CopyOccurrence, TriggerEventWitness};
-use crate::engine::history_query;
 use crate::engine::{
     BeginningStep, Binder, Characteristics, Color, CounterChange, KeywordAbility,
     ManaProductionFacts, ObjectBefore, ObjectId, PlayerId, Quantity, RulesTxn, StackId, TurnState,
     TurnStep, Zone, chosen_cost,
 };
+use crate::engine::{condition, history_query};
 use crate::query::{self, Attacked, ObjectFacts, PlayerView, Tri, player_in};
 use mtg_contracts::KeywordList;
 use mtg_contracts::kir::{self, Atom, EventObjectRole, EventPattern, Place, Pred, Ref, TargetKind};
@@ -73,24 +73,32 @@ impl<'a> SharedValues<'a> {
                 let names = objects.iter().map(|facts| txn.fact_names(facts));
                 Self::Names(names.collect::<Result<Vec<_>, _>>()?.concat())
             }
+            what => {
+                let objects = objects.iter().map(|facts| &facts.characteristics);
+                Self::of_characteristics(what, objects)
+            }
+        })
+    }
+
+    /// The same of anything but a name, which no characteristics hold.
+    fn of_characteristics<'c>(
+        characteristic: kir::SharedCharacteristic,
+        objects: impl Iterator<Item = &'c Characteristics>,
+    ) -> Self {
+        match characteristic {
+            kir::SharedCharacteristic::Name => Self::Names(vec![]),
             kir::SharedCharacteristic::CreatureType => {
                 let mut types = CreatureTypeSet::default();
-                for facts in objects {
-                    types.add(&facts.characteristics);
-                }
+                objects.for_each(|c| types.add(c));
                 Self::CreatureTypes(types)
             }
-            kir::SharedCharacteristic::CardType => Self::CardTypes(
-                (objects.iter())
-                    .flat_map(|facts| card_types(&facts.characteristics))
-                    .collect(),
-            ),
-            kir::SharedCharacteristic::Color => Self::Colors(
-                (objects.iter())
-                    .flat_map(|facts| facts.characteristics.colors.iter().copied())
-                    .collect(),
-            ),
-        })
+            kir::SharedCharacteristic::CardType => {
+                Self::CardTypes(objects.flat_map(card_types).collect())
+            }
+            kir::SharedCharacteristic::Color => {
+                Self::Colors(objects.flat_map(|c| c.colors.iter().copied()).collect())
+            }
+        }
     }
 
     pub(in crate::engine) fn shared_by(&self, candidate: &impl ObjectFacts) -> bool {
@@ -108,6 +116,34 @@ impl<'a> SharedValues<'a> {
                 .is_some_and(|c| c.colors.iter().any(|color| colors.contains(color))),
         }
     }
+}
+
+/// How many of `values` the one most of them are is.
+pub(in crate::engine) fn most<T: Ord>(values: impl IntoIterator<Item = T>) -> usize {
+    let mut counts = std::collections::BTreeMap::<T, usize>::new();
+    for value in values {
+        *counts.entry(value).or_default() += 1;
+    }
+    counts.into_values().max().unwrap_or(0)
+}
+
+/// CR 205.3m: how many of `objects` have the value most of them have.
+pub(in crate::engine) fn most_alike<'c>(
+    sharing: kir::SharedCharacteristic,
+    objects: impl Iterator<Item = &'c Characteristics>,
+) -> usize {
+    let mut every = 0;
+    let (mut colors, mut kinds, mut types) = (vec![], vec![], vec![]);
+    for c in objects {
+        match SharedValues::of_characteristics(sharing, std::iter::once(c)) {
+            SharedValues::Names(_) => {}
+            SharedValues::Colors(own) => colors.extend(own),
+            SharedValues::CardTypes(own) => kinds.extend(own),
+            SharedValues::CreatureTypes(own) if own.every => every += 1,
+            SharedValues::CreatureTypes(own) => types.extend(own.types),
+        }
+    }
+    every + most(colors) + most(kinds) + most(types)
 }
 
 /// CR 205.2a: an object's card types.
@@ -183,9 +219,17 @@ pub(in crate::engine) struct Frozen<'a> {
     pub(in crate::engine) token: bool,
     pub(in crate::engine) live: bool,
     pub(in crate::engine) commander: Option<PlayerId>,
+    /// CR 202.3e: a spell's, counting its X.
+    pub(in crate::engine) mana_value: Option<&'a Quantity>,
 }
 
 impl ObjectFacts for Frozen<'_> {
+    fn mana_value(&self) -> Option<Quantity> {
+        Some(match self.mana_value {
+            Some(value) => value.clone(),
+            None => self.facts.characteristics.printed_mana_value(),
+        })
+    }
     fn zone(&self) -> Zone {
         self.facts.zone
     }
@@ -238,6 +282,15 @@ impl ObjectFacts for Frozen<'_> {
             Ok(values) => values.shared_by(self).into(),
             Err(_) => Tri::Unknown,
         }
+    }
+    fn did(
+        &self,
+        query: &kir::HistoryQuery,
+        you: PlayerId,
+        source: Option<ObjectId>,
+    ) -> Option<Quantity> {
+        let of = (self.facts.object, self.facts.controller);
+        self.game.history_of(of, query, you, source)
     }
     fn copiable(&self) -> Option<Cow<'_, Characteristics>> {
         Some(Cow::Borrowed(&self.facts.characteristics))
@@ -309,6 +362,11 @@ pub(in crate::engine) fn holds<F: ObjectFacts>(
             },
             Some(facts),
         ) => facts.shares(*characteristic, set, identity(&Ref::Source)),
+        (Atom::History { query, cmp, value }, Some(facts)) => {
+            (facts.did(query, players.you, identity(&Ref::Source))).map_or(Tri::Unknown, |found| {
+                condition::compare(&found, *cmp, value).into()
+            })
+        }
         _ => names(atom, Some(subject), identity).unwrap_or_else(|| match facts {
             Some(facts) => query::matches_atom(facts, players, atom),
             None => Tri::Unknown,
@@ -521,6 +579,7 @@ pub(super) fn cast_facts<'a>(
     live: bool,
 ) -> Frozen<'a> {
     Frozen {
+        mana_value: None,
         game: txn,
         facts,
         token: copy,

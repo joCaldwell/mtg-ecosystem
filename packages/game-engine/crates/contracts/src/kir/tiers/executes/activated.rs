@@ -40,7 +40,7 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
     // CR 601.2f, 602.2b: a computed life locks with a battlefield stack
     // ability's total; a keyword or zone activation has no such lock.
     if let Some(amount) = a.cost().terms.computed_life() {
-        if let Err(reason) = kir::computed_life_cost(amount) {
+        if let Err(reason) = kir::life_price(amount) {
             return cell("cost", format!("computed_life:{reason}"));
         }
         if payable_by_name(a) || a.functioning_zone != FunctioningZone::Battlefield {
@@ -216,9 +216,13 @@ fn restriction_supported(a: &ActivatedAbility, source: bool) -> bool {
             && !(r.window.is_some() && a.program.timing == SpellTiming::MainPhase)
             && r.window.as_ref().is_none_or(crate::PlayWindow::admitted)
             && (source || r.limit.is_none())
-            && r.condition
-                .as_ref()
-                .is_none_or(|c| kir::check_cond(kir::CondSite::Activation { source }, c).is_ok())
+            && r.condition.as_ref().is_none_or(|c| {
+                let asker = match source {
+                    true => kir::Asker::PERMANENT,
+                    false => kir::Asker::GAME,
+                };
+                asker.check(c).is_ok()
+            })
     })
 }
 

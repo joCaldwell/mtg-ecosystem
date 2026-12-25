@@ -1,11 +1,11 @@
 //! Board, permanent-control, status, object-filter, extremum, and amount-comparison clauses.
 
-use mtg_contracts::Quantity;
 use mtg_contracts::kir::{self, Atom, Cmp, Cond, PlayerExpr, Ref};
 
-use super::players::{measured, player};
+use super::players::{OneOf, one_of, player, those};
 use super::{
-    Read, ReadAt, Site, compared, fixed, fixed_compare, is_zone, not, public_set, require, source,
+    Read, Site, compare_amounts, compared, fixed, fixed_compare, is_zone, not, public_set, require,
+    source,
 };
 use crate::ast;
 use crate::compose::{Failure, present_fields};
@@ -15,54 +15,29 @@ pub(super) fn compare(
     path: &str,
     compare: &ast::ConditionCompare,
 ) -> Result<Cond, Failure> {
-    let reject = |what: &str| (site.reject)(what);
     let ast::ConditionCompare { value, comparison } = compare;
     let (cmp, n) = match compared(site, comparison) {
         Ok(fixed) => fixed,
         Err(refused) => return between(site, path, compare).map_err(|_| refused),
     };
     match value.as_ref() {
-        // CR 208.1, 107.4: "if this creature's power is N or greater".
-        ast::Amount::Attribute(attribute) => {
+        // CR 208.1, 608.2h: "if this creature's power is N or greater".
+        ast::Amount::Attribute(attribute)
+            if matches!(
+                attribute.attribute,
+                ast::PropertyConstraintProperty::Power | ast::PropertyConstraintProperty::Toughness
+            ) =>
+        {
             let ast::AmountAttribute { of, attribute } = attribute.as_ref();
-            let value = kir::Amount::fixed(n);
-            // CR 608.2h: a mentioned object's power or toughness,
-            // read through the object the resolution binds.
-            if !crate::references::names_source(of)
-                && site.at == ReadAt::Resolution
-                && let Some(object) = site.object
-            {
-                return Ok(Cond::Satisfies {
-                    object: object(&format!("{path}/value/of"), of, Read::Now)?,
-                    filter: kir::Pred(vec![match attribute {
-                        ast::PropertyConstraintProperty::Power => Atom::Power {
-                            cmp,
-                            value,
-                            base: false,
-                        },
-                        ast::PropertyConstraintProperty::Toughness => Atom::Toughness {
-                            cmp,
-                            value,
-                            base: false,
-                        },
-                        _ => return Err(reject("attribute")),
-                    }]),
-                });
-            }
-            require(site, crate::references::names_source(of), "attribute")?;
-            Ok(source(kir::Pred(vec![match attribute {
-                ast::PropertyConstraintProperty::Power => Atom::Power {
-                    cmp,
-                    value,
-                    base: false,
-                },
-                ast::PropertyConstraintProperty::Toughness => Atom::Toughness {
-                    cmp,
-                    value,
-                    base: false,
-                },
-                _ => return Err(reject("attribute")),
-            }])))
+            let (value, base) = (kir::Amount::fixed(n), false);
+            let is = match attribute {
+                ast::PropertyConstraintProperty::Power => Atom::Power { cmp, value, base },
+                _ => Atom::Toughness { cmp, value, base },
+            };
+            Ok(Cond::Satisfies {
+                object: named(site, &format!("{path}/value/of"), of, Read::Now)?,
+                filter: kir::Pred(vec![is]),
+            })
         }
         value => Ok(fixed_compare(
             amount(site, &format!("{path}/value"), value)?,
@@ -72,46 +47,55 @@ pub(super) fn compare(
     }
 }
 
+/// CR 105.2: "[color] is the most common color among [set] or is tied for
+/// most common": something is that color, and no color is on more of them.
+pub(super) fn most_common_color(
+    site: &Site<'_>,
+    most: &ast::ConditionMostCommonColor,
+) -> Result<Cond, Failure> {
+    let ast::ConditionMostCommonColor { color, among, ties } = most;
+    let ast::ObjectRef::All(all) = among.as_ref() else {
+        return Err((site.reject)("most_common_color:set"));
+    };
+    require(
+        site,
+        *ties == ast::ConditionMostCommonColorTies::Included,
+        "most_common_color:alone",
+    )?;
+    let set = (site.set)(&all.filter, None)?;
+    let mut of_color = set.clone();
+    let kir::SetExpr::Matching { filter, .. } = &mut of_color else {
+        return Err((site.reject)("most_common_color:set"));
+    };
+    filter.0.push(Atom::Color {
+        color: crate::operands::color(color),
+    });
+    let count = kir::Amount::Count { set: of_color };
+    Ok(Cond::All {
+        conditions: vec![
+            fixed_compare(count.clone(), Cmp::AtLeast, 1.into()),
+            compare_amounts(
+                count,
+                ast::ComparisonOp::Ge,
+                kir::Amount::MostAlike {
+                    set,
+                    sharing: kir::SharedCharacteristic::Color,
+                },
+            ),
+        ],
+    })
+}
+
 /// CR 107.1b, 608.2h: "if its power is less than the number of ...": both
 /// read as the condition is.
 fn between(site: &Site<'_>, path: &str, compare: &ast::ConditionCompare) -> Result<Cond, Failure> {
-    use ast::ComparisonOp::{Eq, Ge, Gt, Le, Lt};
-    let reject = |what: &str| (site.reject)(what);
     let ast::ConditionCompare { value, comparison } = compare;
-    require(site, site.at == ReadAt::Resolution, "comparison")?;
-    let side = |path: String, value: &ast::Amount| match (value, site.object) {
-        (ast::Amount::Attribute(attribute), Some(object)) => {
-            let ast::AmountAttribute { of, attribute } = attribute.as_ref();
-            let object = if crate::references::names_source(of) {
-                Ref::Source
-            } else {
-                object(&format!("{path}/of"), of, Read::Now)?
-            };
-            Ok(kir::Amount::StatOf {
-                object,
-                stat: match attribute {
-                    ast::PropertyConstraintProperty::Power => kir::Stat::Power,
-                    ast::PropertyConstraintProperty::Toughness => kir::Stat::Toughness,
-                    ast::PropertyConstraintProperty::ManaValue => kir::Stat::ManaValue,
-                    _ => return Err(reject("attribute")),
-                },
-            })
-        }
-        _ => amount(site, &path, value),
-    };
-    let left = side(format!("{path}/value"), value)?;
-    let right = side(format!("{path}/comparison/value"), &comparison.value)?;
-    let after = |amount| kir::Amount::Sum {
-        terms: vec![amount, kir::Amount::fixed(1)],
-    };
-    let (left, cmp, right) = match comparison.op {
-        Ge => (left, Cmp::AtLeast, right),
-        Gt => (left, Cmp::AtLeast, after(right)),
-        Le => (left, Cmp::AtMost, right),
-        Lt => (after(left), Cmp::AtMost, right),
-        Eq => (left, Cmp::Exactly, right),
-    };
-    Ok(Cond::Compare { left, cmp, right })
+    let left = amount(site, &format!("{path}/value"), value)?;
+    Ok(compare_amounts(
+        left,
+        comparison.op,
+        limit(site, path, comparison)?,
+    ))
 }
 
 /// CR 201.2, 208.3, 613.4: a controlled group can share one name
@@ -128,42 +112,79 @@ pub(super) fn controls_subset(
         minimum,
         group_constraints,
     } = subset;
-    let who = player(site, &format!("{path}/who"), who)?;
-    require(site, who == site.you, "controls_subset")?;
     let minimum = fixed(minimum)
         .filter(|n| *n >= 1)
         .ok_or_else(|| reject("controls_subset"))?;
-    match group_constraints.as_slice() {
-        [ast::GroupConstraint::SharedValue(shared)]
-            if shared.characteristic == ast::SharedCharacteristic::Name =>
-        {
-            Ok(Cond::Measured {
-                measure: kir::Measure::SharedName {
-                    filter: board_pred(site, of, Some(who))?,
-                },
-                cmp: Cmp::AtLeast,
-                value: minimum.into(),
-            })
-        }
-        [ast::GroupConstraint::PairwiseDifferent(distinct)]
-            if distinct.property == ast::GroupConstraintPairwiseDifferentProperty::Power =>
-        {
-            require(
-                site,
-                site.at != ReadAt::Resolution,
-                "distinct_power:resolution_site",
-            )?;
-            Ok(Cond::Compare {
-                left: kir::Amount::Distinct {
-                    set: kir::SetExpr::battlefield(board_pred(site, of, Some(who))?),
+    let [constraint] = group_constraints.as_slice() else {
+        return Err(reject("controls_subset"));
+    };
+    those(site, controller(site, path, who)?, &|who| {
+        let set = kir::SetExpr::battlefield(board_pred(site, of, Some(who))?);
+        let most = match constraint {
+            ast::GroupConstraint::SharedValue(shared)
+                if let Some(sharing) = crate::operands::characteristic(shared.characteristic) =>
+            {
+                kir::Amount::MostAlike { set, sharing }
+            }
+            ast::GroupConstraint::PairwiseDifferent(distinct)
+                if distinct.property == ast::GroupConstraintPairwiseDifferentProperty::Power =>
+            {
+                kir::Amount::Distinct {
+                    set,
                     characteristic: kir::DistinctCharacteristic::Power,
-                },
-                cmp: Cmp::AtLeast,
-                right: kir::Amount::fixed(minimum),
-            })
-        }
-        _ => Err(reject("controls_subset")),
+                }
+            }
+            _ => return Err(reject("controls_subset")),
+        };
+        Ok(fixed_compare(most, Cmp::AtLeast, minimum.into()))
+    })
+}
+
+/// CR 201.5, 608.2h: the thing a mention names where the site stands.
+pub(super) fn named(
+    site: &Site<'_>,
+    path: &str,
+    what: &ast::ObjectRef,
+    read: Read,
+) -> Result<Ref, Failure> {
+    match site.object {
+        Some(object) => object(path, what, read),
+        None if read == Read::Now && crate::references::names_source(what) => Ok(Ref::Source),
+        None => Err((site.reject)("is_filter")),
     }
+}
+
+/// CR 400.7, 608.2h: that the thing `what` names, or one of those it
+/// describes, `is` something.
+pub(super) fn about(
+    site: &Site<'_>,
+    path: &str,
+    what: &ast::ObjectRef,
+    read: Read,
+    is: kir::Pred,
+) -> Result<Cond, Failure> {
+    let ast::ObjectRef::Filter(some) = what else {
+        return Ok(Cond::Satisfies {
+            object: named(site, &format!("{path}/what"), what, read)?,
+            filter: is,
+        });
+    };
+    require(
+        site,
+        read != Read::Was
+            && some.up_to.is_none()
+            && some.group_constraints.is_none()
+            && some.random.is_none()
+            && fixed(&some.count) == Some(1),
+        "some_object",
+    )?;
+    let mut set = (site.set)(&some.filter, None)?;
+    match &mut set {
+        kir::SetExpr::Matching { zone, filter } if !zone.hidden() => filter.0.extend(is.0),
+        kir::SetExpr::LinkedExile { filter } => filter.0.extend(is.0),
+        _ => return Err((site.reject)("some_object")),
+    }
+    Ok(Cond::Exists { set })
 }
 
 /// CR 400.7, 608.2h: "if it was a [filter]" / "if it's a [card
@@ -174,93 +195,181 @@ pub(super) fn is_filter(
     path: &str,
     is: &ast::ConditionIsFilter,
 ) -> Result<Cond, Failure> {
-    let reject = |what: &str| (site.reject)(what);
-    if site.at == ReadAt::Resolution
-        && is.time.is_none()
-        && matches!(
-            is.what.as_ref(),
-            ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
-        )
-        && is.filter.ring_bearer.is_some()
-    {
-        return Ok(source(crate::operands::lower_object_filter(
-            &is.filter,
-            site.you.clone(),
-        )?));
-    }
     let ast::ConditionIsFilter { what, filter, .. } = is;
-    let object = site.object.ok_or_else(|| reject("is_filter"))?;
-    let object = object(&format!("{path}/what"), what, Read::of(is))?;
-    // CR 611.2c: a duration reads a fact only of its [`Ref::Recipient`]
-    // (the checker admits which); an announced target binds it only as
-    // an attachment host ([`attached`]).
-    if site.at == ReadAt::Duration && object != Ref::Recipient {
-        return Err(reject("is_filter"));
+    let read = Read::of(is);
+    if !matches!(**what, ast::ObjectRef::Filter(_)) {
+        let object = named(site, &format!("{path}/what"), what, read)?;
+        // CR 122.1: "if it has N or more [kind] counters on it".
+        if let Some(constraint) = super::counter_comparison(is) {
+            let (counter, cmp, value) =
+                crate::operands::lower_counter_comparison(constraint, "condition")
+                    .map_err(|_| (site.reject)("counter_comparison"))?;
+            return Ok(fixed_compare(
+                kir::Amount::CountersOn { object, counter },
+                cmp,
+                value,
+            ));
+        }
+        if object == Ref::Source && read != Read::Was {
+            match present_fields(filter).as_slice() {
+                // CR 400.7: "if this creature is on the battlefield".
+                ["zone"]
+                    if (filter.zone.as_deref())
+                        .is_some_and(|zone| is_zone(zone, ast::Zone::Battlefield, false)) =>
+                {
+                    return Ok(Cond::Exists {
+                        set: kir::SetExpr::One { object },
+                    });
+                }
+                // CR 301.5a: the source has a host matching the printed quality.
+                ["attached_to"]
+                    if let Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(node)) =
+                        filter.attached_to.as_deref()
+                        && let Some(host) = crate::operands::one_filter(node) =>
+                {
+                    let mut set = (site.set)(host, None)?;
+                    let kir::SetExpr::Matching { filter, .. } = &mut set else {
+                        return Err((site.reject)("is_filter"));
+                    };
+                    filter.0.push(Atom::Is {
+                        object: Ref::AttachedTo,
+                    });
+                    return Ok(Cond::Exists { set });
+                }
+                _ => {}
+            }
+        }
     }
-    let filter = match filter.cls {
+    let is = match filter.cls {
         Some(ast::ObjectFilterCls::Card) => crate::operands::lower_card_filter(filter)?,
         _ => crate::operands::lower_object_filter(filter, site.you.clone())?,
     };
     // CR 607.2d: "if it's controlled by the chosen player".
-    if site.at == ReadAt::Resolution
-        && let [kir::Atom::ControlledBy { player }] = filter.0.as_slice()
+    if let [Atom::ControlledBy { player }] = is.0.as_slice()
         && player.answer_link().is_some()
+        && !matches!(**what, ast::ObjectRef::Filter(_))
     {
+        let object = named(site, &format!("{path}/what"), what, read)?;
         return Ok(Cond::Among {
-            player: kir::PlayerExpr::ControllerOf { object },
+            player: PlayerExpr::ControllerOf { object },
             players: player.clone(),
         });
     }
-    Ok(Cond::Satisfies { object, filter })
+    about(site, path, what, read, is)
 }
 
+/// CR 201.2a, 205.2a, 205.3m, 105.2: "if it shares a creature type with this
+/// creature", "if it doesn't have the same name as another creature you
+/// control": what the thing has in common with the others, all read now.
+pub(super) fn characteristic_relation(
+    site: &Site<'_>,
+    path: &str,
+    relation: &ast::ConditionCharacteristicRelation,
+) -> Result<Cond, Failure> {
+    use ast::CharacteristicRelation as Relation;
+    let reject = || (site.reject)("characteristic_relation");
+    let ast::ConditionCharacteristicRelation { what, test } = relation;
+    let (at, shared, denied) = match test.as_ref() {
+        Relation::SharedValue(shared) => (format!("{path}/test"), shared, false),
+        Relation::Not(inner) if let Relation::SharedValue(shared) = inner.of.as_ref() => {
+            (format!("{path}/test/of"), shared, true)
+        }
+        _ => return Err(reject()),
+    };
+    require(site, shared.among.is_none(), "characteristic_relation")?;
+    let characteristic =
+        crate::operands::characteristic(shared.characteristic).ok_or_else(reject)?;
+    let inspected = crate::references::inspection(what);
+    let object = match inspected {
+        Some(_) => None,
+        None => Some(named(site, &format!("{path}/what"), what, Read::Now)?),
+    };
+    let set = |filter: &ast::ObjectFilter| (site.set)(filter, None);
+    let sets = match shared.with.as_ref() {
+        ast::CharacteristicOperand::Object(_) => {
+            let with = crate::operands::compared_object(&shared.with)?;
+            let object = named(site, &format!("{at}/with/what"), with, Read::Now)?;
+            vec![kir::SetExpr::One { object }]
+        }
+        ast::CharacteristicOperand::MatchingSet(with)
+            if with.quantifier == ast::CharacteristicOperandMatchingSetQuantifier::Any =>
+        {
+            match (present_fields(&with.filter).as_slice(), &with.filter.any_of) {
+                (["any_of"], Some(either)) => either.iter().map(set).collect::<Result<_, _>>()?,
+                _ => vec![set(&with.filter)?],
+            }
+        }
+        _ => return Err(reject()),
+    };
+    let mut shares = (sets.into_iter())
+        .map(|set| {
+            kir::Pred(vec![Atom::SharesValue {
+                characteristic,
+                set,
+            }])
+        })
+        .collect::<Vec<_>>();
+    let filter = match shares.len() {
+        1 => shares.remove(0),
+        _ => kir::Pred(vec![Atom::AnyOf {
+            alternatives: shares,
+        }]),
+    };
+    let does = match (inspected, object) {
+        // CR 701.20e: with no card looked at, nothing is shared.
+        (Some((var, _)), _) => Cond::Exists {
+            set: kir::SetExpr::Revealed {
+                var,
+                filter,
+                except: None,
+            },
+        },
+        (None, Some(object)) => Cond::Satisfies { object, filter },
+        (None, None) => return Err(reject()),
+    };
+    Ok(match denied {
+        true => not(does),
+        false => does,
+    })
+}
+
+/// CR 110.5, 506.4, 608.2h: a thing's tap, face or combat status.
 pub(super) fn status_clause(
     site: &Site<'_>,
     path: &str,
     status: &ast::ConditionStatus,
 ) -> Result<Cond, Failure> {
-    let reject = |what: &str| (site.reject)(what);
-    // CR 301.5a, 303.4b, 611.2b: "for as long as that creature is
-    // enchanted": an Aura is attached to the object the duration binds.
-    if site.at == ReadAt::Duration && crate::compose::attachment_status(&status.status).is_some() {
-        return attached(site, path, status);
+    let ast::ConditionStatus { what, status, time } = status;
+    let reject = || (site.reject)("status");
+    // CR 506.5: the only attacker, or the only blocker.
+    let (status, alone) = match status.strip_suffix("-alone") {
+        Some(status) => (status, true),
+        None => (status.as_str(), false),
+    };
+    let atom = status_atom(status).ok_or_else(reject)?;
+    let is = kir::Pred(vec![atom]);
+    let read = Read::at(time.is_some());
+    // CR 110.5, 506.4: the source's own, wherever the condition stands.
+    let itself = if read == Read::Now && crate::references::names_source(what) {
+        source(is.clone())
+    } else {
+        about(site, path, what, read, is.clone())?
+    };
+    if !alone {
+        return Ok(itself);
     }
-    // CR 110.5, 608.2h: a mentioned object's tap or combat status.
-    if site.at == ReadAt::Resolution
-        && status.time.is_none()
-        && !crate::references::names_source(&status.what)
-        && let Some(object) = site.object
-    {
-        return Ok(Cond::Satisfies {
-            object: object(&format!("{path}/what"), &status.what, Read::Now)?,
-            filter: kir::Pred(vec![
-                status_atom(&status.status).ok_or_else(|| reject("status"))?,
-            ]),
-        });
-    }
-    // CR 506.4: "if a white creature is attacking".
-    if status.time.is_none()
-        && let ast::ObjectRef::Filter(what) = &*status.what
-        && what.up_to.is_none()
-        && what.group_constraints.is_none()
-        && what.random.is_none()
-        && fixed(&what.count) == Some(1)
-    {
-        let mut set = (site.set)(&what.filter, None)?;
-        let kir::SetExpr::Matching {
-            zone: kir::ZoneExpr::Battlefield,
-            filter,
-        } = &mut set
-        else {
-            return Err(reject("status"));
-        };
-        (filter.0).push(status_atom(&status.status).ok_or_else(|| reject("status"))?);
-        return Ok(Cond::Exists { set });
-    }
-    // CR 110.5, 506.4: the source's tap or combat status.
-    Ok(source(kir::Pred(vec![
-        source_status(status).ok_or_else(|| reject("status"))?,
-    ])))
+    // Nothing records who else attacked when it left.
+    require(site, read == Read::Now, "status:was_alone")?;
+    let only = fixed_compare(
+        kir::Amount::Count {
+            set: kir::SetExpr::battlefield(is),
+        },
+        Cmp::Exactly,
+        1.into(),
+    );
+    Ok(Cond::All {
+        conditions: vec![itself, only],
+    })
 }
 
 /// CR 109.5: "if [player] controls a [filter]" or "your commander".
@@ -269,10 +378,11 @@ pub(super) fn control_one(
     path: &str,
     who: &ast::PlayerRef,
     what: &ast::ObjectRef,
+    read: Read,
 ) -> Result<Cond, Failure> {
     let reject = || (site.reject)("control");
     match what {
-        ast::ObjectRef::Filter(what) => {
+        ast::ObjectRef::Filter(what) if read == Read::Now => {
             let ast::ObjectRefFilter {
                 filter,
                 count,
@@ -287,9 +397,6 @@ pub(super) fn control_one(
                 return Err(reject());
             }
             if filter.commander.is_some() {
-                if site.at != ReadAt::SpellAnnouncement {
-                    return Err((site.reject)("commander_at_announcement"));
-                }
                 // CR 903.3, 903.3d: the permanent's controller and its
                 // designation as a commander are independent.
                 let designation = crate::operands::lower_event_filter(filter)?;
@@ -312,21 +419,18 @@ pub(super) fn control_one(
                     ])),
                 });
             }
-            // CR 102.2-102.3: one opponent's permanents.
-            if matches!(who, ast::PlayerRef::AnOpponent(_)) {
-                return opponent_controls(site, filter, Cmp::AtLeast, 1.into());
-            }
-            let who = player(site, &format!("{path}/who"), who)?;
-            if let Some(greatest) = crate::operands::greatest_among(filter)? {
-                return controls_greatest(site, &greatest, who);
-            }
-            Ok(Cond::Exists {
-                set: (site.set)(filter, Some(who))?,
+            those(site, controller(site, path, who)?, &|who| {
+                if let Some(greatest) = crate::operands::greatest_among(filter)? {
+                    return controls_greatest(site, &greatest, who);
+                }
+                Ok(Cond::Exists {
+                    set: (site.set)(filter, Some(who))?,
+                })
             })
         }
         // CR 108.4, 611.2b: "[player] controls this [permanent]", read as a
         // fact of the source.
-        what if crate::references::names_source(what) => {
+        what if read == Read::Now && crate::references::names_source(what) => {
             Ok(source(kir::Pred(vec![Atom::ControlledBy {
                 player: player(site, &format!("{path}/who"), who)?,
             }])))
@@ -347,7 +451,12 @@ pub(super) fn control_one(
                 ])),
             })
         }
-        _ => Err(reject()),
+        ast::ObjectRef::Filter(_) | ast::ObjectRef::Commander(_) => Err(reject()),
+        // CR 608.2h: "if you controlled that permanent".
+        what => those(site, controller(site, path, who)?, &|player| {
+            let is = kir::Pred(vec![Atom::ControlledBy { player }]);
+            about(site, path, what, read, is)
+        }),
     }
 }
 
@@ -438,63 +547,37 @@ pub(super) fn control_count(
     of: &ast::ObjectFilter,
     comparison: &ast::Comparison,
 ) -> Result<Cond, Failure> {
-    let reject = || (site.reject)("control_count");
-    if let ast::Amount::Count(mine) = comparison.value.as_ref() {
-        let ast::AmountCount { of: mine } = mine.as_ref();
-        let mut yours = of.clone();
-        yours.control = Some(ast::ObjectFilterControl::You);
-        if comparison.op != ast::ComparisonOp::Gt
-            || of.control.is_some()
-            || of.zone.is_some()
-            || **mine != yours
-        {
-            return Err(reject());
-        }
-        return measured(site, path, who, comparison.op, |player| {
-            Ok(kir::Amount::Count {
-                set: (site.set)(of, Some(player))?,
-            })
+    let who = controller(site, path, who)?;
+    if fixed(&comparison.value).is_none() {
+        let limit = limit(site, path, comparison)?;
+        return those(site, who, &|who| {
+            let set = (site.set)(of, Some(who))?;
+            Ok(compare_amounts(
+                kir::Amount::Count { set },
+                comparison.op,
+                limit.clone(),
+            ))
         });
     }
     let (cmp, n) = compared(site, comparison)?;
-    // CR 102.2-102.3, 109.5: one opponent's permanents.
-    if matches!(who, ast::PlayerRef::AnOpponent(_)) {
-        return opponent_controls(site, of, cmp, n);
-    }
-    let who = player(site, &format!("{path}/who"), who)?;
-    let set = (site.set)(of, Some(who))?;
-    // "one or more" and "no" are presence, the form "a [filter]" lowers to.
-    Ok(match (cmp, n.to_u32()) {
-        (Cmp::AtLeast, Some(1)) => Cond::Exists { set },
-        (Cmp::Exactly | Cmp::AtMost, Some(0)) => not(Cond::Exists { set }),
-        _ => fixed_compare(kir::Amount::Count { set }, cmp, n),
+    those(site, who, &|who| {
+        let set = (site.set)(of, Some(who))?;
+        // "one or more" and "no" are presence, the form "a [filter]" lowers to.
+        Ok(match (cmp, n.to_u32()) {
+            (Cmp::AtLeast, Some(1)) => Cond::Exists { set },
+            (Cmp::Exactly | Cmp::AtMost, Some(0)) => not(Cond::Exists { set }),
+            _ => fixed_compare(kir::Amount::Count { set }, cmp, n.clone()),
+        })
     })
 }
 
-/// CR 102.2-102.3, 608.2h: "an opponent controls N or more [filter]": the
-/// most such permanents any one opponent controls, each bound in turn.
-fn opponent_controls(
-    site: &Site<'_>,
-    filter: &ast::ObjectFilter,
-    cmp: Cmp,
-    n: Quantity,
-) -> Result<Cond, Failure> {
-    require(site, cmp == Cmp::AtLeast, "control")?;
-    let member = site.vars.bind();
-    let them = PlayerExpr::Is {
-        who: kir::Ref::BoundVar { id: member.id() },
-    };
-    Ok(fixed_compare(
-        kir::Amount::Greatest {
-            var: member.id(),
-            over: kir::Domain::players(PlayerExpr::opponents_of(site.you.clone())),
-            of: Box::new(kir::Amount::Count {
-                set: kir::SetExpr::battlefield(board_pred(site, filter, Some(them))?),
-            }),
-        },
-        cmp,
-        n,
-    ))
+/// Whose permanents: "your opponents control" is of them all together.
+fn controller(site: &Site<'_>, path: &str, who: &ast::PlayerRef) -> Result<OneOf, Failure> {
+    let path = format!("{path}/who");
+    Ok(match one_of(site, &path, who)? {
+        OneOf::Each(players) => OneOf::Is(players),
+        one => one,
+    })
 }
 
 /// The predicate of a printed board filter's counted set.
@@ -512,94 +595,67 @@ fn board_pred(
     }
 }
 
-/// A printed amount compared against a fixed bound.
-fn amount(site: &Site<'_>, path: &str, value: &ast::Amount) -> Result<kir::Amount, Failure> {
-    let reject = |what: &str| (site.reject)(what);
-    Ok(match value {
-        ast::Amount::Fixed(n) => kir::Amount::fixed(n.value),
-        ast::Amount::Count(n) => kir::Amount::Count {
-            set: (site.set)(&n.of, None)?,
-        },
-        // CR 208.1: "if creatures you control have total power N or greater".
-        ast::Amount::AttributeSum(sum) => {
-            let ast::AmountAttributeSum { attribute, among } = sum.as_ref();
-            let ast::ObjectRef::Each(among) = among.as_ref() else {
-                return Err(reject("amount:attribute_sum"));
-            };
-            let ast::ObjectRefEach { filter } = among.as_ref();
-            require(
-                site,
-                *attribute == ast::ObjectFilterImplicitComparisonAttribute::Power
-                    && filter.control == Some(ast::ObjectFilterControl::You),
-                "amount:attribute_sum",
-            )?;
-            let mut filter = filter.as_ref().clone();
-            filter.control = None;
-            kir::Amount::Total {
-                set: (site.set)(&filter, Some(site.you.clone()))?,
-                stat: kir::Stat::Power,
-            }
-        }
-        // CR 205.2a: "N or more card types among cards in your graveyard".
-        ast::Amount::DistinctCount(distinct) => {
-            let ast::AmountDistinctCount {
-                characteristic,
-                among,
-            } = distinct.as_ref();
-            let ast::ObjectRef::Each(among) = among.as_ref() else {
-                return Err(reject("amount:distinct_count"));
-            };
-            let ast::ObjectRefEach { filter } = among.as_ref();
-            require(
-                site,
-                *characteristic == ast::AmountDistinctCountCharacteristic::CardType
-                    && present_fields(filter) == ["cls", "zone"]
-                    && filter.cls == Some(ast::ObjectFilterCls::Card)
-                    && filter
-                        .zone
-                        .as_ref()
-                        .is_some_and(|zone| is_zone(zone, ast::Zone::Graveyard, true)),
-                "amount:distinct_count",
-            )?;
-            kir::Amount::Distinct {
-                set: kir::SetExpr::Matching {
-                    zone: kir::ZoneExpr::Graveyard {
-                        of: site.you.clone(),
-                    },
-                    filter: kir::Pred::default(),
-                },
-                characteristic: kir::DistinctCharacteristic::CardType,
-            }
-        }
-        other => (site.amount)(path, other)?,
-    })
+/// The numbers a condition names, each thing and player as its site knows it.
+struct At<'a>(&'a Site<'a>);
+
+impl crate::operands::Place for At<'_> {
+    fn you(&self) -> PlayerExpr {
+        self.0.you.clone()
+    }
+    fn member(&self) -> u32 {
+        self.0.vars.bind().id()
+    }
+    fn object(&mut self, what: &ast::ObjectRef) -> Result<Ref, Failure> {
+        let path = crate::references::path(what).unwrap_or_default();
+        named(self.0, &path, what, Read::Now)
+    }
+    fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+        let path = crate::references::player_path(who).unwrap_or_default();
+        player(self.0, &path, who)
+    }
+    fn count(&mut self, of: &ast::ObjectFilter) -> Result<kir::Amount, Failure> {
+        Ok(match crate::compose::moves_this_turn(of)? {
+            Some(moves) => moves,
+            None => kir::Amount::Count {
+                set: (self.0.set)(of, None)?,
+            },
+        })
+    }
 }
 
-/// CR 301.5a, 303.4b, 611.2c: some Aura ("enchanted") or Equipment
-/// ("equipped") is attached to the object the duration binds the printed
-/// mention to.
-fn attached(site: &Site<'_>, path: &str, status: &ast::ConditionStatus) -> Result<Cond, Failure> {
-    let ast::ConditionStatus {
-        what,
-        status,
-        time: None,
-    } = status
-    else {
-        return Err((site.reject)("status:attached"));
-    };
-    let (Some(kind), Some(object)) = (crate::compose::attachment_status(status), site.object)
-    else {
-        return Err((site.reject)("status:attached"));
-    };
-    let host = object(&format!("{path}/what"), what, Read::Now)?;
-    Ok(Cond::Exists {
-        set: kir::SetExpr::battlefield(kir::Pred(vec![
-            Atom::Subtype {
-                subtype: crate::compose::attachment_subtype(kind).into(),
-            },
-            Atom::AttachedTo { host },
-        ])),
-    })
+/// A number a condition compares, printed at `path`.
+pub(super) fn amount(
+    site: &Site<'_>,
+    path: &str,
+    value: &ast::Amount,
+) -> Result<kir::Amount, Failure> {
+    if let Some(own) = site.amount
+        && let Some(amount) = own(path, value)?
+    {
+        return Ok(amount);
+    }
+    crate::operands::lower_number(&mut At(site), value)
+}
+
+/// What the clause at `path` compares a whole number with. CR 107.1: at
+/// most an unrounded half is at most that half rounded down.
+pub(super) fn limit(
+    site: &Site<'_>,
+    path: &str,
+    comparison: &ast::Comparison,
+) -> Result<kir::Amount, Failure> {
+    use ast::{AmountHalfRound as Round, ComparisonOp as Op};
+    let path = format!("{path}/comparison/value");
+    match comparison.value.as_ref() {
+        ast::Amount::Half(half) if half.round == Round::Exact && comparison.op != Op::Eq => {
+            Ok(kir::Amount::Fraction {
+                of: Box::new(amount(site, &format!("{path}/of"), &half.of)?),
+                divisor: 2,
+                round_up: matches!(comparison.op, Op::Ge | Op::Lt),
+            })
+        }
+        value => amount(site, &path, value),
+    }
 }
 
 /// CR 506.4, 110.5: the source's current combat or tap status.
@@ -627,6 +683,9 @@ pub(crate) fn status_atom(status: &str) -> Option<Atom> {
         },
         "goaded" => Atom::Designated {
             designation: kir::ObjectDesignation::Goaded,
+        },
+        "prepared" => Atom::Designated {
+            designation: kir::ObjectDesignation::Prepared,
         },
         "attacking" => Atom::Attacking { defender: None },
         "blocking" => Atom::Blocking { attacker: None },

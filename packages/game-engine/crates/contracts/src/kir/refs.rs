@@ -478,6 +478,37 @@ impl PlayerExpr {
         }
     }
 
+    /// CR 608.2h: whether this denotes at most one player, whom a number can
+    /// be of.
+    pub fn names_one(&self) -> bool {
+        match self {
+            Self::EachPlayer | Self::OpponentsOf { .. } => false,
+            one if one.target_or_controller_slot().is_some() => true,
+            Self::Where { players, .. } => players.names_one(),
+            Self::Union { members } => {
+                matches!(members.as_slice(), [player] if player.names_one())
+            }
+            Self::Is { who } => matches!(
+                who,
+                Ref::Controller { .. }
+                    | Ref::Target { .. }
+                    | Ref::EventPlayer { .. }
+                    | Ref::BoundVar { .. }
+                    | Ref::ChosenOpponent
+                    | Ref::Answer { .. }
+            ),
+            Self::ControllerOf { object } | Self::OwnerOf { object } => matches!(
+                object,
+                Ref::Source
+                    | Ref::Grantor
+                    | Ref::EventObject { .. }
+                    | Ref::BoundVar { .. }
+                    | Ref::Target { .. }
+                    | Ref::Past { of: Past::Cost, .. }
+            ),
+        }
+    }
+
     pub fn is_opponents_of_you(&self) -> bool {
         matches!(self, Self::OpponentsOf { player } if player.is_you())
     }

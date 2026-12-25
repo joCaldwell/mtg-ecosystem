@@ -44,6 +44,7 @@ fn damage_and_life_events_preserve_facts_and_reject_invalid_mutations_atomically
         controller: dmg.controller,
         recipient: dmg.recipient,
         amount: dmg.amount,
+        excess: q(0),
     };
     assert!(before.marked_damage == q(0) && hits == &[want] && results.len() == 1);
     assert!(results[0].recipient == dmg.recipient && results[0].previous == q(0));

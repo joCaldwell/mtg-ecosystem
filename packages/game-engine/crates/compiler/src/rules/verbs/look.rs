@@ -36,7 +36,7 @@ pub(super) fn prefix_count(
     if matches!(amount, ast::Amount::Fixed(_)) {
         return Ok(kir::Amount::fixed(i64::from(count(amount)?)));
     }
-    pilot_amount(cx, amount)
+    cx.number(amount)
 }
 
 /// CR 701.20e, 401.2, 402.3: one player looks at the top cards of a library

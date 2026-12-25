@@ -677,6 +677,10 @@ fn graveyard_kind(
         ) if !own_only => ZoneExpr::Graveyards,
         _ => return Err(invalid_filter()),
     };
+    // CR 400.7: "that was put there this turn" is about the card itself.
+    let buried = (printed.zone_change_history.take())
+        .map(|clause| zone_change_history(&clause, Some(zone), "target_filter"))
+        .transpose()?;
     // CR 601.2c, 603.3d: a named owner is the player the trigger bound or
     // the one a per-player pick is made for. Another target is a condition
     // on the whole group ([`Together::Same`]). Other players stay refused.
@@ -750,5 +754,6 @@ fn graveyard_kind(
         predicate.0.push(Atom::permanent_card());
     }
     predicate.0.extend(named);
+    predicate.0.extend(buried);
     Ok(TargetKind::card(from, predicate))
 }

@@ -10,7 +10,7 @@ import { PlayAmount } from './PlayAmount.tsx';
 import { seenFaceDown } from './play-badges.ts';
 import { TableSleeve } from './TableLook.tsx';
 import { PlayFaceView, useTextFace } from './PlayCardFace.tsx';
-import { cardLabel, coveredName, FaceDownMark, PlayCardOverlays, PlayDoors, PlayFights, PlayHiddenName } from './PlayCardBadges.tsx';
+import { cardLabel, coveredName, FaceDownMark, PlayCardOverlays, PlayDoors, PlayFights, PlayHiddenName, PlayPrice } from './PlayCardBadges.tsx';
 import styles from './PlayCard.module.css';
 
 export { PlayFaceView } from './PlayCardFace.tsx';
@@ -175,7 +175,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
     {children}
     {offerList && <span id={offersId} hidden>{offerList}</span>}
     <div className={styles.card} data-play-card="" data-play-id={card.id} data-selected={selected || undefined} data-text={showText || undefined}
-      data-quiet={candidate?.quiet || undefined} data-candidate={candidate?.picked || copyPicked ? 'picked' : candidate && !candidate.quiet && !candidate.dark ? '' : undefined} data-dark={candidate?.dark || undefined} data-asking={candidate?.asking} aria-disabled={candidate?.dark || undefined} data-suggested={suggest.length ? '' : undefined}
+      data-quiet={candidate?.quiet && !candidate.dear || undefined} data-dear={candidate?.dear || undefined} data-candidate={candidate?.picked || copyPicked ? 'picked' : candidate && !candidate.quiet && !candidate.dark ? '' : undefined} data-dark={candidate?.dark || undefined} data-asking={candidate?.asking} aria-disabled={candidate?.dark || undefined} data-suggested={suggest.length ? '' : undefined}
       data-counting={counting || undefined} data-lit={lit} data-current={card.current || undefined} ref={(el) => { cardRef.current = el; drop.ref.current = el; }}
       {...drop.state}
       role="button" tabIndex={0} aria-label={cardLabel(card, selected, ids.length, attacks, candidate, spent, suggest, amount?.pile?.said, downName)}
@@ -238,6 +238,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       {offers.some(o => o?.locked && o.suggest) && <PlayIcon name="lock" />}
       {suggest.map((color, i) => <PlayManaSymbol key={i} symbol={color} />)}
     </span>}
+    {candidate?.price && !edge && <PlayPrice price={candidate.price} />}
     {size === 'field' && !edge && downName && !peek && <PlayHiddenName name={downName} />}
     {size === 'field' && !edge && !showText && !!card.fights?.length && <PlayFights names={card.fights} />}
     {size !== 'hand' && size !== 'row' && overlays}

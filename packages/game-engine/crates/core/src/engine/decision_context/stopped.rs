@@ -3,12 +3,16 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{identified_candidate_object, sources};
 use crate::engine::{
-    Action, Candidate, Decision, DecisionSource, DecisionSourceKind, EffectKey, ObjectHandle,
-    ObjectId, PlayerId, RulesTxn, StackId, Viewer, Zone, casting, copiable_identity::Gained,
+    Action, Candidate, CardId, Decision, DecisionSource, DecisionSourceKind, EffectKey, Object,
+    ObjectHandle, ObjectId, PlayerId, RulesTxn, StackId, Viewer, Zone, casting,
+    copiable_identity::Gained,
 };
-use mtg_contracts::kir::{ActivationBan, PlayerAction};
+use mtg_contracts::kir::PlayerAction;
 use mtg_contracts::{ActivatedAbility, CardFace, CastZone, Characteristics, FunctioningZone};
-use mtg_view::StoppedCasts;
+use mtg_view::{StoppedCasts, VisibleActivationBan};
+
+/// The text of a rule its source has no line for.
+const UNWORDED: &str = "An effect forbids this";
 
 /// A card the viewer could cast from where it is, and each spell it could be cast as.
 struct Held<'a> {
@@ -22,7 +26,8 @@ type Way<'a> = (Vec<&'a str>, Characteristics);
 /// CR 101.2, 205.4e, 601.3, 602.5, 702.61a: one row for each rule that forbids
 /// `viewer` to cast a card they hold or could cast from where it is, or to
 /// activate an ability of theirs, whatever else keeps them from it. A card
-/// `decision` still offers to cast is in none.
+/// `decision` still offers to cast is in none. A rule about the permanents
+/// themselves is only on them (`VisibleObject::activation_bans`).
 pub(super) fn rows(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -31,8 +36,8 @@ pub(super) fn rows(
     let held = held(txn, viewer, decision)?;
     let mut rows = vec![];
     let restrictor = txn.stack_restrictor()?;
-    let bans = txn.player_bans(viewer)?;
-    let sources = match restrictor.is_some() || !bans.is_empty() || txn.may_ban_objects() {
+    let bans = txn.player_bans(viewer, None)?;
+    let sources = match restrictor.is_some() || !bans.is_empty() {
         true => ability_sources(txn, viewer)?,
         false => vec![],
     };
@@ -40,7 +45,6 @@ pub(super) fn rows(
         rows.push(StoppedCasts {
             cards: held.iter().map(|card| card.handle.clone()).collect(),
             abilities: sources.iter().map(|(handle, _)| handle.clone()).collect(),
-            permanents: false,
             by: txn.stack_description(viewer, entry),
             text: "Split second: only mana abilities can be used".into(),
         });
@@ -56,7 +60,8 @@ pub(super) fn rows(
         let mut abilities = vec![];
         for (handle, id) in &sources {
             for (_, ban) in same() {
-                if txn.forbids_activation(ban, *id)? && !abilities.contains(handle) {
+                if !abilities.contains(handle) && txn.forbids_activation(ban, *id, None)?.is_some()
+                {
                     abilities.push(handle.clone());
                 }
             }
@@ -69,37 +74,9 @@ pub(super) fn rows(
             abilities,
         ));
     }
-    // CR 602.5: the rules about the permanents themselves.
-    let mut banned: Vec<(EffectKey, Vec<ObjectHandle>)> = vec![];
-    let mana = match txn.may_ban_objects() {
-        true => mana_sources(txn, viewer, &sources)?,
-        false => vec![],
-    };
-    let only_mana = mana.iter().map(|source| (source, true));
-    for ((handle, id), only_mana) in sources.iter().map(|s| (s, false)).chain(only_mana) {
-        for (effect, ban) in txn.object_activation_bans(*id)? {
-            if only_mana && ban != ActivationBan::All {
-                continue;
-            }
-            let made = maker(txn, &effect);
-            match (banned.iter_mut()).find(|(other, _)| maker(txn, other) == made) {
-                Some((_, abilities)) if abilities.contains(handle) => {}
-                Some((_, abilities)) => abilities.push(handle.clone()),
-                None => banned.push((effect, vec![handle.clone()])),
-            }
-        }
-    }
-    for (effect, mut abilities) in banned {
-        abilities.sort();
-        rows.push(StoppedCasts {
-            permanents: true,
-            ..made_by(source(txn, viewer, &effect), vec![], abilities)
-        });
-    }
     rows.push(StoppedCasts {
         cards: stopped(&held, |(_, spell)| txn.lacks_legend(viewer, spell))?,
         abilities: vec![],
-        permanents: false,
         by: None,
         text: "Needs a legendary creature or planeswalker you control".into(),
     });
@@ -116,10 +93,9 @@ fn made_by(
     StoppedCasts {
         cards,
         abilities,
-        permanents: false,
         text: by
             .as_ref()
-            .map_or_else(|| "An effect forbids this".into(), |by| by.text.clone()),
+            .map_or_else(|| UNWORDED.into(), |by| by.text.clone()),
         by,
     }
 }
@@ -142,16 +118,9 @@ fn ability_sources(
             _ => continue,
         };
         let id = object.id;
-        let there = |ability: &ActivatedAbility| ability.functioning_zone == zone;
-        let mut has = (txn.copiable_definition(id)?.activated.iter()).any(there);
-        for key in txn.gained_abilities(object).iter() {
-            has |= matches!(key.resolve(txn)?, Gained::Activated(ability) if there(ability));
-        }
-        if zone == FunctioningZone::Battlefield {
-            has = has && !txn.printed_abilities_lost(id)?
-                || !txn.granted_activated_abilities(id)?.is_empty();
-        }
-        if has && identified_candidate_object(txn, viewer, id).is_some() {
+        if has_activated(txn, object, zone)?
+            && identified_candidate_object(txn, viewer, id).is_some()
+        {
             sources.push((txn.handle_for(viewer, id)?, id));
         }
     }
@@ -160,28 +129,92 @@ fn ability_sources(
     Ok(sources)
 }
 
-/// The viewer's other permanents, with only mana abilities.
-fn mana_sources(
+/// CR 113.6, 605.1a: whether `object` has an activated ability that functions
+/// in `zone` and isn't a mana ability.
+fn has_activated(txn: &RulesTxn, object: &Object, zone: FunctioningZone) -> Result<bool, String> {
+    let id = object.id;
+    let there = |ability: &ActivatedAbility| ability.functioning_zone == zone;
+    let mut has = (txn.copiable_definition(id)?.activated.iter()).any(there);
+    for key in txn.gained_abilities(object).iter() {
+        has |= matches!(key.resolve(txn)?, Gained::Activated(ability) if there(ability));
+    }
+    if zone == FunctioningZone::Battlefield {
+        has = has && !txn.printed_abilities_lost(id)?
+            || !txn.granted_activated_abilities(id)?.is_empty();
+    }
+    Ok(has)
+}
+
+/// CR 602.5, 101.2: each rule that forbids activating an ability the permanent
+/// `id` has, for the one player who can activate it: the rules about it and
+/// those about its controller. Published per object, so it holds only while
+/// no ability of a battlefield permanent can be activated by another player
+/// (CR 602.2): the compiler rejects an activation `permission` ("any player
+/// may activate"), and every activation check requires the controller.
+/// Admitting that permission first publishes these per activator. An object
+/// off the battlefield has none.
+pub(super) fn activation_bans(
     txn: &RulesTxn,
-    viewer: PlayerId,
-    listed: &[(ObjectHandle, ObjectId)],
-) -> Result<Vec<(ObjectHandle, ObjectId)>, String> {
-    let mut sources = vec![];
-    for object in txn.state.rules.objects.values() {
-        let id = object.id;
-        if object.zone == Zone::Battlefield
-            && object.controller == viewer
-            && object.phased_out.is_none()
-            && !listed.iter().any(|(_, other)| *other == id)
-            // CR 305.6: a land's types give it mana abilities too.
-            && (!txn.current_mana_abilities(id)?.is_empty()
-                || !txn.intrinsic_mana_colors(id)?.is_empty())
-        {
-            sources.push((txn.handle_for(viewer, id)?, id));
+    id: ObjectId,
+    statics: Option<&[CardId]>,
+) -> Result<Vec<VisibleActivationBan>, String> {
+    let Ok(object) = txn.current(id) else {
+        return Ok(vec![]);
+    };
+    if !object.present_on_battlefield() {
+        return Ok(vec![]);
+    }
+    let mut bans = txn.object_activation_bans(id, statics)?;
+    for (effect, action) in txn.player_bans(object.controller, statics)? {
+        if let Some(ban) = txn.forbids_activation(&action, id, statics)? {
+            bans.push((effect, ban));
         }
     }
-    sources.sort();
-    Ok(sources)
+    if bans.is_empty() {
+        return Ok(vec![]);
+    }
+    let nonmana = has_activated(txn, object, FunctioningZone::Battlefield)?;
+    // CR 305.6: a land's types give it mana abilities too.
+    let mana =
+        !txn.current_mana_abilities(id)?.is_empty() || !txn.intrinsic_mana_colors(id)?.is_empty();
+    let mut rows: Vec<VisibleActivationBan> = vec![];
+    for (effect, abilities) in bans {
+        if !nonmana && !(mana && abilities.covers(true)) {
+            continue;
+        }
+        let name = maker_name(txn, &effect)?;
+        let text = sources::effect_line(txn, &effect).unwrap_or_else(|| UNWORDED.into());
+        match (rows.iter_mut()).find(|row| row.name == name && row.text == text) {
+            Some(row) => row.abilities = row.abilities.max(abilities),
+            None => rows.push(VisibleActivationBan {
+                name,
+                text,
+                abilities,
+            }),
+        }
+    }
+    Ok(rows)
+}
+
+/// CR 113.7a, 708.2: the name of the source of the rule `effect` makes; none
+/// while it is face down.
+fn maker_name(txn: &RulesTxn, effect: &EffectKey) -> Result<Option<String>, String> {
+    Ok(match effect {
+        EffectKey::StaticAbility { source, .. } => {
+            let names = txn.object_names(txn.current(*source)?)?;
+            names.first().map(|name| (*name).to_owned())
+        }
+        EffectKey::Resolved { id } => {
+            let (effect, _) = txn.effect_row(*id).ok_or("missing ban effect")?;
+            let origin = &effect.origin;
+            if txn.is_face_down(origin.source) {
+                return Ok(None);
+            }
+            let key = origin.own_key.unwrap_or(origin.source_key);
+            Some(txn.face_definition(key)?.name.clone())
+        }
+        _ => None,
+    })
 }
 
 /// The cards `forbids` leaves no way to cast.

@@ -3,7 +3,7 @@ use super::*;
 
 /// The block shapes the account proves, by typed variant: a block or
 /// quoted ability of a kind below, and instructions, static effects,
-/// triggers, conditions, costs, amounts and durations of the variants
+/// triggers, costs, amounts and durations of the variants
 /// below, each instruction a member of a step list or a self-replacement's
 /// original or replacing instruction. Any other variant declines as
 /// `vocabulary:<field>=<tag>`, an instruction elsewhere as `scope:<field>`,
@@ -75,9 +75,7 @@ fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Pr
         // CR 615.5: only a prevention's follow-up asks whether it prevented any.
         N::Condition(ast::Condition::DamagePrevented(_)) if path.contains("/prevention/after/") => {
         }
-        N::Condition(condition) if !admitted_condition(condition) => {
-            return Err(tag("condition"));
-        }
+        N::Condition(ast::Condition::DamagePrevented(_)) => return Err(tag("condition")),
         N::Cost(cost) if !admitted_cost(cost) => return Err(tag("cost")),
         // CR 615.5: only a prevention's follow-up reads what it prevented.
         N::Amount(ast::Amount::PreventionEventQuantity(_))
@@ -514,69 +512,6 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
     }
 }
 
-fn admitted_condition(condition: &ast::Condition) -> bool {
-    use ast::Condition as C;
-    if super::super::turn_facts::paid_cost_read(condition).is_some()
-        || super::super::turn_facts::asks_tribute(condition)
-    {
-        return true;
-    }
-    // CR 601.2c, 601.2f: "if it targets [an object]" reads the announcing
-    // spell's or ability's own targets; only a cost change lowers it.
-    if matches!(condition, C::Targets(_)) {
-        return true;
-    }
-    matches!(
-        condition,
-        C::Attacked(_)
-            | C::Beheld(_)
-            | C::CardsInHand(_)
-            | C::CastCount(_)
-            | C::CombatActionHistory(_)
-            | C::Compare(_)
-            | C::Conditions(_)
-            | C::Control(_)
-            | C::ControlCount(_)
-            | C::ControlsSubset(_)
-            | C::Count(_)
-            | C::CurrentPhase(_)
-            | C::DayNight(_)
-            | C::DamageHistory(_)
-            | C::DeclaredAttackers(_)
-            | C::RingTempted(_)
-            | C::RingBearerChoice(_)
-            | C::StrictAttributeExtremum(_)
-            | C::Designation(_)
-            | C::HasDamageDealt(_)
-            | C::IsFilter(_)
-            | C::Kicked(_)
-            | C::LifeChange(_)
-            | C::LifeTotal(_)
-            | C::ManaSpentToCast(_)
-            | C::Not(_)
-            | C::NotYourTurn(_)
-            | C::OpponentCount(_)
-            | C::Pays(_)
-            | C::PlayerActionHistory(_)
-            | C::PlayerCounters(_)
-            | C::PrecedingAction(_)
-            | C::PutActionHistory(_)
-            | C::Remains(_)
-            | C::Status(_)
-            | C::TurnOf(_)
-            | C::VoteResult(_)
-            | C::ClashResult(_)
-            | C::Variant28(_)
-            | C::WasAttacked(_)
-            | C::WasCast(_)
-            | C::YouDo(_)
-            | C::YouDont(_)
-            | C::IsDefendingPlayer(_)
-            | C::YourTurn(_)
-            | C::ZoneChangeHistory(_)
-    )
-}
-
 fn admitted_cost(cost: &ast::Cost) -> bool {
     use ast::Cost as C;
     matches!(
@@ -627,6 +562,7 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
             | A::DiceResult(_)
             | A::DistinctCount(_)
             | A::Fixed(_)
+            | A::GreaterOf(_)
             | A::Half(_)
             | A::Third(_)
             | A::LifeTotalExtremum(_)
@@ -638,6 +574,7 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
             | A::Minus(_)
             | A::MutationCount(_)
             | A::OpponentCount(_)
+            | A::PartySize(_)
             | A::PerPlayerExtremum(_)
             | A::PlayerActionCount(_)
             | A::PlayerCount(_)

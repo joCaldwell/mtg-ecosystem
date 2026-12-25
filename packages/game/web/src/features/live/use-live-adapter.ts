@@ -1,12 +1,12 @@
 import { useMemo, type Dispatch, type SetStateAction } from 'react';
 import { spokenMana, type PlayAdapter, type PlayCard, type PlayMenuItem, type PlayMenuTarget, type PlayPlace } from '@multiverse/game-ui';
 import type { DecisionBinding, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
-import { cardOffers, namedSlots, playOffers, shortCasts, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
-import { stoppedCast } from '../../presentation/live-faces.ts';
+import { cardOffers, namedSlots, playOffers, shortCasts, targetPrices, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { bannedAbilities, stoppedCast } from '../../presentation/live-faces.ts';
 import { dropped, dropTablePairs, subjectSlots, type TablePairing } from '../../decisions/table-pairing.ts';
 import { partWords } from '../../presentation/live-mana.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
-import type { PrintedSource, View } from '../../presentation/live-printings.ts';
+import type { PrintedSource, View, VisibleObject } from '../../presentation/live-printings.ts';
 import type { LiveDecisionDraft } from '../../session/live-decision.ts';
 import { muteItems } from './ability-mutes.ts';
 import { moveBefore, pairCandidate, pairChoose, sourceName, type BrowseState, type DraftState, type DraftStep, type Move, type TableRules } from './live-table-model.ts';
@@ -83,11 +83,11 @@ export function useLiveAdapter({
     && (place.zone === 'battlefield' ? offered(ids[0]!) : place.zone === 'stack' ? playOffers(asked, offered(ids[0]!), 'cast') : []).length > 0;
   const handKey = handIds.join(' ');
   // What forbids casting this card or using its abilities, in core's words; it says only at priority.
-  const stopped = (id: string, context: Pick<DecisionContext, 'stopped'> | null = explanation) => playing ? stoppedCast(context, id,
-    (by) => sourceName(cardAt(by.object ?? '')?.face.name) ?? printed.get(by.oracle_id)?.name) : [];
-  // Rules about the permanents themselves darken none; a permanent's own facts name whatever stops its abilities.
-  const personal = { stopped: explanation?.stopped?.filter(({ permanents }) => !permanents) ?? [] };
-  const banned = new Set(view.objects.filter(({ zone, activation_ban }) => zone.zone === 'battlefield' && activation_ban).map(({ handle }) => handle));
+  const stopped = (id: string, told?: VisibleObject['activation_bans']) => playing ? stoppedCast(explanation, id,
+    (by) => sourceName(cardAt(by.object ?? '')?.face.name) ?? printed.get(by.oracle_id)?.name, told) : [];
+  // A permanent's own facts name each rule that switches off its abilities.
+  const banned = new Map(view.objects.flatMap((object) => object.activation_bans?.length ? [[object.handle, object] as const] : []));
+  const prices = useMemo(() => asked ? targetPrices(asked, explanation) : new Map<number, string>(), [asked, explanation]);
   // Core's offer to unlock this door of a Room (CR 709.5e): its locked half
   // takes the click, the bar keeps the same option for the keyboard.
   const doorOption = (id: string, half: 0 | 1) => playing && !payment.sources && !payment.running && !form.splitOn
@@ -108,9 +108,9 @@ export function useLiveAdapter({
         if (payment.running) return [];
         if (payment.sources) return current && !payment.insufficient && !payment.dark(id) ? [
           ...payment.available.has(id) ? [{ id: 'mana', label: 'Choose mana', onSelect: () => payment.chooseSource(id, true) }] : [],
-          ...payment.tappable(id) ? [{ id: 'tap', label: payment.tapReserved.has(id) ? `Undo ${payment.tapVerb(id)}` : payment.tapVerb(id), onSelect: () => payment.tapFor(id) }] : [],
+          ...payment.tappable(id) ? [{ id: 'tap', label: payment.tapHeld.has(id) ? `Undo ${payment.tapVerb(id)}` : payment.tapVerb(id), onSelect: () => payment.tapFor(id) }] : [],
           // A stack's face is a free copy; a reserved copy under it is taken back here.
-          ...((held) => held && !payment.tapReserved.has(id) ? [{ id: 'untap', label: `Undo ${payment.alternative ?? 'tap'}`, onSelect: () => payment.tapFor(held) }] : [])(group.find((g) => payment.tapReserved.has(g))),
+          ...((held) => held && !payment.tapHeld.has(id) ? [{ id: 'untap', label: `Undo ${payment.tapVerb(held)}`, onSelect: () => payment.tapFor(held) }] : [])(group.find((g) => payment.tapHeld.has(g))),
         ] : [];
         if (!current || !pick || !asked) return [];
         const all = offered(id), here = [...new Map(all.map((option) => [option.index, option])).values()];
@@ -122,7 +122,7 @@ export function useLiveAdapter({
           if (picked && !takes(same, false)) return [];
           return [{ id: `offer:${option.index}`, label: option.label, ...(picked ? { detail: 'Chosen' } : shortCasts(asked).includes(option.index) ? { detail: 'Not enough mana' } : {}),
             ...(option.detail ? { title: option.detail } : {}), disabled: !takes(same), onSelect: () => take(same) }];
-        }), ...stopped(id).map((label, i): PlayMenuItem => ({ id: `stopped:${i}`, label, disabled: true })), ...autopilot.verdict && onRulesChange ? muteItems(here, autopilot.pilotStatus?.abilities ?? [], rules.mutes,
+        }), ...[...playing && banned.has(id) ? bannedAbilities(banned.get(id)!) : [], ...stopped(id, banned.get(id)?.activation_bans)].map((label, i): PlayMenuItem => ({ id: `stopped:${i}`, label, disabled: true })), ...autopilot.verdict && onRulesChange ? muteItems(here, autopilot.pilotStatus?.abilities ?? [], rules.mutes,
           (key) => printed.get(key.oracle)?.name ?? sourceName(cardAt(id)?.face.name) ?? 'Ability', (mutes) => onRulesChange({ ...rules, mutes })) : []];
       }
       // On a stack of attackers it moves the number standing on it, or with none the whole stack.
@@ -199,11 +199,11 @@ export function useLiveAdapter({
       if (current && pairing && asked) return pairCandidate(pairing, asked, state, id);
       if (payment.sources) {
         // A used card shows the mana it makes; a creature tapped for the cost, the part it pays.
-        const pays = payment.markOf(id), step = payment.symbols.step, paysFor = payment.paysFor(id), tapped = payment.tapReserved.has(id);
+        const pays = payment.markOf(id), step = payment.symbols.step, paysFor = payment.paysFor(id), tapped = payment.tapHeld.has(id);
         const says = pays ? `, ${tapped ? 'pays' : 'adds'} ${paysWords(pays)}${paysFor ? ` for ${paysFor}` : ''}` : '';
         if (payment.awaiting.includes(id)) return { label: `Undo ${payment.nameOf(id)}`, grouped: true, quiet: true, asking: id === payment.step ? 'now' : 'later' };
         if (payment.dark(id)) return { label: `Can't pay ${step ? `for ${step.name}` : partWords(payment.symbols.next!.part)}`, grouped: true, dark: true, ...(payment.used.includes(id) && { pays }) };
-        if (!payment.insufficient && payment.tapsOnClick(id)) return payment.tapReserved.has(id)
+        if (!payment.insufficient && payment.tapsOnClick(id)) return payment.tapHeld.has(id)
           ? { label: `Undo ${payment.tapVerb(id)}${says}`, grouped: true, quiet: true, pays }
           : payment.tappable(id) ? { label: payment.tapVerb(id), grouped: true, ...(payment.tapSuggest.has(id) && { suggest: payment.tapSuggest.get(id)! }) } : null;
         if (payment.insufficient || !payment.available.has(id)) return null;
@@ -219,7 +219,7 @@ export function useLiveAdapter({
       }
       if (payment.follow === id) return { label: 'Choose mana', grouped: true };
       if (!current || !pick || ordering) return null;
-      const here = offered(id), forbidden = stopped(id, personal), said = banned.has(id) ? [] : forbidden.map((label) => ({ label, quiet: true }));
+      const here = offered(id), forbidden = stopped(id), said = stopped(id, banned.get(id)?.activation_bans).map((label) => ({ label, quiet: true }));
       // A card core forbids casting is dark and says why; another use of it keeps it lit, saying both.
       if (!here.length) return forbidden.length ? { label: forbidden.join('. '), dark: true, ...(said.length ? { offers: said } : {}) } : null;
       const picked = here.some((option) => state.picks[option.slot]?.includes(option.index));
@@ -246,7 +246,9 @@ export function useLiveAdapter({
       // Offered to several of the bar's numbered targets, it says which it is chosen for.
       const mine = picked && !pick.single ? (namedSlots(asked!, draft?.explanation) ?? []).flatMap(({ slot, name }, i) => here.some((option) => option.slot === slot && state.picks[slot]?.includes(option.index)) ? [{ at: i + 1, name }] : []) : [];
       const action = actions.length === 1 && actions[0] ? [actions[0], mine.map(({ at }) => at).join(', ')].filter(Boolean).join(' ') : undefined;
-      return { label: places.length ? `${verb} ${places.join(', ')}` : verbs.length > 1 && mine.length ? mine.map(({ at, name }) => `${at}. ${name}`).join(' ') : verb, picked, ...(action ? { short: action } : {}),
+      // CR 601.2c: a target too dear may still be chosen.
+      const dear = asked!.reason.reason === 'targets' && here.every(({ index }) => short.includes(index)), price = prices.get(here[0]!.index);
+      return { ...(dear ? { dear } : {}), ...(price ? { price } : {}), label: places.length ? `${verb} ${places.join(', ')}` : verbs.length > 1 && mine.length ? mine.map(({ at, name }) => `${at}. ${name}`).join(' ') : verb, picked, ...(action ? { short: action } : {}),
         ...(count > 1 ? { count } : {}), ...(payment.payment && pick.single ? { grouped: true } : {}), ...(quiet || !picked && piles.idle?.has(id) ? { quiet: true } : {}),
         ...(offers.length || said.length ? { offers: [...offers, ...said] } : {}), ...(uses.size ? { uses: [...uses.values()] } : {}) };
     },

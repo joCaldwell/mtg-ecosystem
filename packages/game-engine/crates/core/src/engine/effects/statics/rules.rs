@@ -47,44 +47,17 @@ impl RulesTxn {
         static_skip(self, player, what)
     }
 
-    /// CR 602.5, 101.2: the widest activation ban on `object` now, for the
-    /// one player who can activate its abilities: the object rule's ban and
-    /// the ban its controller's player rules put on it. Published per object
-    /// (`VisibleObject::activation_ban`), so it holds only while no ability
-    /// of a battlefield permanent can be activated by another player (CR
-    /// 602.2): the compiler rejects an activation `permission` ("any player
-    /// may activate"), and every activation check requires the controller.
-    /// Admitting that permission first publishes this ban per activator.
-    /// An object off the battlefield, such as a card in hand or a graveyard,
-    /// has none. `sources` limits the statics read as in the other
-    /// `*_with_sources` queries.
-    #[inline]
-    pub(in crate::engine) fn activation_ban_with_sources(
-        &self,
-        object: ObjectId,
-        sources: Option<&[CardId]>,
-    ) -> Result<Option<ActivationBan>, String> {
-        activation_ban(self, object, sources)
-    }
-
-    /// Whether some object rule may ban activating abilities now.
-    #[inline]
-    pub(in crate::engine) fn may_ban_objects(&self) -> bool {
-        let summary = self.static_summary();
-        summary.unresolved
-            || summary.activation_prohibitions
-            || (self.state.rules.effects.iter())
-                .any(|e| matches!(e.kind, ResolvedEffectKind::ActivationProhibition { .. }))
-    }
-
-    /// The object rules of [`Self::activation_ban_with_sources`], each with
-    /// the effect that makes it.
+    /// CR 602.5: each rule about the permanents themselves that bans
+    /// activating abilities of `object`, with the effect that makes it.
+    /// `sources` limits the statics read as in the other `*_with_sources`
+    /// queries.
     #[inline]
     pub(in crate::engine) fn object_activation_bans(
         &self,
         object: ObjectId,
+        sources: Option<&[CardId]>,
     ) -> Result<Vec<(EffectKey, ActivationBan)>, String> {
-        object_activation_bans(self, object, None)
+        object_activation_bans(self, object, sources)
     }
 
     /// CR 602.5, 101.2: whether `player` can't begin to activate an
@@ -160,8 +133,9 @@ impl RulesTxn {
     pub(in crate::engine) fn player_bans(
         &self,
         player: PlayerId,
+        sources: Option<&[CardId]>,
     ) -> Result<Vec<(EffectKey, PlayerAction)>, String> {
-        player_bans(self, player, None)
+        player_bans(self, player, sources)
     }
 
     #[inline]
@@ -176,19 +150,22 @@ impl RulesTxn {
     }
 
     /// CR 101.2, 602.5: whether `action` forbids activating abilities of
-    /// `object` that aren't mana abilities.
+    /// `object`, and which.
     #[inline]
     pub(in crate::engine) fn forbids_activation(
         &self,
         action: &PlayerAction,
         object: ObjectId,
-    ) -> Result<bool, String> {
-        match action {
-            PlayerAction::Activate { sources, .. } => {
-                bans_activation_of(self, object, sources.as_ref(), None)
-            }
-            _ => Ok(false),
-        }
+        sources: Option<&[CardId]>,
+    ) -> Result<Option<ActivationBan>, String> {
+        let PlayerAction::Activate {
+            abilities,
+            sources: described,
+        } = action
+        else {
+            return Ok(None);
+        };
+        Ok(bans_activation_of(self, object, described.as_ref(), sources)?.then_some(*abilities))
     }
 
     #[inline]
@@ -331,56 +308,22 @@ fn activation_forbidden(
     object: ObjectId,
     mana_ability: bool,
 ) -> Result<bool, String> {
-    let ban = object_activation_ban(txn, object, None)?
-        .max(player_activation_ban(txn, player, object, None)?);
-    Ok(ban.is_some_and(|ban| ban.covers(mana_ability)))
-}
-
-fn activation_ban(
-    txn: &RulesTxn,
-    object: ObjectId,
-    sources: Option<&[CardId]>,
-) -> Result<Option<ActivationBan>, String> {
-    let Ok(target) = txn.current(object) else {
-        return Ok(None);
-    };
-    if !target.present_on_battlefield() {
-        return Ok(None);
+    let on_object = object_activation_bans(txn, object, None)?;
+    if on_object.iter().any(|(_, ban)| ban.covers(mana_ability)) {
+        return Ok(true);
     }
-    let controller = target.controller;
-    Ok(object_activation_ban(txn, object, sources)?
-        .max(player_activation_ban(txn, controller, object, sources)?))
-}
-
-/// CR 602.5, 109.2: the widest ban `player`'s player rules put on
-/// activating `object`'s abilities. A rule with no source description, or
-/// one by name, covers every zone; any other description covers a
-/// battlefield permanent whose current characteristics it matches.
-fn player_activation_ban(
-    txn: &RulesTxn,
-    player: PlayerId,
-    object: ObjectId,
-    sources: Option<&[CardId]>,
-) -> Result<Option<ActivationBan>, String> {
-    let mut widest = None;
-    for action in player_restrictions(txn, player, sources)? {
-        let PlayerAction::Activate {
-            abilities,
-            sources: described,
-        } = action
-        else {
-            continue;
-        };
-        if bans_activation_of(txn, object, described.as_ref(), sources)? {
-            widest = widest.max(Some(abilities));
+    for action in player_restrictions(txn, player, None)? {
+        let ban = txn.forbids_activation(&action, object, None)?;
+        if ban.is_some_and(|ban| ban.covers(mana_ability)) {
+            return Ok(true);
         }
     }
-    Ok(widest)
+    Ok(false)
 }
 
 /// CR 109.2, 602.5: whether a player's ban on abilities of `described` reaches
-/// those of `object`: a described source is a permanent, and a named one is
-/// wherever it is.
+/// those of `object`: none described covers every zone, a named source is
+/// wherever it is, and any other is a permanent it matches now.
 fn bans_activation_of(
     txn: &RulesTxn,
     object: ObjectId,
@@ -396,16 +339,6 @@ fn bans_activation_of(
         && filter
             .matches_card(&txn.object_names(source)?, &facts)
             .ok_or("unread activation prohibition filter")?)
-}
-
-/// CR 602.5, 101.2: the widest ban the object rule puts on `object`.
-fn object_activation_ban(
-    txn: &RulesTxn,
-    object: ObjectId,
-    sources: Option<&[CardId]>,
-) -> Result<Option<ActivationBan>, String> {
-    let bans = object_activation_bans(txn, object, sources)?;
-    Ok(bans.into_iter().map(|(_, ban)| ban).max())
 }
 
 /// Each object rule that bans activating `object`'s abilities, with the

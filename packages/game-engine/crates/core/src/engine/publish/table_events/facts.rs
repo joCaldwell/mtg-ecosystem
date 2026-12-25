@@ -81,6 +81,7 @@ fn prevented(facts: &OccurrenceResult) -> Vec<Beat> {
                 controller: entry.controller,
                 recipient,
                 amount,
+                excess: Quantity::zero(),
             };
             beats.push(Beat::Prevented(Box::new(hit), group.kind));
         }

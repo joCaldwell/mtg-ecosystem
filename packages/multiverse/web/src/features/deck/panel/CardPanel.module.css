@@ -29,9 +29,23 @@
   gap: var(--s-5) calc(var(--s-3) * 2);
 }
 
+.picture, .about {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-4);
+}
+
 .picture {
   width: 100%;
   max-width: var(--card-image-max);
+}
+.picture > button {
+  --button-bg: var(--raised);
+  --button-bg-hover: var(--line-hover);
+  min-height: var(--h-button);
+  justify-content: center;
+  white-space: normal;
+  padding-inline: var(--s-2);
 }
 .rules { grid-column: 1 / -1; min-width: 0; }
 

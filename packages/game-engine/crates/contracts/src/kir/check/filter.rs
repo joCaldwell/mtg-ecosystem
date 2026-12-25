@@ -1,17 +1,29 @@
 //! Predicate, zone and set-filter auditing for KIR nodes.
 use super::*;
+use crate::kir::described::candidate_history;
 
 /// A set, or the cards of a hidden zone, read as a spell or ability resolves.
 /// The references in its description are in scope ([`Walk::pred`]); the engine
 /// reads each once, before any member, from the step being performed.
 pub(super) struct Reading<'w, 'a, 'e> {
     walk: &'w Walk<'a, 'e>,
+    /// Where one named thing is; `None` for the members of `zone`.
+    thing: Option<FoundOn>,
     /// The public zone; `None` for cards of a hand or library, or those an
     /// earlier step left or showed.
     zone: Option<&'w ZoneExpr>,
 }
 
-impl Reading<'_, '_, '_> {
+impl<'w, 'a, 'e> Reading<'w, 'a, 'e> {
+    /// One named thing that is, or last was, `here`.
+    pub(super) fn of(walk: &'w Walk<'a, 'e>, here: FoundOn) -> Self {
+        Self {
+            walk,
+            thing: Some(here),
+            zone: None,
+        }
+    }
+
     /// CR 107.3, 608.2h: fixed, X, a count, the source's counters, a stat of
     /// an object, or the greatest or least among permanents or graveyard cards, combined by sums
     /// and differences.
@@ -65,15 +77,16 @@ impl Reading<'_, '_, '_> {
 
 impl Knows for Reading<'_, '_, '_> {
     fn here(&self) -> FoundOn {
-        self.zone.map_or(FoundOn::CARD, FoundOn::within)
+        let members = || self.zone.map_or(FoundOn::CARD, FoundOn::within);
+        self.thing.unwrap_or_else(members)
     }
     /// CR 101.4, 109.5, 608.2b,h: any player the step names.
     fn player(&self, player: &PlayerExpr) -> bool {
         match player {
             one if one.target_or_controller_slot().is_some() => true,
             PlayerExpr::Where { .. } | PlayerExpr::Union { .. } => false,
-            PlayerExpr::OpponentsOf { player } => Walk::evaluated_singleton(player),
-            player => everyone(player) || Walk::evaluated_singleton(player),
+            PlayerExpr::OpponentsOf { player } => player.names_one(),
+            player => everyone(player) || player.names_one(),
         }
     }
     fn number(&self, value: &Amount) -> bool {
@@ -124,7 +137,7 @@ impl Knows for Reading<'_, '_, '_> {
     }
     fn history(&self, query: &HistoryQuery) -> Result<(), KirError> {
         if query.event.binds_candidate() {
-            query.check_at(super::super::HistoryReader::Candidate)
+            candidate_history(query)
         } else if query.player == HistoryPlayer::CandidateController
             && self.zone == Some(&ZoneExpr::Battlefield)
         {
@@ -137,10 +150,15 @@ impl Knows for Reading<'_, '_, '_> {
     // it, and counters on a card outside exile, which can have none.
     fn closed(&self, atom: &Atom, _part: bool) -> bool {
         match atom {
-            Atom::Keyword { .. } | Atom::NotKeyword { .. } => self.zone.is_none(),
+            Atom::Keyword { .. } | Atom::NotKeyword { .. } => {
+                self.zone.is_none() && self.thing.is_none()
+            }
             Atom::Counters { .. } => {
                 !matches!(self.zone, Some(ZoneExpr::Battlefield | ZoneExpr::Exile))
+                    && self.thing != Some(FoundOn::PERMANENT)
             }
+            // Last known information doesn't hold it.
+            Atom::Modified => self.thing.is_some(),
             _ => false,
         }
     }
@@ -199,7 +217,7 @@ pub(in crate::kir) fn names_object(filter: &Pred) -> bool {
         | Atom::IsNot { .. }
         | Atom::Power {
             value:
-                Amount::SignedStatOf {
+                Amount::StatOf {
                     object: Ref::Source,
                     ..
                 },
@@ -207,7 +225,7 @@ pub(in crate::kir) fn names_object(filter: &Pred) -> bool {
         }
         | Atom::Toughness {
             value:
-                Amount::SignedStatOf {
+                Amount::StatOf {
                     object: Ref::Source,
                     ..
                 },
@@ -267,18 +285,12 @@ impl Walk<'_, '_> {
                 Atom::ControlledBy { player }
                 | Atom::OwnedBy { player }
                 | Atom::CommanderOf { player } => self.player(player)?,
-                // CR 105.2, 608.2h: a filter compares each candidate with
-                // its value; no candidate reader counts colours, so a colour
-                // count there is refused rather than read as zero.
                 Atom::Power { value, .. }
                 | Atom::Toughness { value, .. }
                 | Atom::ManaValue { value, .. } => {
                     if let Some((of, what)) = atom.answer_read() {
                         self.expect(&of, &[RefKind::Value(what)], "chosen number")?;
                         continue;
-                    }
-                    if counts_distinct(value) {
-                        return kind("distinct count inside a filter comparison");
                     }
                     self.amount(value)?
                 }
@@ -358,7 +370,15 @@ impl Walk<'_, '_> {
     /// in `zone` what `filter` asks.
     pub(super) fn reads(&self, zone: &ZoneExpr, filter: &Pred) -> Result<(), KirError> {
         let zone = Some(zone);
-        described(&Reading { walk: self, zone }, filter)
+        let thing = None;
+        described(
+            &Reading {
+                walk: self,
+                thing,
+                zone,
+            },
+            filter,
+        )
     }
 
     /// The same of a card in a hand or library, or that a step left or showed.
@@ -366,6 +386,7 @@ impl Walk<'_, '_> {
         described(
             &Reading {
                 walk: self,
+                thing: None,
                 zone: None,
             },
             filter,

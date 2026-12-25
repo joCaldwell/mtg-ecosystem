@@ -266,6 +266,10 @@ button.designation:disabled { cursor: default; }
 }
 /* A verb, whole and clear of the name, which shrinks for it. */
 .choose { margin-inline-start: .375rem; white-space: nowrap; }
+/* A target's price (PlayCandidate.price); dim where it can't be paid. */
+.choose [data-play-price] { display: inline-flex; gap: .125rem; --game-mana-size: .875rem; }
+.choose[data-dear] { border-color: transparent; background: rgb(255 255 255 / .063); color: var(--game-muted); }
+.choose[data-dear] [data-play-price] { filter: brightness(.72); }
 .choose[aria-pressed='true'] { background: var(--game-good); color: var(--game-ink); }
 /* The count is a button: a stronger fill than the tag, brighter on hover. */
 .choices { background: color-mix(in srgb, var(--game-good) 28%, transparent); }

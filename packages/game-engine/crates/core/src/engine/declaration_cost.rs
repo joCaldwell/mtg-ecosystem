@@ -306,9 +306,8 @@ fn creature_cost(
                 let RuleSource::Static(source) = live.source else {
                     return Err("declaration cost multiplier without a source".into());
                 };
-                let n = state
-                    .cost_amount(state.current(source)?, amount)?
-                    .ok_or("invalid declaration cost multiplier")?;
+                let n = Binder::holding(state.current(source)?, effects::ReadAt::Now)
+                    .amount(state, amount)?;
                 mana.times(&n)?
             } else {
                 mana.clone()

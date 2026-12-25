@@ -256,9 +256,8 @@ pub(super) fn spans(
             let limited: Vec<_> = limited.map(|&(start, end, _)| start..end).collect();
             let printed = |limit: &str| {
                 limits.contains(limit)
-                    || (line.node_starts.get(limit).copied().flatten()).is_some_and(|start| {
-                        limited.iter().any(|range| range.contains(&start))
-                    })
+                    || (line.node_starts.get(limit).copied().flatten())
+                        .is_some_and(|start| limited.iter().any(|range| range.contains(&start)))
             };
             let unprinted = LIMITS
                 .iter()

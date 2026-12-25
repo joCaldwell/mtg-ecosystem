@@ -139,7 +139,7 @@ fn read_captured_prefix(
     chooser: PlayerId,
     amount: &Amount,
 ) -> Result<Vec<ObjectId>, String> {
-    let Resolved::Present(amount) = txn.evaluated_amount(task, amount)? else {
+    let Resolved::Present(amount) = txn.number(task, amount)? else {
         return Err("captured library action requires a count".into());
     };
     txn.library_prefix(chooser, &amount)
@@ -155,7 +155,7 @@ fn begin_partition(
     let outcome = match txn.captured_chooser(&task, player)? {
         Some(chooser) if txn.is_live(chooser) => {
             // CR 701.22b, 701.25c: an instruction of 0 is no event.
-            if matches!(txn.evaluated_amount(&task, amount)?,
+            if matches!(txn.number(&task, amount)?,
                 Resolved::Present(count) if count <= Quantity::zero())
             {
                 return txn.complete_evaluated(

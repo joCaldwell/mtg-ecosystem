@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
 
-/** The bottom bar's one motion (play-table.md, decision bar): short, eased, no bounce. */
+/** The bottom bar's one motion (decision bar): short, eased, no bounce. */
 export const FLOW_MS = 200;
 export const FLOW_EASE = 'cubic-bezier(.2, 0, 0, 1)';
 /** A waiting status whose words get longer: they change often, and are cut until it has grown. */

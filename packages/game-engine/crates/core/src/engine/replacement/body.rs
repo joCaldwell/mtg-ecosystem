@@ -190,7 +190,9 @@ pub(in crate::engine) fn of_mana_ability(
             source_handles: txn.capture_trigger_source_handles(source)?,
         },
     };
-    Ok(entry(player, source, Some(facts), Some(values), kind))
+    let body = entry(player, source, Some(facts), Some(values), kind);
+    txn.count_mana_use(&body)?;
+    Ok(body)
 }
 
 /// CR 605.4a, 608.2c: what the triggered mana ability `trigger` of `source`

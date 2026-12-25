@@ -2,8 +2,7 @@
 use crate::Quantity;
 use crate::kir::{
     Amount, Atom, AttackEntry, ChoiceBy, ChoiceDomain, DamageTo, Destination, EntryFace, Node,
-    Past, PlayerExpr, Ref, SetExpr, StepRole, TokenPart, TokenSpec, Verb, ZoneExpr,
-    move_result_zone,
+    PlayerExpr, Ref, SetExpr, TokenPart, TokenSpec, Verb, ZoneExpr, move_result_zone,
 };
 
 /// CR 609.3, 701.9, 701.21: these group actions settle a player
@@ -88,7 +87,7 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
                 // the first draw; the members then draw in APNAP order.
                 Verb::Draw { player, amount } => {
                     member(player)
-                        && (settled_player_quantity(amount)
+                        && (amount.all_asks(&mut |ask| ask.settled_result())
                             || crate::kir::check::member_amount(var, amount))
                 }
                 Verb::Discard { player, amount, .. }
@@ -198,25 +197,6 @@ fn member_recipient(var: u32, to: &DamageTo) -> bool {
             .0
             .iter()
             .any(|atom| matches!(atom, Atom::ControlledBy { player } if *player == member)),
-        _ => false,
-    }
-}
-
-fn settled_player_quantity(amount: &Amount) -> bool {
-    match amount {
-        Amount::Fixed { .. }
-        | Amount::Var {
-            of:
-                Ref::Past {
-                    of: Past::Kept { .. },
-                    role: StepRole::Amount,
-                    ..
-                },
-        } => true,
-        Amount::Difference {
-            minuend,
-            subtrahend,
-        } => settled_player_quantity(minuend) && settled_player_quantity(subtrahend),
         _ => false,
     }
 }

@@ -269,17 +269,6 @@ impl VerbDesc for Modify {
                     }) if slots.len() > 1 => {
                         unaudited("multiple continuous target slots need a direct instruction")
                     }
-                    // CR 608.2h: an amount is read as the nested step begins.
-                    // Only the direct executor reads each member's own stat.
-                    Verb::Continuous(Lasting { changes, .. })
-                        if changes.iter().any(|change| {
-                            (change.amounts().into_iter()).any(|amount| {
-                                matches!(amount.sign_split().1, Amount::SignedStatOf { .. })
-                            })
-                        }) =>
-                    {
-                        unaudited("nested continuous effect reads a member's stat")
-                    }
                     _ => Ok(()),
                 }
             }
@@ -403,13 +392,13 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// CR 611.2b: an "as long as" bound, read at [`CondSite::Duration`] with
+    /// CR 611.2b: an "as long as" bound, read ([`Asker::lasting`]) with
     /// the source, the effect's controller and, if each saved effect has at
     /// most one, its recipient (`single`). A spell's source is never on the
     /// battlefield, so its bound can't read one.
     pub(super) fn audit_as_long_as(&self, cond: &Cond, single: bool) -> Result<(), KirError> {
         let source = self.env.context != Context::Spell;
-        check_cond(CondSite::Duration { source, single }, cond)
+        Asker::lasting(source, single).check(cond)
     }
 
     /// CR 611.2b: a play permission's bound reads only the source or the

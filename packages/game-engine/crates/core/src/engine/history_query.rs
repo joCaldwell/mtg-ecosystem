@@ -15,9 +15,7 @@ mod eval;
 mod invariants;
 
 pub(super) use eval::zone_matches;
-use eval::{
-    entered_this_turn, history_matches, left_battlefield_this_turn, read_history, source_successor,
-};
+use eval::{entered_this_turn, history_matches, read_history, source_successor};
 pub(super) use invariants::validate_receipt;
 use invariants::{validate_history, validate_history_appearance, validate_stack_cast_history};
 
@@ -131,6 +129,16 @@ pub enum HistoryFact {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         state_based: bool,
     },
+    /// CR 404.1: this card was put into its owner's graveyard, the record's
+    /// player's. A merged permanent leaves a row for each card, a token none.
+    EnteredGraveyard {
+        from: Zone,
+        card: Box<HistoryAppearance>,
+    },
+    /// CR 404.1: this card left the record's player's graveyard.
+    LeftGraveyard {
+        card: Box<HistoryAppearance>,
+    },
     Declared {
         role: HistoryCombatRole,
         participant: Box<HistoryAppearance>,
@@ -143,6 +151,18 @@ pub enum HistoryFact {
         source: Box<HistoryAppearance>,
         combat: bool,
         amount: Quantity,
+    },
+    /// CR 120.3c-e: damage dealt to a permanent the record's player
+    /// controlled, as it was right after. Not a [`Self::Damaged`] player.
+    ObjectDamaged {
+        object: Box<HistoryAppearance>,
+        source: Box<HistoryAppearance>,
+        combat: bool,
+        amount: Quantity,
+        /// CR 120.10: how much of all the damage dealt to it at once was more
+        /// than lethal, on the last row of that damage.
+        #[serde(default, skip_serializing_if = "Quantity::is_zero")]
+        excess: Quantity,
     },
     Life {
         gain: bool,
@@ -421,6 +441,22 @@ pub struct HistoryLedger {
     pub draw_step: Option<u64>,
     /// Unique batch identity of the current beginning-of-combat event.
     pub combat: Option<u64>,
+    /// CR 500.7, 800.4i: the number of each player's own last turn that is
+    /// over; none for one who left, once their next turn would have begun.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub last_turns: BTreeMap<PlayerId, u64>,
+}
+
+/// CR 500.7: whether the row is an attack of its player's own last turn.
+fn in_last_turn(last_turns: &BTreeMap<PlayerId, u64>, record: &HistoryRecord) -> bool {
+    last_turns.get(&record.player) == Some(&record.turn)
+        && matches!(
+            record.fact,
+            HistoryFact::Declared {
+                role: HistoryCombatRole::Attacker,
+                ..
+            }
+        )
 }
 
 impl HistoryLedger {
@@ -428,9 +464,22 @@ impl HistoryLedger {
         self.records.push(StoredRow::new(record));
     }
 
-    pub(super) fn rotate(&mut self, turn: u64) {
-        self.records
-            .retain(|record| record.turn >= turn.saturating_sub(1));
+    /// Turn `turn` begins after one of `ended`; the turns of the players of
+    /// `gone`, who left the game, would have begun before it.
+    pub(super) fn rotate(
+        &mut self,
+        turn: u64,
+        ended: PlayerId,
+        gone: impl Iterator<Item = PlayerId>,
+    ) {
+        self.last_turns.insert(ended, turn.saturating_sub(1));
+        for player in gone {
+            self.last_turns.remove(&player);
+        }
+        let last_turns = &self.last_turns;
+        self.records.retain(|record| {
+            record.turn >= turn.saturating_sub(1) || in_last_turn(last_turns, record)
+        });
         self.combat = None;
         self.draw_step = None;
     }
@@ -565,7 +614,7 @@ impl HistoryLedger {
     }
 
     /// The committed cast identified by this exact battlefield entry.
-    pub(super) fn completed_cast(&self, member: &EventId, change: &MoveOutcome) -> Option<StackId> {
+    pub(super) fn completed_cast(&self, change: &MoveOutcome) -> Option<StackId> {
         if change.from != Zone::Stack || change.destination != Zone::Battlefield {
             return None;
         }
@@ -580,8 +629,7 @@ impl HistoryLedger {
             else {
                 return None;
             };
-            (matches!(&row.id, HistoryId::Actual(id) if id == member)
-                && appearance.object == Some(change.successor)
+            (appearance.object == Some(change.successor)
                 && self.cast(*stack_id)?.spell.object == Some(change.previous))
             .then_some(*stack_id)
         })
@@ -742,15 +790,6 @@ impl RulesTxn {
         entered_this_turn(self, object)
     }
 
-    /// CR 400.7: whether this graveyard card is the next incarnation of a
-    /// permanent that went from the battlefield into a graveyard this turn.
-    /// A row with no object identity never matches. The one "put into a
-    /// graveyard from the battlefield this turn" reader.
-    #[inline]
-    pub(super) fn left_battlefield_this_turn(&self, object: ObjectId) -> Result<bool, String> {
-        left_battlefield_this_turn(self, object)
-    }
-
     /// CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its
     /// owner's graveyard when its host left. The source's own move there
     /// must be in the trigger's batch, or the first move after it and
@@ -770,6 +809,24 @@ impl RulesTxn {
         context: HistoryContext<'_>,
     ) -> Result<Quantity, String> {
         read_history(self, query, context)
+    }
+
+    /// CR 608.2i: what the record says of one object and its controller, asked
+    /// by an ability of `source` that `you` control.
+    pub(super) fn history_of(
+        &self,
+        (object, controller): (ObjectId, PlayerId),
+        query: &HistoryQuery,
+        you: PlayerId,
+        source: Option<ObjectId>,
+    ) -> Option<Quantity> {
+        let context = HistoryContext {
+            candidate: Some(object),
+            candidate_controller: Some(controller),
+            source,
+            ..HistoryContext::for_controller(you)
+        };
+        self.read_history(query, context).ok()
     }
 
     #[inline]

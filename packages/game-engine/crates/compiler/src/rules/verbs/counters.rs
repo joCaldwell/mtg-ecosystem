@@ -98,7 +98,7 @@ pub(super) fn member_choice(
         return Err(step("put-counters", "qualified"));
     }
     let counter = object_counter_kind(&counter.r#type)?;
-    let amount = pilot_amount(cx, count)?;
+    let amount = cx.number(count)?;
     let players = pilot_player(cx, who)?;
     let path =
         crate::references::player_path(who).ok_or_else(|| step("put-counters", "qualified"))?;
@@ -165,7 +165,7 @@ pub(super) fn lower(
     let amount = if let Some(filter) = for_each {
         pilot_each_filter(cx, filter, count, None)?
     } else {
-        pilot_amount(cx, count)?
+        cx.number(count)?
     };
     let on = on.as_ref();
     let on = if let Some(set) = referent::tapped_for(cx, on) {
@@ -193,7 +193,7 @@ pub(super) fn player(
     let player = pilot_player(cx, &effect.who)?;
     let amount = match &effect.for_each {
         Some(filter) => pilot_each_filter(cx, filter, &effect.count, Some(&player))?,
-        None => pilot_amount_relative(cx, &effect.count, Some(&player))?,
+        None => cx.number_of(&effect.count, Some(&player))?,
     };
     Ok(cx.act(Verb::GiveCounters {
         player,
@@ -365,7 +365,7 @@ pub(super) fn distribute(
         return Err(step("distribute-counters", "qualified"));
     }
     let counter = object_counter_kind(&d.counter.r#type)?;
-    let total = pilot_amount(cx, &d.count)?;
+    let total = cx.number(&d.count)?;
     let among = SetExpr::battlefield(pilot_filter_relative(cx, &among.filter, None)?);
     Ok(division(cx, among, total, false, |on, var| {
         Verb::put_counters(on, counter, Amount::Share { var })

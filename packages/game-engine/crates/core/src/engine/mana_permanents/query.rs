@@ -436,6 +436,7 @@ fn mana_receipt_tap_matches(
                 before
             };
             let facts = super::triggers::Frozen {
+                mana_value: None,
                 game: txn,
                 facts: before,
                 token: txn.is_token_card(before.components()),
@@ -605,6 +606,15 @@ fn validate_mana_condition_receipt(
         };
         // Nothing reads a kept receipt's record to put it back.
         if receipt.kept {
+            return !receipt.cost_events.contains(id);
+        }
+        // CR 404.1: what a cost put into a graveyard is in its owner's.
+        let buried = matches!(
+            record.fact,
+            history_query::HistoryFact::EnteredGraveyard { .. }
+                | history_query::HistoryFact::LeftGraveyard { .. }
+        );
+        if buried {
             return !receipt.cost_events.contains(id);
         }
         record.player != receipt.player
@@ -935,7 +945,7 @@ fn validate_permanent_mana_activation(
     if txn.mana_ability_selection(source)? {
         return txn.mixed_mana_choices(player, source).map(|_| ());
     }
-    txn.validate_permanent_mana_costs(player, source, txn.only_mana_slot(source)?)
+    txn.validate_new_mana_costs(player, source, txn.only_mana_slot(source)?)
 }
 
 fn only_mana_slot(txn: &RulesTxn, source: ObjectId) -> Result<ManaSlot, String> {

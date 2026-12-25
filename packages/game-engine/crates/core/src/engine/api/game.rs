@@ -270,6 +270,7 @@ impl RulesTxn {
                     activation_uses: Shared::default(),
                     trigger_uses: Shared::default(),
                     action_uses: Shared::default(),
+                    ability_uses: Shared::default(),
                     tokens: Arc::default(),
                     emblems: Vec::new(),
                     typed_fault: None,

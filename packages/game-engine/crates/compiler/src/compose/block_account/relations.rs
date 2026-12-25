@@ -60,7 +60,8 @@ pub(super) fn relation(field: &str, word: &str, pregame: Pregame) -> Relation {
         // `whose`, which this account reads.
         (
             "during",
-            "any" | "this-combat" | "this-turn" | "this-game" | "last-turn" | "turn" | "next-turn",
+            "any" | "this-combat" | "this-turn" | "this-game" | "last-turn" | "own-last-turn"
+            | "turn" | "next-turn",
         )
         // CR 500.1: a step or phase of the turn.
         | (

@@ -1,8 +1,8 @@
 //! Cast-history conditions, cast-mana checks, and paid-cost / kicker queries.
 
 use mtg_contracts::kir::{
-    self, Cmp, HistoryAggregate, HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow,
-    HistoryZone,
+    self, Cmp, Cond, HistoryAggregate, HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow,
+    HistoryZone, Ref,
 };
 use mtg_contracts::{CardKind, CastKeyword, Color, ManaTest, PaidOptions, SourceMark, SpendOnly};
 
@@ -78,17 +78,15 @@ pub(super) fn cast(clause: &ast::ConditionCastCount) -> Option<Check> {
         During::LastTurn => HistoryWindow::PreviousTurn,
         During::ThisGame => return None,
     };
-    let (player, aggregate) = match who.as_ref() {
+    let (player, one) = match who.as_ref() {
         Who::PlayerRef(who) if matches!(who.as_ref(), PlayerRef::You(_)) => {
-            (HistoryPlayer::Controller, HistoryAggregate::Count {})
+            (HistoryPlayer::Controller, false)
         }
-        Who::AllPlayersCombined => (HistoryPlayer::Any, HistoryAggregate::Count {}),
+        Who::AllPlayersCombined => (HistoryPlayer::Any, false),
         Who::PlayerRef(who)
-            if matches!(comparison.op, ast::ComparisonOp::Ge | ast::ComparisonOp::Gt)
-                && let Some(player @ (HistoryPlayer::Any | HistoryPlayer::Opponents)) =
-                    actor(who) =>
+            if let Some(player @ (HistoryPlayer::Any | HistoryPlayer::Opponents)) = actor(who) =>
         {
-            (player, HistoryAggregate::MaxPerPlayer { field: None })
+            (player, true)
         }
         _ => return None,
     };
@@ -109,6 +107,10 @@ pub(super) fn cast(clause: &ast::ConditionCastCount) -> Option<Check> {
                 ..HistoryCast::default()
             }
         }
+        zone if super::any_graveyard(zone) && filter == Filter::class(Spell) => HistoryCast {
+            from: Some(HistoryZone::Graveyard),
+            ..HistoryCast::default()
+        },
         None if filter == Filter::class(Spell) => HistoryCast::default(),
         None if filter
             == (Filter {
@@ -172,64 +174,72 @@ pub(super) fn cast(clause: &ast::ConditionCastCount) -> Option<Check> {
     if cast.from == Some(HistoryZone::OwnHand) && player != HistoryPlayer::Controller {
         return None;
     }
-    Check::compared(
-        HistoryQuery {
-            aggregate,
-            ..HistoryQuery::casts(window, player, cast)
-        },
-        comparison,
-    )
+    let check = Check::compared(HistoryQuery::casts(window, player, cast), comparison)?;
+    Some(if one { check.of_one() } else { check })
 }
 
-pub(in super::super) fn spell_cast(
-    clause: &ast::Condition,
-    window: HistoryWindow,
-) -> Option<Check> {
-    use ast::{Condition as C, PhaseName};
-    let this_spell =
-        |what: &ast::ObjectRef| matches!(what, ast::ObjectRef::This(this) if this.noun == "spell");
+/// CR 601.2h, 707.10: the mana spent on "this spell", read of its own cast.
+pub(in super::super) fn spell_mana(clause: &ast::Condition) -> Option<Check> {
     match clause {
-        C::WasCast(cast) => {
-            let ast::ConditionWasCast {
-                what,
-                by: Some(by),
-                from: None,
-                not_from: None,
-                when: Some(when),
-            } = cast.as_ref()
-            else {
-                return None;
-            };
-            if !this_spell(what)
-                || !matches!(by.as_ref(), ast::PlayerRef::You(_))
-                || !matches!(when.whose.as_ref(), ast::PlayerRef::You(_))
-            {
-                return None;
-            }
-            let phase = match when.phase {
-                PhaseName::Main => kir::HistoryPhase::Main,
-                PhaseName::PrecombatMain => kir::HistoryPhase::PrecombatMain,
-                PhaseName::PostcombatMain => kir::HistoryPhase::PostcombatMain,
-                PhaseName::Combat => kir::HistoryPhase::Combat,
-                _ => return None,
-            };
-            Some(Check::occurred(HistoryQuery::casts(
-                window,
-                HistoryPlayer::Controller,
-                HistoryCast {
-                    phase: Some(phase),
-                    own_turn: true,
-                    ..HistoryCast::default()
-                },
-            )))
-        }
-        C::ManaSpentToCast(mana)
-            if window == HistoryWindow::CommittedCast && this_spell(&mana.what) =>
-        {
+        ast::Condition::ManaSpentToCast(mana) if names_this_spell(&mana.what) => {
             cast_mana(mana).ok()
         }
         _ => None,
     }
+}
+
+pub(in super::super) fn names_this_spell(what: &ast::ObjectRef) -> bool {
+    matches!(what, ast::ObjectRef::This(this) if this.noun == "spell")
+}
+
+/// CR 400.7d, 601.2, 707.10: "if [you] cast it [from / other than from a
+/// zone] [during your main phase]", of the reader's own cast or the one `of`
+/// names. A copy, or a thing that was never cast, answers no to each, so
+/// "not from" asks for a cast too.
+pub(in super::super) fn was_cast(cast: &ast::ConditionWasCast, of: Option<Ref>) -> Option<Cond> {
+    use ast::PhaseName;
+    let you = |who: &ast::PlayerRef| matches!(who, ast::PlayerRef::You(_));
+    let player = match cast.by.as_deref() {
+        None => HistoryPlayer::Any,
+        Some(who) if you(who) => HistoryPlayer::Controller,
+        Some(_) => return None,
+    };
+    let phase = match cast.when.as_deref() {
+        None => None,
+        Some(when) if you(&when.whose) => Some(match when.phase {
+            PhaseName::Main => kir::HistoryPhase::Main,
+            PhaseName::PrecombatMain => kir::HistoryPhase::PrecombatMain,
+            PhaseName::PostcombatMain => kir::HistoryPhase::PostcombatMain,
+            PhaseName::Combat => kir::HistoryPhase::Combat,
+            _ => return None,
+        }),
+        Some(_) => return None,
+    };
+    let from = |from: Option<HistoryZone>| {
+        let cast = HistoryCast {
+            from,
+            phase,
+            own_turn: phase.is_some(),
+            of,
+            ..HistoryCast::default()
+        };
+        HistoryQuery::casts(HistoryWindow::CommittedCast, player, cast)
+            .compare(Cmp::AtLeast, 1.into())
+    };
+    let zone = |zone: &ast::ZoneRef| crate::rules::cast_origin(zone);
+    Some(match (cast.from.as_deref(), cast.not_from.as_deref()) {
+        (None, None) => from(None),
+        (Some(printed), None) => from(Some(zone(printed)?)),
+        (None, Some(printed)) => Cond::All {
+            conditions: vec![
+                from(None),
+                Cond::Not {
+                    condition: Box::new(from(Some(zone(printed)?))),
+                },
+            ],
+        },
+        (Some(_), Some(_)) => return None,
+    })
 }
 
 /// CR 400.7d, 601.2h, 603.4, 608.2h: whose cast the mention at `at` of a
@@ -302,7 +312,7 @@ pub(crate) fn mana_spent(
                         if crate::references::names_source(what) =>
                     {
                         let object = kir::Ref::Source;
-                        kir::Amount::SignedStatOf { object, stat }
+                        kir::Amount::StatOf { object, stat }
                     }
                     _ => return Err("mana_spent:comparison"),
                 };

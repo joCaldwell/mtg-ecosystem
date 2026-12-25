@@ -277,10 +277,6 @@ impl EventBinding {
         Some(row.last_known.as_ref().unwrap_or(&row.facts))
     }
 
-    pub(in crate::engine) fn binds(&self, role: EventObjectRole) -> bool {
-        self.objects.contains_key(&role)
-    }
-
     /// CR 603.10a: the pre-event observer's battlefield appearance, kept
     /// by the pending or stacked trigger even after the successor moves.
     /// CR 701.54a: likewise the permanent an action chose, as chosen.

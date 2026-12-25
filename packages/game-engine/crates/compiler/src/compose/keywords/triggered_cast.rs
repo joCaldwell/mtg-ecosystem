@@ -188,7 +188,7 @@ fn increment(block: u32) -> TriggeredAbility {
     let at_most = |stat| Cond::Compare {
         left: kir::HistoryQuery::mana_spent(mtg_contracts::ManaTest::ANY).amount(),
         cmp: Cmp::AtMost,
-        right: Amount::SignedStatOf {
+        right: Amount::StatOf {
             object: Ref::Source,
             stat,
         },

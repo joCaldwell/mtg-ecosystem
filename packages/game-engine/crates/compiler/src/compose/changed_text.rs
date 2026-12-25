@@ -186,10 +186,11 @@ fn renumbered(stops: BTreeMap<usize, String>) -> BTreeMap<usize, String> {
                 return (at, owner);
             };
             let (sentence, below) = path.split_at(path.find('/').unwrap_or(path.len()));
-            let index = (sentences.iter().position(|known| known == sentence)).unwrap_or_else(|| {
-                sentences.push(sentence.to_owned());
-                sentences.len() - 1
-            });
+            let index =
+                (sentences.iter().position(|known| known == sentence)).unwrap_or_else(|| {
+                    sentences.push(sentence.to_owned());
+                    sentences.len() - 1
+                });
             (at, format!("/effects/{index}{below}"))
         })
         .collect()

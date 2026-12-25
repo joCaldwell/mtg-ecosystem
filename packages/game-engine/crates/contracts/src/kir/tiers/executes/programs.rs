@@ -144,7 +144,7 @@ pub(super) fn validate_program(
         } else {
             own
         };
-        if !count.announcement_readable(context, own) {
+        if !count.known_at_announcement(context, own) {
             return cell("target", "computed_count_reads_resolution");
         }
         // An exact count is checked against the payments the spell keeps, so
@@ -372,7 +372,8 @@ pub(in crate::kir) fn modal_shape(
         }
         match &range.condition {
             ModalCountCondition::Board(condition) => {
-                kir::check_cond(kir::CondSite::SpellAnnouncement, condition)
+                kir::Asker::ANNOUNCED
+                    .check(condition)
                     .map_err(|error| format!("cell:modal:conditional-count-condition:{error}"))?;
             }
             // CR 607.2i: only a spell declares the option (`modal_costs`).

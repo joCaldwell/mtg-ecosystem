@@ -2,8 +2,7 @@ use super::*;
 
 impl Site<'_> {
     pub(super) fn player(&self, path: &str) -> Result<PlayerExpr, Failure> {
-        self.resolution
-            .control_player(self.index, self.typed, path, self.context)?
+        self.named_player(path)?
             .ok_or_else(|| unsupported("compose.control", "unbound_player"))
     }
 
@@ -34,7 +33,11 @@ impl Site<'_> {
         let Some(ast::Amount::Count(count)) = multiplier else {
             return reject("payment_shape");
         };
-        let count = crate::operands::lower_count(count, self.context)?;
+        let count = crate::operands::Printed {
+            context: self.context,
+            vars: self.vars,
+        }
+        .count(&count.of)?;
         if x.is_some()
             || !matches!(
                 &count,
@@ -121,37 +124,11 @@ impl Site<'_> {
 
     /// The payer the condition names; the cost's implicit payer, when the
     /// resolution records one, is the same player.
-    pub(super) fn payer(
-        &self,
-        path: &str,
-        player: &ast::PlayerRef,
-        node: &Node,
-        targets: &[TargetSpec],
-    ) -> Result<PlayerExpr, Failure> {
+    pub(super) fn payer(&self, path: &str) -> Result<PlayerExpr, Failure> {
         let who = format!("{path}/who");
         let implicit = format!("{path}/cost/0/payer");
         let payer = self.player(&who)?;
         self.implicit_payer(&who, &implicit, &payer)?;
-        // CR 700.2d: the account numbers a mode's target past earlier
-        // occurrences. Translate only the counter's own target.
-        if let PlayerExpr::ControllerOf {
-            object: Ref::Target { slot: account, .. },
-        } = payer
-            && matches!(player, ast::PlayerRef::Controller(_))
-            && let Node::Do(Verb::Counter {
-                what: object @ Ref::Target { slot, .. },
-                ..
-            }) = node
-        {
-            if targets
-                .get(*slot as usize)
-                .and_then(|target| crate::references::slot_of_selection(&target.selection_id))
-                != Some(i64::from(account))
-            {
-                return reject("payer_disagrees");
-            }
-            return Ok(PlayerExpr::ControllerOf { object: *object });
-        }
         Ok(payer)
     }
 
@@ -167,11 +144,7 @@ impl Site<'_> {
     ) -> Result<(), Failure> {
         if self.resolution.binds(self.index, path)?
             && !self.resolution.repeats_ref(self.index, who, path)?
-            && self
-                .resolution
-                .control_player(self.index, self.typed, path, self.context)?
-                .as_ref()
-                != Some(payer)
+            && self.named_player(path)?.as_ref() != Some(payer)
         {
             return reject("payer_disagrees");
         }

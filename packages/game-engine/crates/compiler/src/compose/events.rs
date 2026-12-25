@@ -765,10 +765,14 @@ pub(super) fn object_effect(
     ) else {
         return Ok(None);
     };
+    let (Ok(power), Ok(toughness)) = (signed_fixed(&pumped.power), signed_fixed(&pumped.toughness))
+    else {
+        return Ok(None);
+    };
     Ok(Some(Instruction::pump(
         kir::SetExpr::source(),
-        signed_fixed(&pumped.power)?,
-        signed_fixed(&pumped.toughness)?,
+        power,
+        toughness,
         source_block(block)?,
     )))
 }

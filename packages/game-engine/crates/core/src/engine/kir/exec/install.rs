@@ -182,7 +182,7 @@ fn installed_rule_kinds(
                         SpellRuleGift::Cost(change) => SpellGift::Cost {
                             change: change.by.clone(),
                             times: (change.for_each.as_ref())
-                                .map(|by| txn.kernel_amount(frame, by))
+                                .map(|by| Binder::resolving(txn, frame, None)?.amount(txn, by))
                                 .transpose()?
                                 .map(|times| times.max(Quantity::zero())),
                         },

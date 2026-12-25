@@ -80,8 +80,7 @@ pub(super) fn late_until(
 }
 
 /// CR 611.2b: a printed "for as long as" bound, lowered by the one
-/// condition lowering ([`crate::compose::condition::lower`]). The checker
-/// admits it at [`kir::CondSite::Duration`]. "This permanent remains on the
+/// condition lowering ([`crate::compose::condition::lower`]). "This permanent remains on the
 /// battlefield" is its source incarnation there (CR 400.7). A spell's
 /// source is never on the battlefield, so its bound can't read it. A
 /// mention of what the effect captures ([`names_recipient`]) is read as
@@ -124,12 +123,13 @@ pub(super) fn as_long_as(
         resolved: None,
         event_pattern: None,
         set: &|_, _| Err(reject()),
-        amount: &|_, _| Err(reject()),
+        amount: None,
         reject: &|_| reject(),
         object: recipient.is_some().then_some(&object),
-        at: crate::compose::condition::ReadAt::Duration,
+        asker: None,
         leaf: None,
         vars: &crate::compose::vars::VarIds::default(),
+        defending: None,
     };
     crate::compose::condition::lower(&site, "duration/condition", condition).ok()
 }
@@ -709,7 +709,7 @@ fn base_stats(
 ) -> Result<Change, Failure> {
     let mut stat = |amount: &ast::Amount| match amount {
         ast::Amount::Fixed(_) => fixed_stat(amount).map(Amount::fixed),
-        read => pilot_amount(cx, read),
+        read => cx.number(read),
     };
     let shared = power == toughness;
     let power = power.map(&mut stat).transpose()?;

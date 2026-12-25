@@ -22,7 +22,7 @@ pub struct ManaAbility {
     pub timing: Option<crate::SpellTiming>,
     /// CR 602.5, 605.3a: "Activate only if"; one
     /// [`kir::Cond`] read as the activation begins, admitted by
-    /// [`kir::check_cond`] at the activation site.
+    /// [`kir::Asker`] at the activation site.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub condition: Option<kir::Cond>,
     pub price: kir::Price,
@@ -106,7 +106,7 @@ pub struct ActivationRestriction {
     pub limit: Option<Limit>,
     /// CR 602.1b, 602.5: "Activate only if"; one
     /// [`kir::Cond`] read as the activation begins, admitted by
-    /// [`kir::check_cond`] at the activation site.
+    /// [`kir::Asker`] at the activation site.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub condition: Option<kir::Cond>,
 }
@@ -178,7 +178,7 @@ impl ActivatedAbility {
 
 /// CR 603.2, 603.8: an ordinary triggered ability's event, and the intervening
 /// "if" it checks when the event occurs and again as it resolves (CR 603.4).
-/// [`kir::check_event`] admits the pattern and [`kir::check_cond`] at the
+/// [`kir::check_event`] admits the pattern and [`kir::Asker`] at the
 /// trigger site the condition.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -208,7 +208,7 @@ pub enum TriggerCondition {
         turn: Option<TurnWindow>,
     },
     /// CR 603.8: a state trigger. It triggers whenever the game state
-    /// matches `condition`, read at [`kir::CondSite::Rule`] for the source,
+    /// matches `condition`, read by [`kir::Asker::PERMANENT`] for the source,
     /// and not again while an instance of it from the same source
     /// incarnation is pending or on the stack.
     State { condition: kir::Cond },

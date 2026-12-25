@@ -126,7 +126,7 @@ pub(super) fn measured_properties(
             {
                 return Err(operand("filter", "candidate_attribute"));
             }
-            let value = pilot_amount_relative(cx, &property.comparison.value, relative_player)?;
+            let value = cx.number_of(&property.comparison.value, relative_player)?;
             crate::operands::measured_property(property, value)
         });
     host.map(Ok).into_iter().chain(compared).collect()
@@ -263,12 +263,6 @@ pub(super) fn pilot_filter_relative(
     }
     let relation = compared(cx, printed, &mut filter)?;
     let other = referent::other_atom(cx, printed, &mut filter)?;
-    // CR 400.7: "that entered this turn" is the candidate's own entry.
-    let entered = filter
-        .zone_change_history
-        .take()
-        .map(|clause| crate::operands::zone_change_history(&clause, None, "filter"))
-        .transpose()?;
     let measured = match greatest {
         // The least of nothing is no number, so the set is its own population.
         Some(least) if least.end == kir::Extremum::Least => {
@@ -281,7 +275,7 @@ pub(super) fn pilot_filter_relative(
         }
         Some(greatest) => {
             let property = greatest.property;
-            let value = pilot_amount_relative(cx, &property.comparison.value, relative_player)?;
+            let value = cx.number_of(&property.comparison.value, relative_player)?;
             vec![crate::operands::measured_property(property, value)?]
         }
         None => measured_properties(cx, printed, &mut filter, relative_player)?,
@@ -291,7 +285,6 @@ pub(super) fn pilot_filter_relative(
     let mut result = lower_filter(&filter, cx.context)?;
     result.0.extend(related);
     result.0.extend(relation);
-    result.0.extend(entered);
     result.0.extend(measured);
     if let Some(player) = controller {
         result.0.push(Atom::ControlledBy { player });

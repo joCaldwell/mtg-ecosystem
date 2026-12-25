@@ -218,6 +218,9 @@ pub(super) fn permanent(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<
     if references::names_source(object) && cx.context != Context::Spell {
         return Ok(Ref::Source);
     }
+    if let Some(host) = attached_host(cx, object, TargetRequirement::Permanent)? {
+        return Ok(host);
+    }
     let named = named::name(cx, object, named::Want::Act)?
         .ok_or_else(|| operand("object", variant(object)))?;
     on_battlefield(cx, &named)?;

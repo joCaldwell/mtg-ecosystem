@@ -1755,7 +1755,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     }
 
     // Intervening condition evidence
-    let obss = json!([[{"read": "value", "value": "5"}], [{"read": "absent"}], [{"read": "members", "value": [1, 2]}, {"read": "value", "value": "2"}, {"read": "value", "value": "3"}]]);
+    let obss = json!([[{"read": "value", "value": "5"}], [{"read": "absent"}], [{"read": "value", "value": "2"}, {"read": "value", "value": "3"}]]);
     for obs in obss.as_array().unwrap() {
         let mut s = base.clone();
         let ce: ConditionEvidence = jval(json!({"passed": true, "observed": obs}));

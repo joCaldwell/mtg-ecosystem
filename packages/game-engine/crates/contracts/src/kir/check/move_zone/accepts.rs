@@ -248,7 +248,7 @@ impl Walk<'_, '_> {
             return unaudited("source exile linked to itself");
         }
         if let Some(whose) = to.shuffles() {
-            self.audit_evaluated_player(whose)?;
+            self.names(whose)?;
         }
         let SetExpr::Union { parts } = what else {
             let from = self.origin(what)?;

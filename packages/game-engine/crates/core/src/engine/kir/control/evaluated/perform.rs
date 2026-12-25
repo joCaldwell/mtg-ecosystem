@@ -18,7 +18,7 @@ mod counters;
 mod damage;
 mod tokens;
 
-pub(super) use counters::recipient_amount;
+pub(super) use counters::own_amount;
 pub(super) use tokens::{perform_card_copies, perform_tokens, token_creations};
 
 impl RulesTxn {

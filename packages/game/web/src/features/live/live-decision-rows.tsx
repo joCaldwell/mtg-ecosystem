@@ -1,10 +1,10 @@
 import { useMemo, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
-import { PlayArrowText, PlayManaSymbol, PlayManaText, PlayReplacedCost, TableChoiceRow, type PlayCard, type PlayTableModel } from '@multiverse/game-ui';
+import { PlayArrowText, PlayManaSymbol, PlayManaText, PlayReplacedCost, spokenMana, TableChoiceRow, type PlayCard, type PlayTableModel } from '@multiverse/game-ui';
 import { seenFaceDown } from '@multiverse/game-ui/badges';
 import { xCost, type DecisionBinding, type DecisionCompletion, type DecisionContext, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { costText } from '../../mana/cost.ts';
 import { anyManaText, poolText, priceText, type PayShape, type Pilot } from '../../decisions/payment.ts';
-import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, keepsTargets, namedSlots, noneLabel, noneShort, choiceNote, listNote, noneOf, offeredPass, openingTableDraft, ownTablePicks, pickProgress, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableSlotOrder, takenSlot, tiedTo, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { admitsTablePick, anotherTarget, askedPrompt, countTablePick, emptyTableDraft, hasLeft, keepsTargets, namedSlots, noneLabel, noneShort, choiceNote, listNote, noneOf, offeredPass, openingTableDraft, ownTablePicks, pickProgress, reopensTargets, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableSlotOrder, takenSlot, tiedTo, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { commanderNote } from '../../presentation/live-effects.ts';
 import { chargedNote, draftedCost, draftedPairs, pairTablePick, subjectSlots, type PairEnd, type TablePairing } from '../../decisions/table-pairing.ts';
 import { ownCreatureTypes } from '../../presentation/creature-types.ts';
@@ -126,6 +126,8 @@ export interface Row {
   readonly find?: { readonly text: string; readonly count: number; readonly start?: boolean; readonly onChange: (text: string) => void };
   /** The viewer's mulligans, as the pile mark in the progress slot (TableSetAsideMark). */
   readonly aside?: number;
+  /** Its primary goes back rather than on: Cancel stands after it, where a payment has it. */
+  readonly cancelLast?: boolean;
   /** Changes when options arrive mid-decision, so the bar measures again. */
   readonly layout?: string;
 }
@@ -216,6 +218,10 @@ export function useDecisionRow({
   if (searching && requestKey && (!same || same.key !== requestKey || same.picked.join() !== picked.join()))
     setTaken({ source: searching, key: requestKey, picked, before: !same ? [] : same.key === requestKey ? same.before : [...same.before, ...same.picked] });
   else if (taken && asked && !searching) setTaken(null);
+  // What the targets were asked as, by the spell or ability asking: its payment goes back to that question.
+  const [aimed, setAimed] = useState<{ readonly by: string; readonly prompt: string } | null>(null);
+  const aiming = asked?.reason.reason === 'targets' && explanation ? view.stack.at(-1)?.handle : undefined;
+  if (aiming && (aimed?.by !== aiming || aimed.prompt !== explanation!.prompt)) setAimed({ by: aiming, prompt: explanation!.prompt });
   const foundNote = searching && (same?.key === requestKey || !requestKey) && same?.before.length ? `Found: ${same.before.join(', ')}` : null;
   // Mana a triggered ability adds names the card that adds it (CR 605.1b), not only "Mana".
   const maker = asked?.reason.reason === 'mana_color' && asked.reason.source ? cardAt(asked.reason.source)?.face.name : undefined;
@@ -345,10 +351,28 @@ export function useDecisionRow({
       primary: commits.at(-1)?.id ?? null, spaceIdle: none && !form.touched, busy: !current };
   }
 
+  /** What the bar says while a pile is open: over a payment, also what is paid for and what is still owed. */
+  function browsedWords(cards: string, title: string): Pick<Row, 'name' | 'progress' | 'prompt'> {
+    if (!payment.produce || !explanation) return { name: 'Browsing', progress: cards, prompt: title };
+    const { step, paid, remaining } = payment.symbols, left = step?.cost ?? remaining;
+    return { name: step ? `Pay for ${step.name}` : explanation.name, prompt: `${title}, ${cards}`,
+      progress: paid || !left ? 'Paid' : <PlayManaText text={`${costText(left)} left to pay`} /> };
+  }
+
+  /** The chosen targets cost more than the player can pay: back to choosing them. */
+  function dearRow(): Row | null {
+    if (!payment.insufficient || !payment.shape || !explanation || !reopensTargets(asked)) return null;
+    const top = autopilot.topCard, names = top?.onStack?.targets?.map(({ label }) => label) ?? [];
+    return { name: [top?.onStack?.name ?? top?.face.name ?? explanation.name, names.join(', ')].filter(Boolean).join(' · '), prompt: "You can't pay this", options: [],
+      content: <span className={styles.price} role="img" aria-label={spokenMana(costText(payment.shape.cost))}><PlayManaText text={costText(payment.shape.cost)} /></span>,
+      commits: [{ id: 'targets', label: anotherTarget(aimed?.by === view.stack.at(-1)?.handle ? aimed?.prompt : undefined), disabled: !current, onSelect: () => respond({ answer: 'back' }) }],
+      primary: 'targets', cancelLast: true, busy: !current };
+  }
+
   const ownRow: Row | null = (() => {
     // Browsing a pile: the decision's row returns as it was on Close.
     const browsedCount = stage.browsed ? model.pileCards.get(stage.browsed.id)?.length ?? 0 : 0;
-    if (browse && stage.browsed) return { name: 'Browsing', progress: `${browsedCount} card${browsedCount === 1 ? '' : 's'}`, prompt: stage.pileTitle(stage.browsed),
+    if (browse && stage.browsed) return { ...browsedWords(`${browsedCount} card${browsedCount === 1 ? '' : 's'}`, stage.pileTitle(stage.browsed)),
       options: [galleryToggle(stage.browsed.label.toLowerCase(), browse.open, () => setBrowse({ ...browse, open: !browse.open }))],
       commits: [{ id: 'close', label: 'Close', onSelect: () => setBrowse(null) }], primary: 'close', busy: false, layout: 'browse' };
     // A search with nothing to find is answered for the player, once it has said so.
@@ -357,7 +381,7 @@ export function useDecisionRow({
     if (!request || !asked || !draft || !binding || autopilot.passing || autopilot.forcing || (catching && !payment.sources)) return setupRow();
     if (!explanation || !words) return null;
     const ballots = asked.reason.reason === 'choose_value' && asked.reason.kind === 'vote' ? voteProgress(view, chipNames) : null;
-    if (payment.produce) return null;
+    if (payment.produce) return dearRow();
     if (payment.follow) return { ...words, name: payment.nameOf(payment.follow), options: [], commits: [], busy: !current };
     if (stage.even) return null;
     if (payment.orderAt) return { ...words, options: [], commits: [], busy: !current };

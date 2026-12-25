@@ -38,8 +38,8 @@ impl Walk<'_, '_> {
                 maximum,
             } => {
                 self.set(set)?;
-                self.nonnegative_control_amount(minimum)?;
-                self.nonnegative_control_amount(maximum)?;
+                self.nonnegative_question_amount(minimum)?;
+                self.nonnegative_question_amount(maximum)?;
                 if !self.scan {
                     self.audit_random_pick(set, minimum, maximum)?;
                 }
@@ -141,8 +141,8 @@ impl Walk<'_, '_> {
             SetExpr::Matching {
                 zone: zone @ ZoneExpr::Graveyard { of },
                 filter,
-            } if Self::evaluated_singleton(of) => {
-                self.audit_evaluated_player(of)?;
+            } if of.names_one() => {
+                self.names(of)?;
                 self.reads(zone, filter)?;
             }
             SetExpr::Matching {
@@ -154,8 +154,8 @@ impl Walk<'_, '_> {
             SetExpr::Matching {
                 zone: ZoneExpr::Hand { of },
                 filter,
-            } if filter.is_empty() && Self::evaluated_singleton(of) => {
-                self.audit_evaluated_player(of)?;
+            } if filter.is_empty() && of.names_one() => {
+                self.names(of)?;
             }
             SetExpr::Matching {
                 zone: ZoneExpr::Hand { .. } | ZoneExpr::Library { .. } | ZoneExpr::Exile,

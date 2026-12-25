@@ -210,9 +210,10 @@ fn observed_events_warstorm_forgeries_draws_becoming_target_warhound_and_surrak(
             else {
                 unreachable!()
             };
-            for o in &mut match_condition.as_mut().unwrap().observed {
+            // Each opponent's count below the bound it is compared with.
+            for (at, o) in (0..).zip(&mut match_condition.as_mut().unwrap().observed) {
                 if let Observed::Value(n) = o {
-                    *n = 0.into();
+                    *n = at.into();
                 }
             }
             assert_forgery_rejected(&g, f, "invalid trigger match condition proof");

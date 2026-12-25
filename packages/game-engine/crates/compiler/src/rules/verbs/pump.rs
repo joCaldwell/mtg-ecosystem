@@ -34,8 +34,8 @@ pub(super) fn lower(
             (per_object(power, &count)?, per_object(toughness, &count)?)
         }
         (None, bound) => (
-            delta(power, bound.as_ref())?,
-            delta(toughness, bound.as_ref())?,
+            delta(cx, power, bound.as_ref())?,
+            delta(cx, toughness, bound.as_ref())?,
         ),
     };
     Ok(cx.act(continuous::effect(
@@ -45,11 +45,9 @@ pub(super) fn lower(
     )))
 }
 
-/// CR 701.10a-c: doubling a creature's power or toughness gives it +X,
-/// where X is that creature's own value as the effect begins, sign kept
-/// (CR 107.1b). One change over the set fixed as it begins (CR 611.2c)
-/// reads each member's value before any member changes. Tripling
-/// (CR 701.11) and "X times" are refused by name.
+/// CR 701.10a-c, 701.11: doubling or tripling a creature's power or
+/// toughness gives it more of its own value as the effect begins, sign kept
+/// (CR 107.1b). "X times" is refused by name.
 pub(super) fn multiply(
     cx: &mut StepCx<'_>,
     e: &ast::EffectMultiplyPt,
@@ -58,34 +56,22 @@ pub(super) fn multiply(
     if e.times.is_some() {
         return Err(operand("multiply-pt", "times"));
     }
-    if matches!(e.factor, Factor::Triple) {
-        return Err(operand("multiply-pt", "triple"));
-    }
+    let times = match e.factor {
+        Factor::Triple => 3,
+        _ => 2,
+    };
     let duration = required("multiply-pt", &e.duration)?;
     let until = continuous::until(cx, Some(duration), None)
         .ok_or_else(|| operand("duration", variant(duration)))?;
     let set = named::acts_on(cx, &e.what, TargetRequirement::Permanent)?;
-    let gain = |stat: kir::Stat, doubled: bool| {
-        if doubled {
-            Amount::SignedStatOf {
-                object: Ref::Recipient,
-                stat,
-            }
-        } else {
-            Amount::fixed(0)
-        }
+    let (power, toughness) = match e.stat {
+        Which::Power => (times, 1),
+        Which::Toughness => (1, times),
+        Which::Both => (times, times),
     };
-    let power = gain(
-        kir::Stat::Power,
-        matches!(e.stat, Which::Power | Which::Both),
-    );
-    let toughness = gain(
-        kir::Stat::Toughness,
-        matches!(e.stat, Which::Toughness | Which::Both),
-    );
     Ok(cx.act(continuous::effect(
         set,
-        vec![kir::Change::PowerToughness { power, toughness }],
+        vec![kir::Change::MultiplyPowerToughness { power, toughness }],
         until,
     )))
 }
@@ -133,8 +119,21 @@ fn per_object(value: &ast::SignedAmount, count: &Amount) -> Result<Amount, Failu
 }
 
 /// CR 107.3: "+X" reads the announced or bound X; "-X" is its negative.
-fn delta(value: &ast::SignedAmount, bound: Option<&Amount>) -> Result<Amount, Failure> {
+fn delta(
+    cx: &mut StepCx<'_>,
+    value: &ast::SignedAmount,
+    bound: Option<&Amount>,
+) -> Result<Amount, Failure> {
     let negative = *value.sign == ast::SignedAmountSign::Minus1;
+    if let ast::Amount::Product(product) = &*value.amount
+        && let [each @ ast::Amount::Fixed(_), of] = product.factors.as_slice()
+    {
+        let each = ast::SignedAmount {
+            sign: value.sign.clone(),
+            amount: Box::new(each.clone()),
+        };
+        return per_object(&each, &cx.number(of)?);
+    }
     if matches!(*value.amount, ast::Amount::X(_)) {
         let magnitude = bound.cloned().unwrap_or_else(Amount::announced_x);
         Ok(signed(magnitude, negative))

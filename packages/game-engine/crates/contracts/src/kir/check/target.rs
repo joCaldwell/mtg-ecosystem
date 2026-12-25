@@ -49,7 +49,7 @@ fn target_bound(value: &Amount, reads: BoundReads<'_>) -> bool {
             counter,
         } => reads.table && counter.as_ref().is_none_or(CounterKind::admitted),
         value if value.is_announced_x() => true,
-        value => reads.table && crate::kir::condition::reads_the_table(value),
+        value => reads.table && crate::kir::Asker::GAME.reads(value).is_ok(),
     }
 }
 
@@ -221,10 +221,10 @@ impl Knows for Aimed<'_> {
         self.0.links.answers(of, what)
     }
     fn history(&self, query: &HistoryQuery) -> Result<(), KirError> {
-        if self.1.card || !query.event.binds_candidate() {
+        if !query.event.binds_candidate() || self.1.card != query.event.binds_card() {
             return unaudited("target history");
         }
-        query.check_at(super::HistoryReader::Candidate)
+        crate::kir::described::candidate_history(query)
     }
     // Asked of a card by no printed target the game reads.
     fn closed(&self, atom: &Atom, _part: bool) -> bool {

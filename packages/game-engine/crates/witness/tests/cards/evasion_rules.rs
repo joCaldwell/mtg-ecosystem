@@ -21,6 +21,8 @@ const CHAMPION_OF_LAMBHOLT: &str = record!("c549b0fd-1e08-4873-952e-a14dc45a0fd2
 const ANT_MAN: &str = record!("f334087a-deda-4e9e-ab58-68f7e226d7ce");
 const ENCHANTMENTIZE: &str = record!("c1ad6624-ec54-48ce-b874-528a62e593a9");
 const BIDENT: &str = record!("e1afaef7-9fa3-4662-a95f-adfb0da9fd11");
+const SEA_MONSTER: &str = record!(witness_only "21b07ce7-b4f9-438c-8c09-e624557d62d2");
+const HOODED_HORROR: &str = record!(witness_only "8267561e-bc25-4aaa-8242-f6d7ec88143e");
 
 const SOURCES: &[&str] = &[
     NORWOOD_RIDERS,
@@ -143,6 +145,13 @@ fn blocker_filters_counts_and_combat_damage_assignment() {
     // Siege Behemoth assigns as though unblocked. CR 510.1c-d, 702.19b: in the
     // others, one damage answer is saved while the next question waits.
     mtg_witness::run_cases(&[
+        (
+            "CR 508.5: each creature asks of the player it attacks; a tie counts as the most",
+            &[SEA_MONSTER, HOODED_HORROR],
+            "any; 0B Sea Monster; 0B Hooded Horror*2; 1B Island; 1B Grizzly Bears*3; 2B Grizzly Bears; 3B Grizzly Bears*3; libs Forest*8",
+            "refuse 0->2; atk 0->1,1->1,2->2; refuse 4->1; blk 4->0; blk 7->2; to Main2",
+            "zone 4=G1; zone 7=G2; life 1=36; life 2=40",
+        ),
         (
             "each attacking creature chooses separately; a trampler with no blocker left isn't asked",
             &[SIEGE_BEHEMOTH],

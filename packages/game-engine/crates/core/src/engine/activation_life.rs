@@ -2,7 +2,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::Amount;
-use mtg_contracts::{Color, kir::CostNumber};
+use mtg_contracts::kir::{CostNumber, Resolved};
 use payment::check_terms_beside_life;
 
 /// The life a cost term pays now.
@@ -45,7 +45,7 @@ impl LifeQuote for Amount {
 }
 
 /// CR 601.2f, 602.2b: the life `player` pays for an activation's admitted
-/// life amount (`computed_life_cost`). Half your life uses its printed
+/// life amount (`life_price`). Half your life uses its printed
 /// rounding (CR 107.1a) and is never below 0 (CR 107.1b). Commander colors
 /// count each color once across partners (CR 702.124c) and are undefined
 /// without a commander (CR 903.4f).
@@ -54,36 +54,11 @@ fn activation_life(
     player: PlayerId,
     amount: &Amount,
 ) -> Result<ActivationLife, String> {
-    let rules = &txn.state.rules;
-    match amount {
-        Amount::Fixed { value } => Ok(ActivationLife::Pay(value.clone())),
-        Amount::Fraction {
-            of,
-            divisor: 2,
-            round_up,
-        } if matches!(&**of, Amount::LifeOf { player } if player.is_you()) => {
-            let life = &rules
-                .players
-                .get(usize::from(player.0))
-                .ok_or("missing life payer")?
-                .life;
-            let half = life.divided(2, *round_up);
-            Ok(ActivationLife::Pay(half.max(Quantity::zero())))
-        }
-        Amount::CommanderIdentityColors { player: whose } if whose.is_you() => Ok(
-            crate::query::commander_colors(rules.commanders.records.values(), player).map_or(
-                ActivationLife::Unpayable,
-                |colors| {
-                    let count = colors.iter().filter(|color| **color != Color::C).count();
-                    ActivationLife::Pay(Quantity::from(count as i64))
-                },
-            ),
-        ),
-        Amount::CommanderIdentityColors { .. } => {
-            Err("another player's commander identity colors as a life cost".into())
-        }
-        _ => Err("activation life amount not admitted".into()),
-    }
+    // CR 107.1b: never below 0. CR 903.4f: undefined without a commander.
+    Ok(match Binder::you(player).number(txn, amount)? {
+        Resolved::Present(life) => ActivationLife::Pay(life.max(Quantity::zero())),
+        Resolved::Absent(_) => ActivationLife::Unpayable,
+    })
 }
 
 impl RulesTxn {

@@ -272,7 +272,7 @@ pub struct CastOption {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub usable_from: Vec<CastZone>,
     /// CR 601.2b: offered only if this holds as the cast begins, read once
-    /// at [`kir::CondSite::SpellAnnouncement`].
+    /// by [`kir::Asker::ANNOUNCED`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when: Option<kir::Cond>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

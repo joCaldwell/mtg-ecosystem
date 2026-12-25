@@ -179,7 +179,7 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
     let amount = if let Some(filter) = for_each {
         pilot_each_filter(cx, filter, amount, relative.as_ref())
     } else {
-        pilot_amount_relative(cx, amount, relative.as_ref())
+        cx.number_of(amount, relative.as_ref())
     };
     cx.subject = None;
     let amount = amount?;

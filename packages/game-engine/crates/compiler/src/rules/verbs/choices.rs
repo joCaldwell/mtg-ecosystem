@@ -652,11 +652,11 @@ pub(super) fn secret(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction
         ))
     };
     let nobody = |condition: Box<kir::Cond>| kir::Cond::Not {
-        condition: Box::new(kir::Cond::AnyPlayer {
-            var: one.id(),
-            players: players.clone(),
-            condition,
-        }),
+        condition: Box::new(kir::Cond::some_player(
+            one.id(),
+            players.clone(),
+            *condition,
+        )),
     };
     let (first, second) = (chose(&words[0])?, chose(&words[1])?);
     let body = kir::Node::If {

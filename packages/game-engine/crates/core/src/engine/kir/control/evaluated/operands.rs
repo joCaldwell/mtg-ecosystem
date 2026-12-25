@@ -11,6 +11,7 @@ mod continuous;
 mod players;
 mod step;
 
+pub(in crate::engine) use amounts::kept_members;
 pub(in crate::engine) use players::denoted_players_in_frame;
 pub(super) use step::member_draw_count;
 

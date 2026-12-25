@@ -10,8 +10,8 @@
 //! except for the effect doing so (an effect never depends on itself).
 //!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use super::super::Binder;
 use super::super::ability_layers::{StaticKey, first_layer};
-use super::super::condition::CondCtx;
 use super::super::*;
 use mtg_contracts::kir::{
     Change, ChangeOp, Cond, Lasting, Layer, Open, Scope, SubtypeFamily, SubtypesValue, Supertype,
@@ -722,7 +722,7 @@ fn layer4_application(
         EffKind::Static {
             source, condition, ..
         } if let Some(condition) = condition
-            && !txn.evaluate_condition(&CondCtx::Static { source, at }, condition)? =>
+            && !txn.evaluate_condition(&Binder::holding(source, at), condition)? =>
         {
             return Ok(vec![]);
         }

@@ -12,7 +12,7 @@ pub(super) fn number(
     amount: &Amount,
 ) -> Result<Quantity, String> {
     match (task, amount) {
-        (Some(task), amount) => txn.control_amount(task, amount),
+        (Some(task), amount) => txn.amount(task, amount),
         (None, Amount::Fixed { value }) => Ok(value.clone()),
         _ => Err("a counted number in a cost no effect asks for".into()),
     }

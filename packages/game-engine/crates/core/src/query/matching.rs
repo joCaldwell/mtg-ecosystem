@@ -211,12 +211,13 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
         | Atom::Blocked { by: Some(_) } => {
             (atom.relation()).map_or(Tri::Unknown, |(how, other)| base.related(how, other))
         }
+        Atom::History { query, cmp, value } => (object.try_history(query)?)
+            .map_or(Tri::Unknown, |seen| {
+                compare_quantities(&seen, *cmp, value).into()
+            }),
         // CR 608.2h: these compare the object with something else, which
         // whoever asks answers first.
-        Atom::SharesValue { .. }
-        | Atom::History { .. }
-        | Atom::Targets { .. }
-        | Atom::From { .. } => {
+        Atom::SharesValue { .. } | Atom::Targets { .. } | Atom::From { .. } => {
             base.unsupplied();
             Tri::Unknown
         }

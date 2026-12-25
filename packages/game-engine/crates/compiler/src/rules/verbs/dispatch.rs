@@ -253,7 +253,7 @@ fn lower_resolving_mana(
         super::super::activations::lower_resolving_mana_output(s, e, cx.context, own, |amount| {
             match &e.for_each {
                 Some(filter) => pilot_each_filter(cx, filter, amount, subject),
-                None => pilot_amount_relative(cx, amount, subject),
+                None => cx.number_of(amount, subject),
             }
         })?;
     Ok(cx.act(Verb::AddMana {

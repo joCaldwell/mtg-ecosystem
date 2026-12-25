@@ -10,8 +10,8 @@ use effects::{Facts, ReadAt};
 use mtg_contracts::CostTerm;
 use mtg_contracts::kir::{
     Amount, Atom, Change, Cond, CostChange, DistinctCharacteristic, HistoryEvent, Lasting, Layer,
-    ManaChange, Measure, Node, Pred, Priced, Scope, SetExpr, Stat, StaticEffect, StaticRule, Until,
-    Verb, ZoneExpr,
+    ManaChange, Node, Pred, Priced, Scope, SetExpr, Stat, StaticEffect, StaticRule, Until, Verb,
+    ZoneExpr,
 };
 
 /// This cut and `other` together.
@@ -76,7 +76,7 @@ impl<'t> Reach<'t> {
                 // CR 605.1: its mana comes before the announcement, where the
                 // ceiling of a payment doesn't count it.
                 if ability.timing.is_some()
-                    && (txn.validate_permanent_mana_costs(player, object.id, slot)).is_ok()
+                    && (txn.validate_new_mana_costs(player, object.id, slot)).is_ok()
                 {
                     return Err("mana made only with priority".into());
                 }
@@ -303,9 +303,11 @@ impl<'t> Reach<'t> {
             Amount::Fixed { .. }
             | Amount::CountPlayers { .. }
             | Amount::SpellTargets { .. }
+            | Amount::StartingLife { .. }
             | Amount::Devotion { .. } => Some(0),
             Amount::History { query } => still(match query.event {
-                HistoryEvent::Cast { .. } => true,
+                // CR 305.2, 601.2g: no payment plays a land.
+                HistoryEvent::Cast { .. } | HistoryEvent::PlayLand {} => true,
                 HistoryEvent::Activate { .. } => false,
                 _ => !self.acts,
             }),
@@ -356,12 +358,9 @@ impl<'t> Reach<'t> {
             | Cond::CurrentPhase { .. }
             | Cond::DayNight { .. }
             | Cond::ChoseWord { .. }
-            | Cond::DeclaredAttackers { .. }
-            // CR 305.2, 400.7: a source that is still there entered when it did.
-            | Cond::Measured {
-                measure: Measure::SourceEnteredThisTurn {} | Measure::LandsPlayed {},
-                ..
-            } => true,
+            | Cond::DeclaredAttackers { .. } => true,
+            // CR 400.7: a source that is still there entered when it did.
+            cond if *cond == Cond::source_entered() => true,
             Cond::Not { condition } => self.settled(condition),
             Cond::All { conditions } => conditions.iter().all(|c| self.settled(c)),
             Cond::Compare { left, right, .. } => self.keeps(left) && self.keeps(right),
@@ -420,7 +419,7 @@ impl<'t> Reach<'t> {
             None => Some(Quantity::from(1)),
             // CR 601.2c: the cut its targets leave open covers these.
             Some(Amount::SpellTargets { .. }) => None,
-            Some(amount) => self.txn.cost_amount(holder, amount).ok()?,
+            Some(amount) => (Binder::holding(holder, ReadAt::Now).amount(self.txn, amount)).ok(),
         };
         let rise = || multiplier.map_or(Some(0), |amount| self.rise(amount));
         let times = match change {

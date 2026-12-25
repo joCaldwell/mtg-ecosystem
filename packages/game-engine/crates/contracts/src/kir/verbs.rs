@@ -676,7 +676,9 @@ impl Verb {
                     if change.grants_unquoted()
                         || matches!(
                             change,
-                            Change::PowerToughness { .. } | Change::SwitchPowerToughness
+                            Change::PowerToughness { .. }
+                                | Change::MultiplyPowerToughness { .. }
+                                | Change::SwitchPowerToughness
                         ) =>
                 {
                     Some((what, change))

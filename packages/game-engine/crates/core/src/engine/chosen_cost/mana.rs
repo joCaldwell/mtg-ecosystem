@@ -542,7 +542,7 @@ pub(super) fn effect_end<'a>(
     effect: &effects::ResolvedEffect,
     counters_move: bool,
 ) -> EffectEnd<'a> {
-    use mtg_contracts::kir::{Atom, Cond, Pred, Ref, SetExpr, Until, ZoneExpr};
+    use mtg_contracts::kir::{Amount, Atom, Cond, Pred, Ref, SetExpr, Until, ZoneExpr};
     let Until::AsLongAs { cond } = &effect.duration.until else {
         return EffectEnd::Never;
     };
@@ -586,11 +586,15 @@ pub(super) fn effect_end<'a>(
                 reads_source = true;
             }
             // A recipient that leaves takes nothing but its own changes along.
-            Cond::Satisfies {
-                object: Ref::Recipient,
-                filter,
-            } if !counters_move
-                && (filter.0.iter()).all(|atom| matches!(atom, Atom::Counters { .. })) => {}
+            Cond::Compare {
+                left:
+                    Amount::CountersOn {
+                        object: Ref::Recipient,
+                        ..
+                    },
+                right: Amount::Fixed { .. },
+                ..
+            } if !counters_move => {}
             _ => return EffectEnd::Unsure,
         }
     }
@@ -689,10 +693,7 @@ fn chosen_funding_options(
         {
             return Ok(None);
         }
-        if txn
-            .validate_permanent_mana_costs(player, source, slot)
-            .is_err()
-        {
+        if txn.validate_new_mana_costs(player, source, slot).is_err() {
             continue;
         }
         if ability.cost().base().is_some() || !ability.cost().hybrid().is_empty() {

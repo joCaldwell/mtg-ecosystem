@@ -109,8 +109,8 @@ impl Walk<'_, '_> {
                 maximum,
             } => {
                 let result = self
-                    .nonnegative_control_amount(minimum)
-                    .and_then(|()| self.nonnegative_control_amount(maximum));
+                    .nonnegative_question_amount(minimum)
+                    .and_then(|()| self.nonnegative_question_amount(maximum));
                 if let Err(error) = result {
                     self.bound.pop();
                     return Err(error);
@@ -223,7 +223,7 @@ impl Walk<'_, '_> {
         self.bind(var, RefKind::Pool)?;
         let one = matches!(domain, ChoiceDomain::Objects { maximum, .. }
             if maximum.as_fixed() == Some(&Quantity::from(1)));
-        self.pick(var, one && Self::evaluated_singleton(players), false);
+        self.pick(var, one && players.names_one(), false);
         if let Some(hand) = cards {
             self.card_pools.push(CardPool {
                 var,

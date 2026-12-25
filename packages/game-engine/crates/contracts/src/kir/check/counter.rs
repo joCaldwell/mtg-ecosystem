@@ -46,7 +46,7 @@ impl VerbDesc for Stack {
                 if walk.stack_operand_place(what)?.is_none() {
                     return unaudited("stack object copy requires a bound stack object");
                 }
-                walk.audit_copy_count(count)
+                walk.counts(Read::Copies, count)
             }
             // CR 115.7: a spell's or ability's effect changes the targets of
             // a spell or ability on the stack; "with a single target" names
@@ -135,37 +135,6 @@ impl Walk<'_, '_> {
             .map(drop)
     }
 
-    /// Copy counts read numeric values without requiring a running
-    /// instruction continuation.
-    fn audit_copy_count(&self, amount: &Amount) -> Result<(), KirError> {
-        match amount {
-            Amount::History { .. } => Ok(()),
-            // CR 702.56a: the spell's own cast, as `amount` proves.
-            Amount::CostPayments { .. }
-                if self.env.event.is_some_and(EventPattern::casts_source) =>
-            {
-                Ok(())
-            }
-            // CR 107.3i: only the spell's own cast trigger uses its X
-            // here. Operand checking proves the cost announces it.
-            value
-                if value.is_announced_x()
-                    && self.env.event.is_some_and(|event| event.casts_source()) =>
-            {
-                Ok(())
-            }
-            Amount::Difference {
-                minuend,
-                subtrahend,
-            } => {
-                self.audit_copy_count(minuend)?;
-                self.audit_copy_count(subtrahend)
-            }
-            Amount::Fixed { .. } => Ok(()),
-            _ => unaudited("spell copy count"),
-        }
-    }
-
     pub(super) fn audit_counter(&self, what: &Ref) -> Result<(), KirError> {
         // This action needs a stack identity of any class (CR 701.6).
         // CR 702.21a: the targeting event need not announce a target.
@@ -173,30 +142,6 @@ impl Walk<'_, '_> {
             Ok(())
         } else {
             unaudited("counter target domain")
-        }
-    }
-
-    /// CR 118.3, 608.2h: a generic price may use nonnegative arithmetic
-    /// over public counts: permanents, graveyards and a hand's size
-    /// (CR 400.2). Use the common control-set audit.
-    pub(super) fn audit_board_price(&self, amount: &Amount) -> Result<(), KirError> {
-        match amount {
-            Amount::Fixed { value } if !value.is_negative() => Ok(()),
-            Amount::Count {
-                set:
-                    set @ SetExpr::Matching {
-                        zone: ZoneExpr::Battlefield,
-                        ..
-                    },
-            } => self.audit_control_set(set),
-            Amount::Count {
-                set: set @ SetExpr::Matching { .. },
-            } => self.audit_verb_count(set),
-            Amount::Times { factor, of } if !factor.is_negative() => self.audit_board_price(of),
-            Amount::Sum { terms } if terms.len() >= 2 => terms
-                .iter()
-                .try_for_each(|term| self.audit_board_price(term)),
-            _ => unaudited("resolution mana price"),
         }
     }
 

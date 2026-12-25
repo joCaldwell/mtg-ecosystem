@@ -904,7 +904,7 @@ mod tests {
     #[test]
     fn rows_are_equal_at_any_thread_count() {
         const UNSUPPORTED: &str =
-            include_str!("../../../tests/fixtures/cards/3c414ace-fd04-4fac-9379-24f5910f20e4.json");
+            include_str!("../../../tests/fixtures/cards/3a30089d-cd2d-49be-9b06-7a2454117692.json");
         const UNPARSED: &str =
             include_str!("../../../tests/fixtures/cards/529ace49-c50e-4d3e-ac29-91e08af57fdc.json");
         let archive = accepted_manifest(crate::tests::CURRENT).unwrap();

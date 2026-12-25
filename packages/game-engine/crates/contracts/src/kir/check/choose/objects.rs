@@ -29,13 +29,13 @@ impl Walk<'_, '_> {
         } else {
             self.choose_objects_source(chooser, from)?;
         }
-        self.nonnegative_control_amount(minimum)?;
+        self.nonnegative_question_amount(minimum)?;
         if (matches!(from, SetExpr::Union { .. }) || node.separated().is_some())
             && matches!(maximum, Amount::Count { set } if set == from)
         {
             self.amount(maximum)?;
         } else {
-            self.nonnegative_control_amount(maximum)?;
+            self.nonnegative_question_amount(maximum)?;
         }
         let revealed = matches!(from, SetExpr::Revealed { .. });
         if !self.scan {
@@ -197,10 +197,10 @@ impl Walk<'_, '_> {
         if self.scan {
             return Ok(());
         }
-        if !Self::evaluated_singleton(pick.of) {
+        if !pick.of.names_one() {
             return unaudited("card choice from several players' zones");
         }
-        self.audit_evaluated_player(pick.of)?;
+        self.names(pick.of)?;
         if let ZoneExpr::Command { of } = pick.zone {
             return Self::commanders_of(of, pick.filter);
         }

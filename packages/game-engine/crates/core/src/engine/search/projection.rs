@@ -17,6 +17,8 @@ pub struct SampledWorldProjection {
     pub(super) emblems: Vec<PublicEmblem>,
     pub(super) players: [PlayerHistory; 4],
     pub(super) history: Vec<ProjectedHistoryRow>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) last_turns: BTreeMap<PlayerId, u64>,
     pub(super) timestamp_count: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) monarch: Option<PlayerId>,
@@ -81,8 +83,6 @@ struct ProjectedAppearance {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     object: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    predecessor_of: Option<PublicSuccessor>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     copy: Option<CopiedValues<ObjectHandle>>,
     /// CR 111.1, 731.2d: whether it was a token, which is public.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -92,14 +92,6 @@ struct ProjectedAppearance {
     zone: Zone,
     controller: PlayerId,
     characteristics: Characteristics,
-}
-
-/// CR 400.7: the prior battlefield face and the *new* object's public handle.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PublicSuccessor {
-    handle: ObjectHandle,
-    prior_face: CardFace,
 }
 
 // CR 400.2: the stack is empty at admitted roots. No hidden zone, even
@@ -140,7 +132,6 @@ impl ProjectedAppearance {
     fn install(
         &self,
         objects: &BTreeMap<String, ObjectId>,
-        departure: Option<(&RulesTxn, Zone)>,
     ) -> Result<Box<HistoryAppearance>, SearchRejection> {
         let assigned = |handle: &str| {
             objects
@@ -148,24 +139,7 @@ impl ProjectedAppearance {
                 .copied()
                 .ok_or_else(|| invariant("history object missing from map"))
         };
-        let object = match (&self.object, &self.predecessor_of, departure) {
-            (None, None, _) => None,
-            (Some(handle), None, None) => Some(assigned(handle)?),
-            (None, Some(link), Some((game, to)))
-                if self.zone == Zone::Battlefield && public_destination(to) =>
-            {
-                let next = assigned(&link.handle.0)?;
-                if next.incarnation != 1 || game.current(next).map_err(invariant)?.zone != to {
-                    return Err(invariant("invalid sampled departure successor"));
-                }
-                Some(ObjectId {
-                    card: next.card,
-                    incarnation: 0,
-                    face: link.prior_face,
-                })
-            }
-            _ => return Err(invariant("inconsistent history appearance link")),
-        };
+        let object = (self.object.as_deref()).map(assigned).transpose()?;
         Ok(Box::new(HistoryAppearance {
             object,
             zone: self.zone,
@@ -218,6 +192,13 @@ enum ProjectedHistoryFact {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         completion: Option<ProjectedCompletion>,
     },
+    EnteredGraveyard {
+        from: Zone,
+        card: Box<ProjectedAppearance>,
+    },
+    LeftGraveyard {
+        card: Box<ProjectedAppearance>,
+    },
     Declared {
         role: HistoryCombatRole,
         participant: Box<ProjectedAppearance>,
@@ -230,6 +211,14 @@ enum ProjectedHistoryFact {
         combat: bool,
         amount: Quantity,
     },
+    ObjectDamaged {
+        object: Box<ProjectedAppearance>,
+        source: Box<ProjectedAppearance>,
+        combat: bool,
+        amount: Quantity,
+        #[serde(default, skip_serializing_if = "Quantity::is_zero")]
+        excess: Quantity,
+    },
 }
 
 impl SampledWorldProjection {
@@ -238,7 +227,10 @@ impl SampledWorldProjection {
         game: &mut RulesTxn,
         objects: &BTreeMap<String, ObjectId>,
     ) -> Result<(), SearchRejection> {
-        let mut ledger = HistoryLedger::default();
+        let mut ledger = HistoryLedger {
+            last_turns: self.last_turns.clone(),
+            ..HistoryLedger::default()
+        };
         let mut next_stack_id = game.state.rules.next_stack_id;
         let mut next_batch_id = self
             .history
@@ -258,7 +250,7 @@ impl SampledWorldProjection {
                     paid_costs,
                 } => HistoryFact::Cast {
                     cast: Box::new(HistoryCastFacts {
-                        spell: spell.install(objects, None)?,
+                        spell: spell.install(objects)?,
                         from: *from,
                         step: *step,
                         active: *active,
@@ -301,13 +293,7 @@ impl SampledWorldProjection {
                 } => HistoryFact::Moved {
                     from: *from,
                     to: *to,
-                    appearance: appearance.install(
-                        objects,
-                        match (from, to) {
-                            (Some(Zone::Battlefield), Some(to)) => Some((game, *to)),
-                            _ => None,
-                        },
-                    )?,
+                    appearance: appearance.install(objects)?,
                     // Capture has no pending invocation and the departed
                     // spell incarnation has no sampled live identity.
                     completed_cast: None,
@@ -328,6 +314,15 @@ impl SampledWorldProjection {
                     exiling_instruction: None,
                     state_based: false,
                 },
+                ProjectedHistoryFact::EnteredGraveyard { from, card } => {
+                    HistoryFact::EnteredGraveyard {
+                        from: *from,
+                        card: card.install(objects)?,
+                    }
+                }
+                ProjectedHistoryFact::LeftGraveyard { card } => HistoryFact::LeftGraveyard {
+                    card: card.install(objects)?,
+                },
                 ProjectedHistoryFact::Declared {
                     role,
                     participant,
@@ -336,23 +331,36 @@ impl SampledWorldProjection {
                 } => {
                     let mut counterparts = counterparts
                         .iter()
-                        .map(|appearance| appearance.install(objects, None).map(|facts| *facts))
+                        .map(|appearance| appearance.install(objects).map(|facts| *facts))
                         .collect::<Result<Vec<_>, _>>()?;
                     // Sample IDs may have a different order than the live IDs.
                     counterparts.sort_by_key(|appearance| appearance.object);
                     HistoryFact::Declared {
                         role: *role,
-                        participant: participant.install(objects, None)?,
+                        participant: participant.install(objects)?,
                         defender: *defender,
                         counterparts,
                     }
                 }
+                ProjectedHistoryFact::ObjectDamaged {
+                    object,
+                    source,
+                    combat,
+                    amount,
+                    excess,
+                } => HistoryFact::ObjectDamaged {
+                    object: object.install(objects)?,
+                    source: source.install(objects)?,
+                    combat: *combat,
+                    amount: amount.clone(),
+                    excess: excess.clone(),
+                },
                 ProjectedHistoryFact::Damaged {
                     source,
                     combat,
                     amount,
                 } => HistoryFact::Damaged {
-                    source: source.install(objects, None)?,
+                    source: source.install(objects)?,
                     combat: *combat,
                     amount: amount.clone(),
                 },
@@ -546,6 +554,7 @@ fn project_sampled_world(
         ),
         (!rules.trigger_uses.is_empty(), "trigger_uses"),
         (!rules.action_uses.is_empty(), "action_uses"),
+        (!rules.ability_uses.is_empty(), "ability_uses"),
         (
             (rules.mana_ability_uses.iter()).any(|k| unlisted(k.source, txn.mana_limit(k))),
             "mana_ability_uses",
@@ -751,24 +760,6 @@ fn project_sampled_world(
         .collect::<Vec<_>>()
         .try_into()
         .map_err(|_| invariant("projection seat count"))?;
-    // CR 400.2, 400.7: only the immediately following incarnation in
-    // the recorded public destination can still be linked. Query the
-    // admitted, face-up front objects, never a card in a hidden zone.
-    let successor = |prior: ObjectId, to: Zone| {
-        if !public_destination(to) {
-            return None;
-        }
-        let next = ObjectId {
-            card: prior.card,
-            incarnation: prior.incarnation.checked_add(1)?,
-            face: CardFace::Front,
-        };
-        let row = known_objects.get(&next)?;
-        (row.zone == to).then(|| PublicSuccessor {
-            handle: row.handle.clone(),
-            prior_face: prior.face,
-        })
-    };
     let mut combats = BTreeMap::new();
     let mut history = Vec::new();
     for (i, row) in rules.history.records.iter().enumerate() {
@@ -793,24 +784,15 @@ fn project_sampled_world(
                     row.turn
                 )));
             }
-            let predecessor_of = match &row.fact {
-                HistoryFact::Moved {
-                    from: Some(Zone::Battlefield),
-                    to: Some(to),
-                    ..
-                } => fact.object.and_then(|prior| successor(prior, *to)),
-                _ => None,
-            };
-            // CR 608.2h: either link needs its own frozen copy values.
+            // CR 608.2h: a live link needs its own frozen copy values.
             // A detached appearance retains only its characteristics.
-            let copy = if handle.is_some() || predecessor_of.is_some() {
+            let copy = if handle.is_some() {
                 fact.copy.as_ref().map(project_copy).transpose()?
             } else {
                 None
             };
             Ok(Box::new(ProjectedAppearance {
                 object: handle.map(|handle| handle.0.clone()),
-                predecessor_of,
                 copy,
                 token: fact.token || txn.is_token_card(fact.components()),
                 commander: fact.commander || txn.commander_of(fact.components()).is_some(),
@@ -867,6 +849,17 @@ fn project_sampled_world(
                     costs: spell.costs.clone(),
                 }),
             },
+            // CR 400.7: a card gone from there since keeps what it was, not
+            // which card it is now.
+            HistoryFact::EnteredGraveyard { from, card } => {
+                ProjectedHistoryFact::EnteredGraveyard {
+                    from: *from,
+                    card: project(card, "graveyard")?,
+                }
+            }
+            HistoryFact::LeftGraveyard { card } => ProjectedHistoryFact::LeftGraveyard {
+                card: project(card, "graveyard")?,
+            },
             HistoryFact::Declared {
                 role,
                 participant,
@@ -882,6 +875,19 @@ fn project_sampled_world(
                         project(appearance, "declaration.counterparts").map(|facts| *facts)
                     })
                     .collect::<Result<_, _>>()?,
+            },
+            HistoryFact::ObjectDamaged {
+                object,
+                source,
+                combat,
+                amount,
+                excess,
+            } => ProjectedHistoryFact::ObjectDamaged {
+                object: project(object, "damage.object")?,
+                source: project(source, "damage")?,
+                combat: *combat,
+                amount: amount.clone(),
+                excess: excess.clone(),
             },
             HistoryFact::Damaged {
                 source,
@@ -909,6 +915,7 @@ fn project_sampled_world(
         emblems,
         players,
         history,
+        last_turns: rules.history.last_turns.clone(),
         timestamp_count: ranks.len() as u64,
         citys_blessing: view
             .players

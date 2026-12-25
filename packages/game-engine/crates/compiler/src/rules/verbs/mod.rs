@@ -82,10 +82,7 @@ mod tokens;
 mod transform;
 mod vote;
 
-use amounts::{
-    board_for_each, contains_x, named_board_count, pilot_amount, pilot_amount_relative,
-    pilot_each_filter, pilot_x_binding, stable_rereads,
-};
+use amounts::{board_for_each, contains_x, pilot_each_filter, sentence_x, stable_rereads};
 pub(crate) use choices::{acted_operand, tied_operand};
 use choices::{instruction_choice, try_lower_resolution_choice};
 pub(crate) use choose_object::{ObjectChoice, object_choice};

@@ -2,7 +2,9 @@ use super::*;
 
 /// CR 120.2, 510.2: the damage a damage rule, prevention effect or trigger
 /// watches.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum DamageKindFilter {
     #[default]

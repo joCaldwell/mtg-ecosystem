@@ -181,7 +181,21 @@ fn write_damage(
             controller: d.controller,
             recipient: d.recipient,
             amount: d.amount.clone(),
+            excess: Quantity::zero(),
         });
+    }
+    let mut unread: BTreeMap<ObjectId, &Quantity> = (totals.iter())
+        .filter_map(|(recipient, dealt)| match recipient {
+            DamageRecipient::Permanent { object } => Some((*object, &dealt.total)),
+            DamageRecipient::Player { .. } => None,
+        })
+        .collect();
+    for hit in hits.iter_mut().rev() {
+        if let DamageRecipient::Permanent { object } = hit.recipient
+            && let Some(dealt) = unread.remove(&object)
+        {
+            hit.excess = excess_damage(txn, object, dealt, deathtouch.contains(&object))?;
+        }
     }
 
     apply_damage_settlement(
@@ -195,6 +209,38 @@ fn write_damage(
         hits,
         cancelled,
     )
+}
+
+/// CR 120.10: how much of the damage `object` is dealt at once is more than
+/// lethal, or more than its loyalty; the greatest where it is both kinds. One
+/// from a source with deathtouch is lethal (CR 120.4a, 702.2c).
+fn excess_damage(
+    txn: &RulesTxn,
+    object: ObjectId,
+    dealt: &Quantity,
+    deathtouch: bool,
+) -> Result<Quantity, String> {
+    let mut excess = Quantity::zero();
+    let row = txn.current(object)?;
+    let mut beyond = |lethal: Quantity| {
+        let mut over = dealt.clone();
+        over.subtract(&lethal.max(Quantity::zero()));
+        excess = std::mem::take(&mut excess).max(over);
+    };
+    if txn.is_battlefield_creature(object)? {
+        let toughness = txn.characteristics(object)?.toughness;
+        let mut lethal = toughness.ok_or("missing damaged toughness")?;
+        lethal.subtract(&row.marked_damage);
+        beyond(if deathtouch {
+            lethal.min(1.into())
+        } else {
+            lethal
+        });
+    }
+    if txn.is_battlefield_planeswalker(object) {
+        beyond(row.loyalty_counters.clone());
+    }
+    Ok(excess)
 }
 
 #[allow(clippy::too_many_arguments)]

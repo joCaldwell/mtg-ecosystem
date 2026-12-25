@@ -43,7 +43,7 @@ export interface TableCard extends CardFace {
 /** One table object. The fields an engine import would need (zone, owner,
  * controller, tapped, face, face-down, when it entered, counter kinds,
  * attachments, commander identity) are kept even where the manual table has
- * no behaviour for them yet (docs/play-table.md, phase 4). */
+ * no behaviour for them yet. */
 export interface TableObject {
   /** The physical copy's two sides. Its Oracle facts remain shared. */
   printing?: { image_normal: string; image_back: string | null; image_art_crop: string | null };
@@ -166,7 +166,10 @@ const rememberedChoice = z.union([
   z.literal("nothing"),
   z.array(z.discriminatedUnion("chosen", [
     z.object({ chosen: z.literal("color"), color: z.enum(["W", "U", "B", "R", "G", "C"]) }).strict(),
-    z.object({ chosen: z.literal("creature_type"), kind: z.string().min(1).max(60) }).strict(),
+    z.object({ chosen: z.enum(["creature_type", "card_type", "land_type"]), kind: z.string().min(1).max(60) }).strict(),
+    z.object({ chosen: z.literal("number"), number: z.string().regex(/^-?\d{1,60}$/) }).strict(),
+    z.object({ chosen: z.literal("parity"), odd: z.boolean() }).strict(),
+    z.object({ chosen: z.literal("card_name"), name: z.string().min(1).max(200) }).strict(),
     z.object({ chosen: z.literal("word"), word: z.string().min(1).max(60) }).strict(),
   ])).min(1).max(4),
 ]);

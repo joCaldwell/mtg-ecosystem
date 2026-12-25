@@ -2,12 +2,13 @@
 
 use mtg_contracts::Keyword;
 use mtg_contracts::kir::{
-    Amount, Change, ChangeOp, ColorsValue, Evaluated, Fixed, Lasting, PickedValue, PlayerExpr, Ref,
+    Change, ChangeOp, ColorsValue, Evaluated, Fixed, Lasting, PickedValue, PlayerExpr, Ref,
     Resolved, SetExpr, SubtypeFamily, SubtypesValue, Verb, ZoneExpr,
 };
 
 use super::super::super::{Task, attach};
 use super::{battlefield_result, result_zone};
+use crate::engine::kir::exec::continuous;
 use crate::engine::{
     InstructionOutcome, ObjectId, ResolvedChange, ResolvedEffectKind, RulesTxn, day_night,
     emptying, replacement, turns,
@@ -346,37 +347,20 @@ fn resolve_nested_change(
             step: txn.grant_step(txn.kernel_root()?.stack_id, |step| step == verb)?,
         },
         // CR 608.2h, 611.2c: save a settled count as the effect begins.
-        Change::PowerToughness { power, toughness } if !change.fixed_amounts() => {
-            let delta = |amount: &Amount| {
-                if let Some(value) = amount.as_fixed() {
-                    return Ok(Some(value.clone()));
-                }
-                let (negated, count) = amount.sign_split();
-                Ok::<_, String>(match txn.evaluated_amount(task, count)? {
-                    Resolved::Present(count) => Some(
-                        crate::engine::kir::exec::continuous::signed_delta(negated, count),
-                    ),
-                    Resolved::Absent(_) => None,
-                })
-            };
-            match crate::engine::kir::exec::continuous::pump(txn, targets, power, toughness, delta)?
-            {
+        Change::PowerToughness { power, toughness } => {
+            match continuous::pump(targets.len(), power, toughness, |n| txn.number(task, n))? {
                 Some(pump) => pump,
                 None => return Ok(None),
             }
         }
-        // CR 107.1b, 611.2d, 613.4b: a base stat keeps its sign.
+        Change::MultiplyPowerToughness { power, toughness } => {
+            continuous::multiplied(txn, targets, *power, *toughness)?
+        }
         Change::SetPowerToughness { power, toughness } => {
-            let mut stats = [None, None];
-            for (stat, amount) in stats.iter_mut().zip([power, toughness]) {
-                let Some(amount) = amount else { continue };
-                let Resolved::Present(value) = txn.evaluated_amount(task, amount)? else {
-                    return Ok(None);
-                };
-                *stat = Some(value);
+            match continuous::set_stats(power, toughness, |n| txn.number(task, n))? {
+                Some(set) => set,
+                None => return Ok(None),
             }
-            let [power, toughness] = stats;
-            ResolvedChange::SetPowerToughness { power, toughness }
         }
         change => RulesTxn::fixed_resolved_change(change, targets.len())?
             .ok_or("nested continuous amount")?,

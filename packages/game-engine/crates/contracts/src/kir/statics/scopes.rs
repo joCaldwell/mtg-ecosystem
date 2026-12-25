@@ -115,7 +115,7 @@ pub(super) fn scope_told(scope: &Scope, d: &crate::Definition, moment: Moment) -
     )
 }
 
-pub(super) fn scope_answered(scope: &Scope, d: &crate::Definition, site: Site<'_>) -> bool {
+pub(super) fn scope_answered(scope: &Scope, d: &crate::Definition, site: Site) -> bool {
     let site = match scope {
         Scope::Matching { zone, .. } => site.within(zone),
         Scope::Source => site,

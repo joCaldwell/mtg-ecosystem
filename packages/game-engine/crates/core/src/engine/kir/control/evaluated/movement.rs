@@ -438,7 +438,7 @@ fn commit_battlefield_moves(
     let counters = to
         .entry_counters()
         .iter()
-        .map(|entry| match txn.evaluated_amount(task, &entry.amount)? {
+        .map(|entry| match txn.number(task, &entry.amount)? {
             Resolved::Present(count) => Ok((entry.counter.clone(), count)),
             _ => Err("entry counter amount is unmeasured".to_string()),
         })
