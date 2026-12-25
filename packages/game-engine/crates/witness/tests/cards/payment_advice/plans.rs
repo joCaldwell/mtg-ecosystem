@@ -764,14 +764,12 @@ fn payment_advice_pays_what_it_names() {
     }
     // CR 119.4, 704.5a: sources that cost the last life, or more, are the
     // seat's to pick, by their own ability or a trigger on the tap.
-    for (cards, board) in [(
+    let mut g = setup(
         &[confluence],
-        "life 0=2; 0H Grizzly Bears; 0B Mana Confluence*2",
-    )] {
-        let mut g = setup(cards, &format!("any; {board}"));
-        exec(&mut g, "cast 0; req");
-        assert_no_advice(&g, PlayerId(0));
-    }
+        "any; life 0=2; 0H Grizzly Bears; 0B Mana Confluence*2",
+    );
+    exec(&mut g, "cast 0; req");
+    assert_no_advice(&g, PlayerId(0));
     // CR 107.14: energy is no permanent, so a Forest pays the rest.
     let mut g = setup(&[hub], "any; 0H Aether Hub; 0H Grizzly Bears; 0B Forest");
     exec(&mut g, "land 0; settle; cast 1");
