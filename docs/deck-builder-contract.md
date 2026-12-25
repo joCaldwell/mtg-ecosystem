@@ -98,11 +98,11 @@ Max 20 members; owner manages, removes members and disables links; seniority inh
 
 ### 18.9 Playing together
 
-Only admins create lobbies, on their own server. Two to six seats. Guests take free seats first, then the highest numbered bot. Its deck returns when they leave. Only people confirm Ready. Precon lists are open. Other decks reveal only commanders and art. Presence means visiting that lobby within 30 seconds. Invite links last 24 hours or until replaced, closed or started. Removal survives link changes. An open lobby expires after 24 hours without changes.
+Only admins create lobbies, on their own server. Two to six seats. Guests take free seats first, then the highest numbered bot. Its deck returns when they leave. Only people confirm Ready. Precon lists are open. Personal decks reveal only commanders, art and the number of substitutions. Only the owner sees problems and agrees to the exact basic lands for this game. Presence means visiting that lobby within 30 seconds. Invite links last 24 hours or until replaced, closed or started. Removal survives link changes. An open lobby expires after 24 hours without changes.
 
 - [`together.ts`](../packages/deck-builder/src/together.ts) names every route's callers. Everyone else gets `404`, as if nothing were there. UI only, no MCP tools.
 - Account IDs, sign-in names, others' links and whoever was removed reach no browser. People are handles.
-- Ready holds for one revision. Any change of people, decks, server or size raises it (`db.ts` triggers).
+- Ready holds for one revision. Changing the players, chosen decks, server build, playable list or table size requires fresh consent. Start rechecks the selected deck revisions and substitutions before admission and at commit.
 - `game_grants` alone says who holds which seat, and views of a game read it. Until guests play, the coordinator admits only a game's owner, as seat 0. A game never stops being shared.
 - A block parts two people at one table in the lobby and in unfinished games: the guest goes if the other is its host, otherwise the blocker. A ban removes the person everywhere and closes their lobbies. A deleted account's seat stays as `deleted_account`.
 - The coordinator reserves all players through `ApplicationPorts.lobbies.freeze`, then calls `commit` with the game rows in one transaction or `release` with the frozen revision. After two minutes an abandoned reservation expires. Reopening requires fresh consent.
