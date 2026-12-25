@@ -293,8 +293,8 @@ pub(in crate::engine) fn validate_object_row(
             }
         }
     }
-    // CR 702.109a: only a battlefield incarnation is given haste as it enters.
-    if object.entry_haste && object.zone != Zone::Battlefield {
+    // CR 614.1c, 702.109a: only a battlefield incarnation entered with any.
+    if !object.entered_with.is_empty() && object.zone != Zone::Battlefield {
         return Err("battlefield-only rule grant outside the battlefield".into());
     }
     Ok(())

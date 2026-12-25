@@ -77,7 +77,16 @@ pub(super) fn validate_continuous(
     let scope_ok = if replaces || removes {
         removal_scope(affects, definition, changes)
     } else {
-        scope_told(affects, definition, Moment::of_effect(first_layer))
+        // CR 613.8b: quotes given by keyword wait for every other ability
+        // change, and change no keyword themselves.
+        let quotes = |c: &Change| {
+            c.layer() != Layer::Ability || matches!(c, Change::GrantAbility { .. })
+        };
+        let moment = match first_layer {
+            Layer::Ability if changes.iter().all(quotes) => Moment::AfterAbilities,
+            first => Moment::of_effect(first),
+        };
+        scope_told(affects, definition, moment)
     };
     if condition.is_some_and(|c| {
         c.any_cond(&mut |c| {

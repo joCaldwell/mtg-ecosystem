@@ -477,7 +477,7 @@ impl SampleBuildWork {
                     bestowed: history.bestowed,
                     reconfigured: history.reconfigured,
                     deathtouch_damage: false,
-                    entry_haste: false,
+                    entered_with: BTreeSet::new(),
                     id: object,
                     zone: row.zone,
                     controller,

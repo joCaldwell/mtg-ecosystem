@@ -159,7 +159,7 @@ pub(super) fn static_source_unchanged_for_others(old: &Object, now: &Object) -> 
         merged: old_merged,
         bestowed: old_bestowed,
         reconfigured: old_reconfigured,
-        entry_haste: old_entry_haste,
+        entered_with: old_entered_with,
         marks: old_marks,
         suspected_at: old_suspected_at,
         // Purely self-local state that cannot alter static effects on other
@@ -198,7 +198,7 @@ pub(super) fn static_source_unchanged_for_others(old: &Object, now: &Object) -> 
         && *old_merged == now.merged
         && *old_bestowed == now.bestowed
         && *old_reconfigured == now.reconfigured
-        && *old_entry_haste == now.entry_haste
+        && *old_entered_with == now.entered_with
         && *old_marks == now.marks
         && *old_suspected_at == now.suspected_at
 }

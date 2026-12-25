@@ -128,14 +128,15 @@ impl<'a> Holders<'a> {
         }
     }
 
-    /// CR 205.3d: a land type is a land's alone; a creature type can be a
-    /// Kindred card's.
+    /// CR 205.3d: a land or artifact type is a land's or artifact's alone; a
+    /// creature type can be a Kindred card's.
     pub(super) fn requires(&self, kind: CardKind) -> bool {
         self.scope.filter().is_some_and(|f| {
             f.0.iter().any(|atom| match atom {
                 Atom::Type { kind: stated } => *stated == kind,
                 Atom::Subtype { subtype } => {
-                    kind == CardKind::Land && subtype_card_type(subtype) == Some(kind)
+                    matches!(kind, CardKind::Land | CardKind::Artifact)
+                        && subtype_card_type(subtype) == Some(kind)
                 }
                 _ => false,
             })

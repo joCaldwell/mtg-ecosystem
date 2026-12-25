@@ -488,18 +488,18 @@ fn rows_with<'a>(
             rows.push(((time, 1, 0, None, false), row));
         }
     }
-    // CR 611.2c, 702.109a: haste a spell grants on completion applies for
-    // as long as it remains that object, from the moment it entered.
+    // CR 611.2c, 614.1c, 702.109a: what it entered with, or its spell's
+    // completion gave it, lasts as long as it remains that object.
     if let Some(o) = current
         && o.id == object
         && o.zone == Zone::Battlefield
-        && o.entry_haste
+        && !o.entered_with.is_empty()
     {
         let timestamp = o
             .battlefield_entry_timestamp
-            .ok_or("missing haste grant timestamp")?;
-        let haste = AbilityRow::GrantName(KeywordAbility::Haste);
-        rows.push(((timestamp, 1, 0, None, false), haste));
+            .ok_or("missing entry keyword timestamp")?;
+        let given = o.entered_with.iter().map(|name| AbilityRow::GrantName(*name));
+        rows.extend(given.map(|row| ((timestamp, 1, 0, None, false), row)));
     }
     collect_resolved_ability_rows(txn, object, &mut found)?;
     found.0.sort_by_key(|(order, _)| *order);

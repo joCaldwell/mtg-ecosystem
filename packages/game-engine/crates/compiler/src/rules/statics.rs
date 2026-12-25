@@ -180,18 +180,13 @@ fn lower_conditional(
         S::Group(group) => &group.effects[..],
         effect => std::slice::from_ref(effect),
     };
-    let entry: Option<Vec<_>> = entry
-        .iter()
-        .map(|effect| match effect {
-            S::EntersWithCounters(counters) => Some(&**counters),
-            _ => None,
-        })
-        .collect();
-    if let Some(entry) = entry {
-        return entry
-            .into_iter()
-            .map(|counters| enters_with_counters(counters.into(), Some(&x.condition)))
-            .collect();
+    if entry.iter().all(|effect| {
+        matches!(
+            effect,
+            S::EntersWithCounters(_) | S::EntersWithAbilities(_)
+        )
+    }) {
+        return entry::enters_with(entry, Some(&x.condition));
     }
     if matches!(&*x.condition, ast::Condition::Kicked(_)) {
         return Err(gap("conditional:kicked-entry-rider"));
@@ -562,7 +557,9 @@ pub(crate) fn lower_static(
         ),
         S::EntersPrepared(_) => return Err(gap("enters-prepared:what")),
         S::EntersUnderControl(_) => return Err(gap("enters-under-control")),
-        S::EntersWithAbilities(_) => return Err(gap("enters-with-abilities")),
+        S::EntersWithAbilities(_) => {
+            return entry::enters_with(std::slice::from_ref(effect), None);
+        }
         S::UntapStepSuppression(x) => untap_step_skip(x)?,
         S::EntersWithCounters(x) => enters_with_counters((&**x).into(), None)?,
         S::EntersWithCounterChoice(x) => return entry::counters_chosen(x),

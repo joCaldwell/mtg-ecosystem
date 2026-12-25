@@ -648,7 +648,7 @@ fn project_sampled_world(
             || object.transforms != 0
             || object.exile_permission.is_some()
             || object.id.face != CardFace::Front
-            || object.entry_haste
+            || !object.entered_with.is_empty()
             || object.deathtouch_damage
             // CR 514.2: a temporary copy also needs its cleanup transition.
             || object.copy_ends.is_some()

@@ -12,7 +12,8 @@ pub(super) fn enters_with(kind: kir::CounterKind, amount: Amount) -> StaticAbili
             kind,
             amount,
             condition: None,
-            otherwise: None,
+            keywords: vec![],
+            instead: false,
         },
     }
 }
@@ -58,11 +59,12 @@ pub(super) fn counters_or(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     use kir::{CombatAct, CombatRule, Cond, CounterKind::PlusOnePlusOne, Ref, StaticEffect};
     let riot = i.keyword.keyword == "riot";
     let mut entry = enters_with(PlusOnePlusOne, Amount::fixed(1));
-    if let StaticEffect::EntersWithCounters { otherwise, .. } = &mut entry.effect {
-        *otherwise = Some(match riot {
-            true => vec![KeywordAbility::Haste.into()],
-            false => vec![],
-        });
+    if let StaticEffect::EntersWithCounters {
+        keywords, instead, ..
+    } = &mut entry.effect
+    {
+        *instead = true;
+        keywords.extend(riot.then(|| KeywordAbility::Haste.into()));
     }
     let mut pieces = vec![Piece::Static(entry)];
     if !riot {
@@ -675,7 +677,8 @@ pub(super) fn entry_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                     kind: kir::CounterKind::PlusOnePlusOne,
                     amount: kir::Amount::announced_x(),
                     condition: None,
-                    otherwise: None,
+                    keywords: vec![],
+                    instead: false,
                 },
             };
             program.instructions.push(kernel(

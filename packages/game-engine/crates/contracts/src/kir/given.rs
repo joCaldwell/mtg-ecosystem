@@ -264,7 +264,7 @@ fn apart(effect: &StaticEffect) -> Given {
         StaticEffect::EntersWithCounters {
             amount,
             condition,
-            otherwise,
+            keywords,
             ..
         } => {
             let damage = |c: &Cond| {
@@ -276,8 +276,8 @@ fn apart(effect: &StaticEffect) -> Given {
                 Amount::History { query } => query.entry_damage() && condition.is_none(),
                 _ => false,
             };
-            let declined = otherwise.as_deref().is_none_or(statics::declined_entry);
-            match counted && condition.as_ref().is_none_or(damage) && declined {
+            let keywords = statics::entry_keywords(keywords);
+            match counted && condition.as_ref().is_none_or(damage) && keywords {
                 true => Ok(()),
                 false => refused("entry"),
             }

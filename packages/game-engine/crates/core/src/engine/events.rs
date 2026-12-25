@@ -447,9 +447,9 @@ pub struct ObjectBefore {
     /// CR 702.30a: `Object::control_upkeeps` as last known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub control_upkeeps: Option<u64>,
-    /// CR 702.109a: `Object::entry_haste` as last known.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub entry_haste: bool,
+    /// CR 614.1c: `Object::entered_with` as last known.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub entered_with: BTreeSet<KeywordAbility>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keywords: Vec<Keyword>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -584,7 +584,7 @@ impl ObjectBefore {
             battlefield_entry_turn,
             battlefield_entry_timestamp,
             control_upkeeps,
-            entry_haste,
+            entered_with,
             // Derived from the definition and layers, not stored on `Object`.
             keywords: _,
             deathtouch_damage,
@@ -636,7 +636,7 @@ impl ObjectBefore {
             reconfigured,
             marked_damage,
             deathtouch_damage,
-            entry_haste,
+            entered_with,
             attack_ready,
             id: object,
             controller,

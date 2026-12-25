@@ -210,6 +210,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::CostModification(_)
             | S::EntersPrepared(_)
             | S::EntersTapped(_)
+            | S::EntersWithAbilities(_)
             | S::EntersWithCounterChoice(_)
             | S::EntersWithCounters(_)
             | S::EntryChoice(_)

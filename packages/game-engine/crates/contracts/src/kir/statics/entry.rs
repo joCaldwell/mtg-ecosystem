@@ -11,14 +11,9 @@ fn fixed_counters(entry: &EntryCounter) -> bool {
 
 /// What an entrant can have instead of counters: haste with no end is all
 /// that an object keeps of its entry.
-pub(in crate::kir) fn declined_entry(keywords: &[Keyword]) -> bool {
-    matches!(
-        keywords,
-        [] | [Keyword {
-            name: KeywordAbility::Haste,
-            ..
-        }]
-    )
+pub(in crate::kir) fn entry_keywords(keywords: &[Keyword]) -> bool {
+    let plain = |k: &Keyword| k.amount.is_none() && k.quality.is_none();
+    keywords.is_empty() || lasting::given_keywords(keywords) && keywords.iter().all(plain)
 }
 
 /// CR 607.2d: whether each answer `pred` reads is one `definition` asks for.
@@ -227,7 +222,8 @@ pub(super) fn validate_entry(
             kind,
             amount,
             condition,
-            otherwise,
+            keywords,
+            instead,
         } => {
             let fixed = matches!(amount, Amount::Fixed { .. });
             let scope = match affects {
@@ -258,14 +254,15 @@ pub(super) fn validate_entry(
                     };
                     (fixed || of_cast || given.supplies(amount))
                         && (condition.as_ref()).is_none_or(|c| condition_supported(c, Moment::Now))
-                        && otherwise.is_none()
+                        && keywords.is_empty()
+                        && !instead
                         && entrant_read(filter, definition)
                 }
                 _ => false,
             };
             if on_battlefield
                 && scope
-                && otherwise.as_deref().is_none_or(declined_entry)
+                && entry_keywords(keywords)
                 && kind.valid()
                 && (*affects != Scope::Source
                     || (Counting {

@@ -596,7 +596,8 @@ fn creature_toughness_ok(d: &Definition, n: &Quantity) -> bool {
             affects: kir::Scope::Source,
             amount,
             condition: None,
-            otherwise: None,
+            instead: false,
+            ..
         } = &ability.effect
             && (*amount != kir::Amount::announced_x() || d.announces_x())
         {

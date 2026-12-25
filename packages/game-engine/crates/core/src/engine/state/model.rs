@@ -222,9 +222,10 @@ pub struct Object {
     pub marked_damage: Quantity,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deathtouch_damage: bool,
-    /// CR 702.109a, 608.3: haste granted to this incarnation by the resolving spell.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(in crate::engine) entry_haste: bool,
+    /// CR 608.3, 614.1c, 702.109a: the keywords this incarnation entered
+    /// with, or its resolving spell gave it.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(in crate::engine) entered_with: BTreeSet<KeywordAbility>,
     pub attack_ready: bool,
     pub id: ObjectId,
     pub controller: PlayerId,

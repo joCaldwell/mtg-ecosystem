@@ -155,7 +155,8 @@ impl StaticAbility {
                 kind: kir::CounterKind::Time,
                 amount: kir::Amount::fixed(i64::from(count)),
                 condition: Some(was_paid(paid)),
-                otherwise: None,
+                keywords: vec![],
+                instead: false,
             },
             kir::StaticEffect::Continuous(kir::Lasting {
                 hold: kir::Open {

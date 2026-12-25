@@ -469,7 +469,7 @@ pub(in crate::engine) fn entry_counter_asks(
                 ability.effect,
                 StaticEffect::EntersWithCounters {
                     affects: Scope::Source,
-                    otherwise: Some(_),
+                    instead: true,
                     ..
                 }
             )
@@ -560,16 +560,17 @@ fn own_entry_statics(
         false => &definition.static_abilities,
     };
     for (instance, ability) in printed.iter().chain(&given).enumerate() {
-        let instead;
+        let gained;
         let (kind, count) = match &ability.effect {
             StaticEffect::EntersWithCounters {
                 affects: Scope::Source,
                 kind,
                 amount,
                 condition,
-                otherwise,
+                keywords,
+                instead,
             } => {
-                instead = otherwise.as_ref();
+                gained = (keywords, *instead);
                 // CR 400.7d, 614.12: only this entrant's spell can supply a
                 // cast. Spell copies carry choices without a cast.
                 let cast = resolving_cast(txn, previous, modifiers)?.map(|spell| spell.id);
@@ -624,25 +625,27 @@ fn own_entry_statics(
             _ => continue,
         };
         // CR 614.12a, 702.136b: each such ability asks before it enters.
-        if let Some(otherwise) = instead {
+        let (keywords, instead) = gained;
+        let mut taken = false;
+        if instead {
             let question = kir::EntryQuestion::Counters {
                 entrant: previous,
                 counter: kind.clone(),
                 count: count.clone(),
-                otherwise: otherwise.clone(),
+                otherwise: keywords.clone(),
                 instance: u32::try_from(instance).map_err(|_| "entry static limit")?,
             };
-            let kir::EntryAnswer::Counters { taken } =
+            let kir::EntryAnswer::Counters { taken: answer } =
                 txn.token_entry_answer(previous, entrant.controller, question)?
             else {
                 return Err("expected an answer about entry counters".into());
             };
-            if !taken {
-                entrant.entry_haste |= otherwise.has(KeywordAbility::Haste);
-                continue;
-            }
+            taken = answer;
         }
-        if count > Quantity::zero() {
+        if instead != taken {
+            entrant.entered_with.extend(keywords.iter().map(|k| k.name));
+        }
+        if instead == taken && count > Quantity::zero() {
             counters.entry(kind.clone()).or_default().add(&count);
         }
     }

@@ -206,7 +206,7 @@ impl RulesTxn {
                         reconfigured: false,
                         marked_damage: Quantity::zero(),
                         deathtouch_damage: false,
-                        entry_haste: false,
+                        entered_with: BTreeSet::new(),
                         attack_ready: c.zone == Zone::Battlefield,
                         id: ObjectId {
                             face: Default::default(),

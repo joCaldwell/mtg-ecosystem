@@ -27,7 +27,7 @@ use continuous::{validate_continuous, validate_define_power_toughness};
 use damage::damage_event_valid;
 pub use damage::{DamageDealer, DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount};
 use entry::validate_entry;
-pub(super) use entry::{answers_linked, declined_entry, words_linked};
+pub(super) use entry::{answers_linked, entry_keywords, words_linked};
 pub(super) use grants::{
     change_reads_linked, creates_trigger, granted_creator_refused, reads_linked,
 };
@@ -146,10 +146,14 @@ pub enum StaticEffect {
         /// damage dealt to opponents this turn.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         condition: Option<Cond>,
+        /// CR 614.1c: the keywords the source also enters with, for as long
+        /// as it stays, whatever it becomes.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        keywords: Vec<Keyword>,
         /// CR 614.12a: the entering controller may have it enter without
-        /// them. It then has these keywords for as long as it stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        otherwise: Option<Vec<Keyword>>,
+        /// the counters, and then with those keywords.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        instead: bool,
     },
     /// CR 614.1e, 708.11: the source turns face up with these counters.
     TurnsUpWithCounters {

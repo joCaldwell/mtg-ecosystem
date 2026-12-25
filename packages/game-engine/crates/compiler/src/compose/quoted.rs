@@ -34,12 +34,10 @@ impl<'a> QuotedSite<'a> {
 /// frame (`references::quoted`): its source is the object that has it, and
 /// the card's name in it is the grantor (CR 201.5a).
 /// - A mana ability (CR 605.1a) is a complete mana ability with no
-///   activation instructions or restriction; its "you" and its tap cost name
-///   the recipient, so no card-specific source predicate applies.
+///   activation instructions; its "you" and its tap cost name the
+///   recipient, so no card-specific source predicate applies.
 /// - Any other activated ability (CR 602.1) lowers as a printed activation
-///   does, checked against its own quoted text. Sorcery timing is its one
-///   admitted restriction (CR 602.5d); one that needs use rows or a
-///   condition rejects by name.
+///   does, checked against its own quoted text.
 ///
 /// Any other quoted form rejects by name.
 pub(super) fn quoted_ability(
@@ -262,13 +260,9 @@ fn quoted_frame(
     if modal::declared(effects) {
         return Err(quoted());
     }
-    let restricted = || unsupported("static", "static:modifier:grant:quoted:restriction");
-    let printed_restriction = restriction.is_some();
-    let (timing, restriction) =
-        activation_restrictions::lower(None, restriction.as_deref(), &|_| Err(restricted()))?;
-    if restriction.is_some() {
-        return Err(restricted());
-    }
+    let (timing, gates) = activation_restrictions::lower(None, restriction.as_deref(), &|_| {
+        Err(unsupported("static", "static:modifier:grant:quoted:gate-player"))
+    })?;
     let path = quoted_path(ability, site)?;
     let lower_all = |effects: &[ast::Sentence]| {
         let peeled = control::peel_at(effects, path)?;
@@ -294,22 +288,27 @@ fn quoted_frame(
         );
         env.granted = true;
         control::admitted(&peeled, &lowered.program.instructions, 0, &env)?;
+        lowered.restriction = gates.clone();
         Ok(lowered)
     };
     let ability = if adds_mana {
         match mana_steps::split(effects, &lower_all)? {
             mana_steps::Block::Stack(ability) => ability,
-            mana_steps::Block::Plain if !printed_restriction => {
+            mana_steps::Block::Plain => {
                 let peeled = control::peel(effects)?;
                 if !peeled.is_plain() {
                     return Err(quoted());
                 }
-                let gate = ManaGate::default();
+                let gate = activation_restrictions::mana_gate(
+                    restriction.as_deref(),
+                    timing,
+                    gates.clone(),
+                );
                 let mana =
                     lower_mana_ability(costs, &peeled.sentences, gate, None, site.block, None)?;
                 return Ok(vec![GrantedAbility::Mana(mana.ok_or_else(quoted)?)]);
             }
-            mana_steps::Block::Plain | mana_steps::Block::Mana(..) => return Err(quoted()),
+            mana_steps::Block::Mana(..) => return Err(quoted()),
         }
     } else {
         lower_all(effects)?

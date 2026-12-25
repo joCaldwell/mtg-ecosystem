@@ -506,7 +506,7 @@ impl Export<'_> {
             battlefield_entry_turn,
             transforms,
             marked_damage,
-            entry_haste,
+            entered_with,
             attack_ready,
             id,
             controller,
@@ -525,7 +525,7 @@ impl Export<'_> {
             attachment_timestamp: _,
             // By `ability_order`.
             suspected_at: _,
-            // The haste it dates is `entry_haste`, dropped by kind.
+            // What it dates is `entered_with`, dropped by kind.
             battlefield_entry_timestamp: _,
             // `attack_ready` tells it (CR 702.30a).
             control_upkeeps: _,
@@ -676,7 +676,7 @@ impl Export<'_> {
         if choices.len() > remembered.len() {
             self.drop_fact(at.clone(), own_id.clone(), DropKind::RememberedChoice);
         }
-        if *entry_haste {
+        if !entered_with.is_empty() {
             self.drop_fact(at.clone(), own_id.clone(), DropKind::LastingEffect);
         }
         if marks

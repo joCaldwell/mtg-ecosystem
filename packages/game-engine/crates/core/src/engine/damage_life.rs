@@ -223,7 +223,7 @@ fn own_facts(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, String> {
         battlefield_entry_turn: o.battlefield_entry_turn,
         battlefield_entry_timestamp: o.battlefield_entry_timestamp,
         control_upkeeps: o.control_upkeeps,
-        entry_haste: o.entry_haste,
+        entered_with: o.entered_with.clone(),
         keyword_timestamp: o.keyword_timestamp,
         keyword_rank: o.keyword_rank,
         keywords: txn.current_keyword_values(object)?,
