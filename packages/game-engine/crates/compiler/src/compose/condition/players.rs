@@ -190,14 +190,31 @@ pub(super) fn player_counters(
             .ok_or_else(|| (site.reject)("player_counters:kind"))?,
     );
     let (cmp, n) = compared(site, comparison)?;
-    // The archive spells "has a rad counter", at least one, as exactly one.
-    if cmp == kir::Cmp::Exactly && n.to_u32() != Some(0) {
-        return Err((site.reject)("player_counters:exact"));
-    }
     let of = one_of(site, &format!("{path}/who"), who)?;
     those(site, of, &|player| {
         let held = kir::Amount::PlayerCounters { player, counter };
         Ok(fixed_compare(held, cmp, n.clone()))
+    })
+}
+
+/// CR 608.2c: what the preceding choice of a word gave the players named.
+pub(super) fn chose_option(
+    site: &Site<'_>,
+    path: &str,
+    chosen: &ast::ConditionChoseOption,
+) -> Result<Cond, Failure> {
+    let ast::ConditionChoseOption { who, option } = chosen;
+    let of = one_of(site, &format!("{path}/who"), who)?;
+    those(site, of, &|player| {
+        let member = match player {
+            PlayerExpr::Is {
+                who: kir::Ref::BoundVar { id },
+            } => Some(id),
+            _ => None,
+        };
+        member
+            .and_then(|member| crate::operands::given_word(member, option))
+            .ok_or_else(|| (site.reject)("chose_option"))
     })
 }
 
@@ -371,19 +388,7 @@ pub(crate) fn who(
     let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| {
         super::public_set(filter, &you, controller, || reject("controls:controller"))
     };
-    let site = Site {
-        you: you.clone(),
-        resolved: None,
-        event_pattern: None,
-        set: &set,
-        amount: None,
-        reject: &reject,
-        object: None,
-        asker: None,
-        leaf: None,
-        vars,
-        defending: None,
-    };
+    let site = plain_site(you.clone(), &set, &reject, vars);
     let member = vars.bind();
     let var = member.id();
     let condition = match excluded {
@@ -400,6 +405,41 @@ pub(crate) fn who(
         var,
         condition: Box::new(condition),
     })
+}
+
+/// The site of words with no printed block of their own.
+fn plain_site<'a>(
+    you: PlayerExpr,
+    set: &'a super::SetAt<'a>,
+    reject: &'a dyn Fn(&str) -> Failure,
+    vars: &'a VarIds,
+) -> Site<'a> {
+    Site {
+        you,
+        resolved: None,
+        event_pattern: None,
+        set,
+        amount: None,
+        reject,
+        object: None,
+        asker: None,
+        leaf: None,
+        vars,
+        defending: None,
+    }
+}
+
+/// CR 608.2c: a condition on what a choice around it got, which the choice's
+/// own lowering reads.
+pub(crate) fn of_choice(
+    clause: &ast::Condition,
+    context: Context,
+    vars: &VarIds,
+) -> Result<Cond, Failure> {
+    let reject = |detail: &str| crate::operands::operand("condition", detail);
+    let you = PlayerExpr::you(context);
+    let set = |_: &ast::ObjectFilter, _: Option<PlayerExpr>| Err(reject("set"));
+    super::lower(&plain_site(you, &set, &reject, vars), "", clause)
 }
 
 /// CR 122.1f, 608.2h: what a printed player filter asks of the member `var`.
@@ -435,6 +475,10 @@ fn passes(site: &Site<'_>, filter: &ast::PlayerFilter, var: u32) -> Result<Cond,
                 kir::Amount::PlayerCounters { player, counter },
                 &held.comparison,
             )
+        }
+        ["choseOption"] if let Some(chosen) = &filter.chose_option => {
+            crate::operands::given_word(var, &chosen.option)
+                .ok_or_else(|| (site.reject)("choseOption"))
         }
         ["friendOrFoe"] if let Some(word) = filter.friend_or_foe => {
             crate::operands::given_word(var, word.as_str())

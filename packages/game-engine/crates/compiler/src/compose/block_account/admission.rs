@@ -159,12 +159,12 @@ fn admitted_ability(ability: &ast::Ability) -> bool {
 fn admitted_effect(effect: &ast::Effect) -> bool {
     use ast::Effect as E;
     match effect {
-        E::Variant76(e) => matches!(
+        E::Variant75(e) => matches!(
             e.effect,
-            ast::EffectVariant76Effect::Support
-                | ast::EffectVariant76Effect::Adapt
-                | ast::EffectVariant76Effect::Monstrosity
-                | ast::EffectVariant76Effect::Bolster
+            ast::EffectVariant75Effect::Support
+                | ast::EffectVariant75Effect::Adapt
+                | ast::EffectVariant75Effect::Monstrosity
+                | ast::EffectVariant75Effect::Bolster
         ),
         E::Variant25(change) => matches!(change.effect, ast::EffectVariant25Effect::Transform),
         E::CreateReplacement(replacement) => crate::rules::creates_replacement(replacement),
@@ -279,11 +279,11 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Simultaneous(_)
                 | E::TimeTravel(_)
                 | E::Variant52(_)
-                | E::Variant99(_)
+                | E::Variant98(_)
                 | E::SetLifeTotal(_)
                 | E::ExchangeControl(_)
                 | E::ExchangeValues(_)
-                | E::Variant104(_)
+                | E::Variant103(_)
                 | E::AddPhases(_)
                 | E::AddTurns(_)
                 | E::LoseUnspentMana(_)
@@ -291,11 +291,11 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Variant4(_)
                 | E::VillainousChoice(_)
                 | E::ChooseFriendOrFoe(_)
-                | ast::SecretChoice(_)
+                | E::ChooseOption(_)
                 | E::Vote(_)
                 | E::Clash(_)
-                | E::Variant105(_)
-                | E::Variant111(_)
+                | E::Variant104(_)
+                | E::Variant110(_)
         ),
     }
 }

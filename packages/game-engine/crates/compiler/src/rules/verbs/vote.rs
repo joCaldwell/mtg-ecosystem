@@ -98,48 +98,11 @@ pub(super) fn lower(
     let var = vote.id();
     let chosen =
         crate::operands::open_choice(var, crate::operands::Named::Votes(words.clone()), false);
-    let mut nodes = Vec::new();
-    let mut at = 0;
-    while at < rest.len() {
-        let sentence = &rest[at];
-        if let Some(condition) = sentence.condition.as_deref() {
-            let condition = result(var, &words, condition, sentence.condition_kind)?;
-            // The condition is the vote's, so its sentence lowers without it.
-            let stripped = crate::references::copied_sentences(
-                &rest[at..=at],
-                vec![ast::Sentence {
-                    condition: None,
-                    condition_kind: None,
-                    condition_position: None,
-                    ..sentence.clone()
-                }],
-            );
-            let then = super::coin::outcome(cx, &mut branch, &stripped, reject)?;
-            nodes.push(kir::Node::If {
-                condition,
-                then: Box::new(then),
-                otherwise: None,
-            });
-            at += 1;
-        } else {
-            let end = rest[at..]
-                .iter()
-                .position(|sentence| sentence.condition.is_some())
-                .map_or(rest.len(), |offset| at + offset);
-            match super::coin::outcome(cx, &mut branch, &rest[at..end], reject)? {
-                kir::Node::Seq(run) => nodes.extend(run),
-                node => nodes.push(node),
-            }
-            at = end;
-        }
-    }
+    let body = guarded(cx, &mut branch, rest, reject, |_, condition, kind| {
+        result(var, &words, condition, kind)
+    })?;
     drop(chosen);
     drop(vote);
-    let body = if nodes.len() == 1 {
-        nodes.pop().expect("one node")
-    } else {
-        kir::Node::Seq(nodes)
-    };
     Ok(Instruction::Kernel {
         source_block: cx.source_block,
         node: kir::Node::Choose {
@@ -156,6 +119,65 @@ pub(super) fn lower(
             body: Box::new(body),
             keep: None,
         },
+    })
+}
+
+/// The sentences `rest` inside a choice's body, each conditional one under
+/// what `test` makes of its condition.
+pub(super) fn guarded(
+    cx: &mut StepCx<'_>,
+    branch: &mut impl FnMut(
+        &mut SpellProgram,
+        &mut BTreeMap<String, u32>,
+        &[ast::Sentence],
+    ) -> Result<(), Failure>,
+    rest: &[ast::Sentence],
+    reject: fn(&str) -> Failure,
+    test: impl Fn(
+        &mut StepCx<'_>,
+        &ast::Condition,
+        Option<ast::SentenceConditionKind>,
+    ) -> Result<kir::Cond, Failure>,
+) -> Result<kir::Node, Failure> {
+    let mut nodes = Vec::new();
+    let mut at = 0;
+    while at < rest.len() {
+        let sentence = &rest[at];
+        if let Some(condition) = sentence.condition.as_deref() {
+            let condition = test(cx, condition, sentence.condition_kind)?;
+            // The condition is the choice's, so its sentence lowers without it.
+            let stripped = crate::references::copied_sentences(
+                &rest[at..=at],
+                vec![ast::Sentence {
+                    condition: None,
+                    condition_kind: None,
+                    condition_position: None,
+                    ..sentence.clone()
+                }],
+            );
+            let then = super::coin::outcome(cx, branch, &stripped, reject)?;
+            nodes.push(kir::Node::If {
+                condition,
+                then: Box::new(then),
+                otherwise: None,
+            });
+            at += 1;
+        } else {
+            let end = rest[at..]
+                .iter()
+                .position(|sentence| sentence.condition.is_some())
+                .map_or(rest.len(), |offset| at + offset);
+            match super::coin::outcome(cx, branch, &rest[at..end], reject)? {
+                kir::Node::Seq(run) => nodes.extend(run),
+                node => nodes.push(node),
+            }
+            at = end;
+        }
+    }
+    Ok(if nodes.len() == 1 {
+        nodes.pop().expect("one node")
+    } else {
+        kir::Node::Seq(nodes)
     })
 }
 
