@@ -356,6 +356,15 @@ test("gate selection: guards always run; Rust and other phases run only when the
   assert.ok(clippyExclusions(["packages/game-engine/crates/core/src/lib.rs"]).includes("mtg-oracle-ast"));
   assert.ok(!clippyExclusions(["packages/game-engine/crates/core/src/lib.rs"]).includes("mtg-core"));
   assert.ok(!clippyExclusions(["packages/game-engine/crates/core/src/lib.rs"]).includes("mtg-server"));
+  // Inert scripts keep Clippy exclusions intact; build/gate/unknown scripts invalidate all crates.
+  assert.deepEqual(
+    clippyExclusions(["packages/game-engine/crates/core/src/lib.rs", "scripts/sym.py", "scripts/test-sym.py"]),
+    clippyExclusions(["packages/game-engine/crates/core/src/lib.rs"]),
+  );
+  assert.equal(clippyExclusions(["scripts/sym.py"]).length, 13);
+  for (const buildScript of ["scripts/engine-cargo.py", "scripts/engine-env.sh", "scripts/check-engine-fast-gate.ts", "scripts/generate-rust-ast.ts", "scripts/unknown-new.py"]) {
+    assert.deepEqual(clippyExclusions(["packages/game-engine/crates/core/src/lib.rs", buildScript]), [], buildScript);
+  }
   // A forced uncached gate stores its pass under the same key a later cached rerun looks up.
   assert.equal(rustGateCacheKey(process.cwd(), { ...process.env, MTG_ENGINE_GATE_NO_CACHE: "1" }), rustGateCacheKey(process.cwd(), process.env));
 
@@ -489,6 +498,13 @@ process.exit(0);
     assert.equal(tsOnly.calls.some(c => c.cmd === "cargo" || c.kind === "test"), false);
     assert.ok(tsOnly.calls.some(c => c.cmd === "python3" && c.args.includes("scripts/check-docs.py")));
     assert.deepEqual(tsOnly.records.find(r => r.kind === "selection").rust, false);
+
+    // 2b. An inert-script-only diff keeps tests/doctests but skips redundant workspace Clippy.
+    const inertOnly = await runOnce({}, ["scripts/sym.py"]);
+    assert.equal(inertOnly.res.code, 0, JSON.stringify(inertOnly.res));
+    assert.equal(inertOnly.calls.some(c => c.cmd === "cargo" && c.args[0] === "clippy"), false);
+    assert.equal(inertOnly.calls.filter(c => c.cmd === "cargo" && c.args.includes("--doc")).length, 1);
+    assert.ok(inertOnly.res.completed.includes("clippy"));
 
     // 3. A failing phase fails the gate.
     const diffFail = await runOnce({ TEST_FAIL_ARG: "scripts/review_diff.py" });

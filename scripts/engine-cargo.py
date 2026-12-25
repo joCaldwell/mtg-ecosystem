@@ -7,10 +7,12 @@ subcommands (`fmt`, `metadata`, `tree`, ...) exec real Cargo directly in sh.
 
 1. Fair FIFO build slots (`MTG_ENGINE_BUILD_SLOTS`, default 3): waiters write a
    timestamped ticket under `$locks/queue/` and acquire a free slot in FIFO
-   order, reaping dead-PID tickets. `MTG_ENGINE_BUILD_SLOT` already set (nested
-   Cargo or server release) or `MTG_ENGINE_BUILD_SLOTS=0` skips the slot wait.
-   `cargo check` and `cargo clippy` use a separate light pool
-   (`MTG_ENGINE_CHECK_SLOTS`, default 2, `check-queue/` + `check-slot-N.lock`)
+   order, reaping dead-PID tickets. Heavy builds wait until host
+   `MemAvailable >= MTG_ENGINE_BUILD_MIN_AVAIL_MIB` (default 6144 MiB), giving
+   up after `MTG_ENGINE_BUILD_MEM_WAIT_SECS` (default 600s). `MTG_ENGINE_BUILD_SLOT`
+   already set (nested Cargo or server release) or `MTG_ENGINE_BUILD_SLOTS=0`
+   skips the slot wait. `cargo check` and `cargo clippy` use a separate light
+   pool (`MTG_ENGINE_CHECK_SLOTS`, default 2, `check-queue/` + `check-slot-N.lock`)
    while host `MemAvailable >= MTG_ENGINE_CHECK_MIN_AVAIL_MIB` (default 8192
    MiB), falling back to a heavy build slot under memory pressure.
 2. Slot handoff for explicit-target `cargo test`: runs one real Cargo process
@@ -47,6 +49,10 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 ANSI_RE = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
 NOISE_RE = re.compile(r'^(?:\s*(?:Compiling|Checking|Fresh|Dirty|Updating|Locking|Downloading|Documenting|Blocking|Finished|Running|Doc-tests)\s+|test .+ \.\.\. (?:ok|ignored)\s*$|running \d+ tests?\s*$|test result: ok\. \d+ passed; 0 failed;)')
+MAX_SUMMARY_WARNINGS = 15
+MAX_SUMMARY_ERROR_LINES = 60
+DEFAULT_BUILD_MIN_AVAIL_MIB = 6144
+DEFAULT_BUILD_MEM_WAIT_SECS = 600.0
 
 
 def quiet_subcommand(args, env):
@@ -59,7 +65,7 @@ def quiet_subcommand(args, env):
         elif not after and subcmd is None and not arg.startswith(('-', '+')): subcmd = arg
     return subcmd if subcmd in ('build', 'b', 'check', 'c', 'test', 't', 'clippy', 'doc', 'd') else None
 
-def summarize_cargo(subcmd, raw, code, elapsed):
+def summarize_cargo(subcmd, raw, code, elapsed, slot_wait=0.0):
     def save_log():
         log_dir = Path(tempfile.gettempdir()) / 'mtg-command-logs'
         log_dir.mkdir(parents=True, exist_ok=True)
@@ -68,15 +74,40 @@ def summarize_cargo(subcmd, raw, code, elapsed):
         for stale in sorted(log_dir.glob('*.log'), reverse=True)[50:]: stale.unlink(missing_ok=True)
         return str(path)
     clean = ANSI_RE.sub('', raw).replace('\r\n', '\n').replace('\r', '\n')
+    wait_note = f', waited {slot_wait:.1f}s' if slot_wait >= 0.1 else ''
     if code == 0:
         tests = [(int(m[1]), int(m[2])) for m in re.finditer(r'^test result: ok\. (\d+) passed; \d+ failed; (\d+) ignored;', clean, re.M)]
         parts = [f'{sum(p for p, _ in tests)} passed' + (f', {sum(i for _, i in tests)} ignored' if sum(i for _, i in tests) else '')] if tests else []
         parts.append(f'{elapsed:.1f}s')
-        warnings = sum(1 for ln in clean.splitlines() if re.match(r'^warning(?:\[[^\]]+\])?:', ln) and 'generated ' not in ln)
-        if warnings: parts.append(f'{warnings} warnings — full log: {save_log()}')
-        return f'cargo {subcmd}: ok ({", ".join(parts)})\n'
+        if slot_wait >= 0.1:
+            parts.append(f'waited {slot_wait:.1f}s')
+        lines = clean.splitlines()
+        warn_lines = []
+        for idx, ln in enumerate(lines):
+            if re.match(r'^warning(?:\[[^\]]+\])?:', ln) and 'generated ' not in ln:
+                loc = ''
+                if idx + 1 < len(lines):
+                    m = re.match(r'^\s*-->\s*(.+)$', lines[idx + 1])
+                    if m:
+                        loc = f' ({m.group(1).strip()})'
+                warn_lines.append(f'{ln}{loc}')
+        if warn_lines:
+            w_label = 'warning' if len(warn_lines) == 1 else 'warnings'
+            parts.append(f'{len(warn_lines)} {w_label} — full log: {save_log()}')
+        header = f'cargo {subcmd}: ok ({", ".join(parts)})\n'
+        if not warn_lines:
+            return header
+        shown = warn_lines[:MAX_SUMMARY_WARNINGS]
+        rest = len(warn_lines) - len(shown)
+        tail = f'... (+{rest} more warning{"s" if rest != 1 else ""})\n' if rest else ''
+        return header + '\n'.join(shown) + '\n' + tail
     body = re.sub(r'\n{3,}', '\n\n', '\n'.join(ln for ln in clean.splitlines() if not NOISE_RE.match(ln))).strip() or '\n'.join(clean.splitlines()[-30:]).strip()
-    return (f'{body}\n' if body else '') + f'cargo {subcmd}: FAILED (exit {code}, {elapsed:.1f}s) — full log: {save_log()}\n'
+    if body:
+        body_lines = body.splitlines()
+        if len(body_lines) > MAX_SUMMARY_ERROR_LINES:
+            omitted = len(body_lines) - MAX_SUMMARY_ERROR_LINES
+            body = '\n'.join(body_lines[:MAX_SUMMARY_ERROR_LINES]) + f'\n... ({omitted} more lines omitted)'
+    return (f'{body}\n' if body else '') + f'cargo {subcmd}: FAILED (exit {code}, {elapsed:.1f}s{wait_note}) — full log: {save_log()}\n'
 
 
 CARGO_JSON_REASONS = frozenset({
@@ -176,7 +207,14 @@ def try_acquire_test_slot(locks_dir, test_slots, min_avail_mib):
     return None
 
 
-def acquire_check_slot(locks_dir, check_slots, build_slots, min_avail_mib):
+def acquire_check_slot(
+    locks_dir,
+    check_slots,
+    build_slots,
+    min_avail_mib,
+    build_min_avail_mib=DEFAULT_BUILD_MIN_AVAIL_MIB,
+    mem_wait_secs=DEFAULT_BUILD_MEM_WAIT_SECS,
+):
     locks_dir.mkdir(parents=True, exist_ok=True)
     queue_dir = locks_dir / 'check-queue'
     queue_dir.mkdir(parents=True, exist_ok=True)
@@ -190,7 +228,10 @@ def acquire_check_slot(locks_dir, check_slots, build_slots, min_avail_mib):
         os.write(ticket_fd, f'{os.getpid()}\n'.encode())
         os.replace(tmp_ticket, ticket)
         published = True
+        wait_start = time.monotonic()
         waited = False
+        ram_wait_start = None
+        ram_logged = False
         while True:
             alive_ahead = 0
             try:
@@ -214,15 +255,44 @@ def acquire_check_slot(locks_dir, check_slots, build_slots, min_avail_mib):
                         fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
                         try:
                             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            if waited or ram_logged:
+                                print(
+                                    f'engine: acquired check slot check-{slot} after {time.monotonic() - wait_start:.1f}s',
+                                    file=sys.stderr,
+                                    flush=True,
+                                )
                             return f'check-{slot}', fd
                         except BlockingIOError:
                             os.close(fd)
+                elif build_min_avail_mib > 0 and avail is not None and avail < build_min_avail_mib:
+                    now = time.monotonic()
+                    if ram_wait_start is None:
+                        ram_wait_start = now
+                    if not ram_logged:
+                        print(
+                            f'engine: holding heavy build until at least {build_min_avail_mib} MiB memory is available (currently {avail} MiB; limit {mem_wait_secs:g}s)',
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                        ram_logged = True
+                    if now - ram_wait_start >= mem_wait_secs:
+                        raise SystemExit(
+                            f'engine: gave up holding heavy build after {now - ram_wait_start:.1f}s: only {avail} MiB memory available (need {build_min_avail_mib} MiB; override via MTG_ENGINE_BUILD_MIN_AVAIL_MIB or MTG_ENGINE_BUILD_MEM_WAIT_SECS)'
+                        )
+                    time.sleep(min(0.25, max(0.01, mem_wait_secs - (now - ram_wait_start))))
+                    continue
                 else:
                     for slot in range(build_slots):
                         lock_path = locks_dir / f'build-slot-{slot}.lock'
                         fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
                         try:
                             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            if waited or ram_logged:
+                                print(
+                                    f'engine: acquired check slot {slot} after {time.monotonic() - wait_start:.1f}s',
+                                    file=sys.stderr,
+                                    flush=True,
+                                )
                             return str(slot), fd
                         except BlockingIOError:
                             os.close(fd)
@@ -281,7 +351,12 @@ def reap_if_unlocked(path):
         os.close(fd)
 
 
-def acquire_slot(locks_dir, slots):
+def acquire_slot(
+    locks_dir,
+    slots,
+    min_avail_mib=DEFAULT_BUILD_MIN_AVAIL_MIB,
+    mem_wait_secs=DEFAULT_BUILD_MEM_WAIT_SECS,
+):
     locks_dir.mkdir(parents=True, exist_ok=True)
     queue_dir = locks_dir / 'queue'
     queue_dir.mkdir(parents=True, exist_ok=True)
@@ -296,7 +371,10 @@ def acquire_slot(locks_dir, slots):
         os.write(ticket_fd, f'{os.getpid()}\n'.encode())
         os.replace(tmp_ticket, ticket)
         published = True
+        wait_start = time.monotonic()
         waited = False
+        ram_wait_start = None
+        ram_logged = False
         while True:
             alive_ahead = 0
             try:
@@ -313,11 +391,35 @@ def acquire_slot(locks_dir, slots):
                 alive_ahead += 1
 
             if alive_ahead == 0:
+                avail = mem_available_mib() if min_avail_mib > 0 else None
+                if min_avail_mib > 0 and avail is not None and avail < min_avail_mib:
+                    now = time.monotonic()
+                    if ram_wait_start is None:
+                        ram_wait_start = now
+                    if not ram_logged:
+                        print(
+                            f'engine: holding heavy build until at least {min_avail_mib} MiB memory is available (currently {avail} MiB; limit {mem_wait_secs:g}s)',
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                        ram_logged = True
+                    if now - ram_wait_start >= mem_wait_secs:
+                        raise SystemExit(
+                            f'engine: gave up holding heavy build after {now - ram_wait_start:.1f}s: only {avail} MiB memory available (need {min_avail_mib} MiB; override via MTG_ENGINE_BUILD_MIN_AVAIL_MIB or MTG_ENGINE_BUILD_MEM_WAIT_SECS)'
+                        )
+                    time.sleep(min(0.25, max(0.01, mem_wait_secs - (now - ram_wait_start))))
+                    continue
                 for slot in range(slots):
                     lock_path = locks_dir / f'build-slot-{slot}.lock'
                     fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
                     try:
                         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        if waited or ram_logged:
+                            print(
+                                f'engine: acquired build slot {slot} after {time.monotonic() - wait_start:.1f}s',
+                                file=sys.stderr,
+                                flush=True,
+                            )
                         return slot, fd
                     except BlockingIOError:
                         os.close(fd)
@@ -411,6 +513,14 @@ def main():
     check_slots = int(env.get('MTG_ENGINE_CHECK_SLOTS', '2') or '2')
     test_slots = int(env.get('MTG_ENGINE_TEST_SLOTS', '2') or '2')
     min_avail_mib = int(env.get('MTG_ENGINE_CHECK_MIN_AVAIL_MIB', '8192') or '8192')
+    build_min_avail_mib = int(
+        env.get('MTG_ENGINE_BUILD_MIN_AVAIL_MIB', str(DEFAULT_BUILD_MIN_AVAIL_MIB))
+        or str(DEFAULT_BUILD_MIN_AVAIL_MIB)
+    )
+    build_mem_wait_secs = float(
+        env.get('MTG_ENGINE_BUILD_MEM_WAIT_SECS', str(DEFAULT_BUILD_MEM_WAIT_SECS))
+        or str(DEFAULT_BUILD_MEM_WAIT_SECS)
+    )
     locks_dir = Path(env.get('MTG_ENGINE_BUILD_SLOT_DIR') or Path.home() / '.local/share/mtg-ecosystem/engine-verification/locks')
 
     slot_fd = None
@@ -452,13 +562,23 @@ def main():
     signal.signal(signal.SIGHUP, forward)
 
     try:
+        slot_wait = 0.0
         if not env.get('MTG_ENGINE_BUILD_SLOT') and slots > 0:
+            wait_started = time.monotonic()
             if parse_subcommand(args) in ('check', 'c', 'clippy') and check_slots > 0:
-                slot_id, slot_fd = acquire_check_slot(locks_dir, check_slots, slots, min_avail_mib)
+                slot_id, slot_fd = acquire_check_slot(
+                    locks_dir,
+                    check_slots,
+                    slots,
+                    min_avail_mib,
+                    build_min_avail_mib,
+                    build_mem_wait_secs,
+                )
                 env['MTG_ENGINE_BUILD_SLOT'] = slot_id
             else:
-                slot, slot_fd = acquire_slot(locks_dir, slots)
+                slot, slot_fd = acquire_slot(locks_dir, slots, build_min_avail_mib, build_mem_wait_secs)
                 env['MTG_ENGINE_BUILD_SLOT'] = str(slot)
+            slot_wait = time.monotonic() - wait_started
 
         maybe_seed_fresh(env)
         lease = open_jobserver_lease(env)
@@ -486,7 +606,7 @@ def main():
             code = (128 - rc) if rc < 0 else rc
             if capture is not None:
                 capture.seek(0)
-                print(summarize_cargo(subcmd, capture.read().decode('utf-8', errors='replace'), code, time.monotonic() - started), end='', file=sys.stdout if code == 0 and subcmd in ('test', 't') else sys.stderr, flush=True)
+                print(summarize_cargo(subcmd, capture.read().decode('utf-8', errors='replace'), code, time.monotonic() - started, slot_wait), end='', file=sys.stdout if code == 0 and subcmd in ('test', 't') else sys.stderr, flush=True)
             return code
 
         if subcmd and heartbeat > 0:
@@ -537,7 +657,7 @@ def main():
             err_bytes = capture.read()
             sep = b'\n' if err_bytes and stdout_buf and not err_bytes.endswith(b'\n') else b''
             raw = (err_bytes + sep + bytes(stdout_buf)).decode('utf-8', errors='replace')
-            print(summarize_cargo(subcmd, raw, code, time.monotonic() - started), end='', file=sys.stdout if code == 0 and subcmd in ('test', 't') else sys.stderr, flush=True)
+            print(summarize_cargo(subcmd, raw, code, time.monotonic() - started, slot_wait), end='', file=sys.stdout if code == 0 and subcmd in ('test', 't') else sys.stderr, flush=True)
         return code
     finally:
         if hb_stop is not None:

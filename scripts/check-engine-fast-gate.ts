@@ -105,17 +105,62 @@ const CRATE_PATH_PREFIXES: readonly [string, readonly string[]][] = [
   ["packages/game-server/", ["mtg-server"]],
 ];
 
+// Scripts proven not to influence what any Rust crate compiles or how Cargo /
+// Clippy runs (read-only analysis, docs/budget/structure guards, deck/CLI tools,
+// dev-only wrappers, release/ops scripts, and script unit tests). Anything else
+// under `scripts/` — including `engine-env.sh`, `engine-bin/*`, `engine-cargo.py`,
+// `engine-cache.py`, `engine-jobserver.py`, `engine-storage.py`, `engine-bootstrap*`,
+// `check-engine*`, `generate-rust-*`, `archive-parser.ts`, `tsconfig.json`, and
+// any newly added script — invalidates Clippy for the full workspace.
+const CLIPPY_INERT_SCRIPTS = new Set([
+  "scripts/archive-cut.py",
+  "scripts/blocker-concepts.tsv",
+  "scripts/blocker-probe.py",
+  "scripts/blocker_labels.py",
+  "scripts/check-cached.py",
+  "scripts/check-client-typecheck.ts",
+  "scripts/check-docs.py",
+  "scripts/check-printed-regressions.py",
+  "scripts/check-seats.py",
+  "scripts/check-test-budget.py",
+  "scripts/engine-decks.py",
+  "scripts/engine-dev.sh",
+  "scripts/engine-doctor.ts",
+  "scripts/engine-structure-check.py",
+  "scripts/inputs.py",
+  "scripts/play-deck.sh",
+  "scripts/review_diff.py",
+  "scripts/rework-baseline.py",
+  "scripts/server-release.mjs",
+  "scripts/ship-watch.sh",
+  "scripts/stage-deck.py",
+  "scripts/sym.py",
+]);
+
+function isClippyInertScript(file: string): boolean {
+  if (CLIPPY_INERT_SCRIPTS.has(file)) return true;
+  if (file.startsWith("scripts/systemd/")) return true;
+  return /^scripts\/(?:test-[^/]+\.py|[^/]+\.test\.ts)$/.test(file);
+}
+
 /** Workspace crates unaffected by `changed` that Clippy can exclude safely. */
 export function clippyExclusions(changed: readonly string[] | null): string[] {
   if (changed === null) return [];
   const touched = new Set<string>();
+  let sawInertScript = false;
   for (const file of changed) {
     if (!within(file, RUST_AREA)) continue;
+    if (isClippyInertScript(file)) {
+      sawInertScript = true;
+      continue;
+    }
     const match = CRATE_PATH_PREFIXES.find(([prefix]) => file.startsWith(prefix));
     if (!match) return [];
     for (const crate of match[1]) touched.add(crate);
   }
-  if (touched.size === 0) return [];
+  if (touched.size === 0) {
+    return sawInertScript ? Object.keys(CRATE_DEPS).sort() : [];
+  }
   // Any engine crate change refreshes mtg-build-id (tiny leaf crate).
   if ([...touched].some(c => c !== "mtg-server")) touched.add("mtg-build-id");
   const affected = new Set(touched);
@@ -728,10 +773,11 @@ export async function runFastGate(
     const phase = (label: string) => gatePhases.find(p => p.label === label)!;
     const excludedClippy = clippyExclusions(changed);
     const clippyBase = phase("clippy");
+    const clippyAllExcluded = excludedClippy.length === Object.keys(CRATE_DEPS).length;
     const clippyPhase: CheckPhase = excludedClippy.length
       ? { ...clippyBase, args: scopedClippyArgs(clippyBase.args, excludedClippy) }
       : clippyBase;
-    const rustLane = [clippyPhase, phase("doc-tests")];
+    const rustLane = clippyAllExcluded ? [phase("doc-tests")] : [clippyPhase, phase("doc-tests")];
     const reviewDiff = phase("review-diff");
     // client-typecheck rebuilds the SDK, which sdk-qualification-guard may be
     // rebuilding in the pool, so it runs after the pool.
@@ -798,6 +844,10 @@ export async function runFastGate(
     // Stage 1: compiled test binaries IN PARALLEL with Clippy and the full doc
     // tests, which share Cargo's lock in sequence.
     const runRustCheckLane = async (): Promise<{ code: number; failed: string | null }> => {
+      if (clippyAllExcluded) {
+        options.record({ kind: "clippy-scoped", excluded: excludedClippy, skipped: true });
+        completed.push("clippy");
+      }
       for (const p of rustLane) {
         if (isCancelled()) return { code: cancelledCode(), failed: "cancelled" };
         // `doc-tests` keeps the sequential check that both authority examples ran.
