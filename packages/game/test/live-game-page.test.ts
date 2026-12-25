@@ -95,9 +95,10 @@ function rig(boot = true, final: unknown = null, host: Record<string, unknown> =
       if (name === "./LiveGamePage.module.css" || name === "./GameLaunch.module.css") return { default: {} };
       if (name === "./admission.ts") return admission;
       if (name === "./status.ts") return statusWords;
+      if (name === "@mtg-ecosystem/deck-builder/formats") return { formatOf: () => ({ life: 40 }) };
       if (name === "../../../shared/open-game.ts") return { opened, openGame, REPORT_NOTE_MAX };
       if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
-      if (name === "../app/session.ts") return { GameSession: "GameSession", LiveTableShell: "LiveTableShell", nameSeats: () => {}, ReportForm: "ReportForm", useReport: () => ({ form: null }), FinalGameTable: "FinalGameTable",
+      if (name === "../app/session.ts") return { GameSession: "GameSession", LiveTableShell: "LiveTableShell", nameSeats: () => {}, setTable: () => {}, ReportForm: "ReportForm", useReport: () => ({ form: null }), FinalGameTable: "FinalGameTable",
         unpackReplay: (raw: any) => raw?.recording ? raw : null,
         loadFinalGame: () => final, keepFinal: () => {}, forgetFinalGame: (id: string) => forgotten.push(id) };
       if (name === "../../api/client.ts") return { ApiError, api: {
@@ -279,7 +280,7 @@ test("LiveGameStarting renders immediate table shell, preserves requestId on unc
   const host = {
     account: "42", backHref: "/play", ApiError: r.ApiError,
     api: { getGame() { const d = deferred(); r.reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); r.grants.push(d); return d.promise; }, listGames: async () => ({ games: [] }) },
-    beginLaunch(_s: unknown, reqId: string) { retries.push({ reqId }); return true; },
+    beginLaunch(_format: string, _s: unknown, reqId: string) { retries.push({ reqId }); return true; },
     navigateGame(id: string, _opening: unknown, game: unknown) { navs.push({ id, hasGame: Boolean(game) }); },
     takeLaunch: () => ({ game: r.status("active").game, opening: { bootstrap_file: "{}", client_config: "{}", resume: "{}" } }),
     ui: { ...Object.fromEntries(["Button", "ButtonLink", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])), useErrorToast: () => () => {} },
@@ -287,14 +288,14 @@ test("LiveGameStarting renders immediate table shell, preserves requestId on unc
   new vm.Script(code).runInContext(r.context);
   const renderStarting = (launch: unknown) => { r.resetCursor(); const v = r.exported.LiveGameStarting({ launch, host, onBack: () => {}, onConflict: () => {} }); r.flushEffects(); return v; };
   try {
-    const l1 = { id: 1, seats: [{ deck_id: 1, revision: 1 }], requestId: "req-1", promise: d1.promise };
+    const l1 = { id: 1, format: "commander", seats: [{ deck_id: 1, revision: 1 }], requestId: "req-1", promise: d1.promise };
     assert.equal(elements(renderStarting(l1)).find(n => n.type === "LiveTableShell")?.props.busy, true);
     d1.reject(new Error("network")); await flush();
     const errShell = elements(renderStarting(l1)).find(n => n.type === "LiveTableShell")!;
     assert.equal(errShell.props.busy, false);
     elements(errShell.props.body).find(n => n.type === "ErrorPanel")!.props.onRetry();
     assert.deepEqual(retries, [{ reqId: "req-1" }], "uncertain failure retry keeps exact requestId");
-    const l2 = { id: 2, seats: l1.seats, requestId: "req-1", promise: d2.promise };
+    const l2 = { id: 2, format: "commander", seats: l1.seats, requestId: "req-1", promise: d2.promise };
     renderStarting(l2);
     d2.resolve({ admission: { state: "supported", launch_ready: true }, game: { ...r.status("paused").game, pause: "native_unavailable", starting: true } }); await flush();
     assert.deepEqual(navs, [{ id: gameId, hasGame: true }], "a game its server has no room for yet opens its page too");

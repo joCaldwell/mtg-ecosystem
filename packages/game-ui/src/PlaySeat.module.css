@@ -105,7 +105,7 @@
 .seat:is(:hover, :has(:focus-visible)) .add, .add[aria-expanded="true"] { display: grid; }
 .add:hover { color: var(--game-text); background: rgb(255 255 255 / .08); }
 
-/* Life, large, in a fixed box so no total moves the chip; SEAT_LIFE in
+/* Life, large, in a fixed box so no total moves the chip; LifeTotal in
    PlaySeat.tsx sets when it is low. Up to three characters fill the box;
    longer totals (data-long) take a smaller face in the same box. */
 .life { position: relative; flex: none; display: grid; place-items: center; inline-size: 2.75rem; block-size: 2.75rem; }

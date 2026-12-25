@@ -170,7 +170,7 @@ function playerSeat(player: PlayPlayer, cards: readonly PlayCard[]): PlaySeat {
     id: player.id ?? 'player', name: player.name, life: player.life, counters: player.counters, damage: player.damage ?? [],
     keywords: player.keywords ?? [], designations: player.designations, cards, attackers: player.attackers ?? 0,
     ...(player.hint ? { hint: player.hint } : {}), ...(player.tone !== undefined ? { tone: player.tone } : {}),
-    ...(player.active ? { active: true } : {}), ...(player.commander ? { commander: player.commander } : {}),
+    ...(player.active ? { active: true } : {}), ...(player.commander ? { commander: player.commander } : {}), ...(player.low !== undefined ? { low: player.low } : {}),
     ...(player.skips ? { skips: player.skips } : {}), ...(player.out ? { out: player.out } : {}), ...(player.forecast !== undefined ? { forecast: player.forecast } : {}),
   };
 }

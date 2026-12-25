@@ -118,7 +118,7 @@ function BrowseDecks() {
   const led = !filters.format || !!formatOf(filters.format).commanders;
   const set = (change: Partial<Filters>) => setFilters(f => ({ ...f, ...change }));
   const extra = !!(filters.name || filters.creator || filters.complete || filters.include.length || filters.exclude.length);
-  const narrowed = extra || filters.q.trim() !== "" || filters.format !== "" || filters.colors.length > 0 || filters.budget !== "" || filters.power !== "";
+  const narrowed = extra || filters.q.trim() !== "" || !!filters.format || filters.colors.length > 0 || filters.budget !== "" || filters.power !== "";
   const filtered = narrowed || filters.commander !== "";
   const clear = () => { setTerms({ q: "", name: "", creator: "" }); setFilters(f => ({ ...NONE, sort: f.sort })); };
   const currency = current?.currency ?? listing?.currency ?? "USD";

@@ -3,6 +3,7 @@ import {
   TableAction, TableBar, TableBarBack, TableBarButton, TableBarDayNight, TableBarIcon, TableBarLabel, TableBarPrimary, TableBarRule, TableBarStack, TableMenu, TableSettingsMenu, TableSteps,
   useTableMenu, type TableMenuItem,
 } from "@multiverse/game-ui";
+import type { Format } from "@mtg-ecosystem/deck-builder/formats";
 import type { DeckCard, Mode, PlaytestAction, PlaytestView } from "../../api/client.ts";
 import { href } from "../../app/routes.ts";
 import { artCredit, creditedArt } from "../../domain/art.ts";
@@ -29,10 +30,10 @@ const SAVING_AFTER_MS = 600;
 const SETTLED_FOR_MS = 6000;
 const SEAT_COUNTS = ["0", "1", "2", "3", "4", "5"] as const;
 
-/** The way back: chevron, commander art and deck name are one link to the
+/** The way back: chevron, cover art and deck name are one link to the
  * deck. Partners overlap; a deck without credited art shows its initial. */
-export function Identity({ deckId, name, commanders }: { deckId: number; name: string; commanders: readonly DeckCard[] }) {
-  const art = creditedArt(commanders).map((a) => ({ key: a.oracle_id, src: a.image_art_crop, title: artCredit(a, false) }));
+export function Identity({ deckId, name, faces }: { deckId: number; name: string; faces: readonly DeckCard[] }) {
+  const art = creditedArt(faces).map((a) => ({ key: a.oracle_id, src: a.image_art_crop, title: artCredit(a, false) }));
   return <TableBarBack href={href({ page: "deck", deckId })} label={`Back to ${name}`} name={name} art={art} />;
 }
 
@@ -46,13 +47,15 @@ export function BarShell({ identity, lead, center, trail, end, seat }: {
 
 export interface TableBarProps {
   view: PlaytestView;
+  format: Format;
   /** Receives the stack button's room, for PlayTable to fill. */
   stackSlot: (element: HTMLElement | null) => void;
   /** Set to open the Game menu at a point, as a right-click on the table does. */
   gameMenuAt?: RefObject<((x: number, y: number) => void) | null>;
   /** How many effects the Effects panel lists. */
   effects: number;
-  commanders: readonly DeckCard[];
+  /** The cards whose art stands for the deck (`deckFace`). */
+  faces: readonly DeckCard[];
   /** The saved deck's revision, against the one the test began with. */
   deckRevision: number;
   /** The seat whose side the table shows. */
@@ -100,7 +103,7 @@ export function PlaytestBar(p: TableBarProps) {
     <TableBarPrimary keys={["⇧", "N"]} disabled={p.busy} onClick={p.onNewGame}>New game</TableBarPrimary>
   </> } : track;
 
-  return <BarShell seat={seat} identity={<Identity deckId={s.deck_id} name={s.deck_name} commanders={p.commanders} />}
+  return <BarShell seat={seat} identity={<Identity deckId={s.deck_id} name={s.deck_name} faces={p.faces} />}
     {...slots} end={<>
       <SaveState busy={p.busy} status={p.status} error={p.error} failure={p.failure} landed={p.landed}
         onRetry={p.onRetrySave} onReload={p.onReload} />
@@ -245,22 +248,23 @@ const DAY_NIGHT: { value: DayNight; label: ReactNode }[] = [
   { value: "night", label: <><TableBarIcon name="moon" />Night</> },
 ];
 
-const RULES: readonly { value: Mode; label: string }[] = [{ value: "commander", label: "Commander" }, { value: "practice", label: "Practice" }];
+/** The deck's own format, or drawing seven again as often as you like. */
+const rulesOf = (format: Format): { value: Mode; label: string }[] => [{ value: "commander", label: format.name }, { value: "practice", label: "Practice" }];
 function chooseRule(view: PlaytestView, busy: boolean, act: (action: PlaytestAction) => void, value: string) {
   const next: Mode = value === "practice" ? "practice" : "commander";
   if (!busy && next !== view.session.frame.opening.mode) act({ type: "mode", mode: next });
 }
 
-export function RuleMenu({ view, busy, act, className }: {
-  view: PlaytestView; busy: boolean; act: (action: PlaytestAction) => void; className: string;
+export function RuleMenu({ view, format, busy, act, className }: {
+  view: PlaytestView; format: Format; busy: boolean; act: (action: PlaytestAction) => void; className: string;
 }) {
   const m = useTableMenu();
   const mode = view.session.frame.opening.mode;
-  const label = RULES.find((r) => r.value === mode)?.label ?? "Commander";
+  const rules = rulesOf(format), label = rules.find((r) => r.value === mode)?.label ?? format.name;
   return <>
     <TableAction className={className} aria-label={`Mulligans: ${label}`} {...m.trigger}>{label}<Chevron /></TableAction>
     <TableMenu label="Mulligans" {...m.menu} align="start" placement="above" narrow
-      items={RULES.map((r) => ({ kind: "choice", id: r.value, label: r.label, checked: r.value === mode,
+      items={rules.map((r) => ({ kind: "choice", id: r.value, label: r.label, checked: r.value === mode,
         onSelect: () => chooseRule(view, busy, act, r.value) }))} />
   </>;
 }
@@ -308,7 +312,7 @@ function Settings(p: TableBarProps & { disabled: boolean; mine: { seat?: number 
         onToggle: () => p.onSettings({ ...p.settings, effectMarks: !p.settings.effectMarks }) },
     ]}
     gameplay={[
-      { kind: "radio", id: "mulligans", label: "Mulligans", value: mode, disabled: kept, options: RULES,
+      { kind: "radio", id: "mulligans", label: "Mulligans", value: mode, disabled: kept, options: rulesOf(p.format),
         onChange: (value) => chooseRule(p.view, p.busy, p.act, value) },
       opponents,
       ...automationItems(p, "switch"),

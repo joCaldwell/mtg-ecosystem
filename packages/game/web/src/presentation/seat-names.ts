@@ -2,6 +2,14 @@
  * goes by seat numbers. The page sets them before the table renders. */
 let people: readonly (string | null)[] = [];
 export function nameSeats(names: readonly (string | null)[]) { people = names; }
+/** What the host's record says of each seat's deck and the format's starting
+ * life; the page sets it with the names. */
+let table: { readonly decks: readonly (string | null)[]; readonly life: number | null } = { decks: [], life: null };
+export function setTable(decks: readonly (string | null)[], life: number | null) { table = { decks, life }; }
+/** The deck's name stands where a commander would, in a format without them. */
+export const seatDeck = (seat: number) => table.decks[seat] ?? undefined;
+/** Life at or below a quarter of the start reads as low. */
+export const lowLife = () => table.life === null ? {} : { low: Math.floor(table.life / 4) };
 export const seatName = (seat: number) => people[seat] ?? `Seat ${seat + 1}`;
 /** Core's words and the log's call every player by seat: the same, by name. */
 export const byName = (text: string) => people.length ? text.replace(/\bSeat (\d+)\b/g, (_, n: string) => seatName(Number(n) - 1)) : text;
