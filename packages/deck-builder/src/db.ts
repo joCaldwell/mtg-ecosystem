@@ -198,6 +198,46 @@ const GAME_BOARDS = `CREATE TABLE game_boards (
   board_json TEXT NOT NULL CHECK(json_valid(board_json))
 );`;
 
+// Step 41, from 40: a match of several games, open until `closed_reason` says
+// why not. `registered` is every seat's deck and sideboard as admitted; the
+// score is only ever counted from its games. One account has one open match.
+const GAME_MATCHES = `CREATE TABLE game_matches (
+  id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  request_id TEXT NOT NULL,
+  input_hash TEXT NOT NULL,
+  format TEXT NOT NULL,
+  length INTEGER NOT NULL,
+  server TEXT,
+  registered TEXT NOT NULL CHECK(json_valid(registered)),
+  first_chooser INTEGER NOT NULL,
+  title TEXT,
+  created_at INTEGER NOT NULL,
+  closed_reason TEXT,
+  UNIQUE(user_id, request_id)
+);
+CREATE UNIQUE INDEX idx_game_matches_open ON game_matches(user_id) WHERE closed_reason IS NULL;
+CREATE TRIGGER game_matches_immutable BEFORE UPDATE ON game_matches
+      WHEN OLD.id IS NOT NEW.id OR OLD.user_id IS NOT NEW.user_id
+        OR OLD.request_id IS NOT NEW.request_id OR OLD.input_hash IS NOT NEW.input_hash
+        OR OLD.format IS NOT NEW.format OR OLD.length IS NOT NEW.length OR OLD.server IS NOT NEW.server
+        OR OLD.registered IS NOT NEW.registered OR OLD.first_chooser IS NOT NEW.first_chooser
+        OR OLD.closed_reason IS NOT NULL AND OLD.closed_reason IS NOT NEW.closed_reason
+      BEGIN SELECT RAISE(ABORT, 'A match is immutable'); END;
+ALTER TABLE game_launches ADD COLUMN match_id TEXT REFERENCES game_matches(id) ON DELETE CASCADE;
+ALTER TABLE game_launches ADD COLUMN match_number INTEGER CHECK ((match_id IS NULL) = (match_number IS NULL));
+CREATE UNIQUE INDEX idx_game_launches_match ON game_launches(match_id, match_number);
+DROP TRIGGER IF EXISTS game_launches_immutable;
+CREATE TRIGGER game_launches_immutable BEFORE UPDATE ON game_launches
+      WHEN OLD.id IS NOT NEW.id OR OLD.user_id IS NOT NEW.user_id
+        OR OLD.request_id IS NOT NEW.request_id OR OLD.input_hash IS NOT NEW.input_hash
+        OR OLD.match_id IS NOT NEW.match_id OR OLD.match_number IS NOT NEW.match_number
+        OR json_extract(OLD.record_json,'$.deck') IS NOT json_extract(NEW.record_json,'$.deck')
+        OR json_extract(OLD.record_json,'$.identity') IS NOT json_extract(NEW.record_json,'$.identity')
+        OR json_extract(OLD.record_json,'$.server') IS NOT json_extract(NEW.record_json,'$.server')
+        OR json_extract(OLD.record_json,'$.starting_player') IS NOT json_extract(NEW.record_json,'$.starting_player')
+      BEGIN SELECT RAISE(ABORT, 'Game capture is immutable'); END;`;
+
 // A deleted game leaves the job that has its host delete it too. Only the
 // owner's removal of a reported game takes the job back (games.ts).
 const STOP_HANDOFF = `CREATE TRIGGER game_launches_stop_handoff BEFORE DELETE ON game_launches
@@ -1057,14 +1097,6 @@ CREATE TRIGGER edit_version_engine_pieces_delete AFTER DELETE ON engine_pieces
 
 ${EDIT_VERSION_DECKS}
 
-CREATE TRIGGER game_launches_immutable BEFORE UPDATE ON game_launches
-      WHEN OLD.id IS NOT NEW.id OR OLD.user_id IS NOT NEW.user_id
-        OR OLD.request_id IS NOT NEW.request_id OR OLD.input_hash IS NOT NEW.input_hash
-        OR json_extract(OLD.record_json,'$.deck') IS NOT json_extract(NEW.record_json,'$.deck')
-        OR json_extract(OLD.record_json,'$.identity') IS NOT json_extract(NEW.record_json,'$.identity')
-        OR json_extract(OLD.record_json,'$.server') IS NOT json_extract(NEW.record_json,'$.server')
-      BEGIN SELECT RAISE(ABORT, 'Game capture is immutable'); END;
-
 ${STOP_HANDOFF}
 ${GAME_HISTORY}
 ${GAME_BOARDS}
@@ -1235,6 +1267,7 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
       if (Number(version) < 41) {
         if (version !== null) addSideboards(db);
         for (const table of ["log_cards", "proposal_items"]) db.exec(`ALTER TABLE ${table} ADD COLUMN ${SIDE}`);
+        db.exec(GAME_MATCHES);
       }
       if (version !== String(SCHEMA_VERSION))
         db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")

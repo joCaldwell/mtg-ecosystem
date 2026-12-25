@@ -92,7 +92,7 @@ test("a version 21 file with appended columns upgrades to a new file's exact sha
   const record = { id: "kept-match", identity, consumers_stopped: false };
   const played = { bots: null, opponents: ["passive", "bot"], human_waiting_since: 5, host_waiting_since: 7 };
   old.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json) VALUES(?,?,?,?,?)").run(record.id, 1, "req", "in", JSON.stringify({ ...record, ...played }));
-  const before = { decks: rows(old, "decks").map(row => ({ ...row, format: "commander", cover_oracle_id: null })), cards: rows(old, "deck_cards").map(row => ({ ...row, printings: "[]", side: 0, side_printings: "[]" })), launches: rows(old, "game_launches").map(row => ({ ...row, title: null, shared: 0,
+  const before = { decks: rows(old, "decks").map(row => ({ ...row, format: "commander", cover_oracle_id: null })), cards: rows(old, "deck_cards").map(row => ({ ...row, printings: "[]", side: 0, side_printings: "[]" })), launches: rows(old, "game_launches").map(row => ({ ...row, title: null, shared: 0, match_id: null, match_number: null,
     record_json: JSON.stringify({ ...record, others: null, modes: ["person", "passive", "bot"], waits: [{ seat: 0, since: 5, host_since: 7 }], format: "commander" }) })) };
   const items = rows(old, "proposal_items").map(row => ({ ...row, printings: null, side: 0 }));
   const history = rows(old, "log_cards").map(row => ({ ...row, side: 0 }));

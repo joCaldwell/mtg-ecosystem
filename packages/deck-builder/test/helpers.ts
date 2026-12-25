@@ -54,5 +54,7 @@ export function withoutSideboards(db: Database): void {
     DROP TABLE deck_cards; ALTER TABLE old_cards RENAME TO deck_cards; CREATE INDEX idx_deck_cards_card ON deck_cards(oracle_id);
     ${triggers.map(({ sql }) => `${sql};`).join("\n")}
     ALTER TABLE log_cards DROP COLUMN side; ALTER TABLE proposal_items DROP COLUMN side;
+    DROP TRIGGER game_launches_immutable; DROP INDEX idx_game_launches_match;
+    ALTER TABLE game_launches DROP COLUMN match_number; ALTER TABLE game_launches DROP COLUMN match_id; DROP TABLE game_matches;
     UPDATE meta SET value = '40' WHERE key = 'schema_version'; PRAGMA foreign_keys = ON;`);
 }
