@@ -256,7 +256,7 @@ test("LiveGameStarting renders immediate table shell, preserves requestId on unc
     api: { getGame() { const d = deferred(); r.reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); r.grants.push(d); return d.promise; }, listGames: async () => ({ games: [] }) },
     beginLaunch(_s: unknown, reqId: string) { retries.push({ reqId }); return true; },
     navigateGame(id: string, _opening: unknown, game: unknown) { navs.push({ id, hasGame: Boolean(game) }); },
-    takeLaunch: () => ({ game: r.status("active").game, opening: { bootstrap_file: "{}", client_config: "{}", resume: "{}", presentation_descriptor: null, presentation_body: null } }),
+    takeLaunch: () => ({ game: r.status("active").game, opening: { bootstrap_file: "{}", client_config: "{}", resume: "{}" } }),
     ui: { ...Object.fromEntries(["Button", "ButtonLink", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])), useErrorToast: () => () => {} },
   };
   new vm.Script(code).runInContext(r.context);
@@ -280,7 +280,7 @@ test("LiveGameStarting renders immediate table shell, preserves requestId on unc
     const pageHost = {
       ...host, ApiError: p.ApiError,
       api: { ...host.api, getGame() { const d = deferred(); p.reads.push(d); return d.promise; } },
-      takeLaunch: () => ({ game: p.status("active").game, opening: { bootstrap_file: "{}", client_config: "{}", resume: "{}", presentation_descriptor: null, presentation_body: null } }),
+      takeLaunch: () => ({ game: p.status("active").game, opening: { bootstrap_file: "{}", client_config: "{}", resume: "{}" } }),
     };
     const renderPage = () => { p.resetCursor(); const v = p.exported.LiveGamePage({ gameId, TableAppearance: "TableAppearance", host: pageHost }); p.flushEffects(); return v; };
     renderPage();

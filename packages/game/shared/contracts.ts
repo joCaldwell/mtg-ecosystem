@@ -133,8 +133,6 @@ export interface GameRecord {
 export interface GameOpeningReads {
   client_config: string;
   resume: string;
-  presentation_descriptor: string | null;
-  presentation_body: string | null;
 }
 /** One-shot seat grant + initial wire reads returned by launch or resume.
  * `bootstrap_file` is a credential: hold in memory only and discard on consume. */
@@ -160,7 +158,7 @@ export type GameStopTarget = Pick<GameRecord, "id" | "identity" | "server">;
 /** `consumers` is every seat but 0, which the native worker plays. No credential is returned by status. */
 export interface NativeGameStatus {
   identity: GameIdentity;
-  /** The match's own catalog (seat file, manifest and resume). */
+  /** The match's own catalog ; no seat is told it. */
   catalog_sha256: string;
   consumers: readonly ("running" | "failed" | "stopped")[];
   /** Stable across native recovery for the current human decision; a new
@@ -215,7 +213,7 @@ export type GameDiagnosticEvent =
   | (GameStatusTiming & { source: "adapter"; game_id: string; stage: "ensure" | "status" | "stop" | "ensure_cleanup" | "child";
       cause: "aborted" | "identity_failure" | "state_unavailable" | "child_already_exited" | "private_file" | "status_decode"
         | "http_failure" | "schema_failure" | "transport_failure" | "adapter_failure" | "startup_protocol" | "startup_failure"
-        | "presentation_failure" | "token_mismatch" | "token_mismatch_exhausted"
+        | "token_mismatch" | "token_mismatch_exhausted"
         | "cleanup_started" | "cleanup_succeeded" | "cleanup_failed" | "child_exit" | "child_exit_during_stop" | "child_error" | "status_timing";
       attempt?: 1 | 2 | 3 | 4;
       /** Optional closed private-file observations; absence retains older sinks. */

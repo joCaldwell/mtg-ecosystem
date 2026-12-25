@@ -1,9 +1,7 @@
 import { type Locator, type Page } from '@playwright/test';
 import { expect, gotoJoin, test } from './shared-page.ts';
-import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { Observation, SeatResume, StreamPage, VisibleTableEvent } from '@multiverse/game-server-sdk';
-import { PRESENTATION_PRODUCER_SHA256, PRESENTATION_SCHEMA_SHA256 } from '../../node_modules/@multiverse/game-server-sdk/generated/presentation-identity.ts';
 import opening from '../current-opening.ts';
 
 // A synthetic game over the permitted opening capture: its cards (Plains,
@@ -11,13 +9,8 @@ import opening from '../current-opening.ts';
 // what the log derives from consecutive committed views, never that core
 // would publish this game.
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
-const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
-const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
-const printed = JSON.parse(readFileSync(new URL('../../fixtures/foundations-opening/presentation.json', import.meta.url), 'utf8'));
 /** Lightning Bolt, {R}, and the same card made to cost {X}{R}. */
-const BOLT = printed.cards.find((card: { faces: { name: string }[] }) => card.faces[0]!.name === 'Lightning Bolt');
-const presentation = Buffer.from(JSON.stringify(printed));
-const presentationSha = createHash('sha256').update(presentation).digest('hex');
+const BOLT = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/cards/4457ed35-7c10-48c8-9776-456485fdf070.json', import.meta.url), 'utf8')).source;
 // LOG_SHOTS=<dir> saves review screenshots.
 const shots = process.env.LOG_SHOTS;
 type View = Observation['view'];
@@ -83,8 +76,9 @@ function game(read: SeatResume & { state: { status: 'available' } }): Step[] {
 async function host(page: Page, late = false) {
   const read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
-  const { protocol_version, match_id, engine_build_id, server_build_id, catalog_sha256 } = read;
-  const identity = { protocol_version, match_id, engine_build_id, server_build_id, catalog_sha256 };
+  read.cards!.push({ oracle_id: BOLT.oracle_id, faces: [{ name: BOLT.name, image_url: BOLT.image_uris.normal, oracle_text: BOLT.oracle_text, type_line: BOLT.type_line, mana_cost: BOLT.mana_cost }] });
+  const { protocol_version, match_id, engine_build_id, server_build_id } = read;
+  const identity = { protocol_version, match_id, engine_build_id, server_build_id };
   const publications: StreamPage['entries'] = [];
   let wakeEvents: (() => void) | null = null;
   const notifyEvents = () => { const wake = wakeEvents; wakeEvents = null; wake?.(); };
@@ -98,14 +92,8 @@ async function host(page: Page, late = false) {
   if (late) { seat.state.observation = steps.at(-1)!.observation; Object.assign(seat.state.observation.view.turn, { number: 37, round: 10 }); }
   for (const { observation, events } of late ? [] : steps) publish(observation, events);
   await page.route('**/client-config.json', route => route.fulfill({ json: { client_config_version: 1, server_origin: 'http://127.0.0.1:18741' } }));
-  await page.route(`**/presentation/${presentationSha}.json`, route => route.fulfill({ body: presentation, contentType: 'application/json' }));
   await page.route('**/v1/**', async route => {
     const url = new URL(route.request().url()), path = url.pathname;
-    if (path.endsWith('/manifest')) { await route.fulfill({ json: { ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0 } }); return; }
-    if (path.endsWith('/presentation')) {
-      await route.fulfill({ json: { catalog_sha256, path: `/presentation/${presentationSha}.json`, presentation_schema_sha256: PRESENTATION_SCHEMA_SHA256,
-        presentation_sha256: presentationSha, presentation_version: 1, producer_sha256: PRESENTATION_PRODUCER_SHA256 } }); return;
-    }
     if (path.endsWith('/resume')) { await route.fulfill({ json: read }); return; }
     if (path.endsWith('/events')) {
       const after = url.searchParams.get('after') ?? read.next;

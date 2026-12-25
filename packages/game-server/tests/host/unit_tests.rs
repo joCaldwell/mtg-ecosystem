@@ -543,7 +543,7 @@ mod broker {
             http::{Host, HostedMatch},
             protocol::{
                 PaymentAdvice, PaymentAdviceRequest, PaymentAdviceResponse, PlannedMana,
-                PublicManifest, ResumeState,
+                ResumeState,
             },
             resume_reader::ResumeReader,
             worker::Worker,
@@ -551,7 +551,6 @@ mod broker {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let catalog = super::fixture_catalog();
-        let config = super::pod_config();
         let mut fixture = super::resume_reader::Fixture::new();
         fixture.settle();
         let request_at = |resume: SeatResume| {
@@ -572,13 +571,7 @@ mod broker {
         let broker = idle();
         *broker.reader.lock().unwrap() = Some(fixture.reader());
         let host = Host::new(vec![
-            HostedMatch::new(
-                credentials,
-                PublicManifest::new("a1".into(), &catalog, &config.into()).unwrap(),
-                catalog.clone(),
-                broker.clone(),
-            )
-            .unwrap(),
+            HostedMatch::new(credentials, catalog.clone(), broker.clone()).unwrap(),
         ])
         .unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -609,6 +602,9 @@ mod broker {
             }
         };
         let ask = |seat, path, body| ask_with("POST", seat, path, body);
+        let resume = ask_with("GET", Some(0), "/v1/matches/a1/resume", String::new()).await;
+        let resume: SeatResume = serde_json::from_str(&resume.1).unwrap();
+        assert!(!resume.cards.is_empty());
         let path = "/v1/matches/a1/payment-advice";
         let (status, response) = ask(Some(0), path, serde_json::to_string(&opening).unwrap()).await;
         assert_eq!(status, 200);
@@ -1571,13 +1567,13 @@ mod protocol {
             viewer: mtg_core::PlayerId(0),
             engine_build_id: "e".into(),
             server_build_id: "s".into(),
-            catalog_sha256: "c".into(),
             profile: "commander-foundations-v1".into(),
             next: Counter::new(u64::MAX),
             state: ResumeState::Pending,
             lifecycle: None,
             stop: None,
             outcome: None,
+            cards: vec![],
         };
         let validator = jsonschema::draft7::options()
             .build(&serde_json::to_value(resume_schema()).unwrap())
@@ -1951,6 +1947,7 @@ mod resume_reader {
                 }],
                 next: mtg_server::protocol::Counter::new(cursor),
                 has_more: false,
+                cards: vec![],
             };
             sql.execute(
                 "INSERT INTO latest VALUES(?1,'lifecycle',?2,?3) ON CONFLICT(seat,kind) DO UPDATE SET cursor=excluded.cursor,body=excluded.body",
@@ -1996,6 +1993,7 @@ mod resume_reader {
                 protocol_version: mtg_server::protocol::PROTOCOL_VERSION,
                 next: mtg_server::protocol::Counter::new((cursor + 1) as u64),
                 has_more: false,
+                cards: vec![],
                 entries: vec![mtg_server::protocol::StreamEntry {
                     cursor: mtg_server::protocol::Counter::new((cursor + 1) as u64),
                     publication: mtg_server::protocol::Publication::Outcome {
@@ -2035,6 +2033,7 @@ mod resume_reader {
                 protocol_version: mtg_server::protocol::PROTOCOL_VERSION,
                 next: mtg_server::protocol::Counter::new((cursor + 1) as u64),
                 has_more: false,
+                cards: vec![],
                 entries: vec![mtg_server::protocol::StreamEntry {
                     cursor: mtg_server::protocol::Counter::new((cursor + 1) as u64),
                     publication: mtg_server::protocol::Publication::ViewReplaced {
@@ -2119,6 +2118,44 @@ mod resume_reader {
             assert!(reader.read(0).is_err(), "mutation {mutation}");
             assert!(f.worker.resume(0).is_err());
             assert!(reader.read(1).is_ok());
+        }
+    }
+    #[test]
+    fn a_seats_answers_carry_the_cards_they_show_and_no_other() {
+        use mtg_server::{
+            printed::PrintedCards,
+            protocol::{AutopilotResult, SeatResume},
+        };
+        let (catalog, mut f) = (catalog(), Fixture::new());
+        f.begin_first_cast();
+        let printed = PrintedCards::new(&catalog).unwrap();
+        for seat in 0..4 {
+            let resume = f.worker.resume(seat).unwrap();
+            let ResumeState::Available { observation } = &resume.state else {
+                panic!("a committed view");
+            };
+            let shown: Vec<_> = (observation.view.objects.iter())
+                .map(|object| object.oracle_id.as_str())
+                .collect();
+            let body = printed.attach(serde_json::to_string(&resume).unwrap());
+            let body = body.unwrap();
+            let answer: SeatResume = serde_json::from_str(&body).unwrap();
+            let mut hidden = 0;
+            for card in catalog.definitions.iter().map(|d| d.oracle_id.as_str()) {
+                let sent = answer.cards.iter().any(|sent| sent.oracle_id == card);
+                assert_eq!(sent, shown.contains(&card));
+                assert_eq!(sent, body.contains(card));
+                hidden += u32::from(!sent);
+                // An ID the player sent, echoed in a yield, is no question.
+                let guess = serde_json::json!({
+                    "protocol_version": 2, "paying": false,
+                    "status": {"yields": [{"until": {"kind": "turn", "turn": 1}, "at": card}], "stack": [], "passed": []}
+                });
+                let guess = printed.attach(guess.to_string()).unwrap();
+                let guess: AutopilotResult = serde_json::from_str(&guess).unwrap();
+                assert!(guess.cards.is_empty());
+            }
+            assert!(hidden > 0, "other seats' cards are in this match");
         }
     }
     #[test]
@@ -4370,6 +4407,7 @@ mod worker {
                 }],
                 next: Counter::new(1),
                 has_more: false,
+                cards: vec![],
             };
             let text = serde_json::to_string(&page).unwrap();
             assert_eq!(

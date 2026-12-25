@@ -264,7 +264,6 @@ export const PHASE_AREAS: Readonly<Record<string, readonly string[]>> = {
     "packages/game-server/sdk",
     "packages/game-server/src/protocol.rs",
     "packages/game-server/src/protocol",
-    "packages/game-server/tools/presentation.schema.json",
     "packages/game-engine/crates/view",
     "packages/game",
     "packages/multiverse",

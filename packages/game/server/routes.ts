@@ -64,7 +64,7 @@ function seats(value: unknown): SeatChoice[] {
 /** The offered release's playable list, and the ports its deck marks read. */
 export interface PlayableRoutes { list: () => Promise<PlayableList | null>; ports: ApplicationPorts }
 export async function handleGameRequest(games: ReturnType<typeof createGameCoordinator>, playable: PlayableRoutes, { req, res, url, actor, json, readJson, readRequestBody }: ApplicationRequest): Promise<void> {
-  const nativePath = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})\/native\/(client-config\.json|presentation\/[a-f0-9]{64}\.json|v1\/.*)$/);
+  const nativePath = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})\/native\/(client-config\.json|v1\/.*)$/);
   if (nativePath) {
     if (req.method !== "GET" && req.method !== "POST") return json(405, { error: "Native operation unavailable" });
     // Preserve exact validated UTF-8 bytes. Never JSON.parse/re-serialize a
@@ -78,7 +78,7 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
     catch { return json(400, { error: "Invalid native body encoding" }); }
     if (req.method === "GET" && body) return json(400, { error: "Unexpected native body" });
     const authorization = req.headers.authorization;
-    const publicGet = req.method === "GET" && (nativePath[2] === "client-config.json" || /^presentation\/[a-f0-9]{64}\.json$/.test(nativePath[2]));
+    const publicGet = req.method === "GET" && nativePath[2] === "client-config.json";
     if (!publicGet && (typeof authorization !== "string" || !/^Bearer [a-f0-9]{64}$/.test(authorization))) return json(401, { error: "Human seat authorization is required" });
     // Reject URL normalization/encoded aliases before passing the reviewed
     // path. The bootstrap cannot choose this app-owned endpoint.

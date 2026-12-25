@@ -127,8 +127,8 @@ test("an owner's game runs on their server over the relay, pauses while it is aw
     const game = (await f.api("/api/games").then(r => r.json())).games[0] as GameRecord;
     assert.equal(game.server, f.server.id); assert.ok(f.calls.includes(`ensure:${game.id}`));
     // The native proxy route is unchanged; the request crosses the relay intact.
-    const proxied = await f.api(`/api/games/${game.id}/native/v1/observation?x=1`, { headers: { Authorization: `Bearer ${"e".repeat(64)}` } }).then(r => r.json());
-    assert.deepEqual(proxied, { echoed: "/v1/observation?x=1", auth: `Bearer ${"e".repeat(64)}` });
+    const proxied = await f.api(`/api/games/${game.id}/native/v1/matches/${game.id}/events?after=1`, { headers: { Authorization: `Bearer ${"e".repeat(64)}` } }).then(r => r.json());
+    assert.deepEqual(proxied, { echoed: `/v1/matches/${game.id}/events?after=1`, auth: `Bearer ${"e".repeat(64)}` });
     // A seat that does not bind this game and the server's loopback origin is refused.
     assert.equal((await f.api(`/api/games/${game.id}/seat`, { method: "POST", body: "{}" })).status, 503);
 
@@ -169,9 +169,9 @@ test("replies to the site's own requests never spend the relay's frame budget", 
     // Thirty reads in flight answer far faster than five frames a second,
     // and so do the late answers to thirty reads the browser gave up on.
     const echo = f.local.proxy!;
-    f.local.proxy = async (g, request, signal) => { if (request.path.includes("slow")) await new Promise(r => setTimeout(r, 60)); return echo(g, request, signal); };
-    const read = (path = "observation", signal?: AbortSignal) => f.api(`/api/games/${game.id}/native/v1/${path}`, { headers: { Authorization: `Bearer ${"e".repeat(64)}` }, signal }).then(r => r.status, () => 0);
-    await Promise.all(Array.from({ length: 30 }, () => read("slow", AbortSignal.timeout(20))));
+    f.local.proxy = async (g, request, signal) => { if (request.path.includes("/events")) await new Promise(r => setTimeout(r, 60)); return echo(g, request, signal); };
+    const read = (path = "resume", signal?: AbortSignal) => f.api(`/api/games/${game.id}/native/v1/matches/${game.id}/${path}`, { headers: { Authorization: `Bearer ${"e".repeat(64)}` }, signal }).then(r => r.status, () => 0);
+    await Promise.all(Array.from({ length: 30 }, () => read("events?after=1", AbortSignal.timeout(20))));
     await new Promise(r => setTimeout(r, 120));
     for (let round = 0; round < 2; round++) assert.deepEqual(await Promise.all(Array.from({ length: 30 }, () => read())), Array(30).fill(200));
     assert.ok(!f.logs.some(line => line.startsWith("Lost the connection"))); assert.ok(!f.stops.includes("shutdown"));
@@ -419,7 +419,7 @@ test("site caches admission by exact deck content and server identity, expires o
   try {
     const validSeat = (game: GameRecord) => JSON.stringify({
       bootstrap_version: 1, protocol_version: 2, server_origin: HUMAN, match_id: game.id, viewer: 0,
-      capability: "a".repeat(64), engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id, catalog_sha256: "c".repeat(64),
+      capability: "a".repeat(64), engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id,
     });
     const adapter: NativeGameAdapter = {
       ...f.local,
@@ -427,7 +427,6 @@ test("site caches admission by exact deck content and server identity, expires o
       async proxy(_game, req) {
         if (req.path === "/client-config.json") return { status: 200, body: JSON.stringify({ client_config_version: 1, server_origin: HUMAN }) };
         if (req.path.endsWith("/resume")) return { status: 200, body: '{"stub":"resume"}' };
-        if (req.path.endsWith("/presentation")) return { status: 404, body: "{}" };
         return { status: 404, body: "{}" };
       },
     };
@@ -439,7 +438,6 @@ test("site caches admission by exact deck content and server identity, expires o
     const launched = await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "cache_open_launch_01", server_id: f.server.id }) }).then(r => r.json());
     assert.equal(f.calls.filter(c => c === "admit").length, 1);
     assert.equal(launched.opening?.resume, '{"stub":"resume"}');
-    assert.equal(launched.opening?.presentation_descriptor, null);
     const seat = await f.api(`/api/games/${launched.game.id}/seat`, { method: "POST", body: "{}" }).then(r => r.json());
     assert.equal(seat.opening?.resume, '{"stub":"resume"}');
     // End game, reconnect (new hello invalidates cache), and verify launch calls admit again.
@@ -457,7 +455,7 @@ test("speculative relay ensure claims in one round trip, evicts on host TTL, and
   try {
     const validSeat = (game: GameRecord) => JSON.stringify({
       bootstrap_version: 1, protocol_version: 2, server_origin: HUMAN, match_id: game.id, viewer: 0,
-      capability: "a".repeat(64), engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id, catalog_sha256: "c".repeat(64),
+      capability: "a".repeat(64), engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id,
     });
     const adapter: NativeGameAdapter = {
       ...f.local,
@@ -465,7 +463,6 @@ test("speculative relay ensure claims in one round trip, evicts on host TTL, and
       async proxy(_game, req) {
         if (req.path === "/client-config.json") return { status: 200, body: JSON.stringify({ client_config_version: 1, server_origin: HUMAN }) };
         if (req.path.endsWith("/resume")) return { status: 200, body: '{"stub":"spec-resume"}' };
-        if (req.path.endsWith("/presentation")) return { status: 404, body: "{}" };
         return { status: 404, body: "{}" };
       },
     };

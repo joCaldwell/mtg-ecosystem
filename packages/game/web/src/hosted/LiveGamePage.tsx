@@ -195,7 +195,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
       waiting = initialReplay === undefined;
     } else if (stashedOpening && typeof stashedOpening.bootstrap_file === "string" && new TextEncoder().encode(stashedOpening.bootstrap_file).length <= 4096 && stashedOpening.bootstrap_file.length > 0) {
       const file = new File([stashedOpening.bootstrap_file], "human-seat.json", { type: "application/json" });
-      const opening: GameOpeningReads = { client_config: stashedOpening.client_config, resume: stashedOpening.resume, presentation_descriptor: stashedOpening.presentation_descriptor, presentation_body: stashedOpening.presentation_body };
+      const opening: GameOpeningReads = { client_config: stashedOpening.client_config, resume: stashedOpening.resume };
       setGrant({ gameId, attempt, file, opening, hand: stashed?.hand });
     } else {
       void takeSeat();
@@ -343,7 +343,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
     ...(endable ? { end: () => setEnding({ busy: false }) } : {}), rulesOff, keepBoard };
   const showShell = (!current?.file && !inactive && !denied && !current?.error && !(initialReplay !== undefined && game)) || loadingReplay;
   // A reload or revisit after the end shows the server-archived replay or tab-kept final board, read-only.
-  const finalData = archivedReplay ? { read: archivedReplay.read, metadata: archivedReplay.metadata } : kept;
+  const finalData = archivedReplay ? { read: archivedReplay.read, cards: archivedReplay.cards } : kept;
   const final = !!finalData && !loadingReplay && !current?.file && game?.state === "completed";
   const hasTable = !!current?.file || final;
   return <TableAppearance deckId={deckId}><div className={styles.page}>

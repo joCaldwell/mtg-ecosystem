@@ -1,8 +1,5 @@
 import { type Page, type TestInfo } from '@playwright/test';
 import { expect, freshTest, gotoJoin, test } from './shared-page.ts';
-import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { PRESENTATION_PRODUCER_SHA256, PRESENTATION_SCHEMA_SHA256 } from '../../node_modules/@multiverse/game-server-sdk/generated/presentation-identity.ts';
 import opening from '../current-opening.ts';
 import type { SeatResume } from '@multiverse/game-server-sdk';
 
@@ -10,12 +7,7 @@ import type { SeatResume } from '@multiverse/game-server-sdk';
 // commanders and a land moved onto the battlefield. Proves display and
 // lighting only, never that core would create these effects.
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
-const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
-const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
-const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-// The producer's exact metadata for this capture, so cards carry their names.
-const presentation = readFileSync(new URL('../../fixtures/foundations-opening/presentation.json', import.meta.url));
-const presentationSha = createHash('sha256').update(presentation).digest('hex');
+const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id };
 // EFFECTS_SHOTS=<dir> saves review screenshots.
 const shots = process.env.EFFECTS_SHOTS;
 // Settles transitions and art before each review shot.
@@ -57,14 +49,8 @@ async function host(page: Page, effects = true, edit?: (view: Extract<SeatResume
   if (!effects) view.effects = [];
   edit?.(view);
   await page.route('**/client-config.json', route => route.fulfill({ json: { client_config_version: 1, server_origin: 'http://127.0.0.1:18741' } }));
-  await page.route(`**/presentation/${presentationSha}.json`, route => route.fulfill({ body: presentation, contentType: 'application/json' }));
   await page.route('**/v1/**', async route => {
     const incoming = route.request(), path = new URL(incoming.url()).pathname;
-    if (path.endsWith('/manifest')) { await route.fulfill({ json: { ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0 } }); return; }
-    if (path.endsWith('/presentation')) {
-      await route.fulfill({ json: { catalog_sha256: read.catalog_sha256, path: `/presentation/${presentationSha}.json`, presentation_schema_sha256: PRESENTATION_SCHEMA_SHA256,
-        presentation_sha256: presentationSha, presentation_version: 1, producer_sha256: PRESENTATION_PRODUCER_SHA256 } }); return;
-    }
     if (path.endsWith('/resume')) { await route.fulfill({ json: read }); return; }
     // No stream updates occur in these static-effect tests; hold the long poll
     // open until page close so the client never spins on 100ms empty polls.

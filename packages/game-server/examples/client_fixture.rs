@@ -1,7 +1,7 @@
 //! Offline, source-backed permitted opening fixture. No credentials/private state
 //! enter the export. Output and scratch directory must both be new.
 use mtg_server::{
-    protocol::PublicManifest,
+    printed::PrintedCards,
     start::MatchStart,
     worker::{Worker, WorkerPhase},
 };
@@ -21,7 +21,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         mtg_core::PlayerId(0),
     )?
     .into();
-    let manifest = PublicManifest::new("a1".into(), &catalog, &config)?;
+    let (profile, printed) = (config.profile().to_owned(), PrintedCards::new(&catalog)?);
     let now = Instant::now();
     let mut worker = Worker::create(Path::new(&args[0]), catalog, config, "a1", now)?;
     for _ in 0..1000 {
@@ -33,12 +33,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !matches!(worker.host_state().phase, WorkerPhase::Waiting) {
         return Err("fixture did not reach opening decision".into());
     }
-    // Seat zero only. Catalog is NOT included: frontend gets presentation separately.
-    let resume = worker.resume(0)?;
+    // Seat zero only, with the cards it names, as the host answers it.
+    let resume = printed.attach(serde_json::to_string(&worker.resume(0)?)?)?;
+    let resume: serde_json::Value = serde_json::from_str(&resume)?;
     let fixture = serde_json::json!({
         "fixture_version":1,"scenario":"foundations-opening-seat-0",
         "catalog_fixture":"packages/game-engine/tests/fixtures/expected-match-ir.json",
-        "profile":manifest.profile,"resume":resume
+        "profile":profile,"resume":resume
     });
     let mut output = OpenOptions::new()
         .write(true)

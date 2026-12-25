@@ -388,14 +388,14 @@ test("the playable list is served only as release.json pins it, and marks the de
     assert.deepEqual(marked.blocked, [{ deck_id: other, reason: "cards", count: 1 }, { deck_id: twice, reason: "copies", count: 2 }]);
   } finally { await app.close(); await f.coordinator.close(); f.db.close(); }
 });
-test("public presentation artifact still requires owner UI, active identity and post-I/O authority", async () => {
+test("a seat read still requires owner UI, active identity and post-I/O authority", async () => {
   for (const change of ["identity", "state", "owner"]) {
     const f = fixture();
     try {
       const game = (await f.coordinator.launch(OWNER, f.seats(), key)).game!;
-      const request = { method: "GET" as const, path: `/presentation/${"a".repeat(64)}.json`, body: "", authorization: "" };
+      const request = { method: "GET" as const, path: `/v1/matches/${game.id}/resume`, body: "", authorization: "" };
       let calls = 0;
-      f.adapter.proxy = async () => { calls++; return { status: 200, body: '{"public":"catalog-facts"}' }; };
+      f.adapter.proxy = async () => { calls++; return { status: 200, body: '{"seat":"view"}' }; };
       await assert.rejects(f.coordinator.nativeProxy({ ...OWNER, user_id: 999 }, game.id, request), { status: 404 });
       await assert.rejects(f.coordinator.nativeProxy(agent("artifact-agent"), game.id, request), { status: 403 });
       assert.equal(calls, 0);
@@ -422,7 +422,7 @@ test("speculative pre-creation requires all-bot opponents, seals state until lau
       f.ensured.push(game);
       return {
         status: await f.adapter.status(game, AbortSignal.timeout(100)),
-        opening: { bootstrap_file: "human-seat-only", client_config: '{"v":1}', resume: '{"ok":true}', presentation_descriptor: null, presentation_body: null },
+        opening: { bootstrap_file: "human-seat-only", client_config: '{"v":1}', resume: '{"ok":true}' },
       };
     };
     f.adapter.claim = async id => { claims.push(id); return true; };
@@ -471,7 +471,6 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
   try {
     f.db.exec("INSERT INTO users(id,handle,display_name) VALUES (2,'other','Other')");
     const opening = JSON.parse(readFileSync(new URL("../fixtures/foundations-opening/opening-seat0.json", import.meta.url), "utf8")).resume;
-    const pres = JSON.parse(readFileSync(new URL("../fixtures/foundations-opening/presentation.json", import.meta.url), "utf8"));
     const { id } = (await f.coordinator.launch(OWNER, f.seats(), key)).game!;
     const obs0 = opening.state.observation;
     const obs1 = { ...obs0, view: { ...obs0.view, setup: null, turn: { ...obs0.view.turn, number: 1, round: 1 } }, decision: { ...obs0.decision, token: "tok-final" } };
@@ -479,12 +478,12 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
     const { objects, stack, players, commanders } = obs0.view;
     const indices = (items: unknown[]) => items.map((_, i) => i);
     const refs = { objects: indices(objects), stack: indices(stack), players: indices(players), commanders: indices(commanders) };
-    const meta = { ...pres, catalog_sha256: "c".repeat(64), cards: pres.cards.map((c: any) => ({ ...c, faces: c.faces.map((face: any) => ({ ...face, image_url: null })) })) };
+    const cards: StoredReplay["cards"] = opening.cards.map((c: any) => ({ ...c, faces: c.faces.map((face: any) => ({ ...face, image_url: null })) }));
     const packed: StoredReplay = {
       schema_version: REPLAY_SCHEMA_VERSION,
-      read: { match_id: id, viewer: 0, profile: identity.profile, catalog_sha256: "c".repeat(64), protocol_version: 2, engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id, next: "3", outcome: { outcome: "win", player: 0 } },
+      read: { match_id: id, viewer: 0, profile: identity.profile, protocol_version: 2, engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id, next: "3", outcome: { outcome: "win", player: 0 } },
       partial: false,
-      metadata: meta,
+      cards,
       pools: { objects, stack, players, commanders, looks: [[objects[0].handle, "art"]] },
       steps: [
         { cursor: "1", observation: { ...obs0, view: { ...obs0.view, ...refs } }, events: [] },
@@ -510,7 +509,7 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
     await assert.rejects(f.coordinator.saveReplay(foreign, id, gz(packed), true), { status: 404 });
     await assert.rejects(f.coordinator.getReplay(agent("a"), id), { status: 403 });
     // Reject external art URL, other-seat observation, and mismatched outcome.
-    const extArt = structuredClone(packed); (extArt.metadata!.cards[0]!.faces[0]! as any).image_url = "https://evil.example/a.jpg";
+    const extArt = structuredClone(packed); (extArt.cards[0]!.faces[0]! as any).image_url = "https://evil.example/a.jpg";
     await assert.rejects(f.coordinator.saveReplay(OWNER, id, gz(extArt), true), { status: 400 });
     const otherSeat = structuredClone(packed); (otherSeat.steps[0]!.observation.view as any).viewer = 1;
     await assert.rejects(f.coordinator.saveReplay(OWNER, id, gz(otherSeat), true), { status: 400 });

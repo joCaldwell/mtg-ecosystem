@@ -8,6 +8,7 @@ import { createAdmissionChecker, ended, hash, playedDecks, identityMismatch, pub
 import { createSpeculativeManager, deckKeyOf, seatsInputHash } from "./games-speculative.ts";
 import { createGameSupervisor } from "./games-supervision.ts";
 import { precon, precons } from "./precons.ts";
+import { nativeRequestAllowed } from "./native-routes.ts";
 import { collectOpening, validOpeningReads } from "./relay-protocol.ts";
 
 /** One coordinator per account DB/process lease. SQL reservations never span
@@ -572,8 +573,8 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       const native = adapterFor(game);
       // A finished game still answers the human seat's reads for a moment.
       const readable = (record: GameRecord) => record.state === "active" || request.method === "GET" && supervisor.finalReads(record);
-      if (closed || !native?.lifecycle_qualified || !native.proxy || !readable(game) || !sameIdentity(game.identity, native.identity)) throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503);
-      if (!["GET", "POST"].includes(request.method) || typeof request.path !== "string" || request.path.length > 2048 || typeof request.body !== "string" || Buffer.byteLength(request.body) > 65_536 || typeof request.authorization !== "string" || request.authorization.length > 4096) throw new ServiceError("This game request was not valid. Reload the page and try again.", 400);
+      if (closed || !native?.lifecycle_qualified || !browserQualified(game, native) || !native.proxy || !readable(game) || !sameIdentity(game.identity, native.identity)) throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503);
+      if (!["GET", "POST"].includes(request.method) || typeof request.path !== "string" || request.path.length > 2048 || typeof request.body !== "string" || Buffer.byteLength(request.body) > 65_536 || typeof request.authorization !== "string" || request.authorization.length > 4096 || !nativeRequestAllowed(id, request.method, request.path)) throw new ServiceError("This game request was not valid. Reload the page and try again.", 400);
       let response: NativeGameProxyResponse;
       try {
         // The bridge independently validates exact routes and human authority.

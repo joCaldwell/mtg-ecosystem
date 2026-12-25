@@ -2,31 +2,16 @@
   "fixture_version": 1,
   "native_source": "ee5798510e2b7ae5077fb02a5052e44a7ce88bef",
   "sdk_source": "ee5798510e2b7ae5077fb02a5052e44a7ce88bef",
-  "producer_path": "packages/game-server/tools/client-artifacts.ts",
-  "producer_sha256": "b66c4147b0d49f0d69dd9354a9227d58bd545e811fee94610d2a656dbec910fa",
-  "catalog_sha256": "7bf99d110745f3047b756b6e6332b35fb9214033c5660616b9b4e592edda9f1a",
-  "protocol_schema_sha256": "e2e3e988d8370738d74a5b824e31cd7641f88300813ad28a0ae955060c352388",
-  "capture": "Seat-zero Worker::resume from client_fixture, commander-foundations-v1 with seed [3; 32]. Exact permitted native output.",
+  "protocol_schema_sha256": "198bf20085c10e36e8470227173acd6365ab13c8829fc7c4914e1bbb46e0ab5f",
+  "capture": "Seat-zero Worker::resume from client_fixture, commander-foundations-v1 with seed [3; 32], with the cards it names. Exact permitted native output.",
   "files": [
     {
       "path": "opening-seat0.json",
-      "sha256": "e703bf0de7110e8454afd406774cdd4f801ca37babfee31accbd4ce5c577a5b2"
-    },
-    {
-      "path": "presentation.json",
-      "sha256": "2d7bcfc459416ed983ada6212791153f44f9d42a037502051a89c52c164134ff"
-    },
-    {
-      "path": "presentation.schema.json",
-      "sha256": "a7045da3459cd5b6a126ca804ea22716062c63ce3127017bb5f3637c840231a6"
+      "sha256": "5035f9e23cf99d872146dbbcc2ff369c78630d78b01b3addc988929238dc6490"
     },
     {
       "path": "decision-inventory.json",
       "sha256": "e0cb0e9abf7f89faff5735f1bc0899200a7376ea534da7a1b5905636aa4a991f"
-    },
-    {
-      "path": "producer-artifacts.json",
-      "sha256": "8480ede781b3610296693f0fc5ae4d8ae717cc7a99fedf3d5e3356be1cf7e075"
     }
   ]
 }

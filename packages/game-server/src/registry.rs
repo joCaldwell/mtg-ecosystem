@@ -645,7 +645,6 @@ impl MatchRegistry {
             capability,
             engine_build_id: metadata.engine_build_id.clone(),
             server_build_id: metadata.server_build_id.clone(),
-            catalog_sha256: metadata.catalog_sha256.clone(),
         };
         let body = canonical(&bootstrap)?;
         if body.len() > crate::protocol::MAX_BOOTSTRAP_BYTES {

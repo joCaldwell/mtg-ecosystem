@@ -7,7 +7,7 @@ import type { CommandJournal, JournalRecord } from '../web/src/session/contracts
 import { JournalFailure } from '../web/src/session/journal.ts';
 
 const codec = { prepare: prepareCommand, parse: parsePreparedCommand };
-const binding = { origin: 'http://127.0.0.1:18741', match: 'a1', seat: '5', engineBuild: '1'.repeat(64), serverBuild: '2'.repeat(64), catalog: '3'.repeat(64), protocol: '4'.repeat(64) };
+const binding = { origin: 'http://127.0.0.1:18741', match: 'a1', seat: '5', engineBuild: '1'.repeat(64), serverBuild: '2'.repeat(64), protocol: '4'.repeat(64) };
 const context: CommandContext = { binding, incarnation: 1, revision: '1', token: 'v0-d0' };
 const intent: DecisionIntent = { kind: 'decision', source: 'human', context, response: { answer: 'pick', picks: [[0]] } };
 // Ends the later status checks of accepted commands.
@@ -108,7 +108,7 @@ test('command dispositions, stale rejection, cancellation, binding mismatch and 
 
   // Binding mismatch blocks replay/replacement
   const origRec = (await pending()).record()!;
-  for (const key of ['origin', 'match', 'seat', 'engineBuild', 'serverBuild', 'catalog', 'protocol'] as const) {
+  for (const key of ['origin', 'match', 'seat', 'engineBuild', 'serverBuild', 'protocol'] as const) {
     const bad = { ...origRec, binding: { ...binding, [key]: 'f'.repeat(64) } };
     const r = lifecycleRig(bad); await r.lifecycle.recover();
     assert.equal(r.state().failure, 'binding');

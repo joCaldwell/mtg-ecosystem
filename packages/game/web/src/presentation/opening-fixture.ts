@@ -1,5 +1,4 @@
-import type { Observation, Decision, SeatResume } from '@multiverse/game-server-sdk';
-import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
+import type { Observation, Decision, PrintedCard, SeatResume } from '@multiverse/game-server-sdk';
 import type { CardView, TableView } from '@multiverse/game-ui';
 
 type VisibleObject = Observation['view']['objects'][number];
@@ -15,10 +14,10 @@ export function inspectDecision(request: Decision | null): TableView['decision']
   return {title:title[0]!.toUpperCase()+title.slice(1),description:'',details:[]};
 }
 
-export function cardView(object: VisibleObject, metadata: PresentationArtifact | null): CardView {
-  const printed = metadata?.cards.find(card => card.oracle_id === object.oracle_id);
+export function cardView(object: VisibleObject, cards: readonly PrintedCard[]): CardView {
+  const printed = cards.find(card => card.oracle_id === object.oracle_id);
   // Core names the active face of a double-faced or adventurer card (CR 712.6,
-  // 716.3b); match producer faces only by that exact name. Never guess the
+  // 716.3b); match printed faces only by that exact name. Never guess the
   // active face from Oracle text or array ordering.
   const faces = object.faces ?? null;
   const activeName = faces ? (faces.active_face === 'back' ? faces.back_name : faces.front_name) : null;
@@ -55,7 +54,7 @@ export function cardView(object: VisibleObject, metadata: PresentationArtifact |
     printedType: face?.type_line ?? null, printedMana: face?.mana_cost ?? null,
     oracleText: face?.oracle_text ?? null,
     ...(object.zone.zone === 'battlefield' ? { tapped: object.tapped } : {}),
-    sourceIdentity: `Oracle ${object.oracle_id}${printed ? ` · Printing ${printed.printing_id} · Source SHA-256 ${printed.source_sha256}` : ' · Presentation metadata unavailable'}`,
+    sourceIdentity: `Oracle ${object.oracle_id}${printed ? '' : ' · Printed card unavailable'}`,
     zoneLabel: `Seat ${object.owner + 1} · ${object.zone.zone === 'command' ? 'Command zone' : object.zone.zone[0]!.toUpperCase() + object.zone.zone.slice(1)}`,
     currentFacts,
   };
@@ -63,13 +62,12 @@ export function cardView(object: VisibleObject, metadata: PresentationArtifact |
 
 /** Small reviewed opening-view adapter, not a general game projection. Input is
  * trusted only after pinned fixture verification; live SDK validation is separate. */
-export function openingFixtureTable(resume: SeatResume, metadata: PresentationArtifact): TableView {
-  if (resume.catalog_sha256 !== metadata.catalog_sha256) throw new Error('Presentation catalog mismatch');
+export function openingFixtureTable(resume: SeatResume, cards: readonly PrintedCard[] = resume.cards ?? []): TableView {
   if (resume.state.status !== 'available') throw new Error('Fixture observation unavailable');
   const { view, decision } = resume.state.observation;
   if (view.viewer !== resume.viewer) throw new Error('Fixture viewer mismatch');
   if (view.stack.length || view.combat.length || view.objects.some(object => !['hand', 'command', 'battlefield'].includes(object.zone.zone))) throw new Error('Unsupported opening fixture shape');
-  const display = (object: VisibleObject) => cardView(object, metadata);
+  const display = (object: VisibleObject) => cardView(object, cards);
   return {
     title: 'Commander table',
     sourceLabel: `Foundations opening fixture · seat ${view.viewer + 1} · committed cursor ${resume.next} · observation v${resume.state.observation.observation_version}`,

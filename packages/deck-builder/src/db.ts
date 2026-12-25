@@ -2,6 +2,7 @@ import { searchName } from "./card-names.ts";
 import type { Actor } from "./actor.ts";
 import { Database } from "./sqlite.ts";
 import { mkdirSync } from "node:fs";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AppError } from "./errors.ts";
@@ -11,7 +12,26 @@ export const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DATA_DIR = resolve(process.env.DECKBUILDER_DATA ?? join(PKG_ROOT, "data"));
 export const DEFAULT_DB_PATH = resolve(process.env.DECKBUILDER_DB ?? join(DATA_DIR, "deck-builder.db"));
 
-export const SCHEMA_VERSION = 36;
+export const SCHEMA_VERSION = 37;
+
+// Step 37, from 36: a saved replay held every card of every deck in its match.
+// It keeps only the cards its own steps name, which its player had seen.
+function keepSeenReplayCards(db: Database) {
+  const set = db.prepare("UPDATE game_replays SET payload = ?, byte_length = ? WHERE game_id = ?");
+  for (const { game_id, payload } of db.prepare("SELECT game_id, payload FROM game_replays").all() as { game_id: string; payload: Uint8Array }[]) {
+    let replay: { metadata?: { cards?: OldCard[] } | null; read?: Record<string, unknown> };
+    // A payload that can't be read shows nothing, here or on the recap page.
+    try { replay = JSON.parse(gunzipSync(payload).toString("utf8")) as typeof replay; } catch { continue; }
+    const { metadata, ...rest } = replay;
+    delete rest.read?.catalog_sha256;
+    const seen = JSON.stringify(rest);
+    const cards = (metadata?.cards ?? []).filter(card => seen.includes(JSON.stringify(card.oracle_id)))
+      .map(({ oracle_id, faces }) => ({ oracle_id, faces: faces.map(({ face_index: _, ...face }) => face) }));
+    const packed = gzipSync(JSON.stringify({ ...rest, cards }), { level: 6 });
+    set.run(packed, packed.length, game_id);
+  }
+}
+interface OldCard { oracle_id: string; faces: { face_index: number }[] }
 
 // Step 34, from 33: the cards an act put on the maybe list, so undo can take
 // them off. They are outside the deck, so log_cards does not hold them.
@@ -1066,6 +1086,7 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
         if (!db.prepare("SELECT 1 FROM pragma_table_info('deck_cards') WHERE name='printings'").get())
           db.exec("ALTER TABLE deck_cards ADD COLUMN printings TEXT NOT NULL DEFAULT '[]'");
       }
+      if (version !== null && Number(version) < 37) keepSeenReplayCards(db);
       if (version !== String(SCHEMA_VERSION))
         db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
           .run(String(SCHEMA_VERSION));
@@ -1085,7 +1106,7 @@ function addSearchNames(db: Database) {
     set.run(searchName(card.name), card.oracle_id);
 }
 
-// A file that already holds tables must say it is this version or 21 to 29;
+// A file that already holds tables must say it is version 21 to this one;
 // otherwise this refuses before writing anything, rather than adding
 // tables beside ones nothing here can read. Returns null for a new file.
 function assertOurs(db: Database, path: string) {
@@ -1102,7 +1123,7 @@ function assertOurs(db: Database, path: string) {
   } catch {
     /* no meta table at all */
   }
-  if (found === String(SCHEMA_VERSION) || found === "35" || found === "34" || found === "33" || found === "32" || found === "31" || found === "30" || found === "29" || found === "28" || found === "27" || found === "26" || found === "25" || found === "24" || found === "23" || found === "22" || found === "21") return found;
+  if (found !== null && /^\d+$/.test(found) && Number(found) >= 21 && Number(found) <= SCHEMA_VERSION) return found;
   throw new SchemaError(
     `${path} is not a database this version of the deck builder can open ` +
       `(it reports schema ${found ?? "unknown"}; this version uses ${SCHEMA_VERSION}). ` +
