@@ -19,7 +19,9 @@ serde_json.workspace = true
 
 [features]
 # Test-only proof access for mtg-witness boards; never a default feature.
-testkit = ["mtg-core/testkit"]
+# Implies mtg-compiler/frozen-witness so `-p mtg-server --features mtg-sim/testkit`
+# and scoped Clippy/test runs share one compiled mtg-compiler with `--workspace`.
+testkit = ["mtg-core/testkit", "mtg-compiler/frozen-witness"]
 
 [dev-dependencies]
 mtg-compiler = { workspace = true, features = ["frozen-witness"] }
