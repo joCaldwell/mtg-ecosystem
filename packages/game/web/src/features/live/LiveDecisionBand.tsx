@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, type CSSProperties, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
+import { cloneElement, Fragment, useEffect, useRef, type CSSProperties, type Dispatch, type ReactElement, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { PlayManaText, PlayReplacedCost, spokenMana, TableAction, TableActionFind, TableActionHeading, TableActionNote, TableActions, TableDecisionBar, TableMenu, TableSetAsideMark, useSpaceAction, useStageTakesSpace, useTableMenu } from '@multiverse/game-ui';
 import type { LateSpace } from '../../decisions/late-space.ts';
 import { finishAnswer } from '../../decisions/payment.ts';
@@ -129,7 +129,9 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
       {'members' in option ? <GroupedChoice group={option} busy={row.busy} /> : rowButton(option, false)}</Fragment>)}
   </> : null;
   const barAlert = row ? stepNote ?? refusal ?? row.alert : null;
-  const strip = limit ? limit : !stage.browsed && !row?.cancelLast && payment.produce && payment.shape && explanation && !payment.equivalent ? <PaymentStrip name={payment.production ? explanation.prompt : explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
+  // While another half of a hybrid symbol is announced, the payment stands as it was.
+  const paying = useRef<ReactElement<{ busy: boolean }> | null>(null);
+  const strip = limit ? limit : payment.turning && !payment.produce && paying.current ? cloneElement(paying.current, { busy: true }) : !stage.browsed && !row?.cancelLast && payment.produce && payment.shape && explanation && !payment.equivalent ? <PaymentStrip name={payment.production ? explanation.prompt : explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
     shape={payment.shape} payment={payment} then={explanation.then} label={payment.payLabel} clearable={!!payment.edited?.picks?.length || !!payment.produce.tapped.length} pool={model.player.pool}
     entry={payment.payStack && !payment.payResolving ? autopilot.topEntry : undefined} view={view} cardAt={cardAt} makers={payment.payment?.makers}
     pay={payment.payable ? payment.pay : null} auto={payment.auto}
@@ -146,6 +148,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
       find={row.find && <TableActionFind key={requestKey} start={row.find.start} label={`Find: ${row.prompt}`} value={row.find.text} count={row.find.count} onChange={row.find.onChange} />}
       commits={commits.length ? commits.map((action) => rowButton(action, action.id === row.primary)) : null}
       stack /> : null;
+  if (!payment.turning) paying.current = payment.produce && !limit ? strip as typeof paying.current : null;
   const prompt = strip || notes ? <>{strip}{notes && <TableActions className={strip ? `${styles.row} ${styles.over}` : styles.row} label="Table status">{notes}</TableActions>}</> : null;
   // In play the band is always there, at one height, so nothing in it moves the cards.
   const band = model.handReveal === 'full' ? prompt : <div className={styles.band}>{prompt}</div>;

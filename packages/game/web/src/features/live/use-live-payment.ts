@@ -177,10 +177,12 @@ export function useLivePayment({
         : isReserve(p) && p.pays.use === 'source' && !unused(p.pays.source) ? [] : [p])) });
   }
   // Another half of an open hybrid symbol is announced anew (CR 601.2b): the picks wait for the payment to come back.
-  const [turning, setTurning] = useState<{ readonly key: string; readonly from: string; readonly picks: readonly HandPick[] } | null>(null);
-  if (turning && identity && asked && identity !== turning.from) {
-    if (produce && carryKey === turning.key) { setTurning(null); setEdit({ key: identity, picks: standing(turning.picks), chooser: null }); }
-    else if (asked.reason.reason !== 'mana_cost_choices') setTurning(null);
+  const [turning, setTurning] = useState<{ readonly key: string; readonly picks: readonly HandPick[]; readonly asked?: boolean } | null>(null);
+  if (turning && identity && asked) {
+    if (asked.reason.reason === 'mana_cost_choices') { if (!turning.asked) setTurning({ ...turning, asked: true }); }
+    else if (!produce || carryKey !== turning.key) setTurning(null);
+    // The payment it left can still be read once more on the way.
+    else if (turning.asked) { setTurning(null); setEdit({ key: identity, picks: standing(turning.picks), chooser: null }); }
   }
   const edited = edit?.key === identity || (!!carryKey && edit?.key === carryKey) ? edit : null;
   // CR 701.67a, 702.51a, 702.126a: the offered payers include the reserved ones.
@@ -204,8 +206,13 @@ export function useLivePayment({
   /** Opens a source's outputs on the card, or closes them, keeping everything picked so far. */
   const openChooser = (id: string | null, half?: Production, every = false) =>
     setEdit((e) => ({ picks: null, ...(e?.key === identity && e), key: identity, chooser: id, half, every }));
+  // A spell's hybrid symbols stay open while core lets their announcement be taken back.
+  const spell = payStack && topEntry?.handle === payStack && !topEntry.base_cost ? topEntry : undefined;
+  const open = handed && spell && asked?.back === 'announcement' && !produce?.tapped.length && !shape?.any_mana
+    ? openHybrids(view.objects.find(o => o.handle === spell.spell)?.characteristics?.hybrid_mana, spell.hybrid_colors) : [];
   // An attack or block tax waits for Pay: the player sees it only once declaring.
-  const equivalent = !!produce?.equivalent && !!payKey && !production && !!pilot && !edited && note?.key !== payKey;
+  // Nor does core weigh the other half of an open symbol, where a source here makes it.
+  const equivalent = !!produce?.equivalent && !otherHalf(open, [...available.values()].flatMap(all => all.flatMap(p => p.mana))) && !!payKey && !production && !!pilot && !edited && note?.key !== payKey;
   const [adviceRead, setAdviceRead] = useState<AdviceRead | null>(null);
   const [retries, setRetries] = useState(0);
   // The revision of the latest decision's own context.
@@ -245,10 +252,6 @@ export function useLivePayment({
   // A symbol chosen before core said the last pick pays it falls away, or to the one of its color still owed.
   const chosen = edited?.next, due = chosen && remaining ? costSymbols(remaining).filter(({ part, symbol }) => symbol !== '0' && samePart(part, chosen.part)).length : 0;
   const next: NextSymbol | null = chosen && due ? { ...chosen, at: Math.min(chosen.at, due - 1) } : null, funding = !next && told?.funding ? told.funding : null;
-  // A spell's hybrid symbols stay open while core lets their announcement be taken back.
-  const spell = payStack && topEntry?.handle === payStack && !topEntry.base_cost ? topEntry : undefined;
-  const open = handed && spell && asked?.back === 'announcement' && !produce?.tapped.length && !shape?.any_mana
-    ? openHybrids(view.objects.find(o => o.handle === spell.spell)?.characteristics?.hybrid_mana, spell.hybrid_colors) : [];
   const owedOpen = remaining ? owedHybrids(open, remaining) : [];
   /** The half that mana of one of these colors pays instead: of the symbol chosen, if one is. */
   const turnFor = (colors: Production['mana']) => handed && !funding && !told?.covered
@@ -473,7 +476,7 @@ export function useLivePayment({
     if (!carryKey || !spell) return;
     const picks = [...handPicks(), pick({ color })], from = requestKey;
     if (!respond({ answer: 'back' })) return;
-    setTurning({ key: carryKey, from: identity, picks });
+    setTurning({ key: carryKey, picks });
     announced.current = { from, halves: (spell.hybrid_colors ?? []).map((half, i) => i === at ? color : half) };
   };
   // CR 605.3a: core still offers a picked source that can make more of what is owed.
@@ -767,7 +770,7 @@ export function useLivePayment({
     payKey, sources, production, payStack, payResolving, payment, running, shape, produce, ready, nameOf, available,
     edited, manual, chooser, stage, openChooser, resetEdit, equivalent, readNow, staging, answered, advised, suggested, fill, plan, payLabel, auto,
     paid, symbols, links, lines, step, probing, probe, movable, awaiting, leftOut, markOf, paysFor, reserveMana, takeReserve, poolLeft, dark, handed, tapPayers, tapHeld, tapSuggest, tapVerb, tappable, tapFor, tapsOnClick, alternative,
-    waterbend: produce?.waterbend ?? null, insufficient, undo, cancel, runPlan, chooseSource, choices, manaAmount, follow, orderAt, halvesPick,
+    waterbend: produce?.waterbend ?? null, insufficient, undo, cancel, runPlan, chooseSource, choices, manaAmount, follow, orderAt, halvesPick, turning: !!turning,
     pay, finishing, continuing, proceed, payable, paySpace, staged, used, tapKey, attention, unplanned, retryAdvice,
     stays: stays?.key === requestKey && stays.text || null,
   };
