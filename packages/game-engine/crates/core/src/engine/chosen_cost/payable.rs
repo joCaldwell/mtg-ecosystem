@@ -316,7 +316,7 @@ pub(super) fn reservations(
     beside: &[(Vec<ObjectId>, usize)],
 ) -> impl Iterator<Item = Option<(BTreeSet<ObjectId>, usize)>> {
     debug_assert!(beside.len() < u8::BITS as usize);
-    (1_u32..1 << beside.len()).map(|set| {
+    (1_u32..1 << beside.len()).map(move |set| {
         let members = (0..)
             .zip(beside)
             .filter(|(index, _)| set & (1 << index) != 0);
