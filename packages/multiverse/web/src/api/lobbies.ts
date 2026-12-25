@@ -1,4 +1,4 @@
-import type { LobbyPreview, LobbyRequests, LobbyView } from "@mtg-ecosystem/deck-builder/contracts";
+import type { LobbyRematch, LobbyPreview, LobbyRequests, LobbyView } from "@mtg-ecosystem/deck-builder/contracts";
 import type { SharedStart } from "@multiverse/game/contracts";
 import { request } from "./transport.ts";
 
@@ -14,5 +14,7 @@ export const lobbies = {
   update: <K extends Update>(id: string, action: K, body: LobbyRequests[K]) =>
     request<Response>("POST", `/api/lobbies/${id}/${action}`, body),
   leave: ({ id, revision }: LobbyView) => request<{ ok: true }>("POST", `/api/lobbies/${id}/leave`, { revision }),
+  rematch: (id: string, body: LobbyRequests["rematch"], signal: AbortSignal) =>
+    request<{ rematch: LobbyRematch | null }>("POST", `/api/lobbies/${id}/rematch`, body, signal),
   start: (body: LobbyRequests["start"]) => request<SharedStart>("POST", "/api/games/shared", body),
 };

@@ -438,7 +438,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
     ...(!played.closed && place === played.games.length - 1 && onSideboard ? { sideboard: () => onSideboard(played.id) } : {}),
   } : undefined;
   const canBranch = !!api.branchGame && game?.state === "completed" && game.reportable && !denied;
-  const backToPlay = host.backToPlay(game?.lobby_id);
+  const backToPlay = host.useBackToPlay(game?.lobby_id, ended && !replaying && !denied ? gameId : undefined);
   const finalBack = practice && leavePractice
     ? { label: "Back to replay", go: leavePractice, practice: true, replayBack: !endable ? returnToReplay : undefined,
         holdDecisionToken: practice.decision_token }

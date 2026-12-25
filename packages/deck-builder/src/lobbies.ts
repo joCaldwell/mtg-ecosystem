@@ -10,7 +10,7 @@ import { avatar } from "./profile-art.ts";
 import { blockedEitherWay, isAdmin, requireWritable, spendAction, type Standing } from "./safety.ts";
 import { requireOwnedServer } from "./servers.ts";
 import type { Database } from "./sqlite.ts";
-import { LOBBY_ROUTES, type DeckCheck, type DeckChoice, type LobbyPreview, type LobbyProblem, type LobbyView } from "./together.ts";
+import { LOBBY_ROUTES, type DeckCheck, type DeckChoice, type LobbyRematch, type LobbyPreview, type LobbyProblem, type LobbyView } from "./together.ts";
 
 const gone = () => new ServiceError("This table is no longer available.", 404);
 const ID = /^[a-f0-9]{32}$/, REQUEST = /^[A-Za-z0-9_-]{16,128}$/;
@@ -108,7 +108,8 @@ function close(db: Database, id: string) {
 function reopen(db: Database, id: string, now: number, problem?: LobbyProblem) {
   // Later edits must not appear to have cleared consent from the previous game.
   db.prepare("UPDATE lobby_seats SET ready_for=NULL, lands_key=NULL WHERE lobby_id=?").run(id);
-  db.prepare(`UPDATE game_lobbies SET state='open', starting_revision=NULL, game_id=NULL,
+  // Keep the last game as the rematch source until the next commit replaces it.
+  db.prepare(`UPDATE game_lobbies SET state='open', starting_revision=NULL,
     revision=revision+(state='playing'), problem=?, used_at=?, code=?, code_expires_at=? WHERE id=?`)
     .run(problem ? JSON.stringify(problem) : null, now, newLinkCode(), now + DAY, id);
 }
@@ -228,8 +229,28 @@ export function lobbyPort(db: Database, notify: Notify = () => {}, tables: () =>
 
 // The reason lasts only while the editor is present. Never store deck details here.
 type Edit = { revision: number; reason: NonNullable<LobbyView["readyReset"]> };
-export type LobbyPresence = Map<string, { until: number; edit?: Edit }>;
+export type LobbyPresence = Map<string, { until: number; edit?: Edit; again?: string; recap?: string }>;
 type Channel = { tables: Tables; seen: LobbyPresence; notify: Notify; guessed(): void };
+
+/** Only a current member who played this lobby's latest game can return from its end screen. */
+function rematch(db: Database, lobby: Lobby, actor: Actor, body: Body, { seen, notify }: Channel, now: number): LobbyRematch | null {
+  const { game_id, action } = body;
+  if (lobby.state !== "open" || !lobby.game_id || lobby.game_id !== game_id ||
+      !db.prepare("SELECT 1 FROM game_people WHERE game_id=? AND user_id=?").get(game_id, actor.user_id)) return null;
+  const key = `${lobby.id}:${actor.user_id}`;
+  const was = seen.get(key);
+  if (action === "join") {
+    seen.set(key, { ...was, until: now + 30_000, again: game_id, recap: undefined });
+    if (was?.again !== game_id || was.until <= now) tell(db, lobby.id, notify);
+  } else if (action === "recap") {
+    if (was?.again !== game_id || was.until <= now) seen.set(key, { ...was, until: now + 30_000, recap: game_id, again: undefined });
+  } else if (action !== "table") throw new ServiceError("Choose a rematch action.");
+  return { players: people(db, lobby.id).flatMap(m => {
+    const present = seen.get(`${lobby.id}:${m.user_id}`);
+    return m.user_id !== actor.user_id && present?.again === game_id && present.until > now
+      ? [{ handle: m.handle, art: avatar(db, m.user_id) }] : [];
+  }) };
+}
 
 function view(db: Database, lobby: Lobby, actor: Actor, { tables, seen, notify }: Channel, edit?: Edit): LobbyView {
   lobby = bindRules(db, lobby, tables, notify);
@@ -240,7 +261,7 @@ function view(db: Database, lobby: Lobby, actor: Actor, { tables, seen, notify }
   const now = Date.now();
   for (const [key, { until }] of seen) if (until <= now) seen.delete(key);
   const key = (user: number) => `${lobby.id}:${user}`;
-  if (lobby.state !== "closed") seen.set(key(actor.user_id), { ...seen.get(key(actor.user_id)), until: now + 30_000 });
+  if (lobby.state !== "closed") seen.set(key(actor.user_id), { ...seen.get(key(actor.user_id)), until: now + 30_000, recap: undefined });
   if (edit) afterCommit(db, () => {
     const presence = seen.get(key(actor.user_id));
     if (presence) presence.edit = edit;
@@ -257,7 +278,7 @@ function view(db: Database, lobby: Lobby, actor: Actor, { tables, seen, notify }
     id: lobby.id, state: lobby.state, revision: lobby.revision, you: you.seat,
     ...(you.seat === 0 && lobby.code && { code: lobby.code, code_expires_at: lobby.code_expires_at! }),
     // Leaving the game keeps the lobby place, but the lobby must no longer open that seat.
-    ...(lobby.game_id && db.prepare("SELECT 1 FROM game_grants WHERE game_id=? AND user_id=?")
+    ...(lobby.state === "playing" && lobby.game_id && db.prepare("SELECT 1 FROM game_grants WHERE game_id=? AND user_id=?")
       .get(lobby.game_id, actor.user_id) && { game_id: lobby.game_id }),
     ...(reset && { readyReset: reset }),
     ...(mine && { mine: { deck: { ...mine.choice, name: mine.deck?.name ?? "" }, check: mine.check } }),
@@ -271,7 +292,10 @@ function view(db: Database, lobby: Lobby, actor: Actor, { tables, seen, notify }
         return { seat, host: false, person: null, bot: true, deck, ready: true,
           works: !!deck && checked?.works !== false };
       }
-      const person = member ? { handle: member.handle, art: avatar(db, member.user_id), online: lobby.state !== "closed" && seen.has(key(member.user_id)) } : null;
+      const presence = member && seen.get(key(member.user_id));
+      const person = member ? { handle: member.handle, art: avatar(db, member.user_id),
+        online: lobby.state !== "closed" && !!presence && !presence.recap,
+        ...(lobby.state === "open" && presence?.recap === lobby.game_id && { at_recap: true as const }) } : null;
       const selected = member === you ? mine : member && selection(tables, lobby, member);
       const check = selected?.check;
       return { seat, host: seat === 0, person, deck: selected?.deck?.shown ?? null,
@@ -339,7 +363,7 @@ function join(db: Database, actor: Actor, body: Body, now: number, channel: Chan
   return find(db, row.id)!;
 }
 
-type Action = Exclude<keyof typeof LOBBY_ROUTES, "preview" | "create" | "join" | "read">;
+type Action = Exclude<keyof typeof LOBBY_ROUTES, "preview" | "create" | "join" | "read" | "rematch">;
 function update(db: Database, actor: Actor, lobby: Lobby, action: Action, body: Body, now: number, channel: Channel) {
   const { id } = lobby;
   const leaving = action === "leave" || action === "close";
@@ -399,6 +423,7 @@ function update(db: Database, actor: Actor, lobby: Lobby, action: Action, body: 
     db.prepare("UPDATE game_lobbies SET code=?, code_expires_at=? WHERE id=?").run(newLinkCode(), now + DAY, id);
   }
   db.prepare("UPDATE game_lobbies SET used_at=?, problem=NULL WHERE id=? AND state='open'").run(now, id);
+  if (departed) channel.seen.delete(`${id}:${departed}`);
   tell(db, id, channel.notify, departed);
   if (leaving) return { ok: true };
   const current = find(db, id)!;
@@ -421,6 +446,7 @@ export function handleLobby(db: Database, name: keyof typeof LOBBY_ROUTES, actor
     const row = find(db, id!);
     if (!row) throw gone();
     const lobby = recover(db, row, now, channel.notify);
+    if (name === "rematch") return { rematch: rematch(db, lobby, actor, body, channel, now) };
     return name === "read" ? { lobby: view(db, lobby, actor, channel) } : update(db, actor, lobby, name, body, now, channel);
   });
 }
