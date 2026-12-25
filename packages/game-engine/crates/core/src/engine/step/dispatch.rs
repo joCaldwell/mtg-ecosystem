@@ -121,16 +121,23 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 Action::ActivateAbility { object, ability } => {
                     txn.activate_ability(input.player, input.decision_id, object, ability)?
                 }
-                Action::PlayLand { object } => {
+                Action::PlayLand { object, under } => {
                     txn.play_land(
                         input.player,
                         input.decision_id,
                         object.card,
                         CardFace::Front,
+                        under,
                     )?;
                 }
-                Action::PlayLandBackFace { object } => {
-                    txn.play_land(input.player, input.decision_id, object.card, CardFace::Back)?;
+                Action::PlayLandBackFace { object, under } => {
+                    txn.play_land(
+                        input.player,
+                        input.decision_id,
+                        object.card,
+                        CardFace::Back,
+                        under,
+                    )?;
                 }
                 Action::ActivateMana { object } => {
                     txn.begin_payment_mana(&input, object, Frame::Priority)?;

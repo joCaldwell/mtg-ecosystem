@@ -146,6 +146,12 @@ pub(super) fn departed(txn: &RulesTxn, object: ObjectId) -> Option<&ObjectBefore
     Some(&ledger[at])
 }
 
+/// CR 608.2h, 702.26b: the permanent `object` as it is, or as it last was once
+/// it left or phased out; `None` if nothing kept it.
+pub(super) fn known(txn: &RulesTxn, object: ObjectId) -> Option<ObjectBefore> {
+    (txn.current_source_facts(object).ok()).or_else(|| departed(txn, object).cloned())
+}
+
 /// Every listed creature is on the battlefield or has its last-known row.
 pub(super) fn validate_named_facts(txn: &RulesTxn) -> Result<(), String> {
     let rules = &txn.state.rules;

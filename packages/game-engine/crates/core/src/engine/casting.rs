@@ -17,10 +17,10 @@ pub(super) use announcement::{
     proposal_values, proposed_names, respend_next_spell_rules,
 };
 pub(super) use permits::{
-    Route, cast_permissions, casts_face_down, designates, enters_tapped, grant_routes,
-    land_permission, land_permission_source, others_graveyards_open, permission_costs,
-    permission_keyword, permission_mana_payable, permission_oracle_id, permission_then,
-    route_life_payable, statics_open,
+    PlayAs, Route, cast_permissions, casts_face_down, designates, enters_tapped, grant_routes,
+    land_permission_source, land_ways, ordinary_exile_permission, others_graveyards_open,
+    permission_costs, permission_keyword, permission_mana_payable, permission_oracle_id,
+    permission_then, recorded_land_permission, route_life_payable, statics_open,
 };
 
 /// CR 716.3d, 702.143a, 702.170d, 702.185a: a rule's permission to play an exiled card, stored
@@ -81,10 +81,10 @@ pub(super) struct CastOfferRoute<'a> {
     pub terms: std::borrow::Cow<'a, [LockedTerm]>,
 }
 
-/// A permission that opens a card's zone, with the object a player names when
+/// A permission that opens a card's zone, with what a player names it by when
 /// more than one does.
 pub(super) struct GrantRoute {
-    pub source: Option<ObjectId>,
+    pub under: Option<mtg_view::Under<ObjectId>>,
     pub id: PlayPermissionId,
 }
 

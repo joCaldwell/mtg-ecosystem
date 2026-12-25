@@ -155,8 +155,12 @@ fn choose(catalog: &Catalog, case: &RootCase, observation: &Observation) -> Resu
         },
         (Reason::CommanderReturn { .. }, _) => crate::policy::flag(d, Flag::CommandZone)?,
         (Reason::Priority, _) => d.pick_one(&Candidate::Action {
-            action: basic_land(catalog, observation)
-                .map_or(Action::Pass, |object| Action::PlayLand { object }),
+            action: basic_land(catalog, observation).map_or(Action::Pass, |object| {
+                Action::PlayLand {
+                    object,
+                    under: None,
+                }
+            }),
         })?,
         _ => return Err(format!("unsupported root decision {:?}", d.reason)),
     })

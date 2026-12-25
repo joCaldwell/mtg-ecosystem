@@ -64,6 +64,7 @@ fn root(i: u16, mulls: [u8; 4], own_turn: usize) -> Game {
                 if let Some(Some(l)) = land {
                     let action = Action::PlayLand {
                         object: l.handle.clone(),
+                        under: None,
                     };
                     r.select(Candidate::Action { action })
                 } else {

@@ -78,7 +78,10 @@ fn next_step_permissions_end_on_controllers_matching_step() {
     let can_play = |g: &mut Game| {
         g.req()
             .index(&Candidate::Action {
-                action: Action::PlayLand { object: g.obj(3) },
+                action: Action::PlayLand {
+                    object: g.obj(3),
+                    under: None,
+                },
             })
             .is_some()
     };

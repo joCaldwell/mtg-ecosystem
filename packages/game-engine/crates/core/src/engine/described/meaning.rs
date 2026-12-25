@@ -364,7 +364,7 @@ impl<'a> Binder<'a> {
             }
             (_, Ref::AttachedTo) => {
                 let host = self.host(txn)?;
-                host.map(|host| txn.current_source_facts(host)).transpose()
+                Ok(host.and_then(|host| last_known::known(txn, host)))
             }
             (Some(frame), object) => control::measured_object(txn, frame, self.task, object),
             (None, Ref::EventObject { role }) => match self.event() {

@@ -185,7 +185,7 @@ pub enum BatchCause {
         source: ObjectId,
         #[serde(default, skip_serializing_if = "CardFace::is_front")]
         face: CardFace,
-        /// See [`casting::land_permission`].
+        /// See [`casting::recorded_land_permission`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         permission: Option<casting::PlayPermissionId>,
     },

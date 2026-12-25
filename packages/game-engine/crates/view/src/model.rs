@@ -301,9 +301,13 @@ pub enum Action<S: Space> {
     Pass,
     PlayLand {
         object: S::Object,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        under: Option<Under<S::Object>>,
     },
     PlayLandBackFace {
         object: S::Object,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        under: Option<Under<S::Object>>,
     },
     Cast {
         card: S::Object,
@@ -320,12 +324,14 @@ pub enum Action<S: Space> {
         card: S::Object,
         face: ViewCardFace,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        source: Option<S::Object>,
+        under: Option<Under<S::Object>>,
     },
     // CR 702.37a-c: cast face down as a 2/2 creature for {3}; CR 702.37e,
     // 116.2b: the special action turning a face-down permanent face up.
     CastFaceDown {
         card: S::Object,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        under: Option<Under<S::Object>>,
     },
     TurnFaceUp {
         object: S::Object,
@@ -347,6 +353,37 @@ pub enum Action<S: Space> {
         object: S::Object,
         ability: ActivatedAbilityIdentity<S::Object, S::Effect>,
     },
+}
+
+/// CR 601.2a, 611.2-3: which of a player's permissions a play uses, where
+/// several differ. None: the only one, or the one that needs no name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, bound(deserialize = "O: Deserialize<'de>"))]
+#[schemars(rename = "PlayedUnder")]
+pub struct Under<O> {
+    /// The permanent that gives it, or the card itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<O>,
+    /// Which one, among several under that name.
+    #[serde(default, skip_serializing_if = "is_first")]
+    pub nth: u8,
+}
+
+fn is_first(nth: &u8) -> bool {
+    *nth == 0
+}
+
+impl<O> Under<O> {
+    pub fn name(source: Option<O>, nth: u8) -> Option<Self> {
+        (source.is_some() || nth > 0).then_some(Self { source, nth })
+    }
+
+    pub fn try_map<T, E>(&self, map: impl FnOnce(&O) -> Result<T, E>) -> Result<Under<T>, E> {
+        Ok(Under {
+            source: self.source.as_ref().map(map).transpose()?,
+            nth: self.nth,
+        })
+    }
 }
 
 /// The action displayed for an object selected to pay a checked cost.
@@ -418,10 +455,14 @@ impl<S: Space> Action<S> {
     }
     /// CR 305.1, 712.8: the action playing `object` as `face`; a fused
     /// split spell is never a land (CR 702.102b).
-    pub fn play_land(object: S::Object, face: mtg_contracts::CardFace) -> Option<Self> {
+    pub fn play_land(
+        object: S::Object,
+        face: mtg_contracts::CardFace,
+        under: Option<Under<S::Object>>,
+    ) -> Option<Self> {
         match face {
-            mtg_contracts::CardFace::Front => Some(Self::PlayLand { object }),
-            mtg_contracts::CardFace::Back => Some(Self::PlayLandBackFace { object }),
+            mtg_contracts::CardFace::Front => Some(Self::PlayLand { object, under }),
+            mtg_contracts::CardFace::Back => Some(Self::PlayLandBackFace { object, under }),
             mtg_contracts::CardFace::Fused => None,
         }
     }

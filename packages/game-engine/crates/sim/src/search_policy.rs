@@ -46,6 +46,7 @@ pub fn initial_action(plan: &ActionPlan) -> Action<Viewer> {
     match plan {
         ActionPlan::Pass => Action::Pass,
         ActionPlan::PlayLand { object } => Action::PlayLand {
+            under: None,
             object: object.clone(),
         },
         ActionPlan::Cast { card, .. } => Action::Cast { card: card.clone() },
