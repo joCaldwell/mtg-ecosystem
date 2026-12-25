@@ -9,6 +9,7 @@
 //! - `zones`: zone-change, entry, discard, mill, land-play, and sacrifice trigger branches.
 use super::*;
 use crate::engine::kir::Taken;
+use mtg_contracts::kir::Past;
 
 mod actions;
 mod combat;
@@ -66,7 +67,7 @@ impl Referents<'_> {
         match *reference {
             Ref::Source => self.this,
             Ref::Past {
-                of: kir::Past::Kept { id },
+                of: Past::Step { id },
                 role: kir::StepRole::Objects,
                 side: None,
             } => {
@@ -655,7 +656,7 @@ fn validate_trigger_branch(
     }
     // CR 603.10a: exactly the reviewed opponent-death row freezes the
     // dying creature's controller, pending or on the stack alike.
-    if event_object_handle_roles(definition) != *handle_roles {
+    if event_object_handle_roles(definition, witness) != *handle_roles {
         return Err("snapshot event object handles invariant".into());
     }
     let binds_object = handle_roles.contains(&EventObjectRole::Entered);

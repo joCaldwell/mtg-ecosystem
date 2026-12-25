@@ -573,6 +573,7 @@ impl Until {
                 // result, was given has no printed duration and stays with it.
                 let follows = match what {
                     SetExpr::Past {
+                        of: Past::Step { .. },
                         reached: Some(ZoneExpr::Exile),
                         ..
                     } => grants,

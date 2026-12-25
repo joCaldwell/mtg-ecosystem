@@ -1,7 +1,7 @@
 //! Control-flow stepping, loops, optionals, inspections, and performability.
 
 use mtg_contracts::kir::{
-    Amount, ChoiceDomain, Domain, InspectSource, InspectVisibility, KeywordAction, Node,
+    Amount, ChoiceDomain, Domain, InspectSource, InspectVisibility, KeywordAction, Node, Past,
     PlayerExpr, Resolved, SetExpr, ValueDomain, Verb, ZoneExpr,
 };
 
@@ -12,7 +12,7 @@ use super::super::{
 use super::payment::action_spent;
 use crate::engine::{
     Answer, EventGroup, Flag, InstructionOutcome, PlayerId, ProposedEvent, Quantity, RuleFault,
-    RulesTxn, counter_placement,
+    RulesTxn, Zone, counter_placement, publish,
 };
 
 impl RulesTxn {
@@ -306,11 +306,14 @@ pub(super) fn step_for_each_node(
                 .map(|player| Binding::Players(vec![player])))
             .collect::<Vec<_>>()
         }
-        Domain::Objects { set } => txn
-            .control_objects(&task, set)?
-            .into_iter()
-            .map(|id| Binding::Objects(vec![id]))
-            .collect(),
+        // CR 608.2f: in turn order of their controllers.
+        Domain::Objects { set } => {
+            let mut members = txn.control_objects(&task, set)?;
+            members.sort_by_key(|id| (txn.current(*id).ok()).map(|o| txn.apnap_rank(o.controller)));
+            (members.into_iter())
+                .map(|id| Binding::Objects(vec![id]))
+                .collect()
+        }
     };
     txn.schedule(
         task.resume,
@@ -331,26 +334,71 @@ pub(super) fn step_inspect_node(
     source: &InspectSource,
     visibility: InspectVisibility,
 ) -> Result<(), String> {
+    let group = viewer.is_group();
+    let searching = match source {
+        InspectSource::Search { of, zones } => Some((of, zones)),
+        _ => None,
+    };
     let Some((viewer, cards, found, until)) = txn.inspected_cards(&task, viewer, source)? else {
         return txn.return_kernel(task.resume);
     };
     let shown_to = match visibility {
         InspectVisibility::Public => Shown::All,
+        InspectVisibility::Private if group => Shown::Own,
         InspectVisibility::Private => Shown::Only(viewer),
         InspectVisibility::Unshown => Shown::Nobody,
     };
     let source = txn.entry(txn.kernel_root()?.stack_id)?.source;
-    txn.remember_inspection(&cards, shown_to, source)?;
+    if let Some((of, zones)) = searching {
+        let searchers = match shown_to {
+            Shown::Own => txn.live_in_turn_order(&task, of)?,
+            _ => vec![viewer],
+        };
+        let block = txn.node_at(&task)?.1;
+        for player in searchers {
+            let owners = match shown_to {
+                Shown::Own => vec![player],
+                _ => txn.live_in_turn_order(&task, of)?,
+            };
+            // CR 701.23a-b: the player searches their library, whatever they
+            // find.
+            if owners == [player] && zones.contains(&mtg_contracts::kir::SearchZone::Library) {
+                if !txn.record_search(&task, player)? {
+                    continue;
+                }
+                let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
+                let searched = ProposedEvent::PlayerActed {
+                    player,
+                    action: KeywordAction::Search,
+                };
+                txn.commit(searched, cause)?;
+            }
+            publish::table_events::push_search(txn, player, &owners, zones);
+        }
+        // CR 402.3: a hand is seen whole; nobody may know a library's order.
+        let hand: Vec<_> = (cards.iter().copied())
+            .filter(|card| matches!(txn.zone(*card), Some(Zone::Hand { .. })))
+            .collect();
+        txn.remember_inspection(&task, &hand, shown_to, source)?;
+    } else {
+        txn.remember_inspection(&task, &cards, shown_to, source)?;
+    }
     let mut child = task.child(0);
-    child
-        .bindings
-        .insert(var, Binding::Inspected { cards, shown_to });
+    child.bindings.insert(
+        var,
+        Binding::Inspected {
+            cards,
+            shown_to,
+            searched: searching.is_some(),
+        },
+    );
     if let Some(until) = until {
         child.bindings.insert(
             until,
             Binding::Inspected {
                 cards: found,
                 shown_to,
+                searched: false,
             },
         );
     }
@@ -465,7 +513,10 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
                 if matches!(
                     node.verb(),
                     Some(Verb::Move {
-                        what: SetExpr::Past { .. },
+                        what: SetExpr::Past {
+                            of: Past::Step { .. },
+                            ..
+                        },
                         ..
                     })
                 ) {
@@ -526,6 +577,11 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
         } if mtg_contracts::kir::optional_feasible(node) => txn
             .inspected_cards(task, viewer, source)?
             .is_some_and(|(_, cards, _, _)| !cards.is_empty()),
+        // CR 701.23a, 701.23g: a player may search an empty library.
+        Node::Inspect {
+            source: InspectSource::Search { of, .. },
+            ..
+        } => (txn.control_players(task, of)?.into_iter()).any(|player| txn.is_live(player)),
         // CR 701.20a: revealing cards already looked at is possible exactly
         // when what is done with them is; the body reads the looked-at
         // binding, which is live here.

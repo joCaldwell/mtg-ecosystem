@@ -81,7 +81,7 @@ impl<'a> SharedValues<'a> {
     }
 
     /// The same of anything but a name, which no characteristics hold.
-    fn of_characteristics<'c>(
+    pub(in crate::engine) fn of_characteristics<'c>(
         characteristic: kir::SharedCharacteristic,
         objects: impl Iterator<Item = &'c Characteristics>,
     ) -> Self {

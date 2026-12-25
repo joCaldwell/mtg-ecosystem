@@ -47,7 +47,7 @@
 use super::*;
 use ast::PlayerFilterPrecedingAction as Outcome;
 use kir::{Cmp, Cond, Node, Ref};
-use resolution::vocabulary::{RefEntry, ResolvedRef};
+use resolution::vocabulary::{Past, RefEntry, ResolvedRef};
 
 /// The typed actions whose generic may reaches the shared resolution-control
 /// check, as `(optional, decided_by)` field accesses.
@@ -117,7 +117,6 @@ pub(crate) use condition::{decision_read, decision_sentence, required_action};
 pub(super) use instead::by_cost;
 pub(crate) use instead::doubled_damage;
 use instead::{Instead, instead, names_only_the_originals, names_result_of, referent, sides};
-pub(super) use optional::keeps_objects;
 use optional::{may_move, on_decline};
 pub(crate) use optional::{optional, optional_or, with_decider};
 pub(super) use payments::priced_x;
@@ -125,9 +124,10 @@ pub(crate) use payments::{any_player, printed_price};
 use payments::{printed_x, reads_x};
 use peel::Repeat;
 use peel::pays_x;
+pub(crate) use peel::peel_at;
 pub(crate) use peel::{announced_decider, may_decider, object_payment, reflexive_sacrifice};
 pub(super) use peel::{encloses, reads_choice};
-pub(super) use peel::{peel, peel_at, peel_branch, peel_triggered, tests_chosen};
+pub(super) use peel::{peel, peel_branch, peel_triggered, tests_chosen};
 
 fn reject<T>(detail: &str) -> Result<T, Failure> {
     Err(unsupported("compose.control", detail))
@@ -186,7 +186,7 @@ enum Kind<'e> {
 }
 
 /// A block's sentences with their control peeled off.
-pub(super) struct Peeled<'e> {
+pub(crate) struct Peeled<'e> {
     /// The core sentences: printed steps, groups flattened, without
     /// control. Each step is a registered copy of its printed step.
     pub sentences: crate::references::Copied<Vec<ast::Sentence>>,
@@ -202,7 +202,7 @@ impl Peeled<'_> {
 
 /// What lowering a block's peeled control needs from its block.
 #[derive(Clone, Copy)]
-pub(super) struct Site<'a> {
+pub(crate) struct Site<'a> {
     pub resolution: &'a resolution::Resolution,
     pub index: usize,
     /// The printed (pre-canonical) typed block: operands and instruction paths.
@@ -211,7 +211,7 @@ pub(super) struct Site<'a> {
     /// The spell's only optional cost is one an earlier sentence prints.
     pub optional_sentence: bool,
     /// The block's bound-variable ids.
-    pub vars: &'a VarIds,
+    pub vars: &'a VarIds<'a>,
     /// A non-modal triggered block's lowered event and functioning zone,
     /// which let a resolving "if" read the ability's own source.
     pub trigger: Option<Trigger>,
@@ -230,7 +230,9 @@ impl Site<'_> {
     fn named_player(&self, path: &str) -> Result<Option<PlayerExpr>, Failure> {
         let mut player =
             self.resolution
-                .control_player(self.index, self.typed, path, self.context)?;
+                .control_player(self.index, self.typed, path, self.context, |at| {
+                    self.vars.named(at)
+                })?;
         if let Some(
             PlayerExpr::Is {
                 who: Ref::Target { slot, .. },
@@ -260,7 +262,7 @@ impl Site<'_> {
 /// CR 113.6, 603.2: what a triggered block's lowered event proves about its
 /// source.
 #[derive(Clone, Copy)]
-pub(super) struct Trigger {
+pub(crate) struct Trigger {
     pub roles: crate::operands::EventRoles,
     pub zone: mtg_contracts::FunctioningZone,
 }

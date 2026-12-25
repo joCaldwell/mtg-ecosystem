@@ -23,19 +23,18 @@ pub(crate) struct Links {
 
 /// CR 607.2a, 607.1: a face whose abilities read the cards "exiled with"
 /// it links them to each of its exiling triggered, activated or chapter
-/// abilities (CR 715.2). "The exiled card" needs exactly one such ability to
-/// name. A read with no producer, or beside an until-leaves exile (CR
-/// 610.3) or one a cost makes, is refused by name. `None` when no block
+/// abilities (CR 715.2), an exile until it leaves (CR 610.3) among them.
+/// "The exiled card" is each of several (CR 607.3). A read with no producer,
+/// or beside an exile a cost makes, is refused by name. `None` when no block
 /// reads a link.
 pub(crate) fn links(blocks: &[ast::Ability]) -> Result<Option<Links>, Failure> {
     let mut readers = vec![];
     let mut producers = vec![];
-    let (mut until, mut paid, mut names_one) = (false, false, false);
+    let mut paid = false;
     for (index, block) in blocks.iter().enumerate() {
         let mut exiles = false;
         block.visit_steps(|_, effect| match effect {
-            ast::Effect::Exile(_) => exiles = true,
-            ast::Effect::ExileUntil(_) => until = true,
+            ast::Effect::Exile(_) | ast::Effect::ExileUntil(_) => exiles = true,
             _ => {}
         });
         // CR 118.8: an activated ability's exile cost is its own result.
@@ -53,9 +52,8 @@ pub(crate) fn links(blocks: &[ast::Ability]) -> Result<Option<Links>, Failure> {
             // CR 608.2c: an ability's own "the exiled card" is its own
             // exile's result, not a linked read.
             ast::AbilityNode::Object(ast::ObjectRef::Related(related)) => {
-                let one = !exiles && !cost_exiles && exiled_card(related);
-                names_one |= one;
-                reads |= one || linked_relation(&related.relation);
+                reads |= !exiles && !cost_exiles && exiled_card(related)
+                    || linked_relation(&related.relation);
             }
             ast::AbilityNode::Filter(filter) => reads |= linked_filter(filter),
             _ => {}
@@ -83,11 +81,8 @@ pub(crate) fn links(blocks: &[ast::Ability]) -> Result<Option<Links>, Failure> {
     if readers.is_empty() {
         return Ok(None);
     }
-    if until {
-        return Err(unsupported("compose.block", "linked-exile:until-reader"));
-    }
-    if producers.is_empty() || names_one && producers.len() > 1 {
-        return Err(unsupported("compose.block", "linked-exile:producers"));
+    if producers.is_empty() {
+        return Err(unsupported("compose.block", "linked-exile:unmade"));
     }
     if paid {
         return Err(unsupported("compose.block", "linked-exile:paid"));
@@ -135,9 +130,20 @@ fn reads(blocks: &[ast::Ability], index: usize) -> bool {
 /// be linked (counters, a delayed or reflexive trigger's, CR 603.7, 603.12) or that would exile the source itself is refused, since
 /// a reader would then miss or misread its cards.
 pub(crate) fn mark_producer(instructions: &mut [Instruction]) -> Result<(), Failure> {
+    // CR 111.7: a token exiled later leaves no card to read.
+    let made: Vec<_> = (instructions.iter())
+        .filter(|Instruction::Kernel { node, .. }| node.controller_creation().is_some())
+        .filter_map(|Instruction::Kernel { node, .. }| node.kept())
+        .collect();
     let mut marked = false;
     for Instruction::Kernel { node, .. } in instructions.iter_mut() {
-        mark(node, &mut marked)?;
+        let tokens = matches!(node, kir::Node::Delayed { take, .. }
+            if !take.is_empty()
+                && take.iter().all(|take| take.kept().is_some_and(|(_, of)| made.contains(&of))));
+        match tokens {
+            true => marked = true,
+            false => mark(node, &mut marked)?,
+        }
     }
     if marked { Ok(()) } else { Err(rejected()) }
 }
@@ -170,11 +176,7 @@ fn mark_verb(verb: &mut kir::Verb, marked: &mut bool) -> Result<(), Failure> {
         kir::Verb::Move { what, .. } if exiling && moves_source(what) => {
             return Err(rejected());
         }
-        kir::Verb::Move { to, .. }
-        | kir::Verb::Search {
-            search: kir::SearchSpec { to, .. },
-            ..
-        } => to,
+        kir::Verb::Move { to, .. } => to,
         kir::Verb::ExileLibraryTop { linked, .. } => {
             *linked = true;
             *marked = true;
@@ -186,15 +188,17 @@ fn mark_verb(verb: &mut kir::Verb, marked: &mut bool) -> Result<(), Failure> {
     match to {
         kir::Destination::Exile {
             counters,
-            face_down: false,
+            face_down,
         } if counters.is_empty() => {
-            *to = kir::Destination::ExileLinkedToSource { face_down: false };
+            *to = kir::Destination::ExileLinkedToSource {
+                face_down: *face_down,
+            };
             *marked = true;
         }
-        kir::Destination::ExileLinkedToSource { .. } => *marked = true,
-        kir::Destination::Exile { .. } | kir::Destination::ExileUntilSourceLeaves => {
-            return Err(rejected());
+        kir::Destination::ExileLinkedToSource { .. } | kir::Destination::ExileUntilSourceLeaves => {
+            *marked = true
         }
+        kir::Destination::Exile { .. } => return Err(rejected()),
         _ => {}
     }
     Ok(())
@@ -203,11 +207,7 @@ fn mark_verb(verb: &mut kir::Verb, marked: &mut bool) -> Result<(), Failure> {
 /// The verb puts cards into exile.
 fn exiles(verb: &kir::Verb) -> bool {
     match verb {
-        kir::Verb::Move { to, .. }
-        | kir::Verb::Search {
-            search: kir::SearchSpec { to, .. },
-            ..
-        } => {
+        kir::Verb::Move { to, .. } => {
             matches!(
                 to,
                 kir::Destination::Exile { .. }
@@ -330,9 +330,9 @@ pub(crate) fn counted(filter: &ast::ObjectFilter) -> Result<Option<kir::SetExpr>
     if rest.other.is_some() {
         return Err(crate::operands::operand("filter", "linked_exile_other"));
     }
-    Ok(Some(kir::SetExpr::LinkedExile {
-        filter: crate::operands::lower_card_filter(&rest)?,
-    }))
+    Ok(Some(kir::SetExpr::linked(
+        crate::operands::lower_card_filter(&rest)?,
+    )))
 }
 
 /// CR 607.2a, 607.3: in a reader block, the power, toughness or mana value
@@ -367,9 +367,7 @@ pub(crate) fn owner_acts(
 }
 
 fn linked_cards() -> kir::SetExpr {
-    kir::SetExpr::LinkedExile {
-        filter: kir::Pred::default(),
-    }
+    kir::SetExpr::linked(kir::Pred::default())
 }
 
 /// CR 607.2a: in a reader block, "if a card is exiled with this".
@@ -428,9 +426,7 @@ pub(crate) fn borrowed(
         .flatten()
         .map(|name| crate::operands::card_kind(name, "filter").map(|kind| kir::Atom::Type { kind }))
         .collect::<Result<_, _>>()?;
-    Ok(Some(kir::SetExpr::LinkedExile {
-        filter: kir::Pred(atoms),
-    }))
+    Ok(Some(kir::SetExpr::linked(kir::Pred(atoms))))
 }
 
 /// The linked cards whose activated abilities a static gives `subject`. "it"

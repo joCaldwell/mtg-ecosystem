@@ -247,6 +247,7 @@ pub(super) fn entry_terms<'a>(
     let modifiers = EntryModifiers {
         tapped: entry.tapped || sneaked.is_some(),
         counters: entry.counters,
+        counted: entry.counted,
         given: None,
         accepted: entry.accepted,
         attached_to: entry.attached_to,

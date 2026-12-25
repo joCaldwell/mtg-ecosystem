@@ -271,8 +271,6 @@ pub enum Capability {
 
     OwnGraveyardCardReturnV1,
     GraveyardCardTargetV1,
-    SearchLibraryTopV1,
-    SearchSplitBasicLandsV1,
     OwnerLibraryBottomMoveV1,
     OwnerLibraryShuffleMoveV1,
     /// CR 608.2c-d: choose cards of your hand or graveyard while resolving.

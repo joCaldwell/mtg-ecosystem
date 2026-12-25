@@ -83,6 +83,7 @@ impl Knows for Reading<'_, '_, '_> {
     /// CR 101.4, 109.5, 608.2b,h: any player the step names.
     fn player(&self, player: &PlayerExpr) -> bool {
         match player {
+            one if one.target_or_controller_slot().is_some() => true,
             PlayerExpr::Where { .. } | PlayerExpr::Union { .. } => false,
             PlayerExpr::OpponentsOf { player } => player.names_one(),
             player => everyone(player) || player.names_one(),
@@ -107,7 +108,7 @@ impl Knows for Reading<'_, '_, '_> {
                 | Ref::AttachedTo
                 | Ref::BoundVar { .. }
                 | Ref::Past {
-                    of: Past::Kept { .. },
+                    of: Past::Step { .. },
                     role: StepRole::Objects,
                     ..
                 },
@@ -126,7 +127,11 @@ impl Knows for Reading<'_, '_, '_> {
                     | ZoneExpr::Exile),
                 filter,
             } => self.walk.reads(zone, filter).is_ok(),
-            SetExpr::LinkedExile { filter } => self.walk.reads_cards(filter).is_ok(),
+            SetExpr::Past {
+                of: Past::Linked { .. },
+                filter,
+                ..
+            } => self.walk.reads_cards(filter).is_ok(),
             _ => false,
         }
     }
@@ -289,6 +294,9 @@ impl Walk<'_, '_> {
                 | Atom::ManaValue { value, .. } => {
                     if let Some((of, what)) = atom.answer_read() {
                         self.expect(&of, &[RefKind::Value(what)], "chosen number")?;
+                        continue;
+                    }
+                    if value.described_stat().is_some() {
                         continue;
                     }
                     self.amount(value)?

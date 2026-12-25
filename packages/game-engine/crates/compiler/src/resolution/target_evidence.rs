@@ -1,6 +1,5 @@
 //! CR 601.2c, 608.2b–c, 700.2c: a target slot is an announced occurrence,
 //! including targets scoped to a modal choice or the reflexive ability.
-use super::vocabulary::StepResultRole;
 use super::*;
 
 /// CR 700.2: the mode a path lies in, and the path within it. The steps an
@@ -456,24 +455,26 @@ pub(super) fn verify(
                 | ResolvedRef::AttachedTo(_) => {}
                 // CR 122.1, 603.2c: the counter operand reads the
                 // accounted group of permanents without announcing targets.
-                ResolvedRef::EventMembers(_) => {}
+                ResolvedRef::Past(Past::Event { .. }) => {}
                 // CR 601.2c: an earlier paragraph of the spell announced
                 // it; the step lowers it from that announced slot.
                 ResolvedRef::SpellTarget(_) => {}
+                // CR 608.2c: each part is proved as the step lowers.
+                ResolvedRef::Together(_) => {}
                 // CR 608.2c/h: affected and counted groups read no target.
-                ResolvedRef::LinkedResult(link)
-                    if link.role == StepResultRole::Group
+                ResolvedRef::Past(Past::Linked { of, .. })
+                    if matches!(**of, Past::Group(_))
                         && matches!(paths.object(path), Some(ast::ObjectRef::That(t)) if t.plural.is_some())
                         && matches!(path.rsplit_once('/'), Some((step,"on")) if matches!(paths.effect(step),Some(ast::Effect::PutCounters(_)))
                         ) => {}
-                ResolvedRef::LinkedResult(link)
-                    if link.role == StepResultRole::Group
+                ResolvedRef::Past(Past::Linked { of, .. })
+                    if matches!(**of, Past::Group(_))
                         && path.strip_suffix("/what").is_some_and(|step| {
                             matches!(paths.effect(step), Some(ast::Effect::GainAbilities(_)))
                         }) => {}
                 // CR 608.2c: an earlier step's named record supplies the
                 // operand, proved as the step lowers.
-                ResolvedRef::StepResult(_) => {}
+                ResolvedRef::Past(past) if past.own() => {}
                 // A member of a bound set has no last-known facts yet.
                 ResolvedRef::BoundVar(_) => {
                     return Err(unsupported(

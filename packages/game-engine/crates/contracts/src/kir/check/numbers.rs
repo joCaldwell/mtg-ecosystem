@@ -65,7 +65,15 @@ impl Counting<'_, '_, '_> {
     fn size(&self, set: &SetExpr) -> Result<(), KirError> {
         let walk = self.walk;
         match (self.read, set) {
-            (Read::Step | Read::Question(_), SetExpr::Past { .. }) => Ok(()),
+            (
+                Read::Step | Read::Question(_),
+                SetExpr::Past {
+                    of: Past::Step { .. } | Past::Cost,
+                    ..
+                },
+            ) => Ok(()),
+            // CR 601.2h: what was paid no longer changes.
+            (Read::Size, SetExpr::Past { of: Past::Cost, .. }) => Ok(()),
             // CR 401.3, 402.3: a hand's or library's size is public, its
             // cards are not.
             (
@@ -122,14 +130,28 @@ impl Counting<'_, '_, '_> {
                 }
                 self.walk.reads(zone, filter)
             }
-            // CR 607.2a, 607.3: the linked exiled cards.
-            (SetExpr::LinkedExile { .. }, OfThings::Total(_)) => self.open(step),
-            // CR 701.20a, 701.30d: cards every player sees.
-            (SetExpr::Revealed { var, .. }, OfThings::Total(_)) => {
-                self.open(step && self.walk.shown_vars.contains(var))
-            }
+            // CR 607.2a, 607.3: the linked exiled cards, which stay what they
+            // are while an effect that measures them begins.
             (
-                SetExpr::Past { .. },
+                SetExpr::Past {
+                    of: Past::Linked { .. },
+                    ..
+                },
+                OfThings::Total(_),
+            ) => self.open(step || self.sized()),
+            // CR 701.20a, 701.30d: cards every player sees.
+            (
+                SetExpr::Past {
+                    of: Past::Shown { var },
+                    ..
+                },
+                OfThings::Total(_),
+            ) => self.open(step && self.walk.shown_vars.contains(var)),
+            (
+                SetExpr::Past {
+                    of: Past::Step { .. } | Past::Cost,
+                    ..
+                },
                 OfThings::Total(_)
                 | OfThings::Distinct(
                     DistinctCharacteristic::CardType
@@ -155,10 +177,10 @@ impl Counting<'_, '_, '_> {
         }
         let step = matches!(self.read, Read::Step | Read::Question(_));
         match (fact, object) {
-            (OfThing::Merged, _) | (OfThing::Stat(_), Ref::Source) => Ok(()),
+            (OfThing::Merged, _) | (OfThing::Stat(_), Ref::Source | Ref::Recipient) => Ok(()),
             (OfThing::Counters(kind), object) => {
                 let supplied = match object {
-                    Ref::Source => true,
+                    Ref::Source | Ref::Recipient => true,
                     Ref::EventObject { .. }
                     | Ref::Past { of: Past::Cost, .. }
                     | Ref::BoundVar { .. } => step,
@@ -186,7 +208,7 @@ impl Counting<'_, '_, '_> {
             (
                 OfThing::Stat(_),
                 Ref::Past {
-                    of: Past::Kept { .. },
+                    of: Past::Step { .. },
                     ..
                 },
             ) => self.open(step || self.sized()),
@@ -208,6 +230,16 @@ impl Counting<'_, '_, '_> {
             OfPlayer::Life | OfPlayer::StartingLife => self.closed(),
             // CR 122.1: one player's, or a group's added together.
             OfPlayer::Counters if self.member(who) => Ok(()),
+            OfPlayer::Counters
+                if matches!(
+                    who,
+                    PlayerExpr::ControllerOf {
+                        object: Ref::Recipient
+                    }
+                ) =>
+            {
+                Ok(())
+            }
             OfPlayer::Counters if step => self.walk.names(who),
             OfPlayer::Counters => self.closed(),
             // CR 700.5.
@@ -254,7 +286,7 @@ impl Counting<'_, '_, '_> {
                     ..
                 } => true,
                 Ref::Past {
-                    of: Past::Kept { .. },
+                    of: Past::Step { .. },
                     role: StepRole::Amount,
                     ..
                 } => self.sized(),
@@ -353,6 +385,9 @@ impl Walk<'_, '_> {
     pub(super) fn names(&self, player: &PlayerExpr) -> Result<(), KirError> {
         let known = match player {
             PlayerExpr::EachPlayer => true,
+            // CR 608.2h: the frame records the controller of a permanent
+            // target, and a target of either sort is one or a player.
+            one if one.target_or_controller_slot().is_some() => true,
             PlayerExpr::Is { who } => {
                 if *who == Ref::ActivePlayer {
                     return unaudited("active_player");
@@ -368,6 +403,7 @@ impl Walk<'_, '_> {
             }
             PlayerExpr::ControllerOf { object } => match object {
                 Ref::Source
+                | Ref::Recipient
                 | Ref::EventObject { .. }
                 | Ref::BoundVar { .. }
                 | Ref::Past { of: Past::Cost, .. } => true,

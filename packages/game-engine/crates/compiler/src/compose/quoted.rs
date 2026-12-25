@@ -10,7 +10,7 @@ pub(super) struct QuotedSite<'a> {
     /// The static's printed (pre-canonical) typed block.
     pub(super) typed: &'a ast::Ability,
     pub(super) line: &'a SourceLine,
-    pub(super) vars: &'a VarIds,
+    pub(super) vars: &'a VarIds<'a>,
 }
 
 impl<'a> QuotedSite<'a> {

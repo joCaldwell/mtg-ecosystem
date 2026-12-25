@@ -287,6 +287,7 @@ fn collect_pass(
         .filter_map(|&id| observers.current(id).ok());
     let seen = EventSeen {
         observers,
+        after,
         witness,
         look_back,
         enters,
@@ -502,7 +503,7 @@ fn collect_pass(
                     &Observer {
                         object,
                         players,
-                        entered_role: event_object_handle_roles(definition)
+                        entered_role: event_object_handle_roles(definition, witness)
                             .contains(&EventObjectRole::Entered),
                     },
                     &identity,
@@ -894,7 +895,7 @@ fn collect_pass(
                     {
                         return Err("trigger limit already used".into());
                     }
-                    binding.capture_handles(txn, event_object_handle_roles(definition))?;
+                    binding.capture_handles(txn, event_object_handle_roles(definition, witness))?;
                     // CR 113.7a: what granted it, as the observers read it.
                     let granted_by = ability
                         .granted()
@@ -950,6 +951,8 @@ fn collect_pass(
 #[derive(Clone, Copy)]
 pub(super) struct EventSeen<'a> {
     observers: &'a RulesTxn,
+    /// The game just after the event.
+    after: &'a RulesTxn,
     witness: &'a TriggerEventWitness,
     /// CR 603.10a: the observers are the game before the event.
     look_back: bool,

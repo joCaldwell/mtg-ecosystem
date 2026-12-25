@@ -88,10 +88,6 @@ pub struct PermittedView<O = ObjectHandle> {
     pub known_searched_hand: Vec<(PlayerId, String)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub known_library_positions: Vec<KnownLibraryPosition>,
-    /// CR 701.20a: library identities revealed while a spell resolves.
-    /// A reveal gives neither a position nor an object handle.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub revealed_library_cards: Vec<(PlayerId, String)>,
     /// CR 708.9: the face-down cards each departed owner revealed as they
     /// left the game, by owner and Oracle identity.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

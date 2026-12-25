@@ -525,7 +525,16 @@ fn dispatch_zones_and_cards(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Inst
         // A search run is lowered from its first step by the sentence loop.
         E::Search(_) => Err(step(name, "run")),
         E::Shuffle(e) => {
-            reads_only(s, &["who", "library", "optional"])?;
+            // CR 701.23h: one shuffle ends every search before it.
+            reads_only(
+                s,
+                &[
+                    "who",
+                    "library",
+                    "optional",
+                    "coalesceEarlierLibrarySearches",
+                ],
+            )?;
             library::shuffle(cx, &e.who, &e.library, e.optional.is_some())
         }
         E::CopyStackObject(e) => {
@@ -548,8 +557,8 @@ fn dispatch_zones_and_cards(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Inst
             retarget::change_all(cx, e)
         }
         E::Counter(e) => {
-            reads_only(s, &["what"])?;
-            counter::lower(cx, &e.what)
+            reads_only(s, &["what", "countered"])?;
+            counter::lower(cx, e)
         }
         _ => unreachable!("classified by effect_family"),
     }
@@ -591,7 +600,7 @@ fn dispatch_combat_and_counters(
         },
         E::RemoveFromCombat(e) => {
             reads_only(s, &["what"])?;
-            let what = referent::acted_on(cx, &e.what)?;
+            let what = named::acts_on(cx, &e.what, TargetRequirement::Permanent)?;
             Ok(cx.act(Verb::ClearStatus {
                 what,
                 status: kir::ClearedStatus::Combat,
@@ -642,6 +651,7 @@ fn dispatch_combat_and_counters(
                     matches!(
                         set,
                         SetExpr::Past {
+                            of: kir::Past::Step { .. },
                             reached: Some(kir::ZoneExpr::Exile),
                             ..
                         }
@@ -660,7 +670,7 @@ fn dispatch_combat_and_counters(
             let on = if is_set(&e.what) {
                 pilot_board_set(cx, &e.what, None)?
             } else {
-                referent::acted_on(cx, &e.what)?
+                named::acts_on(cx, &e.what, TargetRequirement::Permanent)?
             };
             Ok(cx.act(Verb::DesignateObjects {
                 on,

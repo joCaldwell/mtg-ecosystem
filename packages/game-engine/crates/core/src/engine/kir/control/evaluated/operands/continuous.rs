@@ -2,12 +2,12 @@
 
 use mtg_contracts::Keyword;
 use mtg_contracts::kir::{
-    Change, ChangeOp, ColorsValue, Evaluated, Fixed, Lasting, PickedValue, PlayerExpr, Ref,
-    Resolved, SetExpr, SubtypeFamily, SubtypesValue, Verb, ZoneExpr,
+    Change, ChangeOp, ColorsValue, Evaluated, Fixed, Lasting, Past, PickedValue, PlayerExpr, Ref,
+    Resolved, SetExpr, SubtypeFamily, SubtypesValue, Verb,
 };
 
 use super::super::super::{Task, attach};
-use super::{battlefield_result, in_result_zone};
+use super::{battlefield_result, result_zone};
 use crate::engine::kir::exec::continuous;
 use crate::engine::{
     InstructionOutcome, ObjectId, ResolvedChange, ResolvedEffectKind, RulesTxn, day_night,
@@ -150,10 +150,9 @@ fn grant_play(
         return Err("expected a play permission".into());
     };
     let zone = match what {
-        SetExpr::Past {
-            reached: Some(ZoneExpr::Exile),
-            ..
-        } => PlayZone::Exile,
+        // One chosen of the cards an earlier step exiled.
+        SetExpr::Pool { .. } => PlayZone::Exile,
+        what if what.exiled_by_step() => PlayZone::Exile,
         _ => PlayZone::OwnGraveyard,
     };
     let (mut objects, filter) = match what {
@@ -217,13 +216,18 @@ fn nested_continuous_targets(
     };
     // CR 400.7, 611.2c, 702.26e: capture the current incarnation in
     // the result zone, otherwise a present permanent or targeted spell.
+    let reached = match what {
+        SetExpr::Past {
+            of: Past::Step { .. },
+            reached: Some(reached),
+            ..
+        } => Some(result_zone(reached)?),
+        _ => None,
+    };
     targets.retain(|target| {
-        txn.current(*target).is_ok_and(|o| match what {
-            SetExpr::Past {
-                reached: Some(reached),
-                ..
-            } => in_result_zone(Some(reached), o) && o.exiled_face_down.is_none(),
-            _ => {
+        txn.current(*target).is_ok_and(|o| match reached {
+            Some(zone) => o.zone == zone && o.exiled_face_down.is_none(),
+            None => {
                 o.present_on_battlefield()
                     || spell.is_some_and(|spell| spell.source == Some(*target))
             }
@@ -344,7 +348,10 @@ fn resolve_nested_change(
         },
         // CR 608.2h, 611.2c: save a settled count as the effect begins.
         Change::PowerToughness { power, toughness } => {
-            match continuous::pump(targets.len(), power, toughness, |n| txn.number(task, n))? {
+            let binder = crate::engine::Binder::resolving(txn, txn.kernel_root()?, Some(task))?;
+            match continuous::pump(targets, power, toughness, |n, of| {
+                binder.acting_on(of).number(txn, n)
+            })? {
                 Some(pump) => pump,
                 None => return Ok(None),
             }

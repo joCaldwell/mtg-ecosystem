@@ -356,6 +356,7 @@ fn entry_copy_counter(
         entry: kir::EntryCounter {
             counter,
             amount: kir::Amount::fixed(i64::from(count)),
+            only: None,
         },
         if_type,
     })

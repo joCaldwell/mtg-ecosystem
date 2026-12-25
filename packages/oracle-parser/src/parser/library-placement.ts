@@ -112,6 +112,8 @@ export function parseContextualLibraryPlacement(c: Cursor, who: PlayerRef, verbA
     // "…shuffle(s) and put(s) that card on top": the shuffled library is the
     // acting player's own, exactly as the bare shuffle states it (701.24b).
     if (!isWordAt(c, verbAt - 1, "and") || !isWordAt(c, verbAt - 2, "shuffle", "shuffles")) return null;
+    const deep = parseLibraryDepth(c, { zone: "library", owner: who });
+    if (deep) return [{ effect: "move-zone", what, to: deep }];
     if (!c.words("on", "top") || c.isWord("of")) return null;
     const order = parseOrder(c);
     if (order === "random") return null;

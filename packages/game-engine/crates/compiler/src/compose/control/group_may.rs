@@ -61,7 +61,8 @@ pub(super) fn lower(vars: &VarIds, group: PlayerExpr, body: Node) -> Result<Node
         *minimum = kir::Amount::fixed(0);
         return Ok(body);
     }
-    let (member, accepted, filter) = (vars.bind(), vars.bind(), vars.bind());
+    let used = super::super::vars::ids_in(&body);
+    let [member, accepted, filter] = [(); 3].map(|()| vars.bind_around(&used));
     let bound = |id| PlayerExpr::Is {
         who: Ref::BoundVar { id },
     };
@@ -78,10 +79,7 @@ pub(super) fn lower(vars: &VarIds, group: PlayerExpr, body: Node) -> Result<Node
         step => std::slice::from_mut(step),
     };
     for step in steps {
-        let Node::Do(verb) = step else {
-            return reject("optional_group_shape");
-        };
-        if !act(verb, &group, &acting) {
+        if !act(step, &group, &acting) {
             return reject("optional_group_member_read");
         }
     }
@@ -102,7 +100,11 @@ pub(super) fn lower(vars: &VarIds, group: PlayerExpr, body: Node) -> Result<Node
 /// printed. False when another player performs it, or when an operand this
 /// match does not prove independent of the group could read a member: a
 /// verb or field not listed here is refused, never passed through.
-pub(super) fn act(verb: &mut Verb, group: &PlayerExpr, acting: &PlayerExpr) -> bool {
+pub(super) fn act(node: &mut Node, group: &PlayerExpr, acting: &PlayerExpr) -> bool {
+    let verb = match node {
+        Node::Do(verb) => verb,
+        node => return search(node, group, acting),
+    };
     let actor = match verb {
         Verb::Draw { player, amount }
         | Verb::GainLife { player, amount }
@@ -120,7 +122,10 @@ pub(super) fn act(verb: &mut Verb, group: &PlayerExpr, acting: &PlayerExpr) -> b
             random: _,
             what: None,
         } if amount.as_ref().is_none_or(same_for_all) => player,
-        Verb::Shuffle { player } => player,
+        Verb::Shuffle {
+            player,
+            except: None,
+        } => player,
         Verb::CreateTokens {
             controller,
             parts,
@@ -141,35 +146,6 @@ pub(super) fn act(verb: &mut Verb, group: &PlayerExpr, acting: &PlayerExpr) -> b
         {
             controller
         }
-        Verb::Search { player, search } => {
-            let kir::SearchSpec {
-                filter,
-                maximum,
-                to,
-                group: None,
-                reveal: _,
-            } = search
-            else {
-                return false;
-            };
-            if !filter.characteristics_only() || !same_for_all(maximum) {
-                return false;
-            }
-            match to {
-                kir::Destination::Battlefield {
-                    controller,
-                    tapped: _,
-                    counters,
-                    attacking: None,
-                    face: kir::EntryFace::Front,
-                    attached: None,
-                    changes: _,
-                } if counters.is_empty() && controller == group => *controller = acting.clone(),
-                kir::Destination::OwnerHand | kir::Destination::OwnerGraveyard => {}
-                _ => return false,
-            }
-            player
-        }
         _ => return false,
     };
     let performs = actor == group;
@@ -177,6 +153,44 @@ pub(super) fn act(verb: &mut Verb, group: &PlayerExpr, acting: &PlayerExpr) -> b
         *actor = acting.clone();
     }
     performs
+}
+
+/// CR 701.23i: the members of `group` who search are `acting`.
+fn search(node: &mut Node, group: &PlayerExpr, acting: &PlayerExpr) -> bool {
+    let Node::Inspect {
+        viewer,
+        source: kir::InspectSource::Search { of, .. },
+        body,
+        ..
+    } = node
+    else {
+        return false;
+    };
+    let Node::Choose {
+        chooser: kir::ChoiceBy::Each { players, .. },
+        domain:
+            kir::ChoiceDomain::Objects {
+                set,
+                maximum,
+                together: None,
+                ..
+            },
+        ..
+    } = &mut **body
+    else {
+        return false;
+    };
+    let plain = set.shown_cards().is_some_and(|shown| {
+        let (_, printed) = shown.filter.0.split_last().expect("whose cards they are");
+        Pred(printed.to_vec()).characteristics_only()
+    });
+    let performs = viewer == group && of == group && players == group;
+    if performs {
+        for player in [viewer, of, players] {
+            *player = acting.clone();
+        }
+    }
+    performs && plain && same_for_all(maximum)
 }
 
 /// An amount that names no player and no earlier step, so it is one number

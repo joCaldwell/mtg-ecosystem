@@ -321,6 +321,13 @@ impl ObjectFilter {
     }
 }
 
+impl Trigger {
+    /// Visit an event's operands at trigger-relative paths.
+    pub fn visit_operands<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
+        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, tree: false, node: &mut node, printed: None, scalars: None });
+    }
+}
+
 impl TriggerCastWhatObjectFilter {
     /// Visit a trigger's filter as [`ObjectFilter::visit_operands`] does.
     pub fn visit_operands<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
@@ -992,7 +999,6 @@ spelling! { LitCombat: Self::Combat => Some("combat") }
 spelling! { LitContextual: Self::Contextual => Some("contextual") }
 spelling! { LitCopyController: Self::CopyController => Some("copy-controller") }
 spelling! { LitCounters: Self::Counters => Some("counters") }
-spelling! { LitCreature: Self::Creature => Some("creature") }
 spelling! { LitCurrent: Self::Current => Some("current") }
 spelling! { LitDamageSource: Self::DamageSource => Some("damage-source") }
 spelling! { LitDamageSources: Self::DamageSources => Some("damage-sources") }
@@ -1731,7 +1737,7 @@ rewrite! { ReplacementInstructionReplaceMana, |this, path, f| { at(path, "mana",
 rewrite! { ReplacementInstructionReplaceManaTypeTypeChoice, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { ReplacementInstructionReplaceManaType, |this, path, f| { at(path, "type", |path| this.r#type.rewrite(path, f))?; Ok(()) } }
 rewrite! { ReplacementInstructionReplaceSkip, |this, path, f| { at(path, "after", |path| this.after.rewrite(path, f))?; Ok(()) } }
-rewrite! { BattlefieldEntryModifiersCountersItem, |this, path, f| { at(path, "count", |path| this.count.rewrite(path, f))?; Ok(()) } }
+rewrite! { BattlefieldEntryModifiersCountersItem, |this, path, f| { at(path, "count", |path| this.count.rewrite(path, f))?; at(path, "entrant", |path| this.entrant.rewrite(path, f))?; Ok(()) } }
 rewrite! { BattlefieldEntryModifiersAttackingDefender, |this, path, f| { at(path, "defender", |path| this.defender.rewrite(path, f))?; Ok(()) } }
 rewrite! { BattlefieldEntryModifiersFaceDown, |this, path, f| { at(path, "characteristics", |path| this.characteristics.rewrite(path, f))?; Ok(()) } }
 rewrite! { BattlefieldEntryModifiers, |this, path, f| { at(path, "counters", |path| this.counters.rewrite(path, f))?; at(path, "attacking", |path| this.attacking.rewrite(path, f))?; at(path, "blocking", |path| this.blocking.rewrite(path, f))?; at(path, "attachedTo", |path| this.attached_to.rewrite(path, f))?; at(path, "faceDown", |path| this.face_down.rewrite(path, f))?; Ok(()) } }
@@ -8309,10 +8315,10 @@ impl Visit for ReplacementInstructionReplaceSkip {
 impl Visit for BattlefieldEntryModifiersCountersItem {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
-        if walk.printed.is_some() && self.entrant_type.is_some() { walk.clause(path, "entrantType", PrintedClause::Condition); }
+        if walk.printed.is_some() && self.entrant.is_some() { walk.clause(path, "entrant", PrintedClause::Condition); }
         at(path, "counter", |path| self.counter.visit(path, walk));
         at(path, "count", |path| self.count.visit(path, walk));
-        if let Some(value) = self.entrant_type.spelling() { at(path, "entrantType", |path| walk.scalar(path, value)); }
+        at(path, "entrant", |path| self.entrant.visit(path, walk));
     }
 }
 
@@ -15259,7 +15265,6 @@ impl Visit for DamageTarget {
             Self::AnyTarget(_) => { at(path, "to", |path| walk.scalar(path, "any-target")); }
             Self::Object(_) => { at(path, "to", |path| walk.scalar(path, "object")); }
             Self::Player(_) => { at(path, "to", |path| walk.scalar(path, "player")); }
-            Self::Them(_) => { at(path, "to", |path| walk.scalar(path, "them")); }
             Self::Attacked(_) => { at(path, "to", |path| walk.scalar(path, "attacked")); }
             Self::Each(_) => { at(path, "to", |path| walk.scalar(path, "each")); }
             Self::Divided(_) => { at(path, "to", |path| walk.scalar(path, "divided")); }
@@ -15271,7 +15276,6 @@ impl Visit for DamageTarget {
             Self::Attacked(member) => member.visit(path, walk),
             Self::Each(member) => member.visit(path, walk),
             Self::Divided(member) => member.visit(path, walk),
-            _ => {}
         }
     }
 }

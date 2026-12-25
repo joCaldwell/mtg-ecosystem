@@ -93,6 +93,9 @@ pub(super) struct StepProducer {
     /// Even an empty mandatory discard or sacrifice round settles its
     /// player projection. A guarded leaf can skip the round altogether.
     pub(super) settled_players: bool,
+    /// CR 701.23a: whether players search their libraries in it, who can be
+    /// read of it besides its own result.
+    searched: bool,
     /// CR 603.12: whether "When you do" may read this step, and whether
     /// it then leaves one movement ([`signatures::performed_movement`]).
     pub(super) performed: Result<bool, signatures::PerformedRejection>,
@@ -152,24 +155,34 @@ impl StepProducer {
             left_battlefield: false,
             acts_on: None,
             settled_players: false,
+            searched: false,
             performed: Err(signatures::PerformedRejection::Producer),
         }
     }
 
     fn of(node: &Node, singles: Singles<'_>, shown: &dyn Fn(u32) -> bool) -> Option<Self> {
+        let searched = node.searches_library();
         if node.projects_players() {
             return Some(Self {
                 // An empty round of answers is recorded too.
                 settled_players: node.done_by().is_none(),
+                searched,
                 ..Self::projection(StepRole::Player)
             });
         }
         if node.projects_number() {
             return Some(Self::projection(StepRole::Amount));
         }
-        let producer = step_producer_verb(node)?;
+        let Some(producer) = step_producer_verb(node) else {
+            return searched.then(|| Self {
+                settled_players: true,
+                searched,
+                ..Self::projection(StepRole::Player)
+            });
+        };
         let verb = producer.verb;
         Some(Self {
+            searched,
             signature: Some(signatures::producer_signature(verb)?),
             control_role: StepRole::Amount,
             supply: producer.supply(singles),
@@ -197,10 +210,21 @@ impl StepProducer {
         self.supply
             .as_ref()
             .is_some_and(|supply| match &supply.home {
-                Home::Stay | Home::Public => reached.is_none(),
+                Home::Stay => reached.is_none(),
+                // CR 614.6: "put into a graveyard this way" leaves out what a
+                // replacement sent elsewhere.
+                Home::Public => matches!(
+                    reached,
+                    None | Some(ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. })
+                ),
                 Home::Reached(zone) => reached == Some(zone),
                 Home::Hidden => false,
             })
+    }
+
+    /// CR 701.23a: whether players search their libraries in the step.
+    pub(super) fn searched(&self) -> bool {
+        self.searched
     }
 
     /// CR 608.2h: whether every object of the step was a permanent.
@@ -360,38 +384,10 @@ impl Walk<'_, '_> {
         let home = match &supply.home {
             Home::Stay if node.controller_creation().is_some() => Home::Stay,
             Home::Reached(ZoneExpr::Battlefield) => Home::Stay,
-            Home::Reached(ZoneExpr::Exile)
-                if step_producer_verb(node).is_some_and(|step| {
-                    step.out_of().is_some_and(|on| self.all_permanents(on))
-                }) =>
-            {
-                Home::Public
-            }
+            Home::Reached(ZoneExpr::Exile) => Home::Public,
             _ => return None,
         };
         Some((supply.one, home))
-    }
-
-    /// Whether every member of `what` is on the battlefield.
-    fn all_permanents(&self, what: &SetExpr) -> bool {
-        let target = |slot: u32| self.permanent_target(slot) == Ok(true);
-        match what {
-            SetExpr::One {
-                object: Ref::Source,
-            } => {
-                self.env.context != Context::Spell
-                    && self.env.source_zone == FunctioningZone::Battlefield
-            }
-            SetExpr::One {
-                object: Ref::Target { slot, .. },
-            } => target(*slot),
-            SetExpr::One {
-                object: Ref::EventObject { role },
-            } => (self.env.event).is_some_and(|event| event.supplies_battlefield_object(*role)),
-            SetExpr::Targets { slots } => slots.iter().all(|&slot| target(slot)),
-            SetExpr::Matching { zone, .. } => *zone == ZoneExpr::Battlefield,
-            what => self.chosen_permanents(what) || self.earlier_permanents(what),
-        }
     }
 
     /// CR 400.7j, 608.2c: "it", "those permanents": the live permanents an
@@ -407,7 +403,7 @@ impl Walk<'_, '_> {
     /// The one permanent an earlier step left, or a created trigger took.
     pub(super) fn earlier_permanent(&self, object: &Ref) -> bool {
         let Ref::Past {
-            of: Past::Kept { id },
+            of: Past::Step { id },
             role: StepRole::Objects,
             ..
         } = object
@@ -422,7 +418,7 @@ impl Walk<'_, '_> {
     /// cards an earlier step left in exile or in a graveyard, still there.
     pub(super) fn earlier_cards(&self, what: &SetExpr) -> bool {
         // CR 607.2a: nor are those the source's linked abilities exiled.
-        if matches!(what, SetExpr::LinkedExile { .. }) {
+        if what.reads_links() || what.event_cards() {
             return true;
         }
         let SetExpr::Past { of, reached, .. } = what else {
@@ -456,7 +452,7 @@ impl Walk<'_, '_> {
     fn acting_step(&self, what: &SetExpr) -> Option<&StepProducer> {
         match what {
             SetExpr::Past {
-                of: Past::Kept { id },
+                of: Past::Step { id },
                 reached: None,
                 filter,
             } if filter.is_empty() => self.producer(*id),
@@ -495,11 +491,12 @@ impl Walk<'_, '_> {
             return scope("a player member reads an earlier step only as its result set");
         }
         if !self.direct_sequence_member
-            || !producer
-                .signature
-                .map_or(role == producer.control_role, |s| {
-                    s.projections.contains(&role)
-                })
+            || !(role == StepRole::Player && producer.searched)
+                && !producer
+                    .signature
+                    .map_or(role == producer.control_role, |s| {
+                        s.projections.contains(&role)
+                    })
         {
             return scope(format!("name {id} does not supply {role:?} here"));
         }
@@ -612,6 +609,11 @@ impl Walk<'_, '_> {
                         ..
                     }
             )
+            // CR 608.2c: a search for "up to that many".
+            || node.searches()
+            // CR 608.2c, 608.2f: "for each of those tokens".
+            || matches!(node, Node::ForEach { over: Domain::Objects { set }, .. }
+                if set.kept_id().is_some())
             || owners;
         // CR 608.2c: a repeat can also be the producer in a top-level sequence.
         let repeat = !in_control && node.repeated_flipper().is_some();

@@ -51,12 +51,13 @@ pub use mana::{immediate_mana_payment_supported, immediate_mana_program, mana_ab
 use numbers::Read;
 use queries::scan_env;
 pub use queries::{
-    amount_reads_past, bound_reads, counts_its_uses, member_amount, node_capabilities, past_reads,
-    reads_past, references_moved_object, requires_target, target_slots, target_uses, uses_links,
-    visit_verbs,
+    amount_reads_past, bound_reads, counts_its_uses, member_amount, moves_object,
+    node_capabilities, past_reads, reads_past, references_moved_object, requires_target,
+    target_slots, target_uses, uses_links, visit_verbs,
 };
 pub(crate) use queries::{
-    announced, reads_linked_cards, reads_source, source_free_condition, target_free_condition,
+    announced, reads_linked_cards, reads_recipient, reads_source, source_free_condition,
+    target_free_condition,
 };
 pub use reads::{
     CostRead, EventReads, acts_without_source, cost_reads, event_players, event_reads,
@@ -87,9 +88,9 @@ pub struct Env<'a> {
     pub targets: &'a [TargetSpec],
     /// The event of a triggered ability (CR 603.2).
     pub event: Option<&'a EventPattern>,
-    /// CR 601.2h, 602.2b, 118.8: the invocation's cost records exactly one
-    /// object, which `Ref::CostResult` reads.
-    pub single_cost_object: bool,
+    /// CR 601.2h, 602.2b, 118.8: what the invocation's cost records, which
+    /// `Past::Cost` reads.
+    pub paid: PaidObjects,
     /// CR 113.7a, 608.2h: this activation exiles its own source as a cost.
     pub exiles_source: bool,
     /// CR 601.2b/h, 602.2b: the invocation has one checked chosen
@@ -113,7 +114,7 @@ pub struct Env<'a> {
     /// with.
     pub links: Links,
     /// CR 303.4: the source face is an Aura, so its host-departure trigger
-    /// may read [`Ref::SourceSuccessor`]. So may an activated ability whose
+    /// may read [`Ref::NEXT_OF_SOURCE`]. So may an activated ability whose
     /// cost exiled its permanent (CR 400.7j).
     pub aura: bool,
 }
@@ -234,6 +235,31 @@ fn check_step(
     Ok(walk.out)
 }
 
+/// The objects a cost records as paid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaidObjects {
+    None,
+    One,
+    /// Any number of them, all by one instruction of the cost.
+    Many,
+    /// Admission of the whole definition decides it.
+    Undecided,
+}
+
+impl PaidObjects {
+    pub(crate) fn of<'c>(mut costs: impl Iterator<Item = &'c crate::kir::Things>) -> Self {
+        match (costs.next(), costs.next()) {
+            (Some(cost), None) if cost.single() => Self::One,
+            (Some(_), None) => Self::Many,
+            _ => Self::None,
+        }
+    }
+
+    fn one(self) -> bool {
+        matches!(self, Self::One | Self::Undecided)
+    }
+}
+
 /// CR 608.2d: cards taken from a hand, a graveyard, the command zone or what
 /// an earlier step moved, so not permanents.
 struct CardPool {
@@ -242,6 +268,8 @@ struct CardPool {
     hand: bool,
     /// CR 408.3: they are in the command zone.
     command: bool,
+    /// An earlier step exiled them.
+    exiled: bool,
     /// CR 110.2a: the one player who took them.
     taker: Option<PlayerExpr>,
     /// The one player whose zone they came from.
@@ -257,6 +285,8 @@ struct InspectedZone {
     player: PlayerExpr,
     /// Their hand, not their library.
     hand: bool,
+    /// CR 701.23a: every card of the zones, in no order.
+    searched: bool,
     /// The one player who sees them; `None` when every player does.
     viewer: Option<PlayerExpr>,
 }
@@ -270,7 +300,7 @@ struct Walk<'a, 'e> {
     /// Scan only: a body read a card linked to its source, or a value its
     /// source's other abilities chose or recorded ([`uses_links`]).
     reads_links: bool,
-    /// Scan only: a body read [`SetExpr::LinkedExile`] ([`reads_linked_cards`]).
+    /// Scan only: a body read [`Past::Linked`] ([`reads_linked_cards`]).
     linked_cards: bool,
     /// Scan only: a body read [`Cond::DeclaredAttackers`].
     reads_declaration: bool,
@@ -351,6 +381,9 @@ struct Walk<'a, 'e> {
     /// address (`Node::performed_once_at`), so it is admitted outside such
     /// bodies only.
     iterated: bool,
+    /// The number being walked is read once for each thing its instruction
+    /// acts on.
+    recipient: bool,
     /// Inside a repeat's body (CR 608.2c): every pass performs the same
     /// nodes, so only a fixed token recipe there has one durable address.
     repeated: bool,
@@ -485,6 +518,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             direct_sequence_member: false,
             member_steps: false,
             iterated: false,
+            recipient: false,
             repeated: false,
             random_value: false,
             value_choice: None,
@@ -501,6 +535,14 @@ impl<'a, 'e> Walk<'a, 'e> {
             event_subject,
             ..Self::new(env)
         }
+    }
+
+    /// Walks a number an instruction may read for each thing it acts on.
+    fn per_recipient<R>(&mut self, walk: impl FnOnce(&mut Self) -> R) -> R {
+        let outer = std::mem::replace(&mut self.recipient, true);
+        let result = walk(self);
+        self.recipient = outer;
+        result
     }
 
     fn program(&mut self, program: &SpellProgram) -> Result<(), KirError> {

@@ -304,7 +304,7 @@ impl Walk<'_, '_> {
             object,
             Ref::AttachedTo
                 | Ref::Past {
-                    of: Past::Kept { .. },
+                    of: Past::Step { .. },
                     ..
                 }
         )))
@@ -326,7 +326,7 @@ impl Walk<'_, '_> {
                 PlayerExpr::Is {
                     who:
                         Ref::Past {
-                            of: Past::Kept { id },
+                            of: Past::Step { id },
                             role: StepRole::Player,
                             ..
                         },
@@ -379,8 +379,8 @@ impl Walk<'_, '_> {
     /// `kir::control`, `decide`).
     pub(super) fn decision(&self, of: Past) -> Result<bool, KirError> {
         match of {
-            Past::Kept { id } => self.kept_decision(id),
-            Past::Cost => scope("a paid cost records no decision"),
+            Past::Step { id } => self.kept_decision(id),
+            _ => scope("only a step records a decision"),
         }
     }
 

@@ -189,6 +189,11 @@ impl Walker<'_> {
                 let of = controller(you);
                 self.derive(path.to_owned(), relation, of);
             }
+            // CR 608.2c: "each player who searched their library" is each
+            // one's own.
+            Relation::Their if path.ends_with("/filter/searched/zone/owner") => {
+                self.evaluated(path.to_owned());
+            }
             Relation::Their => self.player_anaphor(path, Pronoun::Personal),
             Relation::ThatPlayer => self.player_anaphor(path, Pronoun::Demonstrative),
             // The library or hand of the moved object's owner.

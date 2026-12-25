@@ -6,7 +6,7 @@ use super::BoardSubject as At;
 use super::*;
 use crate::engine::casting::designates;
 use mtg_contracts::RememberedFact;
-use mtg_contracts::kir::{ObjectDesignation, SetExpr, StaticEffect, StaticRule, Verb};
+use mtg_contracts::kir::{ObjectDesignation, Past, SetExpr, StaticEffect, StaticRule, Verb};
 use std::borrow::Cow;
 
 /// Turn numbers stay exact in every client's number type.
@@ -490,7 +490,10 @@ impl ExileMemory {
             matches!(
                 verb,
                 Verb::CopyCard {
-                    what: SetExpr::LinkedExile { .. },
+                    what: SetExpr::Past {
+                        of: Past::Linked { .. },
+                        ..
+                    },
                     ..
                 }
             )
@@ -510,11 +513,11 @@ impl ExileMemory {
         self.until_it_leaves || self.linked_ability
     }
 
-    /// Whether a linked ability exiled its cards (CR 607.2a), not an effect
-    /// that lasts until it leaves (CR 610.3). `None`: neither, or both, and a
+    /// Whether an effect that lasts until it leaves exiled its cards (CR
+    /// 610.3), not a linked ability's own exile (CR 607.2a). `None`: neither, or both, and a
     /// board can't tell which card is whose.
     pub(super) fn kind(&self) -> Option<bool> {
-        (self.until_it_leaves != self.linked_ability).then_some(self.linked_ability)
+        (self.until_it_leaves != self.linked_ability).then_some(self.until_it_leaves)
     }
 
     /// Whether the permanent could name `card`, in exile with `status`. A card

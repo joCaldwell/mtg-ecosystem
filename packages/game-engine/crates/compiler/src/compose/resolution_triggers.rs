@@ -198,14 +198,13 @@ fn takes(cx: &mut crate::rules::StepCx<'_>, taken: Vec<(u32, Source)>) -> Vec<ki
         let from = match from {
             Source::Step(index) => {
                 let id = crate::rules::card_result::keep(cx, index);
-                let of = kir::Past::Kept { id };
-                kir::TakeFrom::Past { of }
+                kir::Past::Step { id }
             }
-            Source::Event(role) => kir::TakeFrom::Event { role },
-            Source::Target(kir::TargetUse { slot, member }) => {
-                kir::TakeFrom::Target { slot, member }
-            }
-            Source::Successor => kir::TakeFrom::SourceSuccessor,
+            Source::Event(role) => kir::Past::Event { role },
+            Source::Target(kir::TargetUse { slot, member }) => kir::Past::Target { slot, member },
+            Source::Successor => kir::Past::Next {
+                of: kir::Next::Source,
+            },
         };
         kir::Take { id, from }
     };
@@ -321,7 +320,7 @@ fn created_body(
         }
         let reads = |id: u32| {
             names::nodes(&program.instructions).any(|node| {
-                kir::past_reads(node).is_none_or(|reads| reads.contains(&kir::Past::Kept { id }))
+                kir::past_reads(node).is_none_or(|reads| reads.contains(&kir::Past::Step { id }))
             })
         };
         let mut taken = vars.takes.entries();
@@ -657,7 +656,11 @@ fn performed_card(
     };
     let you = Some(PlayerExpr::you(cx.context));
     match way.members(node, of, you, cx.context, false)? {
-        kir::SetExpr::Past { filter, .. } => Ok(filter),
+        kir::SetExpr::Past {
+            of: kir::Past::Step { .. },
+            filter,
+            ..
+        } => Ok(filter),
         _ => Err(reject("producer")),
     }
 }
@@ -702,7 +705,7 @@ fn performed_step(
         })
     })?;
     let id = crate::rules::card_result::keep(cx, from);
-    Ok((kir::Past::Kept { id }, paid))
+    Ok((kir::Past::Step { id }, paid))
 }
 
 pub(super) fn sole_step(sentence: &ast::Sentence) -> Option<&ast::Effect> {

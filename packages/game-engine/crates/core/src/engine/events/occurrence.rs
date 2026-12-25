@@ -180,15 +180,14 @@ fn apply_occurrence_leaf(
         } => {
             _txn.apply_library_partition(*player, looked, top, selected, *destination, movement)?
         }
-        ProposedEvent::ShuffleLibrary { player } => _txn.apply_library_shuffle(*player, None)?,
-        ProposedEvent::ShuffleLibraryToTop { player, found } => {
-            _txn.apply_library_shuffle(*player, *found)?
+        ProposedEvent::ShuffleLibrary { player, except } => {
+            _txn.apply_library_shuffle(*player, except)?
         }
-        ProposedEvent::RevealFound {
+        ProposedEvent::RevealFromHand {
             player,
             objects,
             source,
-        } => _txn.apply_found_reveal(*player, objects, *source)?,
+        } => _txn.apply_hand_reveal(*player, objects, *source)?,
         ProposedEvent::Attach { object, target } => {
             let prior = entry_state.unwrap_or(_txn);
             let current = prior.current(*object)?;
@@ -439,7 +438,7 @@ fn apply_occurrence_leaf(
                 ..Default::default()
             }
         }
-        ProposedEvent::CounterStackObject { target, .. } => {
+        ProposedEvent::CounterStackObject { target, to, .. } => {
             if !matches!(authority, BatchAuthority::CounterStackObject) {
                 return Err("counter requires authenticated resolution".into());
             }
@@ -467,24 +466,17 @@ fn apply_occurrence_leaf(
             }
             let spell = entry.kind.is_spell();
             let source = entry.source;
-            let movement = if spell {
+            let (movement, library) = if spell {
                 let source = entry.source_id()?;
-                let owner = _txn
-                    .state
-                    .rules
-                    .cards
-                    .get(&source.card)
-                    .ok_or("missing countered spell physical card")?
-                    .owner;
-                let destination = Zone::Graveyard { owner };
+                let to = to
+                    .as_ref()
+                    .unwrap_or(&mtg_contracts::kir::Destination::OwnerGraveyard);
                 let EventFacts {
                     movement: Some(movement),
+                    library,
                     ..
                 } = _txn.apply_occurrence_leaf(
-                    &ProposedEvent::Move {
-                        object: source,
-                        destination,
-                    },
+                    &_txn.moving_event(source, to)?,
                     before,
                     authority,
                     movement,
@@ -492,15 +484,16 @@ fn apply_occurrence_leaf(
                 else {
                     return Err("missing countered spell movement".into());
                 };
-                Some(movement)
+                (Some(movement), library)
             } else {
-                None
+                (None, None)
             };
             // CR 608.2m: if the counter names the resolving spell,
             // its instruction still owns the detached invocation.
             _txn.unstack(index)?;
             EventFacts {
                 movement,
+                library,
                 stack: Some(StackChange {
                     target: *target,
                     source,

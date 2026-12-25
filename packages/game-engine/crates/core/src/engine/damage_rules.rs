@@ -328,13 +328,16 @@ fn damage_event_matches(
         Some(scope) => Ok(permanent(Some(scope))? || reader.source_in(txn, scope, d)?),
     }
 }
-/// CR 615.12: whether a static or resolved rule says this damage can't be
-/// prevented. Both forms are read here and nowhere else.
+/// CR 615.12: whether what deals this damage, or a static or resolved rule,
+/// says it can't be prevented. All forms are read here and nowhere else.
 fn damage_unpreventable(
     txn: &RulesTxn,
     kind: DamageKind,
     d: &PreparedDamage,
 ) -> Result<bool, String> {
+    if d.unpreventable {
+        return Ok(true);
+    }
     for LiveRule { holder, rule, .. } in txn.live_damage_rules()? {
         if let StaticRule::DamageCantBePrevented { event } = rule
             && damage_event_matches(txn, event, Reader::Static(holder), kind, d)?

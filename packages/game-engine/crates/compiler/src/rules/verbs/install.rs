@@ -91,8 +91,6 @@ pub(super) fn untap_skip(
         SetExpr::One {
             object: Ref::Source,
         }
-    } else if let Some(set) = referent::target_group(cx, &e.what)? {
-        set
     } else if let Some(set) = named::live(cx, &e.what)? {
         set
     } else {

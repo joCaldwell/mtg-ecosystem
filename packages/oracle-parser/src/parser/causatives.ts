@@ -8,14 +8,9 @@ import { performedBy } from "./player-actors.ts";
 
 type Damage = Extract<Effect, { effect: "damage" }>;
 
-/** The deciding player's own pronoun as a damage recipient ("deal 4 damage
- * to them") is that player; the object grammar alone reads "them" as
- * objects. Only a single decider gives the pronoun this antecedent. */
-function recipientIsDecider(damage: Damage): Damage | null {
-  if (damage.to.to === "them")
-    return { ...damage, to: { to: "player", ref: { player: "they" } } };
-  return damage;
-}
+/** "deal 4 damage to them": the deciding player's own pronoun. Only a
+ * single decider gives it this antecedent. */
+const toThem = (damage: Damage): boolean => damage.to.to === "player" && damage.to.ref.player === "they";
 
 /** A token created without a stated creator is created by you (the
  * create-token node omits `who` then), so "have you create …" is yours; so
@@ -39,10 +34,9 @@ export function parseOtherPlayerCausative(
     const effects = step(c);
     if (!effects) return null;
     if (actor) return effects.every(effect => actsFor(effect, actor)) ? effects : c.fail("instruction performed by the player named after 'have'");
-    const damage = effects.map(effect => effect.effect === "damage" ? recipientIsDecider(effect) : null);
-    if (damage.some(effect => effect === null)) return c.fail("player or damage source after 'have'");
-    if (["each-player", "each-opponent", "group"].includes(decider.player) &&
-        damage.some((effect, index) => effect !== effects[index])) return c.fail("single antecedent for 'them'");
-    return damage as Effect[];
+    const damage = effects.filter(effect => effect.effect === "damage");
+    if (damage.length !== effects.length) return c.fail("player or damage source after 'have'");
+    if (["each-player", "each-opponent", "group"].includes(decider.player) && damage.some(toThem)) return c.fail("single antecedent for 'them'");
+    return damage;
   });
 }

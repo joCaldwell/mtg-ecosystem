@@ -765,7 +765,7 @@ fn revalidate_actions_departure(txn: &mut RulesTxn) -> Result<(), String> {
         txn.rules_mut().pending = None;
     }
     txn.revalidate_transfer_departure()?;
-    txn.revalidate_search_departure()
+    Ok(())
 }
 /// The activated abilities on the stack, checked from the work that owns it.
 fn validate_activated_entries(txn: &RulesTxn) -> Result<(), String> {

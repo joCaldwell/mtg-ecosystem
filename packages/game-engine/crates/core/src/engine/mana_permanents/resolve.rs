@@ -286,6 +286,7 @@ pub(super) fn mana_step_damage(
         original_amount: amount.clone(),
         amount,
         applied: vec![],
+        unpreventable: false,
     })
 }
 

@@ -4,6 +4,7 @@
 //! of the card and the ability's position on it.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use mtg_contracts::kir::Past;
 use mtg_contracts::{FaceLayout, kir::SetExpr};
 use mtg_view::BorrowedPosition;
 
@@ -17,7 +18,12 @@ pub(super) fn abilities_of<'a>(
     change: u32,
     of: &SetExpr,
 ) -> Result<Vec<(GrantKey, GrantedRef<'a>)>, String> {
-    let SetExpr::LinkedExile { filter } = of else {
+    let SetExpr::Past {
+        of: Past::Linked { .. },
+        filter,
+        ..
+    } = of
+    else {
         return Err("unsupported source of borrowed abilities".into());
     };
     let grantor = key.source.object()?;

@@ -637,7 +637,6 @@ pub(crate) mod resume_reader {
                 for reveal in [
                     serde_json::json!({"events": [{"kind": "revealed", "cards": [card]}]}),
                     serde_json::json!({"view": {"known_searched_hand": [[1, card]]}}),
-                    serde_json::json!({"view": {"revealed_library_cards": [[1, card]]}}),
                 ] {
                     let reveal = printed.attach(reveal.to_string()).unwrap();
                     let reveal: serde_json::Value = serde_json::from_str(&reveal).unwrap();

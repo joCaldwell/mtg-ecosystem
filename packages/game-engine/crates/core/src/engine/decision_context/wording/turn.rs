@@ -20,7 +20,7 @@ fn discard_reward(txn: &RulesTxn, task: &kir::Task) -> Option<String> {
             Cond::Exists {
                 set:
                     SetExpr::Past {
-                        of: Past::Kept { id },
+                        of: Past::Step { id },
                         reached: None,
                         filter,
                     },

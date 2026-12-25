@@ -2,16 +2,16 @@
 
 use super::{choices, offers};
 use crate::engine::{RulesTxn, kir};
-use mtg_contracts::kir::{Amount, InspectSource, Node, SetExpr, Verb};
+use mtg_contracts::kir::{Amount, InspectSource, Node, Past, SetExpr, Verb};
 
 /// The next move of exactly the same revealed incarnations still applies
 /// if they never left. Otherwise only an undisturbed single top card has
 /// an unambiguous resting place. Never read the cards or a sibling branch.
 pub(super) fn unmoved(txn: &RulesTxn, task: &kir::Task, what: &SetExpr) -> Option<&'static str> {
-    let SetExpr::Revealed {
-        var,
+    let SetExpr::Past {
+        of: Past::Shown { var },
         filter,
-        except: None,
+        ..
     } = what
     else {
         return None;

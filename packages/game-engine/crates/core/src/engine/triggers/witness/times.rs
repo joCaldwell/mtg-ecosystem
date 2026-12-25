@@ -148,7 +148,13 @@ fn causes(
         None
     };
     let one = EventSeen {
-        observers: seen.observers,
+        // CR 603.6a: one move can both leave a graveyard and enter.
+        observers: if witness.enters() {
+            seen.after
+        } else {
+            seen.observers
+        },
+        after: seen.after,
         witness,
         look_back: seen.look_back,
         enters: witness.enters(),

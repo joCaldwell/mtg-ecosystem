@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 
 use mtg_contracts::kir::{
-    self, AbsentReason, Destination, EntryFace, Ref, Resolved, SetExpr, Verb, ZoneExpr,
+    self, AbsentReason, Destination, EntryFace, Past, Ref, Resolved, SetExpr, Verb, ZoneExpr,
 };
 
 use super::super::{Stage, Task};
@@ -106,11 +106,17 @@ fn move_members(
         }
         return Ok(Resolved::Present(members));
     }
-    if matches!(what, SetExpr::Past { .. }) {
+    if matches!(
+        what,
+        SetExpr::Past {
+            of: Past::Step { .. },
+            ..
+        }
+    ) {
         return txn.evaluated_objects(task, what);
     }
     // CR 607.2a: the linked cards, read by the source incarnation.
-    if matches!(what, SetExpr::Revealed { .. } | SetExpr::LinkedExile { .. }) {
+    if what.shown_cards().is_some() || what.reads_links() || what.event_cards() {
         return txn.evaluated_objects(task, what);
     }
     if let Some(member) = manifest_member(txn, task, what)? {
@@ -447,6 +453,7 @@ fn commit_battlefield_moves(
         tapped: *tapped,
         attacking: txn.evaluated_entry_attack(task, attacking.as_ref())?,
         counters: &counters,
+        counted: to.counted_entrants(),
         changed: !changes.is_empty(),
         ..entry_terms(txn, task, to, player)?
     };
@@ -476,10 +483,7 @@ fn commit_zone_moves(
     let mut occurrences = Vec::with_capacity(live.len());
     for object in live {
         occurrences.push(match library_depth(to) {
-            Some(depth) => ProposedEvent::PutInOwnerLibrary {
-                object: *object,
-                depth,
-            },
+            Some(_) => txn.moving_event(*object, to)?,
             None => ProposedEvent::Move {
                 object: *object,
                 destination: intended[object],
@@ -523,7 +527,10 @@ fn commit_zone_moves(
         let mut children: Vec<_> = group.into_iter().collect();
         if let Resolved::Present(owners) = txn.evaluated_players(task, whose)? {
             children.extend(owners.into_iter().map(|player| EventGroup::Occurrence {
-                proposed: ProposedEvent::ShuffleLibrary { player },
+                proposed: ProposedEvent::ShuffleLibrary {
+                    player,
+                    except: vec![],
+                },
             }));
         }
         group = match children.len() {
@@ -597,7 +604,7 @@ fn record_move_outcomes(
                     source,
                     successor,
                     Some(actual.id.occurrence.clone()),
-                    matches!(to, Destination::ExileLinkedToSource { .. }),
+                    *to == Destination::ExileUntilSourceLeaves,
                 );
             }
         }
@@ -647,7 +654,9 @@ fn movers(
             Some(_) => library_orderer(txn, task, to, owner)?,
             None => None,
         };
-        movers.extend((orderer.or_else(|| task.sole_looker(object))).map(|seat| (object, seat)));
+        movers.extend(
+            (orderer.or_else(|| task.sole_looker(object, owner))).map(|seat| (object, seat)),
+        );
     }
     Ok(movers)
 }
@@ -755,10 +764,9 @@ fn commit_moves(
         } => live
             .iter()
             .map(|object| {
-                (
-                    *object,
-                    task.inspection_lookers(rules_txn.seating(), *object),
-                )
+                let owner = rules_txn.state.rules.cards[&object.card].owner;
+                let seating = rules_txn.seating();
+                (*object, task.inspection_lookers(seating, *object, owner))
             })
             .collect(),
         _ => BTreeMap::new(),
@@ -827,6 +835,20 @@ fn commit_moves(
         }
         for (owner, top) in tops {
             rules_txn.remember_library_order(owner, &top)?;
+        }
+    }
+    // CR 701.23a, 701.24b: one found card put on top is known there to those
+    // who were shown it.
+    if library_depth(&to) == Some(1)
+        && let [found] = objects
+        && task.searches_for(*found)
+        && let Some(now) = rules_txn.object_id(found.card)
+        && let Some(Zone::Library { owner }) = rules_txn.zone(now)
+    {
+        if task.publicly_reveals(*found) {
+            rules_txn.remember_revealed_library_top(now);
+        } else if let Some(looker) = task.sole_looker(*found, owner) {
+            rules_txn.remember_looked_library_cards(looker, &[now]);
         }
     }
     // CR 400.7, 405.1: retire the exact spell once its movement has

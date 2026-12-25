@@ -170,7 +170,9 @@ pub enum StepRole {
     Amount,
 }
 
-/// Something that happened before the words that read it.
+/// What an earlier step, event, target or ability left, by its one address
+/// ([`Ref::Past`], [`SetExpr::Past`], [`Take::from`]).
+#[mtg_de::via_value(crate)]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -178,19 +180,55 @@ pub enum StepRole {
 pub enum Past {
     /// CR 608.2c: the step this resolution performed under this name
     /// ([`Node::Keep`]).
-    Kept { id: u32 },
+    Step { id: u32 },
     /// CR 601.2h, 602.2b, 608.2h: the payment of the invocation's cost: the
     /// one object it moved (sacrificed, discarded, exiled or returned) or
     /// otherwise paid with, its payer, or the number paid.
     #[serde(deserialize_with = "no_operands")]
     Cost,
+    /// CR 701.20a, 701.20e: the cards an enclosing [`Node::Inspect`] shows
+    /// under `var`, each while it stays where it was shown, or a choice from
+    /// them.
+    Shown { var: u32 },
+    /// CR 400.7, 607.2a, 607.3: the cards the abilities linked to the reader
+    /// under `link` exiled with its source's present incarnation, each while
+    /// it stays there.
+    Linked { link: u32 },
+    /// CR 603.2c, 608.2c: what the event did this to. A set: every member,
+    /// while it is the same object ([`Ref::EventObject`] is one alone).
+    Event { role: EventObjectRole },
+    /// CR 115.1, 603.7c: the creator's announced target, in a [`Take`] only
+    /// ([`Ref::Target`] elsewhere).
+    Target {
+        slot: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        member: Option<u32>,
+    },
+    /// CR 400.7: the object something became.
+    Next { of: Next },
+}
+
+/// CR 400.7: whose next object.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Next {
+    /// CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its
+    /// owner's graveyard when its host left, read by the Aura's
+    /// host-departure trigger. CR 400.7j, 702.167a: also the card in exile
+    /// a permanent became as the cost of the ability that reads it.
+    Source,
+    /// CR 400.7a, 608.3a: the object this resolving spell becomes, in a
+    /// [`Take`] only.
+    Resolving,
 }
 
 impl Past {
     pub fn kept_id(self) -> Option<u32> {
         match self {
-            Self::Kept { id } => Some(id),
-            Self::Cost => None,
+            Self::Step { id } => Some(id),
+            _ => None,
         }
     }
 }
@@ -241,12 +279,6 @@ pub enum Ref {
     /// CR 303.4m: the player the source enchants at the event or static read.
     #[serde(deserialize_with = "no_operands")]
     AttachedPlayer,
-    /// CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its
-    /// owner's graveyard when its host left, read by the Aura's
-    /// host-departure trigger. CR 400.7j, 702.167a: also the card in exile
-    /// a permanent became as the cost of the ability that reads it.
-    #[serde(deserialize_with = "no_operands")]
-    SourceSuccessor,
     EventObject {
         role: EventObjectRole,
     },
@@ -315,6 +347,10 @@ pub enum Ref {
     /// creature that player controls").
     #[serde(deserialize_with = "no_operands")]
     PickPlayer,
+    /// Inside a description, the thing it describes, read for a comparison
+    /// with itself ("with toughness greater than its power").
+    #[serde(deserialize_with = "no_operands")]
+    Described,
 }
 
 #[mtg_de::via_value(crate)]
@@ -376,10 +412,17 @@ impl TargetUse {
 }
 
 impl Ref {
+    /// CR 400.7: the card the source became.
+    pub const NEXT_OF_SOURCE: Self = Self::Past {
+        of: Past::Next { of: Next::Source },
+        role: StepRole::Objects,
+        side: None,
+    };
+
     /// The players or the number the step named `id` settled.
     pub fn kept(id: u32, role: StepRole) -> Self {
         Self::Past {
-            of: Past::Kept { id },
+            of: Past::Step { id },
             role,
             side: None,
         }
@@ -421,30 +464,56 @@ impl PlayerExpr {
         }
     }
 
+    /// CR 115.4, 608.2h: "that player or that planeswalker's controller": the
+    /// target `slot` if it is a player, else its controller.
+    pub fn target_or_controller(slot: u32) -> Self {
+        let object = Ref::target(slot);
+        Self::Union {
+            members: vec![Self::Is { who: object }, Self::ControllerOf { object }],
+        }
+    }
+
+    /// The slot of a [`Self::target_or_controller`]: one player.
+    pub fn target_or_controller_slot(&self) -> Option<u32> {
+        let Self::Union { members } = self else {
+            return None;
+        };
+        match members.as_slice() {
+            [
+                Self::Is {
+                    who: who @ Ref::Target { slot, .. },
+                },
+                Self::ControllerOf { object },
+            ] if who == object && *who == Ref::target(*slot) => Some(*slot),
+            _ => None,
+        }
+    }
+
     /// Whether this expression can denote more than one player (CR 608.2h).
     pub fn is_group(&self) -> bool {
         match self {
             Self::EachPlayer | Self::OpponentsOf { .. } => true,
+            one if one.target_or_controller_slot().is_some() => false,
             Self::Union { members } => members.len() > 1 || members.iter().any(Self::is_group),
             Self::Where { players, .. } => players.is_group(),
             Self::Is {
                 who:
                     Ref::Past {
-                        of: Past::Kept { .. },
+                        of: Past::Step { .. },
                         ..
                     },
             } => true,
             Self::ControllerOf {
                 object:
                     Ref::Past {
-                        of: Past::Kept { .. },
+                        of: Past::Step { .. },
                         ..
                     },
             }
             | Self::OwnerOf {
                 object:
                     Ref::Past {
-                        of: Past::Kept { .. },
+                        of: Past::Step { .. },
                         ..
                     },
             } => true,
@@ -457,6 +526,7 @@ impl PlayerExpr {
     pub fn names_one(&self) -> bool {
         match self {
             Self::EachPlayer | Self::OpponentsOf { .. } => false,
+            one if one.target_or_controller_slot().is_some() => true,
             Self::Where { players, .. } => players.names_one(),
             Self::Union { members } => {
                 matches!(members.as_slice(), [player] if player.names_one())

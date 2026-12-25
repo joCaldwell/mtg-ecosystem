@@ -204,7 +204,13 @@ fn identical_copies_stay_interchangeable_after_a_public_copy_is_concealed() {
             g.commit(mv(g.obj(id), lib(0)), BatchCause::Fixture)
                 .unwrap();
         }
-        fix(g, ProposedEvent::ShuffleLibrary { player: p(0) });
+        fix(
+            g,
+            ProposedEvent::ShuffleLibrary {
+                player: p(0),
+                except: vec![],
+            },
+        );
     };
     conceal(&mut left, &[0]);
     assert!(left.resolve_handle(p(1), &old_h).is_err());

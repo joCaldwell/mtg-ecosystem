@@ -10,7 +10,7 @@
 // (no condition, a quantified player, a history or result test) blocks
 // "the difference", so it fails instead of reaching an outer condition.
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-import type { Amount, Condition, PlayerRef, ZoneRef } from "../ast.ts";
+import type { Amount, Condition, Effect, PlayerRef, ZoneRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { isPluralPlayerRef } from "./refs.ts";
 
@@ -21,9 +21,19 @@ const scopes: (Difference | null)[] = [];
 /** Parse `body` with "the difference" defined by `condition` (null: none).
  * `inherit` keeps the enclosing definition when there is no condition. */
 export function withConditionDifference<T>(condition: Condition | undefined, body: () => T, inherit = false): T {
-  if (!condition && inherit) return body();
-  scopes.push(condition ? differenceOf(condition) : null);
+  scopes.push(condition ? differenceOf(condition) : inherit ? scopes.at(-1) ?? null : null);
   try { return body(); } finally { scopes.pop(); }
+}
+
+/** "Choose an opponent who controls more lands than you. … equal to the
+ * difference": the player chosen by that comparison supplies it to the
+ * sentences after (CR 608.2c). */
+export function defineChosenDifference(step: Effect): void {
+  if (step.effect !== "choose-object" || !("player" in step.what) || step.what.player !== "filtered" || !scopes.length) return;
+  const controls = step.what.filter.controls;
+  if (!controls || !("comparison" in controls) || controls.comparison?.op !== "gt" || Object.keys(step.what.filter).length !== 1) return;
+  const theirs: Amount = { amount: "count", of: { ...controls.filter, control: "that-player" } };
+  scopes[scopes.length - 1] = { amount: "minus", a: theirs, b: controls.comparison.value };
 }
 
 /** "the difference" inside an instruction governed by a comparison. */
