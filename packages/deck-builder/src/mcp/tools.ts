@@ -24,7 +24,8 @@ import { compareDecks, forkDeck } from "../deck/fork.ts";
 import { compareDeckSources, recordOwnership } from "../deck/sourcing.ts";
 import { exportDeck, fillFromList } from "../deck/interop.ts";
 import { cardHistories, listLog, markReviewed, unreviewedCount } from "../deck/log.ts";
-import { type Change, applyChanges } from "../deck/membership.ts";
+import { type Change, applyChanges, setDeckFormat } from "../deck/membership.ts";
+import { DEFAULT_FORMAT, FORMAT_IDS, formatOf, legalitySql, sizeText, type Legality } from "../formats.ts";
 import { createProposal, getProposal, listProposals, amendProposal, withdrawProposal } from "../deck/proposals.ts";
 import {
   createDeck,
@@ -209,10 +210,15 @@ function contextFor(
   const ids = cards.map((c) => c.oracle_id);
   const memories = memoriesForCards(db, actor, ids, deck);
   const decisions = deck === undefined ? new Map() : cardHistories(db, actor, deck, ids);
+  const format = deck === undefined ? DEFAULT_FORMAT : formatOf(requireDeck(db, actor, deck).format);
+  const status = new Map((db.prepare(`SELECT oracle_id, ${legalitySql(format)} AS legality FROM cards WHERE oracle_id IN (SELECT value FROM json_each(?))`)
+    .all(JSON.stringify(ids)) as { oracle_id: string; legality: Legality | null }[]).map((row) => [row.oracle_id, row.legality]));
   const mine = includeMyDecks ? myDecksFor(db, actor, ids, deck) : new Map<string, string[]>();
   return (card: CardRow) => {
     const row = deck === undefined ? undefined : findDeckCard(db, actor, deck, card.oracle_id);
+    const legality = status.get(card.oracle_id);
     return {
+      legality: legality === "legal" ? undefined : legality ? `${legality.replace("_", " ")} in ${format.name}` : `${format.name} card data isn't loaded yet`,
       memories: memories.get(card.oracle_id),
       decisions: decisions.get(card.oracle_id),
       myDecks: mine.get(card.oracle_id),
@@ -440,9 +446,9 @@ export const TOOLS: ToolDef[] = [
       't:creature (type), o:"draw a card" (oracle text), fo: (text including reminder text), ' +
       "mv<=2 or cmc>=5, c:rg (colours, at least these), id<=wub (colour identity within), " +
       "pow>=4, tou<3, loy=3, usd<=2 or eur<=2 (cheapest playable printing in that currency, at your chosen store or lowest), is:commander, " +
-      "f:commander, banned:commander. Combine with spaces (AND), " +
-      "'or', '-' or 'not', and parentheses. With a deck named, results are limited to that deck's colour " +
-      "identity, marked if already in it, and carry the owner's prior decisions on each card in that deck; " +
+      `f:pioneer (legal there), banned:modern, restricted:vintage (formats: ${FORMAT_IDS.join(", ")}). Combine with spaces (AND), ` +
+      "'or', '-' or 'not', and parentheses. With a deck named, results are limited to its colour " +
+      "identity if its format has commanders, say when a card is not legal in its format, are marked if already in it, and carry the owner's prior decisions on each card in that deck; " +
       "slot:ramp, slot:none and tag:name then filter to that deck's own cards. Memories linked to a card " +
       "are always attached. Results come back alphabetically, 20 at a time: make several narrow searches " +
       "rather than one broad one.",
@@ -478,7 +484,7 @@ export const TOOLS: ToolDef[] = [
         if (e instanceof SearchError)
           throw new ServiceError(
             `That search could not be read: ${e.message}. Supported keys: t, o, fo, mv/cmc, c, id, pow, tou, loy, usd, eur, ` +
-              `is:commander, f:commander, banned:commander, and with a deck: slot:, tag:. Quote phrases: o:"draw a card".`,
+              `is:commander, f:, banned: or restricted: with a format (${FORMAT_IDS.join(", ")}), and with a deck: slot:, tag:. Quote phrases: o:"draw a card".`,
           );
         throw e;
       }
@@ -658,11 +664,12 @@ export const TOOLS: ToolDef[] = [
     title: "Create a Theorycrafted deck",
     readOnly: false,
     description:
-      "Create a Theorycrafted deck, whose cards you can edit directly with edit_cards. Optionally set " +
-      "commanders or paste a whole list. A supplied thesis becomes a proposed brief edit for the owner’s approval. " +
+      "Create a Theorycrafted deck, whose cards you can edit directly with edit_cards. Name its format: ask the owner " +
+      "rather than guess from a list. Optionally set commanders (in a format that has them) or paste a whole list. A supplied thesis becomes a proposed brief edit for the owner’s approval. " +
       "Only the owner changes lifecycle. If any card name does not resolve, nothing is created.",
     input: {
       name: z.string().describe("A name not already used by one of your decks."),
+      format: z.enum(FORMAT_IDS).describe("What the deck is built for; it sets size, copies, commanders and legality."),
       commanders: z.array(cardRef).max(2).optional().describe("One commander, or two that may be paired."),
       list: z
         .string()
@@ -678,7 +685,7 @@ export const TOOLS: ToolDef[] = [
       let thesisProposal: number | null = null;
       const id = withTransaction(db, () => {
         if (process.env.DECKBUILDER_MODE === "hosted") spendAction(db, actor, "deck"); // §19.5, as over HTTP
-        const deck = createDeck(db, actor, a.name);
+        const deck = createDeck(db, actor, a.name, { format: a.format });
         if (a.list?.trim()) fillFromList(db, actor, deck, a.list);
         const changes: Change[] = commanders.map((c) => {
           const row = findDeckCard(db, actor, deck, c.oracle_id);
@@ -734,7 +741,7 @@ export const TOOLS: ToolDef[] = [
     title: "Edit Theorycrafted cards",
     readOnly: false,
     description:
-      "Change a Theorycrafted deck’s cards directly: add and remove cards or set commanders. " +
+      "Change a Theorycrafted deck’s cards directly: add and remove cards, set commanders or change the format. " +
       "Everything in one call lands together as one logged change, or none of it does. On a Paper deck " +
       "use propose_changes; Archived is read-only. Brief changes always use propose_brief_edit. " +
       "Returns the new counts and check results.",
@@ -772,12 +779,15 @@ export const TOOLS: ToolDef[] = [
           "Replace the command zone with exactly these cards (added if not in the deck). A former " +
             "commander stays in the deck as an ordinary card unless you also remove it.",
         ),
+      format: z.enum(FORMAT_IDS).optional().describe(
+        "Rebuild the deck for this format. Every card stays; without commanders there, they become ordinary cards. The checks name what is not legal."),
       printings: z.array(z.strictObject({ card: cardRef, copies: allocations })).optional(),
       note: z.string().optional().describe("One line for the log saying what this edit was."),
     },
     run: ({ db, actor }, a) => {
       const deck = deckId(db, actor, a.deck, true);
       requireDirectCardEdit(db, actor, deck);
+      if (a.format !== undefined) setDeckFormat(db, actor, deck, a.format);
       const adds = (a.add ?? []) as Array<{ card: string; quantity?: number; slot?: string; secondary_slots?: string[] }>;
       const removes = (a.remove ?? []) as Array<{ card: string; quantity?: number; to_maybe?: boolean }>;
       const addCards = resolveCards(db, adds.map((x) => x.card));
@@ -829,9 +839,10 @@ export const TOOLS: ToolDef[] = [
         adds.length ? `added ${adds.length}` : null,
         removes.length ? `removed ${removes.length}` : null,
         commanders ? "set commanders" : null,
+        a.format ? `format ${formatOf(a.format).name}` : null,
         a.printings?.length ? "set printings" : null,
       ].filter(Boolean);
-      if (!did.length) throw new ServiceError("Nothing to do: give cards to add or remove, commanders, or printings");
+      if (!did.length) throw new ServiceError("Nothing to do: give cards to add or remove, commanders, a format, or printings");
 
       return done(`Done (${did.join(", ")}).\n${afterWrite(db, actor, deck)}`, { log_id: logId });
     },
@@ -914,7 +925,7 @@ export const TOOLS: ToolDef[] = [
     readOnly: false,
     description:
       "Put cards on a deck's maybe list, or take them off it, on Paper or Theorycrafted decks; needs no decision. The maybe list " +
-      "is outside the 100: use it to park candidates worth considering, each with a note saying why. " +
+      "is outside the deck: use it to park candidates worth considering, each with a note saying why. " +
       "Moving a card from the deck itself to the maybe list is a cut and goes through edit_cards or " +
       "propose_changes.",
     input: {
@@ -1117,7 +1128,7 @@ export const TOOLS: ToolDef[] = [
 
 
       const view = getDeck(db, actor, deck);
-      const c = view.computed;
+      const c = view.computed, size = sizeText(formatOf(view.deck.format));
       const ids = cards.map((x) => x.oracle_id);
       const decisions = cardHistories(db, actor, deck, ids);
       const memories = memoriesForCards(db, actor, ids, deck);
@@ -1133,8 +1144,8 @@ export const TOOLS: ToolDef[] = [
       return done(
         [
           `Proposal #${id} is waiting for the owner's decision in the app (${proposal.items.length} item(s)).`,
-          `The deck is ${c.card_count}/100. Awaiting decision across all proposals: +${c.pending.adds} / −${c.pending.cuts}; ` +
-            `if all were accepted it would be ${c.pending.projected_count}/100.`,
+          `The deck is ${c.card_count}/${size}. Awaiting decision across all proposals: +${c.pending.adds} / −${c.pending.cuts}; ` +
+            `if all were accepted it would be ${c.pending.projected_count}/${size}.`,
           context.length
             ? `What the app already knows about these cards. If your reasons did not account for it, tell the owner now:\n${context.join("\n")}`
             : null,

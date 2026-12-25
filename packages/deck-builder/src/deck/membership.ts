@@ -15,6 +15,7 @@ import { ServiceError } from "../errors.ts";
 import { withTransaction } from "../db.ts";
 import { type Actor, PermissionError, requireUi } from "../actor.ts";
 import { requireCardById } from "../cards.ts";
+import { formatOf } from "../formats.ts";
 import { type LogCardInput, type LogKind, getLogEntry, summaryCards, writeLog } from "./log.ts";
 import {
   type DeckCardRow,
@@ -22,7 +23,9 @@ import {
   findDeckCard,
   recomputeIdentity,
   requireEditableDeck,
+  requireDeck,
   requireDirectCardEdit,
+  requireFormat,
   organizeCard,
   shortlistCard,
   unshortlistCard,
@@ -110,10 +113,12 @@ function liveSlots(db: Database, actor: Actor, deckId: number, before: Pick<Mayb
 }
 
 function assertRoleCapacity(db: Database, actor: Actor, deckId: number, role: "commander" | "companion") {
+  const format = formatOf(requireDeck(db, actor, deckId).format);
+  if (!format.commanders) throw new ServiceError(`A ${format.name} deck has no ${role}.`);
   const { n } = db
     .prepare("SELECT COUNT(*) n FROM deck_cards WHERE deck_id = ? AND role = ? AND maybe = 0")
     .get(deckId, role) as { n: number };
-  const cap = role === "commander" ? 2 : 1;
+  const cap = role === "commander" ? format.commanders.max : 1;
   if (n >= cap)
     throw new ServiceError(
       role === "commander"
@@ -350,6 +355,23 @@ export function applyChanges(
     });
 
   }, result => result === null ? null : ({ deckId, summary: entry.summary ?? "Changed deck cards" }));
+}
+
+/** Puts a deck in another format: one act and one revision. Every card stays;
+ * where there are no commanders, cards in those roles become ordinary ones. */
+export function setDeckFormat(db: Database, actor: Actor, deckId: number, id: string): void {
+  const deck = requireDirectCardEdit(db, actor, deckId);
+  const format = requireFormat(id);
+  if (deck.format === format.id) return;
+  const summary = `Changed the format from ${formatOf(deck.format).name} to ${format.name}`;
+  withActivity(db, actor, "setDeckFormat", () => withTransaction(db, () => {
+    const led = format.commanders ? [] : db.prepare("SELECT oracle_id FROM deck_cards WHERE deck_id = ? AND maybe = 0 AND role <> 'card'")
+      .all(deckId) as { oracle_id: string }[];
+    db.prepare("UPDATE decks SET format = ? WHERE id = ?").run(format.id, deckId);
+    if (led.length) return applyChanges(db, actor, deckId, led.map(c => ({ action: "role", oracle_id: c.oracle_id, role: "card" })), { kind: "edit", summary });
+    db.prepare("UPDATE decks SET revision = revision + 1 WHERE id = ?").run(deckId);
+    return writeLog(db, actor, { deck_id: deckId, kind: "edit", summary });
+  }), () => ({ deckId, summary }));
 }
 
 function summarize(cards: LogCardInput[]): string {

@@ -4071,26 +4071,34 @@
       ]
     },
     "CardGapCode": {
-      "enum": [
-        "invalid_oracle_id",
-        "invalid_quantity",
-        "duplicate_oracle_id",
-        "archive_missing",
-        "archive_excluded",
-        "unparsed",
-        "compiler_unsupported",
-        "compiler_invalid",
-        "not_commander_legal",
-        "banned",
-        "finite_pool_exclusion",
-        "unsupported_commander_type",
-        "singleton_name",
-        "unsupported_repeat_quantity",
-        "color_identity",
-        "basic_land_color",
-        "copy_capacity_unreviewed"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "invalid_oracle_id",
+            "invalid_quantity",
+            "duplicate_oracle_id",
+            "archive_missing",
+            "archive_excluded",
+            "unparsed",
+            "compiler_unsupported",
+            "compiler_invalid",
+            "not_legal",
+            "banned",
+            "finite_pool_exclusion",
+            "unsupported_commander_type",
+            "too_many_copies",
+            "color_identity",
+            "basic_land_color",
+            "copy_capacity_unreviewed"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "restricted",
+          "description": "More than one copy of a restricted card (CR 100.2a).",
+          "type": "string"
+        }
+      ]
     },
     "CardGapIssue": {
       "additionalProperties": false,

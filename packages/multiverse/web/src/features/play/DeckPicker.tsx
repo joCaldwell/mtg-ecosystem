@@ -1,3 +1,4 @@
+import { DEFAULT_FORMAT, wrongSize } from "@mtg-ecosystem/deck-builder/formats";
 import { useMemo, useState } from "react";
 import type { BlockedDeck, DeckSummary, PreconSummary } from "../../api/client.ts";
 import type { Query } from "../../api/useQuery.ts";
@@ -11,12 +12,12 @@ import { Button, Dialog, ErrorLine, Icon, Loading, Segmented, Select, TextField 
 import { WinLoss } from "./WinLoss.tsx";
 import styles from "./DeckPicker.module.css";
 
-function whyBlocked({ reason, count }: Pick<BlockedDeck, "reason" | "count">): string {
+function whyBlocked({ reason, count }: Pick<BlockedDeck, "reason" | "count">, format: string): string {
   switch (reason) {
     case "commanders": return count ? `${count} commanders` : "No commander";
     case "copies": return `${count} copies of a commander`;
     case "companion": return "Companion not playable yet";
-    case "size": return count < 100 ? `${count} of 100 cards` : `${count - 100} over 100 cards`;
+    case "size": return `${wrongSize(format, count)} cards`;
     case "cards": return `${count} card${count === 1 ? "" : "s"} not playable yet`;
   }
 }
@@ -37,7 +38,8 @@ export function DeckPicker({ index, decks, current, precons, blocked, records, e
   const mine = source === "mine";
   const pool = precons.data?.precons;
   const played = useMemo(() => new Map(records.map(record => [record.deckId, record])), [records]);
-  const reasons = useMemo(() => blocked && new Map(blocked.map(deck => [deck.deck_id, whyBlocked(deck)])), [blocked]);
+  const formats = useMemo(() => new Map(decks.map(deck => [deck.id, deck.format])), [decks]);
+  const reasons = useMemo(() => blocked && new Map(blocked.map(deck => [deck.deck_id, whyBlocked(deck, formats.get(deck.deck_id) ?? DEFAULT_FORMAT.id)])), [blocked, formats]);
   const recent = useMemo(() => [...decks].sort((a, b) => (played.get(b.id)?.last ?? 0) - (played.get(a.id)?.last ?? 0)), [decks, played]);
   const why = (deck: DeckSummary | PreconSummary) => "revision" in deck
     ? reasons && (deck.card_count ? reasons.get(deck.id) : "No cards")

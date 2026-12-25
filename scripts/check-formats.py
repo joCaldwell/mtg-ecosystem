@@ -16,7 +16,8 @@ FIXED = re.compile(
     r"""|\bformat(?:\.id|\.as_str\(\))?\s*(?:===?|!==?)\s*["']"""
     r"|commander_legality|delta_to_100|\bDECK_SIZE\b|\blife: 40\b|/ ?100 cards"
 )
-TESTS = re.compile(r"/(tests?|testkit|browser-checks|benches|examples)/|tests?\.rs$|_witness\.rs$|\.test\.tsx?$")
+# db.ts moves the old column in a database step.
+TESTS = re.compile(r"/deck-builder/src/db\.ts$|/(tests?|testkit|browser-checks|benches|examples)/|tests?\.rs$|_witness\.rs$|\.test\.tsx?$")
 
 listed = subprocess.run(
     ["git", "ls-files", "-z", "packages/*.rs", "packages/*.ts", "packages/*.tsx",

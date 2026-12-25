@@ -1,8 +1,8 @@
 //! Worker gameplay, bot automation, dynamic profiles, board starts, limits and auto-pay tests.
 use crate::worker_support::{
     BEARS, FOREST, Followed, Temp, board_cards, board_seat, board_start, catalog, create, decision,
-    dynamic_match, follow, go_on, hosted_match, keep, last_view, now, pause_and_resume, permanent, pick, request,
-    scripted_answer, settle, told, wastes,
+    dynamic_match, follow, go_on, hosted_match, keep, last_view, now, pause_and_resume, permanent,
+    pick, request, scripted_answer, settle, told, wastes,
 };
 use mtg_contracts::canonical;
 use mtg_core::{Answer, PlayerId};
@@ -189,9 +189,12 @@ fn a_game_of_each_kind_of_format_stops_restarts_and_ends() {
     }
     for (config, life) in [(commander, 40), (pioneer, 20)] {
         let (temp, projection, mut worker) = hosted_match(config);
+        worker.set_automation(crate::support::seats("bot,bot"));
+        while observe(&worker.game, 0).is_err() {
+            worker.step(Instant::now(), Worker::advance).unwrap();
+        }
         let players = observe(&worker.game, 0).unwrap().view.players;
         assert!(players.iter().all(|player| player.life == life.into()));
-        worker.set_automation(crate::support::seats("bot,bot"));
         while observe(&worker.game, 0).unwrap().view.turn.number < 4 {
             worker.step(Instant::now(), Worker::advance).unwrap();
         }

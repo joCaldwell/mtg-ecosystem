@@ -1,6 +1,6 @@
 //! Dynamic admission witnesses; test-only, outside the engine build identity.
 use super::*;
-use mtg_contracts::format::formats;
+use mtg_contracts::format::{FormatId, formats};
 use std::sync::LazyLock;
 
 fn facts(types: &str, text: &str, kws: &[&str]) -> BulkCardFacts {

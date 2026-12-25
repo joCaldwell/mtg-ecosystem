@@ -1,4 +1,5 @@
 import type { GuestSnapshot } from "@mtg-ecosystem/deck-builder/contracts";
+import { DEFAULT_FORMAT } from "@mtg-ecosystem/deck-builder/formats";
 import type { AccountApi, SleeveDesign, DeckLayout, DeckState, DeckSummary } from "./client.ts";
 
 type Decision = Pick<DeckState["log"][number], "kind" | "summary" | "ts" | "revision" | "cards">;
@@ -15,10 +16,10 @@ export interface GuestDeck extends GuestDeckContents {
 const STORE = "decks", PLAYTESTS = "playtests";
 
 // Keep the projection explicit even when handed a full composite or library row.
-export function snapshot({ name, cards, category, brief, tags, slots }: GuestSnapshot): GuestSnapshot {
+export function snapshot({ name, cards, category, format = DEFAULT_FORMAT.id, brief, tags, slots }: GuestSnapshot): GuestSnapshot {
   if (typeof name !== "string" || !name.trim() || !Array.isArray(cards)) throw new TypeError("Invalid guest deck");
   return {
-    name, category, brief: { thesis: brief.thesis, constraints_md: brief.constraints_md },
+    name, category, format, brief: { thesis: brief.thesis, constraints_md: brief.constraints_md },
     tags: tags.map(({ id, name }) => ({ id, name })),
     slots: slots.map(({ id, name, target_min, target_max }) => ({ id, name, target_min, target_max })),
     cards: cards.map(({ oracle_id, role, quantity, maybe, maybe_note, slot_id, secondary_slot_ids, tag_ids, printings }) => {

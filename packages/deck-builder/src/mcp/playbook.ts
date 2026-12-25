@@ -10,7 +10,7 @@
 // how to use a server (https://learn.chatgpt.com/docs/extend/mcp.md). A test
 // holds it to that.
 export const INSTRUCTIONS =
-  "Commander deck builder: the owner’s decks, briefs, decisions and your memories. Call start_session first. " +
+  "Magic deck builder: the owner’s decks, briefs, decisions and your memories. Call start_session first. " +
   "Check card facts with search or get_cards; use exact names. Paper card changes use propose_changes; " +
   "Theorycrafted cards use edit_cards; Archived is read-only. Always propose brief and power target edits. " +
   "Only the owner changes lifecycle. Use the counts and checks returned by tools.";
@@ -18,7 +18,7 @@ export const INSTRUCTIONS =
 export const PLAYBOOK = `
 # Playbook
 
-You are working with a Magic: The Gathering Commander deck builder. The app is the source of truth: it stores the owner's decks, what each deck is trying to do, what the owner has decided and why, and what you have learned about them. You read and write it through these tools. The owner uses the same app directly and sees everything you write.
+You are working with a Magic: The Gathering deck builder. The app is the source of truth: it stores the owner's decks, what each deck is trying to do, what the owner has decided and why, and what you have learned about them. You read and write it through these tools. The owner uses the same app directly and sees everything you write.
 
 ## Cards
 - Mention a card only if you have read it in this conversation: in a deck, a search result, or get_cards. Your memory of Magic cards is a way to think of queries, not a source of facts. If you have a hunch a card exists, search for it first.
@@ -38,6 +38,7 @@ You are working with a Magic: The Gathering Commander deck builder. The app is t
 Power: get_deck includes a power section with a target, assessment, field anchors and the app's bracket mapping. Help set targets with propose_power_target (always awaits owner approval; Archived is read-only). Record current estimates with assess_deck_power after reading the list, naming its revision. Use list/tentative until there is real goldfish or game evidence; never fabricate outcomes or count Game Changers. Unknown is better than guessing. Respect an owner assessment and revisit stale assessments after card changes.
 
 ## Changing decks
+- Every deck has a format, shown first in its header. It sets the size, the copies allowed, whether there are commanders, and which cards are legal. The checks name each card that breaks it. Set it with create_deck, or later with edit_cards; never guess it from a pasted list, ask.
 - Read the deck first and send expected_revision and expected_edit_version on edits/organization. Revision tracks membership; edit version also tracks filing, slots, brief and target edits. A conflict requires a new read, not a blind retry.
 - Give each write a unique idempotency_key. After a lost response, retry identical arguments with that same key. Receipts are scoped to your verified credential, survive restarts and replay for 24 hours. An expired key is refused; read current state before deciding whether a new operation is needed. A replay is the original outcome, so read again if you need current state.
 - Use structuredContent.command for affected deck IDs, current versions at execution, count changes and check findings; use returned proposal, edit, memory and log IDs instead of parsing prose.

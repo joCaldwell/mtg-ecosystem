@@ -132,7 +132,7 @@ export function keepBoard({ session, started, kept: { board, seats: left, droppe
   const place = (zone: Zone, id: string) => { const at = f.zones[zone].indexOf(id); return at < 0 ? f.zones[zone].length : at; };
 
   // ---------- what is lost ----------
-  const seatNames = (seat: number) => seat ? f.opponents[seat - 1]?.name ?? makeOpponent(seat).name : "You";
+  const seatNames = (seat: number) => seat ? f.opponents[seat - 1]?.name ?? makeOpponent(seat, 0).name : "You";
   const whose = (seat: number) => seat ? `${seatNames(seat)}'s` : "your";
   const nameOf = (kind: Permanent["kind"]) => {
     const token = tokenOf(kind), id = cardIds(kind)[0];
@@ -330,7 +330,7 @@ export function keepBoard({ session, started, kept: { board, seats: left, droppe
   }
   const states = new Map(players.map((player, at) => [seatOf(at), playerOf(at, player)] as const));
   const opponents: Frame["opponents"] = Array.from({ length: Math.max(f.opponents.length, ...states.keys(), ...gone) }, (_, n) => {
-    const seat = n + 1, was = f.opponents[n] ?? makeOpponent(seat), state = states.get(seat), deckId = dealt.get(seat);
+    const seat = n + 1, was = f.opponents[n] ?? makeOpponent(seat, session.starting_life), state = states.get(seat), deckId = dealt.get(seat);
     // Whoever left the game is out of the playtest too, with all they own.
     if (!state) return { ...was, monarch: false, commander_damage: {}, ring_bearer: undefined, ...(gone.has(seat) ? { defeated_turn: turn } : {}) };
     const deck = was.deck ?? (deckId ? { id: deckId, name: decks[deckId] ?? "A deck" } : null);

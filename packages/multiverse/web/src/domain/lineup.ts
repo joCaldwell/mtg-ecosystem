@@ -1,3 +1,4 @@
+import { wrongSize } from "@mtg-ecosystem/deck-builder/formats";
 import type { DeckSummary, PreconSummary } from "../api/client.ts";
 
 export type MatchDeck = DeckSummary | PreconSummary;
@@ -51,7 +52,7 @@ export function dealBots(player: MatchDeck, seats: BotSeat[], library: Map<strin
   const pool = [...library.values()].flatMap(deck => {
     const owned = "revision" in deck;
     if (!owned && deck.commanders_playable === false) return [];
-    if (owned && (!ratings.has(deck.id) || deck.card_count !== 100 || deck.category === "archived")) return [];
+    if (owned && (!ratings.has(deck.id) || wrongSize(deck.format, deck.card_count) || deck.category === "archived")) return [];
     return [{ key: deckKey(deck), deck, distance: Math.abs(target - (owned ? ratings.get(deck.id)! : 2)) }];
   });
   return seats.map(seat => {

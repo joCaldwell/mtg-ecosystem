@@ -8,6 +8,7 @@ import { creditedArt, type CardArt } from "./art.ts";
 import { mapBracket, parseTarget } from "./deck/power.ts";
 import type { DeckCategory } from "./deck/service.ts";
 import { ServiceError } from "./errors.ts";
+import { FORMATS, formatOf, sizeFits } from "./formats.ts";
 import { priceResolver } from "./prices.ts";
 import { withheldSql } from "./safety.ts";
 import type { Database } from "./sqlite.ts";
@@ -21,6 +22,7 @@ export interface PublicDeckTile {
   slug: string;
   name: string;
   category: DeckCategory;
+  format: string;
   owner_handle: string;
   color_identity: string;
   commanders: string[];
@@ -58,6 +60,8 @@ export interface PublicDeckQuery {
 const utcDay = (at: Date) => at.toISOString().slice(0, 10);
 const windowStart = (at: Date) => utcDay(new Date(at.getTime() - (VIEW_WINDOW_DAYS - 1) * 86_400_000));
 
+/** Colours are a commander's identity, so only its formats have them (CR 903.4f). */
+const LED = JSON.stringify(FORMATS.filter((format) => format.commanders).map((format) => format.id));
 /** Copies are the people who forked it across owners (§18.4); a fork keeps its parent's slug. */
 const COPIES = "(SELECT COUNT(DISTINCT f.user_id) FROM decks f WHERE f.parent_slug = d.slug AND f.user_id != d.user_id)";
 const VIEWS = "(SELECT COUNT(*) FROM deck_views v WHERE v.deck_id = d.id AND v.day >= :since)";
@@ -97,7 +101,7 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
         WHERE dc.deck_id = d.id AND dc.maybe = 0 AND c.name = :${key} COLLATE NOCASE)`);
     });
   }
-  if (colors !== null) { where.push("d.color_identity = :colors"); params.colors = colors === "C" ? "" : colors; }
+  if (colors !== null) { where.push("d.color_identity = :colors AND d.format IN (SELECT value FROM json_each(:led))"); params.led = LED; params.colors = colors === "C" ? "" : colors; }
   if (query.commander) {
     where.push("EXISTS (SELECT 1 FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.role = 'commander' AND dc.maybe = 0 AND dc.oracle_id = :commander)");
     params.commander = query.commander;
@@ -130,7 +134,7 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
   };
 
   const rows = db.prepare(
-    `SELECT d.id, d.slug, d.name, d.category, d.color_identity, u.handle AS owner_handle,
+    `SELECT d.id, d.slug, d.name, d.category, d.format, d.color_identity, u.handle AS owner_handle,
        s.at AS public_since, ${VIEWS} AS views, ${COPIES} AS copies${needBracket ? ", (SELECT target_json FROM power_targets t WHERE t.deck_id = d.id) AS target_json" : ""}${needCount ? ", (SELECT TOTAL(quantity) FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.role != 'companion' AND dc.maybe = 0) AS card_count" : ""}
      FROM decks d JOIN users u ON u.id = d.user_id JOIN public_since s ON s.deck_id = d.id
      WHERE ${where.join(" AND ")}`,
@@ -152,7 +156,7 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
       unpriced: p.unpriced,
       bracket: needBracket ? parseBracket(r.target_json) : null,
     };
-  }).filter(r => (!query.complete || r.card_count === 100) && (query.max_cents == null || r.cents <= query.max_cents) && (query.bracket == null || r.bracket?.number === query.bracket));
+  }).filter(r => (!query.complete || sizeFits(formatOf(r.format), r.card_count)) && (query.max_cents == null || r.cents <= query.max_cents) && (query.bracket == null || r.bracket?.number === query.bracket));
 
   const order = {
     views: ["views", "copies", "public_since"], copies: ["copies", "views", "public_since"], new: ["public_since", "views", "copies"],

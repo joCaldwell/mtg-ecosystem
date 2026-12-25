@@ -21,7 +21,8 @@ export interface CardRow {
   loyalty: string | null;
   color_identity: string;
   ci_mask: number;
-  commander_legality: string;
+  /** Scryfall's object of statuses, as JSON; `legalityIn` reads one. */
+  legalities: string;
   is_commander: number;
   /** Global resolution has no personal price. Front doors enrich through
    * priceResolver(db, actor); null then means this store has no price (§4.4). */
@@ -37,7 +38,7 @@ export interface CardRow {
 
 export const CARD_COLUMNS =
   "oracle_id, name, mana_cost, cmc, type_line, oracle_text, power, toughness, loyalty, " +
-  `color_identity, ci_mask, commander_legality, is_commander, image_small, image_normal, image_art_crop, retired`;
+  `color_identity, ci_mask, legalities, is_commander, image_small, image_normal, image_art_crop, retired`;
 
 export interface ResolutionFailure {
   ref: string;

@@ -79,7 +79,7 @@ export type Visibility = DeckState["deck"]["visibility"];
 /** What the deck list draws from: the owner's composite, or a shared deck
  *  adapted by domain/readOnlyDeck.ts. List code takes this, never all of DeckState. */
 export type DeckListState = Pick<DeckState, "cards" | "slots" | "tags" | "computed" | "proposals" | "log"> & {
-  deck: Pick<DeckState["deck"], "id" | "category">;
+  deck: Pick<DeckState["deck"], "id" | "category" | "format">;
 };
 export type { SearchSort };
 export type CardData = SearchResult;

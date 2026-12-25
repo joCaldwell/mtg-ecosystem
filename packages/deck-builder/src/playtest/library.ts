@@ -119,14 +119,14 @@ export function dealDeck(f: Frame, cards: SeatDeck["cards"], seat: number) {
   f.zones.library.push(...shuffled);
 }
 /** A new game's table: the deck dealt to you, board-only opponents. */
-export function newGameFrame(mode: Mode, opponents: number, cards: SeatDeck["cards"]): Frame {
+export function newGameFrame(mode: Mode, opponents: number, { cards, life }: SeatDeck): Frame {
   const frame: Frame = {
     step: 0,
     objects: {},
     zones: Object.fromEntries(ZONES.map((z) => [z, [] as string[]])) as Frame["zones"],
-    life: 40,
+    life,
     player: { counters: {}, monarch: false, initiative: false, top_revealed: false, commander_damage: {} },
-    opponents: Array.from({ length: opponents }, (_, i) => makeOpponent(i + 1)),
+    opponents: Array.from({ length: opponents }, (_, i) => makeOpponent(i + 1, life)),
     day_night: "neither",
     revealed: null,
     stats: { drawn: 0, lands: 0, spells: 0, since_turn: null },
@@ -258,8 +258,7 @@ export function performLibrary(session: PlaytestSession, action: LibraryAction, 
       if (deck) {
         for (const { card } of deck.cards) session.cards[card.oracle_id] = card;
         dealDeck(f, deck.cards, action.seat);
-        // A player starts at 40 life in Commander (CR 903.7).
-        Object.assign(o, { deck: { id: deck.id, name: deck.name }, life: 40, opening: { stage: "choosing", mulligans: 0, bottom: [] } });
+        Object.assign(o, { deck: { id: deck.id, name: deck.name }, life: deck.life, opening: { stage: "choosing", mulligans: 0, bottom: [] } });
       }
       log.push({ kind: "deck", target: action.seat, on: !!deck, ...(deck ? { name: deck.name.slice(0, 60) } : {}) });
       break;
@@ -270,7 +269,8 @@ export function performLibrary(session: PlaytestSession, action: LibraryAction, 
       // its new facts in the games undo returns to as well.
       for (const { card } of deck.cards) session.cards[card.oracle_id] = card;
       // Seated as a fresh start seats them: the chosen count, board-only.
-      session.frame = newGameFrame(f.opening.mode, next.opponents, deck.cards);
+      session.frame = newGameFrame(f.opening.mode, next.opponents, deck);
+      session.starting_life = deck.life;
       session.frame.game = { step: f.step + 1, deck_revision: next.deck_revision };
       break;
     }

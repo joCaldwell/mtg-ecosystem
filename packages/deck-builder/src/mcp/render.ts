@@ -18,7 +18,6 @@ import type { DeckComparison } from "../deck/fork.ts";
 import { type CardDecision, type LogEntry, listLog } from "../deck/log.ts";
 import { type ProposalView, listProposals } from "../deck/proposals.ts";
 import {
-  type ComputedState,
   type DeckCardView,
   type DeckSummary,
   type DeckView,
@@ -26,6 +25,7 @@ import {
   requireDeck,
 } from "../deck/service.ts";
 import { type DocumentEditView, listDocumentEdits } from "../documents.ts";
+import { type Format, formatOf, sizeText } from "../formats.ts";
 import { type LoadedScope, type MemoryView, loadScope } from "../memory.ts";
 import { type CostEstimate, type Currency, type PriceMetadata, formatPrice } from "../prices.ts";
 import type { PlayerStats } from "../stats.ts";
@@ -115,6 +115,8 @@ export interface CardContext {
   decisions?: CardDecision[];
   /** Other decks holding the card; only present when the call asked for it (§4.2). */
   myDecks?: string[];
+  /** "banned in Pioneer"; absent for a legal card. */
+  legality?: string;
   /** "in the deck" / "on the maybe list", when a deck was named. */
   membership?: string;
 }
@@ -122,8 +124,7 @@ export interface CardContext {
 export function cardWithContext(card: CardRow, ctx: CardContext = {}, text = true): string {
   const lines = [cardLine(card, { text, suffix: ctx.membership ? `  (${ctx.membership})` : "" })];
   const notes: string[] = [];
-  if (card.commander_legality !== "legal")
-    notes.push(`- ${card.commander_legality.replace("_", " ")} in Commander`);
+  if (ctx.legality) notes.push(`- ${ctx.legality}`);
   for (const r of ctx.decisions ?? []) notes.push(decisionLine(r));
   for (const m of ctx.memories ?? []) notes.push(memoryLine(m));
   if (ctx.myDecks?.length) notes.push(`- in your decks: ${ctx.myDecks.join(", ")}`);
@@ -160,12 +161,14 @@ export type DeckSection = (typeof DECK_SECTIONS)[number];
 
 function header(view: { deck: DeckView["deck"]; computed: { card_count: number; cost: PriceMetadata } }): string {
   const d = view.deck;
+  const format = formatOf(d.format);
   const bits = [
+    `format ${format.name}`,
     `lifecycle ${d.category}`,
     `revision ${d.revision}`,
     `edit version ${d.edit_version}`,
-    `identity ${d.color_identity || (d.ci_mask === 0 ? "colourless" : "none yet (no commander)")}`,
-    `${view.computed.card_count}/100 cards`,
+    ...(format.commanders ? [`identity ${d.color_identity || (d.ci_mask === 0 ? "colourless" : "none yet (no commander)")}`] : []),
+    `${view.computed.card_count}/${sizeText(format)} cards`,
   ];
   if (d.parent) bits.push(`forked from deck ${d.parent.id} "${d.parent.name}"`);
   else if (d.upstream) bits.push(`forked from ${d.upstream.owner_handle}/${d.upstream.name} (shared deck ${d.upstream.slug})`);
@@ -187,10 +190,10 @@ function compactHeader(db: Database, actor: Actor, deckId: number): string {
     computed: { card_count: n, cost: priceResolver(db, actor) } });
 }
 
-export function stateLines(view: Pick<DeckView, "slots" | "computed">): string {
-  const c = view.computed;
+export function stateLines(view: Pick<DeckView, "slots" | "computed"> & { deck: { format: string } }): string {
+  const c = view.computed, format = formatOf(view.deck.format), size = sizeText(format);
   const lines = [
-    `- Cards: ${c.card_count}/100 (${countPhrase(c)})`,
+    `- Cards: ${c.card_count}/${size} (${countPhrase(format, c.card_count)})`,
     `- Lands: ${c.land_count} · average mana value of nonlands: ${
       c.average_mana_value == null ? "n/a" : c.average_mana_value.toFixed(2)
     }`,
@@ -214,7 +217,7 @@ export function stateLines(view: Pick<DeckView, "slots" | "computed">): string {
   if (c.cost.as_of) lines.push(`- Estimated cost: ${costPhrase(c.cost)}`);
   if (c.pending.adds || c.pending.cuts)
     lines.push(
-      `- Awaiting the owner's decision: +${c.pending.adds} / −${c.pending.cuts}; if all were accepted the deck would be ${c.pending.projected_count}/100`,
+      `- Awaiting the owner's decision: +${c.pending.adds} / −${c.pending.cuts}; if all were accepted the deck would be ${c.pending.projected_count}/${size}`,
     );
   if ((c.pending.adds || c.pending.cuts) && c.cost.as_of)
     lines.push(`- Estimated cost if accepted: ${formatPrice(c.pending.projected_cost.cents, c.cost.currency)} (${c.pending.cost_delta.cents >= 0 ? "+" : "−"}${formatPrice(Math.abs(c.pending.cost_delta.cents), c.cost.currency)}); ${c.pending.projected_cost.unpriced} unpriced cards.`);
@@ -231,16 +234,14 @@ export function stateLines(view: Pick<DeckView, "slots" | "computed">): string {
     }
     lines.push(`  - unslotted: ${c.unslotted_count}`);
   }
-  if (c.maybe_count) lines.push(`- On the maybe list (outside the 100): ${c.maybe_count}`);
+  if (c.maybe_count) lines.push(`- On the maybe list (outside the deck): ${c.maybe_count}`);
   return lines.join("\n");
 }
 
-function countPhrase(c: ComputedState): string {
-  return c.delta_to_100 === 0
-    ? "exactly 100"
-    : c.delta_to_100 > 0
-      ? `${c.delta_to_100} over`
-      : `${-c.delta_to_100} short`;
+function countPhrase({ deck: { min, max } }: Format, count: number): string {
+  if (count < min) return `${min - count} short`;
+  if (max !== undefined && count > max) return `${count - max} over`;
+  return min === max ? `exactly ${min}` : `at least ${min}`;
 }
 
 export function findingLines(findings: Finding[]): string {
@@ -253,13 +254,13 @@ export function findingLines(findings: Finding[]): string {
 /** One line after a write: the numbers an agent would otherwise go and count. */
 export function afterWrite(db: Database, actor: Actor, deckId: number): string {
   const view = getDeck(db, actor, deckId);
-  const c = view.computed;
+  const c = view.computed, format = formatOf(view.deck.format);
   const problems = checkDeck(db, actor, deckId);
   const off = c.slot_deltas
     .filter((s) => s.status === "under" || s.status === "over")
     .map((s) => `${s.name} ${s.status} by ${Math.abs(s.delta)}`);
   return [
-    `Deck ${view.deck.id} "${view.deck.name}" is now at revision ${view.deck.revision}: ${c.card_count}/100 cards (${countPhrase(c)}), ${c.land_count} lands.`,
+    `Deck ${view.deck.id} "${view.deck.name}" is now at revision ${view.deck.revision}: ${c.card_count}/${sizeText(format)} cards (${countPhrase(format, c.card_count)}), format ${format.name}, ${c.land_count} lands.`,
     c.cost.as_of ? `Estimated cost: ${costPhrase(c.cost)}.` : null,
     off.length ? `Slots off target: ${off.join("; ")}.` : null,
     problems.length
@@ -270,7 +271,7 @@ export function afterWrite(db: Database, actor: Actor, deckId: number): string {
     .join("\n");
 }
 
-function listSection(view: Pick<DeckView, "cards" | "slots" | "tags" | "computed">, withText: boolean): string {
+function listSection(view: Pick<DeckView, "cards" | "slots" | "tags" | "computed"> & { deck: { format: string } }, withText: boolean): string {
   const tagName = new Map(view.tags.map((t) => [t.id, t.name]));
   const slotName = new Map(view.slots.map(s => [s.id, s.name]));
   const line = (c: DeckCardView) => {
@@ -286,7 +287,7 @@ function listSection(view: Pick<DeckView, "cards" | "slots" | "tags" | "computed
   const main = view.cards.filter((c) => !c.maybe);
   const groups: string[] = [];
   const commanders = main.filter((c) => c.role === "commander");
-  groups.push(
+  if (formatOf(view.deck.format).commanders) groups.push(
     `### Command zone (${commanders.length})\n${commanders.map(line).join("\n") || "(empty — no commander chosen)"}`,
   );
   const cards = main.filter((c) => c.role === "card");
@@ -305,7 +306,7 @@ function listSection(view: Pick<DeckView, "cards" | "slots" | "tags" | "computed
     );
   const companion = main.filter((c) => c.role === "companion");
   if (companion.length)
-    groups.push(`### Companion (outside the 100)\n${companion.map(line).join("\n")}`);
+    groups.push(`### Companion (outside the deck)\n${companion.map(line).join("\n")}`);
 
   const vocab = [
     view.slots.length
@@ -420,7 +421,7 @@ export function renderDeck(
       const maybe = view!.cards.filter((c) => c.maybe);
       if (maybe.length)
         out.push(
-          `## Maybe list (${maybe.length}; outside the 100)\n` +
+          `## Maybe list (${maybe.length}; outside the deck)\n` +
             maybe
               .map(c => cardLine(c, { text: withText, suffix: [
                 c.slot_id == null ? "" : `  [primary slot: ${view!.slots.find(s => s.id === c.slot_id)?.name}]`,
@@ -451,10 +452,12 @@ export function renderDeck(
 export function renderPublicDeck(shared: PublicDeckState, sections: readonly DeckSection[] = DECK_SECTIONS, withText = true): string {
   const d = shared.deck;
   const want = new Set(sections);
+  const format = formatOf(d.format);
   const bits = [
+    `format ${format.name}`,
     `lifecycle ${d.category}`,
-    `identity ${d.color_identity || "none yet (no commander)"}`,
-    `${shared.computed.card_count}/100 cards`,
+    ...(format.commanders ? [`identity ${d.color_identity || "none yet (no commander)"}`] : []),
+    `${shared.computed.card_count}/${sizeText(format)} cards`,
   ];
   if (d.parent) bits.push(`forked from ${d.parent.owner_handle}/${d.parent.name}`);
   const out = [
@@ -484,7 +487,7 @@ export function renderPublicDeck(shared: PublicDeckState, sections: readonly Dec
   if (want.has("tokens")) out.push(tokenLines(shared));
   if (want.has("maybe")) {
     const maybe = shared.cards.filter((c) => c.maybe);
-    if (maybe.length) out.push(`## Maybe list (${maybe.length}; outside the 100)\n${maybe.map((c) => cardLine(c, { text: withText })).join("\n")}`);
+    if (maybe.length) out.push(`## Maybe list (${maybe.length}; outside the deck)\n${maybe.map((c) => cardLine(c, { text: withText })).join("\n")}`);
   }
   // The cost line names the store and date, priced for this viewer; nothing is pending here.
   if (want.has("state")) out.push(`## Computed state (the app's counts; do not recount)\n${stateLines(shared)}`);
@@ -526,10 +529,11 @@ export function rosterLines(decks: DeckSummary[]): string {
   if (!decks.length) return "(no decks yet)";
   return decks
     .map((d) => {
+      const format = formatOf(d.format);
       const bits = [
-          d.commanders.length ? d.commanders.join(" + ") : "no commander",
-        d.color_identity || "—",
-        `${d.card_count}/100`,
+        format.name,
+        ...(format.commanders ? [d.commanders.join(" + ") || "no commander", d.color_identity || "—"] : []),
+        `${d.card_count}/${sizeText(format)}`,
         `lifecycle ${d.category}`,
       ];
       if (d.parent_name) bits.push(`fork of "${d.parent_name}"`);

@@ -50,7 +50,7 @@ test("product package boundaries, lazy game loading, fetch isolation and side-ef
     const target = resolveImport(imp);
     if (!target.bare && target.inSrc === null) problems.push(`${desc(imp)} escapes product browser source`);
     // How a typed card name matches is one rule for the server's search and the page's filters.
-    if (imp.spec === "@mtg-ecosystem/deck-builder/card-names") continue;
+    if (["card-names", "formats"].some(name => imp.spec === `@mtg-ecosystem/deck-builder/${name}`)) continue;
     if (imp.spec.startsWith("@mtg-ecosystem/deck-builder") && !(imp.spec === "@mtg-ecosystem/deck-builder/contracts" && imp.typeOnly && layerOf(imp.file) === "api")
       && !(imp.spec === "@mtg-ecosystem/deck-builder/playtest" && ["features/playtest/usePlaytest.ts", "features/playtest/boardStart.ts", "features/playtest/keepBoard.ts", "features/playtest/boardFixes.ts", "features/playtest/uiSync.ts", "features/playtest/playModel.ts", "features/playtest/playAdapter.ts", "features/playtest/playMenu.ts"].includes(imp.file))
       && !(imp.spec === "@mtg-ecosystem/deck-builder/playtest/session" && imp.file === "features/playtest/guestPlaytest.ts")) {

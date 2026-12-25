@@ -1,6 +1,7 @@
 // Frame, player, opponent, session, rules choices and UI types, constructors and stored schemas.
 import { z } from "zod";
 import { ServiceError } from "../errors.ts";
+import { DEFAULT_FORMAT } from "../formats.ts";
 import { randomUUID } from "./chance.ts";
 import { historyStepSchema, type HistoryStep } from "./history.ts";
 import {
@@ -35,6 +36,8 @@ export interface Opponent extends PlayerState {
 export interface SeatDeck {
   id: number;
   name: string;
+  /** What a player of this deck's format starts at (CR 119.1, 903.7). */
+  life: number;
   cards: { card: TableCard; printing?: TableObject["printing"]; role: TableObject["role"]; quantity: number }[];
 }
 export interface PlayerState {
@@ -134,6 +137,7 @@ export interface PlaytestSession {
   deck_id: number;
   deck_name: string;
   deck_revision: number;
+  starting_life: number;
   version: number;
   updated_at: string;
   cards: Record<string, TableCard>;
@@ -226,10 +230,10 @@ export function makeObject(
     control: [],
   };
 }
-/** A new board-only opponent: 40 life in Commander (CR 903.7). Each gets its
+/** A new board-only opponent at the table's starting life. Each gets its
  * own counter and damage maps. */
-export function makeOpponent(seat: number): Opponent {
-  return { name: `Opponent ${seat}`, life: 40, counters: {}, monarch: false, initiative: false, commander_damage: {}, defeated_turn: null,
+export function makeOpponent(seat: number, life: number): Opponent {
+  return { name: `Opponent ${seat}`, life, counters: {}, monarch: false, initiative: false, commander_damage: {}, defeated_turn: null,
     deck: null, opening: null, top_revealed: false };
 }
 export function view(session: PlaytestSession): PlaytestView {
@@ -337,6 +341,7 @@ export const sessionSchema = z.object({
   deck_id: z.number().int(),
   deck_name: z.string(),
   deck_revision: z.number().int().min(0),
+  starting_life: z.number().int().positive().default(DEFAULT_FORMAT.life),
   version: z.number().int().min(0),
   updated_at: z.string(),
   cards: z.record(z.string(), cardSchema),
