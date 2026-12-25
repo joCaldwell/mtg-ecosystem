@@ -84,7 +84,7 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
   if (text) {
     // SQLite's lower() folds ASCII only, so both sides fold the same way: "Æther" finds Æther Vial.
     where.push(`(instr(lower(d.name), lower(:text)) OR instr(lower(u.handle), lower(:text)) OR EXISTS (SELECT 1 FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id
-      WHERE dc.deck_id = d.id AND dc.maybe = 0 AND instr(lower(c.name), lower(:text))))`);
+      WHERE dc.deck_id = d.id AND dc.maybe = 0 AND dc.quantity > 0 AND instr(lower(c.name), lower(:text))))`);
     params.text = text;
   }
   const name = query.name?.trim(), creator = query.creator?.trim().replace(/^@/, "");
@@ -98,7 +98,7 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
       params[key] = card;
       where.push(`${kind === "exclude" ? "NOT " : ""}EXISTS (
         SELECT 1 FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id
-        WHERE dc.deck_id = d.id AND dc.maybe = 0 AND c.name = :${key} COLLATE NOCASE)`);
+        WHERE dc.deck_id = d.id AND dc.maybe = 0 AND dc.quantity > 0 AND c.name = :${key} COLLATE NOCASE)`);
     });
   }
   if (colors !== null) { where.push("d.color_identity = :colors"); params.colors = colors === "C" ? "" : colors; }
@@ -126,7 +126,7 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
                 TOTAL(dc.quantity * cp.cents) AS cents,
                 SUM(CASE WHEN cp.cents IS NULL THEN 1 ELSE 0 END) AS unpriced
          FROM deck_cards dc ${priceJoin}
-         WHERE dc.deck_id IN (${marks}) AND dc.maybe = 0
+         WHERE dc.deck_id IN (${marks}) AND dc.maybe = 0 AND dc.quantity > 0
          GROUP BY dc.deck_id`,
       ).all(...chunk) as Array<{ deck_id: number; cents: number; unpriced: number }>;
       for (const s of stats) out.set(s.deck_id, { cents: s.cents, unpriced: s.unpriced });

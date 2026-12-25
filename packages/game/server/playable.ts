@@ -20,7 +20,7 @@ export interface PlayableList {
 
 const PLAYABLE_URL = /^https:\/\/github\.com\/joCaldwell\/mtg-ecosystem\/releases\/download\/server-([a-f0-9]{12})\/playable\.json$/;
 /** The most cards one player can own in a game: the engine's `OWNED_LIMIT` (capacities.rs). */
-const OWNED_LIMIT = 100;
+export const OWNED_LIMIT = 100;
 const RETRY_MS = 60_000;
 
 /** `release.json`'s playable asset; null when it names none. */

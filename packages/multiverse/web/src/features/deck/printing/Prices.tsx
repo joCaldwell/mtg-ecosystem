@@ -1,3 +1,4 @@
+import { inDeck } from "@mtg-ecosystem/deck-builder/formats";
 import type { ComponentProps } from "react";
 import { useIsPhone } from "../../../app/breakpoints.ts";
 import { formatPrice } from "../../../domain/price.ts";
@@ -15,7 +16,7 @@ export default function Prices({ state, onClose }: ComponentProps<typeof PriceLi
     {chosen.copies - missing} of {chosen.copies} priced
   </div>;
   const diff = chosen.cents - cost.cents;
-  const rows = state.cards.filter(c => !c.maybe && c.printings);
+  const rows = state.cards.filter(c => inDeck(c) && c.printings);
   let defaults = cost.cents;
   return <Dialog title={<>Deck price · {state.deck.name}</>} width="lg" placement={phone ? "sheet" : "center"} onClose={onClose}
     footer={<><span className={styles.source}>{cost.store === "tcgplayer" ? "TCGplayer" : "Cardmarket"} through Scryfall · {cost.as_of?.slice(0,10)} · {cost.currency}</span><Button variant="primary" onClick={onClose}>Done</Button></>}>
@@ -39,6 +40,6 @@ export default function Prices({ state, onClose }: ComponentProps<typeof PriceLi
         {chosen.copies > chosen.selected && <tr><td colSpan={2}>{chosen.copies - chosen.selected} default copies</td><td>{price(defaults)}</td><td>{price(defaults)}</td></tr>}
       </tbody>
     </table>
-    {state.cards.filter(c => !c.maybe && c.cents == null).map(c => <p key={c.oracle_id}>{c.name} · No cheapest price</p>)}
+    {state.cards.filter(c => inDeck(c) && c.cents == null).map(c => <p key={c.oracle_id}>{c.name} · No cheapest price</p>)}
   </Dialog>;
 }

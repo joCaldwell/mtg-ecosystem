@@ -1,7 +1,8 @@
 import { ServiceError, type Actor, type ApplicationPorts, type PublicDeck } from "@mtg-ecosystem/deck-builder/application";
 import { DEFAULT_FORMAT } from "@mtg-ecosystem/deck-builder/formats";
+import { matchSummary } from "./match-score.ts";
 import { precon, preconCover } from "./bot-decks.ts";
-import type { GameSeatView, GameView, SeatDeck, SeatGrant, StoredGame } from "../shared/contracts.ts";
+import type { GameSeatView, GameView, MatchSummary, SeatDeck, SeatGrant, StoredGame } from "../shared/contracts.ts";
 
 /** A report keeps the whole game, every hand included, so only a non-practice
  * game whose other seats never had a person behind them can be reported. */
@@ -38,7 +39,7 @@ type Person = { seat: number; handle: string; online: boolean; waited_ms?: numbe
 /** What a player's browser may know of a game: their own deck, and of the
  * other seats only what the table shows everyone. Every field is named here,
  * so a new field of the record stays private until someone adds it. */
-function gameView(game: StoredGame, grant: SeatGrant, people: Person[], facts: ReturnType<typeof seatFacts>): GameView {
+function gameView(game: StoredGame, grant: SeatGrant, people: Person[], facts: ReturnType<typeof seatFacts>, match?: MatchSummary): GameView {
   const { limit_stop, completed_at, server, absent_since, practice, title, pause_seat, outcome } = game;
   const decks = game.others && [game.deck, ...game.others], deck = decks ? decks[grant.seat] : game.deck;
   if (!deck) throw new ServiceError("This game is no longer available.", 404);
@@ -70,6 +71,7 @@ function gameView(game: StoredGame, grant: SeatGrant, people: Person[], facts: R
     // Never held by its server yet, which is still making room for it: the site keeps trying, so it is opening, not paused.
     starting: game.state === "paused" && game.pause === "native_unavailable" && absent_since != null && game.catalog_sha256 === undefined,
     reportable: reportable(game),
+    ...(match && { match }),
     ...(game.shared && game.lobby_id && { lobby_id: game.lobby_id }),
   };
 }
@@ -98,7 +100,7 @@ export function gameViews(ports: ApplicationPorts, actor: Actor, table: Table) {
     const grant = seatGrant(ports, actor, game.id);
     // Whoever asks is there.
     const people = game.shared ? (seated.all(game.id) as Pick<Person, "seat" | "handle">[]).map(p => ({ ...p, online: p.seat === grant.seat || table.online(game, p.seat), waited_ms: table.waited(game, p.seat) })) : [{ seat: 0, handle: own(), online: true }];
-    return gameView(game, grant, people, facts);
+    return gameView(game, grant, people, facts, game.match && matchSummary(ports.database, game.match.id));
   };
 }
 

@@ -151,6 +151,8 @@ pub(super) fn commander_eligible(c: &Characteristics) -> bool {
 pub(super) enum ConstructionFault<'a> {
     /// CR 100.2a, 903.5a: too few or too many cards for the format.
     Size,
+    /// CR 100.4a: more cards in the sideboard than the format allows.
+    Sideboard,
     /// More cards than one player can own in a hosted game.
     TooManyCards,
     /// CR 903.3, 903.5: not the format's number of commanders, each one card.
@@ -160,12 +162,13 @@ pub(super) enum ConstructionFault<'a> {
 }
 
 /// `cards` holds every card of the deck with its commanders. Copies are counted
-/// for the cards that compiled, the ones `definition` knows; no card with a
+/// over the deck and `sideboard` together (CR 100.4a), for the cards that compiled, the ones `definition` knows; no card with a
 /// printed exception (CR 100.2a "a deck can have any number of") compiles.
 pub(super) fn construction_faults<'a>(
     format: FormatId,
     commanders: &[&str],
     cards: &BTreeMap<&'a str, u64>,
+    sideboard: &BTreeMap<&'a str, u64>,
     definition: impl Fn(&str) -> Option<&'a Definition>,
 ) -> Vec<ConstructionFault<'a>> {
     let mut faults = vec![];
@@ -174,6 +177,9 @@ pub(super) fn construction_faults<'a>(
         faults.push(ConstructionFault::Size);
     } else if total > capacities::OWNED_LIMIT as u64 {
         faults.push(ConstructionFault::TooManyCards);
+    }
+    if sideboard.values().sum::<u64>() > u64::from(format.sideboard) {
+        faults.push(ConstructionFault::Sideboard);
     }
     let copies = |id: &str| cards.get(id).copied().unwrap_or(0);
     let counted = match &format.commanders {
@@ -190,7 +196,7 @@ pub(super) fn construction_faults<'a>(
     }
     let mut named = BTreeMap::<&str, u64>::new();
     let limited = || {
-        cards.iter().filter_map(|(id, count)| {
+        cards.iter().chain(sideboard).filter_map(|(id, count)| {
             let d = definition(id).filter(|d| !d.characteristics.basic)?;
             Some((*id, d.name.as_str(), *count))
         })
@@ -411,14 +417,17 @@ fn validate_pod_decks(
         }
         let commanders: Vec<_> = designated.iter().map(String::as_str).collect();
         let definition = |id: &str| definitions.get(id).copied();
-        if let Some(fault) = construction_faults(format, &commanders, &counts, definition).first() {
+        if let Some(fault) =
+            construction_faults(format, &commanders, &counts, &BTreeMap::new(), definition).first()
+        {
             return Err(match fault {
-                ConstructionFault::Size | ConstructionFault::TooManyCards => {
-                    MatchAdmissionError::InvalidDeckSize {
-                        player,
-                        total: counts.values().sum(),
-                    }
-                }
+                // A match knows no sideboard, so none is ever too large here.
+                ConstructionFault::Size
+                | ConstructionFault::TooManyCards
+                | ConstructionFault::Sideboard => MatchAdmissionError::InvalidDeckSize {
+                    player,
+                    total: counts.values().sum(),
+                },
                 ConstructionFault::Commanders { count } => MatchAdmissionError::CommanderCount {
                     player,
                     count: *count,

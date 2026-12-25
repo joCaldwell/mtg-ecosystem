@@ -177,14 +177,16 @@ export function resolveSave(id: number, choice: "retry" | "copy" | "discard") {
   });
 }
 
+const allocation = ({ id, set, number, quantity, finish }: NonNullable<GuestSnapshot["cards"][number]["printings"]>[number]) => ({ id, set, number, quantity, finish });
+
 export async function copyPublicDeck(shared: PublicDeckState, name: string) {
   const deck = blank(name, shared.deck.format);
   deck.brief = shared.brief;
   deck.slots = shared.slots.map((slot, index) => ({ ...slot, id: index + 1 }));
   const localSlot = (id: number) => shared.slots.findIndex(slot => slot.id === id) + 1;
   deck.cards = shared.cards.map(c => ({
-    oracle_id: c.oracle_id, quantity: c.quantity, role: c.role,
-    printings: c.printings?.map(({ id, set, number, quantity, finish }) => ({ id, set, number, quantity, finish })), maybe: c.maybe ? 1 : 0, tag_ids: [], maybe_note: "",
+    oracle_id: c.oracle_id, quantity: c.quantity, side: c.side, role: c.role,
+    printings: c.printings?.map(allocation), side_printings: c.side_printings?.map(allocation), maybe: c.maybe ? 1 : 0, tag_ids: [], maybe_note: "",
     slot_id: c.slot_id == null ? null : localSlot(c.slot_id), secondary_slot_ids: c.secondary_slot_ids.map(localSlot),
   }));
   return create(await send<Reply>(deck, { kind: "read" }));

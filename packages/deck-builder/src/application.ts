@@ -23,12 +23,15 @@ export * from "./together.ts";
 export interface DeckCapture {
   /** Private binding data. Never part of a public decklist. */
   deck_looks?: Record<string, (string | null)[]>;
+  side_looks?: Record<string, (string | null)[]>;
   deck_id: number;
   revision: number;
   /** For its owner alone. */
   name: string;
   format: string;
   cards: ReadonlyArray<{ oracle_id: string; role: "card" | "commander" | "companion"; quantity: number }>;
+  /** Private like the looks: which cards came in for a later game is the player's own. */
+  sideboard?: ReadonlyArray<{ oracle_id: string; quantity: number }>;
 }
 /** A person's seat as they agreed to it. */
 export interface FrozenPerson {
@@ -104,25 +107,28 @@ export function applicationPorts(db: Database) {
       if (!Number.isSafeInteger(deckId) || deckId < 1 || !Number.isSafeInteger(revision) || revision < 0) throw new ServiceError("Deck and revision must be valid integers");
       const deck = requireDeckOwner(db, actor, deckId);
       if (deck.revision !== revision) return { state: "stale_revision", current_revision: deck.revision };
-      const rows = db.prepare("SELECT oracle_id, role, quantity, printings FROM deck_cards WHERE deck_id=? AND maybe=0 ORDER BY oracle_id")
-        .all(deckId) as unknown as (DeckCapture["cards"][number] & { printings: string })[];
-      const looks: NonNullable<DeckCapture["deck_looks"]> = {};
-      const cards = rows.map(({ printings, ...card }) => {
-        if (printings !== "[]") {
-          const copies = (JSON.parse(printings) as Allocation[]).flatMap(p =>
+      const rows = db.prepare("SELECT oracle_id, role, quantity, side, printings, side_printings FROM deck_cards WHERE deck_id=? AND maybe=0 ORDER BY oracle_id")
+        .all(deckId) as unknown as (DeckCapture["cards"][number] & { side: number; printings: string; side_printings: string })[];
+      const looks = (column: "printings" | "side_printings") => {
+        const looks: NonNullable<DeckCapture["deck_looks"]> = {};
+        for (const card of rows) if (card[column] !== "[]") {
+          const copies = (JSON.parse(card[column]) as Allocation[]).flatMap(p =>
             Array<string | null>(p.quantity).fill(cardLook(card.oracle_id, p.id)));
           if (copies.some(Boolean)) looks[card.oracle_id] = copies;
         }
-        return card;
-      });
-      return { deck_id: deckId, revision, name: deck.name, format: deck.format, cards, ...(Object.keys(looks).length && { deck_looks: looks }) };
+        return Object.keys(looks).length ? looks : undefined;
+      };
+      const deck_looks = looks("printings"), side_looks = looks("side_printings");
+      const cards = rows.filter((card) => card.quantity).map(({ oracle_id, role, quantity }) => ({ oracle_id, role, quantity }));
+      const sideboard = rows.filter((card) => card.side).map(({ oracle_id, side }) => ({ oracle_id, quantity: side }));
+      return { deck_id: deckId, revision, name: deck.name, format: deck.format, cards, ...(sideboard.length && { sideboard }), ...(deck_looks && { deck_looks }), ...(side_looks && { side_looks }) };
     },
     cardLook,
-    /** Every list card (no maybes) of the actor's own decks, or of one of them, and
-     * its status in its deck's format. Callers hold `sql`. */
+    /** Every deck and sideboard card (no maybes) of the actor's own decks, or of one of them,
+     * and its status in its deck's format. Callers hold `sql`. */
     ownedDeckCards(actor: Actor, deckId: number | null = null): Array<{ deck_id: number; format: string; oracle_id: string; role: DeckCapture["cards"][number]["role"]; quantity: number } & CheckedCard> {
       authorizeHuman(actor);
-      const rows = db.prepare(`SELECT dc.deck_id, d.format, dc.oracle_id, dc.role, dc.quantity, c.name, c.type_line, c.oracle_text, c.color_identity, c.legalities FROM deck_cards dc
+      const rows = db.prepare(`SELECT dc.deck_id, d.format, dc.oracle_id, dc.role, dc.quantity, dc.side, c.name, c.type_line, c.oracle_text, c.color_identity, c.legalities FROM deck_cards dc
         JOIN decks d ON d.id = dc.deck_id JOIN cards c ON c.oracle_id = dc.oracle_id WHERE d.user_id = ? AND dc.maybe = 0 AND d.id = coalesce(?, d.id)`).all(actor.user_id, deckId) as never as Array<{ format: string; legalities: string }>;
       return rows.map(({ legalities, ...row }) => ({ ...row, legality: legalityIn(formatOf(row.format), legalities) })) as never;
     },
