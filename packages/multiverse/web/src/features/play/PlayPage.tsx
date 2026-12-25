@@ -44,7 +44,7 @@ function Setup({ deckId: requested, precon: requestedPrecon, format: requestedFo
   // A link to a deck plays that deck's format; a precon plays in several, so its link says which.
   const linked = requested === undefined ? findFormat(requestedFormat)?.id : all.data?.find(d => d.id === requested)?.format;
   const switching = linked !== undefined && linked !== format.id;
-  useEffect(() => { if (switching) setFormat(linked); }, [requested, requestedPrecon, linked]);
+  useEffect(() => { if (switching) setFormat(linked); }, [requested, requestedPrecon, linked, switching]);
   const servers = useGameServers();
   const games = gameBrowserHost.useSavedGames();
   // Keep setup accessible while an open game blocks launching another.
@@ -75,7 +75,9 @@ function Setup({ deckId: requested, precon: requestedPrecon, format: requestedFo
   const dealt = useQuery(async () => ({ format: format.id, ...await api.listPrecons(format.id) }), [format.id], { resources: [] });
   // The last format's precons are no answer for this one.
   const precons = useMemo(() => dealt.data && dealt.data.format !== format.id ? { ...dealt, data: null, loading: !dealt.error } : dealt, [dealt.data, dealt.error, dealt.loading, format.id]);
-  const explicit = requestedPrecon ? `precon:${requestedPrecon}` : requested ? `deck:${requested}` : undefined;
+  // A precon link this format doesn't have chooses nothing.
+  const dealtHere = switching ? undefined : precons.data?.precons.some(p => p.id === requestedPrecon);
+  const explicit = requestedPrecon ? dealtHere === false ? undefined : `precon:${requestedPrecon}` : requested ? `deck:${requested}` : undefined;
   const playerKey = explicit ?? player;
   const deckId = playerKey.startsWith("deck:") ? Number(playerKey.slice(5)) : undefined;
   const precon = playerKey.startsWith("precon:") ? Number(playerKey.slice(7)) : undefined;
@@ -84,14 +86,15 @@ function Setup({ deckId: requested, precon: requestedPrecon, format: requestedFo
   // An explicit link wins. Never discard a saved choice while its catalog is pending.
   useEffect(() => {
     if (switching) return;
-    if (explicit) { setPlayer(explicit); return; }
+    // Save a linked choice only once it is known to be this format's.
+    if (explicit) { if (requested ? all.data?.some(d => d.id === requested) : dealtHere) setPlayer(explicit); return; }
     if (listedDecks.loading || !decks.data) return;
     if (precon && (!precons.data || precons.data.precons.some(p => p.id === precon && p.commanders_playable !== false))) return;
     if (deckId && decks.data.some(d => d.id === deckId) && (!playable || playable.has(deckId))) return;
     const recent = decks.data.filter(d => d.category !== "archived").sort((a, b) => (b.edited_at ?? "").localeCompare(a.edited_at ?? ""));
     const suggested = recent.find(d => playable?.has(d.id)) ?? recent.find(d => !wrongSize(d.format, d.card_count)) ?? recent[0] ?? decks.data[0];
     setPlayer(suggested ? `deck:${suggested.id}` : "");
-  }, [explicit, switching, format, deckId, precon, listedDecks.loading, decks.data, playable, precons.data, setPlayer]);
+  }, [explicit, dealtHere, all.data, switching, format, deckId, precon, listedDecks.loading, decks.data, playable, precons.data, setPlayer]);
   const selectDeck = (selection: { deckId: number } | { precon: number }) => navigate({ page: "play", ...selection, ...("precon" in selection && { format: format.id }), server });
   const pickedDeck = !open && deckId !== undefined ? decks.data?.find(deck => deck.id === deckId) : undefined;
   const owned = open && "deck_id" in open.deck ? open.deck : undefined;
@@ -134,7 +137,7 @@ function Setup({ deckId: requested, precon: requestedPrecon, format: requestedFo
       <div className={styles.controls}>
         {open && <strong>Next game</strong>}
         <Select aria-label="Format" fitLabel value={format.id} disabled={launching !== null} options={FORMATS.map(({ id, name }) => ({ value: id, label: name }))}
-          onChange={id => { setFormat(id); if (explicit) navigate({ page: "play", server }); }} />
+          onChange={id => { if (requested || requestedPrecon) navigate({ page: "play", server }); setFormat(id); }} />
         {servers.error && !servers.data ? <ErrorLine action={{ label: "Try again", onAction: servers.reload }}>Couldn't load your servers.</ErrorLine> : !servers.data ? <Loading /> : <>
           {hosts.length > 0 && <Select aria-label="Server" fitLabel value={host?.value ?? ""} disabled={launching !== null}
             options={hosts} onChange={value => navigate({ page: "play", deckId, precon, format: precon ? format.id : undefined, server: value })} />}

@@ -29,7 +29,7 @@ export function PhoneApp({ route }: { route: Route }) {
     <PhoneShell route={route}>
       <Suspense fallback={<Loading />}>{route.page === "home" ? <HomePage />
         : route.page === "play" ? <PlayPage {...route} />
-        : route.page === "servers" ? <ServersPage deckId={route.deckId} server={route.server} />
+        : route.page === "servers" ? <ServersPage {...route} />
         : route.page === "decks" || route.page === "privacy" || route.page === "terms" ? <PhoneDecks />
         : route.page === "deck" ? <PhoneDeck deckId={route.deckId} />
         : route.page === "review" ? <ReviewPage deckId={route.deckId} key={route.deckId} />

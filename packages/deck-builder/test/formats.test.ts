@@ -110,10 +110,18 @@ test("a deck without commanders goes by its chosen cover or its rarest legend, a
   setVisibility(db, OWNER, deck, "public");
   const found = (query: object) => listPublicDecks(db, null, query).decks.map(tile => [tile.name, tile.commander_art[0]?.name]);
   assert.deepEqual([found({ format: "pioneer", colors: "W" }), found({ format: "commander" })], [[["Dogs", "Isamaru, Hound of Konda"]], []]);
-  // The chosen card left the deck, so a fork by someone else never learns of it.
+  // A choice the shared deck doesn't show never reaches someone else's fork.
   db.prepare("INSERT INTO users(id, handle, display_name) VALUES (2, 'other', 'Other')").run();
-  const copy = forkDeck(db, { ...OWNER, user_id: 2 }, { slug: getDeck(db, OWNER, deck).deck.slug! }, "Copy");
-  assert.equal((db.prepare("SELECT cover_oracle_id FROM decks WHERE id = ?").get(copy) as { cover_oracle_id: string | null }).cover_oracle_id, null);
+  const copied = (name: string) => {
+    const copy = forkDeck(db, { ...OWNER, user_id: 2 }, { slug: getDeck(db, OWNER, deck).deck.slug! }, name);
+    return (db.prepare("SELECT cover_oracle_id FROM decks WHERE id = ?").get(copy) as { cover_oracle_id: string | null }).cover_oracle_id;
+  };
+  assert.equal(copied("Cut"), null);
+  setDeckCover(db, OWNER, deck, id("Isamaru, Hound of Konda"));
+  const format = db.prepare("UPDATE decks SET format = ? WHERE id = ?");
+  format.run("commander", deck);
+  assert.equal(copied("Led"), null);
+  format.run("pioneer", deck);
   // Version 39 kept no colours for these decks.
   db.exec("ALTER TABLE cards DROP COLUMN rarity; UPDATE decks SET color_identity = ''; UPDATE meta SET value = '39' WHERE key = 'schema_version'");
   db.close(); db = openDb(path);
