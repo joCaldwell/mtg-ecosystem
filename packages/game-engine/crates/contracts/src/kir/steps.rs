@@ -334,8 +334,8 @@ impl Verb {
                 },
             )
             .takes(what),
-            Self::ChangeFace { what } => {
-                Row::by(You, &CHANGE_FACE, Evaluated::ChangeFace { what }).takes(what)
+            Self::ChangeFace { what, to } => {
+                Row::by(You, &CHANGE_FACE, Evaluated::ChangeFace { what, to }).takes(what)
             }
             Self::PutCounters { parts } => {
                 let row = Row::by(You, &COUNTERS, Evaluated::Counters { parts });
@@ -571,10 +571,7 @@ impl Verb {
             Self::SetCombatRules { .. }
             | Self::InstallReplacement { .. }
             | Self::InstallRule { .. } => Row::own(You).lasting(),
-            Self::Attach { what, .. } => StepRow {
-                takes: Takes::One(what),
-                ..Row::own(You)
-            },
+            Self::Attach { what, .. } => Row::own(You).takes(what),
             Self::Fight { .. } | Self::AddPhases { .. } | Self::SetDayNight { .. } => Row::own(You),
             Self::CopyStackObject { copier, .. } => Row::own(Players(copier)),
             Self::AddTurns { player, .. }
