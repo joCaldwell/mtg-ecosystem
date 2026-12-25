@@ -39,14 +39,16 @@ function Cards({ pile, view, list, disabled, onMove }: { pile: Pile; view: PileV
 export function Sideboarding({ matchId, after, back, beforeStart, onClose }: {
   matchId: string; after?: string; back: string; beforeStart?: () => Promise<void>; onClose(): void;
 }) {
-  const query = useQuery(async () => (await api.getMatch(matchId)).match, [matchId], { resources: [] });
+  const [asked, setAsked] = useState(0);
+  const query = useQuery(() => api.getMatch(matchId).then(({ match }) => match).finally(() => setAsked(n => n + 1)), [matchId], { resources: [] });
   const match = query.data;
   const saving = !!match && !match.closed && !match.next && match.games.at(-1)?.id === after;
   useEffect(() => {
     if (!saving) return;
     const timer = setTimeout(query.reload, 1_000);
     return () => clearTimeout(timer);
-  }, [saving, match, query.reload]);
+    // Asked again after a failed answer too.
+  }, [saving, asked, query.reload]);
   if (match?.next) return <Next key={`${match.id}:${match.next.number}`} match={{ ...match, next: match.next }} back={back} beforeStart={beforeStart} onClose={onClose} reload={query.reload} />;
   const running = match && !match.closed && !saving ? match.games.at(-1) : undefined;
   return <Dialog title="Sideboarding" onClose={onClose}>

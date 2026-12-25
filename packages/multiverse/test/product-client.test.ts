@@ -224,4 +224,5 @@ test("sideboarding counts both piles, says what is wrong with each and keeps a c
   assert.deepEqual(seen(out), [59, "add 1", 16, "remove 1"]);
   assert.deepEqual(pilesOf(pool, out, format).deck.cards.map(({ card, count }) => [card.oracle_id, count]), [["a", 59], ["b", 0]]);
   assert.deepEqual(seen(move(out, "c", "deck")), [60, null, 15, null]);
+  assert.equal(pilesOf(pool, move(move({}, "a", "sideboard"), "a", "deck"), format).sideboard.cards.some(({ card }) => card.oracle_id === "a"), true);
 });

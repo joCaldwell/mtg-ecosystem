@@ -6,6 +6,7 @@ import { api, type DeckCard } from "../../../api/client.ts";
 import { Button, Icon } from "../../../ui/index.ts";
 import { useDeck, useDeckState } from "../DeckStore.tsx";
 import { useDeckUi } from "../DeckUi.tsx";
+import { moveCopy } from "./CopiesControl.tsx";
 import styles from "./CardActions.module.css";
 
 export function CardActions({ oracleId, owned }: { oracleId: string; owned: DeckCard | undefined }) {
@@ -13,7 +14,7 @@ export function CardActions({ oracleId, owned }: { oracleId: string; owned: Deck
   const { deck } = useDeckState();
   const ui = useDeckUi();
   const format = formatOf(deck.format);
-  const move = (by: 1 | -1) => run(() => api.updateCard(deckId, oracleId, { quantity: owned!.quantity + by, side: owned!.side - by }));
+  const move = (by: 1 | -1) => moveCopy(deckId, owned!, by, run);
   const remove = () => run(() => api.removeCard(deckId, oracleId));
 
   if (!owned)
@@ -45,7 +46,7 @@ export function CardActions({ oracleId, owned }: { oracleId: string; owned: Deck
       {/* Bulk selection is of the deck's own rows. */}
       {owned.quantity > 0 && <Button aria-pressed={ui.selected.includes(oracleId)} onClick={() => ui.toggleSelected(oracleId)}>Select card</Button>}
       {/* A deck of a format without commanders goes by one card's art. */}
-      {deckId > 0 && !format.commanders && deck.cover_oracle_id !== oracleId &&
+      {deckId > 0 && !format.commanders && owned.quantity > 0 && deck.cover_oracle_id !== oracleId &&
         <Button onClick={() => void run(() => api.setDeckCover(deckId, oracleId))}>Use as cover</Button>}
       {/* A commander or companion is changed through its role first. */}
       {owned.role === "card" && <>

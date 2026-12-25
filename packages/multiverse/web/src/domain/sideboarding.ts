@@ -8,8 +8,9 @@ export interface PileView { cards: PileCard[]; count: number; /** The size it is
 /** Copies moved into the deck since the last game, by card; fewer than none moved out. */
 export type Moves = Readonly<Record<string, number>>;
 
-/** Both piles as they stand after `moves`, lands last. A card whose last copy
- * left keeps its place at none, so no other slides under the pointer. */
+/** Both piles as they stand after `moves`, lands last. A card that moved
+ * keeps its place in both, at none if need be, so no other slides under the
+ * pointer and the keyboard stays on it. */
 export function pilesOf(pool: readonly PoolCard[], moves: Moves, format: Format): Record<Pile, PileView> {
   const land = (card: PoolCard) => Number(/\bLand\b/.test(card.type_line));
   const sorted = [...pool].sort((a, b) => land(a) - land(b) || byCurve(a, b));
@@ -17,7 +18,7 @@ export function pilesOf(pool: readonly PoolCard[], moves: Moves, format: Format)
     const cards = sorted.map(card => {
       const change = sign * (moves[card.oracle_id] ?? 0) || 0;
       return { card, count: card[which] + change, change };
-    }).filter(({ card, count }) => count > 0 || card[which] > 0);
+    }).filter(({ card, count }) => count > 0 || card[which] > 0 || card.oracle_id in moves);
     return { cards, count: cards.reduce((n, { count }) => n + count, 0) };
   };
   const deck = pile("deck", 1), sideboard = pile("sideboard", -1);

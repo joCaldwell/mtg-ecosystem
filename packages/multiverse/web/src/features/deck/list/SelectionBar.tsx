@@ -64,6 +64,13 @@ export function SelectionBar() {
     if (n != null) toast(summary(n));
   }
 
+  async function maybeAll() {
+    // The maybe list holds a card, not copies, so one that is also in the sideboard stays.
+    const split = cards.filter(c => c.quantity && c.side).length;
+    const n = await each(id => () => api.updateCard(deckId, id, { maybe: true }), id => cards.some(c => c.oracle_id === id && c.quantity && c.side));
+    if (n != null) toast([n > 0 && `Moved ${plural(n)} to the maybe list.`, split > 0 && `${plural(split)} also in the sideboard stayed.`].filter(Boolean).join(" "));
+  }
+
   async function tagAll(tagId: number, tagName: string, remove = false) {
     const has = (id: string) => !!cards.find((c) => c.oracle_id === id)?.tag_ids.includes(tagId);
     const n = await each(
@@ -130,7 +137,7 @@ export function SelectionBar() {
       <Button
         size="sm"
         aria-disabled={busy}
-        onClick={() => void patchAll(() => ({ maybe: true }), (n) => `Moved ${plural(n)} to the maybe list.`)}
+        onClick={() => void maybeAll()}
       >
         To maybe
       </Button>

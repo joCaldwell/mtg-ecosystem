@@ -236,7 +236,8 @@ function OneRecap({ gameId, onClose, onRename, finalBoard, replay, beforeLoad, a
     setBusy(true); setError("");
     request.current ??= crypto.randomUUID();
     try {
-      const result = await playAgain(gameId, request.current);
+      // One game stands for the match, so a retry from another of its games is the same request.
+      const result = await playAgain(item.match?.games[0]?.id ?? gameId, request.current);
       const next = opened(result);
       if (next) { gameBrowserHost.navigateGame(next.id, result.opening, next); return; }
       if (result.match) { onClose(); gameBrowserHost.navigateMatch(result.match); return; }

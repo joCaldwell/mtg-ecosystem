@@ -53,6 +53,11 @@ function Setup({ deckId: requested, precon: requestedPrecon, format: requestedFo
   // A match stands open between its games, and before the first while its player chooses who starts.
   const openMatch = useQuery(api.openMatch, [games.data], { resources: [] });
   const match = open ? undefined : openMatch.data?.match ?? undefined, waiting = match?.next ? { ...match, next: match.next } : undefined;
+  // Another tab may have begun one since; starting a game here would close it unseen.
+  useEffect(() => {
+    window.addEventListener("focus", openMatch.reload);
+    return () => window.removeEventListener("focus", openMatch.reload);
+  }, [openMatch.reload]);
   const continuing = useMatchToContinue();
   const [launching, setLaunching] = useState<string | null>(null);
   const listed = hostOptions(servers.data);
@@ -86,7 +91,7 @@ function Setup({ deckId: requested, precon: requestedPrecon, format: requestedFo
   const playerKey = explicit ?? player;
   const deckId = playerKey.startsWith("deck:") ? Number(playerKey.slice(5)) : undefined;
   const precon = playerKey.startsWith("precon:") ? Number(playerKey.slice(7)) : undefined;
-  const history = useQuery(() => games.data ? api.gameHistory() : Promise.resolve({ games: [] }), [games.data], { resources: [] });
+  const history = useQuery(() => games.data ? api.gameHistory() : Promise.resolve({ games: [] }), [games.data, openMatch.data?.match?.id ?? null], { resources: [] });
   const records = useMemo(() => deckRecords(history.data?.games ?? []), [history.data]);
   // An explicit link wins. Never discard a saved choice while its catalog is pending.
   useEffect(() => {
@@ -142,6 +147,7 @@ function Setup({ deckId: requested, precon: requestedPrecon, format: requestedFo
       {waiting && <DeckArt variant="game" cards={waiting.seats[0]?.art} priority="high" named>
         <OpenMatch match={waiting} deckName={waiting.seats[0]?.deck_name ?? undefined} onContinue={() => continueMatch(waiting.id)} onChanged={openMatch.reload} />
       </DeckArt>}
+      {!open && openMatch.error && <ErrorLine action={{ label: "Try again", onAction: openMatch.reload }}>Couldn't check for an open match.</ErrorLine>}
       {continuing && <Sideboarding key={continuing} matchId={continuing} back="Back to Play" onClose={() => { continueMatch(null); games.reload(); }} />}
       <div className={styles.controls}>
         {(open || waiting) && <strong>Next game</strong>}
@@ -162,7 +168,7 @@ function Setup({ deckId: requested, precon: requestedPrecon, format: requestedFo
         </div>
       </div>
       {decks.error && !decks.data ? <ErrorLine action={{ label: "Try again", onAction: decks.reload }}>Couldn't load your decks.</ErrorLine> : decks.loading || switching ? <Loading /> : decks.data &&
-        <Lobby key={format.id} playerKey={playerKey} precons={precons} decks={decks.data} playable={listedDecks.loading ? undefined : playable} blocked={listedDecks.data?.blocked} records={records} host={games.loading || openMatch.loading ? null : runOn}
+        <Lobby key={format.id} playerKey={playerKey} precons={precons} decks={decks.data} playable={listedDecks.loading ? undefined : playable} blocked={listedDecks.data?.blocked} records={records} host={games.loading || openMatch.loading || openMatch.error ? null : runOn}
           gameOpen={open ? "game" : waiting ? "match" : undefined} onConflict={games.reload}
           onLaunching={on => {
             if (on) void preloadLiveGameModule();
