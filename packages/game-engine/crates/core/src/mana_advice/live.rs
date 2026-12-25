@@ -12,7 +12,7 @@ mod steady;
 mod taps;
 
 use self::limits::{Limit, entry_limit};
-use self::plan::{Planned, Spends, plan};
+use self::plan::{Planned, Spends, picks_hold, plan};
 use self::search::Score;
 use self::steady::{changes_itself, unsteady_sources};
 use self::taps::{ManaTaps, gives_itself_up, made_for, spent_wishes};
@@ -320,6 +320,9 @@ fn advice(
         && matches!(step, PayStep::Produce { .. })
         && !payment.taps_left(&mut work)?
     {
+        return None;
+    }
+    if !picks_hold(&payment, &mut work)? {
         return None;
     }
     work.charge(1 + cost.colored.len() + pool.0.len())?;

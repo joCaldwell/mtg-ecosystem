@@ -585,6 +585,9 @@ impl<'a> ManaTaps<'a> {
         if gone.is_empty() {
             return Some(false);
         }
+        if self.held_by(gone, object, work)? {
+            return Some(true);
+        }
         let you = self.view.viewer;
         let counts = |filter: Option<&Pred>| self.may_match(gone, filter, you, Some(object));
         // CR 611.3a: a static's grant ends with its holder.
@@ -635,7 +638,17 @@ impl<'a> ManaTaps<'a> {
         object: &VisibleObject,
         work: &mut Work,
     ) -> Option<bool> {
-        if self.departing.is_empty() {
+        self.held_by(&self.departing, object, work)
+    }
+
+    /// As [`Self::held_by_departing`], of the objects `gone`.
+    fn held_by(
+        &self,
+        gone: &[&VisibleObject],
+        object: &VisibleObject,
+        work: &mut Work,
+    ) -> Option<bool> {
+        if gone.is_empty() {
             return Some(false);
         }
         work.charge(self.view.effects.len())?;
@@ -644,7 +657,7 @@ impl<'a> ManaTaps<'a> {
             matches!(effect.duration, VisibleDuration::AsLongAs { .. })
                 && effect.cards.contains(&object.handle)
                 && source != Some(&object.handle)
-                && (self.departing.iter()).any(|o| Some(&o.handle) == source)
+                && (gone.iter()).any(|o| Some(&o.handle) == source)
         }))
     }
 

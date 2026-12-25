@@ -770,8 +770,8 @@ fn payment_advice_pays_what_it_names() {
         ),
         (&enchanted, reshaper, grow, 3, colorless, None, 1),
         (&takers, altar, "cast 0", 1, generic.clone(), Some(2), 1),
-        (&takers, cantor, "cast 0", 1, generic.clone(), Some(2), 1),
-        (&takers, effort, escalate, 1, generic, Some(2), 2),
+        (&takers, cantor, "cast 0", 1, generic, Some(2), 1),
+        (&takers, effort, escalate, 1, None, Some(2), 2),
         (&takers, drum, "cast 0", 1, None, Some(2), 1),
     ] {
         let mut g = setup(cards, &format!("any; {board}; libs Forest*6"));
@@ -795,17 +795,53 @@ fn payment_advice_pays_what_it_names() {
         let judged = staging.judge(&rest, &[]).unwrap();
         assert!(judged.projected.unwrap().covered, "{board}");
     }
-    // CR 605.3b: with the Bears sacrificed first, the Cradle makes nothing.
-    let board = "any; 0H Centaur Courser; 0B Phyrexian Altar; 0B Grizzly Bears; 0B Gaea's Cradle; 0B Forest";
-    let mut g = setup(&takers, board);
-    exec(&mut g, "cast 0");
-    let view = read(&mut g, 0);
-    let handle = |n| g.handle_for(PlayerId(0), g.obj(n)).unwrap();
-    let mut picks = [1, 3].map(|n| step(handle(n), 0, Some(0)));
-    picks[0].takes = vec![handle(2)];
-    let (d, made) = (view.decision.as_ref().unwrap(), Default::default());
-    let staging = mtg_core::Staging::new(d, &picks, &[], None, &made).unwrap();
-    assert_eq!(advice_around(&g.prepared.catalog, &view, &staging), None);
+    // CR 605.3b, 611.2b: what the Altar takes leaves the Cradle nothing to
+    // count, also beside delve, or sends a stolen Sol Ring home.
+    let gives_up = [
+        &takers[..],
+        &[
+            record!("5b6bdf5a-2742-4851-92cd-a857a3852836"),
+            record!("a32b8502-7427-48a5-a880-14516ff2fe77"),
+        ],
+    ]
+    .concat();
+    for (board, steps, altar, taken, later) in [
+        (
+            "0H Centaur Courser; 0B Phyrexian Altar; 0B Grizzly Bears; 0B Gaea's Cradle; 0B Forest",
+            "cast 0",
+            1,
+            2,
+            3,
+        ),
+        (
+            "0H Treasure Cruise; 0B Phyrexian Altar; 0B Grizzly Bears; 0B Gaea's Cradle; 0G Forest*6",
+            "cast 0",
+            1,
+            2,
+            3,
+        ),
+        (
+            "0H Master Thief; 0H Colossal Dreadmaw; 0B Island*4; 0B Phyrexian Altar; 0B Forest*3; 1B Sol Ring",
+            "cast 0; pay 2..=5; choice; t 10; settle; chk ctrl 10=0; cast 1",
+            6,
+            0,
+            10,
+        ),
+    ] {
+        let mut g = setup(&gives_up, &format!("any; {board}"));
+        exec(&mut g, steps);
+        let view = read(&mut g, 0);
+        let handle = |n| g.handle_for(PlayerId(0), g.obj(n)).unwrap();
+        let mut picks = [
+            step(handle(altar), 0, Some(1)),
+            step(handle(later), 0, Some(0)),
+        ];
+        picks[0].takes = vec![handle(taken)];
+        let (d, made) = (view.decision.as_ref().unwrap(), Default::default());
+        let staging = mtg_core::Staging::new(d, &picks, &[], None, &made).unwrap();
+        let advice = advice_around(&g.prepared.catalog, &view, &staging);
+        assert_eq!(advice, None, "{board}");
+    }
     // CR 107.4e: the last counter would take the Mine along, so {R/W} is {W}.
     let mine = &[
         record!("0c828f10-4775-492f-9224-1e2814ad2cad"),

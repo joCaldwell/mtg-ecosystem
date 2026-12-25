@@ -79,23 +79,22 @@ pub(super) fn plan(
         (offered.creatures).extend(offer.creature.map(|creature| (index, creature)));
     }
     let mut used = vec![false; view.objects.len()];
-    let mut steps = vec![];
     let mut converted = BTreeMap::new();
     let mut departed = BTreeSet::new();
     let mut counters_removed = false;
     let mut gone = vec![];
-    // What only its tap uses up, and each step's place among the departures.
+    // What only its tap uses up.
     let mut tapped_for = vec![false; view.objects.len()];
-    let mut leaves = vec![];
     for step in picked.iter().flat_map(|picked| picked.staging.steps()) {
-        let (index, source) = *objects.get(&step.source.0)?;
+        let (index, _) = *objects.get(&step.source.0)?;
         let offer = *offered.sources.get(&step.source.0)?;
         let option = offer.options.get(step.option as usize)?;
         let effects = &option.effects;
         work.charge(1 + effects.len())?;
         // CR 118.3: more than its own tap may take what a cost still due taps.
         let known = |effect: &_| *effect == ManaEffect::TapOther && !step.takes.is_empty();
-        if !taps.is_empty() && (step.pays.is_none() || !effects.iter().all(known)) {
+        let unnamed = step.pays.is_none() && step.takes.is_empty();
+        if !taps.is_empty() && (unnamed || !effects.iter().all(known)) {
             return None;
         }
         if option.converts() {
@@ -105,7 +104,6 @@ pub(super) fn plan(
         }
         if effects.iter().any(ManaEffect::takes_source) {
             departed.insert(index);
-            leaves.push(source);
         }
         counters_removed |= effects.contains(&ManaEffect::RemoveCounters);
         // CR 118.3, 601.2h: what its cost takes pays nothing else.
@@ -116,26 +114,13 @@ pub(super) fn plan(
                 used[index] = true;
                 departed.insert(index);
                 gone.push(object);
-                leaves.push(object);
             } else {
                 tapped_for[index] = true;
             }
         }
-        // A cost of its own may be paid after every other step.
-        let waits = option.cost.is_some() || !option.hybrid.is_empty();
-        let before = if waits { usize::MAX } else { leaves.len() };
         offered.picked.push((&step.source, step.option));
-        steps.push((source, offer, step.option, before));
     }
     let taps_for_mana = ManaTaps::read(catalog, view, &offers, &gone, work)?;
-    // CR 605.3b, 608.2h: a picked step makes what it counts once those before
-    // it have taken theirs.
-    for (object, offer, option, before) in steps {
-        let gone = &leaves[..before.min(leaves.len())];
-        if taps_for_mana.changes_without(object, offer, option, gone, work)? {
-            return None;
-        }
-    }
     let mut proved = Vec::new();
     for &(index, object, offer) in &offers {
         proved.extend(source(
@@ -275,6 +260,56 @@ pub(super) fn plan(
         activations,
         taps,
     }))
+}
+
+/// CR 605.3b, 608.2h: whether each step that the seat picked still makes its
+/// mana once those before it have taken what they take.
+pub(super) fn picks_hold(payment: &Payment<'_>, work: &mut Work) -> Option<bool> {
+    let Payment {
+        catalog,
+        view,
+        decision,
+        objects,
+        picked,
+        ..
+    } = *payment;
+    let Shape::Pay {
+        step: PayStep::Produce { sources, .. },
+        ..
+    } = &decision.shape
+    else {
+        return Some(true);
+    };
+    let offers = offered_sources(decision, sources, objects)?;
+    let (mut leaves, mut steps) = (vec![], vec![]);
+    for step in picked.iter().flat_map(|picked| picked.staging.steps()) {
+        work.charge(offers.len() + step.takes.len())?;
+        let (_, source, offer) = *(offers.iter()).find(|(_, o, _)| o.handle == step.source)?;
+        let option = offer.options.get(step.option as usize)?;
+        if option.effects.iter().any(ManaEffect::takes_source) {
+            leaves.push(source);
+        }
+        if option.effects.iter().any(ManaEffect::takes_another) {
+            for taken in &step.takes {
+                leaves.push(objects.get(&taken.0)?.1);
+            }
+        }
+        // A cost of its own may be paid after every other step.
+        let waits = option.cost.is_some() || !option.hybrid.is_empty();
+        let before = if waits { usize::MAX } else { leaves.len() };
+        steps.push((source, offer, step.option, before));
+    }
+    if leaves.is_empty() {
+        return Some(true);
+    }
+    let taps_for_mana = ManaTaps::read(catalog, view, &offers, &leaves, work)?;
+    for (object, offer, option, before) in steps {
+        let gone = &leaves[..before.min(leaves.len())];
+        if taps_for_mana.changes_without(object, offer, option, gone, work)? {
+            return Some(false);
+        }
+    }
+    Some(true)
 }
 
 /// Adds convoke, improvise, and waterbend tap payers as `Source` rows.
