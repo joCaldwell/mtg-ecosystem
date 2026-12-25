@@ -263,6 +263,12 @@ test("copies in two piles save one write at a time, keep the card's limit and lo
   d.sync({ quantity: 2, side: 0, revision: 9 });
   await answer();
   assert.deepEqual([sent.splice(0), shown(d)], [[{ quantity: 2 }], [2, 0]]);
+  // Nor is a count sent that their change left no room for.
+  const e = edit(2, 1);
+  e.set("quantity", 3);
+  e.sync({ quantity: 2, side: 2, revision: 2 });
+  await e.flush();
+  assert.deepEqual([sent.splice(0), shown(e)], [[], [2, 2]]);
   // A move right after a write with nothing to do is still sent.
   void d.flush(); d.move(-1);
   assert.deepEqual(sent.splice(0), [{ quantity: 1, side: 1 }]);

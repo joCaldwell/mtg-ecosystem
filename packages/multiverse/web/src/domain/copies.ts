@@ -82,6 +82,9 @@ export class CopyEdit {
     for (;;) {
       // What the server already has needs no write.
       for (const pile of PILES) if (this.#wanted[pile] === this.#saved[pile]) delete this.#wanted[pile];
+      // Someone else's change to the other pile may have left no room for this one.
+      const total = this.shown("quantity") + this.shown("side");
+      if (!total || this.limit !== null && total > this.limit && total > this.#saved.quantity + this.#saved.side) this.#wanted = {};
       if (!PILES.some(pile => pile in this.#wanted)) break;
       const sent = this.#sent = { ...this.#wanted };
       const saved = await this.save!(sent).catch(() => null);
