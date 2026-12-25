@@ -35,3 +35,8 @@
 @container (max-width: 61rem) {
   .invite { margin-inline-start: 0; }
 }
+
+.lands { margin: 0; padding: 0; list-style: none; }
+.lands li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto 7rem; align-items: center; gap: var(--s-3); padding-block: var(--s-4); }
+.lands li > span { color: var(--text-soft); }
+.lands strong { overflow-wrap: anywhere; }

@@ -5,11 +5,13 @@ import { lobbies, type BotDeck, type LobbyProblem, type LobbySeat, type LobbyVie
 import { ApiError, errorWords } from "../../api/transport.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { playerCounts, randomDeck, type MatchDeck } from "../../domain/lineup.ts";
+import { useFolders } from "../../app/Folders.tsx";
+import { ImportDialog } from "../import/index.tsx";
 import { usePlaySetup } from "../../app/PlaySetup.tsx";
 import { useSession } from "../../app/Session.tsx";
 import { href, navigate } from "../../app/routes.ts";
 import { enterLobbyGame, preloadLiveGameModule } from "../../app/game-host.ts";
-import { Avatar, ColorIdentity, DeckThumbnail } from "../../mtg/index.ts";
+import { Avatar, ColorIdentity, DeckThumbnail, ManaSymbol } from "../../mtg/index.ts";
 import { Button, ButtonLink, Chevron, ConfirmDialog, Dialog, Dot, ErrorLine, ErrorPanel, Icon, IconButton, Loading, Page, PageHeader, Segmented, Stack, TextField, useLocalStorage, useToast } from "../../ui/index.ts";
 import styles from "./PlayPage.module.css";
 import s from "./Friends.module.css";
@@ -37,8 +39,13 @@ function botChoices(first: number, choices: (MatchDeck | undefined)[], pool: Pre
   });
 }
 
-export function InviteFriends({ server, precon, bots, precons, disabled }: {
-  server: string; precon?: number; bots: (MatchDeck | undefined)[]; precons: PreconSummary[]; disabled: boolean;
+/** The saved revision shown in the picker, never a later edit. */
+function choiceOf(deck: MatchDeck): BotDeck {
+  return "revision" in deck ? { deck_id: deck.id, deck_revision: deck.revision } : { precon: deck.id };
+}
+
+export function InviteFriends({ server, player, bots, precons, disabled }: {
+  server: string; player?: MatchDeck; bots: (MatchDeck | undefined)[]; precons: PreconSummary[]; disabled: boolean;
 }) {
   const { session } = useSession();
   const { toast } = useToast();
@@ -49,15 +56,15 @@ export function InviteFriends({ server, precon, bots, precons, disabled }: {
     setPending(true);
     try {
       // Compare seats before dealing so a lost reply retries the same random decks and request ID.
-      const key = JSON.stringify([server, bots.map(d => d && ("revision" in d ? [d.id, d.revision] : d.id))]);
+      const key = JSON.stringify([server, player && choiceOf(player), bots.map(d => d && choiceOf(d))]);
       if (request.current?.key !== key) {
         request.current = { key, body: { server_id: server, players: bots.length + 1, request_id: crypto.randomUUID(),
-          bots: botChoices(1, bots, precons, precon ? [precon] : []) } };
+          bots: botChoices(1, bots, precons, player && !("revision" in player) ? [player.id] : []) } };
       }
       const { lobby } = await lobbies.create(request.current.body);
-      if (precon && !lobby.seats[lobby.you].deck) {
-        try { await lobbies.update(lobby.id, "deck", { revision: lobby.revision, precon }); }
-        catch { toast("Choose a precon in the lobby.", { tone: "error" }); }
+      if (player && !lobby.mine && lobby.state === "open") {
+        try { await lobbies.update(lobby.id, "deck", { revision: lobby.revision, ...choiceOf(player) }); }
+        catch { toast("Choose your deck in the lobby.", { tone: "error" }); }
       }
       navigate({ page: "play", lobby: lobby.id }, { hash: "invite" });
     } catch (e) { toast(errorWords(e), { tone: "error" }); setPending(false); }
@@ -108,15 +115,15 @@ function DeckList({ deck, close, change }: { deck: Extract<PublicDeck, { kind: "
   </Dialog>;
 }
 
-function Seat({ seat, mine, gallery, colors, busy, choose, inspect, remove }: {
-  seat: LobbySeat; mine: boolean; gallery: boolean; colors?: string | null; busy: boolean;
+function Seat({ seat, mine, ownName, gallery, colors, busy, choose, inspect, remove }: {
+  seat: LobbySeat; mine: boolean; ownName?: string; gallery: boolean; colors?: string | null; busy: boolean;
   choose?: () => void; inspect(): void; remove?: () => void;
 }) {
   const { person, deck, ready } = seat;
   const name = mine ? "You" : person?.handle ?? (seat.bot ? `Bot ${seat.seat}` : "Open seat");
   const art = deck?.art ?? [];
   const precon = openDeck(seat);
-  const title = precon?.name ?? deck?.commanders.join(" + ") ?? (mine ? "Choose a deck" : person ? "Choosing a deck" : choose ? "Choose a bot deck" : "Waiting for the host");
+  const title = ownName || precon?.name || deck?.commanders.join(" + ") || (mine ? "Choose a deck" : person ? "Choosing a deck" : choose ? "Choose a bot deck" : "Waiting for the host");
   const action = choose ?? (precon ? inspect : undefined);
   const content = <>
     {gallery && (art.length ? <span className={styles.art}>{art.map(c => <img key={c.oracle_id} src={c.image_art_crop} alt="" />)}</span>
@@ -130,7 +137,9 @@ function Seat({ seat, mine, gallery, colors, busy, choose, inspect, remove }: {
     {colors != null && <ColorIdentity colors={colors} />}
     <span className={styles.details}>
       <strong data-long={title.length > 40 || undefined}><span>{title}</span>{choose && <Chevron />}</strong>
-      {seat.works === false ? <span>Choose a different deck</span> : precon && <span>{precon.commanders.join(" + ")}</span>}
+      {seat.works === false ? <span>{choose ? "Choose a different deck" : "Deck can’t be played yet"}</span>
+        : (precon || ownName) && <span>{deck?.commanders.join(" + ")}</span>}
+      {!!seat.replacements && <span>{seat.replacements === 1 ? "1 basic land" : `${seat.replacements} basic lands`} for this game</span>}
     </span>
     {gallery && !!art.length && <span className={styles.credit}>Art by {art.map(c => c.artist).join(" / ")}</span>}
   </>;
@@ -157,6 +166,40 @@ function problemText(problem: LobbyProblem, lobby: LobbyView) {
   })[problem.kind];
 }
 
+type Check = NonNullable<LobbyView["mine"]>["check"];
+const mana = { Plains: "W", Island: "U", Swamp: "B", Mountain: "R", Forest: "G", Wastes: "C" };
+
+function deckNotice(check: Check | undefined) {
+  if (check?.state === "checking") return "Checking your deck…";
+  if (check?.state === "changed") return "Your deck changed. Choose it again or pick another deck.";
+  if (check?.state !== "blocked") return;
+  const reason = {
+    commanders: "Choose a deck with a commander.", copies: "A commander can only appear once.",
+    companion: "Companions can’t be played yet.", size: "Choose a deck with 100 cards.",
+    legality: "This deck doesn’t meet the Commander rules.", cards: "These cards can’t be played on this server.",
+    refused: "The server couldn’t play this deck.",
+  }[check.reason];
+  return [reason, check.cards.map(c => c.name).join(", ")].join(" ").trim();
+}
+
+function LandDialog({ check, busy, close, choose, agree }: {
+  check: Extract<Check, { state: "lands" }>; busy: boolean; close(): void; choose(): void; agree(): void;
+}) {
+  const n = check.replacements.reduce((sum, r) => sum + r.quantity, 0);
+  return <Dialog title={`${n} ${n === 1 ? "card" : "cards"} can’t be played yet`} busy={busy} onClose={close} footer={<>
+    <Button disabled={busy} onClick={choose}>Choose another deck</Button>
+    <Button variant="primary" disabled={busy} onClick={agree}>Play with basic lands</Button>
+  </>}>
+    <Stack gap={5}>
+      <p>For this game only, {n === 1 ? "a basic land takes its place" : "basic lands take their place"}. Your deck stays as it is.</p>
+      <ul className={s.lands}>{check.replacements.map(r => <li key={r.oracle_id + r.land}>
+        <strong>{r.quantity > 1 && `${r.quantity} × `}{r.name}</strong>
+        <span>→</span><ManaSymbol symbol={mana[r.land]} /><span>{r.land}</span>
+      </li>)}</ul>
+    </Stack>
+  </Dialog>;
+}
+
 export function FriendsLobby({ id }: { id: string }) {
   const { session } = useSession();
   const query = useQuery(() => lobbies.get(id, AbortSignal.timeout(15_000)).catch(e => {
@@ -174,9 +217,11 @@ export function FriendsLobby({ id }: { id: string }) {
     }
   }, [returning, lobby?.state, id]);
   const { player } = usePlaySetup();
+  const { decks } = useFolders();
+  const personal = decks.data?.filter(d => d.format === DEFAULT_FORMAT.id) ?? [];
   const precons = useQuery(() => api.listPrecons(DEFAULT_FORMAT.id), [], { resources: [] });
   const [view, setView] = useLocalStorage("play.view", v => v === "list" ? "list" : "gallery", String);
-  const [dialog, show] = useState<"invite" | { pick: number; revision: number } | "leave" | { list: number } | { remove: number; revision: number } | null>(() => location.hash === "#invite" ? "invite" : null);
+  const [dialog, show] = useState<"invite" | "import" | { lands: string; revision: number } | { pick: number; revision: number } | "leave" | { list: number } | { remove: number; revision: number } | null>(() => location.hash === "#invite" ? "invite" : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const startKey = useRef<{ revision: number; id: string } | null>(null);
@@ -212,15 +257,19 @@ export function FriendsLobby({ id }: { id: string }) {
   const missing = others.find(p => !p.deck || p.works === false);
   const waiting = others.find(p => p.person && !p.ready);
   const host = lobby.seats[0].person!.handle;
+  const { check, deck: mine } = lobby.mine ?? {};
+  const own = mine && "deck_id" in mine ? mine : undefined;
   const allReady = !missing && !!me.deck && people.every(p => p.ready);
   const starting = lobby.state === "starting";
   const locked = busy || starting || !!query.error;
   const skipped = me.host && !me.deck && precons.data?.precons.find(p => `precon:${p.id}` === player && p.commanders_playable === false);
   const notice = skipped ? `${skipped.name}’s commander isn’t playable yet. Choose another precon.`
-    : me.host && !me.deck && player.startsWith("deck:") ? "Games with friends use precons for now. Choose one for your seat." : undefined;
+    : deckNotice(check);
   const status = starting ? "Starting game…" : notice ?? (!me.deck ? "Choose your deck" :
     missing?.person ? `Waiting for ${missing.person.handle} to choose a deck` :
     missing ? me.host ? `Choose a deck for Bot ${missing.seat}` : `Waiting for ${host} to choose a bot deck` :
+    !lobby.server.online ? "Waiting for the server." :
+    !me.ready && check?.state === "lands" ? "Review the basic lands before marking yourself ready." :
     !me.ready ? "Check the decks before marking yourself ready." : waiting ? `Waiting for ${waiting.person!.handle} to be ready` :
     me.host ? "Everyone is ready." : `Waiting for ${host} to start`);
   const picking = dialog && typeof dialog === "object" && "pick" in dialog && dialog.revision === lobby.revision ? lobby.seats[dialog.pick] : undefined;
@@ -247,7 +296,19 @@ export function FriendsLobby({ id }: { id: string }) {
     return lobbies.update(id, "size", { revision, players, bots });
   });
   const invite = () => show("invite");
-  const ready = () => act(() => lobbies.update(id, "ready", { revision, ready: !me.ready }));
+  const ready = () => !me.ready && check?.state === "lands"
+    ? show({ lands: check.key, revision })
+    : act(() => lobbies.update(id, "ready", { revision, ready: !me.ready }));
+  const confirmLands = dialog && typeof dialog === "object" && "lands" in dialog && dialog.revision === revision &&
+    check?.state === "lands" && dialog.lands === check.key && !me.ready && !missing;
+  const selected = picking === me && own ? `deck:${own.deck_id}` : picking?.deck?.kind === "precon" ? `precon:${picking.deck.precon}` : "";
+  const pick = (key: string) => act(async () => {
+    const deck = personal.find(d => key === `deck:${d.id}`) ?? precons.data?.precons.find(d => key === `precon:${d.id}`);
+    if (!deck) throw new Error("That deck is no longer available. Choose another.");
+    const choice = choiceOf(deck);
+    if (picking === me) await lobbies.update(id, "deck", { revision, ...choice });
+    else if (picking) await lobbies.update(id, "bot", { revision, seat: picking.seat, ...choice });
+  });
   const start = () => act(async () => {
     if (startKey.current?.revision !== revision) startKey.current = { revision, id: crypto.randomUUID() };
     const result = await lobbies.start({ lobby_id: id, revision, request_id: startKey.current.id });
@@ -273,18 +334,19 @@ export function FriendsLobby({ id }: { id: string }) {
       </div>
       <div className={`${view === "gallery" ? styles.gallery : styles.list} ${s.friends}`} data-layout={view} role="group" aria-label="Game seats" data-players={lobby.seats.length}>
         {[me, ...others].map(seat => <Seat key={seat.seat} seat={seat} mine={seat === me} gallery={view === "gallery"} busy={locked}
-          colors={precons.data?.precons.find(p => p.id === openDeck(seat)?.precon)?.color_identity}
+          ownName={seat === me ? own?.name : undefined}
+          colors={seat === me && own ? personal.find(d => d.id === own.deck_id)?.color_identity : precons.data?.precons.find(p => p.id === openDeck(seat)?.precon)?.color_identity}
           choose={seat === me || me.host && !seat.person ? () => choose(seat.seat) : undefined} inspect={() => show({ list: seat.seat })}
           remove={me.host && seat !== me && seat.person ? () => show({ remove: seat.seat, revision }) : undefined} />)}
       </div>
       <div className={s.footer}>
-        <p>Precon lists are open. The game runs on {me.host ? "your" : `${host}’s`} computer, whose owner can inspect every deck and hand.</p>
+        <p>Precon lists are open. For personal decks, others see commanders and the number of substitutions. The game runs on {me.host ? "your" : `${host}’s`} computer, whose owner can inspect every deck and hand.</p>
         {(error || query.error || lobby.problems.length > 0) && <ErrorLine>{error || query.error || problemText(lobby.problems[0], lobby)}</ErrorLine>}
         <div className={styles.bottom}>
           <span role="status">{status}</span>
           <Button variant="ghost" disabled={busy} onClick={() => show("leave")}>{me.host ? "Close lobby" : "Leave"}</Button>
-          <Button variant={me.ready ? "default" : "primary"} disabled={locked || !me.deck || !!missing} onClick={ready} icon={<Icon name="check" />}>
-            {me.ready ? "Not ready" : "Ready"}
+          <Button variant={me.ready ? "default" : "primary"} disabled={locked || !me.ready && (!me.deck || !!missing || !!notice || !lobby.server.online)} onClick={ready} icon={<Icon name="check" />}>
+            {me.ready ? "Not ready" : check?.state === "lands" ? "Review basic lands" : "Ready"}
           </Button>
           {me.host && <Button variant="primary" disabled={locked || !allReady || !lobby.server.online} onClick={start}>Start game</Button>}
         </div>
@@ -292,11 +354,19 @@ export function FriendsLobby({ id }: { id: string }) {
     </div>
     {dialog === "invite" && me.host && !starting && <InviteDialog lobby={lobby} busy={busy} notice={notice} close={close}
       replace={() => act(() => lobbies.update(id, "link", {}), false)} />}
-    {picking && !starting && <Suspense fallback={<Loading />}><Picker format={DEFAULT_FORMAT} index={picking === me ? 0 : picking.seat} current={`precon:${openDeck(picking)?.precon ?? ""}`}
-      precons={precons} decks={[]} records={[]} blocked={undefined} excluded={[]} onClose={close}
-      onPick={key => act(() => picking === me
-        ? lobbies.update(id, "deck", { revision, precon: Number(key.slice(7)) })
-        : lobbies.update(id, "bot", { revision, seat: picking.seat, precon: Number(key.slice(7)) }))} /></Suspense>}
+    {picking && !starting && <Suspense fallback={<Loading />}><Picker format={DEFAULT_FORMAT} index={picking === me ? 0 : picking.seat}
+      current={selected}
+      precons={precons} decks={picking === me ? personal : []} records={[]} blocked={undefined} excluded={[]} onClose={close}
+      onImport={picking === me ? () => show("import") : undefined} onPick={pick} /></Suspense>}
+    {dialog === "import" && !starting && <ImportDialog format={DEFAULT_FORMAT.id} onClose={close}
+      onCreated={deckId => act(async () => {
+        decks.reload();
+        const { state } = await api.getDeck(deckId);
+        if (state.deck.format !== DEFAULT_FORMAT.id) throw new Error("Deck imported. Choose a Commander deck for this game.");
+        await lobbies.update(id, "deck", { revision, deck_id: deckId, deck_revision: state.deck.revision });
+      })} />}
+    {confirmLands && !starting && <LandDialog check={check} busy={locked} close={close} choose={() => choose(me.seat)}
+      agree={() => act(() => lobbies.update(id, "ready", { revision, ready: true, lands: check.key }))} />}
     {list && <DeckList deck={list} close={close} change={list === me.deck && !locked ? () => choose(me.seat) : undefined} />}
     {removing?.person && <ConfirmDialog title={`Remove ${removing.person.handle}?`} tone="danger" confirmLabel="Remove" cancelLabel="Keep player"
       busy={busy} onClose={close} onConfirm={() => act(() => lobbies.update(id, "remove", { revision, seat: removing.seat }))}>
