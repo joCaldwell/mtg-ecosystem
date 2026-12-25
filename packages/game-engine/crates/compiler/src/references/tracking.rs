@@ -1,12 +1,11 @@
-//! Lowering-time tracking of lowered steps, payment X bindings, library inspections, and target slots.
+//! Lowering-time tracking of lowered steps, payment X bindings and target slots.
 
 use std::collections::HashMap;
 
 use super::copy::held_amount;
-use super::queries::object;
 use super::{BLOCK, HeldAmount, Node, Owned, PrintedX, Resolved, Table, typed_node};
 use crate::ast;
-use crate::resolution::vocabulary::{Past, RefEntry, ResolvedRef};
+use crate::resolution::vocabulary::Past;
 
 /// `step`, a step of the block lowering now, lowered to the program
 /// instruction at `instruction`.
@@ -195,147 +194,6 @@ pub(crate) fn lowered_steps() -> HashMap<String, usize> {
     })
 }
 
-/// CR 701.20a, 701.20e: `step`, lowered now, binds the cards of `owner` it
-/// inspects to `var`. A step with no placed operand is not recorded.
-pub(crate) fn inspected(
-    step: &ast::Effect,
-    var: u32,
-    owner: mtg_contracts::kir::PlayerExpr,
-    hand: bool,
-) {
-    BLOCK.with(|block| {
-        let mut block = block.borrow_mut();
-        let Some(table) = block.as_mut() else {
-            return;
-        };
-        if let Some(path) = placed(table, step) {
-            table.inspected.insert(path, (var, owner, hand));
-        }
-    });
-}
-
-/// CR 608.2c-d: `var` binds the cards of `owner` chosen by the selection
-/// printed at `what`, which the account names as that selection's result
-/// ("put it into your hand" after "reveal a card from among them"). A
-/// selection with no placed operand is not recorded.
-pub(crate) fn selected(what: &ast::ObjectRef, var: u32, owner: mtg_contracts::kir::PlayerExpr) {
-    BLOCK.with(|block| {
-        let mut block = block.borrow_mut();
-        let Some(table) = block.as_mut() else {
-            return;
-        };
-        if let Some(path) = table.held(Node::Object(what)).map(|held| held.path.clone()) {
-            table.inspected.insert(path, (var, owner, false));
-        }
-    });
-}
-
-/// CR 401.2, 701.20e: the inspection bound to `var` looked at or revealed
-/// the top `count` cards of a library.
-pub(crate) fn inspected_prefix(var: u32, count: &mtg_contracts::kir::Amount) {
-    let fixed = count.as_fixed().and_then(mtg_contracts::Quantity::to_u32);
-    BLOCK.with(|block| {
-        if let Some(table) = block.borrow_mut().as_mut() {
-            table.prefixes.push((var, fixed));
-        }
-    });
-}
-
-/// How many cards the library-prefix inspection bound to `var` looks at or
-/// reveals, when that number is fixed ([`inspected_prefix`]).
-pub(crate) fn prefix_count(var: u32) -> Option<u32> {
-    BLOCK.with(|block| {
-        let block = block.borrow();
-        let mut prefixes = block.as_ref()?.prefixes.iter();
-        prefixes.find(|(prefix, _)| *prefix == var)?.1
-    })
-}
-
-/// Whether `var` is the variable of a library-prefix inspection
-/// ([`inspected_prefix`]).
-pub(crate) fn is_prefix(var: u32) -> bool {
-    BLOCK.with(|block| {
-        block
-            .borrow()
-            .as_ref()
-            .is_some_and(|table| table.prefixes.iter().any(|(prefix, _)| *prefix == var))
-    })
-}
-
-/// Whether `var` binds cards of a library prefix: its inspection
-/// ([`inspected_prefix`]) or a choice among them ([`picked_from_prefix`]).
-pub(crate) fn library_cards(var: u32) -> bool {
-    BLOCK.with(|block| {
-        block.borrow().as_ref().is_some_and(|table| {
-            table.prefixes.iter().any(|(prefix, _)| *prefix == var)
-                || table
-                    .prefix_choices
-                    .iter()
-                    .any(|pick| pick.chosen == Some(var))
-        })
-    })
-}
-
-/// CR 608.2c-d: one pick among the cards of the library-prefix inspection
-/// bound to `pool`.
-#[derive(Clone, Copy)]
-pub(crate) struct PrefixPick {
-    pub(crate) pool: u32,
-    /// The choice's variable; `None` for "all [X] cards revealed this way",
-    /// which nobody chooses.
-    pub(crate) chosen: Option<u32>,
-    /// Its cards can still be in the library once it has acted.
-    pub(crate) stays: bool,
-    /// It put its cards at an end of the library, or left it to a later
-    /// step to say where they go: a shuffle could lose their place.
-    pub(crate) placed: bool,
-}
-
-/// Record a pick the block just lowered.
-pub(crate) fn picked_from_prefix(pick: PrefixPick) {
-    BLOCK.with(|block| {
-        if let Some(table) = block.borrow_mut().as_mut() {
-            table.prefix_choices.push(pick);
-        }
-    });
-}
-
-/// The block's picks among library-prefix cards so far.
-pub(crate) fn prefix_picks() -> Vec<PrefixPick> {
-    BLOCK.with(|block| {
-        block
-            .borrow()
-            .as_ref()
-            .map(|table| table.prefix_choices.clone())
-            .unwrap_or_default()
-    })
-}
-
-/// Run `lower` over a prefix of the block again. It makes its own picks,
-/// and leaves those of the block's first lowering as they were.
-pub(crate) fn lowered_again<T>(lower: impl FnOnce() -> T) -> T {
-    let swap = |picks: Vec<PrefixPick>| {
-        BLOCK.with(|block| match block.borrow_mut().as_mut() {
-            Some(table) => std::mem::replace(&mut table.prefix_choices, picks),
-            None => vec![],
-        })
-    };
-    let first = swap(vec![]);
-    let again = lower();
-    swap(first);
-    again
-}
-
-/// CR 608.2c: when the account resolved `what` to "the rest" of a
-/// selection, the block's picks among library-prefix cards so far. `None`
-/// for any other operand.
-pub(crate) fn remainder(what: &ast::ObjectRef) -> Option<Vec<PrefixPick>> {
-    let RefEntry::Ref(entry) = object(what)?.entry else {
-        return None;
-    };
-    matches!(*entry.r#ref, ResolvedRef::Past(Past::Rest(_))).then(prefix_picks)
-}
-
 /// CR 608.2c: the step path the account resolved `what` to, when `what`
 /// names the objects of an earlier step ("from among them").
 pub(crate) fn objects_step(what: &ast::ObjectRef) -> Option<String> {
@@ -343,79 +201,6 @@ pub(crate) fn objects_step(what: &ast::ObjectRef) -> Option<String> {
         Past::Step(at) => Some(at),
         _ => None,
     }
-}
-
-/// CR 608.2c, 701.20a: the inspection variable of the step the account
-/// resolved `what` to, when that step's objects are the cards it inspected,
-/// and those cards' owner.
-pub(crate) fn inspection(what: &ast::ObjectRef) -> Option<(u32, mtg_contracts::kir::PlayerExpr)> {
-    inspected_entry(what).map(|(var, owner, _)| (var, owner))
-}
-
-/// CR 701.20e: only `player` sees the cards `var` binds.
-pub(crate) fn looked_by(var: u32, player: mtg_contracts::kir::PlayerExpr) {
-    BLOCK.with(|block| {
-        if let Some(table) = block.borrow_mut().as_mut() {
-            table.lookers.push((var, player));
-        }
-    });
-}
-
-/// The one player who sees the cards `var` binds; `None` when they were
-/// revealed.
-pub(crate) fn looker(var: u32) -> Option<mtg_contracts::kir::PlayerExpr> {
-    BLOCK.with(|block| {
-        let block = block.borrow();
-        let mut lookers = block.as_ref()?.lookers.iter();
-        lookers
-            .find(|(bound, _)| *bound == var)
-            .map(|(_, player)| player.clone())
-    })
-}
-
-/// The variable of the block's last inspection of `player`'s hand.
-pub(crate) fn shown_hand(player: &mtg_contracts::kir::PlayerExpr) -> Option<u32> {
-    BLOCK.with(|block| {
-        let block = block.borrow();
-        let inspected = block.as_ref()?.inspected.values();
-        inspected
-            .filter(|(_, owner, hand)| *hand && owner == player)
-            .map(|(var, ..)| *var)
-            .max()
-    })
-}
-
-/// The owner of the cards the inspection bound to `var` showed.
-pub(crate) fn inspected_owner(var: u32) -> Option<mtg_contracts::kir::PlayerExpr> {
-    BLOCK.with(|block| {
-        let block = block.borrow();
-        let mut inspected = block.as_ref()?.inspected.values();
-        inspected
-            .find(|(bound, ..)| *bound == var)
-            .map(|(_, owner, _)| owner.clone())
-    })
-}
-
-/// [`inspection`], when the step inspected a whole hand (CR 402.3).
-pub(crate) fn hand_inspection(
-    what: &ast::ObjectRef,
-) -> Option<(u32, mtg_contracts::kir::PlayerExpr)> {
-    inspected_entry(what).and_then(|(var, owner, hand)| hand.then_some((var, owner)))
-}
-
-fn inspected_entry(what: &ast::ObjectRef) -> Option<(u32, mtg_contracts::kir::PlayerExpr, bool)> {
-    let past = super::step_result(what)?;
-    let at = past.objects()?;
-    BLOCK.with(|block| {
-        block
-            .borrow()
-            .as_ref()
-            // The cards a step picks at random are its operand's own.
-            .and_then(|table| {
-                let step = at.strip_suffix("/what").unwrap_or(at);
-                table.inspected.get(step).cloned()
-            })
-    })
 }
 
 /// The program instruction the account's step `step` (an archive path)

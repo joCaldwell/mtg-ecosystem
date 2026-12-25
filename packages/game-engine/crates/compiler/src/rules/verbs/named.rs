@@ -195,6 +195,15 @@ pub(crate) fn supplied(nodes: &[&kir::Node], index: usize) -> Option<kir::Supply
 /// object, or to the one card looked at on one library.
 fn holds_one(node: &kir::Node, id: u32) -> bool {
     let (bound, maximum) = match node {
+        kir::Node::Inspect {
+            source: kir::InspectSource::Search { .. },
+            body,
+            ..
+        } => return holds_one(body, id),
+        kir::Node::Choose {
+            domain: kir::ChoiceDomain::Instructions { options, .. },
+            ..
+        } => return options.iter().any(|option| holds_one(option.unnamed(), id)),
         kir::Node::Choose {
             var,
             domain: kir::ChoiceDomain::Objects { maximum, .. },
@@ -382,15 +391,45 @@ pub(super) fn name(
     if is_set(object) {
         return Ok(card_result::set_this_way(cx, object)?.map(Referent::Group));
     }
-    if let Some((set, _)) = referent::inspection(object) {
-        return group(set);
+    if let Some(shown) = referent::inspection(object) {
+        return group(shown.set());
     }
     if let Some(set) = card_result::counted_group(cx, object)
         .or_else(|| card_result::linked_capture(cx, references::object(object)))
     {
         return group(set);
     }
+    if let Some(set) = stopped_at(cx, object) {
+        return group(set);
+    }
     referent::live(cx, object)
+}
+
+/// CR 406.2, 608.2c: "that card" after "exile cards from the top of your
+/// library until you exile a [description] card": the one exiled card of that
+/// description, while it is there.
+fn stopped_at(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Option<SetExpr> {
+    let Past::Picked(at) = references::step_result(object)? else {
+        return None;
+    };
+    let index = instruction(cx, at.strip_suffix("/until")?)?;
+    let Some(Verb::ExileLibraryTop {
+        amount,
+        until: Some(found),
+        ..
+    }) = cx.program.instructions[index].verb()
+    else {
+        return None;
+    };
+    let one = *amount == Amount::fixed(1);
+    let filter = found.clone();
+    (one != plural(object)?).then(|| SetExpr::Past {
+        of: kir::Past::Step {
+            id: card_result::keep(cx, index),
+        },
+        reached: Some(kir::ZoneExpr::Exile),
+        filter,
+    })
 }
 
 /// CR 608.2c, 611.2c: the objects an instruction acts on together: a set, the

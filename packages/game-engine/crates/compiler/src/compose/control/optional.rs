@@ -154,7 +154,6 @@ pub(crate) fn asks_itself(step: &ast::Effect) -> bool {
         | E::PlayCard(_)
         | E::ChooseNewTargets(_)
         | E::ChooseObject(_)
-        | E::ScanLibrary(_)
         | E::GrantPlayPermission(_) => true,
         // CR 107.1c: "may draw up to two cards" is the one question how many.
         E::Draw(draw) => {

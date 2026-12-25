@@ -2,6 +2,47 @@
 use super::*;
 use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
 
+/// CR 608.2f, 110.2a: shown cards moved `to` one place. What several searchers
+/// found enters together, each under its searcher's control.
+fn found_by_each(
+    cx: &mut StepCx<'_>,
+    what: SetExpr,
+    shown: &references::Shown,
+    to: Destination,
+) -> Result<Instruction, Failure> {
+    if !(shown.looker.as_ref()).is_some_and(PlayerExpr::is_group) {
+        return Ok(cx.act(Verb::Move { what, to }));
+    }
+    let Destination::Battlefield {
+        controller,
+        tapped,
+        counters,
+        attacking: None,
+        face: kir::EntryFace::Front,
+        attached: None,
+        changes,
+    } = to
+    else {
+        return Err(step("search", "destination"));
+    };
+    if Some(&controller) != shown.looker.as_ref() || !counters.is_empty() || !changes.is_empty() {
+        return Err(step("search", "destination"));
+    }
+    let card = cx.vars.bind();
+    let object = Ref::BoundVar { id: card.id() };
+    Ok(Instruction::Kernel {
+        node: kir::Node::ForEach {
+            var: card.id(),
+            over: kir::Domain::Objects { set: what },
+            body: Box::new(kir::Node::Do(Verb::Move {
+                what: SetExpr::One { object },
+                to: moving::entry(PlayerExpr::OwnerOf { object }, tapped),
+            })),
+        },
+        source_block: cx.source_block,
+    })
+}
+
 /// Move the announced card or the source to the printed destination.
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
@@ -55,7 +96,9 @@ pub(super) fn lower(
     if let Some((set, of)) = crate::operands::chosen_cards_of(what) {
         let to = match of {
             ref of if let Some(shown) = of.shown_cards() => {
-                super::selection::destination(cx, movement, shown.var)?
+                let shown =
+                    references::shown_as(shown.var).ok_or_else(|| step("move-zone", "mover"))?;
+                super::selection::destination(cx, movement, &shown)?
             }
             _ if order.is_some()
                 || who.is_some()
@@ -66,6 +109,11 @@ pub(super) fn lower(
             _ => own_card_destination(cx, to, *tapped == Some(true), entry.as_deref())?,
         };
         return Ok(cx.act(Verb::Move { what: set, to }));
+    }
+    // CR 400.3, 401.4, 608.2c, 701.20a: shown cards, or the rest of them.
+    if let Some((what, shown)) = selection::named_cards(what)? {
+        let to = selection::destination(cx, movement, &shown)?;
+        return found_by_each(cx, what, &shown, to);
     }
     if let Some(entry) = entry.as_deref().filter(|e| e.face_down.is_some()) {
         let ast::BattlefieldEntryModifiers {
@@ -135,25 +183,6 @@ pub(super) fn lower(
             && let Some(pick) = moving::own_pick(cx, who, what, to.clone())?
         {
             return Ok(pick);
-        }
-        // CR 701.20a, 110.2a: "they put" gives control to the
-        // inspected library's owner only if the account names that player.
-        if let Some((set, owner)) = referent::inspection(what) {
-            let controller = match (who.as_deref(), controller) {
-                (None, None | Some(ast::EffectMoveZoneController::You)) => you,
-                (Some(actor), None)
-                    if (set.shown_cards())
-                        .is_some_and(|shown| references::library_cards(shown.var))
-                        && referent::player(cx, actor)?.as_ref() == Some(&owner) =>
-                {
-                    owner
-                }
-                _ => return Err(step("move-zone", "battlefield_entry_modifier")),
-            };
-            return Ok(cx.act(Verb::Move {
-                what: set,
-                to: moving::under(to, controller),
-            }));
         }
         if who.is_some() {
             return Err(step("move-zone", "battlefield_entry_modifier"));
@@ -247,36 +276,6 @@ pub(super) fn lower(
     }
     if entry.is_some() {
         return Err(step("move-zone", "entry_modifier"));
-    }
-    // CR 400.3, 401.4, 608.2c, 701.20a: inspected cards, or the rest of a
-    // choice among a library prefix's inspected cards, go to their owner's
-    // hand, graveyard or library (`selection::inspected_destination`).
-    let inspected = match referent::inspection(what) {
-        Some((set, owner)) => {
-            let var = set.shown_cards().map(|shown| shown.var);
-            let library = var.is_some_and(references::library_cards);
-            Some((set, owner, library, var.and_then(references::looker)))
-        }
-        None => selection::rest(what)?
-            .map(|rest| (rest.set, rest.owner, true, references::looker(rest.pool))),
-    };
-    if let Some((set, owner, library, looker)) = inspected {
-        if tapped.is_some() {
-            return Err(step("move-zone", "entry_modifier"));
-        }
-        if controller.is_some()
-            || match who.as_deref() {
-                None => false,
-                Some(ast::PlayerRef::You(_)) => true,
-                Some(who) => {
-                    referent::player(cx, who)?.as_ref() != Some(looker.as_ref().unwrap_or(&owner))
-                }
-            }
-        {
-            return Err(step("move-zone", "mover"));
-        }
-        let to = selection::inspected_destination(to, *order, &owner, looker.as_ref(), library)?;
-        return Ok(cx.act(Verb::Move { what: set, to }));
     }
     // CR 406.2, 608.2c: the cards an exile left once some were cast. Cards
     // exiled from your library go to their owner's zones (CR 400.3).

@@ -10,6 +10,7 @@
 //! Pinned Comprehensive Rules 2026-11-06:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::references::Shown;
 use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
 
 fn reject(detail: &str) -> Failure {
@@ -118,13 +119,13 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
     // CR 608.2d: a choice among the looked-at cards is its own step inside
     // this inspection: `choose_object` for a hand, `selection` for a
     // library's top cards.
-    let hand = matches!(source, kir::InspectSource::Hand { .. });
     let var = cx.vars.bind().hold();
-    crate::references::inspected(step, var, owner, hand);
-    crate::references::looked_by(var, viewer.clone());
-    if let kir::InspectSource::LibraryTop { count, .. } = &source {
-        crate::references::inspected_prefix(var, count);
+    let mut shown = Shown::new(var, owner).seen_by(Some(viewer.clone()));
+    match &source {
+        kir::InspectSource::LibraryTop { count, .. } => shown = shown.counted(count),
+        _ => shown = shown.hand(true),
     }
+    crate::references::shows(step, "", shown);
     Ok(Instruction::Kernel {
         node: kir::Node::Inspect {
             var,

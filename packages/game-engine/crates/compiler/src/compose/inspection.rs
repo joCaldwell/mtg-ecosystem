@@ -39,18 +39,25 @@ fn empty(body: &Node) -> bool {
     matches!(body, Node::Seq(members) if members.is_empty())
 }
 
-/// The node that binds cards, a player or a value for the siblings that read
-/// them: an inspection or a choice, before its body is folded. It may be optional ("you may look at"), or show what chance picked.
-fn binder(node: &Node) -> Option<&Node> {
-    let open = match node.unnamed() {
-        Node::Optional { node, .. } if matches!(node.unnamed(), Node::Inspect { .. }) => {
-            return binder(node);
+/// Whether `node` binds cards, a player or a value for the siblings that read
+/// them: an inspection or a choice, before its body is folded. It may be
+/// optional ("you may look at"), show what chance picked, hold the choice
+/// among the cards a search shows, or stand once for each way to search.
+fn unfolded_binder(node: &Node) -> bool {
+    match node.unnamed() {
+        Node::Optional { node, .. } => {
+            !matches!(node.unnamed(), Node::Optional { .. }) && shows(node) && unfolded_binder(node)
         }
         Node::Choose {
-            chooser: kir::ChoiceBy::Random { .. },
+            domain: kir::ChoiceDomain::Instructions { options, .. },
             body,
             ..
-        } if matches!(&**body, Node::Inspect { .. }) => return binder(body),
+        } => {
+            empty(body)
+                && options
+                    .iter()
+                    .all(|option| shows(option) && unfolded_binder(option))
+        }
         Node::Inspect { body, .. }
         | Node::Choose {
             domain:
@@ -60,48 +67,91 @@ fn binder(node: &Node) -> Option<&Node> {
             body,
             keep: None,
             ..
-        } => empty(body),
+        } => empty(body) || opens(node) && unfolded_binder(body),
         _ => false,
-    };
-    open.then_some(node.unnamed())
+    }
 }
 
-fn unfolded_binder(node: &Node) -> bool {
-    binder(node).is_some()
+/// Whether `node` shows cards, or offers ways to.
+fn shows(node: &Node) -> bool {
+    match node.unnamed() {
+        Node::Inspect { .. } => true,
+        Node::Choose {
+            domain: kir::ChoiceDomain::Instructions { options, .. },
+            ..
+        } => options.iter().all(shows),
+        _ => false,
+    }
 }
 
-/// The variables whose reads read the cards `binder` binds: its own, and,
-/// for an inspection, those its source names ("reveal it" shows the card an
-/// earlier look bound, and "put it into your hand" then reads that look's
-/// variable).
+/// Whether the body of `node` is the binder its readers go into: a search is
+/// a look and a choice in one step, and a random reveal a pick and a look.
+fn opens(node: &Node) -> bool {
+    match node.unnamed() {
+        Node::Inspect {
+            source: kir::InspectSource::Search { .. },
+            body,
+            ..
+        } => matches!(&**body, Node::Choose { .. }),
+        Node::Choose {
+            chooser: kir::ChoiceBy::Random { .. },
+            body,
+            ..
+        } => matches!(&**body, Node::Inspect { .. }),
+        _ => false,
+    }
+}
+
+/// The variables whose reads read the cards an [`unfolded_binder`] binds: its
+/// own, and, for an inspection, those its source names ("reveal it" shows the
+/// card an earlier look bound, and "put it into your hand" then reads that
+/// look's variable).
 fn shown_vars(node: &Node) -> Result<BTreeSet<u32>, Failure> {
-    let binder = binder(node).expect("a binder");
-    match binder {
-        Node::Inspect { var, .. } => {
-            let Some(mut vars) = kir::bound_reads(binder) else {
-                return reject("unscanned_reader");
+    Ok(match node.unnamed() {
+        Node::Optional { node, .. } => shown_vars(node)?,
+        Node::Choose {
+            domain: kir::ChoiceDomain::Instructions { options, .. },
+            ..
+        } => shown_vars(options.first().expect("a way to search"))?,
+        Node::Inspect {
+            var, source, body, ..
+        } => {
+            let mut vars = match opens(node) {
+                true => shown_vars(body)?,
+                false => match kir::bound_reads(node) {
+                    Some(reads) => reads,
+                    None => return reject("unscanned_reader"),
+                },
             };
             vars.insert(*var);
-            Ok(vars)
+            if let kir::InspectSource::LibraryTop {
+                until: Some(until), ..
+            } = source
+            {
+                vars.insert(until.found);
+            }
+            vars
         }
-        Node::Choose { var, .. } => Ok(BTreeSet::from([*var])),
+        Node::Choose { var, body, .. } => match opens(node) {
+            true => shown_vars(body)?,
+            false => BTreeSet::from([*var]),
+        },
         _ => unreachable!("a binder"),
-    }
+    })
 }
 
-/// The body of an [`unfolded_binder`].
-fn binder_body(node: &mut Node) -> &mut Box<Node> {
-    let shows_pick = matches!(node, Node::Choose { chooser: kir::ChoiceBy::Random { .. }, body, .. }
-        if matches!(&**body, Node::Inspect { .. }));
-    if shows_pick {
-        let Node::Choose { body, .. } = node else {
-            unreachable!("a random pick")
-        };
-        return binder_body(body);
-    }
+/// Puts `readers` into the body of an [`unfolded_binder`], or a copy into each
+/// way to search.
+fn fill(node: &mut Node, readers: Vec<Node>) {
+    let inner = opens(node);
     match node {
-        Node::Keep { node, .. } | Node::Optional { node, .. } => binder_body(node),
-        Node::Inspect { body, .. } | Node::Choose { body, .. } => body,
+        Node::Keep { node, .. } | Node::Optional { node, .. } => fill(node, readers),
+        Node::Choose {
+            domain: kir::ChoiceDomain::Instructions { options, .. },
+            ..
+        } => (options.iter_mut()).for_each(|option| fill(option, readers.clone())),
+        Node::Inspect { body, .. } | Node::Choose { body, .. } if inner => fill(body, readers),
+        Node::Inspect { body, .. } | Node::Choose { body, .. } => **body = Node::Seq(readers),
         _ => unreachable!("a binder"),
     }
 }
@@ -119,10 +169,8 @@ fn last_reader<'n>(
         match kir::bound_reads(node) {
             Some(reads) if !reads.is_disjoint(&vars) => {
                 last = Some(index);
-                if let Node::Choose { var, .. } = node.unnamed()
-                    && unfolded_binder(node)
-                {
-                    vars.insert(*var);
+                if matches!(node.unnamed(), Node::Choose { .. }) && unfolded_binder(node) {
+                    vars.extend(shown_vars(node)?);
                 }
             }
             Some(_) => {}
@@ -204,7 +252,7 @@ pub(super) fn fold_node(node: &mut Node) -> Result<(), Failure> {
             };
             private_choices(*var, own_prefix, body)
         }
-        node => node.try_children_mut(kir::Edges::BODIES, &mut fold_node),
+        node => node.try_children_mut(kir::Edges::RESOLUTION, &mut fold_node),
     }
 }
 
@@ -252,8 +300,36 @@ fn read_inside(binder: &mut Node, readers: Vec<Node>) {
         }
         reader
     };
-    let readers = readers.into_iter().map(inside).collect();
-    **binder_body(binder) = Node::Seq(readers);
+    let mut readers: Vec<_> = readers.into_iter().map(inside).collect();
+    keep_out_of_shuffles(&mut readers);
+    fill(binder, readers);
+}
+
+/// CR 701.24b: cards that a later step still moves from where they were shown
+/// or found stay out of a shuffle before it.
+fn keep_out_of_shuffles(steps: &mut [Node]) {
+    let moved = |node: &Node| {
+        let mut found = None;
+        kir::visit_verbs(node, &mut |verb| {
+            if let kir::Verb::Move { what, .. } = verb
+                && let Some(shown) = what.shown_cards()
+            {
+                found = found.or(Some(shown.var));
+            }
+        });
+        found
+    };
+    for at in 0..steps.len() {
+        let (before, rest) = steps.split_at_mut(at);
+        let (shuffle, later) = rest.split_first_mut().expect("a step");
+        if let Node::Do(kir::Verb::Shuffle { except, .. }) = shuffle
+            && except.is_none()
+            && let Some(var) = later.iter().find_map(moved)
+            && !before.iter().any(|step| moved(step) == Some(var))
+        {
+            *except = Some(kir::SetExpr::shown(var, kir::Pred::default()));
+        }
+    }
 }
 
 /// Whether `condition` reads the inspected variable `var`.

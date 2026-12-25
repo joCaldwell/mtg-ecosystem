@@ -264,7 +264,7 @@ impl crate::operands::Place for Step<'_, '_> {
 /// card's toughness"), as the set that is empty when there was none. An
 /// instruction between them that can move a card is refused.
 fn shown_card(cx: &StepCx<'_>, of: &ast::ObjectRef) -> Result<Option<SetExpr>, Failure> {
-    let Some((shown, _)) = crate::references::inspection(of) else {
+    let Some(references::Shown { var: shown, .. }) = references::shown(of) else {
         return Ok(None);
     };
     let shows = |Instruction::Kernel { node, .. }: &Instruction| {

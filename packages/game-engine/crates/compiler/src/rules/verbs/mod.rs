@@ -76,7 +76,6 @@ pub(crate) use replacement::{MoveExile, creates_replacement, move_exile, move_re
 mod return_to_hand;
 pub(crate) mod reveal;
 mod sacrifice;
-mod search_run;
 mod selection;
 mod simultaneous;
 mod tap;

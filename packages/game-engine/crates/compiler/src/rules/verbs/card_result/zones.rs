@@ -29,7 +29,7 @@ pub(in super::super) fn uncast_exiled(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
 ) -> Result<Option<(SetExpr, bool)>, Failure> {
-    if crate::references::remainder(what).is_none() && !exile::uncast_cards(what) {
+    if crate::references::rest_of(what).is_none() && !exile::uncast_cards(what) {
         return Ok(None);
     }
     let Some((index, last)) = cx.program.instructions.iter().enumerate().next_back() else {

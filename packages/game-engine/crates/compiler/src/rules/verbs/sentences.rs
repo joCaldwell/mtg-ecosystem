@@ -291,16 +291,6 @@ fn lower_sentence_steps<'a>(
             }
             members = Some((players, member, cx.program.instructions.len()));
         }
-        // CR 701.23a, 701.24a: a search run spans its reveal, move and
-        // shuffle steps. Only its count ("up to X ...") reads a bound X.
-        if matches!(s, ast::Effect::Search(_)) {
-            let consumed = search_run::lower(&mut cx, sentence, at, sentences)?;
-            if (cx.x.is_some() && !cx.x_consumed) || reads(at + 1..at + consumed) {
-                return Err(unsupported("bindings", "unconsumed count binding"));
-            }
-            at += consumed;
-            continue;
-        }
         // CR 705.1-705.2: a flip's printed outcomes lower inside the
         // coin's scope, each as its own sentences.
         if matches!(s, ast::Effect::FlipCoin(_)) {
@@ -476,22 +466,6 @@ fn lower_sentence_steps<'a>(
             }
             program.instructions.push(instruction);
             at += 2;
-            continue;
-        }
-        // CR 701.20a, 401.4, 608.2c: a reveal "until" and the words after
-        // it, in its sentence and the next ones, that move its cards.
-        if !reads(at..sentence.steps.len())
-            && let Some(put) = reveal::until_put(
-                &mut cx,
-                s,
-                &sentence.steps[at + 1..],
-                &sentences.clone().collect::<Vec<_>>(),
-            )
-        {
-            let (instruction, taken) = put?;
-            program.instructions.push(instruction);
-            sentences.by_ref().take(taken).for_each(drop);
-            at = sentence.steps.len();
             continue;
         }
         let taken = try_lower_resolution_choice(

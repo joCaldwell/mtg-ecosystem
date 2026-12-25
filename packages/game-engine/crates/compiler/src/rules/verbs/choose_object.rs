@@ -58,9 +58,8 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
     // The account records "it" by its printed node, so the pool is read
     // before the filter is copied without it.
     let pool = filter.from_among.as_deref().ok_or_else(|| reject("pool"))?;
-    let Some((pool, owner)) = crate::references::hand_inspection(pool) else {
-        return Err(reject("pool"));
-    };
+    let pool =
+        (crate::references::shown(pool).filter(|pool| pool.hand)).ok_or_else(|| reject("pool"))?;
     let mut filter = (**filter).clone();
     filter.from_among = None;
     let ast::Amount::Fixed(count) = count.as_ref() else {
@@ -77,16 +76,13 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
     };
     let filter = crate::operands::lower_card_filter(&filter)?;
     let var = cx.vars.bind().hold();
-    crate::references::inspected(s, var, owner, false);
-    if let Some(looker) = crate::references::looker(pool) {
-        crate::references::looked_by(var, looker);
-    }
+    crate::references::shows(s, "", pool.pick(var));
     Ok(Instruction::Kernel {
         node: kir::Node::Choose {
             var,
             chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
             domain: kir::ChoiceDomain::Objects {
-                set: SetExpr::shown(pool, filter),
+                set: SetExpr::shown(pool.var, filter),
                 minimum: kir::Amount::fixed(minimum),
                 maximum: kir::Amount::fixed(maximum),
                 together: None,

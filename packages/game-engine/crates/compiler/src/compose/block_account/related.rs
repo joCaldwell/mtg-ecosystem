@@ -268,8 +268,13 @@ fn one_shown(at: &str, what: &ast::ObjectRef) -> Option<ResolvedRef> {
 }
 
 fn reveals_library(effect: &ast::Effect) -> bool {
-    matches!(effect, ast::Effect::Reveal(reveal)
-        if matches!(reveal.what.as_ref(), ast::ObjectRef::LibraryCards(_)))
+    match effect {
+        ast::Effect::Reveal(reveal) => {
+            matches!(reveal.what.as_ref(), ast::ObjectRef::LibraryCards(_))
+        }
+        ast::Effect::ScanLibrary(scan) => scan.operation == ast::EffectScanLibraryOperation::Reveal,
+        _ => false,
+    }
 }
 
 /// "Revealed this way" or "the revealed", by any player, with no period.

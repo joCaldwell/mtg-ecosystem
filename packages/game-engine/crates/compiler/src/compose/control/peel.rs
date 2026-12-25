@@ -137,15 +137,7 @@ fn peel_capped<'e>(
     if repeat.is_some() && effects.iter().any(|s| s.otherwise.is_some()) {
         return reject("repeat:sentence_shape");
     }
-    if crate::rules::reveal::until_asks(effects) {
-        direct_sentences(effects)?;
-        return Ok(Peeled {
-            sentences: crate::references::copied_sentences(effects, effects.to_vec()),
-            wraps: vec![],
-            repeat,
-        });
-    }
-    let prefixes = prefix_inspections(effects);
+    let groups = shown_groups(effects);
     let mut sentences = Vec::with_capacity(effects.len());
     // Each core sentence's printed sentence, and each core step's printed
     // step, by core position.
@@ -285,7 +277,7 @@ fn peel_capped<'e>(
                 core_index,
                 &mut steps,
                 &mut wraps,
-                &prefixes,
+                &groups,
                 branch,
             )?;
         }
@@ -309,7 +301,7 @@ fn peel_capped<'e>(
                     core_index,
                     &mut steps,
                     &mut wraps,
-                    &prefixes,
+                    &groups,
                     branch,
                 )?;
             }
@@ -345,7 +337,7 @@ fn peel_capped<'e>(
                 core_index,
                 &mut steps,
                 &mut wraps,
-                &prefixes,
+                &groups,
                 branch,
             )?;
             wraps[may].end = steps.len();
@@ -512,15 +504,7 @@ fn governs(
                 .is_some_and(|rest| rest.starts_with('/'))
         })
     };
-    // "The rest" are left of the group a sentence inside looked at.
-    let rest = || {
-        !prefix_inspections(&effects[first..index]).is_empty()
-            && crate::references::names_remainder(sentence)
-    };
-    if reflexive_reader(sentence).is_some()
-        || crate::references::names_result(sentence, made)
-        || rest()
-    {
+    if reflexive_reader(sentence).is_some() || crate::references::names_result(sentence, made) {
         Ok(true)
     } else {
         Ok(sentence.after_conditional.is_some()
@@ -616,34 +600,44 @@ fn choice_reader(sentence: &ast::Sentence) -> bool {
         && sentence.steps.len() == 1
 }
 
-/// The account paths of the block's inspections of a library's top cards
-/// (CR 401.2, 701.20a, 701.20e).
-fn prefix_inspections(effects: &[ast::Sentence]) -> Vec<String> {
-    effects
-        .iter()
-        .flat_map(|sentence| &sentence.steps)
-        .filter(|step| match step {
-            ast::Effect::LookAt(looked) => {
-                matches!(looked.what.as_ref(), ast::EffectLookAtWhat::LookTop(_))
-            }
-            ast::Effect::Reveal(shown) => {
-                matches!(shown.what.as_ref(), ast::ObjectRef::LibraryCards(_))
-            }
-            _ => false,
+/// Where the account finds the cards each of the block's steps shows of a
+/// library or a search finds (CR 401.2, 701.20a, 701.20e, 701.23a).
+fn shown_groups(effects: &[ast::Sentence]) -> Vec<String> {
+    (effects.iter().flat_map(|sentence| &sentence.steps))
+        .filter_map(|step| {
+            let field = match step {
+                ast::Effect::LookAt(looked)
+                    if matches!(looked.what.as_ref(), ast::EffectLookAtWhat::LookTop(_)) =>
+                {
+                    ""
+                }
+                ast::Effect::Reveal(shown)
+                    if matches!(shown.what.as_ref(), ast::ObjectRef::LibraryCards(_)) =>
+                {
+                    ""
+                }
+                ast::Effect::ScanLibrary(scan)
+                    if scan.operation == ast::EffectScanLibraryOperation::Reveal =>
+                {
+                    ""
+                }
+                ast::Effect::Search(_) => "/for",
+                _ => return None,
+            };
+            Some(crate::references::step_path(step)? + field)
         })
-        .filter_map(crate::references::step_path)
         .collect()
 }
 
-/// CR 608.2d: `step` chooses among the cards of one of the block's library
-/// prefix inspections (`prefixes`). Its printed "may" is the choice's own
+/// CR 608.2d: `step` chooses among the cards of one of the groups the block
+/// shows (`groups`). Its printed "may" is the choice's own
 /// lower bound (`rules::selection`), not a control wrap.
-fn prefix_choice(step: &ast::Effect, prefixes: &[String]) -> bool {
+fn shown_choice(step: &ast::Effect, groups: &[String]) -> bool {
     let what = match step {
         ast::Effect::MoveZone(movement) if movement.decided_by.is_none() => &movement.what,
         ast::Effect::Reveal(shown) => &shown.what,
         ast::Effect::Simultaneous(both) if both.decided_by.is_none() => {
-            return (both.steps.iter()).all(|step| prefix_choice(step, prefixes));
+            return (both.steps.iter()).all(|step| shown_choice(step, groups));
         }
         _ => return false,
     };
@@ -656,8 +650,11 @@ fn prefix_choice(step: &ast::Effect, prefixes: &[String]) -> bool {
         },
         _ => None,
     };
-    pool.and_then(crate::references::objects_step)
-        .is_some_and(|pool| prefixes.contains(&pool))
+    pool.and_then(crate::references::step_result)
+        .is_some_and(|pool| {
+            pool.objects()
+                .is_some_and(|at| groups.iter().any(|group| group == at))
+        })
 }
 
 /// CR 118.12, 608.2c: the one step of `sentence`, a sacrifice or an exile, as
@@ -873,7 +870,7 @@ fn peel_step<'e>(
     sentence: usize,
     steps: &mut Vec<(ast::Effect, &'e ast::Effect)>,
     wraps: &mut Vec<Wrap<'e>>,
-    prefixes: &[String],
+    groups: &[String],
     branch: Option<Branch>,
 ) -> Result<(), Failure> {
     let start = steps.len();
@@ -887,14 +884,14 @@ fn peel_step<'e>(
                 && group.optional.is_none()
                 && group.decided_by.is_none()
                 && group.steps.first().is_some_and(|first| {
-                    matches!(first, ast::Effect::Reveal(_)) && prefix_choice(first, prefixes)
+                    matches!(first, ast::Effect::Reveal(_)) && shown_choice(first, groups)
                 })
                 && group.steps[1..]
                     .iter()
                     .all(|step| matches!(step, ast::Effect::MoveZone(_))) =>
         {
             let [first, rest @ ..] = group.steps.as_slice() else {
-                unreachable!("a prefix choice is the group's first step");
+                unreachable!("a pick is the group's first step");
             };
             let mut core = first.clone();
             if let ast::Effect::Reveal(shown) = &mut core {
@@ -908,7 +905,7 @@ fn peel_step<'e>(
                     sentence,
                     steps,
                     wraps,
-                    prefixes,
+                    groups,
                     branch,
                 )?;
             }
@@ -952,7 +949,7 @@ fn peel_step<'e>(
                     sentence,
                     steps,
                     wraps,
-                    prefixes,
+                    groups,
                     branch,
                 )?;
             }
@@ -975,7 +972,7 @@ fn peel_step<'e>(
             } {
                 let path = crate::references::step_path(child)
                     .ok_or_else(|| unsupported("compose.control", "cost_program_shape"))?;
-                peel_step(child, &path, sentence, steps, wraps, prefixes, branch)?;
+                peel_step(child, &path, sentence, steps, wraps, groups, branch)?;
             }
         }
         // CR 614.15: select the event before applying either alternative.
@@ -1020,7 +1017,7 @@ fn peel_step<'e>(
                 }
             }
         }
-        _ if prefix_choice(step, prefixes) => steps.push((step.clone(), step)),
+        _ if shown_choice(step, groups) => steps.push((step.clone(), step)),
         _ => {
             let mut core = step.clone();
             // CR 608.2c: "you may play [it] ... if [condition]" is checked

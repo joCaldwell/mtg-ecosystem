@@ -32,12 +32,12 @@ pub(super) fn lower(
     // CR 701.9a-b: "that player discards that card": the cards a choice
     // of this block named, discarded by the player whose hand they are in.
     if let ast::CostDiscardWhat::ObjectRef(object) = what.as_ref()
-        && let Some((set, owner)) = referent::inspection(object)
+        && let Some(shown) = referent::inspection(object)
     {
         if random.is_some() || for_each.is_some() {
             return Err(step("discard", "card_selection"));
         }
-        if player != owner {
+        if player != shown.owner {
             return Err(step("discard", "named_card_owner"));
         }
         return Ok(cx.act(Verb::Discard {
@@ -45,7 +45,7 @@ pub(super) fn lower(
             amount: None,
             up_to: false,
             random: false,
-            what: Some(set),
+            what: Some(shown.set()),
         }));
     }
     let random = *random == Some(true);

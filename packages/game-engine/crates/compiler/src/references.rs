@@ -21,6 +21,7 @@
 
 mod copy;
 mod queries;
+mod shown;
 mod tracking;
 
 use std::cell::{Cell, RefCell};
@@ -37,17 +38,19 @@ pub(crate) use copy::{Copied, copied, copied_sentences};
 pub(crate) use queries::{
     acted_group, amount, announced_x, describes, distinct_target, effects_read_cast_source,
     filter_control, library_owner, measures_own_cast, names_attached_host, names_objects_of,
-    names_remainder, names_result, names_source, names_target_of, object, other, paid, paid_as,
-    path, payment_at, player, player_path, possessive, recipient, removed_as_cost, step_result,
-    unread_exclusion, zone_owner,
+    names_result, names_source, names_target_of, object, other, paid, paid_as, path, payment_at,
+    player, player_path, possessive, recipient, removed_as_cost, step_result, unread_exclusion,
+    zone_owner,
+};
+pub(crate) use shown::{
+    Shown, lowered_again, picked_from, picks, rest_of, shown, shown_as, shown_hand, shown_rest,
+    shows,
 };
 pub(crate) use tracking::{
-    PrefixPick, each_player_performs, enclosed, hand_inspection, inspected, inspected_owner,
-    inspected_prefix, inspection, instruction_enclosing, instruction_of, is_payment, is_prefix,
-    library_cards, looked_by, looker, lowered, lowered_again, lowered_at, lowered_steps,
-    name_event_spell, objects_step, own_program, payment, payment_binds_x, performed_reflexive,
-    picked_from_prefix, prefix_count, prefix_picks, printed_x, reflexive_event, remainder,
-    selected, selection_of, shifted, shown_hand, slot_of_selection, step_path, target_player,
+    each_player_performs, enclosed, instruction_enclosing, instruction_of, is_payment, lowered,
+    lowered_at, lowered_steps, name_event_spell, objects_step, own_program, payment,
+    payment_binds_x, performed_reflexive, printed_x, reflexive_event, selection_of, shifted,
+    slot_of_selection, step_path, target_player,
 };
 
 /// The account's entry for one node.
@@ -145,21 +148,9 @@ struct Table {
     /// The program instruction each step path lowered to, as the block
     /// lowers (CR 608.2c: the objects that instruction affected).
     lowered: HashMap<String, usize>,
-    /// The bound variable of each step lowered to an inspection
-    /// (CR 701.20a, 701.20e) or to a choice among inspected cards, the
-    /// player whose cards they are, and whether they are a whole hand: a
-    /// later "it" or "that card" reads them.
-    inspected: HashMap<String, (u32, mtg_contracts::kir::PlayerExpr, bool)>,
-    /// CR 701.20e: the one player who sees the cards of each inspection or
-    /// choice that is not a reveal, by bound variable.
-    lookers: Vec<(u32, mtg_contracts::kir::PlayerExpr)>,
-    /// The inspections of a library's top cards (CR 401.2, 701.20a,
-    /// 701.20e), by bound variable, with a fixed number of cards inspected.
-    prefixes: Vec<(u32, Option<u32>)>,
-    /// Each pick made among the cards of a library-prefix inspection
-    /// (CR 608.2d), in printed order. A later pick and "the rest" leave
-    /// out what an earlier one took (CR 608.2c).
-    prefix_choices: Vec<PrefixPick>,
+    /// The cards each step showed or picked, by where the text names them
+    /// (CR 701.20a, 701.20e): a later "it" or "that card" reads them.
+    shown: HashMap<String, Shown>,
     /// CR 603.12: each "When you do" step (an archive path) that reads the
     /// action of the one-step sentence before it, and that action's step
     /// path ([`performed_reflexive`]).

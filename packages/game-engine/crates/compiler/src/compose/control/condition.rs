@@ -482,7 +482,7 @@ impl Site<'_> {
             C::IsFilter(is)
                 if path == top
                     && is.time.is_none()
-                    && let Some((var, _)) = crate::references::inspection(&is.what)
+                    && let Some(crate::references::Shown { var, .. }) = crate::references::shown(&is.what)
                     && let Some(filter) = card_filter(&is.filter) =>
             {
                 Cond::Exists {
@@ -770,7 +770,7 @@ impl Site<'_> {
                             of: Past::Shown { var },
                             ..
                         },
-                    ) => crate::references::inspection(&card.what).is_some_and(|(at, _)| at == var),
+                    ) => crate::references::shown(&card.what).is_some_and(|shown| shown.var == var),
                     (
                         Subject::Object(_),
                         SetExpr::One {

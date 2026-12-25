@@ -331,20 +331,15 @@ fn found_now(
 /// block looked at or revealed, when the account resolved the pronoun to
 /// that step, and the player who owns them (CR 401.1, 402.1). They are read
 /// while they stay where they were inspected.
-pub(super) fn inspection(object: &ast::ObjectRef) -> Option<(SetExpr, PlayerExpr)> {
-    if !matches!(
+pub(super) fn inspection(object: &ast::ObjectRef) -> Option<references::Shown> {
+    let names = matches!(
         object,
         ast::ObjectRef::It(_)
             | ast::ObjectRef::That(_)
             | ast::ObjectRef::Them(_)
             | ast::ObjectRef::Related(_)
-    ) {
-        return None;
-    }
-    references::inspection(object).map(|(var, owner)| {
-        let set = SetExpr::shown(var, kir::Pred::default());
-        (set, owner)
-    })
+    );
+    names.then(|| references::shown(object)).flatten()
 }
 
 /// `filter` when it describes the objects "dealt damage this way".

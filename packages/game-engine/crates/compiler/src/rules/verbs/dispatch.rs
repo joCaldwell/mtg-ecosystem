@@ -54,6 +54,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::ShuffleIntoLibrary(_)
         | E::Variant110(_)
         | E::Search(_)
+        | E::ScanLibrary(_)
         | E::Shuffle(_)
         | E::CopyStackObject(_)
         | E::CopyCard(_)
@@ -181,7 +182,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::PutCountersOf(_)
         | E::ExchangeLifeTotals(_)
         | E::ExchangeZones(_)
-        | E::ScanLibrary(_)
         | E::LookTopMayRevealForMana(_)
         | E::FightEachOther(_)
         | E::Modal(_)
@@ -496,7 +496,8 @@ fn dispatch_zones_and_cards(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Inst
             library::look(cx, &e.amount, surveil)
         }
         // A search run is lowered from its first step by the sentence loop.
-        E::Search(_) => Err(step(name, "run")),
+        E::Search(e) => library::search(cx, s, e),
+        E::ScanLibrary(_) => reveal::until(cx, s),
         E::Shuffle(e) => {
             // CR 701.23h: one shuffle ends every search before it.
             reads_only(s, &["who", "library", "coalesceEarlierLibrarySearches"])?;
