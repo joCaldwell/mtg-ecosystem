@@ -333,8 +333,17 @@ test("whoever is gone for good leaves a bot, and the game ends only when no pers
     try {
       const { games, id } = f, late = way === "clock" || way === "time";
       if (way === "leaves") {
+        // Even at a final limit, the guest can leave and play elsewhere.
+        f.set({ limit_stop: "stopped" }); await games.tick();
         const last = await games.leaveGame(f.guest, id);
         assert.deepEqual([last.state, last.seats[1]!.gone, last.seats[1]!.played_by], ["active", true, "bot"]);
+        const status = f.adapter.status;
+        f.adapter.status = async (game, signal) => {
+          const table = await status(game, signal);
+          return game.id === id ? table : { ...table, limit_stop: null, people: table.people.slice(0, 1) };
+        };
+        const solo = await games.launch(f.guest, DEFAULT_FORMAT, [{ precon: 98 }, { precon: 98 }], "solo_request_00001");
+        assert.deepEqual([solo.game?.state, (await games.savedView(OWNER, id)).limit_stop], ["active", "stopped"]);
       } else if (way === "removed") {
         // Her open poll ends with the sweep, and tells her nothing.
         let entered!: () => void;
