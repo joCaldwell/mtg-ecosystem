@@ -296,7 +296,9 @@ impl ChosenSacrifice {
     }
 
     fn check_uses(&self, txn: &RulesTxn) -> Result<(), String> {
-        let kept = |used: &ActivationUse| used.source == self.object && stack_costs::within_limit(txn, used);
+        let kept = |used: &ActivationUse| {
+            used.source == self.object && stack_costs::within_limit(txn, used)
+        };
         if !self.uses.iter().all(kept) {
             return Err("invalid retired activation use".into());
         }

@@ -727,7 +727,9 @@ fn limited_abilities(
         let text = (txn.face_definition(first.key)?.source_labels.as_ref()).and_then(|labels| {
             let block = match first.ability {
                 stack_costs::UsedAbility::Mana { index } => labels.mana.get(index as usize),
-                stack_costs::UsedAbility::Activated { index } => labels.activated.get(index as usize),
+                stack_costs::UsedAbility::Activated { index } => {
+                    labels.activated.get(index as usize)
+                }
                 stack_costs::UsedAbility::Given { .. } => None,
             };
             let line = decision_context::block_line(labels, None, *block?)?;

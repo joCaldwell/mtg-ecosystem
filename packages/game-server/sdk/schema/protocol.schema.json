@@ -6410,7 +6410,7 @@
       "type": "object"
     },
     "GrantedAbilityId": {
-      "description": "CR 113.10a, 613.1f: a granted ability named by its grant, never by a\nposition in the recipient's current list, so another grant leaving\nnever renames it.\n- `Static`: the granting object, the index of its printed static\n  ability and that static's change. Once the grantor leaves, its handle\n  no longer resolves.\n- `Effect`: a resolved continuous effect (CR 611.2c), the grant step\n  of the face whose instruction created it, and that step's change.\n  Once the effect ends, its handle no longer resolves; an ability on the\n  stack still stands alone (CR 113.7a).\n- `Borrowed`: a static that gives the abilities of other cards\n  (CR 607.2a): its granting change, the incarnation of the card the\n  ability is printed on, and the ability's position on that card.",
+      "description": "CR 113.10a, 613.1f: a granted ability named by its grant, never by a\nposition in the recipient's current list, so another grant leaving\nnever renames it.\n- `Static`: the granting object, the index of its printed static\n  ability and that static's change. Once the grantor leaves, its handle\n  no longer resolves.\n- `Effect`: a resolved continuous effect (CR 611.2c) or an emblem\n  (CR 114.4), the grant step of the face whose instruction created it,\n  and that step's change; an emblem's changes count through its statics.\n  Once the effect ends, its handle no longer resolves; an ability on the\n  stack still stands alone (CR 113.7a).\n- `Borrowed`: a static that gives the abilities of other cards\n  (CR 607.2a): its granting change, the incarnation of the card the\n  ability is printed on, and the ability's position on that card.\n\n`inner` names a quote inside the static ability the rest names.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -6427,6 +6427,16 @@
             },
             "grantor": {
               "type": "string"
+            },
+            "inner": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/InnerGrant"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "static_ability": {
               "format": "uint32",
@@ -6458,6 +6468,16 @@
             "grant": {
               "const": "effect",
               "type": "string"
+            },
+            "inner": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/InnerGrant"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "step": {
               "format": "uint32",
@@ -6582,6 +6602,26 @@
           "$ref": "#/$defs/Color"
         }
       ]
+    },
+    "InnerGrant": {
+      "additionalProperties": false,
+      "description": "CR 113.10a: a quote inside a given static ability: the object that has\nthat static ability, and the static's change.",
+      "properties": {
+        "change": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "holder": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "holder",
+        "change"
+      ],
+      "type": "object"
     },
     "JointRule": {
       "oneOf": [

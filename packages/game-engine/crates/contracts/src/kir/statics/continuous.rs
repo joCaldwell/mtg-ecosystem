@@ -79,9 +79,8 @@ pub(super) fn validate_continuous(
     } else {
         // CR 613.8b: quotes given by keyword wait for every other ability
         // change, and change no keyword themselves.
-        let quotes = |c: &Change| {
-            c.layer() != Layer::Ability || matches!(c, Change::GrantAbility { .. })
-        };
+        let quotes =
+            |c: &Change| c.layer() != Layer::Ability || matches!(c, Change::GrantAbility { .. });
         let moment = match first_layer {
             Layer::Ability if changes.iter().all(quotes) => Moment::AfterAbilities,
             first => Moment::of_effect(first),

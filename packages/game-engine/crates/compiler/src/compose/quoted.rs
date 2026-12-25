@@ -261,7 +261,10 @@ fn quoted_frame(
         return Err(quoted());
     }
     let (timing, gates) = activation_restrictions::lower(None, restriction.as_deref(), &|_| {
-        Err(unsupported("static", "static:modifier:grant:quoted:gate-player"))
+        Err(unsupported(
+            "static",
+            "static:modifier:grant:quoted:gate-player",
+        ))
     })?;
     let path = quoted_path(ability, site)?;
     let lower_all = |effects: &[ast::Sentence]| {

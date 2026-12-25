@@ -49,6 +49,7 @@ mod extra_turns;
 mod face_down;
 mod faces;
 mod filter_terms;
+mod given_statics;
 mod granted_activated;
 mod granted_cast_keywords;
 mod granted_costs;

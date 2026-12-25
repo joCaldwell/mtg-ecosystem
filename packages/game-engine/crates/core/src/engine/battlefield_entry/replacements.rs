@@ -626,7 +626,7 @@ fn own_entry_statics(
         };
         // CR 614.12a, 702.136b: each such ability asks before it enters.
         let (keywords, instead) = gained;
-        let mut taken = false;
+        let mut taken = None;
         if instead {
             let question = kir::EntryQuestion::Counters {
                 entrant: previous,
@@ -640,12 +640,12 @@ fn own_entry_statics(
             else {
                 return Err("expected an answer about entry counters".into());
             };
-            taken = answer;
+            taken = Some(answer);
         }
-        if instead != taken {
+        if taken != Some(true) {
             entrant.entered_with.extend(keywords.iter().map(|k| k.name));
         }
-        if instead == taken && count > Quantity::zero() {
+        if taken != Some(false) && count > Quantity::zero() {
             counters.entry(kind.clone()).or_default().add(&count);
         }
     }

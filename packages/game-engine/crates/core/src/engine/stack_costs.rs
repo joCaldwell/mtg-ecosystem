@@ -409,8 +409,7 @@ fn activation_limit(txn: &RulesTxn, used: &ActivationUse) -> Option<Limit> {
 /// CR 602.5b, 702.177a: what "once each turn" counted is over; "only once"
 /// lasts as long as the object.
 pub(super) fn end_turn_uses(txn: &mut RulesTxn) {
-    let ended =
-        |txn: &RulesTxn, used: &_| txn.activation_limit(used) != Some(Limit::Once {});
+    let ended = |txn: &RulesTxn, used: &_| txn.activation_limit(used) != Some(Limit::Once {});
     if (txn.state.rules.activation_uses.iter()).any(|used| ended(txn, used)) {
         let mut uses = std::mem::take(&mut txn.rules_mut().activation_uses);
         uses.retain(|used| !ended(txn, used));

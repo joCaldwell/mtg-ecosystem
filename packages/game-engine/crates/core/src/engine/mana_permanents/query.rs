@@ -463,10 +463,9 @@ fn validate_written_taps(txn: &RulesTxn, receipt: &ManaActivationReceipt) -> Res
 }
 
 fn mana_receipt_can_pay_with_written_tap(txn: &RulesTxn, receipt: &ManaActivationReceipt) -> bool {
-    txn.mana_receipt_ability(receipt)
-        .is_some_and(|ability| {
-            !ability.taps_source() && txn.mana_receipt_tap_matches(&ability, receipt)
-        })
+    txn.mana_receipt_ability(receipt).is_some_and(|ability| {
+        !ability.taps_source() && txn.mana_receipt_tap_matches(&ability, receipt)
+    })
 }
 
 /// The frozen battlefield facts that both selected-member costs restore.

@@ -498,7 +498,10 @@ fn rows_with<'a>(
         let timestamp = o
             .battlefield_entry_timestamp
             .ok_or("missing entry keyword timestamp")?;
-        let given = o.entered_with.iter().map(|name| AbilityRow::GrantName(*name));
+        let given = o
+            .entered_with
+            .iter()
+            .map(|name| AbilityRow::GrantName(*name));
         rows.extend(given.map(|row| ((timestamp, 1, 0, None, false), row)));
     }
     collect_resolved_ability_rows(txn, object, &mut found)?;

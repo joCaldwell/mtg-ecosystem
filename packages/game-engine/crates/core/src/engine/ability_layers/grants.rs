@@ -2,9 +2,9 @@
 
 use super::{GrantEffect, GrantKey, StaticAt, StaticKey, StaticSource};
 use crate::engine::{
-    ActivatedAbility, Definition, EffectId, GrantedAbilityId, ObjectBefore, ObjectId, ResolvedChange,
-    ResolvedEffect, ResolvedEffectKind, RulesTxn, SpellGift, SpellProgram, Zone, actions,
-    copiable_identity, publish,
+    ActivatedAbility, Definition, EffectId, GrantedAbilityId, ObjectBefore, ObjectId,
+    ResolvedChange, ResolvedEffect, ResolvedEffectKind, RulesTxn, SpellGift, SpellProgram, Zone,
+    actions, copiable_identity, publish,
 };
 use crate::query::GrantedRef;
 use mtg_contracts::kir::{Change, GrantedAbility, StaticRule};
@@ -161,9 +161,7 @@ impl GrantedBy {
                         change,
                         inner: None,
                     },
-                ) => {
-                    valid_effect_grant(txn, effect, step, change, installers)
-                }
+                ) => valid_effect_grant(txn, effect, step, change, installers),
                 _ => false,
             }
     }
@@ -379,9 +377,7 @@ pub(in crate::engine) fn order_grant_offers<T, H: Ord>(
             } => {
                 let time = match effect {
                     GrantEffect::Emblem { timestamp } => timestamp,
-                    GrantEffect::Resolved { id } => {
-                        resolved(txn, id).map_or(0, |e| e.timestamp)
-                    }
+                    GrantEffect::Resolved { id } => resolved(txn, id).map_or(0, |e| e.timestamp),
                 };
                 ((time, 0), handle, (1, step, change))
             }

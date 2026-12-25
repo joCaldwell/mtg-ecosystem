@@ -29,6 +29,15 @@ pub(super) enum EmblemSource {
     Ring,
 }
 
+impl Emblem {
+    /// What the abilities it gives name (CR 113.10a).
+    pub(super) fn grant(&self) -> ability_layers::GrantEffect {
+        ability_layers::GrantEffect::Emblem {
+            timestamp: self.timestamp,
+        }
+    }
+}
+
 impl EmblemSource {
     /// The face that granted the emblem; none for The Ring.
     pub(super) fn face(self) -> Option<ValuesKey> {

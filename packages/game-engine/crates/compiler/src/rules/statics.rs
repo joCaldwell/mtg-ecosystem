@@ -180,12 +180,10 @@ fn lower_conditional(
         S::Group(group) => &group.effects[..],
         effect => std::slice::from_ref(effect),
     };
-    if entry.iter().all(|effect| {
-        matches!(
-            effect,
-            S::EntersWithCounters(_) | S::EntersWithAbilities(_)
-        )
-    }) {
+    if entry
+        .iter()
+        .all(|effect| matches!(effect, S::EntersWithCounters(_) | S::EntersWithAbilities(_)))
+    {
         return entry::enters_with(entry, Some(&x.condition));
     }
     if matches!(&*x.condition, ast::Condition::Kicked(_)) {

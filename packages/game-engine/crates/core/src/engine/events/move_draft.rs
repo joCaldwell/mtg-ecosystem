@@ -50,7 +50,9 @@ pub(super) fn move_draft(
     {
         let completion = prior.paid_permanent_completion(prior.entry(spell)?)?;
         let hasty = completion.is_some_and(|completion| completion.grant_haste);
-        draft.entered_with.extend(hasty.then_some(KeywordAbility::Haste));
+        draft
+            .entered_with
+            .extend(hasty.then_some(KeywordAbility::Haste));
     }
     Ok(draft)
 }

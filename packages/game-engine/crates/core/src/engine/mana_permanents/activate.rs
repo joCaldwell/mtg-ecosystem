@@ -1327,9 +1327,7 @@ fn settle_mana_ability(
             .ability
             .condition
             .as_ref()
-            .map(|c| {
-                rules_txn.activation_condition_check(a.player, a.source, c)
-            })
+            .map(|c| rules_txn.activation_condition_check(a.player, a.source, c))
             .transpose()?,
         credits: vec![],
         pending_triggers: vec![],

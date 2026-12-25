@@ -147,7 +147,15 @@ fn refresh_effect_handles(txn: &mut RulesTxn) -> Result<Vec<EffectKey>, String> 
     let keys = txn.published_effect_keys();
     // A printed keyword is already on the public creature. Only a pending
     // damage occurrence needs a command handle for the affected controller.
-    let mut intrinsic = txn.seating().seats(|_| Vec::<EffectKey>::new());
+    // CR 114.4: an emblem that gives abilities names them, to everyone.
+    let gives = |emblem: &&emblems::Emblem| {
+        let abilities = txn.emblem_abilities(emblem);
+        abilities.is_ok_and(|(_, statics)| statics.iter().any(|a| !a.quotes().is_empty()))
+    };
+    let giving: Vec<_> = (txn.state.rules.emblems.iter().filter(gives))
+        .map(|emblem| EffectKey::from(emblem.grant()))
+        .collect();
+    let mut intrinsic = txn.seating().seats(|_| giving.clone());
     if let Ok(tx) = txn.pending_damage() {
         let statics = txn.static_damage_keys()?;
         for d in &tx.entries {
