@@ -129,6 +129,34 @@ fn descriptions_say_what_a_thing_is_not_and_stands_by() {
             "play 1 t=0 pay=2; settle",
             "zone 0=L1",
         ),
+        (
+            "CR 608.2b: any number of target players, one of whom has left",
+            &[record!(witness_only "df206fb3-2d98-439e-9f1a-161bdbdc47b2")],
+            "any; 0H Hunters' Feast; 0B Forest*4",
+            "cast 0; t p0,p1,p2; pay 1..=4; concede 2; settle",
+            "life 0=46; life 1=46; life 3=40",
+        ),
+        (
+            "CR 726.3: creatures the monarch controls, whoever that now is",
+            &[record!(witness_only "b39f228f-d146-49c6-bab4-5304e0f742d8")],
+            "any; 0H Azure Fleet Admiral; 1B Azure Fleet Admiral; 1B Grizzly Bears; 0B Grizzly Bears; 0B Island*4; libs Forest*8",
+            "play 0 pay=4..=7; settle; chk monarch=0; to_turn 1; to BeginCombat; atk 1->0; refuse 3->1; blk -; to PostcombatMain; chk monarch=1; to_turn 0; to BeginCombat; atk 0->1; refuse 2->0",
+            "monarch=1",
+        ),
+        (
+            "CR 506.2: of two players attacked, the one this creature attacks",
+            &[record!(witness_only "ce976cb2-2b69-4d00-918c-d4900244ac86")],
+            "any; 0B Keeper of Tresserhorn; 0B Grizzly Bears; libs Forest*8",
+            "to BeginCombat; atk 0->2,1->1; to PostcombatMain",
+            "life 1=38; life 2=38; life 3=40",
+        ),
+        (
+            "enchanted player casts one spell each turn, and others cast more",
+            &[record!(witness_only "6659fae5-09d9-4095-8de3-643afd6ad3be")],
+            "any; 0H Curse of Exhaustion; 1H Lightning Bolt*2; 0H Lightning Bolt; 0B Plains*4; 0B Mountain; 1B Mountain*2",
+            "play 0 t=p1 pay=4..=7; settle; play 3 t=p1 pay=8; settle; pass; play 1 t=p0 pay=9; settle",
+            "attach 0=p1; life 0=37; life 1=37; can_cast 2=n",
+        ),
     ]);
 }
 

@@ -3,7 +3,7 @@
 //! ([`Holder`]), and the scopes built on both.
 use std::borrow::Cow;
 
-use mtg_contracts::kir::{Amount, Atom, Cmp, Layer, Needs, Pred, Ref, Relation, Resolved, Scope};
+use mtg_contracts::kir::{Amount, Atom, Cmp, Layer, Needs, PlayerDesignation, Pred, Ref, Relation, Resolved, Scope};
 use mtg_contracts::{Characteristics, KeywordAbility, KeywordList, Quantity};
 
 use crate::engine::events::{BaseStats, ObjectBefore};
@@ -450,6 +450,9 @@ impl crate::query::ObjectFacts for StaticObject<'_> {
     }
     fn player_is_live(&self, player: PlayerId) -> crate::query::Tri {
         self.txn.is_live(player).into()
+    }
+    fn player_has(&self, player: PlayerId, it: PlayerDesignation) -> crate::query::Tri {
+        self.txn.holds_designation(player, it).into()
     }
     fn attacked(&self) -> Option<Option<crate::query::Attacked>> {
         match self.facts.before {

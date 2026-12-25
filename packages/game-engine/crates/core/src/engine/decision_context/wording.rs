@@ -6,7 +6,6 @@
 //! - `declaration`: combat prompts, attacker/blocker requirements, and declaration refusal reasons.
 //! - `decline`: declining a move of an inspected card.
 //! - `menu`: short menu labels for activated abilities and instruction choices.
-//! - `nouns`: object and target filter descriptions in words.
 //! - `offers`: resolution selection prompts and optional/yes-no/payment offers.
 //! - `payment`: payment, mana, chosen-object cost, sacrifice, and mana-ability wording.
 //! - `replacement`: replacement, entry, anchor-word, merge-placement, and damage-replacement wording.
@@ -15,10 +14,11 @@
 
 use super::{identified_candidate_object, object_candidate_text};
 use crate::engine::{
-    Action, Answer, Candidate, CandidateLabel, CardKind, ChoiceGroup, Color, Decision,
+    Action, Answer, Candidate, CandidateLabel, ChoiceGroup, Color, Decision,
     DecisionContext, Frame, OrderDirection, PayFor, PlayerId, Reason, Rules, RulesTxn, Shape, Slot,
     SlotLabel, SlotRole, Viewer, Zone,
 };
+use mtg_contracts::kir::nouns::{self, capital as title};
 use mtg_contracts::kir::{CounterKind, Declaration, Destination, Node};
 use mtg_view::{ChooseValueKind, keyword_name};
 use std::borrow::Cow;
@@ -29,7 +29,6 @@ mod choices;
 mod declaration;
 mod decline;
 mod menu;
-mod nouns;
 mod offers;
 mod payment;
 mod replacement;
@@ -90,27 +89,6 @@ fn pending_node(txn: &RulesTxn) -> Option<&Node> {
 fn counted(verb: &str, n: u32, noun: &str) -> String {
     let plural = if n == 1 { "" } else { "s" };
     format!("{verb} {n} {noun}{plural}")
-}
-
-fn title(text: &str) -> String {
-    let mut chars = text.chars();
-    match chars.next() {
-        Some(c) => format!("{}{}", c.to_uppercase(), chars.as_str()),
-        None => String::new(),
-    }
-}
-
-fn kind_name(kind: &CardKind) -> &'static str {
-    match kind {
-        CardKind::Land => "land",
-        CardKind::Creature => "creature",
-        CardKind::Instant => "instant",
-        CardKind::Sorcery => "sorcery",
-        CardKind::Enchantment => "enchantment",
-        CardKind::Artifact => "artifact",
-        CardKind::Planeswalker => "planeswalker",
-        CardKind::Kindred => "kindred",
-    }
 }
 
 /// Two sentences for one detail line, or the one there is.

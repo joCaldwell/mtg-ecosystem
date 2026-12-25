@@ -10,7 +10,7 @@ use mtg_view::{beginning_step_label, counter_kind_label};
 
 use super::names::ref_name;
 use super::phrases::{
-    NounBase, article, controller_of, controls, from_top, noun_phrase, player_name, possessive,
+    article, controller_of, controls, from_top, listed, noun_seen, player_name, possessive,
 };
 
 pub(super) fn move_event(from: Option<&ZoneExpr>, to: Option<&ZoneExpr>) -> Option<&'static str> {
@@ -123,14 +123,11 @@ pub(super) fn player_action_text(
 ) -> Option<String> {
     match action {
         PlayerAction::Cast { spells, after } => {
-            let noun = noun_phrase(spells, NounBase::Spells, Some(viewer), controller)?;
+            let noun = noun_seen(spells, "spell", viewer, controller)?;
             Some(match after {
-                0 => format!("can\u{2019}t cast {noun}"),
-                1 => {
-                    let noun = noun.replacen("spells", "spell", 1);
-                    format!("can\u{2019}t cast more than one {noun} each turn")
-                }
-                n => format!("can\u{2019}t cast more than {n} {noun} each turn"),
+                0 => format!("can\u{2019}t cast {}", noun.plural()),
+                1 => format!("can\u{2019}t cast more than one {} each turn", noun.single()),
+                n => format!("can\u{2019}t cast more than {n} {} each turn", noun.plural()),
             })
         }
         PlayerAction::Activate { abilities, sources } => {
@@ -141,7 +138,7 @@ pub(super) fn player_action_text(
             match sources {
                 None => Some(format!("can\u{2019}t activate abilities{except}")),
                 Some(filter) => {
-                    let noun = noun_phrase(filter, NounBase::Sources, Some(viewer), controller)?;
+                    let noun = listed(filter, "source", viewer, controller)?;
                     Some(format!("can\u{2019}t activate abilities of {noun}{except}"))
                 }
             }

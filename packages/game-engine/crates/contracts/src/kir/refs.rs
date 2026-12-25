@@ -555,6 +555,27 @@ impl PlayerExpr {
         }
     }
 
+    /// CR 726.3: "the monarch", the one player with this designation, if any.
+    pub fn designated(&self) -> Option<PlayerDesignation> {
+        match self {
+            Self::Where {
+                players,
+                var,
+                condition,
+            } if **players == Self::EachPlayer => match &**condition {
+                Cond::Designated {
+                    designation,
+                    players:
+                        Self::Is {
+                            who: Ref::BoundVar { id },
+                        },
+                } if id == var => Some(*designation),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     pub fn is_opponents_of_you(&self) -> bool {
         matches!(self, Self::OpponentsOf { player } if player.is_you())
     }

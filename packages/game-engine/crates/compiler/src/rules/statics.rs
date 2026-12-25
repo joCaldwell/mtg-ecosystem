@@ -417,7 +417,7 @@ pub(crate) fn lower_static(
                 )
             }
         }
-        S::CombatRule(x) => combat_rule(&x.what, &x.rule)?,
+        S::CombatRule(x) => combat_rule(&x.what, &x.rule, site.vars)?,
         S::AdditionalLandPlays(x) => {
             let allowance = match &*x.allowance.additional {
                 ast::LandPlayAllowanceAdditional::Unlimited => Allowance::Unlimited,

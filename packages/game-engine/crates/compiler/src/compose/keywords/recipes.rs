@@ -460,7 +460,7 @@ fn hexproof_from(from: &[ast::ProtectionScope]) -> Result<(Vec<Pred>, String), S
             );
         }
         let mut names = (qualities.iter())
-            .map(|q| q.quality_words().ok_or("unspellable_quality"))
+            .map(|q| kir::nouns::quality(q).ok_or("unspellable_quality"))
             .collect::<Result<Vec<_>, _>>()?;
         let last = names.pop().ok_or("empty")?;
         let comma = if names.len() > 1 { "," } else { "" };

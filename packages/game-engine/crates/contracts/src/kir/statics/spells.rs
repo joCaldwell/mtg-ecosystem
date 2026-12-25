@@ -867,7 +867,9 @@ pub(super) fn validate_spell_or_player_rule(
             on_battlefield && action_scope_valid(affects, definition)
         }
         StaticRule::PlayerRestriction(PlayerRestriction { player, action }) => {
-            on_battlefield && player_is_bound(player) && action.static_admitted(definition)
+            on_battlefield
+                && player_is_affected(player, definition)
+                && action.static_admitted(definition)
         }
         StaticRule::PlayerKeywords { player, keywords } => {
             on_battlefield

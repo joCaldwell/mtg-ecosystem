@@ -181,7 +181,7 @@ pub(super) fn damage_event_valid(event: &DamageEvent, d: &crate::Definition) -> 
     let in_play = |scope: &Scope| scope.zone().is_none_or(ZoneExpr::is_battlefield);
     let recipients = event.to.as_ref().is_none_or(|to| {
         (to.players.is_some() || to.permanents.is_some())
-            && to.players.as_ref().is_none_or(player_is_bound)
+            && (to.players.as_ref()).is_none_or(|player| player_is_affected(player, d))
             && (to.permanents.as_ref())
                 .is_none_or(|scope| in_play(scope) && damage_scope_valid(scope, d))
     });

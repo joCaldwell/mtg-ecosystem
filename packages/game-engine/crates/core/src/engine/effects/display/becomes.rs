@@ -1,6 +1,7 @@
 //! CR 205.1a-b, 613.1d: the words for a continuous effect's changes, with one
 //! phrase for what a card becomes.
 use super::*;
+use mtg_contracts::kir::nouns;
 use mtg_contracts::kir::Supertype;
 
 /// The card types an effect sets or adds, as a type line orders them.
@@ -134,11 +135,11 @@ fn becomes(changes: &[ResolvedChange], plural: bool) -> Option<(Vec<usize>, Stri
     let last = kinds.len().saturating_sub(1);
     words.extend(kinds.iter().enumerate().map(|(at, &kind)| {
         let word = if many && at == last {
-            plural_kind(kind)
+            nouns::plural(nouns::kind_word(kind))
         } else {
-            kind_word(kind)
+            nouns::kind_word(kind).to_owned()
         };
-        word.into()
+        word
     }));
     let noun = words.join(" ");
     let verb = match (many, plural) {

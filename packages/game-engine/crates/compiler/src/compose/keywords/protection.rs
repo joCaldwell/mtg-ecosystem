@@ -160,7 +160,7 @@ pub(crate) fn protection(
         };
         result
             .names
-            .push(quality.protection_name().ok_or("unspellable_quality")?);
+            .push(kir::nouns::quality(&quality).ok_or("unspellable_quality")?);
         result.qualities.push(quality);
     }
     if !result.qualities.is_empty() && !kir::Pred::valid_protection(&result.qualities) {

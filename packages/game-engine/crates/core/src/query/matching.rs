@@ -44,6 +44,9 @@ fn matches_player(
             Tri::from(candidate != you).and(live())
         }
         PlayerExpr::EachPlayer => live(),
+        expr if let Some(designation) = expr.designated() => {
+            object.player_has(candidate, designation)
+        }
         expr => {
             (view.chosen(expr)).map_or(Tri::Unknown, |chosen| (chosen == Some(candidate)).into())
         }

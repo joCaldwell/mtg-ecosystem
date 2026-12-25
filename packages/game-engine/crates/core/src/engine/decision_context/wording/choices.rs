@@ -1,7 +1,7 @@
 //! Library search/order/partition, selection/value prompts, and movement/route helpers.
 
 use super::{
-    PROMPT_LIMIT, Prompt, both, counted, kind_name, menu, nouns, offers, replacement, title,
+    PROMPT_LIMIT, Prompt, both, counted, menu, nouns, offers, replacement, title,
 };
 use crate::engine::decision_context::{
     identified_candidate_object, object_candidate_text, player_name,
@@ -41,7 +41,7 @@ pub(super) fn noun(filter: &Pred, fallback: &str, single: bool) -> String {
         .0
         .iter()
         .find_map(|atom| match atom {
-            Atom::Type { kind } => Some(kind_name(kind)),
+            Atom::Type { kind } => Some(nouns::kind_word(*kind)),
             _ => None,
         })
         .unwrap_or(fallback)
@@ -50,7 +50,7 @@ pub(super) fn noun(filter: &Pred, fallback: &str, single: bool) -> String {
 
 pub(super) fn reveal_types(filter: &Pred) -> Option<String> {
     match filter.0.as_slice() {
-        [Atom::Type { kind }] => Some(kind_name(kind).into()),
+        [Atom::Type { kind }] => Some(nouns::kind_word(*kind).into()),
         [Atom::Subtype { subtype }] => Some(subtype.clone()),
         [Atom::AnyOf { alternatives }] if !alternatives.is_empty() => Some(
             alternatives
@@ -508,7 +508,7 @@ fn chosen_kinds(node: Option<&Node>, min: u32, max: u32, fits: impl Fn(&str) -> 
         .into_iter()
         .flat_map(|filter| &filter.0)
         .filter_map(|atom| match atom {
-            Atom::Type { kind } => Some(kind_name(kind)),
+            Atom::Type { kind } => Some(nouns::kind_word(*kind)),
             _ => None,
         });
     // "A creature or planeswalker": one permanent of either type.
@@ -517,8 +517,8 @@ fn chosen_kinds(node: Option<&Node>, min: u32, max: u32, fits: impl Fn(&str) -> 
         .find_map(|atom| match atom {
             Atom::AnyType { kinds } if kinds.len() == 2 && max <= 1 => Some(format!(
                 "{} or {}",
-                kind_name(&kinds[0]),
-                kind_name(&kinds[1])
+                nouns::kind_word(kinds[0]),
+                nouns::kind_word(kinds[1])
             )),
             _ => None,
         });

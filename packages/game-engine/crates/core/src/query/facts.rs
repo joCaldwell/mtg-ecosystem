@@ -6,7 +6,7 @@ use std::convert::Infallible;
 use super::{Attacked, Tri};
 use crate::{ObjectId, PlayerId, Zone};
 use mtg_contracts::kir::{
-    Amount, Cmp, CounterKind, HistoryQuery, ObjectDesignation, PickedValue, Ref, Relation, SetExpr,
+    Amount, Cmp, CounterKind, HistoryQuery, ObjectDesignation, PlayerDesignation, PickedValue, Ref, Relation, SetExpr,
     SharedCharacteristic,
 };
 use mtg_contracts::{Characteristics, KeywordAbility, Quantity};
@@ -79,6 +79,11 @@ pub trait ObjectFacts {
         Tri::Unknown
     }
     fn controller_is_live(&self) -> Tri {
+        self.unsupplied();
+        Tri::Unknown
+    }
+    /// CR 726.3, 702.131c: whether `player` has it.
+    fn player_has(&self, _player: PlayerId, _designation: PlayerDesignation) -> Tri {
         self.unsupplied();
         Tri::Unknown
     }

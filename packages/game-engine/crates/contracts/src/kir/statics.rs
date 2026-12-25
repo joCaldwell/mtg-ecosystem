@@ -810,6 +810,12 @@ pub(super) fn player_is_bound(player: &PlayerExpr) -> bool {
         || matches!(player, PlayerExpr::EachPlayer)
 }
 
+/// CR 303.4b: or the player the ability's Aura enchants.
+fn player_is_affected(player: &PlayerExpr, definition: &crate::Definition) -> bool {
+    player_is_bound(player)
+        || (*player == (PlayerExpr::Is { who: Ref::AttachedPlayer }) && enchants_player(definition))
+}
+
 impl crate::StaticAbility {
     pub(crate) fn validate_static(&self, definition: &crate::Definition) -> Result<(), String> {
         let kind = definition.characteristics.kind;

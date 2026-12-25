@@ -446,7 +446,7 @@ impl Keyword {
                 }
                 format!("{before}{land}walk")
             }
-            (None, Some(quality)) => format!("{name} {}", quality.quality_words()?),
+            (None, Some(quality)) => format!("{name} {}", crate::kir::nouns::quality(quality)?),
         })
     }
 }

@@ -1,22 +1,28 @@
 //! Combat rules, block restrictions, declaration limits and costs (CR 508, 509).
 use super::*;
+use crate::compose::vars::VarIds;
 use kir::{CombatAct, CombatRule, DamageAssignment};
 
 /// CR 109.5: a static ability names no player but its controller, and no
 /// other creature.
 #[derive(Default)]
-struct Static {
+struct Static<'a> {
     /// The sentence belongs to an instruction, whose X is announced.
     resolving: bool,
+    /// The binders of the block, where the rule stands in one.
+    vars: Option<&'a VarIds<'a>>,
 }
 
-impl Declaring for Static {
+impl Declaring for Static<'_> {
     fn gap(&self, detail: &str) -> Failure {
         gap(&format!("combat-rule:{detail}"))
     }
 
     fn place(&mut self) -> Box<dyn crate::operands::Place + '_> {
-        Box::new(Printed::rule())
+        Box::new(match self.vars {
+            Some(vars) => Printed::rule().naming(vars),
+            None => Printed::rule(),
+        })
     }
 
     fn creature(&mut self, what: &ast::ObjectRef) -> Result<kir::Ref, Failure> {
@@ -199,8 +205,13 @@ fn power_bound(set: &ast::ObjectRef) -> Option<(Pred, Option<Cond>)> {
 pub(super) fn combat_rule(
     what: &ast::ObjectRef,
     value: &ast::CombatRule,
+    vars: &VarIds,
 ) -> Result<StaticAbility, Failure> {
     use ast::CombatRule as C;
+    let mut place = Static {
+        vars: Some(vars),
+        ..Static::default()
+    };
     use ast::CombatRuleBlockerFilterMode::Exclude;
     let (printed, kind) = combat_condition(value);
     let guard = || qualified_condition(printed, kind);
@@ -264,11 +275,11 @@ pub(super) fn combat_rule(
                 && x.mode == Exclude
                 && let Some((filter, condition @ Some(_))) = power_bound(what) =>
         {
-            let affects = Scope::matching(declared_creatures(&mut Static::default(), &x.attackers)?);
+            let affects = Scope::matching(declared_creatures(&mut place, &x.attackers)?);
             Ok(only_blocked_by(affects, filter, condition))
         }
         value => {
-            let (on, rules) = declared(&mut Static::default(), what, value)?;
+            let (on, rules) = declared(&mut place, what, value)?;
             Ok(combat(declaring(on)?, rules, guard()?))
         }
     }
@@ -300,7 +311,7 @@ pub(crate) fn whole_declaration_cost(
     x: &ast::CombatRuleDeclarationCost,
     resolving: bool,
 ) -> bool {
-    declaration_cost(&mut Static { resolving }, what, x).is_ok()
+    declaration_cost(&mut Static { resolving, vars: None }, what, x).is_ok()
 }
 
 fn only_blocked_by(affects: Scope, filter: Pred, condition: Option<Cond>) -> StaticAbility {

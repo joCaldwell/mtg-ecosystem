@@ -81,7 +81,7 @@ pub(crate) fn describe(
 
 /// The terms of a description or of one part of it, in one fixed order: the
 /// types come first, as the words of a quality read them
-/// ([`Pred::protection_name`]).
+/// ([`kir::nouns::quality`]).
 pub(super) fn terms(
     filter: &ast::ObjectFilter,
     of: Thing<'_>,

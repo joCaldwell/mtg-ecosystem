@@ -536,7 +536,7 @@ fn reaching(
             }
             M::CombatRule(m) => {
                 plain!(m);
-                let mut ability = combat_rule(&x.what, &m.rule)?;
+                let mut ability = combat_rule(&x.what, &m.rule, site.vars)?;
                 if let StaticEffect::Rule {
                     condition: guard, ..
                 } = &mut ability.effect

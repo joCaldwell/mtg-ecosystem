@@ -472,45 +472,6 @@ impl Pred {
         Self(COLORS.map(|color| Atom::not(Atom::Color { color })).into())
     }
 
-    /// CR 702.16a: the quality as printed and shown in prevention choices.
-    pub fn protection_name(&self) -> Option<String> {
-        if *self == Self::colorless() {
-            return Some("colorless".into());
-        }
-        let mut words = vec![];
-        let mut atoms = self.0.as_slice();
-        if let [Atom::Type { kind }, rest @ ..] = atoms {
-            let noun = match kind {
-                CardKind::Land => "lands",
-                CardKind::Creature => "creatures",
-                CardKind::Instant => "instants",
-                CardKind::Sorcery => "sorceries",
-                CardKind::Enchantment => "enchantments",
-                CardKind::Artifact => "artifacts",
-                CardKind::Planeswalker => "planeswalkers",
-                CardKind::Kindred => "kindreds",
-            };
-            words.push(noun.to_owned());
-            atoms = rest;
-        }
-        for atom in atoms.iter().rev() {
-            words.push(match atom {
-                Atom::Not { is } if !words.is_empty() => match is.0.as_slice() {
-                    [Atom::Subtype { subtype }] => format!("non-{subtype}"),
-                    _ => return None,
-                },
-                Atom::Supertype { supertype } => supertype.word().into(),
-                Atom::Subtype { subtype } if words.is_empty() => subtype_plural(subtype)?,
-                Atom::Subtype { subtype } => subtype.clone(),
-                Atom::AnyOf { .. } if *atom == Atom::multicolored() => "multicolored".into(),
-                Atom::AnyOf { .. } if *atom == Atom::monocolored() => "monocolored".into(),
-                _ => return None,
-            });
-        }
-        words.reverse();
-        (!words.is_empty()).then(|| words.join(" "))
-    }
-
     /// CR 702.16a,g: fixed characteristic qualities. A lone color has
     /// its own keyword. Even inside an alternative, X is outside this surface.
     pub fn valid_protection(qualities: &[Self]) -> bool {
@@ -535,15 +496,6 @@ impl Pred {
                 })
         }
         self.told_characteristics() && fixed(self)
-    }
-
-    /// CR 702.11d, 702.16a: the words after "from": a colour's name or
-    /// [`Self::protection_name`].
-    pub fn quality_words(&self) -> Option<String> {
-        match self.0.as_slice() {
-            [Atom::Color { color }] => Some(color.word().to_owned()),
-            _ => self.protection_name(),
-        }
     }
 
     /// True when the predicate has no atoms and admits every object.

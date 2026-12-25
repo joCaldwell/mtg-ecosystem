@@ -482,7 +482,7 @@ fn object_core(
         };
         let fmt_q = |qs: &[Pred]| -> Vec<String> {
             qs.iter()
-                .map(|q| effects::display::quality_phrase(q).unwrap_or_default())
+                .map(|q| mtg_contracts::kir::nouns::quality(q).unwrap_or_default())
                 .collect()
         };
         let changes = mtg_view::VisibleKeywordChanges {

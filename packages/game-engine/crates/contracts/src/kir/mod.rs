@@ -64,6 +64,7 @@ mod events;
 mod history;
 mod lasting;
 mod nodes;
+pub mod nouns;
 mod numbers;
 mod places;
 mod pred;

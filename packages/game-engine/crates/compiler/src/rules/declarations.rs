@@ -565,11 +565,15 @@ pub(crate) fn declared_creatures(named: &mut impl Declaring, what: &ast::ObjectR
     if ambiguous_nouns(filter) {
         return Err(named.gap("set:ambiguous_nouns"));
     }
-    let lasting = named.place().lasting();
-    Printed::rule()
-        .lasting_if(lasting)
-        .describe(filter, Thing::Permanent)
-        .map_err(|e| named.gap(&format!("set:{}", e.reason)))
+    let place = named.place();
+    let rule = Printed::rule().lasting_if(place.lasting());
+    let read = match place.vars() {
+        Some(vars) => rule.naming(vars),
+        None => rule,
+    }
+    .describe(filter, Thing::Permanent);
+    drop(place);
+    read.map_err(|e| named.gap(&format!("set:{}", e.reason)))
 }
 
 /// CR 302.6, 609.4, 702.3b, 702.10b: what "can attack as though it had
