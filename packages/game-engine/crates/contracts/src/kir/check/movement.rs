@@ -92,7 +92,7 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
             *object == named
         }
         Atom::AnyOf { alternatives } => alternatives.iter().any(|pred| pred_names(pred, named)),
-        Atom::Not { is } => pred_names(is, named),
+        Atom::Not { is } | Atom::Attached { to: is } => pred_names(is, named),
         Atom::Targets { things, .. } => things.iter().any(|kind| pred_names(&kind.is, named)),
         Atom::From { source } => pred_names(source, named),
         Atom::Type { .. }

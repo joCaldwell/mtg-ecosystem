@@ -28,12 +28,16 @@ pub(super) fn damage_source_scope(what: &ast::ObjectRef) -> Result<Scope, Failur
 }
 
 fn damage_source_filter(filter: &ast::ObjectFilter) -> Result<Scope, Failure> {
-    source_filter(filter).map(Scope::matching)
+    source_filter(filter, true).map(Scope::matching)
 }
 
 /// The damage-time facts a printed description of a source reads.
-pub(in crate::rules) fn source_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
+pub(in crate::rules) fn source_filter(
+    filter: &ast::ObjectFilter,
+    lasting: bool,
+) -> Result<Pred, Failure> {
     let filter = Printed::rule()
+        .lasting_if(lasting)
         .describe(filter, Thing::Source)
         .map_err(|e| gap(&format!("damage:source:{}", e.reason)))?;
     if !kir::damage_source_pred_valid(&filter.without_answers()) {

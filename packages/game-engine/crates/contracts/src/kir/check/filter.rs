@@ -150,11 +150,9 @@ impl Knows for Reading<'_, '_, '_> {
             unaudited("history requires a candidate or its controller")
         }
     }
-    // Closed: a card's keywords in a hidden zone, or as an earlier step left
-    // it, and counters on a card outside exile, which can have none.
+    // Closed: counters on a card outside exile, which can have none.
     fn closed(&self, atom: &Atom, _part: bool) -> bool {
         match atom {
-            Atom::Keyword { .. } => self.zone.is_none() && self.thing.is_none(),
             Atom::Counters { .. } => {
                 !matches!(self.zone, Some(ZoneExpr::Battlefield | ZoneExpr::Exile))
                     && self.thing != Some(FoundOn::PERMANENT)
@@ -270,6 +268,7 @@ impl Walk<'_, '_> {
                 | Atom::BackFaceUp
                 | Atom::Modified => {}
                 Atom::History { query, .. } => self.history_reads(query),
+                Atom::Attached { to } => self.pred(to)?,
                 Atom::AnyType { kinds } => {
                     if kinds.is_empty() {
                         return kind("empty type alternatives");

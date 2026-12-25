@@ -163,7 +163,10 @@ fn terms(site: &impl Knows, is: &Pred, part: bool) -> Result<(), KirError> {
         if !site.moment().supplies(atom.needs().settled) {
             return unread("fact a later layer changes");
         }
-        if atom.unreadable_attack() || site.closed(atom, part) {
+        // An effect gives these to a card as leave to cast or use it, which a
+        // reader of what the card has doesn't ask.
+        let given = matches!(atom, Atom::Keyword { keyword } if site.here().card && keyword.given_to_cards());
+        if atom.unreadable_attack() || given || site.closed(atom, part) {
             return unread("closed term");
         }
         let known = match atom {
@@ -195,6 +198,10 @@ fn terms(site: &impl Knows, is: &Pred, part: bool) -> Result<(), KirError> {
             Atom::History { query, value, .. } if !value.is_negative() => {
                 return site.history(query);
             }
+            // Its host's own facts, read with nothing of the asker's.
+            Atom::Attached { to } if !to.is_empty() => {
+                return described(&Plain::within(&ZoneExpr::Battlefield), to);
+            }
             Atom::Targets { things, .. } if !things.is_empty() => return site.targets(things),
             Atom::ClassLevel {
                 cmp: Cmp::Exactly | Cmp::AtLeast,
@@ -202,6 +209,7 @@ fn terms(site: &impl Knows, is: &Pred, part: bool) -> Result<(), KirError> {
             } => site.level(),
             // Told of an ability on the stack.
             Atom::ClassLevel { .. }
+            | Atom::Attached { .. }
             | Atom::From { .. }
             | Atom::Targets { .. }
             | Atom::History { .. } => false,
@@ -251,7 +259,7 @@ impl Pred {
             | Atom::Toughness { value, .. }
             | Atom::ManaValue { value, .. } => value.any_ask(|ask| ask.names_missing(test)),
             Atom::AnyOf { alternatives } => alternatives.iter().any(|is| is.any_object(test)),
-            Atom::Not { is } => is.any_object(test),
+            Atom::Not { is } | Atom::Attached { to: is } => is.any_object(test),
             atom => atom.relation().is_some_and(|(_, other)| test(other)),
         })
     }
@@ -312,7 +320,7 @@ impl Knows for Plain {
     fn player(&self, player: &PlayerExpr) -> bool {
         self.players && everyone(player)
     }
-    // A card's keywords are read in no hidden zone.
+    // Printed characteristics alone say no keyword.
     fn closed(&self, atom: &Atom, _part: bool) -> bool {
         !self.players && matches!(atom, Atom::Keyword { .. })
     }

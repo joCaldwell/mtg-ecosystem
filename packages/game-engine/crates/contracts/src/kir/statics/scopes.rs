@@ -56,6 +56,7 @@ pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
         Atom::Is { .. }
         | Atom::SharesValue { .. }
         | Atom::AttachedTo { .. }
+        | Atom::Attached { .. }
         | Atom::History { .. }
         | Atom::Targets { .. }
         | Atom::From { .. } => false,

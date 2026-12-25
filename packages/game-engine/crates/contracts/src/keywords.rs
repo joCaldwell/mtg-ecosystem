@@ -95,6 +95,18 @@ macro_rules! keywords {
         }
 
         impl KeywordAbility {
+    /// CR 113.6k: whether an effect may give it to a card that is neither a
+    /// permanent nor a spell.
+    pub fn given_to_cards(self) -> bool {
+        use KeywordAbility::*;
+        matches!(
+            self,
+            Cycling | Embalm | Encore | Escape | Eternalize | Flashback | Foretell | Harmonize
+                | JumpStart | Madness | Mayhem | Miracle | Plot | Retrace | Scavenge | Suspend
+                | Unearth | Warp
+        )
+    }
+
             pub const ALL: &'static [Self] = &[$(Self::$name,)*];
 
             pub const fn name(self) -> &'static str {

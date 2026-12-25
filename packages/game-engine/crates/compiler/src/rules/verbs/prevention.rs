@@ -226,7 +226,7 @@ pub(super) fn objects(
         || filter.control == Some(ast::ObjectFilterControl::ThatPlayer);
     let filter = match whose {
         true => cx.permanents(filter, None)?,
-        false => crate::rules::statics::source_filter(filter)?,
+        false => crate::rules::statics::source_filter(filter, false)?,
     };
     Ok(Scope::matching(filter))
 }
@@ -254,7 +254,7 @@ fn source(
     if !matches!(*choice.who, ast::PlayerRef::You(_)) || cx.choice.is_some() {
         return Err(reject("by:chooser"));
     }
-    let filter = crate::rules::statics::source_filter(&choice.filter)?;
+    let filter = crate::rules::statics::source_filter(&choice.filter, false)?;
     let var = cx.vars.bind().hold();
     let mut chosen = Scope::one(kir::Ref::BoundVar { id: var });
     if let Scope::Matching { filter: facts, .. } = &mut chosen {

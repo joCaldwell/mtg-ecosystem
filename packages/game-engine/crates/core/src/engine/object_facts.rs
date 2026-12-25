@@ -152,6 +152,15 @@ impl ObjectFacts for DerivedObject<'_> {
             .bears(self.object, attachment)
             .map_or(Tri::Unknown, Tri::from)
     }
+    fn on_a(&self, view: crate::query::PlayerView, to: &mtg_contracts::kir::Pred) -> Tri {
+        let host = match (self.proposed_face, self.object.attached_to) {
+            (None, Some(AttachmentHost::Object(host))) => host,
+            _ => return Tri::No,
+        };
+        self.game.current(host).map_or(Tri::No, |host| {
+            crate::query::matches_view(&object_facts(self.game, host), view, to)
+        })
+    }
     fn transformed(&self) -> Tri {
         self.game.is_transformed(self.object).into()
     }

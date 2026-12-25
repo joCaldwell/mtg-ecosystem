@@ -208,6 +208,7 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
         Atom::BackFaceUp => base.transformed(),
         Atom::Is { object: reference } => base.matches_identity(reference),
         Atom::IsNot { object: reference } => base.matches_identity(reference).negate(),
+        Atom::Attached { to } => base.on_a(view, to),
         Atom::AttachedTo { .. }
         | Atom::Blocking { attacker: Some(_) }
         | Atom::Blocked { by: Some(_) } => {
@@ -248,8 +249,12 @@ pub(crate) fn try_matches_pred<F: TryObjectFacts>(
 /// CR 608.2h: whether an object satisfies every conjunct of a kernel
 /// predicate, relative to `you`. Zone membership is the caller's question.
 pub fn matches_pred(object: &impl ObjectFacts, you: PlayerId, pred: &Pred) -> Tri {
-    try_matches_pred(&InfallibleFacts(object), you.into(), pred)
-        .unwrap_or_else(|never| match never {})
+    matches_view(object, you.into(), pred)
+}
+
+/// [`matches_pred`] for everyone `view` knows.
+pub(crate) fn matches_view(object: &impl ObjectFacts, view: PlayerView, pred: &Pred) -> Tri {
+    try_matches_pred(&InfallibleFacts(object), view, pred).unwrap_or_else(|never| match never {})
 }
 
 /// CR 608.2h: a description read atom by atom: every one, or one of a list of

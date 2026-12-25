@@ -591,6 +591,7 @@ fn atom_stable(atom: &Atom, counters_move: bool) -> bool {
         | Atom::Is { .. }
         | Atom::IsNot { .. }
         | Atom::AttachedTo { .. }
+        | Atom::Attached { .. }
         | Atom::Targets { .. }
         | Atom::From { .. } => false,
     }

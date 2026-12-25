@@ -516,6 +516,7 @@ impl Parts {
             | Atom::Is { .. }
             | Atom::IsNot { .. }
             | Atom::AttachedTo { .. }
+            | Atom::Attached { .. }
             | Atom::Blocking { attacker: Some(_) }
             | Atom::Blocked { by: Some(_) }
             | Atom::Targets { .. }

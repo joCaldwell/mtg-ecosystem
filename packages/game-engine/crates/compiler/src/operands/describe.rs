@@ -548,8 +548,14 @@ fn related(filter: &ast::ObjectFilter, at: &mut dyn Place) -> Result<Vec<Atom>, 
             if !(matches!(**host, ast::ObjectRef::Them(_))
                 && crate::references::names_source(host)) =>
         {
-            is.push(Atom::AttachedTo {
-                host: at.related(host)?,
+            is.push(match one_filter(host) {
+                // "Attached to a creature": any one that is.
+                Some(host) => Atom::Attached {
+                    to: describe(host, Thing::Permanent, at)?,
+                },
+                None => Atom::AttachedTo {
+                    host: at.related(host)?,
+                },
             });
         }
         Some(_) => return Err(refused("attached_to:player")),

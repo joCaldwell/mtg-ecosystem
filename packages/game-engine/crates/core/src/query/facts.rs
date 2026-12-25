@@ -184,6 +184,11 @@ pub trait ObjectFacts {
         self.unsupplied();
         Tri::Unknown
     }
+    /// CR 301.5, 303.4: whether it's attached to a permanent that is `to`.
+    fn on_a(&self, _view: super::PlayerView, _to: &mtg_contracts::kir::Pred) -> Tri {
+        self.unsupplied();
+        Tri::Unknown
+    }
     /// Whether this object stands so to `other`.
     fn related(&self, _how: Relation, _other: &Ref) -> Tri {
         self.unsupplied();

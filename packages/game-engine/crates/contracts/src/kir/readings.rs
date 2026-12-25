@@ -154,6 +154,10 @@ impl Atom {
                 board: other.as_ref().is_some_and(|other| !own(other)),
                 ..Needs::default()
             },
+            Self::Attached { to } => Needs {
+                board: true,
+                ..to.needs()
+            },
             Self::Is { object } | Self::IsNot { object } | Self::AttachedTo { host: object } => {
                 Needs {
                     board: !own(object),
@@ -397,7 +401,8 @@ impl Knows for Site {
             Atom::Designated {
                 designation: ObjectDesignation::Unlocked { .. } | ObjectDesignation::Exiled { .. },
             }
-            | Atom::AttachedTo { .. } => true,
+            | Atom::AttachedTo { .. }
+            | Atom::Attached { .. } => true,
             // The whole count is read for the changed one, not a part of it.
             Atom::IsNot { object } if part => self.changed(object),
             Atom::SharesValue { .. } => part,

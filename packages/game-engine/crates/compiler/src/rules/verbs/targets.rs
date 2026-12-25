@@ -164,8 +164,11 @@ impl crate::operands::Place for Aiming<'_, '_> {
     fn owner(&mut self, of: &ast::ObjectFilter) -> Result<Option<PlayerExpr>, Failure> {
         use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
         // CR 404.1: "a single graveyard" has one owner, whoever that is.
-        if let Some(Owner::AnySingle) = of.zone.as_deref().and_then(|zone| zone.owner.as_deref()) {
-            return Ok(Some(PlayerExpr::EachPlayer));
+        // So has "an opponent's graveyard" ([`crate::operands::share_graveyard`]).
+        match of.zone.as_deref().and_then(|zone| zone.owner.as_deref()) {
+            Some(Owner::AnySingle) => return Ok(Some(PlayerExpr::EachPlayer)),
+            Some(Owner::AnOpponent) => return Ok(Some(PlayerExpr::opponents_of(self.you()))),
+            _ => {}
         }
         let owner = match self.owner.clone() {
             Some(owner) => Some(owner),

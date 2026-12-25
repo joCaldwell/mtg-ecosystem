@@ -194,6 +194,10 @@ pub enum Atom {
     AttachedTo {
         host: Ref,
     },
+    /// CR 301.5, 303.4: attached to a permanent that is all of `to`.
+    Attached {
+        to: Pred,
+    },
     /// CR 115.9b-c: a spell or ability that targets one of `things` as it is
     /// now, or, with `only`, that chose no other object or player. A target
     /// that left its zone or the game is ignored.
@@ -916,6 +920,7 @@ impl Pred {
         self.0.iter().any(|atom| match atom {
             Atom::Targets { .. } => true,
             Atom::AnyOf { .. } | Atom::Not { .. } => atom.parts().iter().any(Self::reads_targets),
+            Atom::Attached { to } => to.reads_targets(),
             _ => false,
         })
     }
@@ -969,6 +974,7 @@ impl Pred {
         self.0.iter().any(|atom| match atom {
             Atom::ControlledBy { player } | Atom::OwnedBy { player } => player.is_you(),
             Atom::AnyOf { .. } | Atom::Not { .. } => atom.parts().iter().any(Self::names_you),
+            Atom::Attached { to } => to.names_you(),
             _ => false,
         })
     }

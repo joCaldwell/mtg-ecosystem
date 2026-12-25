@@ -227,8 +227,4 @@ impl Knows for Aimed<'_> {
         }
         crate::kir::described::candidate_history(query)
     }
-    // Asked of a card by no printed target the game reads.
-    fn closed(&self, atom: &Atom, _part: bool) -> bool {
-        self.1.card && matches!(atom, Atom::Keyword { .. })
-    }
 }
