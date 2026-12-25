@@ -333,9 +333,14 @@ test('the next blocker clicked onto a pile of attackers takes one no one blocks,
   assert.deepEqual([counts(one), counts(block(one, 'b-2', 0)), counts(block(one, 'b-2', 1))],
     [[[2, undefined], [1, 'Blocked ×1']], [[1, undefined], [1, 'Blocked ×1'], [1, 'Blocked ×1']], [[2, undefined], [1, 'Blocked ×2']]]);
   // The right blocker blocked first: its copy still stands to the right, so the lines don't cross.
-  const own = ['b-1', 'b-2'].map((id) => ({ id, face: { name: id } })), lines = [['b-2', 'a-1'], ['b-1', 'a-2']].map(([blocker, attacker]) => ({ blocker, attacker }));
-  const fight = { ...model, blocks: lines, battlefield: [model.battlefield[0], [{ id: 'creatures', label: '', cards: own }]] } as unknown as Parameters<typeof withPairs>[0];
-  assert.deepEqual(withUncrossed(fight).battlefield[0]![0]!.cards.map(({ id }) => id), ['b-1', 'b-2', 'a-2', 'a-1', 'a-3']);
+  // Three alike blockers in one pile count once, and an attacker on its own board is ordered too.
+  const lane = (id: string, ids: string[], part = (_: string): string | null => null) => [[{ id, label: '', cards: ids.map((c) => ({ id: c, face: { name: c }, stackKey: id, stackPart: part(c) })) }]];
+  const own = lane('creatures', ['b-1', 'b-2', 'b-3', 'b-4'], (id) => id === 'b-2' ? 'a-1' : 'a-2');
+  const lines = [['b-2', 'a-1'], ['b-1', 'a-2'], ['b-3', 'a-2'], ['b-4', 'a-2']].map(([blocker, attacker]) => ({ blocker, attacker }));
+  const foes = lane('attackers', ['a-1', 'a-2', 'a-3']), ids = (rows: { cards: readonly { id: string }[] }[][]) => rows[0]![0]!.cards.map(({ id }) => id);
+  const uncrossed = (fight: object) => withUncrossed({ hand: { cards: [] }, blocks: lines, ...fight } as unknown as Parameters<typeof withPairs>[0]) as unknown as { battlefield: typeof foes; opponents: { battlefield: typeof foes }[] };
+  assert.deepEqual([ids(uncrossed({ battlefield: [...foes, ...own] }).battlefield), ids(uncrossed({ battlefield: own, opponents: [{ cards: [], battlefield: foes }] }).opponents[0]!.battlefield)],
+    [['a-2', 'a-1', 'a-3'], ['a-2', 'a-1', 'a-3']]);
 });
 
 test("what blocks the viewer's attackers stands above them in the attackers' order, which holds as one leaves, unless its board shows", () => {
