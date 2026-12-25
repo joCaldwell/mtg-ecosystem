@@ -559,7 +559,8 @@ fn word_question(
     else {
         return PLAIN.into();
     };
-    if let Some(card) = placed_card(txn, viewer, body)
+    if matches!(&words[..], [top, bottom] if top == "top" && bottom == "bottom")
+        && let Some(card) = placed_card(txn, viewer, body)
         && let Ok(handle) = txn.handle_for(viewer, card)
     {
         let name = object_candidate_text(txn, viewer, &handle, false);

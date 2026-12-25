@@ -679,8 +679,8 @@ fn bind_mode_answer(txn: &mut RulesTxn, stack_id: StackId) -> Result<bool, Strin
         .last_mut()
         .ok_or("missing modal occurrence")?;
     entry.declaration.modes = Some(mask);
-    // The one named may have left before answering.
-    if opponent && answered.is_some() {
+    // The one named may have left before answering, and nobody been asked.
+    if opponent {
         entry.declaration.mode_chooser = answered;
     }
     entry.mode_condition = evidence;
