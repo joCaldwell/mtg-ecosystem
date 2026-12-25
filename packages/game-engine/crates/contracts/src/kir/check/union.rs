@@ -43,7 +43,7 @@ pub(super) fn status_parts(parts: &[SetExpr]) -> Result<(), KirError> {
 /// CR 608.2c, 700.1: a union holds two or more distinct, non-union parts
 /// that no simpler set denotes: announced parts are one `Targets` part and
 /// filters of one zone are one `Matching` part with `AnyOf`.
-pub(super) fn union_shape(parts: &[SetExpr]) -> Result<(), KirError> {
+pub(in crate::kir) fn union_shape(parts: &[SetExpr]) -> Result<(), KirError> {
     distinct_parts(parts)?;
 
     let announced = parts.iter().filter(|part| {

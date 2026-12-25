@@ -137,15 +137,8 @@ impl<'a> Meaning<'a> {
         atom: &Atom,
     ) -> Result<Option<Tri>, String> {
         if let Atom::History { query, cmp, value } = atom {
-            let observed = txn.read_history(
-                query,
-                history_query::HistoryContext {
-                    candidate: Some(thing.id),
-                    candidate_controller: Some(thing.controller),
-                    source: self.source,
-                    ..history_query::HistoryContext::for_controller(self.players.you)
-                },
-            )?;
+            let observed = (facts.did(query, self.players.you, self.source))
+                .ok_or("a history nothing here holds")?;
             return Ok(Some(condition::compare(&observed, *cmp, value).into()));
         }
         let Some((_, known)) = self.known.iter().find(|(term, _)| term == atom) else {
@@ -345,10 +338,13 @@ impl<'a> Binder<'a> {
     pub(super) fn facts(&self, txn: &RulesTxn, set: &SetExpr) -> Result<Vec<ObjectBefore>, String> {
         match set {
             SetExpr::One { object } => Ok(self.measured(txn, object)?.into_iter().collect()),
-            set => match self.evaluated_set(txn, set)? {
-                Resolved::Present(ids) => {
-                    (ids.into_iter()).map(|id| txn.object_before(id)).collect()
-                }
+            set => match self.known_things(txn, set)? {
+                Resolved::Present(found) => (found.iter())
+                    .filter_map(|found| match found {
+                        Found::Now(row) => Some(txn.object_before(row.id)),
+                        Found::Last(_) => None,
+                    })
+                    .collect(),
                 Resolved::Absent(_) => Ok(vec![]),
             },
         }
@@ -770,6 +766,20 @@ impl<'a> Binder<'a> {
             }
         }
         Ok(Resolved::Present(found))
+    }
+
+    /// CR 406.3a: what a set names whose characteristics can be measured: a
+    /// card exiled face down has none.
+    pub(super) fn known_things<'t>(
+        &'t self,
+        txn: &'t RulesTxn,
+        set: &'t SetExpr,
+    ) -> Result<Resolved<Vec<Found<'t>>>, String> {
+        let mut found = self.found(txn, set)?;
+        if let Resolved::Present(found) = &mut found {
+            found.retain(|one| !matches!(one, Found::Now(row) if row.exiled_face_down.is_some()));
+        }
+        Ok(found)
     }
 
     /// One named thing, as it is here or as it last was.

@@ -289,8 +289,7 @@ impl ObjectFacts for Frozen<'_> {
         you: PlayerId,
         source: Option<ObjectId>,
     ) -> Option<Quantity> {
-        let of = (self.facts.object, self.facts.controller);
-        self.game.history_of(of, query, you, source)
+        self.game.history_before(self.facts, query, you, source)
     }
     fn copiable(&self) -> Option<Cow<'_, Characteristics>> {
         Some(Cow::Borrowed(&self.facts.characteristics))
@@ -332,11 +331,11 @@ impl ObjectFacts for Frozen<'_> {
     fn transformed(&self) -> Tri {
         self.game.was_transformed(self.facts).into()
     }
-    fn layout(&self) -> Option<Option<mtg_contracts::FaceLayout>> {
-        Some(
-            self.game
-                .printed_layout(self.facts.object, self.facts.view()),
-        )
+    fn printed_as(&self, layout: mtg_contracts::FaceLayout) -> crate::query::Tri {
+        (self
+            .game
+            .printed_as(self.facts.object, self.facts.view(), layout))
+        .into()
     }
     fn base(&self) -> Option<Cow<'_, Characteristics>> {
         Some(self.facts.base_characteristics())

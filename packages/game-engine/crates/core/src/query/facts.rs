@@ -133,11 +133,11 @@ pub trait ObjectFacts {
         self.unsupplied();
         Tri::Unknown
     }
-    /// How the card it is, or copies, is printed; `Some(None)` when it is face
-    /// down, `None` when the reader does not know.
-    fn layout(&self) -> Option<Option<mtg_contracts::FaceLayout>> {
+    /// Whether the card it is, or copies, is printed so; a face-down object
+    /// is of no card.
+    fn printed_as(&self, _layout: mtg_contracts::FaceLayout) -> Tri {
         self.unsupplied();
-        None
+        Tri::Unknown
     }
     /// CR 208.4b: its characteristics with base power and toughness.
     fn base(&self) -> Option<Cow<'_, Characteristics>> {

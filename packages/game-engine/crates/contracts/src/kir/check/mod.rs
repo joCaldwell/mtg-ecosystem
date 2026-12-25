@@ -68,7 +68,7 @@ use scope::{AbsentRead, event_supplies};
 pub(super) use target::TargetSite;
 #[doc(hidden)]
 pub use tokens::copy_capabilities;
-use union::union_shape;
+pub(super) use union::union_shape;
 
 // ---------------------------------------------------------------------------
 // Checking

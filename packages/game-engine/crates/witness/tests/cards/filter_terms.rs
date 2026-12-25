@@ -93,6 +93,16 @@ fn descriptions_say_what_a_thing_is_not_and_stands_by() {
             "life 1=34",
         ),
         (
+            "CR 608.2h: a creature sacrificed the turn it entered still had",
+            &[
+                record!(witness_only "66290104-ac65-4eb5-bf00-89b944249e07"),
+                record!(witness_only "7efd5d62-6da2-428a-98e3-5b842f668656"),
+            ],
+            "any; 0B Neriv, Heart of the Storm; 0H Mogg Fanatic; 0B Mountain*2",
+            "play 1 pay=2,3; act 1; t p1; settle",
+            "life 1=38; gy 0=1",
+        ),
+        (
             "CR 406.3a: who owns a card exiled face down is known",
             &[
                 record!(witness_only "99d8c5f9-ad8f-450e-9a7c-51a4c0ca5043"),

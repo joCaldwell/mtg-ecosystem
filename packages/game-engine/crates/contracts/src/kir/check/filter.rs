@@ -1,4 +1,5 @@
 //! Predicate, zone and set-filter auditing for KIR nodes.
+use super::numbers::{Counting, Read};
 use super::*;
 use crate::kir::described::candidate_history;
 
@@ -87,7 +88,18 @@ impl Knows for Reading<'_, '_, '_> {
             one if one.target_or_controller_slot().is_some() => true,
             PlayerExpr::Union { .. } => false,
             // CR 608.2h: who they are is read once, before the set is.
-            PlayerExpr::Where { players, .. } => self.player(players),
+            PlayerExpr::Where {
+                players,
+                var,
+                condition,
+            } => {
+                let member = Members::NONE.with(*var).map(|members| Counting {
+                    walk: self.walk,
+                    read: Read::Question(members),
+                });
+                self.player(players)
+                    && member.is_some_and(|member| asked(&member, condition).is_ok())
+            }
             PlayerExpr::OpponentsOf { player } => player.names_one(),
             player => everyone(player) || player.names_one(),
         }

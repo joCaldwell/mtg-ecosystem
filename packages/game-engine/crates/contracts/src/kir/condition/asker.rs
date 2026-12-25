@@ -167,6 +167,7 @@ impl<'a> Asker<'a> {
     /// CR 400.2, 402.3, 404.2: whether the things of `set` are public.
     fn set(&self, set: &SetExpr) -> Result<(), KirError> {
         if let SetExpr::Union { parts } = set {
+            super::super::check::union_shape(parts)?;
             return parts.iter().try_for_each(|set| self.set(set));
         }
         match set {
@@ -251,10 +252,7 @@ impl Knows for Asker<'_> {
                 // CR 401.3, 402.3: only how many there are is public.
                 let hidden =
                     |set: &SetExpr| matches!(set, SetExpr::Matching { zone, .. } if zone.hidden());
-                let any_hidden = match set {
-                    SetExpr::Union { parts } => parts.iter().any(hidden),
-                    one => hidden(one),
-                };
+                let any_hidden = set.parts().iter().any(hidden);
                 open(fact == OfThings::Number || !any_hidden, "hidden_zone")?;
                 let stat = match fact {
                     OfThings::Greatest(stat) | OfThings::Least(stat) | OfThings::Total(stat) => {
@@ -265,7 +263,7 @@ impl Knows for Asker<'_> {
                     OfThings::Other => return Err(unread("amount")),
                 };
                 // CR 208.3: only a creature has power or toughness.
-                let creatures = match set {
+                let creatures = set.parts().iter().all(|set| match set {
                     SetExpr::Matching { filter, .. }
                     | SetExpr::Past {
                         of: Past::Linked { .. },
@@ -273,7 +271,7 @@ impl Knows for Asker<'_> {
                         ..
                     } => filter.only_creatures(),
                     _ => true,
-                };
+                });
                 open(!stat || creatures, "stat_of_noncreatures")
             }
             Ask::Thing { object, fact } => {

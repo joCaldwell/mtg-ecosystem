@@ -690,6 +690,8 @@ pub struct HistoryContext<'a> {
     pub spell: Option<&'a Characteristics>,
     pub candidate: Option<ObjectId>,
     pub candidate_controller: Option<PlayerId>,
+    /// CR 608.2h: the candidate as it was, when it is asked about as such.
+    pub candidate_before: Option<&'a ObjectBefore>,
     pub event_player: Option<PlayerId>,
     /// CR 608.2h: the member a player filter is testing.
     pub bound_player: Option<PlayerId>,
@@ -710,6 +712,7 @@ impl HistoryContext<'_> {
             spell: None,
             candidate: None,
             candidate_controller: None,
+            candidate_before: None,
             event_player: None,
             bound_player: None,
             event: None,
@@ -830,6 +833,24 @@ impl RulesTxn {
         let context = HistoryContext {
             candidate: Some(object),
             candidate_controller: Some(controller),
+            source,
+            ..HistoryContext::for_controller(you)
+        };
+        self.read_history(query, context).ok()
+    }
+
+    /// CR 608.2h: [`Self::history_of`] an object as it was.
+    pub(super) fn history_before(
+        &self,
+        before: &ObjectBefore,
+        query: &HistoryQuery,
+        you: PlayerId,
+        source: Option<ObjectId>,
+    ) -> Option<Quantity> {
+        let context = HistoryContext {
+            candidate: Some(before.object),
+            candidate_controller: Some(before.controller),
+            candidate_before: Some(before),
             source,
             ..HistoryContext::for_controller(you)
         };

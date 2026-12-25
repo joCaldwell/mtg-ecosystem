@@ -128,14 +128,12 @@ impl ObjectFacts for DerivedObject<'_> {
     fn transformed(&self) -> Tri {
         self.game.is_transformed(self.object).into()
     }
-    fn layout(&self) -> Option<Option<mtg_contracts::FaceLayout>> {
+    fn printed_as(&self, layout: mtg_contracts::FaceLayout) -> crate::query::Tri {
         if self.exiled_face_down() {
-            return Some(None);
+            return Tri::No;
         }
-        Some(
-            self.game
-                .printed_layout(self.object.id, CopiableView::Live(self.object.id)),
-        )
+        let view = CopiableView::Live(self.object.id);
+        self.game.printed_as(self.object.id, view, layout).into()
     }
     fn base(&self) -> Option<Cow<'_, Characteristics>> {
         if self.exiled_face_down() {
@@ -284,23 +282,26 @@ impl RulesTxn {
             && object.face() == mtg_contracts::CardFace::Back
             && copiable_identity::definition(self, object.id.card).is_ok_and(Definition::transforms)
     }
-    /// CR 707.2, 708.2: how the card whose values `of` has is printed; a
-    /// face-down object is of no card. CR 707.8, 712.1: the card itself has
+    /// CR 707.2, 708.2: whether the card whose values `of` has is printed so;
+    /// a face-down object is of no card. CR 707.8, 712.1: the card itself has
     /// two faces or one, whatever `object` is a copy of.
-    pub(super) fn printed_layout(
+    pub(super) fn printed_as(
         &self,
         object: ObjectId,
         of: CopiableView<'_>,
-    ) -> Option<mtg_contracts::FaceLayout> {
-        use mtg_contracts::FaceLayout::{ModalDoubleFaced, Single, Transforming};
-        let key = self.copiable_values(of).ok()?.key().ok()?;
-        let printed = self.card_layout(key).ok()?;
-        let own = self.physical_definition(object.card).ok()?.layout;
-        Some(match (own, printed) {
-            (ModalDoubleFaced | Transforming, _) => own,
-            (_, ModalDoubleFaced | Transforming) => Single,
-            _ => printed,
-        })
+        layout: mtg_contracts::FaceLayout,
+    ) -> bool {
+        use mtg_contracts::FaceLayout::{ModalDoubleFaced, Transforming};
+        let Some(key) = (self.copiable_values(of).ok()).and_then(|values| values.key().ok()) else {
+            return false;
+        };
+        let printed = match layout {
+            ModalDoubleFaced | Transforming => {
+                (self.physical_definition(object.card)).map(|card| card.layout)
+            }
+            _ => self.card_layout(key),
+        };
+        printed == Ok(layout)
     }
     pub(super) fn was_transformed(&self, fact: &ObjectBefore) -> bool {
         self.is_transformed(&fact.restored_object())
@@ -346,8 +347,7 @@ impl ObjectFacts for BeforeFacts<'_> {
         you: PlayerId,
         source: Option<ObjectId>,
     ) -> Option<Quantity> {
-        let of = (self.fact.object, self.fact.controller);
-        self.game.history_of(of, query, you, source)
+        self.game.history_before(self.fact, query, you, source)
     }
     fn zone(&self) -> Zone {
         self.fact.zone
@@ -431,8 +431,11 @@ impl ObjectFacts for BeforeFacts<'_> {
     fn transformed(&self) -> Tri {
         self.game.was_transformed(self.fact).into()
     }
-    fn layout(&self) -> Option<Option<mtg_contracts::FaceLayout>> {
-        Some(self.game.printed_layout(self.fact.object, self.fact.view()))
+    fn printed_as(&self, layout: mtg_contracts::FaceLayout) -> crate::query::Tri {
+        (self
+            .game
+            .printed_as(self.fact.object, self.fact.view(), layout))
+        .into()
     }
     fn base(&self) -> Option<Cow<'_, Characteristics>> {
         Some(self.fact.base_characteristics())

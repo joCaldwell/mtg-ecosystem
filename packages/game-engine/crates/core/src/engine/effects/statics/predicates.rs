@@ -527,8 +527,8 @@ impl crate::query::ObjectFacts for StaticObject<'_> {
     fn transformed(&self) -> crate::query::Tri {
         self.live().transformed()
     }
-    fn layout(&self) -> Option<Option<mtg_contracts::FaceLayout>> {
-        self.live().layout()
+    fn printed_as(&self, layout: mtg_contracts::FaceLayout) -> crate::query::Tri {
+        self.live().printed_as(layout)
     }
     fn base(&self) -> Option<Cow<'_, Characteristics>> {
         match &self.facts.base {
@@ -585,6 +585,7 @@ impl crate::query::TryObjectFacts for StaticObject<'_> {
         let context = history_query::HistoryContext {
             candidate: Some(self.target.id),
             candidate_controller: Some(self.facts.controller),
+            candidate_before: self.facts.before,
             source: self.holder.source,
             ..history_query::HistoryContext::for_controller(self.holder.you)
         };

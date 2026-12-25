@@ -156,7 +156,13 @@ pub(super) fn read_history(
     } = &query.event
     {
         let candidate = context.candidate.ok_or("no candidate")?;
-        let moved = txn.entered_this_turn(candidate)?;
+        let moved = match context.candidate_before {
+            Some(before) => {
+                before.zone == Zone::Battlefield
+                    && before.battlefield_entry_turn == Some(txn.state.rules.turn.number)
+            }
+            None => txn.entered_this_turn(candidate)?,
+        };
         return Ok(Quantity::from(i64::from(moved)));
     }
     let rules = &txn.state.rules;
