@@ -82,7 +82,7 @@ Show handle until display name is chosen. `/u/<handle>` shows handle, chosen nam
 
 ### 18.6 Without an account
 
-Anonymous hosted endpoints are read-only public/catalog routes (`publicRoute` and public card images in `app.ts`: decks, exports, comments, profiles, playgroup-link previews, card images, deckless search/resolve/tokens/printings) plus stateless `POST /api/guest/deck` (no account access or durable writes). Missing playgroup-link codes charge the claim limiter. `GET /api/public/decks` lists Public tiles only (§18.3); copies count distinct cross-owner forkers (`PublicDeckQuery`).
+Anonymous hosted endpoints are read-only public/catalog routes (`publicRoute` and public card images in `app.ts`: decks, exports, comments, profiles, playgroup and lobby link previews, card images, deckless search/resolve/tokens/printings) plus stateless `POST /api/guest/deck` (no account access or durable writes). Unknown playgroup and lobby codes charge the claim limiter. `GET /api/public/decks` lists Public tiles only (§18.3); copies count distinct cross-owner forkers (`PublicDeckQuery`).
 
 ### 18.7 Agents
 
@@ -94,14 +94,14 @@ Max 20 members; owner manages, removes members and disables links; seniority inh
 
 ### 18.9 Playing together
 
-No lobby or shared game can be made yet: their routes answer `404` and the port refuses. The next stage is held to these rules.
+Only admins create lobbies, on their own server. Two people choose open precons. Presence means visiting that lobby within 30 seconds. Invite links last 24 hours or until replaced, closed or started. Removal survives link changes. An open lobby expires after 24 hours without changes.
 
 - [`together.ts`](../packages/deck-builder/src/together.ts) names every route's callers. Everyone else gets `404`, as if nothing were there. UI only, no MCP tools.
 - Account IDs, sign-in names, others' links and whoever was removed reach no browser. People are handles.
 - Ready holds for one revision. Any change of people, decks, server or size raises it (`db.ts` triggers).
 - `game_grants` alone says who holds which seat, and views of a game read it. Until guests play, the coordinator admits only a game's owner, as seat 0. A game never stops being shared.
 - A block parts two people at one table in the lobby and in unfinished games: the guest goes if the other is its host, otherwise the blocker. A ban removes the person everywhere and closes their lobbies. A deleted account's seat stays as `deleted_account`.
-- The coordinator is to start a lobby only through `ApplicationPorts.lobbies`: `freeze`, then `commit` in one transaction with the game's rows, or `release`.
+- The coordinator reserves both players through `ApplicationPorts.lobbies.freeze`, then calls `commit` with the game rows in one transaction or `release` with the frozen revision. After two minutes an abandoned reservation expires. Reopening requires fresh consent.
 
 ## 19. Community safety
 

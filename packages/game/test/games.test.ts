@@ -227,7 +227,7 @@ test("native typed completion persists and stops consumers; human clock expiry i
     await f.coordinator.recordRounds(OWNER, game.id, [{ ...round, cursor: "9", seats: [{ seat: 0, life: 25, out: false }] }]);
     await f.coordinator.renameGame(OWNER, game.id, "Friday night");
     assert.equal((await f.coordinator.history(OWNER))[0]?.title, "Friday night");
-    assert.deepEqual((await f.coordinator.recap(OWNER, game.id)).rounds, [round]);
+    assert.deepEqual((await f.coordinator.recap(OWNER, game.id) as GameRecap).rounds, [round]);
     await assert.rejects(f.coordinator.recordRounds(OWNER, game.id, [{ ...round, seats: [{ seat: 8, life: 17, out: false }] }]));
     // The human seat still reads the final view for a moment, then its host stops.
     f.adapter.proxy = async () => ({ status: 200, body: "final-view" });
@@ -500,7 +500,7 @@ test("the same lineup plays again from the game alone: a retry finds its game, a
     }
     await later.close();
     f.db.prepare("UPDATE decks SET revision=revision+1 WHERE id=?").run(f.id);
-    assert.equal((await f.coordinator.recap(OWNER, first.id)).rematch, false);
+    assert.equal((await f.coordinator.recap(OWNER, first.id) as GameRecap).rematch, false);
     await assert.rejects(f.coordinator.rematch(OWNER, first.id, "again_request_002"), { status: 409 });
     assert.equal((await f.coordinator.rematch(OWNER, first.id, "again_request_001")).game!.id, again.id);
   } finally { await f.coordinator.close(); f.db.close(); }
@@ -543,7 +543,7 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
     assert.doesNotThrow(() => validateUploadedReplay(gz(boardReplay), true, boardGame));
     assert.throws(() => validateUploadedReplay(gz(packed), true, boardGame), { status: 400 });
     // Owner recap gets lightweight summary; foreign and agent calls are refused.
-    assert.deepEqual((await f.coordinator.recap(OWNER, id)).replay, { rounds: [0, 1, 2], partial: false });
+    assert.deepEqual((await f.coordinator.recap(OWNER, id) as GameRecap).replay, { rounds: [0, 1, 2], partial: false });
     await assert.rejects(f.coordinator.getReplay(foreign, id), { status: 404 });
     await assert.rejects(f.coordinator.saveReplay(foreign, id, gz(packed), true), { status: 404 });
     await assert.rejects(f.coordinator.getReplay(agent("a"), id), { status: 403 });

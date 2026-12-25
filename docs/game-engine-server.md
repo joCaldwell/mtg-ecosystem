@@ -18,7 +18,7 @@ Limits pause play without deciding outcomes. At table capacity all seats receive
 
 ## Product native lifecycle
 
-`mtg-server lifecycle ROOT` takes one bounded strict binding line (decks or board, human seat 0). Ready gives the match catalog digest. `lifecycle-stop ROOT` advances generation and stops cleanly. `lifecycle-join ROOT` joins the owner. `lifecycle-profile PROFILE` reports executable pins and reviewed pod configuration. Only lifecycle’s own operator pause authorizes automatic recovery.
+`mtg-server lifecycle ROOT` takes one bounded strict binding line (decks with a mode per seat, or a board, whose person is seat 0) and writes one owner-only `seat-N.json` per person. Ready gives the match catalog digest. `lifecycle-stop ROOT` advances generation and stops cleanly. `lifecycle-join ROOT` joins the owner. `lifecycle-profile PROFILE` reports executable pins and reviewed pod configuration. Only lifecycle’s own operator pause authorizes automatic recovery.
 
 ## Protocol authority and private streams
 
@@ -29,7 +29,10 @@ Limits pause play without deciding outcomes. At table capacity all seats receive
 - Private streams are revisioned per seat. Cap pages at 64 entries and polls at 20 seconds. Resume and expired cursors return latest publications by kind. Recovery retains stream entries only after the snapshot.
 - Expect `view_replaced` initially and each turn. Accept it mid-turn too. Apply `view_changed` to that seat’s previous permitted view. Verify canonical JSON SHA-256 of the result or resume. Missing `events` means unknown, including replay, resume, expired cursors and oversized payloads. An empty list means none.
 
-- The site's coordinator names the seat in every call for a person (`SeatCall`, [together.ts](../packages/game/shared/together.ts)), never the browser. Today that is seat 0, after the owner check. The host gets a `HostGame`: modes, decks and pins, no account, handle or title. It refuses every seat but 0.
+- The site's coordinator names the seat in every call for a person (`SeatCall`, [together.ts](../packages/game/shared/together.ts)), never the browser. The seat comes from `game_grants` alone, read again after every wait: whoever lost it gets 404, and their open poll ends. The host gets a `HostGame`: modes, decks and pins, no account, handle or title. It checks that a bearer belongs to the seat named, and passes on no worker output of a shared game.
+- Every person has their own 30-minute clock. Whoever's runs out, leaves or is removed ends the game for all, without a result. A clock stands still while the host is away.
+- In a game with two or more people no idle stop is skipped, whatever the browser sends: skipping would tell that a seat can do nothing. Losing floating mana always asks. A game with one person follows the browser's settings.
+- Someone is online while their event poll is open or ended under 30 seconds ago. Held polls have their own room on the relay.
 
 ## Automated seats
 

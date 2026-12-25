@@ -1,3 +1,4 @@
+import { seatName } from '../../presentation/seat-names.ts';
 import type { PlayBadge } from '@multiverse/game-ui';
 import { seatHandle } from '../../decisions/table-choice.ts';
 import { answerWords } from '../../presentation/live-faces.ts';
@@ -8,7 +9,7 @@ import type { View } from '../../presentation/live-printings.ts';
  * "you may" each player answers in turn. Nothing core leaves out is guessed. */
 
 type Names = ReadonlyMap<string, string>;
-const nameIn = (names: Names, player: number) => names.get(seatHandle(player)) ?? `Seat ${player + 1}`;
+const nameIn = (names: Names, player: number) => names.get(seatHandle(player)) ?? seatName(player);
 
 /** The public decision another seat owes (CR 101.4, 608.2d), and what it is
  * doing: "declaring attackers" (CR 508.1), "paying" (core's public mark,
@@ -30,7 +31,7 @@ export function waitingTitle(view: View, names: Names): string {
   if (view.setup) return 'Waiting for opening hands';
   const chooser = view.choosing && view.choosing.chooser !== view.viewer && names.get(seatHandle(view.choosing.chooser));
   if (view.priority === null) return chooser ? `${chooser} is ${view.choosing!.paying ? 'paying' : 'choosing'}` : 'Waiting for the game';
-  return view.priority === view.viewer ? 'Waiting for the table' : `Seat ${view.priority + 1} has priority`;
+  return view.priority === view.viewer ? 'Waiting for the table' : `${seatName(view.priority)} has priority`;
 }
 
 /** The answers given so far, in turn order, as a vote's ballots read:

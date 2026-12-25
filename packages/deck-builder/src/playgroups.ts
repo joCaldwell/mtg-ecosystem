@@ -185,7 +185,8 @@ export type JoinState = "ok" | "member" | "full" | "expired" | "used" | "blocked
 
 const live = "revoked_at IS NULL AND expires_at > datetime('now') AND uses < max_uses";
 
-function newCode(): string {
+/** Unpredictable code for a playgroup or lobby invite. */
+export function newLinkCode(): string {
   let code = "";
   for (let i = 0; i < 12; i++) code += BASE62[randomInt(BASE62.length)];
   return code;
@@ -206,7 +207,7 @@ export function createLink(db: Database, actor: Actor, groupId: number, input: {
     for (let attempt = 0; ; attempt++) {
       try {
         const id = db.prepare(`INSERT INTO playgroup_links(playgroup_id, code, created_by, expires_at, max_uses)
-          VALUES (?, ?, ?, datetime('now', ?), ?)`).run(group.id, newCode(), actor.user_id, `+${days} days`, uses).lastInsertRowid;
+          VALUES (?, ?, ?, datetime('now', ?), ?)`).run(group.id, newLinkCode(), actor.user_id, `+${days} days`, uses).lastInsertRowid;
         return { link: linkView(db.prepare("SELECT * FROM playgroup_links WHERE id = ?").get(id) as LinkRow) };
       } catch (e) { if (attempt >= 3) throw e; }
     }

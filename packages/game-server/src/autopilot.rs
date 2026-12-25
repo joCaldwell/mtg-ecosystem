@@ -4,7 +4,9 @@
 //! empty combat declarations its priority stops, yields and Always pass
 //! rules make. This is the only place that decides them; the client sends
 //! the settings and draws `PilotStatus`. Never a pass that loses mana the
-//! seat could still use unless the seat asks (`answer`). Volatile host memory: a
+//! seat could still use unless the seat asks (`answer`). Among people no pass
+//! depends on what a hand holds, since how fast it comes would tell (`install`).
+//! Volatile host memory: a
 //! restarted worker forgets it and reports no status until the client sends
 //! the stops again. Every answer goes through the seat's own validated
 //! command path.
@@ -26,6 +28,9 @@ use std::collections::VecDeque;
 #[derive(Default)]
 pub struct Autopilot {
     pub stops: Option<PassStops>,
+    /// Somebody else at the table is a person too, who can see how fast this
+    /// seat passes. Set by the host with the stops, never by the client.
+    pub company: bool,
     /// The decision open when the stops arrived: the player may be
     /// answering it, so only `asked` answers it.
     pub skip: Option<DecisionToken>,
@@ -126,6 +131,13 @@ fn shown(decision: &Decision<Viewer>, step: &PlannedMana) -> Option<Shown> {
 }
 
 impl Autopilot {
+    /// Takes the seat's stops. Among people (`company`) an idle skip would tell
+    /// them that the seat holds nothing to play, so it is off whatever was sent.
+    pub fn install(&mut self, stops: PassStops, company: bool) {
+        let idle = stops.idle && !company;
+        self.stops = Some(PassStops { idle, ..stops });
+        self.company = company;
+    }
     /// The answer the seat asked for at this observation, if any, and the
     /// pass to log once it is accepted. A payment it cannot continue ends
     /// the auto-pay and leaves the decision to the seat.
@@ -200,7 +212,8 @@ impl Autopilot {
         )
     }
     /// Whether passing loses mana the seat could still use: the step ends with
-    /// it, and something offered is more than `only_pass_offered`. The one rule.
+    /// it, and something offered is more than `only_pass_offered`. Among people
+    /// what is offered would tell, so any mana a pass can lose counts. The one rule.
     fn floating(&self, observation: &Observation, decision: &Decision<Viewer>) -> bool {
         let view = &observation.view;
         let mutes = self.stops.as_ref().map_or(&[][..], |stops| &stops.mutes);
@@ -208,7 +221,11 @@ impl Autopilot {
         matches!(decision.reason, Reason::Priority)
             && (players.find(|player| player.player == view.viewer))
                 .is_some_and(|player| player.mana.iter().any(|mana| mana.emptying))
-            && !only_pass_offered(decision, view, mutes)
+            && if self.company {
+                view.stack.is_empty()
+            } else {
+                !only_pass_offered(decision, view, mutes)
+            }
     }
     /// Drops the yields whose condition ended in this view, so none
     /// revives at a later decision, and resumes paused ones whose

@@ -89,6 +89,7 @@ export interface LiveBarInput {
   readonly current: boolean;
   readonly catching: boolean;
   readonly over: string | null;
+  readonly away?: readonly number[] | undefined;
   readonly requestKey: string;
   readonly stops: PriorityStops;
   readonly onStopsChange: (stops: PriorityStops) => void;
@@ -115,7 +116,7 @@ export interface LiveBarInput {
 /** Top bar status (`LivePrimary`, stop/valve notice, ↷ passed chip, combat
  * step flags) and the stack object context menu. */
 export function useLiveBar({
-  model, view, request, asked, draft, binding, current, catching, over, requestKey,
+  model, view, request, asked, draft, binding, current, catching, over, away, requestKey,
   stops, onStopsChange, rules, onRulesChange, printed, passedSource, cardAt, chipNames, seatName,
   beats, beat, move, declaring, paymentRunning, autopilot, mutable, unplaced, onHold,
 }: LiveBarInput) {
@@ -186,7 +187,10 @@ export function useLiveBar({
   // its pass in flight included.
   const priorityAsked = !!asked && offeredPass(asked) !== null;
   const holding = !!yieldPrimary && (waiting || !draft || !binding || (priorityAsked && (passing || askState === 'sent' || !current)));
+  // Nobody can act for a player who is away, so the bar says that before a held yield.
+  const missing = waiting && over === null ? away?.find((player) => acting === null || acting === player) : undefined;
   const primary: LivePrimary = over !== null ? { kind: 'status', text: <b>{over}</b> }
+    : missing !== undefined ? { kind: 'status', busy: true, seat: seatOf(missing)?.tone ?? 1, text: <><b>{seatName(missing)}</b> is away</> }
     : holding ? yieldPrimary! : waiting ? (actingSeat
       ? { kind: 'status', busy: true, seat: actingSeat.tone ?? 1,
         title: declaring ? undefined : choosing ? `${actingSeat.name} is ${choosing.doing}` : `${actingSeat.name} has priority`,
@@ -269,7 +273,7 @@ export function useLiveBar({
   const combats = begun.filter((p) => p.phase === 'combat').length, inCombat = begun.at(-1)?.phase === 'combat';
   // From the 2nd combat on, the bar says which one is on in place of the turn; its title says both.
   const turnWord = view.turn.extra ? 'extra turn' : 'turn', nthCombat = inCombat && combats > 1 ? `${nth(combats)} combat` : null;
-  const [whose, own] = view.turn_owner === view.viewer ? ['', 'Your '] : [owner?.name ?? `Seat ${view.turn_owner + 1}`, "'s "];
+  const [whose, own] = view.turn_owner === view.viewer ? ['', 'Your '] : [owner?.name ?? seatName(view.turn_owner), "'s "];
   const ownerLabel = view.setup ? { name: '', turn: 'Opening hands', title: 'Opening hands' }
     : { name: whose, turn: own + (nthCombat ?? turnWord), title: whose + own + turnWord + (nthCombat ? `, ${nthCombat}` : '')
       // The bar has no Untap step to strike through.

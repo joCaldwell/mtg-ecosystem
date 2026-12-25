@@ -134,6 +134,59 @@ mod autopilot {
         }
     }
 
+    /// Among people the same table gets the same passes whatever a hand holds:
+    /// an idle skip the browser asks for is off, and emptying mana always asks.
+    #[test]
+    fn among_people_a_hand_never_shows_in_the_passes() {
+        let moments: Value = serde_json::from_str(include_str!("../pass-moments.json")).unwrap();
+        let mut stops: PassStops = serde_json::from_value(moments["stops"].clone()).unwrap();
+        stops.idle = true;
+        let mut empty = crate::support::opening_observation();
+        let decision = empty.decision.as_mut().unwrap();
+        decision.reason = Reason::Priority;
+        decision.candidates.truncate(1);
+        decision.candidates[0] = Candidate::Action {
+            action: Action::Pass,
+        };
+        let mut holding = empty.clone();
+        (holding.decision.as_mut().unwrap().candidates).push(Candidate::Action {
+            action: Action::Cast {
+                card: ObjectHandle("opt".into()),
+            },
+        });
+        let mut held = [false; 2];
+        for (turn_owner, step, mana) in [0, 1].into_iter().flat_map(|owner| {
+            [TurnStep::Upkeep, TurnStep::PrecombatMain, TurnStep::End]
+                .into_iter()
+                .flat_map(move |step| [false, true].map(|mana| (PlayerId(owner), step, mana)))
+        }) {
+            let [alone, bare, full] = [(false, &empty), (true, &empty), (true, &holding)].map(
+                |(company, observation)| {
+                    let mut observation = observation.clone();
+                    let view = &mut observation.view;
+                    (view.turn_owner, view.turn.step) = (turn_owner, step);
+                    if mana {
+                        let viewer = view.viewer;
+                        let mut players = view.players.iter_mut();
+                        let player = players.find(|p| p.player == viewer).unwrap();
+                        player.mana.push(mtg_core::VisibleMana {
+                            emptying: true,
+                            ..mtg_core::VisibleMana::plain(Color::G, 1.into())
+                        });
+                    }
+                    let mut pilot = Autopilot::default();
+                    pilot.install(stops.clone(), company);
+                    pilot.answer(&observation).is_some()
+                },
+            );
+            assert_eq!(bare, full, "{turn_owner:?} {step:?} {mana}");
+            assert!(!(mana && bare), "{turn_owner:?} {step:?}");
+            held[usize::from(alone)] |= !bare;
+        }
+        // Alone the same stops do pass a moment that among people waits.
+        assert!(held[1]);
+    }
+
     /// Outside Full control the host refuses an optional payment the seat
     /// has no mana for, and logs it as unpaid.
     #[test]
