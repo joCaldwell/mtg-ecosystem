@@ -173,7 +173,7 @@ pub(super) fn fold(instructions: &mut Vec<Instruction>, base: usize) -> Result<(
                     .map(|Instruction::Kernel { node, .. }| node)
                     .collect();
                 let Instruction::Kernel { node, .. } = &mut instructions[at];
-                **binder_body(node) = Node::Seq(readers);
+                read_inside(node, readers);
             }
         }
         let Instruction::Kernel { node, .. } = &mut instructions[at];
@@ -217,12 +217,43 @@ fn fold_members(members: &mut Vec<Node>) -> Result<(), Failure> {
         {
             let end = at + 2 + last;
             let readers: Vec<Node> = members.drain(at + 1..end).collect();
-            **binder_body(&mut members[at]) = Node::Seq(readers);
+            read_inside(&mut members[at], readers);
         }
         fold_node(&mut members[at])?;
         at += 1;
     }
     Ok(())
+}
+
+/// Puts `readers` into the body of `binder`. CR 608.2c: "you may look at [it].
+/// If you do, ...": inside what the player accepted, they did.
+fn read_inside(binder: &mut Node, readers: Vec<Node>) {
+    let accepted = binder.kept().map(|id| kir::Cond::Past {
+        of: kir::Past::Step { id },
+        is: kir::StepDecision::Accepted,
+    });
+    let holds = |condition: &kir::Cond| Some(condition) == accepted.as_ref();
+    let inside = |mut reader| {
+        if let Node::If {
+            condition,
+            then,
+            otherwise: None,
+        } = &mut reader
+        {
+            if holds(condition) {
+                return std::mem::replace(&mut **then, Node::Seq(vec![]));
+            }
+            if let kir::Cond::All { conditions } = condition {
+                conditions.retain(|condition| !holds(condition));
+                if let [_] = conditions[..] {
+                    *condition = conditions.remove(0);
+                }
+            }
+        }
+        reader
+    };
+    let readers = readers.into_iter().map(inside).collect();
+    **binder_body(binder) = Node::Seq(readers);
 }
 
 /// Whether `condition` reads the inspected variable `var`.

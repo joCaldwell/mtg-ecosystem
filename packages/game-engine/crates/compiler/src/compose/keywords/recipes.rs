@@ -54,7 +54,11 @@ impl Instance<'_> {
     pub(super) fn payment(&self) -> Result<kir::Price, Failure> {
         self.cost()?;
         let costs = self.keyword.cost.as_deref().unwrap_or_default();
-        control::printed_price(costs, None).map_err(|_| self.refuse("resolving:cost"))
+        let mut at = crate::operands::Printed {
+            context: Context::Triggered,
+            vars: &VarIds::default(),
+        };
+        costs::resolving(&mut at, costs, None, None).map_err(|_| self.refuse("resolving:cost"))
     }
 
     /// CR 702.6a: "Activate only ..." after its cost.
@@ -346,6 +350,8 @@ fn row(name: K) -> Option<Row> {
         K::Kicker => casting(&[&["cost"], &["additionalCosts"]]),
         K::Enchant => casting(&[&["filter"], &["enchantPlayer"]]),
         K::Awaken | K::Impending => casting(NUMBER_COST),
+        // CR 702.187c: a land's has no cost.
+        K::Mayhem => casting(&[&["cost"], &[]]),
         K::Bestow
         | K::Blitz
         | K::Buyback
@@ -363,7 +369,6 @@ fn row(name: K) -> Option<Row> {
         | K::Freerunning
         | K::Harmonize
         | K::Madness
-        | K::Mayhem
         | K::Megamorph
         | K::Miracle
         | K::Morph

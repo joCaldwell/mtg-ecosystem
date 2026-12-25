@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { DEFAULT_FORMAT } from "@mtg-ecosystem/deck-builder/formats";
 import { api } from "../../api/client.ts";
 import { lobbies, type LobbyProblem, type LobbySeat, type LobbyView, type PublicDeck } from "../../api/lobbies.ts";
 import { ApiError, errorWords } from "../../api/transport.ts";
@@ -150,7 +151,7 @@ export function FriendsLobby({ id }: { id: string }) {
     }
   }, [returning, lobby?.state, id]);
   const { player } = usePlaySetup();
-  const precons = useQuery(api.listPrecons, [], { resources: [] });
+  const precons = useQuery(() => api.listPrecons(DEFAULT_FORMAT.id), [], { resources: [] });
   const [view, setView] = useLocalStorage("play.view", v => v === "list" ? "list" : "gallery", String);
   const [dialog, show] = useState<"invite" | "pick" | "leave" | { list: number } | { remove: number; revision: number } | null>(() => location.hash === "#invite" ? "invite" : null);
   const [busy, setBusy] = useState(false);
@@ -221,7 +222,7 @@ export function FriendsLobby({ id }: { id: string }) {
 
   return <Page width="lg" header={<PageHeader hideTitle title="Play" />}>
     <div className={styles.setup}>
-      <div className={styles.controls}><strong>Commander</strong><span role="status" className={s.server}>
+      <div className={styles.controls}><strong>{DEFAULT_FORMAT.name}</strong><span role="status" className={s.server}>
         <Dot tone={lobby.server.online ? "add" : "neutral"} pulse={lobby.server.online} />{lobby.server.name}
       </span></div>
       <div className={styles.strip}>
@@ -250,7 +251,7 @@ export function FriendsLobby({ id }: { id: string }) {
     </div>
     {dialog === "invite" && me.host && !starting && <InviteDialog lobby={lobby} busy={busy} notice={notice} close={close}
       replace={() => act(() => lobbies.update(id, "link", {}), false)} />}
-    {dialog === "pick" && !starting && <Suspense fallback={<Loading />}><Picker index={0} current={`precon:${openDeck(me)?.precon ?? ""}`}
+    {dialog === "pick" && !starting && <Suspense fallback={<Loading />}><Picker format={DEFAULT_FORMAT} index={0} current={`precon:${openDeck(me)?.precon ?? ""}`}
       precons={precons} decks={[]} records={[]} blocked={undefined} excluded={[]} onClose={close}
       onPick={key => act(() => lobbies.update(id, "deck", { revision, precon: Number(key.slice(7)) }))} /></Suspense>}
     {list && <DeckList deck={list} close={close} change={list === me.deck && !locked ? choose : undefined} />}

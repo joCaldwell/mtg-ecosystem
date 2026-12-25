@@ -304,15 +304,14 @@ impl kir::Node {
     /// card from exile without paying its mana cost." The keyword line
     /// `block` prints it; the card it takes is the exiled one (CR 400.7).
     pub fn rebound(block: u32) -> Self {
-        let play = kir::Node::Do(kir::Verb::Play {
-            what: kir::SetExpr::kept(0),
-            action: kir::PlayAction::Cast,
-            spell: kir::Pred::default(),
-            cost: Some(kir::PlayPrice::free()),
-            any_number: false,
-            graveyard_exile: false,
-        });
         let you = kir::PlayerExpr::you(kir::Context::Triggered);
+        let play = kir::Node::Do(kir::Verb::Play {
+            permit: kir::Permit::cast_one(
+                kir::SetExpr::kept(0),
+                you.clone(),
+                kir::PlayPrice::free(),
+            ),
+        });
         let upkeep = (crate::BeginningStep::Upkeep, you);
         Self::delayed_act(
             block,

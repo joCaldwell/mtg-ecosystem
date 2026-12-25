@@ -350,11 +350,9 @@ fn supply(verb: &Verb, singles: Singles<'_>) -> Option<Supply> {
             home: Home::Reached(ZoneExpr::Exile),
         },
         // CR 400.7h, 608.2g: the spell one resolution cast put on the stack.
-        Verb::Play {
-            any_number, what, ..
-        } => Supply {
-            one: !any_number,
-            home: if *any_number && !one(what) {
+        Verb::Play { permit } => Supply {
+            one: permit.plays_one(),
+            home: if !permit.plays_one() && !one(&permit.cards) {
                 Home::Hidden
             } else {
                 Home::Reached(ZoneExpr::Stack)

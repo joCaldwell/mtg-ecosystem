@@ -23,15 +23,11 @@ test("casting permissions, lifetimes, riders, and additional land plays", () => 
   runCases([
     ["Would You Like A...? — Once each turn, you may play a historic land or cast a historic spell from the top of your library. When you do, create a Food token. (Artifacts, legendaries, and Sagas are historic.)",
       ([a]) => {
-        assert.ok(a.kind === "static" && a.effect.static === "play-permission-choice");
-        assert.deepEqual(a.effect.useLimit, { maximum: 1, period: "turn", during: "any" });
-        assert.deepEqual(a.effect.permissions.map(p => {
-          const rider = p.riders?.[0];
-          assert.ok(!p.useLimit && rider?.rider === "use-trigger" && rider.event === p.action);
-          const [step] = rider.effects[0].steps;
-          assert.ok(step.effect === "create-token" && "predefined" in step.token);
-          return [p.action, step.token.predefined];
-        }), [["play", "Food"], ["cast", "Food"]]);
+        assert.ok(a.kind === "static" && a.effect.static === "play-permission");
+        const play = a.effect.permission, rider = play.riders?.[0];
+        assert.deepEqual(play.useLimit, { maximum: 1, period: "turn", during: "any" });
+        assert.ok(play.action === "play" && play.what.ref === "filter" && play.what.filter.anyOf?.length === 2);
+        assert.ok(rider?.rider === "use-trigger" && rider.event === "play" && rider.effects[0].steps[0].effect === "create-token");
       }],
     ["Until end of turn, you may play that card.", ([a]) => assert.ok(a.kind === "spell" && a.effects[0].steps[0].effect === "grant-play-permission")],
     ["Until end of turn, you may play lands and cast spells from your graveyard.", ([a]) => assert.ok(a.kind === "spell" && a.effects[0].steps[0].effect === "simultaneous")],

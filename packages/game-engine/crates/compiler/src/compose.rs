@@ -169,11 +169,9 @@ fn direct_sentence(sentence: &ast::Sentence) -> Result<(), Failure> {
         steps: _,
         otherwise,
         bindings: _,
-        after_conditional,
+        after_conditional: _,
     } = sentence;
-    let field = if after_conditional.is_some() {
-        "afterConditional"
-    } else if condition_position.is_some() {
+    let field = if condition_position.is_some() {
         "conditionPosition"
     } else if otherwise.is_some() {
         "otherwise"

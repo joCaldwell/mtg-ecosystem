@@ -219,7 +219,8 @@ fn moves_library_card(verb: &Verb) -> Option<bool> {
         }
 
         Verb::Move { to, .. } if to_library(to) => Some(true),
-        Verb::Move { what, .. } | Verb::Play { what, .. } => in_library(what),
+        Verb::Move { what, .. } => in_library(what),
+        Verb::Play { permit } => in_library(&permit.cards),
         Verb::CopyStackObject { .. }
         | Verb::RetargetStackObject { .. }
         | Verb::ReturnFromLinkedExile
@@ -253,7 +254,8 @@ fn moves_library_card(verb: &Verb) -> Option<bool> {
         | Verb::TransferCounters { .. }
         | Verb::RemoveCounters { .. }
         | Verb::CreateTokens { .. }
-        | Verb::GrantPlay { .. }
+        | Verb::LetLook { .. }
+        | Verb::Permit { .. }
         | Verb::CopyCard { .. }
         | Verb::Discard { .. }
         | Verb::Sacrifice { .. }

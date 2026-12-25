@@ -105,13 +105,19 @@ fn lower_casting_keyword(
                 .ok_or_else(|| unsupported("keyword", "keyword:enchant:source"))?;
             spell.targets.push(keywords::enchant(one, text)?);
         }
+        // CR 702.187c: a land's mayhem has no cost and plays it.
+        "mayhem" if definition.characteristics.kind == CardKind::Land => {
+            definition
+                .static_abilities
+                .push(keywords::land_mayhem(one, text)?);
+            labels.statics.push(label);
+        }
         "overload" | "cleave" | "mutate" | "bestow" | "spectacle" | "disturb" | "prowl"
         | "surge" | "freerunning" | "web-slinging" | "sneak" | "mayhem" | "emerge" => {
             let source = match one.keyword.as_str() {
                 "overload" | "cleave" => face.spell_kind,
                 "mutate" | "bestow" => definition.characteristics.kind == CardKind::Creature,
                 "disturb" => face.card_source.layout == FaceLayout::Transforming && face.part == 0,
-                // CR 702.187c: a land's mayhem has no cost and plays it.
                 "mayhem" => definition.spell.is_some() && !definition.can_cast_from_graveyard(),
                 _ => true,
             };
@@ -311,18 +317,16 @@ fn lower_casting_keyword(
             let (Some(_), Ok(ability)) = (&definition.spell, ability) else {
                 return Err(unsupported("keyword", format!("keyword:{name}:source")));
             };
-            let (rule, trigger) = if name == "madness" {
-                let mana = keywords::madness(one, text)?;
-                (
+            let cost = keywords::later_cost(one, line, definition.announces_x())?;
+            let (rule, trigger) = match name {
+                "madness" => (
                     StaticAbility::madness(),
-                    TriggeredAbility::madness(ability, mana, label),
-                )
-            } else {
-                let mana = keywords::miracle(one, text)?;
-                (
+                    TriggeredAbility::madness(ability, cost, label),
+                ),
+                _ => (
                     StaticAbility::miracle(),
-                    TriggeredAbility::miracle(ability, mana, label),
-                )
+                    TriggeredAbility::miracle(ability, cost, label),
+                ),
             };
             definition.static_abilities.push(rule);
             labels.statics.push(label);

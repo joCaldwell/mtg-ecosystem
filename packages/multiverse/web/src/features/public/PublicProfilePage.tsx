@@ -11,7 +11,7 @@ import { useSession } from "../../app/Session.tsx";
 import { useSignOut } from "../../app/useSignOut.ts";
 import { useIsPhone } from "../../app/breakpoints.ts";
 import { ago } from "../../domain/time.ts";
-import { Avatar, DeckCard, DeckGrid, DeckArt, DeckThumbnail, useDeckView } from "../../mtg/index.ts";
+import { Avatar, DeckCard, DeckGrid, DeckArt, DeckThumbnail, useDeckView, DeckLead } from "../../mtg/index.ts";
 import { EmptyState, ErrorPanel, Loading, Menu, type MenuItem, Tabs, Text, useToast } from "../../ui/index.ts";
 import { PostBody } from "../playgroups/post.tsx";
 import { PublicFrame } from "./PublicShell.tsx";
@@ -112,7 +112,7 @@ function Profile({ profile }: { profile: PublicProfile }) {
         <DeckGrid view={view}>
           {profile.decks.map(d => <DeckCard key={d.slug} name={d.name} href={href({ page: "shared", slug: d.slug })}
             art={d.commander_art} identity={d.color_identity}
-            commanders={d.commanders.join(" + ") || <Text tone="faint">No commander yet</Text>}
+            commanders={<DeckLead format={d.format}>{d.commanders.join(" + ")}</DeckLead>}
             lineage={d.parent && <>Fork of {d.parent.slug ? <a href={href({ page: "shared", slug: d.parent.slug })}>{d.parent.owner_handle}/{d.parent.name}</a> : `${d.parent.owner_handle}/${d.parent.name}`}</>}>
             {wrongSize(d.format, d.card_count) && <span data-wide>{wrongSize(d.format, d.card_count)}</span>}
           </DeckCard>)}

@@ -328,7 +328,8 @@ fn resolution_land_face(
         && (face.is_front() || root.layout == FaceLayout::ModalDoubleFaced)
         && definition.characteristics.kind == CardKind::Land
         && definition.capabilities.contains(&Capability::LandPlayV1)
-        && txn.has_land_play_allowance(player)?)
+        && txn.has_land_play_allowance(player)?
+        && !txn.land_play_prohibited(player, current.zone)?)
 }
 fn validate_land_play_in_frame(
     txn: &RulesTxn,
@@ -373,7 +374,8 @@ fn playable_land_face(
     Ok(definition.characteristics.kind == CardKind::Land
         && definition.capabilities.contains(&Capability::LandPlayV1)
         && (object.zone == (Zone::Hand { owner: player })
-            || txn.may_play_land_with_permission(player, object, face)?))
+            || txn.may_play_land_with_permission(player, object, face)?)
+        && !txn.land_play_prohibited(player, object.zone)?)
 }
 fn play_land(
     txn: &mut RulesTxn,
@@ -385,6 +387,7 @@ fn play_land(
     txn.validate_land_face(player, card, face)?;
     let object = txn.object_id(card).ok_or("missing land source")?;
     let permission = casting::land_permission(txn, player, txn.current(object)?, face)?;
+    let tapped = casting::enters_tapped(txn, permission.as_ref());
     txn.begin_battlefield_entry(
         object,
         BatchCause::LandPlay {
@@ -395,7 +398,7 @@ fn play_land(
             permission,
         },
         Frame::Priority,
-        false,
+        tapped,
     )
 }
 fn transition_turn_step(txn: &mut RulesTxn) -> Result<(), String> {

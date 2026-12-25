@@ -3,8 +3,7 @@ import type { ComponentProps } from "react";
 import { request } from "../../api/transport.ts";
 import type { Currency, PublicDeckQuery, PublicDeckTile } from "../../api/client.ts";
 import { href } from "../../app/routes.ts";
-import { DeckCard, DeckGrid } from "../../mtg/index.ts";
-import { Text } from "../../ui/index.ts";
+import { DeckCard, DeckGrid, DeckLead } from "../../mtg/index.ts";
 
 export interface PublicDeckListing {
   decks: PublicDeckTile[]; total: number; currency: Currency; next_page: number | null;
@@ -30,7 +29,7 @@ export function DeckTiles({ decks, view }: { decks: readonly PublicDeckTile[]; v
 
 function DeckTile({ deck }: { deck: PublicDeckTile }) {
   return <DeckCard name={deck.name} href={href({ page: "shared", slug: deck.slug })} art={deck.commander_art}
-    identity={deck.color_identity} commanders={deck.commanders.join(" + ") || <Text tone="faint">No commander yet</Text>}>
+    identity={deck.color_identity} commanders={<DeckLead format={deck.format}>{deck.commanders.join(" + ")}</DeckLead>}>
     <a data-wide href={href({ page: "user", handle: deck.owner_handle })}>@{deck.owner_handle}</a>
     <span data-end title={`Every card at its cheapest printing${deck.price.unpriced ? `; ${deck.price.unpriced} unpriced` : ""}${deck.bracket ? `. Bracket ${deck.bracket.number}, ${deck.bracket.name}` : ""}`}>{amount(deck.price.cents, deck.price.currency as Currency)}</span>
   </DeckCard>;

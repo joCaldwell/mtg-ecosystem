@@ -77,6 +77,9 @@ pub(super) fn alternative_cost_in_zone<'d>(
     zone: Zone,
     permission: Option<&casting::PlayPermissionId>,
 ) -> Option<PrintedOption<'d>> {
+    if let Some(keyword) = casting::permission_keyword(txn, permission) {
+        return (definition.alternative()).filter(|(_, cost)| cost.keyword == Some(keyword));
+    }
     let own = (permission.and_then(|id| txn.permission_cost(id))).is_some_and(PlayPrice::replaces);
     definition.alternative().filter(|(_, cost)| {
         matches!(zone, Zone::Hand { .. })
@@ -164,14 +167,14 @@ impl RulesTxn {
         offers_alternative(self, entry)
     }
 
-    /// CR 601.2b-c: the option this spell can't be announced without: the
-    /// one whose program is the only one with legal targets, or the
+    /// CR 601.2b-c: the options of which this spell needs one: those that let
+    /// it be cast out of time (CR 601.3b), the one whose program is the only one with legal targets, or the
     /// extra that lets the spell choose the only number of modes it can.
     #[inline]
     pub(super) fn required_option(
         &self,
         entry: &StackInstance,
-    ) -> Result<Option<CastOptionKey>, String> {
+    ) -> Result<Option<Vec<OptionRef>>, String> {
         required_option(self, entry)
     }
 
@@ -329,12 +332,13 @@ fn offered_optional_costs<'a>(
     };
     // CR 118.9a: nothing stands beside an alternative cost the spell needs.
     let only = txn.required_option(entry)?.filter(|required| {
-        (declarations.iter()).any(|(key, cost)| key.is(*required) && cost.alternative())
+        let mut needed = (declarations.iter()).filter(|(key, _)| required.contains(key));
+        !required.is_empty() && needed.all(|(_, cost)| cost.alternative())
     });
     let counted = txn.modal_declaration(entry)?.and_then(mode_count_option);
     for (key, cost) in &declarations {
         if blocked.is_some_and(|blocked| key.is(blocked))
-            || cost.alternative() && only.is_some_and(|only| !key.is(only))
+            || cost.alternative() && only.as_ref().is_some_and(|only| !only.contains(key))
             || !key.opponent().is_none_or(|player| txn.is_live(player))
         {
             continue;
@@ -483,17 +487,29 @@ fn offers_alternative(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, Str
     let options = txn.optional_cost_declarations(entry)?;
     Ok(options.iter().any(|(_, option)| option.alternative()))
 }
-fn required_option(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<CastOptionKey>, String> {
+fn required_option(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Result<Option<Vec<OptionRef>>, String> {
     let definition = txn.stack_definition(entry)?;
-    if let Some(key) = late_option(definition, entry) {
-        return Ok(Some(key));
+    let declared = |is: &dyn Fn(&KeyedOption<'_>) -> bool| {
+        let options = txn.optional_cost_declarations(entry)?;
+        let names = options.into_iter().filter(is).map(|(name, _)| name);
+        Ok(Some(names.collect()))
+    };
+    if entry.cast.as_ref().is_some_and(|cast| cast.late) {
+        return declared(&|(_, option)| proposals::allows_late(option));
+    }
+    // CR 118.9a: the way its permission says it is cast.
+    if let Some(keyword) = casting::permission_keyword(txn, entry.permission()) {
+        return declared(&|(_, option)| option.keyword == Some(keyword));
     }
     let (player, source) = (entry.controller, entry.source_id()?);
     if let Some((key, _)) = other_program(definition) {
         let base = definition.spell.as_ref().ok_or("missing spell program")?;
         let options = txn.optional_cost_declarations(entry)?;
         if options.iter().any(|(option, _)| option.is(key)) && program_obstacle(txn, entry, base)? {
-            return Ok(Some(key));
+            return declared(&|(name, _)| name.is(key));
         }
     }
     if let Some(modal) = &definition.modal_spell
@@ -505,15 +521,10 @@ fn required_option(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<CastO
             txn.modal_has_selection(modal, player, &values, Some(source), chosen, Some(entry))
         };
         if !selection(&[])? && selection(&[ChosenOption::printed(key)])? {
-            return Ok(Some(key));
+            return declared(&|(name, _)| name.is(key));
         }
     }
     Ok(None)
-}
-/// CR 601.3b: the option that lets a spell begun out of time be cast.
-fn late_option(definition: &Definition, entry: &StackInstance) -> Option<CastOptionKey> {
-    let late = entry.cast.as_ref().is_some_and(|cast| cast.late);
-    Some(late.then(|| proposals::timed_option(definition))??.0)
 }
 /// CR 700.2, 702.33d: the one option that changes how many modes are chosen.
 pub(super) fn mode_count_option(modal: &mtg_contracts::ModalSpell) -> Option<CastOptionKey> {
@@ -612,7 +623,7 @@ fn validate_additional_cost_selection(
     }
     if txn
         .required_option(top)?
-        .is_some_and(|key| !selected.iter().any(|row| row.option.is(key)))
+        .is_some_and(|needed| !selected.iter().any(|row| needed.contains(&row.option)))
     {
         return Err("a legal announcement requires another option".into());
     }
@@ -736,7 +747,11 @@ fn validate_additional_cost_entry(txn: &RulesTxn, entry: &StackInstance) -> Resu
     }
     let definition = txn.stack_definition(entry)?;
     validate_gifts(txn, definition, selected)?;
-    if late_option(definition, entry).is_some_and(|key| !entry.declaration.chose(key)) {
+    if entry.cast.as_ref().is_some_and(|cast| cast.late)
+        && !(selected.iter())
+            .filter_map(|row| row.option.resolve(definition))
+            .any(proposals::allows_late)
+    {
         return Err("a spell cast out of time lacks the option that allows it".into());
     }
     validate_announced_options(&declarations, selected)

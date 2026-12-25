@@ -582,8 +582,10 @@ impl Until {
                     } => !grants,
                     _ => false,
                 };
-                // A change to characteristics names no player to wait for.
-                *until != Self::DuringNextTurn && (!follows || *until == Self::Indefinite)
+                // A change to characteristics names no player to wait for, and
+                // only a permission ends with the next exile.
+                !matches!(until, Self::DuringNextTurn | Self::NextLinkedExile)
+                    && (!follows || *until == Self::Indefinite)
             }
             // CR 611.2b: each bound names one permanent. The engine reads the
             // player whose turn it is from the class it saved.
@@ -591,6 +593,7 @@ impl Until {
             (Self::DuringNextTurn, Lasts::Combat(hold)) => {
                 *hold == CombatHold::Class { of_player: true }
             }
+            (Self::NextLinkedExile, Lasts::Combat(_) | Lasts::Rule(_)) => false,
             (_, Lasts::Combat(_)) => true,
             (Self::EndOfTurn, Lasts::Rule(rule)) => {
                 !matches!(rule, R::Activation(_) | R::UntapSkip { .. })

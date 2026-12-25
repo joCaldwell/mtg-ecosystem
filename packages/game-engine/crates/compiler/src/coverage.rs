@@ -979,8 +979,8 @@ mod tests {
 mod cut_tests {
     use super::*;
 
-    /// CAP-105: an unparsed line reports its failing construct; pooled play
-    /// permissions and seat directions parse and refuse by name.
+    /// CAP-105: an unparsed line reports its failing construct; seat
+    /// directions parse and refuse by name.
     #[test]
     fn unparsed_constructs_and_named_refusals() {
         let arc = mtg_contracts::accepted_manifest(crate::tests::CURRENT).unwrap();
@@ -996,36 +996,22 @@ mod cut_tests {
         };
         assert_eq!(
             codes(unparsed_blockers(&specter)),
-            [(Some(0), Some(1), "unparsed:refs.parseObjectRelation".into())]
+            [(
+                Some(0),
+                Some(1),
+                "unparsed:ref-objects.parseObjectRelation".into()
+            )]
         );
-        for (raw, block, code) in [
-            (
-                include_str!(
-                    "../../../tests/fixtures/cards/51c511c0-783a-456d-a7e2-959f6e8ddfc8.json"
-                ),
-                2,
-                "static:play-permission:from-among",
-            ),
-            (
-                include_str!(
-                    "../../../tests/fixtures/cards/3a30089d-cd2d-49be-9b06-7a2454117692.json"
-                ),
-                2,
-                "account:account_seat_direction",
-            ),
-        ] {
-            let row = row(raw);
-            let RecordAssessment::Gap { reason, .. } = assess_record(arc, &row) else {
-                panic!("lowered")
-            };
-            assert!(
-                codes(blocker_probe::blockers(arc, &row, &reason)).contains(&(
-                    Some(0),
-                    Some(block),
-                    code.into()
-                ))
-            );
-        }
+        let row = row(include_str!(
+            "../../../tests/fixtures/cards/3a30089d-cd2d-49be-9b06-7a2454117692.json"
+        ));
+        let RecordAssessment::Gap { reason, .. } = assess_record(arc, &row) else {
+            panic!("lowered")
+        };
+        let code = "account:account_seat_direction".into();
+        assert!(
+            codes(blocker_probe::blockers(arc, &row, &reason)).contains(&(Some(0), Some(2), code))
+        );
     }
 }
 

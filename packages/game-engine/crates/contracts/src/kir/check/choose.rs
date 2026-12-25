@@ -244,14 +244,10 @@ impl Walk<'_, '_> {
                     ChoiceBy::Decision {
                         player: chooser, ..
                     },
-                domain:
-                    ChoiceDomain::Instructions {
-                        options,
-                        may_be_impossible,
-                    },
+                domain: ChoiceDomain::Instructions { options, .. },
                 body,
                 ..
-            } => self.choose_instructions(chooser, options, *may_be_impossible, body),
+            } => self.choose_instructions(chooser, options, body),
             Node::Choose {
                 var,
                 chooser:

@@ -37,7 +37,10 @@ pub(super) fn install(blocks: &[ast::Ability]) -> Face {
                 .iter()
                 .flat_map(|one| {
                     let times = one.additional_costs.as_ref().map_or(1, Vec::len);
-                    std::iter::repeat_n(keyword_place(&one.keyword), times).flatten()
+                    // CR 702.187c: a land's mayhem has no cost and is no option.
+                    let place = keyword_place(&one.keyword)
+                        .filter(|_| one.keyword != "mayhem" || one.cost.is_some());
+                    std::iter::repeat_n(place, times).flatten()
                 })
                 .collect(),
             ast::Ability::AdditionalCost(cost) => match cost.costs.as_slice() {
@@ -48,7 +51,7 @@ pub(super) fn install(blocks: &[ast::Ability]) -> Face {
                 }],
             },
             ast::Ability::Static(printed) => printed_alternative::declared(&printed.effect)
-                .map(|flash| (if flash { 0 } else { 3 }, None, flash))
+                .map(|(extra, flash)| (if extra { 0 } else { 3 }, None, flash))
                 .into_iter()
                 .collect(),
             _ => vec![],
@@ -180,7 +183,7 @@ pub(super) fn own_sentence() -> Vec<CastOptionKey> {
 
 /// CR 607.2i: this face's printed alternative cost.
 pub(super) fn own_alternative() -> Vec<CastOptionKey> {
-    keys(|place| *place == (3, None, false))
+    keys(|(group, keyword, _)| (*group, *keyword) == (3, None))
 }
 
 /// Whether `key` names one of this face's optional additional costs.

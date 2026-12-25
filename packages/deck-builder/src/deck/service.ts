@@ -4,7 +4,8 @@ import { forgetFiledDeck } from "../folders.ts";
 import { memoRead } from "../read-context.ts";
 import { analyzeMana, type ManaCard } from "./mana.ts";
 import { roleEligibility } from "./roles.ts";
-import { creditedArt, type CardArt } from "../art.ts";
+import type { CardArt } from "../art.ts";
+import { deckFaces, FRONT_TYPE } from "./cover.ts";
 // Decks, their organization, and the composite deck view. What is *in* a deck
 // changes only through deck/membership.ts; everything here is either deck
 // lifecycle, organization (contract §5 — slots, tags, the maybe list, none of
@@ -157,6 +158,19 @@ export function deleteDeck(db: Database, actor: Actor, deckId: number): void {
   });
 }
 
+/** The card whose art stands for a deck without commanders; null leaves it to the deck. */
+export function setDeckCover(db: Database, actor: Actor, deckId: number, oracleId: string | null): void {
+  const deck = requireDeckOwner(db, actor, deckId);
+  requireUi(actor, "choose a deck’s cover");
+  if (formatOf(deck.format).commanders) throw new ServiceError("A deck with a commander shows its commander");
+  if (oracleId !== null && !db.prepare("SELECT 1 FROM deck_cards WHERE deck_id = ? AND oracle_id = ? AND maybe = 0").get(deckId, oracleId))
+    throw new ServiceError("Choose a card in this deck");
+  withTransaction(db, () => {
+    db.prepare("UPDATE decks SET cover_oracle_id = ? WHERE id = ?").run(oracleId, deckId);
+    recordActivity(db, actor, "set_deck_cover", deckId, `Changed the cover of "${deck.name}"`);
+  });
+}
+
 /** Only the owner changes lifecycle: it controls agent permissions. */
 export function setDeckCategory(
   db: Database,
@@ -243,29 +257,10 @@ export function listDecks(db: Database, actor: Actor): DeckSummary[] {
     .all(actor.user_id, actor.user_id) as unknown as Array<Omit<DeckSummary, "commanders" | "commander_art">>;
   if (!rows.length) return [];
 
-  const deckIds = rows.map(r => r.id);
-  const byDeck = new Map<number, CardArt[]>();
-  for (let i = 0; i < deckIds.length; i += 400) {
-    const chunk = deckIds.slice(i, i + 400);
-    const marks = chunk.map(() => "?").join(",");
-    for (const c of db.prepare(
-      `SELECT dc.deck_id, c.oracle_id, c.name, c.image_art_crop, c.artist
-       FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id
-       WHERE dc.deck_id IN (${marks}) AND dc.role = 'commander' AND dc.maybe = 0 ORDER BY dc.deck_id, c.name`,
-    ).all(...chunk) as unknown as Array<CardArt & { deck_id: number }>) {
-      const list = byDeck.get(c.deck_id) ?? [];
-      list.push(c);
-      byDeck.set(c.deck_id, list);
-    }
-  }
-
+  const faceOf = deckFaces(db, rows.map(r => r.id));
   return rows.map((r) => {
-    const cards = byDeck.get(r.id) ?? [];
-    return {
-      ...r,
-      commanders: cards.map(c => c.name),
-      commander_art: cards.map(creditedArt).filter((c): c is CardArt => c !== null),
-    };
+    const { commanders, commander_art } = faceOf(r.id);
+    return { ...r, commanders, commander_art };
   });
 }
 
@@ -323,27 +318,17 @@ export function requireDirectCardEdit(db: Database, actor: Actor, deckId: number
 
 // Deck identity = union of commander identities (contract §5.1, denormalized).
 export function recomputeIdentity(db: Database, actor: Actor, deckId: number): void {
-  requireEditableDeck(db, actor, deckId);
-  const commanders = db
+  const led = !!formatOf(requireEditableDeck(db, actor, deckId).format).commanders;
+  const cards = db
     .prepare(
       `SELECT c.ci_mask, c.color_identity FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id
-       WHERE dc.deck_id = ? AND dc.role = 'commander' AND dc.maybe = 0`,
+       WHERE dc.deck_id = ? AND dc.maybe = 0 AND ${led ? "dc.role = 'commander'" : `${FRONT_TYPE} NOT LIKE '%Land%'`}`,
     )
     .all(deckId) as unknown as Array<{ ci_mask: number; color_identity: string }>;
-  if (!commanders.length) {
-    db.prepare("UPDATE decks SET ci_mask = NULL, color_identity = '' WHERE id = ?").run(deckId);
-    return;
-  }
-  let mask = 0;
-  const letters = new Set<string>();
-  for (const c of commanders) {
-    mask |= c.ci_mask;
-    for (const ch of c.color_identity) letters.add(ch);
-  }
-  const identity = ["W", "U", "B", "R", "G"].filter((c) => letters.has(c)).join("");
+  const letters = new Set(cards.flatMap((c) => [...c.color_identity]));
   db.prepare("UPDATE decks SET ci_mask = ?, color_identity = ? WHERE id = ?").run(
-    mask,
-    identity,
+    led && cards.length ? cards.reduce((mask, c) => mask | c.ci_mask, 0) : null,
+    ["W", "U", "B", "R", "G"].filter((c) => letters.has(c)).join(""),
     deckId,
   );
 }
@@ -959,7 +944,7 @@ function readDeck(db: Database, actor: Actor, deckId: number, opts: { pricesFor?
       name: deck.name,
       category: deck.category,
       format: deck.format,
-      cover_oracle_id: deck.cover_oracle_id,
+      cover_oracle_id: deckFaces(db, [deck.id])(deck.id).cover,
       parent,
       upstream,
       visibility: deck.visibility,

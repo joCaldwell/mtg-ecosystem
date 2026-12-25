@@ -8,6 +8,7 @@ import type { Database } from "./sqlite.ts";
 import type { Actor } from "./actor.ts";
 import { requireDeckOwner, requireUi } from "./actor.ts";
 import { databaseGate } from "./auth-database.ts";
+import { deckFaces } from "./deck/cover.ts";
 import { withTransaction } from "./db.ts";
 import { ServiceError } from "./errors.ts";
 import { lobbyPort } from "./lobbies.ts";
@@ -116,6 +117,11 @@ export function applicationPorts(db: Database) {
         WHERE oracle_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids)) as unknown as
         Array<Parameters<typeof creditedArt>[0] & { color_identity: string }>;
       return new Map(rows.map(row => [row.oracle_id, { colors: row.color_identity, art: creditedArt(row) }]));
+    },
+    /** What a deck goes by as it is now: its name and the art that stands for it. Callers hold `sql`. */
+    deckFace(id: number) {
+      const deck = db.prepare("SELECT name FROM decks WHERE id = ?").get(id) as { name: string } | undefined;
+      return deck && { name: deck.name, art: deckFaces(db, [id])(id).commander_art };
     },
     /** Accounts' handles, the only name one player learns of another. Callers hold `sql`. */
     handles: (ids: readonly number[]) => new Map((db.prepare("SELECT id, handle FROM users WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(ids)) as { id: number; handle: string }[]).map(row => [row.id, row.handle])),

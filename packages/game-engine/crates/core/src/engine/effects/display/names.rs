@@ -216,6 +216,9 @@ pub(super) fn plain_duration(
             player,
             step: beginning_step_label(*step),
         },
-        Until::AsLongAs { .. } | Until::DuringNextTurn | Until::Indefinite => return None,
+        Until::AsLongAs { .. }
+        | Until::DuringNextTurn
+        | Until::NextLinkedExile
+        | Until::Indefinite => return None,
     })
 }

@@ -19,7 +19,7 @@ use crate::query::{ChosenPlayers, PlayerView, player_in};
 /// One answer a permanent keeps, for as long as it is that object (CR 400.7).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct KeptChoice {
+pub struct KeptChoice {
     /// The choosing ability of the card, by the number its readers use.
     pub link: u32,
     /// CR 607.2d: the ability was one of a card this permanent was a copy of.

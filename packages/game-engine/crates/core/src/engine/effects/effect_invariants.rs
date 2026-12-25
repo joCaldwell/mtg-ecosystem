@@ -212,34 +212,35 @@ fn validate_effect_node_match(
         // CR 400.7: a permitted card that has since left exile is
         // a new object; the record stays and no longer applies.
         (
-            Node::Do(Verb::GrantPlay {
-                what,
-                action,
-                holder,
-                cost,
-                spend,
+            Node::Do(Verb::Permit {
+                permit: printed,
                 until,
             }),
-            ResolvedEffectKind::PlayPermission {
+            ResolvedEffectKind::Permit {
+                permit,
+                players,
                 objects,
-                action: granted,
-                holder: held,
-                ..
+                of,
+                used,
+                over: _,
             },
         ) => {
-            action == granted
-                && holder == held
-                && *until == e.duration.until
-                && txn.valid_play_scope(
-                    what,
+            *until == e.duration.until
+                && of.is_some() == permit.names_zone_owner().is_some()
+                && of.is_none_or(|of| txn.seating().has(of))
+                && (used.is_empty()
+                    || (permit.uses.as_ref()).is_some_and(|uses| {
+                        cast_uses::allows(uses, used)
+                            && used.iter().all(|types| types.is_empty() != uses.each_type)
+                    }))
+                && txn.valid_lasting_permit(
+                    printed,
                     e.origin.controller,
-                    &e.kind,
-                    cost.as_ref(),
-                    *spend,
+                    (permit, players, objects),
                     false,
                 )
                 && objects.len() <= txn.event_group_limit()
-                && (cost.is_none() || txn.handles_fit(&e.target_handles, objects.len()))
+                && (permit.price.is_none() || txn.handles_fit(&e.target_handles, objects.len()))
         }
         (
             Node::Do(Verb::AdditionalLandPlays { amount, .. }),

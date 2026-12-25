@@ -1,4 +1,3 @@
-import { DEFAULT_FORMAT } from "@mtg-ecosystem/deck-builder/formats";
 import type { Change, GuestAction, GuestSnapshot } from "@mtg-ecosystem/deck-builder/contracts";
 import type { AccountApi, DeckState, DeckSummary, ImportChoices, ImportDiff, PublicDeckState, TableCard } from "./client.ts";
 import { ApiError, localError, request } from "./transport.ts";
@@ -106,8 +105,8 @@ function send<T>(deck: GuestSnapshot, action: GuestAction, signal?: AbortSignal)
 }
 /** The deck's main cards as the table shows them. */
 export const tableCards = async (deck: GuestDeck) => (await send<{ cards: TableDeck }>(deck, { kind: "table" })).cards;
-function blank(name: string): GuestSnapshot {
-  return { name, category: "theorycrafted", format: DEFAULT_FORMAT.id, tags: [], slots: [], brief: { thesis: "", constraints_md: "" }, cards: [] };
+function blank(name: string, format: string): GuestSnapshot {
+  return { name, category: "theorycrafted", format, tags: [], slots: [], brief: { thesis: "", constraints_md: "" }, cards: [] };
 }
 
 function display(state: DeckState, deck: GuestDeck) {
@@ -179,7 +178,7 @@ export function resolveSave(id: number, choice: "retry" | "copy" | "discard") {
 }
 
 export async function copyPublicDeck(shared: PublicDeckState, name: string) {
-  const deck = blank(name);
+  const deck = blank(name, shared.deck.format);
   deck.brief = shared.brief;
   deck.slots = shared.slots.map((slot, index) => ({ ...slot, id: index + 1 }));
   const localSlot = (id: number) => shared.slots.findIndex(slot => slot.id === id) + 1;
@@ -191,18 +190,18 @@ export async function copyPublicDeck(shared: PublicDeckState, name: string) {
   return create(await send<Reply>(deck, { kind: "read" }));
 }
 
-export async function importGuest(id: number | null, name: string, category: GuestSnapshot["category"], text: string, revision: number, note?: string, choices?: ImportChoices) {
+export async function importGuest(id: number | null, name: string, format: string, category: GuestSnapshot["category"], text: string, revision: number, note?: string, choices?: ImportChoices) {
   return serial(id ?? 0, async (): Promise<Imported> => {
     if (id && pending.has(id)) throw new ApiError(0, "Resolve the unsaved change first.");
     const previous = id ? await find(id) : undefined;
     if (previous && previous.revision !== revision) throw new ApiError(409, "This deck changed. Read the list again.");
-    const reply = await send<Reply & Imported>(previous ?? { ...blank(name), category }, { kind: "import", text, note, choices });
+    const reply = await send<Reply & Imported>(previous ?? { ...blank(name, format), category }, { kind: "import", text, note, choices });
     const result = previous ? await commit({ ...previous, ...contents(reply, previous) }, reply.state) : await create(reply);
     return { ...result, import: reply.import };
   });
 }
 
-type Methods = "changeSleeves" | "listDecks" | "createDeck" | "getDeck" | "renameDeck" | "setDeckCategory" | "deleteDeck" | "saveDeckLayout"
+type Methods = "changeSleeves" | "listDecks" | "createDeck" | "getDeck" | "renameDeck" | "setDeckCategory" | "setDeckFormat" | "deleteDeck" | "saveDeckLayout"
   | "addCard" | "updateCard" | "removeCard" | "cardHistory" | "updateBrief" | "createSlot" | "updateSlot" | "deleteSlot"
   | "createTag" | "renameTag" | "deleteTag" | "exportDeck" | "previewImport" | "importList" | "search";
 export function guestMethods(account: AccountApi): Pick<AccountApi, Methods> {
@@ -230,8 +229,8 @@ export function guestMethods(account: AccountApi): Pick<AccountApi, Methods> {
       if (!saved) throw new ApiError(409, "The folders changed in another tab. Try again.");
       return saved;
     },
-    async createDeck(name, category = "theorycrafted", commander) {
-      return create(await send<Reply>({ ...blank(name), category }, commander
+    async createDeck(name, format, category = "theorycrafted", commander) {
+      return create(await send<Reply>({ ...blank(name, format), category }, commander
         ? { kind: "add", oid: commander, patch: { role: "commander" } } : { kind: "read" }));
     },
     getDeck: (id, signal) => serial(id, async () => {
@@ -244,6 +243,7 @@ export function guestMethods(account: AccountApi): Pick<AccountApi, Methods> {
     }),
     renameDeck: (id, name) => edit(id, { kind: "rename", name }),
     setDeckCategory: (id, category) => edit(id, { kind: "category", category }),
+    setDeckFormat: (id, format) => edit(id, { kind: "format", format }),
     async deleteDeck(id) {
       if (pending.has(id) || writes.has(id) || !await deleteGuestDeck(await current(id))) throw new ApiError(409, "Reopen this deck before deleting it.");
       roster.delete(id);
@@ -269,12 +269,12 @@ export function guestMethods(account: AccountApi): Pick<AccountApi, Methods> {
     updateSlot: (id, key, patch) => edit(id, { kind: "slot", key, patch }),
     deleteSlot: (id, key) => edit(id, { kind: "deleteSlot", key }),
     exportDeck: async (id, options = {}) => send(pending.get(id)?.edit ?? await current(id), { kind: "export", options }),
-    async previewImport(id, text, choices, signal) {
+    async previewImport(id, format, text, choices, signal) {
       const deck = id ? await find(id) : undefined;
-      const diff = await send<ImportDiff>(deck ?? blank("Import"), { kind: "preview", text, choices }, signal);
+      const diff = await send<ImportDiff>(deck ?? blank("Import", format), { kind: "preview", text, choices }, signal);
       return { ...diff, revision: deck?.revision ?? 0 };
     },
-    importList: (id, text, revision, note, choices) => importGuest(id, "", "theorycrafted", text, revision, note, choices),
+    importList: (id, text, revision, note, choices) => importGuest(id, "", "", "theorycrafted", text, revision, note, choices),
     search: async (query, options = {}, signal) => {
       const { deckId, filterIdentity: filter = true, tokens = false, sort = "match", limit = 30 } = options;
       return deckId === undefined ? account.search(query, options, signal)

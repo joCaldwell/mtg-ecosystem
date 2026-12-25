@@ -9,7 +9,7 @@ mod events;
 mod settle;
 
 pub(super) use events::install_entry_effect;
-pub(in crate::engine) use events::start_pending;
+pub(in crate::engine) use events::{end_effects, start_pending};
 
 impl RulesTxn {
     // CR 608.2b / 611.2c: creation rechecks current control; the captured

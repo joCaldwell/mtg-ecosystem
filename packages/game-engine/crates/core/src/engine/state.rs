@@ -297,13 +297,21 @@ pub(in crate::engine) struct StaticSummary {
     pub spend_as: bool,
     pub holds_faces: bool,
     pub activation_costs: bool,
-    pub play_permissions: bool,
+    pub opened: OpenedZones,
     /// The kinds of event a static replacement watches, one bit each.
     pub replaced_events: u16,
     pub reads_pt: bool,
     pub combat_dependent_core_statics: bool,
     pub board_dependent_core_statics: bool,
     pub unresolved: bool,
+}
+/// CR 601.3: where a permanent lets somebody play cards from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::engine) struct OpenedZones {
+    pub graveyards: bool,
+    pub others_graveyards: bool,
+    pub libraries: bool,
+    pub exile: bool,
 }
 /// Equal for every pair, so the cache never distinguishes two states.
 /// Behind one `OnceLock<Arc<LayerCacheData>>` so cloning/dropping a `RulesState`

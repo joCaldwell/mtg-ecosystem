@@ -118,7 +118,6 @@ fn stack_activation_payment(
     }
     let Ok(terms) = bind_counter_removal_terms(
         txn,
-        player,
         source,
         &terms,
         announcement.map(|removal| &removal.count),

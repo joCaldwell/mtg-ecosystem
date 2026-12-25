@@ -17,9 +17,9 @@ export async function freeDeckName(name: string): Promise<string> {
   return nextFreeName(name, await takenDeckNames());
 }
 
-/** Creates a deck, led by `commander` when given, and opens it. */
-export async function startDeck(name: string, commander?: string, file?: (id: number) => Promise<void>): Promise<void> {
-  const { state } = await api.createDeck(name, undefined, commander);
+/** Creates a deck in the format, led by `commander` when given, and opens it. */
+export async function startDeck(name: string, format: string, commander?: string, file?: (id: number) => Promise<void>): Promise<void> {
+  const { state } = await api.createDeck(name, format, undefined, commander);
   await file?.(state.deck.id);
   navigate({ page: "deck", deckId: state.deck.id });
 }

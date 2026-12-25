@@ -263,6 +263,10 @@ pub struct CastFacts {
     pub from: Zone,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) permission: Option<casting::PlayPermissionId>,
+    /// CR 400.7h: what that permission says follows, kept for when the
+    /// permission is gone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) then: Vec<mtg_contracts::kir::Then>,
     #[serde(default, skip_serializing_if = "BasePrice::is_printed")]
     pub base: BasePrice,
     /// CR 601.2b: the printed condition of its alternative cost, read once
@@ -337,6 +341,7 @@ impl CastFacts {
         Self {
             from,
             permission,
+            then: vec![],
             base,
             option_condition: None,
             picked: None,
@@ -369,6 +374,14 @@ impl StackInstance {
     /// CR 601.2a: the zone this spell was cast from.
     pub fn cast_zone(&self) -> Option<Zone> {
         self.cast.as_ref().map(|cast| cast.from)
+    }
+
+    /// CR 608.2g: what the instruction casting this spell asks for it.
+    pub(super) fn effect_price(&self) -> Option<&PlayPrice> {
+        match &self.cast.as_ref()?.base {
+            BasePrice::Effect(price) => Some(price),
+            _ => None,
+        }
     }
 
     pub(super) fn permission(&self) -> Option<&casting::PlayPermissionId> {

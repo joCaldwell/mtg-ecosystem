@@ -201,6 +201,7 @@ pub(crate) fn static_interference(
                 // CR 101.2, 601.3, 104.2b, 104.3, 119.7: none of these
                 // changes what a mana ability can do, whatever its condition.
                 PlayerAction::Cast { .. }
+                | PlayerAction::PlayLand { .. }
                 | PlayerAction::GainLife
                 | PlayerAction::LoseGame
                 | PlayerAction::WinGame => false,
@@ -273,8 +274,7 @@ pub(crate) fn static_interference(
             | StaticRule::LookPermission { .. }
             | StaticRule::LinkedExileLook
             | StaticRule::RevealAsDrawn
-            | StaticRule::PlayPermission { .. }
-            | StaticRule::CastAsThoughFlash { .. }
+            | StaticRule::Permit(_)
             | StaticRule::DamageCantBePrevented { .. }
             | StaticRule::PlayerKeywords { .. }
             | StaticRule::SpellAbility(_) => false,

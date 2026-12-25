@@ -227,15 +227,16 @@ fn check_source_counter_cost(
     events: &[&ProposedEvent],
     payment: &[Option<payment::BoundCostTerm>],
 ) -> Result<(), String> {
-    if payment
+    if let Some(term) = payment
         .iter()
         .flatten()
-        .any(|term| term.pays_source_counters())
+        .find(|term| term.pays_source_counters())
     {
-        let &(BatchCause::AbilityActivation { source, .. }
-        | BatchCause::ManaActivation { source, .. }) = cause
-        else {
-            return Err("counter cost requires activation payment authority".into());
+        let source = match cause {
+            &(BatchCause::AbilityActivation { source, .. }
+            | BatchCause::ManaActivation { source, .. }) => source,
+            // CR 118.12: what a resolving ability asks for.
+            _ => term.subject()?,
         };
         if events
             .iter()
@@ -245,7 +246,7 @@ fn check_source_counter_cost(
             })
             .ne(std::iter::once(source))
         {
-            return Err("counter cost must pay once from the activating source".into());
+            return Err("counter cost must pay once from its source".into());
         }
     }
     Ok(())

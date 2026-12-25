@@ -1,4 +1,5 @@
-import { FinalGameTable, forgetFinalGame, GameSession, keepFinal, loadFinalGame, LiveTableShell, nameSeats, ReportForm, unpackReplay, useReport } from "../app/session.ts";
+import { FinalGameTable, forgetFinalGame, GameSession, keepFinal, loadFinalGame, LiveTableShell, nameSeats, setTable, ReportForm, unpackReplay, useReport } from "../app/session.ts";
+import { formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import type { GameOpeningReads, GameView } from "../../../shared/contracts.ts";
 import type { GameBrowserHost, ReplayLink, StartingLaunch, StashedLaunch } from "./host.ts";
 import { type ComponentType, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
@@ -62,7 +63,7 @@ export function LiveGameStarting({ launch, host, onBack, onConflict }: {
   }, [launch]);
   const retry = () => {
     const nextRequestId = error?.keepRequestId ? launch.requestId : crypto.randomUUID();
-    if (!host.beginLaunch?.(launch.seats, nextRequestId, launch.server, launch.title, launch.onCreated)) onBack();
+    if (!host.beginLaunch?.(launch.format, launch.seats, nextRequestId, launch.server, launch.title, launch.onCreated)) onBack();
   };
   return <div className={styles.page}>
     <h1 className={styles.hidden}>Game</h1>
@@ -190,6 +191,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   // The table opens once the page knows whose seat it is and who sits in the others.
   const seated = game ? current : null;
   nameSeats(game?.shared ? game.seats.map(({ handle }) => handle) : []);
+  setTable(game?.seats.map(({ deck_name }) => deck_name ?? null) ?? [], game ? formatOf(game.format).life : null);
   const away = game?.shared && game.state === "active" ? game.seats.flatMap(({ seat, online }) => seat !== game.viewer && online === false ? [seat] : []) : undefined;
   // People who wait for each other are told why, and may leave.
   const waitingStart = !!game && game.starting && !game.shared, inactive = !!game && game.state !== "active" && !waitingStart;
