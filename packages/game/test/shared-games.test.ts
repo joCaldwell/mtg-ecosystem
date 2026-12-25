@@ -471,13 +471,17 @@ test("everybody keeps their own part of a game with friends: seat, result, round
   } finally { await f.close(); }
 });
 
-test("a game its host ends, or that goes with their account, ends in everybody's history without a result, and a draw leaves an earlier loss", async () => {
+test("a game its host ends, or that goes with their account, ends in everybody's history without a result, and a draw leaves an earlier loss, a bot's too", async () => {
   for (const way of ["ends", "account", "draw"] as const) {
     const f = await three(), { games, id, db } = f;
     try {
       f.people(seat => ({ out: seat === 2 })); await games.tick();
       if (way === "ends") await games.endGame(OWNER, id);
-      else if (way === "draw") { f.set({ outcome: { kind: "draw" } }); await games.tick(); }
+      else if (way === "draw") {
+        f.set({ departures: [{ seat: 3, round: 4 }] }); await games.tick();
+        f.set({ outcome: { kind: "draw" } }); await games.tick();
+        assert.deepEqual((await games.recap(OWNER, id)).game.seats.map(seat => seat.outcome), ["draw", "draw", "lost", "lost"]);
+      }
       else { db.prepare("INSERT INTO users(handle,display_name,is_admin) VALUES('admin','admin',1)").run(); deleteAccount(db, OWNER, accountInfo(db, OWNER).handle); }
       const { item, game } = await games.recap(f.guest, id), [mine] = await games.history(f.guest), [sams] = await games.history(f.stranger);
       assert.deepEqual([game.state, game.pause, mine!.result, sams!.result, item.seats[0]!.handle],
@@ -485,4 +489,21 @@ test("a game its host ends, or that goes with their account, ends in everybody's
       assert.equal((await games.saveReplay(f.guest, id, recordingOf(id, 1, 3, null), false)).saved, true);
     } finally { await f.close(); }
   }
+});
+
+test("a loss the site hears of once the game is over still counts, but not for whoever had left", async () => {
+  const f = await three(), { games, id } = f, proxy = f.adapter.proxy!;
+  try {
+    // Sam leaves and the host ends the game while a read is on its way that shows both guests out.
+    f.adapter.proxy = async () => {
+      await games.leaveGame(f.stranger, id); await games.endGame(OWNER, id);
+      const players = [0, 1, 2, 3].map(player => ({ player, status: [1, 2].includes(player) ? "left" : "live" }));
+      return { status: 200, body: JSON.stringify({ entries: [{ publication: { kind: "view_replaced", observation: { view: { players, turn: { round: 4 } } } } }] }) };
+    };
+    await games.nativeProxy(OWNER, id, poll(id, 0)).catch(() => {});
+    f.adapter.proxy = proxy;
+    const mine = async (who: Actor) => (await games.history(who)).map(item => item.result);
+    assert.deepEqual([await mine(OWNER), await mine(f.guest), await mine(f.stranger)], [[null], ["lost"], [null]]);
+    assert.equal((await games.recap(OWNER, id)).game.seats[1]!.outcome, "lost");
+  } finally { await f.close(); }
 });

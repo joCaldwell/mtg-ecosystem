@@ -607,9 +607,9 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   }
   /** Somebody else's game, or one that is gone: only one's own record goes. */
   function forget(actor: Actor, id: string): boolean {
-    const { runs, done_at } = ownRecord(ports, actor, id);
-    if (runs) return false;
-    if (done_at === null) throw new ServiceError("End this game before removing it.", 409);
+    // Practice has no record, so ask the game itself whose it is.
+    if (db.prepare("SELECT 1 FROM game_launches WHERE id=? AND user_id=?").get(id, actor.user_id)) return false;
+    if (ownRecord(ports, actor, id).done_at === null) throw new ServiceError("End this game before removing it.", 409);
     db.prepare("DELETE FROM game_records WHERE game_id=? AND user_id=?").run(id, actor.user_id);
     return true;
   }

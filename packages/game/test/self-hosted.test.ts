@@ -16,7 +16,7 @@ import { createNativeLifecycle } from "../server/native-lifecycle.ts";
 import { runBridge, type BridgeOptions } from "../server/self-hosted-bridge.ts";
 import { parseHello, RELAY_LIMITS, validRemoteSeat, type ServerRelease } from "../server/relay-protocol.ts";
 import { installRelease, payloadDigest, prepareInstall, readArchive, verifyInstall, verifyPackage } from "../server/self-hosted-update.ts";
-import type { GameIdentity, SeatCall, StoredGame, GameServersView, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
+import type { GameHistoryItem, GameIdentity, SeatCall, StoredGame, GameServersView, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
 
 const identity: GameIdentity = { catalog_sha256: "b".repeat(64), profile: "fixture", engine_build_id: "fixture-engine", server_build_id: "fixture-server" };
 const HUMAN = "http://127.0.0.1:8791";
@@ -355,6 +355,8 @@ test("the owner ends a game with no result and removes it, an away server catchi
       f.connect(f.key, { ...f.local, ensure: empty.ensure });
       await until(() => f.record(third).state === "interrupted", "missing match");
       assert.deepEqual([f.record(third).pause, f.record(third).outcome], ["native_unavailable", null]);
+      const { games } = await f.api("/api/games/history").then(r => r.json()) as { games: GameHistoryItem[] };
+      assert.deepEqual(games.filter(item => item.id === third).map(item => item.result), [null]);
     } finally { rmSync(directory, { recursive: true, force: true }); }
   } finally { await f.close(); }
 });

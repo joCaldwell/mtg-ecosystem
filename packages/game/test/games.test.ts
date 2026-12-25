@@ -654,6 +654,12 @@ test("branching a finished game creates isolated practice, hides it from history
     await assert.rejects(f.coordinator.get(OWNER, p.id), { status: 404 });
     assert.deepEqual([deletedIds.includes(p.id), deletedIds.includes(src.id)], [true, false]);
     assert.deepEqual((await f.coordinator.get(OWNER, src.id)).outcome, { kind: "win", winner: 0 });
+    // Its owner may remove one without waiting for that.
+    f.setStatus({ outcome: null });
+    const again = (await f.coordinator.branch(OWNER, src.id, "5", "v0-d2", "branch_req_000005")).game!;
+    await assert.rejects(f.coordinator.removeGame(OWNER, again.id), { status: 409 });
+    await f.coordinator.endGame(OWNER, again.id); await f.coordinator.removeGame(OWNER, again.id);
+    assert.deepEqual((await f.coordinator.list(OWNER)).map(game => game.id), [src.id]);
   } finally { await f.coordinator.close(); f.db.close(); }
 });
 
