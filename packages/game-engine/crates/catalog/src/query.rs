@@ -872,12 +872,11 @@ fn run_find(opts: &FindOptions) -> Result<String, String> {
         line.contains("\"recordType\":\"card\"") || line.contains("\"recordType\": \"card\"");
 
     let mut visit = |raw: &str| -> Result<(), String> {
-        if let Some(allowed) = &allowed_ids {
-            if let Some(id) = json_string_after(raw, "\"oracleIdentity\":")
-                && !allowed.contains(id.as_ref())
-            {
-                return Ok(());
-            }
+        if let Some(allowed) = &allowed_ids
+            && let Some(id) = json_string_after(raw, "\"oracleIdentity\":")
+            && !allowed.contains(id.as_ref())
+        {
+            return Ok(());
         }
         if opts.unparsed_only && !raw.contains("\"status\":\"unsupported\"") {
             return Ok(());
