@@ -22,7 +22,7 @@ use changes::change_face;
 pub(in crate::engine) use merged::MergedPool;
 pub(crate) use merged::{AbilityList, ComponentValues, MergedDefinition};
 use mtg_contracts::kir::CopyException;
-pub(in crate::engine) use values::{has_merged_values, merge_values};
+pub(in crate::engine) use values::{has_merged_values, merge_values, own_gained};
 
 /// What a copiable-values read is about (CR 707.2). Every view answers the
 /// face-down, transform and two-face questions in `copiable_values`.
@@ -162,6 +162,10 @@ pub enum CopiedValues<C = CardId> {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         covered: Option<FaceDown>,
         component: ValuesKey<C>,
+        /// CR 731.2f: whether that component was then turned face down with
+        /// the whole permanent.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        down: bool,
         /// Whether the object merged on top of it.
         over: bool,
         /// CR 731.2a: when they merged.

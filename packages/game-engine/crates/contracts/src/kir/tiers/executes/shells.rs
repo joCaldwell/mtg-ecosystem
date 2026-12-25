@@ -524,8 +524,12 @@ pub(super) fn check_characteristics(d: &Definition) -> Result<(), String> {
                     && c.additional_types.is_empty()))
                 || (s == "Vehicle" && (c.kind != CardKind::Artifact || c.subtypes != ["Vehicle"]))
                 || (s == "Aura" && !c.has_type(CardKind::Enchantment))
+                // CR 301.5c: a creature is attached only with reconfigure.
                 || (s == "Equipment"
-                    && (c.kind != CardKind::Artifact || c.subtypes != ["Equipment"]))
+                    && (!c.has_type(CardKind::Artifact)
+                        || c.has_type(CardKind::Creature)
+                            && !(d.keywords.iter())
+                                .any(|k| k.name == KeywordAbility::Reconfigure)))
                 || (c.kind != CardKind::Land && basic_land_color(s).is_some())
         })
         || c.subtypes.iter().collect::<BTreeSet<_>>().len() != c.subtypes.len()

@@ -263,6 +263,7 @@ fn load_permanent(
     let held = battlefield_object(txn, card)?.id;
     let shown = txn.copiable_definition(held)?;
     let bestows = shown.bestows();
+    let reconfigures = attachments::prints_reconfigure(shown);
     let entered = match txn.current(held)?.copy {
         Some(_) => shown,
         None => {
@@ -280,6 +281,7 @@ fn load_permanent(
     object.attachment_timestamp = host.map(|_| time);
     // CR 702.103f: attached, it can only be bestowed.
     object.bestowed = bestows && host.is_some();
+    object.reconfigured = reconfigures && host.is_some();
     if facts.entered_this_turn {
         object.battlefield_entry_turn = Some(loaded.board.turn);
         object.battlefield_entry_timestamp = Some(time);

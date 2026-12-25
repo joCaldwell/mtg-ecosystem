@@ -262,6 +262,7 @@ fn strand_indirect_members(txn: &mut RulesTxn, host: ObjectId) {
         o.phased_out = Some(PhaseReturn::Stranded);
         o.attached_to = None;
         o.bestowed = false;
+        o.reconfigured = false;
         o.attachment_timestamp = None;
     }
 }
@@ -389,6 +390,7 @@ fn phase_in_for_next_untap(
             returning.attached_to = None;
             // CR 702.103g.
             returning.bestowed = false;
+            returning.reconfigured = false;
             returning.attachment_timestamp = None;
         }
     }

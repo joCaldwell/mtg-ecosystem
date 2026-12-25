@@ -200,7 +200,7 @@ fn mana_option(
         Some(Act::Exile) => effects.push(ManaEffect::Exile { source: false }),
         Some(Act::Return) => effects.push(ManaEffect::ReturnToHand { source: false }),
         Some(Act::Discard) => effects.push(ManaEffect::Discard),
-        Some(Act::Reveal | Act::Untap | Act::Exert | Act::Behold) => {
+        Some(Act::Reveal | Act::Untap | Act::Unattach | Act::Exert | Act::Behold) => {
             effects.push(ManaEffect::Other);
         }
         None => {}

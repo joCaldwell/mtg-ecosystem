@@ -27,6 +27,13 @@ const PIPES: &str = record!("1b8870fd-2d8a-42af-8173-b747d8d4c04f");
 const GONTI: &str = record!("d5be0ff6-39d9-4f9f-a028-e62dc38463f2");
 const EXTRACT: &str = record!("5c30a92b-2e88-4e66-b0a5-fa05304136e7");
 const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
+const BACKSLIDE: &str = record!(witness_only "6d9746bc-0b72-4ac4-b48a-742b63b1c41b");
+const CYBER_CONVERSION: &str = record!(witness_only "33761c1a-9848-45bf-b934-123cebab566b");
+const HYDRA: &str = record!(witness_only "637ddd65-112d-40f7-9bab-a61724d9165c");
+const WARDEN: &str = record!(witness_only "439e59ab-0350-4729-9352-60e697eaa78d");
+const IXIDOR: &str = record!(witness_only "90b98aa7-c8d0-4853-887c-164f8160c3f3");
+const CLONE: &str = record!("42226b87-0746-4ebf-9fd0-108d508462af");
+const HERON: &str = record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3");
 const BIOMASS: &str = record!("2dbe8aaa-2e34-4552-8da7-cf8ecbbaa7b6");
 
 fn seen(view: &Observation, zone: Zone) -> VisibleObject {
@@ -539,4 +546,99 @@ fn morph_casts_from_every_zone_a_permission_opens() {
         "play 0 pay=1..=4 prio; to_choice; t p1; choice; pickc 8; settle; cast_down 8; req; chk cost=3; pay 5..=7; recover; settle; recover",
     );
     check(&g, "zone 8=B; ctrl 8=0; face_down 8=y");
+}
+
+/// CR 708.2a-b, 708.8, 708.10-11: permanents an effect turns face down or up.
+#[test]
+fn effects_turn_permanents_face_down_and_up() {
+    run_cases(&[
+        (
+            "as it turns up it gets its counters, and keeps them once turned down",
+            &[HYDRA, BACKSLIDE],
+            "any; 0H Hooded Hydra; 0B Forest*11; 0H Backslide; 0B Island*2; libs Forest*4",
+            "cast_down 0; pay 1..=3; settle; face_up 0; pay 4..=8; chk ctr 0:+1=5; chk pt 0=5/5; recover; \
+             play 12 t=0 pay=13,14; chk face_down 0=y; chk pt 0=7/7; recover; req; chk can_face_up 0=y; chk can_face_up_cost 0=n",
+            "ctr 0:+1=5; subtypes 0=",
+        ),
+        (
+            "megamorph is a kind of morph",
+            &[AINOK, BACKSLIDE],
+            "any; 0B Ainok Survivalist; 0H Backslide; 0B Island*2; libs Forest*4",
+            "play 1 t=0 pay=2,3; recover",
+            "face_down 0=y; pt 0=2/2",
+        ),
+        (
+            "as it enters or turns up, one counter for each other creature",
+            &[WARDEN],
+            "any; 0H Crowd-Control Warden; 0B Grizzly Bears*2; 0B Forest*8; libs Forest*4",
+            "cast_down 0; pay 3..=5; settle; chk pt 0=2/2; face_up 0; hyb G,G; pay 6..=10; recover",
+            "face_down 0=n; ctr 0:+1=2",
+        ),
+        (
+            "a copy of a creature with morph turns up for the copied cost",
+            &[CLONE, ANGEL, BACKSLIDE],
+            "any; 0H Clone; 1B Exalted Angel; 0H Backslide; 0B Island*6; 0B Plains*4; libs Island*4",
+            "cast 0; pay 3..=6; to_choice; pickc 1; settle; chk pt 0=4/5; play 2 t=0 pay=7,8; chk pt 0=2/2; face_up 0; pay 9..=12; recover",
+            "face_down 0=n; pt 0=4/5",
+        ),
+        (
+            "a turned instant is shown and stays face down",
+            &[NOTE, IXIDOR],
+            "any; 0B Ransom Note; 0L Lightning Bolt; 0B Ixidor, Reality Sculptor; 0B Island*5; libs Island*4",
+            "act 0; mode 0; pay 3,4; settle; chk face_down 1=y; use 2 t=1 pay=5..=7; recover",
+            "face_down 1=y; zone 1=B",
+        ),
+    ]);
+}
+
+/// CR 712.13, 731.2f: a merged permanent turns down and up with every card.
+#[test]
+fn a_merged_permanent_turns_over_whole() {
+    let mut g = setup(
+        &[HERON, CYBER_CONVERSION, IXIDOR],
+        "any; 0H Dreamtail Heron; 0B Grizzly Bears; 0H Cyber Conversion; 0B Ixidor, Reality Sculptor; 0B Island*11; 0H Cyber Conversion; libs Island*4",
+    );
+    exec(
+        &mut g,
+        "cast 0; add_cost mutate; t 1; pay 4..=7; choice; inst 0; settle_order; chk pt 1=3/4; play 2 t=1 pay=8,9; chk pt 1=3/3; chk subtypes 1=Cyberman; recover",
+    );
+    for seat in [0, 1] {
+        let view = g.observe_seat(seat);
+        let row = view.view.objects.iter().find(|o| o.face_down).unwrap();
+        assert_eq!(row.merged.len(), 2);
+        assert!(
+            row.merged
+                .iter()
+                .all(|part| part.face_down && part.name.is_some() == (seat == 0))
+        );
+    }
+    exec(&mut g, "use 3 t=1 pay=10..=12; recover");
+    check(&g, "face_down 1=n; pt 1=3/4; kw 1=Flying,Mutate");
+    // CR 708.9: both cards are shown as their owner leaves.
+    exec(
+        &mut g,
+        "play 15 t=1 pay=13,14; settle; concede 0; req; recover",
+    );
+    let shown = g.observe_seat(1).view.revealed_face_down;
+    assert_eq!(shown.len(), 2);
+    assert_ne!(shown[0].oracle_id, shown[1].oracle_id);
+}
+
+/// CR 708.5: only its controller may know what a face-down token is.
+#[test]
+fn a_face_down_token_keeps_its_name_from_opponents() {
+    let mut g = setup(
+        &[RELMS_SKETCHING, CYBER_CONVERSION],
+        "any; 0H Relm's Sketching; 0B Grizzly Bears; 0H Cyber Conversion; 0B Island*6; libs Island*4",
+    );
+    exec(
+        &mut g,
+        "play 0 t=1 pay=3..=6; settle; play 2 t=T0 pay=7,8; recover",
+    );
+    let [own, other] = [0, 1].map(|seat| {
+        let objects = g.observe_seat(seat).view.objects;
+        let row = objects.into_iter().find(|o| o.face_down).unwrap();
+        row.token.unwrap().name
+    });
+    assert!(own.contains("Grizzly Bears") && other.is_empty());
 }

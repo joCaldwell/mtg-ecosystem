@@ -5025,7 +5025,8 @@
             "tap",
             "untap",
             "exert",
-            "behold"
+            "behold",
+            "unattach"
           ],
           "type": "string"
         },
@@ -6816,6 +6817,7 @@
             "evolve",
             "exalted",
             "exhaust",
+            "exploit",
             "extort",
             "fabricate",
             "for mirrodin!",
@@ -6835,6 +6837,7 @@
             "prowess",
             "rampage",
             "ravenous",
+            "reconfigure",
             "reinforce",
             "riot",
             "scavenge",
@@ -8304,7 +8307,8 @@
             "tap",
             "untap",
             "exert",
-            "behold"
+            "behold",
+            "unattach"
           ],
           "type": "string"
         },
@@ -15095,6 +15099,11 @@
         {
           "const": "turned_face_up",
           "description": "CR 708.8: turned face up.",
+          "type": "string"
+        },
+        {
+          "const": "turned_face_down",
+          "description": "CR 708.2a: turned face down.",
           "type": "string"
         },
         {

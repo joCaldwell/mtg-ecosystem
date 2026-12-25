@@ -268,7 +268,8 @@ impl BoundCostTerm {
         } else if !matches!(&self.term, CostTerm::Life(CostN::Is(life)) if txn.can_pay_life(self.player, life)?)
             && !matches!(&self.term, CostTerm::Player { kind, n: CostN::Is(n) } if txn.can_pay_counters(self.player, *kind, n))
         {
-            txn.check_cost_term(self.player, self.source.ok_or(ILLEGAL_ORDER)?, &self.term)?;
+            let source = self.source.ok_or(ILLEGAL_ORDER)?;
+            txn.check_cost_term(self.player, source, Some(source), &self.term)?;
         }
         if self.group(txn)? != *group {
             return Err("cost term settlement evidence mismatch".into());
@@ -309,6 +310,11 @@ impl BoundPayment {
             terms.push(CostTerm::Life(CostN::Is(additional_life)));
         }
         let source = source.into();
+        // CR 201.5a: a cost that names the grantor acts on it.
+        let grantor = match &cause {
+            BatchCause::AbilityActivation { ability, .. } => super::grantor_of(ability),
+            _ => None,
+        };
         let mut selected = binding.selected.into_iter();
         Self {
             player,
@@ -320,7 +326,13 @@ impl BoundPayment {
                 .into_iter()
                 .map(|term| BoundCostTerm {
                     player,
-                    source,
+                    source: match term {
+                        CostTerm::The {
+                            what: mtg_contracts::kir::Ref::Grantor,
+                            ..
+                        } => grantor,
+                        _ => source,
+                    },
                     selected: if term.things().is_some() || term.counters_on_one().is_some() {
                         selected.next().unwrap_or_default()
                     } else {

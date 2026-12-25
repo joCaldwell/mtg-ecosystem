@@ -54,6 +54,30 @@ fn evaluate_procedure(
 ) -> Result<(), String> {
     let frame = txn.begin_evaluated_procedure(task.clone())?;
     match operands {
+        // CR 701.3d: each attached member becomes unattached, all together.
+        Evaluated::ClearStatus {
+            what,
+            status: ClearedStatus::Attachment,
+        } => {
+            let mut objects = match txn.evaluated_objects(&task, what)? {
+                Resolved::Present(objects) => objects,
+                Resolved::Absent(_) => vec![],
+            };
+            objects.retain(|&object| attachments::attached(txn, object));
+            objects.sort_unstable();
+            objects.dedup();
+            let occurrences: Vec<_> = (objects.into_iter())
+                .map(|object| ProposedEvent::Attach {
+                    object,
+                    target: None,
+                })
+                .collect();
+            if !occurrences.is_empty() {
+                let cause = txn.instruction_cause(&frame, block)?;
+                txn.commit_batch(cause, EventGroup::Simultaneous { occurrences })?;
+            }
+            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
+        }
         Evaluated::PhaseOut { what } | Evaluated::ClearStatus { what, .. } => {
             let mut objects = match txn.evaluated_objects(&task, what)? {
                 Resolved::Present(objects) => objects,
@@ -87,9 +111,9 @@ fn evaluate_procedure(
             };
             txn.execute_counter(frame, *what, to, block)
         }
-        Evaluated::ChangeFace { what } => {
-            let objects = txn.turning_members(&task, what)?;
-            txn.kernel_change_faces(frame, objects, block)
+        Evaluated::ChangeFace { what, to } => {
+            let objects = txn.turning_members(&task, what, to)?;
+            txn.kernel_change_faces(frame, objects, to, block)
         }
         Evaluated::Destroy { what, .. } => {
             let objects = match txn.evaluated_objects(&task, what)? {

@@ -213,6 +213,7 @@ fn own_facts(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, String> {
         copy_ends: o.copy_ends.clone(),
         merged: o.merged.clone(),
         bestowed: o.bestowed,
+        reconfigured: o.reconfigured,
         battlefield_entry_turn: o.battlefield_entry_turn,
         battlefield_entry_timestamp: o.battlefield_entry_timestamp,
         control_upkeeps: o.control_upkeeps,
