@@ -732,10 +732,12 @@ fn collect_pass(
                         after,
                         &[],
                     )?;
+                    let mut placed = None;
                     if let EventPattern::CountersChanged {
                         by: Some(placer), ..
                     } = pattern
-                        && let Some(change) = matched_witness.shared_counter_change()
+                        && let TriggerEventWitness::CounterChanged { change, .. } = &matched_witness
+                        && change.placed_by.len() > 1
                         && let CounterHolder::Object { object: holder, .. } = change.holder
                     {
                         let occurrence = before
@@ -766,7 +768,11 @@ fn collect_pass(
                         if amount <= Quantity::zero() {
                             return Err("matching counter placement has no amount".into());
                         }
-                        binding.amounts.insert(EventAmountRole::Occurrence, amount);
+                        if pattern.matches_each_counter_placed() {
+                            placed = Some(amount);
+                        } else {
+                            binding.amounts.insert(EventAmountRole::Occurrence, amount);
+                        }
                     }
                     // CR 603.2c, 608.2h: "that many" attackers are those the
                     // matching declaration counts.
@@ -864,7 +870,9 @@ fn collect_pass(
                     } = &matched_witness
                         && use_key.is_none()
                     {
-                        let requested = change.delta().to_usize().unwrap_or(usize::MAX);
+                        let requested = (placed.unwrap_or_else(|| change.delta()))
+                            .to_usize()
+                            .unwrap_or(usize::MAX);
                         txn.preflight_trigger_emission(requested)?;
                         units = u32::try_from(requested)
                             .map_err(|_| "counter trigger count outside stack capacity")?;

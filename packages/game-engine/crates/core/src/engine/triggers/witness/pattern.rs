@@ -47,7 +47,11 @@ pub(super) fn pattern_holds(
             matches!(&witness, TriggerEventWitness::CounterChanged { member, change, holder, .. }
                 if counter_pattern_holds(pattern, change, &observers.frozen_event_fact(holder),
                     players, &identity)
-                    && !(matches!(pattern, EventPattern::CountersChanged { counter: mtg_contracts::kir::CounterPick::Any, .. })
+                    && !(matches!(pattern, EventPattern::CountersChanged {
+                            counter: mtg_contracts::kir::CounterPick::Any,
+                            occurs: mtg_contracts::kir::CounterOccurrence::Together,
+                            ..
+                        })
                         && before.is_some_and(|context| context.members.iter()
                             .take_while(|other| other.id != *member)
                             .filter_map(Actual::counters)
@@ -293,12 +297,15 @@ pub(super) fn pattern_holds(
                 || witness.reaches_exile()
                 || matches!(
                     witness,
-                    TriggerEventWitness::DamageDealt { .. } | TriggerEventWitness::Discarded { .. }
+                    TriggerEventWitness::DamageDealt { .. }
+                        | TriggerEventWitness::Discarded { .. }
+                        | TriggerEventWitness::CounterChanged { .. }
                 ))
                 && before.is_some() =>
         {
             matched_member = observers.grouped_match(
                 before.expect("committed event scope"),
+                witness,
                 pattern,
                 *by,
                 players,

@@ -3,7 +3,7 @@
 use crate::operands::{Printed, Thing};
 use mtg_contracts::kir;
 
-use super::{host_of, only, subject, tiers, unbound};
+use super::{group_if_needed, host_of, only, subject, tiers, unbound};
 use crate::ast;
 use crate::compose::{
     Atom, BeginningStep, Card, Context, EventPattern, Failure, PlayerExpr, Pred, Subject,
@@ -141,11 +141,7 @@ pub(super) fn counter_change(
         let removed = change.direction == ast::TriggerCounterChangeDirection::Remove;
         let occurs = match change.r#match.as_ref() {
             Match::Each(_) => Occurs::Each,
-            Match::OneOrMore(m)
-                if m.recipients == ast::CounterChangeMatchOneOrMoreRecipients::Each =>
-            {
-                Occurs::Together
-            }
+            Match::OneOrMore(_) => Occurs::Together,
             Match::CrossesUpward(m) if !removed => u32::try_from(m.threshold)
                 .map(Occurs::Reaching)
                 .map_err(|_| fail("match.threshold"))?,
@@ -171,13 +167,22 @@ pub(super) fn counter_change(
             Some(ast::PlayerRef::AnOpponent(_)) => Some(PlayerExpr::opponents(Context::Triggered)),
             _ => return Err(fail("by")),
         };
-        Ok(Some(EventPattern::CountersChanged {
-            object: subject(card, &object.what)?,
+        // CR 603.2c: "one or more" recipients share one occurrence.
+        let shared = matches!(change.r#match.as_ref(), Match::OneOrMore(m)
+            if m.recipients != ast::CounterChangeMatchOneOrMoreRecipients::Each);
+        let pattern = EventPattern::CountersChanged {
+            object: match &*object.what {
+                ast::ObjectRef::Each(each) if shared => {
+                    crate::operands::Printed::event().describe(&each.filter, Thing::Permanent)?
+                }
+                what => subject(card, what)?,
+            },
             counter,
             removed,
             by,
             occurs,
-        }))
+        };
+        Ok(Some(group_if_needed(pattern, shared)))
     })
 }
 

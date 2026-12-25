@@ -46,8 +46,9 @@ pub(super) fn check_shape(
             use crate::kir::{CounterOccurrence as Occurs, CounterPick as Pick};
             let read = match (counter, occurs) {
                 (Pick::Named(_), Occurs::Reaching(count)) => *count > 0 && by.is_none(),
-                (Pick::Named(_), Occurs::Each) => !removed && by.is_none() && depth == 0,
-                (Pick::Named(_) | Pick::Any, Occurs::Together) => !removed,
+                (Pick::Named(_) | Pick::Any, Occurs::Each) => !removed && depth == 0,
+                (Pick::Named(_), Occurs::Together) => !removed || by.is_none(),
+                (Pick::Any, Occurs::Together) => !removed,
                 _ => false,
             };
             if !read || !counter.valid() {

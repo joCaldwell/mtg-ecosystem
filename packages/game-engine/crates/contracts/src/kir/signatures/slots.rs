@@ -126,7 +126,11 @@ const COUNTER_SLOTS: &[OperandSlot] = &[
 const EXISTING_COUNTER_SLOTS: &[OperandSlot] = &[
     OperandSlot {
         field: "on",
-        accepts: &[OperandClass::Bound, OperandClass::Target],
+        accepts: &[
+            OperandClass::Source,
+            OperandClass::Bound,
+            OperandClass::Target,
+        ],
         quantity: None,
         absent: Absent::SkipMember,
     },

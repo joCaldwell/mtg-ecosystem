@@ -451,3 +451,45 @@ fn roles_are_created_attached_and_the_newest_stays() {
         ),
     ]);
 }
+
+/// CR 122.6, 122.8, 603.2c: counters handed on, and changes a trigger watches.
+#[test]
+fn counters_are_handed_on_and_their_changes_are_watched() {
+    run_cases(&[
+        (
+            "CR 122.8: a dead creature's counters of every kind go on another",
+            &[
+                record!(witness_only "37fd3a9d-74fe-4180-805a-b865e7228a77"),
+                record!("04da8c46-9703-47f2-974b-c144464ec380"),
+                record!("938b4e2c-88d9-4637-bc00-e228920c9a78"),
+                record!("14c8f55d-d177-4c25-a931-ebeb9e6062a0"),
+            ],
+            "any; 0H Star Pupil; 0H Spontaneous Flight; 0H Murder; 0B Grizzly Bears; 0B Plains*4; 0B Swamp*3; libs Forest*9",
+            "play 0 pay=4; settle; play 1 t=0 pay=5,6,7; settle; play 2 t=0 pay=8,9,10 prio; choice; t 3; settle; recover",
+            "zone 0=G0; ctr 3:+1=1; ctr 3:kw:flying=1; pt 3=3/3; has_kw 3=flying",
+        ),
+        (
+            "CR 603.2c: one or more Heroes at once make one Wall, and only your own placing counts",
+            &[
+                record!(witness_only "e9d20b6d-fa4f-473b-9866-230fd92a1319"),
+                record!(witness_only "b0ed9fbe-324d-467a-a326-c6f85a4c688a"),
+                record!("f334087a-deda-4e9e-ab58-68f7e226d7ce"),
+                record!("0bf4c01d-3cb0-47be-b84a-6a399bc2d3fc"),
+                record!("650bf82e-7f83-470c-bf4a-34281bfe9341"),
+            ],
+            "any; 0B Invisible Woman, Sue Storm; 0B Ant-Man, Colony Commander; 0B Ant-Man, Elusive Avenger; 0H Titania's Boon; 1H Battlegrowth; 0B Forest*4; 1B Forest; libs Forest*9",
+            "pass; play 4 t=2 pay=9; settle; chk ctr 2:+1=1; chk tok 0=0; play 3 pay=5..=8 prio; choice; order 0,1; choice; restore; opt y; settle; recover",
+            "ctr 1:+1=1; ctr 2:+1=2; tok 0:Wall Token=1; tok 0:Insect Token=1",
+        ),
+        (
+            "CR 120.3c, 603.2c: damage removes that many loyalty counters",
+            &[
+                record!(witness_only "2867d539-6a63-4fae-aae2-a7fdd4dd9f28"),
+                record!("4457ed35-7c10-48c8-9776-456485fdf070"),
+            ],
+            "any; 0B Chandra, Fire Artisan; 1H Lightning Bolt; 1B Mountain; libs Forest*9",
+            "pass; play 1 t=0 pay=2 prio; choice; restore; t p2; settle; recover",
+            "ctr 0:loyalty=1; life 2=37",
+        ),
+    ]);
+}

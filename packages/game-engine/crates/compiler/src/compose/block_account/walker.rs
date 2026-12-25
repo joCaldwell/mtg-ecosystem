@@ -812,6 +812,21 @@ impl<'a> Walker<'a> {
             && let Some(changed) = self.changed_one("/effect/what")
         {
             self.refer(path.to_owned(), changed);
+        } else if printed_ref == Some("those-counters") {
+            // CR 122.8, 603.10a: the ones the event's object had, as "if it
+            // had counters on it" says.
+            let it = Anaphor {
+                path,
+                it: true,
+                one: true,
+                cls: None,
+                types: &[],
+                described: false,
+            };
+            match self.antecedent(&it)? {
+                holder @ ResolvedRef::EventObject(_) => self.refer(path.to_owned(), holder),
+                _ => return Err(no("ref:those-counters")),
+            }
         } else if let Some(printed) = printed_ref {
             return Err(Decline(format!("ref:{printed}")));
         } else if let Some(printed) = tree.word(index, "player") {

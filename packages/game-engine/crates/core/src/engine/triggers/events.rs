@@ -977,8 +977,15 @@ impl TriggerEventWitness {
             Self::CounterChanged {
                 ordinal: Some(_), ..
             } => Some(1.into()),
-            Self::CounterChanged { change, .. } if change.current > change.previous => {
-                Some(change.delta())
+            Self::CounterChanged { change, .. } => {
+                let (more, less) = if change.current > change.previous {
+                    (&change.current, &change.previous)
+                } else {
+                    (&change.previous, &change.current)
+                };
+                let mut count = more.clone();
+                count.subtract(less);
+                Some(count)
             }
             Self::PermanentDamaged { amount, .. }
             | Self::DamagePrevented { amount, .. }
