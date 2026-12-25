@@ -250,7 +250,7 @@ fn name_whole(binder: &mut Node, taken: &BTreeSet<kir::Past>) -> Result<(), Fail
 
 /// Fold every inspection of the block's instructions (`instructions[base..]`)
 /// around its readers.
-pub(super) fn fold(instructions: &mut Vec<Instruction>, base: usize) -> Result<(), Failure> {
+pub(crate) fn fold(instructions: &mut Vec<Instruction>, base: usize) -> Result<(), Failure> {
     let mut at = base;
     while at < instructions.len() {
         let Instruction::Kernel { node, source_block } = &instructions[at];
