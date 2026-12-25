@@ -24,7 +24,11 @@ impl Site<'_> {
             let Ok([original, replacement]) = <[Node; 2]>::try_from(nodes) else {
                 return reject("self_replacement_instructions");
             };
-            let action = |node: &Node| matches!(node.unnamed(), Node::Do(_)) || node.searches();
+            let action = |node: &Node| {
+                matches!(node.unnamed(), Node::Do(_))
+                    || node.searches()
+                    || *offered && node.card_pick().is_some()
+            };
             let actions = |node: &Node| match node {
                 Node::Seq(nodes) => nodes.iter().all(action),
                 node => action(node),

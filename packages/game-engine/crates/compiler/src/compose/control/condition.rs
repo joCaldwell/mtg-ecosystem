@@ -296,13 +296,43 @@ impl Site<'_> {
         (who, outcome): (Option<&ast::PlayerRef>, ast::PlayerFilterPrecedingAction),
         siblings: Option<&Siblings<'_>>,
     ) -> Result<Cond, Failure> {
+        // CR 107.1c, 608.2d: "you may discard any number of cards. If you do,
+        // ...": they did when it was at least one.
+        if let Some(took) = siblings.and_then(|siblings| {
+            let last = siblings.nodes.len().checked_sub(1)?;
+            let (kir::Verb::Discard { player, up_to: true, .. }
+            | kir::Verb::Sacrifice { player, up_to: true, .. }) = siblings.nodes[last].verb()?
+            else {
+                return None;
+            };
+            (who.is_none() && player.is_you()).then(|| siblings.past(last))
+        }) {
+            let took = Cond::Compare {
+                left: kir::Amount::Var {
+                    of: Ref::Past {
+                        of: took,
+                        role: kir::StepRole::Amount,
+                        side: None,
+                    },
+                },
+                cmp: kir::Cmp::AtLeast,
+                right: kir::Amount::fixed(1),
+            };
+            return match outcome {
+                ast::PlayerFilterPrecedingAction::Performed => Ok(took),
+                ast::PlayerFilterPrecedingAction::NotPerformed => Ok(Cond::Not {
+                    condition: Box::new(took),
+                }),
+                _ => reject("decision:up_to_unable"),
+            };
+        }
         // CR 118.12: the sibling immediately before the reader, when it
         // records a decision: one player's action or a resolution payment,
         // possibly under its own condition. An intervening instruction cannot
         // supply the dependency, except the reader of
         // the opposite outcome ([`decision_sentence`]).
         let (siblings, index, decided, conditional) = siblings
-            .filter(|_| path == top)
+            .filter(|_| (path.strip_prefix(top)).is_some_and(|at| !at.contains("/condition/")))
             .and_then(|siblings| {
                 let last = siblings.nodes.len().checked_sub(1)?;
                 let index = match kir::decided_step(&siblings.nodes[last]) {
