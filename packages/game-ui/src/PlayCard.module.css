@@ -125,7 +125,7 @@
 /* Attached cards show their names above it: its price stands over them all, one's own at the end of its strip. */
 .slot[data-size='field']:has(> [data-size='tucked']) > .price { inset-block-start: calc(var(--game-tucked, 0) * var(--game-peek, 1.5rem) * -1 - var(--game-price-h) * .58); }
 .slot[data-size='tucked'] > .price { z-index: 1; inset-block-start: .0625rem; inset-inline: auto .125rem; translate: none; }
-.slot[data-size='row'] > .price { inset-block: auto .125rem; inset-inline: auto .25rem; translate: none; }
+.slot[data-size='row'] > .price { --game-mana-size: .875rem; inset-block: auto .125rem; inset-inline: auto .25rem; translate: none; }
 .slot[data-size='banner'] > .price { inset-block-start: .375rem; inset-inline-start: 50%; }
 .slot[data-size='grid'] > .price { inset-inline-start: 50%; }
 /* Too dear (PlayCandidate.dear): dark, its price dimmer, and a click still chooses it. */
@@ -326,6 +326,8 @@
 }
 .slot[data-tapped] > .fights { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 + var(--game-fights-at)); }
 .slot[data-tapped]:has(> .token) > .fights { inset-inline-start: calc(var(--game-token-room) + .125rem); }
+/* Past the "⋯N" chip a full column leaves no room for (PlayCardBadges). */
+.slot[data-tapped]:has(> .badges[data-tall]) > .fights { inset-inline-start: calc(.4375rem + 2.6 * clamp(.625rem, var(--game-w) * .085, .75rem)); }
 [data-overlap] > .slot[data-attacking]:not(:last-child) > .fights { --game-amount-shift: var(--game-attacker-shift, 0px); }
 [data-overlap] > .slot[data-attacking][data-tapped]:not(:last-child) > .fights { --game-amount-shift: var(--game-attacker-wide, 0px); }
 

@@ -1,7 +1,7 @@
 import { TableAppearance } from "../../app/TableAppearance.tsx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { CenterStage, CountPrompt, PLAY_MANA, PlayManaChooser, PlayManaSplit, departStack, effectBoard, effectLine, Gallery, GalleryBar, galleryDisplay, GameSurface, HotkeySheet, placeAll, placementSteps, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableDecisionBar, TableKeep, TableMulligan, TableSetAside, type LibraryPlacement, type LibraryRow, type PlayCard, type PlayTableModel, useClickKeepsNoFocus } from "@multiverse/game-ui";
+import { CenterStage, CountPrompt, PLAY_MANA, PlayManaChooser, PlayManaSplit, departStack, effectBoard, effectLine, Gallery, GalleryBar, galleryDisplay, GameSurface, HotkeySheet, NameCards, nameRule, placeAll, placementSteps, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableDecisionBar, TableKeep, TableMulligan, TableSetAside, type LibraryPlacement, type LibraryRow, type PlayCard, type PlayTableModel, useClickKeepsNoFocus } from "@multiverse/game-ui";
 import type { DeckState, PlaytestAction, PlaytestView, Zone } from "../../api/client.ts";
 import { listRevision } from "../../api/guest-client.ts";
 import { useTokenPrintings } from "../../api/useTokenPrintings.ts";
@@ -18,10 +18,11 @@ import { livePick, type Destination, type PlaytestPick } from "./playPicks.ts";
 import {
   PLAYER_SEAT, activeSide, buildModel, cardMaker, openingOf, opponentsOf, ownedIds, playsDeck, publicNames, seatId, seatName, seatOf, type ModelOptions,
 } from "./playModel.ts";
+import { namedIn, nameSearch } from "./cardNames.ts";
 import { PlaytestBar, RuleMenu, type TableDrawer, type TableSettings } from "./PlaytestBar.tsx";
 import { logCard, PlaytestLog } from "./PlaytestLog.tsx";
 import { PlaytestNotes } from "./PlaytestNotes.tsx";
-import { PlaytestRules } from "./PlaytestRules.tsx";
+import { PlaytestRules, type NameAsked } from "./PlaytestRules.tsx";
 import { ProliferateDialog } from "./ProliferateDialog.tsx";
 import { RollTray, type TableRoll } from "./RollTray.tsx";
 import { SeatDeckDialog } from "./SeatDeckDialog.tsx";
@@ -289,11 +290,22 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const [display, setDisplay] = useLocalStorage("game.gallery", (raw) => {
     try { return galleryDisplay(JSON.parse(raw ?? "null")); } catch { return galleryDisplay(null); }
   }, (x) => JSON.stringify(x));
+  // A card's name asked for by the rules panel, while that is open.
+  const [nameAsked, setNameAsked] = useState<(NameAsked & { open: boolean; name: string | null }) | null>(null);
+  const naming = drawer === "rules" ? nameAsked : null;
+  const askName = (asked: NameAsked) => { setScry(null); setBrowse(null); setNameAsked({ ...asked, open: true, name: null }); };
+  const nameFilter = naming?.filter, findNames = useMemo(() => nameFilter && nameSearch(nameFilter), [nameFilter]);
+  const quickNames = useMemo(() => {
+    const cards = nameFilter ? namedIn([...f.zones.battlefield, ...f.zones.stack, ...ownedIds(v, "hand", 0), ...f.zones.graveyard, ...f.zones.exile]
+      .filter((id) => !f.objects[id]!.face_down && !f.objects[id]!.token).map(card), nameFilter) : [];
+    return { cards, captions: new Map(cards.map(({ id }) => [id, f.objects[id]!.controller ? seatName(v, f.objects[id]!.controller) : "You"])) };
+  }, [nameFilter, card, f, v]); // eslint-disable-line react-hooks/exhaustive-deps
   /** The top bar stays live over the stage, but what it opens on the table
    * would sit inert under it: the stage steps aside, its draft kept. */
   const viewTable = () => {
     setScry((look) => look && { ...look, hidden: true });
     setBrowse((pile) => pile && { ...pile, open: false });
+    setNameAsked((asked) => asked && { ...asked, open: false });
   };
   /** Opens the library panel on a verb (Shift+D, Shift+M, S). */
   const askCount = (kind: LibraryVerb) => {
@@ -403,7 +415,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     acted.current = false;
     if (ours && selectedIds.some((id) => left.includes(id))) setSelection(selectedIds.filter((id) => !left.includes(id)));
   }, [v]); // eslint-disable-line react-hooks/exhaustive-deps
-  const closeDrawer = () => { setDrawer(null); setLit(null); };
+  const closeDrawer = () => { setDrawer(null); setLit(null); setNameAsked(null); };
   /** Shows what a row of the rules panel is about: a seat's side, or the card
    * chosen on the board or hand it is on, or in its pile's Gallery. */
   const showFix = (at: { card: string } | { seat: number }) => {
@@ -602,6 +614,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           : <TableAction tone="go" disabled={busy} onClick={() => scryDone(placement)}>{scrying.verb === "look" || scrying.verb === "put" ? "Done" : "Confirm"}</TableAction>}
       </>} />;
   })();
+  const nameToggle = () => naming && setNameAsked({ ...naming, open: !naming.open });
+  const nameIt = () => { if (naming?.name) { setNameAsked(null); naming.give(naming.name); } };
   return (
     <TableAppearance deckId={s.deck_id} own={side === 0}><GameSurface ref={surface} className={styles.page} data-toast-rail="">
       <PlaytestBar view={v} stackSlot={setStackRoom} commanders={deck.cards.filter((x) => x.role === "commander" && !x.maybe)} deckRevision={s.deck_id < 0 ? listRevision(deck) : deck.deck.revision}
@@ -631,13 +645,20 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           onSelectionChange={setSelection}
           onHoverChange={(id) => { hovered.current = id; }}
           alternate={alternate}
-          prompt={scrying || viewer ? null : prompt}
+          prompt={scrying || viewer || naming ? null : prompt}
           stage={scrying && staging ? { open: !scrying.hidden, onToggle: !scrying.hidden && scryUndo || scryToggle, bar: scryBar,
             content: <CenterStage key={`${scrying.verb} ${scrying.looked.join(" ")}`} title={staging.title(scrying.looked.length)} card={card} rows={staging.rows}
               placement={scrying.placement} busy={busy} onChange={scryPlace} /> }
             : browse && viewer ? { open: browse.open, onToggle: () => setBrowse(null), origin: viewer, bar: galleryBar,
               content: <Gallery key={`${side} ${viewer}`} title={galleryTitle} cards={galleryCards} zone={viewZone!} ordered={viewZone === "library" && cut < 0} search={viewZone === "library"}
-                display={display} onDisplay={setDisplay} onView={() => setBrowse({ ...browse, open: false })} /> } : null}
+                display={display} onDisplay={setDisplay} onView={() => setBrowse({ ...browse, open: false })} /> }
+            : naming ? { open: naming.open, onToggle: nameToggle,
+              bar: <TableDecisionBar label="Name a card" layoutKey="name" name={naming.of} busy={busy} progress={null} prompt="Which card was named?"
+                options={<TableAction tone="quiet" onClick={nameToggle}>{naming.open ? "View table" : "Show names"}</TableAction>}
+                commits={<><TableAction tone="quiet" onClick={() => setNameAsked(null)}>Cancel</TableAction>
+                  <TableAction tone="go" keys={["Enter"]} disabled={busy || !naming.name} onClick={nameIt}>Name card</TableAction></>} />,
+              content: <NameCards key={naming.of} rule={`Any ${nameRule(naming.filter)}, in this playtest or not`} only={`${naming.of} can only name a ${nameRule(naming.filter)}.`} quick={quickNames.cards} captions={quickNames.captions}
+                search={findNames!} picked={naming.name} onPick={(name) => setNameAsked({ ...naming, name })} onConfirm={nameIt} display={display} onDisplay={setDisplay} /> } : null}
           onTableMenu={(x, y) => gameMenuAt.current?.(x, y)}
           focus={boardShown ? focus : null}
           onFocusChange={(id) => setFocus(id === PLAYER_SEAT ? null : id)}
@@ -686,7 +707,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
                 // A player attachment's line ends by detaching its card.
                 onRemove={(effect) => act(effect.id === `attached:${effect.source.id}` ? { type: "attach", id: effect.source.id!, host: null }
                   : { type: "effect-remove", ids: [effect.id] })} />
-              : drawer === "rules" ? <PlaytestRules key={game} view={v} rules={c.ui.rules} onRules={(rules) => c.editUi({ rules })} busy={busy} act={act} printings={printings} onMarks={setFixes} onShow={showFix} onClose={closeDrawer} />
+              : drawer === "rules" ? <PlaytestRules key={game} view={v} rules={c.ui.rules} onRules={(rules) => c.editUi({ rules })} busy={busy} act={act} printings={printings} onMarks={setFixes} onShow={showFix} onName={askName} onClose={closeDrawer} />
               : <PlaytestNotes controller={c} deck={deck} objectId={pinned} onDeckReload={onDeckReload} />,
           }}
         />

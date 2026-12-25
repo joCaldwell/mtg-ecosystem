@@ -76,7 +76,7 @@ export function buildStack({ view, cursor, byHandle, printed, images, tones, nam
   // CR 700.2c: core's pairing of each chosen mode with its targets, as positions in `targetsOf`.
   const modesOf = (entry: View['stack'][number], text: string | null | undefined): PlayStackInfo['modes'] => {
     const modes = (entry.mode_targets ?? []).flatMap((targets, mode) => targets.length
-      ? [{ text: modeLine(entry.chosen_mode_labels?.[mode] ?? ''), targets }] : []);
+      ? [{ text: modeLine(entry.chosen_mode_labels?.[mode] ?? '', entry.mode_chooser == null ? null : name(entry.mode_chooser)), targets }] : []);
     return modes.length ? modes : entry.chosen_mode_labels?.length ? undefined : sentenceTargets(text, entry.targets.length);
   };
   const stackInfo = (entry: View['stack'][number]): Omit<PlayStackInfo, 'lines' | 'run'> => {
@@ -131,7 +131,8 @@ export function sentenceTargets(text: string | null | undefined, targets: number
 }
 
 /** A chosen mode, as the log words it. */
-const modeLine = (label: string) => `Mode: ${label.replace(/\.$/, '')}`;
+/** "Mode: …", or who chose it where that was an opponent (CR 700.2e). */
+const modeLine = (label: string, chooser: string | null) => `${chooser ? `${chooser} chose the mode` : 'Mode'}: ${label.replace(/\.$/, '')}`;
 
 function triggerLabel(entry: View['stack'][number], emblems: View['emblems'], printed: Printings): string | null {
   const ability = entry.triggered?.ability;
@@ -301,12 +302,13 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   // Who an ability's Curse enchants, unless its event already names that player.
   const sourceHandle = entry.ability?.source.current ?? entry.triggered?.source?.current;
   const enchanted = sourceHandle ? byHandle.get(sourceHandle)?.attached_player : undefined;
+  const chooser = entry.mode_chooser == null ? null : name(entry.mode_chooser);
   // Modes, X and costs, as the stack section shows them.
   const lines = [
     // A copy cast from exile (prepare, CR 723.3a) is no `copy` entry, but its object names the copied card.
     entry.copy || object?.copied_oracle_id ? 'Copy' : null,
     // One line per chosen mode, but those with targets, which `info.modes` names.
-    ...(entry.chosen_mode_labels ?? []).filter((_, mode) => !entry.mode_targets?.[mode]?.length).map(modeLine),
+    ...(entry.chosen_mode_labels ?? []).filter((_, mode) => !entry.mode_targets?.[mode]?.length).map((label) => modeLine(label, chooser)),
     xLine,
     ...did,
     // Only a paid object binds here, a copy's being the original's (CR 707.10);

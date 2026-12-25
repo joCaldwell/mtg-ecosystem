@@ -1063,6 +1063,11 @@ test("a remembered choice is picked from the engine's own answers, one card at a
   assert.deepEqual([sent(), settled(view, choices).map((x) => x.id), sent(settled(view, choices)[0]!.undo(choices))], [[[colors[1]], []], ["a"], [[], []]]);
   assert.deepEqual(sent(row([colors, types], choices).fixes[0]!.choose!(choices)), [[colors[1], types[0]], []], "a card with two choices asks the second after the first");
   assert.deepEqual(sent(color.fixes.find((x) => x.label === none)!.choose!(choices)), [none, []]);
+  // A card's name and a number are the player's to give, then sent as the engine takes them.
+  const given = (ask: object) => fixRow(view, NO_CHOICES, { at, code: { remembers_choice: { asks: [ask] } } } as never);
+  const name = given({ ask: "card_name", filter: { without: ["land"] } }), number = given({ ask: "number", minimum: 0 });
+  assert.deepEqual([name.fixes.map((x) => x.label), sent(name.name!.choose("Sol Ring").choose!(NO_CHOICES)), sent(number.number!.choose("3").choose!(NO_CHOICES))],
+    [[none, leave], [[{ chosen: "card_name", name: "Sol Ring" }], []], [[{ chosen: "number", number: "3" }], []]]);
   for (const change of [{ face: 1 }, { face_down: true }]) {
     const was = structuredClone(view.session.frame.objects.a!);
     Object.assign(view.session.frame.objects.a!, change);

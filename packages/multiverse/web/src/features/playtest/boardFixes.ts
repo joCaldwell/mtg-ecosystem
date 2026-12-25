@@ -3,6 +3,7 @@ import { MANA_NAMES } from "@multiverse/game-ui/badges";
 import type { BoardRefusal, PlaytestAction, PlaytestView, TableObject, Zone } from "../../api/client.ts";
 import { dealtCards, effectAsked, engineCounter, exiledBy, hasType, leftOut, liveSeats, looseEffect, permanentOf, pileCards, rememberedBy, saidNoEffect, seatMode, shownBy, type BoardChoices, type Chosen, type FaceDownKind, type Remembered } from "./boardStart.ts";
 import { faceOf } from "../../domain/table.ts";
+import type { NameFilter } from "./cardNames.ts";
 import { resolvesInto } from "./playPicks.ts";
 import { commanderIn, counterLabel, playedName, playerState, publicNames, seatName } from "./playModel.ts";
 
@@ -31,6 +32,9 @@ interface Answer {
   question?: true;
   /** Cards to tick, any number of them, beside the fixes. */
   pick?: { cards: { id: string; name: string }[]; choose: (ids: string[]) => Fix };
+  /** Any card's name that fits, or a number in this range, beside the fixes. */
+  name?: { filter: NameFilter; choose: (name: string) => Fix };
+  number?: { minimum: string; maximum: string | null; choose: (number: string) => Fix };
 }
 /** Whose card it is, if not yours. */
 export interface Owner { seat: number; name: string }
@@ -141,8 +145,8 @@ const askFaceDown = (s: Subject, reason: string): Answer => s.obj?.token ? {
 const turnedDown = (id: string): Fix[] => FACE_DOWN_KINDS.map(({ kind, label }) => ({ label, act: { type: "face-down", ids: [id], face_down: true, kind } }));
 /** The engine's question about a remembered choice. A new kind of answer fails
  * the typecheck in these two. */
-function asked(answer: Chosen): { reason: string; ask: string } {
-  switch (answer.chosen) {
+function asked(kind: Chosen["chosen"]): { reason: string; ask: string } {
+  switch (kind) {
     case "color": return { reason: "Which color was chosen?", ask: "Choose a color" };
     case "creature_type": return { reason: "Which creature type was chosen?", ask: "Choose a type" };
     case "card_type": return { reason: "Which card type was chosen?", ask: "Choose a type" };
@@ -298,10 +302,12 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
     const shown = shownBy(view.session.frame, id), kept = rememberedBy(view.session.frame, choices, id);
     // Answers that settled nothing are asked for again from the first.
     const given = kept && kept !== "nothing" && kept.length < asks.length ? kept : [];
-    const next = asks[given.length], answers = (next?.ask === "listed" ? next.answers : []) as Chosen[], question = answers[0] ? asked(answers[0]) : { reason: "It depends on a choice made as it entered.", ask: "Choose a fix" };
+    const next = asks[given.length], answers = (next?.ask === "listed" ? next.answers : []) as Chosen[], kind = next?.ask === "listed" ? answers[0]?.chosen : next?.ask, question = kind ? asked(kind) : { reason: "It depends on a choice made as it entered.", ask: "Choose a fix" };
     const fix = (label: string, answer: Remembered): Fix => ({ label, choose: (c) => ({ ...c, remembered: { ...c.remembered, [id]: { answer, shown } } }) });
+    const typed = next?.ask === "card_name" ? { name: { filter: next.filter, choose: (name: string) => fix(name, [...given, { chosen: "card_name", name }]) } }
+      : next?.ask === "number" ? { number: { minimum: String(next.minimum), maximum: next.maximum == null ? null : String(next.maximum), choose: (number: string) => fix(number, [...given, { chosen: "number", number }]) } } : {};
     // `nothing_chosen` settles every such row, whatever the engine can list.
-    return { ...question, question: true, fixes: [...answers.map((answer) => fix(answerWords(answer).label, [...given, answer])), fix("Nothing was chosen", "nothing"), leaveOut(id)] };
+    return { ...question, ...typed, question: true, fixes: [...answers.map((answer) => fix(answerWords(answer).label, [...given, answer])), fix("Nothing was chosen", "nothing"), leaveOut(id)] };
   },
   copy_not_loaded: (s) => asCopy(s) ?? remove(s, "The game can't start with it as a copy."),
   cannot_merge: (s) => apart(s.id!, "The game can't merge these cards."),

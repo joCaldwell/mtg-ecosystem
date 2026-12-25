@@ -155,7 +155,7 @@ export function PaymentStrip({ name, prompt, cancelLabel, label, clearable, pay,
   label: string;
   pay: (() => void) | null; auto: (() => void) | null; undo: (() => void) | null;
   cancel: () => void; busy: boolean; alert: string | null;
-  /** The spell's alternative way to pay, such as Convoke: its own slot for the whole payment. */
+  /** The spell's alternative way to pay, such as Waterbend: its own slot for the whole payment. */
   alternative: string | null;
   /** Sends the staged sources first: Continue, or the alternative. */
   proceed: { label: string; onSelect: () => void; disabled?: boolean } | null;
