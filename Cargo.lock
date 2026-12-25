@@ -767,6 +767,7 @@ dependencies = [
 name = "mtg-oracle-ast"
 version = "0.1.0"
 dependencies = [
+ "mtg-de",
  "serde",
  "serde_core",
  "serde_json",
