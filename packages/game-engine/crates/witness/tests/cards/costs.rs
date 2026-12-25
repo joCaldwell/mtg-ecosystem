@@ -30,6 +30,7 @@ mod graveyard_and_target_costs;
 mod keyword_actions;
 mod modal_and_text_costs;
 mod monocolored_hybrid;
+mod offers;
 mod printed_alternatives;
 mod resolving_prices;
 mod spell_additions;

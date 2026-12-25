@@ -18,9 +18,8 @@ impl RulesTxn {
         &mut self,
         task: Task,
         choices: Vec<(PlayerId, Quantity)>,
-        up_to: bool,
     ) -> Result<(), String> {
-        perform_optional_draws(self, task, choices, up_to)
+        perform_optional_draws(self, task, choices)
     }
 
     #[inline]
@@ -125,12 +124,11 @@ fn optional_draw_count(txn: &RulesTxn, task: &Task) -> Result<Quantity, String> 
 }
 
 /// CR 121.2c: the players who chose to draw, in APNAP order; one who chose
-/// 0 drops out. An "up to N" draw keeps each player's own count.
+/// 0 drops out. Each keeps their own count.
 fn perform_optional_draws(
     txn: &mut RulesTxn,
     task: Task,
     choices: Vec<(PlayerId, Quantity)>,
-    up_to: bool,
 ) -> Result<(), String> {
     let Node::Do(Verb::Draw { amount, .. }) = txn.node_at(&task)?.0 else {
         return Err("optional draw group has no draw body".into());
@@ -149,7 +147,7 @@ fn perform_optional_draws(
         task,
         players,
         amount,
-        if up_to { chosen } else { Vec::new() },
+        chosen,
         StepResult {
             amount: Some(Quantity::zero()),
             ..StepResult::default()

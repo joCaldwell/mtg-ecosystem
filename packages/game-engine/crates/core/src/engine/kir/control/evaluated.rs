@@ -85,13 +85,8 @@ pub(super) fn record_number(
 }
 
 /// CR 118.12: what `paid` did: its events, what it gave up as last known
-/// (CR 608.2h), and the price's number. Payments `again` join the earlier.
-pub(super) fn record_payment(
-    txn: &mut RulesTxn,
-    task: &Task,
-    paid: Paid,
-    again: bool,
-) -> Result<(), String> {
+/// (CR 608.2h), who paid, and the price's number.
+pub(super) fn record_payment(txn: &mut RulesTxn, task: &Task, paid: Paid) -> Result<(), String> {
     let batch = paid.batch.as_ref();
     let mut result = StepResult {
         amount: Some(Quantity::zero()),
@@ -100,15 +95,19 @@ pub(super) fn record_payment(
     for receipt in batch.into_iter().flat_map(|batch| &batch.occurrences) {
         result.events.push(receipt.id.clone());
         for movement in &receipt.actual.movements {
-            result.record_move(paid.payer, movement, None, departed_facts(movement, batch));
+            let owner = txn.state.rules.cards.get(&movement.previous.card);
+            let payer = match paid.payers[..] {
+                [payer] => payer,
+                _ => owner.ok_or("a paid object without its card")?.owner,
+            };
+            let last_known = departed_facts(movement, batch);
+            let payer = last_known.as_ref().map_or(payer, |facts| facts.controller);
+            result.record_move(payer, movement, None, last_known);
         }
     }
-    result.players.clear();
+    result.players = if paid.each { paid.payers } else { vec![] };
     result.amount = paid.number;
-    match again {
-        true => txn.add_result(task, &result),
-        false => txn.record_result(task, result),
-    }
+    txn.record_result(task, result)
 }
 
 /// CR 608.2c: adds what one payer paid to the number of `task`'s loop.

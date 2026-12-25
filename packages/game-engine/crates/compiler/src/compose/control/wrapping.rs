@@ -166,24 +166,20 @@ impl Site<'_> {
                     };
                     return Ok(Node::Seq(Node::paying(id, pay, paid, *node).into()));
                 }
-                // CR 101.4, 118.12a: "each opponent loses 3 life unless that
-                // player pays": each decides for themselves.
+                // CR 101.4, 118.12a, 608.2f: "each opponent loses 3 life
+                // unless that player pays": each decides, all who pay do, then
+                // it happens to the others at once.
                 if let Some(group) = self.group_asked(path)? {
                     let price = self.condition_payment(condition, x)?;
-                    let member = self.vars.bind();
-                    let payer = PlayerExpr::Is {
-                        who: Ref::BoundVar { id: member.id() },
-                    };
+                    let member = self.vars.bind().id();
+                    let pay = kir::Pay::may(group.clone(), price);
                     let mut node = *node;
-                    if !group_may::act(&mut node, &group, &payer) {
+                    if !group_may::act(&mut node, &group, &pay.payers(id, member, paid)) {
                         return reject("group_payment_member_read");
                     }
-                    let pay = kir::Pay::may(payer, price);
-                    return Ok(Node::ForEach {
-                        var: member.id(),
-                        over: kir::Domain::players(group),
-                        body: Box::new(Node::Seq(Node::paying(id, pay, paid, node).into())),
-                    });
+                    return Ok(Node::Seq(
+                        Node::paying_each(id, member, pay, paid, node).into(),
+                    ));
                 }
                 let payer = self.payer(path)?;
                 if *unless && let Some(action) = self.condition_action(condition, &payer) {

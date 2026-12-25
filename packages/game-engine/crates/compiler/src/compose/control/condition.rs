@@ -300,8 +300,16 @@ impl Site<'_> {
         // ...": they did when it was at least one.
         if let Some(took) = siblings.and_then(|siblings| {
             let last = siblings.nodes.len().checked_sub(1)?;
-            let (kir::Verb::Discard { player, up_to: true, .. }
-            | kir::Verb::Sacrifice { player, up_to: true, .. }) = siblings.nodes[last].verb()?
+            let (kir::Verb::Discard {
+                player,
+                up_to: true,
+                ..
+            }
+            | kir::Verb::Sacrifice {
+                player,
+                up_to: true,
+                ..
+            }) = siblings.nodes[last].verb()?
             else {
                 return None;
             };

@@ -12,9 +12,8 @@
 //!   chosen opponent's choice among options that remain. A target's
 //!   controller may choose to search and shuffle their own library: that
 //!   library leaves with them (CR 800.4a), so no reassigned choice acts.
-//!   Its body is made of verbs whose feasibility the continuation decides
-//!   before offering the choice ([`kir::optional_feasible`]; CR 701.26a:
-//!   tapping a tapped permanent is impossible). Hidden hand and graveyard selection expresses the choice
+//!   The continuation asks it only when some part of the body could be done
+//!   (CR 701.26a: tapping a tapped permanent is impossible). Hidden hand and graveyard selection expresses the choice
 //!   in the selection's own bounds, as do private looks and public reveals.
 //! * CR 118.12a: a typed "unless [player] pays" sentence is
 //!   a kept [`Node::Pay`] and the refusal's [`Node::If`].

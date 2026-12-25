@@ -135,21 +135,14 @@ fn optional_draws_request(
         previous: choices.to_vec(),
     };
     // CR 107.1c: "up to N" names any count from 0 to N.
-    if matches!(txn.node_at(task)?.0, Node::Optional { up_to: true, .. }) {
-        return Ok(Some(txn.decision(
-            player,
-            reason,
-            vec![],
-            Shape::Number {
-                min: Quantity::zero(),
-                max: Some(txn.optional_draw_count(task)?),
-            },
-        )));
-    }
-    Ok(Some(txn.pick_flags(
+    Ok(Some(txn.decision(
         player,
         reason,
-        &[Flag::Accept, Flag::Decline],
+        vec![],
+        Shape::Number {
+            min: Quantity::zero(),
+            max: Some(txn.optional_draw_count(task)?),
+        },
     )))
 }
 

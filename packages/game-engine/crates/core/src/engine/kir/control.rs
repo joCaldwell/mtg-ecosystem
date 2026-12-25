@@ -320,9 +320,8 @@ enum AskKind {
     Optional {
         chooser: PlayerId,
     },
-    /// CR 101.4, 121.2c: finish every optional draw choice, as the count
-    /// each player chose, before performing any player's draws in APNAP
-    /// order. A single "up to N" chooser asks here too (CR 107.1c).
+    /// CR 101.4, 107.1c, 121.2c: "may draw up to N": every count is chosen
+    /// before any player draws, in APNAP order.
     OptionalDraws {
         remaining: Vec<PlayerId>,
         choices: Vec<(PlayerId, Quantity)>,

@@ -140,11 +140,12 @@ pub(in crate::engine::kir::control::evaluated) fn validate_step_result(
     // CR 118.12: a payment's events, and its number if the price has one.
     if let Node::Pay(pay) = node {
         let known = |id: &OccurrenceId| batches.contains(&id.batch);
+        let mut seats = txn.apnap_seats();
         if !result
             .events
             .iter()
             .all(|id| known(id) && events.insert(id.clone()))
-            || !result.players.is_empty()
+            || !(result.players.iter()).all(|p| pay.each_decides() && seats.any(|seat| seat == *p))
             || result.amount.is_some() != pay.has_number()
             || result.objects.len() > result.events.len()
         {

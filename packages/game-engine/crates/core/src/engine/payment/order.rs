@@ -381,6 +381,41 @@ impl BoundPayment {
         Ok(bound)
     }
 
+    /// CR 101.4, 608.2f: several players' payments, each in its order, whose
+    /// first costs are paid at once, then their second ones.
+    pub(in crate::engine) fn settle_together(
+        txn: &mut RulesTxn,
+        payments: &[(Self, &[u8])],
+    ) -> Result<Option<CommittedBatch>, String> {
+        let mut children: Vec<_> = (payments.iter().flat_map(|(payment, _)| &payment.fixed))
+            .map(|proposed| EventGroup::Occurrence {
+                proposed: proposed.clone(),
+            })
+            .collect();
+        let most = payments.iter().map(|(_, order)| order.len()).max();
+        for position in 0..most.unwrap_or(0) {
+            let mut occurrences = vec![];
+            for (payment, order) in payments {
+                let Some(&index) = order.get(position) else {
+                    continue;
+                };
+                match payment.terms[index as usize].group(txn)? {
+                    EventGroup::Occurrence { proposed } => occurrences.push(proposed),
+                    EventGroup::Simultaneous { occurrences: more } => occurrences.extend(more),
+                    EventGroup::Ordered { .. } => return Err("a cost of several steps".into()),
+                }
+            }
+            if !occurrences.is_empty() {
+                children.push(EventGroup::Simultaneous { occurrences });
+            }
+        }
+        let (Some((first, _)), false) = (payments.first(), children.is_empty()) else {
+            return Ok(None);
+        };
+        let proof = vec![None; children.len()];
+        (txn.commit_ordered_payment_batch(first.cause.clone(), children, &proof)).map(Some)
+    }
+
     pub(in crate::engine) fn settle(
         &self,
         txn: &mut RulesTxn,

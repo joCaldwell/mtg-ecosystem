@@ -67,9 +67,18 @@ pub struct Paying {
     /// CR 101.4: who is asked after this payer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     left: Vec<PlayerId>,
-    /// Whether someone asked before this payer paid.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    paid: bool,
+    /// CR 101.4, 608.2f: those asked before who will pay, each with all they
+    /// chose. Everyone who does pays at once.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    agreed: Vec<Agreed>,
+}
+
+/// One who will pay once everyone was asked, and the order of the terms.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Agreed {
+    payment: Paying,
+    order: Vec<u8>,
 }
 
 /// CR 118.12: the price the step `node` asks for.
@@ -81,7 +90,7 @@ fn priced(node: &Node) -> Result<&Pay, String> {
 }
 
 impl Paying {
-    fn new(for_: PayFor, payer: PlayerId, left: Vec<PlayerId>, paid: bool) -> Self {
+    fn new(for_: PayFor, payer: PlayerId, left: Vec<PlayerId>, agreed: Vec<Agreed>) -> Self {
         Self {
             for_,
             payer,
@@ -96,7 +105,7 @@ impl Paying {
             picked: vec![],
             draw: None,
             left,
-            paid,
+            agreed,
         }
     }
 
@@ -111,6 +120,19 @@ impl Paying {
 
     pub(in crate::engine) fn cost(&self) -> &LockedCost {
         &self.cost
+    }
+
+    /// CR 101.4: the permanents those asked before pay with, which everyone
+    /// asked after them knows. A card in a hand stays hidden (CR 402.3).
+    pub(in crate::engine) fn public_picks(&self, txn: &RulesTxn) -> Vec<(PlayerId, ObjectId)> {
+        let of = |payer: &Agreed| {
+            let picked = payer.payment.picked.concat().into_iter();
+            let player = payer.payment.payer;
+            picked.map(move |object| (player, object))
+        };
+        (self.agreed.iter().flat_map(of))
+            .filter(|(_, object)| txn.is_battlefield_object(*object))
+            .collect()
     }
 
     pub(in crate::engine) fn producing(&self, player: PlayerId) -> bool {
@@ -301,7 +323,7 @@ pub(in crate::engine) fn begin(
         task: Box::new(task),
     });
     let for_ = PayFor::Step { stack, resume };
-    next_payer(txn, for_, payers, false, StepDecision::Unable)
+    next_payer(txn, for_, payers, vec![], StepDecision::Unable)
 }
 
 /// CR 116.2, 508.1h, 509.1d: `payer` starts to pay for what they chose to do.
@@ -310,7 +332,7 @@ pub(in crate::engine) fn begin_own(
     for_: PayFor,
     payer: PlayerId,
 ) -> Result<(), String> {
-    let mut payment = Paying::new(for_, payer, vec![], false);
+    let mut payment = Paying::new(for_, payer, vec![], vec![]);
     priced_now(txn, &mut payment)?
         .then_some(())
         .ok_or("a price nobody can pay")?;
@@ -322,13 +344,14 @@ pub(in crate::engine) fn begin_own(
     advance(txn, payment)
 }
 
-/// Asks the first of `left` who can pay. With no one left the step is over:
-/// accepted when someone `paid`, and else what the last one did, `why`.
+/// Asks the first of `left` who can pay. With no one left all who `agreed`
+/// pay, and the step is over: accepted when someone paid, and else what the
+/// last one did, `why`.
 fn next_payer(
     txn: &mut RulesTxn,
     for_: PayFor,
     mut left: Vec<PlayerId>,
-    paid: bool,
+    mut agreed: Vec<Agreed>,
     mut why: StepDecision,
 ) -> Result<(), String> {
     let resume = for_.resume().ok_or("a payment no effect asks for")?;
@@ -340,7 +363,7 @@ fn next_payer(
         if !txn.is_live(payer) {
             continue;
         }
-        let payment = Paying::new(for_.clone(), payer, left.clone(), paid);
+        let payment = Paying::new(for_.clone(), payer, left.clone(), agreed.clone());
         if let Some(payment) = offered(txn, payment)? {
             // Nothing to choose: "sacrifice it. If you do".
             if payment.must(txn)? {
@@ -351,8 +374,36 @@ fn next_payer(
         }
         why = StepDecision::Unable;
     }
-    let decision = if paid { StepDecision::Accepted } else { why };
-    txn.finish_paying(&task, decision)
+    // CR 800.4a: one who left since pays nothing.
+    agreed.retain(|payer| txn.is_live(payer.payment.payer));
+    if agreed.is_empty() {
+        return txn.finish_paying(&task, why);
+    }
+    pay_all(txn, &task, &agreed)?;
+    txn.finish_paying(&task, StepDecision::Accepted)
+}
+
+/// CR 101.4, 608.2f: everyone who chose to pay does, at once, and the step's
+/// entry says who and with what.
+fn pay_all(txn: &mut RulesTxn, task: &Task, agreed: &[Agreed]) -> Result<(), String> {
+    let mut payments = vec![];
+    for Agreed { payment, order } in agreed {
+        payments.push((bound(txn, payment)?, order.as_slice()));
+    }
+    let batch = match payments.as_slice() {
+        [(bound, order)] => bound.settle(txn, order)?,
+        payments => BoundPayment::settle_together(txn, payments)?,
+    };
+    let node = txn.node_at(task)?.0;
+    let number = priced(node)?.has_number();
+    let last = agreed.last().ok_or("nobody pays")?;
+    let paid = kir::Paid {
+        payers: agreed.iter().map(|payer| payer.payment.payer).collect(),
+        each: priced(node)?.each_decides(),
+        batch,
+        number: last.payment.x.clone().filter(|_| number),
+    };
+    txn.record_paid(task, paid)
 }
 
 /// CR 118.3: `payment` as its payer is asked, `None` when they can't pay.
@@ -507,31 +558,39 @@ fn bound(txn: &RulesTxn, payment: &Paying) -> Result<BoundPayment, String> {
     .then(then))
 }
 
-/// Pays all of it at once, then asks whoever is left.
+/// The payer chose all of it: they pay once whoever is left was asked.
 fn settle(txn: &mut RulesTxn, payment: &Paying, order: &[u8]) -> Result<(), String> {
-    let bound = bound(txn, payment)?;
     answered(txn, payment, true)?;
-    let batch = bound.settle(txn, order)?;
-    txn.rules_mut().pending = None;
     let Some(step) = payment.step(txn)? else {
+        bound(txn, payment)?.settle(txn, order)?;
+        txn.rules_mut().pending = None;
         return go_on(txn, payment, true);
     };
-    let (number, first) = (step.has_number(), step.first);
-    let paid = kir::Paid {
-        payer: payment.payer,
-        batch,
-        number: payment.x.clone().filter(|_| number),
-    };
-    txn.record_paid(&payment.task(txn)?.clone(), paid, payment.paid)?;
     // CR 118.12a: "unless any player pays" is over once one does.
-    let left = if first { vec![] } else { payment.left.clone() };
+    let left = if step.first {
+        vec![]
+    } else {
+        payment.left.clone()
+    };
+    let mut agreed = payment.agreed.clone();
+    agreed.push(Agreed {
+        payment: Paying {
+            stage: PayStage::Order,
+            left: vec![],
+            agreed: vec![],
+            ..payment.clone()
+        },
+        order: order.to_vec(),
+    });
     next_payer(
         txn,
         payment.for_.clone(),
         left,
-        true,
+        agreed,
         StepDecision::Accepted,
-    )
+    )?;
+    txn.rules_mut().pending = None;
+    Ok(())
 }
 
 /// CR 402.3: the public part of an answer to an offer.
@@ -552,8 +611,8 @@ fn refuse(txn: &mut RulesTxn, payment: &Paying, why: StepDecision) -> Result<(),
     if payment.step(txn)?.is_none() {
         return go_on(txn, payment, false);
     }
-    let left = payment.left.clone();
-    next_payer(txn, payment.for_.clone(), left, payment.paid, why)
+    let (left, agreed) = (payment.left.clone(), payment.agreed.clone());
+    next_payer(txn, payment.for_.clone(), left, agreed, why)
 }
 
 /// `None` when the offer has lapsed: its payer left, or a departure took the
@@ -916,7 +975,7 @@ pub(in crate::engine) fn revalidate_departure(txn: &mut RulesTxn) -> Result<(), 
 /// Whether the resolving step still asks this payer.
 fn asks(txn: &RulesTxn, payment: &Paying) -> Result<bool, String> {
     let PayFor::Step { stack, .. } = payment.for_ else {
-        return Ok(payment.left.is_empty() && !payment.paid);
+        return Ok(payment.left.is_empty() && payment.agreed.is_empty());
     };
     let root = txn.kernel_root()?;
     txn.validate_resolving(root)?;
@@ -933,6 +992,27 @@ pub(crate) fn validate(txn: &RulesTxn, payment: &Paying) -> Result<(), String> {
     if !asks(txn, payment)? {
         return Err(INVARIANT.into());
     }
+    // CR 101.4: each asked before, once, in turn order.
+    let mut seats = txn.apnap_seats();
+    for Agreed {
+        payment: earlier,
+        order,
+    } in &payment.agreed
+    {
+        let payer = earlier.payer;
+        if !seats.any(|seat| seat == payer)
+            || earlier.stage != PayStage::Order
+            || !earlier.agreed.is_empty()
+            || !earlier.left.is_empty()
+            || !(bound(txn, earlier)?.orders(txn).contains(order) || !txn.is_live(payer))
+        {
+            return Err(INVARIANT.into());
+        }
+        validate(txn, earlier)?;
+    }
+    if !payment.agreed.is_empty() && !seats.any(|seat| seat == payment.payer) {
+        return Err(INVARIANT.into());
+    }
     if payment.stage == PayStage::Which {
         let asked = Paying {
             stage: PayStage::Which,
@@ -940,7 +1020,7 @@ pub(crate) fn validate(txn: &RulesTxn, payment: &Paying) -> Result<(), String> {
                 payment.for_.clone(),
                 payment.payer,
                 payment.left.clone(),
-                payment.paid,
+                payment.agreed.clone(),
             )
         };
         return (*payment == asked)

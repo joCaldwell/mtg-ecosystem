@@ -232,8 +232,8 @@ fn nested_continuous_targets(
     });
     // CR 701.47a: "If it isn't a [subtype], it becomes a [subtype]" (amass's
     // bound Army): a member that already has every added subtype gets no
-    // effect. A "[type] in addition" setter (CR 205.1b) shares this shape but
-    // is never optional (`kir::optional_feasible`).
+    // effect. A "[type] in addition" setter (CR 205.1b) shares this
+    // shape but is never optional.
     let additions: Option<Vec<&String>> = changes
         .iter()
         .map(|change| match change {

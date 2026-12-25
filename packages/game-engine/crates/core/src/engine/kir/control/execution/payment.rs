@@ -7,26 +7,22 @@ use crate::engine::{CommittedBatch, PlayerId, Quantity, RulesTxn, StackKind, pay
 
 /// CR 118.12: a settled payment.
 pub(in crate::engine) struct Paid {
-    pub(in crate::engine) payer: PlayerId,
+    pub(in crate::engine) payers: Vec<PlayerId>,
+    /// Whether a later step asks who paid.
+    pub(in crate::engine) each: bool,
     pub(in crate::engine) batch: Option<CommittedBatch>,
     /// CR 107.3: its X, or how often it was paid.
     pub(in crate::engine) number: Option<Quantity>,
 }
 
 impl RulesTxn {
-    /// CR 118.12: adds what one payer paid to the entry of the step `task`;
-    /// `again` when someone paid before.
-    pub(in crate::engine) fn record_paid(
-        &mut self,
-        task: &Task,
-        paid: Paid,
-        again: bool,
-    ) -> Result<(), String> {
+    /// CR 118.12: what was paid, as the entry of the step `task`.
+    pub(in crate::engine) fn record_paid(&mut self, task: &Task, paid: Paid) -> Result<(), String> {
         let total = match self.node_at(task)?.0.pays_any() {
             true => paid.number.clone(),
             false => None,
         };
-        evaluated::record_payment(self, task, paid, again)?;
+        evaluated::record_payment(self, task, paid)?;
         add_paid(self, task, total)?;
         spend_action(self)
     }

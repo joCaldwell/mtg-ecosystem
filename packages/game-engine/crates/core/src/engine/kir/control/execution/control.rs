@@ -77,7 +77,7 @@ pub(super) fn step_chooser_answer(
     match std::mem::take(&mut task.stage) {
         Stage::Ask(AskKind::Optional { .. }) => {
             if offered {
-                optional_answered(txn, &task, node, player, perform, up_to.then_some(&count))?;
+                optional_answered(txn, &task, node, player, perform, None)?;
             }
             return txn.decide(task, node, offered, perform);
         }
@@ -85,18 +85,13 @@ pub(super) fn step_chooser_answer(
             mut remaining,
             mut choices,
         }) => {
-            // An accepted "may draw N" takes all N.
-            if perform && !up_to {
-                count = txn.optional_draw_count(&task)?;
-            }
             remaining.remove(0);
             if offered {
-                let number = up_to.then_some(&count);
-                optional_answered(txn, &task, node, player, draw_accepted(&count), number)?;
+                optional_answered(txn, &task, node, player, perform, Some(&count))?;
                 choices.push((player, count));
             }
             if remaining.is_empty() {
-                return txn.perform_optional_draws(task.child(0), choices, up_to);
+                return txn.perform_optional_draws(task.child(0), choices);
             }
             task.stage = Stage::Ask(AskKind::OptionalDraws { remaining, choices });
             txn.install_kernel(task);
