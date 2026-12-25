@@ -99,7 +99,8 @@ impl TableKeywordAction {
             | Kir::Search
             | Kir::Proliferate
             | Kir::CommitCrime
-            | Kir::Behold => return None,
+            | Kir::Behold
+            | Kir::Exploit => return None,
         })
     }
 }
@@ -127,6 +128,8 @@ pub enum VisibleDestructionBy {
 pub enum VisibleFaceChange {
     /// CR 708.8: turned face up.
     TurnedFaceUp,
+    /// CR 708.2a: turned face down.
+    TurnedFaceDown,
     /// CR 701.27a: shows its other printed face.
     Transformed,
 }

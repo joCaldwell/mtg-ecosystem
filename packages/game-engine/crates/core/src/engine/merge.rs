@@ -14,9 +14,14 @@ impl Object {
         self.components()[0]
     }
 
-    /// CR 731.2e: the component that is face down, on top or covered.
-    pub(super) fn face_down_component(&self) -> Option<ObjectId> {
-        self.component_face_down().map(|_| self.id)
+    /// CR 731.2e-f: whether `part`, one of its components, is face down:
+    /// its own, on top or covered, or one turned down with the whole.
+    pub(super) fn hides(&self, part: ObjectId) -> bool {
+        if part == self.id {
+            return self.component_face_down().is_some();
+        }
+        let turned = self.copy.as_ref().map(CopiedValues::turned_components);
+        turned.is_some_and(|turned| turned.contains(&part.card))
     }
 
     /// CR 731.2e: how that component is face down.

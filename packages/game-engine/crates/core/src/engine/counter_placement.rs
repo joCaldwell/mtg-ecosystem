@@ -532,6 +532,13 @@ pub(super) fn placer(
         _ => None,
     };
     Ok(match cause {
+        // CR 614.1e, 122.6: as it turns up, its controller puts them on it.
+        BatchCause::Instruction { .. } if matches!(proposed, ProposedEvent::ChangeFace { .. }) => {
+            let ProposedEvent::ChangeFace { object, .. } = proposed else {
+                return Ok(None);
+            };
+            Some(txn.current(*object)?.controller)
+        }
         BatchCause::Instruction { player, .. } => match acting {
             Some(action) => Some(action.participant.controller),
             None => Some(chosen_placer(txn, proposed)?.unwrap_or(*player)),

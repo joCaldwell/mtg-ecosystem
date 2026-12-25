@@ -3,8 +3,8 @@ use super::{Referents, branch_frozen, branch_identity};
 use crate::engine::history_query;
 use crate::engine::triggers::{TriggerEventWitness, cast_zone_holds, holds, identity_holds};
 use crate::engine::{
-    CardKind, EventId, MoveOutcome, ObjectBefore, ObjectId, PlayerId, Quantity, RulesTxn, Zone,
-    tokens,
+    ActionDone, CardKind, EventId, MoveOutcome, ObjectBefore, ObjectId, PlayerId, Quantity,
+    RulesTxn, Zone, tokens,
 };
 use crate::query::{PlayerView, player_in};
 use mtg_contracts::kir::{Atom, EventPattern, Pred};
@@ -205,10 +205,14 @@ pub(super) fn validate_sacrificed(
     pattern: &EventPattern,
     player: PlayerId,
     object: &ObjectBefore,
+    during: Option<&ActionDone>,
     controller_at_match: PlayerId,
 ) -> Result<bool, String> {
     let controller = players.you;
     txn.validate_fact_identity(object)?;
+    if let Some(done) = during {
+        txn.validate_fact_identity(&done.by)?;
+    }
     Ok(controller_at_match == controller
         && object.zone == Zone::Battlefield
         && object.controller == player
@@ -219,8 +223,12 @@ pub(super) fn validate_sacrificed(
             .cards
             .get(&object.object.card)
             .is_some_and(|c| c.owner == object.owner)
-        && matches!(pattern, EventPattern::Sacrifices { player: expected, object: pred }
-            if player_in(expected, Some(player), players)
+        && matches!(pattern, EventPattern::Sacrifices { player: expected, object: pred, during: named }
+            if named.as_ref().is_none_or(|named| during.is_some_and(|done| done.action == named.action
+                && done.by.zone == Zone::Battlefield
+                && holds(&named.by, Some(&branch_frozen(txn, &done.by)), players, done.by.object,
+                    &branch_identity(source, done.by.object))))
+                && player_in(expected, Some(player), players)
                 && holds(pred, Some(&branch_frozen(txn, object)), players, object.object,
                     &branch_identity(source, object.object)))
         && death_controller.is_none())

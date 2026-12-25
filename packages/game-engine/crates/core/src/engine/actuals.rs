@@ -182,7 +182,8 @@ pub enum CounterPlacementRoute {
     Instruction,
     MainPhaseLore,
     Entry,
-    Megamorph,
+    /// CR 614.1e, 702.37b: put as the permanent turned face up.
+    TurnUp,
     Cost,
     Damage,
 }

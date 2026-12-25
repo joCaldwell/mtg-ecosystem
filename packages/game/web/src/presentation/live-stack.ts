@@ -187,7 +187,7 @@ function paidLine(verb: string, names: readonly (string | null)[], unnamed: stri
 const paidVerb: Record<Exclude<PaidAction, { exile: unknown }>, [string, string]> = {
   convoke: ['Convoked by', ''], improvise: ['Improvised with', ''], waterbend: ['Waterbent with', ''], discard: ['Discarded', ''], reveal: ['Revealed', ''],
   return_to_hand: ['Returned', ' to hand'], sacrifice: ['Sacrificed', ''], tap: ['Tapped', ''],
-  untap: ['Untapped', ''], exert: ['Exerted', ''], behold: ['Beheld', ''],
+  untap: ['Untapped', ''], exert: ['Exerted', ''], behold: ['Beheld', ''], unattach: ['Unattached', ''],
 };
 /** What only pays mana: no cost of its own. */
 const PAYS_MANA = ['convoke', 'improvise', 'waterbend'] as const;
@@ -229,6 +229,7 @@ function boundLine(action: CostChoiceAction | null | undefined, names: string): 
       case 'untap': return `Untapped ${names}`;
       case 'exert': return `Exerted ${names}`;
       case 'behold': return `Beheld ${names}`;
+      case 'unattach': return `Unattached ${names}`;
       default: return action satisfies never;
     }
   }

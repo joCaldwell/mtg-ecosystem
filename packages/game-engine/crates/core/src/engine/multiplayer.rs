@@ -522,13 +522,20 @@ fn begin_departure(
         .collect::<Vec<_>>();
     // CR 708.9: a departing player's face-down spells and permanents are
     // revealed to all players as they leave, each named by every viewer's
-    // own handle for it, in that viewer's handle order.
-    let revealed: Vec<ObjectId> = removed
+    // own handle for it, in that viewer's handle order. A merged permanent
+    // reveals each of its face-down cards (CR 731.2e).
+    let revealed: Vec<(ObjectId, Vec<ObjectId>)> = removed
         .iter()
         .copied()
-        .filter(|o| {
-            let covered = |o: &Object| o.face_down_component().is_some();
-            txn.is_face_down(*o) || txn.current(*o).is_ok_and(covered)
+        .filter_map(|o| {
+            let parts: Vec<_> = match txn.current(o) {
+                Ok(row) if !row.merged.is_empty() => (row.components().iter().copied())
+                    .filter(|part| row.hides(*part))
+                    .collect(),
+                _ if txn.is_face_down(o) => vec![o],
+                _ => vec![],
+            };
+            (!parts.is_empty()).then_some((o, parts))
         })
         .collect();
     if !revealed.is_empty() {
@@ -536,13 +543,14 @@ fn begin_departure(
             let viewer = PlayerId(viewer as u8);
             let mut rows = revealed
                 .iter()
-                .map(|o| {
+                .flat_map(|(o, parts)| parts.iter().map(move |part| (o, part)))
+                .map(|(o, part)| {
                     (
                         txn.object_handle_id(viewer, *o).ok().cloned(),
                         RevealedFaceDown {
                             handle: txn.handle_for(viewer, *o).ok(),
                             owner: player,
-                            oracle_id: txn.state.rules.cards[&o.card].oracle_id.clone(),
+                            oracle_id: txn.state.rules.cards[&part.card].oracle_id.clone(),
                         },
                     )
                 })

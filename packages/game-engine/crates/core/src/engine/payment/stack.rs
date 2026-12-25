@@ -130,7 +130,7 @@ fn stack_activation_payment(
     if !txn.can_pay_life(player, &life)?
         || !txn.can_pay_announced(stack, &cost)?
         || txn
-            .check_activation_source_terms(player, source, &terms)
+            .check_activation_source_terms(player, source, super::grantor_of(&ability), &terms)
             .is_err()
     {
         return Ok(None);
