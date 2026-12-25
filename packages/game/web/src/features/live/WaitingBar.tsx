@@ -105,7 +105,7 @@ export function AwayBar({ people, company }: { people: readonly Away[]; company:
   return <TableDecisionBar label="Away" layoutKey={`away:${people.map(({ seat, passable }) => `${seat}${passable}`).join()}`}
     name={people.length === 1 ? <>Lost connection <Elapsed start={people[0]!.start} /> ago</> : <>Lost connection {people.map(({ seat, start }, i) => <Fragment key={seat}>{i > 0 && ', '}<Elapsed start={start} /></Fragment>)} ago</>}
     prompt={`${listNames(names)} ${names.length > 1 ? 'are' : 'is'} away`}
-    note={passable.length ? 'Until they’re back. Choices they have to make, like discards, are still made for them.' : undefined}
+    note={passable.length ? 'This lasts until they’re back. Choices they must make, like discards, are still made for them.' : undefined}
     commits={passable.length ? passable.map(({ seat }) => <PassFor key={seat} seat={seat} company={company} />) : null} stack />;
 }
 
