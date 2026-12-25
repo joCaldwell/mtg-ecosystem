@@ -82,10 +82,16 @@ pub(super) fn proved(block: &ast::AbilityKeywords, line: &SourceLine) -> Result<
     } else {
         text
     };
-    if matches!(keywords.as_slice(), [keyword] if keyword.keyword == "for mirrodin!"
-        && keywords::alone(keyword).is_some())
-    {
-        return Ok(text == "For Mirrodin!");
+    // Names the keyword lexer does not read whole.
+    for (name, printed) in [
+        ("for mirrodin!", "For Mirrodin!"),
+        ("start your engines!", "Start your engines!"),
+    ] {
+        if matches!(keywords.as_slice(), [keyword] if keyword.keyword == name
+            && keywords::alone(keyword).is_some())
+        {
+            return Ok(text == printed);
+        }
     }
     // CR 107.3: what X is reads as in any other sentence.
     if let [keyword] = keywords.as_slice()

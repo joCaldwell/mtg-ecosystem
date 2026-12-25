@@ -45,7 +45,7 @@ mod ward_grants;
 
 use activated::{
     counter_activation, craft, crew, cycling, encore, equip, graveyard_copy, ninjutsu, reconfigure,
-    reinforce, scavenge, transmute, typecycling, unearth,
+    reinforce, scavenge, station, transmute, typecycling, unearth,
 };
 pub(super) use activated::{equip_quality, materials};
 use affinity::{affinity, affinity_atoms, only, split_second, undaunted};

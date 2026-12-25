@@ -184,7 +184,7 @@ pub(super) fn refs(
         // CR 601.2b, 601.2f-h: the player casting the spell announces and
         // pays its additional costs.
         "additional-cost" => ControllerRole::ProspectiveCaster,
-        "activated" | "triggered" | "chapter" | "loyalty" | "keywords" => {
+        "activated" | "triggered" | "case-solve" | "chapter" | "loyalty" | "keywords" => {
             ControllerRole::AbilityController
         }
         _ => return Err(no("block:kind")),

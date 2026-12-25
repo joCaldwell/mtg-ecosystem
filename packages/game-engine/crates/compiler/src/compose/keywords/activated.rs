@@ -48,6 +48,31 @@ pub(super) fn crew(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     made(activation(FunctioningZone::Battlefield, paid, program))
 }
 
+/// CR 702.184a: "Tap another untapped creature you control: Put a number of
+/// charge counters on this permanent equal to the tapped creature's power.
+/// Activate only as a sorcery."
+pub(super) fn station(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    let power = Amount::StatOf {
+        object: Ref::Past {
+            of: kir::Past::COST,
+            role: kir::StepRole::Objects,
+            side: Some(kir::Side::Was),
+        },
+        stat: kir::Stat::Power,
+    };
+    let charge = kir::CounterKind::Named {
+        name: "charge".into(),
+    };
+    let mut program = SpellProgram::instructions(SpellTiming::MainPhase);
+    program.instructions.push(kernel(
+        kir::Node::Do(kir::Verb::put_counters(SetExpr::source(), charge, power)),
+        i.block,
+    ));
+    let tapped = kir::Things::new(kir::Act::Tap, Pred::creatures(), 1).another(true);
+    let paid = Cost::of(None, vec![CostTerm::Things(tapped)]);
+    made(activation(FunctioningZone::Battlefield, paid, program))
+}
+
 /// CR 702.6a,c: the implicit target and timing belong to the equip
 /// activation, and its quality constrains that target alone.
 pub(super) fn equip(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {

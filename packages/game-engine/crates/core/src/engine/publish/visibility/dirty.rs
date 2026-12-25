@@ -331,13 +331,13 @@ pub(super) fn reuse_object_cores(
                         )
                 })
                 && txn.physical_definition(id.card).is_ok_and(|def| {
-                    !def.static_abilities
-                        .iter()
-                        .any(|a| a.functioning_zone == FunctioningZone::Any)
-                        && def.back_face.as_ref().is_none_or(|b| {
-                            !b.static_abilities
-                                .iter()
+                    // CR 702.178b: nor one with an ability it gives itself there.
+                    std::iter::once(def)
+                        .chain(def.back_face.as_deref())
+                        .all(|face| {
+                            !(face.static_abilities.iter())
                                 .any(|a| a.functioning_zone == FunctioningZone::Any)
+                                && !ability_layers::graveyard_grantor(face)
                         })
                 })
         });

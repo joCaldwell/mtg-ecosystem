@@ -35,6 +35,19 @@ pub fn granted_activated_supported(affects: &Scope, a: &crate::ActivatedAbility)
         && !a.cost().terms.source_act(crate::kir::Act::Exile)
 }
 
+/// CR 113.6b, 702.178b: an ability a card gives itself in its graveyard, which
+/// exiles the card as its cost.
+pub(in crate::kir) fn graveyard_activated_supported(a: &crate::ActivatedAbility) -> bool {
+    a.functioning_zone == crate::FunctioningZone::Graveyard
+        && a.restriction.is_none()
+        && a.cost_changes.is_empty()
+        && a.modal.is_none()
+        && !a.cost().announces_x()
+        && a.cost().hybrid().is_empty()
+        && a.cost().terms.source_act(crate::kir::Act::Exile)
+        && a.cost().terms.len() == 1
+}
+
 /// CR 607.2a, 613.1f: a static that gives the abilities of the cards exiled
 /// with it. Tapping for a cost must not change who has them, and card types
 /// alone name the cards, so no reader needs more than their own values.
@@ -361,8 +374,8 @@ fn untap_status(filter: &Pred) -> bool {
 /// player who activates it (CR 109.5). The activation must keep its
 /// ability while the activation is open, so no admitted cost or condition
 /// can change which objects have it: tapping cannot change a recipient
-/// filter without tapped status and no condition guards the grant or the
-/// granted ability. A cost that sacrifices the holder (CR 602.2, 605.3)
+/// filter without tapped status, and only a condition no cost changes guards
+/// the grant. A cost that sacrifices the holder (CR 602.2, 605.3)
 /// is paid by the holder, and the receipt reads the grant as it stood at
 /// activation (CR 113.7a). A spend restriction rides on the produced mana
 /// as on printed mana (CR 106.6). Riders, activation restrictions, mana
@@ -373,7 +386,7 @@ pub fn granted_mana_supported(
     a: &crate::ManaAbility,
 ) -> bool {
     let stable = affects.filter().is_none_or(|filter| !untap_status(&filter));
-    stable && condition.is_none() && {
+    stable && condition.is_none_or(Cond::holds_while_paid) && {
         super::super::immediate_mana_payment_supported(a)
                 && (a.cost().terms.taps_source()
                     || a.cost().terms.source_act(crate::kir::Act::Sacrifice))
@@ -426,4 +439,6 @@ pub(super) fn graveyard_grant(affects: &Scope, condition: Option<&Cond>) -> bool
         if Site::permanents(Moment::Below(Layer::Ability)).answers(filter)
             && filter.0.contains(&Atom::ControlledBy { player: PlayerExpr::static_controller() }))
         && condition.is_none_or(guard)
+        // CR 702.178b: a max speed ability of the card there.
+        || *affects == Scope::Source && matches!(condition, Some(Cond::Marked { .. }))
 }

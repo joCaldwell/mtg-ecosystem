@@ -296,6 +296,8 @@ fn printed(text: &str, statics: bool) -> Counts {
             + phrases(&["mana", "of", "any", "color", "can", "be", "spent"]),
         // "if A or if B" is one disjunctive condition (CR 602.5b).
         condition: (words("if") + static_conditions
+            // CR 720.3a: "To solve — [condition]" means "if [condition]".
+            + usize::from(text.starts_with("to solve \u{2014} "))
             // CR 702.138c: "escapes with" means "if this permanent escaped".
             + phrases(&["escapes", "with"])
             // CR 509.1c: "all creatures able to block it do so" is an "if

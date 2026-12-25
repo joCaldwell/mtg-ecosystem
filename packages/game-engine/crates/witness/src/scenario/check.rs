@@ -112,12 +112,11 @@ fn check_state(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
             let marks = g.state.rules.players[usize::from(parse_u8(arg))]
                 .marks
                 .iter();
-            let names: Vec<_> = marks.map(|mark| json!(mark.name)).collect();
-            assert_eq!(
-                names,
-                values(rhs).map(|v| json!(v)).collect::<Vec<_>>(),
-                "{raw}"
-            );
+            let shown = marks.map(|mark| {
+                let name = json!(mark.name).as_str().unwrap().to_owned();
+                (mark.number).map_or(name.clone(), |number| format!("{name}:{number}"))
+            });
+            assert!(shown.eq(values(rhs)), "{raw}");
         }
         "monarch" => {
             let want = (rhs != "-").then(|| PlayerId(parse_u8(rhs)));

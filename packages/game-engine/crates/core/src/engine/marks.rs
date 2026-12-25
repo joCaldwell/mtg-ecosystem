@@ -4,8 +4,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{
-    Amount, Atom, Cmp, Context, EventObjectRole, MarkChange, MarkHolder, Node, Past, PlayerCounterKind,
-    PlayerExpr, Pred, Ref, SetExpr, StaticRule, Verb,
+    Amount, Atom, Cmp, Context, EventObjectRole, MarkChange, MarkHolder, Node, Past,
+    PlayerCounterKind, PlayerExpr, Pred, Ref, SetExpr, StaticRule, Verb,
 };
 use mtg_contracts::marks::{MAX_SPEED, MarkShare};
 use std::sync::LazyLock;

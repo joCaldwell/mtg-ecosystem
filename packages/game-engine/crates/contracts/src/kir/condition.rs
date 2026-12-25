@@ -182,7 +182,14 @@ fn lacks(site: &impl Knows, ask: Ask<'_>) -> bool {
 /// that first read admits on the same event, on any event that is read after
 /// it ([`EventPattern::supports_trigger_gate`]).
 pub fn check_trigger_gate(pattern: &EventPattern, cond: &Cond) -> Result<(), KirError> {
-    require(pattern.supports_trigger_gate(), "trigger gate event")?;
+    // CR 702.169b: what the source has become is no fact of the event, so it
+    // reads the same at any that finds the source where it is.
+    let of_source = matches!(cond, Cond::Satisfies { object: Ref::Source, filter }
+        if matches!(filter.0.as_slice(), [Atom::Marked { .. }]));
+    require(
+        pattern.supports_trigger_gate() || of_source && !pattern.looks_back(),
+        "trigger gate event",
+    )?;
     Asker::trigger(pattern).check(cond)
 }
 
@@ -195,6 +202,37 @@ fn require(ok: bool, what: &str) -> Result<(), KirError> {
 }
 
 impl Cond {
+    /// CR 702.178a, 702.179e: each of `players` has max speed.
+    pub fn max_speed(players: PlayerExpr) -> Self {
+        Self::Marked {
+            name: MarkName::Speed,
+            is: Some(MarkIs::Number {
+                cmp: Cmp::AtLeast,
+                number: super::MAX_SPEED,
+            }),
+            players,
+        }
+    }
+
+    /// CR 602.2, 605.3: whether tapping or sacrificing the source, or paying
+    /// life, to activate an ability this gates cannot change the answer.
+    pub(super) fn holds_while_paid(&self) -> bool {
+        match self {
+            Self::Marked { .. } => true,
+            Self::Compare { left, right, .. } => {
+                matches!(
+                    left,
+                    Amount::CountersOn {
+                        object: Ref::Source,
+                        ..
+                    }
+                ) && right.as_fixed().is_some()
+            }
+            Self::All { conditions } => conditions.iter().all(Self::holds_while_paid),
+            _ => false,
+        }
+    }
+
     /// CR 608.2h: whether this never holds while `target` is absent, and
     /// asks nothing else of a target.
     pub(crate) fn fails_without(&self, target: super::TargetUse) -> bool {

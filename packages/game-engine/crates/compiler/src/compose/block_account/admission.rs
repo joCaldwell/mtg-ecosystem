@@ -141,6 +141,7 @@ fn admitted_ability(ability: &ast::Ability) -> bool {
         ability,
         A::Activated(_)
             | A::AdditionalCost(_)
+            | A::CaseSolve(_)
             | A::Chapter(_)
             | A::Keywords(_)
             | A::Loyalty(_)
@@ -416,6 +417,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::Group(_)
             | S::Modify(_)
             | S::LevelBand(_)
+            | S::StationBand(_)
             | S::LookPermission(_)
             | S::ManaSpending(_)
             | S::OptionalUntap(_)
@@ -584,6 +586,7 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
             | A::Plus(_)
             | A::Product(_)
             | A::ReplacementEventQuantity(_)
+            | A::Speed(_)
             | A::StartingLifeTotal(_)
             | A::ThatMuch(_)
             | A::Twice(_)

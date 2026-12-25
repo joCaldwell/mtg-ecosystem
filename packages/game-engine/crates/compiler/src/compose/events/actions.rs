@@ -7,7 +7,7 @@ use super::{host_of, only, subject, tiers, unbound};
 use crate::ast;
 use crate::compose::{
     Atom, BeginningStep, Card, Context, EventPattern, Failure, PlayerExpr, Pred, Subject,
-    attached_host, cast_object, cast_trigger, class, present_fields, trigger_field, unsupported,
+    attached_host, cast_object, cast_trigger, gated, present_fields, trigger_field, unsupported,
 };
 use crate::operands::one_filter as one;
 
@@ -320,7 +320,7 @@ pub(super) fn mark_gained(
     let source = || ActionSubject::Object(Pred::source());
     Some(match trigger {
         T::BecomesClassLevel(change) if crate::references::names_source(&change.what) => {
-            class::level(change.level).and_then(|level| {
+            gated::level(change.level).and_then(|level| {
                 let is = MarkIs::Number {
                     cmp: kir::Cmp::Exactly,
                     number: level.into(),

@@ -508,9 +508,10 @@ pub(super) fn check_characteristics(d: &Definition) -> Result<(), String> {
             // admits it only as an adventurer's back part.
             (unsupported_rules_subtype(s)
                 && s != "Saga"
-                && !(s == "Class"
+                && !(s == "Spacecraft" && c.kind == CardKind::Artifact)
+                && !(matches!(s.as_str(), "Class" | "Case")
                     && c.kind == CardKind::Enchantment
-                    && c.subtypes == ["Class"]
+                    && c.subtypes.len() == 1
                     && d.layout == FaceLayout::Single
                     && d.back_face.is_none())
                 && !(s == "Adventure"

@@ -1,11 +1,17 @@
 //! Printed battlefield statics in the permitted object view.
 use super::*;
-use mtg_contracts::kir::{Atom, Cmp, Cond, Lasting, Open, Pred, Ref, StaticEffect};
+use mtg_contracts::kir::{Atom, Cond, Lasting, Open, Pred, Ref, StaticEffect};
 
-/// CR 614.12c, 711.2, 717.2–3. The compiler's compose/class::gate stores either
-/// the gate itself or All(gate, printed condition). Only the gate decides
-/// whether this line belongs to the permanent.
-fn level_gate<'a>(effect: &'a StaticEffect, preceding: &[String]) -> Option<&'a Cond> {
+/// The heading of a level or station symbol, which its own abilities follow.
+fn symbol(text: &str) -> bool {
+    let from = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    text.starts_with("LEVEL ") || text.strip_suffix('+').is_some_and(from)
+}
+
+/// CR 614.12c, 702.169, 702.178, 711.2, 717.2-3, 722.2: the gate of a static
+/// whose line belongs to the permanent only while it holds. The compiler's
+/// `compose/gated.rs` stores the gate itself or All(gate, printed condition).
+fn line_gate<'a>(effect: &'a StaticEffect, preceding: &[String]) -> Option<&'a Cond> {
     let (StaticEffect::Continuous(Lasting {
         hold: Open { condition, .. },
         ..
@@ -19,32 +25,29 @@ fn level_gate<'a>(effect: &'a StaticEffect, preceding: &[String]) -> Option<&'a 
         Cond::All { conditions } => conditions.first()?,
         _ => condition,
     };
-    if matches!(first, Cond::ChoseWord { .. }) {
-        return Some(first);
-    }
-    // Only Class bars produce this predicate on a static. The bar itself
-    // labels an activation, while the static labels the body line.
-    if let Cond::Satisfies {
-        object: Ref::Source,
-        filter: Pred(atoms),
-    } = first
-        && matches!(
+    // Only a gate asks these of a static.
+    let own = match first {
+        Cond::ChoseWord { .. } => true,
+        Cond::Marked { name, .. } => *name == MarkName::Speed,
+        Cond::Satisfies {
+            object: Ref::Source,
+            filter: Pred(atoms),
+        } => matches!(
             atoms.as_slice(),
             [Atom::Marked {
-                name: MarkName::Level,
-                is: Some(MarkIs::Number {
-                    cmp: Cmp::AtLeast,
-                    ..
-                }),
+                name: MarkName::Level | MarkName::Solved,
+                ..
             }]
-        )
-    {
+        ),
+        _ => false,
+    };
+    if own {
         return Some(first);
     }
-    // compose/class::split validates the heading and scopes every following
-    // block until the next one. A bounded gate is itself an All, nested only
-    // when the body also had a condition. Never infer a band from counters alone.
-    let heading = preceding.iter().rev().find(|s| s.starts_with("LEVEL "))?;
+    // A symbol scopes every following block until the next one. A bounded gate
+    // is itself an All, nested only when the body also had a condition. Never
+    // infer a symbol from counters alone.
+    let heading = preceding.iter().rev().find(|s| symbol(s))?;
     if heading.ends_with('+') || matches!(first, Cond::All { .. }) {
         Some(first)
     } else {
@@ -75,12 +78,12 @@ pub(super) fn project(
         let Some(text) = labels.blocks.get(block as usize) else {
             continue;
         };
-        // A level symbol's box, keywords and grants already have their own projections.
-        if seen.contains(&block) || text.starts_with("LEVEL ") {
+        // A symbol's box, keywords and grants already have their own projections.
+        if seen.contains(&block) || symbol(text) {
             continue;
         }
         seen.push(block);
-        if let Some(gate) = level_gate(&ability.effect, &labels.blocks[..block as usize])
+        if let Some(gate) = line_gate(&ability.effect, &labels.blocks[..block as usize])
             && !txn.static_condition(object, gate, effects::ReadAt::Now)?
         {
             continue;

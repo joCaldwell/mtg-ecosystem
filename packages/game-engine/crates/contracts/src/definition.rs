@@ -398,6 +398,23 @@ impl Definition {
         self.walk_programs().1
     }
 
+    /// CR 722.2b, 903.3: whether a station symbol of this card has a
+    /// power/toughness box, which its creature keeps in the symbol's static.
+    pub fn has_station_box(&self) -> bool {
+        self.static_abilities.iter().any(|a| {
+            matches!(&a.effect, kir::StaticEffect::Continuous(kir::Lasting {
+                hold: kir::Open {
+                    scope: kir::Scope::Source,
+                    condition: Some(kir::Cond::Compare {
+                        left: kir::Amount::CountersOn { object: kir::Ref::Source, .. },
+                        ..
+                    }),
+                },
+                changes,
+            }) if changes.iter().any(|c| matches!(c, kir::Change::SetPowerToughness { .. })))
+        })
+    }
+
     /// Every program of this face, those its grant steps give included,
     /// in `grant_steps`' order; the programs of delayed and reflexive
     /// triggers are within them.

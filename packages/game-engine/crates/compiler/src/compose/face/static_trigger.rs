@@ -1,6 +1,6 @@
 use super::*;
 
-/// Returns `Ok(true)` when the block finished early (empty level band or
+/// Returns `Ok(true)` when the block finished early (a level or station symbol or
 /// characteristic-defining static) before the shared post-block checks.
 pub(super) fn lower_static_block(
     ability: &ast::AbilityStatic,
@@ -16,7 +16,9 @@ pub(super) fn lower_static_block(
     let idx = block.block;
     let label = block.label;
     ability_word(word, &face.result.lines[idx].text)?;
-    if matches!(&**effect, ast::StaticEffect::LevelBand(b) if b.abilities.is_empty()) {
+    if matches!(&**effect, ast::StaticEffect::LevelBand(b) if b.abilities.is_empty())
+        || matches!(&**effect, ast::StaticEffect::StationBand(b) if b.abilities.is_empty())
+    {
         // The gate consumes this symbol and its P/T box with the body.
         return Ok(true);
     }

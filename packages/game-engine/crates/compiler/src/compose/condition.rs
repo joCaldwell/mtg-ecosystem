@@ -484,6 +484,7 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
             )?
         }
         C::Designation(held) => players::designation(site, path, held)?,
+        C::MaxSpeed(max) => players::max_speed(site, path, max)?,
         C::Status(status) => board::status_clause(site, path, status)?,
         C::HasKeyword(has) => {
             let keyword = crate::operands::held_keyword(&has.keyword)

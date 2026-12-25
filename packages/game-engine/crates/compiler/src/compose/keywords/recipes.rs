@@ -270,6 +270,7 @@ fn row(name: K) -> Option<Row> {
 
         K::Craft => permanent(&[&["cost", "materials"]], craft),
         K::Crew => permanent(NUMBER, crew),
+        K::Station => permanent(NONE, station),
         K::Equip => permanent(
             &[
                 &["cost"],

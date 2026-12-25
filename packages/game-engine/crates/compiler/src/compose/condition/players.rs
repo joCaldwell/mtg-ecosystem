@@ -232,6 +232,16 @@ pub(super) fn designation(
     })
 }
 
+/// CR 702.179e: a player with max speed has speed 4.
+pub(super) fn max_speed(
+    site: &Site<'_>,
+    path: &str,
+    max: &ast::ConditionMaxSpeed,
+) -> Result<Cond, Failure> {
+    let of = one_of(site, &format!("{path}/who"), &max.who)?;
+    those(site, of, &|players| Ok(Cond::max_speed(players)))
+}
+
 /// The players a condition names, each as its site knows it.
 struct Named<'a> {
     site: &'a Site<'a>,

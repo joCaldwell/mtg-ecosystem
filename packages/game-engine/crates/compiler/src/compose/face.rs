@@ -139,25 +139,22 @@ pub(super) fn compose_face(
     // CR 607.2h, 614.12c: the static ability index of each anchor-word
     // choice and each optional cost to attack, by block.
     let mut anchor_choices = BTreeMap::new();
-    let mut class_level = None;
-    let mut band: Option<class::Band> = None;
+    let mut band: Option<gated::Gated> = None;
     for (block, ability) in canonical.into_iter().enumerate() {
-        if let Some(symbol) = class::band(&ability) {
-            if let Some(previous) = band.take() {
-                previous.finish(&mut definition, &mut labels)?;
-            }
-            band = Some(class::Band::new(
-                symbol,
-                definition.clone(),
-                source_block(block)?,
-            ));
+        let label = source_block(block)?;
+        if gated::symbol(&ability).is_some()
+            && let Some(previous) = band.take()
+        {
+            previous.close(&mut definition, &mut labels)?;
         }
-        let gated = match &ability {
-            ast::Ability::ClassLevelBar(bar) => {
-                class_level = Some(class::level(bar.level)?);
-                None
+        if let Some(symbol) = gated::Gated::symbol(&ability, &mut definition, label)? {
+            band = Some(symbol);
+        }
+        let gate = match &anchors[block] {
+            Some(anchor_words::Anchor::Gated(gate)) => {
+                Some(gated::Gated::block(*gate, definition.clone(), label))
             }
-            _ => class_level.map(|level| (level, definition.clone())),
+            _ => None,
         };
         let refs = resolution.block_refs(block)?;
         // The block is one ability: one id space for its bound variables.
@@ -181,16 +178,8 @@ pub(super) fn compose_face(
             &mut has_mode_cost,
             &mut anchor_choices,
         );
-        let lowered = lowered.and_then(|()| match gated {
-            Some((level, before)) => class::gate(
-                &mut definition,
-                &mut labels,
-                before,
-                "class",
-                class::condition(Cmp::AtLeast, level),
-                source_block(block)?,
-                vec![],
-            ),
+        let lowered = lowered.and_then(|()| match gate {
+            Some(gate) => gate.close(&mut definition, &mut labels),
             None => Ok(()),
         });
         let lowered = lowered.and_then(|()| match (&anchors[block], before) {
@@ -200,16 +189,8 @@ pub(super) fn compose_face(
                     .copied()
                     .ok_or_else(|| unsupported("compose.kind", "anchor-words:unlinked"))?;
                 let gate = anchor_words::condition(&before, choice, *word)?;
-                let label = source_block(block)?;
-                class::gate(
-                    &mut definition,
-                    &mut labels,
-                    before,
-                    "anchor-words",
-                    gate,
-                    label,
-                    vec![],
-                )
+                gated::Gated::when("anchor-words", gate, before, label)
+                    .close(&mut definition, &mut labels)
             }
             (Some(anchor_words::Anchor::CostPaid { cost }), _) => {
                 let cost = anchor_choices
@@ -241,7 +222,7 @@ pub(super) fn compose_face(
         return Err(unsupported("compose", BLOCKS_FAILED));
     }
     if let Some(last) = band {
-        last.finish(&mut definition, &mut labels)?;
+        last.close(&mut definition, &mut labels)?;
     }
     if has_mode_cost && definition.modal_spell.is_none() {
         return Err(unsupported(
@@ -345,8 +326,13 @@ fn lower_block(
                 costs::PrintedCosts::outer(&face.result.lines[block], &face.typed_blocks[block])?;
             definition
                 .activated
-                .push(class::activation(bar, printed, label)?);
+                .push(gated::activation(bar, printed, label)?);
             labels.activated.push(label);
+            false
+        }
+        ast::Ability::CaseSolve(solve) => {
+            (definition.triggered).push(gated::solves(&solve.condition, label)?);
+            labels.triggered.push(label);
             false
         }
         ast::Ability::Keywords(ability) => {
