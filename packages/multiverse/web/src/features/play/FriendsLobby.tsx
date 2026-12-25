@@ -201,7 +201,6 @@ function LandDialog({ check, busy, close, choose, agree }: {
 }
 
 export function FriendsLobby({ id }: { id: string }) {
-  const { session } = useSession();
   const query = useQuery(() => lobbies.get(id, AbortSignal.timeout(15_000)).catch(e => {
     if (e instanceof ApiError && e.status === 404) return null;
     throw e;
@@ -230,12 +229,12 @@ export function FriendsLobby({ id }: { id: string }) {
   useEffect(() => {
     if (!lobby || lobby.state === "closed") return;
     if (!returning && lobby.state === "playing" && lobby.game_id) {
-      enterLobbyGame(lobby, session.user?.id);
+      enterLobbyGame(lobby);
       return;
     }
     const interval = setInterval(reload, lobby.state === "starting" ? 2000 : 10_000);
     return () => clearInterval(interval);
-  }, [lobby?.state, lobby?.game_id, reload, session.user?.id, returning]);
+  }, [lobby?.state, lobby?.game_id, reload, returning]);
   useEffect(() => { void preloadLiveGameModule(); }, []);
   // Consume the initial invite intent once, so a reload never reopens a dismissed dialog.
   useEffect(() => {
@@ -244,7 +243,7 @@ export function FriendsLobby({ id }: { id: string }) {
   const close = () => show(null);
   if (returning && lobby?.state === "playing" && lobby.game_id) return <Page width="lg" header={<PageHeader title="Game in progress" />}>
     <div className={styles.controls}>
-      <Button variant="primary" onClick={() => enterLobbyGame(lobby, session.user?.id)}>Return to game</Button>
+      <Button variant="primary" onClick={() => enterLobbyGame(lobby)}>Return to game</Button>
       <ButtonLink variant="ghost" href={href({ page: "play" })}>Back to Play</ButtonLink>
     </div>
   </Page>;
