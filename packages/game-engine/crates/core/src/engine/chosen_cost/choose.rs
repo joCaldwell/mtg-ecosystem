@@ -272,6 +272,8 @@ pub(in crate::engine) fn total_pick(
     )
 }
 
+type TotalOffer = (Vec<ObjectId>, Shape<Rules>);
+
 /// Use the same joint constraints when offering the cost and when paying it.
 pub(super) fn total_offer(
     txn: &RulesTxn,
@@ -279,7 +281,7 @@ pub(super) fn total_offer(
     total: (Stat, u32),
     label: Option<KeywordAbility>,
     later: &[(Vec<ObjectId>, usize)],
-) -> Result<Option<(Vec<ObjectId>, Shape<Rules>)>, String> {
+) -> Result<Option<TotalOffer>, String> {
     let Some(limits) = super::payable::reservations(later).collect::<Option<Vec<_>>>() else {
         return Ok(None);
     };
