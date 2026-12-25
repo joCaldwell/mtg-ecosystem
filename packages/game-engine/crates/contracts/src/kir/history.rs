@@ -215,6 +215,16 @@ impl HistoryZone {
         matches!(self, Self::Graveyard | Self::OwnGraveyard)
     }
 
+    /// CR 400.2, 406.3: everyone sees what a card there is. A card can be
+    /// exiled face down.
+    fn is_public(self) -> bool {
+        self.is_graveyard()
+            || matches!(
+                self,
+                Self::Battlefield | Self::YourGraveyard | Self::Command
+            )
+    }
+
     /// Whether it is told by who asks, not by who acted.
     fn is_askers(self) -> bool {
         matches!(self, Self::YourHand | Self::YourGraveyard)
@@ -326,6 +336,45 @@ impl HistoryEvent {
             Self::Discard { card, .. } => card.is_empty() || card.is_ref(Ref::Source),
             _ => true,
         }
+    }
+
+    /// CR 400.2: whether it asks what a card is that no public zone showed: a
+    /// discarded one may have gone anywhere.
+    pub(crate) fn tells_hidden_cards(&self) -> bool {
+        match self {
+            Self::Discard { card, .. } => !card.is_empty() && !card.is_ref(Ref::Source),
+            Self::Move {
+                from, to, object, ..
+            } => !object.is_empty() && ![from, to].into_iter().any(|zone| zone.is_public()),
+            _ => false,
+        }
+    }
+
+    /// What it asks of each object it names.
+    pub(crate) fn filters(&self) -> impl Iterator<Item = &Pred> {
+        let (one, other) = match self {
+            Self::Cast { filter } => (Some(&filter.spell), None),
+            Self::Move { object, .. } | Self::Sacrifice { object } => (Some(object), None),
+            Self::EnterGraveyard { card, .. }
+            | Self::LeaveGraveyard { card }
+            | Self::Discard { card, .. } => (Some(card), None),
+            Self::CombatDeclaration {
+                participant,
+                counterpart,
+                ..
+            } => (Some(participant), counterpart.as_ref()),
+            Self::Damage { source, .. } => (Some(source), None),
+            Self::ObjectDamage { other, .. } => (Some(other), None),
+            Self::CountersPlaced { holder, .. } => (Some(holder), None),
+            Self::Activate { .. }
+            | Self::Life { .. }
+            | Self::Draw {}
+            | Self::CreateToken {}
+            | Self::PlayLand {}
+            | Self::BecomeTarget { .. }
+            | Self::KeywordAction { .. } => (None, None),
+        };
+        one.into_iter().chain(other)
     }
 }
 

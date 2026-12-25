@@ -317,6 +317,8 @@ fn publish_full(
                 }
             }
         }
+        extra.extend(projection.conditional_sources.iter().copied());
+        extra.extend(old.cache.index.conditional_sources.iter().copied());
         if !pt_dependent_others {
             extra.extend(projection.self_dynamic_sources.iter().copied());
             extra.extend(old.cache.index.self_dynamic_sources.iter().copied());

@@ -600,8 +600,8 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
         .flatten()
         .chain((d.mana_abilities.iter()).flat_map(|a| a.production.conditions()));
     let counted = (d.mana_abilities.iter()).flat_map(|a| a.production.outputs());
-    if conditions.into_iter().any(reads_unsampled_history)
-        || (counted.into_iter()).any(|output| counts_unsampled_history(&output.amount))
+    if (conditions.into_iter()).any(|condition| condition.any_read(&mut unsampled))
+        || (counted.into_iter()).any(|output| output.amount.any_read(&mut unsampled))
     {
         tiers = tiers.meet(Tiers {
             search: false,
@@ -627,60 +627,9 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
     Ok(tiers)
 }
 
-/// Whether `condition` reads a history event the search projection drops,
-/// at any depth.
-fn reads_unsampled_history(condition: &Cond) -> bool {
-    condition.any_cond(&mut |condition| match condition {
-        Cond::Compare { left, right, .. } => {
-            counts_unsampled_history(left) || counts_unsampled_history(right)
-        }
-        Cond::Exists {
-            set: SetExpr::Matching { filter, .. },
-        }
-        | Cond::Satisfies { filter, .. } => filters_by_unsampled_history(filter),
-        Cond::Among { player, players } => [player, players]
-            .into_iter()
-            .any(names_by_unsampled_history),
-        Cond::Designated { players, .. } => names_by_unsampled_history(players),
-        _ => false,
-    })
-}
-
-fn counts_unsampled_history(amount: &Amount) -> bool {
-    amount.any_ask(|ask| match ask {
-        Ask::Past { query } => !query.event.sampled(),
-        Ask::Things {
-            set: SetExpr::Matching { filter, .. },
-            ..
-        } => filters_by_unsampled_history(filter),
-        Ask::Player { who, .. } => names_by_unsampled_history(who),
-        _ => false,
-    })
-}
-
-fn filters_by_unsampled_history(filter: &Pred) -> bool {
-    filter.0.iter().any(|atom| match atom {
-        Atom::History { query, .. } => !query.event.sampled(),
-        Atom::Power { value, .. }
-        | Atom::Toughness { value, .. }
-        | Atom::ManaValue { value, .. } => counts_unsampled_history(value),
-        Atom::ControlledBy { player } | Atom::OwnedBy { player } => {
-            names_by_unsampled_history(player)
-        }
-        Atom::AnyOf { alternatives } => alternatives.iter().any(filters_by_unsampled_history),
-        _ => false,
-    })
-}
-
-fn names_by_unsampled_history(who: &PlayerExpr) -> bool {
-    match who {
-        PlayerExpr::Where {
-            players, condition, ..
-        } => names_by_unsampled_history(players) || reads_unsampled_history(condition),
-        PlayerExpr::OpponentsOf { player } => names_by_unsampled_history(player),
-        PlayerExpr::Union { members } => members.iter().any(names_by_unsampled_history),
-        _ => false,
-    }
+/// Whether this is a history event the search projection drops.
+fn unsampled(read: Read<'_>) -> bool {
+    matches!(read, Read::History(query) if !query.event.sampled())
 }
 
 /// Qualification of the casting, payment and activation executors. The

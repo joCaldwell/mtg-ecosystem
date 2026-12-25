@@ -240,8 +240,8 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     pub granted_abilities: Vec<VisibleGrantedAbility<H, E>>,
     /// CR 604.1: this battlefield permanent's printed static abilities that
     /// function there, one row per printed line; public like its text. A row
-    /// says the line is printed, not that its condition holds. None for any
-    /// other zone, or a face-down, phased-out or ability-less permanent.
+    /// says the line is printed; its `holds`, whether its condition holds.
+    /// None for any other zone, or a face-down, phased-out or ability-less permanent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub statics: Vec<VisibleStatic>,
     /// CR 707.9a: activated abilities this permanent's copiable values
@@ -532,11 +532,16 @@ pub struct VisibleToken {
 
 /// One printed static line of an object: `index` is the first of the
 /// object's static abilities that line printed (`EffectKey::StaticAbility`).
+/// CR 611.3a: `holds` says whether its "as long as" holds now. Absent for a
+/// line with no condition or more than one, and where the answer could tell
+/// this viewer something hidden from them (CR 400.2, 708.5).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleStatic {
     pub index: u32,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holds: Option<bool>,
 }
 
 /// CR 707.9a: where a copy-gained ability is defined on its face.

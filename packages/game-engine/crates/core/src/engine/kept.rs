@@ -93,6 +93,12 @@ impl<'a> Kept<'a> {
         answer_shown(self.answer(link)?)
     }
 
+    /// Whether a secret answer here is another player's.
+    pub(in crate::engine) fn hides_from(self, viewer: PlayerId) -> bool {
+        self.counting()
+            .any(|row| row.hidden && row.answer.by != Some(viewer))
+    }
+
     /// The rows as `viewer` sees them. A secret one tells the others that it
     /// was made, and nothing more.
     pub(in crate::engine) fn visible(self, viewer: PlayerId) -> Vec<VisibleChoice> {
