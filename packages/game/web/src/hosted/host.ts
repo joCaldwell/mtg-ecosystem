@@ -36,7 +36,7 @@ export interface GameBrowserHost {
   /** Between two games of a match: sideboard, then start the next. */
   onSideboard?: (matchId: string) => void;
   recordRounds?: (rounds: import("../../../shared/contracts.ts").GameRound[]) => void;
-  /** Archive a finished game's viewer-only replay on the server. */
+  /** Archive the viewer's own replay on the server, once their part of the game is over. */
   saveReplay?: (pack: (startIndex?: number) => PackedReplay | null) => Promise<boolean>;
   api: {
     /** `server` names one of the owner's servers; omitted, the site's own host. */
@@ -49,6 +49,8 @@ export interface GameBrowserHost {
     listGames(): Promise<{ games: GameView[] }>;
     getGame(id: string, signal: AbortSignal): Promise<{ game: GameView }>;
     getReplay?(id: string, signal: AbortSignal): Promise<unknown>;
+    /** The viewer's own record of a game, which stays when the game is gone. */
+    recap(id: string, signal: AbortSignal): Promise<{ game: GameView }>;
     humanGameSeat(id: string, signal: AbortSignal): Promise<HostedHumanSeat>;
     /** The owner ends the game with no result. */
     endGame(id: string): Promise<{ game: GameView }>;
@@ -74,7 +76,7 @@ export interface GameBrowserHost {
   /** Consume and immediately delete any in-memory launch handoff stashed for `id`. */
   takeLaunch?(id: string): StashedLaunch | undefined;
   /** A shared game's lobby waits for an explicit return to the table. */
-  backToPlay(lobbyId?: string): { href: string; go(opts?: { replace?: boolean }): void };
+  backToPlay(lobbyId?: string): { href: string; go(): void };
   /** Open a game's recap on Play. */
   navigateRecap(gameId: string, opts?: { replace?: boolean; noReplay?: boolean }): void;
   /** Open a deck's playtest, where a board game began. */
@@ -100,8 +102,6 @@ export interface GameBrowserHost {
     ErrorPanel: ComponentType<{ title: ReactNode; children?: ReactNode; action?: ReactNode; onRetry?(): void }>;
     /** Error form C: a failed button press, as an error toast with its fix. */
     useErrorToast(durationMs?: number): (message: ReactNode, action?: { label: string; onAction(): void }) => void;
-    /** A short status toast, such as why an ended shared game returned to Play. */
-    useNoticeToast(): (message: ReactNode) => void;
     Loading: ComponentType;
     ConfirmDialog: ComponentType<{ title: ReactNode; children: ReactNode; confirmLabel: string; tone?: "danger"; busy?: boolean; onConfirm(): void; onClose(): void }>;
   };

@@ -49,6 +49,9 @@ export function savedStatus(game: GameView): string {
   }
   return "";
 }
+/** What a replay without a result says at its last step. */
+export const replayEnd = (game: GameView): string | undefined =>
+  game.seats[game.viewer]?.gone ? "You left this game." : game.state === "interrupted" ? savedStatus(game) || undefined : undefined;
 /** The table bar's word for a game that is not live. */
 export function stoppedLabel(game: GameView): string {
   if (game.state === "completed") return game.outcome?.kind === "draw" ? "Draw"

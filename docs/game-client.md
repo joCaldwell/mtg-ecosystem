@@ -12,13 +12,13 @@ Browser client contract for authorized game sessions, command journaling, live t
 - Card images load only through the own-origin image route.
 - The browser knows a card's printed facts only from the `cards` of its own reads. It keeps them for the session, beside the kept log over a reload, and in the replay.
 - No service worker, no private cache, no URL secrets, no telemetry of private observations.
-- Archived replays (`game_replays`) live only on the product server behind owner/UI-only `no-store` routes with bounded sizes and own-origin art paths (never browser-cached); they are read-only recordings and never confer a seat or rules outcome.
+- Archived replays (`game_replays`) live only on the product server, each with the person whose browser recorded it, behind UI-only `no-store` routes with bounded sizes and own-origin art paths (never browser-cached); they are read-only recordings and never confer a seat or rules outcome. A table saves its recording when the game is over, with or without a result, and when its player is out or leaves. A later upload replaces it only if it holds more.
 
 ## Authorization, reads and ownership
 
 - Bootstrap identity must match the host's pinned builds. The match's catalog digest is host-private: it names every deck.
 - The table opens for the seat the site's `GameView` names, never one a file claims. What a tab keeps of a game is keyed by account, match and seat.
-- A shared game names people by handle. Core and the log keep saying "Seat N"; names are put in where text is shown. It has no recap, replay, rounds or report. Only the host resumes or ends it, also after leaving their seat; anyone still in it can leave for good. A seat passed for is taken back by its open page; one a bot took over, once its player opens the game or does anything.
+- A shared game names people by handle. Core and the log keep saying "Seat N"; names are put in where text is shown. Everyone has their own recap, rounds and replay of it, never a report or a practice game from it. Only the host resumes or ends it, also after leaving their seat; anyone still in it can leave for good. A seat passed for is taken back by its open page; one a bot took over, once its player opens the game or does anything.
 - Between people everyone confirms their opening hand once, in the step where a card such as a Leyline is used. An empty question answered by the client would tell who holds none. One bar above the hand says who the table waits for, never a bot. Its clock is the site's `waited_ms`, or this page's once it saw the decision open.
 - Seat capabilities live in memory only (discarded on unmount or reload).
 - Acquire the exclusive Web Lock before every session network or journal operation.

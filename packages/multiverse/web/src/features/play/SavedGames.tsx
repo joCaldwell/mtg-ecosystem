@@ -60,7 +60,7 @@ export function SavedGames({ query, history, records, onRecap }: {
     <div className={styles.decks} role="group" aria-label="Filter by deck">
       <button type="button" aria-pressed={deckId === null} onClick={() => pick(null)}>All decks <span>{games.length}</span></button>
       {(allDecks ? records : collapsed).map(record => {
-        const deck = library.get(record.deckId), seat = games.find(g => g.deckId === record.deckId && g.seats.length)?.seats[0];
+        const deck = library.get(record.deckId), played = games.find(g => g.deckId === record.deckId && g.seats.length), seat = played?.seats[played.viewer];
         const name = deck?.name ?? (seatDeck(seat) || "Deleted deck");
         return <button key={record.deckId} type="button" title={name} aria-pressed={record.deckId === deckId} onClick={() => pick(record.deckId === deckId ? null : record.deckId)}>
           <span className={styles.thumb}><DeckThumbnail cards={deck?.commander_art ?? seat?.art} className={styles.image} /></span>
@@ -70,7 +70,7 @@ export function SavedGames({ query, history, records, onRecap }: {
       {hidden > 0 && <Button variant="ghost" aria-expanded={allDecks} onClick={() => setAllDecks(!allDecks)}>{allDecks ? "Fewer decks" : `${hidden} more`}</Button>}
     </div>
     {matches.slice(0, count).map(game => {
-      const deck = deckName(game), commander = game.seats[0]?.commanders.join(" + ");
+      const deck = deckName(game), commander = game.seats[game.viewer]?.commanders.join(" + ");
       const title = game.title || deck || commander || (game.seats.length ? "Deleted deck" : "Playtest");
       const details = game.title && deck ? [deck, game.preconName && commander] : [commander !== title && commander];
       const meta = [formatOf(game.format).name, ...details, !game.seats.length && "From a playtest"].filter(Boolean).join(", ");
@@ -79,8 +79,9 @@ export function SavedGames({ query, history, records, onRecap }: {
         <button className={styles.open} onClick={() => onRecap(game.id)}>
           <strong className={styles.result} data-won={result === "Won" || undefined}>{result}{game.match?.wins.some(Boolean) && <small>{game.match.wins.join("–")}</small>}</strong>
           <span className={styles.copy}><strong title={title}>{title}</strong><small title={meta}>{meta}</small></span>
-          <span className={styles.seats}>{game.seats.slice(1).map((seat, i) => {
-            const name = seatDeck(seat) || "Unknown deck", won = winner === i + 1;
+          <span className={styles.seats}>{game.seats.map((seat, i) => {
+            if (i === game.viewer) return null;
+            const name = seatDeck(seat) || "Unknown deck", won = winner === i;
             return <span key={i} title={won ? `${name}, won` : name} data-won={won || undefined}>
               <span className={styles.thumb}><DeckThumbnail cards={seat.art} className={styles.image} /></span>
               <span className={styles.name}>{shortCommanders(seat.commanders) || name}</span>{won && <span className="visually-hidden">won</span>}
@@ -100,7 +101,7 @@ export function SavedGames({ query, history, records, onRecap }: {
     {open?.action === "rename" && <RenameGame item={open.game} onClose={close} onSave={history.reload} />}
     {open?.action === "remove" && <ConfirmDialog title={open.game.match ? "Remove this match?" : "Remove this game?"} tone="danger" confirmLabel={open.game.match ? "Remove match" : "Remove game"} busy={busy}
       onClose={close} onConfirm={() => void remove(open.game.id)}>
-      This removes {open.game.match ? "its games and their recaps" : "the game and recap"} from your history and the machine that hosted it. If you reported a problem, that machine keeps a copy.
+      This removes {open.game.match ? "its games and their recaps" : "the game and recap"} from your history{open.game.viewer ? "." : " and the machine that hosted it. If you reported a problem, that machine keeps a copy."}
       {failure && <ErrorLine>Couldn't remove this {open.game.match ? "match" : "game"}. Check your connection and try again.</ErrorLine>}
     </ConfirmDialog>}
   </section>;
