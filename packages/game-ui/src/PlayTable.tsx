@@ -137,7 +137,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     model, view, actable, selected, onSelectionChange, onHoverChange, focus, onFocusChange,
   });
   const { lit, hover, inspect, hold, yields, beginDrag, registerDrop, refocus, pointerOver } = useTableHover({
-    root, model, settings, setShown, timer, showing, shownRef, hoverChange, setDragging, setOver,
+    root, model, cards, settings, setShown, timer, showing, shownRef, hoverChange, setDragging, setOver,
   });
   const openMenu = useCallback((target: PlayMenuTarget, x: number, y: number, element: HTMLElement) => {
     if (!adapter.menu(target).length) return;

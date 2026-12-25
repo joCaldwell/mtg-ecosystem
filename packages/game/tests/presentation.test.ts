@@ -391,6 +391,10 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   };
   assert.deepEqual([stacks('declare_attackers', null), stacks('declare_blockers', 2), stacks('declare_blockers', 0), stacks('combat_damage', null, 't3'), stacks('postcombat_main', null)],
     [['t1 t2 t3 t4'], ['t1 t2 t3 t4'], ['t2 t3 t4', 't1'], ['t2 t4', 't3', 't1'], ['t1 t2 t3 t4']]);
+  // Two equal ones attack the viewer and a spell targets the first: it stands alone, so the arrow ends on it.
+  attacked.fill(0); fight.stack = [{ spell: null, controller: 0, cast_complete: true, targets: [{ entity: 'object', object: { announced: 't1', current: 't1' } }], handle: 'k1',
+    triggered: { handle: 'k2', ability: { origin: 'rule', label: 'A trigger' } } }];
+  assert.ok(stacks('declare_blockers', 0).includes('t1'));
   // CR 602.5b: a permanent says which of its abilities are used up, and stands apart from a copy that differs in it.
   const row = (kind: 'activated' | 'mana', used: boolean, text?: string, once = true) => ({ ability: { kind, index: 0 }, once, used, ...(text ? { text } : {}) });
   const spent = structuredClone(field), at = spent.state.status === 'available' ? spent.state.observation.view : assert.fail(); at.combat = [];

@@ -374,9 +374,9 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name, block
     const stackKey = (object.zone.zone === 'battlefield' || previewLand) && !object.attached_to && object.attached_player == null && !attached.length && !covered.length && !object.face_down
       ? JSON.stringify([rest, shown.face.image, attackers.get(object.handle) ?? null, !!regenerates, facts.filter((fact) => fact !== ENTERED && fact !== now && fact !== blocked?.label)]) : null;
     // Whom it attacks or blocks stands it beside its like; each blocked attacker stands alone, as its blockers are its own.
-    // Another seat's stays there until combat ends, its blockers gone or not.
+    // Another seat's stays there until combat ends, its blockers gone or not. A targeted one stands alone, so its arrow ends on it.
     const stackPart = attack && together(object, attack) ? TOGETHER : attack || blocking.has(object.handle) ? JSON.stringify([attack ? attackLabel(attack) : null,
-      blocked && (attack!.blockers.length || object.controller !== view.viewer ? object.handle : 'blocked'), blocking.get(object.handle) ?? null]) : null;
+      blocked && (attack!.blockers.length || object.controller !== view.viewer ? object.handle : 'blocked'), blocking.get(object.handle) ?? null, attack && targeted.has(object.handle) ? object.handle : null]) : null;
     return {
       id: object.handle,
       ...(stackKey ? { stackKey, stackPart } : {}),

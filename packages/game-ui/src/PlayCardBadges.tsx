@@ -29,6 +29,9 @@ function Aim({ attack }: { attack: PlayAttack }) {
     style={{ '--game-mark-letters': short.length } as CSSProperties}>{'\u00a0'}<PlayIcon name="walker" /></span>}</>;
 }
 
+/** One player's share of a stack in words, with the seat number a narrow mark shows for a name. */
+const attackWords = ({ attack, count }: PlayAttackCount) => `${count} ${attack.label[0]!.toLowerCase()}${attack.label.slice(1)}${attack.number ? ` (${attack.number})` : ''}`;
+
 /** The players a stack attacks, each in their colour: "All", or their names and, where those differ, how many
  * attack each; their numbers where that doesn't fit. */
 function SplitAim({ attacks }: { attacks: readonly PlayAttackCount[] }) {
@@ -103,7 +106,7 @@ export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks:
     card.tapped ? 'tapped' : null,
     card.token ? 'token' : null,
     card.covered?.length ? `merged with ${card.covered.map(coveredName).join(', ')}` : null,
-    attacks.length > 1 ? attacks.map(({ attack, count: n }) => `${n} ${attack.label.toLowerCase()}`).join(', ')
+    attacks.length > 1 ? attacks.map(attackWords).join(', ')
       : card.attack ? card.attack.label : null,
     ...(card.fights ?? []),
     ...(card.counters ?? []).map((c) => `${c.value ?? ''} ${c.label}`.trim()),
@@ -303,10 +306,10 @@ export function PlayCardOverlays({ card, size, ids, attacks, spent, edge, showTe
   // The player it is attached to wears the attack's place when it attacks no one.
   const enchanting = attack ? null : card.enchanting;
   const aim = attacks && attacks.length > 1
-    ? <span className={styles.attack} data-aim="" data-split={attacks.length === attacks[0]!.attack.rivals ? undefined : ''} title={attacks.map(({ attack: a, count }) => `${count} ${a.label.toLowerCase()}`).join(', ')}>
+    ? <span className={styles.attack} data-aim="" data-split={attacks.length === attacks[0]!.attack.rivals ? undefined : ''} title={attacks.map(attackWords).join(', ')}>
       <span aria-hidden="true"><SplitAim attacks={attacks} /></span>
     </span>
-    : attack ? <span className={styles.attack} data-aim="" title={attack.label}><span aria-hidden="true"><Aim attack={attack} /></span></span>
+    : attack ? <span className={styles.attack} data-aim="" title={attack.number ? `${attack.label} (${attack.number})` : attack.label}><span aria-hidden="true"><Aim attack={attack} /></span></span>
       : enchanting ? <span className={styles.attack} data-aim="" data-attached="" title={enchanting.label}>
         <PlayIcon name="link" /><span aria-hidden="true">{enchanting.short}</span>
       </span> : null;

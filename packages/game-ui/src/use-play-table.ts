@@ -3,7 +3,7 @@ import { liveSelection, type PlayMenuItem, type PlayMenuTarget, type PlaySetting
 import type { PlayTipAt } from './play-context.ts';
 import { QUIET_FROM, useDragControl } from './play-drag.tsx';
 import { markGroups, type PlayEffect } from './play-effect-model.ts';
-import { attachmentTree } from './play-groups.ts';
+import { attachmentTree, decodeHandles } from './play-groups.ts';
 import type { PlayCard, PlaySeat, PlayTableModel } from './play-model.ts';
 import { preloadFaces } from './PlayCardFace.tsx';
 import type { PreviewDock } from './PlayPreview.tsx';
@@ -99,9 +99,10 @@ export function useTableControls({ model, view, actable, selected, onSelectionCh
 }
 
 /** Hover preview timing, pointer-focus handoff, drag control and post-menu refocus. */
-export function useTableHover({ root, model, settings, setShown, timer, showing, shownRef, hoverChange, setDragging, setOver }: {
+export function useTableHover({ root, model, cards, settings, setShown, timer, showing, shownRef, hoverChange, setDragging, setOver }: {
   root: RefObject<HTMLDivElement | null>;
   model: PlayTableModel;
+  cards: ReadonlyMap<string, PlayCard>;
   settings: PlaySettings;
   setShown: (shown: Hovered | null) => void;
   timer: RefObject<ReturnType<typeof setTimeout> | null>;
@@ -213,6 +214,11 @@ export function useTableHover({ root, model, settings, setShown, timer, showing,
       hoverChange.current?.(null);
       setLit(null);
       setShown(null);
+    } else if (t && lit) {
+      // A stack keeps its element as a token leaves it.
+      const stack = decodeHandles(t.element.closest<HTMLElement>('[data-play-slot]')?.dataset.playIds).flatMap((id) => cards.get(id) ?? []);
+      const seats = [...new Set(stack.flatMap((card) => card.attack?.seat ?? card.enchanting?.seat ?? []))];
+      if (stack.length && seats.join() !== [...new Set(lit)].join()) setLit(seats.length ? seats : null);
     }
   });
 
