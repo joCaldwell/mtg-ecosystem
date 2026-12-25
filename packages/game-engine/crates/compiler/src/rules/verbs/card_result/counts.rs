@@ -353,13 +353,9 @@ pub(in super::super) fn damage(
         };
         return same.then_some(measured).ok_or_else(other);
     };
-    let to = match printed.to.as_deref() {
-        None => None,
-        Some(To::ObjectRef(what)) => Some(super::super::pilot_object(cx, what)?),
-        Some(To::PlayerRef(_)) => return Err(other()),
-    };
     let step = (cx.kept(id)).and_then(|Instruction::Kernel { node, .. }| kir::step_of(node));
-    if all || !step.is_some_and(|step| dealt_to(step.verb, by.as_ref(), to.as_ref())) {
+    let dealt = step.is_some_and(|step| dealt_by(step.verb, by.as_ref()));
+    if all || printed.to.is_some() || !dealt {
         return Err(other());
     }
     Ok(measured)
@@ -373,21 +369,11 @@ pub(crate) fn damage_role(printed: &ast::AmountVariantDamage) -> kir::StepRole {
     }
 }
 
-/// Whether `verb` deals damage, all of it from `by` and to `to` where the
-/// words name them.
-pub(crate) fn dealt_to(verb: &Verb, by: Option<&Ref>, to: Option<&Ref>) -> bool {
-    let Verb::Damage { source, hits, .. } = verb else {
-        return false;
-    };
-    let hit = |object: &Ref| {
-        matches!(hits.as_slice(), [kir::DamageHit { to, .. }]
-        if match to.as_slice() {
-            [kir::DamageTo::Ref { who }] => who == object,
-            [kir::DamageTo::Objects { set: SetExpr::One { object: one } }] => one == object,
-            _ => false,
-        })
-    };
-    by.is_none_or(|by| by == source) && to.is_none_or(hit)
+/// Whether `verb` deals damage, all of it from `by` where the words name it.
+/// Words that name who is dealt it ask something else: a step holds one
+/// number, and some of its damage may be dealt to another (CR 614.9).
+pub(crate) fn dealt_by(verb: &Verb, by: Option<&Ref>) -> bool {
+    matches!(verb, Verb::Damage { source, .. } if by.is_none_or(|by| by == source))
 }
 
 /// CR 603.2, 608.2c: lower the account's quantity producer. A local step

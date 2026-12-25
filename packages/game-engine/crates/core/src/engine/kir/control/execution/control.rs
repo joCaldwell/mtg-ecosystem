@@ -2,7 +2,7 @@
 
 use mtg_contracts::kir::{
     Amount, Domain, InspectSource, InspectVisibility, KeywordAction, Node, PlayerExpr, Resolved,
-    SetExpr, ZoneExpr,
+    SetExpr, Verb, ZoneExpr,
 };
 
 use super::super::{
@@ -68,7 +68,12 @@ pub(super) fn step_chooser_answer(
             count = value.clone();
             draw_accepted(&count)
         } else {
-            input.flag(Flag::Accept)?
+            // CR 118.3, 608.2d: agreeing to what one's own hand shows to be
+            // impossible is not doing it.
+            let Node::Optional { node: action, .. } = node else {
+                return Err("expected an optional action".into());
+            };
+            input.flag(Flag::Accept)? && txn.performable_by(&task.child(0), action, player)?
         }
     } else {
         txn.rules_mut().pending = None;
@@ -159,6 +164,15 @@ pub(super) fn step_perform_node(
         return Ok(());
     }
     let mut body = task.child(0).with_player(actor, player)?;
+    // CR 701.50e: to connive 0 is no event. Scry and surveil read their own
+    // number (`begin_partition`).
+    if action == KeywordAction::Connive
+        && let Node::Seq(steps) = txn.node_at(&body)?.0
+        && let Some(Node::Do(Verb::Draw { amount, .. })) = steps.first()
+        && txn.amount(&body, amount)? == Quantity::zero()
+    {
+        return txn.return_kernel(task.resume);
+    }
     task.stage = finish;
     body.resume = txn.save_frame(Frame::Kernel {
         task: Box::new(task),

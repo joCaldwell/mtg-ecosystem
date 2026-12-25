@@ -79,6 +79,16 @@ fn keyword_actions_table() {
             "ctr 1:+1=1; zone 5=G0; gy 0=2; hand 0=1; life 0=41; life 1=39",
         ),
         (
+            "to connive a counted 0 is no event",
+            &[
+                record!("69ddca4b-5cc0-45f3-b2e6-a047c8d601be"),
+                record!("182baad0-ec6e-4e93-9dfc-7c80b37005de"),
+            ],
+            "any; 0B Spymaster's Vault; 0B Glorious Purpose; 0B Grizzly Bears; 0B Swamp; libs Forest*8",
+            "act 0; t 2; pay 3; settle",
+            "tap 0=y; ctr 2:+1=0; ctr 1:plan=0",
+        ),
+        (
             "convoking creatures connive in chosen order; phased-out skipped, destroyed draws only",
             &[
                 LETHAL_SCHEME,
