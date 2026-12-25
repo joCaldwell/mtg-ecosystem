@@ -1,6 +1,6 @@
 /** Who is at the table: a seat is online while its browser asked for something less
  * than 30 seconds ago. It asks for the next event again within 20 seconds (`browser.ts`),
- * and after an error at the latest 4 seconds after a call ends, which takes 25 at most (longer only where it is told to slow down).
+ * and after an error at the latest 4 seconds after the call ends. One that reaches nobody for 30 seconds is away.
  * How long a poll stays open says nothing: one whose connection is lost stays open too.
  * In memory only. */
 const AWAY_MS = 30_000;

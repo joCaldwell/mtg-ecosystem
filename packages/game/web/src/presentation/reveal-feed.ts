@@ -50,13 +50,13 @@ export interface RevealFeed {
 
 const MAX_PENDING_REVEALS = 3;
 
-/** Queues the reveals of steps after the first: a reload or reconnect replays nothing. */
+/** Queues the reveals of steps after the first: a reload or reconnect, whose step has no events, replays nothing. */
 export function observeReveals(feed: RevealFeed | null, scope: string, steps: readonly LogStep[]): RevealFeed {
   let next: RevealFeed = feed?.scope === scope ? feed : { scope, cursor: null, view: null, next: 0, queue: [] };
   for (const { cursor, observation, events } of steps) {
     if (next.cursor !== null && BigInt(cursor) <= BigInt(next.cursor)) continue;
     const view = observation.view;
-    const votes = next.view ? votesIn(observation, next.view) : [];
+    const votes = next.view && events ? votesIn(observation, next.view) : [];
     const added = next.view ? [...votes, ...revealsIn(events ?? [], view, next.view)] : [];
     // A vote that goes on is told anew.
     const [active, ...pending] = next.queue.filter((was) => !votes.some(({ vote }) => vote!.id === was.vote?.id));
