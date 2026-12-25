@@ -130,7 +130,6 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   // consumes it: rejected, cancelled or abandoned moves are never marked.
   const pendingChoice = useRef<{ recording: Recording; token: string; confirm(): void } | null>(null);
   const [replaySaved, setReplaySaved] = useState(Boolean(savedRecording));
-  const savedRev = useRef(-1);
   useLayoutEffect(() => {
     const pending = pendingChoice.current;
     if (!savedRecording) recording?.append(snapshot.trail, pending?.token);
@@ -140,29 +139,19 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     }
   }, [savedRecording, recording, snapshot.trail, snapshot.command]);
   useEffect(() => { if (!savedRecording && log?.scope === coinScope) recording?.remember(log); }, [savedRecording, recording, log, coinScope]);
-  // Archive the finished game's recording on the server immediately (even if
-  // recap is never opened), and update if a late final decision confirms.
-  useEffect(() => {
-    if (savedRecording || !outcome || !recording || !way?.saveReplay || !snapshot.read?.outcome || recording.steps.length < 2) return;
-    const version = recording.version;
-    if (savedRev.current === version) return;
-    savedRev.current = version;
-    const finalRead = snapshot.read;
-    let active = true;
-    void way.saveReplay((startIndex = 0) => recording.pack(finalRead, cards, startIndex)).then(ok => {
-      if (active && ok) setReplaySaved(true);
-    }, () => {});
-    return () => { active = false; };
-  }, [savedRecording, outcome, recording, snapshot.read, cards, snapshot.trail, snapshot.command, way?.saveReplay]);
   function openRecap() {
     setReview(null);
     if (!recording || recording.steps.length < 2) return way?.recap?.(winner);
     const { rounds, partial } = recording.timeline();
     way?.recap?.(winner, { rounds: [...rounds.keys()], partial, saved: Boolean(savedRecording || replaySaved), watch: (round) => seek(round === undefined ? 0 : rounds.get(round) ?? 0) });
   }
+  const watching = useRef(false), keepOwn = useRef(() => {});
   const latestLog = useRef<(() => { log: LiveLog; cards: readonly PrintedCard[] }) | null>(null);
   useEffect(() => {
-    const save = () => { const latest = latestLog.current?.(); if (latest) keepLog(latest.log, latest.cards); };
+    const save = () => {
+      const latest = latestLog.current?.(); if (latest) keepLog(latest.log, latest.cards);
+      if (watching.current) keepOwn.current();
+    };
     addEventListener('pagehide', save);
     return () => { removeEventListener('pagehide', save); save(); };
   }, []);
@@ -308,23 +297,49 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
       return lines?.length ? { ...was!, entries: [...was!.entries, ...lines.map((line) => ({ ...line, turn: turnOf(view) }))] } : was;
     });
   }, [company, log === null, coinScope]);
+  const done = !!outcome || closed;
+  /** Out of a game the others play on: what this tab saw is the viewer's to keep, to where they stop watching. */
+  const outOfIt = !done && !!company && !!view?.players.some((p) => p.player === view.viewer && p.status === 'left');
   const recorded = useRef<string | null>(null);
-  useEffect(() => {
-    if (savedRecording || !way?.record || !log || log.scope !== coinScope) return;
+  /** Sends the rounds not sent yet, the open one too once nobody plays or watches it further. */
+  function recordRounds(whole: boolean): boolean {
+    if (savedRecording || !way?.record || !log || log.scope !== coinScope) return false;
     // A finished game is whole at once, whatever the table still has to show.
-    const { rounds, cursor } = outcome ? observeLog(log, coinScope, playback.all) : log;
-    if (!rounds) return;
+    const { rounds, cursor } = whole ? observeLog(log, coinScope, playback.all) : log;
+    if (!rounds) return false;
     // Flush closed rounds together, including the last only once its view
     // has reached the log. A resume may bring several in a single paint.
-    const end = outcome && cursor === snapshot.trail.at(-1)?.cursor ? rounds.length : rounds.length - 1;
+    const end = whole && cursor === snapshot.trail.at(-1)?.cursor ? rounds.length : rounds.length - 1;
     const head = rounds[end - 1];
-    if (!head || recorded.current === head.cursor) return;
+    if (!head || recorded.current === head.cursor) return false;
     const start = rounds.findIndex(r => r.cursor === recorded.current) + 1;
     const batch = rounds.slice(start, end);
-    if (end === rounds.length) batch[batch.length - 1] = { ...head, final: true };
+    if (outcome && end === rounds.length) batch[batch.length - 1] = { ...head, final: true };
     way.record(batch);
     recorded.current = head.cursor;
-  }, [savedRecording, log, coinScope, outcome, snapshot.trail, way?.record]);
+    return true;
+  }
+  const savedAs = useRef('');
+  /** Archives the recording on the server, again whenever it holds more. */
+  function archive() {
+    const read = snapshot.read;
+    if (savedRecording || !read || !recording || !way?.saveReplay || recording.steps.length < 2) return;
+    const version = `${recording.version}:${!!outcome}`;
+    if (savedAs.current === version) return;
+    savedAs.current = version;
+    void way.saveReplay((startIndex = 0) => recording.pack(read, cards, startIndex)).then((ok) => {
+      if (ok && savedAs.current === version) setReplaySaved(true);
+    }, () => {});
+  }
+  // At once when the game is over, even if the recap is never opened, and when a late final decision
+  // confirms. For whoever is out, with every round they go on watching.
+  useEffect(() => {
+    const more = recordRounds(done);
+    if (done || (outOfIt && more)) archive();
+  }, [savedRecording, log, coinScope, done, outOfIt, outcome, recording, snapshot.read, cards, snapshot.trail, snapshot.command, way?.record, way?.saveReplay]);
+  useEffect(() => { if (outOfIt) archive(); }, [outOfIt]);
+  // Closing the table keeps the rest of what they watched.
+  useEffect(() => { watching.current = outOfIt; keepOwn.current = () => { recordRounds(true); archive(); }; });
   // Set once shown: a kept log that cannot be drawn is not kept again.
   // It is kept whole, whatever the table still has to show.
   useEffect(() => { latestLog.current = !savedRecording && account && coinScope && log?.scope === coinScope ? () => ({ log: observeLog(log, coinScope, playback.all), cards }) : null; });
@@ -425,7 +440,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     gallery, onGalleryChange: (next) => { setGallery(next); saveGallery(account, next); },
   } satisfies Partial<React.ComponentProps<typeof LivePlayTable>>;
   // A replay has no session actions, pass pilot, command binding or live draft.
-  const past = useMemo(() => ended && position !== null ? recording?.at(position) : null, [ended, recording, position]);
+  const past = useMemo(() => (done || savedRecording) && position !== null ? recording?.at(position) : null, [done, savedRecording, recording, position]);
   if (past && recording && position !== null && snapshot.read) {
     const { cursor, observation } = past.step;
     const historical = livePlayModel({ ...snapshot.read, next: cursor, outcome: null, state: { status: 'available', observation } }, cards, images, tokens)!;

@@ -112,6 +112,8 @@ export interface ValidatedReplay {
   readonly stepCount: number;
   readonly lastCursor: string;
   readonly choicesCount: number;
+  /** Recorded to the result. */
+  readonly finished: boolean;
   readonly payload: Buffer;
 }
 
@@ -253,6 +255,7 @@ export function validateUploadedReplay(raw: Buffer, compressed: boolean, game: R
     stepCount: clean.steps.length,
     lastCursor,
     choicesCount: clean.choices.length,
+    finished: clean.read.outcome !== null,
     payload,
   };
 }
@@ -263,6 +266,7 @@ export interface ExistingReplayMeta {
   readonly step_count: number;
   readonly last_cursor: string;
   readonly choices_count: number;
+  readonly payload: Uint8Array;
 }
 
 /** Reject lossy overwrites (e.g., partial/shorter upload over an existing fuller recording),
@@ -277,7 +281,8 @@ export function isNonLossyReplayUpdate(existing: ExistingReplayMeta | undefined,
   if (incoming.stepCount < existing.step_count || incoming.choicesCount < existing.choices_count) return false;
   if (newCursor > oldCursor) return true;
   if (incoming.stepCount > existing.step_count) return true;
-  return incoming.stepCount === existing.step_count && incoming.choicesCount > existing.choices_count;
+  // The same steps, now with how the game ended.
+  return incoming.choicesCount > existing.choices_count || incoming.finished && !incoming.payload.equals(existing.payload);
 }
 
 /** Re-verify stored replay bytes on read (bounded decompression + game/viewer identity).

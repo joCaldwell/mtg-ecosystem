@@ -97,7 +97,7 @@ export function gameHistory(ports: ApplicationPorts, options: { rematch: (actor:
       const validated = validateUploadedReplay(raw, compressed, record);
       return ports.sql(() => {
         own(actor, id);
-        const existing = db.prepare("SELECT schema_version,partial,step_count,last_cursor,choices_count FROM game_replays WHERE user_id=? AND game_id=?").get(actor.user_id, id) as ExistingReplayMeta | undefined;
+        const existing = db.prepare("SELECT schema_version,partial,step_count,last_cursor,choices_count,payload FROM game_replays WHERE user_id=? AND game_id=?").get(actor.user_id, id) as ExistingReplayMeta | undefined;
         if (!isNonLossyReplayUpdate(existing, validated)) return { saved: false, kept: true };
         db.prepare(`INSERT INTO game_replays(user_id,game_id,schema_version,rounds,partial,step_count,last_cursor,choices_count,byte_length,payload,updated_at)
           VALUES(?,?,?,?,?,?,?,?,?,?,?)

@@ -427,7 +427,9 @@ test("everybody keeps their own part of a game with friends: seat, result, round
     const won = { kind: "win", winner: 1 };
     assert.deepEqual([await line(maya), await line(sam), await line(OWNER)], [[1, null, won], [2, "lost", won], [0, "lost", won]]);
     await refused(upload(OWNER, 0, 5, { outcome: "draw" }), 400);
-    await upload(OWNER, 0, 5, { outcome: "win", player: 1 });
+    // The same steps once more, now with the result; after that they are kept as they are.
+    const withResult = () => upload(OWNER, 0, 5, { outcome: "win", player: 1 });
+    assert.deepEqual([(await upload(OWNER, 0, 5)).saved, (await withResult()).saved, (await withResult()).saved], [true, true, false]);
     await games.renameGame(maya, id, "Friday");
     assert.deepEqual([(await games.recap(maya, id)).item.title, (await games.recap(OWNER, id)).item.title], ["Friday", null]);
     // An export has one's own record, without the numbers of the others' accounts; the host's deletion and closed account leave it whole.

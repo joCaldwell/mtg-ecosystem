@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type Componen
 import { useTableVoid } from '@multiverse/game-ui';
 import { stepName } from '../../decisions/priority-stops.ts';
 import { askedPrompt } from '../../decisions/table-choice.ts';
+import { seatName } from '../../presentation/seat-names.ts';
 import { roundOf, type Recording } from '../../presentation/replay.ts';
 import { replayCasts } from '../../presentation/live-casts.ts';
 import { lineText } from '../../presentation/live-log-panel.ts';
@@ -105,7 +106,7 @@ export function ReplayTable({ recording, index, seek, exit, stackAt, playFromHer
     ? (parent.digest ? `${lineText(parent.parts)} — ${parent.digest}` : lineText(parent.parts))
     : detail ? lineText(detail.parts) : '';
   const phase = view.setup ? 'Opening hand' : stepName(view.turn.step);
-  const seat = (n: number) => n === view.viewer ? 'You' : `Seat ${n + 1}`;
+  const seat = (n: number) => n === view.viewer ? 'You' : seatName(n);
   const resumed = index > 0 && !step.events;
   const turn = view.setup ? 'Opening hand' : view.turn_owner === view.viewer ? 'Your turn' : `${seat(view.turn_owner)}’s turn`;
   const actor = choice ? 'Your decision' : event ? run?.name || seat(view.turn_owner) : turn;

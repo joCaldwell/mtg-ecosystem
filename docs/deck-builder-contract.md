@@ -60,8 +60,8 @@ User 1 links only via timing-safe claim code while `auth_id IS NULL`. Handles: u
 
 ### 17.5 Account lifecycle
 
-- UI-only export omits auth secrets and the other seats' decks of a game. Typed-handle deletion removes owned data atomically; foreign content keeps non-login user-0 tombstones. A shared game is exported as its owner's `GameView`, never its record.
-- Game titles and round summaries are owner-private and deleted with the game; only host supplies results.
+- UI-only export omits auth secrets and the other seats' decks of a game. Typed-handle deletion removes owned data atomically; foreign content keeps non-login user-0 tombstones. A shared game is exported as its owner's `GameView`, never its coordinator record.
+- Each person has a private record of a game they played: seat, title, rounds, replay, and of others only what their recap shows. Nobody else reads it, the game's owner and host included. It outlives the game and the host's account, and goes when its person removes it or closes their account. Results come only from the host. While a game runs, a record says nothing of how it stands, and an upload that claims a result gets one fixed refusal.
 - Reported game data outlives game deletion, not account deletion; browser learns only sent/failed; multi-human games cannot be reported.
 - Never commit personal contact info.
 
