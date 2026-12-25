@@ -9,9 +9,9 @@ use mtg_contracts::{
 
 use super::{CopyAdditions, EntryCopy, EntryModifiers, ProspectiveEntry, ProspectiveEntryState};
 use crate::engine::{
-    CopiedValues, CopyEnd, FaceDown, Object, ObjectId, PlayerId, Quantity, ResolvedChange,
+    Binder, CopiedValues, CopyEnd, FaceDown, Object, ObjectId, PlayerId, Quantity, ResolvedChange,
     ResolvedEffectKind, RuleError, RulesTxn, StackInstance, TargetEntity, Zone, condition,
-    copiable_identity, history_query, kir, replacement, spell_gifts, tokens,
+    copiable_identity, effects, history_query, kir, replacement, spell_gifts, tokens,
 };
 use crate::query::GrantedRef;
 
@@ -607,9 +607,7 @@ fn own_entry_statics(
                         count.multiply(factor);
                         count
                     }
-                    _ => txn
-                        .cost_amount(entrant, amount)?
-                        .ok_or("unsupported entry counter amount")?,
+                    _ => Binder::holding(entrant, effects::ReadAt::Now).amount(txn, amount)?,
                 };
                 (kind, count)
             }

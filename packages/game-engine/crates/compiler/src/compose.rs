@@ -53,8 +53,8 @@ mod sagas;
 pub(crate) mod takes;
 pub(crate) mod turn_facts;
 pub(crate) use turn_facts::{
-    departure, history_amount, mana_spent, moves_this_turn, player_history, reads_player_history,
-    spent_amount,
+    burial, dealt_or_received, history_amount, mana_spent, moves_this_turn, object_damage,
+    object_declared, player_history, reads_player_history, spent_amount,
 };
 pub(crate) mod vars;
 
@@ -100,15 +100,6 @@ impl Card<'_> {
     fn has_type(&self, kind: CardKind) -> bool {
         self.kind == kind || self.additional_types.contains(&kind)
     }
-}
-
-/// CR 301.5a, 303.4b: the attachment a printed status names, read through
-/// the archive's own spelling of the two attachment words.
-pub(crate) fn attachment_status(status: &str) -> Option<ast::ObjectRefVariant29Ref> {
-    use ast::ObjectRefVariant29Ref as K;
-    [K::Equipped, K::Enchanted]
-        .into_iter()
-        .find(|kind| kind.as_str() == status)
 }
 
 /// CR 301.5, 303.4: the subtype of a permanent attached as "equipped"
@@ -309,7 +300,7 @@ fn control_env<'a>(
         announced_x: true,
         // Definition admission decides it, as for X.
         divided: true,
-        single_cost_object: false,
+        single_cost_object: context != Context::Triggered,
         exiles_source: false,
         chosen_counter_removal: false,
         granted: false,

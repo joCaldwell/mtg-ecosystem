@@ -35,7 +35,13 @@ impl Site<'_> {
             fixed @ ast::Amount::Fixed(_) => kir::Amount::Fixed {
                 value: crate::operands::fixed_positive_amount(fixed)?,
             },
-            amount => crate::operands::lower_number(amount, self.context, self.vars)?,
+            amount => crate::operands::lower_number(
+                &mut crate::operands::Printed {
+                    context: self.context,
+                    vars: self.vars,
+                },
+                amount,
+            )?,
         };
         let bound = |id| PlayerExpr::Is {
             who: Ref::BoundVar { id },
@@ -62,16 +68,13 @@ impl Site<'_> {
             body: Box::new(dealt),
             keep: None,
         };
-        let anyone = Cond::AnyPlayer {
-            var: any.id(),
-            players: PlayerExpr::EachPlayer,
-            condition: Box::new(Cond::Among {
-                player: bound(any.id()),
-                players: PlayerExpr::Is {
-                    who: Ref::kept(name, kir::StepRole::Player),
-                },
-            }),
+        let took = Cond::Among {
+            player: bound(any.id()),
+            players: PlayerExpr::Is {
+                who: Ref::kept(name, kir::StepRole::Player),
+            },
         };
+        let anyone = Cond::some_player(any.id(), PlayerExpr::EachPlayer, took);
         // Nobody left to ask is nobody who accepted.
         let step = Node::If {
             condition: anyone,

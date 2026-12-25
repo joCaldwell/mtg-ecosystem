@@ -34,9 +34,13 @@ impl Instance<'_> {
     pub(super) fn number(&self) -> Result<Amount, Failure> {
         match self.keyword.bindings.as_deref() {
             None => Ok(Amount::fixed(i64::from(self.n()?))),
-            Some([bound]) if is_x(self.keyword) => {
-                crate::operands::lower_number(&bound.value, Context::Triggered, &VarIds::default())
-            }
+            Some([bound]) if is_x(self.keyword) => crate::operands::lower_number(
+                &mut crate::operands::Printed {
+                    context: Context::Triggered,
+                    vars: &VarIds::default(),
+                },
+                &bound.value,
+            ),
             Some(_) => Err(self.refuse("amount")),
         }
     }

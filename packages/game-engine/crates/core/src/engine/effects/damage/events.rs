@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use mtg_contracts::kir::{Fixed, Lasting, Lasts, ReplacedEvent, Until, Verb};
 
 use crate::engine::effects::{
-    CondCtx, EffectId, ResolvedEffect, ResolvedEffectKind, characteristics, instruction_until,
+    Binder, EffectId, ResolvedEffect, ResolvedEffectKind, characteristics, instruction_until,
 };
 use crate::engine::kir::{Task, exchanged, exchanged_control};
 use crate::engine::{
@@ -67,7 +67,7 @@ fn end_durations(txn: &mut RulesTxn) -> Result<bool, String> {
         let Until::AsLongAs { cond } = &effect.duration.until else {
             return Ok(None);
         };
-        txn.evaluate_condition(&CondCtx::duration(effect), cond)
+        txn.evaluate_condition(&Binder::lasting(effect), cond)
             .map(Some)
     };
     let mut ended = BTreeSet::new();

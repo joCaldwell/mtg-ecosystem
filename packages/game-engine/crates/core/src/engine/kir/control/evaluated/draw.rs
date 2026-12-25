@@ -118,7 +118,7 @@ fn optional_draw_count(txn: &RulesTxn, task: &Task) -> Result<Quantity, String> 
     let Node::Do(Verb::Draw { amount, .. }) = txn.node_at(&draw)?.0 else {
         return Err("optional draw has no draw body".into());
     };
-    Ok(match txn.evaluated_amount(&draw, amount)? {
+    Ok(match txn.number(&draw, amount)? {
         Resolved::Present(amount) => amount.max(Quantity::zero()),
         _ => Quantity::zero(),
     })
@@ -135,7 +135,7 @@ fn perform_optional_draws(
     let Node::Do(Verb::Draw { amount, .. }) = txn.node_at(&task)?.0 else {
         return Err("optional draw group has no draw body".into());
     };
-    let Resolved::Present(amount) = txn.evaluated_amount(&task, amount)? else {
+    let Resolved::Present(amount) = txn.number(&task, amount)? else {
         return txn.return_kernel(task.resume);
     };
     let (players, chosen): (Vec<_>, Vec<_>) = choices

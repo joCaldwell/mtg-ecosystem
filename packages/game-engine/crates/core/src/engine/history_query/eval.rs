@@ -12,7 +12,7 @@ use crate::engine::{
 };
 use mtg_contracts::ManaUnits;
 use mtg_contracts::kir::{
-    Atom, CandidateRoute, HistoryAggregate, HistoryCast, HistoryCombatRole, HistoryEvent,
+    Atom, HistoryAggregate, HistoryCast, HistoryCombatRole, HistoryDamageRole, HistoryEvent,
     HistoryField, HistoryPhase, HistoryQuery, HistoryWindow, HistoryZone, Pred, Ref,
 };
 use std::collections::BTreeSet;
@@ -21,26 +21,6 @@ pub(super) fn entered_this_turn(txn: &RulesTxn, object: ObjectId) -> Result<bool
     let current = txn.current(object)?;
     Ok(current.present_on_battlefield()
         && current.battlefield_entry_turn == Some(txn.state.rules.turn.number))
-}
-
-pub(super) fn left_battlefield_this_turn(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
-    let current = txn.current(object)?;
-    if !matches!(current.zone, Zone::Graveyard { .. }) {
-        return Ok(false);
-    }
-    let turn = txn.state.rules.turn.number;
-    Ok(txn.state.rules.history.records.iter().any(|row| {
-        row.turn == turn
-            && matches!(&row.fact, HistoryFact::Moved {
-                from: Some(Zone::Battlefield),
-                to: Some(Zone::Graveyard { .. }),
-                appearance,
-                ..
-            } if appearance.components().iter().any(|prior| {
-                prior.card == current.id.card
-                    && prior.incarnation.checked_add(1) == Some(current.id.incarnation)
-            }))
-    }))
 }
 
 pub(super) fn source_successor(
@@ -166,15 +146,21 @@ pub(super) fn read_history(
         return Err("candidate history requires an object candidate".into());
     }
     // The checker admits a candidate move only as existence this turn.
-    if let Some(route) = query.event.candidate_route() {
+    if let HistoryEvent::Move {
+        candidate: true, ..
+    } = &query.event
+    {
         let candidate = context.candidate.ok_or("no candidate")?;
-        let moved = match route {
-            CandidateRoute::Entry => txn.entered_this_turn(candidate)?,
-            CandidateRoute::Departure => txn.left_battlefield_this_turn(candidate)?,
-        };
+        let moved = txn.entered_this_turn(candidate)?;
         return Ok(Quantity::from(i64::from(moved)));
     }
     let rules = &txn.state.rules;
+    // CR 305.3: only the active player can play a land.
+    if query.event == (HistoryEvent::PlayLand {}) {
+        let played = (rules.active).is_some_and(|one| context.player_matches(query.player, one));
+        let lands = if played { rules.turn.lands_played } else { 0 };
+        return Ok(Quantity::from(i64::from(lands)));
+    }
     if query.window == HistoryWindow::Game {
         return read_game_history(txn, query, &context);
     }
@@ -238,14 +224,13 @@ pub(super) fn read_history(
             };
             (&rules.history.records[..], rules.turn.number, Some(combat))
         }
-        HistoryWindow::Turn | HistoryWindow::CommittedCast => {
+        HistoryWindow::Turn | HistoryWindow::OwnLastTurn | HistoryWindow::CommittedCast => {
             (&rules.history.records[..], rules.turn.number, None)
         }
         HistoryWindow::Game => unreachable!("game summary handled above"),
     };
 
     let mut total = Quantity::zero();
-    let mut by_player: [Quantity; 4] = Default::default();
     let mut defenders = BTreeSet::new();
     let mut participants = BTreeSet::new();
     let mut colors = BTreeSet::new();
@@ -254,6 +239,10 @@ pub(super) fn read_history(
     for record in records {
         if query.window == HistoryWindow::CommittedCast {
             if !matches!(record.id, HistoryId::Cast(id) if Some(id) == context.cast) {
+                continue;
+            }
+        } else if query.window == HistoryWindow::OwnLastTurn {
+            if rules.history.last_turns.get(&record.player) != Some(&record.turn) {
                 continue;
             }
         } else if record.turn != turn || combat.is_some_and(|id| record.combat != Some(id)) {
@@ -273,18 +262,6 @@ pub(super) fn read_history(
                 }
             }
             HistoryAggregate::Sum { field } => total.add(&record.field(*field)?),
-            // CR 119.3, 120.4, 800.4i: life and damage rows are keyed
-            // by the affected player, including one who has left.
-            HistoryAggregate::MaxPerPlayer { field } => {
-                let weight = match field {
-                    Some(field) => record.field(*field)?,
-                    None => 1.into(),
-                };
-                by_player
-                    .get_mut(record.player.0 as usize)
-                    .ok_or("invalid history seat")?
-                    .add(&weight);
-            }
             HistoryAggregate::DistinctDefenders {} => {
                 if let HistoryFact::Declared {
                     defender: Some(player),
@@ -337,7 +314,6 @@ pub(super) fn read_history(
         .map(|color| spent.sum(|kind| kind.color == color))
         .max()
         .unwrap_or_default(),
-        HistoryAggregate::MaxPerPlayer { .. } => by_player.into_iter().max().unwrap_or_default(),
         _ => total,
     })
 }
@@ -437,6 +413,11 @@ pub(super) fn history_matches(
     let appearance_holds = |filter: &Pred, appearance: &HistoryAppearance| {
         holds(filter, appearance.object, &appearance.characteristics)
     };
+    // CR 400.7: the very object, whatever it has become since.
+    let is_candidate = |appearance: &HistoryAppearance| {
+        appearance.object.is_some()
+            && appearance.object.map(same_incarnation) == context.candidate.map(same_incarnation)
+    };
     Ok(match (event, &record.fact) {
         (HistoryEvent::Cast { filter }, HistoryFact::Cast { cast }) => {
             matches_cast(txn, filter, record, cast, context, &appearance_holds)?
@@ -458,8 +439,15 @@ pub(super) fn history_matches(
                 ..
             },
         ) => {
+            let reached = match (*to, *current) {
+                (HistoryZone::YourHand, Some(Zone::Hand { owner }))
+                | (HistoryZone::YourGraveyard, Some(Zone::Graveyard { owner })) => {
+                    owner == context.controller
+                }
+                (to, current) => zone_matches(to, current, actor),
+            };
             zone_matches(*from, *prior, actor)
-                && zone_matches(*to, *current, actor)
+                && reached
                 && triggers::all_hold(object, &|atom| match atom {
                     // CR 111.1, 111.7: a token that left is still known as one.
                     Atom::NotToken => {
@@ -472,6 +460,24 @@ pub(super) fn history_matches(
                             })
                     }
                 })
+        }
+        (
+            HistoryEvent::EnterGraveyard {
+                from,
+                card,
+                candidate,
+            },
+            HistoryFact::EnteredGraveyard {
+                from: prior,
+                card: facts,
+            },
+        ) => {
+            (!candidate || is_candidate(facts))
+                && zone_matches(*from, Some(*prior), actor)
+                && appearance_holds(card, facts)
+        }
+        (HistoryEvent::LeaveGraveyard { card }, HistoryFact::LeftGraveyard { card: facts }) => {
+            appearance_holds(card, facts)
         }
         (
             HistoryEvent::CombatDeclaration {
@@ -512,10 +518,7 @@ pub(super) fn history_matches(
             },
         ) => {
             // CR 400.7: a candidate is the declared incarnation itself.
-            (!candidate
-                || appearance.object.is_some()
-                    && appearance.object.map(same_incarnation)
-                        == context.candidate.map(same_incarnation))
+            (!candidate || is_candidate(appearance))
                 && (*role == HistoryCombatRole::Either || role == actual_role)
                 && defender.is_none_or(|selector| {
                     attacked.is_some_and(|player| context.player_matches(selector, player))
@@ -523,14 +526,43 @@ pub(super) fn history_matches(
                 && appearance_holds(participant, appearance)
         }
         (
-            HistoryEvent::Damage { source, combat },
-            HistoryFact::Damaged {
-                source: facts,
-                combat: actual_combat,
+            HistoryEvent::ObjectDamage {
+                candidate,
+                other,
+                kind,
+                excess: beyond,
+            },
+            HistoryFact::ObjectDamaged {
+                object,
+                source,
+                combat,
+                excess,
                 ..
             },
         ) => {
-            (!combat || *actual_combat)
+            let (asked, facts) = match candidate {
+                HistoryDamageRole::Source => (source, object),
+                HistoryDamageRole::Recipient => (object, source),
+            };
+            is_candidate(asked)
+                && kind.admits(*combat)
+                && (!beyond || excess.is_positive())
+                && appearance_holds(other, facts)
+        }
+        (
+            HistoryEvent::Damage {
+                source,
+                kind,
+                candidate,
+            },
+            HistoryFact::Damaged {
+                source: facts,
+                combat,
+                ..
+            },
+        ) => {
+            kind.admits(*combat)
+                && (!candidate || is_candidate(facts))
                 // CR 702.76a, 702.173a: as it dealt the damage.
                 && triggers::all_hold(source, &|atom| match atom {
                     Atom::ControlledBy { .. } => (facts.controller == context.controller).into(),
@@ -622,9 +654,16 @@ impl HistoryRecord {
         match (field, &self.fact) {
             (
                 HistoryField::Amount {},
-                HistoryFact::Life { amount, .. } | HistoryFact::Damaged { amount, .. },
+                HistoryFact::Life { amount, .. }
+                | HistoryFact::Damaged { amount, .. }
+                | HistoryFact::ObjectDamaged { amount, .. },
             ) => Ok(amount.clone()),
             (HistoryField::ManaValue {}, HistoryFact::Cast { cast }) => Ok(cast.mana_value.clone()),
+            (HistoryField::Power {}, HistoryFact::Declared { participant, .. }) => Ok(participant
+                .characteristics
+                .power
+                .clone()
+                .unwrap_or_default()),
             (HistoryField::ManaSpent { test }, HistoryFact::Cast { cast }) => {
                 Ok(cast.spent.sum(|kind| test.admits(kind)))
             }

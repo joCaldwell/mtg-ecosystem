@@ -567,16 +567,26 @@ pub(super) fn validate_history(txn: &RulesTxn) -> Result<(), String> {
     {
         return Err(invalid());
     }
-    let mut previous_turn = turn.saturating_sub(1);
+    if (history.last_turns.iter()).any(|(player, last)| *last >= turn || !valid_player(*player)) {
+        return Err(invalid());
+    }
+    let mut previous_turn = 0;
     let mut seen = BTreeSet::new();
     let mut casts = BTreeMap::new();
     let mut counter_placements = BTreeMap::new();
     let mut completed = BTreeSet::new();
     let mut action_placements = BTreeMap::new();
     let mut carriers = BTreeSet::new();
+    let mut graveyard_cards = BTreeSet::new();
     let mut departures = BTreeMap::new();
     for record in history.records.iter() {
-        if record.turn < previous_turn || record.turn > turn || !valid_player(record.player) {
+        let kept = record.turn >= turn.saturating_sub(1)
+            || super::in_last_turn(&history.last_turns, record);
+        if !kept
+            || record.turn < previous_turn
+            || record.turn > turn
+            || !valid_player(record.player)
+        {
             return Err(invalid());
         }
         previous_turn = record.turn;
@@ -669,6 +679,36 @@ pub(super) fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                     HistoryFact::Damaged { source, amount, .. } if positive(amount) => {
                         txn.validate_history_appearance(source, record.turn)?;
                         1
+                    }
+                    HistoryFact::EnteredGraveyard { card, .. }
+                    | HistoryFact::LeftGraveyard { card }
+                        if card.zone
+                            == (Zone::Graveyard {
+                                owner: record.player,
+                            })
+                            && card.controller == record.player =>
+                    {
+                        txn.validate_history_appearance(card, record.turn)?;
+                        // CR 731.3: one row for each card of a merged permanent.
+                        if !graveyard_cards.insert((&record.id, card.object)) {
+                            return Err(invalid());
+                        }
+                        continue;
+                    }
+                    HistoryFact::ObjectDamaged {
+                        object,
+                        source,
+                        amount,
+                        excess,
+                        ..
+                    } if positive(amount)
+                        && !excess.is_negative()
+                        && object.zone == Zone::Battlefield
+                        && object.controller == record.player =>
+                    {
+                        txn.validate_history_appearance(object, record.turn)?;
+                        txn.validate_history_appearance(source, record.turn)?;
+                        8
                     }
                     HistoryFact::Life { amount, .. } if positive(amount) => 2,
                     HistoryFact::Drew {} => 3,

@@ -1,52 +1,6 @@
 //! Amount operand scoping and auditing for KIR nodes.
 use super::*;
 
-/// CR 400.2: whether `amount` reads cards of a hidden zone beyond their
-/// number.
-pub(super) fn counts_hidden_characteristics(amount: &Amount) -> bool {
-    let hidden = |set: &SetExpr, counted: bool| match set {
-        SetExpr::Matching { zone, filter } => {
-            *zone == ZoneExpr::Anywhere || zone.hidden() && !(counted && filter.0.is_empty())
-        }
-        _ => false,
-    };
-    match amount {
-        Amount::Count { set } => hidden(set, true),
-        Amount::Greatest {
-            over: Domain::Objects { set },
-            ..
-        }
-        | Amount::Least {
-            over: Domain::Objects { set },
-            ..
-        }
-        | Amount::Total { set, .. }
-        | Amount::Distinct { set, .. } => hidden(set, false),
-        Amount::Greatest { of, .. } | Amount::Least { of, .. } => counts_hidden_characteristics(of),
-        Amount::Times { of, .. } | Amount::Fraction { of, .. } => counts_hidden_characteristics(of),
-        Amount::Sum { terms } => terms.iter().any(counts_hidden_characteristics),
-        Amount::Difference {
-            minuend,
-            subtrahend,
-        } => counts_hidden_characteristics(minuend) || counts_hidden_characteristics(subtrahend),
-        _ => false,
-    }
-}
-
-/// Whether `amount` counts distinct values of a characteristic anywhere.
-pub(super) fn counts_distinct(amount: &Amount) -> bool {
-    match amount {
-        Amount::Distinct { .. } => true,
-        Amount::Times { of, .. } | Amount::Fraction { of, .. } => counts_distinct(of),
-        Amount::Sum { terms } => terms.iter().any(counts_distinct),
-        Amount::Difference {
-            minuend,
-            subtrahend,
-        } => counts_distinct(minuend) || counts_distinct(subtrahend),
-        _ => false,
-    }
-}
-
 /// CR 400.2, 608.2h: whether every seat sees the appearance an effect reads
 /// for this event object: a permanent, a spell, or the object as it last
 /// existed in one of those public zones. Exhaustive, so a role that can name
@@ -78,6 +32,7 @@ impl Walk<'_, '_> {
         if matches!(
             amount,
             Amount::Sum { .. }
+                | Amount::GreaterOf { .. }
                 | Amount::Difference { .. }
                 | Amount::Times { .. }
                 | Amount::Fraction { .. }
@@ -123,8 +78,6 @@ impl Walk<'_, '_> {
             Amount::CommanderIdentityColors { .. } => {
                 scope("commander identity colors outside an activation's life cost")
             }
-            // CR 107.1b: admitted only by `resolving_change`.
-            Amount::SignedStatOf { .. } => scope("a signed stat outside a P/T change's own delta"),
             Amount::Var { of } => {
                 self.sided(of, false)?;
                 let chosen = RefKind::Value(ValueKind::Number);
@@ -137,6 +90,8 @@ impl Walk<'_, '_> {
                 RefKind::Votes { words } if (*word as usize) < words => Ok(()),
                 _ => kind("a vote's tally names one of its words"),
             },
+            // [`Counting`] says which ability can ask it.
+            Amount::AbilityUses { .. } => Ok(()),
             // CR 608.2d: read only as a division's per-recipient counter
             // amount (`Counters::operands`).
             Amount::Share { .. } => scope("divided share outside its division's placement"),
@@ -207,7 +162,9 @@ impl Walk<'_, '_> {
                     }
                 };
                 self.bind(*var, kind)?;
+                self.filter_members.push(*var);
                 let result = self.amount(of);
+                self.filter_members.pop();
                 self.bound.pop();
                 self.bound_reads.remove(var);
                 result
@@ -237,7 +194,9 @@ impl Walk<'_, '_> {
                 self.amount(of)
             }
             Amount::Times { of, .. } => self.amount(of),
-            Amount::Sum { terms } => terms.iter().try_for_each(|term| self.amount(term)),
+            Amount::Sum { terms } | Amount::GreaterOf { terms } => {
+                terms.iter().try_for_each(|term| self.amount(term))
+            }
             Amount::Difference {
                 minuend,
                 subtrahend,
@@ -245,7 +204,10 @@ impl Walk<'_, '_> {
                 self.amount(minuend)?;
                 self.amount(subtrahend)
             }
-            Amount::Devotion { player, .. } | Amount::LifeOf { player } => self.player(player),
+            Amount::Devotion { player, .. }
+            | Amount::LifeOf { player }
+            | Amount::Party { player }
+            | Amount::StartingLife { player } => self.player(player),
             // CR 122.1: a player's counters are read at runtime.
             Amount::PlayerCounters { player, .. } => {
                 if !self.scan {
@@ -256,87 +218,11 @@ impl Walk<'_, '_> {
             // CR 102.2-102.3, 608.2h: the live players of a relative set as
             // the verb reads it.
             Amount::CountPlayers { players } => self.player(players),
-            // CR 105.2, 608.2h: an effect reads the colours of one public
-            // event object, or of the permanents a battlefield set matches,
-            // as it is applied; every object it reads is public (CR 400.2).
-            // CR 404.2: card types are read only across all graveyards or
-            // in your graveyard.
-            Amount::Distinct { set, .. } if amount.counts_graveyard_types() => self.set(set),
-            // CR 205.2a, 608.2h: the colours or card types among an earlier
-            // step's objects, each read as a count's filter reads it.
-            Amount::Distinct {
-                set:
-                    set @ SetExpr::Past {
-                        of: Past::Kept { .. },
-                        ..
-                    },
-                characteristic: DistinctCharacteristic::Color | DistinctCharacteristic::CardType,
-            } => self.measured_set(set),
-            Amount::Distinct {
-                set,
-                characteristic,
-            } => {
-                if *characteristic != DistinctCharacteristic::Color {
-                    return kind("distinct card or land types outside a static or condition");
-                }
-                match set {
-                    SetExpr::One {
-                        object: Ref::EventObject { role },
-                    } if public_event_object(*role) => self.set(set),
-                    SetExpr::One { .. } => {
-                        scope("distinct colours of an object not every seat sees")
-                    }
-                    SetExpr::Matching {
-                        zone: ZoneExpr::Battlefield,
-                        ..
-                    } => self.set(set),
-                    SetExpr::Matching { zone, .. }
-                        if zone.hidden() || *zone == ZoneExpr::Anywhere =>
-                    {
-                        scope("distinct colours among cards no other seat sees")
-                    }
-                    SetExpr::Matching { .. } => {
-                        kind("distinct colours of a set outside the battlefield")
-                    }
-                    _ => scope("distinct colours of a set that can hold a hidden card"),
-                }
-            }
-            // CR 208.1, 208.3, 608.2h: the total power or toughness of the
-            // permanents a battlefield set matches, read once as it is
-            // applied; a member with none (a noncreature) adds 0. Every
-            // object it reads is public (CR 400.2).
-            Amount::Total {
-                set:
-                    set @ SetExpr::Matching {
-                        zone: ZoneExpr::Battlefield,
-                        ..
-                    },
-                stat: Stat::Power | Stat::Toughness,
-            } => self.set(set),
-            // CR 607.2a, 607.3, 202.3: the total over the cards this object's
-            // linked ability exiled. No printed card reads one it exiled face
-            // down, which has no characteristics (CR 406.3a).
-            Amount::Total {
-                set: set @ SetExpr::LinkedExile { filter },
-                ..
-            } if filter.is_empty() => self.set(set),
-            // CR 608.2h: the total over an earlier step's objects, each as it
-            // last was, or as the public card it became.
-            Amount::Total {
-                set:
-                    set @ SetExpr::Past {
-                        of: Past::Kept { .. },
-                        ..
-                    },
-                ..
-            } => self.measured_set(set),
-            // CR 608.2h, 701.20a: the total over cards an earlier step showed
-            // where they are.
-            Amount::Total {
-                set: set @ SetExpr::Revealed { .. },
-                ..
-            } => self.set(set),
-            Amount::Total { .. } => kind("total outside the battlefield or of another stat"),
+            // CR 105.2, 205.2a, 208.1, 608.2h: which sets show these is
+            // [`Counting`]'s to say.
+            Amount::Distinct { set, .. }
+            | Amount::MostAlike { set, .. }
+            | Amount::Total { set, .. } => self.measured_set(set),
             Amount::UpkeepsInControl { .. } => kind("control history outside a trigger predicate"),
         }
     }
@@ -348,7 +234,7 @@ impl Walk<'_, '_> {
     /// have to drop those parts alone, so it is refused, except the program's
     /// only target, mandatory and a single choice, whose being illegal stops
     /// the whole program. Every reason an amount can be absent comes from one
-    /// of these reads (core `evaluated_amount`).
+    /// of these reads (core `Binder::amount`).
     pub(super) fn part_reads(&self, amounts: &[&Amount]) -> Result<(), KirError> {
         if self.scan || amounts.len() < 2 {
             return Ok(());
@@ -377,16 +263,16 @@ impl Walk<'_, '_> {
         Ok(())
     }
 
-    pub(super) fn control_amount(&mut self, amount: &Amount) -> Result<(), KirError> {
+    pub(super) fn question_amount(&mut self, amount: &Amount) -> Result<(), KirError> {
         self.amount(amount)?;
         if self.scan {
             return Ok(());
         }
-        self.audit_control_amount(amount, &[])
+        self.counts(Read::Question(Members::NONE), amount)
     }
 
-    pub(super) fn nonnegative_control_amount(&mut self, amount: &Amount) -> Result<(), KirError> {
-        self.control_amount(amount)?;
+    pub(super) fn nonnegative_question_amount(&mut self, amount: &Amount) -> Result<(), KirError> {
+        self.question_amount(amount)?;
         if !self.scan && amount.as_fixed().is_some_and(Quantity::is_negative) {
             return kind("negative control amount");
         }
@@ -403,93 +289,6 @@ impl Walk<'_, '_> {
             Some(value) if *value >= Quantity::from(minimum) => Ok(()),
             Some(_) => kind(format!("{what} below {minimum}")),
             None => unaudited(format!("computed {what}")),
-        }
-    }
-
-    /// CR 608.2h: counts evaluated by the flat verb executor.
-    /// CR 608.2h: a number the game state supplies as the verb reads it: a
-    /// count of an audited set, the greatest power, toughness or mana value
-    /// among an audited battlefield set, or the controller's devotion
-    /// (CR 700.5).
-    pub(super) fn audit_verb_amount(&self, amount: &Amount) -> Result<(), KirError> {
-        match amount {
-            Amount::Count { set } => self.audit_verb_count(set),
-            greatest @ Amount::Greatest { .. }
-                if let Some((
-                    SetExpr::Matching {
-                        zone: zone @ ZoneExpr::Battlefield,
-                        filter,
-                    },
-                    _,
-                )) = greatest.greatest_stat() =>
-            {
-                self.reads(zone, filter)
-            }
-            // CR 208.1: "the total power of attacking creatures".
-            Amount::Total {
-                set:
-                    SetExpr::Matching {
-                        zone: zone @ ZoneExpr::Battlefield,
-                        filter,
-                    },
-                stat: Stat::Power,
-            } => self.reads(zone, filter),
-            Amount::Devotion { player, colors }
-                if player.is_you() && !colors.is_empty() && !colors.contains(&Color::C) =>
-            {
-                Ok(())
-            }
-            Amount::Times { factor, of }
-                if *factor > Quantity::from(1) && !matches!(**of, Amount::Times { .. }) =>
-            {
-                self.audit_verb_amount(of)
-            }
-            // CR 122.1, 608.2h: the source's own admitted counter kinds.
-            Amount::CountersOn {
-                object: Ref::Source,
-                counter,
-            } if counter.as_ref().is_none_or(CounterKind::admitted) => Ok(()),
-            // CR 702.23a: creatures blocking the ability's own source.
-            // CR 702.121a: the combat's declared defenders.
-            Amount::BlockersOf {
-                object: Ref::Source,
-                ..
-            }
-            | Amount::CostPayments { .. }
-            | Amount::Mutations {}
-            | Amount::History { .. } => Ok(()),
-            // CR 102.3, 608.2h: the controller's live opponents.
-            Amount::CountPlayers { players } if players.is_opponents_of_you() => Ok(()),
-            // CR 208.3, 113.7a: the source's own stat, last known once gone.
-            Amount::StatOf {
-                object: Ref::Source,
-                ..
-            } => Ok(()),
-            // CR 608.2h: the stat of the paid cost object or the event object,
-            // current or last known; the reference audit proves each is
-            // recorded. An earlier step's object needs a resolving task, so
-            // only the evaluated amount audit admits it.
-            Amount::StatOf {
-                object:
-                    Ref::EventObject { .. }
-                    | Ref::Past {
-                        of: Past::Cost,
-                        role: StepRole::Objects,
-                        ..
-                    },
-                ..
-            } => Ok(()),
-            // CR 107.3a, 602.2b: the number the activation cost paid, which
-            // the reference audit admits only where the cost records it.
-            Amount::Var {
-                of:
-                    Ref::Past {
-                        of: Past::Cost,
-                        role: StepRole::Amount,
-                        ..
-                    },
-            } => Ok(()),
-            _ => unaudited("resolution count"),
         }
     }
 }

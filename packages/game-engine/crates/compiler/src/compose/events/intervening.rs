@@ -114,6 +114,9 @@ pub(in super::super) fn intervening(
                 .map(|role| kir::Ref::EventObject { role })
                 .ok_or_else(|| reject("is_filter:event_object"));
         }
+        if crate::references::names_attached_host(what) {
+            return Ok(kir::Ref::AttachedTo);
+        }
         if !source(what) {
             return event_role(what)
                 .filter(|&role| pattern.supplies_battlefield_object(role))
@@ -131,21 +134,6 @@ pub(in super::super) fn intervening(
         {
             return Ok(Some(cond));
         }
-        // CR 122.1–2, 603.4: a standalone counter comparison measures the
-        // object this condition binds, including its past appearance.
-        if let ast::Condition::IsFilter(is) = clause
-            && let Some(constraint) = condition::counter_comparison(is)
-        {
-            let object = object(&format!("{path}/what"), &is.what, condition::Read::of(is))?;
-            let (counter, cmp, value) =
-                crate::operands::lower_counter_comparison(constraint, "intervening_if")
-                    .map_err(|_| reject("counter_comparison"))?;
-            return Ok(Some(kir::Cond::Compare {
-                left: kir::Amount::CountersOn { object, counter },
-                cmp,
-                right: kir::Amount::fixed(value),
-            }));
-        }
         // CR 108.2, 111.1: the card-filter lowerer assumes a card. A
         // departing permanent can also be a token, so it cannot use that
         // lowerer to test whether it was a card.
@@ -155,31 +143,6 @@ pub(in super::super) fn intervening(
         {
             return Err(reject("is_filter:departure_card"));
         }
-        // CR 603.4, 603.10a, 608.2h: negate the characteristic of
-        // the bound object, never the existence of the object itself.
-        if let ast::Condition::Not(negated) = clause
-            && let ast::Condition::IsFilter(is) = negated.of.as_ref()
-            && is.filter.cls != Some(ast::ObjectFilterCls::Card)
-            && (is.time.is_some() && is.filter.with_ability.is_some()
-                || is.time.is_none() && source(&is.what))
-        {
-            let filter = crate::operands::lower_object_filter(&is.filter, you.clone())?;
-            let atom = match (is.time.is_some(), filter.0.as_slice()) {
-                (false, [kir::Atom::Type { kind }]) => kir::Atom::NotType { kind: *kind },
-                (true, [kir::Atom::Keyword { keyword }]) => {
-                    kir::Atom::NotKeyword { keyword: *keyword }
-                }
-                _ => return Ok(None),
-            };
-            return Ok(Some(kir::Cond::Satisfies {
-                object: object(
-                    &format!("{path}/of/what"),
-                    &is.what,
-                    condition::Read::of(is),
-                )?,
-                filter: kir::Pred(vec![atom]),
-            }));
-        }
         Ok(None)
     };
     let site = condition::Site {
@@ -187,17 +150,13 @@ pub(in super::super) fn intervening(
         resolved: None,
         event_pattern: Some(pattern),
         set: &set,
-        amount: &|_, _| Err(reject("amount")),
+        amount: None,
         reject: &reject,
         object: Some(&object),
-        at: condition::ReadAt::Source,
+        asker: Some(kir::Asker::trigger(pattern)),
         leaf: Some(&trigger_leaf),
         vars: &VarIds::default(),
+        defending: None,
     };
-    condition::lower_checked(
-        &site,
-        "/condition",
-        clause,
-        kir::CondSite::Trigger { pattern },
-    )
+    condition::lower(&site, "/condition", clause)
 }

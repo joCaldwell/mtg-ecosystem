@@ -3,14 +3,15 @@
 //! ([`Holder`]), and the scopes built on both.
 use std::borrow::Cow;
 
-use mtg_contracts::kir::{Amount, Atom, Cmp, Layer, Needs, Pred, Ref, Relation, Scope};
+use mtg_contracts::kir::{Amount, Atom, Cmp, Layer, Needs, Pred, Ref, Relation, Resolved, Scope};
 use mtg_contracts::{Characteristics, KeywordAbility, KeywordList, Quantity};
 
 use crate::engine::events::{BaseStats, ObjectBefore};
 use crate::engine::layers::types::Layer4;
 use crate::engine::object_facts::{self, unsupplied};
 use crate::engine::{
-    AttachmentHost, CardId, ExilePermission, Kept, Object, ObjectId, PlayerId, RulesTxn, Zone,
+    AttachmentHost, Binder, CardId, ExilePermission, Kept, Object, ObjectId, PlayerId, RulesTxn,
+    Zone, history_query,
 };
 
 use super::enters_apart;
@@ -555,28 +556,30 @@ impl crate::query::TryObjectFacts for StaticObject<'_> {
             None => self.txn.bears(self.target, attachment).map(Into::into),
         }
     }
+    fn try_history(
+        &self,
+        query: &mtg_contracts::kir::HistoryQuery,
+    ) -> Result<Option<Quantity>, String> {
+        let context = history_query::HistoryContext {
+            candidate: Some(self.target.id),
+            candidate_controller: Some(self.facts.controller),
+            source: self.holder.source,
+            ..history_query::HistoryContext::for_controller(self.holder.you)
+        };
+        self.txn.read_history(query, context).map(Some)
+    }
     fn try_stat_bound(&self, value: &Amount) -> Result<Option<Quantity>, String> {
         // CR 509.1b: a relative term reads the affected creature, or the
         // source, now.
-        Ok(match value {
-            Amount::SignedStatOf {
-                object: object @ (Ref::Recipient | Ref::Source),
-                stat,
-            } => match match object {
-                Ref::Source => self.holder.source,
-                _ => self.holder.recipient,
-            } {
-                Some(object) if self.txn.current(object).is_ok() => {
-                    let values = self.txn.characteristics(object)?;
-                    match stat {
-                        mtg_contracts::kir::Stat::Power => values.power,
-                        mtg_contracts::kir::Stat::Toughness => values.toughness,
-                        _ => return Err("unbound relative stat".into()),
-                    }
-                }
-                _ => return Err("unbound relative stat".into()),
-            },
-            value => value.as_fixed().cloned(),
+        if let Some(value) = value.as_fixed() {
+            return Ok(Some(value.clone()));
+        }
+        let recipient = self.holder.recipient;
+        let binder =
+            Binder::sourced(self.holder.you, self.holder.source).acting_on(recipient.as_slice());
+        Ok(match binder.number(self.txn, value)? {
+            Resolved::Present(value) => Some(value),
+            Resolved::Absent(_) => None,
         })
     }
 }

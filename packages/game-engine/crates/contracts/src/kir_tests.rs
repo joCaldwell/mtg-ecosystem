@@ -145,7 +145,7 @@ hid|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"se
 ex|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"matching","zone":{"zone":"hand","of":$YS},"filter":[]}}}}
 ex|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":$BC}}}
 ex|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"matching","zone":{"zone":"graveyards"},"filter":$C}}}}
-ua|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"matching","zone":{"zone":"library","of":$YS},"filter":[]}}}}
+ok|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"matching","zone":{"zone":"library","of":$YS},"filter":[]}}}}
 ua|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"matching","zone":{"zone":"exile"},"filter":$C}}}}
 ok|{"do":{"verb":"move","what":$BC,"to":{"to":"exile"}}}
 ex|{"do":{"verb":"destroy","what":$BC,"regeneration_forbidden":true}}
@@ -404,84 +404,47 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","hold":{"what":$
             && unqualified(&b, T::HeadlessQualified).unwrap().1
     );
 
-    struct Scope(bool);
-    impl ResolutionScope for Scope {
-        fn membership(&self, _: &PlayerExpr, _: &PlayerExpr, _: bool) -> Result<(), KirError> {
-            Err(KirError::Unaudited("m".into()))
-        }
-        fn amount(&self, _: &Amount, _: &[u32]) -> Result<(), KirError> {
-            Ok(())
-        }
-        fn set(&self, _: &SetExpr) -> Result<(), KirError> {
-            Ok(())
-        }
-        fn object(&self, _: &Ref, _: &Pred) -> Result<(), KirError> {
-            self.0
-                .then_some(())
-                .ok_or_else(|| KirError::Unaudited("o".into()))
-        }
-        fn decision(&self, _: Past) -> Result<bool, KirError> {
-            self.object(&Ref::Source, &Pred::default()).map(|()| false)
-        }
-        fn whole_declaration(&self) -> bool {
-            self.0
-        }
-    }
-    let (upkeep, open_s, closed_s) = (EventPattern::your_upkeep(), Scope(true), Scope(false));
     let own =
         k(r#"{"event":"cast","caster":$YT,"spell":[{"atom":"is","object":{"ref":"source"}}]}"#);
+    let upkeep = EventPattern::your_upkeep();
     let site = |tag: &str| match tag {
-        "act" => CondSite::Activation { source: true },
-        "act0" => CondSite::Activation { source: false },
-        "trig" => CondSite::Trigger { pattern: &upkeep },
-        "cast" => CondSite::Trigger { pattern: &own },
-        "dur" => CondSite::Duration {
-            source: true,
-            single: false,
-        },
-        "stat" => CondSite::Static {
-            moment: Moment::Below(Layer::Ability),
-        },
-        "ent" => CondSite::Entry,
-        "open" => CondSite::Resolution { scope: &open_s },
-        "closed" => CondSite::Resolution { scope: &closed_s },
+        "act" => Asker::PERMANENT,
+        "say" => Asker::ANNOUNCED,
+        "trig" => Asker::trigger(&upkeep),
+        "cast" => Asker::trigger(&own),
+        "dur" => Asker::lasting(true, false),
         _ => unreachable!(),
     };
     for l in lines(
         r#"
 ok|act,trig|{"cond":"compare","left":{"amount":"history","query":{"window":"turn","player":"controller","event":{"event":"life","gain":true},"aggregate":{"aggregate":"sum","field":{"field":"amount"}}}},"cmp":"at_least","right":{"amount":"fixed","value":"1"}}
-ok|act,open|{"cond":"measured","measure":{"measure":"life_above_starting"},"cmp":"at_least","value":"4294967296"}
-err|act,trig,open|{"cond":"measured","measure":{"measure":"life_above_starting"},"cmp":"at_least","value":"0"}
-err|trig|{"cond":"measured","measure":{"measure":"life_above_starting"},"cmp":"at_least","value":"7"}
+ok|act,trig|{"cond":"compare","left":{"amount":"count_players","players":{"player":"where","players":{"player":"each_player"},"var":0,"condition":{"cond":"compare","left":{"amount":"life_of","player":{"player":"is","who":{"ref":"bound_var","id":0}}},"cmp":"at_least","right":{"amount":"starting_life","player":$YT}}}},"cmp":"at_least","right":{"amount":"fixed","value":"1"}}
 ok|trig,cast|{"cond":"exists","set":{"set":"matching","zone":{"zone":"hand","of":$YT},"filter":[]}}
 err|trig|{"cond":"exists","set":{"set":"matching","zone":{"zone":"hand","of":$YT},"filter":[{"atom":"token"}]}}
 ok|trig|{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"tapped"}]}
-err|act0,cast|{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"tapped"}]}
+err|say,cast|{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"tapped"}]}
 ok|act|{"cond":"not","condition":{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"tapped"}]}}
-err|trig|{"cond":"not","condition":{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"tapped"}]}}
+ok|trig|{"cond":"not","condition":{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"tapped"}]}}
 ok|dur|{"cond":"exists","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"is","object":{"ref":"source"}}]}}
-err|stat|{"cond":"exists","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"is","object":{"ref":"source"}}]}}
 err|dur|{"cond":"satisfies","object":{"ref":"target","slot":0},"filter":[{"atom":"controlled_by","player":$YT}]}
-err|dur|{"cond":"exists","set":{"set":"matching","zone":{"zone":"graveyard","of":$YT},"filter":[]}}
-ok|open|{"cond":"all","conditions":[{"cond":"exists","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[]}},{"cond":"satisfies","object":{"ref":"target","slot":0},"filter":$C}]}
-ok|open|{"cond":"past","of":{"past":"kept","id":0},"is":"accepted"}
-err|closed,stat,ent,dur|{"cond":"past","of":{"past":"kept","id":0},"is":"accepted"}
-ok|open|{"cond":"declared_attackers","defender":{"player":{"test":"player","who":$YS}},"read":"current","cmp":"at_least","count":2}
-err|closed,trig,cast,act,stat,ent,dur|{"cond":"declared_attackers","defender":{"player":{"test":"player","who":$YS}},"read":"current","cmp":"at_least","count":2}
-err|open|{"cond":"among","player":{"player":"is","who":{"ref":"active_player"}},"players":$YS}
-err|open|{"cond":"all","conditions":[]}
+ok|dur|{"cond":"exists","set":{"set":"matching","zone":{"zone":"graveyard","of":$YT},"filter":[]}}
+err|dur|{"cond":"past","of":{"past":"kept","id":0},"is":"accepted"}
+err|trig,cast,act,dur|{"cond":"declared_attackers","defender":{"player":{"test":"player","who":$YS}},"read":"current","cmp":"at_least","count":2}
 "#,
     ) {
         let s: Vec<_> = l.splitn(3, '|').collect();
         let cond: Cond = k(s[2]);
         for tag in s[1].split(',') {
-            assert_eq!(
-                check_cond(site(tag), &cond).is_ok(),
-                s[0] == "ok",
-                "{tag} {l}"
-            );
+            assert_eq!(site(tag).check(&cond).is_ok(), s[0] == "ok", "{tag} {l}");
         }
     }
+    run_table(
+        r#"
+ok|{"if":{"condition":{"cond":"all","conditions":[{"cond":"exists","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[]}},{"cond":"satisfies","object":{"ref":"target","slot":0},"filter":$C}]},"then":$G1S}}
+ua|{"if":{"condition":{"cond":"all","conditions":[]},"then":$G1S}}
+"#,
+        &spell(&pt),
+    );
     run_table(
         r#"ua|{"do":{"verb":"continuous","hold":{"what":$T0,"until":{"as_long_as":{"cond":{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"controlled_by","player":$YS}]}}}},"changes":[{"change":"controller","player":$YS}]}}"#,
         &spell(&pt),
@@ -613,17 +576,15 @@ reflexive trigger actor|{"do":{"verb":"mill","player":$OT,"amount":{"amount":"fi
         let c = Amount::Count {
             set: SetExpr::battlefield(f.clone()),
         };
-        assert!(pt_modifier_amount(&c, None) && cda_amount(&c, None));
+        assert!(size_reads(&c, None, false) && size_reads(&c, None, true));
         assert!(damage_source_pred_valid(&f) && !cost_characteristic_predicate(&f, true));
         assert!(
-            check_cond(
-                site("act"),
-                &Cond::Satisfies {
+            site("act")
+                .check(&Cond::Satisfies {
                     object: Ref::Source,
                     filter: f
-                }
-            )
-            .is_err()
+                })
+                .is_ok()
         );
     }
     let golem: mtg_contracts::Characteristics = k(

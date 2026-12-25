@@ -180,6 +180,43 @@ impl Atom {
     }
 }
 
+impl Stat {
+    pub fn needs(self) -> Needs {
+        match self {
+            Self::Power | Self::Toughness => Needs {
+                stats: true,
+                ..Needs::settled(LAST)
+            },
+            // CR 202.3b: a copiable value.
+            Self::ManaValue => Needs::settled(Layer::Copy),
+        }
+    }
+}
+
+impl DistinctCharacteristic {
+    pub fn needs(self) -> Needs {
+        match self {
+            Self::Name | Self::ManaValue => Needs::settled(Layer::Copy),
+            Self::CardType | Self::BasicLandType | Self::CreatureType => {
+                Needs::settled(Layer::Type)
+            }
+            Self::Color => Needs::settled(Layer::Color),
+            Self::CounterKind => Needs::default(),
+            Self::Power => Stat::Power.needs(),
+        }
+    }
+}
+
+impl SharedCharacteristic {
+    pub fn needs(self) -> Needs {
+        match self {
+            Self::Name => Needs::settled(Layer::Copy),
+            Self::CreatureType | Self::CardType => Needs::settled(Layer::Type),
+            Self::Color => Needs::settled(Layer::Color),
+        }
+    }
+}
+
 impl Pred {
     pub fn needs(&self) -> Needs {
         self.0
@@ -223,27 +260,30 @@ impl Moment {
 
 /// One place in a card's static abilities that asks a description.
 #[derive(Clone, Copy)]
-pub(in crate::kir) struct Site<'a> {
+pub(in crate::kir) struct Site {
     pub moment: Moment,
     /// Where the object may be.
     pub place: FoundOn,
     /// CR 607.2d: what the choosing abilities of its card answer with.
     pub links: Links,
     /// The players bound around it, one at a time.
-    pub players: &'a [u32],
+    pub members: Members,
     /// CR 614.12: also asked of a permanent that is about to enter, which
     /// has no status, marker or part in combat yet.
     pub entering: bool,
+    /// CR 717.2a: the thing described is the ability's own source.
+    pub own: bool,
 }
 
-impl<'a> Site<'a> {
+impl Site {
     pub fn permanents(moment: Moment) -> Self {
         Self {
             moment,
             place: FoundOn::PERMANENT,
             links: Links::default(),
-            players: &[],
+            members: Members::NONE,
             entering: false,
+            own: false,
         }
     }
 
@@ -257,10 +297,6 @@ impl<'a> Site<'a> {
     /// Whether every term of `pred` has an answer here.
     pub fn answers(&self, pred: &Pred) -> bool {
         described(self, pred).is_ok()
-    }
-
-    fn binds(&self, player: &PlayerExpr) -> bool {
-        matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } } if self.players.contains(id))
     }
 
     /// CR 400.2, 402.3, 404.2: whether the public set `set` can be counted
@@ -287,7 +323,7 @@ impl<'a> Site<'a> {
     }
 }
 
-impl Knows for Site<'_> {
+impl Knows for Site {
     fn here(&self) -> FoundOn {
         self.place
     }
@@ -295,7 +331,7 @@ impl Knows for Site<'_> {
         self.moment
     }
     fn player(&self, player: &PlayerExpr) -> bool {
-        self.owner(player) || self.binds(player)
+        self.owner(player) || self.members.names(player)
     }
     fn owner(&self, player: &PlayerExpr) -> bool {
         match player.answer_link() {
@@ -310,6 +346,9 @@ impl Knows for Site<'_> {
             Compared::Related => matches!(object, Ref::Source | Ref::AttachedTo),
         }
     }
+    fn level(&self) -> bool {
+        self.own
+    }
     fn answer(&self, what: ValueKind, of: &Ref) -> bool {
         self.links.answers(of, what)
     }
@@ -319,7 +358,7 @@ impl Knows for Site<'_> {
         match atom {
             // A player bound around the description is told from the rest of
             // it, so only a term of its own names one.
-            Atom::ControlledBy { player } => part && self.binds(player),
+            Atom::ControlledBy { player } => part && self.members.names(player),
             // CR 613.8: another permanent's controller isn't asked in layers.
             Atom::Attacking {
                 defender: Some(test),

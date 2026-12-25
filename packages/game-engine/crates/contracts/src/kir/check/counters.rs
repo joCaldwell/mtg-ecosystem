@@ -251,7 +251,7 @@ impl VerbDesc for Counters {
                 } in parts
                 {
                     if !amount.reads_per_recipient(counter) {
-                        walk.audit_quantity(amount)?;
+                        walk.counts(Read::Step, amount)?;
                     }
                     tiers = tiers.meet(walk.audit_evaluated_counters(on, counter, amount)?);
                 }
@@ -276,8 +276,8 @@ impl VerbDesc for Counters {
                 Ok(Tiers::EXECUTES)
             }
             (Verb::GiveCounters { player, amount, .. }, None) => {
-                walk.audit_evaluated_player(player)?;
-                walk.audit_quantity(amount)?;
+                walk.names(player)?;
+                walk.counts(Read::Step, amount)?;
                 Ok(Tiers::EXECUTES)
             }
             (Verb::RemovePlayerCounters { .. }, _) => unaudited("player counter removal"),

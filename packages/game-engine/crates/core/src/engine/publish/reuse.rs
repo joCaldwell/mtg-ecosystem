@@ -200,6 +200,7 @@ impl Published {
             activation_uses,
             trigger_uses: _,
             action_uses: _,
+            ability_uses: _,
             tokens,
             emblems,
             typed_fault: _,

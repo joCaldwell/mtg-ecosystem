@@ -78,7 +78,7 @@ impl Task {
             }
             let share = match amount {
                 Amount::Share { var } => bound_share(self, *var, object)?,
-                amount => match txn.evaluated_amount(self, amount)? {
+                amount => match txn.number(self, amount)? {
                     Resolved::Present(amount) => amount,
                     Resolved::Absent(_) => return Ok(None),
                 },

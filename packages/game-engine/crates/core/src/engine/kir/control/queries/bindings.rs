@@ -2,14 +2,10 @@
 
 use std::collections::BTreeSet;
 
-use mtg_contracts::kir::{
-    Amount, Atom, Cond, Domain, Node, PlayerExpr, Pred, Ref, Resolved, SetExpr, ZoneExpr,
-};
+use mtg_contracts::kir::{Cond, Domain, Node, PlayerExpr, Pred, Ref, Resolved, SetExpr, ZoneExpr};
 
-use super::super::{Binding, Task, bound_number, bound_player};
-use crate::engine::{
-    Binder, ObjectId, PlayerId, Quantity, RulesTxn, TargetUse, Zone, condition::CondCtx,
-};
+use super::super::{Binding, Task};
+use crate::engine::{Binder, ObjectId, PlayerId, RulesTxn, TargetUse, Zone};
 
 impl RulesTxn {
     #[inline]
@@ -22,7 +18,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(in crate::engine::kir::control) fn revealed_objects(
+    pub(in crate::engine) fn revealed_objects(
         &self,
         task: &Task,
         var: u32,
@@ -109,26 +105,6 @@ impl RulesTxn {
         chooser(self, task, expression)
     }
 
-    /// CR 107.1b: an amount an effect uses; a negative result is 0.
-    #[inline]
-    pub(in crate::engine) fn control_amount(
-        &self,
-        task: &Task,
-        amount: &Amount,
-    ) -> Result<Quantity, String> {
-        control_amount(self, task, amount)
-    }
-
-    /// CR 107.1b: an amount a comparison uses keeps its sign.
-    #[inline]
-    pub(in crate::engine) fn signed_control_amount(
-        &self,
-        task: &Task,
-        amount: &Amount,
-    ) -> Result<Quantity, String> {
-        signed_control_amount(self, task, amount)
-    }
-
     /// CR 608.2c-608.2h: a condition the resolving ability reads.
     #[inline]
     pub(in crate::engine::kir::control) fn condition(
@@ -136,6 +112,17 @@ impl RulesTxn {
         task: &Task,
         cond: &Cond,
     ) -> Result<bool, String> {
+        Ok(condition(self, task, cond)? == Some(true))
+    }
+
+    /// CR 608.2b: as [`Self::condition`], or nothing when what it asks about
+    /// is missing.
+    #[inline]
+    pub(in crate::engine::kir::control) fn answered(
+        &self,
+        task: &Task,
+        cond: &Cond,
+    ) -> Result<Option<bool>, String> {
         condition(self, task, cond)
     }
 
@@ -501,95 +488,9 @@ fn chooser(
     }
 }
 
-fn control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result<Quantity, String> {
-    Ok(signed_control_amount(txn, task, amount)?.max(Quantity::zero()))
-}
-
-fn signed_control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result<Quantity, String> {
-    let evaluated = match amount {
-        Amount::Count {
-            set:
-                SetExpr::Matching {
-                    zone: ZoneExpr::Battlefield,
-                    filter,
-                },
-        } => filter.0.iter().any(|atom| {
-            matches!(
-                atom,
-                Atom::ControlledBy {
-                    player: PlayerExpr::Is {
-                        who: Ref::BoundVar { .. }
-                    }
-                }
-            )
-        }),
-        Amount::Count {
-            set:
-                SetExpr::Matching {
-                    zone: ZoneExpr::Hand { .. },
-                    ..
-                },
-        }
-        | Amount::LifeOf { .. }
-        | Amount::Sum { .. }
-        | Amount::Difference { .. }
-        | Amount::PlayerCounters { .. }
-        | Amount::Var {
-            of:
-                Ref::EventAmount
-                | Ref::Answer { .. }
-                | Ref::Past {
-                    role: mtg_contracts::kir::StepRole::Amount,
-                    ..
-                },
-        }
-        | Amount::Votes { .. } => true,
-        // CR 701.38a: a multiple of a vote's tally reads its binding.
-        Amount::Times { of, .. } => matches!(**of, Amount::Votes { .. }),
-        _ => false,
-    };
-    if evaluated {
-        return match txn.evaluated_amount(task, amount)? {
-            Resolved::Present(amount) => Ok(amount),
-            Resolved::Absent(_) => Err("condition amount read an absent operand".into()),
-        };
-    }
-    match amount {
-        // CR 705.2, 706.2: a coin flip or die roll an enclosing choice
-        // bound.
-        Amount::Var {
-            of: Ref::BoundVar { id },
-        } => bound_number(task, *id),
-        Amount::Count { set } => Ok(match txn.counted_objects(task, set)? {
-            Resolved::Present(objects) => Quantity::from(objects.len() as i64),
-            Resolved::Absent(_) => Quantity::zero(),
-        }),
-        // CR 701.20a, 701.30d: the total over cards every player sees.
-        Amount::Total {
-            set: set @ SetExpr::Revealed { .. },
-            stat,
-        } => txn.total_stat(txn.control_objects(task, set)?, *stat),
-        // CR 608.2h: a player filter's member reads its own history.
-        Amount::History { query } => {
-            use mtg_contracts::kir::HistoryPlayer as P;
-            let bound = match query.player {
-                P::BoundVar { id } => Some(bound_player(task, id)?),
-                P::Any | P::Controller | P::Opponents | P::EventPlayer | P::CandidateController => {
-                    None
-                }
-            };
-            crate::engine::kir::frame_history(txn, txn.kernel_root()?, query, bound)
-        }
-        // CR 608.2c: the players the control expression denotes now, as the
-        // choice over them reads them.
-        Amount::CountPlayers { players } => Ok(Quantity::from(
-            (txn.control_players(task, players)?.len() + txn.departed_members(task, players)?)
-                as i64,
-        )),
-        _ => txn.kernel_amount(txn.kernel_root()?, amount),
-    }
-}
-
-fn condition(txn: &RulesTxn, task: &Task, cond: &Cond) -> Result<bool, String> {
-    txn.evaluate_condition(&CondCtx::Resolution { task }, cond)
+fn condition(txn: &RulesTxn, task: &Task, cond: &Cond) -> Result<Option<bool>, String> {
+    txn.condition_answer(
+        &Binder::resolving(txn, txn.kernel_root()?, Some(task))?,
+        cond,
+    )
 }

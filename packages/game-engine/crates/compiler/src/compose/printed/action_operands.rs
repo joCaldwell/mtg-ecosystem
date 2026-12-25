@@ -56,13 +56,13 @@ enum Quantity<'a> {
     TwiceX,
     Hand,
     PerCounter(i64, &'a str),
-    PerPlayer(i64),
-    PerCastThisTurn(i64),
     /// CR 701.38a: "[N] for each <word> vote".
     PerVote(i64, &'a str),
     /// CR 105.1, 205.2a: "[N] for each <characteristic> among <set>", with
     /// the characteristic's archived spelling.
     PerDistinct(i64, &'static str),
+    /// "[N] for each <what the typed lowerer counts>".
+    PerEach(i64),
     Expression,
 }
 
@@ -78,14 +78,15 @@ impl<'a> From<&'a ast::Amount> for Quantity<'a> {
                     ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(counter) => {
                         Self::PerCounter(factor.value, &counter.r#type)
                     }
-                    _ => Self::Expression,
+                    _ => Self::PerEach(factor.value),
                 },
-                [Fixed(factor), PlayerCount(_)] => Self::PerPlayer(factor.value),
-                [Fixed(factor), CastCount(_)] => Self::PerCastThisTurn(factor.value),
                 [Fixed(factor), VoteCount(count)] => Self::PerVote(factor.value, &count.choice),
                 [Fixed(factor), DistinctCount(count)] => {
                     Self::PerDistinct(factor.value, count.characteristic.as_str())
                 }
+                // "Two times X", "three times X".
+                [Fixed(_), X(_)] => Self::Expression,
+                [Fixed(factor), _] => Self::PerEach(factor.value),
                 _ => Self::Expression,
             },
             _ => Self::Expression,
@@ -455,9 +456,14 @@ fn printed_quantity(action: &Action<'_>, tail: &[&str]) -> (Quantity<'static>, u
         if hand {
             return (Quantity::Hand, lead + 2);
         }
-        // "All cards with that name": the filter's own spans prove which.
-        if let ["all", "cards", "with", ..] = tail {
-            return (Quantity::Hand, 2);
+        // "All nonland cards": the filter's own spans prove which.
+        if let ["all", rest @ ..] = tail
+            && let Some(noun) = rest.iter().position(|word| *word == "cards")
+            && !rest[..noun]
+                .iter()
+                .any(|word| matches!(*word, "," | "." | ";" | ":"))
+        {
+            return (Quantity::Hand, noun + 2);
         }
     }
     if let ["twice", "x", noun, ..] = tail
@@ -469,6 +475,7 @@ fn printed_quantity(action: &Action<'_>, tail: &[&str]) -> (Quantity<'static>, u
         if *count == "x" && *noun == verb.noun(false) {
             return (Quantity::X, 2);
         }
+        let count = if *count == "another" { "a" } else { count };
         if let Some(n) = number(count)
             && *noun == verb.noun(n == 1)
         {
@@ -522,18 +529,20 @@ fn proved_quantity(action: &Action<'_>, tail: &[&str]) -> Option<usize> {
     let after = &tail[count..];
     let counter = counter_multiplier(after);
     let count = match (action.quantity, counter) {
-        (Quantity::PerCastThisTurn(factor), None)
-            if printed == Quantity::Fixed(factor)
-                && after
-                    .starts_with(&["for", "each", "spell", "you've", "cast", "this", "turn"]) =>
-        {
-            count + 7
-        }
         (Quantity::PerCounter(factor, name), Some(words))
             if printed == Quantity::Fixed(factor) && words.iter().copied().eq(name.split(' ')) =>
         {
             // The account's reference proof binds the counted object.
             count + words.len() + 4
+        }
+        // CR 122.1: "for each poison counter they have".
+        (Quantity::PerCounter(factor, name), None)
+            if printed == Quantity::Fixed(factor)
+                && let Some(rest) = after.strip_prefix(&["for", "each"])
+                && let Some(at) = rest.iter().position(|word| *word == "counter")
+                && rest[..at].iter().copied().eq(name.split(' ')) =>
+        {
+            count + at + 3
         }
         // The vote lowerer binds the word to its enclosing vote.
         (Quantity::PerVote(factor, word), None)
@@ -545,31 +554,33 @@ fn proved_quantity(action: &Action<'_>, tail: &[&str]) -> Option<usize> {
         {
             count + 4
         }
-        // CR 608.2h: "[N] for each [opponent | player] who ...". The typed
-        // lowerer proves the players' own filter.
-        (Quantity::PerPlayer(factor), None)
-            if printed == Quantity::Fixed(factor)
-                && matches!(after, ["for", "each", "opponent" | "player", ..]) =>
+        // CR 608.2h: "[N] for each [thing | player | time] ...". The typed
+        // lowerer proves what is counted.
+        (Quantity::PerEach(factor), _)
+            if printed == Quantity::Fixed(factor) && after.starts_with(&["for", "each"]) =>
         {
-            count + 3
+            count + 2
         }
-        // CR 608.2h: "[N] for each color among permanents you control".
-        // The printed characteristic must be the counted one; the typed
-        // lowerer proves the set's own filter.
+        // CR 608.2h: "[N] for each color among permanents you control",
+        // "for each different power among creatures", "for each of its
+        // colors". The printed characteristic must be the counted one; the
+        // typed lowerer proves the set's own filter.
         (Quantity::PerDistinct(factor, characteristic), None)
             if printed == Quantity::Fixed(factor) =>
         {
             let ["for", "each", rest @ ..] = after else {
                 return None;
             };
+            let named = |words: &[&str]| {
+                let mut words = words.iter().map(|word| word.trim_end_matches('s'));
+                words.by_ref().eq(characteristic.split('-'))
+            };
             let words = characteristic.split('-').count();
-            if rest.len() <= words
-                || !rest[..words].iter().copied().eq(characteristic.split('-'))
-                || rest[words] != "among"
-            {
-                return None;
-            }
-            count + words + 3
+            let end = rest
+                .iter()
+                .position(|word| matches!(*word, "," | "." | "and"))?;
+            let at = (rest[..end].windows(words)).position(named)?;
+            count + 2 + at + words
         }
         (quantity, None) if quantity == printed => count,
         _ => return None,
@@ -797,9 +808,11 @@ fn prove_clause(text: &str, actions: &[(&str, Action<'_>)]) -> Result<(), String
             .iter()
             .enumerate()
             // CR 614.10: "skips that draw" names the draw; it orders none.
+            // "Discards that card" is a chosen card's own action.
             .position(|(i, word)| {
                 let skipped = matches!(rest[..i], [.., "skip" | "skips", "that"]);
-                (*word == base || *word == singular) && !skipped
+                let chosen = rest[i + 1..].starts_with(&["that", "card"]);
+                (*word == base || *word == singular) && !skipped && !chosen
             })
             .ok_or_else(|| format!("printed:action:{path}"))?;
         let (head, predicate) = rest.split_at(index);

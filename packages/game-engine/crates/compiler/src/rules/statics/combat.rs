@@ -55,7 +55,7 @@ impl Named for Static {
                     _ => Err(self.gap("declaration-cost:counters")),
                 })
             }
-            value => cost_amount(value),
+            value => number(value),
         }
     }
 }
@@ -89,6 +89,34 @@ pub(super) fn cost_contribution(
 
 pub(super) fn prohibition(action: &ast::CantAction) -> Result<Vec<CombatRule>, Failure> {
     banned(action).ok_or_else(|| gap(&format!("cant:{}", variant(action))))
+}
+
+/// CR 508.1c, 508.5, 509.1b: "can't attack unless defending player ...",
+/// "can't be blocked as long as defending player ...": a ban for each
+/// defending player the condition is about.
+pub(super) fn against_defenders(
+    x: &ast::StaticEffectCant,
+) -> Option<Result<Vec<CombatRule>, Failure>> {
+    let condition = x.condition.as_deref()?;
+    let rules = banned(&x.action)?;
+    let unless = x.condition_kind == Some(ast::SentenceConditionKind::Unless);
+    let players = defenders(condition, !unless).ok()?;
+    let against = |rule| match rule {
+        CombatRule::Declare {
+            act: act @ (CombatAct::Attack | CombatAct::BeBlocked),
+            other: kir::CombatOther::Any,
+            says,
+        } => Ok(CombatRule::Declare {
+            act,
+            other: kir::CombatOther::Defender {
+                player: Some(players.clone()),
+                walkers_of: (act == CombatAct::Attack).then(|| players.clone()),
+            },
+            says,
+        }),
+        _ => Err(gap("conditional:defending-player")),
+    };
+    Some(rules.into_iter().map(against).collect())
 }
 
 /// CR 509.1b, 611.3a: the sole singular referent of "can't block it" is
@@ -168,7 +196,7 @@ fn power_bound(set: &ast::ObjectRef) -> Option<(Pred, Option<Cond>)> {
         ),
         Some(_) => return None,
     };
-    let value = kir::Amount::SignedStatOf {
+    let value = kir::Amount::StatOf {
         object,
         stat: kir::Stat::Power,
     };
@@ -232,7 +260,7 @@ pub(super) fn combat_rule(
             if crate::references::names_source(&x.attackers)
                 && let Some(cmp) = source_blocker_power(what, value) =>
         {
-            let value = kir::Amount::SignedStatOf {
+            let value = kir::Amount::StatOf {
                 object: kir::Ref::Recipient,
                 stat: kir::Stat::Power,
             };

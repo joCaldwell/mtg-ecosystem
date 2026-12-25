@@ -95,7 +95,7 @@ pub(super) fn with_objects_to_come(
             // to end.
             if taken.is_empty()
                 || ability.timing.is_some()
-                || (txn.validate_permanent_mana_costs(player, object.id, slot)).is_err()
+                || (txn.validate_new_mana_costs(player, object.id, slot)).is_err()
             {
                 continue;
             }

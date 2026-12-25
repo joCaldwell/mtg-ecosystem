@@ -729,6 +729,10 @@ pub struct ActualDamage {
     pub controller: PlayerId,
     pub recipient: DamageRecipient,
     pub amount: Quantity,
+    /// CR 120.10: on the last of a permanent's simultaneous hits, how much
+    /// damage they dealt it beyond what was lethal.
+    #[serde(default, skip_serializing_if = "Quantity::is_zero")]
+    pub excess: Quantity,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

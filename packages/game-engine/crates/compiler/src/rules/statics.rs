@@ -18,6 +18,7 @@ mod entry_copy;
 pub(super) mod grants;
 mod modify;
 mod move_replacement;
+mod numbers;
 mod permissions;
 mod prevention;
 mod prohibitions;
@@ -29,17 +30,16 @@ mod turn_steps;
 
 use body::*;
 pub(super) use body::{plain_steps, with_body};
-pub(super) use cda::cda_value;
+use cda::every_creature_type;
 pub(crate) use cda::{characteristic_pt, define, defined_characteristic, every_creature_type_cda};
-use cda::{count_set, every_creature_type};
-use combat::{combat_rule, cost_contribution, declaration_limit, prohibition};
+use combat::{against_defenders, combat_rule, cost_contribution, declaration_limit, prohibition};
 pub(crate) use combat::{source_blocker_power, whole_declaration_cost};
 use conditions::*;
 pub(crate) use costs::activation_cost_change;
 pub(super) use costs::{changed, cost_change, one_generic};
-use costs::{cost_amount, cost_modification, own_targets};
+use costs::{cost_modification, own_targets};
 use entry::{as_enters, enters_tapped, enters_with_counters, entry_payment_choice};
-pub(crate) use entry::{kept_by_trigger, kept_domains, kicked_entry_counters};
+pub(crate) use entry::{kept_by_trigger, kept_domains};
 use entry_copy::entry_copy;
 pub(crate) use entry_copy::{copy_change, token_copy_change};
 use grants::{hand_size, keyword};
@@ -48,6 +48,8 @@ pub(super) use modify::bare_keyword_ability;
 use modify::{modify, negative};
 use move_replacement::{discard_replacement, move_replacement};
 pub(crate) use move_replacement::{entry_gift, move_subject, uncast_entry};
+use numbers::counted_set;
+pub(super) use numbers::number;
 use permissions::{
     cast_permission, exiled_instead, granted_graveyard_flashback, library_top_look,
     look_permission, play_or_cast,
@@ -160,7 +162,6 @@ fn one(count: &ast::Amount) -> bool {
 }
 
 fn lower_conditional(
-    effect: &ast::StaticEffect,
     x: &ast::StaticEffectConditional,
     site: &StaticSite<'_>,
 ) -> Result<Vec<StaticAbility>, Failure> {
@@ -188,42 +189,26 @@ fn lower_conditional(
         abilities.extend(guarded(otherwise, &failed)?);
         return Ok(abilities);
     }
-    // CR 400.7d, 702.33e: a fixed entry placement may depend on
-    // the entrant's linked caster declaration. Compound entry riders
-    // still require their own entry operations.
-    if matches!(&*x.condition, ast::Condition::Kicked(_)) {
-        let counters = kicked_entry_counters(effect).ok_or_else(|| {
-            if matches!(&*x.effect, S::EntersWithCounters(_)) {
-                gap("conditional:kicked-entry")
-            } else {
-                gap("conditional:kicked-entry-rider")
-            }
-        })?;
-        let kind = object_counter_kind(&counters.counter.r#type)
-            .map_err(|_| gap("enters-with-counters:kind"))?;
-        return Ok(vec![ability(
-            FunctioningZone::Battlefield,
-            StaticEffect::EntersWithCounters {
-                affects: Scope::Source,
-                kind,
-                amount: Amount::Fixed {
-                    value: fixed_nonnegative(&counters.count)?,
-                },
-                condition: Some(
-                    crate::compose::turn_facts::own_paid(CastKeyword::Kicker)
-                        .compare(kir::Cmp::AtLeast, 1.into()),
-                ),
-                otherwise: None,
-            },
-        )]);
+    // CR 614.12: read as the permanent would enter.
+    if let S::EntersTapped(tapped) = &*x.effect {
+        return Ok(vec![enters_tapped(tapped, Some(&x.condition))?]);
     }
+    // CR 400.7d, 702.33e: an entry placement may depend on the entrant's
+    // linked caster declaration. Compound entry riders still require their
+    // own entry operations.
     if let S::EntersWithCounters(counters) = &*x.effect
-        && matches!(&*x.condition, ast::Condition::ManaSpentToCast(_))
+        && matches!(
+            &*x.condition,
+            ast::Condition::ManaSpentToCast(_) | ast::Condition::Kicked(_)
+        )
     {
         return Ok(vec![enters_with_counters(
             (&**counters).into(),
             Some(&x.condition),
         )?]);
+    }
+    if matches!(&*x.condition, ast::Condition::Kicked(_)) {
+        return Err(gap("conditional:kicked-entry-rider"));
     }
     // A condition on the source itself is read as a guard
     // ([`source_counters`]).
@@ -378,9 +363,9 @@ pub(crate) fn lower_static(
     use FunctioningZone::{Battlefield, Stack};
     use ast::StaticEffect as S;
     let one = match effect {
-        S::EntersTapped(x) => enters_tapped(x)?,
+        S::EntersTapped(x) => enters_tapped(x, None)?,
         S::Modify(x) => return modify(x, site),
-        S::Conditional(x) => return lower_conditional(effect, x, site),
+        S::Conditional(x) => return lower_conditional(x, site),
         S::Group(x) if !x.effects.is_empty() => {
             let mut abilities = Vec::new();
             for effect in &x.effects {
@@ -397,7 +382,19 @@ pub(crate) fn lower_static(
             return Ok(abilities);
         }
         S::Cant(x) => {
-            let condition = qualified_condition(x.condition.as_deref(), x.condition_kind)?;
+            let condition = match qualified_condition(x.condition.as_deref(), x.condition_kind) {
+                Err(refused) => {
+                    return Ok(vec![rule(
+                        Battlefield,
+                        StaticRule::Combat {
+                            affects: scope(&x.what, false)?,
+                            rules: against_defenders(x).ok_or(refused)??,
+                        },
+                        None,
+                    )]);
+                }
+                Ok(condition) => condition,
+            };
             if *x.action == ast::CantAction::BeCountered {
                 let affects = scope(&x.what, true)?;
                 let zone = if affects == Scope::Source {

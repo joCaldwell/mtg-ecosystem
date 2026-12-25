@@ -6,7 +6,7 @@ use std::convert::Infallible;
 use super::{Attacked, Tri};
 use crate::{ObjectId, PlayerId, Zone};
 use mtg_contracts::kir::{
-    Amount, Cmp, CounterKind, ObjectDesignation, PickedValue, Ref, Relation, SetExpr,
+    Amount, Cmp, CounterKind, HistoryQuery, ObjectDesignation, PickedValue, Ref, Relation, SetExpr,
     SharedCharacteristic,
 };
 use mtg_contracts::{Characteristics, KeywordAbility, Quantity};
@@ -152,6 +152,17 @@ pub trait ObjectFacts {
         self.unsupplied();
         Tri::Unknown
     }
+    /// CR 400.7, 608.2i: what the record says of this very object, asked by
+    /// an ability of `source` that `you` control.
+    fn did(
+        &self,
+        _query: &HistoryQuery,
+        _you: PlayerId,
+        _source: Option<ObjectId>,
+    ) -> Option<Quantity> {
+        self.unsupplied();
+        None
+    }
     fn names(&self) -> Option<Vec<&str>> {
         self.unsupplied();
         None
@@ -208,6 +219,12 @@ pub(crate) trait TryObjectFacts {
     }
     fn try_mana_value(&self) -> Result<Option<Quantity>, Self::Error> {
         Ok(self.facts().mana_value())
+    }
+    /// CR 608.2h: what the turn's history says of this very object. By default
+    /// whoever asks answers it first.
+    fn try_history(&self, _query: &HistoryQuery) -> Result<Option<Quantity>, Self::Error> {
+        self.facts().unsupplied();
+        Ok(None)
     }
     fn try_stat_bound(&self, value: &Amount) -> Result<Option<Quantity>, Self::Error> {
         Ok(value.as_fixed().cloned())

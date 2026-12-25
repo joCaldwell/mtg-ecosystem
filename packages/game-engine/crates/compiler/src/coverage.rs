@@ -758,10 +758,7 @@ mod tests {
             drop(churn);
             assert_eq!(assess(EATER), first, "round {round}");
         }
-        assert_eq!(
-            first,
-            "compose.control:kir_unsupported_kernel_operation_resolving_condition_object"
-        );
+        assert_eq!(first, "lowered");
     }
 }
 

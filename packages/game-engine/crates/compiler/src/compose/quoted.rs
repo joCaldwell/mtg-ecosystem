@@ -24,6 +24,7 @@ impl<'a> QuotedSite<'a> {
             optional_sentence: false,
             vars: self.vars,
             trigger,
+            targets: &[],
         }
     }
 }

@@ -201,3 +201,40 @@ fn conditional_entry_counters_shockland_and_hand_reveals() {
         "mana 0; pick 0; req; chk mana 0=G:1; chk life 0=40; mana 1; pick 1; col W; req; chk mana 0=W:1,G:1; chk life 0=39",
     );
 }
+
+/// CR 614.12, 702.33d: what a permanent asks as it enters is read off the
+/// board before it, without anything that enters with it.
+#[test]
+fn what_an_entering_permanent_asks_is_read_before_it_enters() {
+    run_cases(&[
+        (
+            "Two lands that enter together do not count each other",
+            &[
+                record!(witness_only "f451b8f0-1ff5-4e8d-9f30-9352d83ed687"), // Den of the Bugbear
+                record!(witness_only "08cb8a30-9cb4-4517-bee5-8848aa60d1a2"), // Zuran Orb
+                record!("2fbb6703-3517-4117-9ca4-45e90a6216ce"),              // Faith's Reward
+                record!("d3a0b660-358c-41bd-9cd2-41fbf3491b1a"),              // Birds of Paradise
+            ],
+            "any; 0B Den of the Bugbear*2; 0B Zuran Orb; 0B Forest; 0B Birds of Paradise; 0B Sol Ring*2; 0H Faith's Reward; 0H Den of the Bugbear",
+            "act 2; pickc 0; act 2; pickc 1; settle_stack; chk zone 0=G0; chk zone 1=G0; cast 7; mana 4; col W; pay 5,6; settle_stack; chk zone 7=G0; chk zone 0=B; chk zone 1=B; chk tap 0=n; chk tap 1=n; land 8; req; chk zone 8=B",
+            "tap 8=y",
+        ),
+        (
+            "A kicked one counts the opponents' nonbasic lands",
+            &[
+                record!(witness_only "f54111c8-9c20-4a73-a7c4-24d216e7de07"), // Myriad Construct
+                SEACHROME_COAST,
+            ],
+            "any; 0H Myriad Construct*2; 0B Forest*11; 0B Seachrome Coast; 1B Seachrome Coast*2; 1B Forest; 2B Seachrome Coast",
+            "cast 0; add_cost kicker; pay 2..=8; settle_stack; cast 1; add_cost -; pay 9..=12; settle_stack",
+            "pt 0=7/7; pt 1=4/4",
+        ),
+        (
+            "Eternity Vessel enters with its controller's life total",
+            &[record!(witness_only "c8fa1319-6623-4999-acb5-a5e15e6d868c")],
+            "any; 0H Eternity Vessel; 0B Forest*6",
+            "cast 0; pay 1..=6; settle_stack",
+            "ctr 0:charge=40",
+        ),
+    ]);
+}

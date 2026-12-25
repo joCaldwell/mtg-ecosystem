@@ -153,12 +153,13 @@ fn conditional(
                     resolved: None,
                     event_pattern: None,
                     set: &|_, _| Err(reject("set")),
-                    amount: &|_, _| Err(reject("amount")),
+                    amount: None,
                     reject: &reject,
                     object: None,
-                    at: condition::ReadAt::SpellAnnouncement,
+                    asker: None,
                     leaf: None,
                     vars: site.vars,
+                    defending: None,
                 },
                 "/effects/0/steps/0/conditionalCount/condition",
                 clause,
@@ -630,12 +631,6 @@ pub(super) fn lower(
             &options[index].effects,
             &format!("/effects/0/steps/0/options/{index}"),
         )?;
-        if !peeled.choices_only() {
-            return Err(unsupported(
-                "compose.effects",
-                "conditional sentence outside the block tables",
-            ));
-        }
         let base = lower_controlled(
             mode,
             &mut BTreeMap::new(),
@@ -691,7 +686,7 @@ pub(super) fn lower_ability<A: Clone + PartialEq>(
     line: &SourceLine,
     header: Header,
     site: &control::Site<'_>,
-    mut lower_mode: impl FnMut(&[ast::Sentence]) -> Result<A, Failure>,
+    lower_mode: impl Fn(&control::Peeled<'_>) -> Result<A, Failure>,
     append_mode: Option<&AppendMode<'_, A>>,
     program: impl Fn(&mut A) -> &mut SpellProgram,
 ) -> Result<(A, ModalSpell), Failure> {
@@ -699,8 +694,14 @@ pub(super) fn lower_ability<A: Clone + PartialEq>(
     let _names = site.vars.names.scope();
     let mut base: Option<A> = None;
     let mut modes = Vec::with_capacity(declared.options.len());
-    for option in declared.options {
-        let mut ability = lower_mode(&option.effects)?;
+    let peel = |index: usize| {
+        control::peel_at(
+            &declared.options[index].effects,
+            &format!("/effects/0/steps/0/options/{index}"),
+        )
+    };
+    for index in 0..declared.options.len() {
+        let mut ability = lower_mode(&peel(index)?)?;
         let mode = std::mem::replace(
             program(&mut ability),
             SpellProgram::instructions(SpellTiming::Instant),
@@ -725,7 +726,6 @@ pub(super) fn lower_ability<A: Clone + PartialEq>(
         return Err(unsupported_modal("mode_program_shape"));
     }
     refuse_created_triggers(&modes)?;
-    let options = declared.options;
     let firsts = modes.clone();
     let modal = declaration(modes, declared, timing, site, None, |indexes| {
         let (Some(append_mode), [first, rest @ ..]) = (append_mode, indexes) else {
@@ -733,8 +733,15 @@ pub(super) fn lower_ability<A: Clone + PartialEq>(
         };
         let mut selection = firsts[*first].clone();
         for &index in rest {
-            direct_sentences(&options[index].effects)?;
-            append_mode(&base, &mut selection, &options[index].effects)?;
+            let peeled = peel(index)?;
+            let slots = &mut BTreeMap::new();
+            lower_controlled(
+                &mut selection,
+                slots,
+                &peeled,
+                site,
+                |mode, _, sentences| append_mode(&base, mode, sentences),
+            )?;
         }
         Ok(selection)
     })?;

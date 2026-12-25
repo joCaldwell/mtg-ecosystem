@@ -195,12 +195,8 @@ pub(super) fn announcement_unchanged(txn: &RulesTxn, entry: &StackInstance) -> b
 pub(super) fn announcement_context(
     player: PlayerId,
     spell: Option<&Characteristics>,
-) -> CondCtx<'_> {
-    CondCtx::Activation {
-        player,
-        source: None,
-        spell,
-    }
+) -> Binder<'_> {
+    Binder::sourced(player, None).announcing(spell)
 }
 
 fn mode_condition(

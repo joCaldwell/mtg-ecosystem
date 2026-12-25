@@ -1,6 +1,6 @@
 //! Decided value, instruction, player, and division choices.
 use crate::Quantity;
-use crate::kir::check::{KirError, RefKind, Walk, kind, unaudited};
+use crate::kir::check::{KirError, Read, RefKind, Walk, kind, unaudited};
 use crate::kir::{
     Amount, CounterSelection, Node, PlayerExpr, Ref, SetExpr, ValueDomain, Verb, ZoneExpr,
     optional_feasible,
@@ -83,7 +83,7 @@ impl Walk<'_, '_> {
     ) -> Result<(), KirError> {
         self.control_player(chooser, true)?;
         self.control_player(players, false)?;
-        self.nonnegative_control_amount(minimum)?;
+        self.nonnegative_question_amount(minimum)?;
         // The maximum is the audited domain's count (below).
         self.amount(maximum)?;
         if !self.scan {
@@ -165,7 +165,7 @@ impl Walk<'_, '_> {
             if total.as_fixed().is_some_and(Quantity::is_negative) {
                 return kind("negative division total");
             }
-            self.audit_verb_amount(total)?;
+            self.counts(Read::Step, total)?;
         }
         self.bind(var, RefKind::Pool)?;
         self.permanent_choices.push((var, among.clone(), false));

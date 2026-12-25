@@ -270,7 +270,7 @@ impl Walk<'_, '_> {
             // that library shuffled, whoever controlled the object.
             PlayerExpr::OwnerOf {
                 object: Ref::Source,
-            } => self.audit_evaluated_player(player),
+            } => self.names(player),
             _ => self.library_player(player).map(drop),
         }
     }

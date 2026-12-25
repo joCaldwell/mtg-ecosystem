@@ -21,7 +21,7 @@ pub(super) fn validate_division(
             (target.number.fixed())
                 .is_some_and(|(_, most)| most > 0 && total.is_some_and(|total| most <= total))
         }
-        None if total.is_announced_x() || total.announcement_readable(context, own) => {
+        None if total.is_announced_x() || total.known_at_announcement(context, own) => {
             target.number == TargetNumber::computed(total.clone(), true)
         }
         None => return cell("division", "total"),

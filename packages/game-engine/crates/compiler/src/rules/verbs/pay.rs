@@ -136,7 +136,7 @@ fn price_x(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Option<(u32, kir::Cos
     };
     let targets = cx.program.targets.len();
     let mut lower = |amount: &ast::Amount| {
-        let lowered = pilot_amount(cx, amount)?;
+        let lowered = cx.number(amount)?;
         if kir::amount_reads_past(&lowered) {
             return Err(operand("price_x", "linked_result_lifetime"));
         }

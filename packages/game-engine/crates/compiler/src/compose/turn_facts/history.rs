@@ -1,13 +1,14 @@
 //! Committed-history amounts, per-player history filters, combat declarations, and damage history.
 
 use mtg_contracts::kir::{
-    self, Cmp, HistoryAggregate, HistoryCast, HistoryCombatRole, HistoryEvent, HistoryField,
-    HistoryPlayer, HistoryQuery, HistoryWindow, HistoryZone,
+    self, Atom, Cmp, DamageKindFilter, HistoryAggregate, HistoryCast, HistoryCombatRole,
+    HistoryDamageRole, HistoryEvent, HistoryField, HistoryPlayer, HistoryQuery, HistoryWindow,
+    HistoryZone,
 };
 
 use super::casts::spent_amount;
 use super::moves::zone_change;
-use super::{Check, counted_action, fixed_comparison, per_player_amount};
+use super::{Check, counted_action, fixed_comparison};
 use crate::ast;
 use crate::compose::{Failure, Pred, present_fields};
 
@@ -138,6 +139,16 @@ pub(crate) fn history_amount(amount: &ast::Amount) -> Result<Option<HistoryQuery
     }))
 }
 
+pub(super) fn declared_window(
+    during: ast::PlayerFilterDamageHistoryWindowDuringDuring,
+) -> HistoryWindow {
+    use ast::PlayerFilterDamageHistoryWindowDuringDuring as During;
+    match during {
+        During::ThisTurn => HistoryWindow::Turn,
+        During::ThisCombat => HistoryWindow::Combat,
+    }
+}
+
 /// CR 508.1a, 508.4: the attackers one player, or anyone, declared.
 fn attackers(
     during: ast::PlayerFilterDamageHistoryWindowDuringDuring,
@@ -145,12 +156,8 @@ fn attackers(
     defender: Option<HistoryPlayer>,
     aggregate: HistoryAggregate,
 ) -> HistoryQuery {
-    use ast::PlayerFilterDamageHistoryWindowDuringDuring as During;
     HistoryQuery {
-        window: match during {
-            During::ThisTurn => HistoryWindow::Turn,
-            During::ThisCombat => HistoryWindow::Combat,
-        },
+        window: declared_window(during),
         player,
         event: HistoryEvent::CombatDeclaration {
             role: HistoryCombatRole::Attacker,
@@ -198,13 +205,155 @@ fn one_damage_source(source: &ast::ObjectRef) -> Option<Pred> {
     })
 }
 
-/// CR 510.2: combat damage, or any damage.
-fn combat_damage(damage: Option<ast::PlayerFilterDamageHistoryDamage>) -> Option<bool> {
+/// CR 120.2: combat damage, noncombat damage or any damage.
+fn damage_kind(damage: Option<ast::PlayerFilterDamageHistoryDamage>) -> DamageKindFilter {
     match damage {
-        Some(ast::PlayerFilterDamageHistoryDamage::Combat) => Some(true),
-        None => Some(false),
-        _ => None,
+        None => DamageKindFilter::All,
+        Some(ast::PlayerFilterDamageHistoryDamage::Combat) => DamageKindFilter::Combat,
+        Some(ast::PlayerFilterDamageHistoryDamage::Noncombat) => DamageKindFilter::Noncombat,
     }
+}
+
+/// CR 120.3: the players damage was dealt to.
+fn damaged_player(player: &ast::PlayerRef) -> Option<HistoryPlayer> {
+    Some(match player {
+        ast::PlayerRef::You(_) => HistoryPlayer::Controller,
+        ast::PlayerRef::AnOpponent(_) => HistoryPlayer::Opponents,
+        ast::PlayerRef::APlayer(_) => HistoryPlayer::Any,
+        _ => return None,
+    })
+}
+
+/// CR 400.7, 608.2i: that the thing described was dealt damage, or dealt it.
+pub(crate) fn dealt_or_received(history: &ast::DamageHistoryPredicate) -> Option<Atom> {
+    use ast::DamageHistoryPredicate::{Recipient, Source};
+    let turn = |window: &ast::PlayerFilterDamageHistoryWindow| {
+        use ast::PlayerFilterDamageHistoryWindowDuringDuring as During;
+        match window {
+            ast::PlayerFilterDamageHistoryWindow::During(window) => Some(match window.during {
+                During::ThisTurn => HistoryWindow::Turn,
+                During::ThisCombat => HistoryWindow::Combat,
+            }),
+            _ => None,
+        }
+    };
+    let term = |window, event, player| {
+        Atom::history(HistoryQuery {
+            aggregate: HistoryAggregate::Exists {},
+            ..HistoryQuery::count(window, event, player)
+        })
+    };
+    Some(match history {
+        Recipient(hit) => {
+            let event = HistoryEvent::ObjectDamage {
+                candidate: HistoryDamageRole::Recipient,
+                other: damage_source(hit.source.as_deref())?,
+                kind: damage_kind(hit.damage),
+                excess: false,
+            };
+            term(turn(&hit.window)?, event, HistoryPlayer::Any)
+        }
+        Source(dealt) => {
+            use ast::DamageHistoryPredicateSourceTo::{ObjectRef, PlayerRef};
+            let (window, kind) = (turn(&dealt.window)?, damage_kind(dealt.damage));
+            let to_player = |player| {
+                let event = HistoryEvent::Damage {
+                    source: Pred::default(),
+                    kind,
+                    candidate: true,
+                };
+                term(window, event, player)
+            };
+            let to_object = |other| {
+                let event = HistoryEvent::ObjectDamage {
+                    candidate: HistoryDamageRole::Source,
+                    other,
+                    kind,
+                    excess: false,
+                };
+                term(window, event, HistoryPlayer::Any)
+            };
+            match dealt.to.as_deref() {
+                Some(PlayerRef(player)) => to_player(damaged_player(player)?),
+                Some(ObjectRef(object)) => to_object(one_damage_source(object)?),
+                None => Atom::AnyOf {
+                    alternatives: vec![
+                        Pred(vec![to_player(HistoryPlayer::Any)]),
+                        Pred(vec![to_object(Pred::default())]),
+                    ],
+                },
+            }
+        }
+    })
+}
+
+/// CR 120.3, 120.10, 608.2i: damage a clause says one thing was dealt, or
+/// dealt: where the clause names it, how it is named, and what is said of it.
+/// `None` where it only asks what a player was dealt.
+pub(crate) fn object_damage(
+    clause: &ast::ConditionDamageHistory,
+) -> Option<(&'static str, &ast::ObjectRef, Atom)> {
+    use ast::ConditionDamageHistoryQuantity as Field;
+    use ast::DamageHistoryPredicateSourceTo::{ObjectRef, PlayerRef};
+    let kind = damage_kind(clause.damage);
+    let excess = clause.excess.is_some();
+    let mut player = HistoryPlayer::Any;
+    let (at, thing, event) = match (clause.source.as_deref(), clause.to.as_deref()?) {
+        (Some(source), ObjectRef(to)) if matches!(**to, ast::ObjectRef::Filter(_)) => {
+            let event = HistoryEvent::ObjectDamage {
+                candidate: HistoryDamageRole::Source,
+                other: one_damage_source(to)?,
+                kind,
+                excess,
+            };
+            ("source", source, event)
+        }
+        (source, ObjectRef(to)) if !matches!(**to, ast::ObjectRef::Filter(_)) => {
+            let event = HistoryEvent::ObjectDamage {
+                candidate: HistoryDamageRole::Recipient,
+                other: source.map_or(Some(Pred::default()), one_damage_source)?,
+                kind,
+                excess,
+            };
+            ("to", &**to, event)
+        }
+        (Some(source), PlayerRef(to)) if one_damage_source(source).is_none() && !excess => {
+            player = damaged_player(to)?;
+            let event = HistoryEvent::Damage {
+                source: Pred::default(),
+                kind,
+                candidate: true,
+            };
+            ("source", source, event)
+        }
+        _ => return None,
+    };
+    let query = HistoryQuery {
+        aggregate: match clause.quantity {
+            Field::Total => HistoryAggregate::Sum {
+                field: HistoryField::Amount {},
+            },
+            Field::PositiveEvent => HistoryAggregate::Exists {},
+        },
+        ..HistoryQuery::count(damage_window(clause.during)?, event, player)
+    };
+    let (cmp, value) = fixed_comparison(&clause.comparison)?;
+    let term = Atom::History {
+        query: Box::new(query),
+        cmp,
+        value: value.into(),
+    };
+    Some((at, thing, term))
+}
+
+fn damage_window(during: ast::ConditionDamageHistoryDuring) -> Option<HistoryWindow> {
+    use ast::ConditionDamageHistoryDuring as During;
+    Some(match during {
+        During::ThisTurn => HistoryWindow::Turn,
+        During::ThisCombat => HistoryWindow::Combat,
+        During::LastTurn => HistoryWindow::PreviousTurn,
+        During::ObjectLifetime => return None,
+    })
 }
 
 /// CR 608.2h: whether a player filter tests each member's own history
@@ -287,11 +436,14 @@ pub(crate) fn player_history(
             };
             let source = damage_source(history.source.as_deref())
                 .ok_or_else(|| reject("damage_history:source"))?;
-            let combat =
-                combat_damage(history.damage).ok_or_else(|| reject("damage_history:damage"))?;
+            let event = HistoryEvent::Damage {
+                source,
+                kind: damage_kind(history.damage),
+                candidate: false,
+            };
             Check::occurred(HistoryQuery {
                 aggregate: HistoryAggregate::Exists {},
-                ..HistoryQuery::count(window, HistoryEvent::Damage { source, combat }, player)
+                ..HistoryQuery::count(window, event, player)
             })
         }
         ["zoneChangeHistory"] => {
@@ -343,6 +495,45 @@ pub(super) fn combat_declaration(
     Some(source_declared(window, role))
 }
 
+/// CR 508.1a, 509.1a: what a clause says of the attacks or blocks of the one
+/// thing it names.
+pub(crate) fn object_declared(clause: &ast::ConditionCombatActionHistory) -> Option<Atom> {
+    use ast::{
+        ConditionCombatActionHistoryAction as Action, ConditionCombatActionHistoryDuring as During,
+    };
+    let role = match clause.action {
+        Action::Attacked => HistoryCombatRole::Attacker,
+        Action::Blocked => HistoryCombatRole::Blocker,
+        // An effect can also make a creature blocked (CR 509.1h).
+        Action::WasBlocked => return None,
+    };
+    let (window, player) = match clause.during.as_ref() {
+        During::ThisTurn => (HistoryWindow::Turn, HistoryPlayer::Any),
+        During::ThisCombat => (HistoryWindow::Combat, HistoryPlayer::Any),
+        During::LastTurnOf(last) => {
+            let player = match last.last_turn_of.as_ref() {
+                ast::PlayerRef::You(_) => HistoryPlayer::Controller,
+                ast::PlayerRef::Controller(one) if *one.of == *clause.what => {
+                    HistoryPlayer::CandidateController
+                }
+                _ => return None,
+            };
+            (HistoryWindow::OwnLastTurn, player)
+        }
+    };
+    let event = HistoryEvent::CombatDeclaration {
+        role,
+        participant: Pred::default(),
+        defender: None,
+        counterpart: None,
+        candidate: true,
+    };
+    Some(Atom::history(HistoryQuery {
+        aggregate: HistoryAggregate::Exists {},
+        ..HistoryQuery::count(window, event, player)
+    }))
+}
+
 /// CR 508.1a, 509.1a: the source itself was declared as that.
 pub(super) fn source_declared(window: HistoryWindow, role: HistoryCombatRole) -> HistoryQuery {
     HistoryQuery {
@@ -362,7 +553,7 @@ pub(super) fn source_declared(window: HistoryWindow, role: HistoryCombatRole) ->
 }
 
 pub(super) fn damage(clause: &ast::ConditionDamageHistory) -> Option<Check> {
-    use ast::{ConditionDamageHistoryDuring as During, ConditionDamageHistoryQuantity as Field};
+    use ast::ConditionDamageHistoryQuantity as Field;
     let ast::ConditionDamageHistory {
         source,
         to,
@@ -378,42 +569,32 @@ pub(super) fn damage(clause: &ast::ConditionDamageHistory) -> Option<Check> {
     let Some(ast::DamageHistoryPredicateSourceTo::PlayerRef(player)) = to.as_deref() else {
         return None;
     };
-    let player = match player.as_ref() {
-        ast::PlayerRef::You(_) => HistoryPlayer::Controller,
-        ast::PlayerRef::AnOpponent(_) => HistoryPlayer::Opponents,
-        ast::PlayerRef::APlayer(_) => HistoryPlayer::Any,
-        _ => return None,
-    };
+    let player = damaged_player(player)?;
     let source = match source.as_deref() {
         None => Pred::default(),
         Some(source) => one_damage_source(source)?,
     };
-    let combat = combat_damage(*damage)?;
-    let window = match during {
-        During::ThisTurn => HistoryWindow::Turn,
-        During::ThisCombat => HistoryWindow::Combat,
-        During::LastTurn => HistoryWindow::PreviousTurn,
-        During::ObjectLifetime => return None,
-    };
-    let (cmp, value) = fixed_comparison(comparison)?;
+    let window = damage_window(*during)?;
+    let any = fixed_comparison(comparison)? == (Cmp::AtLeast, 1);
     let aggregate = match quantity {
-        Field::Total if player != HistoryPlayer::Controller => per_player_amount(cmp, value)?,
+        // CR 120.4: any damage at all is one event of it.
+        Field::Total if any && player != HistoryPlayer::Controller => HistoryAggregate::Exists {},
         Field::Total => HistoryAggregate::Sum {
             field: HistoryField::Amount {},
         },
-        Field::PositiveEvent if (cmp, value) == (Cmp::AtLeast, 1) => HistoryAggregate::Exists {},
+        Field::PositiveEvent if any => HistoryAggregate::Exists {},
         Field::PositiveEvent => return None,
     };
     let query = HistoryQuery {
         window,
         player,
-        event: HistoryEvent::Damage { source, combat },
+        event: HistoryEvent::Damage {
+            source,
+            kind: damage_kind(*damage),
+            candidate: false,
+        },
         aggregate,
     };
     query.check().ok()?;
-    Some(Check {
-        query,
-        cmp,
-        value: value.into(),
-    })
+    Check::compared(query, comparison).map(Check::of_one)
 }

@@ -317,12 +317,12 @@ impl Walk<'_, '_> {
                 ..origin(At::Graveyard).of(Whose::Everyone)
             },
             ZoneExpr::Hand { of } => Origin {
-                refusal: self.audit_evaluated_player(of).err(),
+                refusal: self.names(of).err(),
                 ..origin(At::Hand).of(if of.is_you() {
                     Whose::You
                 } else if *of == PlayerExpr::EachPlayer {
                     Whose::Everyone
-                } else if Self::evaluated_singleton(of) {
+                } else if of.names_one() {
                     Whose::Player
                 } else {
                     Whose::Unsaid

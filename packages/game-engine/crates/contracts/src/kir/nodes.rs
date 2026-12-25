@@ -38,26 +38,12 @@ pub enum Cond {
         object: Ref,
         filter: Pred,
     },
-    /// CR 102.2-102.3: some member of a player domain satisfies the
-    /// condition, with `var` referring to that individual player.
-    AnyPlayer {
-        var: u32,
-        players: PlayerExpr,
-        condition: Box<Cond>,
-    },
     /// CR 726.3, 702.131c, 702.195b: some player in `players` holds
     /// `designation`. A membership test over the holder set, which may be
     /// empty (CR 726.1); the reader never sees it absent.
     Designated {
         designation: PlayerDesignation,
         players: PlayerExpr,
-    },
-    /// CR 602.5: a measurement only an activation condition reads, compared
-    /// with a fixed number ([`super::check_cond`]).
-    Measured {
-        measure: super::Measure,
-        cmp: Cmp,
-        value: Quantity,
     },
     /// CR 118.12: "If [a player] does, doesn't or can't" after an earlier
     /// named decision (an [`Node::Optional`] or [`Node::Pay`]) reads the decision recorded there, regardless

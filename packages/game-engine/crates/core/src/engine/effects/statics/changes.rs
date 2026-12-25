@@ -5,7 +5,7 @@ use mtg_contracts::kir::{
 };
 
 use crate::engine::effects::StaticChange;
-use crate::engine::{CardId, CondCtx, Object, ObjectId, RulesTxn, Zone, ability_layers};
+use crate::engine::{Binder, CardId, Object, ObjectId, RulesTxn, Zone, ability_layers};
 
 use super::{Holder, ReadAt};
 
@@ -227,10 +227,10 @@ fn rule_holds(txn: &RulesTxn, source: &Object, condition: Option<&Cond>) -> Resu
         return Ok(true);
     };
     txn.evaluate_condition(
-        &CondCtx::Rule {
-            controller: source.controller,
-            source: (source.zone == Zone::Battlefield).then_some(source.id),
-        },
+        &Binder::sourced(
+            source.controller,
+            (source.zone == Zone::Battlefield).then_some(source.id),
+        ),
         condition,
     )
 }

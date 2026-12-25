@@ -123,7 +123,7 @@ pub(super) fn target_reads<'a>(
         ast::Amount::X(_)
         | ast::Amount::Count(_)
         | ast::Amount::LifeTotal(_)
-        | ast::Amount::CounterCount(_) => pilot_amount(cx, amount).ok(),
+        | ast::Amount::CounterCount(_) => cx.number(amount).ok(),
         _ => named(cx, amount),
     };
     TargetReads {

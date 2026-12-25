@@ -1,7 +1,7 @@
 //! Static effect and resolved-effect readers over the current game state.
 //!
 //! - `predicates`: `Holder`, `StaticObject`, `static_predicate`, and declaration/scope matching.
-//! - `counts`: `static_members`, `static_amount`, `cost_amount`, devotion, and entry readers.
+//! - `counts`: `static_members`, devotion, and entry readers.
 //! - `changes`: battlefield static enumeration, rule gating, and per-layer continuous changes.
 //! - `rules`: untap step set, activation bans, player restrictions/keywords, hand size, land plays, and skips.
 //! - `spells`: spell and activation static rules (cost changes, uncounterable, split-second, flash).

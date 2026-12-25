@@ -1,7 +1,7 @@
 //! Steps whose operand announces several targets, and acting on a whole group.
 
 use super::super::targets::target_number;
-use super::super::{Failure, StepCx, lower_step, operand, pilot_amount, reads_only};
+use super::super::{Failure, StepCx, lower_step, operand, reads_only};
 use super::{divided_total, field, one_member, paid_count, printed_count};
 use crate::ast;
 use mtg_contracts::{
@@ -44,7 +44,7 @@ pub(in super::super) fn lower(
     // many as the total, which is known as the division is announced.
     let divided = match divided_total(step) {
         Some(total) => {
-            let total = pilot_amount(cx, total)?;
+            let total = cx.number(total)?;
             number = at_most(number, &total).ok_or_else(|| operand("target", "divided:total"))?;
             Some(total)
         }

@@ -59,7 +59,7 @@ fn size_change(power: &Amount, toughness: &Amount) -> Option<String> {
     };
     let either_sign = matches!(
         number,
-        Amount::SignedStatOf { .. }
+        Amount::StatOf { .. }
             | Amount::Sum { .. }
             | Amount::Difference { .. }
             | Amount::Fraction { .. }
@@ -159,6 +159,7 @@ fn first_change(changes: &[Change]) -> Option<String> {
         match change {
             Change::PowerToughness { .. } => "Change power and toughness",
             Change::SetPowerToughness { .. } => "Set power and toughness",
+            Change::MultiplyPowerToughness { .. } => "Multiply power and toughness",
             Change::SwitchPowerToughness => "Switch power and toughness",
             Change::Controller { .. } => "Change control",
             _ if change.grants_unquoted() || change.grants_ability() => "Grant ability",

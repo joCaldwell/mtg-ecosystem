@@ -414,7 +414,8 @@ pub(in crate::compose) fn alternative_cost(
         };
         let event = HistoryEvent::Damage {
             source: Pred(vec![yours, quality]),
-            combat: true,
+            kind: kir::DamageKindFilter::Combat,
+            candidate: false,
         };
         turn(event, HistoryPlayer::Any)
     };

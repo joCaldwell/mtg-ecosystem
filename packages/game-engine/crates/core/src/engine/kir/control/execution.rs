@@ -166,12 +166,11 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             otherwise,
             ..
         } => {
-            if txn.condition(&task, condition)? {
-                txn.install_kernel(task.child(0));
-            } else if otherwise.is_some() {
-                txn.install_kernel(task.child(1));
-            } else {
-                txn.return_kernel(task.resume)?;
+            // CR 608.2b: with no answer, neither half happens.
+            match txn.answered(&task, condition)? {
+                Some(true) => txn.install_kernel(task.child(0)),
+                Some(false) if otherwise.is_some() => txn.install_kernel(task.child(1)),
+                _ => txn.return_kernel(task.resume)?,
             }
         }
         Node::Optional {

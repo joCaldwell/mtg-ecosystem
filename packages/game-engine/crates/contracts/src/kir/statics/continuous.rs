@@ -120,12 +120,17 @@ pub(super) fn validate_continuous(
     if affects.member().is_some()
         && !changes.iter().any(|change| match change {
             Change::PowerToughness { power, toughness } => {
-                modifier_member(affects, power) || modifier_member(affects, toughness)
+                [power, toughness].into_iter().any(|amount| {
+                    amount.any_ask(|ask| {
+                        matches!(ask, Ask::Thing { object: Ref::BoundVar { id }, .. }
+                        if Some(*id) == affects.member())
+                    })
+                })
             }
             Change::SetPowerToughness { power, toughness } => [power, toughness]
                 .into_iter()
                 .flatten()
-                .any(|n| member_read(affects, n)),
+                .any(|n| member_mana_value(affects, n)),
             _ => false,
         })
     {
@@ -137,23 +142,6 @@ pub(super) fn validate_continuous(
     Ok(())
 }
 
-pub(in crate::kir) fn member_read(affects: &Scope, amount: &Amount) -> bool {
-    affects.member().is_some_and(|id| {
-        *amount
-            == Amount::StatOf {
-                object: Ref::BoundVar { id },
-                stat: Stat::ManaValue,
-            }
-    })
-}
-
-pub(in crate::kir) fn modifier_member(affects: &Scope, amount: &Amount) -> bool {
-    member_read(affects, amount)
-        || matches!(pt_operand(amount),
-            Amount::CountersOn { object: Ref::BoundVar { id }, counter: Some(kind) }
-            if Some(*id) == affects.member() && *kind != CounterKind::Loyalty)
-}
-
 pub(super) fn validate_define_power_toughness(
     functioning_zone: crate::FunctioningZone,
     power: &Option<Amount>,
@@ -162,9 +150,9 @@ pub(super) fn validate_define_power_toughness(
 ) -> Result<(), String> {
     let c = &definition.characteristics;
     let defines = |amount: &Option<Amount>, printed: &Option<Quantity>| {
-        amount
-            .as_ref()
-            .is_none_or(|amount| printed.is_some() && cda_amount(amount, Some(definition)))
+        amount.as_ref().is_none_or(|amount| {
+            printed.is_some() && Counting::defining(Some(definition)).supplies(amount)
+        })
     };
     // Each stat has at most one definition, possibly printed on
     // separate lines.

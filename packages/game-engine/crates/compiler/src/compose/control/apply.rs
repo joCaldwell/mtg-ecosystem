@@ -46,7 +46,7 @@ pub(in super::super) fn bind_counted(
         _ => return reject("counted_producer"),
     };
     let kir::Amount::Count { set } = amount else {
-        return reject("counted_amount");
+        return reject("counted_number");
     };
     let set = std::mem::replace(
         set,
@@ -177,7 +177,8 @@ pub(in super::super) fn apply(
     let _values: Vec<_> = opened
         .filter_map(|Instruction::Kernel { node, .. }| crate::operands::open_value(node))
         .collect();
-    wrap(peeled, (site, targets), instructions, base, count)?;
+    let site = &Site { targets, ..*site };
+    wrap(peeled, site, instructions, base, count)?;
     crate::compose::inspection::fold(instructions, base)?;
     repeat(peeled, site, instructions, base)
 }
@@ -227,8 +228,7 @@ fn repeat(
                 .any(|Instruction::Kernel { node, .. }| may_move(node))
                 || members.iter().any(may_move);
             let siblings = Siblings::new(&members, site.vars);
-            let read = (moved, !moved, *unless);
-            let condition = site.condition(path, printed, Some(&siblings), None, read)?;
+            let condition = site.condition(path, printed, Some(&siblings), (moved, moved))?;
             let named = siblings.named();
             give(&mut members, named);
             if *unless {
@@ -307,7 +307,7 @@ fn push_wrap(
     child: &Tree<'_>,
     mut body: Vec<Node>,
     nodes: &mut Vec<Node>,
-    (site, targets, moves): (&Site<'_>, &[TargetSpec], Moves),
+    (site, moves): (&Site<'_>, Moves),
 ) -> Result<(), Failure> {
     let later = match child.kind {
         Some(Kind::Condition {
@@ -331,7 +331,6 @@ fn push_wrap(
         body,
         &siblings,
         (moved_before, moves.source <= child.start || moves.repeated),
-        targets,
     )?;
     let named = siblings.named();
     give(nodes, named);
@@ -438,7 +437,7 @@ fn created_after(body: &mut Vec<Node>) -> Vec<Node> {
 fn render(
     tree: &Tree<'_>,
     block: &[Instruction],
-    site: (&Site<'_>, &[TargetSpec], Moves),
+    site: (&Site<'_>, Moves),
 ) -> Result<Vec<Node>, Failure> {
     let mut nodes = vec![];
     let mut at = tree.start;
@@ -458,7 +457,7 @@ fn render(
 
 fn wrap(
     peeled: &Peeled,
-    (site, targets): (&Site<'_>, &[TargetSpec]),
+    site: &Site<'_>,
     instructions: &mut Vec<Instruction>,
     base: usize,
     count: impl Fn(&[ast::Sentence]) -> Result<Vec<Instruction>, Failure>,
@@ -576,7 +575,7 @@ fn wrap(
     };
     let names = &site.vars.names;
     names.reserve(names::nodes(instructions).chain(names::nodes(&block)));
-    let nodes = render(&root, &block, (site, targets, moves))?;
+    let nodes = render(&root, &block, (site, moves))?;
     for node in nodes {
         instructions.push(Instruction::Kernel { node, source_block });
     }

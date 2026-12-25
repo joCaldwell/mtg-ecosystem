@@ -150,7 +150,7 @@ impl Walk<'_, '_> {
         count: Option<&Amount>,
         what: &SetExpr,
     ) -> Result<Tiers, KirError> {
-        self.audit_evaluated_player(player)?;
+        self.names(player)?;
         match count {
             Some(Amount::Fixed { value }) if *value >= Quantity::from(1) => {}
             Some(Amount::Fixed { .. }) => return unaudited("sacrifice count"),

@@ -62,40 +62,6 @@ pub fn entry_counter_kind(kind: &CounterKind, affects: &Scope) -> bool {
             && matches!(affects, Scope::Matching { filter, .. } if planeswalkers(filter)))
 }
 
-/// CR 107.3, 614.12: a defined value reads the common prior battlefield.
-/// A multiplier scales a counted amount, never another multiplier. CR 105.1,
-/// 400.7d, 903.8: a cast history is the mana or the colours spent on the
-/// entrant's own cast, or the controller's commander casts from the command
-/// zone; any other history is one read once.
-/// It may read what the entrant's own entry choice was (CR 607.2d, 614.12a).
-fn entry_amount(amount: &Amount, definition: &crate::Definition) -> bool {
-    let own = &definition.cast_options;
-    let site = Site {
-        links: Links::of(definition),
-        ..Site::permanents(Moment::Now)
-    };
-    let counted = |a: &Amount| {
-        matches!(a, Amount::Count { set: set @ SetExpr::Matching { .. } }
-        if (cost_amount(a) || site.counts(set)) && !graveyard_other(set))
-            || matches!(a, Amount::CostPayments { options } if counts_repeatable(own, options))
-            || matches!(a, Amount::History { query }
-                if query.cast_number() && query.named_cast().is_none()
-                    || query.entry_damage()
-                    || cost_amount(a))
-    };
-    match amount {
-        Amount::Fixed { value } => *value > Quantity::zero(),
-        Amount::CostPayments { .. } | Amount::Count { .. } | Amount::History { .. } => {
-            counted(amount)
-        }
-        // CR 702.155b: "the chosen number of lore counters".
-        Amount::Var { of } => Links::of(definition).answers(of, ValueKind::Number),
-        Amount::Times { factor, of } => *factor > Quantity::zero() && counted(of),
-        Amount::Greatest { .. } | Amount::Total { .. } => cost_amount(amount),
-        _ => false,
-    }
-}
-
 /// What an entrant can have instead of counters: haste with no end is all
 /// that an object keeps of its entry.
 fn declined_entry(keywords: &[Keyword]) -> bool {
@@ -135,18 +101,6 @@ pub(in crate::kir) fn granted_entry_supported(ability: &crate::StaticAbility) ->
         && counted
         && condition.as_ref().is_none_or(turn)
         && otherwise.as_deref().is_none_or(declined_entry)
-}
-
-/// CR 400.7, 614.12: an entrant counted from a graveyard is still its
-/// former card there, a different object from the prospective permanent, so
-/// "other" cannot exclude it. No printed entry count says "other ... card in
-/// a graveyard"; such a count is rejected rather than counting the entrant.
-fn graveyard_other(set: &SetExpr) -> bool {
-    matches!(
-        set,
-        SetExpr::Matching { zone: ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. }, filter }
-            if filter.0.iter().any(|atom| matches!(atom, Atom::IsNot { .. }))
-    )
 }
 
 /// CR 614.12: a battlefield count the pre-entry reader answers before any
@@ -263,7 +217,7 @@ pub(super) fn validate_entry(
         StaticEffect::EntersTapped { affects, condition } => match affects {
             Scope::Source if on_battlefield => match condition {
                 None => Ok(()),
-                Some(condition) if check_cond(CondSite::Entry, condition).is_ok() => Ok(()),
+                Some(condition) if entry_condition(condition) => Ok(()),
                 Some(_) => invalid("conditional-entry-tapped"),
             },
             Scope::Matching {
@@ -359,13 +313,12 @@ pub(super) fn validate_entry(
                 Scope::Source => condition.as_ref().is_none_or(|c| {
                     let chosen = matches!(c, Cond::ChoseWord { of, .. }
                         if of.answer_link().is_some() && words_linked(c, definition));
-                    fixed
-                        && (chosen
-                            || c.entry_history_test().is_some_and(|(query, ..)| {
-                                query
-                                    .paid_options()
-                                    .is_none_or(|paid| definition.declares_paid(paid))
-                            }))
+                    chosen
+                        || c.entry_history_test().is_some_and(|(query, ..)| {
+                            query
+                                .paid_options()
+                                .is_none_or(|paid| definition.declares_paid(paid))
+                        })
                 }),
                 Scope::Matching {
                     filter,
@@ -386,7 +339,14 @@ pub(super) fn validate_entry(
                 && scope
                 && otherwise.as_deref().is_none_or(declined_entry)
                 && entry_counter_kind(kind, affects)
-                && (entry_amount(amount, definition)
+                && ((Counting {
+                    site: Site {
+                        links: Links::of(definition),
+                        ..Site::permanents(Moment::Now)
+                    },
+                    read: Read::Entry(&definition.cast_options),
+                })
+                .supplies(amount)
                     || *affects == Scope::Source && *amount == Amount::announced_x())
             {
                 Ok(())

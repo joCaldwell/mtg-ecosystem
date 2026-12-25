@@ -5,12 +5,12 @@ use super::{CastOfferRoute, PlayPermissionId, ResolutionCast, SpellAnnouncement}
 use crate::engine::copiable_identity::CopiableView;
 use crate::engine::proposals::{self, Prices};
 use crate::engine::{
-    AnnouncementOrigin, BatchCause, CardFace, CastDeparture, CastKeyword, CastOption, CastZone,
-    Casting, Characteristics, ChosenOption, Definition, EffectId, Event, FaceDown, FaceLayout,
-    Frame, Object, ObjectBefore, ObjectId, PlayPrice, PlayerId, Quantity, ResolvedEffectKind,
-    RuleError, RulesTxn, SpellTiming, StackDeparture, StackId, StackInstance, StackKind, Zone,
-    attachments, cast, cast_from, condition, costs, history_query, optional_costs, play_window,
-    publish, stack_costs, triggers,
+    AnnouncementOrigin, BatchCause, Binder, CardFace, CastDeparture, CastKeyword, CastOption,
+    CastZone, Casting, Characteristics, ChosenOption, Definition, EffectId, Event, FaceDown,
+    FaceLayout, Frame, Object, ObjectBefore, ObjectId, PlayPrice, PlayerId, Quantity,
+    ResolvedEffectKind, RuleError, RulesTxn, SpellTiming, StackDeparture, StackId, StackInstance,
+    StackKind, Zone, attachments, cast, cast_from, costs, history_query, optional_costs,
+    play_window, publish, stack_costs, triggers,
 };
 use mtg_contracts::kir::{PermissionRider, PlayAction, Pred};
 
@@ -101,11 +101,7 @@ pub(in crate::engine) fn opens_graveyard(
     let when = definition
         .opening(CastZone::Graveyard)
         .and_then(|(_, option)| option.when.as_ref());
-    let context = condition::CondCtx::Activation {
-        player,
-        source: Some(object),
-        spell: None,
-    };
+    let context = Binder::sourced(player, Some(object));
     Ok(definition.can_cast_from_graveyard()
         && when.map_or(Ok(true), |when| txn.evaluate_condition(&context, when))?)
 }

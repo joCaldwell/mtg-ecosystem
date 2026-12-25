@@ -1,9 +1,9 @@
 //! Event pattern admission (`check_event`, `check_trigger_cause`),
 //! shared atom/predicate checks, and branch orchestration.
 use crate::kir::{
-    Atom, Compared, Context, ControllerRole, FoundOn, KirError, Knows, Links, Past, Place,
-    PlayerExpr, Pred, Ref, SharedCharacteristic, StepRole, TargetKind, ValueKind, ZoneExpr,
-    described,
+    Atom, Compared, Context, ControllerRole, FoundOn, HistoryQuery, KirError, Knows, Links, Past,
+    Place, PlayerExpr, Pred, Ref, SharedCharacteristic, StepRole, TargetKind, ValueKind, ZoneExpr,
+    described, described::candidate_history,
 };
 
 use super::check_actions;
@@ -69,6 +69,8 @@ fn type_comparison_set(set: &SetExpr) -> bool {
 #[derive(Clone, Copy, Default)]
 pub(super) struct ObjectReads<'a> {
     pub(super) permanent: bool,
+    /// CR 509.1h, 510.2: the event is of a creature in combat, or of damage.
+    pub(super) fighting: bool,
     /// CR 903.3: the commander designation of the physical permanent.
     pub(super) commander: bool,
     /// CR 607.2d: what the source's choosing abilities answer with.
@@ -120,6 +122,12 @@ impl Knows for ObjectReads<'_> {
     }
     fn answer(&self, what: ValueKind, of: &Ref) -> bool {
         self.links.answers(of, what)
+    }
+    fn history(&self, query: &HistoryQuery) -> Result<(), KirError> {
+        if !(self.permanent || self.fighting) {
+            return Err(KirError::Unaudited("event object's history".into()));
+        }
+        candidate_history(query)
     }
     fn targets(&self, things: &[TargetKind]) -> Result<(), KirError> {
         if !self.cast {
@@ -474,6 +482,12 @@ fn check_primary_object(
                         | EventPattern::AttacksAlone { .. }
                         | EventPattern::AttackDeclaration { .. }
                         | EventPattern::Blocks { .. }
+                ),
+                fighting: matches!(
+                    pattern,
+                    EventPattern::BecomesBlocked { .. }
+                        | EventPattern::DealsDamage { .. }
+                        | EventPattern::IsDealtDamage { .. }
                 ),
                 commander,
                 links,

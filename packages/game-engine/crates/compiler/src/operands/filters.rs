@@ -42,21 +42,12 @@ pub(crate) fn board_filter(
         return Err(operand("filter", "other"));
     }
     plain.other = None;
-    // The history clause is lowered first, so its own refusals name it.
-    let mut history = Vec::new();
-    if let Some(clause) = plain.combat_history.take() {
-        history.push(combat_history(&clause, "filter")?);
-    }
-    if let Some(clause) = plain.zone_change_history.take() {
-        history.push(zone_change_history(&clause, None, "filter")?);
-    }
     let site = FilterSite {
         announced: announced_bound,
         ..FilterSite::new(PlayerExpr::you(context))
     };
     let plain = crate::references::copied(filter, plain);
     let mut pred = lower_filter_for(&plain, &site)?;
-    pred.0.extend(history);
     pred.0.extend(other.map(|object| Atom::IsNot { object }));
     Ok(pred)
 }
@@ -178,6 +169,15 @@ pub(crate) fn lower_filter(filter: &ast::ObjectFilter, context: Context) -> Resu
     lower_filter_for(filter, &FilterSite::new(PlayerExpr::you(context)))
 }
 
+/// CR 702: a keyword a thing is said to have.
+pub(crate) fn held_keyword(name: &str) -> Option<KeywordAbility> {
+    spelled(match name {
+        "first-strike" => "first strike",
+        "double-strike" => "double strike",
+        other => other,
+    })
+}
+
 /// CR 608.2h: a board filter one bound object is tested against, as it is
 /// now or as it last existed; "you" is the reading site's controller.
 pub(crate) fn lower_object_filter(
@@ -294,6 +294,7 @@ pub(crate) fn lower_filter_for(
         });
     }
     atoms.extend(name_atoms(filter, "filter")?);
+    atoms.extend(history_terms(filter, "filter")?);
     for c in listed(&filter.colors, "colors")? {
         atoms.push(Atom::Color { color: color(c) });
     }
@@ -340,12 +341,7 @@ pub(crate) fn lower_filter_for(
         (&filter.without_ability, "without_ability", false),
     ] {
         for ability in listed(list, field)? {
-            let name = match ability.as_str() {
-                "first-strike" => "first strike",
-                "double-strike" => "double strike",
-                other => other,
-            };
-            let keyword = spelled::<KeywordAbility>(name)
+            let keyword = held_keyword(ability)
                 .ok_or_else(|| operand("filter", format!("{field}:{ability}")))?;
             atoms.push(if has {
                 Atom::Keyword { keyword }
@@ -757,7 +753,10 @@ pub(super) fn lower_control(
 }
 
 /// The filter terms a board set represents.
-const BOARD_FILTER_TERMS: [&str; 30] = [
+const BOARD_FILTER_TERMS: [&str; 33] = [
+    "combat_history",
+    "zone_change_history",
+    "damage_history",
     "attached_to",
     "blocking",
     "blocked_by",

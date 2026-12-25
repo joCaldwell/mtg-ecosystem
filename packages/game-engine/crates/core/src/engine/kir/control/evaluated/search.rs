@@ -227,7 +227,7 @@ fn begin_search(
 /// kept for every searcher. An absent operand counts nothing, so the
 /// search finds nothing.
 fn search_maximum(txn: &RulesTxn, task: &Task, search: &SearchSpec) -> Result<u32, String> {
-    Ok(match txn.evaluated_amount(task, &search.maximum)? {
+    Ok(match txn.number(task, &search.maximum)? {
         Resolved::Present(count) => RulesTxn::search_count(&count),
         Resolved::Absent(_) => 0,
     })

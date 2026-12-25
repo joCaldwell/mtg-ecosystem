@@ -1,142 +1,170 @@
-//! The one admission of a [`Cond`] at the site that reads it. CR 603.4
-//! (intervening "if"), 602.5 and 605.3a (activation conditions), 604.1 and
-//! 611.3a (static abilities), 614.12 (entry replacement), 608.2h (last-known
-//! information). Pinned rules:
+//! CR 603.4, 602.5, 604.1, 608.2c, 611.2b, 614.12: whether the place that
+//! asks a condition can answer it. Pinned rules:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 //!
-//! A leaf is admitted at a site only if that site's reader in the rules
-//! core supplies every read it needs: the players, the bound objects, the
-//! facts, history and visibility. The site table:
+//! Each leaf says what it asks: a number, by its own rows ([`Ask`]), or a
+//! [`Fact`]. The place says what it knows ([`Knows`]): a resolving step
+//! (`check::numbers`), a static ability (`statics::amounts`), or an
+//! [`Asker`]. No place refuses a leaf by its shape.
 //!
-//! | Site | Reader | Reads |
-//! | --- | --- | --- |
-//! | [`CondSite::Static`] | type-layer static reader | counts, counters, devotion, active player, member life totals, designation holders, command-zone casts |
-//! | [`CondSite::Trigger`] | current-state reader and kept battlefield appearances | board, graveyard and hand-size counts, life, total power, greatest mana value, card types, designation holders, the source's facts and control interval, frozen departure facts, turn history, the triggering cast or completing spell, the attackers of the triggering declaration |
-//! | [`CondSite::Activation`] | the same reader | the same, plus the activation measures |
-//! | [`CondSite::SpellAnnouncement`] | the activation reader for the caster, with no source | what [`CondSite::Activation`] reads without a source |
-//! | [`CondSite::Entry`] | the pre-entry static reader | battlefield counts, the number of opponents and member life totals |
-//! | [`CondSite::Resolution`] | the resolving frame (`control_amount` / `control_objects`) | what its [`ResolutionScope`] admits: amounts, counted sets and bound objects; designation holders for "you" or a domain; an earlier sibling's decision (CR 118.12); the attackers of the triggering declaration; your life above the starting total; the current phase |
-//! | [`CondSite::Duration`] | the current-state reader over layered facts, in the effect's context | the source's facts and battlefield sets, with the effect's controller as "you" |
+//! **Absence.** A thing that left is read as it last was. Where nothing is
+//! known of it, or it may never have been (an Aura's host, an illegal
+//! target), the leaf is absent: it holds neither as printed nor under "not"
+//! (CR 607.5a, 208.5 cover narrower cases). A leaf that may be absent is
+//! refused under a "not" (`condition:negated_absent`), counted by pairs: "A
+//! or B" is "not (not A and not B)".
 //!
-//! At resolution (CR 608.2c, 608.2h) the kernel node checker owns the scope:
-//! the players, announced targets, earlier step results and decisions, and
-//! bound variables of the resolving instruction ([`super::check`]). It supplies the operand
-//! audits through [`ResolutionScope`]; this module owns the structure.
-//!
-//! **Visibility.** A trigger's presence and an activation's legality are
-//! public, so no site reads a hidden zone's characteristics: only a hand's
-//! size is read (CR 402.3), and no library is read.
-//!
-//! **Absent operands.** A leaf whose operand can be absent at its site is
-//! unsatisfied when it is, and no rule says what negating that means
-//! (CR 607.5a, 208.5 cover narrower cases). Such a leaf under any `Not` is
-//! rejected (`condition:negated_absent`). An event player tested for a
-//! designation is one such operand: the player may have left the game.
-//!
-//! **Durations.** An "as long as" duration (CR 611.2b) is read after each
-//! event batch, outside layer application, so it reads fully layered facts.
-//! Its "you" is the controller of the spell or ability that created the
-//! effect, fixed when the effect is created (CR 109.5). Its source is that
-//! source's incarnation (CR 400.7), absent once it has left, phased out
-//! (CR 702.26d) or left the game with its owner (CR 800.4a).
-//!
-//! - `amounts`: amount, set, and board-filter admission per condition site.
-//! - `predicates`: `Satisfies` and derived-facts, card, and permanent predicate admission.
-//! - `history`: turn-history and committed-cast condition admission.
+//! **Visibility.** Of a hand or a library only the size is read (CR 401.3,
+//! 402.3), and of a card exiled face down nothing (CR 406.3).
 use super::*;
 
-mod amounts;
-mod history;
-mod predicates;
+mod asker;
+pub use asker::Asker;
+pub(in crate::kir) use asker::event_object;
 
-pub(super) use amounts::reads_the_table;
-pub(crate) use predicates::object_facts_pred;
-
-/// CR 608.2c, 608.2h: what a resolving instruction's scope reads. The
-/// kernel node checker implements it over the instruction it checks.
-pub trait ResolutionScope {
-    /// An amount the resolving frame reads with these existential player
-    /// bindings; never absent.
-    fn amount(&self, amount: &Amount, members: &[u32]) -> Result<(), KirError>;
-    /// A set the resolving frame counts.
-    fn set(&self, set: &SetExpr) -> Result<(), KirError>;
-    /// Whether the frame reads `filter` on the object `object` names.
-    fn object(&self, object: &Ref, filter: &Pred) -> Result<(), KirError>;
-    /// CR 118.12: whether `of` is an earlier step whose decision the
-    /// resolving frame keeps; `Ok(true)` when an `If` guards that decision
-    /// ([`super::decided_step`]).
-    fn decision(&self, of: Past) -> Result<bool, KirError>;
-    /// Whether the frame can read both sides of a player membership test.
-    fn membership(
-        &self,
-        player: &PlayerExpr,
-        players: &PlayerExpr,
-        negated: bool,
-    ) -> Result<(), KirError>;
-    /// CR 508.3d: whether the resolving ability's own trigger event is a
-    /// whole attack declaration, whose attackers its stack entry keeps.
-    fn whole_declaration(&self) -> bool;
-}
-
-impl std::fmt::Debug for dyn ResolutionScope + '_ {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("ResolutionScope")
-    }
-}
-
-/// Where a condition is read, with what that site binds.
+/// What a leaf of a condition asks, besides a number.
 #[derive(Clone, Copy, Debug)]
-pub enum CondSite<'a> {
-    /// CR 604.1, 611.3a: a continuous effect's condition, read as its first
-    /// layer begins, or a cost change's, read as the cost is determined.
-    Static { moment: Moment },
-    /// CR 604.1, 611.3a: a static rule's condition, read as the rule is
-    /// applied: the current, fully layered game and turn history, with the
-    /// static's controller as "you". `source` is true for a battlefield
-    /// static, whose source is that permanent; a spell's own static or a
-    /// graveyard static reads no source.
-    Rule { source: bool },
-    /// CR 603.4: a triggered ability's intervening "if", read when the
-    /// event occurs and again as the ability resolves.
-    Trigger { pattern: &'a EventPattern },
-    /// CR 602.5, 605.3a: read as an activation begins. `source` is false
-    /// where the condition can't read the ability's source (a mana
-    /// replacement, CR 614.15).
-    Activation { source: bool },
-    /// CR 601.2b: read once as the caster announces a mode range or an
-    /// alternative cost. Its reader is the activation reader with no source
-    /// (the spell is on the stack, CR 601.2a), so the site admits what
-    /// `Activation { source: false }` admits.
-    SpellAnnouncement,
-    /// CR 614.12: read against the battlefield before the entrant enters.
-    Entry,
-    /// CR 608.2c: a resolving instruction's "if", read in its scope.
-    Resolution { scope: &'a dyn ResolutionScope },
-    /// CR 611.2b: the bound of an "as long as" duration, read after each
-    /// event batch with the effect's source and controller. `source` says
-    /// the source is a permanent's: a spell's is never on the battlefield.
-    /// `single` says each saved effect has at most one recipient
-    /// (CR 611.2c), which the bound may then read as [`Ref::Recipient`],
-    /// the only host an attachment atom names there.
-    Duration { source: bool, single: bool },
+pub enum Fact<'a> {
+    /// CR 608.2h: whether a thing is what is described.
+    Is {
+        object: &'a Ref,
+        is: &'a Pred,
+    },
+    /// CR 102.1: whether a player is one of these.
+    Among {
+        player: &'a PlayerExpr,
+        players: &'a PlayerExpr,
+    },
+    /// CR 726.3, 702.131c: whether one of these players has it.
+    Designated {
+        players: &'a PlayerExpr,
+    },
+    /// CR 118.12: what was decided at an earlier step.
+    Decision {
+        of: Past,
+    },
+    /// CR 508.1m: whom the creatures of the whole declaration attack.
+    Attackers {
+        defender: &'a AttackDefenderTest,
+    },
+    Phase {
+        phase: PhaseKind,
+    },
+    DayNight,
+    /// CR 607.2d, 607.2m: whether a word was the answer.
+    Word {
+        of: &'a Ref,
+    },
 }
 
-/// Whether the site reads `cond`; see the module table.
-pub fn check_cond(site: CondSite<'_>, cond: &Cond) -> Result<(), KirError> {
-    if let CondSite::Trigger { pattern } = site
-        && pattern
-            .alternatives()
-            .any(|event| matches!(event, EventPattern::BecomesTarget { .. }))
-    {
-        // CR 603.2, 601.2c: a targeting trigger is checked mid-announcement,
-        // before any condition reader has a settled game state.
-        return Err(unread("condition at a targeting trigger"));
+impl Fact<'_> {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Is { .. } => "satisfies",
+            Self::Among { .. } => "player_membership",
+            Self::Designated { .. } => "designation",
+            Self::Decision { .. } => "decision",
+            Self::Attackers { .. } => "declared_attackers",
+            Self::Phase { .. } => "current_phase",
+            Self::DayNight => "day_night",
+            Self::Word { .. } => "chosen_word",
+        }
     }
-    Checker {
-        site,
-        vars: Vec::new(),
+}
+
+/// How sure an answer is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Always,
+    /// What it asks about may be missing.
+    Perhaps,
+    /// CR 118.12: an "if" guards the decision. When that did not hold no
+    /// choice was offered, and no rule says what "doesn't" or "can't" means
+    /// then, so only "does" is read.
+    Guarded,
+}
+
+impl Answer {
+    pub(crate) fn sure(sure: bool) -> Self {
+        if sure { Self::Always } else { Self::Perhaps }
     }
-    .cond(cond, false)
+}
+
+/// Whether `site` can answer `cond`.
+pub(crate) fn asked(site: &impl Knows, cond: &Cond) -> Result<(), KirError> {
+    parts(site, cond, false)
+}
+
+/// Whether `site` can say that `cond` does not hold.
+pub(crate) fn denied(site: &impl Knows, cond: &Cond) -> Result<(), KirError> {
+    parts(site, cond, true)
+}
+
+/// `cond` below an odd number of "not"s when `negated`.
+fn parts(site: &impl Knows, cond: &Cond, negated: bool) -> Result<(), KirError> {
+    let leaf = |answer: Answer| match answer {
+        Answer::Always => Ok(()),
+        Answer::Perhaps => require(!negated, "negated_absent"),
+        Answer::Guarded => require(!negated, "guarded_decision_negative"),
+    };
+    let fact = match cond {
+        Cond::Not { condition } => return parts(site, condition, !negated),
+        Cond::All { conditions } => {
+            require(!conditions.is_empty(), "empty_all")?;
+            return (conditions.iter()).try_for_each(|cond| parts(site, cond, negated));
+        }
+        Cond::Compare { left, right, .. } => {
+            return [left, right].into_iter().try_for_each(|amount| {
+                numbered(site, amount)?;
+                leaf(Answer::sure(!amount.any_ask(|ask| lacks(site, ask))))
+            });
+        }
+        Cond::Exists { set } => {
+            let ask = Ask::Things {
+                set,
+                fact: OfThings::Number,
+            };
+            site.measures(ask)?;
+            // CR 400.7: whether the source is still there is always known.
+            let there = *set
+                == SetExpr::One {
+                    object: Ref::Source,
+                };
+            return leaf(Answer::sure(there || !site.may_lack(ask)));
+        }
+        Cond::Satisfies { object, filter } => {
+            require(!filter.is_empty(), "satisfies")?;
+            Fact::Is { object, is: filter }
+        }
+        Cond::Among { player, players } => Fact::Among { player, players },
+        Cond::Designated { players, .. } => Fact::Designated { players },
+        Cond::Past { of, is } => {
+            let answer = site.states(Fact::Decision { of: *of })?;
+            let does = *is == StepDecision::Accepted;
+            require(
+                does || answer != Answer::Guarded,
+                "guarded_decision_negative",
+            )?;
+            return leaf(answer);
+        }
+        Cond::DeclaredAttackers { defender, .. } => Fact::Attackers { defender },
+        Cond::CurrentPhase { phase, .. } => Fact::Phase { phase: *phase },
+        Cond::DayNight { .. } => Fact::DayNight,
+        Cond::ChoseWord { of, .. } => Fact::Word { of },
+    };
+    leaf(site.states(fact)?)
+}
+
+/// Whether an answer to `ask` may be missing: of players a condition tells
+/// apart, that of one of them.
+fn lacks(site: &impl Knows, ask: Ask<'_>) -> bool {
+    match ask {
+        Ask::Player {
+            who: PlayerExpr::Where { var, condition, .. },
+            ..
+        } if let Some(member) = site.binding(*var) => denied(&member, condition).is_err(),
+        ask => site.may_lack(ask),
+    }
 }
 
 /// CR 603.2: a printed "while" is part of the trigger event. The ability
@@ -149,329 +177,15 @@ pub fn check_cond(site: CondSite<'_>, cond: &Cond) -> Result<(), KirError> {
 /// it ([`EventPattern::supports_trigger_gate`]).
 pub fn check_trigger_gate(pattern: &EventPattern, cond: &Cond) -> Result<(), KirError> {
     require(pattern.supports_trigger_gate(), "trigger gate event")?;
-    check_cond(CondSite::Trigger { pattern }, cond)
-}
-
-/// Whether an activation of a permanent's ability reads `amount`.
-pub(crate) fn activation_reads(amount: &Amount) -> Result<(), KirError> {
-    let site = CondSite::Activation { source: true };
-    let absent = Checker { site, vars: vec![] }.amount(amount)?;
-    require(!absent, "amount")
+    Asker::trigger(pattern).check(cond)
 }
 
 fn unread(what: &str) -> KirError {
     KirError::Unaudited(format!("condition:{what}"))
 }
 
-/// CR 726.3: a designation read over a domain of players ("an opponent",
-/// "a player"): true when any member holds it, false when none does.
-fn designation_domain(players: &PlayerExpr) -> bool {
-    players.is_opponents_of_you() || matches!(players, PlayerExpr::EachPlayer)
-}
-
 fn require(ok: bool, what: &str) -> Result<(), KirError> {
     if ok { Ok(()) } else { Err(unread(what)) }
-}
-
-/// CR 601.2a, 113.7a: the source of an own-cast trigger is a spell, and the
-/// trigger may outlive it. The trigger's condition reader has no facts of a
-/// spell, so a condition about that source is refused. One about the cast
-/// itself ("if it was kicked") reads the turn's history instead.
-fn trigger_source(pattern: &EventPattern) -> Result<(), KirError> {
-    require(!pattern.casts_source(), "own_cast_source")
-}
-
-struct Checker<'a> {
-    site: CondSite<'a>,
-    vars: Vec<u32>,
-}
-
-impl Checker<'_> {
-    /// What a static ability's condition can ask, with the players bound
-    /// around it.
-    fn static_site(&self, moment: Moment) -> Site<'_> {
-        Site {
-            players: &self.vars,
-            ..Site::permanents(moment)
-        }
-    }
-
-    fn cond(&mut self, cond: &Cond, negated: bool) -> Result<(), KirError> {
-        match cond {
-            Cond::Not { condition } => self.cond(condition, true),
-            Cond::All { conditions } => {
-                require(!conditions.is_empty(), "empty_all")?;
-                conditions.iter().try_for_each(|c| self.cond(c, negated))
-            }
-            Cond::AnyPlayer {
-                var,
-                players,
-                condition,
-            } => {
-                // Keep this site list aligned with the engine's CondCtx check:
-                // Duration is evaluated through CondCtx::Effect.
-                require(
-                    !matches!(self.site, CondSite::Duration { .. }),
-                    "player_domain",
-                )?;
-                require(designation_domain(players), "player_domain")?;
-                require(!self.vars.contains(var), "player_domain")?;
-                self.vars.push(*var);
-                let checked = self.cond(condition, negated);
-                self.vars.pop();
-                checked
-            }
-            Cond::Compare { left, cmp, right } => {
-                // The resolving frame reads a committed cast through its
-                // own history audit (CR 702.33d: this spell's).
-                if !matches!(self.site, CondSite::Resolution { .. })
-                    && let Some((query, value)) = history::committed_cast(left, *cmp, right)
-                    && !query.cast_number()
-                {
-                    return self.committed_cast(query, value, negated);
-                }
-                for amount in [left, right] {
-                    let absent = self.amount(amount)?;
-                    require(!(absent && negated), "negated_absent")?;
-                }
-                Ok(())
-            }
-            // CR 301.5a, 303.4b, 604.1: "as long as this is equipped": an
-            // attachment to the source, read only by a static's own
-            // battlefield Exists. The rest of the set is the static set.
-            // CR 400.7, 603.4: the same source object still exists.
-            Cond::Exists {
-                set: SetExpr::One {
-                    object: Ref::Source,
-                },
-            } if let CondSite::Trigger { pattern } = self.site => trigger_source(pattern),
-            Cond::Exists { set } => {
-                match (self.site, predicates::attachment_condition(set, self.site)) {
-                    (CondSite::Static { .. } | CondSite::Rule { source: true }, Some(rest)) => {
-                        self.set(&rest)
-                    }
-                    _ => self.set(set),
-                }
-            }
-            Cond::Among { player, players } => self.among(player, players, negated),
-            // CR 726.3, 702.131c, 602.5: at activation test only the activator.
-            Cond::Designated {
-                players,
-                designation,
-            } => match self.site {
-                CondSite::Activation { .. } => match designation {
-                    PlayerDesignation::Monarch | PlayerDesignation::CitysBlessing => require(
-                        *players == PlayerExpr::you(Context::Activated),
-                        "designation",
-                    ),
-                },
-                CondSite::Static { .. } | CondSite::Rule { .. } => {
-                    require(super::statics::player_is_bound(players), "designation")
-                }
-                CondSite::Trigger { .. } => self.designation_players(players, negated),
-                CondSite::Resolution { .. } => require(
-                    players.is_you() || designation_domain(players),
-                    "designation",
-                ),
-                CondSite::Entry | CondSite::Duration { .. } | CondSite::SpellAnnouncement => {
-                    Err(unread("designation"))
-                }
-            },
-            Cond::Satisfies { object, filter } => {
-                let absent = self.satisfies(object, filter)?;
-                require(!(absent && negated), "negated_absent")
-            }
-            // CR 118.12: only a resolving instruction records decisions.
-            // When an `If` guards the decision ([`super::decided_step`]) and
-            // its condition did not hold, no choice was offered, and neither
-            // CR 118.12 nor 608.2c says what "doesn't" or "can't" means
-            // then. Only "does" is read through a guarded decision: a
-            // negated, declined or unable read of one is refused.
-            Cond::Past { of, is } => match self.site {
-                CondSite::Resolution { scope } => {
-                    let guarded = scope.decision(*of)?;
-                    require(
-                        !guarded || (!negated && *is == StepDecision::Accepted),
-                        "guarded_decision_negative",
-                    )
-                }
-                _ => Err(unread("decision")),
-            },
-            // CR 508.1m, 603.4: the trigger keeps each declared creature and
-            // its destination, so neither read is ever absent.
-            Cond::DeclaredAttackers { defender, .. } => {
-                let whole = match self.site {
-                    CondSite::Trigger { pattern } => pattern.is_whole_declaration(),
-                    CondSite::Resolution { scope } => scope.whole_declaration(),
-                    _ => false,
-                };
-                require(
-                    whole && defender.filter_readable() && !defender.reads_chosen(),
-                    "declared_attackers",
-                )
-            }
-            // Only an added phase is named as a beginning phase.
-            Cond::CurrentPhase { phase, .. } => require(
-                *phase != PhaseKind::Beginning
-                    && matches!(
-                        self.site,
-                        CondSite::Resolution { .. } | CondSite::Trigger { .. }
-                    ),
-                "current_phase",
-            ),
-            // The game always answers it; a duration reads it from no
-            // printing.
-            Cond::ChoseWord { of, .. } => require(
-                match self.site {
-                    CondSite::Static { .. }
-                    | CondSite::Rule { source: true }
-                    | CondSite::Trigger { .. } => of.answer_link().is_some(),
-                    CondSite::Resolution { .. } => of.answer_var().is_some(),
-                    _ => false,
-                },
-                "chosen_word",
-            ),
-            Cond::DayNight { .. } => require(
-                !matches!(
-                    self.site,
-                    CondSite::Entry | CondSite::Duration { .. } | CondSite::SpellAnnouncement
-                ),
-                "day_night",
-            ),
-            Cond::Measured {
-                measure,
-                cmp,
-                value,
-            } => self.measured(measure, *cmp, value),
-        }
-    }
-
-    fn among(
-        &self,
-        player: &PlayerExpr,
-        players: &PlayerExpr,
-        negated: bool,
-    ) -> Result<(), KirError> {
-        if *player == PlayerExpr::active() {
-            return match self.site {
-                CondSite::Static { .. } | CondSite::Rule { .. } => {
-                    require(super::statics::player_is_bound(players), "active_player")
-                }
-                CondSite::Resolution { scope } => scope.membership(player, players, negated),
-                CondSite::Entry | CondSite::Duration { .. } => Err(unread("active_player")),
-                // CR 601.2, 603.4, 800.4j: the cast records its caster
-                // even if that caster later leaves the game. This compares
-                // identities and needs no further facts about the caster.
-                CondSite::Trigger { pattern }
-                    if *players == PlayerExpr::event(EventPlayerRole::Caster) =>
-                {
-                    require(
-                        pattern
-                            .alternatives()
-                            .all(|event| matches!(event, EventPattern::Cast { .. })),
-                        "player",
-                    )
-                }
-                _ => self.player(players),
-            };
-        }
-        match self.site {
-            // CR 508.5, 603.4: one recorded defender per attacker.
-            // A grouped declaration need not name that player.
-            CondSite::Trigger { pattern }
-                if *player == PlayerExpr::event(EventPlayerRole::DefendingPlayer)
-                    && *players == PlayerExpr::you(Context::Triggered) =>
-            {
-                require(
-                    pattern.alternatives().all(|event| {
-                        matches!(
-                            event,
-                            EventPattern::Attacks { .. }
-                                | EventPattern::AttacksUnblocked { .. }
-                                | EventPattern::BecomesBlocked { .. }
-                        )
-                    }),
-                    "player",
-                )
-            }
-            CondSite::Resolution { scope } => scope.membership(player, players, negated),
-            _ => Err(unread("player_membership")),
-        }
-    }
-
-    /// One player the site binds: "you", an [`Cond::AnyPlayer`] member, or
-    /// an event participant the core records for this pattern.
-    fn player(&self, player: &PlayerExpr) -> Result<(), KirError> {
-        let bound = match player {
-            PlayerExpr::Is {
-                who: Ref::AttachedPlayer,
-            } => return require(false, "enchanted player in condition"),
-            _ if player.is_you() => true,
-            PlayerExpr::Is {
-                who: Ref::BoundVar { id },
-            } => self.vars.contains(id),
-            PlayerExpr::Is {
-                who: Ref::EventPlayer { role },
-            } => match self.site {
-                CondSite::Trigger { pattern } => pattern.supplies_condition_player(*role),
-                _ => false,
-            },
-            _ => false,
-        };
-        require(bound, "player")
-    }
-
-    /// CR 726.3, 800.4a: the players a designation read tests at a
-    /// trigger: a domain, or one bound player. An event player can have
-    /// left the game, where no rule says what "isn't the monarch" means.
-    fn designation_players(&self, players: &PlayerExpr, negated: bool) -> Result<(), KirError> {
-        if designation_domain(players) {
-            return Ok(());
-        }
-        self.player(players)?;
-        let event = matches!(
-            players,
-            PlayerExpr::Is {
-                who: Ref::EventPlayer { .. }
-            }
-        );
-        require(!(event && negated), "negated_absent")
-    }
-
-    /// CR 602.5: the activation measures. A resolving "if" and a static's
-    /// "as long as" read the life total against the starting one alone
-    /// (CR 103.4, 604.2, 608.2c).
-    fn measured(&self, measure: &Measure, cmp: Cmp, value: &Quantity) -> Result<(), KirError> {
-        let source = match self.site {
-            CondSite::Activation { source } | CondSite::Rule { source } => source,
-            CondSite::SpellAnnouncement => false,
-            CondSite::Resolution { .. } | CondSite::Static { .. }
-                if matches!(measure, Measure::LifeAboveStarting {}) =>
-            {
-                false
-            }
-            _ => return Err(unread("measure")),
-        };
-        require(
-            cmp == Cmp::AtLeast && !value.is_negative() && *value != Quantity::zero(),
-            "measure",
-        )?;
-        let yours = |filter: &Pred| {
-            let controller = Atom::ControlledBy {
-                player: PlayerExpr::you(Context::Activated),
-            };
-            let rest: Vec<_> = filter.0.iter().filter(|a| **a != controller).collect();
-            rest.len() + 1 == filter.0.len()
-                && !rest.is_empty()
-                && rest.iter().all(|a| predicates::permanent_atom(a))
-        };
-        let ok = match measure {
-            Measure::SharedName { filter } => yours(filter),
-            Measure::SourceEnteredThisTurn {} => source && *value == Quantity::from(1),
-            Measure::LifeAboveStarting {} | Measure::LandsPlayed {} => true,
-        };
-        require(ok, "measure")
-    }
 }
 
 impl Cond {
@@ -536,12 +250,15 @@ impl Cond {
         {
             return Some((query, *cmp, value, positive));
         }
-        let (query, value) = history::committed_cast(left, *cmp, right)?;
-        ((*query == HistoryQuery::own_cast_from(HistoryZone::OwnHand)
+        let (Amount::History { query }, Cmp::AtLeast, Amount::Fixed { value }) = (left, cmp, right)
+        else {
+            return None;
+        };
+        ((**query == HistoryQuery::own_cast_from(HistoryZone::OwnHand)
             || (positive
                 && query
                     .paid_options()
-                    .is_some_and(|paid| *query == HistoryQuery::paid_cost(paid.clone()))))
+                    .is_some_and(|paid| **query == HistoryQuery::paid_cost(paid.clone()))))
             && *value == Quantity::from(1))
         .then_some((query, *cmp, value, positive))
     }

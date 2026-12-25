@@ -1,11 +1,11 @@
 //! Resolving continuous effects: characteristic, type, control, copy and keyword changes.
 use std::collections::BTreeSet;
 
-use crate::kir::check::{KirError, Tiers, Walk, kind, scope, unaudited};
+use crate::kir::check::{KirError, Read, Tiers, Walk, kind, scope, unaudited};
 use crate::kir::lasting::{Holder, Holders, Lasts, vehicles};
 use crate::kir::{
     Change, ChangeOp, ColorsValue, Context, CopyException, EventObjectRole, EventPattern,
-    GrantedAbility, PlayerExpr, Ref, RefKind, SetExpr, Stat, SubtypeFamily, SubtypesValue, Until,
+    GrantedAbility, PlayerExpr, Ref, RefKind, SetExpr, SubtypeFamily, SubtypesValue, Until,
     ValueKind, ZoneExpr,
 };
 use crate::{Capability, TargetRoute, kir::StackPlace};
@@ -18,12 +18,8 @@ impl Walk<'_, '_> {
     pub(super) fn resolving_change(&mut self, change: &Change) -> Result<(), KirError> {
         match change {
             Change::PowerToughness { power, toughness } => {
-                for (delta, axis) in [(power, Stat::Power), (toughness, Stat::Toughness)] {
-                    if !delta.is_recipient_signed_stat(axis) {
-                        self.amount(delta)?;
-                    }
-                }
-                Ok(())
+                self.amount(power)?;
+                self.amount(toughness)
             }
             Change::SetPowerToughness { power, toughness } => {
                 for amount in [power, toughness].into_iter().flatten() {
@@ -123,7 +119,11 @@ impl Walk<'_, '_> {
         if !until.admits(&Lasts::Changes { what, changes }) {
             return unaudited(match changes {
                 [Change::Controller { .. }] => "gain control duration",
-                [Change::PowerToughness { .. } | Change::SwitchPowerToughness] => "pump duration",
+                [
+                    Change::PowerToughness { .. }
+                    | Change::MultiplyPowerToughness { .. }
+                    | Change::SwitchPowerToughness,
+                ] => "pump duration",
                 _ if changes.iter().all(Change::grants) => "keyword grant duration",
                 _ => "characteristic setter values or duration",
             });
@@ -188,6 +188,7 @@ impl Walk<'_, '_> {
                         _ => tiers.meet(Tiers::EXECUTES),
                     }
                 }
+                Change::MultiplyPowerToughness { .. } => self.counted_pump_recipient(what)?,
                 Change::SwitchPowerToughness => {
                     self.audit_switch(what)?;
                     Tiers::EXECUTES
@@ -275,9 +276,9 @@ impl Walk<'_, '_> {
                 && *until == Until::Indefinite)
             // CR 608.2h: one player the event or an object names, as it is
             // or as it last existed.
-            && !(Self::evaluated_singleton(controller)
+            && !(controller.names_one()
                 && !matches!(controller, PlayerExpr::Is { who: Ref::Target { .. } | Ref::BoundVar { .. } })
-                && self.audit_evaluated_player(controller).is_ok())
+                && self.names(controller).is_ok())
         {
             return unaudited("gain control recipient");
         }
@@ -300,7 +301,7 @@ impl Walk<'_, '_> {
         // A copy effect's shape is checked with its verb (CR 707.2, 613.2a).
         if let Change::SetPowerToughness { power, toughness } = change {
             for value in power.iter().chain(toughness) {
-                self.audit_base_stat(value)?;
+                self.counts(Read::Base, value)?;
             }
         }
         if self.spell_target(what)? {

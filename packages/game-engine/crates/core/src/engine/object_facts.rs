@@ -120,6 +120,15 @@ impl DerivedObject<'_> {
 }
 
 impl ObjectFacts for DerivedObject<'_> {
+    fn did(
+        &self,
+        query: &mtg_contracts::kir::HistoryQuery,
+        you: PlayerId,
+        source: Option<ObjectId>,
+    ) -> Option<Quantity> {
+        let of = (self.object.id, self.object.controller);
+        self.game.history_of(of, query, you, source)
+    }
     fn unsupplied(&self) {
         unsupplied(());
     }
@@ -346,6 +355,15 @@ fn same_incarnation(left: ObjectId, right: ObjectId) -> bool {
 }
 
 impl ObjectFacts for BeforeFacts<'_> {
+    fn did(
+        &self,
+        query: &mtg_contracts::kir::HistoryQuery,
+        you: PlayerId,
+        source: Option<ObjectId>,
+    ) -> Option<Quantity> {
+        let of = (self.fact.object, self.fact.controller);
+        self.game.history_of(of, query, you, source)
+    }
     fn zone(&self) -> Zone {
         self.fact.zone
     }

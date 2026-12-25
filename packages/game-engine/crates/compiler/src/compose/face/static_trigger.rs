@@ -116,6 +116,7 @@ pub(super) fn lower_chapter_block(
         optional_sentence: false,
         vars: block.vars,
         trigger: None,
+        targets: &[],
     };
     let abilities = sagas::chapters(
         &face.card,
@@ -181,6 +182,7 @@ pub(super) fn lower_triggered_block(
         optional_sentence: false,
         vars: block.vars,
         trigger: None,
+        targets: &[],
     };
     let modal = modal::declared(effects);
     let limited = once_each_turn || action_once || modifiers.occurrence.is_some();
@@ -191,6 +193,41 @@ pub(super) fn lower_triggered_block(
                 &face.card, event, &modifiers, sentences, condition, idx, block.vars,
             )
         };
+        let whole = |peeled: &control::Peeled<'_>| -> Result<TriggeredAbility, Failure> {
+            let mut ability = lower(&peeled.sentences)?;
+            // CR 603.2, 608.2c: a resolving "if" may read the
+            // source this lowered event proves.
+            let site = control::Site {
+                trigger: Some(control::Trigger {
+                    roles: ability
+                        .condition
+                        .event()
+                        .map(crate::operands::EventRoles::of)
+                        .unwrap_or_default(),
+                    zone: ability.functioning_zone,
+                }),
+                ..site
+            };
+            control::apply(
+                peeled,
+                &site,
+                (&mut ability.program.instructions, &ability.program.targets),
+                0,
+                |prefix| Ok(lower(prefix)?.program.instructions),
+            )?;
+            control::admitted(
+                peeled,
+                &ability.program.instructions,
+                0,
+                &control_env(
+                    Context::Triggered,
+                    ability.functioning_zone,
+                    &ability.program.targets,
+                    ability.condition.event(),
+                ),
+            )?;
+            Ok(ability)
+        };
         // CR 603.3c, 700.2: modes are chosen as the trigger is
         // put on the stack.
         let mut ability = if modal {
@@ -199,10 +236,7 @@ pub(super) fn lower_triggered_block(
                 &face.result.lines[idx],
                 modal::Header::Triggered,
                 &site,
-                |sentences| {
-                    direct_sentences(sentences)?;
-                    lower(sentences)
-                },
+                whole,
                 Some(&|ability: &TriggeredAbility, program, sentences| {
                     crate::rules::append_triggered_mode(
                         &ability.condition,
@@ -220,39 +254,7 @@ pub(super) fn lower_triggered_block(
             // Read the original payment and body before peeling
             // control.
             modal::certify_reflexive(effects, &face.result.lines[idx], &site)?;
-            let peeled = control::peel_triggered(ability)?;
-            let mut ability = lower(&peeled.sentences)?;
-            // CR 603.2, 608.2c: a resolving "if" may read the
-            // source this lowered event proves.
-            let site = control::Site {
-                trigger: Some(control::Trigger {
-                    roles: ability
-                        .condition
-                        .event()
-                        .map(crate::operands::EventRoles::of)
-                        .unwrap_or_default(),
-                    zone: ability.functioning_zone,
-                }),
-                ..site
-            };
-            control::apply(
-                &peeled,
-                &site,
-                (&mut ability.program.instructions, &ability.program.targets),
-                0,
-                |prefix| Ok(lower(prefix)?.program.instructions),
-            )?;
-            control::admitted(
-                &peeled,
-                &ability.program.instructions,
-                0,
-                &control_env(
-                    Context::Triggered,
-                    ability.functioning_zone,
-                    &ability.program.targets,
-                    ability.condition.event(),
-                ),
-            )?;
+            let mut ability = whole(&control::peel_triggered(ability)?)?;
             if block.producer {
                 linked_exile::mark_producer(&mut ability.program.instructions)?;
             }

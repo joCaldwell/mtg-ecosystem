@@ -88,7 +88,7 @@ impl PlayWindow {
 /// CR 601.3: "Cast this spell only [window] [and only if condition]", which
 /// holds for every way to cast it. Read as the spell begins to be cast, before
 /// its cast is part of the turn's history, and at
-/// [`kir::CondSite::SpellAnnouncement`].
+/// [`kir::Asker::ANNOUNCED`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CastRestriction {
@@ -103,6 +103,6 @@ impl CastRestriction {
         (self.window.is_some() || self.condition.is_some())
             && self.window.as_ref().is_none_or(PlayWindow::admitted)
             && (self.condition.as_ref())
-                .is_none_or(|cond| kir::check_cond(kir::CondSite::SpellAnnouncement, cond).is_ok())
+                .is_none_or(|cond| kir::Asker::ANNOUNCED.check(cond).is_ok())
     }
 }

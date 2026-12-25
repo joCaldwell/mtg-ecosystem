@@ -170,6 +170,7 @@ impl Export<'_> {
             activation_uses,
             trigger_uses,
             action_uses,
+            ability_uses,
             cast_uses,
             emblems,
             effects,
@@ -279,6 +280,7 @@ impl Export<'_> {
         used.extend(activation_uses.iter().map(|used| used.source));
         used.extend(trigger_uses.iter().map(|used| used.source));
         used.extend(action_uses.iter().map(|used| used.source));
+        used.extend(ability_uses.iter().map(|used| used.source));
         used.extend((cast_uses.iter().flatten()).map(|used| used.limited.source));
         for id in used {
             if let Some(at) = self.row(id) {

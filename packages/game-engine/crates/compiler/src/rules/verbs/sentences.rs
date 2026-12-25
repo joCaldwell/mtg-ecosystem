@@ -9,7 +9,7 @@ fn resolve_sentence_x<'a>(
     sentence: &'a ast::Sentence,
     x_readers: &[bool],
 ) -> Result<(Option<Amount>, Option<DeferredX<'a>>), Failure> {
-    let bound = pilot_x_binding(cx, sentence);
+    let bound = sentence_x(cx, sentence);
     // CR 608.2c, 608.2h: an X that counts an earlier step's result
     // ("where X is the number of creatures destroyed this way") is
     // read by each later step that prints it.
@@ -71,7 +71,7 @@ fn lower_amass(
         }
         cx.x = bound.cloned();
     }
-    let amount = pilot_amount(cx, &amass.amount)?;
+    let amount = cx.number(&amass.amount)?;
     if cx.x.is_some() && !cx.x_consumed {
         return Err(unsupported("bindings", "unconsumed count binding"));
     }
@@ -300,7 +300,7 @@ fn lower_sentence_steps<'a>(
                 cx.x = match &result_x {
                     // CR 608.2h: read once, as the search begins.
                     Some((value, original)) => {
-                        Some(pilot_amount(&mut cx, value).map_err(|_| original.clone())?)
+                        Some(cx.number(value).map_err(|_| original.clone())?)
                     }
                     None => bound.clone(),
                 };
@@ -449,7 +449,7 @@ fn lower_sentence_steps<'a>(
                 Some((value, original)) => {
                     // Deferring only admits a binding that reads a result.
                     let targets = cx.program.targets.len();
-                    match pilot_amount(&mut cx, value) {
+                    match cx.number(value) {
                         Ok(amount)
                             if kir::amount_reads_past(&amount)
                                 && !contains_x(&amount)

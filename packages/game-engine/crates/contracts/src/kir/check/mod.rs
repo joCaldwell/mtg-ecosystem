@@ -10,7 +10,6 @@ mod amount;
 mod choose;
 mod condition;
 mod control;
-mod control_amount;
 mod counter;
 mod counters;
 mod damage;
@@ -25,6 +24,7 @@ mod mana;
 mod modify;
 mod move_zone;
 mod movement;
+mod numbers;
 mod payment;
 mod play;
 mod player;
@@ -38,7 +38,7 @@ mod tokens;
 mod triggers;
 mod union;
 
-use amount::{counts_distinct, counts_hidden_characteristics, public_event_object};
+use amount::public_event_object;
 pub(crate) use counters::counter_capabilities;
 pub(in crate::kir) use filter::names_object;
 pub use filter::{cost_characteristic_predicate, excludes_source};
@@ -48,13 +48,15 @@ pub(crate) use mana::{
     check_printed_mana, immediate_trigger_mana_output, mana_production_supported, mana_steps,
 };
 pub use mana::{immediate_mana_payment_supported, immediate_mana_program, mana_ability_tiers};
+use numbers::Read;
 use queries::scan_env;
 pub use queries::{
-    amount_reads_past, bound_reads, member_amount, node_capabilities, past_reads, reads_past,
-    references_moved_object, requires_target, target_slots, target_uses, uses_links, visit_verbs,
+    amount_reads_past, bound_reads, counts_its_uses, member_amount, node_capabilities, past_reads,
+    reads_past, references_moved_object, requires_target, target_slots, target_uses, uses_links,
+    visit_verbs,
 };
 pub(crate) use queries::{
-    announced_read, reads_linked_cards, reads_source, source_free_condition, target_free_condition,
+    announced, reads_linked_cards, reads_source, source_free_condition, target_free_condition,
 };
 pub use reads::{
     CostRead, EventReads, cost_reads, event_players, event_reads, reads_event_subject,

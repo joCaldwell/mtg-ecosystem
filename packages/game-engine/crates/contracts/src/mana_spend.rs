@@ -244,7 +244,7 @@ pub enum ManaSpendEffect {
     /// CR 106.6, 614.1c, 614.12: the permanent the paid spell becomes enters
     /// with `amount` additional counters of `kind`, once per unit spent
     /// (CR 106.6a). `amount` stays unevaluated until that permanent enters
-    /// and is read with it as Source; see [`ManaUnitRule::entry_amount`].
+    /// and is read with it as Source; see [`ManaUnitRule::counters_given`].
     /// `spell` alone may name "your commander" (`CommanderOf`, CR 903.3d),
     /// tested on the spell's card.
     EntryCounters {
@@ -309,7 +309,7 @@ impl ManaUnitRule {
             _ => true,
         };
         let entry = match &self.on_spend {
-            Some(ManaSpendEffect::EntryCounters { amount, .. }) => Self::entry_amount(amount),
+            Some(ManaSpendEffect::EntryCounters { amount, .. }) => Self::counters_given(amount),
             _ => true,
         };
         let sorted = |purchases: &[ManaPurchase]| purchases.windows(2).all(|p| p[0] < p[1]);
@@ -332,7 +332,7 @@ impl ManaUnitRule {
     /// CR 106.6, 903.8: the amounts an entry-counter rider carries: a fixed
     /// positive count, or how many times the entering permanent's card has
     /// been cast from the command zone this game.
-    pub fn entry_amount(amount: &Amount) -> bool {
+    pub fn counters_given(amount: &Amount) -> bool {
         match amount {
             Amount::Fixed { value } => *value > Quantity::zero(),
             Amount::History { query } => **query == HistoryQuery::source_command_casts(),

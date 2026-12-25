@@ -24,9 +24,9 @@ pub struct TargetFacts {
     loyalty_counters: Quantity,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     counters: Vec<state::CounterStack>,
-    /// CR 608.2h: the exact object target as last captured, which a
-    /// resolving condition reads once the target has left. A stack target
-    /// has none.
+    /// CR 608.2h: the exact object or spell as last captured, which a
+    /// resolving condition reads once the target has left. An ability has
+    /// none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     object: Option<Box<ObjectBefore>>,
 }
@@ -261,12 +261,14 @@ fn pick_facts(txn: &RulesTxn, target: &AnnouncedTarget) -> Result<Option<TargetF
                 .ok_or("missing LKI stack target")?;
             // CR 604.3, 613.4a: a creature spell's CDA defines its
             // power on the stack. An ability supplies its controller.
-            let (power, mana_value) = if e.kind.is_spell() {
+            let (power, mana_value, object) = if e.kind.is_spell() {
                 let mut c = txn.targeting_characteristics(e)?.into_owned();
                 txn.characteristic_power_toughness(e.source_id()?, &mut c)?;
-                (c.power, txn.stack_mana_value(e)?)
+                let mut spell = txn.object_before(e.source_id()?)?;
+                spell.characteristics = c.clone();
+                (c.power, txn.stack_mana_value(e)?, Some(Box::new(spell)))
             } else {
-                (None, Quantity::zero())
+                (None, Quantity::zero(), None)
             };
             Ok(Some(TargetFacts {
                 controller: e.controller,
@@ -276,7 +278,7 @@ fn pick_facts(txn: &RulesTxn, target: &AnnouncedTarget) -> Result<Option<TargetF
                 plus_one_counters: Quantity::zero(),
                 loyalty_counters: Quantity::zero(),
                 counters: vec![],
-                object: None,
+                object,
             }))
         }
         AnnouncedTarget::Object { object, .. } => {
@@ -306,7 +308,7 @@ fn validate_target_facts(txn: &RulesTxn, frame: &Resolving) -> Result<(), String
         };
     }
     let valid = |target: &AnnouncedTarget, facts: &TargetFacts| {
-        facts.object.is_some() == matches!(target, AnnouncedTarget::Object { .. })
+        (facts.object.is_some() || matches!(target, AnnouncedTarget::Stack { .. }))
             && facts.controller.0 < 4
             && !facts.mana_value.is_negative()
             && !facts.plus_one_counters.is_negative()

@@ -76,7 +76,7 @@ impl Taken {
         taken
     }
 
-    pub(super) fn mana_value(&self) -> Option<&Quantity> {
+    pub(in crate::engine) fn mana_value(&self) -> Option<&Quantity> {
         self.mana_value.as_ref()
     }
 

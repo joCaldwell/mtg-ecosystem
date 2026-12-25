@@ -174,8 +174,8 @@ pub(super) fn player_offer(
     };
     let mut candidates = txn.control_players(task, players)?;
     candidates.retain(|player| txn.is_live(*player));
-    let min = txn.control_amount(task, minimum)?;
-    let max = txn.control_amount(task, maximum)?;
+    let min = txn.amount(task, minimum)?;
+    let max = txn.amount(task, maximum)?;
     if min.is_negative() || max < min {
         return Err("invalid kernel choice bounds".into());
     }
@@ -234,8 +234,8 @@ fn parts(
             {
                 candidates.retain(|object| txn.voted_objects(vote).contains(object));
             }
-            let min = txn.control_amount(&probe, minimum)?;
-            let max = txn.control_amount(&probe, maximum)?;
+            let min = txn.amount(&probe, minimum)?;
+            let max = txn.amount(&probe, maximum)?;
             if min.is_negative() || max < min {
                 return Err("invalid kernel choice bounds".into());
             }

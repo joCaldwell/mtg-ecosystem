@@ -525,6 +525,7 @@ fn settled_damage_source(
 }
 fn frozen_event_fact<'a>(txn: &'a RulesTxn, facts: &'a ObjectBefore) -> Frozen<'a> {
     Frozen {
+        mana_value: None,
         game: txn,
         facts,
         token: txn.is_token_card(facts.components()),

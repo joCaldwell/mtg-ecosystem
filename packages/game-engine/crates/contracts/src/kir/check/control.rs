@@ -49,9 +49,7 @@ impl Walk<'_, '_> {
             // condition `player` has already checked.
             PlayerExpr::Where { players, .. } if !single => self.control_player(players, false),
             // CR 608.2h: an object's owner or controller, if it can be read.
-            player if single && Self::evaluated_singleton(player) => {
-                self.audit_evaluated_player(player)
-            }
+            player if single && player.names_one() => self.names(player),
             _ => unaudited("control player expression"),
         }
     }
@@ -323,7 +321,7 @@ impl Walk<'_, '_> {
                 // Core reads the difference as an evaluated quantity.
                 self.amount(computed)?;
                 if !self.scan {
-                    self.audit_quantity(computed)?;
+                    self.counts(Read::Step, computed)?;
                 }
             }
             Some(_) => {
@@ -355,6 +353,9 @@ impl Walk<'_, '_> {
         self.condition(condition)?;
         self.control_body(then, !delay)?;
         if let Some(otherwise) = otherwise {
+            if !self.scan {
+                self.otherwise(condition, otherwise)?;
+            }
             self.control_body(otherwise, true)?;
         }
         Ok(())

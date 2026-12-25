@@ -29,7 +29,7 @@ fn question(
             None => Err("mana production has no resolving executor".to_string()),
         },
         |amount| {
-            Ok(match txn.evaluated_amount(task, amount)? {
+            Ok(match txn.number(task, amount)? {
                 Resolved::Present(amount) => amount,
                 Resolved::Absent(_) => Quantity::zero(),
             })

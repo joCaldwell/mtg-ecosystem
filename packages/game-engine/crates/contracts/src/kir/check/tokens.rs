@@ -97,10 +97,10 @@ impl VerbDesc for Tokens {
                     if !entry.counter.admitted() || walk.player_group.is_some() {
                         return unaudited("token entry counters");
                     }
-                    walk.audit_quantity(&entry.amount)?;
+                    walk.counts(Read::Step, &entry.amount)?;
                 }
                 parts.iter().try_fold(Tiers::ALL, |tiers, part| {
-                    walk.audit_quantity(&part.count)?;
+                    walk.counts(Read::Step, &part.count)?;
                     Ok(tiers.meet(walk.audit_evaluated_tokens(
                         controller,
                         &part.count,
@@ -270,7 +270,7 @@ impl Walk<'_, '_> {
             PlayerExpr::ControllerOf {
                 object: Ref::EventObject { .. },
             } => {}
-            player if player.is_group() => self.audit_evaluated_player(player)?,
+            player if player.is_group() => self.names(player)?,
             _ => return unaudited("token controller"),
         }
         if let TokenSpec::Copy { original, .. } = token {
@@ -289,7 +289,7 @@ impl Walk<'_, '_> {
                         if self.player_group.is_some() {
                             return unaudited("token stat read per member");
                         }
-                        self.audit_quantity(stat)?;
+                        self.counts(Read::Step, stat)?;
                     }
                 }
                 let abilities = &recipe.abilities;

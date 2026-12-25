@@ -1,8 +1,10 @@
 //! History reduction from committed actuals (`reduce_history`, `exiling_instruction`).
 use mtg_contracts::Instruction;
 
-use crate::engine::history_query::{CompletedSpell, ExilingInstruction, HistoryFact, HistoryId};
-use crate::engine::{BatchCause, DamageKind, DamageRecipient, RulesTxn, Zone};
+use crate::engine::history_query::{
+    CompletedSpell, ExilingInstruction, HistoryAppearance, HistoryFact, HistoryId,
+};
+use crate::engine::{BatchCause, DamageKind, DamageRecipient, ObjectId, RulesTxn, Zone};
 
 use super::{Actual, DrawStatus, Facet, FacetKind, LedgerDelta, MoveKind, Root, ZoneAction};
 
@@ -68,6 +70,38 @@ fn reduce_history<'a>(
                     state_based: false,
                 },
             );
+        }
+        if let Some(change) = actual.zone_change() {
+            // CR 404.1, 700.11: a card is what is printed on it there.
+            let card = |object: ObjectId, owner| {
+                let printed = txn.physical_definition(object.card)?;
+                let appearance = HistoryAppearance {
+                    object: Some(object),
+                    zone: Zone::Graveyard { owner },
+                    controller: owner,
+                    transforms: 0,
+                    face_down: None,
+                    copy: None,
+                    merged: vec![],
+                    token: false,
+                    commander: false,
+                    // CR 709.4: a split card has both its halves' there.
+                    characteristics: printed.card_characteristics().into_owned(),
+                };
+                Ok::<_, String>(Box::new(appearance))
+            };
+            if let Zone::Graveyard { owner } = change.from {
+                let card = card(change.previous, owner)?;
+                push(owner, HistoryFact::LeftGraveyard { card });
+            }
+            for part in change.arrivals() {
+                if let Zone::Graveyard { owner } = part.destination
+                    && !txn.is_token_card(&[part.successor])
+                {
+                    let (from, card) = (change.from, card(part.successor, owner)?);
+                    push(owner, HistoryFact::EnteredGraveyard { from, card });
+                }
+            }
         }
         if let Some((prior, _)) = actual.departure() {
             push(
@@ -144,17 +178,34 @@ fn reduce_history<'a>(
             resolving_source,
             ..
         }) = actual.facet(FacetKind::Damage)
-            && let DamageRecipient::Player { player } = hit.recipient
         {
             let source = txn.settled_damage_source(hit, resolving_source.as_deref())?;
-            push(
-                player,
-                HistoryFact::Damaged {
-                    source: Box::new(source.as_deref().unwrap_or(&hit.source).into()),
-                    combat: *kind == DamageKind::Combat,
-                    amount: hit.amount.clone(),
-                },
-            );
+            let source = Box::new(source.as_deref().unwrap_or(&hit.source).into());
+            let combat = *kind == DamageKind::Combat;
+            let amount = hit.amount.clone();
+            match hit.recipient {
+                DamageRecipient::Player { player } => push(
+                    player,
+                    HistoryFact::Damaged {
+                        source,
+                        combat,
+                        amount,
+                    },
+                ),
+                DamageRecipient::Permanent { object } => {
+                    let object = txn.object_before(object)?;
+                    push(
+                        object.controller,
+                        HistoryFact::ObjectDamaged {
+                            object: Box::new((&object).into()),
+                            source,
+                            combat,
+                            amount,
+                            excess: hit.excess.clone(),
+                        },
+                    );
+                }
+            }
         }
     }
     Ok(delta)

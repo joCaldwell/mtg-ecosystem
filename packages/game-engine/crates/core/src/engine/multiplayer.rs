@@ -7,6 +7,7 @@ pub struct PlayerLastKnown {
     #[serde(default, skip_serializing_if = "ManaUnits::is_empty")]
     pub mana: ManaUnits,
     pub(in crate::engine) hand_count: u32,
+    pub(in crate::engine) library_count: u32,
     pub(in crate::engine) graveyard: Vec<ObjectBefore>,
     /// Public mana symbols grouped by the colors each symbol contributes to.
     pub(super) devotion: Vec<(u8, u32)>,
@@ -24,6 +25,7 @@ impl PlayerLastKnown {
             life: row.life.clone(),
             mana: row.mana.clone(),
             hand_count: 0,
+            library_count: 0,
             graveyard: vec![],
             devotion: vec![],
             lost: None,
@@ -296,20 +298,25 @@ fn begin_resolution(txn: &mut RulesTxn) -> Result<(), String> {
     let stack = txn.top()?.clone();
     let condition_check = txn.check_resolution_condition(&stack)?;
     let legal_targets = txn.target_legality(&stack)?;
-    txn.rules_mut().frame = Frame::Resolve {
-        frame: Resolving {
-            procedure: None,
-            entrant_draw: None,
-            fight: None,
-            target_facts: txn.capture_target_facts(&stack, &legal_targets)?,
-            condition_check,
-            stack_id: stack.id,
-            cursor: 0,
-            legal_targets,
-            outcomes: vec![],
-            kept: kir::KeptSteps::default(),
-        },
+    let frame = Resolving {
+        procedure: None,
+        entrant_draw: None,
+        fight: None,
+        target_facts: txn.capture_target_facts(&stack, &legal_targets)?,
+        condition_check,
+        stack_id: stack.id,
+        cursor: 0,
+        legal_targets,
+        outcomes: vec![],
+        kept: kir::KeptSteps::default(),
     };
+    // CR 603.4, 608.2b: removed from the stack without resolving.
+    let resolves = !frame.all_targets_illegal()
+        && (frame.condition_check.as_ref()).is_none_or(|check| check.passed);
+    txn.rules_mut().frame = Frame::Resolve { frame };
+    if resolves {
+        txn.count_ability_use(stack.id, mtg_contracts::kir::UseMade::Resolved)?;
+    }
     Ok(())
 }
 
@@ -357,6 +364,16 @@ impl RulesTxn {
     #[inline]
     pub(super) fn player_hand_count(&self, player: PlayerId) -> usize {
         player_hand_count(self, player)
+    }
+
+    /// CR 401.3: how many cards a player's library has, or had as they left.
+    pub(super) fn player_library_count(&self, player: PlayerId) -> usize {
+        let last = &self.state.rules.players[player.0 as usize].last_known;
+        let library = self.state.rules.libraries.get(&player);
+        last.as_ref().map_or_else(
+            || library.map_or(0, Vec::len),
+            |last| last.library_count as usize,
+        )
     }
 
     /// CR 800.4i: capture information immediately before the player leaves.
@@ -431,7 +448,11 @@ fn player_hand_count(txn: &RulesTxn, player: PlayerId) -> usize {
                     .rules
                     .objects
                     .values()
-                    .filter(|o| o.zone == (Zone::Hand { owner: player }))
+                    // CR 108.2: a token is no card.
+                    .filter(|o| {
+                        o.zone == (Zone::Hand { owner: player })
+                            && !txn.state.rules.tokens.contains_key(&o.id.card)
+                    })
                     .count()
             },
             |last| last.hand_count as usize,
@@ -473,6 +494,8 @@ fn capture_player_departure(
         mana: row.mana.clone(),
         hand_count: u32::try_from(txn.player_hand_count(player))
             .map_err(|_| "hand count exceeds object limit")?,
+        library_count: u32::try_from(txn.player_library_count(player))
+            .map_err(|_| "library count exceeds object limit")?,
         graveyard,
         devotion: devotion.into_iter().collect(),
         lost: Some(lost),

@@ -367,9 +367,7 @@ fn alternative(
     };
     let c = &d.characteristics;
     let mana = || option.cost().mana_only().is_some() && alternative_mana(option);
-    let announced = |condition: &kir::Cond| {
-        kir::check_cond(kir::CondSite::SpellAnnouncement, condition).is_ok()
-    };
+    let announced = |condition: &kir::Cond| kir::Asker::ANNOUNCED.check(condition).is_ok();
     // CR 118.9: a printed alternative is there wherever the card is cast,
     // under any permission without an alternative cost of its own.
     let from: &[CastZone] = match option.keyword {

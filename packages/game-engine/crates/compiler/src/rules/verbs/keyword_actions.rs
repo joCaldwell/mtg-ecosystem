@@ -33,7 +33,7 @@ pub(super) fn support(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instr
 /// them, and puts N +1/+1 counters on it. Not targeted; a tie is the
 /// controller's choice and with no creature nothing happens.
 pub(super) fn bolster(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instruction, Failure> {
-    let count = crate::operands::fixed_positive_amount(amount)?;
+    let count = cx.number(amount)?;
     let you = PlayerExpr::you(cx.context);
     let yours = || {
         Pred(vec![
@@ -84,7 +84,7 @@ pub(super) fn bolster(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instr
                     pool: Ref::BoundVar { id: chosen.id() },
                 },
                 kir::CounterKind::PlusOnePlusOne,
-                Amount::Fixed { value: count },
+                count,
             ))),
             keep: None,
         },
@@ -111,7 +111,7 @@ pub(super) fn incubate(
     e: &ast::EffectIncubate,
 ) -> Result<Instruction, Failure> {
     let controller = pilot_player(cx, &e.who)?;
-    let amount = pilot_amount(cx, &e.amount)?;
+    let amount = cx.number(&e.amount)?;
     repeated(cx, "incubate", e.times.as_deref(), |_| {
         kir::Node::Do(Verb::CreateTokens {
             controller: controller.clone(),
@@ -154,7 +154,7 @@ fn repeated(
         // pass and then N - 1 more, each pass complete before the next, and
         // N <= 0 performs none.
         Some(n) => {
-            let n = pilot_amount(cx, n)?;
+            let n = cx.number(n)?;
             let body = once(cx);
             return Ok(Instruction::Kernel {
                 source_block: cx.source_block,
@@ -650,7 +650,7 @@ pub(super) fn blight(
     amount: &ast::Amount,
 ) -> Result<Instruction, Failure> {
     let players = pilot_player(cx, who)?;
-    let amount = pilot_amount(cx, amount)?;
+    let amount = cx.number(amount)?;
     let member = cx.vars.bind();
     let chosen = cx.vars.bind();
     let (chooser, player) = if players.is_group() {

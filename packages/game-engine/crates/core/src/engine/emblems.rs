@@ -174,10 +174,7 @@ pub(super) fn visible(txn: &RulesTxn, emblem: &Emblem) -> Result<mtg_view::Visib
 fn visible_ring(txn: &RulesTxn, emblem: &Emblem) -> Result<mtg_view::VisibleEmblem, String> {
     let mut abilities = vec![ring::CONTINUOUS.into()];
     for (index, ability) in (0u32..).zip(txn.emblem_abilities(emblem)?.0) {
-        let earned = condition::CondCtx::Rule {
-            controller: emblem.owner,
-            source: None,
-        };
+        let earned = Binder::sourced(emblem.owner, None);
         if let Some(gate) = ability.condition.match_if()
             && !txn.evaluate_condition(&earned, gate)?
         {
