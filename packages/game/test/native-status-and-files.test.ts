@@ -113,13 +113,14 @@ test("status distinguishes failure classes, retries token mismatches without lea
     return json(resumePayload());
   });
   assert.deepEqual((await f.read()).consumers, ["running", "running", "running"]);
-  // Whoever's clock ran out is named with their seat.
+  // With no bots, whoever ran out of time is still named.
+  f.state.bots = 0;
   for (const seat of [0, 2]) {
     f.setStatus(null, [seat]);
     assert.deepEqual((await f.read()).people.filter(person => person.clock_expired).map(person => person.seat), [seat]);
   }
   // A stalled game without automated seats is no running game.
-  f.setStatus(null); f.state.bots = 0;
+  f.setStatus(null);
   fs.writeFileSync(f.status, fs.readFileSync(f.status, "utf8").replace('"stalled":false', '"stalled":true'));
   await assert.rejects(f.read());
   f.state.bots = 3; f.events.length = 0;

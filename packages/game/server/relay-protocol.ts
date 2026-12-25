@@ -67,10 +67,12 @@ export type SiteMessage =
   /** After hello and on retry: `required` when this site launches no game on the
    * server's exact build; `release` is then the download it offers, if any. */
   | { type: "update"; required: boolean; release: ServerRelease | null; waiting_for_games: boolean };
+/** Recovery cannot create a new match in place of a missing one. */
+export class MissingMatch extends Error {}
 export type ServerMessage =
   | Hello
   | { type: "response"; id: number; ok: true; result: unknown }
-  | { type: "response"; id: number; ok: false }
+  | { type: "response"; id: number; ok: false; result?: "missing_match" }
   | { type: "pong" };
 
 const text = (value: unknown, max: number) => typeof value === "string" && value.length > 0 && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value);

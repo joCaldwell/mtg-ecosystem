@@ -6,7 +6,7 @@ import { gzipSync } from "node:zlib";
 import type { BoardStart } from "@multiverse/game-server-sdk";
 import type { GameStopTarget, HostGame, HostGameRef, NativeGameAdapter, NativeGameProxyRequest, NativeGameStatus, ReplayDecisionLocator, SeatCall } from "../shared/contracts.ts";
 import { seatCall } from "./host-game.ts";
-import { CLOSE, collectOpening, OPERATIONS, parseRelease, RELAY_LIMITS, RELAY_VERSION, type RelayOperation, type ServerRelease, validSeatChange } from "./relay-protocol.ts";
+import { CLOSE, collectOpening, MissingMatch, OPERATIONS, parseRelease, RELAY_LIMITS, RELAY_VERSION, type RelayOperation, type ServerRelease, validSeatChange } from "./relay-protocol.ts";
 
 export interface BridgeOptions {
   /** wss://… (or ws://127.0.0.1… for a local site) relay URL. */
@@ -141,7 +141,7 @@ function session(
           // The site refuses oversized messages; answer with a failure instead.
           if (Buffer.byteLength(reply) <= RELAY_LIMITS.message_bytes) sendText(reply); else send({ type: "response", id, ok: false });
         },
-        () => send({ type: "response", id, ok: false }),
+        error => send({ type: "response", id, ok: false, ...(error instanceof MissingMatch && { result: "missing_match" }) }),
       ).finally(() => { if (changesGames) changing--; inflight.delete(id); });
     });
     socket.addEventListener("close", event => {
