@@ -6,6 +6,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::engine::casting::{ResolutionCast, ResolutionCastEnd, SpellAnnouncement};
+use crate::engine::kir::control::execution::{action_spent, spend_action};
 use mtg_contracts::kir::{Permit, PermitHolder};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,6 +19,10 @@ pub(in crate::engine::kir::control) struct PlayProgress {
     /// The chosen card is being cast; its announcement returns here.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) casting: bool,
+    /// CR 118.12, 608.2g: a spell became cast or a land was played, wherever
+    /// it is now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) played: bool,
 }
 
 impl Task {
@@ -167,7 +172,9 @@ fn begin_plays(txn: &mut RulesTxn, mut task: Task, permit: &Permit) -> Result<()
         Resolved::Present(players) => players.first().copied(),
         Resolved::Absent(_) => None,
     };
-    let Some(chooser) = chooser.filter(|player| txn.is_live(*player)) else {
+    // CR 603.2h: "do this only once each turn", and it was done.
+    let spent = action_spent(txn)?;
+    let Some(chooser) = chooser.filter(|player| txn.is_live(*player) && !spent) else {
         return txn.complete_evaluated(
             &task,
             Some(StepResult::default()),
@@ -180,6 +187,7 @@ fn begin_plays(txn: &mut RulesTxn, mut task: Task, permit: &Permit) -> Result<()
             remaining,
             cast: vec![],
             casting: false,
+            played: false,
         },
     });
     txn.install_kernel(task);
@@ -370,6 +378,8 @@ fn play_resolution_land(
         play.remaining.retain(|candidate| *candidate != object);
     }
     let player = play.chooser;
+    play.played = true;
+    spend_action(txn)?;
     let mut resume = task;
     resume.stage = Stage::Step(StepProgress::Plays { play });
     txn.begin_battlefield_entry(
@@ -393,6 +403,13 @@ fn finish_plays(txn: &mut RulesTxn, task: &Task) -> Result<(), String> {
     let Stage::Step(StepProgress::Plays { play }) = &task.stage else {
         return Err("missing resolution play progress".into());
     };
+    txn.record_decision(
+        task,
+        match play.played {
+            true => StepDecision::Accepted,
+            false => StepDecision::Declined,
+        },
+    )?;
     let mut result = StepResult {
         amount: Some(Quantity::from(play.cast.len() as i64)),
         ..StepResult::default()
@@ -441,6 +458,7 @@ fn resume_resolution_cast(
                 play.remaining.clear();
             }
             play.cast.push(spell);
+            play.played = true;
         }
         ResolutionCastEnd::Reversed(card) => {
             play.remaining.push(card);
@@ -449,6 +467,9 @@ fn resume_resolution_cast(
         ResolutionCastEnd::Departed => {}
     }
     play.casting = false;
+    if play.played {
+        spend_action(txn)?;
+    }
     txn.rules_mut().pending = None;
     txn.install_kernel(task);
     Ok(())

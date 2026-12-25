@@ -109,8 +109,20 @@ pub enum Follows {
     /// CR 614.1a: "If a spell cast this way would be put into a graveyard,
     /// exile it instead."
     ExiledInstead,
-    /// CR 614.1c: "it enters with [counters] on it."
-    Enters { counters: Vec<EntryCounter> },
+    /// CR 614.1c: "it enters [tapped and] with [counters] on it."
+    Enters {
+        #[serde(default, skip_serializing_if = "is_false")]
+        tapped: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        counters: Vec<EntryCounter>,
+    },
+    /// CR 601.2f: "a spell cast this way costs {2} more"; `opponents`: only
+    /// one an opponent of the permission's controller casts.
+    Costs {
+        change: ManaChange,
+        #[serde(default, skip_serializing_if = "is_false")]
+        opponents: bool,
+    },
     /// CR 611.2a, 611.3d: "it gains [ability]". The program's one instruction
     /// changes the captured spell or land as it is played, and the change
     /// stays after the permission's source left.
@@ -249,9 +261,14 @@ impl Follows {
     /// CR 614.1c: the counters it enters with.
     pub fn counters(&self) -> &[EntryCounter] {
         match self {
-            Self::Enters { counters } => counters,
-            Self::ExiledInstead | Self::Gains { .. } => &[],
+            Self::Enters { counters, .. } => counters,
+            Self::ExiledInstead | Self::Costs { .. } | Self::Gains { .. } => &[],
         }
+    }
+
+    /// CR 614.1c: whether it enters tapped.
+    pub fn tapped(&self) -> bool {
+        matches!(self, Self::Enters { tapped: true, .. })
     }
 }
 
@@ -274,7 +291,7 @@ impl Then {
     pub fn program(&self) -> Option<&SpellProgram> {
         match &self.does {
             Follows::Gains { program } => Some(program),
-            Follows::ExiledInstead | Follows::Enters { .. } => None,
+            Follows::ExiledInstead | Follows::Enters { .. } | Follows::Costs { .. } => None,
         }
     }
 }

@@ -31,6 +31,12 @@ const AUGURY: &str = record!("c9160997-0305-47f5-9a2f-77588d167da0");
 const AMULET: &str = record!("f3d4f5ab-0ff4-48e1-8cf0-163b290804a5");
 const ORNITHOPTER: &str = record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba");
 const RELAY: &str = record!("973c684c-a396-4e40-8aaa-365bc64a6f9a");
+const PARTITION: &str = record!("2cfd5c18-47d0-4549-aacc-2428db21df2f");
+const YENNETT: &str = record!("4eec6838-3565-407f-8941-ce9421402f0b");
+const EDGAR: &str = record!("75348d55-99cd-4dab-97be-1f818c43a69d");
+const BOLT: &str = record!("4457ed35-7c10-48c8-9776-456485fdf070");
+const PLANETARIUM: &str = record!("f89d093d-c815-4df7-a348-2005aa227586");
+const OPT: &str = record!("713332c1-5bd8-400f-bfff-c1ca0697a043");
 const FRENZY: &str = record!("3715e8b8-31df-499b-8a91-1bcd1199d6eb");
 
 #[test]
@@ -253,6 +259,34 @@ fn the_cards_a_permission_opens() {
             "any; 0H Galvanic Relay; 0L Forest*8; 0B Mountain*3",
             "cast 0; pay 9..=11; settle; chk zone 1=E; chk can_land 1=n; restore; to_main 0; land 1; settle",
             "zone 1=B",
+        ),
+        (
+            "a card not cast is one declined or one that was never offered",
+            &[YENNETT, BOLT, PIKER],
+            "any; 0B Yennett, Cryptic Sovereign; 0L Lightning Bolt; 0L Forest; 0L Goblin Piker; 0L Forest*8",
+            "atk 0->1; to_choice; chk reason=0:OptionalEffect; pick 0; settle; chk zone 1=H0; to_main 0; atk 0->1; settle",
+            "zone 3=H0; hand 0=3",
+        ),
+        (
+            "an artifact cast from the graveyard enters tapped",
+            &[EDGAR, ORNITHOPTER],
+            "any; 0B Edgar, Master Machinist; 0G Ornithopter",
+            "cast_grant 1@0; settle",
+            "zone 1=B; tap 1=y",
+        ),
+        (
+            "an opponent pays {2} more for the card exiled",
+            &[PARTITION, PIKER],
+            "any; 0H Soul Partition; 1B Goblin Piker; 0B Plains*2; 1B Mountain*4",
+            "cast 0; t 1; pay 2,3; settle; to_main 1; cast 1; pay 4..=7; settle",
+            "zone 1=B; tap 7=y",
+        ),
+        (
+            "one free cast each turn, spent by a cast and not by a refusal",
+            &[PLANETARIUM, OPT, ORNITHOPTER],
+            "any; 0B Planetarium of Wan Shi Tong; 0H Opt*3; 0L Ornithopter*6; 0B Island*3",
+            "cast 1; pay 10; to_choice; pick -; to_choice; chk reason=0:OptionalEffect; pick 0; settle; cast 2; pay 11; to_choice; pick -; to_choice; pick 1; settle; cast 3; pay 12; to_choice; pick -; settle",
+            "hand 0=3",
         ),
     ]);
 }

@@ -387,6 +387,7 @@ fn play_land(
     txn.validate_land_face(player, card, face)?;
     let object = txn.object_id(card).ok_or("missing land source")?;
     let permission = casting::land_permission(txn, player, txn.current(object)?, face)?;
+    let tapped = casting::enters_tapped(txn, permission.as_ref());
     txn.begin_battlefield_entry(
         object,
         BatchCause::LandPlay {
@@ -397,7 +398,7 @@ fn play_land(
             permission,
         },
         Frame::Priority,
-        false,
+        tapped,
     )
 }
 fn transition_turn_step(txn: &mut RulesTxn) -> Result<(), String> {

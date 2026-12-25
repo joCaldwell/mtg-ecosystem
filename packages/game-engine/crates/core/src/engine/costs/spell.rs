@@ -409,7 +409,14 @@ pub(crate) fn price_cast(
 ) -> Result<(BasePrice, ManaCost), String> {
     let base = base_price(txn, source, from, permission, effect, declared.chosen())?;
     let cast = cast::CastFacts::new(from, permission.cloned(), base);
-    let lock = txn.cost_lock_inputs(source, caster, from, 0, &[], declared.x.as_ref())?;
+    let lock = txn.cost_lock_inputs(
+        source,
+        caster,
+        (from, permission),
+        0,
+        &[],
+        declared.x.as_ref(),
+    )?;
     let total = txn.construct_spell_cost(source, &cast, declared, &lock)?;
     Ok((cast.base, total))
 }
@@ -536,7 +543,7 @@ fn spell_lock_at(
     let lock = txn.cost_lock_inputs(
         source,
         entry.controller,
-        cast.from,
+        (cast.from, entry.permission()),
         targets,
         &chosen,
         entry.declaration.x.as_ref(),

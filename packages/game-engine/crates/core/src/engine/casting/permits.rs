@@ -4,6 +4,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 
 use super::{ExilePermission, GrantRoute, PlayPermissionId, SpellAnnouncement};
+use crate::engine::costs::LockedChange;
 use crate::engine::{
     CardFace, CardId, CastKeyword, CastZone, Characteristics, Definition, ExileDesignation,
     FaceLayout, FunctioningZone, Kept, LockedTerm, Object, ObjectId, PlayerId, ResolvedEffect,
@@ -12,8 +13,8 @@ use crate::engine::{
 };
 use mtg_contracts::HandExiled;
 use mtg_contracts::kir::{
-    CastBy, Permit, PermitHolder, PlayAction, PlayPrice, PlayerExpr, SetExpr, StaticRule, Then,
-    UsesPer, ZoneExpr,
+    CastBy, Follows, Permit, PermitHolder, PlayAction, PlayPrice, PlayerExpr, SetExpr, StaticRule,
+    Then, UsesPer, ZoneExpr,
 };
 use std::borrow::Cow;
 
@@ -488,7 +489,7 @@ pub(in crate::engine) fn land_permission(
 }
 
 fn gives(txn: &RulesTxn, id: &PlayPermissionId) -> bool {
-    permit(txn, id).is_some_and(|permit| permit.gains().next().is_some())
+    permit(txn, id).is_some_and(|permit| !permit.then.is_empty())
 }
 
 /// The permission the play is made under.
@@ -582,6 +583,43 @@ pub(in crate::engine) fn permission_then(
     permission
         .and_then(|id| permit(txn, id))
         .map_or_else(Vec::new, |permit| permit.then.clone())
+}
+/// CR 601.2f, 611.2a: what a lasting permission changes in the cost of a
+/// spell `caster` casts under it.
+pub(in crate::engine) fn permission_costs(
+    txn: &RulesTxn,
+    permission: Option<&PlayPermissionId>,
+    caster: PlayerId,
+) -> Vec<LockedChange> {
+    let Some(PlayPermissionId::Resolved(id)) = permission else {
+        return vec![];
+    };
+    let effect = txn.state.rules.effects.iter().find(|row| row.id == *id);
+    effect.map_or_else(Vec::new, |effect| {
+        let ResolvedEffectKind::Permit { permit, .. } = &effect.kind else {
+            return vec![];
+        };
+        let origin = &effect.origin;
+        (permit.then.iter())
+            .filter_map(|then| match &then.does {
+                Follows::Costs { change, opponents }
+                    if !opponents || caster != origin.controller =>
+                {
+                    Some(change.clone())
+                }
+                _ => None,
+            })
+            .map(|change| LockedChange::installed(txn.seating(), origin, change))
+            .collect()
+    })
+}
+/// CR 614.1c: whether a land played under it enters tapped.
+pub(in crate::engine) fn enters_tapped(
+    txn: &RulesTxn,
+    permission: Option<&PlayPermissionId>,
+) -> bool {
+    (permission.and_then(|id| permit(txn, id)))
+        .is_some_and(|permit| permit.then.iter().any(|then| then.does.tapped()))
 }
 /// CR 601.2f-h: the nonmana terms of the route a cast takes from `from`: what
 /// the instruction casting it states, its permission's, else those of the

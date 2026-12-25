@@ -166,14 +166,28 @@ fn then_admitted(then: &Then, stands: Stands<'_>) -> bool {
     cast_spell_filter_admitted(&then.spell)
         && match &then.does {
             Follows::ExiledInstead => true,
-            Follows::Enters { counters } => {
-                matches!(stands, Stands::Static { .. })
-                    && !counters.is_empty()
+            Follows::Enters { tapped, counters } => {
+                !matches!(stands, Stands::Resolving)
+                    && (*tapped || !counters.is_empty())
                     && counters.iter().all(|given| {
                         given.counter.admitted()
                             && given.only.is_none()
                             && given.amount.as_fixed().is_some_and(Quantity::is_positive)
                     })
+            }
+            // CR 601.2f: priced by the saved permission it was cast under.
+            Follows::Costs { change, .. } => {
+                matches!(stands, Stands::Lasting(_))
+                    && then.spell.is_empty()
+                    && matches!(
+                        change,
+                        ManaChange::Increase { .. }
+                            | ManaChange::Reduce {
+                                floor: false,
+                                colored_only: false,
+                                ..
+                            }
+                    )
             }
             Follows::Gains { program } => {
                 matches!(stands, Stands::Static { .. }) && then.spell.is_empty() && gain(program)

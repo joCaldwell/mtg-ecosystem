@@ -108,14 +108,14 @@ fn resolving_action(txn: &RulesTxn) -> Result<Option<triggers::ActionUse>, Strin
 
 /// CR 603.2h: an action limited to once each turn that the ability's
 /// controller already took this turn is declined.
-pub(super) fn action_spent(txn: &RulesTxn) -> Result<bool, String> {
+pub(in crate::engine::kir::control) fn action_spent(txn: &RulesTxn) -> Result<bool, String> {
     Ok(resolving_action(txn)?.is_some_and(|used| txn.state.rules.action_uses.contains(&used)))
 }
 
 /// CR 603.2h: taking the indicated action spends the turn's allowance before
 /// it is performed. A payment has been made by now; a trigger its own events
 /// caused is declined as it resolves.
-fn spend_action(txn: &mut RulesTxn) -> Result<(), String> {
+pub(in crate::engine::kir::control) fn spend_action(txn: &mut RulesTxn) -> Result<(), String> {
     if let Some(used) = resolving_action(txn)? {
         txn.rules_mut().action_uses.insert(used);
     }

@@ -344,8 +344,12 @@ fn apply_entry_replacements(
         }
         // CR 614.1c: what its permission says of the spell cast.
         for does in crate::engine::casting::follows(txn, spell)? {
+            entrant.tapped |= does.tapped();
             for given in does.counters() {
-                let amount = given.amount.as_fixed().ok_or("a fixed number of counters")?;
+                let amount = given
+                    .amount
+                    .as_fixed()
+                    .ok_or("a fixed number of counters")?;
                 (counters.entry(given.counter.clone()).or_default()).add(amount);
             }
         }

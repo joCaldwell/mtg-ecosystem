@@ -319,7 +319,12 @@ impl Site<'_> {
         // CR 118.12, 608.2c: a conditional step whose condition failed made
         // no decision, so only "if [player] does" reads through it: what
         // "doesn't" or "can't" means when nothing was offered is unsettled.
-        if conditional && outcome != ast::PlayerFilterPrecedingAction::Performed {
+        // A card nobody was offered was not cast.
+        let plays = kir::plays(decided);
+        if plays && outcome == ast::PlayerFilterPrecedingAction::Unable {
+            return reject("decision:play_unable");
+        }
+        if conditional && !plays && outcome != ast::PlayerFilterPrecedingAction::Performed {
             return reject("decision:conditional_step");
         }
         let decider = match (who, decided) {
@@ -692,6 +697,10 @@ fn decider_of(decided: &Node) -> Option<&PlayerExpr> {
         Node::Optional { chooser: actor, .. } | Node::Attempt { actor, .. } => Some(actor),
         Node::Choose { .. } => Some(decided.decided_choice()?.0),
         Node::Pay(pay) => Some(&pay.who),
+        Node::Do(kir::Verb::Play { permit }) => match &permit.who {
+            kir::PermitHolder::Is(who) => Some(who),
+            kir::PermitHolder::Owner => None,
+        },
         _ => None,
     }
 }
@@ -768,6 +777,8 @@ pub(crate) fn decision_read(
         ast::Condition::YouDo(_) => Some((None, O::Performed)),
         ast::Condition::YouDont(_) => Some((None, O::NotPerformed)),
         ast::Condition::PrecedingAction(read) => Some((Some(&read.who), read.outcome)),
+        // "If you don't cast it": the instruction just before offers it.
+        ast::Condition::NotCast(read) => Some((Some(&read.who), O::NotPerformed)),
         _ => None,
     }
 }

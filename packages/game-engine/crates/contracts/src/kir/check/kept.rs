@@ -63,7 +63,8 @@ struct KeptStep {
     id: u32,
     producer: Option<StepProducer>,
     /// CR 118.12: for a step that records a decision, whether an `If`
-    /// guards it ([`crate::kir::decided_step`]'s path is not empty).
+    /// guards it, so that "doesn't" has no answer
+    /// ([`crate::kir::decided_step`]).
     decision: Option<bool>,
     /// CR 603.12: the payment itself, for "When you do".
     pay: Option<Box<Pay>>,
@@ -660,7 +661,8 @@ impl Walk<'_, '_> {
             && !self.scan
         {
             let producer = self.saved(node);
-            let decision = crate::kir::decided_step(node).map(|(_, path)| !path.is_empty());
+            let decision = crate::kir::decided_step(node)
+                .map(|(step, path)| !path.is_empty() && !crate::kir::plays(step));
             if producer.is_none() && decision.is_none() {
                 return scope(format!("the step named {id} saves nothing"));
             }

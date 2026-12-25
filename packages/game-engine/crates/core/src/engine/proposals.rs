@@ -459,7 +459,7 @@ pub(super) fn price_changes(txn: &RulesTxn, cast: &SpellAnnouncement) -> Result<
     let lock = txn.cost_lock_inputs(
         cast.source(),
         cast.player,
-        cast.cast_from,
+        (cast.cast_from, cast.play_permission.as_ref()),
         0,
         &[],
         Some(&zero),
@@ -491,7 +491,8 @@ pub(super) fn open_price(txn: &RulesTxn, way: &Proposal) -> Result<Option<OpenPr
     }
     // A change that reads the mana value: this X is compared, never priced.
     let (none, far) = (Quantity::zero(), Quantity::from(1_000_000_000));
-    let changes = |x| txn.cost_lock_inputs(source, cast.player, cast.cast_from, 0, &[], Some(x));
+    let from = (cast.cast_from, cast.play_permission.as_ref());
+    let changes = |x| txn.cost_lock_inputs(source, cast.player, from, 0, &[], Some(x));
     let lock = changes(&none)?;
     if lock != changes(&far)? {
         return Ok(None);

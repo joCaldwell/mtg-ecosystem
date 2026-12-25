@@ -669,13 +669,10 @@ pub(super) fn rider_then(
         ast::PlayRider::Entry(entry) => {
             let ast::PlayRiderEntry {
                 applies_to,
-                tapped: None,
-                counters: Some(counters),
-            } = &**entry
-            else {
-                return Err(refuse("entry"));
-            };
-            let counters = (counters.iter())
+                tapped,
+                counters,
+            } = &**entry;
+            let counters = (counters.iter().flatten())
                 .map(|one| {
                     let counter = object_counter_kind(&one.counter.r#type)
                         .map_err(|_| refuse("counter-kind"))?;
@@ -691,8 +688,22 @@ pub(super) fn rider_then(
                 .collect::<Result<_, _>>()?;
             Ok(Then {
                 spell: spell(applies_to.as_deref())?,
-                does: Follows::Enters { counters },
+                does: Follows::Enters {
+                    tapped: tapped.is_some(),
+                    counters,
+                },
             })
+        }
+        ast::PlayRider::CostChange(cost) => {
+            let opponents = match cost.caster.as_deref() {
+                None | Some(ast::PlayerRef::You(_)) => false,
+                Some(ast::PlayerRef::AnOpponent(_)) => true,
+                Some(_) => return Err(refuse("caster")),
+            };
+            Ok(Then::always(Follows::Costs {
+                change: statics::cost_change(&cost.change)?,
+                opponents,
+            }))
         }
         ast::PlayRider::GainAbilities(gains) => {
             let Place::Static(site) = place else {

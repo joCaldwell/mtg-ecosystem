@@ -21,6 +21,7 @@ mod verbs;
 pub(super) use choose::{capped, current_pick, hidden_pick, ordered};
 pub(super) use control::offered_without_private_read;
 pub(in crate::engine) use payment::Paid;
+pub(in crate::engine::kir::control) use payment::{action_spent, spend_action};
 
 impl RulesTxn {
     #[inline]

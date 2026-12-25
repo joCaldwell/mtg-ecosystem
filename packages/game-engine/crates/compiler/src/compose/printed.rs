@@ -677,9 +677,9 @@ impl Carriers {
             }
             // CR 614.1c: "If you do, it enters with ...", "If you cast a
             // spell this way, it gains ..." print each rider's own "if".
-            if let ast::AbilityNode::StaticEffect(_) = node {
-                let riders = permission.and_then(|x| x.riders.as_deref());
-                for i in 0..riders.map_or(0, <[_]>::len) {
+            let riders = permission.and_then(|x| x.riders.as_deref());
+            for (i, rider) in riders.unwrap_or_default().iter().enumerate() {
+                if let ast::PlayRider::Entry(_) | ast::PlayRider::GainAbilities(_) = rider {
                     let rider = format!("{path}/permission/riders/{i}");
                     clauses.push((rider, PrintedClause::Condition));
                 }
@@ -1054,6 +1054,13 @@ fn outcome_printed(text: &str, condition: Option<&ast::Condition>) -> Result<(),
         .strip_prefix("if ")
         .and_then(|rest| rest.split_once(','))
         .map(|(clause, _)| clause.trim_end());
+    // "If you don't cast it this way,": the verb is printed again.
+    if let (Some(ast::Condition::NotCast(_)), Some(clause)) = (condition, clause) {
+        return match clause.starts_with("you don't cast ") {
+            true => Ok(()),
+            false => Err(disagrees()),
+        };
+    }
     let negative = |c: &str| {
         ["don't", "doesn't", "do not", "does not"]
             .iter()
