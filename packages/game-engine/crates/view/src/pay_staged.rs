@@ -787,8 +787,12 @@ impl<'a> Staging<'a> {
             None => (tapped.as_slice(), taps),
         };
         staging.picks = staging.fit(staged, back, extra, reserve.unwrap_or_default())?;
-        if staged.iter().any(|step| !step.takes.is_empty()) {
-            staging.taken = staging.all_taken()?;
+        let taken = staging.all_taken();
+        if staged.iter().all(|step| step.takes.is_empty()) {
+            // The engine asks for what such steps take.
+            staging.taken = taken.unwrap_or_default();
+        } else {
+            staging.taken = taken?;
             // CR 601.2h: a reserved payer pays nothing else.
             let reserved = if taps.is_empty() { tapped } else { taps };
             if (reserved.iter()).any(|tap| staging.taken.picked.contains(&tap.candidate)) {

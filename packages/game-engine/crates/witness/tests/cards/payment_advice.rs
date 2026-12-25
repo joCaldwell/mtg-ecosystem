@@ -2586,13 +2586,19 @@ fn picks_for_a_mana_cost_travel_with_the_payment() {
     exec(&mut g, "cast 0; mode 0,1; t 5 | 6; req");
     let view = read(&mut g, 0);
     let of = |n| g.handle_for(PlayerId(0), g.obj(n)).unwrap();
-    let plan = [PlannedMana {
-        takes: vec![of(3)],
-        ..step(of(2), 0, green)
-    }];
     let made = surely_made(&g.prepared.catalog, &view);
     let first = view.decision.clone().unwrap();
-    let staging = mtg_core::Staging::new(&first, &plan, &[], None, &made).unwrap();
-    let uses = staging.judge(&[], &[]).unwrap().uses;
-    assert!(uses.iter().any(|uses| matches!(&uses.mana, mtg_core::UsableMana::Step { source, .. } if *source == of(1))), "{uses:?}");
+    let offered = |plan: &[PlannedMana], n| {
+        let staging = mtg_core::Staging::new(&first, plan, &[], None, &made).unwrap();
+        let uses = staging.judge(&[], &[]).unwrap().uses;
+        (uses.iter()).any(|uses| matches!(&uses.mana, mtg_core::UsableMana::Step { source, .. } if *source == of(n)))
+    };
+    let drum = PlannedMana {
+        takes: vec![of(3)],
+        ..step(of(2), 0, green)
+    };
+    assert!(offered(&[drum], 1));
+    // Nor may the Drum tap the last one that escalate can.
+    assert!(offered(&[], 2));
+    assert!(!offered(&[step(of(3), 0, Some(0))], 2));
 }
