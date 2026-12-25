@@ -478,6 +478,15 @@ impl Carriers {
         // CR 602.5, 605.1a: "can't be activated unless they're mana
         // abilities" is the prohibited abilities' `manaAbility: false`.
         ability.visit_operands(|path, node| {
+            // CR 608.2c: "Otherwise" after two choices' sentences prints no
+            // condition, so its sentence states one with no kind.
+            if let ast::AbilityNode::Sentence(sentence) = node
+                && sentence.condition_kind.is_none()
+                && (sentence.condition.as_deref()).is_some_and(super::control::reads_choice)
+            {
+                let condition = format!("{path}/condition");
+                clauses.retain(|(at, _)| *at != condition);
+            }
             // A paid cost's "choose both instead" or "choose any number
             // instead" has a condition and no permission. The modal lowerer
             // certifies its exact header.
