@@ -403,7 +403,7 @@ test("the playable list is served only as release.json pins it, and marks the de
   } finally { await app.close(); await f.coordinator.close(); f.db.close(); }
 });
 test("a seat read still requires owner UI, active identity and post-I/O authority", async () => {
-  for (const change of ["identity", "state", "owner"]) {
+  for (const change of ["identity", "state", "owner", "ban"]) {
     const f = fixture();
     try {
       const game = (await f.coordinator.launch(OWNER, f.seats(), key)).game!;
@@ -418,11 +418,12 @@ test("a seat read still requires owner UI, active identity and post-I/O authorit
         const current = structuredClone(game);
         if (change === "identity") current.identity.catalog_sha256 = "c".repeat(64);
         if (change === "state") current.state = "paused";
-        if (change === "owner") f.db.prepare("DELETE FROM game_launches WHERE id=?").run(game.id);
+        if (change === "ban") f.db.prepare("UPDATE users SET standing='banned' WHERE id=?").run(OWNER.user_id);
+        else if (change === "owner") f.db.prepare("DELETE FROM game_launches WHERE id=?").run(game.id);
         else f.db.prepare("UPDATE game_launches SET record_json=? WHERE id=?").run(JSON.stringify(current), game.id);
         return { status: 200, body: "must-not-release" };
       };
-      await assert.rejects(f.coordinator.nativeProxy(OWNER, game.id, request), { status: change === "owner" ? 404 : 503 });
+      await assert.rejects(f.coordinator.nativeProxy(OWNER, game.id, request), { status: change === "owner" || change === "ban" ? 404 : 503 });
     } finally { await f.coordinator.close(); f.db.close(); }
   }
 });
