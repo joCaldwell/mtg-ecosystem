@@ -6,20 +6,21 @@ import { facesOf } from './live-faces.ts';
 import { lit } from './live-log-details.ts';
 import { turnOf } from './live-log-drafts.ts';
 import type { LiveLog, ShownTurns } from './live-log.ts';
+import type { Vote } from './reveal-feed.ts';
 import { faceSaying, isRoom, printedCards, printedFaces, seatHandle, seatTones, textOnlyImages, type CardImages, type Printings, type TokenPrintings, type View } from './live-printings.ts';
 import { cardKey, type LogEntry, type LogPart, type Shows, type VisibleObject } from './log-lines.ts';
 
 export const lineText = (parts: readonly PlayLogPart[]): string => parts.map((part) => (typeof part === 'string' ? part : 'word' in part ? part.word : 'more' in part ? lineText(part.more) : part.name)).join('');
 
+/** The ballots of a vote, one line each. */
+export const voteLines = (vote: Vote, nameOf: (player: number) => string): string[] => (vote.ballots ?? []).flatMap(({ voter, choice }) => {
+  const option = vote.options[choice];
+  return option === undefined ? [] : [`${nameOf(voter)} → ${option}`];
+});
 /** The ballots cast so far in the vote a question names (`DecisionContext.vote`). */
 export function voteProgress(view: View, id: number, names: ReadonlyMap<string, string>): string | null {
   const vote = view.votes?.find((v) => v.id === id);
-  if (!vote?.ballots?.length) return null;
-  return vote.ballots.flatMap(({ voter, choice }) => {
-    const option = vote.options[choice];
-    const name = names.get(seatHandle(voter)) ?? seatName(voter);
-    return option === undefined ? [] : [`${name} → ${option}`];
-  }).join(' · ') || null;
+  return vote && voteLines(vote, (voter) => names.get(seatHandle(voter)) ?? seatName(voter)).join(' · ') || null;
 }
 
 /** The log as the shared panel (PlayLog) shows it: turns, runs by player,

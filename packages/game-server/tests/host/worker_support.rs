@@ -314,6 +314,7 @@ pub(crate) fn main_pilot() -> mtg_server::protocol::AutopilotRequest {
             full: false,
             yields: vec![],
             rules: vec![],
+            answers: vec![],
             mutes: vec![],
         }),
         pay: None,

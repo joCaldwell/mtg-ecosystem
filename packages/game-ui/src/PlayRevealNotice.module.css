@@ -8,6 +8,7 @@
   /* Unlike a roll's, its cards can be pointed at. */
   pointer-events: auto;
 }
+.vote { display: block; margin-block-start: .25rem; font-weight: 400; }
 .cards { display: flex; flex-wrap: wrap; gap: .375rem; }
 .card {
   box-sizing: border-box;

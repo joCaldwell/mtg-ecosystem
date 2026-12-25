@@ -8,6 +8,7 @@ import { decisionBudget, enqueue, heldSeat, overdue, owedBy, remainingLandings, 
 import { castsAt, clearCasts, observeCasts, replayCasts } from '../web/src/presentation/live-casts.ts';
 import { advance, live, next, skip, type Playback } from '../web/src/presentation/live-playback.ts';
 import { dismissReveal, observeReveals, revealPace } from '../web/src/presentation/reveal-feed.ts';
+import { outWords } from '../web/src/presentation/out-words.ts';
 import { liveLogPanel, voteProgress } from '../web/src/presentation/live-log-panel.ts';
 import { Recording, unpackReplay } from '../web/src/presentation/replay.ts';
 import { observeLog, type LiveLog, type LogStep } from '../web/src/presentation/live-log.ts';
@@ -91,6 +92,9 @@ test('public ballots are visible on resume and logged once as a vote progresses'
   const a = view({ votes: [{ ...vote, ballots: [first] }] }), b = view({ votes: [{ ...vote, ballots: [first, next] }] });
   assert.equal(voteProgress(b, b.votes![0]!.id, new Map([[seatHandle(0), 'You']])), 'Seat 2 → death · You → torture');
   assert.deepEqual(lines(read(view(), a, a, b)), ['Seat 2: Voted for death on [Zap]', 'You: Voted for torture on [Zap]']);
+  // The table tells the votes once the viewer's is in, and what comes after it.
+  const more = view({ votes: [{ ...vote, ballots: [first, next, { voter: 1, choice: 1 }] }] }), told = (...views: View[]) => observeReveals(null, 'match', steps(...views)).queue.map((r) => r.vote?.ballots?.length);
+  assert.deepEqual([told(view(), a), told(view(), a, b, more)], [[], [3]]);
   // Ballots that arrive with what they decided still read first, and are counted.
   const cast = { stack: [spell('s', 0, { handle: 'k' })], objects: [card('s', 'bolt', stack)] }, [asked, voted, end] = steps(view(cast), view({ ...cast, votes: a.votes! }),
     view({ votes: [{ ...vote, ballots: [first, next, { voter: 1, choice: 1 }] }] }));
@@ -920,6 +924,16 @@ test('core\'s damage reads per hit before the life it costs, a line per life cha
     const event: NonNullable<LogStep['events']>[number] = { kind: 'moved', from: { zone: 'library', owner }, to: exile, successor: 'e1' };
     assert.deepEqual(lines(observeLog(null, 'match', [c!, { ...d!, events: [event] }])), [owner ? 'Seat 2: Exiled [Face-down card] from the library' : 'You: Exiled [Bear] from the library']);
   }
+});
+test('the line for a player who is out names the cards that dealt the damage, most first and three at most; a hit core leaves unnamed keeps the player alone', () => {
+  const [step] = steps(view({ players: [seat(0, { life: '-3', status: 'left', lost: 'life' } as Partial<Player>), seat(1)] }));
+  const out = (...hits: [source: string, oracle_id: string | null, n: number][]) => outWords({ ...step!, events: hits.map(([source, oracle_id, n]) => ({ kind: 'damage_dealt', source, ...(oracle_id && { oracle_id }), controller: 1, recipient: { entity: 'player', player: 0 }, amount: String(n), combat: true })) }, step!.observation.view, 0,
+    (player) => (player ? 'Seat 2' : 'you'), (oracle) => NAMES[oracle])!;
+  const told = (words: ReturnType<typeof out>) => words.took?.map((part) => (typeof part === 'string' ? part : part.name)).join('');
+  assert.equal(told(out(['e', 'elf', 3], ['b', 'bear', 10], ['f', 'elf', 3])), 'Seat 2 took you out: 16 damage from Bear (10) and Elf ×2 (6)');
+  assert.equal(told(out(['b', 'bear', 1], ['e', 'elf', 9], ['r', 'relic', 1], ['a', 'alpha', 5], ['z', 'bolt', 4], ['s', 'relic', 1])), 'Seat 2 took you out: 21 damage from Elf (9), Alpha (5), Zap (4) and 3 more');
+  const unnamed = out(['b', 'bear', 2], ['x', null, 2]);
+  assert.deepEqual([told(unnamed), unnamed.n, unnamed.text], [undefined, 4, 'combat damage from Seat 2']);
 });
 test('prevented combat hits fold into one line holding each hit', () => {
   const objects = [card('x', 'alpha', field), card('w', 'alpha', field)];

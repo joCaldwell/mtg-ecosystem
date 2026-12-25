@@ -1,6 +1,7 @@
 import { allByName, byName, seatName as tableName } from '../../presentation/seat-names.ts';
+import type { Vote } from '../../presentation/reveal-feed.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { GALLERY_DISPLAY, HotkeySheet, PlayTable, TableDecisionBar, TableAction, TableActions, TableMenu, type GalleryDisplay, type PlayCard, type PlayCasts, type PlayFace, type PlayReveal, type PlayRows, type PlaySettings, type TableMenuItem } from '@multiverse/game-ui';
+import { GALLERY_DISPLAY, HotkeySheet, PlayReference, PlayTable, TableDecisionBar, TableAction, TableActions, TableMenu, type GalleryDisplay, type PlayCard, type PlayCasts, type PlayFace, type PlayReveal, type PlayRows, type PlaySettings, type TableMenuItem } from '@multiverse/game-ui';
 import { seenFaceDown } from '@multiverse/game-ui/badges';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label } from '../../decisions/controls.ts';
 import { lateSpace } from '../../decisions/late-space.ts';
@@ -18,7 +19,7 @@ import type { LiveLogPanel } from '../../presentation/live-log-panel.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import { seatTones, sourceOracle, type PrintedSource, type View } from '../../presentation/live-printings.ts';
 import type { FindNames } from '../../presentation/live-names.ts';
-import { aboutLine, askedBy, stackAliases } from '../../presentation/live-stack.ts';
+import { aboutLine, askedBy, stackAliases, withReminder } from '../../presentation/live-stack.ts';
 import { seatOwns } from '../../presentation/log-lines.ts';
 import type { CommandSnapshot, DecisionIntent } from '../../session/command.ts';
 import type { CheckDraft } from '../../session/controller.ts';
@@ -134,7 +135,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   readonly coinSources?: ReadonlyMap<string, PrintedSource> | undefined;
   readonly onCoinDone?: (id: number) => void;
   /** The oldest reveal not yet shown (reveal-feed.ts), its cards and source resolved. */
-  readonly reveal?: (Omit<PlayReveal, 'seat' | 'player'> & { readonly player: number }) | undefined;
+  readonly reveal?: (Omit<PlayReveal, 'seat' | 'player' | 'votes'> & { readonly player: number; readonly vote?: Vote }) | undefined;
   readonly onRevealDone?: (id: number) => void;
   readonly checkDraft: CheckDraft;
   /** The host's search of every card's name. */
@@ -254,7 +255,8 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
     const piled = asked && said ? asked.reason.reason === 'separate_piles' ? asked.candidates.map((c) => c.candidate === 'object' ? c.object : '') : (said.candidates ?? []).flatMap((c) => c.objects ?? []) : [];
     const held = piled.map((h) => view.objects.find((o) => o.handle === h)), owner = held[0]?.owner;
     const theirs = owner !== undefined && owner !== view.viewer && held.every((o) => o?.owner === owner && o.zone.zone !== 'battlefield') ? chipNames.get(seatHandle(owner)) ?? null : null;
-    const context = said && { ...said, ...(asked ? { prompt: pilePrompt(asked, said, theirs) } : {}), name: askedBy(said.name, said.source, view, model.stack?.cards ?? NO_CARDS) };
+    const source = said?.source, does = source?.kind === 'activated' && asked?.reason.reason === 'targets' ? { source: { ...source, text: withReminder(source.text, printed.get(source.oracle_id)?.text) } } : {};
+    const context = said && { ...said, ...does, ...(asked ? { prompt: pilePrompt(asked, said, theirs) } : {}), name: askedBy(said.name, said.source, view, model.stack?.cards ?? NO_CARDS) };
     // Effects on the same damage go by their cards, where each name stands for one line.
     const lines = new Map<string, Set<string>>(), byCard = (effect: string) => { const at = view.effects?.find((e) => e.handle === effect); return at && printed.get(at.origin.oracle_id ?? '')?.name; };
     for (const { hit } of context?.candidates ?? []) { const by = hit?.label && byCard(hit.effect); if (by) lines.set(by, (lines.get(by) ?? new Set()).add(hit.label!)); }
@@ -287,7 +289,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
       return { ...slot, name: `${slot.name} ${seat}` };
     });
     return { ...context, prompt, slots };
-  }, [draft?.explanation, asked, modeLabels, chipNames, view.stack, model.stack]);
+  }, [draft?.explanation, asked, modeLabels, chipNames, printed, view.stack, model.stack]);
 
   // Library arrangements (scry, surveil, ordering) are answered in the
   // library panel or on the stage, never by table clicks.
@@ -429,7 +431,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const actedOnTurn = putsCastsAway(view) ? onCastsSeen : undefined;
   const pilotRequest = live ? live.decision : request;
   const autopilot = useLiveAutopilot({
-    view: live?.view ?? view, request: pilotRequest, asked, current, command, stops, rules, onRulesChange, held, onHeldChange, manaWarning, pilot, printed, cardAt,
+    view: live?.view ?? view, request: pilotRequest, asked, context: draft?.explanation, current, command, stops, rules, onRulesChange, held, onHeldChange, manaWarning, pilot, printed, cardAt,
     requestKey: pilotRequest ? `${pilotRequest.player}:${pilotRequest.token}` : '', passKey, inFlight, move, send, respond, sendingPass,
     onYield: () => { actedOnTurn?.(); late.acted(); }, onPassed: (token) => setMoved({ token, to: 'pass', id: '' }), holdDecisionToken: back?.holdDecisionToken,
   });
@@ -441,7 +443,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   });
 
   const stage = useLiveStage({
-    model, view, request, asked, explanation, current, identity, requestKey, library, pick, pairing,
+    model, hand: ordered.hand.cards, view, request, asked, explanation, current, identity, requestKey, library, pick, pairing,
     passing: autopilot.passing, forcing: autopilot.forcing, sources: payment.sources, running: payment.running,
     aliases, reachable, cards, cardAt, chipNames, focus, gallery, onGalleryChange, browse, setBrowse, findNames, send, respond,
   });
@@ -565,7 +567,8 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
     produce: !!payment.produce, undo: payment.undo, stepBack,
   });
 
-  const { line: outs, fell } = useOutLine(beats?.trail ?? NO_TRAIL, beats?.recent ?? NO_TRAIL, view, seatName, (oracle) => printed.get(oracle)?.name);
+  const { line: outs, fell } = useOutLine(beats?.trail ?? NO_TRAIL, beats?.recent ?? NO_TRAIL, view, seatName, (oracle) => printed.get(oracle)?.name,
+    (hit) => { const card = hit.source ? cardAt(hit.source) : undefined; return card ? card.faceDown ? undefined : card.face.name : hit.oracle_id ? printed.get(hit.oracle_id)?.name : undefined; });
 
   // The viewer's move: any decision of theirs the client does not answer.
   const yourMove = !!request && request.player === view.viewer && !autopilot.passing && !autopilot.forcing && autopilot.askState !== 'sent';
@@ -588,7 +591,8 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
       layout={layout.available ? { active: layout.active, toggle: layout.toggle, limit: layout.limit, mats, onMatsChange: n => { layout.changed(); onMatsChange(n); } } : undefined}
       owner={bar.ownerLabel} next={bar.next}
       firstStrike={bar.firstStrike} combatNumber={bar.combatNumber} toCome={bar.toCome} without={barView.turn.without} stops={stops} onStopsChange={onStopsChange} primary={bar.primary} passIdle={passIdle} back={back}
-      rules={{ ...rules, onChange: (next) => onRulesChange?.(next), image: (oracle) => printed.get(oracle)?.image ?? null }}
+      rules={{ ...rules, onChange: (next) => onRulesChange?.(next), image: (oracle) => printed.get(oracle)?.image ?? null,
+        questions: (autopilot.pilotStatus?.questions ?? []).flatMap(({ question, again }) => again ? [{ ...question, name: autopilot.ruleName(question.key, undefined) }] : []) }}
       passed={bar.passed} notice={bar.notice} warning={bar.warning} stack={bar.stack} full={autopilot.full || autopilot.fullTurn === view.turn.number}
       onCancelFull={autopilot.fullTurn === view.turn.number ? () => autopilot.setFullTurn(null) : null}
       manaWarning={manaWarning} onManaWarningChange={onManaWarningChange}
@@ -603,7 +607,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
       menu={menu} menuAt={menuAt} readOnly={Boolean(replay)} />
     <div className={styles.field}>
       <PlayTable model={table} adapter={adapter} settings={settings} label={replay ? "Replay table" : "Live table"} prompt={replay ?? (ended && beat.resultReady && back?.recap ?
-        <TableDecisionBar label="Game result" layoutKey="result" name={view.setup ? null : `Round ${view.turn.round}`} prompt={<strong>{over}</strong>} note={fell && `You: ${fell.n ? `${fell.n} ` : ''}${fell.text}`}
+        <TableDecisionBar label="Game result" layoutKey="result" name={view.setup ? null : `Round ${view.turn.round}`} prompt={<strong>{over}</strong>} note={fell && (fell.took ? <span>{fell.took.map((part, i) => typeof part === 'string' ? part : <PlayReference key={i} card={part.handle ? cardAt(part.handle) : null}>{part.name}</PlayReference>)}</span> : `You: ${fell.n ? `${fell.n} ` : ''}${fell.text}`)}
           commits={<><TableAction onClick={back.go}>Back to Play</TableAction><TableAction tone="go" onClick={() => back.recap?.(winner)}>View recap</TableAction></>} />
         : ended && beat.resultReady && back?.practice && back.replayBack ?
           <TableDecisionBar label="Practice result" layoutKey="result" name="Practice" prompt={<strong>{over}</strong>}

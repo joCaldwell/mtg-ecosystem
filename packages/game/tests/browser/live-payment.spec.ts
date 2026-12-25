@@ -176,7 +176,29 @@ test('what a source gives up is picked before it is used, goes out with the advi
   await page.keyboard.press('Control+z');
   await expect(page.getByRole('button', { name: 'Pay black next' })).toBeVisible();
   await expect(give).not.toHaveAccessibleName(/sacrificed/);
+  // Without core's answer the next click takes nothing back either.
+  await page.route('**/payment-advice', route => route.fulfill({ status: 500 }));
   await pick();
+  await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible();
+  await altar.click();
+  await page.locator('[data-play-overlay]').getByRole('button').first().click();
+  await expect(asks).toBeAttached();
+  await expect(give).toHaveAccessibleName(/sacrificed/);
+  await page.unroute('**/payment-advice');
+  await altar.click();
+  await page.keyboard.press('Control+z');
+  await expect(give).not.toHaveAccessibleName(/sacrificed/);
+  // The next click asks for another card, also before core has answered about the first.
+  let answer = () => {};
+  const held = new Promise<void>(resolve => { answer = resolve; });
+  await page.route('**/payment-advice', async route => { await held; await route.fallback(); });
+  await pick();
+  await altar.click();
+  answer();
+  await expect(asks).toBeAttached();
+  await expect(give).toHaveAccessibleName(/sacrificed/);
+  await altar.click();
+  await expect(asks).toHaveCount(0);
   await plains.click();
   await plains.click();
   await expect(page.getByRole('status').filter({ hasText: /^Paid$/ })).toBeAttached();

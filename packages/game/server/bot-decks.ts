@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { commandersFit, DEFAULT_FORMAT, isLegal, sizeFits, type Format } from "@mtg-ecosystem/deck-builder/formats";
 import type { ApplicationPorts, PublicDeck } from "@mtg-ecosystem/deck-builder/application";
 import { commanderFacts } from "./game-view.ts";
-import type { GameCards, PreconDeck, PreconSummary } from "../shared/contracts.ts";
+import type { GameCards, PreconDeck, PreconPicture, PreconSummary } from "../shared/contracts.ts";
 
 /** `cover` and `colors` are a deck's without commanders, which have their own. */
 interface Source { id: number; name: string; cover?: string; colors?: string; commanders?: string[]; cards: { oracle_id: string; quantity: number; is_commander?: boolean }[] }
@@ -50,6 +50,11 @@ export function precon(id: number, format?: Format): PreconDeck | undefined {
   const found = load().get(id);
   if (!found || format && !shaped(found, format)) return undefined;
   return { precon: id, name: found.name, cards: found.cards, sha256: createHash("sha256").update(JSON.stringify(found.cards)).digest("hex") };
+}
+/** The pictures of a precon's cards, for the browser of whoever plays it. Callers hold `sql`. */
+export function preconPictures(ports: ApplicationPorts, id: number): PreconPicture[] {
+  const cards = precon(id)?.cards ?? [], pictures = ports.cardPictures(cards.map(card => card.oracle_id));
+  return cards.map(({ oracle_id, role, quantity }) => ({ role: role === "commander" ? role : "card", quantity, image_normal: pictures.get(oracle_id) ?? null }));
 }
 /** A precon with its whole list, as everyone in a lobby sees it. Callers hold `sql`. */
 export function openPrecon(ports: ApplicationPorts, id: number): PublicDeck | undefined {

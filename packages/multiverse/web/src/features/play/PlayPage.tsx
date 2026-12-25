@@ -15,6 +15,7 @@ import { OpenGame, openGame } from "./GameLaunch.tsx";
 import { SavedGames } from "./SavedGames.tsx";
 import { RenameGame } from "./Recap.tsx";
 import { ImportDialog } from "../import/index.tsx";
+import { FriendsLobby } from "./FriendsLobby.tsx";
 import { Lobby } from "./Lobby.tsx";
 import styles from "./PlayPage.module.css";
 
@@ -32,7 +33,11 @@ function hostOptions(view: GameServersView | null): SelectOption[] {
   ];
 }
 
-export function PlayPage({ deckId: requested, precon: requestedPrecon, server }: PlaySelection) {
+export function PlayPage({ lobby, ...selection }: PlaySelection & { lobby?: string }) {
+  return lobby ? <FriendsLobby key={lobby} id={lobby} /> : <Setup {...selection} />;
+}
+
+function Setup({ deckId: requested, precon: requestedPrecon, server }: PlaySelection) {
   // Play starts Commander games until its setup asks for a format.
   const { decks: all } = useFolders();
   const decks = useMemo(() => ({ ...all, data: all.data?.filter(d => d.format === DEFAULT_FORMAT.id) }), [all]);
@@ -85,7 +90,8 @@ export function PlayPage({ deckId: requested, precon: requestedPrecon, server }:
   const pickedDeck = !open && deckId !== undefined ? decks.data?.find(deck => deck.id === deckId) : undefined;
   const owned = open && "deck_id" in open.deck ? open.deck : undefined;
   const openDeck = owned && decks.data?.find(deck => deck.id === owned.deck_id);
-  const prefetchDeckId = open ? (openDeck && openDeck.revision === owned?.revision ? openDeck.id : undefined) : deckId;
+  const openPrecon = open ? "precon" in open.deck ? open.deck.precon : undefined : precon;
+  const prefetchDeckId = openPrecon ? `precon:${openPrecon}` as const : open ? (openDeck && openDeck.revision === owned?.revision ? openDeck.id : undefined) : deckId;
   const prefetchRevision = open ? openDeck?.revision : pickedDeck?.revision;
   useEffect(() => () => cancelDeckImagePrefetch(), []);
   // Warm the picked deck's (or unchanged open game's) card images in document
@@ -93,7 +99,7 @@ export function PlayPage({ deckId: requested, precon: requestedPrecon, server }:
   // deck id is known, overlapping with `/play` setup so the opening hand paints
   // with zero image fetch delay.
   useEffect(() => {
-    if (prefetchDeckId === undefined || (decks.data && !open && !pickedDeck)) {
+    if (prefetchDeckId === undefined || (decks.data && !open && !pickedDeck && !openPrecon)) {
       cancelDeckImagePrefetch();
       return;
     }
@@ -115,9 +121,9 @@ export function PlayPage({ deckId: requested, precon: requestedPrecon, server }:
   }, [decks.loading, servers.loading]);
   return <Page width="lg" header={<PageHeader hideTitle title="New game" />}>
     <div className={styles.setup}>
-      {open && <DeckArt variant="game" cards={openDeck?.commander_art} priority="high" named>
+      {open && <DeckArt variant="game" cards={openDeck?.commander_art ?? open.seats[open.viewer]?.art} priority="high" named>
         <OpenGame game={open} deckName={"precon" in open.deck ? open.deck.name : decks.loading ? undefined : openDeck?.name ?? null} onChanged={games.reload}
-          rename={!open.practice && <IconButton label="Rename game" onClick={() => setRenaming(true)}><Icon name="pencil" /></IconButton>} />
+          rename={open.owner && !open.practice && <IconButton label="Rename game" onClick={() => setRenaming(true)}><Icon name="pencil" /></IconButton>} />
       </DeckArt>}
       <div className={styles.controls}>
         <strong>{open ? "Next game" : "Commander"}</strong>

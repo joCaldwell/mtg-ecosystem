@@ -182,7 +182,8 @@ export async function host(page: Page, mode: HostMode, options: HostOptions = {}
     for (const { source, option, output } of activations) if (!staged.some(p => p.source === source) && !count([...staged, ...fill], picks, taps).covered) fill.push({ source, option, output });
     const owes: Part[] = [...paid.remaining.colored.map(color => ({ color })), ...paid.remaining.generic === '0' ? [] : ['generic' as const]];
     const pays = (color: string) => owes.filter(part => part === 'generic' || part.color === color);
-    const free = sources.filter(s => !staged.some(p => p.source === s.source));
+    // A source that only gives up another card is offered again while one is left.
+    const free = sources.filter(s => { const used = staged.filter(p => p.source === s.source).length; return !used || used < (s.options[0]?.takes?.from?.length ?? 0); });
     return {
       paid, fill, taps, ...((fill.length || taps.length) && { projected: count([...staged, ...fill], picks, taps) }), fill_reserve: [],
       recommended: free.flatMap(({ source, options: [only, ...rest] }) => !rest.length && only?.outputs.length === 1 && !only.effects ? [{ source, option: 0, output: 0 }] : []),

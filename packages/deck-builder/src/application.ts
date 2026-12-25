@@ -122,6 +122,9 @@ export function applicationPorts(db: Database) {
     lobbies: lobbyPort(db),
     /** A card's printed name, if the local card table has it. Callers hold `sql`. */
     cardName: (oracleId: string): string | undefined => (db.prepare("SELECT name FROM cards WHERE oracle_id=?").get(oracleId) as { name: string } | undefined)?.name,
+    /** The picture of each card of the local card table that has one. Callers hold `sql`. */
+    cardPictures: (ids: readonly string[]) => new Map((db.prepare("SELECT oracle_id, image_normal FROM cards WHERE image_normal IS NOT NULL AND oracle_id IN (SELECT value FROM json_each(?))")
+      .all(JSON.stringify(ids)) as { oracle_id: string; image_normal: string }[]).map(row => [row.oracle_id, row.image_normal])),
     /** Self-hosted server records. Callers hold `sql` around each call. */
     servers: {
       /** Only the owner's UI session may host on a server; others see 404. */
