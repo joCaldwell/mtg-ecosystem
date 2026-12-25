@@ -71,6 +71,9 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::CreateToken(_)
         | E::Incubate(_)
         | E::Goad(_)
+        | E::Variant31(_)
+        | E::UnlockDoor(_)
+        | E::LockOrUnlockDoor(_)
         | E::Explore(_)
         | E::Connive(_)
         | E::Variant52(_)
@@ -152,7 +155,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::CardName(_)
         | E::Type(_)
         | E::Flip(_)
-        | E::Variant31(_)
         | E::Variant32(_)
         | E::BecomeStatus(_)
         | E::OptionalGroup(_)
@@ -164,8 +166,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::CollectEvidence(_)
         | E::Venture(_)
         | E::Earthbend(_)
-        | E::UnlockDoor(_)
-        | E::LockOrUnlockDoor(_)
         | E::EmpowerJace(_)
         | E::Vote(_)
         | E::CreateRole(_)
@@ -643,6 +643,31 @@ fn dispatch_combat_and_counters(
                 named::acts_on(cx, &e.what, TargetRequirement::Permanent)?
             };
             Ok(cx.act(Verb::give_mark(on, kir::MarkName::Goaded)))
+        }
+        // CR 701.60a.
+        E::Variant31(e) => {
+            reads_only(s, &["what"])?;
+            let on = if is_set(&e.what) {
+                pilot_board_set(cx, &e.what, None)?
+            } else {
+                named::acts_on(cx, &e.what, TargetRequirement::Permanent)?
+            };
+            Ok(cx.act(Verb::Mark {
+                on: kir::MarkHolder::Objects(on),
+                name: kir::MarkName::Suspected,
+                change: match e.effect {
+                    ast::EffectVariant31Effect::Suspect => kir::MarkChange::Give,
+                    ast::EffectVariant31Effect::Unsuspect => kir::MarkChange::Take,
+                },
+            }))
+        }
+        E::UnlockDoor(e) => {
+            reads_only(s, &["what"])?;
+            keyword_actions::turn_door(cx, &e.what, false)
+        }
+        E::LockOrUnlockDoor(e) => {
+            reads_only(s, &["what"])?;
+            keyword_actions::turn_door(cx, &e.what, true)
         }
         E::Variant75(e) if e.effect == ast::EffectVariant75Effect::Monstrosity => {
             reads_only(s, &["amount"])?;

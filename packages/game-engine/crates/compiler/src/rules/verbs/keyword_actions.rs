@@ -571,6 +571,74 @@ pub(super) fn monstrosity(
     })
 }
 
+/// CR 709.5f-g: unlock a locked half of a Room, or, where `lock` says so,
+/// lock an unlocked one. The player chooses which as it resolves.
+pub(super) fn turn_door(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    lock: bool,
+) -> Result<Instruction, Failure> {
+    use kir::{ChoiceBy, ChoiceDomain, MarkChange, MarkIs, MarkName, Node, SplitHalf};
+    const HALVES: [SplitHalf; 2] = [SplitHalf::Left, SplitHalf::Right];
+    let you = PlayerExpr::you(cx.context);
+    let halves = |on: &SetExpr| {
+        let change = |change| {
+            Node::Do(Verb::Mark {
+                on: kir::MarkHolder::Objects(on.clone()),
+                name: MarkName::Unlocked,
+                change,
+            })
+        };
+        let locks = HALVES.iter().filter(|_| lock).copied();
+        (HALVES.map(MarkChange::Unlock).into_iter())
+            .chain(locks.map(MarkChange::Lock))
+            .map(change)
+            .collect()
+    };
+    let node = match what {
+        ast::ObjectRef::Filter(room) if !lock => {
+            let mut set = cx.set(&room.filter, None)?;
+            let SetExpr::Matching { filter, .. } = &mut set else {
+                return Err(operand("object", "unlock-door"));
+            };
+            let locked = |half| {
+                Pred(vec![Atom::isnt(Atom::Marked {
+                    name: MarkName::Unlocked,
+                    is: Some(MarkIs::Half(half)),
+                })])
+            };
+            filter.0.push(Atom::AnyOf {
+                alternatives: HALVES.map(locked).to_vec(),
+            });
+            let chosen = cx.vars.bind();
+            let var = chosen.id();
+            let on = SetExpr::Pool {
+                pool: Ref::BoundVar { id: var },
+            };
+            Node::Choose {
+                var,
+                chooser: ChoiceBy::decision(you.clone()),
+                domain: ChoiceDomain::Objects {
+                    set,
+                    minimum: Amount::fixed(1),
+                    maximum: Amount::fixed(1),
+                    together: None,
+                },
+                body: Box::new(super::choices::either(cx, you, halves(&on))),
+                keep: None,
+            }
+        }
+        _ => {
+            let on = super::named::acts_on(cx, what, TargetRequirement::Permanent)?;
+            super::choices::either(cx, you, halves(&on))
+        }
+    };
+    Ok(Instruction::Kernel {
+        source_block: cx.source_block,
+        node,
+    })
+}
+
 fn one_token(controller: PlayerExpr, token: TokenRecipe) -> kir::Node {
     kir::Node::Do(Verb::CreateTokens {
         controller,

@@ -439,6 +439,7 @@ pub(super) struct BattlefieldHistory {
     pub(super) battlefield_entry_timestamp: Option<u64>,
     #[serde(default, skip_serializing_if = "Marks::is_empty")]
     pub(super) marks: Marks,
+    pub(super) suspected_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) completion_costs: Option<Box<CompletionCosts>>,
     pub(super) battlefield_entry_turn: Option<u64>,
@@ -711,6 +712,7 @@ fn project_sampled_world(
                 object.keyword_timestamp,
                 object.battlefield_entry_timestamp,
                 object.attachment_timestamp,
+                object.suspected_at,
             ]
             .into_iter()
             .flatten(),
@@ -728,6 +730,7 @@ fn project_sampled_world(
                 attachment_timestamp: object.attachment_timestamp,
                 battlefield_entry_timestamp: object.battlefield_entry_timestamp,
                 marks: object.marks.clone(),
+                suspected_at: object.suspected_at,
                 completion_costs: object.completion_costs.clone(),
                 battlefield_entry_turn: object.battlefield_entry_turn,
                 keyword_timestamp: object.keyword_timestamp,
@@ -754,6 +757,7 @@ fn project_sampled_world(
         object.keyword_timestamp = object.keyword_timestamp.map(rank);
         object.battlefield_entry_timestamp = object.battlefield_entry_timestamp.map(rank);
         object.attachment_timestamp = object.attachment_timestamp.map(rank);
+        object.suspected_at = object.suspected_at.map(rank);
         for stack in &mut object.counters {
             stack.timestamp = rank(stack.timestamp);
         }

@@ -249,6 +249,7 @@ fn own_facts(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, String> {
         default_controller: o.default_controller,
         zone: o.zone,
         marks: o.marks.clone(),
+        suspected_at: o.suspected_at,
         effective_marks: txn.effective_marks(o)?,
         tapped: o.tapped,
         marked_damage: o.marked_damage.clone(),

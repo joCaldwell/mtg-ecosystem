@@ -151,6 +151,7 @@ pub(super) fn static_source_unchanged_for_others(old: &Object, now: &Object) -> 
         reconfigured: old_reconfigured,
         entry_haste: old_entry_haste,
         marks: old_marks,
+        suspected_at: old_suspected_at,
         // Purely self-local state that cannot alter static effects on other
         // objects when no board-dependent static is active:
         control_upkeeps: _,
@@ -189,6 +190,7 @@ pub(super) fn static_source_unchanged_for_others(old: &Object, now: &Object) -> 
         && *old_reconfigured == now.reconfigured
         && *old_entry_haste == now.entry_haste
         && *old_marks == now.marks
+        && *old_suspected_at == now.suspected_at
 }
 fn has_cda_static(txn: &RulesTxn, object: &Object) -> bool {
     let def = if object.present_on_battlefield() {

@@ -232,6 +232,9 @@ pub struct Object {
     pub zone: Zone,
     #[serde(default, skip_serializing_if = "Marks::is_empty")]
     pub marks: Marks,
+    /// CR 613.7: when it became suspected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suspected_at: Option<u64>,
     pub tapped: bool,
 }
 impl StackInstance {

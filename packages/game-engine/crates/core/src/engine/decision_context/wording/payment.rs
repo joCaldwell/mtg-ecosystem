@@ -382,8 +382,14 @@ fn chosen<C: PartialEq>(
     if let Some(cost) = cost.filter(|c| CostChoiceAction::<C>::from(c) == *action) {
         if cost.together.is_some() {
             let program = txn.top().ok().and_then(|e| txn.entry_activated(e).ok());
-            if program.is_some_and(|p| p.keyword == Some(KeywordAbility::Crew)) {
-                return ("Tap creatures to crew".into(), "Crew", None);
+            match program.and_then(|p| p.keyword) {
+                Some(KeywordAbility::Crew) => {
+                    return ("Tap creatures to crew".into(), "Crew", None);
+                }
+                Some(KeywordAbility::Saddle) => {
+                    return ("Tap creatures to saddle".into(), "Saddle", None);
+                }
+                _ => {}
             }
             return (object_cost_name(&cost), "Tap", None);
         }

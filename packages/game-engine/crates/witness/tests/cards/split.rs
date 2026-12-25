@@ -69,7 +69,7 @@ fn rooms() {
             events
                 .iter()
                 .any(|e| matches!(e, VisibleTableEvent::Marked {
-            player: PlayerId(0), holder: PlayerTargetEntity::Object { object }, mark
+            player: PlayerId(0), holder: PlayerTargetEntity::Object { object }, mark, lost: false
         } if *object == room && *mark == Mark::unlocked(SplitHalf::Right)))
         );
     }

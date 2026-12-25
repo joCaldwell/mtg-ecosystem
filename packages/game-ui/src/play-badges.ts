@@ -98,7 +98,8 @@ export function markBadges(marks: readonly { readonly name: string; readonly num
     return badge ? [badge] : [];
   });
 }
-const FLAGS: Readonly<Record<string, PlayBadge>> = { monstrous: MONSTROUS, prepared: PREPARED, ring_bearer: RING_BEARER, solved: { key: 'solved', short: 'Solved', label: 'Solved' } };
+const FLAGS: Readonly<Record<string, PlayBadge>> = { monstrous: MONSTROUS, prepared: PREPARED, ring_bearer: RING_BEARER, ...Object.fromEntries(
+  ['Solved', 'Renowned', 'Suspected', 'Saddled'].map((label) => [label.toLowerCase(), { key: label.toLowerCase(), short: label, label }])) };
 
 /** Whether an ability can be used now, within its limit alone. */
 export const limitedState = ({ used, once }: PlayLimited) => !used ? 'Ready' : once ? 'Used' : 'Used this turn';
@@ -119,7 +120,7 @@ export function usedMarks(abilities: readonly PlayLimited[] = []): PlayBadge[] {
 
 /** What both logs say as a permanent is goaded (before its name) or becomes
  * monstrous (after it). */
-export const DESIGNATED = { goaded: 'Goaded', monstrous: ' became monstrous', solved: ' became solved', plotted: ' became plotted' } as const;
+export const DESIGNATED = { goaded: 'Goaded', monstrous: ' became monstrous', solved: ' became solved', renowned: ' became renowned', suspected: ' became suspected', saddled: ' became saddled', plotted: ' became plotted' } as const;
 
 /** CR 717.2b: a Class above level 1 (level 1 is what the card prints). */
 export function classLevelMark(level: number): PlayBadge {

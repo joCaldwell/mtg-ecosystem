@@ -164,6 +164,8 @@ fn eligible<'r, 'a>(
         {
             // CR 702.147a: decayed forbids declaring this creature as a blocker.
             continue;
+        } else if ability_layers::suspected_cant_block(txn, object.id)? {
+            continue;
         }
         creatures.push(creature);
     }

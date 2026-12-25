@@ -82,3 +82,59 @@ fn gated_abilities_come_and_go() {
         ),
     ]);
 }
+
+#[test]
+fn creatures_and_rooms_change_marks() {
+    const BEARS: &str = record!("14c8f55d-d177-4c25-a931-ebeb9e6062a0");
+    const JUGGLER: &str = record!(witness_only "8c105948-4b8f-4615-b66a-2bbdb3f3d6dd");
+    run_cases(&[
+        (
+            "CR 702.171b: a Mount is saddled until end of turn, and attacks unsaddled after that",
+            &[
+                record!(witness_only "1b05e355-38a5-4307-9d8b-e99ec30f8ed3"),
+                BEARS,
+            ],
+            "any; 0B Brightfield Mustang; 0B Grizzly Bears; libs Forest*8",
+            "act 0; pickc 1; settle; chk bears 0=saddled; atk 0->1; to PostcombatMain; chk tap 0=n; chk pt 0=4/4; to_turn 1; chk bears 0=-; to_turn 0; atk 0->1; to PostcombatMain; recover",
+            "tap 0=y; pt 0=4/4; life 1=32",
+        ),
+        (
+            "CR 702.112a: renown puts its counters on once",
+            &[record!(witness_only "019461d9-63ae-43d3-a9d4-bd745d0cf46c")],
+            "any; 0B Rhox Maulers; libs Forest*8",
+            "atk 0->1; to PostcombatMain; chk bears 0=renowned; chk pt 0=6/6; to_turn 1; to_turn 0; atk 0->1; to PostcombatMain; recover",
+            "bears 0=renowned; pt 0=6/6; life 1=30",
+        ),
+        (
+            "CR 701.60: suspected gives menace and no blocking, which losing all abilities takes until it ends",
+            &[
+                JUGGLER,
+                BEARS,
+                record!("74c4c1e2-c50d-4c8f-889a-0d5674dc6d67"),
+                record!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8"),
+                record!(witness_only "dbedd45e-f76c-4be7-ad89-ff57bed6626f"),
+            ],
+            "any; 0H Rune-Brand Juggler; 0B Grizzly Bears; 1B Grizzly Bears; 2B Yoked Ox; 0H Turn to Frog; 0H Absolving Lammasu; 0B Swamp; 0B Mountain; 0B Island*2; 0B Plains*5; libs Forest*8",
+            "play 0 pay=6,7 prio; to_choice; t 1; settle; chk bears 1=suspected; chk has_kw 1=Menace; to_turn 1; atk 2->0; refuse 1->2; blk 0->2; to_turn 2; pass 2; play 4 t=1 pay=8,9; settle; chk bears 1=suspected; chk no_kw 1=Menace; atk 3->0; blk 1->3; to_turn 3; chk has_kw 1=Menace; to_main 0; play 5 pay=10..=14; settle; recover",
+            "bears 1=-; no_kw 1=Menace",
+        ),
+        (
+            "CR 701.60: only a suspected creature pays the Juggler's cost",
+            &[JUGGLER, BEARS],
+            "any; 0H Rune-Brand Juggler; 0B Grizzly Bears*2; 1B Grizzly Bears; 0B Swamp*4; 0B Mountain*3; libs Forest*8",
+            "play 0 pay=4,8 prio; to_choice; t 1; settle; chk can_act 0=y; act 0; t 3; pay 5,6,7,9,10; pickc 1; settle; recover",
+            "zone 1=G0; zone 2=B; zone 3=G1",
+        ),
+        (
+            "CR 709.5f-i: an effect unlocks a door, and the second door unlocked is the Room fully unlocked",
+            &[
+                record!(witness_only "c53d958a-f660-4d2e-87cd-87702f973b3a"),
+                record!("4122720b-cad9-4ebb-b458-be71411c21e3"),
+                BEARS,
+            ],
+            "any; 0H Ghostly Dancers; 0B Glassworks; 1B Grizzly Bears; 0B Plains*5; 0B Mountain*5; libs Forest*8",
+            "play 0 pay=3..=7 prio; to_choice; inst 1; choice; inst 0; to_choice; t 2; settle; chk zone 2=G1; chk tok 0=0; unlock_right 1; pay 8..=12; settle; recover",
+            "tok 0=1; pt T0=3/1; has_kw T0=Flying",
+        ),
+    ]);
+}

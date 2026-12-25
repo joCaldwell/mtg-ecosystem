@@ -139,13 +139,12 @@ impl Knows for Acting {
             Self::Payment { battlefield } => match atom {
                 // A chosen-cost reader would need a hidden card's names.
                 Atom::Named { .. } => true,
-                Atom::Token | Atom::Keyword { .. } => !battlefield,
+                Atom::Token | Atom::Keyword { .. } | Atom::Marked { .. } => !battlefield,
                 // The paid record doesn't say who was attacked.
                 Atom::Attacking { defender } => defender.is_some(),
                 Atom::Blocking { .. }
                 | Atom::Blocked { .. }
                 | Atom::BackFaceUp
-                | Atom::Marked { .. }
                 | Atom::Attached { .. } => true,
                 _ => false,
             },

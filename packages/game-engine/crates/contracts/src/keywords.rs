@@ -248,8 +248,8 @@ keywords! {
     Ravenous "ravenous" made();
     Reconfigure "reconfigure" made();
     Reinforce "reinforce" made();
+    Renown "renown" made();
     Riot "riot" made();
-    /// Named beside crew by what helps pay; no saddle ability is made.
     Saddle "saddle" made();
     Scavenge "scavenge" made();
     Soulshift "soulshift" made();

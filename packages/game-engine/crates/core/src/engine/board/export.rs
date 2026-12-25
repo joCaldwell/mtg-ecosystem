@@ -525,6 +525,8 @@ impl Export<'_> {
             keyword_timestamp: _,
             keyword_rank: _,
             attachment_timestamp: _,
+            // By `ability_order`.
+            suspected_at: _,
             // The haste it dates is `entry_haste`, dropped by kind.
             battlefield_entry_timestamp: _,
             // `attack_ready` tells it (CR 702.30a).
@@ -915,7 +917,8 @@ impl Export<'_> {
         maker.map_or(Ok(Some(None)), |origin| self.key_id(origin.key).map(Some))
     }
 
-    /// CR 613.7: loading gives a keyword counter its permanent's time, and a
+    /// CR 613.7: loading gives a keyword counter and what being suspected
+    /// brings their permanent's time, and a
     /// card that grants from a graveyard one before every permanent's.
     fn ability_order(&mut self, permanents: &[&Object]) -> Result<(), String> {
         let is_keyword = |stack: &CounterStack| matches!(stack.kind, CounterKind::Keyword { .. });
@@ -923,7 +926,11 @@ impl Export<'_> {
             object.keyword_timestamp.is_some() && matches!(object.zone, Zone::Graveyard { .. })
         };
         let mut objects = self.txn.state.rules.objects.values();
-        if !objects.any(|object| grants(object) || object.counters.iter().any(is_keyword)) {
+        if !objects.any(|object| {
+            grants(object)
+                || object.suspected_at.is_some()
+                || object.counters.iter().any(is_keyword)
+        }) {
             return Ok(());
         }
         // The effects are dropped by their own kinds.
@@ -936,6 +943,7 @@ impl Export<'_> {
                 object.keyword_timestamp = Some(0);
             }
             if let Some(time) = object.keyword_timestamp {
+                object.suspected_at = object.suspected_at.map(|_| time);
                 let counters = object.counters.iter_mut();
                 counters
                     .filter(|stack| is_keyword(stack))

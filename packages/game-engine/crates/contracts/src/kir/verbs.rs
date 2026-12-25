@@ -612,7 +612,6 @@ impl Verb {
             Self::Tap { what } | Self::Untap { what } => Some(what),
             Self::Mark {
                 on: MarkHolder::Objects(on),
-                name: MarkName::Goaded,
                 ..
             } => Some(on),
             Self::Damage { hits, .. } => match hits.as_mut_slice() {
@@ -640,7 +639,6 @@ impl Verb {
             Self::Tap { what } | Self::Untap { what } => Some(what),
             Self::Mark {
                 on: MarkHolder::Objects(on),
-                name: MarkName::Goaded,
                 ..
             } => Some(on),
             Self::Damage { hits, .. } => match hits.as_slice() {
@@ -898,6 +896,12 @@ pub enum MarkHolder {
 #[serde(rename_all = "snake_case")]
 pub enum MarkChange {
     Give,
+    /// CR 701.60a: it has it no more.
+    Take,
+    /// CR 709.5f: this half, if it is locked.
+    Unlock(super::SplitHalf),
+    /// CR 709.5g: this half, if it is unlocked.
+    Lock(super::SplitHalf),
     /// CR 717.2a: its number becomes this one.
     Set(u8),
     /// CR 702.179c: its number goes up by this, from nothing if it has none.

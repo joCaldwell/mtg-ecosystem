@@ -6784,7 +6784,9 @@
             "ravenous",
             "reconfigure",
             "reinforce",
+            "renown",
             "riot",
+            "saddle",
             "scavenge",
             "soulshift",
             "sunburst",
@@ -6959,11 +6961,6 @@
         {
           "const": "cycling",
           "description": "CR 702.29f: typecycling abilities are cycling abilities.",
-          "type": "string"
-        },
-        {
-          "const": "saddle",
-          "description": "Named beside crew by what helps pay; no saddle ability is made.",
           "type": "string"
         },
         {
@@ -8102,6 +8099,21 @@
         {
           "const": "solved",
           "description": "CR 720.3b.",
+          "type": "string"
+        },
+        {
+          "const": "renowned",
+          "description": "CR 702.112b.",
+          "type": "string"
+        },
+        {
+          "const": "suspected",
+          "description": "CR 701.60c: with it come menace and \"This creature can't block\".",
+          "type": "string"
+        },
+        {
+          "const": "saddled",
+          "description": "CR 702.171b.",
           "type": "string"
         },
         {
@@ -17437,7 +17449,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "CR 701.15a, 701.37a, 709.5e, 726.1: what a permanent or a player\nbecame. `player` did it, who can be neither its controller nor its\nholder.",
+          "description": "CR 701.15a, 701.37a, 709.5e, 726.1: what a permanent or a player\nbecame, or with `lost` is no more. `player` did it, who can be neither\nits controller nor its holder.",
           "properties": {
             "holder": {
               "$ref": "#/$defs/PlayerTargetEntity"
@@ -17445,6 +17457,9 @@
             "kind": {
               "const": "marked",
               "type": "string"
+            },
+            "lost": {
+              "type": "boolean"
             },
             "mark": {
               "$ref": "#/$defs/MarkOutbound"

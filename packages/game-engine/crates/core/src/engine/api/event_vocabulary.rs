@@ -57,6 +57,12 @@ pub enum ProposedEvent {
         mark: Mark,
         by: PlayerId,
     },
+    /// CR 701.60a, 709.5g: a permanent loses a mark it has.
+    Unmark {
+        holder: AttachmentHost,
+        mark: Mark,
+        by: PlayerId,
+    },
     /// CR 702.170c, 702.185a: a card in exile.
     MarkExiled {
         object: ObjectId,

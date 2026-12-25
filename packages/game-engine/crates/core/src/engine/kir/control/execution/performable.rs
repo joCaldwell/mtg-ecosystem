@@ -10,13 +10,13 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 
 use mtg_contracts::kir::{
-    ChoiceDomain, Domain, InspectSource, InspectVisibility, MarkHolder, Node, PlayerExpr, SetExpr,
-    ValueDomain, Verb, ZoneExpr, past_reads,
+    ChoiceDomain, Domain, InspectSource, InspectVisibility, MarkChange, MarkHolder, Node,
+    PlayerExpr, SetExpr, ValueDomain, Verb, ZoneExpr, past_reads,
 };
 
 use super::super::{Binding, Task, attach};
 use crate::engine::kir::exec::exchange_life;
-use crate::engine::{EventGroup, ProposedEvent, Quantity, RulesTxn, counter_placement};
+use crate::engine::{EventGroup, ProposedEvent, Quantity, RulesTxn, counter_placement, marks};
 
 impl RulesTxn {
     pub(in crate::engine::kir::control) fn performable(
@@ -245,6 +245,11 @@ fn act(txn: &RulesTxn, task: &Task, node: &Node, verb: &Verb) -> Result<bool, St
             .combat_rule_kinds(txn.kernel_root()?, Some(task), affects, rules)?
             .is_empty(),
         Verb::Attach { .. } => attach::possible(txn, task, node)?,
+        // CR 709.5f-g: a half that is locked, or one that isn't.
+        Verb::Mark {
+            change: MarkChange::Unlock(_) | MarkChange::Lock(_),
+            ..
+        } => !marks::proposed(txn, task, verb)?.0.is_empty(),
         // CR 701.15a: goading needs a creature still there.
         Verb::Mark {
             on: MarkHolder::Objects(on),

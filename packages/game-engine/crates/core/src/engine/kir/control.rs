@@ -22,7 +22,8 @@ mod mana;
 mod queries;
 mod transfer;
 use mtg_contracts::kir::{
-    ChoiceBy, ChoiceDomain, Cond, Domain, Past, PickedValue, Resolved, StepDecision, ValueDomain,
+    ChoiceBy, ChoiceDomain, Cond, Domain, MarkChange, MarkHolder, Past, PickedValue, Resolved,
+    StepDecision, ValueDomain,
 };
 mod evaluated;
 pub(in crate::engine) use answers::{Asked, ChoiceAnswer, Picked};
@@ -1233,6 +1234,21 @@ fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
         if let Some(text) = crate::engine::effects::display::option_text(viewer, &changes) {
             return Some(text);
         }
+    }
+    // CR 709.5j: a door is told by the name of its half.
+    if let Some(Verb::Mark {
+        on: MarkHolder::Objects(on),
+        change: change @ (MarkChange::Unlock(half) | MarkChange::Lock(half)),
+        ..
+    }) = option
+        && let Some(room) = txn.control_objects(task, on).ok()?.first()
+    {
+        let verb = match change {
+            MarkChange::Lock(_) => "Lock",
+            _ => "Unlock",
+        };
+        let door = &rooms::door(txn, *room, *half).ok()?.name;
+        return Some(format!("{verb} {door}"));
     }
     if let Some(Verb::Move {
         to: mtg_contracts::kir::Destination::Library { at, .. },

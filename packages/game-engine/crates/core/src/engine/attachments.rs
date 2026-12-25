@@ -423,6 +423,11 @@ pub(super) fn validate_row_times(txn: &RulesTxn, o: &Object) -> Result<(), Strin
     {
         return Err("snapshot attachment timestamp invariant".into());
     }
+    if o.suspected_at.is_some() != o.marks.has(MarkName::Suspected)
+        || o.suspected_at.is_some_and(|t| !timestamps.contains(t))
+    {
+        return Err("snapshot suspected timestamp invariant".into());
+    }
     Ok(())
 }
 fn validate_attachment_state(txn: &RulesTxn) -> Result<(), String> {
@@ -636,7 +641,7 @@ pub(super) fn current_abilities<K: Held>(
                 qualities.clear();
                 players.clear();
             }
-            AbilityRow::GrantAbility(..) => {}
+            AbilityRow::GrantAbility(..) | AbilityRow::CantBlock => {}
         }
     }
     keywords.retain(|k| !forbidden.iter().any(|f| k.name().counts_as(*f)));

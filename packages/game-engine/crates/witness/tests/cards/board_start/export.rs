@@ -242,13 +242,13 @@ fn piles_load_by_their_top_and_only_as_a_game_makes_them() {
     let singer = id(&g, &cards, 2, "Blazing Firesinger");
     check(
         &g,
-        &format!("prepared {singer}=y; zone T0=E; can_cast T0=y"),
+        &format!("bears {singer}=prepared; zone T0=E; can_cast T0=y"),
     );
     let mut copied = prepared.clone();
     let singer = oracle_id(&cards, "Blazing Firesinger");
     copied.battlefield[0].merged[0].kind = copy_of(singer, None);
     let g = loaded_as_sent(&cards, &copied);
-    check(&g, "tok 2=1; prepared T0=y; can_cast T1=y");
+    check(&g, "tok 2=1; bears T0=prepared; can_cast T1=y");
 
     let covered = prepared.battlefield[0].merged[0].handle.0.clone();
     let mut owners = prepared.clone();
@@ -560,7 +560,7 @@ fn a_token_copy_has_all_of_its_cards_text() {
     };
     reject_forged(&g, forge, "snapshot board token");
     let script = "chk pt T3=4/6; recover; cast [Naturalize]; t T0; finish; settle_stack; chk zone T0=gone; chk zone [Grizzly Bears]=B; \
-                  act T1; finish; settle; chk zone T1=gone; chk tok 2:Marit Lage=1; cast T4; finish; recover; settle_stack; chk prepared T2=n";
+                  act T1; finish; settle; chk zone T1=gone; chk tok 2:Marit Lage=1; cast T4; finish; recover; settle_stack; chk bears T2=-";
     run(&mut g, &cards, script);
 }
 

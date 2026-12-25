@@ -546,7 +546,7 @@ fn collect_event_facts(
             collected.players.insert(*player);
         }
         ProposedEvent::SetDayNight { .. } => {}
-        ProposedEvent::Mark { holder, .. } => match holder {
+        ProposedEvent::Mark { holder, .. } | ProposedEvent::Unmark { holder, .. } => match holder {
             AttachmentHost::Object(object) => {
                 collected.objects.insert(*object);
             }

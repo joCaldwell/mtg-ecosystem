@@ -292,6 +292,7 @@ fn load_permanent(
     }
     object.marked_damage = facts.damage.clone();
     object.marks = facts.marks.iter().copied().collect();
+    object.suspected_at = object.marks.has(MarkName::Suspected).then_some(time);
     // The board gives the loyalty it has, not the printed one.
     object.loyalty_counters = Quantity::zero();
     load_counters(txn, card, &facts.counters)

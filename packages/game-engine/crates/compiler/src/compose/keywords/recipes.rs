@@ -270,6 +270,7 @@ fn row(name: K) -> Option<Row> {
 
         K::Craft => permanent(&[&["cost", "materials"]], craft),
         K::Crew => permanent(NUMBER, crew),
+        K::Saddle => permanent(NUMBER, saddle),
         K::Station => permanent(NONE, station),
         K::Equip => permanent(
             &[
@@ -294,7 +295,7 @@ fn row(name: K) -> Option<Row> {
         | K::Myriad
         | K::Training => creature(NONE, combat_trigger),
         K::Firebending | K::Mobilize => creature(NUMBER_OR_X, combat_trigger),
-        K::Frenzy | K::Poisonous => creature(NUMBER, combat_trigger),
+        K::Frenzy | K::Poisonous | K::Renown => creature(NUMBER, combat_trigger),
         K::Ingest | K::Provoke => creature(NONE, combat_trigger),
         K::Exalted => permanent(NONE, combat_trigger),
         K::Prowess => creature(NONE, cast_trigger),

@@ -485,6 +485,9 @@ pub struct ObjectBefore {
     pub controller: PlayerId,
     pub default_controller: PlayerId,
     pub zone: Zone,
+    /// `Object::suspected_at` as last known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suspected_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Marks::is_empty")]
     pub marks: Marks,
     /// Also those a static ability gives.
@@ -559,6 +562,7 @@ impl ObjectBefore {
             attacked: _,
             marks,
             effective_marks: _,
+            suspected_at,
             choices,
             completion_costs,
             transforms,
@@ -599,6 +603,7 @@ impl ObjectBefore {
         } = self.clone();
         Object {
             marks,
+            suspected_at,
             choices,
             completion_costs,
             exiled_face_down,
@@ -1208,7 +1213,7 @@ fn access(
             BTreeSet::from([FactKey::Object(source.card), FactKey::Mana(*player)]),
             BTreeSet::from([FactKey::Mana(*player)]),
         ),
-        ProposedEvent::Mark { holder, .. } => {
+        ProposedEvent::Mark { holder, .. } | ProposedEvent::Unmark { holder, .. } => {
             let keys = BTreeSet::from([match holder {
                 AttachmentHost::Object(object) => FactKey::Object(object.card),
                 // CR 726.3: another player can lose it.

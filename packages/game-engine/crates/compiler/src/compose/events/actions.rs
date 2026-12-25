@@ -304,7 +304,7 @@ pub(super) fn mark_gained(
     trigger: &ast::Trigger,
 ) -> Option<Result<EventPattern, Failure>> {
     use ast::Trigger as T;
-    use kir::{ActionSubject, MarkIs, MarkName};
+    use kir::{ActionSubject, MarkIs, MarkName, SplitHalf};
     let name = trigger.tag();
     let gained = |read: &[&str], subject: ActionSubject, mark, is, by| {
         if let Some(field) = trigger.first_unread_field(read) {
@@ -351,6 +351,20 @@ pub(super) fn mark_gained(
             ),
             _ => Err(trigger_field(name, "who")),
         },
+        // CR 709.5i: the door just unlocked was its last locked one.
+        T::FullyUnlocks(unlock) => crate::operands::event_player(&unlock.who)
+            .ok_or_else(|| trigger_field(name, "who"))
+            .and_then(|who| {
+                let mut room = Printed::event().describe(&unlock.what, Thing::Permanent)?;
+                (room.0).extend(
+                    [SplitHalf::Left, SplitHalf::Right].map(|half| Atom::Marked {
+                        name: MarkName::Unlocked,
+                        is: Some(MarkIs::Half(half)),
+                    }),
+                );
+                let room = ActionSubject::Object(room);
+                gained(&["who", "what"], room, MarkName::Unlocked, None, Some(who))
+            }),
         T::Variant59(change) if change.trigger == ast::TriggerVariant59Trigger::BecomesMonarch => {
             match crate::operands::event_player(&change.who) {
                 Some(who) => {
@@ -369,7 +383,9 @@ pub(in crate::compose) fn became(status: ast::TriggerBecomesStatusStatus) -> Opt
     use ast::TriggerBecomesStatusStatus as S;
     match status {
         S::Monstrous => Some(kir::MarkName::Monstrous),
-        S::Saddled | S::Renowned | S::Crewed | S::Plotted => None,
+        S::Saddled => Some(kir::MarkName::Saddled),
+        S::Renowned => Some(kir::MarkName::Renowned),
+        S::Crewed | S::Plotted => None,
     }
 }
 

@@ -166,6 +166,7 @@ fn new_zone_object(
         loyalty_used_turn: None,
         counters: vec![],
         marks: Default::default(),
+        suspected_at: None,
         transforms: 0,
         exile_permission: None,
         marked_damage: Quantity::zero(),

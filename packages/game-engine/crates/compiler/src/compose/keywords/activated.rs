@@ -29,6 +29,8 @@ fn made(ability: ActivatedAbility) -> Result<Vec<Piece>, Failure> {
 /// "This permanent becomes an artifact creature" holds of any holder.
 pub(super) fn crew(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    let tapped = CostTerm::Things(kir::Things::crewed_by(i.n()?));
+    let paid = Cost::of(None, vec![tapped]);
     program.instructions.push(Instruction::Kernel {
         source_block: i.block,
         node: kir::Node::Do(kir::Verb::Continuous(kir::Lasting {
@@ -43,6 +45,16 @@ pub(super) fn crew(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             }],
         })),
     });
+    made(activation(FunctioningZone::Battlefield, paid, program))
+}
+
+/// CR 702.171a: "Tap any number of other untapped creatures you control with
+/// total power N or greater: This permanent becomes saddled until end of
+/// turn. Activate only as a sorcery."
+pub(super) fn saddle(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    let mut program = SpellProgram::instructions(SpellTiming::MainPhase);
+    let saddled = kir::Verb::give_mark(SetExpr::source(), kir::MarkName::Saddled);
+    (program.instructions).push(kernel(kir::Node::Do(saddled), i.block));
     let tapped = CostTerm::Things(kir::Things::crewed_by(i.n()?));
     let paid = Cost::of(None, vec![tapped]);
     made(activation(FunctioningZone::Battlefield, paid, program))

@@ -190,7 +190,9 @@ impl VerbDesc for Counters {
                     (name.form(), change),
                     (MarkForm::Number, MarkChange::Set(2..))
                         | (MarkForm::Flag | MarkForm::Giver, MarkChange::Give)
-                ) {
+                        | (MarkForm::Half, MarkChange::Unlock(_) | MarkChange::Lock(_))
+                ) && (*name, *change) != (MarkName::Suspected, MarkChange::Take)
+                {
                     return kind("a mark that doesn't change like this");
                 }
                 match (name, on) {
@@ -209,8 +211,9 @@ impl VerbDesc for Counters {
                             object: Ref::Source,
                         },
                     ) if walk.env.source_zone == FunctioningZone::Battlefield => {}
-                    // CR 723.3a checks for a prepare spell at resolution.
-                    (MarkName::Prepared, _) => {}
+                    // CR 723.3a, 709.5f, 701.60a: what it can be done to is
+                    // checked at resolution.
+                    (MarkName::Prepared | MarkName::Unlocked | MarkName::Suspected, _) => {}
                     (
                         MarkName::RingBearer,
                         SetExpr::Pool {
@@ -225,7 +228,7 @@ impl VerbDesc for Counters {
                         }
                     }
                     (
-                        MarkName::Monstrous,
+                        MarkName::Monstrous | MarkName::Renowned | MarkName::Saddled,
                         SetExpr::One {
                             object: Ref::Source,
                         },

@@ -115,6 +115,7 @@ fn apply_occurrence_leaf(
     }
     let actual = match proposed {
         ProposedEvent::Mark { holder, mark, by } => marks::apply(_txn, *holder, *mark, *by)?,
+        ProposedEvent::Unmark { holder, mark, .. } => marks::lose(_txn, *holder, mark)?,
         ProposedEvent::MarkExiled {
             object,
             designation,

@@ -267,7 +267,7 @@ export function keyworded(lines: Lines, before: View, view: View, was: ReadonlyM
 }
 
 /** What permanents and players became, at core's events: a goad (CR 701.15a), a
- * monstrosity (CR 701.37a), a Room's door by its printed half (CR 709.5e), the
+ * monstrosity (CR 701.37a), a Room's door by its printed half (CR 709.5e), renown, suspicion and a saddle, the
  * monarch (CR 726.1), and a card in exile that became plotted (CR 702.170c).
  * A Ring-bearer, an exerted or a prepared permanent and a Class level are named by the
  * tempt, exert, prepare-copy and ability lines. */
@@ -287,9 +287,10 @@ export function marked(lines: Lines, was: ReadonlyMap<string, VisibleObject>, no
     }
     const object = now.get(holder.object) ?? was.get(holder.object);
     if (!object) continue;
-    if (mark.name === 'goaded') lines.group(e.player, DESIGNATED.goaded, object);
-    else if (mark.name === 'monstrous' || mark.name === 'solved') lines.group(e.player, DESIGNATED[mark.name], object, { subject: true });
-    else if (mark.name === 'unlocked') lines.add(e.player, ['Unlocked ', { object, half: mark.half! }]);
+    if (e.lost && mark.name === 'suspected') lines.group(e.player, ' is no longer suspected', object, { subject: true });
+    else if (mark.name === 'goaded') lines.group(e.player, DESIGNATED.goaded, object);
+    else if (mark.name === 'monstrous' || mark.name === 'solved' || mark.name === 'renowned' || mark.name === 'suspected' || mark.name === 'saddled') lines.group(e.player, DESIGNATED[mark.name], object, { subject: true });
+    else if (mark.name === 'unlocked') lines.add(e.player, [e.lost ? 'Locked ' : 'Unlocked ', { object, half: mark.half! }]);
   }
   lines.at = undefined;
 }

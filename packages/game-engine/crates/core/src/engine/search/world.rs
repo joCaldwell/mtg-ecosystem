@@ -467,6 +467,7 @@ impl SampleBuildWork {
                     loyalty_used_turn: history.loyalty_used_turn,
                     counters: history.counters,
                     marks: history.marks,
+                    suspected_at: history.suspected_at,
                     transforms: 0,
                     exile_permission: None,
                     face_down: None,

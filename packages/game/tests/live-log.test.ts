@@ -775,9 +775,9 @@ test("core's marks: goaded, monstrous, and a Room's door by its printed half (CR
   // A Room merged under a creature keeps its doors; a copy of that pile names only the creature (CR 709.5, 731.2).
   objects.push(card('m1', 'bear', field, 0, { merged: [{ oracle_id: 'bear' }, { oracle_id: 'room' }] }), card('m2', 'elf', field, 0, { copied_oracle_id: 'bear' }));
   const [p, q] = steps(view({ objects }), view({ objects }));
-  const marked = (object: string, name: string, half?: string) => ({ kind: 'marked', player: 0, holder: { entity: 'object', object }, mark: { name, half } }) as Event;
-  assert.deepEqual(lines(observeLog(null, 'match', [p!, { ...q!, events: [marked('b1', 'goaded'), marked('b2', 'goaded'), marked('a1', 'monstrous'), marked('r1', 'unlocked', 'right'), marked('r2', 'unlocked', 'right'), marked('m1', 'unlocked', 'left'), marked('m2', 'unlocked', 'left'), { kind: 'plotted', player: 0, object: 'e1' }] }])),
-    ['You: Goaded [Bear] ×2', 'You: [Alpha] became monstrous', 'You: Unlocked [Yard Door] ×2', 'You: Unlocked [Glass Door]', 'You: Unlocked [Bear (left door)]', 'You: [Elf] became plotted']);
+  const marked = (object: string, name: string, half?: string, lost?: boolean) => ({ kind: 'marked', player: 0, lost, holder: { entity: 'object', object }, mark: { name, half } }) as Event;
+  assert.deepEqual(lines(observeLog(null, 'match', [p!, { ...q!, events: [marked('b1', 'goaded'), marked('b2', 'goaded'), marked('a1', 'monstrous'), marked('r1', 'unlocked', 'right'), marked('r2', 'unlocked', 'right'), marked('m1', 'unlocked', 'left'), marked('m2', 'unlocked', 'left'), marked('r1', 'unlocked', 'left', true), marked('b1', 'suspected'), marked('b1', 'suspected', undefined, true), { kind: 'plotted', player: 0, object: 'e1' }] }])),
+    ['You: Goaded [Bear] ×2', 'You: [Alpha] became monstrous', 'You: Unlocked [Yard Door] ×2', 'You: Unlocked [Glass Door]', 'You: Unlocked [Bear (left door)]', 'You: Locked [Glass Door]', 'You: [Bear] became suspected', 'You: [Bear] is no longer suspected', 'You: [Elf] became plotted']);
 });
 test('turning face up and transforming read once, a transformed card by both its faces, never a name this seat was not sent', () => {
   const down = card('m', '', field, 1, { face_down: true, names: [] }), [from, to] = steps(view({ objects: [down, card('w', 'elf', field)] }), view({ objects: [card('m', 'bear', field, 1), card('w', 'alpha', field)] }));

@@ -193,6 +193,9 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::DoubleCounters(_)
                 | E::MoveCounters(_)
                 | E::Goad(_)
+                | E::Variant31(_)
+                | E::UnlockDoor(_)
+                | E::LockOrUnlockDoor(_)
                 | E::AddMana(_)
                 | E::GetEmblem(_)
                 | E::SetDayNight(_)
@@ -454,6 +457,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
         }
         T::BecomesStatus(t) => super::super::events::became(t.status).is_some(),
         T::UnlocksDoor(t) => matches!(t.who.as_ref(), ast::PlayerRef::You(_)),
+        T::FullyUnlocks(t) => matches!(t.who.as_ref(), ast::PlayerRef::You(_)),
         T::Recipient(t) => super::super::events::card_crews(t),
         T::Variant34(t) => matches!(
             t.trigger,
@@ -587,6 +591,7 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
             | A::Product(_)
             | A::ReplacementEventQuantity(_)
             | A::Speed(_)
+            | A::UnlockedDoorCount(_)
             | A::StartingLifeTotal(_)
             | A::ThatMuch(_)
             | A::Twice(_)

@@ -254,7 +254,9 @@ pub(super) fn grant_automatic(txn: &mut RulesTxn) -> Result<(), String> {
             let holder = AttachmentHost::Player { player };
             give(txn, holder, mark)?;
             if let Some(events) = &mut txn.table_events {
-                events.push(publish::table_events::Beat::Marked(player, holder, mark));
+                events.push(publish::table_events::Beat::Marked(
+                    player, holder, mark, false,
+                ));
             }
         }
         txn.reconcile_controllers()?;
@@ -544,7 +546,8 @@ pub(super) fn proposed(
         _ => return Err("not a mark instruction".into()),
     };
     let changed = |marks: &Marks| match change {
-        MarkChange::Give => given_by(name, by),
+        MarkChange::Give | MarkChange::Take => given_by(name, by),
+        MarkChange::Unlock(half) | MarkChange::Lock(half) => Mark::unlocked(half),
         MarkChange::Set(number) => Mark::number(name, number.into()),
         MarkChange::Raise(more) => Mark::number(name, marks.number(name) + u32::from(more)),
     };
@@ -573,13 +576,25 @@ pub(super) fn proposed(
                 else {
                     continue;
                 };
-                // CR 723.3a: only one with a prepare spell becomes prepared.
+                let holder = AttachmentHost::Object(object);
                 let marks = txn.effective_marks(current)?;
                 let mark = changed(&marks);
-                if !marks.contains(&mark)
-                    && (name != MarkName::Prepared || tokens::prepare_spell(txn, object)?.is_some())
-                {
-                    let holder = AttachmentHost::Object(object);
+                if let MarkChange::Take | MarkChange::Lock(_) = change {
+                    if current.marks.contains(&mark) {
+                        events.push(ProposedEvent::Unmark { holder, mark, by });
+                    }
+                    continue;
+                }
+                let can = match name {
+                    // CR 723.3a: only one with a prepare spell.
+                    MarkName::Prepared => tokens::prepare_spell(txn, object)?.is_some(),
+                    MarkName::Unlocked => rooms::is_room(txn, object)?,
+                    MarkName::Suspected => {
+                        txn.characteristics(object)?.has_type(CardKind::Creature)
+                    }
+                    _ => true,
+                };
+                if can && !marks.contains(&mark) {
                     events.push(ProposedEvent::Mark { holder, mark, by });
                 }
             }
@@ -647,6 +662,28 @@ pub(super) fn apply(
     })
 }
 
+pub(super) fn lose(
+    txn: &mut RulesTxn,
+    holder: AttachmentHost,
+    mark: &Mark,
+) -> Result<EventFacts, String> {
+    let AttachmentHost::Object(object) = holder else {
+        return Err("no instruction takes a mark from a player".into());
+    };
+    let row = (txn.rules_mut().objects.get_mut(&object.card)).filter(|o| o.id == object);
+    let row = row.ok_or("missing marked permanent")?;
+    if !row.marks.retain(|had| had != mark) {
+        return Err("a mark it doesn't have".into());
+    }
+    if mark.name == MarkName::Suspected {
+        row.suspected_at = None;
+    }
+    Ok(EventFacts {
+        object: Some(object),
+        ..Default::default()
+    })
+}
+
 /// Give a permanent or a player in the game `mark`, and take it from whoever
 /// it leaves. Whether the holder didn't have it.
 pub(super) fn give(txn: &mut RulesTxn, holder: AttachmentHost, mark: Mark) -> Result<bool, String> {
@@ -677,8 +714,15 @@ pub(super) fn give(txn: &mut RulesTxn, holder: AttachmentHost, mark: Mark) -> Re
                     o.marks.take(name);
                 });
             }
+            // CR 613.7: when it got the abilities it has as a suspected one.
+            let time = match name {
+                MarkName::Suspected => Some(txn.allocate_timestamp(None)?),
+                _ => None,
+            };
             let row = txn.rules_mut().objects.get_mut(&object.card);
-            Ok(row.ok_or("missing marked permanent")?.marks.give(mark))
+            let row = row.ok_or("missing marked permanent")?;
+            row.suspected_at = time.or(row.suspected_at);
+            Ok(row.marks.give(mark))
         }
     }
 }
@@ -701,17 +745,14 @@ pub(super) fn take(txn: &mut RulesTxn, holder: AttachmentHost, name: MarkName) {
     }
 }
 
-/// End the marks of permanents that `end` ends, given by one of `givers`,
-/// also while a holder is phased out.
+/// End the marks of permanents that `end` ends, given by one of `givers` if a
+/// player gave them, also while a holder is phased out.
 pub(super) fn expire(txn: &mut RulesTxn, end: MarkEnd, givers: &[PlayerId]) {
-    let over =
-        |mark: &Mark| mark.name.ends() == end && mark.by.is_some_and(|p| givers.contains(&p));
-    if !givers.is_empty() {
-        txn.rules_mut().objects.mutate_where(
-            |o| o.marks.iter().any(over),
-            |o| {
-                o.marks.retain(|mark| !over(mark));
-            },
-        );
-    }
+    let over = |mark: &Mark| mark.name.ends() == end && mark.by.is_none_or(|p| givers.contains(&p));
+    txn.rules_mut().objects.mutate_where(
+        |o| o.marks.iter().any(over),
+        |o| {
+            o.marks.retain(|mark| !over(mark));
+        },
+    );
 }

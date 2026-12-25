@@ -500,6 +500,12 @@ impl Carriers {
                 };
                 clauses.push((format!("{path}/{clause}"), PrintedClause::Condition));
             }
+            // CR 702.171b: "attacks while saddled" prints what it is.
+            if let ast::AbilityNode::Trigger(ast::Trigger::EventGated(gated)) = node
+                && let ast::TriggerEventGate::SubjectStatus(_) = &*gated.gate
+            {
+                clauses.push((format!("{path}/gate"), PrintedClause::Condition));
+            }
             // CR 508.1a: "if [it] attacked during [a player's] last turn" says
             // when by a second "during", which a static counts with its "if".
             if matches!(ability, ast::Ability::Static(_))

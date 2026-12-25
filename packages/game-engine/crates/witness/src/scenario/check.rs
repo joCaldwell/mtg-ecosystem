@@ -169,7 +169,7 @@ fn check_characteristics(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -
             let can = g.can_block(obj().id, attacker);
             assert_eq!(can, !rhs.starts_with('!'), "{raw}");
         }
-        "kw_changes" | "qualities" | "level" | "prepared" | "statics" | "limited" | "kept" => {
+        "kw_changes" | "qualities" | "level" | "bears" | "statics" | "limited" | "kept" => {
             let view = g.observe_seat(0).view;
             let handle = g.handle_for(view.viewer, resolve_obj(g, arg)).unwrap();
             let row = view.objects.iter().find(|o| o.handle == handle).unwrap();
@@ -193,8 +193,14 @@ fn check_characteristics(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -
                     .map(|a| if a.used { "used" } else { "ready" })
                     .collect();
                 assert_eq!(got, values(rhs).collect::<Vec<_>>(), "{raw}");
-            } else if key == "prepared" {
-                assert_eq!(row.marks.has(MarkName::Prepared), parse_bool(rhs), "{raw}");
+            } else if key == "bears" {
+                let named = json!(row.marks.iter().map(|m| m.name).collect::<Vec<_>>());
+                let shown = named
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|n| n.as_str().unwrap());
+                assert!(shown.eq(values(rhs)), "{raw}: {named}");
             } else if key == "level" {
                 let expected = (rhs != "-").then(|| parse_u8(rhs));
                 let level = (row.marks.iter()).find(|mark| mark.name == MarkName::Level);

@@ -75,7 +75,9 @@ impl SpellProgram {
                 otherwise,
             } => {
                 let free = kir::target_free_condition(condition);
-                (free || otherwise.is_none() && condition.fails_without(target))
+                let nothing = |node: &kir::Node| kir::requires_target(node, target);
+                let neither = otherwise.as_deref().is_none_or(nothing);
+                (free || neither && condition.fails_without(target))
                     && survives(then)
                     && otherwise.as_deref().is_none_or(survives)
             }

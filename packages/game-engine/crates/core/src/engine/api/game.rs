@@ -195,6 +195,7 @@ impl RulesTxn {
                         loyalty_used_turn: None,
                         counters: vec![],
                         marks: Default::default(),
+                        suspected_at: None,
                         transforms: 0,
                         exile_permission: None,
                         face_down: None,

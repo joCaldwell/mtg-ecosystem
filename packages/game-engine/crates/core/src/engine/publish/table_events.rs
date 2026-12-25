@@ -96,8 +96,8 @@ pub(in crate::engine) enum Beat {
     KeptTapped(PlayerId, Vec<ObjectId>),
     Token(PlayerId, ObjectId),
     PrepareCopy(PlayerId, ObjectId, ObjectId),
-    /// Who gave which mark to whom.
-    Marked(PlayerId, AttachmentHost, Mark),
+    /// Who gave which mark to whom, or took it from them.
+    Marked(PlayerId, AttachmentHost, Mark, bool),
     /// CR 702.170c.
     Plotted(PlayerId, ObjectId),
     Counters(CounterChange),
@@ -467,7 +467,12 @@ impl TableEvents {
                 }
             }
             match facts.proposed {
-                ProposedEvent::Mark { holder, mark, by } => push(Beat::Marked(by, holder, mark)),
+                ProposedEvent::Mark { holder, mark, by } => {
+                    push(Beat::Marked(by, holder, mark, false))
+                }
+                ProposedEvent::Unmark { holder, mark, by } => {
+                    push(Beat::Marked(by, holder, mark, true))
+                }
                 // A warped card's exile is told already.
                 ProposedEvent::MarkExiled {
                     object,
@@ -1094,7 +1099,8 @@ impl Beat {
                 object: new(id)?,
                 source: new(source)?,
             },
-            Self::Marked(player, holder, mark) => Event::Marked {
+            Self::Marked(player, holder, mark, lost) => Event::Marked {
+                lost,
                 player,
                 holder: match holder {
                     AttachmentHost::Player { player } => PlayerTargetEntity::Player { player },

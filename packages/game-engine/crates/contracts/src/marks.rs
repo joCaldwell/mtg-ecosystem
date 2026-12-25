@@ -27,6 +27,12 @@ pub enum MarkName {
     Unlocked,
     /// CR 720.3b.
     Solved,
+    /// CR 702.112b.
+    Renowned,
+    /// CR 701.60c: with it come menace and "This creature can't block".
+    Suspected,
+    /// CR 702.171b.
+    Saddled,
     /// CR 702.131c.
     CitysBlessing,
     /// CR 702.195b.
@@ -57,6 +63,8 @@ pub enum MarkEnd {
     GiversUntap,
     /// CR 701.54a: another player gains control of its holder.
     ControlChange,
+    /// CR 514.2, 702.171b.
+    EndOfTurn,
 }
 
 /// Who else loses a mark when a holder gains it.
@@ -85,6 +93,9 @@ impl MarkName {
             | Self::Level
             | Self::Unlocked
             | Self::Solved
+            | Self::Renowned
+            | Self::Suspected
+            | Self::Saddled
             | Self::CitysBlessing
             | Self::EnduringStory
             | Self::Speed => MarkShare::Many,
@@ -102,6 +113,9 @@ impl MarkName {
             | Self::Prepared
             | Self::RingBearer
             | Self::Solved
+            | Self::Renowned
+            | Self::Suspected
+            | Self::Saddled
             | Self::CitysBlessing
             | Self::EnduringStory
             | Self::Monarch => MarkForm::Flag,
@@ -115,11 +129,14 @@ impl MarkName {
             Self::Goaded => MarkEnd::GiversTurn,
             Self::Exerted => MarkEnd::GiversUntap,
             Self::RingBearer => MarkEnd::ControlChange,
+            Self::Saddled => MarkEnd::EndOfTurn,
             Self::Monstrous
             | Self::Prepared
             | Self::Level
             | Self::Unlocked
             | Self::Solved
+            | Self::Renowned
+            | Self::Suspected
             | Self::CitysBlessing
             | Self::EnduringStory
             | Self::Speed

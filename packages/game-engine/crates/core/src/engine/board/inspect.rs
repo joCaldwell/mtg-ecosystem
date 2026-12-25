@@ -433,7 +433,12 @@ impl<'a> Shown<'a> {
             MarkName::Prepared => self.face.layout == FaceLayout::Preparation,
             MarkName::Monstrous => self.gives(MarkName::Monstrous),
             // Another card's text gives these.
-            MarkName::Goaded | MarkName::Exerted | MarkName::RingBearer => true,
+            MarkName::Goaded
+            | MarkName::Exerted
+            | MarkName::RingBearer
+            | MarkName::Renowned
+            | MarkName::Suspected
+            | MarkName::Saddled => true,
             MarkName::Solved => self.subtype("Case"),
             MarkName::CitysBlessing
             | MarkName::EnduringStory
