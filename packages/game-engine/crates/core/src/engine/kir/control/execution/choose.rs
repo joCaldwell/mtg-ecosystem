@@ -376,7 +376,20 @@ pub(super) fn step_object_choice(
         let Some(named) = choosing::named_chooser(txn, &task, chooser)? else {
             return txn.return_kernel(task.resume);
         };
-        (named, txn.control_objects(&task, from)?)
+        let mut objects = txn.control_objects(&task, from)?;
+        // CR 608.2d: nor can one be chosen that the action can't affect.
+        if let Some(body) = node.done_to_pick() {
+            let mut child = task.child(0);
+            let mut possible = vec![];
+            for object in objects {
+                (child.bindings).insert(var, Binding::Objects(vec![object]));
+                if txn.performable(&child, body)? {
+                    possible.push(object);
+                }
+            }
+            objects = possible;
+        }
+        (named, objects)
     };
     if choosing::nobody_chooses(txn, named)? {
         return txn.return_kernel(task.resume);

@@ -213,9 +213,9 @@ fn attach_on_resolution_skullclamp_and_protection() {
                 SKULLCLAMP,
                 BOOTS,
             ],
-            "any; step=Upkeep; 0B Beatrix, Loyal General; 0B Skullclamp; 0B Swiftfoot Boots; 0B Grizzly Bears; libs Forest*4",
-            "to_choice; t 3; choice; chk offer_objs=1,2; recover; pickc 2; settle_stack",
-            "attach 1=-; attach 2=3",
+            "any; 0B Beatrix, Loyal General; 0B Skullclamp; 0B Swiftfoot Boots; 0B Grizzly Bears; 0B Skullclamp; 0B Forest; libs Forest*4",
+            "use 4 t=3 pay=5; settle; to_choice; t 3; choice; chk offer_objs=1,2; recover; pickc 2; settle_stack",
+            "attach 1=-; attach 2=3; attach 4=3",
         ),
         (
             "a found Equipment is attached before the shuffle",

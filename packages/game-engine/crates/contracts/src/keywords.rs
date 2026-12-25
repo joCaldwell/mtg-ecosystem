@@ -343,6 +343,8 @@ impl KeywordAbility {
                 Self::Cycling => self == Self::Typecycling,
                 // CR 702.33c.
                 Self::Kicker => self == Self::Multikicker,
+                // CR 702.37b.
+                Self::Morph => self == Self::Megamorph,
                 _ => false,
             }
     }

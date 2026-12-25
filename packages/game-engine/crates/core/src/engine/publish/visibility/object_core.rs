@@ -369,6 +369,24 @@ fn quality_difference(left: &[Pred], right: &[Pred]) -> Vec<Pred> {
     difference
 }
 
+/// CR 708.2, 708.5: a face-down token says only that it is one to a player
+/// who may not look at it.
+pub(super) fn shown_token(
+    object: &Object,
+    token: Option<VisibleToken>,
+    identified: bool,
+) -> Option<VisibleToken> {
+    token.map(|token| match object.face_down {
+        Some(_) if !identified => VisibleToken {
+            name: String::new(),
+            keywords: vec![],
+            predefined: None,
+            creator_oracle_id: None,
+        },
+        _ => token,
+    })
+}
+
 fn object_core(
     txn: &RulesTxn,
     object: &Object,

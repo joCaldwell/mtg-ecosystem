@@ -1022,6 +1022,27 @@ impl Node {
             }) if on == objects && who == players)
     }
 
+    /// CR 608.2d: the attaching, unattaching or turning over that is all this
+    /// choice does with the permanents picked.
+    pub fn done_to_pick(&self) -> Option<&Node> {
+        let Self::Choose { var, body, .. } = self.unnamed() else {
+            return None;
+        };
+        match &**body {
+            Self::Do(
+                Verb::Attach { what, .. }
+                | Verb::ChangeFace { what, .. }
+                | Verb::ClearStatus {
+                    what,
+                    status: super::super::ClearedStatus::Attachment,
+                },
+            ) if matches!(what, SetExpr::Pool { pool: Ref::BoundVar { id } } if id == var) => {
+                Some(body)
+            }
+            _ => None,
+        }
+    }
+
     /// CR 608.2d, 701.3: the two objects of an attachment, possibly
     /// under singleton choices binding either side of that very action.
     pub fn attachment_operands(&self) -> Option<(&SetExpr, Ref)> {

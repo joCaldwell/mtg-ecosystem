@@ -561,6 +561,13 @@ fn effects_turn_permanents_face_down_and_up() {
             "ctr 0:+1=5; subtypes 0=",
         ),
         (
+            "megamorph is a kind of morph",
+            &[AINOK, BACKSLIDE],
+            "any; 0B Ainok Survivalist; 0H Backslide; 0B Island*2; libs Forest*4",
+            "play 1 t=0 pay=2,3; recover",
+            "face_down 0=y; pt 0=2/2",
+        ),
+        (
             "as it enters or turns up, one counter for each other creature",
             &[WARDEN],
             "any; 0H Crowd-Control Warden; 0B Grizzly Bears*2; 0B Forest*8; libs Forest*4",
@@ -589,7 +596,7 @@ fn effects_turn_permanents_face_down_and_up() {
 fn a_merged_permanent_turns_over_whole() {
     let mut g = setup(
         &[HERON, CYBER_CONVERSION, IXIDOR],
-        "any; 0H Dreamtail Heron; 0B Grizzly Bears; 0H Cyber Conversion; 0B Ixidor, Reality Sculptor; 0B Island*9; libs Island*4",
+        "any; 0H Dreamtail Heron; 0B Grizzly Bears; 0H Cyber Conversion; 0B Ixidor, Reality Sculptor; 0B Island*11; 0H Cyber Conversion; libs Island*4",
     );
     exec(
         &mut g,
@@ -607,4 +614,31 @@ fn a_merged_permanent_turns_over_whole() {
     }
     exec(&mut g, "use 3 t=1 pay=10..=12; recover");
     check(&g, "face_down 1=n; pt 1=3/4; kw 1=Flying,Mutate");
+    // CR 708.9: both cards are shown as their owner leaves.
+    exec(
+        &mut g,
+        "play 15 t=1 pay=13,14; settle; concede 0; req; recover",
+    );
+    let shown = g.observe_seat(1).view.revealed_face_down;
+    assert_eq!(shown.len(), 2);
+    assert_ne!(shown[0].oracle_id, shown[1].oracle_id);
+}
+
+/// CR 708.5: only its controller may know what a face-down token is.
+#[test]
+fn a_face_down_token_keeps_its_name_from_opponents() {
+    let mut g = setup(
+        &[RELMS_SKETCHING, CYBER_CONVERSION],
+        "any; 0H Relm's Sketching; 0B Grizzly Bears; 0H Cyber Conversion; 0B Island*6; libs Island*4",
+    );
+    exec(
+        &mut g,
+        "play 0 t=1 pay=3..=6; settle; play 2 t=T0 pay=7,8; recover",
+    );
+    let [own, other] = [0, 1].map(|seat| {
+        let objects = g.observe_seat(seat).view.objects;
+        let row = objects.into_iter().find(|o| o.face_down).unwrap();
+        row.token.unwrap().name
+    });
+    assert!(own.contains("Grizzly Bears") && other.is_empty());
 }
