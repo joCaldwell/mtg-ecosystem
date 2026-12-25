@@ -238,10 +238,7 @@ pub(in super::super) fn damage(
 ) -> Result<Amount, Failure> {
     use ast::DamageHistoryPredicateSourceTo as To;
     let other = || operand("amount", "damage:other_event");
-    let role = match printed.measure {
-        ast::AmountVariantDamageMeasure::Dealt => kir::StepRole::Amount,
-        ast::AmountVariantDamageMeasure::Excess => kir::StepRole::Excess,
-    };
+    let role = damage_role(printed);
     let measured = measured(cx, amount, role)?;
     let by = match printed.by.as_deref() {
         Some(by) => Some(super::super::pilot_object(cx, by)?),
@@ -293,11 +290,26 @@ pub(in super::super) fn damage(
         Some(To::ObjectRef(what)) => Some(super::super::pilot_object(cx, what)?),
         Some(To::PlayerRef(_)) => return Err(other()),
     };
-    let Some(Verb::Damage { source, hits, .. }) = cx
-        .kept(id)
-        .and_then(|Instruction::Kernel { node, .. }| Some(kir::step_of(node)?.verb))
-    else {
+    let step = (cx.kept(id)).and_then(|Instruction::Kernel { node, .. }| kir::step_of(node));
+    if !step.is_some_and(|step| dealt_to(step.verb, by.as_ref(), to.as_ref())) {
         return Err(other());
+    }
+    Ok(measured)
+}
+
+/// The number of a damage step the words ask for.
+pub(crate) fn damage_role(printed: &ast::AmountVariantDamage) -> kir::StepRole {
+    match printed.measure {
+        ast::AmountVariantDamageMeasure::Dealt => kir::StepRole::Amount,
+        ast::AmountVariantDamageMeasure::Excess => kir::StepRole::Excess,
+    }
+}
+
+/// Whether `verb` deals damage, all of it from `by` and to `to` where the
+/// words name them.
+pub(crate) fn dealt_to(verb: &Verb, by: Option<&Ref>, to: Option<&Ref>) -> bool {
+    let Verb::Damage { source, hits, .. } = verb else {
+        return false;
     };
     let hit = |object: &Ref| {
         matches!(hits.as_slice(), [kir::DamageHit { to, .. }]
@@ -307,10 +319,7 @@ pub(in super::super) fn damage(
             _ => false,
         })
     };
-    if by.as_ref().is_some_and(|by| by != source) || !to.as_ref().is_none_or(hit) {
-        return Err(other());
-    }
-    Ok(measured)
+    by.is_none_or(|by| by == source) && to.is_none_or(hit)
 }
 
 /// CR 603.2, 608.2c: lower the account's quantity producer. A local step

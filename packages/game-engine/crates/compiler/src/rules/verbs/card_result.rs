@@ -15,7 +15,7 @@ mod counts;
 mod players;
 mod zones;
 
-pub(crate) use counts::{acting, count_this_way};
+pub(crate) use counts::{acting, count_this_way, damage_role, dealt_to};
 pub(super) use counts::{
     counted, counters_removed, damage, greatest_discarded, last_controlled_count, linked_count,
     measured, member_quantity_sequence, paid_group,
@@ -195,6 +195,16 @@ pub(crate) struct ThisWay<'a> {
     filter: ast::ObjectFilter,
     reached: Option<Arrival<'a>>,
     pub(crate) who: Option<&'a ast::PlayerRef>,
+}
+
+/// Whether `filter` says "this way" of an earlier step.
+pub(crate) fn says_this_way(filter: &ast::ObjectFilter) -> bool {
+    referent::dealt_this_way(filter).is_some()
+        || match filter.relation.as_deref() {
+            Some(ast::ObjectRelation::EventResult(_)) => true,
+            Some(ast::ObjectRelation::ZoneChange(change)) => change.scope.is_some(),
+            _ => false,
+        }
 }
 
 /// The "this way" `filter` prints. A different relation is handled by its

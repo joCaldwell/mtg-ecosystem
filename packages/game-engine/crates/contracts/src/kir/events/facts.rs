@@ -200,7 +200,7 @@ impl<'a> PatternFacts<'a> {
             amount: match by {
                 EventGroupBy::Event => !damage,
                 EventGroupBy::Source => true,
-                EventGroupBy::Recipient => self.object.is_some_and(Pred::is_empty),
+                EventGroupBy::Recipient => true,
             },
             zone: Some(FunctioningZone::Battlefield),
             groups: &[],
