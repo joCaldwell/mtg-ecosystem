@@ -23,6 +23,7 @@ fn face_down(controller: PlayerExpr, ward: bool) -> Destination {
         counters: vec![],
         face: kir::EntryFace::FaceDown(kir::FaceDownEntry {
             listing: None,
+            mana_turn_up: true,
             ward,
         }),
         attached: None,

@@ -54,7 +54,7 @@ impl VerbDesc for MoveZone {
                 {
                     return scope("move has no zone-change event successor");
                 }
-                walk.move_destination(to, true, false)
+                walk.move_destination(to, false)
             }
             Verb::Move {
                 what:
@@ -76,7 +76,7 @@ impl VerbDesc for MoveZone {
                 .map(drop),
             Verb::Move { what, to } => {
                 walk.set(what)?;
-                walk.move_destination(to, false, walk.hand_pick(what))
+                walk.move_destination(to, walk.hand_pick(what))
             }
             _ => foreign(verb),
         }
@@ -145,7 +145,13 @@ impl VerbDesc for MoveZone {
 
 impl Walk<'_, '_> {
     pub(super) fn destination(&mut self, to: &Destination) -> Result<(), KirError> {
-        self.move_destination(to, false, false)
+        // CR 708.2a: only a move proves which cards enter face down.
+        if let Destination::Battlefield { face, .. } = to
+            && face.face_down().is_some_and(|entry| !entry.mana_turn_up)
+        {
+            return unaudited("face-down entry");
+        }
+        self.move_destination(to, false)
     }
 
     /// Where a search puts its cards.
@@ -171,12 +177,7 @@ impl Walk<'_, '_> {
             if self.single_vars.contains(id) && self.card_pool(*id).is_some_and(|pool| pool.hand))
     }
 
-    fn move_destination(
-        &mut self,
-        to: &Destination,
-        successor: bool,
-        hand: bool,
-    ) -> Result<(), KirError> {
+    fn move_destination(&mut self, to: &Destination, hand: bool) -> Result<(), KirError> {
         match to {
             Destination::Battlefield {
                 controller,
@@ -187,18 +188,17 @@ impl Walk<'_, '_> {
                 attached,
                 changes,
             } => {
-                // CR 708.2a: only a successor move supplies a listing.
-                // Manifest's audited member, or a card chosen from a hand,
-                // uses the default (CR 701.40a).
+                // CR 701.40a: only an audited member, or a card chosen from a
+                // hand, is manifested.
                 if let Some(entry) = face.face_down() {
                     if *tapped || !counters.is_empty() || attacking.is_some() || !changes.is_empty()
                     {
                         return unaudited("face-down entry modifiers");
                     }
-                    match entry.listing.as_deref() {
-                        Some(listing) if successor && !entry.ward => listing.check()?,
-                        None if hand || !self.manifested.is_empty() => {}
-                        _ => return unaudited("face-down entry"),
+                    if !entry.mana_turn_up {
+                        entry.check()?;
+                    } else if entry.listing.is_some() || !hand && self.manifested.is_empty() {
+                        return unaudited("face-down entry");
                     }
                 }
                 self.player(controller)?;
@@ -357,6 +357,16 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
         | SetExpr::DamageSources { .. }
         | SetExpr::TappedFor { .. }
         | SetExpr::Revealed { .. } => {}
+    }
+}
+
+impl FaceDownEntry {
+    /// CR 708.2a: a permanent that is neither manifested nor cloaked.
+    pub(super) fn check(&self) -> Result<(), KirError> {
+        if self.ward || self.mana_turn_up {
+            return unaudited("face-down entry");
+        }
+        self.listing.iter().try_for_each(|listing| listing.check())
     }
 }
 

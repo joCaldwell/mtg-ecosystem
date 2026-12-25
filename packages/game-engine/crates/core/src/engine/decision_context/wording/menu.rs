@@ -552,7 +552,11 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             _ => return None,
         }
         .into(),
-        Verb::ChangeFace { what } => objects("Transform", what),
+        Verb::ChangeFace { what, to } => match to {
+            mtg_contracts::kir::FaceTurn::Other => objects("Transform", what),
+            mtg_contracts::kir::FaceTurn::Up => objects("Turn face up", what),
+            mtg_contracts::kir::FaceTurn::Down(_) => objects("Turn face down", what),
+        },
         Verb::SetClassLevel { level } => format!("Level {level}"),
         Verb::Shuffle { .. } => "Shuffle".into(),
         Verb::PartitionLibraryTop {

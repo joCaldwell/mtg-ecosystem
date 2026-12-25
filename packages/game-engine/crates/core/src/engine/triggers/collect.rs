@@ -300,6 +300,11 @@ fn collect_triggers(
                 .map(|_| TriggerEventWitness::DayNightChanged { to: *to })
                 .into_iter()
                 .collect(),
+            // No ability triggers on a permanent turning face down.
+            ProposedEvent::ChangeFace {
+                change: FaceChange::TurnDown { .. },
+                ..
+            } => vec![],
             ProposedEvent::ChangeFace {
                 object,
                 change,
@@ -307,8 +312,8 @@ fn collect_triggers(
             } => txn
                 .status_witness(
                     match change {
-                        FaceChange::RevealFront => kir::ObjectStatus::FaceUp,
-                        FaceChange::OtherPrintedFace => kir::ObjectStatus::Transformed,
+                        FaceChange::TurnUp => kir::ObjectStatus::FaceUp,
+                        _ => kir::ObjectStatus::Transformed,
                     },
                     *object,
                 )?

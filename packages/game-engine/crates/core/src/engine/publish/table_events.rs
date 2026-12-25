@@ -462,7 +462,8 @@ impl TableEvents {
                 push(Beat::Face(
                     object,
                     match change {
-                        FaceChange::RevealFront => mtg_view::VisibleFaceChange::TurnedFaceUp,
+                        FaceChange::TurnUp => mtg_view::VisibleFaceChange::TurnedFaceUp,
+                        FaceChange::TurnDown { .. } => mtg_view::VisibleFaceChange::TurnedFaceDown,
                         FaceChange::OtherPrintedFace => mtg_view::VisibleFaceChange::Transformed,
                     },
                 ));

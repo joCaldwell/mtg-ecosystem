@@ -614,6 +614,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                     SpellTiming::Instant,
                     vec![],
                     [Verb::ChangeFace {
+                        to: kir::FaceTurn::Other,
                         what: kir::SetExpr::One {
                             object: kir::Ref::Source,
                         },

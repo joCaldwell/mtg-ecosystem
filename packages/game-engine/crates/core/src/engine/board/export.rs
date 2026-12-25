@@ -618,7 +618,7 @@ impl Export<'_> {
                 let at = At::Card(handle.clone());
                 self.drop_fact(at, part_id, DropKind::RememberedPayment);
             }
-            if let Some(FaceDown::Listed(_)) = face_down {
+            if let Some(FaceDown::Turned | FaceDown::Listed(_)) = face_down {
                 self.drop_fact(At::Card(handle.clone()), None, DropKind::FaceDownKind);
             }
             let owner = txn.state.rules.cards.get(&part.card);
@@ -632,7 +632,7 @@ impl Export<'_> {
                     FaceDown::Disguised => BoardFaceDown::Disguise,
                     FaceDown::Cloaked => BoardFaceDown::Cloak,
                     FaceDown::Manifested => BoardFaceDown::Manifest,
-                    FaceDown::Listed(_) => BoardFaceDown::Unknown,
+                    FaceDown::Turned | FaceDown::Listed(_) => BoardFaceDown::Unknown,
                 }),
             });
         }

@@ -216,7 +216,7 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
                     objects.iter().any(|&id| attachments::attached(txn, id)))
         }
         // CR 701.27d-g: a member can still turn over.
-        Evaluated::ChangeFace { what } => !txn.turning_members(task, what)?.is_empty(),
+        Evaluated::ChangeFace { what, to } => !txn.turning_members(task, what, to)?.is_empty(),
         Evaluated::Destroy { what, .. } => {
             let Resolved::Present(objects) = txn.evaluated_objects(task, what)? else {
                 return Ok(false);

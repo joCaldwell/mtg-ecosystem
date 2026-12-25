@@ -527,8 +527,8 @@ fn begin_departure(
         .iter()
         .copied()
         .filter(|o| {
-            let covered = |o: &Object| o.face_down_component().is_some();
-            txn.is_face_down(*o) || txn.current(*o).is_ok_and(covered)
+            let hides = |o: &Object| o.components().iter().any(|part| o.hides(*part));
+            txn.is_face_down(*o) || txn.current(*o).is_ok_and(hides)
         })
         .collect();
     if !revealed.is_empty() {

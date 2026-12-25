@@ -55,8 +55,43 @@ pub struct FaceDownEntry {
     /// CR 701.58a: the default creature also has ward {2}.
     #[serde(default, skip_serializing_if = "is_false")]
     pub ward: bool,
+    /// CR 701.40b, 701.58b: a creature card may turn face up for its mana
+    /// cost.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub mana_turn_up: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listing: Option<Box<FaceDownListing>>,
+}
+
+impl FaceDownEntry {
+    /// CR 708.2a: neither manifested nor cloaked, with `listing`'s values if
+    /// the effect lists any.
+    pub fn plain(listing: Option<Box<FaceDownListing>>) -> Self {
+        Self {
+            ward: false,
+            mana_turn_up: false,
+            listing,
+        }
+    }
+}
+
+/// How `Verb::ChangeFace` turns a permanent.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FaceTurn {
+    /// CR 701.27a: its other printed face up.
+    #[default]
+    Other,
+    /// CR 708.8: face up.
+    Up,
+    /// CR 708.2a: face down, with these values.
+    Down(FaceDownEntry),
+}
+
+impl FaceTurn {
+    pub fn is_other(&self) -> bool {
+        *self == Self::Other
+    }
 }
 
 /// CR 708.2: the entire type line and stats supplied by the effect.

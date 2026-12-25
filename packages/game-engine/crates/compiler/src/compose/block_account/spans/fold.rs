@@ -34,12 +34,14 @@ pub(super) fn owner(
     let Some(effect) = effects.get(i) else {
         return Ok(None);
     };
-    // CR 708.2a: the next sentence completes the same move.
+    // CR 708.2a: the next sentence completes the same move or turn.
     if (sentence.starts_with("It's ") || sentence.starts_with("They're "))
-        && one_step(effect, |step| {
-            matches!(step, ast::Effect::MoveZone(m)
-            if m.entry.as_ref().and_then(|e| e.face_down.as_ref())
-                .is_some_and(|f| f.characteristics.is_some()))
+        && one_step(effect, |step| match step {
+            ast::Effect::MoveZone(m) => (m.entry.as_ref())
+                .and_then(|e| e.face_down.as_ref())
+                .is_some_and(|f| f.characteristics.is_some()),
+            ast::Effect::TurnFace(turn) => turn.characteristics.is_some(),
+            _ => false,
         })
         .is_some()
     {

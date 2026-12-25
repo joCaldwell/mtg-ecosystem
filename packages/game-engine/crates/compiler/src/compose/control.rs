@@ -89,6 +89,7 @@ macro_rules! may_fields {
             E::Shuffle($effect) => $fields,
             E::ShuffleIntoLibrary($effect) => $fields,
             E::SwitchPt($effect) => $fields,
+            E::TurnFace($effect) => $fields,
             E::Variant25($effect) => $fields,  // transform
             E::Variant52($effect) => $fields,  // keyword action
             E::Variant104($effect) => $fields, // tap / untap

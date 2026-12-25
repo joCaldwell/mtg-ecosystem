@@ -244,6 +244,9 @@ pub enum FaceDown {
     /// cost if it is a creature card (CR 701.40b) or for a printed
     /// face-down cost (CR 701.40c).
     Manifested,
+    /// CR 708.2a: turned or put face down by an effect that lists no values
+    /// and is neither manifest nor cloak.
+    Turned,
     /// CR 708.2: index into the game's immutable compiled listings.
     Listed(u32),
 }

@@ -165,11 +165,15 @@ pub(in crate::engine) fn validate_object_row(
             || object.transforms != 0
             || object.id.face != CardFace::Front
             || s.rules.tokens.contains_key(&object.id.card)
+                && !matches!(origin, FaceDown::Turned | FaceDown::Listed(_))
             || match origin {
                 FaceDown::Cast | FaceDown::Disguised => {
                     FaceDown::cast(txn, object.id.card, true)? != Some(origin)
                 }
-                FaceDown::Cloaked | FaceDown::Manifested | FaceDown::Listed(_) => {
+                FaceDown::Cloaked
+                | FaceDown::Manifested
+                | FaceDown::Turned
+                | FaceDown::Listed(_) => {
                     object.zone != Zone::Battlefield || origin.definition(txn).is_err()
                 }
             }

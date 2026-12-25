@@ -1,8 +1,8 @@
 //! Evaluated verb operand views, slot classification (`classes`), and `Verb::evaluated`.
 use crate::kir::{
     Amount, AttackEntry, Change, ClearedStatus, CombatScope, CounterPart, DamageHit, Destination,
-    EntryCounter, Fixed, Lasting, LibraryPartitionDestination, PlayAction, PlayHolder, PlayPrice,
-    PlayerExpr, Pred, Ref, SearchSpec, SetExpr, SpendAs, TokenPart, Until, Verb,
+    EntryCounter, FaceTurn, Fixed, Lasting, LibraryPartitionDestination, PlayAction, PlayHolder,
+    PlayPrice, PlayerExpr, Pred, Ref, SearchSpec, SetExpr, SpendAs, TokenPart, Until, Verb,
 };
 
 use super::slots::{
@@ -80,6 +80,7 @@ pub enum Evaluated<'a> {
     },
     ChangeFace {
         what: &'a SetExpr,
+        to: &'a FaceTurn,
     },
     Counter {
         what: &'a Ref,
@@ -188,7 +189,7 @@ impl<'a> Evaluated<'a> {
             Self::Shuffle { player } => vec![(slot(0), OperandClass::player(player))],
             Self::TapStatus { what, .. }
             | Self::PhaseOut { what }
-            | Self::ChangeFace { what }
+            | Self::ChangeFace { what, .. }
             | Self::ExchangeControl { what }
             | Self::ClearStatus { what, .. }
             | Self::Destroy { what, .. } => OperandClass::sets(what)
@@ -365,7 +366,9 @@ impl Verb {
                     regeneration_forbidden: *regeneration_forbidden,
                 },
             )),
-            Self::ChangeFace { what } => Some((&CHANGE_FACE, Evaluated::ChangeFace { what })),
+            Self::ChangeFace { what, to } => {
+                Some((&CHANGE_FACE, Evaluated::ChangeFace { what, to }))
+            }
             Self::Counter { what } => Some((&COUNTER, Evaluated::Counter { what })),
             Self::Shuffle { player } => Some((
                 if player.is_group() {

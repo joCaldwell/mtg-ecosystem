@@ -104,9 +104,9 @@ fn evaluate_procedure(
             txn.kernel_group_status(frame, objects, event, block)
         }
         Evaluated::Counter { what } => txn.execute_counter(frame, *what, block),
-        Evaluated::ChangeFace { what } => {
-            let objects = txn.turning_members(&task, what)?;
-            txn.kernel_change_faces(frame, objects, block)
+        Evaluated::ChangeFace { what, to } => {
+            let objects = txn.turning_members(&task, what, to)?;
+            txn.kernel_change_faces(frame, objects, to, block)
         }
         Evaluated::Destroy { what, .. } => {
             let objects = match txn.evaluated_objects(&task, what)? {

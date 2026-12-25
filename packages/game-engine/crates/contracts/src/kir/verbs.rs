@@ -20,7 +20,7 @@ pub use counters::{
     PlayerCounters, SplitHalf, plain_counter_name,
 };
 pub use movement::{
-    AttackEntry, ClearedStatus, Destination, EntryFace, FaceDownEntry, FaceDownListing,
+    AttackEntry, ClearedStatus, Destination, EntryFace, FaceDownEntry, FaceDownListing, FaceTurn,
     LibraryOrder, LibraryPartitionDestination, LibraryPlace, SearchGroup, SearchSpec,
 };
 pub use play::{PlayAction, PlayHolder, PlayPrice, PlayZone, SpendAs, TurnUseLimit};
@@ -427,10 +427,12 @@ pub enum Verb {
         rule: InstallableRule,
         until: Until,
     },
-    /// CR 701.27a: every member turns its other printed face up together;
-    /// one that can't is skipped.
+    /// CR 701.27a, 708.2: every member turns over together; one that can't is
+    /// skipped.
     ChangeFace {
         what: SetExpr,
+        #[serde(default, skip_serializing_if = "FaceTurn::is_other")]
+        to: FaceTurn,
     },
     /// CR 701.22a, 701.25a: privately partition a library prefix. Order
     /// the unchosen cards on top and send the chosen cards to `destination`.
@@ -728,7 +730,7 @@ impl Verb {
             Self::Tap { what }
             | Self::Untap { what }
             | Self::PhaseOut { what }
-            | Self::ChangeFace { what }
+            | Self::ChangeFace { what, .. }
             | Self::ExchangeControl { what }
             | Self::ClearStatus { what, .. }
             | Self::Destroy { what, .. }

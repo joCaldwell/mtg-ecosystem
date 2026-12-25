@@ -222,7 +222,7 @@ export function turned(lines: Lines, was: ReadonlyMap<string, VisibleObject>, no
     // Transformed once since the view before, that view shows the face it had.
     const from = was.get(e.object), seen = now.get(e.object), name = seen?.names?.[0], up = seen?.token ? name?.replace(/ Token$/, '') : name;
     const both = e.change === 'transformed' && from && !from.face_down && up && from.names?.[0] !== name && events.filter((x) => x.kind === 'face_changed' && x.object === e.object).length === 1;
-    const words = [e.change !== 'transformed' ? ' was turned face up' : both ? ` transformed into ${up}` : ' transformed'], card = both ? from : object;
+    const words = [e.change === 'turned_face_up' ? ' was turned face up' : e.change === 'turned_face_down' ? ' was turned face down' : both ? ` transformed into ${up}` : ' transformed'], card = both ? from : object;
     lines.add(object.controller, [{ object: card }, ...words], { did: { what: 'turned', cards: [card], words } });
   }
 }

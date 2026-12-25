@@ -25,8 +25,10 @@ pub enum TokenCreationSpec {
 pub enum FaceChange {
     /// CR 701.27, 712.15: expose the other printed face on the same object.
     OtherPrintedFace,
-    /// CR 708.8: reveal the front face of a face-down permanent.
-    RevealFront,
+    /// CR 708.8: a face-down permanent turns face up.
+    TurnUp,
+    /// CR 708.2a: a face-up permanent turns face down.
+    TurnDown { origin: FaceDown },
 }
 
 /// CR 401.4: what chose the order of cards put on an end of a library.
