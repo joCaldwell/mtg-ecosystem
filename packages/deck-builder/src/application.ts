@@ -31,10 +31,11 @@ export interface DeckCapture {
 export interface FrozenPerson {
   seat: number; user_id: number; handle: string; bot?: undefined;
   deck: DeckChoice;
-  /** The basic lands they agreed to, exactly. The coordinator compares them with
-   * the deck the host really admitted, and refuses the start (`changed`, with the
-   * seat) if that differs. Absent: none, so a deck that needs some is refused;
-   * a precon alone is still filled without asking, until every lobby asks. */
+  /** The basic lands they agreed to. The coordinator puts exactly these into the
+   * deck and the host plays that deck or refuses it. If the deck was edited or
+   * `tables.deck` asks for other lands by now, the start is refused (`changed`,
+   * with the seat). Absent: none, so a deck that needs some is refused; a precon
+   * alone is still filled by the host without asking, until every lobby asks. */
   replacements?: readonly Replacement[];
 }
 /** Nobody is asked about a bot's deck: the host fills it as it needs. */
