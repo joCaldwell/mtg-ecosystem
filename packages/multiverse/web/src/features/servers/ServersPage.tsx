@@ -15,7 +15,7 @@ const ended = (game: GameView) => game.state === "completed" || game.state === "
 
 function gameState(game: GameView): string {
   if (game.outcome?.kind === "draw") return "Draw";
-  if (game.outcome?.kind === "win") return game.outcome.winner === 0 ? "You won" : `Seat ${game.outcome.winner + 1} won`;
+  if (game.outcome?.kind === "win") return game.outcome.winner === game.viewer ? "You won" : `${game.seats[game.outcome.winner]?.handle ?? `Seat ${game.outcome.winner + 1}`} won`;
   if (game.pause === "owner_ended") return "Ended by you";
   if (game.state === "completed") return "Complete";
   if (game.state === "interrupted") return "Interrupted";
@@ -27,7 +27,7 @@ function gameState(game: GameView): string {
   return "Paused";
 }
 
-export function ServersPage({ deckId, precon, server }: PlaySelection) {
+export function ServersPage({ deckId, precon, format, server }: PlaySelection) {
   const servers = useGameServers();
   const { decks } = useFolders();
   const phone = useIsPhone();
@@ -64,16 +64,16 @@ export function ServersPage({ deckId, precon, server }: PlaySelection) {
   const list = servers.data?.servers;
   const deckById = new Map((decks.data ?? []).map(deck => [deck.id, deck] as const));
 
-  const connect = href({ page: "server-connect", deckId, precon, server });
+  const connect = href({ page: "server-connect", deckId, precon, format, server });
   return <Page width="md" header={<PageHeader title="Servers"
-    meta={<ButtonLink variant="ghost" size="sm" href={href({ page: "play", deckId, precon, server })} icon={<Icon name="back" />}>Back to Play</ButtonLink>}
+    meta={<ButtonLink variant="ghost" size="sm" href={href({ page: "play", deckId, precon, format, server })} icon={<Icon name="back" />}>Back to Play</ButtonLink>}
     actions={
     <ButtonLink href={connect}><Icon name="plus" size={14} aria-hidden="true" />Add server</ButtonLink>} />}>
     <div className={styles.list}>
       {servers.error && !list ? <ErrorPanel title="Couldn't load your servers" onRetry={servers.reload}>{servers.error}</ErrorPanel> : servers.loading && !list ? <Loading /> : !list?.length
         ? <EmptyState icon="globe" title="No servers yet" action={<ButtonLink variant="primary" href={connect}>Add server</ButtonLink>} />
         : list.map(server => <ServerRow key={server.id} server={server} decks={deckById} busy={busy}
-          onStart={() => navigate({ page: "play", deckId, precon, server: server.id })}
+          onStart={() => navigate({ page: "play", deckId, precon, format, server: server.id })}
           onRename={() => { setName(server.name); setRenaming(server); }}
           onPause={() => pause(server)}
           onRestart={() => restart(server)}
@@ -146,12 +146,13 @@ function ServerRow({ server, decks, busy, onStart, onRename, onPause, onRestart,
     {server.games.length > 0 && <ul className={styles.games} role="list" aria-label={`Games on ${server.name}`}>
       {server.games.map(game => {
         const deck = "deck_id" in game.deck ? decks.get(game.deck.deck_id) : undefined;
-        const bots = game.seats.length - 1;
+        const names = game.seats.map(s => s.seat === game.viewer ? "You" : s.handle ?? "Bot");
         return <li key={game.id} className={styles.game}>
-          <DeckThumbnail cards={deck?.commander_art} className={styles.art} />
-          <span className={styles.seats} aria-label={`You and ${bots} automated ${bots === 1 ? "seat" : "seats"}`}>
-            <span className={`${styles.seat} ${styles.you}`} aria-hidden="true">Y</span>
-            {Array.from({ length: bots }, (_, seat) => <span key={seat} className={styles.seat} aria-hidden="true">B</span>)}
+          <DeckThumbnail cards={deck?.commander_art ?? game.seats[game.viewer]?.art} className={styles.art} />
+          <span className={styles.seats} aria-label={names.join(", ")}>
+            {names.map((name, i) => <span key={i} title={name} className={i === game.viewer ? `${styles.seat} ${styles.you}` : styles.seat} aria-hidden="true">
+              {name[0]?.toUpperCase()}
+            </span>)}
           </span>
           <span className={styles.gameText}>
             <span className={styles.deck}>{"precon" in game.deck ? game.deck.name : deck?.name ?? "Deck"}</span>

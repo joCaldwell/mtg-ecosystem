@@ -1,4 +1,4 @@
-import { wrongSize } from "@mtg-ecosystem/deck-builder/formats";
+import { DEFAULT_FORMAT, wrongSize } from "@mtg-ecosystem/deck-builder/formats";
 import { usePlaySetup } from "../../app/PlaySetup.tsx";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { api, type BlockedDeck, type DeckSummary, type PreconSummary, type SeatChoice } from "../../api/client.ts";
@@ -8,6 +8,7 @@ import { ColorIdentity, DeckThumbnail } from "../../mtg/index.ts";
 import { Button, Chevron, Icon, IconButton, Segmented, TextField, useLocalStorage } from "../../ui/index.ts";
 import type { DeckRecord } from "../../domain/gameHistory.ts";
 import { dealBots, deckKey as keyOf, deckLine, playerCounts, type MatchDeck as Deck, type Strength } from "../../domain/lineup.ts";
+import { InviteFriends, SeatLayout } from "./FriendsLobby.tsx";
 import { GameLaunch } from "./GameLaunch.tsx";
 import styles from "./PlayPage.module.css";
 
@@ -99,19 +100,19 @@ export function Lobby({ playerKey, precons, decks, playable, blocked, records, h
   </Button>;
   return <>
     <div className={styles.strip}>
-      <h2>{custom ? "Customize match" : title.trim() || "Play vs bots"}</h2>
+      <h2>{custom ? "Customize match" : title.trim() || "New game"}</h2>
       {counts.length > 1 && <div className={styles.players}><span aria-hidden="true">Players</span>
         <Segmented label="Players" disabled={!!frozen} value={String(bots.length + 1)} options={counts.map(n => ({ value: String(n), label: n }))}
           onChange={value => setPlayers(Number(value))} />
       </div>}
+      {/* Games with friends are played in the default format. */}
+      {format === DEFAULT_FORMAT && host?.server && !gameOpen && !custom && <InviteFriends server={host.server} disabled={!!frozen}
+        precon={player && !("revision" in player) && player.commanders_playable !== false ? player.id : undefined} />}
       <Button className={styles.shuffle} icon={<Icon name="shuffle" />} disabled={!canShuffle} aria-label="Shuffle opponents"
         title={bots.every(b => b.locked) ? "Unlock an opponent to shuffle" : "Shuffle unlocked opponents"} onClick={() => shuffle(strength)}>
         <span>Shuffle<span className={styles.long}> opponents</span></span>
       </Button>
-      <Segmented label="Seat layout" className={styles.views} value={view} onChange={setView} options={[
-        { value: "gallery", label: <><Icon name="grid" /><span>Gallery</span></> },
-        { value: "list", label: <><Icon name="log" /><span>List</span></> },
-      ]} />
+      <SeatLayout value={view} onChange={setView} />
     </div>
     <div className={gallery ? styles.gallery : styles.list} role="group" aria-label="Game seats" data-players={lineup.length}>
       {lineup.map((deck, i) => {
@@ -144,7 +145,7 @@ export function Lobby({ playerKey, precons, decks, playable, blocked, records, h
         onCreated={() => setTitle(current => current === title ? "" : current)} server={host.server} onConflict={onConflict}
         onLaunching={on => { setFrozen(on ? { player, lineup } : null); onLaunching(on); }} />}
     </div>
-    {editing !== null && <Suspense fallback={null}><DeckPicker index={editing} decks={decks} precons={precons} blocked={blocked} records={records}
+    {editing !== null && <Suspense fallback={null}><DeckPicker format={format} index={editing} decks={decks} precons={precons} blocked={blocked} records={records}
       excluded={bots.filter(b => b.locked).map(b => b.key)} onImport={() => { setEditing(null); onImport(); }}
       current={editing ? bots[editing - 1]!.key : player ? keyOf(player) : ""} onClose={() => setEditing(null)}
       onPick={key => {

@@ -1,11 +1,14 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { createApp } from "../src/app.ts";
 import { openDb } from "../src/db.ts";
 import { applyChanges, undo } from "../src/deck/membership.ts";
+import { forkDeck } from "../src/deck/fork.ts";
 import { createDeck, getDeck, listDecks, setDeckCover } from "../src/deck/service.ts";
 import { listPublicDecks } from "../src/discover.ts";
 import { deckProblems, FORMATS, type CheckedCard } from "../src/formats.ts";
@@ -24,8 +27,8 @@ const table = read("format-decks.json") as {
   cards: Record<string, string>; unplayable: Omit<ScryfallCard, "layout">[];
   decks: { name: string; format: string; cards: Record<string, number>; commander: string | null; problems: [string, string | null][] }[];
 };
-function cardDb() {
-  const db = openDb(":memory:");
+function cardDb(path = ":memory:") {
+  const db = openDb(path);
   ingestCards(db, [...Object.values(table.cards).map(id => read(`cards/${id}.json`).source), ...table.unplayable.map(card => ({ layout: "normal", ...card }))]);
   return db;
 }
@@ -93,7 +96,9 @@ test("over MCP a deck is made in a format, its banned card named and a legal one
 });
 
 test("a deck without commanders goes by its chosen cover or its rarest legend, and Browse finds it by format and colours", () => {
-  const db = cardDb(), deck = createDeck(db, OWNER, "Dogs", { format: "pioneer" }), id = (name: string) => table.cards[name]!;
+  const dir = mkdtempSync(join(tmpdir(), "deck-builder-formats-")), path = join(dir, "decks.db");
+  let db = cardDb(path);
+  const deck = createDeck(db, OWNER, "Dogs", { format: "pioneer" }), id = (name: string) => table.cards[name]!;
   applyChanges(db, OWNER, deck, [["Lightning Bolt", 4], ["Isamaru, Hound of Konda", 1], ["Forest", 20]].map(([name, quantity]) =>
     ({ action: "add", oracle_id: id(name as string), quantity: quantity as number })), { kind: "edit" });
   const shown = () => listDecks(db, OWNER)[0]!.commander_art.map(art => art.name);
@@ -105,5 +110,13 @@ test("a deck without commanders goes by its chosen cover or its rarest legend, a
   setVisibility(db, OWNER, deck, "public");
   const found = (query: object) => listPublicDecks(db, null, query).decks.map(tile => [tile.name, tile.commander_art[0]?.name]);
   assert.deepEqual([found({ format: "pioneer", colors: "W" }), found({ format: "commander" })], [[["Dogs", "Isamaru, Hound of Konda"]], []]);
-  db.close();
+  // The chosen card left the deck, so a fork by someone else never learns of it.
+  db.prepare("INSERT INTO users(id, handle, display_name) VALUES (2, 'other', 'Other')").run();
+  const copy = forkDeck(db, { ...OWNER, user_id: 2 }, { slug: getDeck(db, OWNER, deck).deck.slug! }, "Copy");
+  assert.equal((db.prepare("SELECT cover_oracle_id FROM decks WHERE id = ?").get(copy) as { cover_oracle_id: string | null }).cover_oracle_id, null);
+  // Version 39 kept no colours for these decks.
+  db.exec("ALTER TABLE cards DROP COLUMN rarity; UPDATE decks SET color_identity = ''; UPDATE meta SET value = '39' WHERE key = 'schema_version'");
+  db.close(); db = openDb(path);
+  assert.deepEqual(found({ format: "pioneer", colors: "W" }), [["Dogs", "Isamaru, Hound of Konda"]]);
+  db.close(); rmSync(dir, { recursive: true });
 });

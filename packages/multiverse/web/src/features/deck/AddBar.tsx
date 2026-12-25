@@ -67,7 +67,7 @@ export function AddBar() {
   // scope invalidates the previous options at render time, so Enter cannot
   // pick a stale card.
   const { results, total, closest, error, loading, previous, answers, stalled, retry } = useCardSearch(query, {
-    deckId, filterIdentity: !everyColour, sort, limit, minLength: MIN_QUERY, debounceMs: DEBOUNCE_MS, scope: identityScope ?? "",
+    deckId, filterIdentity: !everyColour, sort, limit, minLength: MIN_QUERY, debounceMs: DEBOUNCE_MS, scope: `${state.deck.format}:${identityScope ?? ""}`,
   });
   // Each search starts at its first result; a longer list keeps the place.
   const [picked, setPicked] = useState({ answers, index: 0 });

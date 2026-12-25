@@ -1,5 +1,6 @@
 import { searchName } from "./card-names.ts";
-import { DEFAULT_FORMAT } from "./formats.ts";
+import { FRONT_TYPE } from "./deck/cover.ts";
+import { DEFAULT_FORMAT, FORMATS } from "./formats.ts";
 import type { Actor } from "./actor.ts";
 import { Database } from "./sqlite.ts";
 import { mkdirSync } from "node:fs";
@@ -1217,8 +1218,7 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
       if (version !== null && Number(version) < 37) keepSeenReplayCards(db);
       if (version !== null && Number(version) < 38) { seatModes(db); db.exec(TOGETHER); }
       if (version !== null && Number(version) < 39) addFormats(db);
-      // Step 40, from 39: each card's rarity, unknown until the next full card refresh.
-      if (version !== null && Number(version) < 40) db.exec(`ALTER TABLE cards ADD COLUMN ${CARD_RARITY}`);
+      if (version !== null && Number(version) < 40) addCovers(db);
       if (version !== String(SCHEMA_VERSION))
         db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
           .run(String(SCHEMA_VERSION));
@@ -1227,6 +1227,17 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
     db.exec("PRAGMA foreign_keys = ON");
   } catch (error) { db.close(); throw error; }
   return db;
+}
+
+// Step 40, from 39: each card's rarity, unknown until the next full card
+// refresh, and the colours of decks in formats without commanders, as
+// `recomputeIdentity` reads them.
+function addCovers(db: Database) {
+  db.exec(`ALTER TABLE cards ADD COLUMN ${CARD_RARITY}`);
+  const letter = (c: string) => `iif(EXISTS (SELECT 1 FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id WHERE dc.deck_id = decks.id AND dc.maybe = 0
+    AND ${FRONT_TYPE} NOT LIKE '%Land%' AND instr(c.color_identity, '${c}')), '${c}', '')`;
+  db.prepare(`UPDATE decks SET ci_mask = NULL, color_identity = ${[..."WUBRG"].map(letter).join(" || ")} WHERE format IN (SELECT value FROM json_each(?))`)
+    .run(JSON.stringify(FORMATS.filter((format) => !format.commanders).map((format) => format.id)));
 }
 
 // Step 39, from 38: a deck's and a game's format, a deck's cover, and each card's status in every

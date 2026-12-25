@@ -1,10 +1,9 @@
-import { formatOf, wrongSize } from "@mtg-ecosystem/deck-builder/formats";
+import { formatOf, wrongSize, type Format } from "@mtg-ecosystem/deck-builder/formats";
 import { useMemo, useState } from "react";
 import type { BlockedDeck, DeckSummary, PreconSummary } from "../../api/client.ts";
 import type { Query } from "../../api/useQuery.ts";
 import { useIsPhone } from "../../app/breakpoints.ts";
 import { useFolderFilter } from "../../app/Folders.tsx";
-import { usePlaySetup } from "../../app/PlaySetup.tsx";
 import { DECK_CATEGORY_OPTIONS } from "../../domain/deckCategory.ts";
 import { playedWhen, type DeckRecord } from "../../domain/gameHistory.ts";
 import { deckKey as keyOf, deckLine, randomDeck } from "../../domain/lineup.ts";
@@ -24,11 +23,11 @@ function whyBlocked({ reason, count }: Pick<BlockedDeck, "reason" | "count">, fo
   }
 }
 
-export function DeckPicker({ index, decks, current, precons, blocked, records, excluded, onClose, onPick, onImport }: {
-  index: number; decks: DeckSummary[]; current: string; precons: Query<{ precons: PreconSummary[] }>;
+export function DeckPicker({ format, index, decks, current, precons, blocked, records, excluded, onClose, onPick, onImport }: {
+  format: Format; index: number; decks: DeckSummary[]; current: string; precons: Query<{ precons: PreconSummary[] }>;
   /** Undefined while the playable list is unknown: then no deck is marked. */
   blocked: readonly BlockedDeck[] | undefined; records: readonly DeckRecord[];
-  excluded: string[]; onClose(): void; onPick(key: string): void; onImport(): void;
+  excluded: string[]; onClose(): void; onPick(key: string): void; onImport?(): void;
 }) {
   const phone = useIsPhone();
   const [source, setSource] = useState(current.startsWith("precon:") || !decks.length ? "precons" : "mine");
@@ -40,7 +39,6 @@ export function DeckPicker({ index, decks, current, precons, blocked, records, e
   const mine = source === "mine";
   const pool = precons.data?.precons;
   const played = useMemo(() => new Map(records.map(record => [record.deckId, record])), [records]);
-  const { format } = usePlaySetup();
   const reasons = useMemo(() => blocked && new Map(blocked.map(deck => [deck.deck_id, whyBlocked(deck, format.id)])), [blocked, format]);
   const recent = useMemo(() => [...decks].sort((a, b) => (played.get(b.id)?.last ?? 0) - (played.get(a.id)?.last ?? 0)), [decks, played]);
   const why = (deck: DeckSummary | PreconSummary) => "revision" in deck
@@ -55,9 +53,9 @@ export function DeckPicker({ index, decks, current, precons, blocked, records, e
   return <Dialog title={index ? `Choose Bot ${index}’s deck` : "Choose your deck"} width="gallery" placement={phone ? "sheet" : "center"} onClose={onClose}
     bodyClassName={styles.picker}>
     <div className={styles.bar}>
-      <Segmented label="Deck library" value={source} onChange={setSource} options={[
+      {onImport && <Segmented label="Deck library" value={source} onChange={setSource} options={[
         { value: "mine", label: `My decks ${decks.length}` }, { value: "precons", label: pool ? `Precons ${pool.length}` : "Precons" },
-      ]} />
+      ]} />}
       <div className={styles.search}>
         <Icon name="search" size={16} />
         <TextField data-autofocus type="search" aria-label="Search decks" placeholder={format.commanders ? mine && folder.control ? "Search decks, commanders or folders" : "Search by deck or commander" : mine && folder.control ? "Search decks or folders" : "Search by deck"}
@@ -76,7 +74,7 @@ export function DeckPicker({ index, decks, current, precons, blocked, records, e
       {!index && <>
         <Button icon={<Icon name="dice" />} title={random.length ? "Pick another deck from these results" : "No other playable decks match these filters"}
           disabled={!random.length} onClick={() => onPick(keyOf(randomDeck(random)!))}>Random deck</Button>
-        {mine && <Button icon={<Icon name="import" />} onClick={onImport}>Import deck</Button>}
+        {mine && onImport && <Button icon={<Icon name="import" />} onClick={onImport}>Import deck</Button>}
       </>}
     </div>
     <div className={styles.grid} key={JSON.stringify([source, query, colors, category, folder.value])}>

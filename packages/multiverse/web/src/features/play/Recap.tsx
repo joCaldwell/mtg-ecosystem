@@ -191,7 +191,7 @@ export function Recap({ gameId, onClose, onRename, finalBoard, replay, beforeLoa
   const { game, item, rounds } = data;
   const deck = decks.data?.find(d => d.id === item.deckId);
   const name = item.preconName ?? deck?.name;
-  const selection = "precon" in game.deck ? { precon: game.deck.precon } : deck && { deckId: deck.id };
+  const selection = "precon" in game.deck ? { precon: game.deck.precon, format: game.format } : deck && { deckId: deck.id };
   const title = item.title || name || seatDeck(item.seats[0]) || "Game recap";
   const winner = item.outcome?.kind === "win" ? item.outcome.winner : 0;
   const youWon = item.outcome?.kind === "win" && item.outcome.winner === 0;

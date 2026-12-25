@@ -29,8 +29,16 @@ test("product routes preserve canonical paths, public URLs, safeNext and exact p
     assert.deepEqual(parseRoute(url.pathname, url.search), route);
     assert.equal(isPublicRoute(route), false);
   }
+  const precon = { page: "play" as const, precon: 7, format: "pioneer" }, link = new URL(href(precon), "http://example.invalid");
+  assert.deepEqual(parseRoute(link.pathname, link.search), precon);
   for (const id of ["", "0", "-1", "1.5", "1e2", "NaN", "9007199254740992", "4oops"]) {
     assert.deepEqual(parseRoute("/play", `?deck=${id}`), { page: "missing" });
+  }
+  for (const [path, isPublic] of [["/play/abcDEF123456", true], ["/play/lobbies/" + "f".repeat(32), false]] as const) {
+    const route = parseRoute(path);
+    assert.equal(href(route), path);
+    assert.equal(isApplicationPath(path), true);
+    assert.equal(isPublicRoute(route), isPublic);
   }
   assert.deepEqual(parseRoute("/play/preview"), { page: "missing" });
   assert.equal(isApplicationPath("/play/preview"), false);
