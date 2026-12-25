@@ -190,6 +190,8 @@ export function createGameSupervisor(ctx: SupervisionContext) {
       // A self-hosted server's clock is its own, so its new wait starts when the site first sees it.
       record.waits = status.people.flatMap(({ seat, waiting_since }) => waiting_since === null ? [] :
         [record.waits.find(wait => wait.seat === seat && wait.host_since === waiting_since) ?? { seat, since: record.server ? now() : waiting_since, host_since: waiting_since }]);
+      const out = status.people.flatMap(({ seat, out }) => out ? [seat] : []);
+      if (out.length) record.out = out;
       const late = record.waits.find(wait => asked - Math.max(wait.since, record.resumed_at ?? 0, record.server && changed.get(record.server) || 0) >= thinkTime + (wait.seat ? BEHIND_MS : 0));
       if (late) return await timedOut(late.seat);
       record.state = "active"; record.pause = null;

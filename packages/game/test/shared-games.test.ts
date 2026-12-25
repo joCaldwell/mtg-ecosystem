@@ -1,29 +1,41 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DEFAULT_FORMAT } from "@mtg-ecosystem/deck-builder/formats";
-import { applicationPorts, GAME_ROUTES, type Actor } from "@mtg-ecosystem/deck-builder/application";
+import { applicationPorts, GAME_ROUTES, type Actor, type FrozenLobby } from "@mtg-ecosystem/deck-builder/application";
 import { createGameCoordinator } from "../server/games.ts";
 import { gameApplication } from "../server/index.ts";
 import type { GameIdentity, GameServerAdapters, HostGame, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
 import { exportAccount } from "../../deck-builder/src/accounts.ts";
 import { OWNER, agent } from "../../deck-builder/test/actors.ts";
+import { applyChanges } from "../../deck-builder/src/deck/membership.ts";
+import { createDeck } from "../../deck-builder/src/deck/service.ts";
 import { testDb } from "../../deck-builder/test/helpers.ts";
+import { lobbyDeck } from "../server/playable.ts";
 import { standInLobby } from "./lobby-port.ts";
 
 const identity: GameIdentity = { catalog_sha256: "b".repeat(64), profile: "fixture", engine_build_id: "fixture-engine", server_build_id: "fixture-server" };
 const SERVER = "5".repeat(32), LOBBY = "1".repeat(32), REQUEST = "shared_request_0001";
 const bearer = (seat: number) => String(seat).repeat(64);
-/** A host with their own server, a guest, and a lobby of the two. */
-function fixture() {
+/** A host with their own server, a guest, and a lobby of the two and as many bots. */
+function fixture(bots = 0) {
   const db = testDb();
   const person = (handle: string): Actor => ({ user_id: Number(db.prepare("INSERT INTO users(handle, display_name) VALUES (?, ?)").run(handle, `${handle} signs in`).lastInsertRowid), via: "ui", label: "ui" });
   const guest = person("maya"), stranger = person("sam");
   db.prepare("INSERT INTO game_servers(id,user_id,name,key_hash,platform,version) VALUES(?,?,'Desktop','k','linux','1')").run(SERVER, OWNER.user_id);
   const { ports, lobby, set: change } = standInLobby(applicationPorts(db), { id: LOBBY, server_id: SERVER, revision: 4, state: "open", ended: 0,
-    seats: [{ seat: 0, user_id: OWNER.user_id, handle: "josh", deck: { precon: 98 } }, { seat: 1, user_id: guest.user_id, handle: "maya", deck: { precon: 98 } }] });
+    seats: [{ seat: 0, user_id: OWNER.user_id, handle: "josh", deck: { precon: 98 } }, { seat: 1, user_id: guest.user_id, handle: "maya", deck: { precon: 98 } },
+      ...Array.from({ length: bots }, (_, n) => ({ seat: n + 2, bot: true as const, deck: { precon: 98 } }))] });
+  // The game plays everything but Counterspell and Sol Ring.
+  const list = { sha256: "", body: Buffer.alloc(0), ids: new Set(["id-atraxa", "id-forest", "id-rampant"]) };
+  const deckOf = (who: Actor, card: string) => {
+    const id = createDeck(db, who, `${who === guest ? "Maya" : "Josh"} secret brew`, { category: "paper" });
+    applyChanges(db, who, id, [{ action: "add", oracle_id: "id-atraxa", role: "commander" }, { action: "add", oracle_id: card }, { action: "add", oracle_id: "id-forest", quantity: 98 }], { kind: "edit" });
+    return { deck_id: id, revision: (db.prepare("SELECT revision FROM decks WHERE id=?").get(id) as { revision: number }).revision };
+  };
+  const sit = (seat: FrozenLobby["seats"][number]) => { change({ seats: lobby().seats.map(old => old.seat === seat.seat ? seat : old) }); };
   const ensured: HostGame[] = [], stops: string[] = [];
   let clock = 1_000_000, online = true, wait: ((signal: AbortSignal) => Promise<void>) | undefined;
-  let status: NativeGameStatus = { identity, consumers: [], people: [0, 1].map(seat => ({ seat, waiting_since: null, clock_expired: false })), rule_fault: false, limit_stop: null, outcome: null, catalog_sha256: "c".repeat(64) };
+  let status: NativeGameStatus = { identity, consumers: Array(bots).fill("running"), people: [0, 1].map(seat => ({ seat, waiting_since: null, clock_expired: false, out: false })), rule_fault: false, limit_stop: null, outcome: null, catalog_sha256: "c".repeat(64) };
   const adapter: NativeGameAdapter = {
     identity, lifecycle_qualified: true,
     async admit(_format, decks) { return { state: "supported", identity, decks: decks.map(d => d.cards) }; },
@@ -43,10 +55,10 @@ function fixture() {
     adapter: () => online ? adapter : undefined, browser_session_qualified: () => online, restart: () => false, onServerChange() {},
     status: () => ({ status: online ? "online" : "offline", engine_build_id: null, needed_version: null }),
   };
-  const open = () => createGameCoordinator(ports, { servers, native: adapter, browser_session_qualified: true, operation_timeout_ms: 200, now: () => clock });
+  const open = () => createGameCoordinator(ports, { servers, native: adapter, browser_session_qualified: true, operation_timeout_ms: 200, now: () => clock, lobbyDeck: (user, choice) => lobbyDeck(ports, list, user, choice) });
   const start = (games = coordinator, request_id = REQUEST) => games.startShared(OWNER, { lobby_id: LOBBY, revision: lobby().revision, request_id });
   const coordinator = open();
-  return { db, guest, stranger, lobby, change, ensured, stops, adapter, servers, ports, coordinator, open, start,
+  return { db, guest, stranger, deckOf, sit, list, lobby, change, ensured, stops, adapter, servers, ports, coordinator, open, start,
     playing: async () => { const started = await start(); assert.ok("game" in started); return started.game; },
     set: (next: Partial<NativeGameStatus>) => { status = { ...status, ...next }; }, away: (gone: boolean) => { online = !gone; },
     hold: (work: typeof wait) => { wait = work; }, advance: (ms: number) => { clock += ms; },
@@ -97,6 +109,80 @@ test("a lobby starts one game: a refused start gives it back, a retry and a cras
     assert.doesNotMatch(JSON.stringify(exportAccount(f.db, f.guest)), /josh|oracle_id":"[^"]+","role":"commander/);
     assert.doesNotMatch(JSON.stringify(exportAccount(f.db, OWNER).tables), /maya/);
     await again.close();
+  } finally { await f.close(); }
+});
+
+test("two people and two bots play: an own deck goes as agreed, or the start says whose changed, and nobody else learns of it", async () => {
+  const f = fixture(2);
+  try {
+    const chosen = f.deckOf(f.guest, "id-counterspell"), told = lobbyDeck(f.ports, f.list, f.guest.user_id, chosen)!;
+    assert.equal(lobbyDeck(f.ports, f.list, OWNER.user_id, chosen), undefined);
+    assert.doesNotMatch(JSON.stringify([told.shown, told.works]), /secret|Counterspell|id-/);
+    assert.ok(told.check.state === "lands");
+    const { replacements } = told.check, maya = { seat: 1, user_id: f.guest.user_id, handle: "maya", deck: chosen };
+    assert.deepEqual(replacements, [{ oracle_id: "id-counterspell", name: "Counterspell", quantity: 1, land: "Plains" }]);
+    // Not agreed to, not theirs, or edited since: refused before the host's server hears of any deck.
+    const admit = f.adapter.admit; let asked = 0;
+    f.adapter.admit = async (...call) => { asked++; return admit(...call); };
+    f.sit(maya);
+    assert.deepEqual(await f.start(), { problem: { kind: "changed", seat: 1 } });
+    f.sit({ seat: 0, user_id: OWNER.user_id, handle: "josh", deck: chosen });
+    assert.deepEqual(await f.start(), { problem: { kind: "changed", seat: 0 } });
+    f.sit({ seat: 0, user_id: OWNER.user_id, handle: "josh", deck: { precon: 98 } }); f.sit({ ...maya, replacements });
+    const edit = (action: "add" | "cut") => applyChanges(f.db, f.guest, chosen.deck_id, [{ action, oracle_id: "id-rampant" }], { kind: "edit" });
+    edit("add");
+    assert.deepEqual(await f.start(), { problem: { kind: "changed", seat: 1 } });
+    assert.equal(asked, 0);
+    edit("cut");
+    const { revision } = f.db.prepare("SELECT revision FROM decks WHERE id=?").get(chosen.deck_id) as { revision: number };
+    f.sit({ ...maya, deck: { ...chosen, revision }, replacements });
+    // The host refuses a card the site thought playable: its owner alone is told which.
+    f.adapter.admit = async () => ({ state: "unsupported", format: DEFAULT_FORMAT.id, code: "deck", seat: 1, unplayable: [{ oracle_id: "id-forest", name: "Forest", reasons: [] }] });
+    assert.deepEqual(await f.start(), { problem: { kind: "deck", seat: 1 } });
+    assert.deepEqual(f.lobby().refused?.cards, [{ oracle_id: "id-forest", name: "Forest" }]);
+    // A bot plays one of the host's decks, never a guest's.
+    f.sit({ seat: 3, bot: true, deck: { ...chosen, revision } });
+    assert.deepEqual(await f.start(), { problem: { kind: "changed", seat: 3 } });
+    f.sit({ seat: 3, bot: true, deck: f.deckOf(OWNER, "id-solring") });
+    const fills: unknown[] = [];
+    f.adapter.admit = async (...call) => { 
+      fills.push(call[1].map(deck => deck.fill));
+      return { state: "supported", identity, decks: call[1].map(deck => deck.fill ? deck.cards.map(card => card.oracle_id === "id-solring" ? { ...card, oracle_id: "id-llanowar" } : card) : deck.cards) };
+    };
+    const { id } = await f.playing(), sent = f.ensured.at(-1)!;
+    assert.deepEqual(fills, [[true, false, true, true]]);
+    assert.deepEqual(sent.modes, ["person", "person", "bot", "bot"]);
+    assert.deepEqual(sent.decks![1]!.cards.map(card => [card.oracle_id, card.quantity]).sort(), [["bc71ebf6-2056-41f7-be35-b2e5c34afa99", 1], ["id-atraxa", 1], ["id-forest", 98]]);
+    assert.equal(sent.decks![3]!.cards.some(card => card.oracle_id === "id-solring"), false);
+    const theirs = await f.coordinator.savedView(OWNER, id), own = await f.coordinator.savedView(f.guest, id);
+    assert.deepEqual(own.deck, { deck_id: chosen.deck_id, revision });
+    assert.doesNotMatch(JSON.stringify(own), /Josh secret|Sol Ring|id-solring/);
+    assert.doesNotMatch(JSON.stringify(exportAccount(f.db, OWNER)), /Maya secret|Counterspell|id-counterspell/);
+    assert.deepEqual([theirs.lobby_id, theirs.seats.map(seat => seat.handle)], [LOBBY, ["josh", "maya", null, null]]);
+    assert.doesNotMatch(JSON.stringify([theirs, sent]), /secret|Counterspell|"deck_id"|"user_id"/);
+  } finally { await f.close(); }
+});
+
+test("whoever is out of a game of three stays its spectator while it runs, and may play elsewhere", async () => {
+  const f = fixture(4);
+  try {
+    f.sit({ seat: 2, user_id: f.stranger.user_id, handle: "sam", deck: { precon: 98 } });
+    const games = f.coordinator, people = (out: number) => [0, 1, 2].map(seat => ({ seat, waiting_since: seat === 2 ? 3 : null, clock_expired: false, out: seat === out }));
+    f.set({ people: people(-1), consumers: Array(3).fill("running") });
+    const { id } = await f.playing();
+    f.advance(5_000);
+    assert.equal((await games.savedView(OWNER, id)).seats[2]!.waited_ms, 5_000);
+    await assert.rejects(games.launch(f.guest, DEFAULT_FORMAT, [{ precon: 98 }, { precon: 98 }], "solo_request_00001"), { status: 409 });
+    f.set({ people: people(1) }); await games.tick();
+    const { state, seats } = await games.savedView(OWNER, id);
+    assert.deepEqual([state, seats.map(seat => seat.outcome)], ["active", [null, "lost", null, null, null, null]]);
+    assert.equal(JSON.parse((await games.nativeProxy(f.guest, id, poll(id, 1))).body).seat, 1);
+    // Their leaving is no reason to end it for the others.
+    f.away(true); await games.tick();
+    await assert.rejects(games.leaveGame(f.guest, id), { status: 409 });
+    f.away(false); await games.tick();
+    const solo = await games.launch(f.guest, DEFAULT_FORMAT, [{ precon: 98 }, { precon: 98 }], "solo_request_00001").catch(error => error.message);
+    assert.doesNotMatch(JSON.stringify(solo), /already|open game/);
   } finally { await f.close(); }
 });
 
@@ -202,7 +288,7 @@ test("either person's clock ends the game with their seat, and a guest leaves on
     try {
       const { id } = await f.playing(), games = f.coordinator;
       await assert.rejects(games.leaveGame(f.guest, id), { status: 409 });
-      f.set({ people: [0, 1].map(seat => ({ seat, waiting_since: null, clock_expired: seat === late })) });
+      f.set({ people: [0, 1].map(seat => ({ seat, waiting_since: null, clock_expired: seat === late, out: false })) });
       await games.tick();
       const { state, pause, pause_seat } = await games.get(f.guest, id);
       assert.deepEqual([state, pause, pause_seat], ["interrupted", "human_timeout", late]);

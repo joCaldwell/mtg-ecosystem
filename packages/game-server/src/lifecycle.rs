@@ -101,6 +101,8 @@ struct PersonStatus {
     decision_token: Option<String>,
     /// The seat's native clock ran out; the game cannot resume.
     clock_expired: bool,
+    /// They have left the game, which the others may play on.
+    out: bool,
 }
 #[derive(Serialize)]
 struct Status<'a> {
@@ -822,7 +824,8 @@ pub async fn run(root: &Path) -> Result<(), String> {
                 }
                 let pause = if paused { broker.host_pause(seat).await.map_err(|e| format!("native head_pause({seat}) failed: {e:?}"))? } else { Default::default() };
                 rule_fault |= pause.rule_fault;
-                persons.push(PersonStatus { seat, waiting_since: wait.since, decision_token: wait.token.clone(), clock_expired: pause.clock_expired });
+                let out = matches!(&resume.state, ResumeState::Available { observation } if observation.view.players.iter().any(|p| p.player.0 == seat && p.status == mtg_core::PlayerStatus::Left));
+                persons.push(PersonStatus { seat, waiting_since: wait.since, decision_token: wait.token.clone(), clock_expired: pause.clock_expired, out });
             }
             if turned { project(&root.join("wait.json"), &waiting, &mut wait_written)?; }
             project(&root.join("status.json"), &Status { version: 1, people: persons, stalled: paused && !rule_fault && limit_stop.is_none(), rule_fault, limit_stop, outcome: &table.outcome }, &mut status_written)?;

@@ -1,3 +1,4 @@
+import type { Company } from '../features/live/company.ts';
 import { seatName } from '../presentation/seat-names.ts';
 import { nothingToChoose } from '../features/live/live-table-model.ts';
 import { Recording } from '../presentation/replay.ts';
@@ -60,7 +61,7 @@ const leave = (back: LiveBack | undefined) => back && { label: back.label, href:
 
 /** Shared standalone/product composition. Host owns routing; one session owns
  * all authorization, reads, discovery, journal and command effects. */
-export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, stopped, closed = false, away, images = textOnlyImages, tokenPrintings, requestFetch, account, back: way, startHand, savedRecording, initialReplay }: {
+export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, stopped, closed = false, company, images = textOnlyImages, tokenPrintings, requestFetch, account, back: way, startHand, savedRecording, initialReplay }: {
   readonly session: ReadSession<File>; readonly snapshot: ReadSnapshot;
   readonly headingLevel?: 1 | 2; readonly emptyActions?: ReactNode; readonly diagnostics?: boolean;
   /** The host's word for a game that is not live ("Paused", "Seat 4 wins"):
@@ -68,8 +69,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   readonly stopped?: string | undefined;
   /** The host ended the game for good: a question left open is not asked. */
   readonly closed?: boolean;
-  /** Players whose browser is not at the table. */
-  readonly away?: readonly number[] | undefined;
+  /** The other people of a shared game. */
+  readonly company?: Company | undefined;
   /** Where card images come from: the product's own origin, or text only. */
   readonly images?: CardImages;
   /** Same-origin token printings route; without it tokens stay bare. */
@@ -400,7 +401,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const display = {
     stops, onStopsChange: (next) => { setStops(next); saveStops(account, next); },
     // Between people it always asks, as their host does: not asking would tell.
-    manaWarning: manaWarning || away !== undefined, onManaWarningChange: away ? undefined : (on: boolean) => { setManaWarning(on); saveManaWarning(account, on); },
+    manaWarning: manaWarning || company !== undefined, onManaWarningChange: company ? undefined : (on: boolean) => { setManaWarning(on); saveManaWarning(account, on); },
     moveSound, onMoveSoundChange: (on: boolean) => { setMoveSound(on); saveMoveSound(account, on); },
     effectsAuto, onEffectsAutoChange: (on: boolean) => { setEffectsAuto(on); saveEffectsPanel(account, on); },
     effectMarks, onEffectMarksChange: (on: boolean) => { setEffectMarks(on); saveEffectMarks(account, on); },
@@ -447,7 +448,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         held={kept.current?.passes ?? null} onHeldChange={holdPasses}
         rules={rules.rules} onRulesChange={(next) => { setRules({ game, rules: next }); saveRules(account, game, next, ended); }}
         {...display} log={logPanel}
-        checkDraft={session.checkDraft} findNames={findNames} advise={interactive && !limit ? session.paymentAdvice : undefined} pilot={interactive ? pilot : undefined} back={back} over={frame ? null : over} away={away} ended={!frame && ended} winner={frame ? undefined : winner}
+        checkDraft={session.checkDraft} findNames={findNames} advise={interactive && !limit ? session.paymentAdvice : undefined} pilot={interactive ? pilot : undefined} back={back} over={frame ? null : over} company={company} cursor={snapshot.read?.next} ended={!frame && ended} winner={frame ? undefined : winner}
         beats={beats} departed={departed} casts={casts} onCastsSeen={clearCasts}
         // The session, not the shown snapshot: a kept final table has no running seat to release.
         menu={[

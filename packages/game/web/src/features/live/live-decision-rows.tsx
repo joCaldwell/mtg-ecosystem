@@ -96,6 +96,9 @@ export type RowOption = RowAction | RowGroup;
  * `busy` while an answer is on its way. */
 export interface Row {
   readonly name: string;
+  /** Asks the viewer nothing: opening hands others still choose, or what players before them answered. */
+  readonly setup?: boolean;
+  readonly passive?: boolean;
   readonly progress?: ReactNode;
   readonly prompt?: string | null;
   readonly about?: string | null | undefined;
@@ -250,6 +253,9 @@ export function useDecisionRow({
   /** CR 103.6, one card per answer until the player finishes. */
   function openingActionRow(choice: TablePick): Row | null {
     if (!words || !explanation?.empty) return null;
+    // Between people everyone confirms once, so nobody learns who holds such a card.
+    if (!choice.options.length) return { ...words, prompt: 'Ready to start?', busy: !current, primary: 'none', options: [],
+      commits: [{ id: 'none', label: 'Ready', disabled: !current, onSelect: () => send(emptyTableDraft(asked!)) }] };
     return { ...words, busy: !current, primary: null,
       options: choice.options.map((option): RowAction => ({ id: String(option.index), label: `${option.verb} ${option.label}`,
         media: thumb(option.object, option.oracle), disabled: !current, onSelect: () => take([option]) })),
@@ -263,7 +269,7 @@ export function useDecisionRow({
     const choosing = setup.players.filter((p) => p.player !== view.viewer && !p.kept).map((p) => seatName(p.player));
     const kept = mine?.kept ? `You kept ${ordered.hand.cards.length}` : null;
     const wait = choosing.length ? `Waiting for ${listNames(choosing)}` : 'Starting the game';
-    return { name: 'Opening hands', prompt: [kept, wait].filter(Boolean).join(', '), aside: mine && !mine.kept ? mine.mulligans_taken : 0, options: [], commits: [], busy: false };
+    return { setup: true, name: 'Opening hands', prompt: [kept, wait].filter(Boolean).join(', '), aside: mine && !mine.kept ? mine.mulligans_taken : 0, options: [], commits: [], busy: false };
   }
   /** Declaring attackers or blockers: click a creature, then what it attacks or blocks. */
   function pairRow(): Row | null {
@@ -627,7 +633,7 @@ export function useDecisionRow({
   const asking = shownRow && more ? { ...shownRow, progress: shownRow.progress ? <>{shownRow.progress} · {more}</> : more } : shownRow;
   const row: Row | null = asking ? answers && (!asking.progress || asked?.shape.shape === 'number') && !stage.browsed
     ? { ...asking, progress: asking.progress ? <>{answers} · {asking.progress}</> : answers } : asking
-    : answers && !request && over === null ? { name: sourceName(autopilot.topCard?.face.name) ?? 'Choosing', progress: answers, prompt: waitingTitle(view, chipNames), options: [], commits: [], busy: false } : null;
+    : answers && !request && over === null ? { name: sourceName(autopilot.topCard?.face.name) ?? 'Choosing', progress: answers, prompt: waitingTitle(view, chipNames), passive: true, options: [], commits: [], busy: false } : null;
 
   return { row, refusal, stepNote };
 }
