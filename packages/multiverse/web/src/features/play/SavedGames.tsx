@@ -7,7 +7,7 @@ import { gameBrowserHost } from "../../app/game-host.ts";
 import { gameDate, gameResult, seatDeck, shortCommanders, type DeckRecord } from "../../domain/gameHistory.ts";
 import { DeckThumbnail } from "../../mtg/index.ts";
 import { Button, ConfirmDialog, ErrorLine, ErrorPanel, Icon, IconButton, Loading, Select, TextField } from "../../ui/index.ts";
-import { Recap, RenameGame } from "./Recap.tsx";
+import { RenameGame } from "./Recap.tsx";
 import { WinLoss } from "./WinLoss.tsx";
 import styles from "./SavedGames.module.css";
 
@@ -15,10 +15,11 @@ const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle
 const results = ["All results", "Won", "Lost", "Draw", "Ended"].map(label => ({ value: label, label }));
 const PAGE = 10, CHIPS = 5;
 
-export function SavedGames({ query, history, records }: {
+export function SavedGames({ query, history, records, onRecap }: {
   query: ReturnType<typeof gameBrowserHost.useSavedGames>; history: Query<{ games: GameHistoryItem[] }>;
   /** Each played deck's record, the last played first. */
   records: readonly DeckRecord[];
+  onRecap(id: string): void;
 }) {
   const { decks } = useFolders();
   const [term, setTerm] = useState("");
@@ -26,7 +27,7 @@ export function SavedGames({ query, history, records }: {
   const [picked, setPicked] = useState<number | null>(null);
   const [allDecks, setAllDecks] = useState(false);
   const [count, setCount] = useState(PAGE);
-  const [open, setOpen] = useState<{ game: GameHistoryItem; action: "rename" | "recap" | "remove" } | null>(null);
+  const [open, setOpen] = useState<{ game: GameHistoryItem; action: "rename" | "remove" } | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState(false);
   const close = () => { setOpen(null); setFailure(false); };
@@ -75,7 +76,7 @@ export function SavedGames({ query, history, records }: {
       const meta = [formatOf(game.format).name, ...details, !game.seats.length && "From a playtest"].filter(Boolean).join(", ");
       const result = gameResult(game), winner = game.outcome?.kind === "win" ? game.outcome.winner : null;
       return <div className={styles.row} key={game.id}>
-        <button className={styles.open} onClick={() => setOpen({ game, action: "recap" })}>
+        <button className={styles.open} onClick={() => onRecap(game.id)}>
           <strong className={styles.result} data-won={result === "Won" || undefined}>{result}{game.match?.wins.some(Boolean) && <small>{game.match.wins.join("–")}</small>}</strong>
           <span className={styles.copy}><strong title={title}>{title}</strong><small title={meta}>{meta}</small></span>
           <span className={styles.seats}>{game.seats.slice(1).map((seat, i) => {
@@ -96,7 +97,6 @@ export function SavedGames({ query, history, records }: {
     {matches.length > PAGE && <div className={styles.more}><Button variant="ghost" onClick={() => setCount(count < matches.length ? count + PAGE : PAGE)}>
       {count < matches.length ? `Show ${Math.min(PAGE, matches.length - count)} more` : "Show fewer games"}<Icon name="chevronDown" className={count >= matches.length ? styles.up : undefined} />
     </Button></div>}
-    {open?.action === "recap" && <Recap gameId={open.game.id} onClose={close} onRename={history.reload} />}
     {open?.action === "rename" && <RenameGame item={open.game} onClose={close} onSave={history.reload} />}
     {open?.action === "remove" && <ConfirmDialog title={open.game.match ? "Remove this match?" : "Remove this game?"} tone="danger" confirmLabel={open.game.match ? "Remove match" : "Remove game"} busy={busy}
       onClose={close} onConfirm={() => void remove(open.game.id)}>

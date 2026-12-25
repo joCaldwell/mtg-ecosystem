@@ -6,7 +6,7 @@ import { useQuery } from "../api/useQuery.ts";
 import { PHONE_QUERY } from "./breakpoints.ts";
 import { href, navigate } from "./routes.ts";
 import { cancelDeckImagePrefetch, pauseDeckImagePrefetch, prefetchDeckImages } from "./deck-image-cache.ts";
-import { Button, ButtonLink, ConfirmDialog, ErrorLine, ErrorPanel, Loading, Toolbar, useToast } from "../ui/index.ts";
+import { Button, ConfirmDialog, ErrorLine, ErrorPanel, Loading, Toolbar, useToast } from "../ui/index.ts";
 
 export type { ReplayLink };
 
@@ -180,6 +180,10 @@ function useErrorToast(durationMs?: number) {
     toast(message, { tone: "error", ...(action ? { action } : {}), ...(durationMs === undefined ? {} : { duration: durationMs }) });
   }, [toast, durationMs]);
 }
+function useNoticeToast() {
+  const { toast } = useToast();
+  return useCallback((message: ReactNode) => { toast(message); }, [toast]);
+}
 
 export function navigateReplay(gameId: string, round?: number): void {
   cancelDeckImagePrefetch();
@@ -206,7 +210,6 @@ export const gameBrowserHost: GameBrowserHost = {
   warmDeck: prefetchDeckImages,
   // Signed-in token art by creator (deck-builder `deck/tokens.ts`).
   tokenPrintings: "/api/token-printings",
-  gameHref: gameId => href({ page: "live-game", gameId }),
   beginLaunch,
   navigateGame: (gameId: string, opening?: GameOpening, game?: GameView, hand?: readonly string[]) => {
     cancelDeckImagePrefetch();
@@ -231,14 +234,15 @@ export const gameBrowserHost: GameBrowserHost = {
   takeLaunch,
   backToPlay(lobby) {
     const route = { page: "play" as const, lobby };
-    return { href: href(route) + (lobby ? "#back" : ""), go: () => navigate(route, lobby ? { hash: "back" } : {}) };
+    return { href: href(route) + (lobby ? "#back" : ""), go: (opts?: { replace?: boolean }) => navigate(route, { ...(lobby ? { hash: "back" } : {}), ...opts }) };
   },
+  navigateRecap: (gameId, opts) => navigate({ page: "play", recap: gameId, ...(opts?.noReplay ? { noReplay: true } : {}) }, opts?.replace ? { replace: true } : {}),
   navigatePlaytest: deckId => navigate({ page: "playtest", deckId }),
-  navigateReplay: (gameId, cursor) => navigate({ page: "live-game", gameId, replay: cursor }),
+  navigateReplay: (gameId, cursor, opts) => navigate({ page: "live-game", gameId, replay: cursor }, opts),
   keepBoard: { notNow: async (gameId, fault) => (await keepBoardModule()).notNow(gameId, fault), kept: async (gameId, deckId) => (await keepBoardModule()).kept(gameId, deckId), Dialog: lazy(keepBoardModule) },
   useSavedGames: () => {
     const version = useSyncExternalStore(subscribeSavedGames, () => savedGamesVersion, () => 0);
     return useQuery(() => api.listGames(), [version]);
   },
-  ui: { Button, ButtonLink, ErrorLine, ErrorPanel, useErrorToast, Loading, Toolbar, ConfirmDialog },
+  ui: { Button, ErrorLine, ErrorPanel, useErrorToast, useNoticeToast, Loading, Toolbar, ConfirmDialog },
 };

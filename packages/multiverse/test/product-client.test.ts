@@ -70,6 +70,13 @@ test("product routes preserve canonical paths, public URLs, safeNext and exact p
   assert.deepEqual(parseRoute(href(route)), route);
   assert.equal(isPublicRoute(route), false);
   assert.equal(isApplicationPath(href(route)), true);
+  for (const recapRoute of [{ page: "play" as const, recap: gameId }, { page: "play" as const, recap: gameId, noReplay: true }]) {
+    const u = new URL(href(recapRoute), "http://example.invalid");
+    assert.deepEqual(parseRoute(u.pathname, u.search), recapRoute);
+    assert.equal(isApplicationPath(u.pathname), true);
+  }
+  assert.deepEqual(parseRoute("/play", "?recap=bad"), { page: "missing" });
+  assert.deepEqual(parseRoute("/play", "?replay=missing"), { page: "missing" });
   assert.notEqual(routeIdentity(route), routeIdentity({ ...route, gameId: "b".repeat(32) }));
   for (const invalid of ["", "a".repeat(31), "a".repeat(33), "A".repeat(32), "../outside", `${gameId}/native`, `%61${"a".repeat(31)}`]) {
     assert.deepEqual(parseRoute(`/play/games/${invalid}`), { page: "missing" });

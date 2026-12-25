@@ -8,7 +8,7 @@ import { href, navigate } from "../../app/routes.ts";
 import { gameResult, seatDeck } from "../../domain/gameHistory.ts";
 import { DeckArt, DeckThumbnail } from "../../mtg/index.ts";
 import { Button, ButtonLink, Dialog, ErrorLine, ErrorPanel, Icon, IconButton, Loading, Segmented, TextArea, TextField, Toolbar, useToast } from "../../ui/index.ts";
-import { admissionMessage, matchScore, opened } from "./GameLaunch.tsx";
+import { admissionMessage, matchScore, opened, REPORT_NOTE_MAX, ReportForm, useReport } from "./GameLaunch.tsx";
 import { RecapGraph, seatName, stats } from "./RecapGraph.tsx";
 import styles from "./Recap.module.css";
 
@@ -181,11 +181,12 @@ export function Recap({ gameId: opened, ...props }: Parameters<typeof OneRecap>[
   return <OneRecap {...rest} gameId={gameId} atTable={finalBoard !== undefined} onGame={setGameId} {...(gameId === opened ? { finalBoard, replay, beforeLoad } : {})} />;
 }
 
-function OneRecap({ gameId, onClose, onRename, finalBoard, replay, beforeLoad, atTable, onGame }: {
+function OneRecap({ gameId, onClose, onRename, finalBoard, replay, noReplay, beforeLoad, atTable, onGame }: {
   atTable?: boolean; onGame?(id: string): void;
-  gameId: string; onClose(): void; onRename?(): void; finalBoard?: GameHistoryItem["outcome"]; replay?: ReplayLink; beforeLoad?: () => Promise<void>;
+  gameId: string; onClose(): void; onRename?(): void; finalBoard?: GameHistoryItem["outcome"]; replay?: ReplayLink; noReplay?: boolean; beforeLoad?: () => Promise<void>;
 }) {
   const recap = useQuery(async () => { await beforeLoad?.(); return api.recap(gameId); }, [gameId], { resources: [] });
+  const report = useReport(gameId, REPORT_NOTE_MAX, api.reportGame);
   const { decks } = useFolders();
   const { resetLineup } = usePlaySetup();
   const [editing, setEditing] = useState(false);
@@ -228,7 +229,7 @@ function OneRecap({ gameId, onClose, onRename, finalBoard, replay, beforeLoad, a
     ? replayLink.saved
       ? (coverage ? `Recorded ${coverage}.` : "")
       : `${coverage ? `Recorded ${coverage}. ` : ""}Replay expires when you leave or reload the table.`
-    : "";
+    : noReplay ? "A replay isn’t available for this game." : "";
   function watch(round?: number) {
     onClose();
     replayLink?.watch(round);
@@ -274,7 +275,9 @@ function OneRecap({ gameId, onClose, onRename, finalBoard, replay, beforeLoad, a
       {rounds.length > 1 && <RecapGraph rounds={rounds} seats={item.seats} replay={busy || !replayLink ? undefined : { ...replayLink, watch }} />}
       <Players data={data} />
       <DeckAfterGame data={data} name={name} />
-      {!atTable && <small><a className={styles.details} href={gameBrowserHost.gameHref(gameId)}>Game details and reporting</a></small>}
+      {game.reportable && <div className={styles.report}>
+        {report.form ? <ReportForm report={report} /> : <Button variant="ghost" onClick={report.open}>Report a problem</Button>}
+      </div>}
     </div>
     {editing && <RenameGame item={item} onClose={() => setEditing(false)} onSave={() => { recap.reload(); onRename?.(); }} />}
   </Dialog>;
