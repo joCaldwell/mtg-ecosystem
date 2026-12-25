@@ -4,6 +4,18 @@ export type MatchDeck = DeckSummary | PreconSummary;
 export type BotSeat = { key: string; locked: boolean };
 export type Strength = "relaxed" | "balanced" | "challenging";
 export const deckKey = (deck: MatchDeck) => ("revision" in deck ? "deck:" : "precon:") + deck.id;
+export const DECK_KEY = /^(deck|precon):[1-9]\d*$/;
+/** How many can play one game, you included. */
+export const PLAYER_COUNTS = [2, 3, 4, 5, 6];
+/** The bots' seats at a table of `players`: those of `kept` first, then open ones. */
+export const botSeats = (players: number, kept: readonly (BotSeat | undefined)[] = []): BotSeat[] =>
+  Array.from({ length: players - 1 }, (_, i) => kept[i] ?? { key: "", locked: false });
+/** The bots this browser saved; their number is the table's. Four players until one is chosen. */
+export function savedBots(saved: unknown): BotSeat[] {
+  if (!Array.isArray(saved) || !PLAYER_COUNTS.includes(saved.length + 1)) return botSeats(4);
+  return botSeats(saved.length + 1, saved.map(bot => typeof bot?.key === "string" && (bot.key === "self" || DECK_KEY.test(bot.key))
+    ? { key: bot.key, locked: bot.locked === true } : undefined));
+}
 export const commanderNames = (deck: MatchDeck) => deck.commanders.join(" + ") || "No commander";
 
 export function randomDeck<T>(choices: readonly T[]) {

@@ -237,7 +237,7 @@ export function Recap({ gameId, onClose, onRename, finalBoard, replay, beforeLoa
           {selection && same && <Button variant={replayLink ? "ghost" : "primary"} disabled={busy || !!pending} onClick={() => void rematch()}><Icon name="retry" />{busy ? "Starting…" : "Rematch"}</Button>}
           {selection && <Button variant="ghost" disabled={busy} onClick={() => {
             onClose();
-            resetLineup();
+            resetLineup(lineup.length || undefined);
             navigate({ page: "play", ...selection, server: game.server });
           }}>{same ? "New opponents" : "Set up new game"}</Button>}
         </Toolbar>}

@@ -6,10 +6,11 @@ import { creditedArt } from "../../domain/art.ts";
 import { ColorIdentity, DeckThumbnail } from "../../mtg/index.ts";
 import { Button, Chevron, Icon, IconButton, Segmented, TextField, useLocalStorage } from "../../ui/index.ts";
 import type { DeckRecord } from "../../domain/gameHistory.ts";
-import { commanderNames, dealBots, deckKey as keyOf, type MatchDeck as Deck, type Strength } from "../../domain/lineup.ts";
+import { botSeats, commanderNames, dealBots, deckKey as keyOf, PLAYER_COUNTS, type MatchDeck as Deck, type Strength } from "../../domain/lineup.ts";
 import { GameLaunch } from "./GameLaunch.tsx";
 import styles from "./PlayPage.module.css";
 
+const PLAYERS = PLAYER_COUNTS.map(n => ({ value: String(n), label: n }));
 const choice = (deck: Deck): SeatChoice => "revision" in deck ? { deck_id: deck.id, revision: deck.revision } : { precon: deck.id };
 
 function Seat({ index, deck, follows, gallery, disabled, onClick }: {
@@ -96,6 +97,10 @@ export function Lobby({ playerKey, precons, decks, playable, blocked, records, h
   return <>
     <div className={styles.strip}>
       <h2>{custom ? "Customize match" : title.trim() || "Play vs bots"}</h2>
+      <div className={styles.players}><span aria-hidden="true">Players</span>
+        <Segmented label="Players" disabled={!!frozen} value={String(bots.length + 1)} options={PLAYERS}
+          onChange={value => setBots(botSeats(Number(value), bots))} />
+      </div>
       <Button className={styles.shuffle} icon={<Icon name="shuffle" />} disabled={!canShuffle} aria-label="Shuffle opponents"
         title={bots.every(b => b.locked) ? "Unlock an opponent to shuffle" : "Shuffle unlocked opponents"} onClick={() => shuffle(strength)}>
         <span>Shuffle<span className={styles.long}> opponents</span></span>
@@ -105,7 +110,7 @@ export function Lobby({ playerKey, precons, decks, playable, blocked, records, h
         { value: "list", label: <><Icon name="log" /><span>List</span></> },
       ]} />
     </div>
-    <div className={gallery ? styles.gallery : styles.list} role="group" aria-label="Game seats">
+    <div className={gallery ? styles.gallery : styles.list} role="group" aria-label="Game seats" data-players={lineup.length}>
       {lineup.map((deck, i) => {
         const seat = bots[i - 1];
         return <div className={styles.place} key={i}>
