@@ -123,6 +123,7 @@ TEST_VALUE_FLAGS = frozenset({
     '--profile', '-j', '--jobs', '--color', '--config', '-Z', '--artifact-dir',
     '--lockfile-path', '-C',
 })
+PLAIN_PACKAGE_RE = re.compile(r'^[A-Za-z0-9_-]+$')
 
 
 def mem_available_mib():
@@ -197,9 +198,11 @@ def releasable_test_args(args):
         elif arg in ('--tests', '--lib', '--bins', '--examples'):
             has_target = True
         i += 1
-    # Only mtg-core holds doctests (enforced by engine-structure-check.py), so
-    # package-scoped test runs excluding mtg-core never invoke rustdoc after build-finished.
-    if not has_target and not (not has_workspace and packages and 'mtg-core' not in packages):
+    # Only mtg-core holds doctests (enforced by engine-structure-check.py). Hand
+    # off early only for explicit non-doc targets or unambiguous plain non-core
+    # package names (never versioned `@version` or wildcard specs).
+    plain_non_core = bool(packages) and all(PLAIN_PACKAGE_RE.match(p) and p != 'mtg-core' for p in packages)
+    if not has_target and not (not has_workspace and plain_non_core):
         return None
     return [*pre, '--message-format=json-render-diagnostics', *post]
 

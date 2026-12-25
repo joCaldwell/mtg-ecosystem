@@ -61,6 +61,7 @@ export const RUST_AREA = [
   "packages/game-server/src", "packages/game-server/tests",
   "packages/game-server/examples", "packages/game-server/tools",
   "packages/game-server/sdk/schema",
+  "packages/game/fixtures/foundations-opening/opening-seat0.json",
   "packages/oracle-parser",
   "scripts", "package.json", "package-lock.json", "inputs.lock.json",
 ] as const;
@@ -106,6 +107,7 @@ const CRATE_PATH_PREFIXES: readonly [string, readonly string[]][] = [
   ["packages/game-engine/tests/fixtures/", ["mtg-core", "mtg-compiler"]],
   ["packages/game-server/sdk/", ["mtg-server"]],
   ["packages/game-server/", ["mtg-server"]],
+  ["packages/game/fixtures/foundations-opening/opening-seat0.json", ["mtg-server"]],
 ];
 
 // Scripts proven not to influence what any Rust crate compiles or how Cargo /
@@ -172,6 +174,7 @@ export function clippyExclusions(changed: readonly string[] | null): string[] {
   let sawInertScript = false;
   for (const file of changed) {
     if (!within(file, RUST_AREA)) continue;
+    if (file === "Cargo.toml" || file.endsWith("/Cargo.toml")) return [];
     if (isClippyInertScript(file)) {
       sawInertScript = true;
       continue;
@@ -187,12 +190,13 @@ export function clippyExclusions(changed: readonly string[] | null): string[] {
 }
 
 /** Workspace crates unaffected by `changed` that Cargo can exclude safely for tests.
- * Conservative: fixtures, scripts, parser and shared manifests run the full workspace. */
+ * Conservative: fixtures, scripts, parser and any Cargo.toml run the full workspace. */
 export function testExclusions(changed: readonly string[] | null): string[] {
   if (changed === null) return [];
   const touched = new Set<string>();
   for (const file of changed) {
     if (!within(file, RUST_AREA)) continue;
+    if (file === "Cargo.toml" || file.endsWith("/Cargo.toml")) return [];
     if (file.startsWith("packages/game-engine/tests/fixtures/")) return [];
     const match = CRATE_PATH_PREFIXES.find(([prefix]) => file.startsWith(prefix));
     if (!match) return [];
@@ -248,7 +252,11 @@ function gateCacheDir(env: NodeJS.ProcessEnv): string {
  * null when probing fails. MTG_ENGINE_GATE_NO_CACHE=1 skips only the lookup, so
  * a forced uncached gate still seeds the cache for later unchanged reruns.
  */
-export function rustGateCacheKey(root: string, env: NodeJS.ProcessEnv): string | null {
+export function rustGateCacheKey(
+  root: string,
+  env: NodeJS.ProcessEnv,
+  scope: { excludedClippy?: readonly string[]; excludedTests?: readonly string[] } = {},
+): string | null {
   const git = (...args: string[]) => {
     const r = spawnSync("git", ["--no-optional-locks", ...args], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
     return r.status === 0 ? r.stdout : null;
@@ -301,6 +309,8 @@ export function rustGateCacheKey(root: string, env: NodeJS.ProcessEnv): string |
     clippy: clippy.stdout.trim(),
     scripts,
     env: envSnapshot,
+    excludedClippy: [...(scope.excludedClippy ?? [])].sort(),
+    excludedTests: [...(scope.excludedTests ?? [])].sort(),
     tree,
     rawStatus,
     stagedDiff,
@@ -880,6 +890,7 @@ export async function runFastGate(
         else { anyFailed = true; failStage0(code, p.label); }
         return { label: p.label, code };
       }, () => anyFailed || stage0Abort.signal.aborted || isCancelled());
+      if (stage0Fail.first) return stage0Fail.first;
       const failed = results.find(r => r.code !== 0);
       if (failed) return { code: failed.code, failed: failed.label };
       for (const p of later) {
@@ -894,20 +905,26 @@ export async function runFastGate(
     if (!selection.rust) {
       const nonCargoResult = await runNonCargoLane();
       if (isCancelled()) return finish(cancelledCode(), "cancelled");
+      if (stage0Fail.first) return finish(stage0Fail.first.code, stage0Fail.first.failed);
       return finish(nonCargoResult.code, nonCargoResult.failed);
     }
 
     const cacheDir = gateCacheDir(env);
-    const preRustKey = rustGateCacheKey(options.cwd, env);
+    const cacheScope = { excludedClippy, excludedTests };
+    const preRustKey = rustGateCacheKey(options.cwd, env, cacheScope);
     if (preRustKey && env.MTG_ENGINE_GATE_NO_CACHE !== "1" && readRustGateCache(cacheDir, preRustKey)) {
       options.record({ kind: "rust-gate-cache", hit: true, key: preRustKey });
       console.error(`rust-gate-cache: unchanged Rust inputs ${preRustKey.slice(0, 16)} passed before; reused (MTG_ENGINE_GATE_NO_CACHE=1 to force)`);
       const cachedDiffArgs = reviewDiffBase.args.map(arg => arg === "--built" ? "--cached" : arg);
       const [nonCargoResult, diffRes] = await Promise.all([
         runNonCargoLane(),
-        measuredCommand(reviewDiffBase.label, reviewDiffBase.command, cachedDiffArgs, { ...stage0, env: phaseEnv(reviewDiffBase) }),
+        measuredCommand(reviewDiffBase.label, reviewDiffBase.command, cachedDiffArgs, { ...stage0, env: phaseEnv(reviewDiffBase) }).then(res => {
+          if ((res.code ?? 1) !== 0) failStage0(res.code ?? 1, reviewDiffBase.label);
+          return res;
+        }),
       ]);
       if (isCancelled()) return finish(cancelledCode(), "cancelled");
+      if (stage0Fail.first) return finish(stage0Fail.first.code, stage0Fail.first.failed);
       if (nonCargoResult.code !== 0) return finish(nonCargoResult.code, nonCargoResult.failed);
       if (diffRes.code !== 0) return finish(diffRes.code ?? 1, reviewDiffBase.label);
       completed.push("workspace-tests", "clippy", "doc-tests", reviewDiffBase.label);
@@ -977,7 +994,7 @@ export async function runFastGate(
     if (testResult.code !== 0) return finish(testResult.code, testResult.failed);
     completed.push("workspace-tests");
     if (checkResult.code !== 0) return finish(checkResult.code, checkResult.failed);
-    if (preRustKey && rustGateCacheKey(options.cwd, env) === preRustKey) {
+    if (preRustKey && rustGateCacheKey(options.cwd, env, cacheScope) === preRustKey) {
       writeRustGateCache(cacheDir, preRustKey);
     }
     if (diffCode !== 0) return finish(diffCode, reviewDiff.label);
