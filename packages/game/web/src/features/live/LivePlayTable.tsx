@@ -11,6 +11,7 @@ import { chooseTablePick, keepsTargets, onTableHandles, modeSlotNames, openingTa
 import { dropTablePairs, pairHandles, redraft, tablePairing, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { QueuedCoin } from '../../presentation/coin-feed.ts';
 import type { CombatForecast } from '../../presentation/combat-forecast.ts';
+import { putsCastsAway } from '../../presentation/live-casts.ts';
 import { fromTop } from '../../presentation/library-words.ts';
 import type { LiveLogPanel } from '../../presentation/live-log-panel.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
@@ -422,7 +423,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
 
   // Combat playback has no draft. Only the host's current priority can pass.
   const live = beats?.liveDuringCombat;
-  const actedOnTurn = view.turn_owner === view.viewer ? onCastsSeen : undefined;
+  const actedOnTurn = putsCastsAway(view) ? onCastsSeen : undefined;
   const pilotRequest = live ? live.decision : request;
   const autopilot = useLiveAutopilot({
     view: live?.view ?? view, request: pilotRequest, asked, current, command, stops, rules, onRulesChange, held, onHeldChange, manaWarning, pilot, printed, cardAt,

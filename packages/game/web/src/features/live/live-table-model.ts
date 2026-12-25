@@ -235,17 +235,20 @@ export function withAway(model: PlayTableModel, view: View, cards: ReadonlyMap<s
   return badges.size ? mapCards(model, (card) => { const badge = badges.get(card.id); return badge ? { ...card, marks: card.marks?.map((mark) => mark.key === badge.key ? badge : mark) ?? [] } : card; }) : model;
 }
 
-/** What decides a fight, as the attackers and blockers show it. */
-const FIGHTS = ['menace', 'first strike', 'double strike', 'deathtouch', 'trample', 'indestructible'];
+/** What decides a fight's damage, as the attackers and blockers show it. */
+const FIGHTS = ['double strike', 'first strike', 'deathtouch', 'trample', 'indestructible', 'protection'];
+/** What decides who can block an attacker. */
+const EVASIONS = ['flying', 'menace'];
 
 /** The table with each attacker's and blocker's keywords that decide a fight,
- * as core says it has them now, and those that decide who can block while the
- * viewer chooses (`blocking`). One a mark or counter already names stays with that. */
+ * as core says it has them now, those that decide its damage first; then what decides
+ * who can block an attacker, flying only while the viewer chooses (`blocking`). One a mark or counter already names stays with that. */
 export function withFights(model: PlayTableModel, view: View, blocking: boolean): PlayTableModel {
+  const attackers = new Set(view.combat.map((attack) => attack.attacker));
   const fighting = new Set([...view.combat.flatMap((attack) => [attack.attacker, ...attack.blockers]), ...(model.blocks ?? []).map((pair) => pair.blocker)]);
   if (!fighting.size) return model;
   const has = new Map(view.objects.flatMap(({ handle, keywords }) => {
-    const names = fighting.has(handle) && keywords ? (blocking ? ['flying', ...FIGHTS, 'reach'] : FIGHTS).flatMap((name) => keywords.filter((k) => k.name === name).map((k) => words(k.text))) : [];
+    const names = fighting.has(handle) && keywords ? [...FIGHTS, ...attackers.has(handle) ? EVASIONS.slice(blocking ? 0 : 1) : []].flatMap((name) => keywords.filter((k) => k.name === name).map((k) => words(k.text))) : [];
     return names.length ? [[handle, names] as const] : [];
   }));
   return !has.size ? model : mapCards(model, (card) => {

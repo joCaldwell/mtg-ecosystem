@@ -59,5 +59,5 @@ test("in Panorama an attacker stays in view while the cards beside it give way",
   // Three tapped attackers, one that stays untapped, and two cards at home, in a third of a 1920 window.
   const creatures = { ...lane(6, 3), afterTapped: 3, attackerJoins: 3 * 1.396 + 1 }, lands = lane(3, 1);
   const { card, gaps, attackerGaps } = fitMat([[creatures], [lands]], 440, 250, "auto", true);
-  assert.ok(card >= FIT.min && gaps[0][0] < attackerGaps[0][0] && attackerGaps[0][0] >= -card * (1 - FIT.attackerShown), `${card} ${gaps[0][0]} ${attackerGaps[0][0]}`);
+  assert.ok(card >= FIT.least && gaps[0][0] >= -card * (1 - FIT.besideShown) - 1 && gaps[0][0] < attackerGaps[0][0] && attackerGaps[0][0] >= -card * (1 - FIT.attackerShown), `${card} ${gaps[0][0]} ${attackerGaps[0][0]}`);
 });
