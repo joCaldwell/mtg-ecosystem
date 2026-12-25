@@ -495,6 +495,29 @@ impl Walker<'_> {
                 .is_some_and(|pred| pred.only_creatures())
     }
 
+    /// Whether "that creature", printed in the instruction that acts on the
+    /// group at `at`, restates one target of an earlier instruction.
+    fn after_target(&self, anaphor: &Anaphor<'_>, at: &str) -> bool {
+        let path = anaphor.path;
+        !at.ends_with("/each")
+            && anaphor.one
+            && !anaphor.it
+            && instruction(at).is_some()
+            && instruction(at) == instruction(path)
+            && self.mentions.iter().any(|(named, target)| {
+                let named = match named {
+                    Named::Produced { moved, .. } => moved.first().map(|(named, _)| named),
+                    named => Some(named),
+                };
+                matches!(named, Some(Named::Target(_)))
+                    && instruction(target) != instruction(path)
+                    && mode_split(target).0 == mode_split(path).0
+                    && self.before(target, path) == Some(true)
+                    && self.one_object(target)
+                    && self.restates(path, target) != Some(false)
+            })
+    }
+
     /// Stage 3: the mention's referent and tier. `None` is a mention that
     /// names no object (a player).
     pub(super) fn referent(
@@ -557,6 +580,9 @@ impl Walker<'_> {
             // effect whose described set it names reads each member as the
             // change applies to it ("each other non-Aura enchantment ...
             // its mana value").
+            // CR 608.2c: "each other creature becomes a copy of that
+            // creature": the one targeted before, not each of the group.
+            Named::Selection if !acted && self.after_target(anaphor, at) => return Ok(None),
             Named::Selection if self.member_of(at, path) => {
                 referent(Ok(bound_var(at)), Tier::Acted)
             }

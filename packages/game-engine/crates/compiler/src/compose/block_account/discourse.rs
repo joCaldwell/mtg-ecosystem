@@ -376,8 +376,13 @@ impl Walker<'_> {
     ) -> Vec<(&'n Named, &'n String)> {
         let sentence = sentence_of(path);
         let trailing = within(&format!("{sentence}/condition"), path)
-            && (self.paths.sentence(&sentence))
-                .is_some_and(|sentence| sentence.condition_position.is_some());
+            && (self.paths.sentence(&sentence)).is_some_and(|sentence| {
+                sentence.condition_position.is_some()
+                        // CR 118.12a: "exile target creature unless its
+                        // controller pays" asks first.
+                        || matches!(sentence.condition.as_deref(), Some(ast::Condition::Pays(_)))
+                            && sentence.condition_kind == Some(ast::SentenceConditionKind::Unless)
+            });
         named
             .iter()
             .flat_map(|(entry, at)| match entry {

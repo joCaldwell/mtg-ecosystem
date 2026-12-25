@@ -379,6 +379,7 @@ impl Walker<'_> {
                 // CR 109.1: a player is no object, nor is what the pick names
                 // another one.
                 !matches!(named, Named::Player(_))
+                    && pick.named.as_ref() != Ok(&bound_var(at))
                     && !matches!(named, Named::Target(slot)
                         if pick.named.as_ref() == Ok(&target_ref(*slot)))
                     // CR 201.5: the source names itself "this creature", so
