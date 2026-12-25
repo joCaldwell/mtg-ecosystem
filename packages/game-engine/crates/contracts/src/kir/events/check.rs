@@ -420,8 +420,7 @@ fn check_event_branches(
             check_event_object(host, false, ObjectReads::default())?;
         }
         EventPattern::BecomesTarget { .. }
-        | EventPattern::CounterThreshold { .. }
-        | EventPattern::CountersPlaced { .. }
+        | EventPattern::CountersChanged { .. }
         | EventPattern::BecomesTapped { .. }
         | EventPattern::ManaSpent { .. }
         | EventPattern::LinkedStaticApplied { .. }

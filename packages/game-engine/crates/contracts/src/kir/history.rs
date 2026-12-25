@@ -138,7 +138,7 @@ pub enum HistoryEvent {
     /// CR 122.1, 122.6, 608.2i: the player put one or more counters on a
     /// permanent matching `holder` as it was just after the placement.
     /// Counters a player gets have no permanent holder and never match.
-    CountersPlaced {
+    CountersChanged {
         holder: Pred,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         counter: Option<CounterKind>,
@@ -320,7 +320,7 @@ impl HistoryEvent {
     /// subjects are raw objects, and what a hidden discarded card is.
     pub fn sampled(&self) -> bool {
         match self {
-            Self::CountersPlaced { .. } | Self::Sacrifice { .. } | Self::BecomeTarget { .. } => {
+            Self::CountersChanged { .. } | Self::Sacrifice { .. } | Self::BecomeTarget { .. } => {
                 false
             }
             Self::Discard { card, .. } => card.is_empty() || card.is_ref(Ref::Source),
@@ -432,15 +432,16 @@ impl HistoryQuery {
                     candidate: false,
                 }
             }
-            EventPattern::CountersPlaced {
+            EventPattern::CountersChanged {
                 object,
                 counter,
-                placer: None,
-                per_counter: false,
+                removed: false,
+                by: None,
+                occurs: CounterOccurrence::Together,
             } if *object == Pred::source() && player == HistoryPlayer::Any => {
-                HistoryEvent::CountersPlaced {
+                HistoryEvent::CountersChanged {
                     holder: Pred::source(),
-                    counter: counter.clone(),
+                    counter: counter.named().cloned(),
                 }
             }
             EventPattern::Grouped {
@@ -533,7 +534,11 @@ impl HistoryQuery {
         };
         let rows = matches!(
             pattern,
-            EventPattern::Grouped { .. } | EventPattern::CountersPlaced { .. }
+            EventPattern::Grouped { .. }
+                | EventPattern::CountersChanged {
+                    occurs: CounterOccurrence::Together | CounterOccurrence::Each,
+                    ..
+                }
         );
         value.to_u32().is_some_and(|nth| match cmp {
             Cmp::Exactly => (1..=if rows { 1 } else { 4 }).contains(&nth),
@@ -889,7 +894,7 @@ impl HistoryQuery {
         {
             return Err(error("only attacks are kept until a player's next turn"));
         }
-        if matches!(self.event, CountersPlaced { .. })
+        if matches!(self.event, CountersChanged { .. })
             && !matches!(
                 (&self.aggregate, self.window),
                 (Exists {}, Turn) | (Count {}, EventPrefix)
@@ -1093,7 +1098,7 @@ impl HistoryQuery {
                 }
                 Some(other)
             }
-            CountersPlaced { holder, .. } => Some(holder),
+            CountersChanged { holder, .. } => Some(holder),
             Sacrifice { object } => Some(object),
             Discard { card, .. } if self.window == EventPrefix => Some(card),
             // CR 702.187b: what else was discarded may be hidden again.

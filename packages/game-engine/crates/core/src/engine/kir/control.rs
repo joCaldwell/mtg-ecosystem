@@ -624,7 +624,7 @@ impl Task {
             .filter_map(|record| match (&record.id, &record.fact) {
                 (
                     history_query::HistoryId::Actual(id),
-                    history_query::HistoryFact::CountersPlaced {
+                    history_query::HistoryFact::CountersChanged {
                         action: Some(parent),
                         ..
                     },

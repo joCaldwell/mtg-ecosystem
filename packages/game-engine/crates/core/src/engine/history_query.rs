@@ -176,7 +176,7 @@ pub enum HistoryFact {
         card: Option<ObjectId>,
     },
     CreatedToken {},
-    CountersPlaced {
+    CountersChanged {
         change: Box<CounterChange>,
         holder: Option<Box<ObjectBefore>>,
         route: CounterPlacementRoute,

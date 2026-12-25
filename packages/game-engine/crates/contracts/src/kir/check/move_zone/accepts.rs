@@ -699,7 +699,7 @@ impl Walk<'_, '_> {
         self.env.context == Context::Triggered
             && self.env.event.is_some_and(|event| {
                 *event == EventPattern::self_enters()
-                    || matches!(event, EventPattern::CounterThreshold { object, .. }
+                    || matches!(event, EventPattern::CountersChanged { object, occurs: crate::kir::CounterOccurrence::Reaching(_), .. }
                         if *object == Pred::source())
             })
     }

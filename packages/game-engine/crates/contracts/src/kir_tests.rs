@@ -83,7 +83,7 @@ fn event_patterns_scope_control_zones_and_votes() {
     check_event(&valid, false, Links::default()).unwrap();
     assert!(valid.supplies_player(EventPlayerRole::ControllerOfEventObject));
     let pl: EventPattern = k(
-        r#"{"event":"counters_placed","object":[],"counter":{"counter":"loyalty"},"placer":$YT,"per_counter":false}"#,
+        r#"{"event":"counters_changed","object":[],"counter":{"named":{"counter":"loyalty"}},"by":$YT}"#,
     );
     let mix = pair(pl.clone(), entry);
     check_event(&mix, false, Links::default()).unwrap();

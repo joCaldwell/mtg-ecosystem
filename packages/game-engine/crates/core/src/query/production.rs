@@ -905,8 +905,7 @@ fn mana_tap(event: &EventPattern, charge: &mut impl FnMut(usize) -> Option<()>) 
             mana_tap(first, charge)? || mana_tap(second, charge)?
         }
         EventPattern::Grouped { pattern, .. } => mana_tap(pattern, charge)?,
-        EventPattern::CounterThreshold { .. }
-        | EventPattern::CountersPlaced { .. }
+        EventPattern::CountersChanged { .. }
         | EventPattern::Enters { .. }
         | EventPattern::Dies { .. }
         | EventPattern::BecomesStatus { .. }

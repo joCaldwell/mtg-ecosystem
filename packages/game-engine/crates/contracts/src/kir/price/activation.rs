@@ -1,6 +1,6 @@
 //! CR 602.2b, 605.3: the terms an activation can pay.
 use super::{Act, CostCardZone, CostN, CostNumber, CostTerm, On, Terms, split_source};
-use crate::kir::{Acting, PlayerCounterKind, Ref};
+use crate::kir::{Acting, CounterKind, CounterPick, PlayerCounterKind, Ref};
 use crate::{FunctioningZone, Quantity};
 
 /// A finite activation has at most one term for each payment slot.
@@ -111,7 +111,7 @@ pub(super) fn valid_terms<A: CostNumber>(
                 if *put { 6 } else { 7 },
                 battlefield
                     && *what == Ref::Source
-                    && kind.as_ref().is_some_and(|kind| kind.valid())
+                    && kind.named().is_some_and(CounterKind::valid)
                     && match n {
                         CostN::Is(_) => positive(n) && !(*put && immediate),
                         // CR 601.2b, 601.2g-h: an announced count is paid
@@ -136,8 +136,9 @@ pub(super) fn valid_terms<A: CostNumber>(
                     && !immediate
                     && Acting::Payment { battlefield: true }.reads(&split_source(filter).1)
                     && match kind {
-                        Some(kind) => kind.valid() && positive(n),
-                        None => !put && n.fixed() == Some(&Quantity::from(1)),
+                        CounterPick::Named(kind) => kind.valid() && positive(n),
+                        CounterPick::Any => !put && n.fixed() == Some(&Quantity::from(1)),
+                        CounterPick::Chosen { .. } | CounterPick::Each => false,
                     },
             ),
         };

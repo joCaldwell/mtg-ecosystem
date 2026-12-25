@@ -224,18 +224,17 @@ impl EventPattern {
         type Facts<'a> = PatternFacts<'a>;
         let controller = Players::of(&[Who::ControllerOfEventObject]);
         match self {
-            Self::CounterThreshold { object, .. } => {
-                Facts::of("counter_threshold", Role::Subject, object)
-            }
-            Self::CountersPlaced {
+            Self::CountersChanged {
                 object,
                 counter,
-                placer,
+                by,
+                occurs,
                 ..
             } => Facts {
-                player: placer.as_ref(),
-                amount: counter.is_some(),
-                ..Facts::of("counters_placed", Role::Subject, object)
+                player: by.as_ref(),
+                amount: counter.named().is_some()
+                    && !matches!(occurs, CounterOccurrence::Reaching(_)),
+                ..Facts::of("counters_changed", Role::Subject, object)
             },
             Self::Enters { object, from, .. } => Facts {
                 successor: true,

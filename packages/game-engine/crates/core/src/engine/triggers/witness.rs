@@ -732,9 +732,8 @@ fn collect_pass(
                         after,
                         &[],
                     )?;
-                    if let EventPattern::CountersPlaced {
-                        placer: Some(placer),
-                        ..
+                    if let EventPattern::CountersChanged {
+                        by: Some(placer), ..
                     } = pattern
                         && let Some(change) = matched_witness.shared_counter_change()
                         && let CounterHolder::Object { object: holder, .. } = change.holder

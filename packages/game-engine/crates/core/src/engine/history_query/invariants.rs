@@ -726,7 +726,7 @@ pub(super) fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                         )?;
                         7
                     }
-                    HistoryFact::CountersPlaced {
+                    HistoryFact::CountersChanged {
                         change,
                         holder,
                         route,

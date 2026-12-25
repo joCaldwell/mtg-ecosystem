@@ -138,7 +138,13 @@ fn counter_cost_request(
     counter_source: Option<ObjectId>,
 ) -> Result<Option<Decision<Rules>>, String> {
     if let Some(object) = counter_source
-        && matches!(term, CostTerm::Counters { kind: None, .. })
+        && matches!(
+            term,
+            CostTerm::Counters {
+                kind: mtg_contracts::kir::CounterPick::Any,
+                ..
+            }
+        )
         && counter_term_recipient(txn, player, object, term, None, source)
     {
         let candidates: Vec<_> = txn
@@ -173,11 +179,11 @@ fn counter_cost_request(
     };
     let action = match put {
         true => CostChoiceAction::PlaceCounters {
-            counter: kind.clone().ok_or("counters of no kind")?,
+            counter: kind.named().cloned().ok_or("counters of no kind")?,
             amount: n.clone(),
         },
         false => CostChoiceAction::RemoveCounters {
-            counter: kind.clone(),
+            counter: kind.named().cloned(),
             amount: n.clone(),
         },
     };
@@ -378,7 +384,13 @@ fn chosen_cost_step(
         cast.picks.push(selected);
     } else {
         let object = match (pending.one()?, term) {
-            (Candidate::Object { object }, CostTerm::Counters { kind: None, .. }) => {
+            (
+                Candidate::Object { object },
+                CostTerm::Counters {
+                    kind: mtg_contracts::kir::CounterPick::Any,
+                    ..
+                },
+            ) => {
                 let object = *object;
                 return take_counter_from(txn, cast, object);
             }

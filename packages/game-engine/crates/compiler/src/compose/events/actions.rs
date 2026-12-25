@@ -129,76 +129,54 @@ pub(super) fn counter_change(
     trigger: &ast::Trigger,
     change: &ast::TriggerCounterChange,
 ) -> Result<EventPattern, Failure> {
+    use ast::ObjectFilterCounterConstraintsItemCounter as Printed;
+    use ast::{CounterChangeMatch as Match, CounterChangeRecipient, CounterChangeSingleRecipient};
+    use kir::{CounterOccurrence as Occurs, CounterPick};
     let name = trigger.tag();
-    let you = PlayerExpr::you(Context::Triggered);
+    let fail = |field| trigger_field(name, field);
     tiers(trigger, None, Err(unbound()), || {
-        use ast::{CounterChangeMatch, CounterChangeRecipient, CounterChangeSingleRecipient};
-        use ast::{
-            ObjectFilterCounterConstraintsItemCounter as PrintedCounter,
-            TriggerCounterChangeDirection as Direction,
-        };
-        let shape = (change.direction, change.r#match.as_ref());
-        let per_counter = matches!(shape, (Direction::Put, CounterChangeMatch::Each(_)));
-        let placement = per_counter
-            || matches!(
-                shape,
-                (Direction::Put, CounterChangeMatch::OneOrMore(m))
-                    if m.recipients == ast::CounterChangeMatchOneOrMoreRecipients::Each
-            );
-        if per_counter && change.by.is_some() {
-            return Err(trigger_field(name, "by"));
-        }
-        if !only(trigger, &["direction", "counter", "on", "match", "by"])
-            || change.by.is_some() && !placement
-        {
+        if !only(trigger, &["direction", "counter", "on", "match", "by"]) {
             return Ok(None);
         }
-        let crossing = match shape {
-            _ if placement => None,
-            (Direction::Put, CounterChangeMatch::CrossesUpward(m)) => Some((
-                u32::try_from(m.threshold)
-                    .ok()
-                    .filter(|&threshold| threshold > 0)
-                    .ok_or_else(|| trigger_field(name, "match.threshold"))?,
-                true,
-            )),
-            (Direction::Remove, CounterChangeMatch::LastRemoved(_)) => Some((1, false)),
-            _ => return Err(trigger_field(name, "match")),
+        let removed = change.direction == ast::TriggerCounterChangeDirection::Remove;
+        let occurs = match change.r#match.as_ref() {
+            Match::Each(_) => Occurs::Each,
+            Match::OneOrMore(m)
+                if m.recipients == ast::CounterChangeMatchOneOrMoreRecipients::Each =>
+            {
+                Occurs::Together
+            }
+            Match::CrossesUpward(m) if !removed => u32::try_from(m.threshold)
+                .map(Occurs::Reaching)
+                .map_err(|_| fail("match.threshold"))?,
+            Match::LastRemoved(_) if removed => Occurs::Reaching(1),
+            _ => return Err(fail("match")),
         };
         let CounterChangeRecipient::CounterChangeSingleRecipient(recipient) = &*change.on else {
-            return Err(trigger_field(name, "on"));
+            return Err(fail("on"));
         };
         let CounterChangeSingleRecipient::Object(object) = &**recipient else {
-            return Err(trigger_field(name, "on"));
+            return Err(fail("on"));
         };
         let counter = match &*change.counter {
-            PrintedCounter::CounterSpec(counter) => Some(
+            Printed::CounterSpec(counter) => CounterPick::Named(
                 crate::operands::object_counter_kind(&counter.r#type)
-                    .map_err(|_| trigger_field(name, "counter"))?,
+                    .map_err(|_| fail("counter"))?,
             ),
-            PrintedCounter::Any if placement && !per_counter => None,
-            _ => return Err(trigger_field(name, "counter")),
+            Printed::Any => CounterPick::Any,
         };
-        let object = subject(card, &object.what)?;
-        if let Some((threshold, increasing)) = crossing {
-            return Ok(Some(EventPattern::CounterThreshold {
-                object,
-                counter: counter.ok_or_else(|| trigger_field(name, "counter"))?,
-                threshold,
-                increasing,
-            }));
-        }
-        let placer = match change.by.as_deref() {
+        let by = match change.by.as_deref() {
             None => None,
-            Some(ast::PlayerRef::You(_)) => Some(you),
+            Some(ast::PlayerRef::You(_)) => Some(PlayerExpr::you(Context::Triggered)),
             Some(ast::PlayerRef::AnOpponent(_)) => Some(PlayerExpr::opponents(Context::Triggered)),
-            _ => return Err(trigger_field(name, "by")),
+            _ => return Err(fail("by")),
         };
-        Ok(Some(EventPattern::CountersPlaced {
-            object,
+        Ok(Some(EventPattern::CountersChanged {
+            object: subject(card, &object.what)?,
             counter,
-            placer,
-            per_counter,
+            removed,
+            by,
+            occurs,
         }))
     })
 }

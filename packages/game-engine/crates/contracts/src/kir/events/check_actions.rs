@@ -36,35 +36,23 @@ pub(super) fn check_shape(
         EventPattern::Expends { amount: 0, .. } => {
             return Err(KirError::Scope("an amount of 0 expended".into()));
         }
-        EventPattern::CounterThreshold {
-            counter, threshold, ..
-        } if *threshold == 0 || !counter.valid() => {
-            return Err(KirError::Unaudited("counter threshold".into()));
-        }
-        // CR 606.4: positive loyalty costs also place counters. Their kind
-        // is authorized by the loyalty path, outside ordinary counter verbs.
-        EventPattern::CountersPlaced {
-            counter: Some(counter),
-            ..
-        } if !counter.valid() => {
-            return Err(KirError::Unaudited("counter placement kind".into()));
-        }
-        EventPattern::CountersPlaced {
-            per_counter: true,
-            counter: None,
-            ..
-        }
-        | EventPattern::CountersPlaced {
-            per_counter: true,
-            placer: Some(_),
+        EventPattern::CountersChanged {
+            counter,
+            removed,
+            by,
+            occurs,
             ..
         } => {
-            return Err(KirError::Scope("per-counter placement by a player".into()));
-        }
-        event if event.matches_each_counter_placed() && depth > 0 => {
-            return Err(KirError::Scope(
-                "per-counter placement requires its own event".into(),
-            ));
+            use crate::kir::{CounterOccurrence as Occurs, CounterPick as Pick};
+            let read = match (counter, occurs) {
+                (Pick::Named(_), Occurs::Reaching(count)) => *count > 0 && by.is_none(),
+                (Pick::Named(_), Occurs::Each) => !removed && by.is_none() && depth == 0,
+                (Pick::Named(_) | Pick::Any, Occurs::Together) => !removed,
+                _ => false,
+            };
+            if !read || !counter.valid() {
+                return Err(KirError::Unaudited("watched counters".into()));
+            }
         }
         // Spending a unit names an independent ability slot (CR 106.6).
         event if event.taps_for_mana() && depth > 0 => {

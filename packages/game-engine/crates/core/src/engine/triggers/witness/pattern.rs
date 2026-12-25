@@ -40,14 +40,14 @@ pub(super) fn pattern_holds(
         EventPattern::ManaSpent { .. } => false,
         // CR 614.6: only a replacement's own body reads it.
         EventPattern::Spared { .. } => false,
-        EventPattern::CounterThreshold { .. } | EventPattern::CountersPlaced { .. } => {
+        EventPattern::CountersChanged { .. } => {
             // CR 603.2c: "one or more counters" of any kind is one
             // occurrence per recipient. Only an earlier matching placement
             // in this same occurrence can have satisfied the pattern.
             matches!(&witness, TriggerEventWitness::CounterChanged { member, change, holder, .. }
                 if counter_pattern_holds(pattern, change, &observers.frozen_event_fact(holder),
                     players, &identity)
-                    && !(matches!(pattern, EventPattern::CountersPlaced { counter: None, .. })
+                    && !(matches!(pattern, EventPattern::CountersChanged { counter: mtg_contracts::kir::CounterPick::Any, .. })
                         && before.is_some_and(|context| context.members.iter()
                             .take_while(|other| other.id != *member)
                             .filter_map(Actual::counters)

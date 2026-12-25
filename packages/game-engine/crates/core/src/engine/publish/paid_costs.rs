@@ -100,7 +100,7 @@ pub(super) fn project<O: for<'a> From<&'a HandleId<b'o'>>>(
                 CostTerm::Counters {
                     put: false,
                     on: On::The(_),
-                    kind: Some(kind),
+                    kind: mtg_contracts::kir::CounterPick::Named(kind),
                     n,
                 },
                 None,
@@ -114,7 +114,7 @@ pub(super) fn project<O: for<'a> From<&'a HandleId<b'o'>>>(
             (_, None) => None,
             (CostTerm::Counters { put, on, kind, .. }, Some(row)) => {
                 let kind =
-                    (kind.as_ref().or(row.kind.as_ref())).ok_or("missing chosen counter kind")?;
+                    (kind.named().or(row.kind.as_ref())).ok_or("missing chosen counter kind")?;
                 Some(match on {
                     On::The(_) => VisiblePaidCounters::Source {
                         removed: !put,

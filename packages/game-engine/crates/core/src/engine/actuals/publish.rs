@@ -333,7 +333,7 @@ fn publish_counter_history(
                 let record = txn.history_record(
                     HistoryId::Actual(actual.id.clone()),
                     *placer,
-                    HistoryFact::CountersPlaced {
+                    HistoryFact::CountersChanged {
                         change: Box::new(change.clone()),
                         holder: holder.clone(),
                         action: match &before.state.rules.frame {

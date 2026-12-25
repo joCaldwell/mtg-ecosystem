@@ -328,7 +328,7 @@ impl TriggeredAbility {
             Self::upkeep_time_counter(FunctioningZone::Battlefield, has_time_counter(), block),
             Self::zone_trigger(
                 FunctioningZone::Battlefield,
-                kir::EventPattern::last_time_counter(),
+                kir::EventPattern::own_counters_reach(kir::CounterKind::Time, 1, true),
                 None,
                 program,
             ),
@@ -381,7 +381,7 @@ impl TriggeredAbility {
         ));
         Self::zone_trigger(
             FunctioningZone::Exile,
-            kir::EventPattern::last_time_counter(),
+            kir::EventPattern::own_counters_reach(kir::CounterKind::Time, 1, true),
             // CR 400.7, 603.4: the source incarnation exists only while
             // still in the zone in which the ability triggered.
             Some(kir::Cond::Exists {
@@ -551,18 +551,6 @@ impl TriggeredAbility {
                     node: delayed,
                 },
             ]),
-        }
-    }
-}
-
-impl kir::EventPattern {
-    /// "When the last time counter is removed from this" (CR 702.62a, 702.63a).
-    fn last_time_counter() -> Self {
-        Self::CounterThreshold {
-            object: kir::Pred::source(),
-            counter: kir::CounterKind::Time,
-            threshold: 1,
-            increasing: false,
         }
     }
 }

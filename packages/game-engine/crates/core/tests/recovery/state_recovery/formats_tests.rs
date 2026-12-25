@@ -528,7 +528,7 @@ fn any_removed(kind: &str) -> CostTerm {
     CostTerm::Counters {
         put: false,
         on: On::The(mtg_contracts::kir::Ref::Source),
-        kind: Some(j(kind)),
+        kind: mtg_contracts::kir::CounterPick::Named(j(kind)),
         n: CostN::Any,
     }
 }
@@ -1189,7 +1189,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
         .iter()
         .find(|d| d.name == "The Birth of Meletis");
     let mut trig = d.unwrap().triggered[0].clone();
-    let cp = r#"{"event":{"pattern":{"event":"counters_placed","object":[],"counter":{"counter":"lore"},"per_counter":true}}}"#;
+    let cp = r#"{"event":{"pattern":{"event":"counters_changed","object":[],"counter":{"named":{"counter":"lore"}},"occurs":"each"}}}"#;
     (trig.chapter, trig.condition) = (None, j(cp));
     patch_def(&mut cat, "Sol Ring", |w| w.triggered.push(trig));
     let mut g = g0(cat, "The Birth of Meletis", "0:Plains;0:Plains;0:Sol Ring");

@@ -61,7 +61,7 @@ impl Walk<'_, '_> {
             }
             HistoryEvent::Damage { source: is, .. }
             | HistoryEvent::ObjectDamage { other: is, .. } => preds.push(is),
-            HistoryEvent::CountersPlaced { holder, .. } => preds.push(holder),
+            HistoryEvent::CountersChanged { holder, .. } => preds.push(holder),
             HistoryEvent::Sacrifice { object } => preds.push(object),
             HistoryEvent::Discard { card, .. } => preds.push(card),
             HistoryEvent::BecomeTarget { .. } => {

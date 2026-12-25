@@ -56,13 +56,13 @@ fn nest_of_scarabs_and_hapatra_counter_placement_bindings() {
             "missing_receipt" => j["state"]["history"]["records"]
                 .as_array_mut()
                 .unwrap()
-                .retain(|r| r["fact"]["fact"] != "counters_placed"),
+                .retain(|r| r["fact"]["fact"] != "counters_changed"),
             _ => {
                 j["state"]["history"]["records"]
                     .as_array_mut()
                     .unwrap()
                     .iter_mut()
-                    .find(|r| r["fact"]["fact"] == "counters_placed")
+                    .find(|r| r["fact"]["fact"] == "counters_changed")
                     .unwrap()["fact"]["change"]["current"] = "9".into()
             }
         }
@@ -90,11 +90,12 @@ fn nest_of_scarabs_and_hapatra_counter_placement_bindings() {
 fn saga_main_phase_lore_uses_active_player_and_keeps_chapter_crossings() {
     let mut cat = mtg_witness::catalog(&[HISTORY_BENALIA]);
     let mut trig = mtg_witness::lower(NEST).triggered.remove(0);
-    trig.condition = TriggerCondition::on(EventPattern::CountersPlaced {
+    trig.condition = TriggerCondition::on(EventPattern::CountersChanged {
         object: Pred::default(),
-        counter: Some(CounterKind::Lore),
-        placer: Some(PlayerExpr::you(Context::Triggered)),
-        per_counter: false,
+        counter: mtg_contracts::kir::CounterPick::Named(CounterKind::Lore),
+        removed: false,
+        by: Some(PlayerExpr::you(Context::Triggered)),
+        occurs: Default::default(),
     });
     let watch = cat
         .definitions
@@ -112,7 +113,7 @@ fn saga_main_phase_lore_uses_active_player_and_keeps_chapter_crossings() {
         .game(TraceMode::Detailed);
     let [own, other] = [g.obj(1), g.obj(2)];
     let saw_lore = |g: &Game, obj: ObjectId, p: u8| {
-        assert!(g.state.rules.history.records.iter().any(|r| matches!(&r.fact, HistoryFact::CountersPlaced { change, route, .. }
+        assert!(g.state.rules.history.records.iter().any(|r| matches!(&r.fact, HistoryFact::CountersChanged { change, route, .. }
         if change.counter == CounterKind::Lore && change.placed_by == [PlayerId(p)] && serde_json::to_value(route).unwrap() == "main_phase_lore"
         && matches!(change.holder, CounterHolder::Object { object, .. } if object == obj))))
     };

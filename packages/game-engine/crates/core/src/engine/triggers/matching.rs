@@ -648,35 +648,34 @@ pub(super) fn counter_pattern_holds(
     // card. A threshold on the source observes its own incarnation.
     if facts.facts.zone != Zone::Battlefield
         && !matches!(pattern,
-        EventPattern::CounterThreshold { object, .. } if *object == Pred::source())
+        EventPattern::CountersChanged {
+            object,
+            occurs: mtg_contracts::kir::CounterOccurrence::Reaching(_),
+            ..
+        } if *object == Pred::source())
     {
         return false;
     }
-    let (pred, counter) = match pattern {
-        EventPattern::CounterThreshold {
-            object,
-            counter,
-            threshold,
-            increasing,
-        } if change.crosses(*threshold, *increasing) => (object, Some(counter)),
-        EventPattern::CountersPlaced {
-            object,
-            counter,
-            placer,
-            ..
-        } if change.current > change.previous
-            && change.placed_by.iter().copied().any(|player| {
-                placer
-                    .as_ref()
-                    .is_none_or(|who| player_in(who, Some(player), players))
-            }) =>
-        {
-            (object, counter.as_ref())
-        }
-        _ => return false,
+    let EventPattern::CountersChanged {
+        object,
+        counter,
+        removed,
+        by,
+        occurs,
+    } = pattern
+    else {
+        return false;
     };
-    counter.is_none_or(|kind| change.counter == *kind)
-        && holds(pred, Some(facts), players, facts.facts.object, identity)
+    let changed = match occurs {
+        mtg_contracts::kir::CounterOccurrence::Reaching(count) => change.crosses(*count, !removed),
+        _ => change.current != change.previous && (change.current < change.previous) == *removed,
+    };
+    changed
+        && by.as_ref().is_none_or(|who| {
+            (change.placed_by.iter()).any(|player| player_in(who, Some(*player), players))
+        })
+        && counter.named().is_none_or(|kind| change.counter == *kind)
+        && holds(object, Some(facts), players, facts.facts.object, identity)
 }
 
 /// The identity atoms alone: what a snapshot can recheck for an event that
