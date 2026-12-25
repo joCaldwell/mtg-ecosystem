@@ -157,7 +157,7 @@ function ServerRow({ server, decks, busy, onStart, onRename, onPause, onRestart,
       {server.games.map(game => {
         const deck = "deck_id" in game.deck ? decks.get(game.deck.deck_id) : undefined;
         const labels = seatNames(game);
-        const names = game.seats.map((s, i) => s.played_by === "bot" ? "Bot" : s.seat === game.viewer ? "You" : labels[i] ?? "Bot");
+        const names = game.seats.map((s, i) => s.played_by === "bot" ? (s.handle ? "Bot" : labels[i] ?? "Bot") : s.seat === game.viewer ? "You" : labels[i] ?? "Bot");
         return <li key={game.id} className={styles.game}>
           <DeckThumbnail cards={deck?.commander_art ?? game.seats[game.viewer]?.art} className={styles.art} />
           <span className={styles.seats} aria-label={names.join(", ")}>
