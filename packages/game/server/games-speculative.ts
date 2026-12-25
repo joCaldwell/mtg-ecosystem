@@ -250,7 +250,7 @@ export function createSpeculativeManager(ctx: SpeculativeContext) {
       outcome: null,
       created_at: claimTime,
       updated_at: claimTime,
-      waits: status.people.flatMap(({ seat, waiting_since }) => waiting_since === null ? [] : [{ seat, since: claimTime, host_since: waiting_since }]),
+      waits: status.people.flatMap(({ seat, waiting_since, hidden }) => waiting_since === null ? [] : [{ seat, since: claimTime, host_since: waiting_since, ...(hidden && { hidden }) }]),
       consumers_stopped: false,
       ...(server ? { server } : {}),
     };

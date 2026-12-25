@@ -12,7 +12,7 @@ import { deckFaces } from "./deck/cover.ts";
 import { withTransaction } from "./db.ts";
 import { ServiceError } from "./errors.ts";
 import { lobbyPort } from "./lobbies.ts";
-import type { LobbyProblem, PublicDeck } from "./together.ts";
+import type { DeckCheck, DeckChoice, LobbyDeck, LobbyProblem, PublicDeck, Replacement } from "./together.ts";
 import { listServers, recordServerConnection, recordServerDisconnection, requireOwnedServer, serverExists, type GameServerPrincipal, type GameServerRecord } from "./servers.ts";
 export { ServiceError } from "./errors.ts";
 export type { GameServerPrincipal, GameServerRecord } from "./servers.ts";
@@ -25,13 +25,30 @@ export interface DeckCapture {
   deck_looks?: Record<string, (string | null)[]>;
   deck_id: number;
   revision: number;
+  /** For its owner alone. */
+  name: string;
   format: string;
   cards: ReadonlyArray<{ oracle_id: string; role: "card" | "commander" | "companion"; quantity: number }>;
 }
-/** A lobby as everyone in it agreed to it: every seat, the host's (0) first. */
+/** A person's seat as they agreed to it. */
+export interface FrozenPerson {
+  seat: number; user_id: number; handle: string; bot?: undefined;
+  deck: DeckChoice;
+  /** The basic lands they agreed to. The coordinator puts exactly these into the
+   * deck and the host plays that deck or refuses it. If the deck was edited or
+   * `tables.deck` asks for other lands by now, the start is refused (`changed`,
+   * with the seat). Absent: none, so a deck that needs some is refused; a precon
+   * alone is still filled by the host without asking, until every lobby asks. */
+  replacements?: readonly Replacement[];
+}
+/** Nobody is asked about a bot's deck: the host's server fills it as it needs.
+ * An own deck is the lobby host's, whoever asks. */
+export interface FrozenBot { seat: number; bot: true; deck: DeckChoice }
+/** A lobby as everyone in it agreed to it: two to six seats, the host's (0) first,
+ * none free. Any but the host's may be a bot's. */
 export interface FrozenLobby {
   server_id: string;
-  seats: ReadonlyArray<{ seat: number; user_id: number; handle: string; deck: { precon: number } }>;
+  seats: ReadonlyArray<FrozenPerson | FrozenBot>;
 }
 /** The lobby's side of a start (docs/deck-builder-contract.md §18.9). Every call
  * is synchronous and runs inside the coordinator's own `transaction`. The
@@ -41,20 +58,24 @@ export interface LobbyPort {
   /** Who the actor is to a lobby, asked before anything else about a request. */
   caller(actor: Actor, id: string): "host" | "guest" | null;
   /** Throws 404 unless the actor hosts this lobby. Otherwise everything the
-   * lobby knows is checked: open, this revision, every seat taken, a deck and
-   * Ready for it, nobody suspended, banned, blocked by another or in another
-   * starting lobby. Then it is `starting` and its link is dead. */
+   * lobby knows is checked: open, this revision, every seat a person's or a
+   * bot's, a deck and Ready for it, each person's `tables.deck` still needing
+   * exactly the lands they agreed to, nobody suspended, banned, blocked by another
+   * or in another starting lobby. Then it is `starting` and its link is dead. */
   freeze(actor: Actor, id: string, revision: number): FrozenLobby | { problem: LobbyProblem };
   /** With the game's row and people already written: checks again what `freeze`
    * did at that revision, and throws 409, which undoes them, if anything changed. Then `playing`. */
   commit(id: string, revision: number, game_id: string): void;
   /** The start failed: open again at a new revision with a new link, and the
    * problem on the lobby page. `revision` is the one frozen: a late call for an
-   * earlier start does nothing, nor does one for a lobby not `starting`. */
-  release(id: string, revision: number, problem: LobbyProblem): void;
+   * earlier start does nothing, nor does one for a lobby not `starting`.
+   * `refused`: the host's server refused the deck of `problem.seat` although the
+   * site thought it playable. The lobby keeps it for that person's `mine.check`
+   * alone, until they choose a deck again, and never puts it in a problem. */
+  release(id: string, revision: number, problem: LobbyProblem, refused?: Extract<DeckCheck, { state: "blocked" }>): void;
   /** A shared game is over, with a result or without. */
   ended(game_id: string): void;
-  /** Which of these accounts sit in a starting lobby, so a solo game waits too. */
+  /** Which of these accounts sit in a starting lobby, so a solo game waits too. Bots have none. */
   busy(user_ids: readonly number[]): number[];
 }
 /** Shared connection and its existing reentrant reservation, never a second DB.
@@ -94,15 +115,15 @@ export function applicationPorts(db: Database) {
         }
         return card;
       });
-      return { deck_id: deckId, revision, format: deck.format, cards, ...(Object.keys(looks).length && { deck_looks: looks }) };
+      return { deck_id: deckId, revision, name: deck.name, format: deck.format, cards, ...(Object.keys(looks).length && { deck_looks: looks }) };
     },
     cardLook,
-    /** Every list card (no maybes) of the actor's own decks, and its status in
-     * its deck's format. Callers hold `sql`. */
-    ownedDeckCards(actor: Actor): Array<{ deck_id: number; format: string; oracle_id: string; role: DeckCapture["cards"][number]["role"]; quantity: number } & CheckedCard> {
+    /** Every list card (no maybes) of the actor's own decks, or of one of them, and
+     * its status in its deck's format. Callers hold `sql`. */
+    ownedDeckCards(actor: Actor, deckId: number | null = null): Array<{ deck_id: number; format: string; oracle_id: string; role: DeckCapture["cards"][number]["role"]; quantity: number } & CheckedCard> {
       authorizeHuman(actor);
       const rows = db.prepare(`SELECT dc.deck_id, d.format, dc.oracle_id, dc.role, dc.quantity, c.name, c.type_line, c.oracle_text, c.color_identity, c.legalities FROM deck_cards dc
-        JOIN decks d ON d.id = dc.deck_id JOIN cards c ON c.oracle_id = dc.oracle_id WHERE d.user_id = ? AND dc.maybe = 0`).all(actor.user_id) as never as Array<{ format: string; legalities: string }>;
+        JOIN decks d ON d.id = dc.deck_id JOIN cards c ON c.oracle_id = dc.oracle_id WHERE d.user_id = ? AND dc.maybe = 0 AND d.id = coalesce(?, d.id)`).all(actor.user_id, deckId) as never as Array<{ format: string; legalities: string }>;
       return rows.map(({ legalities, ...row }) => ({ ...row, legality: legalityIn(formatOf(row.format), legalities) })) as never;
     },
     /** The status in the format of each of these cards the card data has. Callers hold `sql`. */
@@ -174,6 +195,9 @@ export interface ApplicationExtension {
     serverStatus(server_id: string): "online" | "offline" | "update_required";
     /** Undefined for a precon nobody can play. */
     precon(id: number): PublicDeck | undefined;
+    /** What `user_id` chose for a lobby on that server. Undefined when it is not a
+     * Commander deck of theirs or a precon. Callers hold `sql`. */
+    deck?(user_id: number, server_id: string, choice: DeckChoice): LobbyDeck | undefined;
     /** A game as this account's browser is told of it. */
     game(actor: Actor, id: string): unknown;
   };

@@ -23,8 +23,9 @@ export interface GameSessionProps {
   readonly stopped?: string | undefined;
   /** The game will not run again: the session stops reading it once it no longer answers. */
   readonly over?: boolean;
-  /** Players whose browser is not at the table. */
-  readonly away?: readonly number[] | undefined;
+  /** The other people still in a shared game, as the site told at `at` (`Date.now()`):
+   * whether their browser is at the table, and how long their open decision has waited. */
+  readonly company?: { readonly people: readonly { readonly seat: number; readonly online: boolean; readonly waited_ms?: number | undefined }[]; readonly at: number } | undefined;
   /** Host transport for the app-selected same-origin game proxy. */
   readonly requestFetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   /** Same-origin card image route, such as `/api/card-images`; every zone,
@@ -51,7 +52,7 @@ export declare function forgetFinalGame(gameId: string): void;
 /** Keeps `gameId`'s final table for this tab; full or unavailable storage keeps none. */
 export declare function keepFinal(gameId: string, account: string | undefined, final: FinalGame): void;
 /** A kept final table or archived replay, read-only: input is off and the bar names the winner. */
-export declare function FinalGameTable(props: Omit<GameSessionProps, 'gameId' | 'viewer' | 'away' | 'bootstrapFile' | 'opening' | 'headingLevel'> & { readonly final: FinalGame; readonly recording?: unknown; readonly initialReplay?: number | string | undefined }): ReactElement;
+export declare function FinalGameTable(props: Omit<GameSessionProps, 'gameId' | 'viewer' | 'company' | 'bootstrapFile' | 'opening' | 'headingLevel'> & { readonly final: FinalGame; readonly recording?: unknown; readonly initialReplay?: number | string | undefined }): ReactElement;
 /** Fixed-layout top bar and felt surface shown immediately while starting or opening a game. */
 export declare function LiveTableShell(props: {
   readonly account?: string | undefined;
