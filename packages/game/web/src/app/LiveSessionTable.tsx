@@ -143,9 +143,10 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   useEffect(() => { if (!savedRecording && log?.scope === coinScope) recording?.remember(log); }, [savedRecording, recording, log, coinScope]);
   function openRecap() {
     setReview(null);
-    if (!recording || recording.steps.length < 2) return way?.recap?.(winner);
+    const result = winner ?? (outcome ? 'draw' : undefined);
+    if (!recording || recording.steps.length < 2) return way?.recap?.(result);
     const { rounds, partial } = recording.timeline();
-    way?.recap?.(winner, { rounds: [...rounds.keys()], partial, saved: Boolean(savedRecording || replaySaved), watch: (round) => seek(round === undefined ? 0 : rounds.get(round) ?? 0) });
+    way?.recap?.(result, { rounds: [...rounds.keys()], partial, saved: Boolean(savedRecording || replaySaved), watch: (round) => seek(round === undefined ? 0 : rounds.get(round) ?? 0) });
   }
   const watching = useRef(false), keepOwn = useRef(() => {});
   const latestLog = useRef<(() => { log: LiveLog; cards: readonly PrintedCard[] }) | null>(null);
@@ -451,7 +452,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     return <TableMinWidth back={leave(exit)}><GameSurface className={styles.liveSurface}><div className={styles.table}>
       <ReplayTable {...display} stackAt={stackAt} model={historical} view={observation.view} forecast={observation.combat_forecast}
         log={panel} printed={printed}
-        recording={recording} index={position} seek={seek} exit={openRecap}
+        endNote={outcome ? undefined : endNote} recording={recording} index={position} seek={seek} exit={openRecap}
         playFromHere={way?.playFromHere} playFromHereBusy={way?.playFromHereBusy} />
     </div></GameSurface></TableMinWidth>;
   }
@@ -494,7 +495,11 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         ]} />
         {leaving && way?.leave && <LeaveDialog body={way.leave.words} busy={leaving.busy} refused={leaving.refused} onClose={() => setLeaving(null)}
           onConfirm={() => { setLeaving({ busy: true, refused: null });
-            void way.leave!.go().then((refused) => setLeaving((open) => open && refused !== null ? { busy: false, refused } : null)); }} />}
+            void way.leave!.go().then((refused) => {
+              // The seat is given up, so what was seen until now is all there will be.
+              if (refused === null) keepOwn.current();
+              setLeaving((open) => open && refused !== null ? { busy: false, refused } : null);
+            }); }} />}
         {conceding && <ConcedeDialog busy={sent === null} refused={conceding.refused} onClose={() => setConceding(null)}
           onConfirm={() => { const at = session.concedeAt();
             if (at === null) { setConceding({ from: null, refused: 'A move is on its way. Try again.' }); return; }

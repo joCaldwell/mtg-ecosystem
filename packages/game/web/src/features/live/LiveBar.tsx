@@ -23,7 +23,7 @@ export interface KeptMoment { readonly turn: string; readonly phase: string }
  * stopped at a limit kept, null for nothing; `playtest` goes once the
  * game is over. `report` is there for a game that can be reported, over or not. */
 export interface LiveBack {
-  readonly recap?: (winner: number | undefined, replay?: import('../../presentation/replay.ts').ReplayLink) => void;
+  readonly recap?: (result: number | 'draw' | undefined, replay?: import('../../presentation/replay.ts').ReplayLink) => void;
   readonly record?: (rounds: import('../../presentation/round-types.ts').GameRound[]) => void;
   readonly saveReplay?: (pack: (startIndex?: number) => import('../../presentation/replay.ts').PackedReplay | null) => Promise<boolean>;
   /** The match this is a game of: the score by seat before it, and the way on

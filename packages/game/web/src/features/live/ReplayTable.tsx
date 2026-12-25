@@ -23,8 +23,10 @@ function ReplayBar({ barRef, children }: { barRef: RefObject<HTMLElement | null>
 
 // Playback stays mounted as the controls move from under the opening hand
 // to above the hand in play. No live session or command callbacks reach it.
-export function ReplayTable({ recording, index, seek, exit, stackAt, playFromHere, playFromHereBusy = false, ...table }: {
+export function ReplayTable({ endNote, recording, index, seek, exit, stackAt, playFromHere, playFromHereBusy = false, ...table }: {
   stackAt: Parameters<typeof replayCasts>[4];
+  /** How a game without a result ended, told at its last step. */
+  endNote?: string | undefined;
   recording: Recording; index: number; seek(index: number): void; exit(): void;
   playFromHere?: ((cursor: string, decisionToken: string) => void) | undefined;
   playFromHereBusy?: boolean | undefined;
@@ -109,9 +111,9 @@ export function ReplayTable({ recording, index, seek, exit, stackAt, playFromHer
   const seat = (n: number) => n === view.viewer ? 'You' : seatName(n);
   const resumed = index > 0 && !step.events;
   const turn = view.setup ? 'Opening hand' : view.turn_owner === view.viewer ? 'Your turn' : `${seat(view.turn_owner)}’s turn`;
-  const actor = choice ? 'Your decision' : event ? run?.name || seat(view.turn_owner) : turn;
+  const actor = endNote && index === last ? 'Game ended' : choice ? 'Your decision' : event ? run?.name || seat(view.turn_owner) : turn;
   const answer = summaries.get(index);
-  const caption = resumed ? 'Recording resumed'
+  const caption = endNote && index === last ? endNote : resumed ? 'Recording resumed'
     : choice && decision && decision_context ? [askedPrompt(decision, decision_context), answer].filter(Boolean).join(' → ')
     : event ? eventText
     : view.priority != null ? `${seat(view.priority)} ${view.priority === view.viewer ? 'have' : 'has'} priority` : '';

@@ -33,7 +33,7 @@ function text(value: any): string {
   return value?.props ? text(value.props.children) : typeof value === "string" ? value : "";
 }
 const backToPlay = (lobby?: string) => ({ href: lobby ? `/play/lobbies/${lobby}#back` : "/play", go() {} });
-const ui = { ...Object.fromEntries(["Button", "ConfirmDialog", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])), useErrorToast: () => () => {}, useNoticeToast: () => () => {} };
+const ui = { ...Object.fromEntries(["Button", "ConfirmDialog", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])), useErrorToast: () => () => {} };
 
 function rig(boot = true, final: unknown = null, host: Record<string, unknown> = {}) {
   const forgotten: string[] = [];
@@ -229,9 +229,9 @@ test("a reload of a finished game shows the final table this tab kept, read-only
   assert.equal(elements(view).find(node => node.type === "FinalGameTable")?.props.stopped, "You win");
   r.stop(); assert.deepEqual(r.forgotten, [gameId]);
 });
-test("a guest of a shared game is told who is away and whose computer is offline, may leave, comes back to a seat passed for, and is offered no recap", async () => {
+test("a guest of a shared game is told who is away and whose computer is offline, may leave, comes back to a seat passed for, and has their own recap", async () => {
   const left: string[] = [];
-  const r = rig(true, null, { onRecap: () => {}, onRename: () => {}, leaveGame: async (id: string) => { left.push(id); return shared("interrupted", { pause: "person_gone", pause_seat: 1 }); } });
+  const r = rig(true, null, { onRecap: () => {}, saveReplay: async () => true, onRename: () => {}, leaveGame: async (id: string) => { left.push(id); return shared("interrupted", { pause: "person_gone", pause_seat: 1 }); } });
   const shared = (state: string, more: Record<string, unknown> = {}, online = true) => ({ game: { ...r.status(state).game, pause: null, viewer: 1, owner: false, shared: true,
     seats: [{ seat: 0, handle: "josh", online, outcome: null, waited_ms: 42_000 }, { seat: 1, handle: "maya", online: true, outcome: null },
       { seat: 2, handle: null, online: null, outcome: null }, { seat: 3, handle: "sam", online: true, outcome: "lost" }], ...more } });
@@ -242,7 +242,8 @@ test("a guest of a shared game is told who is away and whose computer is offline
     assert.equal(back.href, "/play/lobbies/friends#back");
     assert.equal(back.label, "Back to lobby");
     assert.deepEqual([viewer, JSON.parse(JSON.stringify(company.people))], [1, [{ seat: 0, online: false, waited_ms: 42_000 }]]);
-    for (const own of ["end", "recap", "rename", "saveReplay", "report"]) assert.equal(back[own], undefined, own);
+    for (const own of ["end", "rename", "report"]) assert.equal(back[own], undefined, own);
+    assert.ok(back.recap && back.saveReplay);
     // Passed for meanwhile, this seat is taken back by itself; with the host gone, leaving would leave nobody.
     assert.match(back.leave.words, /A bot plays on/);
     const seats = shared("active").game.seats.map(seat => seat.seat === 0 ? { ...seat, gone: true, played_by: "bot", changes: 1 } : seat.seat === 1 ? { ...seat, played_by: "passive", changes: 1 } : seat);
@@ -267,13 +268,11 @@ test("a guest of a shared game is told who is away and whose computer is offline
     assert.match(find("GameSession")!.props.endNote, /You left this game/);
   } finally { r.stop(); }
 });
-test("ended games without a table lead to recap, lobby/Play toast or replay, and never jump before a replay loads", async () => {
-  const recaps: unknown[] = [], backs: unknown[] = [], toasts: unknown[] = [], replays: unknown[] = [];
+test("ended games without a table lead to recap or replay, and never jump before a replay loads or is saved", async () => {
+  const recaps: unknown[] = [], replays: unknown[] = [];
   const baseHost = {
     navigateRecap: (id: string, opts: unknown) => recaps.push([id, opts]),
     navigateReplay: (id: string, cursor: string, opts: unknown) => replays.push([id, cursor, opts]),
-    backToPlay: (lobby?: string) => ({ href: lobby ? `/play/lobbies/${lobby}#back` : "/play", go: (opts?: unknown) => backs.push([lobby ?? null, opts]) }),
-    ui: { ...ui, useNoticeToast: () => (msg: unknown) => toasts.push(msg) },
   };
   // Completed solo waits for archived replay before going to recap; missing replay redirects replacing history.
   const rep = deferred();
@@ -285,19 +284,28 @@ test("ended games without a table lead to recap, lobby/Play toast or replay, and
     rep.resolve(null); await flush(); c.render();
     assert.deepEqual(JSON.parse(JSON.stringify(recaps)), [[gameId, { replace: true }]]);
   } finally { c.stop(); }
-  // Ending your own solo game goes straight to recap; shared without table goes to lobby with toast; practice goes to replay.
-  const end = rig(true, null, { ...baseHost, endGame: async () => end.status("interrupted") });
-  try {
-    end.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); end.reads[0]!.resolve(end.status("active")); await flush();
-    elements(end.render()).find(n => n.type === "GameSession")!.props.back.end();
-    elements(end.render()).find(n => n.type === "ConfirmDialog")!.props.onConfirm(); await flush();
-    assert.deepEqual(JSON.parse(JSON.stringify(recaps.at(-1))), [gameId, { replace: true }]);
-  } finally { end.stop(); }
+  // Ending your own solo game saves its replay, then goes to recap, also when the save hangs; practice goes to replay.
+  for (const save of ["lands", "hangs"]) {
+    const upload = deferred(), end = rig(true, null, { ...baseHost, onRecap: () => {}, saveReplay: () => upload.promise, endGame: async () => end.status("interrupted") });
+    try {
+      recaps.length = 0;
+      end.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); end.reads[0]!.resolve(end.status("active")); await flush();
+      elements(end.render()).find(n => n.type === "GameSession")!.props.back.end();
+      end.timers.clear();
+      elements(end.render()).find(n => n.type === "ConfirmDialog")!.props.onConfirm(); await flush();
+      const table = elements(end.render()).find(n => n.type === "GameSession")!.props;
+      assert.equal(table.over, true);
+      void table.back.saveReplay(() => null); await flush();
+      assert.deepEqual(recaps, []);
+      if (save === "lands") upload.resolve(true); else end.nextPoll();
+      await flush();
+      assert.deepEqual(JSON.parse(JSON.stringify(recaps)), [[gameId, { replace: true }]]);
+    } finally { end.stop(); }
+  }
   const sh = rig(true, null, baseHost);
   try {
     sh.reads[0]!.resolve({ game: { ...sh.status("interrupted").game, shared: true, owner: false, lobby_id: "lob1", pause: "owner_ended", seats: [{ seat: 0, handle: "josh" }] } }); await flush(); sh.render();
-    assert.deepEqual(JSON.parse(JSON.stringify(backs)), [["lob1", { replace: true }]]);
-    assert.match(String(toasts[0]), /josh ended this game/);
+    assert.deepEqual(JSON.parse(JSON.stringify(recaps.at(-1))), [gameId, { replace: true }]);
   } finally { sh.stop(); }
   const pr = rig(true, null, baseHost);
   try {
@@ -307,7 +315,7 @@ test("ended games without a table lead to recap, lobby/Play toast or replay, and
   // Replay address without a replay redirects to recap with noReplay.
   const mr = rig(false);
   new vm.Script(code).runInContext(mr.context);
-  const missHost = { ...baseHost, ApiError: mr.ApiError, api: { getGame() { const d = deferred(); mr.reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); mr.grants.push(d); return d.promise; }, getReplay: async () => null } };
+  const missHost = { ...baseHost, ui, backToPlay, ApiError: mr.ApiError, api: { recap() { const d = deferred(); mr.reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); mr.grants.push(d); return d.promise; }, getReplay: async () => null } };
   const renderMiss = () => { mr.resetCursor(); const v = mr.exported.LiveGamePage({ gameId, initialReplay: "start", TableAppearance: "TableAppearance", host: missHost }); mr.flushEffects(); return v; };
   try {
     renderMiss(); mr.reads[0]!.resolve(mr.status("completed", { kind: "win", winner: 0 })); await flush(); renderMiss(); await flush(); renderMiss();
@@ -394,14 +402,14 @@ test("LiveGameStarting renders immediate table shell, preserves requestId on unc
   } finally { p.stop(); }
 });
 
-test("reopening a completed game from Play history loads the archived replay without requesting a seat", async () => {
+test("a replay opens from one's own record, without a seat, also while the others play on", async () => {
   const replayReq = deferred();
   const r = rig(false);
   new vm.Script(code).runInContext(r.context);
   const host = {
     account: "1", backToPlay, ApiError: r.ApiError,
     api: {
-      getGame() { const d = deferred(); r.reads.push(d); return d.promise; },
+      recap() { const d = deferred(); r.reads.push(d); return d.promise; },
       humanGameSeat() { const d = deferred(); r.grants.push(d); return d.promise; },
       getReplay: () => replayReq.promise,
     },
@@ -410,10 +418,10 @@ test("reopening a completed game from Play history loads the archived replay wit
   const renderReplay = () => { r.resetCursor(); const v = r.exported.LiveGamePage({ gameId, initialReplay: 2, TableAppearance: "TableAppearance", host }); r.flushEffects(); return v; };
   try {
     renderReplay();
-    r.reads[0]!.resolve(r.status("completed", { kind: "win", winner: 0 })); await flush();
+    r.reads[0]!.resolve({ game: { ...r.status("active").game, shared: true, viewer: 1, owner: false } }); await flush();
     assert.equal(elements(renderReplay()).find(n => n.type === "LiveTableShell")?.props.status, "Opening replay");
     const rec = { steps: [{}, {}] };
-    replayReq.resolve({ recording: rec, read: { match_id: gameId, outcome: { outcome: "win", player: 0 } }, cards: [] }); await flush();
+    replayReq.resolve({ recording: rec, read: { match_id: gameId, outcome: null }, cards: [] }); await flush();
     const table = elements(renderReplay()).find(n => n.type === "FinalGameTable");
     assert.equal(table?.props.recording, rec);
     assert.equal(table?.props.initialReplay, 2);

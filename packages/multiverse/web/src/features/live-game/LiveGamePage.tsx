@@ -1,6 +1,6 @@
 import { TableAppearance } from "../../app/TableAppearance.tsx";
 import { api, type GameHistoryItem, type GameRound, type StoredReplay } from "../../api/client.ts";
-import { Recap, RenameGame, Sideboarding } from "../play/index.ts";
+import { Recap, RenameGame, Sideboarding, trackUpload } from "../play/index.ts";
 import { useToast } from "../../ui/index.ts";
 import { useEffect, useMemo, useState } from "react";
 import { REPLAY_LIMITS, LiveGamePage as GameLiveGamePage, LiveGameStarting as GameLiveGameStarting } from "@multiverse/game/live-page";
@@ -26,6 +26,10 @@ function useHostedGameHost() {
         async getGame(id, signal) {
           await waitForGameRequestCooldown(signal);
           return gameBrowserHost.api.getGame(id, signal);
+        },
+        async recap(id, signal) {
+          await waitForGameRequestCooldown(signal);
+          return api.recap(id, signal);
         },
         async getReplay(id, signal) {
           await waitForGameRequestCooldown(signal);
@@ -90,10 +94,13 @@ export function LiveGamePage({ gameId, replay }: { gameId: string; replay?: stri
     };
     return (pack: Packer): Promise<boolean> => {
       latest = pack;
-      if (!inflight) inflight = drain().finally(() => { inflight = null; });
+      if (!inflight) {
+        inflight = drain().finally(() => { inflight = null; });
+        trackUpload(gameId, Promise.allSettled([inflight, flush()]));
+      }
       return inflight;
     };
-  }, [gameId, userId]);
+  }, [gameId, userId, flush]);
   const recapHost = useMemo(() => ({ ...host, onRename: async () => {
     try { setNaming((await api.getGame(gameId)).game); }
     catch { toast("Couldn’t load the game name.", { tone: "error" }); }

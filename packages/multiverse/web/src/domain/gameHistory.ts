@@ -2,14 +2,18 @@ import type { GameHistoryItem } from "../api/client.ts";
 import { calendarDaysAgo } from "./time.ts";
 
 export type GameResult = "Won" | "Lost" | "Draw" | "Ended";
-export const gameResult = ({ outcome }: Pick<GameHistoryItem, "outcome">): GameResult =>
-  !outcome ? "Ended" : outcome.kind === "draw" ? "Draw" : outcome.winner === 0 ? "Won" : "Lost";
+const RESULTS = { won: "Won", lost: "Lost", draw: "Draw" } as const;
+/** What a game meant for the reader. Without a result it just ended. */
+export const gameResult = ({ result }: Pick<GameHistoryItem, "result">): GameResult => result ? RESULTS[result] : "Ended";
+/** What an outcome means for whoever sat in a seat to the end. */
+export const resultFor = (seat: number, outcome: GameHistoryItem["outcome"]): GameHistoryItem["result"] =>
+  !outcome ? null : outcome.kind === "draw" ? "draw" : outcome.winner === seat ? "won" : "lost";
 
 export interface DeckRecord { deckId: number; last: number; won: number; lost: number; drawn: number }
 
 /** One record per deck the owner played, the last played first. A game that
  * ended without a result counts as played, but neither won nor lost. */
-export function deckRecords(games: readonly Pick<GameHistoryItem, "deckId" | "ended" | "outcome">[]): DeckRecord[] {
+export function deckRecords(games: readonly Pick<GameHistoryItem, "deckId" | "ended" | "result">[]): DeckRecord[] {
   const records = new Map<number, DeckRecord>();
   for (const game of games) {
     if (game.deckId === undefined) continue;
