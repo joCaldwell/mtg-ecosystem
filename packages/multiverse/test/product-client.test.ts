@@ -6,7 +6,7 @@ import { href, isPublicRoute, parseRoute, safeNext } from "../web/src/app/routes
 import { routeIdentity } from "../web/src/app/routeAccessibility.ts";
 import { addDie, decodePool, DIE_SIDES, POOL_LIMIT, poolDice, poolNotation, poolSize, removeDie, rollPool, subtotals, type DicePool } from "../web/src/domain/dice.ts";
 import { waitingCount } from "../web/src/domain/inbox.ts";
-import { DEFAULT_FORMAT } from "@mtg-ecosystem/deck-builder/formats";
+import { DEFAULT_FORMAT, formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import { botSeats, savedBots } from "../web/src/domain/lineup.ts";
 import { parseRange, rollInRange } from "../web/src/domain/random.ts";
 import { acceptsDeckState } from "../web/src/features/deck/stateOrdering.ts";
@@ -202,4 +202,6 @@ test("the saved lineup keeps its number of players, and changing the number keep
   assert.deepEqual(botSeats(3, bots), [bots[0], bots[4]]);
   assert.deepEqual(botSeats(4, [bots[0]!]).map(seat => seat.key), ["deck:7", "", ""]);
   for (const broken of [null, [], [...bots, bots[0]]]) assert.equal(saved(broken).length, 3);
+  // A one-on-one format seats one bot, whatever was saved.
+  for (const seats of [bots, null, []]) assert.equal(savedBots(seats, formatOf("pioneer")).length, 1);
 });
