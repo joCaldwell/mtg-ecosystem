@@ -4,7 +4,7 @@ import type { GameCoordinatorOptions, GameDiagnosticEvent, GameOpening, GamePaus
 import { ended, sameIdentity, statusValid, validateOpening, type CallFn } from "./games-admission.ts";
 import type { Presence } from "./presence.ts";
 import { hostGame, hostRef, seatCall } from "./host-game.ts";
-import { collectOpening } from "./relay-protocol.ts";
+import { collectOpening, MissingMatch } from "./relay-protocol.ts";
 import { seatGrant } from "./game-view.ts";
 import { heard, playerOf, playing } from "./seat-players.ts";
 
@@ -232,7 +232,12 @@ export function createGameSupervisor(ctx: SupervisionContext) {
         const verified = validateOpening(native, record, bundledOpening);
         if (verified) onOpening!(verified, native);
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof MissingMatch && record.catalog_sha256 && adapterFor(record) === native) {
+        interrupt(record, "native_unavailable");
+        await stopEnded(record, "native_unavailable");
+        return record;
+      }
       const lost = !!record.server && adapterFor(record) !== native;
       const failed = supervising && !lost ? (failures.get(record.id) ?? 0) + 1 : 0;
       if (failed) failures.set(record.id, failed);

@@ -7,7 +7,7 @@ import type { ApplicationPorts, ApplicationUpgrade } from "@mtg-ecosystem/deck-b
 import type { GameIdentity, GameOpening, GameServerAdapters, HumanSeatResult, NativeBoard, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
 import { heldPoll } from "./native-routes.ts";
 import { acceptWebSocket, refuseUpgrade, type WebSocketPeer } from "./websocket.ts";
-import { CLOSE, parseHello, RELAY_LIMITS, seatChanged, validOpeningReads, validRemoteSeat, type Hello, type RelayOperation, type ServerRelease, type SiteMessage } from "./relay-protocol.ts";
+import { CLOSE, MissingMatch, parseHello, RELAY_LIMITS, seatChanged, validOpeningReads, validRemoteSeat, type Hello, type RelayOperation, type ServerRelease, type SiteMessage } from "./relay-protocol.ts";
 
 interface Connection {
   server: string;
@@ -216,7 +216,9 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
     const waiter = connection.pending.get(message.id);
     // A reply may legitimately arrive after the site cancelled its request.
     if (!waiter) return;
-    if (message.ok === true) waiter.resolve(message.result); else waiter.reject(failure());
+    if (message.ok === true) waiter.resolve(message.result);
+    else if (waiter.op === "ensure" && message.ok === false && message.result === "missing_match") waiter.reject(new MissingMatch());
+    else waiter.reject(failure());
   }
   return {
     /** The host checked Host, refused any Origin and verified the key. */
