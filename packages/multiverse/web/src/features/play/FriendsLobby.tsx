@@ -155,7 +155,6 @@ export function FriendsLobby({ id }: { id: string }) {
   const [dialog, show] = useState<"invite" | "pick" | "leave" | { list: number } | { remove: number; revision: number } | null>(() => location.hash === "#invite" ? "invite" : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => setError(""), [lobby?.revision]);
   const startKey = useRef<{ revision: number; id: string } | null>(null);
   const { toast } = useToast();
   // Events report edits. Reading also renews presence and picks up disconnected servers.
