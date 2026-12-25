@@ -85,8 +85,7 @@ export async function nativeStatus(game: HostGameRef, signal: AbortSignal, input
       const outcome: NativeGameStatus["outcome"] = resume.outcome ? resume.outcome.outcome === "win" ? { kind: "win", winner: resume.outcome.player } : { kind: "draw" } : null;
       // A stall shows in the automated seats. Among people alone nobody reports it, so it fails this
       // read: supervision starts the game again, and after too many tries waits for Resume.
-      // A clock that ran out stands still too, and the read says whose.
-      if (row.stalled && !state.bots && !outcome && !row.people.some(person => person.clock_expired)) { cause = "adapter_failure"; throw new Error("Native lifecycle unavailable"); }
+      if (row.stalled && !state.bots && !outcome) { cause = "adapter_failure"; throw new Error("Native lifecycle unavailable"); }
       // The file is as new as this read when seat 0's decision agrees; another
       // person's is at most one sweep old. Diagnostics do not change the four
       // attempts, 100ms waits or final fail-closed rejection. Whoever else plays

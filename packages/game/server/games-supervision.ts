@@ -219,8 +219,7 @@ export function createGameSupervisor(ctx: SupervisionContext) {
       }
       // One lost answer leaves the seat to the next sweep, as does a host that is updating.
       if (browserQualified(record, native)) for (const { seat, waiting_since } of leaving) await changePlayer(native, record, seat, { to: "bot", waiting_since }).catch(() => {});
-      // The native clock stops every seat, so its stop is no consumer failure.
-      if (!leaving.length && status.consumers.some(v => v !== "running")) { await pause(native, record, "consumer_failed"); return record; }
+      if (status.consumers.some(v => v !== "running")) { await pause(native, record, "consumer_failed"); return record; }
       // At a limit the host stands still and waits: never the site's own pause, which would stop it.
       if (status.limit_stop) record.limit_stop = status.limit_stop; else delete record.limit_stop;
       record.state = "active"; record.pause = null;

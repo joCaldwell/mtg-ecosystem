@@ -117,7 +117,7 @@ struct PersonStatus {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     hidden: bool,
     decision_token: Option<String>,
-    /// The seat's native clock ran out; the game cannot resume.
+    /// The seat's native clock ran out.
     clock_expired: bool,
     /// They have left the game, which the others may play on.
     out: bool,
@@ -869,7 +869,8 @@ pub async fn run(root: &Path) -> Result<(), String> {
             }
             desk.set_waits(waiting.iter().filter_map(|wait| Some((wait.seat, wait.since?, wait.token.clone()?))).collect());
             if turned { project(&root.join("wait.json"), &waiting, &mut wait_written)?; }
-            project(&root.join("status.json"), &Status { version: 1, people: persons, stalled: paused && !rule_fault && limit_stop.is_none(), rule_fault, limit_stop, outcome: &table.outcome }, &mut status_written)?;
+            let stalled = paused && !rule_fault && limit_stop.is_none() && !persons.iter().any(|p| p.clock_expired);
+            project(&root.join("status.json"), &Status { version: 1, people: persons, stalled, rule_fault, limit_stop, outcome: &table.outcome }, &mut status_written)?;
             if !ready {
                 println!("{}", serde_json::json!({"version":1,"origin":native_origin,"session":epoch.file_name().and_then(|n| n.to_str()).ok_or("invalid session")?,"catalog_sha256":match_catalog}));
                 std::io::stdout().flush().map_err(err)?;
