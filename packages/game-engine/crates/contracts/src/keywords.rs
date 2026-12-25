@@ -208,6 +208,7 @@ keywords! {
     Evolve "evolve" made();
     Exalted "exalted" made();
     Exhaust "exhaust" card();
+    Exploit "exploit" made();
     Extort "extort" made();
     Fabricate "fabricate" made();
     ForMirrodin "for mirrodin!" made();

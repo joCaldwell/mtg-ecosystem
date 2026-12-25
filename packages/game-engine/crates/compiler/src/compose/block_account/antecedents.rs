@@ -205,6 +205,7 @@ pub(super) fn trigger_object_mentions(
             &[("what", Role::LeftBattlefield)]
         }
         T::Sacrifices(_) => &[("what", Role::Sacrificed)],
+        T::Exploits(_) => &[("exploited", Role::Sacrificed)],
         T::Cast(_) | T::Copy(_) => &[("what", Role::CastSpell)],
         T::TapsForMana(_) => &[("what", Role::ManaProducer)],
         T::AddsManaFromAbility(_) => &[("abilitySource", Role::ManaProducer)],

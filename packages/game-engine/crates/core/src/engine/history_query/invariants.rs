@@ -392,6 +392,7 @@ fn validate_keyword_action_fact<'a>(
                 action,
                 mtg_contracts::kir::KeywordAction::Explore
                     | mtg_contracts::kir::KeywordAction::Connive
+                    | mtg_contracts::kir::KeywordAction::Exploit
             )
             || !matches!(
                 binding.role,

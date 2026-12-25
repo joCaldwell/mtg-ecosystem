@@ -985,6 +985,7 @@ fn validate_trigger_branch(
         TriggerEventWitness::Sacrificed {
             player,
             object,
+            during,
             controller_at_match,
         } => zones::validate_sacrificed(
             txn,
@@ -994,6 +995,7 @@ fn validate_trigger_branch(
             pattern,
             *player,
             object,
+            during.as_deref(),
             *controller_at_match,
         )?,
         TriggerEventWitness::SpellCast { cast } => actions::validate_spell_cast(

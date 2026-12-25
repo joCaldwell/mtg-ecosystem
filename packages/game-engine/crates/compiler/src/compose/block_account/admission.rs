@@ -506,6 +506,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
                 | T::YouAttack(_)
                 | T::Plays(_)
                 | T::PutIntoGraveyard(_)
+                | T::Exploits(_)
                 | T::Sacrifices(_)
                 | T::Variant37(_)
         ),

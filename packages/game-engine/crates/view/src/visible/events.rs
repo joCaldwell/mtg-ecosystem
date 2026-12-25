@@ -99,7 +99,8 @@ impl TableKeywordAction {
             | Kir::Search
             | Kir::Proliferate
             | Kir::CommitCrime
-            | Kir::Behold => return None,
+            | Kir::Behold
+            | Kir::Exploit => return None,
         })
     }
 }

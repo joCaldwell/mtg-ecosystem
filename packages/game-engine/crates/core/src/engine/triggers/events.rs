@@ -5,7 +5,7 @@ use super::{
 };
 use crate::engine::history_query::{self, HistoryId};
 use crate::engine::{
-    Actual, ActualDamage, ComponentMove, CounterChange, DamageKind, DamageRecipient,
+    ActionDone, Actual, ActualDamage, ComponentMove, CounterChange, DamageKind, DamageRecipient,
     DamageTransactionId, EventId, Facet, FacetKind, ManaProductionFacts, MoveOutcome, ObjectBefore,
     ObjectId, PlayerId, Quantity, RulesTxn, TurnState, Zone, ZoneAction, chosen_cost,
     stored_history,
@@ -253,6 +253,8 @@ pub enum TriggerEventWitness {
     Sacrificed {
         player: PlayerId,
         object: Box<ObjectBefore>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        during: Option<Box<ActionDone>>,
         controller_at_match: PlayerId,
     },
     SpellCast {

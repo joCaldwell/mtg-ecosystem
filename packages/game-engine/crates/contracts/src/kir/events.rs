@@ -191,6 +191,9 @@ pub enum KeywordAction {
     CommitCrime,
     /// CR 701.30d.
     WinClash,
+    /// CR 702.110b: a creature with exploit, as its controller sacrifices
+    /// a creature. Only [`ActionBy`] watches it: the event is the sacrifice.
+    Exploit,
 }
 
 impl KeywordAction {
@@ -203,7 +206,7 @@ impl KeywordAction {
     pub fn has_participant(self) -> bool {
         matches!(
             self,
-            Self::Explore | Self::Connive | Self::Exert | Self::Behold
+            Self::Explore | Self::Connive | Self::Exert | Self::Behold | Self::Exploit
         )
     }
 
@@ -219,6 +222,15 @@ impl KeywordAction {
                 | Self::CommitCrime
         )
     }
+}
+
+/// The permanent whose keyword action an event was part of. It is matched on
+/// the battlefield immediately before the event.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ActionBy {
+    pub action: KeywordAction,
+    pub by: Pred,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -424,7 +436,13 @@ pub enum EventPattern {
     LosesLife { player: PlayerExpr },
     /// CR 701.21a: a player sacrifices a permanent, matched on the
     /// battlefield immediately before the event (CR 603.10a).
-    Sacrifices { player: PlayerExpr, object: Pred },
+    Sacrifices {
+        player: PlayerExpr,
+        object: Pred,
+        /// CR 702.110b: only as that permanent performs that action.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        during: Option<Box<ActionBy>>,
+    },
     /// CR 116.2a, 305.4: a player plays a land; a land put onto the
     /// battlefield by an effect isn't played. `land` is matched on the
     /// permanent the land became (CR 603.6a); `from` and `not_from` read the
@@ -675,7 +693,6 @@ impl EventPattern {
             | Self::AttacksUnblocked { attacker: object }
             | Self::Copy { spell: object, .. }
             | Self::ManaSpent { spell: object }
-            | Self::Sacrifices { object, .. }
             | Self::LandPlayed { land: object, .. }
             | Self::Discards { card: object, .. }
             | Self::Mills { card: object, .. }
@@ -708,6 +725,12 @@ impl EventPattern {
                 }
             }
             Self::Cast { spell, .. } => f(spell),
+            Self::Sacrifices { object, during, .. } => {
+                f(object);
+                if let Some(during) = during {
+                    f(&mut during.by);
+                }
+            }
             Self::BlockingPair {
                 attacker, blocker, ..
             } => {
@@ -825,7 +848,7 @@ impl EventPattern {
                 source: object,
                 ..
             }
-            | Sacrifices { player, object }
+            | Sacrifices { player, object, .. }
             | LandPlayed {
                 player,
                 land: object,

@@ -633,7 +633,11 @@ pub(super) fn sacrifices(
             ast::TriggerCastWhat::ObjectRef(what) => subject(card, what)?,
             ast::TriggerCastWhat::ObjectFilter(what) => lower_event_filter(&cast_object(what))?,
         };
-        Ok(Some(EventPattern::Sacrifices { player, object }))
+        Ok(Some(EventPattern::Sacrifices {
+            player,
+            object,
+            during: None,
+        }))
     })
 }
 
@@ -676,6 +680,27 @@ pub(super) fn keyword_action_object(
         Ok(Some(EventPattern::KeywordAction {
             subject: kir::ActionSubject::Object(subject(card, &done.what)?),
             action,
+        }))
+    })
+}
+
+/// CR 702.110b: the sacrifice an exploiting creature's controller makes.
+pub(super) fn exploits(
+    card: &Card<'_>,
+    trigger: &ast::Trigger,
+    exploit: &ast::TriggerExploits,
+) -> Result<EventPattern, Failure> {
+    tiers(trigger, None, Err(unbound()), || {
+        if !only(trigger, &["what", "exploited"]) {
+            return Ok(None);
+        }
+        Ok(Some(EventPattern::Sacrifices {
+            player: PlayerExpr::EachPlayer,
+            object: subject(card, &exploit.exploited)?,
+            during: Some(Box::new(kir::ActionBy {
+                action: kir::KeywordAction::Exploit,
+                by: subject(card, &exploit.what)?,
+            })),
         }))
     })
 }

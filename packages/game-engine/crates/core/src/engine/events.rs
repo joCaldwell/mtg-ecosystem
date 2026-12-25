@@ -23,6 +23,14 @@ pub struct ActionBinding {
     pub participant: ObjectBefore,
 }
 
+/// The permanent whose keyword action an event was part of, just before it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActionDone {
+    pub action: mtg_contracts::kir::KeywordAction,
+    pub by: ObjectBefore,
+}
+
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -743,6 +743,7 @@ pub(super) fn compound_words(node: &Node, targets: &[TargetSpec], limit: usize) 
             KeywordAction::ManifestDread => "Manifest dread".into(),
             KeywordAction::Surveil
             | KeywordAction::Exert
+            | KeywordAction::Exploit
             | KeywordAction::Behold
             | KeywordAction::Scry
             | KeywordAction::Shuffle

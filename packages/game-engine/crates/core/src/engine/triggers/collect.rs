@@ -369,7 +369,7 @@ fn collect_triggers(
         damage_life::collect_life_changes(members, &mut witnesses);
         blocking.collect(txn, before, occurrence, &mut witnesses)?;
         damage_life::collect_permanent_damaged(before, members, &mut witnesses)?;
-        zones::collect_zone_actions_and_land_plays(txn, members, &mut witnesses)?;
+        zones::collect_zone_actions_and_land_plays(txn, before, members, &mut witnesses)?;
         actions::collect_mana_and_counters(txn, members, &mut witnesses)?;
         if !public_order.is_empty() {
             witnesses = order_wave_members(witnesses, |witness| match witness {
