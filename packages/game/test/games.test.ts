@@ -161,8 +161,11 @@ test("player and bot seats play filled precons, and a seat's unplayable cards co
     await f.coordinator.endGame(OWNER, game.id);
     const [entry] = await f.coordinator.history(OWNER);
     assert.deepEqual([entry?.preconName, entry?.deckId], [name, undefined]);
-    f.adapter.admit = async () => ({ state: "unsupported", format: DEFAULT_FORMAT.id, code: "deck", seat: 1, unplayable: [{ oracle_id: "id-solring", reasons: ["unsupported:effect"] }] });
-    assert.deepEqual(await f.coordinator.admission(OWNER, DEFAULT_FORMAT, seats), { state: "unsupported", format: DEFAULT_FORMAT.id, code: "deck", seat: 1, unplayable: [{ oracle_id: "id-solring", name: "Sol Ring", reasons: ["unsupported:effect"] }] });
+    // Of a bot's deck only what is in it is named, never a card beside it.
+    const inside = precon(id)!.cards[0]!.oracle_id;
+    f.db.exec(`CREATE TEMP TABLE one AS SELECT * FROM cards WHERE oracle_id='id-seedborn'; UPDATE one SET oracle_id='${inside}'; INSERT INTO cards SELECT * FROM one`);
+    f.adapter.admit = async () => ({ state: "unsupported", format: DEFAULT_FORMAT.id, code: "deck", seat: 1, unplayable: [inside, "id-solring"].map(oracle_id => ({ oracle_id, reasons: ["unsupported:effect"] })) });
+    assert.deepEqual(await f.coordinator.admission(OWNER, DEFAULT_FORMAT, seats), { state: "unsupported", format: DEFAULT_FORMAT.id, code: "deck", seat: 1, unplayable: [{ oracle_id: inside, name: "Seedborn Muse", reasons: ["unsupported:effect"] }] });
   } finally { await f.coordinator.close(); f.db.close(); }
 });
 test("a board starts a game once nothing in it is refused, and its host keeps it from then on", async () => {
@@ -756,6 +759,21 @@ test("a match without a winner: something else starts, a game is ended, or a dec
     const left = (await f.begin()).game!;
     await f.over({ kind: "win", winner: 1 });
     await f.coordinator.launch(OWNER, pioneer, f.pair, key);
+    await f.over({ kind: "draw" });
+    // A rules error is for good, so its match is over; a refusal that comes after another tab started the game is not.
+    const faulty = (await f.begin()).game!;
+    f.setStatus({ rule_fault: true }); await f.coordinator.tick(); f.setStatus({ rule_fault: false });
+    assert.equal(await closed(faulty.match!.id), "rule_fault");
+    await f.coordinator.endGame(OWNER, faulty.id);
+    const raced = (await f.begin()).game!, request = { after: raced.id, ...swap, first: true };
+    await f.over({ kind: "win", winner: 1 });
+    f.adapter.admit = async (...call) => {
+      f.adapter.admit = admit;
+      await f.coordinator.matchGame(OWNER, raced.match!.id, { ...request, deck: DECK, sideboard: BESIDE, request_id: "other_tab_request_01" });
+      return { state: "unsupported", format: call[0], code: "deck", seat: 0 };
+    };
+    await assert.rejects(f.coordinator.matchGame(OWNER, raced.match!.id, { ...request, request_id: "slow_tab_request_001" }), { status: 409 });
+    assert.equal(await closed(raced.match!.id), null);
     assert.deepEqual(await Promise.all([ended, refused, left].map(game => closed(game.match!.id))), ["owner_ended", "refused", "replaced"]);
     await assert.rejects(f.coordinator.matchGame(OWNER, left.match!.id, { request_id: "too_late_request_001", after: left.id, ...swap, first: true }), { status: 409 });
   } finally { await f.coordinator.close(); f.db.close(); }

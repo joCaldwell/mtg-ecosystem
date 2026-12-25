@@ -5,6 +5,7 @@ import type { GameAdmission, GameCards, GameCoordinatorOptions, GameDeck, GameId
 import { hash, playedDecks, publicIdentity, sameIdentity, unavailable, type createAdmissionChecker } from "./games-admission.ts";
 import type { createGameSupervisor } from "./games-supervision.ts";
 import { seatFacts } from "./game-view.ts";
+import { OWNED_LIMIT } from "./playable.ts";
 import { closeMatch, isMatch, leaveMatch, matchSummary } from "./match-score.ts";
 
 type Result = GameLaunchResult<GameAdmission, StoredGame>;
@@ -54,7 +55,7 @@ const counts = (...piles: Sideboard[]) => {
 function split(format: Format, registered: SeatDeck, deck: Sideboard, sideboard: Sideboard): SeatDeck {
   const had = counts(registered.cards, registered.sideboard ?? []), has = counts(deck, sideboard);
   if (has.size !== had.size || [...had].some(([id, n]) => has.get(id) !== n)) throw new ServiceError("Deck and sideboard must hold exactly the cards you began the match with.", 409);
-  if (!sizeFits(format, total(deck)) || total(sideboard) > format.sideboard) throw new ServiceError(`Your deck needs ${format.deck.min} cards or more, your sideboard ${format.sideboard} or fewer.`, 409);
+  if (!sizeFits(format, total(deck)) || total(deck) > OWNED_LIMIT || total(sideboard) > format.sideboard) throw new ServiceError(`Your deck needs ${format.deck.min} to ${format.deck.max ?? OWNED_LIMIT} cards, your sideboard ${format.sideboard} or fewer.`, 409);
   const cards: GameCards = deck.map(({ oracle_id, quantity }) => ({ oracle_id, role: registered.cards.find(c => c.oracle_id === oracle_id)?.role ?? "card", quantity }));
   if ("precon" in registered) return { ...registered, cards, sideboard, sha256: hash(cards) };
   const { deck_looks = {}, side_looks = {}, sha256: _, ...own } = registered as GameDeck;
@@ -190,7 +191,8 @@ export function createMatches(ctx: MatchContext) {
     const { admission } = await admissions.check(formatOf(row.format), decks, server, false, true);
     if (admission.state === "unsupported" && admission.code === "deck") {
       // The match began with these very cards, so the rules or the release have changed since.
-      await sql(() => transaction(() => { own(actor, id); closeMatch(db, id, "refused"); }));
+      // Another request may have started the game meanwhile, which `plan` refuses.
+      await sql(() => transaction(() => { plan(actor, id, request); closeMatch(db, id, "refused"); }));
       return { admission: ownRefusal(admission) };
     }
     if (admission.state !== "supported" || !admission.launch_ready) return { admission: ownRefusal(admission) };

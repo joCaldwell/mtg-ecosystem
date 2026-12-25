@@ -9,7 +9,7 @@ import { createApp } from "../src/app.ts";
 import { openDb } from "../src/db.ts";
 import { applyChanges, undo } from "../src/deck/membership.ts";
 import { forkDeck } from "../src/deck/fork.ts";
-import { createDeck, createTag, getDeck, listDecks, organizeCard, setDeckCover } from "../src/deck/service.ts";
+import { createDeck, createTag, getDeck, listDecks, organizeCard, setDeckCover, shortlistCard } from "../src/deck/service.ts";
 import { listPublicDecks } from "../src/discover.ts";
 import { deckProblems, FORMATS, type CheckedCard } from "../src/formats.ts";
 import { ingestCards, type ScryfallCard } from "../src/ingest.ts";
@@ -130,6 +130,18 @@ test("one card with a copy in the deck and three beside it keeps its tag and loo
   undo(db, OWNER, cut);
   assert.deepEqual(held(), start);
   assert.throws(() => applyChanges(db, OWNER, deck, [{ action: "cut", oracle_id: bolt, park: true }], { kind: "edit" }), /3 copies in the sideboard/);
+
+  // Two copies leave the deck and one of them stays beside it: undo moves that one back and adds the other.
+  const counts = (id: string, of = deck) => { const c = getDeck(db, OWNER, of).cards.find(c => c.oracle_id === id); return c && [c.quantity, c.side, c.maybe, c.maybe_note]; };
+  undo(db, OWNER, setCopies(db, OWNER, deck, forest, { quantity: 57, side: 1 })!);
+  assert.deepEqual(counts(forest), [59, 0, 0, ""]);
+  // A maybe an import put into both piles is a maybe again, with its note.
+  const listed = createDeck(db, OWNER, "Listed", { format: "modern" });
+  shortlistCard(db, OWNER, listed, forest, "later");
+  applyImport(db, OWNER, listed, "60 Forest\n\nSideboard\n1 Forest");
+  assert.deepEqual(counts(forest, listed), [60, 1, 0, ""]);
+  undo(db, OWNER, (db.prepare("SELECT max(id) id FROM log WHERE deck_id = ?").get(listed) as { id: number }).id);
+  assert.deepEqual(counts(forest, listed), [1, 0, 1, "later"]);
 
   // An agent proposes the same move as one change.
   const move = [{ action: "cut" as const, oracle_id: bolt, side: true, reason: "In." }, { action: "add" as const, oracle_id: bolt, reason: "In." }];

@@ -22,10 +22,10 @@ export const closeMatch = (db: Db, id: string, reason: MatchClosed) =>
 /** Whoever starts something else has left their open match. */
 export const leaveMatch = (db: Db, user: number) =>
   void db.prepare("UPDATE game_matches SET closed_reason='replaced' WHERE user_id=? AND closed_reason IS NULL").run(user);
-/** What an ended game means for its match, once its record is saved. */
+/** What a game that is over, or that a rules error stopped for good, means for its match, once its record is saved. */
 export function settleMatch(db: Db, { match, state, pause }: StoredGame): void {
   if (!match) return;
-  if (state === "interrupted") return closeMatch(db, match.id, pause ?? "owner_ended");
+  if (state !== "completed") return closeMatch(db, match.id, pause ?? "owner_ended");
   const { wins, length } = matchSummary(db, match.id);
   if (Math.max(...wins) > length / 2) closeMatch(db, match.id, "decided");
 }

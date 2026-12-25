@@ -519,8 +519,10 @@ export function undo(db: Database, actor: Actor, logId: number, options: { parti
         skipped.push(`${r.card_name} is no longer in the ${side ? "sideboard" : "deck"}`);
         continue;
       }
+      // The other pile once its own part of the act is reversed too.
+      const beside = rows.reduce((n, o) => o.oracle_id !== r.oracle_id || !!o.side === side ? n : o.action === "add" ? n - o.quantity : o.action === "cut" ? n + o.quantity : n, current[side ? "quantity" : "side"]);
       inverse.push(
-        before.was_maybe && !current[side ? "quantity" : "side"]
+        before.was_maybe && beside <= 0
           ? { action: "cut", oracle_id: r.oracle_id, side, park: true, restore: before }
           : { action: "cut", oracle_id: r.oracle_id, side, quantity: r.quantity },
       );
@@ -532,7 +534,7 @@ export function undo(db: Database, actor: Actor, logId: number, options: { parti
         continue;
       }
       // An add to the other pile beside this cut was a move, and goes back as one.
-      const arrived = rows.find(o => o.action === "add" && o.oracle_id === r.oracle_id && !!o.side !== side && o.quantity === r.quantity);
+      const arrived = rows.find(o => !moved.has(o) && o.action === "add" && o.oracle_id === r.oracle_id && !!o.side !== side && o.quantity === r.quantity);
       if (arrived) {
         moved.add(arrived);
         const quantity = current && !current.maybe ? Math.min(r.quantity, current[side ? "quantity" : "side"]) : 0;

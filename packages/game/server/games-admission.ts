@@ -39,6 +39,9 @@ export const validIdentity = (i: GameIdentity) => i && /^[a-f0-9]{64}$/.test(i.c
 export const unavailable = (reason: Extract<GameAdmission, { state: "unavailable" }>["reason"]): Extract<GameAdmission, { state: "unavailable" }> => ({ state: "unavailable", reason });
 export const ended = (game: StoredGame) => game.state === "completed" || game.state === "interrupted";
 
+/** Cards only beside a bot's deck are never named: nobody is told of its sideboard. */
+const shownGaps = (a: Extract<GameAdmission, { state: "unsupported" }>, deck: SeatDeck): typeof a =>
+  a.seat && "precon" in deck && a.unplayable ? { ...a, unplayable: a.unplayable.filter(c => deck.cards.some(card => card.oracle_id === c.oracle_id)) } : a;
 /** Allowlisted copy of an adapter's per-card failures, bounded to a deck;
  * `name` is the site's own card name. */
 export const unplayable = (a: Extract<GameAdmission, { state: "unsupported" }>, name: (oracleId: string) => string | undefined) => ({
@@ -157,7 +160,7 @@ export function createAdmissionChecker(ctx: AdmissionContext) {
         return { admission: { state: "supported", identity: publicIdentity(native.identity), launch_ready: native.lifecycle_qualified === true && browserQualified({ server }, native) }, decks: admitted };
       }
       admissionCache.get(serverKey)?.delete(cacheKey);
-      if (answer.state === "unsupported" && ["deck", "companion", "catalog"].includes(answer.code) && seatOf(answer.seat, decks.length)) return { admission: { state: "unsupported", format: format.id, code: answer.code, seat: answer.seat, ...await sql(() => unplayable(answer, ports.cardName)) } };
+      if (answer.state === "unsupported" && ["deck", "companion", "catalog"].includes(answer.code) && seatOf(answer.seat, decks.length)) return { admission: { state: "unsupported", format: format.id, code: answer.code, seat: answer.seat, ...await sql(() => unplayable(shownGaps(answer, decks[answer.seat]!), ports.cardName)) } };
       if (answer.state === "unavailable" && answer.reason === "identity_mismatch") return { admission: unavailable("identity_mismatch") };
       return { admission: unavailable("native_unavailable") };
     } catch { return { admission: unavailable("native_unavailable") }; }

@@ -119,7 +119,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     // Its lobby hears of the end however it came; hearing it twice is harmless.
     if (record.shared && ended(record)) ports.lobbies.ended(record.id);
     const saved = db.prepare("UPDATE game_launches SET record_json=? WHERE id=?").run(JSON.stringify(record), record.id).changes > 0;
-    if (saved && ended(record)) settleMatch(db, record);
+    if (saved && (ended(record) || record.pause === "rule_fault")) settleMatch(db, record);
     return saved;
   }
   const save = (record: StoredGame): Promise<boolean> => sql(() => transaction(() => writeRecord(record)));
