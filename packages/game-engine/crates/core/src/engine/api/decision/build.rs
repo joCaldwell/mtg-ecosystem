@@ -842,7 +842,7 @@ fn beginning_candidates(
                 if txn.validate_special_action(kind, player, id).is_ok() {
                     actions.push(Action::UnlockDoor {
                         permanent: id,
-                        half: half.into(),
+                        half,
                     });
                 }
             }

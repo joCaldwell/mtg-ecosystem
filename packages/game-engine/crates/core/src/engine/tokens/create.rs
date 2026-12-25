@@ -20,6 +20,16 @@ use crate::engine::{
 /// How a token enters attacking, and which of those made together it is.
 type Attacking = (EntryAttack, mtg_view::TokenOf);
 
+/// A token's face, whether it enters tapped, how it attacks, its counters and
+/// what it enters attached to.
+type TokenEntry<'a> = (
+    CardFace,
+    bool,
+    Option<Attacking>,
+    &'a [(CounterKind, Quantity)],
+    Option<ObjectId>,
+);
+
 impl RulesTxn {
     #[inline]
     fn enter_token(
@@ -28,13 +38,7 @@ impl RulesTxn {
         card: CardId,
         controller: PlayerId,
         identity: TokenIdentity,
-        entry: (
-            CardFace,
-            bool,
-            Option<Attacking>,
-            &[(CounterKind, Quantity)],
-            Option<ObjectId>,
-        ),
+        entry: TokenEntry<'_>,
         paying: &mut Quantity,
     ) -> Result<Option<(ObjectId, Option<AttackDefender>)>, String> {
         enter_token(self, arg0, card, controller, identity, entry, paying)
@@ -182,13 +186,7 @@ fn enter_token(
     card: CardId,
     controller: PlayerId,
     identity: TokenIdentity,
-    (face, tapped, attacking, counters, attached): (
-        CardFace,
-        bool,
-        Option<Attacking>,
-        &[(CounterKind, Quantity)],
-        Option<ObjectId>,
-    ),
+    (face, tapped, attacking, counters, attached): TokenEntry<'_>,
     paying: &mut Quantity,
 ) -> Result<Option<(ObjectId, Option<AttackDefender>)>, String> {
     // CR 707.8a: a copy of a double-faced permanent with its back face up

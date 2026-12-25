@@ -35,7 +35,7 @@ fn payment_title(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> Option<Stri
             SpecialActionKind::ExileFromHand => Action::ExileFromHand { card: object },
             SpecialActionKind::Unlock { half } => Action::UnlockDoor {
                 permanent: object,
-                half: half.into(),
+                half,
             },
         }
     } else {

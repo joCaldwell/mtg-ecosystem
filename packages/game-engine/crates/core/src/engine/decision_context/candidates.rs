@@ -280,7 +280,7 @@ fn action_candidate_label(
                 .resolve_handle(viewer, permanent)
                 .ok()
                 .filter(|&id| identified_candidate_object(txn, viewer, id).is_some())
-                .and_then(|id| rooms::door(txn, id, (*half).into()).ok())
+                .and_then(|id| rooms::door(txn, id, *half).ok())
                 .map_or("door", |d| d.name.as_str());
             format!("Unlock {door}")
         }

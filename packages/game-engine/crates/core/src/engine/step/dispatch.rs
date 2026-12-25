@@ -167,7 +167,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 }
                 Action::UnlockDoor { permanent, half } => {
                     txn.begin_special_action(
-                        face_down::SpecialActionKind::Unlock { half: half.into() },
+                        face_down::SpecialActionKind::Unlock { half },
                         input.player,
                         permanent,
                     )?;
