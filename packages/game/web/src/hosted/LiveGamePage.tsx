@@ -372,7 +372,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   async function leaveForGood(): Promise<string | null> {
     try {
       await api.leaveGame(gameId);
-      if (mounted.current) goBack();
+      if (mounted.current) backToPlay.go();
       return null;
     } catch (error) {
       // Over behind the question: the table shows how.
@@ -380,7 +380,6 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
       return refusalMessage(error) ?? "Couldn't leave this game. Check your connection and try again.";
     }
   }
-  const goBack = () => host.navigateBack ? host.navigateBack() : location.assign(host.backHref);
   const reporting = useReport(gameId, REPORT_NOTE_MAX, api.reportGame);
   const report = game && !denied && game.reportable ? reporting : undefined;
   function recap(winner: number | undefined, replay?: ReplayLink) {
@@ -394,10 +393,11 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
     ...(!played.closed && place === played.games.length - 1 && onSideboard ? { sideboard: () => onSideboard(played.id) } : {}),
   } : undefined;
   const canBranch = !!api.branchGame && game?.state === "completed" && game.reportable && !denied;
+  const backToPlay = host.backToPlay(game?.lobby_id);
   const finalBack = practice && leavePractice
     ? { label: "Back to replay", go: leavePractice, practice: true, replayBack: !endable ? returnToReplay : undefined,
         holdDecisionToken: practice.decision_token }
-    : { label: "Back to Play", href: host.backHref, go: goBack,
+    : { label: "Back to Play", ...backToPlay,
         ...(onRecap && !denied && !practice ? { recap } : {}), playtest, report, match,
         ...(canBranch ? { playFromHere, playFromHereBusy: branching } : {}) };
   const back = { ...finalBack,
@@ -412,7 +412,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   const hasTable = !!seated?.file || final;
   return <TableAppearance deckId={deckId}><div className={styles.page}>
     {hasTable || showShell ? <h1 className={styles.hidden}>Game</h1>
-      : <header className={styles.header}><h1>Game</h1><ButtonLink href={host.backHref}>Back to Play</ButtonLink></header>}
+      : <header className={styles.header}><h1>Game</h1><ButtonLink href={backToPlay.href}>Back to Play</ButtonLink></header>}
     {/* The table announces its own result after playback. The saved outcome can arrive before lethal damage is shown. */}
     {inactive && !loadingReplay && (!hasTable || game.state !== "completed") && <section className={hasTable ? styles.notice : styles.summary} aria-labelledby="saved-game-status"><h2 id="saved-game-status">{game.state === "completed" ? "Game complete" : game.state === "provisioning" ? "Preparing game" : game.pause === "rule_fault" ? "Game stopped" : game.state === "paused" ? "Game paused" : "Game interrupted"}</h2><p className={styles.stateDetail} role="status">{savedStatus(game)}</p>
       {initialReplay !== undefined && stored?.status === "missing" && !final && <p className={styles.stateDetail}>A replay isn’t available for this game.</p>}

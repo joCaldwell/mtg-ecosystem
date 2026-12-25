@@ -3,10 +3,11 @@ import type { BoardStart } from "@multiverse/game-server-sdk";
 import type { GameCoordinatorOptions, GameDiagnosticEvent, GameOpening, GamePause, StoredGame, GameStopTarget, NativeGameAdapter, NativeGameStatus, SeatChange, SeatChanged, SeatWait } from "../shared/contracts.ts";
 import { ended, sameIdentity, statusValid, validateOpening, type CallFn } from "./games-admission.ts";
 import type { Presence } from "./presence.ts";
+import { readDepartures } from "./native-routes.ts";
 import { hostGame, hostRef, seatCall } from "./host-game.ts";
-import { collectOpening } from "./relay-protocol.ts";
+import { collectOpening, MissingMatch } from "./relay-protocol.ts";
 import { seatGrant } from "./game-view.ts";
-import { heard, playerOf, playing } from "./seat-players.ts";
+import { heard, playerOf, playing, rememberDepartures } from "./seat-players.ts";
 
 export interface SupervisionContext {
   ports: ApplicationPorts;
@@ -59,8 +60,11 @@ export function createGameSupervisor(ctx: SupervisionContext) {
   /** Fold a finished host absence into the record before it runs again. */
   function endAbsence(record: StoredGame) {
     if (record.absent_since == null) return;
-    record.absent_ms = (record.absent_ms ?? 0) + Math.max(0, now() - record.absent_since);
-    record.absent_since = null; record.resumed_at = now();
+    const resumed = now(), away = Math.max(0, resumed - record.absent_since);
+    record.absent_ms = (record.absent_ms ?? 0) + away;
+    // Keep elapsed time only if the host still reports the same decision.
+    for (const wait of record.waits) wait.since += away;
+    record.absent_since = null; record.resumed_at = resumed;
   }
 
   async function pause(native: NativeGameAdapter, record: StoredGame, reason: GamePause | "completed") {
@@ -182,6 +186,10 @@ export function createGameSupervisor(ctx: SupervisionContext) {
         diagnostic({ source: "coordinator", game_id: record.id, stage: "status", phase: "operation", cause: validStatus ? "identity_failure" : "status_invalid" });
         await pause(native, record, "identity_mismatch"); return record;
       }
+      if (status.outcome?.kind !== "draw") {
+        rememberDepartures(record, status.departures ?? []);
+        rememberDepartures(record, status.people.filter(person => person.out));
+      }
       if (status.outcome) {
         record.outcome = status.outcome.kind === "draw" ? { kind: "draw" } : { kind: "win", winner: status.outcome.winner };
         record.state = "completed"; record.pause = null; delete record.limit_stop; record.completed_at = now();
@@ -193,8 +201,6 @@ export function createGameSupervisor(ctx: SupervisionContext) {
       // A status from before the last change says nothing of that seat's clock.
       for (const { seat, handed } of status.people) if (handed) heard(record, seat, handed);
       const people = status.people.filter(({ seat, handed }) => (handed?.changes ?? 0) === playerOf(record, seat).changes);
-      const out = status.people.flatMap(({ seat, out }) => out || record.out?.includes(seat) ? [seat] : []);
-      if (out.length) record.out = out;
       // A self-hosted server's clock is its own, so its new wait starts when the site first sees it.
       record.waits = people.flatMap(({ seat, waiting_since, hidden }) => waiting_since === null ? [] :
         [record.waits.find(wait => wait.seat === seat && wait.host_since === waiting_since) ?? { seat, since: record.server ? now() : waiting_since, host_since: waiting_since, ...(hidden && { hidden }) }]);
@@ -216,8 +222,7 @@ export function createGameSupervisor(ctx: SupervisionContext) {
       }
       // One lost answer leaves the seat to the next sweep, as does a host that is updating.
       if (browserQualified(record, native)) for (const { seat, waiting_since } of leaving) await changePlayer(native, record, seat, { to: "bot", waiting_since }).catch(() => {});
-      // The native clock stops every seat, so its stop is no consumer failure.
-      if (!leaving.length && status.consumers.some(v => v !== "running")) { await pause(native, record, "consumer_failed"); return record; }
+      if (status.consumers.some(v => v !== "running")) { await pause(native, record, "consumer_failed"); return record; }
       // At a limit the host stands still and waits: never the site's own pause, which would stop it.
       if (status.limit_stop) record.limit_stop = status.limit_stop; else delete record.limit_stop;
       record.state = "active"; record.pause = null;
@@ -228,9 +233,17 @@ export function createGameSupervisor(ctx: SupervisionContext) {
           if (collected?.opening) bundledOpening = { bootstrap_file: collected.bootstrap_file, ...collected.opening };
         }
         const verified = validateOpening(native, record, bundledOpening);
-        if (verified) onOpening!(verified, native);
+        if (verified) {
+          if (rememberDepartures(record, readDepartures(verified.resume))) await save(record);
+          onOpening!(verified, native);
+        }
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof MissingMatch && record.catalog_sha256 && adapterFor(record) === native) {
+        interrupt(record, "native_unavailable");
+        await stopEnded(record, "native_unavailable");
+        return record;
+      }
       const lost = !!record.server && adapterFor(record) !== native;
       const failed = supervising && !lost ? (failures.get(record.id) ?? 0) + 1 : 0;
       if (failed) failures.set(record.id, failed);

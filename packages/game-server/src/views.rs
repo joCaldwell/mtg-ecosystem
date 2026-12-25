@@ -2,7 +2,7 @@
 //! canonical JSON one time; those bytes give the durable latest row and the
 //! full form a stream entry carries, and are hashed only when a delta wins on
 //! the wire (on read for lazy seats). A seat's stream carries its full view
-//! only for its first view and the first of each turn, and otherwise
+//! at first, at the start of a turn and when a player leaves, and otherwise
 //! `ViewChanges` from its previous view plus the full view's digest
 //! (protocol.rs `Publication::ViewChanged`), whichever is smaller. A resume or
 //! a cursor older than the ring reads the latest full view (`latest`), which
@@ -206,6 +206,15 @@ impl Encoded {
         events: Option<Vec<mtg_core::VisibleTableEvent>>,
         lazy: bool,
     ) -> Result<Self, String> {
+        // A reader of just this page needs the round of a loss. A same-turn
+        // delta can omit it. The full view is still only this seat's.
+        let previous = previous.filter(|_| {
+            !events.as_ref().is_some_and(|events| {
+                events
+                    .iter()
+                    .any(|event| matches!(event, mtg_core::VisibleTableEvent::PlayerLeft { .. }))
+            })
+        });
         if lazy {
             let latest = LatestPayload::Lazy {
                 committed: next.clone(),

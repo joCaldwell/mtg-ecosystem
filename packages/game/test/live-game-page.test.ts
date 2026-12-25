@@ -32,6 +32,8 @@ function text(value: any): string {
   if (Array.isArray(value)) return value.map(text).join(" ");
   return value?.props ? text(value.props.children) : typeof value === "string" ? value : "";
 }
+const backToPlay = (lobby?: string) => ({ href: lobby ? `/play/lobbies/${lobby}#back` : "/play", go() {} });
+
 function rig(boot = true, final: unknown = null, host: Record<string, unknown> = {}) {
   const forgotten: string[] = [];
   const slots: any[] = [], reads: ReturnType<typeof deferred>[] = [], grants: ReturnType<typeof deferred>[] = [];
@@ -116,7 +118,7 @@ function rig(boot = true, final: unknown = null, host: Record<string, unknown> =
     cursor = 0;
     const view = exported.LiveGamePage({ gameId, TableAppearance: "TableAppearance", host: {
       api: { getGame() { const d = deferred(); reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); grants.push(d); return d.promise; }, endGame: host.endGame, leaveGame: host.leaveGame }, ApiError, ...host,
-      backHref: "/play", startRequestBudget, ui: { ...Object.fromEntries(["Button", "ButtonLink", "ConfirmDialog", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])), useErrorToast: () => () => {} },
+      backToPlay, startRequestBudget, ui: { ...Object.fromEntries(["Button", "ButtonLink", "ConfirmDialog", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])), useErrorToast: () => () => {} },
     } });
     flushEffects(); return view;
   };
@@ -233,8 +235,9 @@ test("a guest of a shared game is told who is away and whose computer is offline
       { seat: 2, handle: null, online: null, outcome: null }, { seat: 3, handle: "sam", online: true, outcome: "lost" }], ...more } });
   const find = (type: string) => elements(r.render()).find(node => node.type === type);
   try {
-    r.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); r.reads[0]!.resolve(shared("active", {}, false)); await flush();
+    r.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); r.reads[0]!.resolve(shared("active", { lobby_id: "friends" }, false)); await flush();
     const { viewer, company, back } = find("GameSession")!.props;
+    assert.equal(back.href, "/play/lobbies/friends#back");
     assert.deepEqual([viewer, JSON.parse(JSON.stringify(company.people))], [1, [{ seat: 0, online: false, waited_ms: 42_000 }]]);
     for (const own of ["end", "recap", "rename", "saveReplay", "report"]) assert.equal(back[own], undefined, own);
     // Passed for meanwhile, this seat is taken back by itself; with the host gone, leaving would leave nobody.
@@ -295,7 +298,7 @@ test("LiveGameStarting renders immediate table shell, preserves requestId on unc
   const r = rig(false), retries: Array<{ reqId: string }> = [], navs: Array<{ id: string; hasGame: boolean }> = [];
   const d1 = deferred(), d2 = deferred();
   const host = {
-    account: "42", backHref: "/play", ApiError: r.ApiError,
+    account: "42", backToPlay, ApiError: r.ApiError,
     api: { getGame() { const d = deferred(); r.reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); r.grants.push(d); return d.promise; }, listGames: async () => ({ games: [] }) },
     beginLaunch({ requestId: reqId }: { requestId: string }) { retries.push({ reqId }); return true; },
     navigateGame(id: string, _opening: unknown, game: unknown) { navs.push({ id, hasGame: Boolean(game) }); },
@@ -338,7 +341,7 @@ test("reopening a completed game from Play history loads the archived replay wit
   const r = rig(false);
   new vm.Script(code).runInContext(r.context);
   const host = {
-    account: "1", backHref: "/play", ApiError: r.ApiError,
+    account: "1", backToPlay, ApiError: r.ApiError,
     api: {
       getGame() { const d = deferred(); r.reads.push(d); return d.promise; },
       humanGameSeat() { const d = deferred(); r.grants.push(d); return d.promise; },

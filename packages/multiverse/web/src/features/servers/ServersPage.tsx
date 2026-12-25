@@ -15,8 +15,14 @@ const ended = (game: GameView) => game.state === "completed" || game.state === "
 
 function gameState(game: GameView): string {
   if (game.outcome?.kind === "draw") return "Draw";
-  if (game.outcome?.kind === "win") return game.outcome.winner === game.viewer ? "You won" : `${game.seats[game.outcome.winner]?.handle ?? `Seat ${game.outcome.winner + 1}`} won`;
+  if (game.outcome?.kind === "win") {
+    const winner = game.outcome.winner, seat = game.seats[winner];
+    if (seat?.played_by === "bot" || (winner === game.viewer && game.left)) return winner === game.viewer ? "A bot won with your deck" : `Bot in seat ${winner + 1} won`;
+    return winner === game.viewer ? "You won" : `${seat?.handle ?? `Seat ${winner + 1}`} won`;
+  }
   if (game.pause === "owner_ended") return "Ended by you";
+  if (game.pause === "person_gone") return "No players left";
+  if (game.pause === "human_timeout" && game.shared) return "The last player timed out";
   if (game.state === "completed") return "Complete";
   if (game.state === "interrupted") return "Interrupted";
   if (game.state === "active") return game.limit_stop === "stopped" ? "Stopped" : game.limit_stop === "paused" ? "Paused" : "In progress";
@@ -55,7 +61,7 @@ export function ServersPage({ deckId, precon, format, server }: PlaySelection) {
   async function resume(game: GameView) {
     await act(async () => {
       const result = await api.resumeGame(game.id);
-      if (result.game?.state === "active") gameBrowserHost.navigateGame(game.id, result.opening, result.game);
+      if (result.game?.state === "active" && !game.left && !result.game.left) gameBrowserHost.navigateGame(game.id, result.opening, result.game);
     }, "Couldn't resume this game.", undefined, () => void resume(game));
   }
   const pause = (server: GameServerView): void => void act(() => api.pauseServer(server.id), `Couldn't pause games on ${server.name}.`, `Paused games on ${server.name}`, () => pause(server));
@@ -101,7 +107,7 @@ export function ServersPage({ deckId, precon, format, server }: PlaySelection) {
       return kind === "end"
         ? <ConfirmDialog title="End this game?" tone="danger" confirmLabel="End game" busy={busy} sheet={phone} onClose={close}
           onConfirm={() => void act(() => api.endGame(game.id), "Couldn't end this game.", "Game ended").then(ok => { if (ok) close(); })}>
-          {deck} ends without a result.
+          {game.shared ? "This ends the game for everyone without a result." : `${deck} ends without a result.`}
           {error && <ErrorLine>{error}</ErrorLine>}
         </ConfirmDialog>
         : <ConfirmDialog title="Remove this game?" tone="danger" confirmLabel="Remove game" busy={busy} sheet={phone} onClose={close}
@@ -146,7 +152,7 @@ function ServerRow({ server, decks, busy, onStart, onRename, onPause, onRestart,
     {server.games.length > 0 && <ul className={styles.games} role="list" aria-label={`Games on ${server.name}`}>
       {server.games.map(game => {
         const deck = "deck_id" in game.deck ? decks.get(game.deck.deck_id) : undefined;
-        const names = game.seats.map(s => s.seat === game.viewer ? "You" : s.handle ?? "Bot");
+        const names = game.seats.map(s => s.played_by === "bot" ? "Bot" : s.seat === game.viewer ? "You" : s.handle ?? "Bot");
         return <li key={game.id} className={styles.game}>
           <DeckThumbnail cards={deck?.commander_art ?? game.seats[game.viewer]?.art} className={styles.art} />
           <span className={styles.seats} aria-label={names.join(", ")}>
@@ -156,14 +162,16 @@ function ServerRow({ server, decks, busy, onStart, onRename, onPause, onRestart,
           </span>
           <span className={styles.gameText}>
             <span className={styles.deck}>{"precon" in game.deck ? game.deck.name : deck?.name ?? "Deck"}</span>
-            <span className={styles.state}>{gameState(game)}</span>
+            <span className={styles.state}>{gameState(game)}{game.left && !ended(game) && " · You left"}</span>
           </span>
-          {game.state === "paused" && game.pause === "owner_paused"
-            ? <Button size="sm" variant="ghost" disabled={busy || server.status !== "online"} onClick={() => onResume(game)}>Resume</Button>
-            : <ButtonLink size="sm" variant="ghost" href={href({ page: "live-game", gameId: game.id })}>Open</ButtonLink>}
-          <Menu label="Game actions" icon="more" ariaLabel={`Actions for ${deck?.name ?? "this game"}`} size="sm" align="end" items={[ended(game)
-            ? { id: "remove", label: "Remove game", tone: "cut", disabled: busy || !game.consumers_stopped, onSelect: () => onRemoveGame(game) }
-            : { id: "end", label: "End game", tone: "cut", disabled: busy, onSelect: () => onEndGame(game) }]} />
+          {game.state === "paused" && (game.left || game.pause === "owner_paused")
+            ? <Button size="sm" variant="ghost" disabled={busy || server.status !== "online"} onClick={() => onResume(game)}>{game.left ? "Resume for others" : "Resume"}</Button>
+            : !game.left && <ButtonLink size="sm" variant="ghost" href={href({ page: "live-game", gameId: game.id })}>Open</ButtonLink>}
+          {game.left && !ended(game)
+            ? <Button size="sm" variant="ghost" disabled={busy} onClick={() => onEndGame(game)}>End game</Button>
+            : <Menu label="Game actions" icon="more" ariaLabel={`Actions for ${deck?.name ?? "this game"}`} size="sm" align="end" items={[ended(game)
+              ? { id: "remove", label: "Remove game", tone: "cut", disabled: busy || !game.consumers_stopped, onSelect: () => onRemoveGame(game) }
+              : { id: "end", label: "End game", tone: "cut", disabled: busy, onSelect: () => onEndGame(game) }]} />}
         </li>;
       })}
     </ul>}

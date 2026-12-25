@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import type { ApplicationFactory } from "@mtg-ecosystem/deck-builder/application";
 import type { GameCoordinatorOptions } from "../shared/contracts.ts";
 import { createGameCoordinator } from "./games.ts";
+import { hash } from "./games-admission.ts";
 import { openPrecon } from "./game-view.ts";
 import { handleGameRequest } from "./routes.ts";
 import { createServerRelay, type ServerRelayOptions } from "./server-relay.ts";
@@ -40,7 +41,16 @@ export function gameApplication(options: GameApplicationOptions = {}): Applicati
       handle: request => handleGameRequest(games!, { list: playable, ports }, request),
       // Removing a server drops its connection and ends its games, no result.
       ...(relay ? { upgrade: request => relay.upgrade(request), revoked: server => { relay.revoke(server); void games!.serverRemoved(server).catch(() => {}); } } : {}),
-      tables: { serverStatus: server => relay?.adapters.status(server).status ?? "offline", precon: id => openPrecon(ports, id), deck: (user, _server, choice) => lobbyDeck(ports, current(), user, choice), game: (actor, id) => games!.savedView(actor, id) },
+      tables: {
+        serverStatus: server => relay?.adapters.status(server).status ?? "offline",
+        rules(server) {
+          const identity = relay?.adapters.adapter(server)?.identity, list = current();
+          return identity && list ? hash([identity, list.sha256]) : null;
+        },
+        precon: id => openPrecon(ports, id),
+        deck: (user, _server, choice) => lobbyDeck(ports, current(), user, choice),
+        game: (actor, id) => games!.savedView(actor, id),
+      },
       start: () => { current(); games!.start(); },
       // Stop games first so their servers hear it, then drop connections.
       close: async () => { await games!.close(); relay?.close(); },

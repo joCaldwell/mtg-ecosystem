@@ -57,6 +57,8 @@ export interface LobbySeat {
   /** False: "can't be played yet", and no more than that to anyone but its owner.
    * Absent without a deck, and while the check is `checking` or `changed`. `lands` is true. */
   works?: boolean;
+  /** Number of copies replaced for this game. Names stay with the owner. */
+  replacements?: number;
   /** They agreed to exactly this revision, and to the basic lands their deck needs now. */
   ready: boolean;
 }
@@ -85,6 +87,7 @@ export interface LobbyView {
   seats: LobbySeat[];
   /** Beyond what the seats show: the server, and why the last start failed. */
   problems: LobbyProblem[];
+  /** Only while the viewer still has a seat in the running game. */
   game_id?: string;
 }
 /** What a link shows before sign-in: nobody but the host is named. */

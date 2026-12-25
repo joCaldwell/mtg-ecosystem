@@ -78,8 +78,6 @@ export function createSharedGames(ctx: SharedContext) {
   function dealt({ seat, user_id, deck: choice, replacements }: FrozenPerson): Dealt {
     const found = "precon" in choice ? precon(choice.precon, DEFAULT_FORMAT) : ownDeck(user_id, choice.deck_id, choice.revision);
     if (!found) throw new Refused({ kind: "precon" in choice ? "deck" : "changed", seat });
-    // Until every lobby asks, the host fills a precon as it does a bot's.
-    if ("precon" in choice && !replacements) return { deck: found, fill: true };
     const check = options.lobbyDeck?.(user_id, choice)?.check;
     if (!check || check.state === "checking") throw new Refused({ kind: "failed" });
     if (check.state === "blocked") throw new Refused({ kind: "deck", seat });

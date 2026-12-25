@@ -34,24 +34,11 @@ function takeLaunch(gameId: string): StashedLaunch | undefined {
   return launch;
 }
 
-// Never pass a shared opening between routes. Both browsers acquire a fresh
-// authenticated seat on the game page. Only the way back to Play survives.
-export function enterLobbyGame(lobby: LobbyView, account?: number): void {
-  const gameId = lobby.game_id;
-  if (!gameId) return;
+// Both browsers acquire a fresh authenticated seat on the game page.
+export function enterLobbyGame(lobby: LobbyView): void {
+  if (!lobby.game_id) return;
   clearPendingLaunches();
-  try {
-    sessionStorage.setItem(`play.return.${account}`, JSON.stringify({ lobby: lobby.id, gameId }));
-  } catch { /* Back to Play still works without storage. */ }
-  navigate({ page: "live-game", gameId }, { replace: true });
-}
-
-export function lobbyReturn(account: number | undefined, gameId: string) {
-  try {
-    const entry = JSON.parse(sessionStorage.getItem(`play.return.${account}`) ?? "null");
-    if (entry?.gameId === gameId && /^[0-9a-f]{32}$/.test(entry.lobby)) return String(entry.lobby);
-  } catch { /* No return address in this tab. */ }
-  return undefined;
+  navigate({ page: "live-game", gameId: lobby.game_id }, { replace: true });
 }
 
 // Saved-games refresh signal when a background or conflicted launch resolves.
@@ -213,7 +200,7 @@ export const gameBrowserHost: GameBrowserHost = {
     launchGame: launchGameWithPause,
     resumeGame: id => withImagesPaused(() => api.resumeGame(id)),
   },
-  ApiError, backHref: href({ page: "play" }),
+  ApiError,
   // Deck-builder serves exact Scryfall card art from this origin.
   cardImages: "/api/card-images",
   warmDeck: prefetchDeckImages,
@@ -242,7 +229,10 @@ export const gameBrowserHost: GameBrowserHost = {
     navigate({ page: "play" });
   },
   takeLaunch,
-  navigateBack: () => navigate({ page: "play" }),
+  backToPlay(lobby) {
+    const route = { page: "play" as const, lobby };
+    return { href: href(route) + (lobby ? "#back" : ""), go: () => navigate(route, lobby ? { hash: "back" } : {}) };
+  },
   navigatePlaytest: deckId => navigate({ page: "playtest", deckId }),
   navigateReplay: (gameId, cursor) => navigate({ page: "live-game", gameId, replay: cursor }),
   keepBoard: { notNow: async (gameId, fault) => (await keepBoardModule()).notNow(gameId, fault), kept: async (gameId, deckId) => (await keepBoardModule()).kept(gameId, deckId), Dialog: lazy(keepBoardModule) },

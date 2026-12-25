@@ -14,7 +14,43 @@ export const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DATA_DIR = resolve(process.env.DECKBUILDER_DATA ?? join(PKG_ROOT, "data"));
 export const DEFAULT_DB_PATH = resolve(process.env.DECKBUILDER_DB ?? join(DATA_DIR, "deck-builder.db"));
 
-export const SCHEMA_VERSION = 42;
+export const SCHEMA_VERSION = 43;
+
+// Step 43. A seat remembers only the chosen revision and consent key. The
+// game owns the frozen list. No saved deck is held alive by a lobby.
+const LOBBY_SEATS = `CREATE TABLE lobby_seats (
+  lobby_id TEXT NOT NULL REFERENCES game_lobbies(id) ON DELETE CASCADE,
+  seat INTEGER NOT NULL CHECK (seat BETWEEN 0 AND 5),
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  precon INTEGER,
+  deck_id INTEGER,
+  deck_revision INTEGER,
+  ready_for INTEGER,
+  lands_key TEXT,
+  refused TEXT,
+  CHECK ((deck_id IS NULL) = (deck_revision IS NULL)),
+  CHECK (deck_id IS NULL OR precon IS NULL),
+  PRIMARY KEY (lobby_id, seat),
+  UNIQUE (lobby_id, user_id),
+  CHECK (ready_for IS NULL OR precon IS NOT NULL OR deck_id IS NOT NULL)
+) WITHOUT ROWID;
+CREATE INDEX idx_lobby_seats_user ON lobby_seats(user_id);
+CREATE TRIGGER lobby_seat_taken AFTER INSERT ON lobby_seats
+  BEGIN UPDATE game_lobbies SET revision = revision + 1 WHERE id = NEW.lobby_id; END;
+CREATE TRIGGER lobby_seat_left AFTER DELETE ON lobby_seats
+  BEGIN UPDATE game_lobbies SET revision = revision + 1 WHERE id = OLD.lobby_id; END;
+CREATE TRIGGER lobby_seat_changed AFTER UPDATE ON lobby_seats
+  WHEN OLD.seat IS NOT NEW.seat OR OLD.user_id IS NOT NEW.user_id OR OLD.precon IS NOT NEW.precon
+    OR OLD.deck_id IS NOT NEW.deck_id OR OLD.deck_revision IS NOT NEW.deck_revision
+  BEGIN UPDATE game_lobbies SET revision = revision + 1 WHERE id = NEW.lobby_id; END;
+CREATE TRIGGER lobby_seat_stays BEFORE UPDATE OF lobby_id ON lobby_seats WHEN OLD.lobby_id IS NOT NEW.lobby_id
+  BEGIN SELECT RAISE(ABORT, 'Leave one lobby and join the other'); END;`;
+
+const OWN_DECKS = `CREATE TEMP TABLE old_seats AS SELECT lobby_id,seat,user_id,precon FROM lobby_seats;
+DROP TABLE lobby_seats;
+${LOBBY_SEATS}
+INSERT INTO lobby_seats(lobby_id,seat,user_id,precon) SELECT * FROM old_seats;
+DROP TABLE old_seats;`;
 
 // A bot belongs to the host's setup. A person occupying its seat takes
 // precedence until they leave, including through a block, ban or deletion.
@@ -53,17 +89,7 @@ CREATE TABLE game_lobbies (
   CHECK ((starting_revision IS NULL) = (state <> 'starting')),
   CHECK ((code IS NULL) = (code_expires_at IS NULL))
 );
-CREATE TABLE lobby_seats (
-  lobby_id TEXT NOT NULL REFERENCES game_lobbies(id) ON DELETE CASCADE,
-  seat INTEGER NOT NULL CHECK (seat BETWEEN 0 AND 5),
-  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  precon INTEGER,
-  ready_for INTEGER,
-  PRIMARY KEY (lobby_id, seat),
-  UNIQUE (lobby_id, user_id),
-  CHECK (ready_for IS NULL OR precon IS NOT NULL)
-) WITHOUT ROWID;
-CREATE INDEX idx_lobby_seats_user ON lobby_seats(user_id);
+${LOBBY_SEATS}
 CREATE TABLE lobby_removed (
   lobby_id TEXT NOT NULL REFERENCES game_lobbies(id) ON DELETE CASCADE,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -84,15 +110,6 @@ CREATE VIEW game_grants AS
   UNION ALL SELECT p.game_id, p.user_id, p.seat, p.seat = 0 FROM game_people p JOIN game_launches g ON g.id = p.game_id AND g.shared
     WHERE p.user_id IS NOT NULL AND p.revoked_at IS NULL AND (p.seat = 0) = (p.user_id = g.user_id)
       AND json_extract(g.record_json, '$.modes[' || p.seat || ']') = 'person';
-CREATE TRIGGER lobby_seat_taken AFTER INSERT ON lobby_seats
-  BEGIN UPDATE game_lobbies SET revision = revision + 1 WHERE id = NEW.lobby_id; END;
-CREATE TRIGGER lobby_seat_left AFTER DELETE ON lobby_seats
-  BEGIN UPDATE game_lobbies SET revision = revision + 1 WHERE id = OLD.lobby_id; END;
-CREATE TRIGGER lobby_seat_changed AFTER UPDATE ON lobby_seats
-  WHEN OLD.seat IS NOT NEW.seat OR OLD.user_id IS NOT NEW.user_id OR OLD.precon IS NOT NEW.precon
-  BEGIN UPDATE game_lobbies SET revision = revision + 1 WHERE id = NEW.lobby_id; END;
-CREATE TRIGGER lobby_seat_stays BEFORE UPDATE OF lobby_id ON lobby_seats WHEN OLD.lobby_id IS NOT NEW.lobby_id
-  BEGIN SELECT RAISE(ABORT, 'Leave one lobby and join the other'); END;
 CREATE TRIGGER lobby_changed AFTER UPDATE ON game_lobbies
   WHEN OLD.server_id IS NOT NEW.server_id OR OLD.players IS NOT NEW.players OR OLD.state = 'starting' AND NEW.state = 'open'
   BEGIN UPDATE game_lobbies SET revision = revision + 1 WHERE id = NEW.id; END;
@@ -1276,6 +1293,10 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
         if (version !== null) addSideboards(db);
         for (const table of ["log_cards", "proposal_items"]) db.exec(`ALTER TABLE ${table} ADD COLUMN ${SIDE}`);
         db.exec(GAME_MATCHES);
+      }
+      if (Number(version) < 43) {
+        db.exec("ALTER TABLE game_lobbies ADD COLUMN rules TEXT");
+        if (Number(version) >= 38) db.exec(OWN_DECKS);
       }
       if (version !== String(SCHEMA_VERSION))
         db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
