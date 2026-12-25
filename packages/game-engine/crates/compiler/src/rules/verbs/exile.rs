@@ -162,6 +162,12 @@ fn exile_what(
         return Ok(cx.act(Verb::Move { what, to }));
     }
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    // CR 701.20a: "that player exiles it", a card shown.
+    if let (Some(_), Some(shown)) = (who, referent::inspection(what)) {
+        selection::mover(cx, who, &shown)?;
+        let (what, to) = (shown.set(), Destination::exile());
+        return Ok(cx.act(Verb::Move { what, to }));
+    }
     let mover = if let Some(who) = who {
         if let Some(pick) = moving::own_pick(cx, who, what, Destination::exile())? {
             return Ok(pick);

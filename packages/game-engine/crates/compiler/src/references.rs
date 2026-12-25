@@ -44,7 +44,7 @@ pub(crate) use queries::{
 };
 pub(crate) use shown::{
     Shown, lowered_again, picked_from, picks, rest_of, revealed_this_way, shown, shown_as,
-    shown_hand, shown_rest, shows,
+    shown_hand, shown_past, shown_rest, shows,
 };
 pub(crate) use tracking::{
     each_player_performs, enclosed, instruction_enclosing, instruction_of, is_payment, lowered,
@@ -60,6 +60,14 @@ pub(crate) struct Resolved {
 }
 
 impl Resolved {
+    /// What this mention names of an earlier step.
+    pub(crate) fn past(&self) -> Option<&Past> {
+        match &self.entry {
+            RefEntry::Ref(row) => row.r#ref.past(),
+            _ => None,
+        }
+    }
+
     /// Whether this mention denotes the lexical member introduced at `path`.
     pub(crate) fn names_member(&self, path: &str) -> bool {
         matches!(&self.entry, RefEntry::Ref(row)

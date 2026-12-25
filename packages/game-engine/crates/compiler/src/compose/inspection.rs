@@ -160,8 +160,8 @@ fn fill(node: &mut Node, readers: Vec<Node>) {
 }
 
 /// The position, among `siblings`, of the last one that reads any of
-/// `vars`, or the cards an unfolded choice among them binds (CR 608.2c:
-/// "that card" reads the choice, which reads the inspection). `steps`: and
+/// `vars`, or what an unfolded binder among them binds (CR 608.2c: "that
+/// card" reads the choice, which reads the inspection). `steps`: and
 /// the last one that reads what those did.
 fn last_reader<'n>(
     siblings: impl IntoIterator<Item = &'n Node> + Clone,
@@ -174,7 +174,7 @@ fn last_reader<'n>(
         match kir::bound_reads(node) {
             Some(reads) if !reads.is_disjoint(&vars) => {
                 last = Some(index);
-                if matches!(node.unnamed(), Node::Choose { .. }) && unfolded_binder(node) {
+                if unfolded_binder(node) {
                     vars.extend(shown_vars(node)?);
                 }
             }

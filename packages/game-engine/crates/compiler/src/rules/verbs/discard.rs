@@ -48,13 +48,28 @@ pub(super) fn lower(
             what: Some(shown.set()),
         }));
     }
+    // CR 701.20a: "discards each nonland card revealed this way".
+    if let ast::CostDiscardWhat::ObjectRef(object) = what.as_ref()
+        && random.is_none()
+        && for_each.is_none()
+        && let Some(every) = selection::every(cx, object)?
+        && every.pool.owner == player
+    {
+        return Ok(cx.act(Verb::Discard {
+            player,
+            amount: None,
+            up_to: false,
+            random: false,
+            what: Some(every.set),
+        }));
+    }
     let random = *random == Some(true);
     let mut up_to = false;
     let amount = match what.as_ref() {
         ast::CostDiscardWhat::Hand => None,
         ast::CostDiscardWhat::ObjectRef(object) => match object.as_ref() {
             ast::ObjectRef::Filter(cards)
-                if card_result::bare_card_filter(&cards.filter)
+                if hand_card(cx, who, &player, object, &cards.filter)?
                     && cards.group_constraints.is_none()
                     && cards.random.is_none() =>
             {
@@ -164,4 +179,29 @@ pub(super) fn lower(
         random,
         what: None,
     }))
+}
+
+/// CR 701.9a: whether `filter`, of `object`, says no more than a card of the
+/// hand of `who`. "Another card" is any of those left after a discard.
+fn hand_card(
+    cx: &mut StepCx<'_>,
+    who: &ast::PlayerRef,
+    player: &PlayerExpr,
+    object: &ast::ObjectRef,
+    filter: &ast::ObjectFilter,
+) -> Result<bool, Failure> {
+    let mut plain = filter.clone();
+    if plain.other.is_some()
+        && matches!(cx.program.instructions.last().and_then(Instruction::verb),
+            Some(Verb::Discard { player: before, .. }) if before == player)
+        && references::other(filter).is_none_or(|one| one.past().is_some())
+    {
+        plain.other = None;
+    }
+    if let Some(zone) = plain.zone.take()
+        && (zone.zone != ast::Zone::Hand || !referent::mover_matches(cx, who, player, object)?)
+    {
+        return Ok(false);
+    }
+    Ok(card_result::bare_card_filter(&plain))
 }

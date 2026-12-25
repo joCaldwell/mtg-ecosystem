@@ -89,7 +89,7 @@ fn actor(cx: &StepCx<'_>, shown: &Shown) -> PlayerExpr {
 
 /// CR 110.2a: who moves the shown cards: the player `who` names, who saw
 /// them or whose revealed cards they are.
-fn mover(
+pub(super) fn mover(
     cx: &mut StepCx<'_>,
     who: Option<&ast::PlayerRef>,
     shown: &Shown,
@@ -196,27 +196,54 @@ pub(super) fn selection(
     }))
 }
 
+/// Every one of some shown cards.
+pub(super) struct Every {
+    pub(super) pool: Shown,
+    filter: kir::Pred,
+    pub(super) set: SetExpr,
+}
+
 /// CR 608.2c, 701.20a: "all [X] cards revealed this way", the matching ones of
-/// the shown cards. `None` for any other object: the account names an "all"
-/// by a step only as this.
-fn revealed_group(
-    cx: &mut StepCx<'_>,
-    what: &ast::ObjectRef,
-) -> Result<Option<(Shown, kir::Pred)>, Failure> {
-    let ast::ObjectRef::All(all) = what else {
-        return Ok(None);
+/// the shown cards that are still there, or "all other cards" but the one the
+/// text named. `None` for any other object.
+pub(super) fn every(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<Every>, Failure> {
+    let printed = match what {
+        ast::ObjectRef::All(all) => &all.filter,
+        ast::ObjectRef::Each(each) => &each.filter,
+        _ => return Ok(None),
     };
     // "All [X] cards from among them" names the pool in its filter.
-    let named = all.filter.from_among.as_deref().unwrap_or(what);
-    let Some(pool) = references::shown(named) else {
+    let named = printed.from_among.as_deref().unwrap_or(what);
+    let this_way = matches!(printed.relation.as_deref(), Some(ast::ObjectRelation::EventResult(of))
+        if of.event == ast::ObjectRelationEventResultEvent::Reveal
+            && of.scope == ast::ObjectRelationEventResultScope::ThisWay
+            && of.who.is_none());
+    let pool =
+        references::shown(named).or_else(|| this_way.then(references::revealed_this_way).flatten());
+    let Some(pool) = pool else {
         return Ok(None);
     };
-    let mut filter = (*all.filter).clone();
+    let mut filter = (**printed).clone();
     if filter.from_among.take().is_none() {
         filter.relation = None;
     }
-    let filter = references::copied(&*all.filter, filter);
-    Ok(Some((pool, picked_filter(cx, &filter)?)))
+    let other = filter.other.take().is_some();
+    let filter = references::copied(&**printed, filter);
+    let filter = picked_filter(cx, &filter)?;
+    let set = match other {
+        true => {
+            let picks = match references::other(printed) {
+                Some(one) => match references::shown_past(&one) {
+                    Some(one) if one.from == Some(pool.var) => vec![one],
+                    _ => return Err(reject("remainder_choice")),
+                },
+                None => references::picked_from(pool.var),
+            };
+            but(&pool, filter.clone(), &picks)?
+        }
+        false => left(&pool, filter.clone())?,
+    };
+    Ok(Some(Every { pool, filter, set }))
 }
 
 /// CR 107.1c, 608.2c-d: "a creature card and/or a land card from among
@@ -327,7 +354,7 @@ fn lower_at(
                 "entry",
                 "who",
             ];
-            if let Some((pool, filter)) = revealed_group(cx, what)? {
+            if let Some(Every { pool, filter, set }) = every(cx, what)? {
                 reads_only(s, &reads)?;
                 let to = destination(cx, movement, &pool)?;
                 // A card that may stay behind is not one of the rest, so
@@ -343,8 +370,7 @@ fn lower_at(
                     };
                     return choose_and_move(cx, what, every, to).map(Some);
                 }
-                let what = left(&pool, filter)?;
-                return Ok(Some(vec![cx.act(Verb::Move { what, to })]));
+                return Ok(Some(vec![cx.act(Verb::Move { what: set, to })]));
             }
             let may = s.modifiers().optional;
             if may && let Some((pool, slots)) = slots(cx, what)? {
@@ -376,7 +402,11 @@ fn lower_at(
         // CR 406.3: "exile one of them" exiles the chosen cards face up
         // unless it says face down.
         ast::Effect::Exile(exile) => {
-            if let Some((what, pool)) = rest(&exile.what)? {
+            let named = match every(cx, &exile.what)? {
+                Some(Every { pool, set, .. }) => Some((set, pool)),
+                None => rest(&exile.what)?,
+            };
+            if let Some((what, pool)) = named {
                 reads_only(s, &["what", "who"])?;
                 mover(cx, exile.who.as_deref(), &pool)?;
                 let to = Destination::exile();
@@ -482,7 +512,7 @@ enum Picked {
 }
 
 fn picked(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<Picked>, Failure> {
-    if revealed_group(cx, what)?.is_some() {
+    if every(cx, what)?.is_some() {
         return Ok(Some(Picked::Exactly));
     }
     Ok(

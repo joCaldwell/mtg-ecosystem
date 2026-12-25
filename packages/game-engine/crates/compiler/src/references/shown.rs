@@ -117,6 +117,11 @@ pub(crate) fn shown(what: &ast::ObjectRef) -> Option<Shown> {
     shown_at(past.objects()?)
 }
 
+/// The shown cards the account's answer names.
+pub(crate) fn shown_past(answer: &super::Resolved) -> Option<Shown> {
+    shown_at(answer.past()?.objects()?)
+}
+
 fn shown_at(at: &str) -> Option<Shown> {
     BLOCK.with(|block| {
         let block = block.borrow();
