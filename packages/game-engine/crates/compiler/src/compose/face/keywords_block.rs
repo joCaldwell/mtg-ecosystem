@@ -13,6 +13,21 @@ pub(super) fn lower_keywords_block(
     let label = block.label;
     let holder = keywords::Holder::of(&face.card);
     let mana_value = definition.characteristics.printed_mana_value();
+    // CR 702.131a: on an instant or sorcery ascend is a step of its own, in
+    // printed order.
+    if face.spell_kind
+        && let [one] = ability.keywords.as_slice()
+        && one.keyword == "ascend"
+    {
+        let program = definition.spell.as_mut();
+        let program = program.filter(|_| line.text.starts_with("Ascend") && paid.is_none());
+        let program = program.ok_or_else(|| unsupported("keyword", "keyword:ascend:source"))?;
+        program.instructions.push(Instruction::Kernel {
+            node: kir::Node::ascend(),
+            source_block: label,
+        });
+        return Ok(());
+    }
     for keyword in &ability.keywords {
         keywords::expand(&keywords::Instance {
             keyword,

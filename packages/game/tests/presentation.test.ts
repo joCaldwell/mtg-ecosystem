@@ -313,7 +313,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const cmd = v.objects.find(o => o.zone.zone === 'command')!;
   cmd.faces = { layout: 'modal_double_faced', front_name: 'Front Name', back_name: 'Back Name', active_face: 'back' };
   cmd.characteristics = { ...cmd.characteristics!, all_creature_types: true, subtypes: ['Shapeshifter'] };
-  cmd.attached_player = 0; v.players[0]!.monarch = true;
+  cmd.attached_player = 0; v.players[0]!.marks = [{ name: 'monarch' }];
   cmd.plus_one_counters = '2'; cmd.loyalty_counters = '3'; cmd.counters = [{ kind: 'shield', count: '1' }, { kind: 'charge', count: '1' }]; cmd.restrictions = [{ kind: 'cant_block', label: "Can't block" }]; cmd.choices = [{ label: 'Chosen color', link: 0, by: 0, value: { chosen: 'color', color: 'R' } }];
   v.commanders[0]!.next_tax = '4'; v.commanders[1]!.history.combat_damage = { 0: '16' };
   const spell = structuredClone(cmd); spell.handle = 'spell-1'; spell.zone = { zone: 'stack' };
@@ -492,7 +492,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.deepEqual([fusedFace.name, fusedFace.text, fusedFace.manaCost], ['Left // Right', 'Left text.\nRight text.\nFuse', '{1}{R} // {W}']);
   // CR 709.5: a Room is named by the doors core lists unlocked; each locked one is marked with its printed cost, and Rooms locked apart never group.
   const door = (unlocked: string[], handle: string) => ({ ...inHand, handle, zone: { zone: 'battlefield' }, names: unlocked.map((h) => h === 'left' ? 'Left' : 'Right'),
-    designations: { goaders: [], monstrous: false, prepared: false, ...unlocked.length ? { unlocked } : {} }, characteristics: { ...inHand.characteristics!, subtypes: ['Room'] } }) as typeof inHand;
+    marks: unlocked.map((half) => ({ name: 'unlocked', half })), characteristics: { ...inHand.characteristics!, subtypes: ['Room'] } }) as typeof inHand;
   const rooms = structuredClone(sp);
   if (rooms.state.status !== 'available') assert.fail();
   // A one-faced card that became a copy of the Room sends no faces of its own, and is named the same (CR 707.2).

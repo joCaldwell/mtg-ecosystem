@@ -123,8 +123,7 @@ impl Atom {
                 })
             },
             // No layer changes a marker, a status, a counter or an owner.
-            Self::ClassLevel { .. }
-            | Self::Designated { .. }
+            Self::Marked { .. }
             | Self::Tapped
             | Self::Untapped
             | Self::Token
@@ -336,7 +335,11 @@ impl Site {
                     object: Ref::Source,
                 };
         };
-        let members = self.within(zone);
+        // CR 614.12: an entrant counts what was there before it.
+        let members = Self {
+            entering: false,
+            ..self.within(zone)
+        };
         match zone {
             ZoneExpr::Battlefield | ZoneExpr::Graveyards | ZoneExpr::Exile => {
                 members.answers(filter)
@@ -398,13 +401,15 @@ impl Knows for Site {
             } => self.entering || !settled && test.filter_reads_board(),
             // Closed: a goaded creature is told by other static abilities,
             // which wait for these layers.
-            Atom::Designated {
-                designation: ObjectDesignation::Goaded,
+            Atom::Marked {
+                name: MarkName::Goaded,
+                ..
             } => !settled || self.entering,
             // Closed: no reader here knows an unlocked door (CR 709.5c) or
             // what exiled a card, a host, or the counters of a card.
-            Atom::Designated {
-                designation: ObjectDesignation::Unlocked { .. } | ObjectDesignation::Exiled { .. },
+            Atom::Marked {
+                name: MarkName::Unlocked,
+                ..
             }
             | Atom::AttachedTo { .. }
             | Atom::Attached { .. } => true,
@@ -420,7 +425,7 @@ impl Knows for Site {
             | Atom::Unblocked
             | Atom::Blocking { .. }
             | Atom::Blocked { .. }
-            | Atom::Designated { .. }
+            | Atom::Marked { .. }
             | Atom::Tapped
             | Atom::Untapped
             | Atom::FaceUp

@@ -330,7 +330,7 @@ fn copy_power_toughness(
 /// on it if it's a [type]".
 fn entry_copy_counter(
     item: &ast::StaticEffectEntryCopyEntryExceptionsItem,
-) -> Result<kir::EntryCopyCounter, Failure> {
+) -> Result<kir::EntryCounter, Failure> {
     use ast::StaticEffectEntryCopyEntryExceptionsItemEntrantType as Entrant;
     let if_type = match item.entrant_type {
         Some(Entrant::Creature) => CardKind::Creature,
@@ -340,16 +340,10 @@ fn entry_copy_counter(
     let count = crate::operands::fixed_count(&item.count)
         .filter(|count| *count > 0)
         .ok_or_else(|| gap("entry-copy:counter-count"))?;
-    let counter = match item.counter.r#type.as_str() {
-        "loyalty" => kir::CounterKind::Loyalty,
-        name => crate::operands::object_counter_kind(name)?,
-    };
-    Ok(kir::EntryCopyCounter {
-        entry: kir::EntryCounter {
-            counter,
-            amount: kir::Amount::fixed(i64::from(count)),
-            only: None,
-        },
-        if_type,
+    let counter = crate::operands::object_counter_kind(&item.counter.r#type)?;
+    Ok(kir::EntryCounter {
+        counter,
+        amount: kir::Amount::fixed(i64::from(count)),
+        only: Some(Pred(vec![kir::Atom::Type { kind: if_type }])),
     })
 }

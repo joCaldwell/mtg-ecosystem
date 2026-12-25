@@ -157,6 +157,7 @@ pub const TEST_PROFILE: &str = env!("MTG_CORE_PROFILE");
 use described::{Binder, XBound};
 pub use effects::*;
 use mtg_contracts::kir::PlayPrice;
+use mtg_contracts::marks::{MarkEnd, MarkForm, MarkIs, MarkName};
 use mtg_contracts::*;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -238,13 +239,13 @@ pub use events::*;
 pub use trace::*;
 pub(crate) mod battlefield_entry;
 mod cast_from;
-mod designations;
 mod emblems;
 mod linked_returns;
+mod marks;
 mod merge;
 mod ring;
 pub(crate) mod rooms;
-pub use designations::RuleTriggeredAbility;
+pub use marks::RuleTriggeredAbility;
 pub mod replacement;
 #[cfg(feature = "testkit")]
 pub use replacement::{OrderAnswer, OrderRequest, PendingOrder, QuantityApplication};

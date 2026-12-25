@@ -69,8 +69,13 @@ fn validate_chosen_cost_frame(
         .ok_or("snapshot lacks chosen-cost mana selection")?;
     txn.validate_announced_allocation(entry, &txn.mana_due(entry, cast)?, spending)?;
     if (counter_source.is_some()
-        && (!matches!(term, CostTerm::Counters { kind: None, .. })
-            || txn.chosen_cost_request(counter_source)?.is_none()))
+        && (!matches!(
+            term,
+            CostTerm::Counters {
+                kind: mtg_contracts::kir::CounterPick::Any,
+                ..
+            }
+        ) || txn.chosen_cost_request(counter_source)?.is_none()))
         || (entry.kind.activated().is_some()
             && txn.entry_activated(entry)?.cost().mana.is_none()
             && (!cast.mana_activations.is_empty() || cast.undo_mana))

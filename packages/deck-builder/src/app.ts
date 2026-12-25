@@ -23,7 +23,7 @@ import { extname, join, resolve, sep } from "node:path";
 import { brotliCompressSync, constants as zlib, gzipSync } from "node:zlib";
 import type { Database } from "./sqlite.ts";
 import { type Actor, PermissionError, requireAdmin, requireDeckOwner } from "./actor.ts";
-import { handleLobby, lobbyPort } from "./lobbies.ts";
+import { handleLobby, lobbyPort, type LobbyPresence } from "./lobbies.ts";
 import { LOBBY_ROUTES, routePattern, type TogetherRoute } from "./together.ts";
 import { commentInbox, deckComments, deleteComment, markCommentsSeen, postComment, setCommentsOff } from "./comments.ts";
 import { readRequestBody } from "./http-body.ts";
@@ -234,7 +234,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   const notify = (userId: number, change: Change) => {
     for (const res of listeners.get(userId) ?? []) res.write(`data: ${JSON.stringify(change)}\n\n`);
   };
-  const lobbyPresence = new Map<string, number>();
+  const lobbyPresence: LobbyPresence = new Map();
   const lobbyChanged = (user: number) => notify(user, { kind: "lobbies", resources: ["lobbies"] });
   const application: ApplicationExtension | undefined = opts.application?.({ ...applicationPorts(db), lobbies: lobbyPort(db, lobbyChanged, () => application?.tables) });
   const notifyAll = (change: Change) => { for (const id of listeners.keys()) notify(id, change); };

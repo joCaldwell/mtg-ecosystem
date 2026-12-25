@@ -43,6 +43,7 @@ impl Node {
             let TokenPart { count, token } = part;
             let TokenSpec::Recipe(TokenRecipe {
                 name: _,
+                enchant: None,
                 legendary: _,
                 snow: _,
                 kind: _,
@@ -69,6 +70,7 @@ impl Node {
                 tapped: _,
                 attacking: None,
                 counters,
+                attached: None,
             }) => parts.iter().all(recipe) && counters.iter().all(|entry| unbound(&entry.amount)),
             Node::Seq(steps) => {
                 !steps.is_empty()

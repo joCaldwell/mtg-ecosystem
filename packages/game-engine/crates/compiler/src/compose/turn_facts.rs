@@ -221,7 +221,7 @@ fn recorded(
                 (_, Some(it)) if crate::references::names_source(it) => Pred::source(),
                 _ => return Err(refuse("holder")),
             };
-            once(HistoryEvent::CountersPlaced {
+            once(HistoryEvent::CountersChanged {
                 holder,
                 counter: None,
             })

@@ -2,7 +2,7 @@
 .heading, .decks, .row, .more { display: flex; align-items: center; gap: var(--s-4); }
 .heading { flex-wrap: wrap; margin-bottom: var(--s-5); }
 .heading h2 { font-size: var(--text-xl); margin: 0 auto 0 0; }
-.heading input { width: min(18rem, 100%); }
+.heading input { width: min(20rem, 100%); }
 
 .decks { flex-wrap: wrap; margin-bottom: var(--s-4); }
 .decks > button[aria-pressed] {
@@ -27,7 +27,9 @@
 .result { white-space: nowrap; }
 .result small { margin-left: var(--s-3); color: var(--muted); font-weight: 400; }
 .copy { display: grid; gap: var(--s-1); min-width: 0; }
-.copy > *, .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.name { display: grid; min-width: 0; }
+.name strong { color: var(--text); }
+.copy > *, .name > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .copy small, .seats, .round, .open time { color: var(--muted); font-size: var(--text-sm); }
 .open time { text-align: right; }
 .seats { display: grid; grid-template-columns: repeat(3, minmax(0, 14rem)); gap: var(--s-6); }

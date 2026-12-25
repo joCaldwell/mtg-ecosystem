@@ -5,12 +5,12 @@ use super::{PROMPT_LIMIT, choices, colour, counter_name, nouns, offers, title};
 use crate::engine::{CreatureRestriction, Quantity, TargetSpec};
 use mtg_contracts::kir::{
     Amount, Atom, CardPick, Change, ChoiceDomain, ClearedStatus, Cmp, ColorsValue, CombatAct,
-    CombatObstacle, CombatOther, CombatRule, CombatSays, Cond, CostChange, CounterKind, DayNight,
-    Domain, EventChange, Fixed, InspectSource, InspectVisibility, InstallableRule, KeywordAction,
-    Lasting, LibraryPartitionDestination, ManaChange, Node, ObjectDesignation, PlayAction,
-    PlayerCounterKind, PlayerDesignation, PlayerExpr, PlayerResult, Ref, ReplacedEvent, SearchZone,
-    SetExpr, SpellRuleGift, SubtypeFamily, SubtypesValue, TokenPart, TokenSpec, TurnPart,
-    ValueDomain, Verb, ZoneExpr,
+    CombatObstacle, CombatOther, CombatRule, CombatSays, Cond, CostChange, CounterKind,
+    CounterPick, DayNight, Domain, EventChange, Fixed, InspectSource, InspectVisibility,
+    InstallableRule, KeywordAction, Lasting, LibraryPartitionDestination, ManaChange, MarkChange,
+    MarkHolder, MarkName, Node, PlayAction, PlayerCounterKind, PlayerExpr, PlayerResult, Ref,
+    ReplacedEvent, SearchZone, SetExpr, SpellRuleGift, SubtypeFamily, SubtypesValue, TokenPart,
+    TokenSpec, TurnPart, ValueDomain, Verb, ZoneExpr,
 };
 use mtg_view::{keyword_name, keyword_text};
 
@@ -580,7 +580,11 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             mtg_contracts::kir::FaceTurn::Up => objects("Turn face up", what),
             mtg_contracts::kir::FaceTurn::Down(_) => objects("Turn face down", what),
         },
-        Verb::SetClassLevel { level } => format!("Level {level}"),
+        Verb::Mark {
+            name: MarkName::Level,
+            change: MarkChange::Set(level),
+            ..
+        } => format!("Level {level}"),
         Verb::Shuffle { .. } => "Shuffle".into(),
         Verb::PartitionLibraryTop {
             player,
@@ -596,19 +600,24 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
                 None => action.into(),
             }
         }
-        Verb::SetDesignation {
-            designation: PlayerDesignation::Monarch,
-            holder,
-        } if holder.is_you() => "Become the monarch".into(),
-        Verb::DesignateObjects { on, designation } => match (designation, on) {
-            (ObjectDesignation::Goaded, _) => objects("Goad", on),
+        Verb::Mark {
+            on: MarkHolder::Player(player),
+            name: MarkName::Monarch,
+            ..
+        } if player.is_you() => "Become the monarch".into(),
+        Verb::Mark {
+            on: MarkHolder::Objects(on),
+            name,
+            ..
+        } => match (name, on) {
+            (MarkName::Goaded, _) => objects("Goad", on),
             (
-                ObjectDesignation::Prepared,
+                MarkName::Prepared,
                 SetExpr::One {
                     object: Ref::Source,
                 },
             ) => "Become prepared".into(),
-            (ObjectDesignation::Prepared, _) => objects("Prepare", on),
+            (MarkName::Prepared, _) => objects("Prepare", on),
             _ => return None,
         },
         Verb::InstallRule { rule, .. } => match rule {
@@ -631,7 +640,8 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             _ => return None,
         },
         // No short words are true of these yet.
-        Verb::SetDesignation { .. }
+        Verb::Mark { .. }
+        | Verb::MarkExiled { .. }
         | Verb::GameResult { .. }
         | Verb::PartitionLibraryTop { .. } => return None,
     })
@@ -807,6 +817,8 @@ fn token_words(part: &TokenPart, tapped: bool) -> Option<String> {
         size,
         (!colours.is_empty()).then(|| and_list(&colours)),
         Some(name.strip_suffix("Token").unwrap_or(&name).trim().into()),
+        // CR 111.10j: "a Royal Role token".
+        (token.subtypes.iter().any(|s| s == "Role")).then(|| "Role".into()),
         Some("token".into()),
     ];
     let noun = (words.into_iter().flatten())
@@ -849,13 +861,13 @@ pub(super) fn counted_words(verb: &Verb, targets: &[TargetSpec]) -> Option<Strin
             Some(format!("Put {}", and_list(&kinds)))
         }
         Verb::RemoveCounters {
-            counter: Some(kind),
+            counter: CounterPick::Named(kind),
             amount,
             ..
         } => {
             let kind = counter_name(kind);
             Some(match amount {
-                Some(n) => format!("Remove {}", counters(&kind, n.to_u32()?)),
+                Some(n) => format!("Remove {}", counters(&kind, number(n)?)),
                 None => format!("Remove all {kind} counters"),
             })
         }

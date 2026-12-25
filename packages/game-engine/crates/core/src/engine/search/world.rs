@@ -179,9 +179,7 @@ impl SampleBuildWork {
         game.rules_mut().objects.clear();
         game.rules_mut().libraries.clear();
         game.rules_mut().graveyards.iter_mut().for_each(Vec::clear);
-        game.rules_mut().monarch = projection.monarch;
         game.rules_mut().day_night = view.turn.day_night;
-        game.rules_mut().citys_blessing = projection.citys_blessing.clone();
         game.rules_mut().timestamps =
             TimestampAllocator::after_projection(projection.timestamp_count);
         game.rules_mut().active = view.active;
@@ -468,7 +466,8 @@ impl SampleBuildWork {
                     loyalty_counters: history.loyalty_counters,
                     loyalty_used_turn: history.loyalty_used_turn,
                     counters: history.counters,
-                    designations: history.designations,
+                    marks: history.marks,
+                    suspected_at: history.suspected_at,
                     transforms: 0,
                     exile_permission: None,
                     face_down: None,

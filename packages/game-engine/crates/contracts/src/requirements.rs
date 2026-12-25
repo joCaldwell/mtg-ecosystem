@@ -443,7 +443,7 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
         _ => None,
     };
     let event = match pattern {
-        E::CounterThreshold { .. } if ability.chapter.is_some() => Capability::SagaV1,
+        E::CountersChanged { .. } if ability.chapter.is_some() => Capability::SagaV1,
         E::Enters { .. } if *pattern == E::self_enters() => Capability::SelfEntersBattlefieldV1,
         E::Enters { .. } if *pattern == E::other_creature_enters() => {
             Capability::OtherCreatureEntersBattlefieldV1

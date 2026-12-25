@@ -414,19 +414,7 @@ fn copied_by(txn: &RulesTxn, copier: CardId, key: ValuesKey) -> Result<CopiedVal
 /// CR 122.1: the counter `name` stands for, unless it is the generic one or
 /// its rules don't execute.
 fn counter_kind(name: &str) -> Option<CounterKind> {
-    match name {
-        "generic" => None,
-        "loyalty" => Some(CounterKind::Loyalty),
-        name => CounterKind::printed(name),
-    }
-}
-
-/// The name [`counter_kind`] reads back as `kind`.
-fn counter_name(kind: &CounterKind) -> String {
-    match kind {
-        CounterKind::Keyword { keyword } => keyword.name().to_owned(),
-        kind => mtg_view::counter_kind_label(kind),
-    }
+    CounterKind::printed(name).filter(|_| name != "generic")
 }
 
 fn prepare(

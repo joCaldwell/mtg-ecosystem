@@ -910,11 +910,7 @@ fn finish_paid_cast(
     // CR 723.3c, 601.2i: an abandoned proposal never reaches this point.
     if stack.permission() == Some(&casting::PlayPermissionId::Prepare) {
         let source = txn.state.rules.tokens[&stack.source_id()?.card].source;
-        if let Some(permanent) = txn.rules_mut().objects.get_mut(&source.card)
-            && permanent.id == source
-        {
-            permanent.designations.prepared = false;
-        }
+        marks::take(txn, AttachmentHost::Object(source), MarkName::Prepared);
     }
     txn.record_event(Event::SpellCast { stack_id: stack.id })?;
     triggers::targeting::finish_targeting(txn, stack.id)?;

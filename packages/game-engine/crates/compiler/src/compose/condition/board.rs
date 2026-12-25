@@ -686,19 +686,20 @@ pub(super) fn source_status(status: &ast::ConditionStatus) -> Option<Atom> {
     status_atom(status)
 }
 
+fn marked(name: kir::MarkName) -> Atom {
+    Atom::Marked { name, is: None }
+}
+
 /// CR 110.5, 506.4, 509.1g-h, 701.27h: a permanent's status, its part in
 /// combat, or what is attached to it.
 pub(crate) fn status_atom(status: &str) -> Option<Atom> {
     Some(match status {
-        "monstrous" => Atom::Designated {
-            designation: kir::ObjectDesignation::Monstrous,
-        },
-        "goaded" => Atom::Designated {
-            designation: kir::ObjectDesignation::Goaded,
-        },
-        "prepared" => Atom::Designated {
-            designation: kir::ObjectDesignation::Prepared,
-        },
+        "monstrous" => marked(kir::MarkName::Monstrous),
+        "goaded" => marked(kir::MarkName::Goaded),
+        "prepared" => marked(kir::MarkName::Prepared),
+        "renowned" => marked(kir::MarkName::Renowned),
+        "suspected" => marked(kir::MarkName::Suspected),
+        "saddled" => marked(kir::MarkName::Saddled),
         "attacking" => Atom::Attacking { defender: None },
         "blocking" => Atom::Blocking { attacker: None },
         "blocked" => Atom::Blocked { by: None },

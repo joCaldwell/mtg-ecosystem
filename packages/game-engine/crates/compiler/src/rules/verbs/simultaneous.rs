@@ -166,8 +166,12 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
             tapped,
             attacking,
             counters: given,
+            attached,
         } = verb
         {
+            if attached.is_some() {
+                return Err(step("simultaneous", "token_host"));
+            }
             if !given.is_empty() {
                 return Err(step("simultaneous", "token_counters"));
             }
@@ -257,6 +261,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
             tapped,
             attacking,
             counters: vec![],
+            attached: None,
         }));
     }
     if let Some((source, hits, unpreventable)) = damage {

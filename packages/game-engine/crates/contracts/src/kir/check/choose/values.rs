@@ -2,7 +2,7 @@
 use crate::Quantity;
 use crate::kir::check::{KirError, Read, RefKind, Walk, kind, unaudited};
 use crate::kir::{
-    Amount, CounterSelection, Node, PlayerExpr, Ref, SetExpr, ValueDomain, Verb, ZoneExpr,
+    Amount, CounterPick, Divided, Node, PlayerExpr, Ref, SetExpr, ValueDomain, Verb, ZoneExpr,
 };
 
 impl Walk<'_, '_> {
@@ -18,9 +18,12 @@ impl Walk<'_, '_> {
             return kind("a value choice offers distinct values");
         }
         if matches!(value, ValueDomain::CounterKind)
-            && !matches!(body.unnamed(), Node::Do(Verb::TransferCounters {counter:CounterSelection::Chosen{of},..}) if of.answer_var()==Some(var))
+            && !matches!(body.unnamed(), Node::Do(
+                Verb::TransferCounters { counter: CounterPick::Chosen { of }, .. }
+                | Verb::RemoveCounters { counter: CounterPick::Chosen { of }, .. }
+            ) if of.answer_var() == Some(var))
         {
-            return unaudited("counter kind needs one transfer");
+            return unaudited("counter kind needs one transfer or removal");
         }
         let Some(named) = value.kind() else {
             return kind("no player names a coin or a die");
@@ -118,12 +121,17 @@ impl Walk<'_, '_> {
         &mut self,
         var: u32,
         chooser: &PlayerExpr,
-        among: &SetExpr,
+        among: &Divided,
         total: &Amount,
         body: &Node,
     ) -> Result<(), KirError> {
         self.control_player(chooser, true)?;
-        self.control_set(among)?;
+        match among {
+            Divided::Objects(among) => self.control_set(among)?,
+            Divided::Kinds { of, .. } => {
+                self.expect(of, &[RefKind::Object], "divided counter kinds")?;
+            }
+        }
         self.amount(total)?;
         let pool = SetExpr::Pool {
             pool: Ref::BoundVar { id: var },
@@ -136,21 +144,29 @@ impl Walk<'_, '_> {
             Node::Do(Verb::TransferCounters {
                 to,
                 amount,
-                counter: CounterSelection::Named(_),
+                counter: CounterPick::Named(_),
                 ..
             }) => *to == pool && *amount == share,
+            // CR 609.3: the kinds' shares are what is removed of each.
+            Node::Do(Verb::RemoveCounters {
+                from: SetExpr::One { object },
+                counter: CounterPick::Each,
+                amount: Some(amount),
+            }) => matches!(among, Divided::Kinds { of, .. } if of == object) && *amount == share,
             _ => false,
         };
-        if !places {
+        let kinds = matches!(among, Divided::Kinds { .. });
+        if !places || kinds != matches!(body, Node::Do(Verb::RemoveCounters { .. })) {
             return kind("a division places each chosen member's share");
         }
         if !self.scan {
             if !matches!(
                 among,
-                SetExpr::Matching {
-                    zone: ZoneExpr::Battlefield,
-                    ..
-                }
+                Divided::Kinds { .. }
+                    | Divided::Objects(SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        ..
+                    })
             ) {
                 return unaudited("division among permanents");
             }
@@ -160,11 +176,15 @@ impl Walk<'_, '_> {
             self.counts(Read::Step, total)?;
         }
         self.bind(var, RefKind::Pool)?;
-        self.permanent_choices.push((var, among.clone(), false));
+        if let Divided::Objects(among) = among {
+            self.permanent_choices.push((var, among.clone(), false));
+        }
         let outer = self.division.replace(var);
         let result = self.nested(body, true);
         self.division = outer;
-        self.permanent_choices.pop();
+        if !kinds {
+            self.permanent_choices.pop();
+        }
         self.bound.pop();
         result
     }

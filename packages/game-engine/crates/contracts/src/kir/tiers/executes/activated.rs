@@ -192,8 +192,18 @@ fn check_crew_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), Str
     if total_power && (a.cost().terms.len() != 1 || a.cost().mana.is_some()) {
         return cell("activated", "total_power_beside_another_cost");
     }
-    if crew && !total_power
-        || a.counts_as(KeywordAbility::Saddle)
+    let saddle = a.counts_as(KeywordAbility::Saddle);
+    // CR 702.171a: of any permanent, at sorcery speed.
+    let saddles = || {
+        a.modal.is_none()
+            && a.restriction.is_none()
+            && a.program.timing == SpellTiming::MainPhase
+            && a.program.targets.is_empty()
+            && matches!(a.program.instructions.as_slice(), [i] if matches!(i.verb(),
+                crate::kernel!(Mark { name: kir::MarkName::Saddled, .. })))
+    };
+    if (crew || saddle) && !total_power
+        || saddle && !saddles()
         || unsupported_animation
         || crew
             && (d.characteristics.subtypes != ["Vehicle"]

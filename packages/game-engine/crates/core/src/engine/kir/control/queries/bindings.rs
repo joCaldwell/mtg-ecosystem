@@ -7,7 +7,7 @@ use mtg_contracts::kir::{
 };
 
 use super::super::{Binding, Task};
-use crate::engine::{Binder, ObjectId, PlayerId, RulesTxn, StackKind, TargetUse, Zone};
+use crate::engine::{Binder, Candidate, ObjectId, PlayerId, RulesTxn, StackKind, TargetUse, Zone};
 
 impl RulesTxn {
     #[inline]
@@ -233,7 +233,12 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
         } => {
             let objects = match task.bindings.get(id) {
                 // CR 608.2d: a division's chosen members.
-                Some(Binding::Shares(shares)) => shares.iter().map(|(object, _)| *object).collect(),
+                Some(Binding::Shares(shares)) => (shares.iter())
+                    .filter_map(|(member, _)| match member {
+                        Candidate::Object { object } => Some(*object),
+                        _ => None,
+                    })
+                    .collect(),
                 _ => (task.objects(*id))
                     .ok_or("missing kernel object binding")?
                     .into_owned(),

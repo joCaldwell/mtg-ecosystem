@@ -507,8 +507,7 @@ fn unpack_view<'txn: 'c, 'c>(
                 face_down: live.face_down,
                 permanent: live.zone != Zone::Stack,
                 copy: txn.effective_copy(live),
-                lock: (live.zone == Zone::Battlefield)
-                    .then(|| rooms::LockState::of(&live.designations)),
+                lock: (live.zone == Zone::Battlefield).then(|| rooms::LockState::of(&live.marks)),
             }
         }
         CopiableView::Fact {

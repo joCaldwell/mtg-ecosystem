@@ -75,7 +75,9 @@ impl SpellProgram {
                 otherwise,
             } => {
                 let free = kir::target_free_condition(condition);
-                (free || otherwise.is_none() && condition.fails_without(target))
+                let nothing = |node: &kir::Node| kir::requires_target(node, target);
+                let neither = otherwise.as_deref().is_none_or(nothing);
+                (free || neither && condition.fails_without(target))
                     && survives(then)
                     && otherwise.as_deref().is_none_or(survives)
             }
@@ -304,6 +306,27 @@ impl kir::Node {
         }
     }
 
+    /// CR 702.131a: ascend on an instant or sorcery, checked once.
+    pub fn ascend() -> Self {
+        let you = || kir::PlayerExpr::you(kir::Context::Spell);
+        let set = kir::SetExpr::Matching {
+            filter: kir::Pred(vec![kir::Atom::ControlledBy { player: you() }]),
+            zone: kir::ZoneExpr::Battlefield,
+        };
+        Self::If {
+            condition: kir::Cond::Compare {
+                left: kir::Amount::Count { set },
+                cmp: kir::Cmp::AtLeast,
+                right: kir::Amount::fixed(10),
+            },
+            then: Box::new(kir::Node::Do(kir::Verb::Mark {
+                on: kir::MarkHolder::Player(you()),
+                name: kir::MarkName::CitysBlessing,
+                change: kir::MarkChange::Give,
+            })),
+            otherwise: None,
+        }
+    }
     /// CR 702.88a: "At the beginning of your next upkeep, you may cast this
     /// card from exile without paying its mana cost." The keyword line
     /// `block` prints it; the card it takes is the exiled one (CR 400.7).
@@ -360,15 +383,13 @@ impl PermanentCompletion {
             what: kir::SetExpr::kept(0),
             to: kir::Destination::exile(),
         };
-        let warped = kir::Verb::DesignateObjects {
+        let warped = kir::Verb::MarkExiled {
             on: kir::SetExpr::Past {
                 of: kir::Past::Step { id: 1 },
                 reached: Some(kir::ZoneExpr::Exile),
                 filter: kir::Pred::default(),
             },
-            designation: kir::ObjectDesignation::Exiled {
-                designation: crate::ExileDesignation::Warped,
-            },
+            designation: crate::ExileDesignation::Warped,
         };
         let body = vec![kir::Node::Do(exile).keep(1), kir::Node::Do(warped)];
         Self::until_end_step(block, false, body)

@@ -328,10 +328,10 @@ fn validate_emblems_state(txn: &RulesTxn) -> Result<(), String> {
     let bearers = rules
         .objects
         .values()
-        .filter(|o| o.designations.ring_bearer);
+        .filter(|o| o.marks.has(MarkName::RingBearer));
     for bearer in bearers {
         if !holders.insert(bearer.controller) || !rings.contains(&bearer.controller) {
-            return Err("invalid bearer designation".into());
+            return Err("invalid Ring-bearer".into());
         }
     }
     Ok(())

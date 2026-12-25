@@ -1,7 +1,7 @@
 //! CR 122.5, 608.2b: prove both ends against one prior on every retry.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::kir::{Amount, CounterKind, CounterSelection, PickedValue};
+use mtg_contracts::kir::{Amount, CounterKind, CounterPick, PickedValue};
 
 impl RulesTxn {
     #[inline]
@@ -77,7 +77,7 @@ impl Task {
                 continue;
             }
             let share = match amount {
-                Amount::Share { var } => bound_share(self, *var, object)?,
+                Amount::Share { var } => bound_share(self, *var, &Candidate::Object { object })?,
                 amount => match txn.number(self, amount)? {
                     Resolved::Present(amount) => amount,
                     Resolved::Absent(_) => return Ok(None),
@@ -97,8 +97,8 @@ impl Task {
             .filter(|kind| {
                 source.counter_count(kind) >= total
                     && match counter {
-                        CounterSelection::Named(named) => kind == named,
-                        CounterSelection::Chosen { .. } => true,
+                        CounterPick::Named(named) => kind == named,
+                        _ => true,
                     }
             })
             .collect();
@@ -137,7 +137,21 @@ impl Task {
             .collect())
     }
 
+    /// CR 122.5, 609.3: the kinds the enclosed transfer can move, or the
+    /// enclosed removal can take.
     pub(super) fn movable_kinds(&self, txn: &RulesTxn) -> Result<Vec<CounterKind>, String> {
+        if let Node::Do(Verb::RemoveCounters {
+            from: SetExpr::One { object },
+            ..
+        }) = txn.node_at(&self.child(0))?.0
+        {
+            return Ok(match txn.evaluated_object(self, object)? {
+                Resolved::Present(id) if txn.counter_recipient(id) => {
+                    txn.current(id)?.counter_kinds().collect()
+                }
+                _ => vec![],
+            });
+        }
         Ok(self
             .child(0)
             .transfers(txn)?
@@ -151,12 +165,15 @@ impl Task {
             return Err("missing transfer verb".into());
         };
         let kind = match counter {
-            CounterSelection::Named(counter) => counter,
-            CounterSelection::Chosen { of } => {
+            CounterPick::Named(counter) => counter,
+            CounterPick::Chosen { of } => {
                 let Some(PickedValue::CounterKind { counter }) = self.answer(of) else {
                     return Err("unbound counter kind".into());
                 };
                 counter
+            }
+            CounterPick::Any | CounterPick::Each => {
+                return Err("a transfer moves one kind".into());
             }
         };
         Ok(self.transfers(txn)?.into_iter().find(|t| {

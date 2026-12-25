@@ -613,8 +613,8 @@ pub(super) fn history_matches(
         // CR 122.1, 608.2i: the holder as it was just after the placement;
         // a player holding counters is no permanent.
         (
-            HistoryEvent::CountersPlaced { holder, counter },
-            HistoryFact::CountersPlaced {
+            HistoryEvent::CountersChanged { holder, counter },
+            HistoryFact::CountersChanged {
                 holder: Some(facts),
                 change,
                 ..

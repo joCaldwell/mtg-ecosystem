@@ -1690,15 +1690,6 @@
         "back_face": {
           "type": "boolean"
         },
-        "class_level": {
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
         "controller": {
           "format": "uint8",
           "maximum": 255,
@@ -1749,20 +1740,14 @@
             }
           ]
         },
-        "goaded_by": {
-          "items": {
-            "format": "uint8",
-            "maximum": 255,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "type": "array"
-        },
         "handle": {
           "$ref": "#/$defs/BoardHandle"
         },
         "kind": {
           "$ref": "#/$defs/BoardPermanentKind"
+        },
+        "marks": {
+          "$ref": "#/$defs/Marks"
         },
         "merged": {
           "description": "CR 731.2: the cards and tokens under this one, topmost first. This\nrow is the top one, with everything the one permanent has.",
@@ -1770,13 +1755,6 @@
             "$ref": "#/$defs/BoardComponent"
           },
           "type": "array"
-        },
-        "monstrous": {
-          "description": "`None`: the sender does not know.",
-          "type": [
-            "boolean",
-            "null"
-          ]
         },
         "no_effect_running": {
           "description": "CR 611.2b, 702.84a: no effect its own abilities made, unearth's\nincluded, is still going on, for all of its cards.",
@@ -1796,9 +1774,6 @@
           "description": "CR 702.26g: what is attached to it phases out with it, marked or not.",
           "type": "boolean"
         },
-        "prepared": {
-          "type": "boolean"
-        },
         "ready": {
           "description": "CR 302.6: held by this controller since that player's own last turn\nbegan.",
           "type": "boolean"
@@ -1810,9 +1785,6 @@
           },
           "type": "array"
         },
-        "ring_bearer": {
-          "type": "boolean"
-        },
         "tapped": {
           "type": "boolean"
         },
@@ -1822,9 +1794,10 @@
           },
           "type": "array"
         },
-        "unlocked": {
+        "unknown_marks": {
+          "description": "Those the sender does not know it has.",
           "items": {
-            "$ref": "#/$defs/SplitHalf"
+            "$ref": "#/$defs/MarkName"
           },
           "type": "array"
         }
@@ -1839,12 +1812,9 @@
         "tapped",
         "damage",
         "counters",
-        "unlocked",
-        "prepared",
-        "goaded_by",
+        "marks",
         "back_face",
         "phased_out",
-        "ring_bearer",
         "unexplained"
       ],
       "type": "object"
@@ -1996,15 +1966,6 @@
         "back_face": {
           "type": "boolean"
         },
-        "class_level": {
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
         "controller": {
           "format": "uint8",
           "maximum": 255,
@@ -2055,20 +2016,14 @@
             }
           ]
         },
-        "goaded_by": {
-          "items": {
-            "format": "uint8",
-            "maximum": 255,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "type": "array"
-        },
         "handle": {
           "$ref": "#/$defs/BoardHandle"
         },
         "kind": {
           "$ref": "#/$defs/BoardPermanentKindOutbound"
+        },
+        "marks": {
+          "$ref": "#/$defs/MarksOutbound"
         },
         "merged": {
           "description": "CR 731.2: the cards and tokens under this one, topmost first. This\nrow is the top one, with everything the one permanent has.",
@@ -2076,13 +2031,6 @@
             "$ref": "#/$defs/BoardComponentOutbound"
           },
           "type": "array"
-        },
-        "monstrous": {
-          "description": "`None`: the sender does not know.",
-          "type": [
-            "boolean",
-            "null"
-          ]
         },
         "no_effect_running": {
           "description": "CR 611.2b, 702.84a: no effect its own abilities made, unearth's\nincluded, is still going on, for all of its cards.",
@@ -2102,9 +2050,6 @@
           "description": "CR 702.26g: what is attached to it phases out with it, marked or not.",
           "type": "boolean"
         },
-        "prepared": {
-          "type": "boolean"
-        },
         "ready": {
           "description": "CR 302.6: held by this controller since that player's own last turn\nbegan.",
           "type": "boolean"
@@ -2116,9 +2061,6 @@
           },
           "type": "array"
         },
-        "ring_bearer": {
-          "type": "boolean"
-        },
         "tapped": {
           "type": "boolean"
         },
@@ -2128,9 +2070,10 @@
           },
           "type": "array"
         },
-        "unlocked": {
+        "unknown_marks": {
+          "description": "Those the sender does not know it has.",
           "items": {
-            "$ref": "#/$defs/SplitHalf"
+            "$ref": "#/$defs/MarkName"
           },
           "type": "array"
         }
@@ -2146,15 +2089,10 @@
         "damage",
         "counters",
         "attached_to",
-        "class_level",
-        "unlocked",
-        "prepared",
-        "monstrous",
-        "goaded_by",
+        "marks",
         "back_face",
         "face_down",
         "phased_out",
-        "ring_bearer",
         "unexplained"
       ],
       "type": "object"
@@ -2162,9 +2100,6 @@
     "BoardPlayer": {
       "additionalProperties": false,
       "properties": {
-        "citys_blessing": {
-          "type": "boolean"
-        },
         "command": {
           "items": {
             "$ref": "#/$defs/BoardCard"
@@ -2250,6 +2185,9 @@
           },
           "type": "object"
         },
+        "marks": {
+          "$ref": "#/$defs/Marks"
+        },
         "ring_temptations": {
           "$ref": "#/$defs/ExactQuantity"
         },
@@ -2273,7 +2211,7 @@
         "starting_life",
         "counters",
         "mana",
-        "citys_blessing",
+        "marks",
         "ring_temptations",
         "commanders",
         "hand",
@@ -2288,9 +2226,6 @@
     "BoardPlayerOutbound": {
       "additionalProperties": false,
       "properties": {
-        "citys_blessing": {
-          "type": "boolean"
-        },
         "command": {
           "items": {
             "$ref": "#/$defs/BoardCardOutbound"
@@ -2376,6 +2311,9 @@
           },
           "type": "object"
         },
+        "marks": {
+          "$ref": "#/$defs/MarksOutbound"
+        },
         "ring_temptations": {
           "$ref": "#/$defs/ExactQuantity"
         },
@@ -2399,7 +2337,7 @@
         "starting_life",
         "counters",
         "mana",
-        "citys_blessing",
+        "marks",
         "ring_temptations",
         "commanders",
         "hand",
@@ -2699,15 +2637,6 @@
           "minimum": 0,
           "type": "integer"
         },
-        "monarch": {
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
         "round": {
           "description": "The turns of the player who began this one, this turn included.",
           "format": "uint64",
@@ -2784,15 +2713,6 @@
           "minimum": 0,
           "type": "integer"
         },
-        "monarch": {
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
         "round": {
           "description": "The turns of the player who began this one, this turn included.",
           "format": "uint64",
@@ -2832,7 +2752,6 @@
         "round",
         "step",
         "lands_played",
-        "monarch",
         "day_night",
         "battlefield",
         "unexplained"
@@ -6860,12 +6779,16 @@
             "flanking",
             "afflict",
             "afterlife",
+            "amplify",
             "annihilator",
+            "backup",
             "battle cry",
             "bloodthirst",
             "bushido",
+            "champion",
             "craft",
             "crew",
+            "station",
             "dethrone",
             "devour",
             "echo",
@@ -6897,8 +6820,11 @@
             "rampage",
             "ravenous",
             "reconfigure",
+            "recover",
             "reinforce",
+            "renown",
             "riot",
+            "saddle",
             "scavenge",
             "soulshift",
             "sunburst",
@@ -6996,6 +6922,16 @@
           "type": "string"
         },
         {
+          "const": "storied",
+          "description": "CR 702.195a: any time you control three artifacts, Sagas and legendary\npermanents.",
+          "type": "string"
+        },
+        {
+          "const": "start your engines!",
+          "description": "CR 702.179a: a player who controls one and has no speed gets speed 1.",
+          "type": "string"
+        },
+        {
           "const": "daybound",
           "description": "CR 702.145: day and night turn these permanents over.",
           "type": "string"
@@ -7063,11 +6999,6 @@
         {
           "const": "cycling",
           "description": "CR 702.29f: typecycling abilities are cycling abilities.",
-          "type": "string"
-        },
-        {
-          "const": "saddle",
-          "description": "Named beside crew by what helps pay; no saddle ability is made.",
           "type": "string"
         },
         {
@@ -8125,6 +8056,182 @@
       ],
       "type": "object"
     },
+    "Mark": {
+      "additionalProperties": false,
+      "description": "One mark of a holder; `P` names a player.",
+      "properties": {
+        "by": {
+          "description": "The player who gave it, where that decides when it ends.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "half": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SplitHalf"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "$ref": "#/$defs/MarkName"
+        },
+        "number": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "MarkName": {
+      "oneOf": [
+        {
+          "const": "monstrous",
+          "description": "CR 701.37.",
+          "type": "string"
+        },
+        {
+          "const": "prepared",
+          "description": "CR 723.3a: held by a permanent with a prepare spell.",
+          "type": "string"
+        },
+        {
+          "const": "ring_bearer",
+          "description": "CR 701.54a.",
+          "type": "string"
+        },
+        {
+          "const": "goaded",
+          "description": "CR 701.15a: by each player who goaded it.",
+          "type": "string"
+        },
+        {
+          "const": "exerted",
+          "description": "CR 701.43a: by each player who exerted it.",
+          "type": "string"
+        },
+        {
+          "const": "level",
+          "description": "CR 717.2: a Class without one is level one.",
+          "type": "string"
+        },
+        {
+          "const": "unlocked",
+          "description": "CR 709.5c: an unlocked door of a Room.",
+          "type": "string"
+        },
+        {
+          "const": "solved",
+          "description": "CR 720.3b.",
+          "type": "string"
+        },
+        {
+          "const": "renowned",
+          "description": "CR 702.112b.",
+          "type": "string"
+        },
+        {
+          "const": "suspected",
+          "description": "CR 701.60c: with it come menace and \"This creature can't block\".",
+          "type": "string"
+        },
+        {
+          "const": "saddled",
+          "description": "CR 702.171b.",
+          "type": "string"
+        },
+        {
+          "const": "citys_blessing",
+          "description": "CR 702.131c.",
+          "type": "string"
+        },
+        {
+          "const": "enduring_story",
+          "description": "CR 702.195b.",
+          "type": "string"
+        },
+        {
+          "const": "speed",
+          "description": "CR 702.179b: a player without it has no speed.",
+          "type": "string"
+        },
+        {
+          "const": "monarch",
+          "description": "CR 726.1.",
+          "type": "string"
+        }
+      ]
+    },
+    "MarkOutbound": {
+      "additionalProperties": false,
+      "description": "One mark of a holder; `P` names a player.",
+      "properties": {
+        "by": {
+          "description": "The player who gave it, where that decides when it ends.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "half": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SplitHalf"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "$ref": "#/$defs/MarkName"
+        },
+        "number": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "Marks": {
+      "description": "All the marks of one holder, sorted.",
+      "items": {
+        "$ref": "#/$defs/Mark"
+      },
+      "type": "array"
+    },
+    "MarksOutbound": {
+      "description": "All the marks of one holder, sorted.",
+      "items": {
+        "$ref": "#/$defs/MarkOutbound"
+      },
+      "type": "array"
+    },
     "NameSuggestion": {
       "additionalProperties": false,
       "description": "One name of the card `candidate`.",
@@ -8167,64 +8274,6 @@
           "type": "string"
         }
       ]
-    },
-    "ObjectDesignations": {
-      "additionalProperties": false,
-      "description": "Public, noncopiable facts of a permanent (CR 701.15, 701.37, 707.2).",
-      "properties": {
-        "class_level": {
-          "description": "CR 717.2b,d: absent is level one, never a copiable value.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "exerted": {
-          "description": "CR 701.43a: the players who exerted it, sorted. It won't untap during\nthe next untap step of each.",
-          "items": {
-            "format": "uint8",
-            "maximum": 255,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "type": "array"
-        },
-        "goaders": {
-          "items": {
-            "format": "uint8",
-            "maximum": 255,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "type": "array"
-        },
-        "monstrous": {
-          "type": "boolean"
-        },
-        "prepared": {
-          "description": "CR 723.3a: the permanent has the prepared designation.",
-          "type": "boolean"
-        },
-        "ring_bearer": {
-          "type": "boolean"
-        },
-        "unlocked": {
-          "description": "CR 709.5c: the Room's unlocked doors, sorted.",
-          "items": {
-            "$ref": "#/$defs/SplitHalf"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "monstrous",
-        "prepared",
-        "goaders"
-      ],
-      "type": "object"
     },
     "Observation": {
       "additionalProperties": false,
@@ -10249,7 +10298,14 @@
         "map",
         "vibranium",
         "heartwood",
-        "incubator"
+        "incubator",
+        "cursed",
+        "monster",
+        "royal",
+        "sorcerer",
+        "virtuous",
+        "wicked",
+        "young_hero"
       ],
       "type": "string"
     },
@@ -15718,9 +15774,6 @@
           },
           "type": "array"
         },
-        "designations": {
-          "$ref": "#/$defs/ObjectDesignations"
-        },
         "entered_this_turn": {
           "type": "boolean"
         },
@@ -15832,6 +15885,14 @@
         "marked_damage": {
           "$ref": "#/$defs/ExactQuantity"
         },
+        "marks": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/MarksOutbound"
+            }
+          ],
+          "description": "CR 701.15, 701.37, 707.2: what it has become, which is no copiable value."
+        },
         "merged": {
           "description": "CR 731.2: every card and token a merged permanent is, topmost first;\nempty for any other object. This row's own identity (`oracle_id`,\n`names`, `token`) is the topmost one's.",
           "items": {
@@ -15921,63 +15982,6 @@
         "tapped"
       ],
       "type": "object"
-    },
-    "VisibleObjectDesignation": {
-      "description": "CR 701.15b, 701.37b, 709.5c: public designation event payload owned by the view crate.",
-      "oneOf": [
-        {
-          "enum": [
-            "prepared",
-            "monstrous",
-            "goaded",
-            "ring_bearer"
-          ],
-          "type": "string"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "unlocked": {
-              "additionalProperties": false,
-              "properties": {
-                "half": {
-                  "$ref": "#/$defs/SplitHalf"
-                }
-              },
-              "required": [
-                "half"
-              ],
-              "type": "object"
-            }
-          },
-          "required": [
-            "unlocked"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "description": "CR 702.170c: an exiled card.",
-          "properties": {
-            "exiled": {
-              "additionalProperties": false,
-              "properties": {
-                "designation": {
-                  "$ref": "#/$defs/VisibleExileDesignation"
-                }
-              },
-              "required": [
-                "designation"
-              ],
-              "type": "object"
-            }
-          },
-          "required": [
-            "exiled"
-          ],
-          "type": "object"
-        }
-      ]
     },
     "VisiblePaidCosts": {
       "additionalProperties": false,
@@ -16183,9 +16187,6 @@
           "description": "CR 119.8: a static rule forbids this player from losing/paying life.",
           "type": "boolean"
         },
-        "citys_blessing": {
-          "type": "boolean"
-        },
         "counters": {
           "additionalProperties": false,
           "description": "CR 122.1: a kind this player has none of has no entry.",
@@ -16272,8 +16273,13 @@
           },
           "type": "array"
         },
-        "monarch": {
-          "type": "boolean"
+        "marks": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/MarksOutbound"
+            }
+          ],
+          "description": "CR 702.131c, 726.1: what this player has become."
         },
         "player": {
           "format": "uint8",
@@ -17515,13 +17521,42 @@
         },
         {
           "additionalProperties": false,
-          "description": "CR 709.5e, 701.15a, 701.37a: the player who gave the designation\ncan differ from the permanent's controller.",
+          "description": "CR 701.15a, 701.37a, 709.5e, 726.1: what a permanent or a player\nbecame, or with `lost` is no more. `player` did it, who can be neither\nits controller nor its holder.",
           "properties": {
-            "designation": {
-              "$ref": "#/$defs/VisibleObjectDesignation"
+            "holder": {
+              "$ref": "#/$defs/PlayerTargetEntity"
             },
             "kind": {
-              "const": "object_designated",
+              "const": "marked",
+              "type": "string"
+            },
+            "lost": {
+              "type": "boolean"
+            },
+            "mark": {
+              "$ref": "#/$defs/MarkOutbound"
+            },
+            "player": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "player",
+            "holder",
+            "mark"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 702.170c: a card in exile became plotted.",
+          "properties": {
+            "kind": {
+              "const": "plotted",
               "type": "string"
             },
             "object": {
@@ -17537,8 +17572,7 @@
           "required": [
             "kind",
             "player",
-            "object",
-            "designation"
+            "object"
           ],
           "type": "object"
         },

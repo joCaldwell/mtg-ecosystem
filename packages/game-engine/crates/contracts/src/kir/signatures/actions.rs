@@ -133,8 +133,8 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
 /// CR 120.3, 608.2f, 608.2h: the object bodies the executor performs as
 /// one simultaneous event with one reader per member: damage the member
 /// deals, each hit's amount fixed or read from that member; your fixed
-/// number of token copies of the member (CR 707.2); or the member's return
-/// to the battlefield under its owner's control (CR 110.2a). Every other
+/// number of token copies of the member (CR 707.2) or of Aura tokens attached
+/// to it (CR 303.4i); or the member's return to the battlefield under its owner's control (CR 110.2a). Every other
 /// object body is performed member by member.
 pub fn distributes_object_actions(var: u32, body: &Node) -> bool {
     let member = |original: &Ref| matches!(original, Ref::BoundVar { id } if *id == var);
@@ -164,12 +164,17 @@ pub fn distributes_object_actions(var: u32, body: &Node) -> bool {
             controller,
             parts,
             counters,
+            attached,
             ..
         }) => {
             controller.is_you()
                 && counters.is_empty()
-                && matches!(parts.as_slice(), [TokenPart { count, token: TokenSpec::Copy { original, .. } }]
-                    if count.as_fixed().is_some() && member(original))
+                && matches!(parts.as_slice(), [TokenPart { count, token }]
+                if count.as_fixed().is_some() && match token {
+                    TokenSpec::Copy { original, .. } => member(original),
+                    TokenSpec::Recipe(_) => matches!(attached, Some(SetExpr::One { object })
+                        if member(object)),
+                })
         }
         _ => false,
     }

@@ -23,7 +23,7 @@ use crate::engine::{
 };
 
 mod library;
-mod origins;
+pub(super) mod origins;
 mod validate;
 
 use library::{

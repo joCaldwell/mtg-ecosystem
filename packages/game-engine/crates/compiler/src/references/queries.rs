@@ -183,19 +183,22 @@ pub(crate) fn describes(node: &ast::ObjectRef) -> bool {
     })
 }
 
-/// Whether an instruction acts on the whole group described at `at`.
-pub(crate) fn acted_group(at: &str) -> bool {
+/// The whole group described at `at` that an instruction acts on.
+pub(crate) fn acted_group(at: &str) -> Option<ast::ObjectFilter> {
+    if !(at.ends_with("/on") || at.ends_with("/what")) {
+        return None;
+    }
     BLOCK.with(|block| {
         let block = block.borrow();
-        let group = |held: &super::Held| {
-            held.path == at
-                && matches!(
-                    held.node,
-                    Owned::Object(ast::ObjectRef::Each(_) | ast::ObjectRef::All(_))
-                )
-        };
-        (at.ends_with("/on") || at.ends_with("/what"))
-            && (block.as_ref()).is_some_and(|table| table.nodes.values().any(group))
+        (block.as_ref()?.nodes.values()).find_map(|held| match &held.node {
+            Owned::Object(ast::ObjectRef::Each(each)) if held.path == at => {
+                Some((*each.filter).clone())
+            }
+            Owned::Object(ast::ObjectRef::All(all)) if held.path == at => {
+                Some((*all.filter).clone())
+            }
+            _ => None,
+        })
     })
 }
 

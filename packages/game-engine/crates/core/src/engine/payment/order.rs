@@ -214,7 +214,7 @@ impl BoundCostTerm {
                         .ok_or("missing counter cost subject")?,
                 };
                 let counters = CounterAmount {
-                    counter: (kind.as_ref().or(self.counter.as_ref()))
+                    counter: (kind.named().or(self.counter.as_ref()))
                         .ok_or(ILLEGAL_ORDER)?
                         .clone(),
                     amount: self.number()?.clone(),
@@ -553,7 +553,7 @@ impl BoundPayment {
                         }
                         // CR 122.1: what was counted reads what the holder is,
                         // never whether another cost had already tapped it.
-                        if let HistoryFact::CountersPlaced {
+                        if let HistoryFact::CountersChanged {
                             holder: Some(holder),
                             ..
                         } = &mut row.fact

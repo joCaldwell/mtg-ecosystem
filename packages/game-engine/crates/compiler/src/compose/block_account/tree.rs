@@ -241,6 +241,7 @@ pub(super) fn ability_node(node: ast::AbilityNode<'_>) -> Option<bool> {
             ability,
             Ability::Activated(_)
                 | Ability::AdditionalCost(_)
+                | Ability::CaseSolve(_)
                 | Ability::Chapter(_)
                 | Ability::Keywords(_)
                 | Ability::Loyalty(_)

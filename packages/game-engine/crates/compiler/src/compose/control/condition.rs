@@ -658,8 +658,8 @@ impl Site<'_> {
             .ok_or_else(|| unsupported("compose.control", "condition:this_way"))
     }
 
-    /// CR 120.10, 608.2h: "if excess damage was dealt to that creature this
-    /// way": the number the account's step or event holds.
+    /// CR 120.10, 608.2h: "if excess damage was dealt this way": the
+    /// number the account's step or event holds.
     fn measured(
         &self,
         at: &str,
@@ -688,16 +688,9 @@ impl Site<'_> {
             return Err(refused());
         };
         let step = siblings.step(step).ok_or_else(refused)?;
-        let to = match damage.to.as_deref() {
-            None => None,
-            Some(ast::ObjectFilterAttachedTo::ObjectRef(what)) => {
-                Some(self.acted_on(&format!("{at}/to"), what)?)
-            }
-            Some(_) => return Err(refused()),
-        };
         let dealt = kir::step_of(&siblings.nodes[step])
-            .is_some_and(|step| card_result::dealt_to(step.verb, None, to.as_ref()));
-        if damage.by.is_some() || !dealt {
+            .is_some_and(|step| card_result::dealt_by(step.verb, None));
+        if damage.by.is_some() || damage.to.is_some() || !dealt {
             return Err(refused());
         }
         Ok(Some(kir::Amount::Var {

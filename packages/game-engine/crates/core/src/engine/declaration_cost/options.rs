@@ -161,16 +161,8 @@ fn apply_paid_action(
         return Err("unbound paid action".into());
     }
     if *action == KeywordAction::Exert {
-        let players = &mut txn
-            .rules_mut()
-            .objects
-            .get_mut(&object.card)
-            .ok_or("missing exerted creature")?
-            .designations
-            .exerted;
-        if let Err(at) = players.binary_search(&player) {
-            players.insert(at, player);
-        }
+        let exerted = Mark::by(MarkName::Exerted, player);
+        marks::give(txn, AttachmentHost::Object(object), exerted)?;
     }
     Ok(EventFacts {
         player: Some(player),

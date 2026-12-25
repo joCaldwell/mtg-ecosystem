@@ -83,12 +83,11 @@ pub(super) fn chapters(
         .map(|number| TriggeredAbility {
             chapter: Some(number as u32),
             functioning_zone: FunctioningZone::Battlefield,
-            condition: TriggerCondition::on(EventPattern::CounterThreshold {
-                object: kir::Pred::source(),
-                counter: kir::CounterKind::Lore,
-                threshold: number as u32,
-                increasing: true,
-            }),
+            condition: TriggerCondition::on(EventPattern::own_counters_reach(
+                kir::CounterKind::Lore,
+                number as u32,
+                false,
+            )),
             program: program.clone(),
             modal: None,
         })

@@ -123,7 +123,7 @@ pub(crate) fn lower_remove_counter_cost(
         return Ok(kir::CostTerm::Counters {
             put: false,
             on: kir::On::The(kir::Ref::Source),
-            kind: Some(crate::operands::object_counter_kind(&counter.r#type)?),
+            kind: kir::CounterPick::Named(crate::operands::object_counter_kind(&counter.r#type)?),
             n: amount,
         });
     }

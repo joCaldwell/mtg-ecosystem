@@ -6,7 +6,7 @@ use mtg_contracts::{
 };
 
 use super::super::super::Task;
-use super::super::{ResultObject, StepResult};
+use super::super::{ResultObject, StepResult, movement::origins::one_present};
 use crate::engine::{
     BatchCause, CounterAmount, EventGroup, InstructionOutcome, ObjectId, ProposedEvent, Quantity,
     RulesTxn, TokenCreationSpec, Zone, resolution_triggers, tokens,
@@ -30,6 +30,7 @@ pub(in crate::engine::kir::control::evaluated) fn token_creations(
         tapped,
         attacking,
         counters,
+        attached,
     } = operands
     else {
         return Err("expected token creation operands".into());
@@ -45,6 +46,14 @@ pub(in crate::engine::kir::control::evaluated) fn token_creations(
             return Ok(false);
         };
         let attack = txn.evaluated_entry_attack(reader, attacking)?;
+        // CR 303.4i: attached to nothing, an Aura token isn't created.
+        let host = match attached {
+            Some(host) => match one_present(txn, reader, host)? {
+                Some(host) => Some(host),
+                None => return Ok(true),
+            },
+            None => None,
+        };
         let mut given = Vec::new();
         for entry in counters {
             // CR 107.1b, 107.2: a number below zero, or none, is zero.
@@ -84,6 +93,7 @@ pub(in crate::engine::kir::control::evaluated) fn token_creations(
                     tapped,
                     attacking: attack,
                     counters: given.clone(),
+                    attached: host,
                 });
             }
         }

@@ -8,7 +8,7 @@ import type { EffectContext } from "./effects.ts";
 import { parseBeholdEffect } from "./behold.ts";
 import { parseVoteStep } from "./votes.ts";
 import { parseUnlockDoor } from "./rooms.ts";
-import { parseCount, parseDuration, parseEqualTo, parseObjectRef, parsePlayerRef } from "./refs.ts";
+import { parseCount, parseDuration, parseEqualTo, parseObjectRef, parsePlayerRef, targetSelectionProvenance } from "./refs.ts";
 import { parseUnit } from "./units.ts";
 
 const ROLES: Readonly<Record<string, RoleName>> = {
@@ -176,9 +176,14 @@ function parseIncubate(c: Cursor, ctx: EffectContext): Effect[] | null {
 function parseEarthbend(c: Cursor, ctx: EffectContext): Effect[] | null {
   const who = parseActorPhrase(c, ctx, ["earthbend"], ["earthbends"]);
   if (!who || who.player !== "you") return null;
+  // The keyword's own word announces its target (CR 601.2c).
+  const action = c.peek(-1);
   const amount = parseCount(c);
   if (!amount) return null;
-  const what: ObjectRef = { ref: "target", filter: { types: ["land"], control: "you" }, count: { amount: "fixed", value: 1 } };
+  const what: ObjectRef = {
+    ref: "target", filter: { types: ["land"], control: "you" }, count: { amount: "fixed", value: 1 },
+    ...targetSelectionProvenance(action),
+  };
   return [{ effect: "earthbend", who, amount, what }];
 }
 

@@ -450,9 +450,7 @@ pub(super) fn discover(
     else {
         return Err(step("discover", "qualified"));
     };
-    if !matches!(&**who, ast::PlayerRef::You(_)) {
-        return Err(step("discover", "player"));
-    }
+    let player = cx.doer(who)?;
     let value = cx.number(amount)?;
     let found = kir::Pred(vec![
         kir::Atom::isnt(kir::Atom::Type {
@@ -464,10 +462,7 @@ pub(super) fn discover(
         },
     ]);
     Ok(Instruction::Kernel {
-        node: {
-            let you = PlayerExpr::you(cx.context);
-            exile_until_cast(cx.free_name(), you.clone(), you, found, true)
-        },
+        node: { exile_until_cast(cx.free_name(), player.clone(), player, found, true) },
         source_block: cx.source_block,
     })
 }

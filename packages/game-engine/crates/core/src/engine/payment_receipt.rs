@@ -150,9 +150,15 @@ pub(super) fn counter_rows(
         rows.push(PaidCounters {
             term: u8::try_from(index).map_err(|_| "cost term index out of range")?,
             count,
-            kind: matches!(term.term, CostTerm::Counters { kind: None, .. })
-                .then(|| term.counter.clone())
-                .flatten(),
+            kind: matches!(
+                term.term,
+                CostTerm::Counters {
+                    kind: mtg_contracts::kir::CounterPick::Any,
+                    ..
+                }
+            )
+            .then(|| term.counter.clone())
+            .flatten(),
             on: holder
                 .filter(|_| chosen)
                 .map(|id| paid_permanent(pre, id))
@@ -210,7 +216,7 @@ pub(super) fn validate(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Stri
             .filter(|term| !announced_removal(term));
         let shape = match term {
             Some(CostTerm::Counters { on, kind, .. }) => {
-                Some((kind.is_none(), matches!(on, On::One(_))))
+                Some((kind.named().is_none(), matches!(on, On::One(_))))
             }
             Some(CostTerm::Player { .. }) => Some((false, false)),
             _ => None,

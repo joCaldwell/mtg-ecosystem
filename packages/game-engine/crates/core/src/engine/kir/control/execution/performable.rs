@@ -6,17 +6,21 @@
 //! "No" only when public facts show that nothing can be done: no object to
 //! act on, no counters, an empty hand. What only a hidden card would decide
 //! is offered (CR 402.3), and so is whatever this can't tell: a player who
-//! accepts does as much as possible (CR 609.3).
+//! accepts does as much as possible (CR 609.3). `by`, a player who has to
+//! pick what is possible, also knows their own hand (CR 402.3).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 
 use mtg_contracts::kir::{
-    ChoiceDomain, Domain, InspectSource, InspectVisibility, Node, PlayerExpr, SetExpr, ValueDomain,
-    Verb, ZoneExpr, past_reads,
+    Amount, ChoiceDomain, Domain, InspectSource, InspectVisibility, MarkChange, MarkHolder, Node,
+    PlayerExpr, Pred, SetExpr, ValueDomain, Verb, ZoneExpr, past_reads,
 };
 
 use super::super::{Binding, Task, attach};
+use super::choose::pickable;
 use crate::engine::kir::exec::exchange_life;
-use crate::engine::{EventGroup, ProposedEvent, Quantity, RulesTxn, counter_placement};
+use crate::engine::{
+    EventGroup, PlayerId, ProposedEvent, Quantity, RulesTxn, counter_placement, marks,
+};
 
 impl RulesTxn {
     pub(in crate::engine::kir::control) fn performable(
@@ -24,7 +28,17 @@ impl RulesTxn {
         task: &Task,
         node: &Node,
     ) -> Result<bool, String> {
-        performable(self, task, node)
+        performable(self, task, node, None)
+    }
+
+    /// As `by` knows, who sees their own hand.
+    pub(in crate::engine::kir::control) fn performable_by(
+        &self,
+        task: &Task,
+        node: &Node,
+        by: PlayerId,
+    ) -> Result<bool, String> {
+        performable(self, task, node, Some(by))
     }
 }
 
@@ -45,16 +59,21 @@ fn follows(before: &[Node], step: &Node) -> bool {
         })
 }
 
-fn sequence(txn: &RulesTxn, task: &Task, steps: &[Node]) -> Result<bool, String> {
+fn sequence(
+    txn: &RulesTxn,
+    task: &Task,
+    steps: &[Node],
+    by: Option<PlayerId>,
+) -> Result<bool, String> {
     for (at, step) in steps.iter().enumerate() {
         // CR 118.12a: an action "unless" a player pays is that action.
         let bought = (steps.get(at + 1)).and_then(|next| step.bought(next));
         let done = match bought {
             Some((_, false, action)) => {
-                performable(txn, &task.child(at as u32 + 1).child(0), action)?
+                performable(txn, &task.child(at as u32 + 1).child(0), action, by)?
             }
             _ if follows(&steps[..at], step) => false,
-            _ => performable(txn, &task.child(at as u32), step)?,
+            _ => performable(txn, &task.child(at as u32), step, by)?,
         };
         if done {
             return Ok(true);
@@ -95,10 +114,27 @@ fn in_view(set: &SetExpr) -> Option<&SetExpr> {
     }
 }
 
+/// CR 402.3: the hand a choice from `set` is made in, and all its cards.
+pub(in crate::engine::kir::control) fn whole_hand(set: &SetExpr) -> Option<(&PlayerExpr, SetExpr)> {
+    let SetExpr::Matching {
+        zone: zone @ ZoneExpr::Hand { of },
+        ..
+    } = set
+    else {
+        return None;
+    };
+    let hand = SetExpr::Matching {
+        zone: zone.clone(),
+        filter: Pred::default(),
+    };
+    Some((of, hand))
+}
+
 fn choice(
     txn: &RulesTxn,
     task: &Task,
     (node, var, domain, body): (&Node, u32, &ChoiceDomain, &Node),
+    by: Option<PlayerId>,
 ) -> Result<bool, String> {
     if node.attachment_operands().is_some() {
         return attach::possible(txn, task, node);
@@ -121,18 +157,29 @@ fn choice(
             maximum,
             ..
         } => {
-            let Some(set) = in_view(set) else {
-                return Ok(true);
-            };
-            let pool = txn.control_objects(task, set)?;
             let least = (minimum.as_fixed().cloned()).unwrap_or_else(|| Quantity::from(1));
+            if in_view(set).is_none() {
+                let Some((of, hand)) = whole_hand(set) else {
+                    return Ok(true);
+                };
+                // CR 402.3: everyone knows how many cards a hand has.
+                let held = Quantity::from(txn.control_objects(task, &hand)?.len() as i64);
+                let own = match by {
+                    Some(by) => txn.control_players(task, of)? == [by],
+                    None => false,
+                };
+                if held < least || !own || least == Quantity::zero() {
+                    return Ok(held >= least);
+                }
+            }
+            let pool = pickable(txn, task, node, set)?;
             if pool.is_empty() || Quantity::from(pool.len() as i64) < least {
                 return Ok(false);
             }
             let possible = |picked: Vec<_>| {
                 let mut child = task.child(0);
                 child.bindings.insert(var, Binding::Objects(picked));
-                performable(txn, &child, body)
+                performable(txn, &child, body, by)
             };
             // An action on one object reads that object, never several.
             if maximum.as_fixed() != Some(&Quantity::from(1)) {
@@ -152,9 +199,11 @@ fn choice(
         // can happen with one of them.
         ChoiceDomain::Value {
             kind: ValueDomain::CounterKind,
-        } => performable(txn, &task.child(0), body),
+        } => Ok(!task.movable_kinds(txn)?.is_empty()),
         ChoiceDomain::Value { .. } | ChoiceDomain::Words { .. } => Ok(true),
-        ChoiceDomain::Instructions { .. } => Ok(!txn.possible_options(task, domain)?.is_empty()),
+        ChoiceDomain::Instructions { .. } => {
+            Ok(!txn.possible_options(task, domain, by)?.is_empty())
+        }
         ChoiceDomain::Division { .. } => txn.division_possible(task, node),
         ChoiceDomain::Pile { set, .. } | ChoiceDomain::PerType { set, .. } => {
             Ok(!txn.control_objects(task, set)?.is_empty())
@@ -162,16 +211,30 @@ fn choice(
     }
 }
 
-fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String> {
+/// Whether counters come off one object, which then needs all of them.
+fn takes_from_one(txn: &RulesTxn, task: &Task, from: &SetExpr) -> Result<bool, String> {
+    Ok(match from {
+        SetExpr::One { .. } => true,
+        SetExpr::Pool { .. } => txn.control_objects(task, from)?.len() == 1,
+        _ => false,
+    })
+}
+
+fn performable(
+    txn: &RulesTxn,
+    task: &Task,
+    node: &Node,
+    by: Option<PlayerId>,
+) -> Result<bool, String> {
     Ok(match node {
-        Node::Keep { node, .. } => performable(txn, task, node)?,
+        Node::Keep { node, .. } => performable(txn, task, node, by)?,
         Node::Do(verb) => act(txn, task, node, verb)?,
-        Node::Seq(steps) => sequence(txn, task, steps)?,
+        Node::Seq(steps) => sequence(txn, task, steps, by)?,
         Node::BindObjects { var, set, body } => {
             let mut child = task.child(0);
             let bound = txn.control_objects(task, set)?;
             child.bindings.insert(*var, Binding::Objects(bound));
-            performable(txn, &child, body)?
+            performable(txn, &child, body, by)?
         }
         // CR 402.3: a condition may be on a card its player looked at. Either
         // answer would tell the others what it is.
@@ -180,7 +243,7 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
         | Node::Attempt {
             actor: chooser,
             node,
-        } => lives(txn, task, chooser)? && performable(txn, &task.child(0), node)?,
+        } => lives(txn, task, chooser)? && performable(txn, &task.child(0), node, by)?,
         Node::ForEach { over, .. } => match over {
             Domain::Players { players, .. } => lives(txn, task, players)?,
             Domain::Objects { set } => {
@@ -189,7 +252,7 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
         },
         Node::Choose {
             var, domain, body, ..
-        } => choice(txn, task, (node, *var, domain, body))?,
+        } => choice(txn, task, (node, *var, domain, body), by)?,
         Node::Inspect {
             viewer,
             source,
@@ -205,7 +268,7 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
             // CR 701.20a: cards already looked at can be revealed when what is
             // done with them can be done.
             (InspectSource::Objects { .. }, InspectVisibility::Public) => {
-                performable(txn, &task.child(0), body)?
+                performable(txn, &task.child(0), body, by)?
             }
             (
                 InspectSource::Objects { .. },
@@ -217,7 +280,7 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
         // Its payer is asked for the price itself.
         Node::Pay(pay) => lives(txn, task, &pay.who)?,
         // CR 608.2c: the first pass is what is offered.
-        Node::Repeat { body, .. } => performable(txn, &task.child(0), body)?,
+        Node::Repeat { body, .. } => performable(txn, &task.child(0), body, by)?,
         // CR 608.2b: someone or something must be there to do it. What is done
         // is the action's own, and mostly possible whatever comes of it.
         Node::Perform { .. } => {
@@ -236,26 +299,23 @@ fn act(txn: &RulesTxn, task: &Task, node: &Node, verb: &Verb) -> Result<bool, St
         Verb::RetargetStackObject { what, .. } => {
             txn.copy_operand_present(txn.kernel_root()?, *what)?
         }
-        // CR 122.1: a counted removal needs that many counters on one object.
+        // CR 122.1: a fixed removal from one object needs that many counters.
         Verb::RemoveCounters {
             from,
             counter,
             amount,
         } => {
-            let removed = counter_placement::counter_removal(
-                txn,
-                task,
-                from,
-                counter.as_ref(),
-                amount.as_ref(),
-            )?;
-            match (removed, amount) {
+            let removed =
+                counter_placement::counter_removal(txn, task, from, counter, amount.as_ref())?;
+            match (removed, amount.as_ref().and_then(Amount::as_fixed)) {
                 (
                     Some(EventGroup::Occurrence {
                         proposed: ProposedEvent::RemoveCounters { counters, .. },
                     }),
                     Some(amount),
-                ) => counters.iter().all(|taken| taken.amount == *amount),
+                ) if takes_from_one(txn, task, from)? => {
+                    counters.iter().all(|taken| taken.amount == *amount)
+                }
                 (removed, _) => removed.is_some(),
             }
         }
@@ -265,8 +325,17 @@ fn act(txn: &RulesTxn, task: &Task, node: &Node, verb: &Verb) -> Result<bool, St
             .combat_rule_kinds(txn.kernel_root()?, Some(task), affects, rules)?
             .is_empty(),
         Verb::Attach { .. } => attach::possible(txn, task, node)?,
+        // CR 709.5f-g: a half that is locked, or one that isn't.
+        Verb::Mark {
+            change: MarkChange::Unlock(_) | MarkChange::Lock(_),
+            ..
+        } => !marks::proposed(txn, task, verb)?.0.is_empty(),
         // CR 701.15a: goading needs a creature still there.
-        Verb::DesignateObjects { on, .. } => !txn.control_objects(task, on)?.is_empty(),
+        Verb::Mark {
+            on: MarkHolder::Objects(on),
+            ..
+        }
+        | Verb::MarkExiled { on, .. } => !txn.control_objects(task, on)?.is_empty(),
         Verb::TransferCounters { .. } => task.transfer_possible(txn, verb)?,
         Verb::RemovePlayerCounters {
             player,
@@ -285,7 +354,10 @@ fn act(txn: &RulesTxn, task: &Task, node: &Node, verb: &Verb) -> Result<bool, St
         }
         Verb::GiveCounters { player, .. }
         | Verb::AddMana { player, .. }
-        | Verb::SetDesignation { holder: player, .. }
+        | Verb::Mark {
+            on: MarkHolder::Player(player),
+            ..
+        }
         | Verb::GameResult { player, .. }
         | Verb::CreateEmblem { player, .. }
         | Verb::AddTurns { player, .. }
@@ -295,7 +367,6 @@ fn act(txn: &RulesTxn, task: &Task, node: &Node, verb: &Verb) -> Result<bool, St
         | Verb::AddPhases { .. }
         | Verb::EndTurn {}
         | Verb::SetDayNight { .. }
-        | Verb::SetClassLevel { .. }
         | Verb::InstallReplacement { .. }
         | Verb::InstallRule { .. } => true,
         Verb::Draw { .. }

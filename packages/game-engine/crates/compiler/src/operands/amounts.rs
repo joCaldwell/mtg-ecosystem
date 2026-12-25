@@ -340,6 +340,34 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
         A::PlayerCount(count) => Amount::CountPlayers {
             players: players::player(&count.of, at)?,
         },
+        // CR 709.5j: a Room has a door for each half.
+        A::UnlockedDoorCount(doors) => {
+            let unlocked = |half, mut rooms: Amount| {
+                let Amount::Count {
+                    set: SetExpr::Matching { filter, .. },
+                } = &mut rooms
+                else {
+                    return Err(operand("amount", "unlocked_door_count"));
+                };
+                filter.0.push(Atom::Marked {
+                    name: kir::MarkName::Unlocked,
+                    is: Some(kir::MarkIs::Half(half)),
+                });
+                Ok(rooms)
+            };
+            let rooms = at.count(&doors.among)?;
+            Amount::Sum {
+                terms: vec![
+                    unlocked(kir::SplitHalf::Left, rooms.clone())?,
+                    unlocked(kir::SplitHalf::Right, rooms)?,
+                ],
+            }
+        }
+        // CR 702.179f.
+        A::Speed(speed) => Amount::PlayerMark {
+            player: players::player(&speed.who, at)?,
+            name: kir::MarkName::Speed,
+        },
         // CR 103.4.
         A::StartingLifeTotal(total) => Amount::StartingLife {
             player: players::player(&total.of, at)?,

@@ -20,7 +20,6 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
     rules.turn.number = board.turn;
     rules.turn.round = board.round;
     rules.turn.lands_played = board.lands_played;
-    rules.monarch = board.monarch;
     rules.day_night = board.day_night;
     load_tokens(txn, loaded)?;
     // An attachment names its host by the face that host entered with.
@@ -29,7 +28,7 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
         for part in permanent.parts() {
             load_face(txn, loaded, part)?;
         }
-        if permanent.prepared {
+        if permanent.marks.has(MarkName::Prepared) {
             // CR 723.3c: merged values have no prepare spell.
             for part in permanent.parts() {
                 let id = battlefield_object(txn, loaded.card(part.handle)?)?.id;
@@ -90,9 +89,7 @@ fn load_player(
     player.temptations = facts.ring_temptations.clone();
     player.steps = StepCounts::with_upkeeps(PAST_UPKEEPS);
     player.mana = facts.mana.clone().into();
-    if facts.citys_blessing {
-        rules.citys_blessing.insert(seat);
-    }
+    player.marks = facts.marks.iter().copied().collect();
     for commander in &facts.commanders {
         let history = rules
             .commanders
@@ -294,20 +291,8 @@ fn load_permanent(
         object.keep(link, false, turn, object.controller, picked);
     }
     object.marked_damage = facts.damage.clone();
-    let mut goaders = facts.goaded_by.clone();
-    goaders.sort_unstable();
-    let mut unlocked: Vec<_> = facts.unlocked.iter().map(|&half| half.into()).collect();
-    unlocked.sort_unstable();
-    object.designations = ObjectDesignations {
-        // CR 716.2d: level one is the absence of a level.
-        class_level: facts.class_level.filter(|level| *level > 1),
-        monstrous: facts.monstrous == Some(true),
-        prepared: facts.prepared,
-        ring_bearer: facts.ring_bearer,
-        goaders,
-        exerted: vec![],
-        unlocked,
-    };
+    object.marks = facts.marks.iter().copied().collect();
+    object.suspected_at = object.marks.has(MarkName::Suspected).then_some(time);
     // The board gives the loyalty it has, not the printed one.
     object.loyalty_counters = Quantity::zero();
     load_counters(txn, card, &facts.counters)

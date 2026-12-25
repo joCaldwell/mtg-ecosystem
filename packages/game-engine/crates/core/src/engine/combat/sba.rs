@@ -372,6 +372,7 @@ fn state_based_sweep(
     for (o, current) in &attachment_candidates {
         txn.attachment_sba_for(o, current, &mut occurrences)?;
     }
+    crate::engine::attachments::older_roles(txn, &attachment_candidates, &mut occurrences)?;
     occurrences.extend(
         annihilation_candidates
             .into_iter()
@@ -400,6 +401,7 @@ fn state_based_sweep(
                 .filter_map(|o| txn.cessation(o)),
         );
     }
+    occurrences.extend(crate::engine::marks::starting_engines(txn)?);
     let may_restrict_loss =
         summary.unresolved || summary.player_restrictions || !txn.state.rules.effects.is_empty();
     let mut spent_draws = vec![];

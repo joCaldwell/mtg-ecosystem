@@ -1,6 +1,6 @@
 //! CR 105.2, 202.2d, 608.2h: spell-color counts (including hybrid and countered last-known) and battlefield-color counts.
 use mtg_core::testkit::*;
-use mtg_witness::{check, exec, record, setup};
+use mtg_witness::{check, exec, record, run, setup};
 
 const RAMOS: &str = record!("3ed41d2d-211b-4013-8562-8c64d54cc43a");
 const HEROES: &str = record!("9f2f12cc-0adb-482d-bbce-05e4ce8850c4");
@@ -56,4 +56,17 @@ fn ramos_and_soul_of_ravnica_count_colors_on_stack_last_known_and_battlefield() 
     assert_recoverable_pending(&g);
     g = restore_snapshot(&g, &g.snapshot().unwrap());
     exec(&mut g, "settle; chk hand 0=6; chk hand 1=0");
+}
+
+#[test]
+fn a_group_shares_the_colors_among_it() {
+    run(
+        &[
+            record!("b0f19cba-1339-4518-8320-d7b1dcaf2eb0"),
+            record!("338f0ab6-f744-4e5a-a358-05e71b93758d"),
+        ],
+        "any; 0B General Tazri; 0B Woodland Changeling; 0B Plains; 0B Island; 0B Swamp; 0B Mountain; 0B Forest; libs Island*8",
+        "act 0; pay 2..=6; settle",
+        "pt 0=5/6; pt 1=4/4",
+    );
 }

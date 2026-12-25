@@ -16,7 +16,7 @@ pub(super) use copies::{
     creator_program_holds, departed_original, matches_origin_recipe, token_copy_definition,
     token_copy_exceptions,
 };
-pub(super) use validate::{counter_kinds_admitted, counter_stacks_valid, validate_row_counters};
+pub(super) use validate::{counter_kinds_valid, counter_stacks_valid, validate_row_counters};
 
 // Generic live-object cap. Physical token identities are never reused,
 // including after a token ceases; history is retained independently.
@@ -487,7 +487,7 @@ fn insert_token_definition(
     Arc::make_mut(&mut txn.rules_mut().tokens).insert(card, identity);
 }
 
-/// How a permanent became live on the battlefield, for the designations it
+/// How a permanent became live on the battlefield, for the marks it
 /// settles with once inserted.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Entry {
@@ -500,7 +500,7 @@ pub(super) enum Entry {
     PhasedIn,
 }
 
-/// The designations a live permanent settles with as it enters or phases
+/// The marks a live permanent settles with as it enters or phases
 /// in. CR 709.5d: a Room entering from its half's spell has that door
 /// unlocked. CR 723.3a, 723.3c: a permanent that entered or phased in
 /// prepared gets its fresh exile copy. An entrant without a prepare spell
@@ -513,19 +513,12 @@ pub(super) fn settle_entry(txn: &mut RulesTxn, id: ObjectId, entry: Entry) -> Re
     if entered {
         day_night::settle_entry(txn, id)?;
     }
-    if !txn.current(id)?.designations.prepared {
+    if !txn.current(id)?.marks.has(MarkName::Prepared) {
         return Ok(());
     }
     match prepare_spell(txn, id)? {
         Some(spell) => create_prepare_copy(txn, id, spell)?,
-        None if entered => {
-            txn.rules_mut()
-                .objects
-                .get_mut(&id.card)
-                .ok_or("missing prepared entrant")?
-                .designations
-                .prepared = false;
-        }
+        None if entered => marks::take(txn, AttachmentHost::Object(id), MarkName::Prepared),
         None => {}
     }
     Ok(())
@@ -584,7 +577,7 @@ fn cessation(txn: &RulesTxn, object: &Object) -> Option<ProposedEvent> {
         && let Some(source) = identity.prepare_source()
         && txn
             .current(source)
-            .is_ok_and(|o| o.present_on_battlefield() && o.designations.prepared)
+            .is_ok_and(|o| o.present_on_battlefield() && o.marks.has(MarkName::Prepared))
     {
         return None;
     }

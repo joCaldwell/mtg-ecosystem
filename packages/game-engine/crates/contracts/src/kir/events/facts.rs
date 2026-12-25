@@ -179,7 +179,7 @@ impl<'a> PatternFacts<'a> {
     }
 
     /// CR 603.2c: "one or more" of these events, by `by`.
-    fn grouped(self, by: EventGroupBy, damage: bool) -> Self {
+    fn grouped(self, by: EventGroupBy, uncounted: bool) -> Self {
         let dealer = |fact: ObjectFact<'a>| {
             (by == EventGroupBy::Source && fact.role == EventObjectRole::DealtDamage)
                 .then_some(ObjectFact { pred: None, ..fact })
@@ -198,7 +198,7 @@ impl<'a> PatternFacts<'a> {
             // CR 603.2c: "that many" cards or permanents; a source's total,
             // or all the damage dealt to one player.
             amount: match by {
-                EventGroupBy::Event => !damage,
+                EventGroupBy::Event => !uncounted,
                 EventGroupBy::Source => true,
                 EventGroupBy::Recipient => true,
             },
@@ -224,18 +224,22 @@ impl EventPattern {
         type Facts<'a> = PatternFacts<'a>;
         let controller = Players::of(&[Who::ControllerOfEventObject]);
         match self {
-            Self::CounterThreshold { object, .. } => {
-                Facts::of("counter_threshold", Role::Subject, object)
-            }
-            Self::CountersPlaced {
+            Self::CountersChanged {
                 object,
                 counter,
-                placer,
+                by,
+                occurs,
                 ..
             } => Facts {
-                player: placer.as_ref(),
-                amount: counter.is_some(),
-                ..Facts::of("counters_placed", Role::Subject, object)
+                player: by.as_ref(),
+                amount: counter.named().is_some()
+                    && !matches!(occurs, CounterOccurrence::Reaching(_)),
+                groups: if *occurs == CounterOccurrence::Together {
+                    BY_EVENT
+                } else {
+                    NOT_GROUPED
+                },
+                ..Facts::of("counters_changed", Role::Subject, object)
             },
             Self::Enters { object, from, .. } => Facts {
                 successor: true,
@@ -283,6 +287,12 @@ impl EventPattern {
                 };
                 Facts::of("becomes_status", role, object)
             }
+            Self::MarkGained { subject, .. } => match subject {
+                ActionSubject::Player(player) => {
+                    Facts::by("mark_gained", Who::ActingPlayer, player)
+                }
+                ActionSubject::Object(object) => Facts::of("mark_gained", Role::Subject, object),
+            },
             Self::Attacks { attacker, .. } => Facts {
                 players: controller
                     .with(Who::AttackingPlayer, true)
@@ -567,9 +577,14 @@ impl EventPattern {
                 }
             }
             Self::Grouped { pattern, by } => {
-                let damage =
-                    (pattern.alternatives()).any(|leaf| matches!(leaf, Self::DealsDamage { .. }));
-                pattern.facts().grouped(*by, damage)
+                // Its members are no count of damage or of counters.
+                let uncounted = (pattern.alternatives()).any(|leaf| {
+                    matches!(
+                        leaf,
+                        Self::DealsDamage { .. } | Self::CountersChanged { .. }
+                    )
+                });
+                pattern.facts().grouped(*by, uncounted)
             }
             Self::AnyOf { first, second } => {
                 let groups = if self

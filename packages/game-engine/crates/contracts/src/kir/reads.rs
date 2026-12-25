@@ -45,7 +45,7 @@ impl Cond {
             Self::Among { player, players } => {
                 in_players(player, test) || in_players(players, test)
             }
-            Self::Designated { players, .. } => in_players(players, test),
+            Self::Marked { players, .. } => in_players(players, test),
             Self::Past { .. }
             | Self::DeclaredAttackers { .. }
             | Self::CurrentPhase { .. }
@@ -156,8 +156,7 @@ fn in_pred(filter: &Pred, test: Test<'_>) -> bool {
                 | Atom::Named { .. }
                 | Atom::Color { .. }
                 | Atom::Chosen { .. }
-                | Atom::ClassLevel { .. }
-                | Atom::Designated { .. }
+                | Atom::Marked { .. }
                 | Atom::Tapped
                 | Atom::Untapped
                 | Atom::FaceUp

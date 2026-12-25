@@ -688,8 +688,25 @@ fn bound_ref(
     }
     // CR 608.2h: each of those this instruction acts on.
     match crate::references::acted_group(&bound.id) {
-        true => Ok(Ref::Recipient),
-        false => Err(operand("ref", "member_out_of_scope")),
+        Some(_) => Ok(Ref::Recipient),
+        None => Err(operand("ref", "member_out_of_scope")),
+    }
+}
+
+/// CR 608.2h: the group its instruction acts on, where `what` names all of it
+/// at once ("those creatures") and not each member.
+pub(super) fn acted_together(cx: &StepCx<'_>, what: &ast::ObjectRef) -> Option<ast::ObjectFilter> {
+    if super::named::plural(what) != Some(true) {
+        return None;
+    }
+    let RefEntry::Ref(entry) = references::object(what)?.entry else {
+        return None;
+    };
+    match &*entry.r#ref {
+        ResolvedRef::BoundVar(bound) if cx.vars.named(&bound.id).is_none() => {
+            references::acted_group(&bound.id)
+        }
+        _ => None,
     }
 }
 

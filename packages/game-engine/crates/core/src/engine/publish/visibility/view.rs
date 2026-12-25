@@ -135,8 +135,7 @@ fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
     let sources = index.map(|index| index.static_sources.as_slice());
     let unspent = emptying::Unspent::of(txn, player, false)?;
     Ok(VisiblePlayer {
-        monarch: txn.state.rules.monarch == Some(player),
-        citys_blessing: txn.state.rules.citys_blessing.contains(&player),
+        marks: p.marks.clone(),
         temptations: p.temptations.clone(),
         counters: p.counters.clone(),
         exile: vec![],
@@ -426,7 +425,7 @@ fn row_has_no_foreign_handles(row: &VisibleObject<HandleId<b'o'>, HandleId<b'e'>
         owner: _,
         controller: _,
         zone: _,
-        designations: _,
+        marks: _,
         tapped: _,
     } = row;
     exiled_by.is_none()

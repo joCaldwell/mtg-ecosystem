@@ -160,13 +160,11 @@ impl Strategy<'_> {
             return !self.harmful_attachment(d);
         }
         p.instructions.iter().any(|i| match i.verb() {
-            // CR 122.1a: a -1/-1 counter shrinks its recipient.
+            // CR 122.1a: a -1/-1 or -0/-1 counter shrinks its recipient.
             kernel!(PutCounters { parts }) => parts.iter().any(|part| {
                 group_slot(&part.on) == Some(slot)
-                    && !matches!(
-                        part.counter,
-                        kir::CounterKind::MinusOneMinusOne | kir::CounterKind::Stun
-                    )
+                    && part.counter != kir::CounterKind::Stun
+                    && (part.counter.adds()).is_none_or(|(p, t)| p >= 0 && t >= 0)
             }),
             kernel!(InstallReplacement {
                 replacement: kir::Replacement {

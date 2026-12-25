@@ -101,7 +101,8 @@ fn event_gates_match_once_contrast_intervening_if_and_monarch_changes() {
     assert_eq!(intervening(&g, captain), [(true, true)]);
     exec(&mut g, "use 7 pay=8,9,10,11 prio");
     drive(&mut g, &[], |g| {
-        g.state.rules.monarch == Some(PlayerId(1)) && matches!(g.state.rules.frame, Frame::Priority)
+        mtg_witness::player_with(g, MarkName::Monarch) == Some(PlayerId(1))
+            && matches!(g.state.rules.frame, Frame::Priority)
     });
     assert!(triggered(&g));
     assert_recoverable_pending(&g);
@@ -119,9 +120,10 @@ fn event_gates_match_once_contrast_intervening_if_and_monarch_changes() {
         else {
             unreachable!("Heroes in a Half Shell prints an event trigger")
         };
-        *match_if = Some(mtg_contracts::kir::Cond::Designated {
+        *match_if = Some(mtg_contracts::kir::Cond::Marked {
             players: mtg_contracts::kir::PlayerExpr::you(mtg_contracts::kir::Context::Triggered),
-            designation: mtg_contracts::kir::PlayerDesignation::Monarch,
+            name: MarkName::Monarch,
+            is: None,
         });
         heroes.capabilities = heroes.requirements();
         let mut defs = vec![heroes];

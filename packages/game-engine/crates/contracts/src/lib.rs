@@ -29,6 +29,7 @@ pub mod kir;
 mod mana_production;
 pub mod mana_spend;
 mod mana_units;
+pub mod marks;
 mod play_window;
 pub mod predefined_tokens;
 mod quantity;
@@ -100,7 +101,7 @@ pub use mana_units::{
 pub use play_window::{CastRestriction, PlayWindow, WindowStep};
 pub use predefined_tokens::{PredefinedToken, PrintedAbilities, TokenRecipe};
 pub use quantity::Quantity;
-pub use remembered::{RememberedFact, spent_mana_read};
+pub use remembered::{RememberedFact, names_spent_mana_of_casts, spent_mana_read};
 pub(crate) use spell::modal_programs;
 pub use spell::{
     ConditionalModeCount, ModalCountCondition, ModalSpell, ModeChooser, ModeCost, SpellProgram,

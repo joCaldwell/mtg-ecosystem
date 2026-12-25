@@ -4,13 +4,13 @@ use std::collections::BTreeSet;
 
 use mtg_contracts::kir::{
     Atom, ChoiceBy, ChoiceDomain, Node, Past, PlayerExpr, Pred, SetExpr, ShownCards, StepDecision,
-    ZoneExpr,
 };
 
 use super::super::{
     AskKind, Asked, Binding, CoinFlip, Frame, Picked, Shown, Stage, Task, attach, choosing,
     evaluated, finding, queries,
 };
+use super::performable::whole_hand;
 use super::step_kernel_task;
 use crate::engine::{ObjectId, PlayerId, Quantity, RulesTxn, Zone, publish};
 
@@ -139,18 +139,9 @@ pub(in crate::engine::kir::control) fn hidden_pick(
     candidates: usize,
     minimum: usize,
 ) -> Result<Option<bool>, String> {
-    let held = match from {
-        SetExpr::Matching {
-            zone: zone @ ZoneExpr::Hand { .. },
-            ..
-        } => {
-            let hand = SetExpr::Matching {
-                zone: zone.clone(),
-                filter: Pred::default(),
-            };
-            txn.control_objects(task, &hand)?
-        }
-        from if task.searched(from).is_some() => {
+    let held = match (whole_hand(from), from) {
+        (Some((_, hand)), _) => txn.control_objects(task, &hand)?,
+        (_, from) if task.searched(from).is_some() => {
             let shown = from.shown_cards().ok_or("missing searched cards")?;
             // CR 101.4: one of several searchers finds only among their own.
             let own = Pred(
@@ -522,7 +513,7 @@ fn bind_pick(
     if free && selected.is_empty() {
         return txn.return_kernel(task.resume);
     }
-    // CR 701.54d: save the selection even when the designation already holds.
+    // CR 701.54d: save the selection even when it is the bearer already.
     if choosing_for_action(txn, &task)?
         && let Frame::Kernel { task: parent } = txn.saved_frame_mut(task.resume)?
         && let Stage::FinishPlayerAction { chosen, .. } = &mut parent.stage

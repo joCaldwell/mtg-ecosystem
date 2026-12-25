@@ -41,6 +41,7 @@ use super::*;
 use mtg_contracts::kir::{Change, Layer};
 
 pub(in crate::engine) use crate::query::GrantedRef;
+pub(super) use abilities::suspected_cant_block;
 pub use grants::granted_triggered;
 pub(super) use grants::order_grant_offers;
 pub(in crate::engine) use grants::{
@@ -123,6 +124,8 @@ pub(in crate::engine) enum AbilityRow<'a> {
     RemoveAll,
     /// A quoted or borrowed ability and its grant (CR 113.10a, 607.2a).
     GrantAbility(GrantKey, GrantedRef<'a>),
+    /// CR 701.60c: "This creature can't block".
+    CantBlock,
 }
 
 impl RulesTxn {

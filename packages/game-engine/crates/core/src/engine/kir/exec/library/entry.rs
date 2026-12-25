@@ -570,7 +570,11 @@ fn entry_question_decision(
             txn.optional_effect_decision(player, shown.then_some(entrant))
         }
         EntryQuestion::Give { objects, cost, .. } if cost.picked_count() => {
-            txn.pick_up_to(player, Reason::Sacrifice, objects)
+            let reason = match cost.act {
+                Act::Reveal => Reason::ResolveCardChoice,
+                _ => Reason::Sacrifice,
+            };
+            txn.pick_up_to(player, reason, objects)
         }
         EntryQuestion::Give { objects, cost, .. } => {
             let count = cost.count().unwrap_or_default() as usize;

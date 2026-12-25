@@ -143,7 +143,9 @@ impl<'a> Binder<'a> {
             Amount::Share { var } => control::bound_share(
                 self.task.ok_or("a share outside its division")?,
                 *var,
-                self.recipient().ok_or("a share outside its recipient")?,
+                &Candidate::Object {
+                    object: self.recipient().ok_or("a share outside its recipient")?,
+                },
             )?,
             Amount::StatOf { object, stat } => return self.stat(txn, object, *stat),
             Amount::CountersOn { object, counter } => {
@@ -165,6 +167,10 @@ impl<'a> Binder<'a> {
                     vec![present!(self.one(txn, player)?)]
                 };
                 txn.player_counter_sum(&players, *counter)
+            }
+            Amount::PlayerMark { player, name } => {
+                let player = present!(self.one(txn, player)?);
+                i64::from(txn.player(player).marks.number(*name)).into()
             }
             Amount::Party { player } => return self.party(txn, player),
             Amount::StartingLife { player } => txn
@@ -490,6 +496,32 @@ impl<'a> Binder<'a> {
         Ok(match self.measured(txn, object)? {
             Some(facts) => Resolved::Present(facts.counter_balance(counter)),
             None => Resolved::Absent(missing(object)),
+        })
+    }
+
+    /// CR 122.8, 608.2h: every kind of counter on `object`, as it is or as it
+    /// last was, with its number.
+    pub(in crate::engine) fn counters_of_each(
+        &self,
+        txn: &RulesTxn,
+        object: &Ref,
+    ) -> Result<Vec<(CounterKind, Quantity)>, String> {
+        let each = |kinds: Vec<CounterKind>, count: &dyn Fn(&CounterKind) -> Quantity| {
+            let all = kinds.into_iter().map(|kind| (count(&kind), kind));
+            (all.filter(|(n, _)| n.is_positive())
+                .map(|(n, kind)| (kind, n)))
+            .collect()
+        };
+        if let Some(row) = self.live(txn, object)? {
+            return Ok(each(row.counter_kinds().collect(), &|kind| {
+                row.counter_count(kind)
+            }));
+        }
+        Ok(match self.measured(txn, object)? {
+            Some(facts) => each(facts.counter_kinds(), &|kind| {
+                facts.counter_balance(Some(kind))
+            }),
+            None => vec![],
         })
     }
 

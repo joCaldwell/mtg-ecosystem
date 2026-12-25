@@ -106,7 +106,7 @@ const sameToken = (a: Token, b: OutToken) => a.name === printedName(b) && a.lege
 
 export function keepBoard({ session, started, kept: { board, seats: left, dropped }, seats, cards: read, printings, decks, game, newId }: KeptGame): { action: BoardAction; rows: LostRow[]; moment: { turn: string; phase: string } } {
   const f = session.frame;
-  const { seats: players, round: turn, active, battlefield, day_night, lands_played, monarch, step, turn: _taken, unexplained: _told, ...restOfBoard } = board;
+  const { seats: players, round: turn, active, battlefield, day_night, lands_played, step, turn: _taken, unexplained: _told, ...restOfBoard } = board;
   nothingLeft(restOfBoard);
   const rows: LostRow[] = [], made = new Map<string, TableCard>(), cards: Record<string, TableCard> = { ...read, ...session.cards };
 
@@ -150,6 +150,11 @@ export function keepBoard({ session, started, kept: { board, seats: left, droppe
     subjects.set(card.handle, hidden ? { title: `A ${where}`, hidden } : { title: cards[card.oracle_id]?.name ?? "A card" });
   }
   const told = new Map<LostRow, Set<string>>();
+  /** Whether something has a mark; one the playtest has no place for is lost. */
+  function marked(marks: Permanent["marks"], at: At, known: readonly Permanent["marks"][number]["name"][]) {
+    if (marks.some((mark) => !known.includes(mark.name))) lose(at, "The playtest won't remember everything it became.");
+    return (name: string) => marks.some((mark) => mark.name === name);
+  }
   function lose(at: At, reason: string, source: string | null = null) {
     const subject = typeof at === "object" && "card" in at ? subjects.get(at.card) ?? { title: "A card" } : null;
     const text = subject?.title ?? (typeof at === "object" && "player" in at ? seatNames(seatOf(at.player)) : "The table");
@@ -253,8 +258,8 @@ export function keepBoard({ session, started, kept: { board, seats: left, droppe
   const onField = new Set([...oldest, ...inPlay.map((p) => idOf(p.handle))]);
   const bearers = new Map<number, string>();
   for (const [n, p] of inPlay.entries()) {
-    const { handle, kind, owner: outOwner, controller: outController, entered_this_turn: _entered, ready: _ready, tapped, damage, counters, attached_to, class_level, prepared, monstrous,
-      goaded_by, unlocked, back_face, face_down: _down, phased_out, ring_bearer, remembered, nothing_chosen, no_effect_running: _quiet, exiled_with, merged, unexplained: _none, ...rest } = p;
+    const { handle, kind, owner: outOwner, controller: outController, entered_this_turn: _entered, ready: _ready, tapped, damage, counters, attached_to, marks, unknown_marks: _unknown,
+      back_face, face_down: _down, phased_out, remembered, nothing_chosen, no_effect_running: _quiet, exiled_with, merged, unexplained: _none, ...rest } = p;
     nothingLeft(rest);
     const at = { card: handle }, id = idOf(handle), owner = seatOf(outOwner), controller = seatOf(outController), was = f.objects[id];
     const card = cardOf(p), down = faceDown(p), face = faceNow(handle, back_face), hurt = amount(damage, at);
@@ -265,9 +270,11 @@ export function keepBoard({ session, started, kept: { board, seats: left, droppe
     });
     const answer = nothing_chosen ? "nothing" as const : remembered?.some((one) => one.chosen === "player" || one.chosen === "hidden") ? lose(at, DROPPED.remembered_choice)
       : remembered?.length ? remembered as Chosen[] : undefined;
+    const has = marked(marks, at, ["monstrous", "prepared", "ring_bearer", "goaded", "level", "unlocked"]);
     const isRoom = (one: typeof card) => { const played = playedCard(cards, one) as TableCard | undefined; return !!played && hasType(played, "Room"); };
-    const locked = [{ card, down }, ...under].some((part) => !part.down.face_down && isRoom(part.card)) ? (["left", "right"] as const).filter((half) => !unlocked.includes(half)) : [];
-    const goaded = [...new Set(goaded_by.map(seatOf))].sort((a, b) => a - b);
+    const locked = [{ card, down }, ...under].some((part) => !part.down.face_down && isRoom(part.card)) ? (["left", "right"] as const).filter((half) => !marks.some((mark) => mark.name === "unlocked" && mark.half === half)) : [];
+    const goaded = [...new Set(marks.flatMap((mark) => (mark.name === "goaded" ? [seatOf(mark.by!)] : [])))].sort((a, b) => a - b);
+    const level = marks.find((mark) => mark.name === "level")?.number;
     const chain = was?.control.filter((seat) => !gone.has(seat)) ?? [];
     const covered = under.map(({ part, card, down }) => put(part.handle, seatOf(part.owner), card, { face: faceNow(part.handle, part.back_face), ...down }));
     const host = attached_to && "permanent" in attached_to ? idOf(attached_to.permanent) : null;
@@ -276,13 +283,13 @@ export function keepBoard({ session, started, kept: { board, seats: left, droppe
       tapped, face, ...down, ...(down.face_down ? { row: "creatures" as const } : {}), counters: countersOf(counters, at),
       attached_to: host && onField.has(host) ? host : null, ...(attached_to && "player" in attached_to ? { attached_player: seatOf(attached_to.player) } : {}),
       timestamp: oldest.length + n + 1, ...since(id, controller, p), ...(covered.length ? { covered } : {}),
-      ...(hurt ? { damage: hurt } : {}), ...(class_level === 2 || class_level === 3 ? { class_level } : {}), ...(locked.length ? { locked } : {}),
-      ...(prepared ? { prepared } : {}), ...(monstrous ? { monstrous } : {}), ...(phased_out ? { phased_out } : {}), ...(goaded.length ? { goaded } : {}),
+      ...(hurt ? { damage: hurt } : {}), ...(level === 2 || level === 3 ? { class_level: level } : {}), ...(locked.length ? { locked } : {}),
+      ...(has("prepared") ? { prepared: true } : {}), ...(has("monstrous") ? { monstrous: true } : {}), ...(phased_out ? { phased_out } : {}), ...(goaded.length ? { goaded } : {}),
     });
     if (answer) objects[id]!.remembered = { answer, shown: shownBy({ objects }, id) };
     // One that also exiled a card the board can't link, or may have exiled one left out, is asked about again.
     if (exiled_with && !leftInExile && !unlinked.has(cardIds(kind)[0] ?? "")) objects[id]!.exiled_with = { cards: exiled_with.filter((card) => !added(card)).map(idOf), shown: shownBy({ objects }, id) };
-    if (ring_bearer) bearers.set(controller, id);
+    if (has("ring_bearer")) bearers.set(controller, id);
   }
 
   // ---------- the players ----------
@@ -310,8 +317,9 @@ export function keepBoard({ session, started, kept: { board, seats: left, droppe
   const dealt = new Map<number, number>();
   for (const { handle, owner } of battlefield.flatMap(parts)) if (dealtDeck(handle)) dealt.set(seatOf(owner), dealtDeck(handle));
   function playerOf(at: number, player: Playing): Frame["player"] & { life: number } {
-    const { life, starting_life: _forty, counters, mana, citys_blessing, ring_temptations, commanders: _read, library, hand, graveyard, exile, command, unexplained: _none, ...rest } = player;
+    const { life, starting_life: _forty, counters, mana, marks, ring_temptations, commanders: _read, library, hand, graveyard, exile, command, unexplained: _none, ...rest } = player;
     nothingLeft(rest);
+    const has = marked(marks, { player: at }, ["monarch", "citys_blessing"]);
     const seat = seatOf(at), zones = { library, hand, graveyard, exile, command }, on = { player: at };
     for (const zone of PLAY_ZONES) for (const card of arranged(zone) ? [...zones[zone]].sort((a, b) => place(zone, idOf(a.handle)) - place(zone, idOf(b.handle))) : zones[zone]) {
       if (dealtDeck(card.handle)) dealt.set(seat, dealtDeck(card.handle));
@@ -323,8 +331,8 @@ export function keepBoard({ session, started, kept: { board, seats: left, droppe
     const damage = [...commanders.values()].flatMap((c) => { const n = amount(c.damage[at] ?? "0", on); return n && !added(c.card) ? [[idOf(c.card), n]] : []; });
     const bearer = bearers.get(seat) ?? (was?.ring_bearer && oldest.includes(was.ring_bearer) ? was.ring_bearer : undefined);
     return {
-      life: amount(life, on), counters: some(counters), monarch: monarch === at, initiative: false, top_revealed: false,
-      ...(Object.keys(floating).length ? { mana: floating } : {}), ...(citys_blessing ? { citys_blessing } : {}), ...(temptations ? { temptations } : {}), ...(bearer ? { ring_bearer: bearer } : {}),
+      life: amount(life, on), counters: some(counters), monarch: has("monarch"), initiative: false, top_revealed: false,
+      ...(Object.keys(floating).length ? { mana: floating } : {}), ...(has("citys_blessing") ? { citys_blessing: true } : {}), ...(temptations ? { temptations } : {}), ...(bearer ? { ring_bearer: bearer } : {}),
       commander_damage: { ...Object.fromEntries(Object.entries(was?.commander_damage ?? {}).filter(([id]) => sameTable && !played(id) && tops.some((top) => top.id === id))), ...Object.fromEntries(damage) },
     };
   }

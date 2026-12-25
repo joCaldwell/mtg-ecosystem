@@ -4,5 +4,6 @@ use super::*;
 
 /// A number a static ability reads.
 pub(in crate::rules) fn number(value: &ast::Amount) -> Result<Amount, Failure> {
-    crate::operands::lower_number(&mut Printed::rule(), value)
+    let vars = crate::compose::vars::VarIds::default();
+    crate::operands::lower_number(&mut Printed::rule().naming(&vars), value)
 }

@@ -358,8 +358,9 @@ pub(super) fn terms(
         });
     }
     if ring_bearer.is_some() {
-        is.push(Atom::Designated {
-            designation: kir::ObjectDesignation::RingBearer,
+        is.push(Atom::Marked {
+            name: kir::MarkName::RingBearer,
+            is: None,
         });
     }
     // CR 301.5a, 303.4b: "with an Aura attached to it" is "enchanted".

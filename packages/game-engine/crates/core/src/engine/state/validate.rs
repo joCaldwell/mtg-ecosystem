@@ -113,8 +113,10 @@ pub(in crate::engine) fn validate_object_row(
     {
         return Err("snapshot loyalty invariant".into());
     }
-    if !object.designations.valid(object.zone, num_players) {
-        return Err("invalid object designations".into());
+    if !(object.zone == Zone::Battlefield || object.marks.is_empty())
+        || !(object.marks).valid(false, |p| usize::from(p.0) < num_players)
+    {
+        return Err("invalid marks of a permanent".into());
     }
     let physical = txn.physical_definition(object.id.card)?;
     // CR 709.5: a battlefield Room is its whole card.
@@ -406,23 +408,15 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
     for object in s.rules.objects.values() {
         validate_object_row(txn, object)?;
     }
-    if s.rules
-        .citys_blessing
-        .iter()
-        .any(|p| usize::from(p.0) >= s.rules.players.len())
-    {
-        return Err("snapshot blessing holder is absent".into());
-    }
     if (s.rules.previous_turn_owner).is_some_and(|p| usize::from(p.0) >= s.rules.players.len()) {
         return Err("snapshot previous turn owner is absent".into());
     }
-    if s.rules.monarch.is_some_and(|player| {
-        s.rules
-            .players
-            .get(player.0 as usize)
-            .is_none_or(|row| row.status != PlayerStatus::Live)
-    }) {
-        return Err("snapshot designation holder is absent".into());
+    let monarch = |row: &&Player| row.marks.has(MarkName::Monarch);
+    if !(s.rules.players.iter()).all(|row| row.marks.valid(true, |_| false))
+        || s.rules.players.iter().filter(monarch).count() > 1
+        || (s.rules.players.iter().filter(monarch)).any(|row| row.status != PlayerStatus::Live)
+    {
+        return Err("invalid marks of a player".into());
     }
     // CR 113.7a, 701.27g: an ability's face and transform baseline name
     // a face its source card has; a spell has neither.

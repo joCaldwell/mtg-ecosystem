@@ -21,10 +21,6 @@ pub struct SampledWorldProjection {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) last_turns: BTreeMap<PlayerId, u64>,
     pub(super) timestamp_count: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) monarch: Option<PlayerId>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub(super) citys_blessing: BTreeSet<PlayerId>,
 }
 
 #[cfg(feature = "testkit")]
@@ -441,11 +437,9 @@ pub(super) struct BattlefieldHistory {
     pub(super) reconfigured: bool,
     pub(super) attachment_timestamp: Option<u64>,
     pub(super) battlefield_entry_timestamp: Option<u64>,
-    #[serde(
-        default,
-        skip_serializing_if = "mtg_view::ObjectDesignations::is_empty"
-    )]
-    pub(super) designations: mtg_view::ObjectDesignations,
+    #[serde(default, skip_serializing_if = "Marks::is_empty")]
+    pub(super) marks: Marks,
+    pub(super) suspected_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) completion_costs: Option<Box<CompletionCosts>>,
     pub(super) battlefield_entry_turn: Option<u64>,
@@ -718,6 +712,7 @@ fn project_sampled_world(
                 object.keyword_timestamp,
                 object.battlefield_entry_timestamp,
                 object.attachment_timestamp,
+                object.suspected_at,
             ]
             .into_iter()
             .flatten(),
@@ -734,7 +729,8 @@ fn project_sampled_world(
                 reconfigured: object.reconfigured,
                 attachment_timestamp: object.attachment_timestamp,
                 battlefield_entry_timestamp: object.battlefield_entry_timestamp,
-                designations: object.designations.clone(),
+                marks: object.marks.clone(),
+                suspected_at: object.suspected_at,
                 completion_costs: object.completion_costs.clone(),
                 battlefield_entry_turn: object.battlefield_entry_turn,
                 keyword_timestamp: object.keyword_timestamp,
@@ -761,6 +757,7 @@ fn project_sampled_world(
         object.keyword_timestamp = object.keyword_timestamp.map(rank);
         object.battlefield_entry_timestamp = object.battlefield_entry_timestamp.map(rank);
         object.attachment_timestamp = object.attachment_timestamp.map(rank);
+        object.suspected_at = object.suspected_at.map(rank);
         for stack in &mut object.counters {
             stack.timestamp = rank(stack.timestamp);
         }
@@ -843,7 +840,7 @@ fn project_sampled_world(
             // Sampled worlds restore no live trigger from these receipts, and
             // a condition reading a counter placement, sacrifice or target never
             // earns Search (`HistoryEvent::sampled`).
-            HistoryFact::CountersPlaced { .. }
+            HistoryFact::CountersChanged { .. }
             | HistoryFact::Sacrificed { .. }
             | HistoryFact::Targeted { .. }
             | HistoryFact::TargetUpdate { .. } => continue,
@@ -931,16 +928,5 @@ fn project_sampled_world(
         history,
         last_turns: rules.history.last_turns.clone(),
         timestamp_count: ranks.len() as u64,
-        citys_blessing: view
-            .players
-            .iter()
-            .filter(|p| p.citys_blessing)
-            .map(|p| p.player)
-            .collect(),
-        monarch: view
-            .players
-            .iter()
-            .find(|player| player.monarch)
-            .map(|player| player.player),
     })
 }

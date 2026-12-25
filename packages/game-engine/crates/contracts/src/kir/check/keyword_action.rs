@@ -85,8 +85,8 @@ impl Walk<'_, '_> {
             || !matches!(set, SetExpr::Matching { zone: ZoneExpr::Battlefield, filter } if eligible(filter))
             || *minimum != Amount::fixed(1)
             || *maximum != Amount::fixed(1)
-            || !matches!(&**assign, Node::Do(Verb::DesignateObjects {
-                on:SetExpr::Pool {pool:Ref::BoundVar {id}}, designation:ObjectDesignation::RingBearer
+            || !matches!(&**assign, Node::Do(Verb::Mark {
+                on:MarkHolder::Objects(SetExpr::Pool {pool:Ref::BoundVar {id}}), name:MarkName::RingBearer, ..
             }) if id == var)
         {
             return kind("invalid designation choice");

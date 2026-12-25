@@ -11,14 +11,24 @@ use super::{
     Entry, TokenIdentity, TokenOrigin, TokenTemplate, copies::token_copy_definition, settle_entry,
 };
 use crate::engine::{
-    AttackDefender, BatchCause, CardId, CommittedBatch, CounterAmount, EntryAttack, EventFacts,
-    EventGroup, Object, ObjectId, OccurrenceId, PlayerId, ProposedEvent, Quantity, RuleError,
-    RulesTxn, TokenCreation, TokenCreationSpec, Zone, battlefield_entry, copiable_identity,
-    entry_gift, kir, publish,
+    AttachmentHost, AttackDefender, BatchCause, CardId, CommittedBatch, CounterAmount, EntryAttack,
+    EventFacts, EventGroup, Object, ObjectId, OccurrenceId, PlayerId, ProposedEvent, Quantity,
+    RuleError, RulesTxn, TokenCreation, TokenCreationSpec, Zone, battlefield_entry,
+    copiable_identity, entry_gift, kir, publish,
 };
 
 /// How a token enters attacking, and which of those made together it is.
 type Attacking = (EntryAttack, mtg_view::TokenOf);
+
+/// A token's face, whether it enters tapped, how it attacks, its counters and
+/// what it enters attached to.
+type TokenEntry<'a> = (
+    CardFace,
+    bool,
+    Option<Attacking>,
+    &'a [(CounterKind, Quantity)],
+    Option<ObjectId>,
+);
 
 impl RulesTxn {
     #[inline]
@@ -28,12 +38,7 @@ impl RulesTxn {
         card: CardId,
         controller: PlayerId,
         identity: TokenIdentity,
-        entry: (
-            CardFace,
-            bool,
-            Option<Attacking>,
-            &[(CounterKind, Quantity)],
-        ),
+        entry: TokenEntry<'_>,
         paying: &mut Quantity,
     ) -> Result<Option<(ObjectId, Option<AttackDefender>)>, String> {
         enter_token(self, arg0, card, controller, identity, entry, paying)
@@ -60,7 +65,12 @@ impl RulesTxn {
         source: ObjectId,
         count: u32,
         spec: &TokenCreationSpec,
-        entry: (bool, Option<EntryAttack>, &[CounterAmount]),
+        entry: (
+            bool,
+            Option<EntryAttack>,
+            &[CounterAmount],
+            Option<ObjectId>,
+        ),
         common: Option<&Self>,
     ) -> Result<EventFacts, String> {
         apply_token_creation(self, controller, source, count, spec, entry, common)
@@ -78,14 +88,15 @@ impl RulesTxn {
 
 /// CR 303.4f-g, 119.4, 614.12a, 701.20a: the token's own entry questions,
 /// asked of its controller on the common prior battlefield before it exists,
-/// with the move loop's questions: an Aura's host, then its entry payment or
+/// with the move loop's questions: an Aura's host, unless its creation says
+/// what it is `attached` to (CR 303.4i), then its entry payment or
 /// reveal. `paying` is the life this event's earlier tokens already pay.
 /// `false`: an Aura with no legal host isn't created.
 fn ask_token_entry(
     prior: &RulesTxn,
     draft: &Object,
     identity: &TokenIdentity,
-    modifiers: &mut battlefield_entry::EntryModifiers,
+    (attached, modifiers): (Option<ObjectId>, &mut battlefield_entry::EntryModifiers),
     paying: &mut Quantity,
 ) -> Result<bool, RuleError> {
     let (id, controller) = (draft.id, draft.controller);
@@ -95,14 +106,21 @@ fn ask_token_entry(
     if definition.characteristics.has_subtype("Aura") {
         let preview = battlefield_entry::entry_preview(prior, draft, Some(identity))?;
         if let Some(hosts) = preview.entry_hosts(id, Some(controller))? {
-            if hosts.is_empty() {
+            let named = attached.map(AttachmentHost::Object);
+            if hosts.is_empty() || named.is_some_and(|host| !hosts.contains(&host)) {
                 return Ok(false);
             }
-            let question = kir::EntryQuestion::Attach { aura: id, hosts };
-            let kir::EntryAnswer::Attach { host } =
-                prior.token_entry_answer(id, controller, question)?
-            else {
-                return Err("expected an entry host".into());
+            let host = match named {
+                Some(host) => host,
+                None => {
+                    let question = kir::EntryQuestion::Attach { aura: id, hosts };
+                    let kir::EntryAnswer::Attach { host } =
+                        prior.token_entry_answer(id, controller, question)?
+                    else {
+                        return Err("expected an entry host".into());
+                    };
+                    host
+                }
             };
             modifiers.attached_to = Some(host);
         }
@@ -168,12 +186,7 @@ fn enter_token(
     card: CardId,
     controller: PlayerId,
     identity: TokenIdentity,
-    (face, tapped, attacking, counters): (
-        CardFace,
-        bool,
-        Option<Attacking>,
-        &[(CounterKind, Quantity)],
-    ),
+    (face, tapped, attacking, counters, attached): TokenEntry<'_>,
     paying: &mut Quantity,
 ) -> Result<Option<(ObjectId, Option<AttackDefender>)>, String> {
     // CR 707.8a: a copy of a double-faced permanent with its back face up
@@ -200,7 +213,7 @@ fn enter_token(
         prior,
         &draft,
         &identity,
-        &mut modifiers,
+        (attached, &mut modifiers),
         paying,
     ))? {
         return Ok(None);
@@ -456,7 +469,12 @@ fn apply_token_creation(
     source: ObjectId,
     count: u32,
     spec: &TokenCreationSpec,
-    (tapped, attacking, counters): (bool, Option<EntryAttack>, &[CounterAmount]),
+    (tapped, attacking, counters, attached): (
+        bool,
+        Option<EntryAttack>,
+        &[CounterAmount],
+        Option<ObjectId>,
+    ),
     common: Option<&RulesTxn>,
 ) -> Result<EventFacts, String> {
     if !txn.is_live(controller) || count == 0 {
@@ -541,6 +559,7 @@ fn apply_token_creation(
                 tapped,
                 attacking.map(|attack| (attack, place)),
                 &counters,
+                attached,
             ),
             &mut paying,
         )? {

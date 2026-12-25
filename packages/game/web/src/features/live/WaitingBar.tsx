@@ -3,7 +3,7 @@ import { TableAction, TableDecisionBar, type PlaySeat } from '@multiverse/game-u
 import { seatName } from '../../presentation/seat-names.ts';
 import { seatHandle, type View } from '../../presentation/live-printings.ts';
 import { listNames } from './live-table-model.ts';
-import { clockText, waitClock, waitedFor, waitKey, type Clock, type Company } from './company.ts';
+import { clockText, openedAt, waitClock, waitedFor, waitKey, type Clock, type Company, type Opened } from './company.ts';
 import type { TableNudge } from './use-table-signals.ts';
 import styles from './WaitingBar.module.css';
 
@@ -16,9 +16,10 @@ const NUDGE_AFTER_MS = 30_000;
 /** The people the table waits for and since when, once that is worth saying. */
 export function useWaiting(view: View, company: Company | undefined, cursor: string, over: boolean): readonly Waiting[] {
   const waited = company && !over ? waitedFor(view, company) : [];
-  const clocks = useRef(new Map<number, Clock>()), opened = useRef(cursor);
+  const clocks = useRef(new Map<number, Clock>()), opened = useRef<Opened | undefined>(undefined);
+  opened.current = openedAt(opened.current, cursor, company);
   clocks.current = new Map(waited.map((person) => [person.seat, waitClock(clocks.current.get(person.seat),
-    waitKey(view, person.seat, cursor), person, company!.at, Date.now(), opened.current === cursor)]));
+    waitKey(view, person.seat, cursor), person, company!.at, Date.now(), opened.current!.cursor === cursor)]));
   const key = waited.map(({ seat }) => seat).join();
   const [shown, setShown] = useState('');
   useEffect(() => {
