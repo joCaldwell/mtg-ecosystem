@@ -37,7 +37,6 @@ pub struct TraceRecord {
     pub record: EvidenceRecord,
 }
 /// Trusted native evidence. Never send to a player or use for rules evaluation.
-#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TraceEvidence {

@@ -113,7 +113,6 @@ impl From<String> for ProfileError {
         Self::InvalidProfile { detail }
     }
 }
-#[mtg_de::via_value]
 #[derive(Clone, Debug, Deserialize)]
 pub struct BanRecord {
     pub name: String,
@@ -122,12 +121,10 @@ pub struct BanRecord {
     pub record_sha256: String,
     pub source_sha256: String,
 }
-#[mtg_de::via_value]
 #[derive(Deserialize)]
 struct OffensivePolicy {
     records: Vec<BanRecord>,
 }
-#[mtg_de::via_value]
 #[derive(Deserialize)]
 struct BannedList {
     retrieved_date: String,
