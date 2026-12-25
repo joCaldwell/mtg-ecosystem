@@ -406,7 +406,7 @@ fn validate_attachment_state(txn: &RulesTxn) -> Result<(), String> {
         if let AttachmentHost::Player { player } = target {
             if o.zone != Zone::Battlefield
                 || !txn.is_live(o.controller)
-                || !txn.state.rules.original_seating.contains(&player)
+                || !txn.seating().has(player)
                 || !RulesTxn::aura_enchants_player(txn.copiable_definition(o.id)?)
             {
                 return Err("snapshot player attachment invariant".into());

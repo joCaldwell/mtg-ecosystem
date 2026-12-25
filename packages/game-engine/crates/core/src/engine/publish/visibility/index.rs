@@ -2,7 +2,7 @@
 use super::*;
 
 // Scratch for one publication or one query's Work. Rules are stable while the
-// four observers' handles and histories are updated, and for as long as a
+// observers' handles and histories are updated, and for as long as a
 // Work's state token is current. Lists preserve object-table order.
 #[derive(Clone)]
 pub struct ProjectionIndex {
@@ -16,7 +16,7 @@ pub struct ProjectionIndex {
     pub(super) self_dynamic_sources: Vec<CardId>,
 }
 // Derived publication data. The index and characteristics are shared by forks
-// and by all four viewers. Each is carried forward only across its dependencies.
+// and by every viewer. Each is carried forward only across its dependencies.
 #[derive(Clone)]
 pub(in crate::engine::publish) struct ProjectionCache {
     pub(super) layer_epoch: u64,

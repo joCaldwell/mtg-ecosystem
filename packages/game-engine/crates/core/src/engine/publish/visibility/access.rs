@@ -140,7 +140,7 @@ fn valid_look_tops(
     if mana
         .iter()
         .any(|r| r.sacrificed || r.chosen_sacrifice.is_some())
-        || txn.state.rules.original_seating.iter().any(|&p| left(p))
+        || txn.seating().all().any(left)
     {
         return Ok(saved.windows(2).all(|w| w[0].0 < w[1].0)
             && saved

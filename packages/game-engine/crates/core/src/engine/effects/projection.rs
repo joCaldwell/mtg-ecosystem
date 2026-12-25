@@ -258,7 +258,7 @@ fn capture_effect_handles(
     txn: &mut RulesTxn,
     key: EffectKey,
 ) -> Result<Vec<publish::HandleId<b'e'>>, String> {
-    let mut handles = Vec::with_capacity(4);
+    let mut handles = Vec::with_capacity(txn.seating().len());
     for (v, k) in txn.state.knowledge.visibility.iter_mut().enumerate() {
         if let Some((_, handle)) = k.effect_handles.iter().find(|(id, _)| *id == key) {
             handles.push(handle.clone());

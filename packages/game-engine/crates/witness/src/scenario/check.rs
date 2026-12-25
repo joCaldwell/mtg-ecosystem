@@ -593,7 +593,7 @@ fn check_offers(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
         // Each rule that switches off its abilities, as another seat sees it.
         "bans" => {
             let id = resolve_obj(g, arg);
-            let viewer = PlayerId((g.current(id).unwrap().controller.0 + 1) % 4);
+            let viewer = g.seating().next(g.current(id).unwrap().controller);
             let handle = g.handle_for(viewer, id).unwrap();
             let seen = g.observe_seat(viewer.0).view.objects;
             let row = seen.iter().find(|row| row.handle == handle).unwrap();

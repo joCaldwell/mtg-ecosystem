@@ -286,8 +286,8 @@ fn capture_trigger_source_handles(
     txn: &mut RulesTxn,
     object: ObjectId,
 ) -> Result<Vec<publish::StoredObjectHandle>, String> {
-    (0..4)
-        .map(|viewer| txn.reserve_object_handle(PlayerId(viewer), object))
+    (txn.seating().all())
+        .map(|viewer| txn.reserve_object_handle(viewer, object))
         .collect()
 }
 

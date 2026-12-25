@@ -222,9 +222,7 @@ impl BoardStart {
     }
 
     fn players(&self) -> impl Iterator<Item = (PlayerId, &BoardPlayer)> {
-        (0..4)
-            .map(PlayerId)
-            .filter_map(|seat| Some((seat, self.player(seat)?)))
+        (self.seats.seating().all()).filter_map(|seat| Some((seat, self.player(seat)?)))
     }
 
     /// Every card, with its owner: the battlefield, then each seat's lists.

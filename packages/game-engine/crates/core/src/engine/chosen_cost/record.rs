@@ -2,8 +2,8 @@
 use super::{CostOutcome, PaidAttack, PaidObject};
 use crate::engine::{
     Act, AttackDefender, CompletedAction, EventFacts, ObjectBefore, ObjectId, OccurrenceResult,
-    PlayerId, ProposedEvent, Quantity, RulesTxn, SpellProgram, StackInstance, StackKind, Things,
-    Zone, ZoneAction, actuals, payment_receipt, publish,
+    ProposedEvent, Quantity, RulesTxn, SpellProgram, StackInstance, StackKind, Things, Zone,
+    ZoneAction, actuals, payment_receipt, publish,
 };
 use mtg_contracts::CostTerm;
 
@@ -283,8 +283,7 @@ fn record_chosen_payment(
     // The reveal must already be recorded for visible_to. Reserve in
     // public order so an unordered cost cannot disclose selection order.
     for object in actuals::unordered_visibility_order(txn, visible.into_iter())? {
-        for seat in 0..4 {
-            let viewer = PlayerId(seat);
+        for viewer in txn.seating().all() {
             if txn
                 .current(object)
                 .is_ok_and(|o| txn.visible_to(viewer, o) && txn.object_identity_visible(viewer, o))

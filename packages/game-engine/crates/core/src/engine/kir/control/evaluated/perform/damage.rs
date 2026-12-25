@@ -753,12 +753,8 @@ fn validate_damage_amounts(
     members: &[PlayerId],
     sources: &[ObjectId],
 ) -> Result<(), String> {
-    let departure = txn
-        .state
-        .rules
-        .original_seating
-        .iter()
-        .any(|p| !txn.is_live(*p));
+    let seating = txn.seating();
+    let departure = seating.all().any(|p| !txn.is_live(p));
     let readers =
         damage_readers(txn, task, (members, sources))?.unwrap_or_else(|| vec![Task::clone(task)]);
     for (row, amount) in amounts.iter().enumerate() {
@@ -766,7 +762,8 @@ fn validate_damage_amounts(
             &hits[row / readers.len()].amount,
             &readers[row % readers.len()],
         );
-        let bound = departure.then(|| crate::engine::kir::resolution_count_bound(expression));
+        let bound =
+            departure.then(|| crate::engine::kir::resolution_count_bound(seating, expression));
         if bound.flatten().is_some_and(|bound| *amount > bound) {
             return Err("kernel damage amount exceeds its step's bound".into());
         }

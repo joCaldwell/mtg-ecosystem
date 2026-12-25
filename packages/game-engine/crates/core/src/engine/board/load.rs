@@ -9,7 +9,7 @@ const PAST_UPKEEPS: u64 = 1;
 
 pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Result<(), String> {
     let board = &loaded.board;
-    for seat in (0..4).map(PlayerId) {
+    for seat in txn.seating().all() {
         match board.player(seat) {
             Some(facts) => load_player(txn, loaded, seat, facts)?,
             None => leave_unused(txn, seat),

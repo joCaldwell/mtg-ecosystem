@@ -41,7 +41,7 @@ pub(super) fn valid_entry_subject(
     };
     // The historical controller is a seat of this game, though that
     // player may since have left it (CR 800.4a).
-    let seated = |p: PlayerId| txn.state.rules.original_seating.contains(&p);
+    let seated = |p: PlayerId| txn.seating().has(p);
     Ok(actual_entry
         && seated(entrant.controller)
         && seated(entrant.default_controller)
@@ -90,7 +90,7 @@ pub(super) fn validate_discarded(
         txn.validate_fact_identity(facts)?;
     }
     Ok(controller_at_match == controller
-        && txn.state.rules.original_seating.contains(&player)
+        && txn.seating().has(player)
         && movement.from == (Zone::Hand { owner: player })
         // CR 614.6, 701.9a: discarded wherever a replacement sent it.
         && matches!(pattern, EventPattern::Discards { player: expected, card: pred, cycled: cycle, cause: causing }
@@ -130,7 +130,7 @@ pub(super) fn validate_milled(
         txn.validate_fact_identity(facts)?;
     }
     Ok(controller_at_match == controller
-        && txn.state.rules.original_seating.contains(&player)
+        && txn.seating().has(player)
         && !movements.is_empty()
         && movements
             .iter()
@@ -172,7 +172,7 @@ pub(super) fn validate_land_played(
     };
     Ok(entered
         && controller_at_match == controller
-        && txn.state.rules.original_seating.contains(&player)
+        && txn.seating().has(player)
         && !txn.state.rules.tokens.contains_key(&movement.previous.card)
         && txn
             .state
@@ -212,7 +212,7 @@ pub(super) fn validate_sacrificed(
     Ok(controller_at_match == controller
         && object.zone == Zone::Battlefield
         && object.controller == player
-        && txn.state.rules.original_seating.contains(&player)
+        && txn.seating().has(player)
         && txn
             .state
             .rules

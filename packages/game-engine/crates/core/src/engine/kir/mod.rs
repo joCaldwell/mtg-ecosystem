@@ -79,12 +79,12 @@ fn commit_exile_moves(
 /// number, so a saved value is bounded, never re-derived. A count is bounded
 /// by every object that could exist; a greatest stat or devotion only by
 /// being nonnegative.
-pub(super) fn resolution_count_bound(amount: &Amount) -> Option<Quantity> {
+pub(super) fn resolution_count_bound(seating: Seating, amount: &Amount) -> Option<Quantity> {
     match amount {
         Amount::Count { .. } => Some(Quantity::from(
-            (4 * capacities::OWNED_LIMIT + capacities::LAST_ROOM as usize) as i64,
+            (seating.len() * capacities::OWNED_LIMIT + capacities::LAST_ROOM as usize) as i64,
         )),
-        Amount::Times { factor, of } => resolution_count_bound(of).map(|mut bound| {
+        Amount::Times { factor, of } => resolution_count_bound(seating, of).map(|mut bound| {
             bound.multiply(factor);
             bound
         }),

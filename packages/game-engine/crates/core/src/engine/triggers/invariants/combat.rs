@@ -19,7 +19,7 @@ fn valid_attack_destination(
 ) -> bool {
     let player = defender.defending_player();
     player != attacker.controller
-        && txn.state.rules.original_seating.contains(&player)
+        && txn.seating().has(player)
         && match defender {
             AttackDestination::Player { .. } => true,
             AttackDestination::Planeswalker { object, .. } => {
@@ -63,7 +63,7 @@ pub(super) fn validate_attack_declared(
         }
     }
     Ok(!attackers.is_empty()
-        && txn.state.rules.original_seating.contains(&player)
+        && txn.seating().has(player)
         && death_controller.is_none()
         && attack_declaration_holds(pattern, witness, players, |attacker, pred| {
             holds(
@@ -97,16 +97,8 @@ pub(super) fn validate_creature_attacked(
     // eligibility and tap state. Replay proves the legal choice
     // and its actual destination, including a departed planeswalker.
     Ok(attacker.zone == Zone::Battlefield
-        && txn
-            .state
-            .rules
-            .original_seating
-            .contains(&attacker.controller)
-        && txn
-            .state
-            .rules
-            .original_seating
-            .contains(&attacker.default_controller)
+        && txn.seating().has(attacker.controller)
+        && txn.seating().has(attacker.default_controller)
         && txn
             .state
             .rules
@@ -134,17 +126,9 @@ pub(super) fn validate_attacker_unblocked(
     Ok(controller_at_match == controller
         && attacker.zone == Zone::Battlefield
         && attacker.characteristics.has_type(CardKind::Creature)
-        && txn.state.rules.original_seating.contains(&defender)
-        && txn
-            .state
-            .rules
-            .original_seating
-            .contains(&attacker.controller)
-        && txn
-            .state
-            .rules
-            .original_seating
-            .contains(&attacker.default_controller)
+        && txn.seating().has(defender)
+        && txn.seating().has(attacker.controller)
+        && txn.seating().has(attacker.default_controller)
         && defender != attacker.controller
         && source.controlled(attacker, controller)
         && txn
@@ -188,12 +172,8 @@ pub(super) fn validate_blocking_pair(
     let seated = |facts: &ObjectBefore| {
         facts.zone == Zone::Battlefield
             && facts.characteristics.has_type(CardKind::Creature)
-            && txn.state.rules.original_seating.contains(&facts.controller)
-            && txn
-                .state
-                .rules
-                .original_seating
-                .contains(&facts.default_controller)
+            && txn.seating().has(facts.controller)
+            && txn.seating().has(facts.default_controller)
             && txn
                 .state
                 .rules
@@ -265,7 +245,7 @@ pub(super) fn validate_blocked(
         && combatant_matched(txn, source, players, pattern, witness)
         && controller_at_match == controller
         && facts.zone == Zone::Battlefield
-        && txn.state.rules.original_seating.contains(&facts.controller)
+        && txn.seating().has(facts.controller)
         && txn
             .state
             .rules
@@ -281,7 +261,7 @@ pub(super) fn validate_blocked_defender(
     attacker: &ObjectBefore,
     defender: PlayerId,
 ) -> Result<(), String> {
-    if !txn.state.rules.original_seating.contains(&defender) || defender == attacker.controller {
+    if !txn.seating().has(defender) || defender == attacker.controller {
         return Err("snapshot blocked attacker defender invariant".into());
     }
     Ok(())

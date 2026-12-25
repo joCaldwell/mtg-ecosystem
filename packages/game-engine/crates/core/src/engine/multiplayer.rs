@@ -131,7 +131,7 @@ impl CommanderLedger {
         combat: bool,
         actual: &Quantity,
     ) -> Result<(), String> {
-        if actual.is_negative() || recipient.0 >= 4 {
+        if actual.is_negative() {
             return Err("invalid actual damage fact".into());
         }
         if *actual == Quantity::zero() {
@@ -242,13 +242,7 @@ fn commander_ledger(txn: &RulesTxn) -> &CommanderLedger {
     &txn.state.rules.commanders
 }
 fn live_players(txn: &RulesTxn) -> Vec<PlayerId> {
-    txn.state
-        .rules
-        .original_seating
-        .iter()
-        .copied()
-        .filter(|p| txn.is_live(*p))
-        .collect()
+    (txn.seating().all()).filter(|p| txn.is_live(*p)).collect()
 }
 fn active_player(txn: &RulesTxn) -> Option<PlayerId> {
     txn.state.rules.active
@@ -272,8 +266,8 @@ fn is_live(txn: &RulesTxn, player: PlayerId) -> bool {
         && !txn.state.rules.losing_players.contains(&player)
 }
 fn next_live(txn: &RulesTxn, after: PlayerId) -> Option<PlayerId> {
-    (1..=4)
-        .map(|n| PlayerId((after.0 + n) % 4))
+    (txn.seating().after(after))
+        .chain([after])
         .find(|p| txn.is_live(*p))
 }
 fn all_live_passed(txn: &RulesTxn) -> bool {

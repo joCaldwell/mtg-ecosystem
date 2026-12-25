@@ -83,12 +83,7 @@ fn installed_players(
         mtg_contracts::kir::Resolved::Present(players) => players,
         mtg_contracts::kir::Resolved::Absent(_) => vec![],
     };
-    let players: Vec<PlayerId> = txn
-        .state
-        .rules
-        .original_seating
-        .iter()
-        .copied()
+    let players: Vec<PlayerId> = (txn.seating().all())
         .filter(|player| denoted.contains(player) && txn.is_live(*player))
         .collect();
     Ok((!players.is_empty()).then_some(players))

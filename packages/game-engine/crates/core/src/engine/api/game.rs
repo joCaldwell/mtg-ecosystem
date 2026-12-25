@@ -322,7 +322,6 @@ impl RulesTxn {
                     day_night: None,
                     previous_turn_owner: None,
                     citys_blessing: BTreeSet::new(),
-                    original_seating: seating.all().collect(),
                     cast_uses: seating.seats(|_| vec![]),
                     commanders: Shared::new(CommanderLedger::new()),
                     commander_returns: BTreeSet::new(),

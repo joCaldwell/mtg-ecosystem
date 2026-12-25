@@ -239,7 +239,6 @@ impl Published {
             // Read by the untap step only.
             previous_turn_owner: _,
             citys_blessing,
-            original_seating,
             cast_uses,
             commanders,
             commander_returns,
@@ -286,7 +285,6 @@ impl Published {
             && *cleanup_repeat == was.cleanup_repeat
             && *simultaneous_losses == was.simultaneous_losses
             && *losing_players == was.losing_players
-            && *original_seating == was.original_seating
             && *cast_uses == was.cast_uses
             && *detached == was.detached
             && *interrupted == was.interrupted

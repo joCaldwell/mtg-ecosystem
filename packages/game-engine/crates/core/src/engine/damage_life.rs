@@ -456,8 +456,8 @@ fn validate_damage_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
             .ok_or("snapshot unknown source")?;
         if fact.object != entry.source_id()?
             || fact.owner != card.owner
-            || fact.controller.0 >= 4
-            || fact.default_controller.0 >= 4
+            || !txn.seating().has(fact.controller)
+            || !txn.seating().has(fact.default_controller)
         {
             return Err("snapshot damage source facts invariant".into());
         }

@@ -560,8 +560,7 @@ fn preflight_stack_ids(txn: &mut RulesTxn, additional: u64) -> Result<(), String
 }
 
 fn apnap_seats(txn: &RulesTxn) -> impl Iterator<Item = PlayerId> {
-    let anchor = txn.state.rules.turn_owner.0;
-    (0..4).map(move |offset| PlayerId((anchor + offset) % 4))
+    txn.seating().from(txn.state.rules.turn_owner)
 }
 
 fn apnap_players(txn: &RulesTxn) -> Vec<PlayerId> {

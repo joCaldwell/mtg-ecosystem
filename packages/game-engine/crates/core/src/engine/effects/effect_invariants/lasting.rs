@@ -38,14 +38,14 @@ pub(super) fn validate_player_rule(
         ) => change == saved,
         _ => false,
     };
-    let mut seats = txn.state.rules.original_seating.iter();
+    let mut seats = txn.seating().all();
     once && *until == e.duration.until
         && until.admits(&Lasts::Rule(rule))
         && same
         && !players.is_empty()
         && players
             .iter()
-            .all(|player| seats.any(|seat| seat == player))
+            .all(|player| seats.any(|seat| seat == *player))
         && e.target_handles.is_empty()
 }
 
@@ -107,7 +107,7 @@ pub(super) fn validate_spell_rule(
             }
             _ => false,
         }
-        && txn.state.rules.original_seating.contains(&caster)
+        && txn.seating().has(caster)
         && e.target_handles.is_empty()
         && spent_by
             // CR 800.4a: an unfinished cast leaves no record
@@ -215,8 +215,7 @@ pub(super) fn validate_combat_effect(
                 filter.answered_as(saved)
                     && e.target_handles.is_empty()
                     && of.is_some() == player.is_some()
-                    && player
-                        .is_none_or(|player| txn.state.rules.original_seating.contains(&player))
+                    && player.is_none_or(|player| txn.seating().has(player))
                     && other.is_none_or(|other| {
                         except.is_some() && txn.state.rules.cards.contains_key(&other.card)
                     })
@@ -351,7 +350,7 @@ fn combat_rules_bound(
                             _,
                         ) => Ok(effect.origin.controller),
                         (_, BoundPlayer::Is(player) | BoundPlayer::AllBut(player))
-                            if rules.original_seating.contains(player) =>
+                            if txn.seating().has(*player) =>
                         {
                             Ok(*player)
                         }

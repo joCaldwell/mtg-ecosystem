@@ -157,7 +157,7 @@ fn create_effect_event(
     if effect.id != EffectId(txn.state.rules.next_effect_id)
         || effect.timestamp != timestamp
         || effect.duration.turn != txn.state.rules.turn.number
-        || effect.origin.controller.0 >= 4
+        || !txn.seating().has(effect.origin.controller)
         || !txn.handles_fit(&effect.origin.source_handles, 1)
     {
         return Err("invalid effect creation identity".into());

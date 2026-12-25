@@ -535,13 +535,14 @@ pub(in crate::engine) fn valid_target_update(
             if old.target.candidate() == new.target.candidate() {
                 return old == new;
             }
-            let seats = || (0..4).map(PlayerId);
+            let seats = || txn.seating().all();
             old.player == new.player
                 && old.share == new.share
                 && match &new.target {
                     AnnouncedTarget::Player { .. } => true,
                     AnnouncedTarget::Stack { stack, handles } => {
                         *stack != update.affected
+                            && txn.handles_fit(handles, 1)
                             && seats().zip(handles).all(|(seat, handle)| {
                                 txn.stack_handle_id(seat, *stack).map_or_else(
                                     |_| handle.issued_to(seat.0),
@@ -550,12 +551,13 @@ pub(in crate::engine) fn valid_target_update(
                             })
                     }
                     AnnouncedTarget::Object { object, handles } => {
-                        seats().zip(handles).all(|(seat, handle)| {
-                            txn.object_handle_id(seat, *object).map_or_else(
-                                |_| handle.issued_to(seat.0),
-                                |expected| expected == handle,
-                            )
-                        })
+                        txn.handles_fit(handles, 1)
+                            && seats().zip(handles).all(|(seat, handle)| {
+                                txn.object_handle_id(seat, *object).map_or_else(
+                                    |_| handle.issued_to(seat.0),
+                                    |expected| expected == handle,
+                                )
+                            })
                     }
                 }
         }),

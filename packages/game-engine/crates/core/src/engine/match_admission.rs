@@ -263,7 +263,7 @@ pub(super) fn validate_pod_with_digest(
     config: &MatchConfig,
 ) -> Result<(ValidatedPod, Option<String>), MatchAdmissionError> {
     let rules = PodRules::of(&config.profile)?;
-    if config.starting_player.0 >= 4 {
+    if !config.decks.seating().has(config.starting_player) {
         return Err(MatchAdmissionError::InvalidStartingPlayer);
     }
     let verified_digest = rules
@@ -282,7 +282,7 @@ pub(in crate::engine) fn validate_profile_pod(
     if config.profile != profile.name {
         return Err(MatchAdmissionError::UnsupportedProfile);
     }
-    if config.starting_player.0 >= 4 {
+    if !config.decks.seating().has(config.starting_player) {
         return Err(MatchAdmissionError::InvalidStartingPlayer);
     }
     validate_pod_decks(PodRules::Profile(profile), profile.catalog(), config)

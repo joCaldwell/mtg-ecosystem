@@ -1,4 +1,4 @@
-//! Pure gap inspection and finite four-seat headless admission.
+//! Pure gap inspection and finite headless admission.
 //! CR 702.124 and 903.3–.5: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::match_admission::{deck_color_violations, physical_match_rosters};
 use super::*;
@@ -11,7 +11,7 @@ use std::sync::LazyLock;
 
 pub const DYNAMIC_PROFILE: &str = "commander-dynamic-headless-v1";
 /// The hosted profile over the same bulk catalog and tier: a match's catalog
-/// is the projection of its four decks (`validate_pod`).
+/// is the projection of its decks (`validate_pod`).
 pub const HOSTED_DYNAMIC_PROFILE: &str = "commander-dynamic";
 // v4 admits every definition whose cells execute (the `Executes` tier):
 // no hand-listed capability set gates headless pods. A runtime fault is a
@@ -580,7 +580,7 @@ pub fn admit_dynamic_pod(
     artifact: &BulkArtifact,
     config: &DynamicMatchConfig,
 ) -> Result<DynamicPod, DynamicAdmissionError> {
-    if config.starting_player.0 >= 4 {
+    if !config.decks.seating().has(config.starting_player) {
         return Err(DynamicAdmissionError::InvalidStartingPlayer);
     }
     DynamicPodTemplate::admit(artifact, &config.decks)?.prepare(

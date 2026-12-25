@@ -574,7 +574,6 @@ state_layout! {
         previous_turn_owner: Option<PlayerId>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         citys_blessing: BTreeSet<PlayerId>,
-        original_seating: Shared<Vec<PlayerId>>,
         cast_uses: Seats<Vec<cast_uses::CastUse>>,
         commanders: Shared<CommanderLedger>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]

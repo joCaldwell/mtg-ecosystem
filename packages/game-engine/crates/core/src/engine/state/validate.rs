@@ -290,8 +290,8 @@ pub(in crate::engine) fn validate_object_row(
 }
 /// The rest of [`validate_object_row`] for a physical card's row.
 pub(in crate::engine) fn validate_card_row(txn: &RulesTxn, o: &Object) -> Result<(), RuleError> {
-    if o.controller.0 >= 4
-        || o.default_controller.0 >= 4
+    if !txn.seating().has(o.controller)
+        || !txn.seating().has(o.default_controller)
         || !txn.is_live(o.controller)
         || (o.tapped && o.zone != Zone::Battlefield)
         || (o.deathtouch_damage && (o.zone != Zone::Battlefield))
@@ -477,13 +477,13 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
         return Err("turn phase schedule invariant".into());
     }
     s.rules.turn.validate_skipped()?;
-    (s.rules.turn_order).validate(&s.rules.turn, s.rules.turn_owner)?;
+    (s.rules.turn_order).validate(txn.seating(), &s.rules.turn, s.rules.turn_owner)?;
     // Cleanup can remove land allowances before the next turn resets usage.
     // Replay proves the land count at the boundaries where it was incremented.
     let passes_unique = {
         let mut mask = 0u8;
         s.rules.passes.iter().all(|p| {
-            if p.0 >= 4 {
+            if !txn.seating().has(*p) {
                 return false;
             }
             let bit = 1u8 << p.0;
@@ -492,11 +492,10 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
             fresh
         })
     };
-    if s.rules.turn_owner.0 >= 4
+    if !txn.seating().has(s.rules.turn_owner)
         || s.rules.turn.round == 0
         || s.rules.active.is_some_and(|p| !txn.is_live(p))
-        || *s.rules.original_seating != [PlayerId(0), PlayerId(1), PlayerId(2), PlayerId(3)]
-        || s.rules.priority.0 >= 4
+        || !txn.seating().has(s.rules.priority)
         || (!txn.is_live(s.rules.priority) && !matches!(s.rules.frame, Frame::Draw))
         || s.rules.passes.len() > txn.live_players().len()
         || s.rules.passes.iter().any(|p| !txn.is_live(*p))

@@ -75,7 +75,7 @@ impl RulesTxn {
 fn validate_effect_origin(txn: &RulesTxn, e: &ResolvedEffect) -> Result<(), String> {
     if !txn.state.rules.timestamps.contains(e.timestamp)
         || e.id.0 >= txn.state.rules.next_effect_id
-        || e.origin.controller.0 >= 4
+        || !txn.seating().has(e.origin.controller)
         || if e.lasts().outlasts_its_turn() {
             e.duration.turn == 0 || e.duration.turn > txn.state.rules.turn.number
         } else {

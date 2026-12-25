@@ -369,7 +369,7 @@ impl Prepared {
                 .any(|candidate| candidate == &config)
                 .then_some(allowed)
         })
-        .ok_or("configuration is outside the reviewed four-seat scenario; no match admission")?;
+        .ok_or("configuration is outside the reviewed scenarios; no match admission")?;
         if catalog.definitions.len() != allowed.len() {
             return Err("definition pool is not the closed reviewed scenario pool".into());
         }

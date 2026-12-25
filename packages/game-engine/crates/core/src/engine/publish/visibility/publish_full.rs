@@ -407,8 +407,8 @@ fn publish_full(
         Zone::Library { .. } => false,
         _ => true,
     };
-    for v in 0..4 {
-        let viewer = PlayerId(v);
+    for viewer in _txn.seating().all() {
+        let v = viewer.0;
         let can_incremental_handles = fast_visibility_base
             && reuse_viewer[v as usize]
             && _txn.state.knowledge.visibility[v as usize]

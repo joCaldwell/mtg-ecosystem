@@ -344,10 +344,10 @@ fn validate_library_position_memory(txn: &RulesTxn) -> Result<(), String> {
     }) {
         return Err("stale library position memory".into());
     }
-    for seat in 0..4 {
-        txn.publicly_searched_hand(PlayerId(seat))?;
-        txn.known_library_positions(PlayerId(seat))?;
-        validate_looked(txn, PlayerId(seat))?;
+    for seat in txn.seating().all() {
+        txn.publicly_searched_hand(seat)?;
+        txn.known_library_positions(seat)?;
+        validate_looked(txn, seat)?;
     }
     Ok(())
 }

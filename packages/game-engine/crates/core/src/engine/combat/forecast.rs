@@ -114,10 +114,7 @@ fn forecast(txn: &RulesTxn) -> Seats<Vec<CombatForecast>> {
         let on = txn.combat_defender(attack).map(|on| (on, attack.defender));
         attacked.extend(on.filter(|on| !attacked.contains(on)));
     }
-    attacked.sort_by_key(|(on, player)| {
-        let seat = rules.original_seating.iter().position(|p| p == player);
-        (matches!(on, DamageRecipient::Permanent { .. }), seat)
-    });
+    attacked.sort_by_key(|(on, player)| (matches!(on, DamageRecipient::Permanent { .. }), *player));
     let Some(steps) = steps_to_come(txn).filter(|_| !attacked.is_empty()) else {
         return txn.seating().seats(|_| vec![]);
     };

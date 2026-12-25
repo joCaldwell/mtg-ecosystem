@@ -1273,7 +1273,9 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
         .is_some_and(|q| q.is_negative())
         || (entry.declaration.x.is_some() != x_bound && !(unfinished && x_spell))
         || (announcing_x && !x_spell)
-        || entry.death_controller.is_some_and(|p| p.0 >= 4)
+        || entry
+            .death_controller
+            .is_some_and(|p| !txn.seating().has(p))
         || entry.death_controller.is_some()
             != matches!(&entry.kind,StackKind::Triggered {ability: ability @ EffectiveTriggerAbility::Intrinsic { .. },..} if triggers::binds_death_controller(&*txn.effective_trigger(entry.source_key, *ability)?))
     {

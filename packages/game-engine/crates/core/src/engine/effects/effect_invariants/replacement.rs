@@ -90,7 +90,7 @@ fn valid_bindings(
                 entity: TargetEntity::Player { player },
             } => match binding.of {
                 Ref::Controller { .. } => *player == effect.origin.controller,
-                _ => txn.state.rules.original_seating.contains(player),
+                _ => txn.seating().has(*player),
             },
             replacement::Bound::One {
                 entity: TargetEntity::Object { object },
@@ -151,7 +151,7 @@ pub(super) fn valid_move_incarnation(
         return true;
     }
     // CR 400.7: the alias persists when its incarnation leaves. The journal
-    // replays the installation to authenticate all four retired aliases.
+    // replays the installation to authenticate every retired aliases.
     txn.state.rules.history.records.iter().any(|record| {
         matches!(&record.fact, history_query::HistoryFact::Moved {
             from: Some(Zone::Battlefield), appearance, ..

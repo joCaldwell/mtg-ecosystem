@@ -1,8 +1,8 @@
 //! The transaction every change to a game commits through.
 //!
 //! A change runs on a staged copy that shares the game's tables and copies
-//! only what it writes. `transact` then publishes the staged state to all
-//! four viewers, checks the retained-history capacity and, only if all of
+//! only what it writes. `transact` then publishes the staged state to every
+//! viewer, checks the retained-history capacity and, only if all of
 //! that succeeded, replaces the game's state and issues a new state token.
 //! A failed change leaves the game exactly as it was. With
 //! `debug_assertions`, a transaction that starts from a valid state must

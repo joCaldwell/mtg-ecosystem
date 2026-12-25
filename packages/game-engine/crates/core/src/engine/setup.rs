@@ -2,6 +2,7 @@
 //! pinned20261106: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 //! Each shuffle or seat-local random effect consumes its own ChaCha20 stream.
 use super::*;
+use mtg_contracts::kir::{SkipDuring, SkipTimes, TurnPart};
 use rand_chacha::ChaCha20Rng;
 use rand_core::{Rng, SeedableRng};
 pub(super) const LIBRARY_SHUFFLE: u8 = 1;
@@ -172,6 +173,13 @@ fn first_shuffle_index(sizes: &Seats<u32>, players: &[PlayerId]) -> u32 {
         .first()
         .and_then(|p| sizes.get(p.0 as usize))
         .map_or(98, |size| size.saturating_sub(1))
+}
+/// CR 103.5: a player may mulligan until their hand would have no cards.
+const COUNTED_LIMIT: u8 = 7;
+/// CR 103.5c, 800.6: in a multiplayer game a player's first mulligan doesn't
+/// count toward the cards they put back or the mulligans they may take.
+fn counted(seating: Seating, taken: u8) -> u8 {
+    taken.saturating_sub(u8::from(seating.multiplayer()))
 }
 impl MatchState {
     fn valid_open_stream(&self, open: OpenStream) -> bool {
@@ -440,7 +448,7 @@ fn setup_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             .find(|p| txn.is_live(*p) && !s.players[p.0 as usize].kept)
             .map(|player| {
                 let n = s.players[player.0 as usize].mulligans_taken;
-                let flags = if n < 8 {
+                let flags = if counted(txn.seating(), n) < COUNTED_LIMIT {
                     &[Flag::Keep, Flag::Mulligan][..]
                 } else {
                     &[Flag::Keep][..]
@@ -449,7 +457,7 @@ fn setup_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                     player,
                     Reason::OpeningHand {
                         mulligans_taken: n,
-                        bottom_if_mulligan: n,
+                        bottom_if_mulligan: counted(txn.seating(), n + 1),
                     },
                     flags,
                 )
@@ -460,11 +468,8 @@ fn setup_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                 .copied()
                 .find(|p| txn.is_live(*p))
                 .map(|player| {
-                    let count = u32::from(
-                        s.players[player.0 as usize]
-                            .mulligans_taken
-                            .saturating_sub(1),
-                    );
+                    let count =
+                        u32::from(counted(txn.seating(), s.players[player].mulligans_taken));
                     let cards = txn
                         .action_hand(player)
                         .into_iter()
@@ -489,8 +494,7 @@ fn setup_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
 }
 fn setup_order(txn: &RulesTxn) -> Vec<PlayerId> {
     let (_, anchor) = txn.prepared.match_start().expect("match start");
-    (0..4)
-        .map(|i| PlayerId((anchor.0 + i) % 4))
+    (txn.seating().from(anchor))
         .filter(|p| txn.is_live(*p))
         .collect()
 }
@@ -539,7 +543,8 @@ fn normalize_setup(txn: &mut RulesTxn) -> Result<(), String> {
                                 .iter()
                                 .copied()
                                 .filter(|p| {
-                                    live.contains(p) && s.players[p.0 as usize].mulligans_taken > 1
+                                    live.contains(p)
+                                        && counted(txn.seating(), s.players[*p].mulligans_taken) > 0
                                 })
                                 .collect(),
                         };
@@ -799,7 +804,8 @@ fn apply_setup_action(txn: &mut RulesTxn, action: &SetupAction) -> Result<SetupO
         {
             if !txn.is_live(*player)
                 || s.players[player.0 as usize].kept
-                || (*take && s.players[player.0 as usize].mulligans_taken >= 8)
+                || (*take
+                    && counted(txn.seating(), s.players[*player].mulligans_taken) >= COUNTED_LIMIT)
             {
                 return Err("invalid mulligan declaration".into());
             }
@@ -820,11 +826,7 @@ fn apply_setup_action(txn: &mut RulesTxn, action: &SetupAction) -> Result<SetupO
         (SetupAction::Bottom { player, objects }, SetupPhase::Bottom { players })
             if players.first() == Some(player) =>
         {
-            let count = usize::from(
-                s.players[player.0 as usize]
-                    .mulligans_taken
-                    .saturating_sub(1),
-            );
+            let count = usize::from(counted(txn.seating(), s.players[*player].mulligans_taken));
             if !txn.is_live(*player)
                 || count != objects.len()
                 || objects.iter().collect::<BTreeSet<_>>().len() != count
@@ -851,7 +853,7 @@ fn apply_setup_action(txn: &mut RulesTxn, action: &SetupAction) -> Result<SetupO
                 moves.push(movement);
             }
             players.remove(0);
-            if s.players[player.0 as usize].mulligans_taken == 8 {
+            if counted(txn.seating(), s.players[*player].mulligans_taken) == COUNTED_LIMIT {
                 s.players[player.0 as usize].kept = true;
             }
             SetupOutcome::Moved {
@@ -929,7 +931,13 @@ fn apply_setup_action(txn: &mut RulesTxn, action: &SetupAction) -> Result<SetupO
             }
             txn.rules_mut().active = Some(player);
             txn.rules_mut().turn_owner = player;
-            txn.rules_mut().turn_order = TurnOrder::from_seat(player);
+            let mut order = TurnOrder::from_seat(player);
+            // CR 103.8a, 103.8c: only the first of two players goes without.
+            if !txn.seating().multiplayer() {
+                let once = SkipTimes::Next { count: 1 };
+                order.skip(player, (TurnPart::Draw, once, SkipDuring::ThisTurn))?;
+            }
+            txn.rules_mut().turn_order = order;
             txn.rules_mut().priority = player;
             let (number, round) = (txn.state.rules.turn.number, 1);
             txn.rules_mut().turn = Shared::new(TurnState::new(number, round, TurnStep::Untap));
@@ -1023,8 +1031,11 @@ fn validate_match_state(txn: &RulesTxn) -> Result<(), String> {
                 if !matches!(
                     txn.state.rules.frame,
                     Frame::Setup | Frame::Fault { .. } | Frame::Finished { .. }
-                ) || setup.round > 8
-                    || setup.players.iter().any(|p| p.mulligans_taken > 8)
+                ) || counted(txn.seating(), setup.round) > COUNTED_LIMIT
+                    || setup
+                        .players
+                        .iter()
+                        .any(|p| counted(txn.seating(), p.mulligans_taken) > COUNTED_LIMIT)
                 {
                     return Err("snapshot opening phase".into());
                 }
@@ -1055,7 +1066,7 @@ fn validate_match_state(txn: &RulesTxn) -> Result<(), String> {
                     .into_iter()
                     .chain(std::iter::once(setup.takers.as_slice()))
                 {
-                    if queue.iter().any(|p| p.0 >= 4)
+                    if queue.iter().any(|p| !txn.seating().has(*p))
                         || queue.iter().collect::<BTreeSet<_>>().len() != queue.len()
                     {
                         return Err("snapshot opening seats".into());

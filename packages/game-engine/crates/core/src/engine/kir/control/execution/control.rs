@@ -299,7 +299,7 @@ pub(super) fn step_for_each_node(
             let mut players = txn.control_players(&task, players)?;
             if *from_you {
                 let you = txn.entry(txn.kernel_root()?.stack_id)?.controller;
-                players.sort_by_key(|player| (player.0 + 4 - you.0) % 4);
+                players.sort_by_key(|player| txn.seating().distance(you, *player));
             }
             (players
                 .into_iter()

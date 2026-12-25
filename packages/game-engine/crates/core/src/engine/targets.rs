@@ -595,8 +595,8 @@ impl RulesTxn {
             },
             Candidate::Stack { stack } => AnnouncedTarget::Stack {
                 stack,
-                handles: (0..4)
-                    .map(|viewer| self.stack_handle_id(PlayerId(viewer), stack).cloned())
+                handles: (self.seating().all())
+                    .map(|viewer| self.stack_handle_id(viewer, stack).cloned())
                     .collect::<Result<_, _>>()?,
             },
             _ => return Err("invalid target candidate".into()),
@@ -843,9 +843,12 @@ fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
             Some(players) => {
                 let mut ranked = vec![];
                 for player in txn.live_players() {
-                    if let Some(rank) =
-                        described::per_player_rank(entry.controller, players, player)?
-                    {
+                    if let Some(rank) = described::per_player_rank(
+                        txn.seating(),
+                        entry.controller,
+                        players,
+                        player,
+                    )? {
                         ranked.push((rank, player));
                     }
                 }
@@ -974,7 +977,7 @@ fn valid_picks(
     let known = |spec: &TargetSpec, target: &AnnouncedTarget| {
         let admits = admits(spec);
         match target {
-            AnnouncedTarget::Player { player } => admits.players && player.0 < 4,
+            AnnouncedTarget::Player { player } => admits.players && txn.seating().has(*player),
             AnnouncedTarget::Object { object, handles } => {
                 (admits.permanents || admits.cards)
                     && txn.handles_fit(handles, 1)
@@ -995,7 +998,7 @@ fn valid_picks(
                     && group.len() >= least as usize
                     && most.is_none_or(|most| group.len() <= most as usize)
             }
-            Some(players) => valid_pick_players(players, group, original),
+            Some(players) => valid_pick_players(txn.seating(), players, group, original),
         };
         counted && group.iter().all(|pick| known(spec, &pick.target))
     });
@@ -1012,15 +1015,21 @@ fn valid_picks(
 /// player who announced them, even after a departure. An ability's copy keeps
 /// that player. A spell's copy may have another controller (CR 707.10), so
 /// there only the seats themselves can be checked.
-fn valid_pick_players(players: &PlayerExpr, group: &[Pick], original: Option<PlayerId>) -> bool {
+fn valid_pick_players(
+    seating: Seating,
+    players: &PlayerExpr,
+    group: &[Pick],
+    original: Option<PlayerId>,
+) -> bool {
     let mut last = None;
     let mut seen = BTreeSet::new();
     group.iter().all(|pick| {
-        let Some(player) = pick.player.filter(|player| player.0 < 4) else {
+        let Some(player) = pick.player.filter(|player| seating.has(*player)) else {
             return false;
         };
         let ordered = original.is_none_or(|controller| {
-            let Ok(Some(rank)) = described::per_player_rank(controller, players, player) else {
+            let Ok(Some(rank)) = described::per_player_rank(seating, controller, players, player)
+            else {
                 return false;
             };
             last.replace(rank).is_none_or(|previous| previous < rank)

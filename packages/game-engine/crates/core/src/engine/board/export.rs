@@ -214,11 +214,10 @@ impl Export<'_> {
             cleanup_repeat: _,
             // What pooled mana's rule names; that mana is dropped by kind.
             departed_facts: _,
-            // The opening procedure's record, public records, fixed seats.
+            // The opening procedure's record, public records.
             match_state: _,
             random_outcomes: _,
             votes: _,
-            original_seating: _,
             // Counters that only number what comes next.
             next_effect_id: _,
             next_damage_transaction_id: _,
@@ -253,7 +252,7 @@ impl Export<'_> {
         self.ability_order(&permanents)?;
         self.held(&permanents)?;
         let mut seats = txn.seating().seats(|_| BoardSeat::Unused);
-        for (seat, (player, facts)) in (0..4).map(PlayerId).zip(seats.iter_mut().zip(&**players)) {
+        for (seat, (player, facts)) in (txn.seating().all()).zip(seats.iter_mut().zip(&**players)) {
             if txn.is_live(seat) {
                 *player = BoardSeat::Playing(Box::new(self.player(seat, facts)?));
             }
