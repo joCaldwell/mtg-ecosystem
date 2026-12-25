@@ -41,7 +41,8 @@ pub fn write_view(
     // accelerator, whose full typed equality witness includes all row fields.
     let mut skeleton = view.clone();
     skeleton.objects.clear();
-    let value = serde_json::to_value(&skeleton).map_err(|e| e.to_string())?;
+    let encoded = mtg_contracts::canonical(&skeleton)?;
+    let value: serde_json::Value = serde_json::from_str(&encoded).map_err(|e| e.to_string())?;
     drop(skeleton);
     let mut objects_seen = false;
     let mut next = ObjectBytes::new();
@@ -71,8 +72,7 @@ pub fn write_view(
             let cached = match previous.remove(&object.handle.0) {
                 Some(cached) if cached.0 == *object => cached,
                 _ => {
-                    let value = serde_json::to_value(object).map_err(|e| e.to_string())?;
-                    let bytes = serde_json::to_vec(&value).map_err(|e| e.to_string())?;
+                    let bytes = mtg_contracts::canonical(object)?.into_bytes();
                     (object.clone(), bytes)
                 }
             };
@@ -163,7 +163,8 @@ pub fn write_state(state: &State, writer: &mut dyn Write) -> Result<(), String> 
     }
     skeleton.audit.journal.clear();
     skeleton.audit.external_inputs.clear();
-    let value = serde_json::to_value(&skeleton).map_err(|e| e.to_string())?;
+    let encoded = mtg_contracts::canonical(&skeleton)?;
+    let value: serde_json::Value = serde_json::from_str(&encoded).map_err(|e| e.to_string())?;
     drop(skeleton);
     let mut cards_seen = false;
     let mut objects_seen = false;
