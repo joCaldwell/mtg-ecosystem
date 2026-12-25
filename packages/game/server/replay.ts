@@ -1,7 +1,7 @@
 import { validateStreamPage, type PrintedCard } from '@multiverse/game-server-sdk';
 import { gunzipSync, gzipSync } from "node:zlib";
 import { ServiceError } from "@mtg-ecosystem/deck-builder/application";
-import { playerCount, type GameRecord } from "../shared/contracts.ts";
+import { playerCount, type StoredGame } from "../shared/contracts.ts";
 import {
   MAX_CHOICE_SUMMARY_CHARS,
   MAX_REPLAY_COMPRESSED_BYTES,
@@ -45,7 +45,7 @@ const FACE_KEYS = new Set(["name", "oracle_text", "mana_cost", "type_line", "ima
 const STEP_KEYS = new Set(["cursor", "observation", "looks", "events"]);
 const OBS_KEYS = new Set(["observation_version", "view", "decision", "decision_context", "combat_forecast"]);
 
-function checkOutcome(value: unknown, game: GameRecord): StoredReplayRead["outcome"] {
+function checkOutcome(value: unknown, game: StoredGame): StoredReplayRead["outcome"] {
   if (!game.outcome || !isRecord(value)) invalid();
   if (game.outcome.kind === "draw") {
     checkKeys(value, new Set(["outcome"]));
@@ -78,10 +78,10 @@ function checkCards(value: unknown): PrintedCard[] {
   });
 }
 
-function checkIdentity(read: Record<string, unknown>, game: GameRecord): StoredReplayRead {
+function checkIdentity(read: Record<string, unknown>, game: StoredGame): StoredReplayRead {
   checkKeys(read, READ_KEYS);
   // Start::profile() reports BOARD_PROFILE for a board, even on a dynamic host.
-  const profile = game.bots === null ? "commander-board" : game.identity.profile;
+  const profile = game.others === null ? "commander-board" : game.identity.profile;
   if (read.match_id !== game.id || read.viewer !== 0 || read.profile !== profile
     || read.engine_build_id !== game.identity.engine_build_id
     || read.server_build_id !== game.identity.server_build_id) invalid("Replay identity does not match this game.");
@@ -128,7 +128,7 @@ function decodeReplay(raw: Buffer, compressed: boolean): string {
 
 /** Check uploads and archives against the current SDK. Compatible changes
  * keep old replays readable even when the host's schema hash changes. */
-function validateReplay(json: string, game: GameRecord) {
+function validateReplay(json: string, game: StoredGame) {
   let input: unknown;
   try { input = JSON.parse(json); }
   catch { invalid(); }
@@ -233,7 +233,7 @@ function validateReplay(json: string, game: GameRecord) {
 }
 
 /** Store only the validated viewer recording, compressed once on upload. */
-export function validateUploadedReplay(raw: Buffer, compressed: boolean, game: GameRecord): ValidatedReplay {
+export function validateUploadedReplay(raw: Buffer, compressed: boolean, game: StoredGame): ValidatedReplay {
   const { clean, rounds, lastCursor } = validateReplay(decodeReplay(raw, compressed), game);
   const expanded = Buffer.from(JSON.stringify(clean), "utf8");
   if (expanded.length > MAX_REPLAY_EXPANDED_BYTES) tooLarge();
@@ -275,7 +275,7 @@ export function isNonLossyReplayUpdate(existing: ExistingReplayMeta | undefined,
 
 /** Re-verify stored replay bytes on read (bounded decompression + game/viewer identity).
  * Returns null if incompatible or corrupted so the caller falls back cleanly. */
-export function readVerifiedReplay(row: { schema_version: number; payload: Uint8Array }, game: GameRecord): { gzipped: Buffer; json: string } | null {
+export function readVerifiedReplay(row: { schema_version: number; payload: Uint8Array }, game: StoredGame): { gzipped: Buffer; json: string } | null {
   if (row.schema_version !== REPLAY_SCHEMA_VERSION || !(row.payload instanceof Uint8Array) || row.payload.length > MAX_REPLAY_COMPRESSED_BYTES) return null;
   try {
     const gzipped = Buffer.from(row.payload);

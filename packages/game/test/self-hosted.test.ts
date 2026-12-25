@@ -14,7 +14,7 @@ import { gameApplication } from "../server/index.ts";
 import { runBridge, type BridgeOptions } from "../server/self-hosted-bridge.ts";
 import { parseHello, RELAY_LIMITS, validRemoteSeat, type ServerRelease } from "../server/relay-protocol.ts";
 import { installRelease, payloadDigest, prepareInstall, readArchive, verifyInstall, verifyPackage } from "../server/self-hosted-update.ts";
-import type { GameIdentity, GameRecord, GameServersView, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
+import type { GameIdentity, StoredGame, GameServersView, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
 
 const identity: GameIdentity = { catalog_sha256: "b".repeat(64), profile: "fixture", engine_build_id: "fixture-engine", server_build_id: "fixture-server" };
 const HUMAN = "http://127.0.0.1:8791";
@@ -74,7 +74,7 @@ async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>
   const api = (path: string, init: RequestInit = {}) => fetch(base + path, { ...init, headers: { "Content-Type": "application/json", Origin: base, ...init.headers } });
   const revision = () => (db.prepare("SELECT revision FROM decks WHERE id=?").get(deck) as { revision: number }).revision;
   const seats = () => Array.from({ length: 4 }, () => ({ deck_id: deck, expected_revision: revision() }));
-  const record = (id: string) => JSON.parse((db.prepare("SELECT record_json FROM game_launches WHERE id=?").get(id) as { record_json: string }).record_json) as GameRecord;
+  const record = (id: string) => JSON.parse((db.prepare("SELECT record_json FROM game_launches WHERE id=?").get(id) as { record_json: string }).record_json) as StoredGame;
   return {
     db, deck, key, server, base, api, revision, seats, record, calls, stops, logs, updates, connect, pair, local,
     /** Resolves once the server said hello and the site holds its adapter. */
@@ -124,7 +124,7 @@ test("an owner's game runs on their server over the relay, pauses while it is aw
     assert.equal((await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "self_hosted_launch_02", server_id: "f".repeat(32) }) })).status, 404);
     const bridge = f.connect();
     await until(async () => (await launch().then(r => r.json())).game?.state === "active", "launch");
-    const game = (await f.api("/api/games").then(r => r.json())).games[0] as GameRecord;
+    const game = (await f.api("/api/games").then(r => r.json())).games[0] as StoredGame;
     assert.equal(game.server, f.server.id); assert.ok(f.calls.includes(`ensure:${game.id}`));
     // The native proxy route is unchanged; the request crosses the relay intact.
     const proxied = await f.api(`/api/games/${game.id}/native/v1/matches/${game.id}/events?after=1`, { headers: { Authorization: `Bearer ${"e".repeat(64)}` } }).then(r => r.json());
@@ -165,7 +165,7 @@ test("replies to the site's own requests never spend the relay's frame budget", 
   try {
     const bridge = f.connect();
     await until(async () => (await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "self_hosted_rate_01", server_id: f.server.id }) }).then(r => r.json())).game?.state === "active", "launch");
-    const game = (await f.api("/api/games").then(r => r.json())).games[0] as GameRecord;
+    const game = (await f.api("/api/games").then(r => r.json())).games[0] as StoredGame;
     // Thirty reads in flight answer far faster than five frames a second,
     // and so do the late answers to thirty reads the browser gave up on.
     const echo = f.local.proxy!;
@@ -203,7 +203,7 @@ test("the relay checks upgrades and hello, then disconnects a banned owner", asy
     assert.ok(parseHello(hello)); assert.ok(parseHello({ ...hello, payload_sha256: null }));
     for (const bad of [{ human_origin: "http://example.com:1" }, { human_origin: "http://localhost:8791" }, { version: 2 }, { identity: { ...identity, catalog_sha256: "x" } }, { lifecycle_qualified: "yes" }, { payload_sha256: "E".repeat(64) }, { payload_sha256: undefined }])
       assert.equal(parseHello({ ...hello, ...bad }), null);
-    const game = { id: "a".repeat(32), identity } as GameRecord;
+    const game = { id: "a".repeat(32), identity } as StoredGame;
     assert.equal(validRemoteSeat("{}", game, HUMAN), false);
   } finally { await f.close(); }
 });
@@ -417,7 +417,7 @@ test("the supervisor verifies the offered archive and restarts in place with the
 test("site caches admission by exact deck content and server identity, expires on hello, and bundles opening", async () => {
   const f = await fixture();
   try {
-    const validSeat = (game: GameRecord) => JSON.stringify({
+    const validSeat = (game: StoredGame) => JSON.stringify({
       bootstrap_version: 1, protocol_version: 2, server_origin: HUMAN, match_id: game.id, viewer: 0,
       capability: "a".repeat(64), engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id,
     });
@@ -453,7 +453,7 @@ test("site caches admission by exact deck content and server identity, expires o
 test("speculative relay ensure claims in one round trip, evicts on host TTL, and pauses cleanly if claim fails", async () => {
   const f = await fixture();
   try {
-    const validSeat = (game: GameRecord) => JSON.stringify({
+    const validSeat = (game: StoredGame) => JSON.stringify({
       bootstrap_version: 1, protocol_version: 2, server_origin: HUMAN, match_id: game.id, viewer: 0,
       capability: "a".repeat(64), engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id,
     });

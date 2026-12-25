@@ -146,7 +146,7 @@ function ServerRow({ server, decks, busy, onStart, onRename, onPause, onRestart,
     {server.games.length > 0 && <ul className={styles.games} role="list" aria-label={`Games on ${server.name}`}>
       {server.games.map(game => {
         const deck = "deck_id" in game.deck ? decks.get(game.deck.deck_id) : undefined;
-        const bots = game.players - 1;
+        const bots = game.seats.length - 1;
         return <li key={game.id} className={styles.game}>
           <DeckThumbnail cards={deck?.commander_art} className={styles.art} />
           <span className={styles.seats} aria-label={`You and ${bots} automated ${bots === 1 ? "seat" : "seats"}`}>

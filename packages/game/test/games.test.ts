@@ -13,7 +13,7 @@ import { gameView } from "../server/game-view.ts";
 import { REPLAY_SCHEMA_VERSION, type StoredReplay } from "../web/src/presentation/replay-format.ts";
 import { gameStatus } from "../web/src/hosted/status.ts";
 import type { BoardStart } from "@multiverse/game-server-sdk";
-import type { GameHistoryItem, GameRecap, GameCoordinatorOptions, GameDiagnosticSink, GameIdentity, GameRecord, NativeGameAdapter, NativeGameStatus, Opponents } from "../shared/contracts.ts";
+import type { GameHistoryItem, GameRecap, GameCoordinatorOptions, GameDiagnosticSink, GameIdentity, StoredGame, NativeGameAdapter, NativeGameStatus, Opponents } from "../shared/contracts.ts";
 import { newDeck, testDb, add } from "../../deck-builder/test/helpers.ts";
 import { OWNER, agent } from "../../deck-builder/test/actors.ts";
 import { exportAccount, accountScopes, deleteAccount } from "../../deck-builder/src/accounts.ts";
@@ -24,7 +24,7 @@ function fixture(diagnostic?: GameDiagnosticSink, extra: Partial<GameCoordinator
   add(db, id, "id-atraxa", { role: "commander" }); add(db, id, "id-solring");
   const revision = () => (db.prepare("SELECT revision FROM decks WHERE id=?").get(id) as { revision: number }).revision;
   const seats = (r = revision()) => Array.from({ length: 4 }, () => ({ deck_id: id, revision: r }));
-  const matches = new Set<string>(), ensured: GameRecord[] = [], stops: string[] = [];
+  const matches = new Set<string>(), ensured: StoredGame[] = [], stops: string[] = [];
   let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], human_waiting_since: null, human_clock_expired: false, rule_fault: false, limit_stop: null, outcome: null, catalog_sha256: "c".repeat(64) };
   let admitHook: (() => void | Promise<void>) | undefined;
   let ensureHook: (() => void | Promise<void>) | undefined;

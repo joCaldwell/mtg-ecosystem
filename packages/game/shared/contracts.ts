@@ -1,6 +1,9 @@
 /** Product coordination DTOs, not replacements for native rules/SDK DTOs. */
 import type { BoardAnswer, BoardExport, BoardRefusal, BoardStart, DropKind, NotNow } from "@multiverse/game-server-sdk";
+import type { CommanderArt } from "@mtg-ecosystem/deck-builder/together";
+import type { HostGame, HostGameRef, SeatCall, SeatMode, SeatRequest, SeatWait } from "./together.ts";
 export type { BoardExport, BoardRefusal, BoardStart, DropKind, NotNow };
+export type * from "./together.ts";
 export type GameCards = ReadonlyArray<{ oracle_id: string; role: "card" | "commander" | "companion"; quantity: number }>;
 /** One of the owner's decks at a revision. */
 export interface GameDeck {
@@ -32,7 +35,7 @@ export interface PreconSummary {
   name: string;
   commanders: string[];
   color_identity: string | null;
-  commander_art: Array<{ oracle_id: string; name: string; image_art_crop: string; artist: string }>;
+  commander_art: CommanderArt[];
 }
 /** Why live games do not admit a deck, and how many commanders, copies
  * of one commander, companions, cards or unplayable cards that counts. */
@@ -64,15 +67,16 @@ export type NativeBoardAdmission = Extract<GameAdmission, { state: "unavailable"
 export type GameOutcome = { kind: "win"; winner: number } | { kind: "draw" };
 /** `owner_paused`: the owner paused the games on a self-hosted server; like
  * host absence it counts toward neither lifetime nor think time.
- * `owner_ended`: the owner ended the game; it is interrupted with no result. */
-export type GamePause = "consumer_failed" | "rule_fault" | "human_timeout" | "native_unavailable" | "identity_mismatch" | "lifetime_exceeded" | "owner_paused" | "owner_ended";
-/** Who answers for every seat but 0 (Rust `SeatMode`): `passive` does nothing. */
+ * `owner_ended`: the owner ended the game; it is interrupted with no result.
+ * `person_gone`: so did someone leaving it, or an account that may no longer play. */
+export type GamePause = "consumer_failed" | "rule_fault" | "human_timeout" | "native_unavailable" | "identity_mismatch" | "lifetime_exceeded" | "owner_paused" | "owner_ended" | "person_gone";
+/** Who answers for every seat but 0 of a game started from a board. */
 export type Opponents = OpponentMode[];
-export type OpponentMode = "bot" | "passive";
+export type OpponentMode = Exclude<SeatMode, "person">;
 /** CR 800.1 and the engine's limits: a game begins with two to six players. */
 export const seatCountOk = (players: number): boolean => players >= 2 && players <= 6;
 /** How many players a game began with. */
-export const playerCount = (game: Pick<GameRecord, "bots" | "opponents">): number => 1 + (game.bots ?? game.opponents ?? []).length;
+export const playerCount = (game: Pick<StoredGame, "modes">): number => game.modes.length;
 export type LimitStopKind = "paused" | "stopped";
 /** Minimal permitted locator for a recorded human decision in a finished game. */
 export interface ReplayDecisionLocator {
@@ -80,8 +84,9 @@ export interface ReplayDecisionLocator {
   readonly cursor: string;
   readonly decision_token: string;
 }
-/** The site's private record of a game, every seat's deck included. A browser gets `GameView`. */
-export interface GameRecord {
+/** The site's private record of a game, every seat's deck included; it never
+ * leaves the coordinator. A browser gets `GameView`, a host `HostGame`. */
+export interface StoredGame {
   /** By handle, for a game started from a playtest. */
   board_looks?: Record<string, string>;
   /** The playtest's seat for each of the game's, which has none for whoever was already out. */
@@ -89,22 +94,27 @@ export interface GameRecord {
   /** Editable display name supplied by the site on owner reads. */
   title?: string | null;
   id: string;
-  /** The human's deck, seat 0; for a board, the deck whose playtest it came from. */
+  /** Who plays each seat, 0 first. */
+  modes: SeatMode[];
+  /** Began with more than one person, and stays so when they leave. */
+  shared?: true;
+  /** The owner's deck, seat 0; for a board, the deck whose playtest it came from. */
   deck: SeatDeck;
   /** Every seat but 0, one to five. Null: the game began from a board, which no record carries. */
-  bots: SeatDeck[] | null;
-  /** How a board game's seats but 0 play; a deck game's are bots. */
-  opponents?: Opponents;
+  others: SeatDeck[] | null;
   identity: GameIdentity;
   /** The match's own catalog, as its host first reported it; under the
    * dynamic profile it is the projection of its cards, not `identity`'s. */
   catalog_sha256?: string;
   state: "provisioning" | "active" | "paused" | "completed" | "interrupted";
   pause: GamePause | null;
+  /** Whose time ran out (`human_timeout`), or who is gone (`person_gone`). */
+  pause_seat?: number;
   outcome: GameOutcome | null;
   created_at: number;
   updated_at: number;
-  human_waiting_since: number | null;
+  /** The people who owe a decision. */
+  waits: SeatWait[];
   /** The game stands still at a limit on its table's size: `paused` when its
    * player can go on, `stopped` when it can't. It stays `active`: its host
    * runs, its seats keep reading, and no think time counts. */
@@ -121,21 +131,39 @@ export interface GameRecord {
   absent_ms?: number;
   /** When the game last resumed after absence; think time restarts here. */
   resumed_at?: number;
-  /** A self-hosted server's own wait timestamp, used only to tell one wait
-   * from the next: its clock is never compared with the site's, so
-   * `human_waiting_since` is the site's time when it first saw this wait. */
-  host_waiting_since?: number | null;
   /** Set on an isolated practice game branched from a recorded decision;
    * excluded from history, recap, rounds and problem reports. */
   practice?: ReplayDecisionLocator;
 }
-/** A game as its player's browser is told of it (server/game-view.ts): nothing
- * of another seat's deck, and no hash that a deck could be checked against. */
-export interface GameView extends Pick<GameRecord, "id" | "title" | "state" | "pause" | "outcome" | "created_at" | "updated_at" | "limit_stop" | "completed_at" | "consumers_stopped" | "server" | "absent_since" | "practice"> {
-  /** The player's own deck; for a board, the deck whose playtest it came from. */
+/** A seat as everyone in the game may know it. */
+export interface GameSeatView {
+  seat: number;
+  /** Null for a seat nobody sits in: a bot's, or one that does nothing. */
+  handle: string | null;
+  /** Null as `handle` is. */
+  online: boolean | null;
+  /** Empty for a game that began from a board. */
+  commanders: string[];
+  art: CommanderArt[];
+  /** Null until the game has a result. */
+  outcome: "won" | "lost" | "draw" | null;
+}
+/** A game as one of its players' browsers is told of it (server/game-view.ts):
+ * of another seat only what the table shows everyone, and no hash that a deck
+ * could be checked against. */
+export interface GameView extends Pick<StoredGame, "id" | "state" | "pause" | "pause_seat" | "outcome" | "created_at" | "updated_at" | "limit_stop" | "completed_at" | "consumers_stopped" | "absent_since" | "practice"> {
+  /** The reader's seat. */
+  viewer: number;
+  /** The reader runs the game: its server, title, pause and end are theirs alone. */
+  owner: boolean;
+  shared: boolean;
+  /** For the owner only. */
+  title?: string;
+  server?: string;
+  /** The reader's own deck; for a board, the deck whose playtest it came from. */
   deck: { deck_id: number; revision: number } | { precon: number; name: string };
-  /** How many players the game began with. */
-  players: number;
+  /** Every seat, 0 first. */
+  seats: GameSeatView[];
   from_board: boolean;
   /** Its server is still making room for it; it opens by itself. */
   starting: boolean;
@@ -168,18 +196,24 @@ export interface GameLaunchResult<Admission = GameAdmission, Game = GameView> {
 }
 /** Minimal native stop identity survives account deletion until acknowledgment.
  * It contains no account, deck, source, notes or seat credential. */
-export type GameStopTarget = Pick<GameRecord, "id" | "identity" | "server">;
+export type GameStopTarget = Pick<StoredGame, "id" | "identity" | "server">;
+/** What a host says of one person's seat. */
+export interface NativePerson {
+  seat: number;
+  /** Stable across native recovery for the current decision; a new decision
+   * starts a new wait, polling/heartbeats never reset it. */
+  waiting_since: number | null;
+  /** The native host paused because this seat's own clock ran out. */
+  clock_expired: boolean;
+}
 /** `consumers` is every seat but 0, which the native worker plays. No credential is returned by status. */
 export interface NativeGameStatus {
   identity: GameIdentity;
   /** The match's own catalog ; no seat is told it. */
   catalog_sha256: string;
   consumers: readonly ("running" | "failed" | "stopped")[];
-  /** Stable across native recovery for the current human decision; a new
-   * decision starts a new wait, polling/heartbeats never reset it. */
-  human_waiting_since: number | null;
-  /** The native host paused because the human seat's own clock ran out. */
-  human_clock_expired: boolean;
+  /** Every person's seat, in seat order. */
+  people: readonly NativePerson[];
   /** The native host hit a rules error and paused before it; the game can't continue. */
   rule_fault: boolean;
   /** The native host stands still at a limit on the table's size. */
@@ -242,7 +276,8 @@ export type GameDiagnosticSink = (event: GameDiagnosticEvent) => void | Promise<
 export interface NativeGameAdapter {
   /** Exact identities are mandatory on admission AND recovery. */
   identity: GameIdentity;
-  proxy?(game: GameRecord, request: NativeGameProxyRequest, signal: AbortSignal): Promise<NativeGameProxyResponse>;
+  /** Checks the request's bearer against the seat it names. */
+  proxy?(call: SeatRequest, signal: AbortSignal): Promise<NativeGameProxyResponse>;
   /** True only after real durable create/recover + isolated bots + stop proof. */
   lifecycle_qualified: boolean;
   /** The pod, seat 0 first. */
@@ -250,27 +285,27 @@ export interface NativeGameAdapter {
   /** Every reason this board cannot start a game here. */
   checkBoard(board: BoardStart, signal: AbortSignal): Promise<NativeBoardAdmission>;
   /** Must durably deduplicate by game.id, including uncertain create outcomes.
-   * Bind every immutable deck, exact identities and human seat 0. Bot
+   * Bind every immutable deck, exact identities and every seat's mode. Bot
    * credentials, journals and distinct consumer leases stay in private storage.
    * Retrying ensure must recover the SAME match; never create a replacement.
    * `board` starts a board game; the host keeps it, so later calls omit it. */
-  ensure(game: GameRecord, signal: AbortSignal, board?: BoardStart): Promise<void>;
-  status(game: GameRecord, signal: AbortSignal): Promise<NativeGameStatus>;
+  ensure(game: HostGame, signal: AbortSignal, board?: BoardStart): Promise<void>;
+  status(game: HostGameRef, signal: AbortSignal): Promise<NativeGameStatus>;
   /** A board game as it stands now, hidden cards and all, read with the host's
-   * own capability; stopped by a rules error or a limit, as its host last kept it. Only
-   * the coordinator may ask; never a seat. */
-  board(game: GameRecord, signal: AbortSignal): Promise<NativeBoard>;
+   * own capability; stopped by a rules error (`fault`) or a limit, as its host
+   * last kept it. Only the coordinator may ask; never a seat. */
+  board(game: HostGameRef, fault: boolean, signal: AbortSignal): Promise<NativeBoard>;
   /** How many answers the host saved for this game, every seat's, running or
    * not, on any build: a report keeps it as `mtg-server case --before`. */
-  lastAnswer(game: GameRecord, signal: AbortSignal): Promise<number>;
+  lastAnswer(game: HostGameRef, signal: AbortSignal): Promise<number>;
   /** Create an isolated branched practice match on the host from a finished
    * single-human source match at a verified seat-0 decision. */
-  branch?(source: GameRecord, target: GameRecord, locator: ReplayDecisionLocator, signal: AbortSignal): Promise<{ catalog_sha256: string; initial_boundary: number }>;
+  branch?(source: HostGameRef, target: HostGameRef, locator: ReplayDecisionLocator, signal: AbortSignal): Promise<{ catalog_sha256: string; initial_boundary: number }>;
   /** Ensure the match is running, read its status, and optionally bundle the
    * human seat's opening reads in one host round trip. `speculative` tracks the
    * match in the host's bounded speculative slot (with a host safety TTL) so it
    * never blocks updates or real games until claimed. */
-  ensureWithStatus?(game: GameRecord, options: { opening: boolean; speculative?: boolean; board?: BoardStart }, signal: AbortSignal): Promise<{ status: NativeGameStatus; opening?: GameOpening }>;
+  ensureWithStatus?(game: HostGame, options: { opening: boolean; speculative?: boolean; board?: BoardStart }, signal: AbortSignal): Promise<{ status: NativeGameStatus; opening?: GameOpening }>;
   /** Promote a speculative match into normal active ownership on the host and
    * clear its speculative idle TTL. Returns false if the host already evicted it. */
   claim?(id: string, signal: AbortSignal): Promise<boolean>;
@@ -280,17 +315,17 @@ export interface NativeGameAdapter {
    * stop consumers if this coordinator process dies. Never invent rules loss. */
   /** `owner_deleted`: the record is gone; also delete the game's stored data. */
   stop(game: GameStopTarget, reason: GamePause | "completed" | "shutdown" | "owner_deleted", signal: AbortSignal): Promise<void>;
-  /** Return ONLY generated SeatBootstrap file bytes for human seat 0, <=4096
+  /** Return ONLY generated SeatBootstrap file bytes for the seat named, <=4096
    * bytes, bound to exact match/build and configured same-origin proxy.
    * Caller must validate with the generated SDK before delivery. Never return
    * operator/bot capabilities, arbitrary JSON or a ClientConfig as seat auth. */
-  humanBootstrap(game: GameRecord, signal: AbortSignal): Promise<string>;
-  /** Fetch the human seat bootstrap and its initial wire reads in one host round trip. */
-  humanOpening?(game: GameRecord, signal: AbortSignal): Promise<HumanSeatResult>;
-  /** Use the generated native SDK parser, then verify viewer=0, match_id=game.id,
+  humanBootstrap(call: SeatCall, signal: AbortSignal): Promise<string>;
+  /** Fetch that seat's bootstrap and its initial wire reads in one host round trip. */
+  humanOpening?(call: SeatCall, signal: AbortSignal): Promise<HumanSeatResult>;
+  /** Use the generated native SDK parser, then verify viewer=seat, match_id=id,
    * exact engine/server pins and configured proxy origin. Must return
    * false for extra credentials or an unqualified delivery path. */
-  validateHumanBootstrap(bytes: string, game: GameRecord): boolean;
+  validateHumanBootstrap(bytes: string, call: SeatCall): boolean;
 }
 /** Connected self-hosted servers (docs/self-hosted-server.md). */
 export interface GameServerAdapters {
@@ -363,6 +398,7 @@ export interface GameHistoryItem {
   preconName?: string;
   seats: { commanders: string[]; art: PreconSummary["commander_art"] }[];
 }
+/** A solo game's; a shared one's is `SharedRecap`. */
 export interface GameRecap {
   item: GameHistoryItem;
   game: GameView;

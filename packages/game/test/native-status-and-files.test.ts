@@ -4,14 +4,14 @@ import { syncBuiltinESMExports } from "node:module";
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { GameDiagnosticEvent, GameDiagnosticSink, GameRecord } from "../shared/contracts.ts";
+import type { GameDiagnosticEvent, GameDiagnosticSink, StoredGame } from "../shared/contracts.ts";
 import { nativeStatus } from "../server/native-status.ts";
 import { nativeDiagnostics, nativeFailureCause, type NativeFileDetail } from "../server/native-diagnostics.ts";
 import { readPrivate } from "../server/native-private.ts";
 import { readNativeBootstrap } from "../server/native-bootstrap.ts";
 
 const identity = { catalog_sha256: "d".repeat(64), profile: "fixture", engine_build_id: "e".repeat(64), server_build_id: "f".repeat(64) };
-const game: GameRecord = { id: "a".repeat(32), identity, deck: { deck_id: 1, revision: 1, cards: [], sha256: "b".repeat(64) }, bots: [{}, {}, {}] as never, state: "active", pause: null, outcome: null, created_at: 1, updated_at: 1, human_waiting_since: null, consumers_stopped: false };
+const game: StoredGame = { id: "a".repeat(32), identity, deck: { deck_id: 1, revision: 1, cards: [], sha256: "b".repeat(64) }, bots: [{}, {}, {}] as never, state: "active", pause: null, outcome: null, created_at: 1, updated_at: 1, human_waiting_since: null, consumers_stopped: false };
 const resumePayload = () => ({ protocol_version: 2, match_id: game.id, viewer: 0, engine_build_id: identity.engine_build_id,
   server_build_id: identity.server_build_id, profile: identity.profile, next: "0", state: { status: "pending" }, lifecycle: null, outcome: null });
 const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { "content-type": "application/json" } });
