@@ -708,6 +708,31 @@ fn any_colors(
         .map(|(i, _)| i)
 }
 
+/// CR 400.7d, 601.2h: whether a text on an object other than the spell being
+/// cast may ask which mana pays for that spell. What it asks about its own
+/// cast is already paid.
+fn reads_others_mana(text: &Definition) -> bool {
+    use crate::query::production::{given_to_spells, on_cast, spent_mana_matters};
+    use mtg_contracts::kir::{Change, Lasting, Scope};
+    use mtg_contracts::names_spent_mana_of_casts;
+    let triggered = text.triggered.iter().any(|ability| {
+        spent_mana_matters(ability) && (on_cast(ability) || names_spent_mana_of_casts(ability))
+    });
+    // A static reads another's cast where it gives a text away, or counts for
+    // other entrants by what each was paid with (CR 614.12).
+    let shared = |effect: &StaticEffect| match effect {
+        StaticEffect::Continuous(Lasting { changes, .. }) => (changes.iter())
+            .any(|c| matches!(c, Change::GrantAbility { .. } | Change::AbilitiesOf { .. })),
+        StaticEffect::EntersWithCounters { affects, .. } => !matches!(affects, Scope::Source),
+        effect => given_to_spells(effect).is_some(),
+    };
+    triggered
+        || text.static_abilities.iter().any(|ability| {
+            spent_mana_matters(ability)
+                && (shared(&ability.effect) || names_spent_mana_of_casts(ability))
+        })
+}
+
 /// CR 601.2h, 702.44a: whether a text this player can read may ask which
 /// colors pay for the spell on top. None when a text can't be read.
 fn spent_colors_read(txn: &RulesTxn, player: PlayerId) -> Option<bool> {
@@ -724,7 +749,7 @@ fn spent_colors_read(txn: &RulesTxn, player: PlayerId) -> Option<bool> {
             continue;
         }
         let text = txn.copiable_definition(object.id).ok()?;
-        if spent_mana_matters(&(&text.triggered, &text.static_abilities)) {
+        if reads_others_mana(&text) {
             return Some(true);
         }
     }
