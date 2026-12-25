@@ -50,7 +50,7 @@ export interface CommandSnapshot {
 export const disabledCommand = (): CommandSnapshot => ({ phase: 'disabled', commandId: null, disposition: null, rejection: null, failure: null });
 export function journalBinding(binding: import('./read-state.ts').ReadBinding, protocol: string): JournalBinding {
   return immutable({ origin: binding.server_origin, match: binding.match_id, seat: String(binding.viewer), engineBuild: binding.engine_build_id,
-    serverBuild: binding.server_build_id, catalog: binding.catalog_sha256, protocol });
+    serverBuild: binding.server_build_id, protocol });
 }
 function sameContext(a: CommandContext | null, b: CommandContext): boolean {
   return !!a && a.incarnation === b.incarnation && a.revision === b.revision && a.token === b.token && sameBinding(a.binding, b.binding);

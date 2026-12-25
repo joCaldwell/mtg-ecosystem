@@ -1,9 +1,8 @@
 import type { AdviceRequest, AutopilotAsk } from '../decisions/payment.ts';
-import type { AutopilotResult, CardNamesRequest, CardNamesResponse, DraftCheckRequest, DraftCheckResponse, Observation, PaymentAdviceResponse, RejectionReason, SeatResume, ResolvedPage } from '@multiverse/game-server-sdk';
-import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
+import type { AutopilotResult, CardNamesRequest, CardNamesResponse, DraftCheckRequest, DraftCheckResponse, Observation, PaymentAdviceResponse, PrintedCard, RejectionReason, SeatResume, ResolvedPage } from '@multiverse/game-server-sdk';
 import type { ExternalStore } from './contracts.ts';
 import { CommandLifecycle, disabledCommand, journalBinding, type CommandContext, type CommandEffects, type CommandSnapshot, type ConcedeIntent, type DecisionIntent } from './command.ts';
-import { extendTrail, immutable, resumeRead, streamRead, SessionFailure, type FailureKind, type ReadBinding, type TrailStep } from './read-state.ts';
+import { extendTrail, immutable, resumeRead, streamRead, withCards, SessionFailure, type FailureKind, type ReadBinding, type TrailStep } from './read-state.ts';
 import { MAX_READ_RETRY_MS } from './retry.ts';
 
 export type { DraftCheckResponse };
@@ -22,11 +21,9 @@ export interface ReadTransport {
   /** Entries with changes applied to `base`; null when they do not reach the
    *  host's digest, so the caller reads a full view. */
   poll(after: string, signal: AbortSignal, base: Observation | null): Promise<ResolvedPage | null>;
-  /** Null means an explicit missing metadata response, never failed validation. */
-  presentation(signal: AbortSignal): Promise<PresentationArtifact | null>;
-  /** Optional browser effect called right after validated opening reads arrive,
-   * before durable journal recovery and React commit. */
-  onOpening?(read: SeatResume, metadata: PresentationArtifact | null): void;
+  /** Optional browser effect called right after the validated opening read
+   * arrives, before durable journal recovery and React commit. */
+  onOpening?(read: SeatResume, cards: readonly PrintedCard[]): void;
   /** Core's read-only preview of the seat's current payment and its staged
    * plan, bound to the decision token and the revision it was offered at. */
   paymentAdvice?(request: AdviceRequest, signal: AbortSignal): Promise<PaymentAdviceResponse>;
@@ -51,16 +48,15 @@ export interface ReadSnapshot {
   readonly read: SeatResume | null;
   /** The committed views behind `read`, newest last (`extendTrail`). */
   readonly trail: readonly TrailStep[];
-  readonly metadata: PresentationArtifact | null;
-  readonly metadataMissing: boolean;
+  /** The printed cards this seat's answers have named, first seen first. */
+  readonly cards: readonly PrintedCard[];
   readonly retry: number;
   readonly httpStatus?: number | undefined;
   readonly failure: FailureKind | null;
 }
-const empty = (): ReadSnapshot => immutable({ command: disabledCommand(), connection: 'idle', binding: null, read: null, trail: [], metadata: null, metadataMissing: false, retry: 0, failure: null });
+const empty = (): ReadSnapshot => immutable({ command: disabledCommand(), connection: 'idle', binding: null, read: null, trail: [], cards: [], retry: 0, failure: null });
 let nextIncarnation = 0;
 const position = (read: SeatResume) => ({ revision: read.next, token: read.state.status === 'available' ? read.state.observation.decision?.token ?? null : null });
-interface VerifiedReads { readonly metadata: PresentationArtifact | null }
 interface Run {
   readonly cancel: ReturnType<SessionEffects<unknown>['cancellation']>;
   pollCancel: ReturnType<SessionEffects<unknown>['cancellation']> | null;
@@ -126,7 +122,11 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
   autopilot = async (request: AutopilotAsk, signal?: AbortSignal): Promise<AutopilotResult | null> => {
     const run = this.#run;
     if (!run || !this.#current(run) || !run.transport?.autopilot) return null;
-    return run.transport.autopilot(request, signal ? AbortSignal.any([signal, run.cancel.signal]) : run.cancel.signal);
+    const result = await run.transport.autopilot(request, signal ? AbortSignal.any([signal, run.cancel.signal]) : run.cancel.signal);
+    // A pass can name a card that left before this page's first view.
+    const cards = withCards(this.#snapshot.cards, result.cards);
+    if (this.#current(run) && cards !== this.#snapshot.cards) this.#update({ cards });
+    return result;
   };
   submitIntent = async (intent: DecisionIntent): Promise<void> => { await this.#run?.commands?.submitIntent(intent); };
   /** The read a concession would answer, while the seat may concede: a live
@@ -179,9 +179,6 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
       if (!release) { this.#update({ connection: 'blocked' }); return; }
       run.release = release;
       let initialized = false;
-      // Keep completed stages of the current verification across a hinted 429.
-      // A sliding window may allow only one request after each cooldown.
-      let verification: VerifiedReads | null = null;
       let consecutiveFailures = 0;
       // A successful empty poll does not reset a collision/rate-limit budget.
       let rateLimitFailures = 0;
@@ -192,22 +189,12 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
         try {
           if (!initialized) {
             this.#update({ connection: 'authenticating' });
-            // The opening reads run at once (each is a relay round trip); the
-            // resume is checked once presentation identity is verified.
-            const resuming = transport.resume(signal);
-            resuming.catch(() => {});
-            let assets = verification;
-            if (!assets) {
-              const metadata = await transport.presentation(signal);
-              if (!this.#current(run)) return;
-              if (metadata && metadata.catalog_sha256 !== binding.catalog_sha256) throw new SessionFailure('incompatible');
-              assets = verification = immutable({ metadata });
-            }
-            const read = resumeRead(binding, this.#snapshot.read, await resuming);
+            const resumed = await transport.resume(signal);
+            const read = resumeRead(binding, this.#snapshot.read, resumed);
             if (!this.#current(run)) return;
-            const { metadata } = assets;
-            transport.onOpening?.(read, metadata);
-            this.#update({ read, trail: extendTrail(this.#snapshot.trail, read), metadata, metadataMissing: metadata === null });
+            const cards = withCards(this.#snapshot.cards, resumed.cards);
+            transport.onOpening?.(read, cards);
+            this.#update({ read, trail: extendTrail(this.#snapshot.trail, read), cards });
             if (commands && !run.commands) {
               run.effects = commands;
               run.commandsBinding = journalBinding(binding, commands.protocol);
@@ -217,7 +204,6 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
               await run.commands.recover();
               if (!this.#current(run)) return;
             }
-            if (!cooledDown) verification = null;
             initialized = true;
           } else {
             const current = this.#snapshot.read!;
@@ -236,12 +222,11 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
             const read = full ? streamRead(binding, current, full) : resumeRead(binding, current, resumed!);
             // One publish (one render) carries the view and the move it settled.
             const command = run.commands?.settle(position(read));
-            this.#update({ read, trail: extendTrail(this.#snapshot.trail, read, full ?? undefined), ...(command ? { command } : {}) });
+            this.#update({ read, trail: extendTrail(this.#snapshot.trail, read, full ?? undefined), cards: withCards(this.#snapshot.cards, (full ?? resumed)!.cards), ...(command ? { command } : {}) });
           }
           // A successful recovery resume alone cannot renew the retry budget:
           // the next poll may still fail. Only a successful stream read does.
           if (polling) {
-            verification = null;
             consecutiveFailures = 0;
             // Successful reads after an observed server cooldown establish real
             // recovery. Hintless collision loops retain their bounded budget.
@@ -274,7 +259,6 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
           this.#update({ connection: 'retrying', retry: attempt, failure: kind });
           const hint = kind === 'rate-limited' ? transport.retryAfter?.() ?? 0 : 0;
           const cooldown = Number.isFinite(hint) ? Math.min(MAX_READ_RETRY_MS, Math.max(0, hint)) : 0;
-          if (cooldown === 0) verification = null;
           await this.#effects.wait(Math.max(500 * 2 ** (Math.min(attempt, 4) - 1), cooldown), signal);
           if (!this.#current(run)) return;
           if (cooldown > 0) cooledDown = true;
@@ -287,7 +271,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
       if (this.#current(run)) {
         const kind = error instanceof SessionFailure ? error.kind : this.#effects.classify(error);
         const clear = ['unauthorized', 'incompatible', 'invalid-file'].includes(kind);
-        this.#update({ connection: kind, failure: kind, httpStatus: this.#effects.httpStatus?.(error), ...(clear ? { read: null, trail: [], metadata: null } : {}) });
+        this.#update({ connection: kind, failure: kind, httpStatus: this.#effects.httpStatus?.(error), ...(clear ? { read: null, trail: [], cards: [] } : {}) });
       }
     } finally { this.#finish(run); }
   };

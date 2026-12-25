@@ -42,7 +42,6 @@ ROOT = Path(__file__).resolve().parents[1]
 # Rust build inputs of the schema export: a commit's export is keyed by these trees.
 SDK_KEY_PATHS = ('Cargo.toml', 'Cargo.lock', 'packages/game-engine/crates', 'packages/game-server/src',
                  'packages/game-server/Cargo.toml', 'packages/game-server/build.rs')
-PRESENTATION = 'packages/game-server/tools/presentation.schema.json'
 SDK_CACHE_KEEP = 32
 SCAN_PATHS = ('packages/game-engine/crates/contracts/src', 'packages/game-engine/crates/compiler/src',
               'packages/game-engine/crates/view/src', 'packages/game-engine/crates/core/src/engine/kir')
@@ -235,7 +234,7 @@ def schema_names(node, path, out):
         schema_names(node.get(key), path, out)
 
 
-def sdk_names(export, presentation):
+def sdk_names(export):
     """`Type`, `Type.field[.field]` and `Type.field=tag`; a root's own body is `root:<name>`.
     Definitions are Rust type names, shared across roots, so they carry no root."""
     names = set()
@@ -250,10 +249,10 @@ def sdk_names(export, presentation):
         for name, definition in defs.items():
             names.add(name)
             schema_names(definition, name, names)
-        standalone_roots = {'bootstrap': export['bootstrap'], 'presentation': presentation}
+        standalone_roots = {'bootstrap': export['bootstrap']}
     else:
         standalone_roots = {name: value for name, value in protocol.items() if isinstance(value, dict)}
-        standalone_roots.update(bootstrap=export['bootstrap'], presentation=presentation)
+        standalone_roots.update(bootstrap=export['bootstrap'])
     for root, schema in sorted(standalone_roots.items()):
         names.add(f'root:{root}')
         schema_names({key: value for key, value in schema.items() if key != 'definitions'}, f'root:{root}', names)
@@ -338,7 +337,7 @@ def sdk_changes(base, server, head_export=None, persist=True):
     """(added, removed) or a notice string when the base export is unavailable."""
     if head_export is None:
         head_export = export_schema(server)
-    head = sdk_names(head_export, json.loads((ROOT / PRESENTATION).read_text()))
+    head = sdk_names(head_export)
     head_key = sdk_key('HEAD')
     clean = not git('status', '--porcelain', '--untracked-files=all', '--', *SDK_KEY_PATHS)
     if clean and persist:
@@ -349,8 +348,7 @@ def sdk_changes(base, server, head_export=None, persist=True):
     if base_export is None:
         return (f'no cached schema export for base {base[:12]}; to list SDK names, run '
                 f'`sh scripts/engine-env.sh python3 -B scripts/rework-baseline.py ensure --ref {base}` and rerun')
-    presentation = git('show', f'{base}:{PRESENTATION}', check=False)
-    names = sdk_names(base_export, json.loads(presentation) if presentation else {})
+    names = sdk_names(base_export)
     return sorted(head - names), sorted(names - head)
 
 
@@ -371,8 +369,8 @@ def build_server():
 # unrotated games proves both, so every pod's final state and journal digests
 # (the full accepted-input sequence) are compared, with its row.
 PODS = [['commander-foundations-v1', '--games', '2', '--threads', '2', '--seed-start', seed] for seed in ('0', '17')]
-# Tracked wire pins: SDK schemas and digests, presentation schema, save fixtures.
-WIRE_PINS = ('packages/game-server/sdk/schema', 'packages/game/sdk-qualification.json', PRESENTATION,
+# Tracked wire pins: SDK schemas and digests, save fixtures.
+WIRE_PINS = ('packages/game-server/sdk/schema', 'packages/game/sdk-qualification.json',
              'packages/game-engine/tests/fixtures/saves', 'packages/game-engine/tests/fixtures/proved-account-digests.json')
 
 

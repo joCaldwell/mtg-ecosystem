@@ -1,5 +1,5 @@
 /** Finite all-White Commander development policy. Only permitted DTOs enter it. */
-import type { Candidate, Observation, Answer, PublicManifest } from '../client.ts';
+import type { Candidate, Observation, Answer } from '../client.ts';
 import type { ManaCost, VisibleObject } from '../../generated/protocol-types.js';
 import { minimumPick } from './foundations-consumer.ts';
 
@@ -21,16 +21,15 @@ function whiteCost(cost: ManaCost): bigint {
  * Public commander history supplies tax; quantities never pass through Number.
  */
 export function commanderDevelopmentPolicy(
-  observation: Observation, viewer: number, manifest: PublicManifest,
+  observation: Observation, viewer: number, profile: string,
 ): Answer | null {
   const view = observation.view;
   if (view.viewer !== viewer || !Number.isSafeInteger(viewer) || viewer < 0 || viewer >= view.players.length) return fail();
   const request = observation.decision;
   if (request === null) return null;
-  if (request.player !== viewer || manifest.profile !== 'commander-foundations-v1') return fail();
-  const [commanderId, ...partners] = manifest.decks[viewer]?.commanders ?? [];
-  if (commanderId !== ISAMARU_ORACLE_ID || partners.length !== 0
-    || manifest.decks.some(deck => deck.commanders.join() !== commanderId)) return fail();
+  if (request.player !== viewer || profile !== 'commander-foundations-v1') return fail();
+  if (view.commanders.some(commander => commander.oracle_id !== ISAMARU_ORACLE_ID)
+    || view.commanders.filter(commander => commander.history.owner === viewer).length !== 1) return fail();
   const isPlains = (card: VisibleObject): boolean => card.characteristics?.kind === 'land'
     && card.characteristics.basic && card.characteristics.subtypes.includes('Plains');
   const untappedPlains = (): VisibleObject[] => view.objects.filter(card => card.zone.zone === 'battlefield'
@@ -60,10 +59,10 @@ export function commanderDevelopmentPolicy(
           && card.zone.owner === viewer && isPlains(card));
         if (land !== undefined) return pick(c=>c.candidate==='action' && c.action.action==='play_land' && c.action.object===land.handle);
       }
-      const card = view.objects.find(card => card.oracle_id === commanderId && card.owner === viewer
+      const card = view.objects.find(card => card.oracle_id === ISAMARU_ORACLE_ID && card.owner === viewer
         && card.zone.zone === 'command' && card.zone.owner === viewer);
       if (card === undefined) return pass();
-      const history = view.commanders.find(row => row.oracle_id === commanderId && row.history.owner === viewer);
+      const history = view.commanders.find(row => row.oracle_id === ISAMARU_ORACLE_ID && row.history.owner === viewer);
       if (history === undefined || card.characteristics === undefined || card.characteristics === null) return fail();
       const tax = quantity(history.next_tax);
       if (tax < 0n) return fail();
@@ -98,7 +97,7 @@ export function commanderDevelopmentPolicy(
       return {answer:'pick',picks:shape.rows.map(slot=>{
         const c=candidates[slot.subject];
         const card=c?.candidate==='object' && view.objects.find(o=>o.handle===c.object);
-        if(!card || card.oracle_id!==commanderId || !card.attack_ready || card.tapped || quantity(card.characteristics?.power ?? '0')<=0n) return [];
+        if(!card || card.oracle_id!==ISAMARU_ORACLE_ID || !card.attack_ready || card.tapped || quantity(card.characteristics?.power ?? '0')<=0n) return [];
         const players=slot.allowed.flatMap(i=>{const c=candidates[i];return c?.candidate==='player'?[{i,p:c.player}]:[];});
         const seats=view.players.length;
         players.sort((a,b)=>(a.p-viewer+seats)%seats-(b.p-viewer+seats)%seats);

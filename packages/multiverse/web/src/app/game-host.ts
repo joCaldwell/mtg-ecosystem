@@ -1,6 +1,6 @@
 import type { GameBrowserHost, GameOpening, ReplayLink, StartingLaunch, StashedLaunch } from "@multiverse/game/browser-host";
 import { lazy, useCallback, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
-import { api, ApiError, type GameRecord, type SeatChoice } from "../api/client.ts";
+import { api, ApiError, type GameLaunchResult, type GameView, type SeatChoice } from "../api/client.ts";
 import { useQuery } from "../api/useQuery.ts";
 import { PHONE_QUERY } from "./breakpoints.ts";
 import { href, navigate } from "./routes.ts";
@@ -103,16 +103,21 @@ export function preloadLiveGameModule(): Promise<LiveGameModule | null> {
   return liveGamePreload;
 }
 
-async function launchGameWithPause(seats: SeatChoice[], requestId: string, server?: string, title?: string) {
+/** Starts or resumes a game while deck pictures hold still, and drops them once it runs. */
+async function withImagesPaused(start: () => Promise<GameLaunchResult>) {
   const release = pauseDeckImagePrefetch();
   try {
-    const result = await api.launchGame(seats, requestId, server, title);
+    const result = await start();
     if (result.admission.state === "supported" && result.admission.launch_ready && result.game?.state === "active") cancelDeckImagePrefetch();
     return result;
   } finally {
     release();
   }
 }
+const launchGameWithPause = (seats: SeatChoice[], requestId: string, server?: string, title?: string) =>
+  withImagesPaused(() => api.launchGame(seats, requestId, server, title));
+/** Plays a game's lineup again; the site knows its decks. */
+export const playAgain = (gameId: string, requestId: string) => withImagesPaused(() => api.playAgain(gameId, requestId));
 
 function beginLaunch(seats: SeatChoice[], requestId: string, server?: string, title?: string, onCreated?: () => void): boolean {
   if (typeof matchMedia === "function" && matchMedia(PHONE_QUERY).matches) return false;
@@ -161,16 +166,7 @@ export const gameBrowserHost: GameBrowserHost = {
   api: {
     ...api,
     launchGame: launchGameWithPause,
-    resumeGame: async id => {
-      const release = pauseDeckImagePrefetch();
-      try {
-        const result = await api.resumeGame(id);
-        if (result.admission.state === "supported" && result.admission.launch_ready && result.game?.state === "active") cancelDeckImagePrefetch();
-        return result;
-      } finally {
-        release();
-      }
-    },
+    resumeGame: id => withImagesPaused(() => api.resumeGame(id)),
   },
   ApiError, backHref: href({ page: "play" }),
   // Deck-builder serves exact Scryfall card art from this origin.
@@ -179,7 +175,7 @@ export const gameBrowserHost: GameBrowserHost = {
   tokenPrintings: "/api/token-printings",
   gameHref: gameId => href({ page: "live-game", gameId }),
   beginLaunch,
-  navigateGame: (gameId: string, opening?: GameOpening, game?: GameRecord, hand?: readonly string[]) => {
+  navigateGame: (gameId: string, opening?: GameOpening, game?: GameView, hand?: readonly string[]) => {
     cancelDeckImagePrefetch();
     if (opening || game) stashLaunch(gameId, { ...(opening ? { opening } : {}), ...(game ? { game } : {}), hand });
     else clearPendingLaunches();

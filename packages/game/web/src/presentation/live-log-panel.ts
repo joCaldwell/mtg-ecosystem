@@ -1,6 +1,6 @@
+import type { PrintedCard } from '@multiverse/game-server-sdk';
 import type { PlayLogCard, PlayLogLine, PlayLogPart, PlayLogRun, PlayLogTurn } from '@multiverse/game-ui';
 import { facePair } from '@multiverse/game-ui/badges';
-import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { facesOf } from './live-faces.ts';
 import { lit } from './live-log-details.ts';
 import { turnOf } from './live-log-drafts.ts';
@@ -48,8 +48,8 @@ export function oracleCard(printed: ReturnType<typeof printedCards>, images: Car
 }
 
 /** `winner`: the player core's published outcome names, whose line ends the log. */
-export function liveLogPanel(log: LiveLog | null, view: View, metadata: PresentationArtifact | null, images: CardImages = textOnlyImages, tokens?: TokenPrintings, winner?: number, looks?: Printings['looks']): LiveLogPanel {
-  const printed = printedCards(metadata, tokens, looks);
+export function liveLogPanel(log: LiveLog | null, view: View, cards: readonly PrintedCard[], images: CardImages = textOnlyImages, tokens?: TokenPrintings, winner?: number, looks?: Printings['looks']): LiveLogPanel {
+  const printed = printedCards(cards, tokens, looks);
   const tones = seatTones(view);
   const seat = (player: number) => (player === view.viewer ? 0 : tones.get(player) ?? 0);
   const card = (object: VisibleObject, first = new Map<string, string>(), half?: 'left' | 'right'): PlayLogCard => {
