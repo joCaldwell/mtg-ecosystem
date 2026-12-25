@@ -11,7 +11,7 @@ fn named(name: &str, types: &str, text: &str, kws: &[&str]) -> BulkCardFacts {
     });
     BulkCardFacts::from_source(&j).unwrap()
 }
-fn foundations_rows() -> [Vec<DynamicDeckEntry>; 4] {
+fn foundations_rows() -> Seats<Vec<DynamicDeckEntry>> {
     let cfg = MatchConfig::for_profile("commander-foundations-v1", [0; 32], PlayerId(0)).unwrap();
     DynamicMatchConfig::from_match_config(&cfg).decks
 }
@@ -86,7 +86,7 @@ fn mixed_roster() -> DynamicPodTemplate<'static> {
         quantity: 1,
         role: DeckRole::Commander,
     });
-    let decks = rows.each_ref().map(|r| NormalizedDeck::new(r));
+    let decks = rows.map_ref(|r| NormalizedDeck::new(r));
     let mut proj = prof.catalog().clone();
     proj.definitions
         .retain(|d| rows.iter().flatten().any(|r| r.oracle_id == d.oracle_id));
@@ -320,7 +320,7 @@ fn dynamic_pair_runtime_order_invariance_and_substitution() {
     let (art, rows) = (foundations_artifact(), foundations_rows());
     let mut rev = rows.clone();
     rev.iter_mut().for_each(|d| d.reverse());
-    let open = |r: &[Vec<DynamicDeckEntry>; 4]| {
+    let open = |r: &Seats<Vec<DynamicDeckEntry>>| {
         let pod = DynamicPodTemplate::admit(&art, r)
             .unwrap()
             .prepare(c0, [0; 32], 0)
@@ -398,6 +398,7 @@ fn dynamic_pair_runtime_order_invariance_and_substitution() {
             for _ in 0..3 {
                 for dom in [1, 2] {
                     let s = setup::stream_id(
+                        y.library_shuffles.seating(),
                         dom,
                         PlayerId((seat.0 + 1) % 4),
                         y.library_shuffles[seat.0 as usize],
@@ -408,8 +409,9 @@ fn dynamic_pair_runtime_order_invariance_and_substitution() {
                     }
                 }
                 let ss = [&mut x, &mut y].map(|ms| {
+                    let seating = ms.library_shuffles.seating();
                     let ord = &mut ms.library_shuffles[seat.0 as usize];
-                    let s = setup::stream_id(1, seat, *ord).unwrap();
+                    let s = setup::stream_id(seating, 1, seat, *ord).unwrap();
                     *ord += 1;
                     (0..98)
                         .map(|_| ms.random.word(s).unwrap())

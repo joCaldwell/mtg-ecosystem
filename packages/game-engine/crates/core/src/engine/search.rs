@@ -79,7 +79,7 @@ pub struct PublicSearchProfile {
     pub rules_digest: String,
     pub commander_policy_digest: String,
     pub match_profile: String,
-    pub decks: [Decklist; 4],
+    pub decks: Seats<Decklist>,
     pub starting_player: PlayerId,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

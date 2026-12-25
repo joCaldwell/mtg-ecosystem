@@ -61,7 +61,7 @@ pub fn card_names() -> Result<&'static CardNames, String> {
 
 /// Each deck passes the dynamic inspection: every card executes, and the deck
 /// is Commander-legal.
-fn admissible(artifact: &BulkArtifact, decks: &[Decklist; 4]) -> Result<(), String> {
+fn admissible(artifact: &BulkArtifact, decks: &mtg_core::Seats<Decklist>) -> Result<(), String> {
     for (seat, deck) in decks.iter().enumerate() {
         let inspection = inspect_dynamic_deck(artifact, &rows(deck))?;
         if !inspection.admissible() {

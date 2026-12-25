@@ -6,7 +6,7 @@ pub struct HypotheticalCard {
     pub symbol: String,
     pub oracle_id: String,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SeatHypothesis {
     pub hidden_hand: Vec<HypotheticalCard>,
@@ -19,7 +19,7 @@ pub struct WorldProposal {
     pub context_id: String,
     pub sampler_version: String,
     pub world_index: u64,
-    pub seats: [SeatHypothesis; 4],
+    pub seats: Seats<SeatHypothesis>,
     pub future_seed: [u8; 32],
 }
 impl WorldProposal {
@@ -167,7 +167,7 @@ impl SampleBuildWork {
         game.rules_mut().room = capture.room;
         game.rules_mut().objects.clear();
         game.rules_mut().libraries.clear();
-        game.rules_mut().graveyards = Shared::default();
+        game.rules_mut().graveyards.iter_mut().for_each(Vec::clear);
         game.rules_mut().monarch = projection.monarch;
         game.rules_mut().day_night = view.turn.day_night;
         game.rules_mut().citys_blessing = projection.citys_blessing.clone();
@@ -196,8 +196,8 @@ impl SampleBuildWork {
         game.rules_mut().priority = view.viewer;
         game.rules_mut().frame = Frame::Priority;
         game.rules_mut().match_state = Some(MatchState {
-            library_shuffles: [0; 4],
-            random: MatchRandom::new(proposal.future_seed),
+            library_shuffles: proposal.seats.map_ref(|_| 0),
+            random: MatchRandom::new(proposal.future_seed, proposal.seats.seating()),
             setup: None,
         });
         for knowledge in &mut game.state.knowledge.visibility {

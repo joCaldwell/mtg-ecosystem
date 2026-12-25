@@ -177,14 +177,14 @@ impl MatchStart {
     }
     /// The open decklists: a board's are each seat's own cards, without where
     /// any of them is.
-    pub fn decks(&self) -> [Decklist; 4] {
+    pub fn decks(&self) -> mtg_core::Seats<Decklist> {
         match self {
             Self::Decks { config, .. } => config.decks.clone(),
-            Self::Board { board, .. } => std::array::from_fn(|seat| {
+            Self::Board { board, .. } => board.seats.seating().seats(|seat| {
                 let owned = || {
                     board
                         .owned_cards()
-                        .filter(move |(owner, ..)| usize::from(owner.0) == seat)
+                        .filter(move |(owner, ..)| *owner == seat)
                 };
                 let mut counts = BTreeMap::new();
                 for (_, _, oracle_id) in owned() {

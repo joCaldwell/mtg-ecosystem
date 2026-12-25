@@ -17,7 +17,7 @@ pub fn match_profile(name: &str) -> Option<&'static MatchProfile> {
 #[serde(deny_unknown_fields)]
 pub struct MatchConfig {
     pub profile: String,
-    pub decks: [Decklist; 4],
+    pub decks: Seats<Decklist>,
     pub starting_player: PlayerId,
     /// Trusted host input. Never include actual seed/order in player views.
     pub seed: [u8; 32],
@@ -413,13 +413,12 @@ fn validate_pod_decks(
     })
 }
 
-pub(super) fn physical_match_config(profile: &str, decks: &[Decklist; 4]) -> ScenarioConfig {
-    let physical = decks
-        .each_ref()
-        .map(|deck| physical_order(&deck.commanders, &deck.cards));
+pub(super) fn physical_match_config(profile: &str, decks: &Seats<Decklist>) -> ScenarioConfig {
+    let physical = decks.map_ref(|deck| physical_order(&deck.commanders, &deck.cards));
+    let seating = decks.seating();
     physical_match_rosters(
         profile,
-        std::array::from_fn(|i| (decks[i].commanders.as_slice(), physical[i].as_slice())),
+        &seating.seats(|seat| (decks[seat].commanders.as_slice(), physical[seat].as_slice())),
     )
 }
 
@@ -438,13 +437,14 @@ pub(super) fn physical_order(commanders: &[String], cards: &[DeckEntry]) -> Vec<
 
 pub(super) fn physical_match_rosters(
     profile: &str,
-    decks: [(&[String], &[String]); 4],
+    decks: &Seats<(&[String], &[String])>,
 ) -> ScenarioConfig {
-    let mut cards = Vec::with_capacity(400);
-    let mut commanders = Vec::with_capacity(8);
+    let count = decks.iter().map(|(_, physical)| physical.len()).sum();
+    let mut cards = Vec::with_capacity(count);
+    let mut commanders = Vec::with_capacity(2 * decks.len());
     let mut libraries = BTreeMap::new();
-    for (seat, (designations, physical)) in decks.into_iter().enumerate() {
-        let owner = PlayerId(seat as u8);
+    for (owner, (designations, physical)) in decks.by_seat() {
+        let seat = usize::from(owner.0);
         let mut library = Vec::with_capacity(physical.len());
         for (offset, oracle_id) in physical.iter().enumerate() {
             let id = CardId((seat * 100 + offset) as u32);
@@ -465,18 +465,17 @@ pub(super) fn physical_match_rosters(
         }
         libraries.insert(owner, library);
     }
-    ScenarioConfig {
-        initial: ScenarioInitial {
+    ScenarioConfig::of(
+        Mode::CommanderMatch,
+        profile.into(),
+        ScenarioInitial {
             turn_step: TurnStep::Untap,
             libraries,
-            ..ScenarioInitial::default()
+            ..ScenarioInitial::new(decks.seating())
         },
-        mode: Mode::CommanderMatch,
-        players: 4,
-        profile: profile.into(),
         commanders,
         cards,
-    }
+    )
 }
 
 impl std::error::Error for MatchAdmissionError {}

@@ -530,7 +530,7 @@ pub struct StoredViewData {
     pub(in crate::engine) choosing: Option<VisibleChoosing<super::StoredObjectHandle>>,
     pub turn: Shared<VisibleTurn>,
     pub(in crate::engine) priority: Option<PlayerId>,
-    pub(in crate::engine) passed: SmallPlayers,
+    pub(in crate::engine) passed: SeatList,
     pub body: Arc<StoredViewBody>,
     // Cached canonical metadata length (with empty shared collections).
     metadata_len: OnceLock<usize>,
@@ -598,8 +598,8 @@ struct FlatStoredViewRef<'a> {
     live_turn_order: &'a Vec<PlayerId>,
     commanders: &'a [VisibleCommander],
     priority: Option<PlayerId>,
-    #[serde(skip_serializing_if = "SmallPlayers::is_empty")]
-    passed: &'a SmallPlayers,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    passed: &'a SeatList,
     players: &'a [StoredPlayer],
     objects: &'a [StoredObject],
     stack: &'a StoredStack,
@@ -638,7 +638,7 @@ struct FlatStoredViewOwned {
     commanders: Vec<VisibleCommander>,
     priority: Option<PlayerId>,
     #[serde(default)]
-    passed: Vec<PlayerId>,
+    passed: SeatList,
     players: Vec<StoredPlayer>,
     objects: Vec<StoredObject>,
     stack: StoredStack,
@@ -722,7 +722,7 @@ impl<'de> Deserialize<'de> for StoredPermittedView {
                 choosing: flat.choosing,
                 turn: Shared::new(flat.turn),
                 priority: flat.priority,
-                passed: SmallPlayers::from(flat.passed),
+                passed: flat.passed,
                 body: Arc::new(StoredViewBody {
                     known_searched_hand: flat.known_searched_hand,
                     known_library_positions: flat.known_library_positions,
@@ -793,7 +793,7 @@ impl From<PermittedView> for StoredPermittedView {
                 choosing: choosing.as_ref().map(VisibleChoosing::convert),
                 turn: Shared::new(turn),
                 priority,
-                passed: SmallPlayers::from(passed),
+                passed: passed.into_iter().collect(),
                 body: Arc::new(StoredViewBody {
                     known_searched_hand,
                     known_library_positions,
@@ -1299,7 +1299,7 @@ impl StoredPermittedView {
                 choosing,
                 turn,
                 priority,
-                passed: SmallPlayers::from(passed),
+                passed: passed.into_iter().collect(),
                 body,
                 metadata_len: OnceLock::new(),
                 standalone_charge: OnceLock::new(),
@@ -1311,7 +1311,7 @@ impl StoredPermittedView {
     pub(in crate::engine) fn with_header(
         &self,
         priority: Option<PlayerId>,
-        passed: SmallPlayers,
+        passed: SeatList,
         turn: Shared<VisibleTurn>,
         choosing: Option<VisibleChoosing<super::StoredObjectHandle>>,
     ) -> Self {
@@ -3353,7 +3353,7 @@ fn write_canonical_field<W: Write, T: Serialize>(out: &mut W, value: &T) -> Resu
 /// clones on every decision in headless simulation.
 #[derive(Default)]
 pub struct PublicViewCache {
-    seats: [Option<CachedSeatObservation>; 4],
+    seats: [Option<CachedSeatObservation>; PlayerCount::MAX],
 }
 
 struct CachedSeatObservation {

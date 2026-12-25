@@ -6,7 +6,7 @@ use super::*;
 #[serde(deny_unknown_fields)]
 pub(in crate::engine) struct ObjectRead {
     pub(in crate::engine) object: ObjectId,
-    handles: [Option<StoredObjectHandle>; 4],
+    handles: Seats<Option<StoredObjectHandle>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -50,7 +50,7 @@ pub fn bench(build: BuildIdentity, args: &[String]) -> Result<(), String> {
         let artifact = bulk_input::load(build, directory, pin)?;
         let load_ns = start.elapsed().as_nanos();
         let start = Instant::now();
-        let template = DynamicPodTemplate::admit(&artifact, &decks)
+        let template = DynamicPodTemplate::admit(&artifact, &decks.into())
             .map_err(|error| serde_json::to_string(&error).unwrap_or_else(|_| error.to_string()))?;
         let projection_ns = start.elapsed().as_nanos();
         let source = PodSource::Dynamic(&template);
@@ -104,7 +104,7 @@ pub fn match_command(build: BuildIdentity, args: &[String]) -> Result<(), String
     let (directory, pin, decks_path, command) = bulk_args(args, MATCH_USAGE)?;
     let decks = bulk_input::read_pod_decks(decks_path)?;
     let artifact = bulk_input::load(build, directory, pin)?;
-    let template = DynamicPodTemplate::admit(&artifact, &decks)
+    let template = DynamicPodTemplate::admit(&artifact, &decks.into())
         .map_err(|error| serde_json::to_string(&error).unwrap_or_else(|_| error.to_string()))?;
     match command {
         [mode, domain] if mode == "admit" => {
@@ -247,7 +247,7 @@ pub fn pair(build: BuildIdentity, args: &[String]) -> Result<(), String> {
     let pin = get("--manifest-sha")?;
     let artifact = bulk_input::load(build, Path::new(get("--bulk-artifact")?), pin)?;
     let decks = bulk_input::read_pod_decks(Path::new(get("--pod-decks")?))?;
-    let base = DynamicPodTemplate::admit(&artifact, &decks).map_err(|e| e.to_string())?;
+    let base = DynamicPodTemplate::admit(&artifact, &decks.into()).map_err(|e| e.to_string())?;
     let replacements: Vec<_> = swaps
         .into_iter()
         .map(|(_, remove, add)| (remove, add))

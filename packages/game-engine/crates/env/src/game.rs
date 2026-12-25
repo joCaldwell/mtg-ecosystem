@@ -65,14 +65,14 @@ impl Source {
                 let mut config =
                     MatchConfig::for_profile(&p.name, seed, start).map_err(|e| e.to_string())?;
                 if !pods.is_empty() {
-                    config.decks = pods[index % pods.len()].clone();
+                    config.decks = pods[index % pods.len()].clone().into();
                 }
                 Prepared::admit_profile(p, config).map_err(|e| e.to_string())
             }
             DeckSource::Bulk(a, pods) => admit_dynamic_pod(
                 a,
                 &DynamicMatchConfig {
-                    decks: pods[index % pods.len()].clone(),
+                    decks: pods[index % pods.len()].clone().into(),
                     starting_player: start,
                     seed,
                 },

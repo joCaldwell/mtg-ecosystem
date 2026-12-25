@@ -818,7 +818,7 @@ fn revalidate_departed_work(
                     .filter(|p| txn.is_live(*p))
                     .collect()
             } else {
-                SmallPlayers::new()
+                SeatList::new()
             };
         }
     }

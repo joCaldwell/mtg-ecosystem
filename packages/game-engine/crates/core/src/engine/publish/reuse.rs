@@ -10,7 +10,7 @@ use crate::engine::*;
 pub struct Published {
     pub(super) rules: RulesState,
     pub(super) cache: visibility::ProjectionCache,
-    knowledge: ViewerSlots,
+    knowledge: Seats<Shared<visibility::Knowledge>>,
 }
 #[cfg(debug_assertions)]
 impl Published {
@@ -295,11 +295,8 @@ impl Published {
             && *next_trigger_id == was.next_trigger_id
     }
 
-    pub(super) fn same_viewer(&self, viewer: usize, state: &State) -> bool {
-        self.knowledge
-            .get(viewer)
-            .zip(state.knowledge.visibility.get(viewer))
-            .is_some_and(|(old, current)| Shared::same(old, current))
+    pub(super) fn same_viewer(&self, viewer: PlayerId, state: &State) -> bool {
+        Shared::same(&self.knowledge[viewer], &state.knowledge.visibility[viewer])
     }
 
     /// True when no viewer's knowledge was written since this publication.

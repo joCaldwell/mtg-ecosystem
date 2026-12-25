@@ -141,6 +141,7 @@ fn load_player(
             after_turn,
         };
         let since = |this_turn: bool| Some(turn - u64::from(!this_turn));
+        let seating = txn.seating();
         let object = object_mut(txn, card)?;
         match facts.exiled {
             Some(BoardExile::OnAdventure { by }) => {
@@ -150,7 +151,7 @@ fn load_player(
                 });
             }
             Some(BoardExile::Foretold { this_turn }) => {
-                object.exiled_face_down = Some(FaceDownExile::seen_by(seat));
+                object.exiled_face_down = Some(FaceDownExile::seen_by(seating, seat));
                 object.exile_permission = Some(permission(
                     ExileDesignation::Foretold,
                     PlayAction::Cast,

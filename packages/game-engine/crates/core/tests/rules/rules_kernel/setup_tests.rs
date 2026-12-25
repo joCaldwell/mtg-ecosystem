@@ -8,7 +8,7 @@ fn prepared() -> Prepared {
 
 #[test]
 fn chacha_substreams_restart_at_zero_and_reject_legacy_or_overflow() {
-    let mut rng = MatchRandom::new([0; 32]);
+    let mut rng = MatchRandom::new([0; 32], Seating::of(4).unwrap());
     let s = 1 << 56;
     assert!(rng.word(0).is_err());
     let first = rng.word(s).unwrap();

@@ -280,7 +280,7 @@ pub fn check(binding: &Binding) -> Result<MatchStart, String> {
     if dynamic {
         let config = MatchConfig {
             profile: binding.profile.clone(),
-            decks: decks.clone(),
+            decks: decks.clone().into(),
             starting_player: PlayerId(0),
             seed,
         };
@@ -294,7 +294,7 @@ pub fn check(binding: &Binding) -> Result<MatchStart, String> {
     p.require_feature(p.catalog(), mtg_core::Feature::Hosting)
         .map_err(err)?;
     let mut config = MatchConfig::for_profile(&binding.profile, seed, PlayerId(0)).map_err(err)?;
-    config.decks = decks.clone();
+    config.decks = decks.clone().into();
     validate_pod(p.catalog(), &config).map_err(|_| "unsupported lifecycle deck")?;
     let start = MatchStart::Decks { config, looks };
     start.check_looks().map(|()| start)

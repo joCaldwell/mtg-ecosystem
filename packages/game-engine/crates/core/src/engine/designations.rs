@@ -204,7 +204,7 @@ fn grant_ascend(txn: &mut RulesTxn) -> Result<(), String> {
         {
             return Ok(());
         }
-        let mut counts = [0usize; 4];
+        let mut counts = txn.seating().seats(|_| 0_usize);
         let mut battlefield = Vec::new();
         for permanent in txn.state.rules.objects.values() {
             if permanent.present_on_battlefield() {

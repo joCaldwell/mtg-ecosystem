@@ -81,7 +81,7 @@ fn validate_effect_origin(txn: &RulesTxn, e: &ResolvedEffect) -> Result<(), Stri
         } else {
             e.duration.turn != txn.state.rules.turn.number
         }
-        || e.origin.source_handles.len() != 4
+        || !txn.handles_fit(&e.origin.source_handles, 1)
         || !txn.state.rules.cards.contains_key(&e.origin.source.card)
     {
         return Err("effect state identity invariant".into());
@@ -239,7 +239,7 @@ fn validate_effect_node_match(
                     false,
                 )
                 && objects.len() <= txn.event_group_limit()
-                && (cost.is_none() || e.target_handles.len() == objects.len() * 4)
+                && (cost.is_none() || txn.handles_fit(&e.target_handles, objects.len()))
         }
         (
             Node::Do(Verb::AdditionalLandPlays { amount, .. }),
@@ -305,7 +305,7 @@ fn validate_effect_node_match(
             once && *until == e.duration.until
                 && until.admits(&Lasts::Rule(rule))
                 && abilities == saved
-                && e.target_handles.len() == 4
+                && txn.handles_fit(&e.target_handles, 1)
                 && txn.state.rules.cards.contains_key(&target.card)
         }
         (
@@ -345,7 +345,7 @@ fn validate_effect_node_match(
                 && until.admits(&Lasts::Rule(rule))
                 && next == saved
                 && *of == yours.then_some(e.origin.controller)
-                && e.target_handles.len() == 4
+                && txn.handles_fit(&e.target_handles, 1)
                 && txn
                     .current(*target)
                     .is_ok_and(|o| o.zone == Zone::Battlefield)
@@ -433,7 +433,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
 }
 
 fn valid_set_effect_targets(txn: &RulesTxn, effect: &ResolvedEffect, targets: &[ObjectId]) -> bool {
-    effect.target_handles.len() == targets.len() * 4
+    txn.handles_fit(&effect.target_handles, targets.len())
         && targets.len() <= txn.event_group_limit()
         && targets.iter().collect::<BTreeSet<_>>().len() == targets.len()
         && targets

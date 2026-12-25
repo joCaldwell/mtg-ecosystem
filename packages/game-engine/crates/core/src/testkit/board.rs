@@ -59,18 +59,17 @@ impl Board {
     pub fn new(catalog: impl Into<PreparedCatalog>, profile: &str) -> Self {
         Self {
             catalog: catalog.into(),
-            config: ScenarioConfig {
-                // No seat's library is stated yet; `prepare` requires all four.
-                initial: ScenarioInitial {
+            config: ScenarioConfig::of(
+                Mode::Scenario,
+                profile.into(),
+                ScenarioInitial {
+                    // No seat's library is stated yet; `prepare` requires each.
                     libraries: BTreeMap::new(),
-                    ..ScenarioInitial::default()
+                    ..ScenarioInitial::dealt([&[], &[], &[], &[]])
                 },
-                mode: Mode::Scenario,
-                players: 4,
-                profile: profile.into(),
-                cards: Vec::new(),
-                commanders: Vec::new(),
-            },
+                Vec::new(),
+                Vec::new(),
+            ),
         }
     }
 
@@ -142,7 +141,7 @@ impl Board {
 
     /// Place `count` copies of `name` in each of the four seats' libraries.
     pub fn libraries(mut self, name: &str, count: usize) -> Self {
-        for seat in 0..self.config.players {
+        for seat in self.config.seating().all().map(|seat| seat.0) {
             for _ in 0..count {
                 self = self.card(
                     name,
@@ -183,7 +182,7 @@ impl Board {
 
     /// Leave every seat without stated library cards with an empty library.
     pub fn empty_libraries(mut self) -> Self {
-        for seat in 0..self.config.players {
+        for seat in self.config.seating().all().map(|seat| seat.0) {
             self.config
                 .initial
                 .libraries
@@ -196,7 +195,7 @@ impl Board {
     /// Validate all four libraries are stated and construct `Prepared`.
     #[track_caller]
     pub fn prepare(self) -> Prepared {
-        for seat in 0..self.config.players {
+        for seat in self.config.seating().all().map(|seat| seat.0) {
             assert!(
                 self.config.initial.libraries.contains_key(&PlayerId(seat)),
                 "seat {seat}'s library is not stated; stock it or call empty_libraries()"

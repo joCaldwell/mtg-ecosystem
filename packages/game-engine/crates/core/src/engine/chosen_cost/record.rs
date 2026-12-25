@@ -267,7 +267,8 @@ fn record_chosen_payment(
                 before,
                 outcome,
                 attack,
-                handles: pre.issued_object_handles(id),
+                handles: Some(pre.issued_object_handles(id))
+                    .filter(|handles| handles.iter().any(Option::is_some)),
                 name,
                 group,
             })

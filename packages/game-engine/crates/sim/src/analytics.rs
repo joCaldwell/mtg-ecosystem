@@ -27,6 +27,7 @@ pub struct AnalyticsProfile<'a> {
 }
 
 /// Sorted commander designations and physical quantities, commanders included.
+#[derive(Default)]
 pub struct AnalyticsDeck {
     commanders: Vec<String>,
     cards: BTreeMap<String, u64>,

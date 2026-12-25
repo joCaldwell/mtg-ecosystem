@@ -70,7 +70,7 @@ mod admission {
             engine_build_id: mtg_server::ENGINE_BUILD.id.into(),
             server_build_id: mtg_server::SERVER_BUILD_ID.clone(),
             catalog_sha256: p.catalog_sha256.clone(),
-            decks: p.decks.clone().map(|deck| SeatDeck {
+            decks: p.decks.clone().four_seats().map(|deck| SeatDeck {
                 commanders: deck.commanders,
                 cards: deck.cards,
                 fill: false,
@@ -1114,7 +1114,7 @@ mod lifecycle {
             catalog_sha256: p.catalog_sha256.clone(),
             deck_sha256: "b".repeat(64),
             start: BindingStart::Decks {
-                decks: p.decks.clone(),
+                decks: p.decks.clone().four_seats(),
                 looks: Default::default(),
             },
             human_origin: "http://127.0.0.1:8787".into(),
@@ -2259,7 +2259,7 @@ mod worker {
                 count: 1.into(),
             };
             let pair = vec![Batch { cause }, drawn];
-            std::array::from_fn(|_| vec![pair.clone(); n].concat())
+            mtg_core::Seats::from([(); 4].map(|()| vec![pair.clone(); n].concat()))
         };
         let full = buffer_table_events(events(1000), events(24)).unwrap();
         assert_eq!(full[0].len(), 2048);
@@ -2689,7 +2689,7 @@ mod worker {
     fn a_card_shows_its_look_to_who_can_see_it_and_nothing_else_changes() {
         let config = super::pod_config();
         let look = |oracle_id: &str, copy| format!("{}-{copy}", &oracle_id[..8]);
-        let looks = config.decks.each_ref().map(|deck| {
+        let looks = config.decks.clone().four_seats().map(|deck| {
             let rows = deck.cards.iter().map(|row| {
                 let looked = row.count / (1 + u32::from(row.oracle_id == FOREST));
                 let copies = (0..looked).map(|copy| Some(look(&row.oracle_id, copy % 2)));

@@ -9,7 +9,7 @@ use super::record::{
 use super::{
     Action, AdvanceStop, CandidateState, ClockControl, CommandStamp, CoreOperation, HostState,
     PauseReason, PendingCommand, QUANTUM, Worker, WorkerPhase, buffer_table_events, debit,
-    kept_board, limit_stop, observe, query, rule_fault,
+    kept_board, limit_stop, no_table_events, observe, query, rule_fault,
 };
 use crate::protocol::{
     CommandBody, CommandEnvelope, CommandExecutionStatus, ExecutionStatus, RejectionReason,
@@ -92,7 +92,7 @@ impl Worker {
             Ok(CommitResult::Committed(head)) => {
                 if pubs.rows.iter().any(|rows| !rows.is_empty()) {
                     // A lifecycle publication during suspension also ends the sequence.
-                    self.pending_events = Some(Default::default());
+                    self.pending_events = Some(no_table_events(&self.game));
                 }
                 let ready_observations = std::mem::take(&mut pubs.ready_observations);
                 self.recent.apply(&self.host.viewer_cursors, pubs);
@@ -416,7 +416,7 @@ impl Worker {
             candidate.rule_boundary(),
         )?;
         let (coherent, terminal) = finish_advance(&mut host, &expected_return);
-        let mut pending = self.pending_events.replace(Default::default());
+        let mut pending = self.pending_events.replace(no_table_events(&self.game));
         if let Some(buffers) = pending.take() {
             pending = buffer_table_events(buffers, events);
         }

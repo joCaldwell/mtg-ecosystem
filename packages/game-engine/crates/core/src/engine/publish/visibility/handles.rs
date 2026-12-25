@@ -96,7 +96,7 @@ impl RulesTxn {
     pub fn issued_object_handles(
         &self,
         object: ObjectId,
-    ) -> [Option<publish::StoredObjectHandle>; 4] {
+    ) -> Seats<Option<publish::StoredObjectHandle>> {
         issued_object_handles(self, object)
     }
 
@@ -104,7 +104,7 @@ impl RulesTxn {
     pub(in crate::engine) fn check_issued_object_handles(
         &self,
         object: ObjectId,
-        handles: &[Option<publish::StoredObjectHandle>; 4],
+        handles: &Seats<Option<publish::StoredObjectHandle>>,
     ) -> Result<(), String> {
         check_issued_object_handles(self, object, handles)
     }
@@ -113,7 +113,7 @@ impl RulesTxn {
     pub fn restore_issued_object_handles(
         &mut self,
         object: ObjectId,
-        handles: &[Option<publish::StoredObjectHandle>; 4],
+        handles: &Seats<Option<publish::StoredObjectHandle>>,
     ) -> Result<(), String> {
         restore_issued_object_handles(self, object, handles)
     }
@@ -155,29 +155,38 @@ impl RulesTxn {
     }
 }
 
+impl RulesTxn {
+    /// Whether `handles` has one for each seat and each of `members`, a
+    /// member's together.
+    pub(in crate::engine) fn handles_fit<H>(&self, handles: &[H], members: usize) -> bool {
+        handles.len() == self.seating().len() * members
+    }
+}
+impl ResolvedEffect {
+    /// `viewer`'s handle for the effect's member `index`.
+    pub(in crate::engine) fn member_handle(
+        &self,
+        seating: Seating,
+        index: usize,
+        viewer: PlayerId,
+    ) -> Option<&StoredObjectHandle> {
+        let mut each = self.target_handles.chunks_exact(seating.len());
+        each.nth(index)?.get(usize::from(viewer.0))
+    }
+}
 fn issued_object_handles(
     txn: &RulesTxn,
     object: ObjectId,
-) -> [Option<publish::StoredObjectHandle>; 4] {
-    std::array::from_fn(|seat| {
-        txn.object_handle_id(PlayerId(seat as u8), object)
-            .ok()
-            .cloned()
-    })
+) -> Seats<Option<publish::StoredObjectHandle>> {
+    txn.seating()
+        .seats(|seat| txn.object_handle_id(seat, object).ok().cloned())
 }
 fn check_issued_object_handles(
     txn: &RulesTxn,
     object: ObjectId,
-    handles: &[Option<publish::StoredObjectHandle>; 4],
+    handles: &Seats<Option<publish::StoredObjectHandle>>,
 ) -> Result<(), String> {
-    for (seat, (knowledge, handle)) in txn
-        .state
-        .knowledge
-        .visibility
-        .iter()
-        .zip(handles)
-        .enumerate()
-    {
+    for (seat, (knowledge, handle)) in (txn.state.knowledge.visibility).zip(handles).enumerate() {
         let Some(handle) = handle else { continue };
         if !handle.issued_before(
             seat as u8,
@@ -201,11 +210,12 @@ fn check_issued_object_handles(
 fn restore_issued_object_handles(
     txn: &mut RulesTxn,
     object: ObjectId,
-    handles: &[Option<publish::StoredObjectHandle>; 4],
+    handles: &Seats<Option<publish::StoredObjectHandle>>,
 ) -> Result<(), String> {
     txn.check_issued_object_handles(object, handles)?;
-    for (knowledge, handle) in txn.state.knowledge.visibility.iter_mut().zip(handles) {
+    for (viewer, handle) in handles.by_seat() {
         if let Some(handle) = handle {
+            let knowledge = &mut txn.state.knowledge.visibility[viewer];
             knowledge.handles.insert(handle.clone(), object);
         }
     }
@@ -229,8 +239,9 @@ fn trigger_handle(txn: &RulesTxn, viewer: PlayerId, id: TriggerId) -> Option<&Tr
 pub(in crate::engine) fn disclosed_object_handles(
     txn: &RulesTxn,
     object: ObjectId,
-) -> [Option<StoredObjectHandle>; 4] {
-    std::array::from_fn(|seat| disclosed_trigger_object(txn, PlayerId(seat as u8), object).cloned())
+) -> Seats<Option<StoredObjectHandle>> {
+    txn.seating()
+        .seats(|seat| disclosed_trigger_object(txn, seat, object).cloned())
 }
 
 fn disclosed_trigger_object(

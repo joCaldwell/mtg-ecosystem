@@ -103,7 +103,7 @@ pub fn propose(
         world_index,
         attempt,
     ))?);
-    let mut seats = std::array::from_fn(|_| SeatHypothesis {
+    let mut seats: [SeatHypothesis; 4] = std::array::from_fn(|_| SeatHypothesis {
         hidden_hand: vec![],
         ordered_library: vec![],
     });
@@ -226,7 +226,7 @@ pub fn propose(
         context_id: capture.context_id().into(),
         sampler_version: SEARCH_SAMPLER.into(),
         world_index,
-        seats,
+        seats: seats.into(),
         // Independent of assignment retries, candidate IDs, worker scheduling,
         // actual MatchConfig.seed and actual match RNG position.
         future_seed: seed_bytes(&(

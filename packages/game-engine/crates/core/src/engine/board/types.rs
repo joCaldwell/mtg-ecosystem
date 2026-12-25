@@ -16,7 +16,7 @@ pub struct BoardHandle(pub String);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BoardStart {
-    pub seats: [BoardSeat; 4],
+    pub seats: Seats<BoardSeat>,
     pub active: PlayerId,
     /// One or more, from any count: rules only compare turn numbers.
     pub turn: u64,
@@ -34,9 +34,11 @@ pub struct BoardStart {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum BoardSeat {
     Playing(Box<BoardPlayer>),
     /// Starts as a player who has left the game (CR 800.4a).
+    #[default]
     Unused,
 }
 

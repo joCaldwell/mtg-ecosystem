@@ -212,7 +212,7 @@ impl PublicManifest {
             server_build_id: crate::SERVER_BUILD_ID.to_string(),
             catalog_sha256,
             profile: config.profile().into(),
-            decks: config.decks(),
+            decks: config.decks().four_seats(),
             starting_player: config.starting_player(),
         })
     }

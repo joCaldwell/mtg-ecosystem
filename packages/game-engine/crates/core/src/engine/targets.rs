@@ -977,11 +977,11 @@ fn valid_picks(
             AnnouncedTarget::Player { player } => admits.players && player.0 < 4,
             AnnouncedTarget::Object { object, handles } => {
                 (admits.permanents || admits.cards)
-                    && handles.len() == 4
+                    && txn.handles_fit(handles, 1)
                     && txn.state.rules.cards.contains_key(&object.card)
             }
             AnnouncedTarget::Stack { stack, handles } => {
-                admits.stack && handles.len() == 4 && *stack < limit
+                admits.stack && txn.handles_fit(handles, 1) && *stack < limit
             }
         }
     };

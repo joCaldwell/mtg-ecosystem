@@ -6,7 +6,7 @@ use crate::engine::mana_permanents::units_made;
 use crate::engine::{
     AcceptedInput, BatchCause, Casting, Color, Event, Frame, LedgerDelta, ManaAbilityIdentity,
     ManaActivationReceipt, ManaChildren, ManaUnits, ManaUntil, ObjectId, PlayerId, Quantity,
-    RulesTxn, SmallPlayers, Zone, publish,
+    RulesTxn, SeatList, Zone, publish,
 };
 use std::collections::BTreeSet;
 
@@ -202,7 +202,7 @@ pub(super) fn reverse_cast(
             .filter(|p| live.contains(p))
             .collect()
     } else {
-        SmallPlayers::new()
+        SeatList::new()
     };
     txn.rules_mut().frame = Frame::Priority;
     txn.record_event(Event::CastReversed {

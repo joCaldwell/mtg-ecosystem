@@ -499,7 +499,7 @@ fn validate_trigger_source(
                     // player's card (CR 608.2g).
                     || (expected == FunctioningZone::Stack && controller != fact.controller)
         })
-        || handles.len() != 4
+        || !txn.handles_fit(handles, 1)
     {
         return Err("snapshot trigger source invariant".into());
     }

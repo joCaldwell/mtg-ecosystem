@@ -17,9 +17,8 @@ pub(super) fn project<O: for<'a> From<&'a HandleId<b'o'>>>(
     {
         return Ok(None);
     }
-    let handle = |handles: &[Option<StoredObjectHandle>; 4]| {
-        handles[usize::from(viewer.0)].as_ref().map(O::from)
-    };
+    let handle =
+        |handles: &Seats<Option<StoredObjectHandle>>| handles[viewer].as_ref().map(O::from);
     let permanent = |action, row: &PaidPermanent| VisiblePaidObject {
         action,
         source: false,
@@ -58,7 +57,7 @@ pub(super) fn project<O: for<'a> From<&'a HandleId<b'o'>>>(
         objects.extend(paid.iter().map(|paid| VisiblePaidObject {
             action: PaidAction::new(cost.act, from),
             source: false,
-            handle: handle(&paid.handles),
+            handle: paid.handles.as_ref().and_then(handle),
             name: paid.name.clone(),
         }));
     }
@@ -141,7 +140,7 @@ fn object_row<O>(
     removed: bool,
     counter: &mtg_contracts::kir::CounterKind,
     row: &state::PaidCounters,
-    handle: impl Fn(&[Option<StoredObjectHandle>; 4]) -> Option<O>,
+    handle: impl Fn(&Seats<Option<StoredObjectHandle>>) -> Option<O>,
 ) -> Result<VisiblePaidCounters<O>, String> {
     let on = row.on.as_ref().ok_or("missing counter cost subject")?;
     Ok(VisiblePaidCounters::Object {

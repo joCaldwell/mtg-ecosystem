@@ -528,7 +528,7 @@ impl EventBinding {
                 game.validate_fact_identity(last)?;
             }
             if !row.handles.is_empty()
-                && (row.handles.len() != 4
+                && (!game.handles_fit(&row.handles, 1)
                     || facts.zone != Zone::Battlefield
                     || row
                         .handles

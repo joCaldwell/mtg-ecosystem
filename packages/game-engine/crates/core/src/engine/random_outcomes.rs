@@ -44,7 +44,7 @@ pub(super) struct CapturedSource {
     oracle_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ability: Option<u32>,
-    handles: [Option<StoredObjectHandle>; 4],
+    handles: Seats<Option<StoredObjectHandle>>,
 }
 
 impl RulesTxn {
@@ -123,8 +123,9 @@ fn record_die_roll(txn: &mut RulesTxn, player: PlayerId, die: RolledDie) -> Resu
 /// depend on the viewer, its handle does.
 pub(super) fn capture_source(txn: &RulesTxn) -> Result<CapturedSource, String> {
     let entry = txn.entry(txn.kernel_root()?.stack_id)?;
-    let described: [Option<mtg_view::DecisionSource>; 4] =
-        std::array::from_fn(|seat| txn.stack_description(PlayerId(seat as u8), entry));
+    let described: Seats<Option<mtg_view::DecisionSource>> = txn
+        .seating()
+        .seats(|seat| txn.stack_description(seat, entry));
     let any = described.iter().flatten().next();
     Ok(CapturedSource {
         kind: match any {

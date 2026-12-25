@@ -4,11 +4,11 @@ use super::*;
 // Scratch for one publication or one query's Work. Rules are stable while the
 // four observers' handles and histories are updated, and for as long as a
 // Work's state token is current. Lists preserve object-table order.
-#[derive(Default, Clone)]
+#[derive(Clone)]
 pub struct ProjectionIndex {
     pub(super) outside_libraries: Vec<CardId>,
-    pub(super) hand_counts: [usize; 4],
-    pub(super) library_counts: [usize; 4],
+    pub(super) hand_counts: Seats<usize>,
+    pub(super) library_counts: Seats<usize>,
     pub(super) attachments: BTreeMap<ObjectId, Vec<ObjectId>>,
     pub(super) static_sources: Vec<CardId>,
     pub(super) core_static_sources: Vec<CardId>,
@@ -17,7 +17,7 @@ pub struct ProjectionIndex {
 }
 // Derived publication data. The index and characteristics are shared by forks
 // and by all four viewers. Each is carried forward only across its dependencies.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(in crate::engine::publish) struct ProjectionCache {
     pub(super) layer_epoch: u64,
     pub(super) index: Arc<ProjectionIndex>,
@@ -272,7 +272,16 @@ fn static_source_index(txn: &RulesTxn) -> &[CardId] {
     })
 }
 fn projection_index(txn: &RulesTxn) -> ProjectionIndex {
-    let mut index = ProjectionIndex::default();
+    let mut index = ProjectionIndex {
+        outside_libraries: vec![],
+        hand_counts: txn.seating().seats(|_| 0),
+        library_counts: txn.seating().seats(|_| 0),
+        attachments: BTreeMap::new(),
+        static_sources: vec![],
+        core_static_sources: vec![],
+        cda_cards: vec![],
+        self_dynamic_sources: vec![],
+    };
     for (card, object) in &txn.state.rules.objects {
         if !matches!(object.zone, Zone::Library { .. }) {
             index.outside_libraries.push(card);

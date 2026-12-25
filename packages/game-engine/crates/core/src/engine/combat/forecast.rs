@@ -10,7 +10,7 @@ impl RulesTxn {
     /// Each seat's rows. A seat paying for its declaration reads them as if
     /// that declaration were made.
     #[inline]
-    pub fn combat_forecasts(&self) -> [Vec<CombatForecast>; 4] {
+    pub fn combat_forecasts(&self) -> Seats<Vec<CombatForecast>> {
         combat_forecasts(self)
     }
 
@@ -48,7 +48,7 @@ impl Outcome {
     }
 }
 
-fn combat_forecasts(txn: &RulesTxn) -> [Vec<CombatForecast>; 4] {
+fn combat_forecasts(txn: &RulesTxn) -> Seats<Vec<CombatForecast>> {
     guarded(|| {
         let mut seats = forecast(txn);
         if let Some(player) = declaration_cost::paying_declaration(txn) {
@@ -61,7 +61,7 @@ fn combat_forecasts(txn: &RulesTxn) -> [Vec<CombatForecast>; 4] {
         }
         Ok(seats)
     })
-    .unwrap_or_default()
+    .unwrap_or_else(|_| txn.seating().seats(|_| vec![]))
 }
 
 fn draft_combat_forecast(
@@ -106,7 +106,7 @@ fn scratch(txn: &RulesTxn) -> RulesTxn {
 }
 
 /// The rows of every seat for the attack as declared on `txn`.
-fn forecast(txn: &RulesTxn) -> [Vec<CombatForecast>; 4] {
+fn forecast(txn: &RulesTxn) -> Seats<Vec<CombatForecast>> {
     let rules = &txn.state.rules;
     // Players in seating order, then their permanents; each with its player.
     let mut attacked: Vec<(DamageRecipient, PlayerId)> = vec![];
@@ -119,14 +119,13 @@ fn forecast(txn: &RulesTxn) -> [Vec<CombatForecast>; 4] {
         (matches!(on, DamageRecipient::Permanent { .. }), seat)
     });
     let Some(steps) = steps_to_come(txn).filter(|_| !attacked.is_empty()) else {
-        return Default::default();
+        return txn.seating().seats(|_| vec![]);
     };
     let outcome = (!dealing(txn))
         .then(|| guarded(|| deal(txn, steps, &attacked)).ok())
         .flatten();
     let undeclared = declaration_cost::undeclared_blockers(txn);
-    std::array::from_fn(|seat| {
-        let viewer = PlayerId(seat as u8);
+    txn.seating().seats(|viewer| {
         let hidden = hidden_commanders(txn, viewer);
         let told = |&(on, player): &(DamageRecipient, PlayerId)| {
             let permanent = match on {
@@ -144,7 +143,9 @@ fn forecast(txn: &RulesTxn) -> [Vec<CombatForecast>; 4] {
                     _ => true,
                 },
                 result: outcome.as_ref().map(|outcome| match on {
-                    DamageRecipient::Player { player } => row(txn, outcome, seat, player, &hidden),
+                    DamageRecipient::Player { player } => {
+                        row(txn, outcome, usize::from(viewer.0), player, &hidden)
+                    }
                     DamageRecipient::Permanent { object } => permanent_row(outcome, object),
                 }),
             })

@@ -10,9 +10,45 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(crate) fn seats_fit(&self) -> Result<(), RuleError> {
+        seats_fit(self)
+    }
+
     pub(crate) fn validate_state(&self) -> Result<(), RuleError> {
         validate_state(self)
     }
+}
+
+/// Every list with one place for each seat, or for each seat and member, fits
+/// this game's seating. Everything after this may read by seat.
+fn seats_fit(txn: &RulesTxn) -> Result<(), RuleError> {
+    let (rules, seating) = (&txn.state.rules, txn.seating());
+    let tables = [
+        rules.players.len(),
+        rules.graveyards.len(),
+        rules.cast_uses.len(),
+        txn.state.knowledge.visibility.len(),
+    ];
+    let matched = rules.match_state.as_ref().is_none_or(|state| {
+        let opening = state.setup.as_ref().map(|setup| setup.players.seating());
+        [
+            state.library_shuffles.seating(),
+            state.random.seat_random.seating(),
+            opening.unwrap_or(seating),
+        ] == [seating; 3]
+    });
+    let whole = |handles: &[publish::StoredObjectHandle]| handles.len() % seating.len() == 0;
+    let mut entries = rules.stack.iter().chain(rules.detached.values());
+    let mut effects = rules.effects.iter().chain(&rules.pending_effects);
+    if tables.iter().any(|rows| *rows != seating.len())
+        || !matched
+        || !entries.all(|entry| whole(&entry.effect_source_handles))
+        || !effects.all(|e| whole(&e.origin.source_handles) && whole(&e.target_handles))
+        || !(rules.pending_triggers.iter()).all(|trigger| whole(&trigger.source_handles))
+    {
+        return Err("snapshot seating invariant".into());
+    }
+    Ok(())
 }
 
 fn validate_stack_links(txn: &RulesTxn) -> Result<(), RuleError> {
@@ -282,6 +318,7 @@ pub(in crate::engine) fn validate_card_row(txn: &RulesTxn, o: &Object) -> Result
     Ok(())
 }
 fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
+    txn.seats_fit()?;
     replacement::body::validate(txn)?;
     match replacement::body::views(txn).split_first() {
         None => validate_tables(txn),
@@ -455,9 +492,7 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
             fresh
         })
     };
-    if s.rules.players.len() != 4
-        || s.knowledge.visibility.len() != 4
-        || s.rules.turn_owner.0 >= 4
+    if s.rules.turn_owner.0 >= 4
         || s.rules.turn.round == 0
         || s.rules.active.is_some_and(|p| !txn.is_live(p))
         || *s.rules.original_seating != [PlayerId(0), PlayerId(1), PlayerId(2), PlayerId(3)]

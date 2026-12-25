@@ -247,11 +247,12 @@ fn an_order_and_a_look_reach_only_the_seat_that_may_know_them() {
         names.iter().map(|name| id(name)).collect()
     };
     // Goblin Ringleader shows four cards to all; its controller arranges them.
-    let [owner, others @ ..] = told(
+    let seats = told(
         record!("4100e486-0d27-436c-8429-76bc2c1a26ab"),
         "any; empty; 0H Goblin Ringleader; 0B Mountain*4; 0L Swamp; 0L Forest; 0L Island; 0L Plains",
         "play 0 pay=1..=4 prio; to_choice; orderc 8,5,7,6; settle",
     );
+    let (owner, others) = seats.split_first().unwrap();
     let placed = |cards, ordered| {
         vec![E::LibraryPlaced {
             owner: PlayerId(0),
@@ -263,15 +264,16 @@ fn an_order_and_a_look_reach_only_the_seat_that_may_know_them() {
         }]
     };
     let mut cards = ids(&["Plains", "Swamp", "Island", "Forest"]);
-    assert_eq!(owner, placed(cards.clone(), true));
+    assert_eq!(*owner, placed(cards.clone(), true));
     cards.sort();
     assert_eq!(others, [(); 3].map(|()| placed(cards.clone(), false)));
     // Extortion's controller looks at a hand.
-    let [looker, others @ ..] = told(
+    let seats = told(
         record!("8841fdb9-0565-4ef5-814c-293c14242741"),
         "empty; 0H Extortion; 0B Swamp*5; 1H Forest",
         "cast 0; t p1; pay 1..=5; choice",
     );
+    let (looker, others) = seats.split_first().unwrap();
     let from = Zone::Hand { owner: PlayerId(1) };
     assert!(matches!(&looker[..], [E::Revealed { cards, .. }] if *cards == ids(&["Forest"])));
     let act = E::LookedAt {
@@ -302,7 +304,8 @@ fn an_order_and_a_look_reach_only_the_seat_that_may_know_them() {
             "cast 0; pay {}; choice; {play}",
             if named.is_empty() { "3,4" } else { "1..=3" }
         );
-        let [_, others @ ..] = g.capture_table_events(|g| exec(g, &script));
+        let seats = g.capture_table_events(|g| exec(g, &script));
+        let others = seats.into_iter().skip(1);
         let to_hand = |e| match e {
             E::Moved {
                 from: Zone::Library { .. },
@@ -312,7 +315,9 @@ fn an_order_and_a_look_reach_only_the_seat_that_may_know_them() {
             } => Some(oracle_id.expect("a hidden card")),
             _ => None,
         };
-        let told = others.map(|events| events.into_iter().filter_map(to_hand).collect::<Vec<_>>());
+        let told: Vec<_> = (others)
+            .map(|events| events.into_iter().filter_map(to_hand).collect::<Vec<_>>())
+            .collect();
         assert_eq!(told, [(); 3].map(|()| ids(named)), "{name}");
     }
 }

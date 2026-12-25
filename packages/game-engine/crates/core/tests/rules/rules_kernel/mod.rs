@@ -10,6 +10,7 @@ mod damage_life_tests;
 mod departure_tests;
 mod event_tests;
 mod payment_tests;
+mod seating_tests;
 mod setup_tests;
 mod spending_tests;
 mod stack_tests;

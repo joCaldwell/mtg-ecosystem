@@ -84,7 +84,9 @@ fn game_result(
                     .filter(|oracle| !oracle.is_empty());
                 let source = entry.source.and_then(|id| Some((id, txn.zone(id)?)));
                 let beat = publish::table_events::Beat::Won(*winner, source, oracle_id);
-                txn.table_events.get_or_insert_default().push(beat);
+                if let Some(events) = &mut txn.table_events {
+                    events.push(beat);
+                }
             }
             txn.finish_game(*winner)?;
             return Ok(true);

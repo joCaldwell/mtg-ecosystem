@@ -35,7 +35,7 @@ pub(super) struct OrderReads {
 #[serde(deny_unknown_fields)]
 struct StackRead {
     id: StackId,
-    handles: [Option<HandleId<b's'>>; 4],
+    handles: Seats<Option<HandleId<b's'>>>,
 }
 
 impl TriggerReads {
@@ -280,10 +280,9 @@ impl OrderReads {
                 .ok()
                 .map(|operand| StackRead {
                     id: operand.id,
-                    handles: std::array::from_fn(|viewer| {
-                        txn.published_trigger_stack(PlayerId(viewer as u8), operand.id)
-                            .cloned()
-                    }),
+                    handles: txn
+                        .seating()
+                        .seats(|viewer| txn.published_trigger_stack(viewer, operand.id).cloned()),
                 })
         } else {
             None

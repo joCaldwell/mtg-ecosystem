@@ -458,7 +458,7 @@ fn prepare(
 /// The ids a pod's decks would get: by owner, commanders first, then by
 /// Oracle ID, so that an id says nothing of where its card is.
 fn card_ids(board: &BoardStart) -> BTreeMap<BoardHandle, CardId> {
-    let mut owned: [Vec<_>; 4] = Default::default();
+    let mut owned = board.seats.map_ref(|_| vec![]);
     for (owner, handle, oracle_id) in board.owned_cards() {
         let commander = board
             .player(owner)
@@ -500,7 +500,7 @@ fn physical_config(
     let mut initial = ScenarioInitial {
         turn_step: board.step,
         seed: Some(seed),
-        ..ScenarioInitial::default()
+        ..ScenarioInitial::new(board.seats.seating())
     };
     let mut commanders = vec![];
     for (owner, player) in board.players() {
@@ -518,12 +518,11 @@ fn physical_config(
         let library = player.library.iter().map(|c| ids[&c.handle]).collect();
         initial.libraries.insert(owner, library);
     }
-    ScenarioConfig {
-        mode: Mode::CommanderMatch,
-        players: 4,
-        profile: BOARD_PROFILE.into(),
+    ScenarioConfig::of(
+        Mode::CommanderMatch,
+        BOARD_PROFILE.into(),
+        initial,
         commanders,
         cards,
-        initial,
-    }
+    )
 }

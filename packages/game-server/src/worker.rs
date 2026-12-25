@@ -354,7 +354,10 @@ type PilotedAnswer = (
     Answer,
     Option<crate::protocol::PilotPass>,
 );
-type TableEvents = [Vec<VisibleTableEvent>; 4];
+type TableEvents = mtg_core::Seats<Vec<VisibleTableEvent>>;
+fn no_table_events(game: &Game) -> TableEvents {
+    game.seating().seats(|_| vec![])
+}
 /// Keep a pathological resolution from growing a private queue across
 /// advances. Drop the whole animation, never a prefix. Discount only a marker paired
 /// with the following result, even across advances (at most 2,048 entries).
@@ -507,7 +510,7 @@ fn observe_rules(game: &Game, seat: u8) -> Result<Observation, String> {
 fn observe_committed(
     game: &Game,
     seat: u8,
-    forecasts: &[Vec<CombatForecast>; 4],
+    forecasts: &mtg_core::Seats<Vec<CombatForecast>>,
     looks: &CardLooks,
 ) -> Result<CommittedObservation, String> {
     let budget = Budget::new(QUANTUM * QUERY_LIMIT);

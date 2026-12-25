@@ -252,7 +252,7 @@ impl Export<'_> {
             .collect::<Result<Vec<_>, _>>()?;
         self.ability_order(&permanents)?;
         self.held(&permanents)?;
-        let mut seats = [const { BoardSeat::Unused }; 4];
+        let mut seats = txn.seating().seats(|_| BoardSeat::Unused);
         for (seat, (player, facts)) in (0..4).map(PlayerId).zip(seats.iter_mut().zip(&**players)) {
             if txn.is_live(seat) {
                 *player = BoardSeat::Playing(Box::new(self.player(seat, facts)?));

@@ -234,10 +234,10 @@ impl HistoryReplay {
 /// Computes each seat's domain-separated rolling SHA-256 view-history digest on
 /// demand by replaying from `Prepared` and `audit.journal`, verifying each
 /// seat's whole `Knowledge` at the current boundary.
-pub(in crate::engine) fn view_history_sha256(txn: &RulesTxn) -> Result<[String; 4], String> {
-    let mut digests: [String; 4] = Default::default();
-    for (seat, slot) in digests.iter_mut().enumerate() {
-        let viewer = PlayerId(seat as u8);
+pub(in crate::engine) fn view_history_sha256(txn: &RulesTxn) -> Result<Seats<String>, String> {
+    let mut digests = txn.seating().seats(|_| String::new());
+    for viewer in txn.seating().all() {
+        let seat = usize::from(viewer.0);
         let expected_len = txn.state.knowledge.visibility[seat].history_len;
         let mut replay = HistoryReplay::new(txn, viewer);
         let mut digest = String::new();
@@ -250,7 +250,7 @@ pub(in crate::engine) fn view_history_sha256(txn: &RulesTxn) -> Result<[String; 
         replay
             .finish_and_verify(txn)
             .map_err(|e| format!("view history verify failed for seat {seat}: {e:?}"))?;
-        *slot = digest;
+        digests[viewer] = digest;
     }
     Ok(digests)
 }

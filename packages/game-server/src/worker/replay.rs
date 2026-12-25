@@ -10,8 +10,8 @@ use super::{
     AUTOMATED_STREAK, Action, AdvanceStop, BRANCH_CHECKPOINT_BYTES, Bootstrap, CoreOperation,
     DECISION_CLOCK_NS, HostState, INITIAL_CHECKPOINT_BYTES, PauseReason, QUANTUM, STEP_BUDGET,
     VERSION, Visit, Worker, WorkerIdentity, WorkerPhase, WorkerRecord, bounded_read, debit,
-    kept_board, limit_stop, observe_committed, observe_rules, private_file, rule_fault,
-    strict_read, valid_match_id,
+    kept_board, limit_stop, no_table_events, observe_committed, observe_rules, private_file,
+    rule_fault, strict_read, valid_match_id,
 };
 use crate::protocol::{CommandEnvelope, CommandExecutionStatus, RejectionReason, SubmissionResult};
 use crate::recent::Recent;
@@ -156,6 +156,7 @@ impl Worker {
             decoder: crate::protocol::CommandDecoder::new()?,
             identity,
             profile,
+            pending_events: Some(no_table_events(&game)),
             game,
             held_board,
             directory: directory.into(),
@@ -176,7 +177,6 @@ impl Worker {
             streak: None,
             streak_limit: AUTOMATED_STREAK,
             forced_fault: None,
-            pending_events: Some(Default::default()),
             autopilot: Default::default(),
             catalog: kept.clone(),
             halted: false,
@@ -323,6 +323,7 @@ impl Worker {
             decoder,
             identity,
             profile,
+            pending_events: Some(no_table_events(&cursor.game)),
             game: cursor.game,
             held_board,
             directory: directory.into(),
@@ -341,7 +342,6 @@ impl Worker {
             streak: None,
             streak_limit: AUTOMATED_STREAK,
             forced_fault: cursor.forced_fault,
-            pending_events: Some(Default::default()),
             autopilot,
             catalog: kept.clone(),
             snapshot_sequence,

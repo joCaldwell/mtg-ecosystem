@@ -435,7 +435,7 @@ pub(super) struct ViewReuse<'a> {
     pub(super) turn_changed: bool,
     pub(super) same_handles: bool,
     pub(super) reuse_commanders: bool,
-    pub(super) player_clean: [bool; 4],
+    pub(super) player_clean: Seats<bool>,
     pub(super) live_turn_order: &'a [PlayerId],
 }
 
@@ -539,7 +539,7 @@ fn stored_view(
         && let Some(last) = last_view
         && last.objects.len() == visible_len
         && last.objects.len() == knowledge.handles.entries.len()
-        && last.players.len() == 4
+        && last.players.len() == txn.seating().len()
         && dirty.len() * 2 <= last.objects.len().max(1)
     {
         try_fast_stored_objects(txn, viewer, knowledge, last, (index, cores), dirty)?

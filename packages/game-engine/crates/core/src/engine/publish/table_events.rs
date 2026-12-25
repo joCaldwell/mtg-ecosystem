@@ -6,10 +6,9 @@ use VisibleTableEvent as Event;
 mod facts;
 mod library;
 
-#[derive(Default)]
 pub struct TableEvents {
     pub(in crate::engine) pending: Vec<Queued>,
-    pub(in crate::engine) published: [Vec<Event>; 4],
+    pub(in crate::engine) published: Seats<Vec<Event>>,
     /// CR 110.2: control changes core made since the last settled batch:
     /// object, previous and new controller. Never saved.
     pub(in crate::engine) controls: Vec<(ObjectId, PlayerId, PlayerId)>,
@@ -70,7 +69,7 @@ pub(in crate::engine) enum Beat {
         ObjectId,
         ObjectId,
         Option<ZoneRedirect>,
-        ([bool; 4], ObjectId),
+        (Seats<bool>, ObjectId),
         bool,
         (Option<library::Place>, Option<PlayerId>),
     ),
@@ -86,7 +85,7 @@ pub(in crate::engine) enum Beat {
         PlayerId,
         LibraryEnd,
         u32,
-        Box<[Vec<String>; 4]>,
+        Box<Seats<Vec<String>>>,
         bool,
         Option<PlayerId>,
     ),
@@ -130,7 +129,7 @@ pub(in crate::engine) enum Beat {
         PlayerId,
         TableKeywordAction,
         Vec<ObjectId>,
-        Option<Box<[Option<publish::StoredObjectHandle>; 4]>>,
+        Option<Box<Seats<Option<publish::StoredObjectHandle>>>>,
     ),
     PilesSeparated(PlayerId, kir::Shown, Vec<VisiblePile>),
     PileChosen(PlayerId, u8),
@@ -279,6 +278,17 @@ pub(in crate::engine) fn choices_revealed(txn: &mut RulesTxn, answers: &[kir::Ch
 }
 
 impl TableEvents {
+    pub(in crate::engine) fn new(seating: Seating) -> Self {
+        Self {
+            pending: vec![],
+            published: seating.seats(|_| vec![]),
+            controls: vec![],
+            prepare_copies: vec![],
+            movers: vec![],
+            open: 0,
+        }
+    }
+
     pub(in crate::engine) fn push(&mut self, beat: Beat) {
         self.pending.push(Queued { cause: None, beat });
     }
@@ -370,10 +380,9 @@ impl TableEvents {
         let shown = |m: &MoveOutcome| {
             let library = matches!(m.destination, Zone::Library { .. });
             let revealed = m.from == Zone::Battlefield && before.is_face_down(m.previous);
-            std::array::from_fn(|seat| {
-                revealed
-                    || (!library && before.inspection_visible(PlayerId(seat as u8), m.previous))
-            })
+            before
+                .seating()
+                .seats(|seat| revealed || (!library && before.inspection_visible(seat, m.previous)))
         };
         // CR 800.4a: one departure is one event, before its stack objects
         // leave and before anything exiled after it.
@@ -548,7 +557,7 @@ impl TableEvents {
                                     m.previous,
                                     part.successor,
                                     m.redirect.clone().filter(|_| whole),
-                                    ([true; 4], part.previous),
+                                    (before.seating().seats(|_| true), part.previous),
                                     sacrificed,
                                     (
                                         library::place(before, &facts.proposed, m)
@@ -672,7 +681,7 @@ impl TableEvents {
                 match &mut row.beat {
                     Beat::PrivateOrder(group) => queued(group, cards),
                     Beat::Move(_, _, _, next, _, (shown, _), ..) if cards.contains(next) => {
-                        *shown = [true; 4];
+                        shown.iter_mut().for_each(|seat| *seat = true);
                     }
                     _ => {}
                 }
@@ -710,7 +719,7 @@ impl TableEvents {
     pub(in crate::engine) fn project(&mut self, before: &RulesTxn, after: &RulesTxn) {
         self.settle_controls();
         self.settle_survivors(after);
-        let mut marked = [const { None }; 4];
+        let mut marked = self.published.map_ref(|_| None);
         for queued in self.pending.drain(..) {
             for (seat, (events, marked)) in self.published.iter_mut().zip(&mut marked).enumerate() {
                 let viewer = PlayerId(seat as u8);

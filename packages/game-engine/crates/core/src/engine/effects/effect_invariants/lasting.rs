@@ -145,7 +145,7 @@ pub(super) fn validate_combat_effect(
                 },
                 S::Target { target },
             ) => {
-                e.target_handles.len() == 4
+                txn.handles_fit(&e.target_handles, 1)
                     && txn.state.rules.cards.contains_key(&target.card)
                     && acted_on_by_step(txn, e, program, *id, &[*target])
                     && !restricted_twice(txn, e)
@@ -161,7 +161,7 @@ pub(super) fn validate_combat_effect(
                 },
                 S::Target { target },
             ) => {
-                e.target_handles.len() == 4
+                txn.handles_fit(&e.target_handles, 1)
                     && txn.state.rules.cards.contains_key(&target.card)
                     && !restricted_twice(txn, e)
             }
@@ -176,7 +176,10 @@ pub(super) fn validate_combat_effect(
                         },
                 },
                 S::Target { target },
-            ) => e.target_handles.len() == 4 && txn.state.rules.cards.contains_key(&target.card),
+            ) => {
+                txn.handles_fit(&e.target_handles, 1)
+                    && txn.state.rules.cards.contains_key(&target.card)
+            }
             (
                 S::Target {
                     target: SetExpr::Targets { slots },
@@ -184,7 +187,7 @@ pub(super) fn validate_combat_effect(
                 S::Target { target },
             ) => {
                 (slots.len() >= 2 || names_several(txn, e, slots))
-                    && e.target_handles.len() == 4
+                    && txn.handles_fit(&e.target_handles, 1)
                     && txn.state.rules.cards.contains_key(&target.card)
             }
             // CR 611.2c: the ability's own source.
@@ -198,7 +201,7 @@ pub(super) fn validate_combat_effect(
                 S::Target { target },
             ) => {
                 *target == e.origin.source
-                    && e.target_handles.len() == 4
+                    && txn.handles_fit(&e.target_handles, 1)
                     && txn.state.rules.cards.contains_key(&target.card)
             }
             (

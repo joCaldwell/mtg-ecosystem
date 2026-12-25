@@ -209,18 +209,15 @@ impl<'a> PodSource<'a> {
     pub(crate) fn analytics_profile(self, build: BuildIdentity) -> AnalyticsProfile<'a> {
         let (_, name, catalog_sha256) = self.report_profile();
         let decks = match self {
-            Self::Embedded(profile) => profile.decks.each_ref().map(AnalyticsDeck::embedded),
-            Self::Dynamic(template) => template
-                .rows()
-                .each_ref()
-                .map(|rows| AnalyticsDeck::dynamic(rows)),
+            Self::Embedded(profile) => profile.decks.map_ref(AnalyticsDeck::embedded),
+            Self::Dynamic(template) => template.rows().map_ref(|rows| AnalyticsDeck::dynamic(rows)),
         };
         AnalyticsProfile {
             build,
             name,
             catalog: self.catalog(),
             catalog_sha256,
-            decks,
+            decks: decks.four_seats(),
         }
     }
     fn report_profile(self) -> (&'static str, &'a str, &'a str) {
@@ -689,7 +686,8 @@ fn check_sample(source: PodSource<'_>, options: &Options, measured: &mut Pod) ->
         );
         let views_sha256 = (!faulted)
             .then(|| original.view_history_sha256())
-            .transpose()?;
+            .transpose()?
+            .map(mtg_core::Seats::four_seats);
         Ok((state_sha256, mtg_contracts::digest(&journal)?, views_sha256))
     })();
     match checked {
@@ -905,7 +903,7 @@ mod tests {
     fn sampled_capacity_truncation_proves_its_typed_fault_through_analytics() {
         use crate::play::capacity_witness::{FAULT, drive, krenko_artifact, krenko_pod};
         let (art, decks) = krenko_artifact();
-        let tpl = DynamicPodTemplate::admit(&art, &decks).unwrap();
+        let tpl = DynamicPodTemplate::admit(&art, &decks.into()).unwrap();
         let (cat, prep) = (tpl.catalog().catalog(), krenko_pod(&tpl).prepared);
         let open = Game::new(prep.clone());
         let mut sink = analytics::AnalyticsSink::new(cat, open.config(), open.turn().number);
@@ -999,7 +997,7 @@ mod tests {
             case,
             state_sha256: Some(game.state_digest().unwrap()),
             journal_sha256: Some(mtg_contracts::digest(&game.replay_journal()).unwrap()),
-            views_sha256: Some(game.view_history_sha256().unwrap()),
+            views_sha256: Some(game.view_history_sha256().unwrap().four_seats()),
             error: None,
         };
         let dir = test_output("terminal");

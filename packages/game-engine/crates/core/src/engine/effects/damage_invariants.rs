@@ -394,7 +394,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
             || d.controller.0 >= 4
             || d.source.controller.0 >= 4
             || d.source.default_controller.0 >= 4
-            || d.source_handles.len() != 4
+            || !txn.handles_fit(&d.source_handles, 1)
             || d.original_amount <= Quantity::zero()
             || d.amount.is_negative()
         {

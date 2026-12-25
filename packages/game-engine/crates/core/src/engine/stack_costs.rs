@@ -934,7 +934,7 @@ fn validate_activated_entry(
             Frame::Fault { .. } | Frame::Finished { .. }
         ),
     };
-    if source_handles.len() != 4
+    if !txn.handles_fit(source_handles, 1)
         || entry.payment.total != expected
         || entry.source_facts.as_ref().map(|fact| fact.zone)
             != Some(match activated.functioning_zone {

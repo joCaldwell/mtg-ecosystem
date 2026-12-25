@@ -134,7 +134,7 @@ fn sent_as(config: &ScenarioConfig) -> BoardStart {
         unexplained: vec![],
     });
     BoardStart {
-        seats: [0, 1, 2, 3].map(|n| seat(PlayerId(n))),
+        seats: [0, 1, 2, 3].map(|n| seat(PlayerId(n))).into(),
         active: PlayerId(2),
         turn: 6,
         step: config.initial.turn_step,

@@ -15,7 +15,7 @@ pub struct SampledWorldProjection {
     pub(super) graveyard_grants: BTreeMap<String, GraveyardGrant>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) emblems: Vec<PublicEmblem>,
-    pub(super) players: [PlayerHistory; 4],
+    pub(super) players: Seats<PlayerHistory>,
     pub(super) history: Vec<ProjectedHistoryRow>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) last_turns: BTreeMap<PlayerId, u64>,
@@ -448,7 +448,7 @@ pub(super) struct BattlefieldHistory {
     pub(super) counters: Vec<CounterStack>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct PlayerHistory {
     /// CR 106.4a-b, 106.6: public, with the rules future payments apply.
@@ -757,9 +757,8 @@ fn project_sampled_world(
             mana: rules.players[usize::from(row.player.0)].mana.clone(),
             steps: rules.players[usize::from(row.player.0)].steps,
         })
-        .collect::<Vec<_>>()
-        .try_into()
-        .map_err(|_| invariant("projection seat count"))?;
+        .collect();
+    let players = Seats::from_vec(players).map_err(invariant)?;
     let mut combats = BTreeMap::new();
     let mut history = Vec::new();
     for (i, row) in rules.history.records.iter().enumerate() {
