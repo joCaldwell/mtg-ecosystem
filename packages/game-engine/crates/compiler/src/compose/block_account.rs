@@ -291,9 +291,7 @@ fn face_account(
         // CR 508.1h, 509.1d: so is a declaration cost its lowerer
         // reads whole.
         let mut paths = AbilityPaths::new(typed);
-        let attached_attack = attached_player::whole_operands(typed);
-        let mut whole = attached_attack.clone();
-        whole.extend(crate::resolution::closed_subtrees(typed));
+        let mut whole = crate::resolution::closed_subtrees(typed);
         whole.extend(crate::rules::cast_keyword_operands(typed));
         whole.extend(linked_reads[block].iter().cloned());
         for operand in &whole {
@@ -324,19 +322,6 @@ fn face_account(
             Ok(refs) => refs,
             Err(decline) => return Ok(Err(decline)),
         };
-        // CR 508.3a: these complete operands name the declaring opponent
-        // when the event is an attack on the Aura's enchanted player.
-        refs.extend(
-            attached_attack
-                .into_iter()
-                .filter(|path| path.starts_with("/effects/") && path.ends_with("/who"))
-                .map(|path| {
-                    reference_entry(
-                        path,
-                        kernel_player_ref(mtg_contracts::kir::EventPlayerRole::AttackingOpponent),
-                    )
-                }),
-        );
         refs.sort_by(|a, b| entry_path(a).cmp(entry_path(b)));
         if let Err(decline) = source_nouns(&paths, &source.type_line, permanent) {
             return Ok(Err(decline));

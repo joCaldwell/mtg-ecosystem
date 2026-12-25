@@ -371,11 +371,19 @@ pub(super) fn than(
     })
 }
 
-/// CR 122.1f, 608.2h: what a printed player filter, besides whom it sets
-/// apart (`but`), asks of the member `var`.
+/// The players a printed filter names itself, already read.
+pub(crate) struct Whom {
+    /// "Other than" these.
+    pub(crate) but: Option<PlayerExpr>,
+    /// CR 508.3b: those attacking the player it names.
+    pub(crate) attackers: Option<PlayerExpr>,
+}
+
+/// CR 122.1f, 608.2h: what a printed player filter, beside `who`, asks of the
+/// member `var`.
 pub(crate) fn of_member(
     filter: &ast::PlayerFilter,
-    but: Option<PlayerExpr>,
+    who: Whom,
     you: PlayerExpr,
     vars: &VarIds,
     var: u32,
@@ -386,14 +394,14 @@ pub(crate) fn of_member(
     };
     let site = plain_site(you.clone(), &set, &reject, vars);
     let mut asked = vec![];
-    if let Some(but) = but {
-        asked.push(not(Cond::Among {
-            player: PlayerExpr::Is {
-                who: kir::Ref::BoundVar { id: var },
-            },
-            players: but,
-        }));
-    }
+    let among = |players| Cond::Among {
+        player: PlayerExpr::Is {
+            who: kir::Ref::BoundVar { id: var },
+        },
+        players,
+    };
+    asked.extend(who.attackers.map(among));
+    asked.extend(who.but.map(among).map(not));
     passes(&site, filter, var, &mut asked)?;
     match asked.len() {
         1 => Ok(asked.remove(0)),
@@ -455,7 +463,7 @@ fn passes(
         passes(site, part, var, asked)?;
     }
     for field in crate::operands::player_filter_fields(filter) {
-        if !matches!(field, "allOf" | "other" | "otherThan") {
+        if !matches!(field, "allOf" | "other" | "otherThan" | "attackingPlayer") {
             asked.push(passes_one(site, filter, field, var)?);
         }
     }

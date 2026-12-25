@@ -85,7 +85,9 @@ impl Knows for Reading<'_, '_, '_> {
     fn player(&self, player: &PlayerExpr) -> bool {
         match player {
             one if one.target_or_controller_slot().is_some() => true,
-            PlayerExpr::Where { .. } | PlayerExpr::Union { .. } => false,
+            PlayerExpr::Union { .. } => false,
+            // CR 608.2h: who they are is read once, before the set is.
+            PlayerExpr::Where { players, .. } => self.player(players),
             PlayerExpr::OpponentsOf { player } => player.names_one(),
             player => everyone(player) || player.names_one(),
         }

@@ -161,6 +161,22 @@ fn qualified(filtered: &ast::PlayerRefFiltered, at: &mut dyn Place) -> Result<Wh
         (None, Some(who)) => Some(players(who, at)?.all()),
         (Some(_), Some(_)) => return Err(operand("player", "other_than")),
     };
+    // CR 508.3b: "attacking that player", of the attack the event is.
+    let attackers = match filter.attacking_player.as_deref() {
+        None => None,
+        Some(attacked) => match players(attacked, at)? {
+            Who::One(who)
+                if who == PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer)
+                    || who
+                        == (PlayerExpr::Is {
+                            who: Ref::AttachedPlayer,
+                        }) =>
+            {
+                Some(PlayerExpr::event(kir::EventPlayerRole::AttackingPlayer))
+            }
+            _ => return Err(operand("player", "attacking_player")),
+        },
+    };
     let asked = player_filter_fields(filter);
     let tested = asked
         .iter()
@@ -171,7 +187,8 @@ fn qualified(filtered: &ast::PlayerRefFiltered, at: &mut dyn Place) -> Result<Wh
     }
     let vars = at.vars().ok_or_else(|| operand("player", "unnamed"))?;
     let member = vars.bind();
-    let condition = crate::compose::condition::of_member(filter, but, at.you(), vars, member.id())?;
+    let who = crate::compose::condition::Whom { but, attackers };
+    let condition = crate::compose::condition::of_member(filter, who, at.you(), vars, member.id())?;
     Ok(base.of(|players| PlayerExpr::Where {
         players: Box::new(players),
         var: member.id(),

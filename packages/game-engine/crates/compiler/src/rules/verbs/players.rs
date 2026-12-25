@@ -25,13 +25,6 @@ impl<'a> StepCx<'a> {
         let ast::PlayerRef::Filtered(filtered) = who else {
             return Ok(None);
         };
-        // CR 508.3b: the declaring opponent attacking the enchanted player.
-        if filtered.filter.attacking_player.is_some() {
-            return referent::player(self, who)?
-                .filter(|p| *p == PlayerExpr::event(kir::EventPlayerRole::AttackingOpponent))
-                .ok_or_else(|| operand("player", "attacking_opponent"))
-                .map(Some);
-        }
         card_result::player_result_read(filtered)
             .map(|read| card_result::reported_players(self, who, filtered, read))
             .transpose()

@@ -119,8 +119,6 @@ pub enum EventPlayerRole {
     DefendingPlayer,
     /// CR 508.1: the player who declared the triggering attack.
     AttackingPlayer,
-    /// CR 508.1: the declaring player, if an opponent of the ability's controller.
-    AttackingOpponent,
     ControllerOfEventObject,
     /// CR 102.1, 500: the player whose beginning step triggered the ability.
     ActivePlayer,
@@ -133,14 +131,13 @@ pub enum EventPlayerRole {
 }
 
 impl EventPlayerRole {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 10] = [
         Self::Caster,
         Self::ActivatingPlayer,
         Self::DamagedPlayer,
         Self::DrawingPlayer,
         Self::DefendingPlayer,
         Self::AttackingPlayer,
-        Self::AttackingOpponent,
         Self::ControllerOfEventObject,
         Self::ActivePlayer,
         Self::TargetingPlayer,

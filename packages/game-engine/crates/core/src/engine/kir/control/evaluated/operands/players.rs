@@ -120,16 +120,7 @@ fn denoted_player_is(
             vec![player]
         }
         Ref::EventPlayer { role } => {
-            // CR 603.2, 508.5: the attack on an enchanted player records
-            // the attacking player in the occurrence's binding.
-            let player = entry
-                .kind
-                .event_binding()?
-                .role_player(*role)
-                .filter(|player| {
-                    *role != kir::EventPlayerRole::AttackingOpponent || *player != entry.controller
-                });
-            let Some(player) = player else {
+            let Some(player) = entry.kind.event_binding()?.role_player(*role) else {
                 return Ok(Resolved::Absent(AbsentReason::NoEventMember));
             };
             vec![player]

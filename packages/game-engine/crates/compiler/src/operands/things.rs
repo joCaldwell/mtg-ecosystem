@@ -253,8 +253,6 @@ pub(crate) fn recipients(
 /// The description of a set, or of any one thing.
 pub(crate) fn described(what: &ast::ObjectRef) -> Option<&ast::ObjectFilter> {
     match what {
-        ast::ObjectRef::Each(each) => Some(&each.filter),
-        ast::ObjectRef::All(all) => Some(&all.filter),
         ast::ObjectRef::Filter(one)
             if fixed_count(&one.count) == Some(1)
                 && one.up_to.is_none()
@@ -263,6 +261,15 @@ pub(crate) fn described(what: &ast::ObjectRef) -> Option<&ast::ObjectFilter> {
         {
             Some(&one.filter)
         }
+        what => group_filter(what),
+    }
+}
+
+/// The description of "all" or "each" of some things.
+pub(crate) fn group_filter(what: &ast::ObjectRef) -> Option<&ast::ObjectFilter> {
+    match what {
+        ast::ObjectRef::All(all) => Some(&all.filter),
+        ast::ObjectRef::Each(each) => Some(&each.filter),
         _ => None,
     }
 }

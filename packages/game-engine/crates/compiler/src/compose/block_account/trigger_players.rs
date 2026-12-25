@@ -86,6 +86,8 @@ pub(super) fn trigger_player_mentions(
         Trigger::PlayerAttacks(attack) if named(&attack.who) => {
             Some(("who", Role::AttackingPlayer))
         }
+        // CR 508.3b.
+        Trigger::IsAttacked(attack) if named(&attack.who) => Some(("who", Role::DefendingPlayer)),
         // CR 508.1b, 508.5: the player is the direct destination of the
         // attack. A planeswalker's controller is not that destination.
         Trigger::Attacks(attack)

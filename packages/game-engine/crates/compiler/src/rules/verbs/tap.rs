@@ -131,11 +131,11 @@ pub(super) fn untap_by(
     what: &ast::ObjectRef,
 ) -> Result<Instruction, Failure> {
     let player = cx.doer(who)?;
-    // CR 508.3b: "they" are the one attacker their own words single out.
-    let attacker = PlayerExpr::event(kir::EventPlayerRole::AttackingOpponent);
-    let own =
-        player != attacker && matches!(what, ast::ObjectRef::All(_) | ast::ObjectRef::Filter(_));
-    if own && (player.is_group() || !referent::mover_matches(cx, who, &player, what)?) {
+    // CR 101.4: all that a group controls untaps at once; which of them, each
+    // would have to choose.
+    let own = matches!(what, ast::ObjectRef::All(_) | ast::ObjectRef::Filter(_));
+    let chosen = player.is_group() && matches!(what, ast::ObjectRef::Filter(_));
+    if chosen || own && !referent::mover_matches(cx, who, &player, what)? {
         return Err(step("untap", "who"));
     }
     let what = match what {

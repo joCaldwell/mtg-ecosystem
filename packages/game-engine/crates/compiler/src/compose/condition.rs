@@ -17,7 +17,7 @@ use super::*;
 use crate::operands::{Printed, Thing};
 use kir::{Atom, Cmp, Cond};
 
-pub(crate) use players::{of_choice, of_member};
+pub(crate) use players::{Whom, of_choice, of_member};
 
 /// The block's resolution of a printed player path.
 pub(crate) type PlayerAt<'a> = dyn Fn(&str) -> Result<Option<PlayerExpr>, Failure> + 'a;

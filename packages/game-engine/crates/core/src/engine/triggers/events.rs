@@ -931,10 +931,7 @@ impl TriggerEventWitness {
                 Self::AttackerUnblocked { defender, .. } | Self::BecameBlocked { defender, .. },
                 Role::DefendingPlayer,
             ) => Some(*defender),
-            (
-                Self::AttackDeclared { player, .. },
-                Role::AttackingPlayer | Role::AttackingOpponent,
-            ) => Some(*player),
+            (Self::AttackDeclared { player, .. }, Role::AttackingPlayer) => Some(*player),
             (Self::ManaProduced { production, .. }, Role::ActivatingPlayer) => production
                 .activation
                 .as_ref()
