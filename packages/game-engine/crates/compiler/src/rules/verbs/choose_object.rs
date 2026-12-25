@@ -22,7 +22,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
     let ast::Effect::ChooseObject(choice) = s else {
         return Err(reject("unlowered"));
     };
-    reads_only(s, &["who", "what", "optional"])?;
+    reads_besides_offer(s, &["who", "what"])?;
     if !matches!(choice.who.as_ref(), ast::PlayerRef::You(_)) {
         return Err(reject("chooser"));
     }
@@ -253,8 +253,7 @@ pub(super) fn keep(
     // CR 608.2d: "you may choose" takes none to decline.
     let may = printed.members.is_none() && choice.optional.is_some();
     if printed.at.is_empty() {
-        let read = ["who", "what", "for", "perPermanentType", "optional"];
-        reads_only(s, &read[..if may { 5 } else { 4 }])?;
+        reads_besides_offer(s, &["who", "what", "for", "perPermanentType"])?;
     } else {
         reads_only(s, &["each", "effects", "processing"])?;
         if choice.optional.is_some() || choice.decided_by.is_some() || choice.for_each.is_some() {

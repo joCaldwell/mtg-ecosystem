@@ -163,7 +163,7 @@ pub(crate) fn cast_keyword_trigger(keyword: &str, block: u32) -> Option<Triggere
                 },
             ]);
             program.instructions.push(kernel(
-                crate::rules::exile_until_cast(0, you.clone(), found, false),
+                crate::rules::exile_until_cast(0, you.clone(), you.clone(), found, false),
                 block,
             ));
         }

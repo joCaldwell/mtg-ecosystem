@@ -534,6 +534,13 @@ pub(super) fn verify(
                 matches!(paths.effect(step), Some(ast::Effect::MoveZone(movement))
                     if matches!(movement.to.owner.as_deref(), Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::ThatPlayer)))
             })
+            || (path.ends_with("/instruction/from/owner")
+                && matches!(
+                    paths.0.get(path),
+                    Some(ast::AbilityNode::ZoneOwner(
+                        ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::ThatPlayer
+                    ))
+                ))
             || path.strip_suffix("/library/owner").is_some_and(|step| {
                 matches!(paths.effect(step), Some(ast::Effect::ShuffleIntoLibrary(shuffled))
                     if matches!(shuffled.library.owner.as_deref(), Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::ThatPlayer)))

@@ -6,7 +6,7 @@ pub(super) fn cost_modification(
     x: &ast::StaticEffectCostModification,
 ) -> Result<Vec<StaticAbility>, Failure> {
     use ast::CostModificationScopeVariant2Cost as Cost;
-    let player = |who: Option<&ast::PlayerRef>| who.map_or(Ok(PlayerExpr::EachPlayer), player);
+    let player = |who: Option<&ast::PlayerRef>| who.map_or(Ok(PlayerExpr::EachPlayer), whom);
     let action = |action, who| {
         let of = Priced::Action {
             action,
@@ -141,7 +141,7 @@ fn spell_cost(
     let caster = scope_data
         .caster
         .as_deref()
-        .map(player)
+        .map(whom)
         .transpose()?
         .unwrap_or(PlayerExpr::EachPlayer);
     let cast_if = scope_data
@@ -351,7 +351,7 @@ fn activation_cost(
     let of = Priced::Abilities {
         affects,
         abilities: which,
-        activator: (activator.as_deref()).map_or(Ok(PlayerExpr::EachPlayer), player)?,
+        activator: (activator.as_deref()).map_or(Ok(PlayerExpr::EachPlayer), whom)?,
         keyword,
     };
     changes(x, FunctioningZone::Battlefield, of, targets)

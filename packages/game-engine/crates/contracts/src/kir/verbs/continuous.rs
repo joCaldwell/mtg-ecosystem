@@ -74,6 +74,10 @@ pub enum Until {
     AsLongAs {
         cond: Cond,
     },
+    /// CR 607.2a, 611.2a: until an ability of the effect's source next exiles
+    /// a card linked to it ("until you exile another card with [this]"). If
+    /// the source is gone first, it never ends.
+    NextLinkedExile,
     /// No stated duration or the rest of the game (CR 611.2a).
     Indefinite,
 }

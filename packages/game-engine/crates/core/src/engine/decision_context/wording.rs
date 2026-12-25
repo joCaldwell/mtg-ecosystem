@@ -99,7 +99,7 @@ fn both(first: Option<String>, then: Option<String>) -> Option<String> {
     }
 }
 
-fn counter_name(counter: &CounterKind) -> String {
+pub(in crate::engine) fn counter_name(counter: &CounterKind) -> String {
     match counter {
         CounterKind::Named { name } => name.clone(),
         CounterKind::Keyword { keyword } => keyword_name(*keyword),

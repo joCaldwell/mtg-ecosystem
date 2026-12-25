@@ -6,7 +6,8 @@ use crate::engine::{
     ResolvedEffectKind, RulesTxn, StaticEffect, Zone, state,
 };
 use mtg_contracts::kir::{
-    Change, ChangeOp, GrantedAbility, Lasting, Layer, Needs, Open, Scope, StaticRule, SubtypeFamily,
+    Change, ChangeOp, GrantedAbility, Lasting, Layer, Needs, Open, PermitHolder, Scope, StaticRule,
+    SubtypeFamily, ZoneExpr,
 };
 
 /// CR 113.6b, 613.7a: the printed grant needs a timestamp even when
@@ -212,7 +213,20 @@ fn record_static_effect(s: &mut state::StaticSummary, effect: &StaticEffect) {
                 of: mtg_contracts::kir::Priced::Abilities { .. },
                 ..
             } => s.activation_costs = true,
-            StaticRule::PlayPermission { .. } => s.play_permissions = true,
+            StaticRule::Permit(permit) => match permit.live_zone() {
+                Some(ZoneExpr::Graveyard { of }) if of.is_you() => {
+                    s.opened.graveyards = true;
+                    s.opened.others_graveyards |= permit.who != PermitHolder::Is(of.clone());
+                }
+                Some(ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. }) => {
+                    s.opened.graveyards = true;
+                    s.opened.others_graveyards = true;
+                }
+                Some(ZoneExpr::Library { .. }) => s.opened.libraries = true,
+                Some(ZoneExpr::Exile) => s.opened.exile = true,
+                // A card's own is read where the card is.
+                _ => {}
+            },
             StaticRule::Replacement { replacement } => {
                 s.replaced_events |= 1 << replacement.event.kind() as u16;
             }

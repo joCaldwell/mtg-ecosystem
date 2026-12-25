@@ -1,12 +1,13 @@
 //! Static and resolved game-rule queries: untap step, activation bans, player restrictions/keywords, hand size, land plays, and skips.
 use mtg_contracts::kir::{
-    ActivationBan, ActivationProhibition, Allowance, HandSizeChange, PlayerAction,
+    ActivationBan, ActivationProhibition, Allowance, HandSizeChange, PlayedFrom, PlayerAction,
     PlayerRestriction, Pred, StaticEffect, StaticRule, TurnPart, UntapStepRule,
 };
 use mtg_contracts::{CardKind, Characteristics, KeywordAbility, Quantity};
 
 use crate::engine::{
-    CardId, EffectKey, ObjectId, PlayerId, ResolvedEffectKind, RulesTxn, UntapLimit, history_query,
+    CardId, EffectKey, ObjectId, PlayerId, ResolvedEffectKind, RulesTxn, UntapLimit, Zone,
+    history_query,
 };
 
 use super::live_battlefield_rules;
@@ -120,11 +121,11 @@ impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn cast_prohibited(
         &self,
-        player: PlayerId,
+        (player, from): (PlayerId, Zone),
         names: &[&str],
         spell: &Characteristics,
     ) -> Result<bool, String> {
-        cast_prohibited(self, player, names, spell)
+        cast_prohibited(self, (player, from), names, spell)
     }
 
     /// The rules of [`Self::player_restrictions_with_sources`], each with the
@@ -141,12 +142,23 @@ impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn forbids_cast(
         &self,
-        player: PlayerId,
+        (player, from): (PlayerId, Zone),
         action: &PlayerAction,
         names: &[&str],
         spell: &Characteristics,
     ) -> Result<bool, String> {
-        forbids_cast(self, player, action, names, spell)
+        forbids_cast(self, (player, from), action, names, spell)
+    }
+
+    /// CR 101.2, 305.1: whether a rule forbids `player` to play a land that
+    /// is in `from`.
+    #[inline]
+    pub(in crate::engine) fn land_play_prohibited(
+        &self,
+        player: PlayerId,
+        from: Zone,
+    ) -> Result<bool, String> {
+        land_play_prohibited(self, player, from)
     }
 
     /// CR 101.2, 602.5: whether `action` forbids activating abilities of
@@ -512,7 +524,7 @@ fn player_restricted(
 
 fn cast_prohibited(
     txn: &RulesTxn,
-    player: PlayerId,
+    (player, from): (PlayerId, Zone),
     names: &[&str],
     spell: &Characteristics,
 ) -> Result<bool, String> {
@@ -520,27 +532,50 @@ fn cast_prohibited(
         return Ok(true);
     }
     for action in player_restrictions(txn, player, None)? {
-        if forbids_cast(txn, player, &action, names, spell)? {
+        if forbids_cast(txn, (player, from), &action, names, spell)? {
             return Ok(true);
         }
     }
     Ok(false)
 }
 
+fn land_play_prohibited(txn: &RulesTxn, player: PlayerId, from: Zone) -> Result<bool, String> {
+    Ok(player_restrictions(txn, player, None)?
+        .iter()
+        .any(|action| {
+            matches!(action, PlayerAction::PlayLand { from: zones }
+            if plays_from(zones.as_ref(), from, player))
+        }))
+}
+
+/// Whether `player` playing a card in `at` plays it from `zones`.
+fn plays_from(zones: Option<&PlayedFrom>, at: Zone, player: PlayerId) -> bool {
+    zones.is_none_or(|from| {
+        let there = |zone: &_| history_query::zone_matches(*zone, Some(at), player);
+        from.zones.iter().any(there) != from.elsewhere
+    })
+}
+
 /// Whether the rule `action` forbids `player` to cast `spell` now.
 fn forbids_cast(
     txn: &RulesTxn,
-    player: PlayerId,
+    (player, at): (PlayerId, Zone),
     action: &PlayerAction,
     names: &[&str],
     spell: &Characteristics,
 ) -> Result<bool, String> {
-    let PlayerAction::Cast { spells, after } = action else {
+    let PlayerAction::Cast {
+        spells,
+        from,
+        after,
+    } = action
+    else {
         return Ok(false);
     };
-    Ok(spells
-        .matches_card(names, spell)
-        .ok_or("unread cast prohibition filter")?
+    Ok(plays_from(from.as_ref(), at, player)
+        && spells
+            .matches_card(names, spell)
+            .ok_or("unread cast prohibition filter")?
         && (*after == 0
             || casts_this_turn(txn, player, spells.clone())? >= i64::from(*after).into()))
 }

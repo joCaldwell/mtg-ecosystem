@@ -30,7 +30,7 @@ pub(crate) type SetAt<'a> =
 /// CR 109.5, 201.5, 404.2 and 613: trigger and activation conditions count
 /// permanents as they are now or cards in the ability controller's graveyard.
 /// Their condition checker bounds the predicates the readers can evaluate.
-pub(super) fn public_set(
+pub(crate) fn public_set(
     filter: &ast::ObjectFilter,
     you: &PlayerExpr,
     controller: Option<PlayerExpr>,

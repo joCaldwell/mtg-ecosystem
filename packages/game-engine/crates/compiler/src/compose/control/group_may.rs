@@ -122,6 +122,17 @@ pub(super) fn act(node: &mut Node, group: &PlayerExpr, acting: &PlayerExpr) -> b
             random: _,
             what: None,
         } if amount.as_ref().is_none_or(same_for_all) => player,
+        // Each sacrifices only their own.
+        Verb::Sacrifice {
+            player,
+            count: Some(count),
+            up_to: false,
+            what:
+                SetExpr::Matching {
+                    zone: kir::ZoneExpr::Battlefield,
+                    filter,
+                },
+        } if same_for_all(count) && filter.characteristics_only() => player,
         Verb::Shuffle {
             player,
             except: None,

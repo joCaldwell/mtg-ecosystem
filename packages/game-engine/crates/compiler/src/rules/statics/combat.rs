@@ -297,7 +297,7 @@ fn combat(affects: Scope, rules: Vec<CombatRule>, condition: Option<Cond>) -> St
 pub(super) fn declaration_limit(
     x: &ast::StaticEffectPlayerCombatRule,
 ) -> Result<StaticRule, Failure> {
-    let who = player(&x.who).map_err(|_| gap("player-combat-rule:who"))?;
+    let who = whom(&x.who).map_err(|_| gap("player-combat-rule:who"))?;
     Ok(StaticRule::Combat {
         rules: vec![declared_by_players(&mut Static::default(), &x.rule)?],
         affects: Scope::matching(creatures_of(who)),

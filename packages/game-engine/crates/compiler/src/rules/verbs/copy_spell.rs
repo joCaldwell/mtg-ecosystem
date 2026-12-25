@@ -27,24 +27,10 @@ pub(super) fn lower(
     let count = cx.number(&effect.count)?;
     let node = kir::Node::Do(Verb::CopyStackObject {
         what,
-        copier: copier.clone(),
+        copier,
         count,
         may_retarget,
     });
-    let node = match (&effect.optional, &effect.decided_by) {
-        (None, None) => node,
-        (Some(_), Some(chooser)) if cx.doer(chooser)? == copier => kir::Node::Optional {
-            chooser: copier,
-            up_to: false,
-            node: Box::new(node),
-        },
-        (Some(_), None) if copier.is_you() => kir::Node::Optional {
-            chooser: copier,
-            up_to: false,
-            node: Box::new(node),
-        },
-        _ => return Err(step("copy-stack-object", "copy_chooser")),
-    };
     Ok(Instruction::Kernel {
         source_block: cx.source_block,
         node,

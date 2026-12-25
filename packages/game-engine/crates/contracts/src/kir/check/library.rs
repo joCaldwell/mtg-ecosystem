@@ -164,19 +164,6 @@ impl Walk<'_, '_> {
         self.target(slot).is_ok_and(TargetSpec::is_player)
     }
 
-    /// Every verb of `node` searches or shuffles `player`'s own library.
-    pub(super) fn own_library(node: &Node, player: &PlayerExpr) -> bool {
-        match node {
-            Node::Seq(nodes) => nodes.iter().all(|node| Self::own_library(node, player)),
-            Node::Do(Verb::Shuffle { player: p, .. }) => p == player,
-            Node::Inspect {
-                source: InspectSource::Search { of, .. },
-                ..
-            } => of == player,
-            _ => false,
-        }
-    }
-
     /// CR 701.24a: a player shuffles their own library.
     fn audit_shuffle(&self, player: &PlayerExpr, except: Option<&SetExpr>) -> Result<(), KirError> {
         // CR 701.24b: the found cards, which the searcher puts back.

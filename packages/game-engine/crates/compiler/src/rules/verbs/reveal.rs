@@ -586,7 +586,7 @@ pub(crate) fn until_put(
                     let exile = put(found.id(), None, Destination::exile());
                     if cast { exile.keep(exiled) } else { exile }
                 }
-                Put::CastExiled => exile::cast_exiled(exiled, kir::Pred::default()),
+                Put::CastExiled => exile::cast_exiled(exiled, you.clone(), kir::Pred::default()),
                 Put::All(pile) => put(shown.id(), None, place(pile)),
                 Put::Rest(pile) => put(shown.id(), Some(found.id()), place(pile)),
             })

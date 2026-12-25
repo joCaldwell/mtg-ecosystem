@@ -172,6 +172,16 @@ pub(super) fn matching(filter: &ast::ObjectFilter, spell: bool) -> Result<Scope,
     Ok(Scope::matching(Printed::rule().describe(filter, of)?))
 }
 
+/// CR 601.3e: what `filter` asks, of a spell as it is cast or of a card played.
+pub(in crate::rules) fn spells(filter: &ast::ObjectFilter, spell: bool) -> Result<Pred, Failure> {
+    let of = if spell {
+        Thing::Spell
+    } else {
+        Thing::Card(None)
+    };
+    Printed::rule().describe(filter, of)
+}
+
 /// CR 109.2, 611.3a, 613.8: whom a continuous effect reaches, for each zone
 /// its words name.
 pub(super) fn reached(what: &ast::ObjectRef) -> Result<Vec<Scope>, Failure> {
@@ -187,7 +197,7 @@ pub(super) fn reached(what: &ast::ObjectRef) -> Result<Vec<Scope>, Failure> {
 
 
 /// CR 109.5: whom a static ability says something of.
-pub(super) fn player(who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+pub(in crate::rules) fn whom(who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
     (crate::operands::players(who, &mut Printed::rule())?.doing()).ok_or_else(|| gap("player"))
 }
 

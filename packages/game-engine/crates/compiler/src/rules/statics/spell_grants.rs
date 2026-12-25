@@ -24,7 +24,7 @@ pub(super) fn cast_spells(
 /// cast trigger on every matching spell (CR 702.40a, 702.85a). Storm is
 /// granted only when the filter keeps every permanent spell out, as a
 /// printed storm is. "Has conspire [casualty N, replicate]" gives the cost
-/// with the keyword's trigger. Any other granted ability, a condition and a filter
+/// with the keyword's trigger. Any other granted ability and a filter
 /// the cast reader can't read reject by name.
 pub(super) fn spell_ability_grant(
     x: &ast::StaticEffectModify,
@@ -32,9 +32,6 @@ pub(super) fn spell_ability_grant(
     cast: &ast::ObjectFilterCast,
     site: &StaticSite<'_>,
 ) -> Result<Vec<StaticAbility>, Failure> {
-    if x.condition.is_some() {
-        return Err(gap("spell-grant:condition"));
-    }
     let [ast::StaticModifier::Abilities(m)] = x.modifiers.as_slice() else {
         return Err(gap("spell-grant:modifier"));
     };
@@ -53,6 +50,7 @@ pub(super) fn spell_ability_grant(
         from,
         None,
         granted_cast_triggers(&m.abilities, site.block)?,
+        x.condition.as_deref().map(condition).transpose()?,
     )
 }
 
@@ -62,7 +60,7 @@ fn spells_cast(
     filter: &ast::ObjectFilter,
     cast: &ast::ObjectFilterCast,
 ) -> Result<(PlayerExpr, Pred, Option<HistoryZone>), Failure> {
-    let caster = player(&cast.by)?;
+    let caster = whom(&cast.by)?;
     let from = cast
         .from
         .as_deref()
@@ -74,20 +72,24 @@ fn spells_cast(
     Ok((caster, Printed::rule().describe(&spells, Thing::Spell)?, from))
 }
 
-/// One rule for each gift. A tap payment or a cost is read before X is
-/// announced (a cast's hint), as is an ordinal's count, so their filters read
-/// characteristics alone.
+/// One rule for each gift, while `when` holds. A tap payment is read before X
+/// is announced (a cast's hint), as is an ordinal's count, so their filters
+/// read characteristics alone.
 fn grants(
     caster: PlayerExpr,
     spells: Pred,
     from: Option<HistoryZone>,
     nth: Option<u32>,
     gifts: Vec<SpellRuleGift>,
+    when: Option<Cond>,
 ) -> Result<Vec<StaticAbility>, Failure> {
-    if !kir::Acting::Spell.reads(&spells) {
+    let gives = |is: fn(&SpellRuleGift) -> bool| gifts.iter().any(is);
+    if gives(|gift| matches!(gift, SpellRuleGift::Trigger { .. }))
+        && !kir::Acting::Spell.reads(&spells)
+    {
         return Err(gap("spell-grant:spell-filter"));
     }
-    if (nth.is_some() || !(gifts.iter()).all(|gift| matches!(gift, SpellRuleGift::Trigger { .. })))
+    if (nth.is_some() || gives(|gift| matches!(gift, SpellRuleGift::TapPayment { .. })))
         && !spells.0.iter().all(kir::Atom::is_characteristic)
     {
         return Err(gap("spell-grant:mana-value"));
@@ -104,13 +106,13 @@ fn grants(
                     nth,
                     gives,
                 }),
-                None,
+                when.clone(),
             )
         })
         .collect())
 }
 
-/// CR 118.9, 601.2b: "you may pay [mana] rather than pay the mana cost for
+/// CR 118.9, 601.2b: "you may pay [cost] rather than pay the mana cost for
 /// [spells] you cast [from zone]" (Fist of Suns), without a limit or "once
 /// each turn".
 pub(super) fn given_alternative(
@@ -121,8 +123,8 @@ pub(super) fn given_alternative(
         who,
         spells,
         costs,
-        condition: None,
-        bindings: None,
+        condition: when,
+        bindings,
         use_limit,
         payment_restriction: None,
     } = x
@@ -133,45 +135,79 @@ pub(super) fn given_alternative(
         return Err(refuse("player"));
     }
     let filter = one_or_each(spells, use_limit.is_some()).ok_or_else(|| refuse("spells"))?;
+    let (filter, bound) = &bound(filter, bindings.as_deref())?;
     let cast = filter.cast.as_deref().ok_or_else(|| refuse("spells"))?;
-    let (caster, spells, from) = spells_cast(filter, cast)?;
+    let (caster, mut spells, from) = spells_cast(filter, cast)?;
+    spells.0.extend(bound.iter().cloned());
     if caster != PlayerExpr::static_controller() {
         return Err(refuse("player"));
     }
-    let [ast::Cost::Mana(mana)] = costs.as_slice() else {
-        return Err(refuse("cost"));
-    };
-    let mana = mana_cost(&crate::compose::keywords::printed_mana(&mana.symbols))
-        .map_err(|_| refuse("cost"))?;
     let limit = (use_limit.as_deref())
         .map(|limit| turn_limit(limit.maximum, limit.during))
         .transpose()?;
-    grants(caster, spells, from, None, vec![instead(mana, limit)])
+    let gifts = vec![instead(in_place(costs)?, limit, None)];
+    let when = when.as_deref().map(condition).transpose()?;
+    grants(caster, spells, from, None, gifts, when)
 }
 
-/// CR 118.9, 601.2b: "[once during each of your turns,] you may cast [spells]
-/// from your hand without paying their mana costs" (Omniscience). A card in
-/// your hand needs no permission to be cast, so this is only a cost. `None`
-/// for any other permission.
-pub(super) fn free_from_hand(
+/// CR 107.3: the filter without its "mana value X or less", and that bound
+/// with "where X is [amount]" in place of the X.
+fn bound(
+    filter: &ast::ObjectFilter,
+    bindings: Option<&[ast::VariableDefinition]>,
+) -> Result<(ast::ObjectFilter, Vec<kir::Atom>), Failure> {
+    let mut filter = filter.clone();
+    let x = match bindings {
+        None => return Ok((filter, vec![])),
+        Some([binding]) => number(&binding.value)?,
+        Some(_) => return Err(gap("alternative-cost:bindings")),
+    };
+    let (read, kept): (Vec<_>, Vec<_>) = (filter.properties.take().into_iter().flatten())
+        .partition(|property| matches!(*property.comparison.value, ast::Amount::X(_)));
+    if read.is_empty() {
+        return Err(gap("alternative-cost:bindings"));
+    }
+    filter.properties = Some(kept).filter(|kept| !kept.is_empty());
+    let bounds = (read.iter())
+        .map(|property| crate::operands::bound(property, x.clone()))
+        .collect();
+    Ok((filter, bounds))
+}
+
+/// CR 118.9, 601.2f-h: the cost paid in place of a mana cost.
+pub(in crate::rules) fn in_place(costs: &[ast::Cost]) -> Result<kir::Cost, Failure> {
+    let paid = crate::compose::costs::activation(costs)?;
+    crate::compose::costs::printed_life(&paid)?;
+    let source = |term: &kir::CostTerm| matches!(term, kir::CostTerm::The { .. });
+    if paid.announces_mana() || paid.terms.iter().any(source) {
+        return Err(gap("alternative-cost:cost"));
+    }
+    Ok(kir::Cost::of(Some(paid.base_mana().into()), paid.terms))
+}
+
+/// CR 118.9, 601.2b, 601.3b: "[once during each of your turns,] [player] may
+/// cast [spells] [from your hand] [without paying their mana costs] [and] [as
+/// though they had flash]" (Omniscience, Aluren). It opens no zone, so it only
+/// changes what those casts cost and when they can begin. `None` for any other
+/// permission.
+pub(super) fn given_to_casts(
     permission: &ast::CardPlayInstruction,
 ) -> Option<Result<Vec<StaticAbility>, Failure>> {
     let ast::CardPlayInstruction {
         who,
         action: ast::CardPlayInstructionAction::Cast,
         what,
-        from: Some(from),
+        from,
         from_among: None,
-        alternative_cost: Some(cost),
-        optional_alternative_cost: None,
-        required_if_able: None,
+        alternative_cost,
+        must: None,
         additional_costs: None,
         spell_abilities: None,
-        timing: None,
+        timing,
         using_keyword: None,
         as_adventure: None,
         occurrence: None,
-        condition: None,
+        condition: when,
         use_limit,
         mana_payment: None,
         riders: None,
@@ -179,20 +215,22 @@ pub(super) fn free_from_hand(
     else {
         return None;
     };
-    let ast::CardPlayInstructionFrom::ZoneRef(from) = &**from else {
-        return None;
+    let hand = match from.as_deref() {
+        None => false,
+        Some(from) if own_hand(from) && matches!(**who, ast::PlayerRef::You(_)) => true,
+        Some(_) => return None,
     };
-    if !matches!(**who, ast::PlayerRef::You(_))
-        || !matches!(
-            **cost,
-            ast::CardPlayInstructionAlternativeCost::WithoutManaCost(_)
-        )
-        || from.zone != ast::Zone::Hand
-        || from.owner.as_deref() != Some(&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your)
-        || from.position.is_some()
-        || from.depth.is_some()
+    // CR 113.6e, 601.3b: the spell's own.
+    if crate::references::names_source(what)
+        && matches!(**who, ast::PlayerRef::You(_))
+        && from.is_none()
+        && alternative_cost.is_none()
+        && timing.is_some()
+        && use_limit.is_none()
     {
-        return None;
+        let when = when.as_deref().map(condition).transpose();
+        let flash = StaticRule::SpellAbility(SpellAbilityGrant::own_flash());
+        return Some(when.map(|when| vec![rule(FunctioningZone::Stack, flash, when)]));
     }
     let limit = match use_limit.as_deref() {
         None => None,
@@ -200,22 +238,78 @@ pub(super) fn free_from_hand(
         Some(_) => return None,
     };
     let filter = one_or_each(what, limit.is_some())?;
-    if filter.cls != Some(ast::ObjectFilterCls::Spell) {
+    let spells_only = |filter: &ast::ObjectFilter| filter.cls == Some(ast::ObjectFilterCls::Spell);
+    if !spells_only(filter)
+        && !(filter.any_of.as_ref()).is_some_and(|any| any.iter().all(spells_only))
+        || alternative_cost.is_none() && (timing.is_none() || limit.is_some())
+    {
         return None;
     }
     Some((|| {
         let limit = limit
             .map(|limit| turn_limit(limit.maximum, limit.during))
             .transpose()?;
-        let free = instead(no_mana(), limit);
-        let spells = Printed::rule().describe(filter, Thing::Spell)?;
-        let caster = PlayerExpr::static_controller();
-        grants(caster, spells, Some(HistoryZone::OwnHand), None, vec![free])
+        let flash = timing.map(|_| mtg_contracts::CastTiming::Flash);
+        let gift = match alternative_cost.as_deref() {
+            None => SpellRuleGift::AsThoughFlash,
+            Some(cost) => instead(play_cost(cost)?, limit, flash),
+        };
+        let from = hand.then_some(HistoryZone::OwnHand);
+        let when = when.as_deref().map(condition).transpose()?;
+        grants(
+            whom(who)?,
+            spells(filter, true)?,
+            from,
+            None,
+            vec![gift],
+            when,
+        )
     })())
 }
 
+/// "From your hand", where a player may cast spells anyway.
+pub(in crate::rules) fn own_hand(from: &ast::CardPlayInstructionFrom) -> bool {
+    matches!(from, ast::CardPlayInstructionFrom::ZoneRef(from)
+        if from.zone == ast::Zone::Hand
+            && from.owner.as_deref()
+                == Some(&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your)
+            && from.position.is_none()
+            && from.depth.is_none())
+}
+
+/// CR 118.9: what a play permission's alternative cost pays.
+pub(in crate::rules) fn play_cost(
+    cost: &ast::CardPlayInstructionAlternativeCost,
+) -> Result<kir::Cost, Failure> {
+    use ast::CardPlayInstructionAlternativeCost as A;
+    match cost {
+        A::WithoutManaCost(_) => Ok(kir::Cost::of(Some(ManaCost::default().into()), vec![])),
+        A::Pay(pay) => in_place(&pay.costs),
+    }
+}
+
+/// CR 601.3b: "[the first] [spells] [caster] casts can be cast as though they
+/// had flash".
+pub(super) fn cast_timing(
+    scope: &ast::EffectModifySpellsCastScope,
+) -> Result<Vec<StaticAbility>, Failure> {
+    let (caster, spells, from, nth) = casts(scope, "cast-timing")?;
+    let caster = caster.unwrap_or(PlayerExpr::EachPlayer);
+    grants(
+        caster,
+        spells,
+        from,
+        nth,
+        vec![SpellRuleGift::AsThoughFlash],
+        None,
+    )
+}
+
 /// "Spells" or, with a use limit, "a spell".
-pub(super) fn one_or_each(what: &ast::ObjectRef, limited: bool) -> Option<&ast::ObjectFilter> {
+pub(in crate::rules) fn one_or_each(
+    what: &ast::ObjectRef,
+    limited: bool,
+) -> Option<&ast::ObjectFilter> {
     match what {
         ast::ObjectRef::Each(each) if !limited => Some(&each.filter),
         ast::ObjectRef::Filter(one)
@@ -227,32 +321,32 @@ pub(super) fn one_or_each(what: &ast::ObjectRef, limited: bool) -> Option<&ast::
     }
 }
 
-pub(super) fn turn_limit(
+pub(in crate::rules) fn turn_limit(
     maximum: i64,
     during: ast::CardPlayInstructionUseLimitTurnDuring,
-) -> Result<kir::TurnUseLimit, Failure> {
-    Ok(kir::TurnUseLimit {
-        maximum: u32::try_from(maximum)
-            .ok()
-            .filter(|maximum| *maximum > 0)
-            .ok_or_else(|| gap("play-permission:turn-use-ledger"))?,
-        only_your_turn: during == ast::CardPlayInstructionUseLimitTurnDuring::Your,
-    })
+) -> Result<kir::Uses, Failure> {
+    let most = u32::try_from(maximum)
+        .ok()
+        .filter(|most| *most > 0)
+        .ok_or_else(|| gap("play-permission:turn-use-ledger"))?;
+    let yours = during == ast::CardPlayInstructionUseLimitTurnDuring::Your;
+    Ok(kir::Uses::per_turn(most, yours))
 }
 
-fn no_mana() -> ManaCost {
-    ManaCost::default()
-}
-
-/// CR 118.9: this mana in place of the mana cost.
-fn instead(mana: ManaCost, limit: Option<kir::TurnUseLimit>) -> SpellRuleGift {
+/// CR 118.9: this cost in place of the mana cost.
+pub(in crate::rules) fn instead(
+    cost: kir::Cost,
+    limit: Option<kir::Uses>,
+    timing: Option<mtg_contracts::CastTiming>,
+) -> SpellRuleGift {
     let mut option = CastOption::new(None, CastRole::Instead);
-    option.label = if mana == no_mana() {
-        "Cast for free".into()
-    } else {
-        "Alternative cost".into()
+    option.label = match (cost.base_mana().is_zero(), cost.terms.is_empty()) {
+        (true, true) => "Cast for free".into(),
+        (false, true) => "Alternative cost".into(),
+        _ => String::new(),
     };
-    option.price = mana.into();
+    option.price = cost.into();
+    option.timing = timing;
     SpellRuleGift::Option(kir::SpellOptionGift {
         option: Box::new(option),
         trigger: None,
@@ -269,23 +363,27 @@ pub(super) fn cast_spell_abilities(
     x: &ast::StaticEffectCastSpellAbilities,
     site: &StaticSite<'_>,
 ) -> Result<Vec<StaticAbility>, Failure> {
-    let scope = &x.scope;
+    let (caster, spells, from, nth) = casts(&x.scope, "cast-spell-abilities")?;
+    let caster = caster.ok_or_else(|| gap("cast-spell-abilities:caster"))?;
+    if nth.is_none() {
+        return Err(gap("cast-spell-abilities:occurrence"));
+    }
+    let gifts = granted_cast_triggers(&x.abilities, site.block)?;
+    grants(caster, spells, from, nth, gifts, None)
+}
+
+type Casts = (Option<PlayerExpr>, Pred, Option<HistoryZone>, Option<u32>);
+
+/// "[The first] [spells] [caster] casts [from zone] [each turn]".
+fn casts(scope: &ast::EffectModifySpellsCastScope, name: &str) -> Result<Casts, Failure> {
+    let refuse = |what: &str| gap(&format!("{name}:{what}"));
     let ast::ObjectRef::Each(each) = &*scope.spells else {
-        return Err(gap("cast-spell-abilities:spells"));
+        return Err(refuse("spells"));
     };
-    if each.filter.cls != Some(ast::ObjectFilterCls::Spell) {
-        return Err(gap("cast-spell-abilities:spells"));
-    }
-    let spells = Printed::rule().describe(&each.filter, Thing::Spell)?;
     if scope.not_from.is_some() {
-        return Err(gap("cast-spell-abilities:not-from"));
+        return Err(refuse("not-from"));
     }
-    let caster = scope
-        .caster
-        .as_deref()
-        .map(player)
-        .transpose()?
-        .ok_or_else(|| gap("cast-spell-abilities:caster"))?;
+    let caster = scope.caster.as_deref().map(whom).transpose()?;
     let from = match scope.from.as_deref() {
         None => None,
         Some(ast::CostModificationScopeCastFrom::ZoneRef(zone)) => Some(cast_zone(
@@ -295,19 +393,20 @@ pub(super) fn cast_spell_abilities(
                 depth: zone.depth,
                 owner: zone.owner.clone(),
             },
-            &caster,
+            caster.as_ref().unwrap_or(&PlayerExpr::EachPlayer),
         )?),
-        Some(_) => return Err(gap("cast-spell-abilities:from")),
+        Some(_) => return Err(refuse("from")),
     };
     let nth = match scope.occurrence.as_deref() {
-        Some(ast::CostModificationOccurrence::Ordinal(o)) => u32::try_from(o.ordinal)
-            .ok()
-            .filter(|nth| (1..=4).contains(nth))
-            .ok_or_else(|| gap("cast-spell-abilities:ordinal"))?,
-        _ => return Err(gap("cast-spell-abilities:occurrence")),
+        None => None,
+        Some(ast::CostModificationOccurrence::Ordinal(o)) => Some(
+            (u32::try_from(o.ordinal).ok())
+                .filter(|nth| (1..=4).contains(nth))
+                .ok_or_else(|| refuse("ordinal"))?,
+        ),
+        Some(_) => return Err(refuse("occurrence")),
     };
-    let gifts = granted_cast_triggers(&x.abilities, site.block)?;
-    grants(caster, spells, from, Some(nth), gifts)
+    Ok((caster, spells(&each.filter, true)?, from, nth))
 }
 
 /// CR 702.40a, 702.85a, 702.51a, 702.126a: each gained ability as what it

@@ -2,7 +2,7 @@
 use crate::kir::Context;
 use crate::{
     ActivatedAbility, BeginningStep, CardKind, CastOptionKey, FunctioningZone, Instruction,
-    KeywordAbility, ManaCost, PaidOptions, Quantity, SpellProgram, SpellTiming, StaticAbility,
+    KeywordAbility, PaidOptions, Quantity, SpellProgram, SpellTiming, StaticAbility,
     TriggerCondition, TriggeredAbility, kir,
 };
 
@@ -347,12 +347,14 @@ impl TriggeredAbility {
         program.instructions.push(Instruction::Kernel {
             source_block: block,
             node: kir::Node::Do(kir::Verb::Play {
-                what: kir::SetExpr::source(),
-                action: kir::PlayAction::Play,
-                spell: kir::Pred::default(),
-                cost: Some(kir::PlayPrice::free()),
-                any_number: false,
-                graveyard_exile: false,
+                permit: kir::Permit {
+                    action: kir::PlayAction::Play,
+                    ..kir::Permit::cast_one(
+                        kir::SetExpr::source(),
+                        you.clone(),
+                        kir::PlayPrice::free(),
+                    )
+                },
             })
             .keep(0),
         });
@@ -395,18 +397,17 @@ impl TriggeredAbility {
     /// the discard replacement ([`StaticAbility::madness`]). The move finds
     /// only that exiled object: a card cast, or one that left exile, is a
     /// new object (CR 400.7).
-    pub fn madness(ability: u32, mana: ManaCost, block: u32) -> Self {
+    pub fn madness(ability: u32, cost: kir::Cost, block: u32) -> Self {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
         program.instructions.push(Instruction::Kernel {
             source_block: block,
             node: kir::Node::Seq(vec![
                 kir::Node::Do(kir::Verb::Play {
-                    what: kir::SetExpr::source(),
-                    action: kir::PlayAction::Cast,
-                    spell: kir::Pred::default(),
-                    cost: Some(kir::PlayPrice::instead(mana)),
-                    any_number: false,
-                    graveyard_exile: false,
+                    permit: kir::Permit::cast_one(
+                        kir::SetExpr::source(),
+                        kir::PlayerExpr::you(Context::Triggered),
+                        kir::PlayPrice::instead(cost),
+                    ),
                 }),
                 kir::Node::Do(kir::Verb::Move {
                     what: kir::SetExpr::source(),
@@ -426,17 +427,16 @@ impl TriggeredAbility {
     /// paying [cost] rather than its mana cost." `ability` indexes the
     /// reveal static ([`StaticAbility::miracle`]); the card is cast only
     /// while it is still that hand object (CR 400.7).
-    pub fn miracle(ability: u32, mana: ManaCost, block: u32) -> Self {
+    pub fn miracle(ability: u32, cost: kir::Cost, block: u32) -> Self {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
         program.instructions.push(Instruction::Kernel {
             source_block: block,
             node: kir::Node::Do(kir::Verb::Play {
-                what: kir::SetExpr::source(),
-                action: kir::PlayAction::Cast,
-                spell: kir::Pred::default(),
-                cost: Some(kir::PlayPrice::instead(mana)),
-                any_number: false,
-                graveyard_exile: false,
+                permit: kir::Permit::cast_one(
+                    kir::SetExpr::source(),
+                    kir::PlayerExpr::you(Context::Triggered),
+                    kir::PlayPrice::instead(cost),
+                ),
             }),
         });
         Self::zone_trigger(

@@ -4,8 +4,8 @@ use super::*;
 
 pub(super) fn lower(cx: &mut StepCx<'_>, mill: &ast::EffectMill) -> Result<Instruction, Failure> {
     let ast::EffectMill {
-        optional,
-        decided_by,
+        optional: _,
+        decided_by: _,
         starting_with,
         for_each,
         for_each_beyond,
@@ -23,23 +23,10 @@ pub(super) fn lower(cx: &mut StepCx<'_>, mill: &ast::EffectMill) -> Result<Instr
     {
         return Err(step("mill", "qualified"));
     }
-    check_optional_chooser("mill", optional.is_some(), who, decided_by.as_deref())?;
     let player = cx.doer(who)?;
     let amount = match for_each {
         Some(filter) => pilot_each_filter(cx, filter, amount, Some(&player))?,
         None => cx.number(amount)?,
     };
-    let verb = Verb::Mill { player, amount };
-    if optional.is_some() {
-        Ok(Instruction::Kernel {
-            node: kir::Node::Optional {
-                chooser: PlayerExpr::you(cx.context),
-                up_to: false,
-                node: Box::new(kir::Node::Do(verb)),
-            },
-            source_block: cx.source_block,
-        })
-    } else {
-        Ok(cx.act(verb))
-    }
+    Ok(cx.act(Verb::Mill { player, amount }))
 }

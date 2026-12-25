@@ -97,14 +97,13 @@ pub(in super::super) fn per_player(
 
 /// "You may put [the pick] onto the battlefield", without its "may".
 fn reanimation(step: &ast::Effect) -> Option<crate::references::Copied<ast::Effect>> {
-    let mut copy = step.clone();
-    let ast::Effect::MoveZone(entry) = &mut copy else {
+    let (offer, copy) = step.take_offer();
+    let ast::Effect::MoveZone(entry) = &copy else {
         return None;
     };
-    if entry.to.zone != ast::Zone::Battlefield || entry.decided_by.is_some() {
+    if entry.to.zone != ast::Zone::Battlefield || offer?.who.is_some() {
         return None;
     }
-    entry.optional.take()?;
     Some(crate::references::copied(step, copy))
 }
 
@@ -117,10 +116,10 @@ fn chosen_entry(
     slot: u32,
 ) -> Result<Instruction, Failure> {
     let Some(Verb::Move { what, to }) = leaf.verb() else {
-        return Err(operand("target_count", "per_player:optional"));
+        return Err(operand("target_count", "per_player:offer"));
     };
     if *what != SetExpr::target(slot) {
-        return Err(operand("target_count", "per_player:optional"));
+        return Err(operand("target_count", "per_player:offer"));
     }
     let picks = SetExpr::group(slot);
     let chosen = cx.vars.bind();
@@ -142,7 +141,7 @@ fn chosen_entry(
         keep: None,
     };
     if !cx.program.whole_target_set(&node) {
-        return Err(operand("target_count", "per_player:optional"));
+        return Err(operand("target_count", "per_player:offer"));
     }
     Ok(Instruction::Kernel {
         node,

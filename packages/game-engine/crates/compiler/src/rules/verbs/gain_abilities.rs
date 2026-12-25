@@ -105,12 +105,8 @@ pub(super) fn lower(
             }
             _ => return Err(operand("flashback_subject", variant(object))),
         };
-        return Ok(cx.act(Verb::GrantPlay {
-            what,
-            action: kir::PlayAction::Cast,
-            holder: kir::PlayHolder::You,
-            cost: Some(kir::PlayPrice::granted_flashback()),
-            spend: None,
+        return Ok(cx.act(Verb::Permit {
+            permit: kir::Permit::flashback(what, PlayerExpr::you(cx.context)),
             until: kir::Until::EndOfTurn,
         }));
     }

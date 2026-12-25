@@ -5,8 +5,7 @@ use crate::Capability;
 use crate::Quantity;
 use crate::kir::check::{CardPool, KirError, RefKind, Walk, kind, unaudited};
 use crate::kir::{
-    Atom, CardTypeName, ChoiceDomain, Node, Past, PlayerExpr, Ref, SetExpr, ValueDomain, Verb,
-    ZoneExpr,
+    Atom, CardTypeName, ChoiceDomain, Node, Past, PlayerExpr, Ref, SetExpr, ValueDomain, ZoneExpr,
 };
 
 impl Walk<'_, '_> {
@@ -16,20 +15,6 @@ impl Walk<'_, '_> {
         players: &PlayerExpr,
         body: &Node,
     ) -> Result<(), KirError> {
-        // CR 608.2d: core asks only a member who can act, so each
-        // step's possibility must be readable for one member.
-        let steps = match body {
-            Node::Seq(steps) => steps.as_slice(),
-            step => std::slice::from_ref(step),
-        };
-        if !self.scan
-            && !steps.iter().all(|step| {
-                matches!(step.verb(), Some(Verb::CreateTokens { .. }))
-                    || crate::kir::optional_feasible(step)
-            })
-        {
-            return unaudited("optional action feasibility");
-        }
         self.control_player(players, !players.is_group())?;
         self.bind(var, RefKind::Players)?;
         // The body is performed once (`Node::performed_once_at`).

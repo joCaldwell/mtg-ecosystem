@@ -2,7 +2,8 @@
 //! that later words read.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::compose::control::{asked, printed_price};
+use crate::compose::control::asked;
+use crate::compose::costs::resolving;
 use crate::references::PrintedX;
 
 pub(super) fn lower(
@@ -14,17 +15,7 @@ pub(super) fn lower(
         return any_mana(cx, s, pay);
     }
     let refused = |detail| step("pay-cost", detail);
-    reads_only(
-        s,
-        &[
-            "who",
-            "optional",
-            "decidedBy",
-            "costs",
-            "variableConstraints",
-            "times",
-        ],
-    )?;
+    reads_besides_offer(s, &["who", "costs", "variableConstraints", "times"])?;
     if pay.decided_by.as_ref().is_some_and(|by| *by != pay.who) {
         return Err(refused("decider"));
     }
@@ -38,19 +29,16 @@ pub(super) fn lower(
         // CR 107.3f: the payer's X is how often it is paid.
         let x = x.ok_or_else(|| refused("times"))?;
         times = Some(kir::CostN::X);
-        let mut price = printed_price(&pay.costs, None)?;
+        let mut price = resolving(&mut at(cx), &pay.costs, None, None)?;
         price.0.iter_mut().for_each(|cost| cost.x = Some(x.clone()));
         price
     } else if x.is_none()
         && let Some(bound) = cx.x.clone()
     {
         cx.x_consumed = true;
-        printed_price(&pay.costs, Some(kir::CostX::Is(bound)))?
+        resolving(&mut at(cx), &pay.costs, None, Some(kir::CostX::Is(bound)))?
     } else {
-        match pay.costs.as_slice() {
-            [ast::Cost::Sacrifice(cost)] if x.is_none() => sacrifice(cx, &cost.what)?,
-            costs => printed_price(costs, x)?,
-        }
+        resolving(&mut at(cx), &pay.costs, None, x)?
     };
     let must = pay.optional.is_none();
     let node = kir::Node::Pay(kir::Pay {
@@ -101,6 +89,10 @@ fn payer(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Failur
     }
 }
 
+fn at<'a, 'b>(cx: &'a mut StepCx<'b>) -> super::amounts::Step<'a, 'b> {
+    super::amounts::Step { cx, subject: None, mover: None }
+}
+
 /// The source itself, or permanents of the payer's choice.
 fn sacrifice(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<kir::Price, Failure> {
     use ast::ObjectRef as O;
@@ -108,10 +100,8 @@ fn sacrifice(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<kir::Price, F
         return source(cx, kir::Act::Sacrifice, what);
     }
     let what = Box::new(what.clone());
-    printed_price(
-        &[ast::Cost::Sacrifice(Box::new(ast::CostSacrifice { what }))],
-        None,
-    )
+    let cost = ast::Cost::Sacrifice(Box::new(ast::CostSacrifice { what }));
+    resolving(&mut at(cx), &[cost], None, None)
 }
 
 /// CR 400.7: the source itself, while it is on the battlefield.
@@ -163,10 +153,7 @@ fn any_mana(
     pay: &ast::EffectPayCost,
 ) -> Result<Instruction, Failure> {
     let refused = |detail| step("pay-cost", detail);
-    reads_only(
-        s,
-        &["who", "optional", "decidedBy", "startingWith", "costs"],
-    )?;
+    reads_besides_offer(s, &["who", "startingWith", "costs"])?;
     let [ast::Cost::ManaAmount(mana)] = pay.costs.as_slice() else {
         return Err(refused("cost"));
     };

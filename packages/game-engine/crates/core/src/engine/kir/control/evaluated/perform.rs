@@ -5,6 +5,7 @@
 //! - `collect`: sacrifice and discard collection, move commitment, and collection validation.
 //! - `counters`: counter placement, existing-counter proliferation, player counter awards, and validation.
 //! - `damage`: damage source resolution, recipient merging, proposal, completion, and validation.
+//! - `fight`: the two fighters and the damage they deal each other.
 //! - `tokens`: token creation, card copies, and token-group validation.
 
 use mtg_contracts::kir::{Distribution, Evaluated, KeywordAction, VerbSignature};
@@ -16,9 +17,11 @@ use crate::engine::{InstructionOutcome, ProposedEvent, Quantity, RulesTxn};
 mod collect;
 mod counters;
 mod damage;
+mod fight;
 mod tokens;
 
 pub(super) use counters::own_amount;
+pub(in crate::engine::kir::control) use fight::{fighters, perform as fight};
 pub(super) use tokens::{perform_card_copies, perform_tokens, token_creations};
 
 impl RulesTxn {

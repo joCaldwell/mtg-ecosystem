@@ -8,8 +8,8 @@ pub(super) fn lower(
     movement: &ast::EffectReturnToHand,
 ) -> Result<Instruction, Failure> {
     let ast::EffectReturnToHand {
-        optional,
-        decided_by,
+        optional: _,
+        decided_by: _,
         starting_with,
         for_each,
         for_each_beyond,
@@ -28,11 +28,8 @@ pub(super) fn lower(
     {
         return Err(step("return-to-hand", "qualified"));
     }
-    if decided_by.is_some() {
-        return Err(step("return-to-hand", "mover"));
-    }
     if let Some(who) = who {
-        if optional.is_some() || from.is_some() || to.as_str() == "your" {
+        if from.is_some() || to.as_str() == "your" {
             return Err(step("return-to-hand", "mover"));
         }
         let player = cx.doer(who)?;
@@ -50,23 +47,15 @@ pub(super) fn lower(
         return moving::own_pick(cx, who, what, Destination::OwnerHand)?
             .ok_or_else(|| step("return-to-hand", "mover_selection"));
     }
-    let optional = optional.is_some().then_some(true);
     let to = to.as_str();
     if to == "your"
         && from.is_none()
-        && let Some(Instruction::Kernel { node, source_block }) =
-            selection::earlier_cards(cx, what, |_, yours| {
-                (yours.then_some(Destination::OwnerHand))
-                    .ok_or_else(|| step("return-to-hand", "earlier_cards"))
-            })?
+        && let Some(moved) = selection::earlier_cards(cx, what, |_, yours| {
+            (yours.then_some(Destination::OwnerHand))
+                .ok_or_else(|| step("return-to-hand", "earlier_cards"))
+        })?
     {
-        let node = match optional {
-            Some(_) => {
-                crate::compose::control::optional(PlayerExpr::you(cx.context), Box::new(node))?
-            }
-            None => node,
-        };
-        return Ok(Instruction::Kernel { node, source_block });
+        return Ok(moved);
     }
     if let Some(from) = from {
         if to != "your" {
@@ -76,7 +65,6 @@ pub(super) fn lower(
             cx,
             what,
             from,
-            optional.is_some(),
             Destination::OwnerHand,
             "return-to-hand",
         );
@@ -85,17 +73,13 @@ pub(super) fn lower(
         let what = what.as_ref();
         // CR 400.3: a card put into a hand goes to its owner's hand.
         if let Some(object) = referent::successor(cx, what)? {
-            if optional.is_some() {
-                return Err(step("return-to-hand", "optional"));
-            }
             return Ok(cx.act(Verb::Move {
                 what: SetExpr::One { object },
                 to: Destination::OwnerHand,
             }));
         }
         if let Some(set) = cards_elsewhere(cx, what)? {
-            if optional.is_some()
-                || !matches!(&set, SetExpr::Matching { zone: kir::ZoneExpr::Graveyard { of }, .. } if of.is_you())
+            if !matches!(&set, SetExpr::Matching { zone: kir::ZoneExpr::Graveyard { of }, .. } if of.is_you())
             {
                 return Err(operand("set", "graveyard_return_owner"));
             }
@@ -105,25 +89,17 @@ pub(super) fn lower(
             }));
         }
         if let Some(choice) = move_zone::chosen(cx, what, Destination::OwnerHand)? {
-            return match optional {
-                None => Ok(choice),
-                Some(true) => exile::optional_step(cx, choice),
-                Some(false) => Err(step("return-to-hand", "optional")),
-            };
+            return Ok(choice);
         }
         // CR 608.2c: a card a choice took from your graveyard.
-        if optional.is_none()
-            && let Some((what, _)) = crate::operands::chosen_cards_of(what)
-        {
+        if let Some((what, _)) = crate::operands::chosen_cards_of(what) {
             return Ok(cx.act(Verb::Move {
                 what,
                 to: Destination::OwnerHand,
             }));
         }
         // CR 400.3: from the battlefield, the hand is its owner's too.
-        if optional.is_none()
-            && let Some(what) = named::live(cx, what)?
-        {
+        if let Some(what) = named::live(cx, what)? {
             return Ok(cx.act(Verb::Move {
                 what,
                 to: Destination::OwnerHand,
@@ -140,27 +116,11 @@ pub(super) fn lower(
             }
             _ => graveyard_target(cx, what, true)?,
         };
-        let movement = Instruction::move_target(slot, Destination::OwnerHand, cx.source_block);
-        return match optional {
-            None => Ok(movement),
-            // CR 603.5, 603.3d: announce the target when the ability is
-            // stacked, then offer the controller the choice at resolution.
-            Some(true) => {
-                let Instruction::Kernel { node, source_block } = movement;
-                Ok(Instruction::Kernel {
-                    node: kir::Node::Optional {
-                        chooser: PlayerExpr::you(cx.context),
-                        up_to: false,
-                        node: Box::new(node),
-                    },
-                    source_block,
-                })
-            }
-            Some(false) => Err(step("return-to-hand", "optional")),
-        };
-    }
-    if optional.is_some() {
-        return Err(step("return-to-hand", "optional"));
+        return Ok(Instruction::move_target(
+            slot,
+            Destination::OwnerHand,
+            cx.source_block,
+        ));
     }
     if to != "owner" {
         return Err(step("return-to-hand", "destination"));

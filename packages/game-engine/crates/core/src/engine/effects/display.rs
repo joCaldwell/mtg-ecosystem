@@ -40,7 +40,7 @@ use phrases::{
 };
 use resolved::{
     ResolvedBody, ResolvedCtx, combat_effect, continuous_effect, copy_effect, max_hand_size_effect,
-    play_permission_effect, player_keywords_effect, player_restriction_effect, replacement_effect,
+    permit_effect, player_keywords_effect, player_restriction_effect, replacement_effect,
     spell_rule_effect,
 };
 use rules::delayed_event_text;
@@ -128,6 +128,10 @@ fn resolved_duration(
         Until::DuringNextTurn => match effect.next_turn_of() {
             Some(player) => VisibleDuration::DuringNextTurnOf { player, pending },
             None => VisibleDuration::Indefinite {},
+        },
+        Until::NextLinkedExile => VisibleDuration::AsLongAs {
+            condition: Some(format!("no other card is exiled with {source_name}")),
+            pending,
         },
         _ => VisibleDuration::Indefinite {},
     })
@@ -315,26 +319,14 @@ where
             gives,
             ..
         } => spell_rule_effect(&ctx, &mut out, *caster, spells, *from, *next, gives),
-        ResolvedEffectKind::PlayPermission {
-            zone,
+        ResolvedEffectKind::Permit {
+            permit,
+            players,
             objects,
-            filter,
-            action,
-            spend,
-            cost,
-            holder,
-        } => play_permission_effect(
-            &ctx,
-            &mut out,
-            *zone,
-            objects,
-            filter.as_ref(),
-            *action,
-            *spend,
-            cost.as_ref(),
-            *holder,
-            set_views,
-        )?,
+            of: _,
+            used: _,
+            over: _,
+        } => permit_effect(&ctx, &mut out, permit, players, objects, set_views)?,
     }
 
     Ok(VisibleEffect {

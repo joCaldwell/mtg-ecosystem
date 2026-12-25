@@ -361,10 +361,9 @@ fn lower_at(
                     }),
                 ]));
             }
-            if movement.optional.is_some()
-                && let Some((pool, slots)) = slots(cx, &movement.what)?
-            {
-                reads_only(s, &["what", "to", "optional", "entry"])?;
+            let may = s.modifiers().optional;
+            if may && let Some((pool, slots)) = slots(cx, &movement.what)? {
+                reads_besides_offer(s, &["what", "to", "entry"])?;
                 let to = destination(cx, movement, pool)?;
                 // Each pick leaves out only the one before it.
                 if !leaves_library(&to) {
@@ -388,16 +387,14 @@ fn lower_at(
                 }
                 return Ok(Some(instructions));
             }
-            let Some(selection) = selection(cx, &movement.what, movement.optional.is_some())?
-            else {
+            let Some(selection) = selection(cx, &movement.what, may)? else {
                 return Ok(None);
             };
-            reads_only(
+            reads_besides_offer(
                 s,
                 &[
                     "what",
                     "to",
-                    "optional",
                     "order",
                     "tapped",
                     "controller",
@@ -432,10 +429,10 @@ fn lower_at(
                 })]));
             }
             let face_down = exile.face_down.is_some();
-            let Some(selection) = selection(cx, &exile.what, exile.optional.is_some())? else {
+            let Some(selection) = selection(cx, &exile.what, s.modifiers().optional)? else {
                 return Ok(None);
             };
-            reads_only(s, &["what", "optional", "faceDown"])?;
+            reads_besides_offer(s, &["what", "faceDown"])?;
             let to = if face_down {
                 super::exile::face_down_exile()
             } else {
@@ -457,10 +454,10 @@ fn lower_at(
         // CR 701.20a: the chosen cards are shown to every player while the
         // steps that read them resolve.
         ast::Effect::Reveal(shown) => {
-            let Some(selection) = selection(cx, &shown.what, shown.optional.is_some())? else {
+            let Some(selection) = selection(cx, &shown.what, s.modifiers().optional)? else {
                 return Ok(None);
             };
-            reads_only(s, &["who", "what", "optional"])?;
+            reads_besides_offer(s, &["who", "what"])?;
             if !matches!(shown.who.as_ref(), ast::PlayerRef::You(_)) {
                 return Err(step("reveal", "revealer"));
             }
@@ -820,7 +817,6 @@ pub(super) fn earlier_move(
     }
     earlier_cards(cx, &movement.what, |cx, yours| {
         let ast::EffectMoveZone {
-            // CR 608.2d: move_zone or the peeled sentence folds a printed "may".
             optional: _,
             decided_by: None,
             starting_with: None,

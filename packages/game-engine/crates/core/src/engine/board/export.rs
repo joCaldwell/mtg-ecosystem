@@ -1018,7 +1018,7 @@ impl Export<'_> {
                 },
                 _,
             ) => return Ok(()),
-            (ResolvedEffectKind::PlayPermission { .. }, _) => DropKind::PlayPermission,
+            (ResolvedEffectKind::Permit { .. }, _) => DropKind::PlayPermission,
             (_, Until::AsLongAs { .. } | Until::Indefinite) => DropKind::LastingEffect,
             _ => DropKind::TemporaryEffect,
         };
@@ -1038,7 +1038,7 @@ impl Export<'_> {
         };
         match (&*effect.kind.bound_objects(), &effect.kind) {
             // It names no card, only which ones may be played.
-            ([], Kind::PlayPermission { .. }) => players(&[effect.origin.controller]),
+            ([], Kind::Permit { players: named, .. }) => players(named),
             (objects, Kind::Continuous { .. }) => {
                 objects.iter().filter_map(|id| self.row(*id)).collect()
             }

@@ -171,7 +171,7 @@ pub(super) fn mana_kept_as(
     Ok(rule(
         FunctioningZone::Battlefield,
         StaticRule::UnspentMana {
-            player: player(&event.who)?,
+            player: whom(&event.who)?,
             mana: ManaTest::ANY,
             becomes: Some(becomes),
         },
@@ -194,7 +194,7 @@ pub(super) fn mana_spending(
     Ok(rule(
         FunctioningZone::Battlefield,
         StaticRule::SpendMana {
-            player: player(&spending.who)?,
+            player: whom(&spending.who)?,
             on: crate::rules::activations::spend_purchases(on)?,
             spend,
         },

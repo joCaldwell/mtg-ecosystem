@@ -160,10 +160,13 @@ fn static_combat_restrictions_override_attack_requirements() {
 fn static_type_changes_feed_layer_six_and_flash_permission_respects_caster() {
     let ctrl = Atom::ControlledBy { player: sc() };
     let art_c = scope(vec![ty(Creature), ty(Artifact)]);
-    let flash = StaticRule::CastAsThoughFlash {
-        affects: creatures(),
+    let flash = StaticRule::SpellAbility(SpellAbilityGrant {
         caster: sc(),
-    };
+        spells: Pred(vec![ty(Creature)]),
+        from: None,
+        nth: None,
+        gives: SpellRuleGift::AsThoughFlash,
+    });
     let ab = vec![
         (RELIC, cont(scope(vec![ctrl]), vec![add_ty(Artifact)])),
         (RELIC, cont(art_c, vec![kw(Reach)])),

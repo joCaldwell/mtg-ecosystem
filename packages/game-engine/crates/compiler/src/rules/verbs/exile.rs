@@ -8,7 +8,7 @@ pub(super) fn lower_until(
     exile: &ast::EffectExileUntil,
 ) -> Result<Instruction, Failure> {
     let ast::EffectExileUntil {
-        optional,
+        optional: _,
         decided_by: None,
         starting_with: None,
         for_each: None,
@@ -33,7 +33,7 @@ pub(super) fn lower_until(
     let [what] = what.as_slice() else {
         return Err(step("exile-until", "single_battlefield_target"));
     };
-    let mut exiled = exile_what(cx, what, who.as_deref(), optional.is_some())?;
+    let mut exiled = exile_what(cx, what, who.as_deref())?;
     let Instruction::Kernel { node, .. } = &mut exiled;
     redirect(node, &Destination::ExileUntilSourceLeaves)?;
     Ok(exiled)
@@ -84,13 +84,12 @@ fn turned_down(cx: &mut StepCx<'_>, mut exiled: Instruction) -> Result<Instructi
 
 /// Every member of an "all"/"each" set, one announced permanent or
 /// graveyard card, or every card in the graveyard of an announced player
-/// (CR 404.1, 406.2). "You may" offers the controller the choice as the
-/// step resolves (CR 608.2d).
+/// (CR 404.1, 406.2).
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Instruction, Failure> {
     let ast::EffectExile {
-        optional,
-        decided_by,
+        optional: _,
+        decided_by: _,
         starting_with,
         for_each,
         for_each_beyond,
@@ -115,22 +114,18 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
         return Err(step("exile", "exiled_state"));
     }
     if face_down.is_some() {
-        let plain = decided_by.is_none()
-            && who.is_none()
-            && from.is_none()
-            && counters.is_none()
-            && optional.is_none();
+        let plain = who.is_none() && from.is_none() && counters.is_none();
         if let Some(what) = inspected_library(what).filter(|_| plain) {
             let to = face_down_exile();
             return Ok(cx.act(Verb::Move { what, to }));
         }
-        if decided_by.is_some() || from.is_some() || counters.is_some() {
+        if from.is_some() || counters.is_some() {
             return Err(step("exile", "exiled_state"));
         }
-        let exiled = exile_what(cx, what, who.as_deref(), optional.is_some())?;
+        let exiled = exile_what(cx, what, who.as_deref())?;
         return turned_down(cx, exiled);
     }
-    if decided_by.is_some() || (who.is_some() && (optional.is_some() || counters.is_some())) {
+    if who.is_some() && counters.is_some() {
         return Err(step("exile", "mover"));
     }
     // CR 400.7e: "from your graveyard" is where the event's cards now are.
@@ -142,16 +137,16 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
             None,
         );
         let set = named::live(cx, what)?.filter(|set| there && set.event_cards());
-        let (Some(what), None, None, None) = (set, who, counters, optional) else {
+        let (Some(what), None, None) = (set, who, counters) else {
             return Err(step("exile", "from"));
         };
         let to = Destination::exile();
         return Ok(cx.act(Verb::Move { what, to }));
     }
     if let Some(counters) = counters {
-        return with_counters(cx, what, optional.is_some(), counters);
+        return with_counters(cx, what, counters);
     }
-    exile_what(cx, what, who.as_deref(), optional.is_some())
+    exile_what(cx, what, who.as_deref())
 }
 
 /// Exiles `what`; `who` does it when the text names one.
@@ -159,10 +154,9 @@ fn exile_what(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
     who: Option<&ast::PlayerRef>,
-    optional: bool,
 ) -> Result<Instruction, Failure> {
     let cards = crate::operands::chosen_cards_of(what);
-    if let (None, false, Some((what, _))) = (who, optional, cards) {
+    if let (None, Some((what, _))) = (who, cards) {
         let to = Destination::exile();
         return Ok(cx.act(Verb::Move { what, to }));
     }
@@ -184,19 +178,16 @@ fn exile_what(
     };
     // CR 608.2d, 607.2a: or a card you choose from your own hand, or chance
     // does from your graveyard.
-    let own = matches!(what, ast::ObjectRef::Filter(_)) && mover.is_none();
-    let you = PlayerExpr::you(cx.context);
-    let movement = match own {
-        true => moving::picked(cx, you, what, None, Destination::exile())?,
-        false => None,
+    let movement = match what {
+        ast::ObjectRef::Filter(_) if mover.is_none() => {
+            let you = PlayerExpr::you(cx.context);
+            moving::picked(cx, you, what, None, Destination::exile())?
+        }
+        _ => None,
     };
-    let movement = match movement {
-        Some(picked) => picked,
-        None => exile_object(cx, what, mover)?,
-    };
-    match optional {
-        false => Ok(movement),
-        true => optional_step(cx, movement),
+    match movement {
+        Some(picked) => Ok(picked),
+        None => exile_object(cx, what, mover),
     }
 }
 
@@ -220,10 +211,9 @@ fn inspected_library(what: &ast::ObjectRef) -> Option<SetExpr> {
 fn with_counters(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
-    optional: bool,
     counters: &[ast::EffectExileCountersItem],
 ) -> Result<Instruction, Failure> {
-    if optional || counters.is_empty() {
+    if counters.is_empty() {
         return Err(step("exile", "exiled_state"));
     }
     let counters = counters
@@ -326,29 +316,6 @@ pub(super) fn exile_object(
     Ok(cx.act(Verb::Move { what, to }))
 }
 
-/// CR 603.5, 608.2d: a printed "you may" around one announced movement:
-/// the target is announced with the ability and the controller chooses
-/// at resolution.
-pub(super) fn optional_step(
-    cx: &StepCx<'_>,
-    movement: Instruction,
-) -> Result<Instruction, Failure> {
-    let Instruction::Kernel { node, source_block } = movement;
-    let chooser = PlayerExpr::you(cx.context);
-    let node = if node.card_pick().is_some() {
-        crate::compose::control::optional(chooser, Box::new(node))?
-    } else if kir::target_slots(&node).len() == 1 && node.verb().is_some() {
-        kir::Node::Optional {
-            chooser,
-            up_to: false,
-            node: Box::new(node),
-        }
-    } else {
-        return Err(step("exile", "optional"));
-    };
-    Ok(Instruction::Kernel { node, source_block })
-}
-
 /// CR 401.2, 406.3: "the top N cards of [a player's] library", printed as a
 /// library prefix or as top-positioned library cards.
 pub(super) fn library_prefix(
@@ -441,18 +408,40 @@ pub(super) fn uncast_cards(what: &ast::ObjectRef) -> bool {
 
 /// CR 608.2g: the next sentence offers just the card found or exiled.
 pub(super) fn casts_hit(sentence: &ast::Sentence) -> bool {
-    let [ast::Effect::PlayCard(play)] = sentence.steps.as_slice() else {
+    let [step @ ast::Effect::PlayCard(play)] = sentence.steps.as_slice() else {
         return false;
     };
-    let Ok((play, Some(price))) = play_card::offered(play) else {
+    let ast::CardPlayInstruction {
+        who,
+        action: ast::CardPlayInstructionAction::Cast,
+        what,
+        from: None,
+        from_among: None,
+        alternative_cost: Some(cost),
+        must: None,
+        additional_costs: None,
+        spell_abilities: None,
+        timing: None,
+        using_keyword: None,
+        as_adventure: None,
+        occurrence: None,
+        condition: None,
+        use_limit: None,
+        mana_payment: None,
+        riders: None,
+    } = &*play.instruction
+    else {
         return false;
     };
-    price == kir::PlayPrice::free()
+    play.optional.is_some()
+        && super::reads_besides_offer(step, &["instruction"]).is_ok()
+        && matches!(**who, ast::PlayerRef::You(_))
+        && matches!(
+            **cost,
+            ast::CardPlayInstructionAlternativeCost::WithoutManaCost(_)
+        )
         && reveal::plain(sentence)
-        && play.action == ast::CardPlayInstructionAction::Cast
-        && play.from.is_none()
-        && play.from_among.is_none()
-        && card_result::movement_mention(&play.what, &kir::ZoneExpr::Exile) == Some(false)
+        && card_result::movement_mention(what, &kir::ZoneExpr::Exile) == Some(false)
 }
 
 /// CR 401.1, 406.2, 608.2c: one library, one free cast and a random
@@ -542,25 +531,30 @@ pub(super) fn printed_until(
         return Err(reject("filter"));
     }
     Ok(Instruction::Kernel {
-        node: exile_until_cast(cx.free_name(), player, found, false),
+        node: exile_until_cast(
+            cx.free_name(),
+            PlayerExpr::you(cx.context),
+            player,
+            found,
+            false,
+        ),
         source_block: cx.source_block,
     })
 }
 
 /// CR 608.2g, 118.9: offer only live successors of the exile named `id`.
 /// A reveal exiles just the hit. An exile scan also needs its stop filter.
-pub(super) fn cast_exiled(id: u32, filter: kir::Pred) -> kir::Node {
+pub(super) fn cast_exiled(id: u32, you: PlayerExpr, filter: kir::Pred) -> kir::Node {
+    let cards = SetExpr::Past {
+        of: kir::Past::Step { id },
+        reached: Some(kir::ZoneExpr::Exile),
+        filter: filter.clone(),
+    };
     kir::Node::Do(Verb::Play {
-        what: SetExpr::Past {
-            of: kir::Past::Step { id },
-            reached: Some(kir::ZoneExpr::Exile),
-            filter: filter.clone(),
+        permit: kir::Permit {
+            spell: filter,
+            ..kir::Permit::cast_one(cards, you, kir::PlayPrice::free())
         },
-        action: kir::PlayAction::Cast,
-        spell: filter,
-        cost: Some(kir::PlayPrice::free()),
-        any_number: false,
-        graveyard_exile: false,
     })
 }
 
@@ -574,6 +568,7 @@ pub(super) fn cast_exiled(id: u32, filter: kir::Pred) -> kir::Node {
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(crate) fn exile_until_cast(
     id: u32,
+    you: PlayerExpr,
     player: PlayerExpr,
     found: kir::Pred,
     uncast_to_hand: bool,
@@ -591,7 +586,7 @@ pub(crate) fn exile_until_cast(
             linked: false,
         })
         .keep(id),
-        cast_exiled(id, found.clone()),
+        cast_exiled(id, you, found.clone()),
     ];
     if uncast_to_hand {
         nodes.push(kir::Node::Do(Verb::Move {
@@ -640,7 +635,10 @@ pub(super) fn discover(
         },
     ]);
     Ok(Instruction::Kernel {
-        node: exile_until_cast(cx.free_name(), PlayerExpr::you(cx.context), found, true),
+        node: {
+            let you = PlayerExpr::you(cx.context);
+            exile_until_cast(cx.free_name(), you.clone(), you, found, true)
+        },
         source_block: cx.source_block,
     })
 }

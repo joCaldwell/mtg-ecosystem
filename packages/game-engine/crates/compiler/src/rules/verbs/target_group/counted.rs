@@ -95,22 +95,18 @@ pub(in super::super) fn lower(
         cx.program.division = Some(kir::Division { total });
         return Ok(Some(vec![cx.act(verb)]));
     }
-    if matches!(step, ast::Effect::Destroy(action) if action.optional.is_some())
-        || matches!(step, ast::Effect::ExchangeControl(action) if action.optional.is_some())
-    {
+    if step.modifiers().optional {
         let Some([Instruction::Kernel { node, source_block }]) =
             whole.and_then(|actions| <[Instruction; 1]>::try_from(actions).ok())
         else {
             return Err(operand("target", "optional_group"));
         };
-        return Ok(Some(vec![Instruction::Kernel {
-            node: kir::Node::Optional {
-                chooser: PlayerExpr::you(cx.context),
-                up_to: false,
-                node: Box::new(node),
-            },
-            source_block,
-        }]));
+        let decider = match step.modifiers().decided_by {
+            Some(who) => cx.doer(who)?,
+            None => PlayerExpr::you(cx.context),
+        };
+        let node = crate::compose::control::offer(cx.vars, decider, node)?;
+        return Ok(Some(vec![Instruction::Kernel { node, source_block }]));
     }
     if whole.is_some() {
         return Ok(whole);
@@ -185,8 +181,8 @@ pub(super) fn over_group(cx: &StepCx<'_>, leaf: &Instruction, slot: u32) -> Opti
     let Instruction::Kernel { node, source_block } = leaf;
     let mut node = node.over_group(slot)?;
     // CR 608.2g: the legal picks are cast one at a time, in any order.
-    if let kir::Node::Do(Verb::Play { any_number, .. }) = &mut node {
-        *any_number = true;
+    if let kir::Node::Do(Verb::Play { permit }) = &mut node {
+        permit.uses = None;
     }
     (cx.program.whole_target_set(&node)).then_some(Instruction::Kernel {
         node,

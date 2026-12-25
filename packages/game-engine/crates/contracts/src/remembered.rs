@@ -270,7 +270,7 @@ fn lends_linked(value: &Value) -> bool {
     collect_linked(value, &mut linked);
     let until = json(&Until::Indefinite);
     let lends = |object: &serde_json::Map<String, Value>| {
-        object.get("verb").is_some_and(|verb| verb == "grant_play")
+        object.get("verb").is_some_and(|verb| verb == "permit")
             && object.get("until") == Some(&until)
     };
     !linked.is_empty() && any_object(value, &lends)

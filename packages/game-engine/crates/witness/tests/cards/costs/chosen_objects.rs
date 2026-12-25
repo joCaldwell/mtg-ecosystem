@@ -88,7 +88,7 @@ fn chosen_discard_costs_stay_private_until_completion_and_reject_forged_order() 
 }
 
 #[test]
-fn chosen_tap_and_graveyard_exile_costs_and_outcome_validation() {
+fn chosen_tap_and_exile_costs_and_outcome_validation() {
     // Clock of Omens: targets first, taps 2 artifacts, rejects forged untap, second activation untaps paid object.
     let mut g = setup(
         &[CLOCK],

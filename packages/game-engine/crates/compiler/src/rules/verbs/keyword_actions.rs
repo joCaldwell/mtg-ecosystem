@@ -742,16 +742,18 @@ pub(super) fn airbend(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Inst
         return Err(step("airbend", "what"));
     }
     let exiled = cx.free_name();
-    let cast = Verb::GrantPlay {
-        what: SetExpr::Past {
-            of: kir::Past::Step { id: exiled },
-            reached: Some(kir::ZoneExpr::Exile),
-            filter: Pred::default(),
+    let cards = SetExpr::Past {
+        of: kir::Past::Step { id: exiled },
+        reached: Some(kir::ZoneExpr::Exile),
+        filter: Pred::default(),
+    };
+    let you = PlayerExpr::you(cx.context);
+    let cast = Verb::Permit {
+        permit: kir::Permit {
+            who: kir::PermitHolder::Owner,
+            price: Some(kir::PlayPrice::instead(ManaCost::new(2, vec![]))),
+            ..kir::Permit::new(cards, you, kir::PlayAction::Cast)
         },
-        action: kir::PlayAction::Cast,
-        holder: kir::PlayHolder::Owner,
-        cost: Some(kir::PlayPrice::instead(ManaCost::new(2, vec![]))),
-        spend: None,
         until: kir::Until::Indefinite,
     };
     Ok(Instruction::Kernel {

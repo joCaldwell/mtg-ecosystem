@@ -1124,6 +1124,16 @@ impl SetExpr {
             _ => None,
         }
     }
+    /// CR 400.7: one object, only while it is in this zone.
+    pub fn one_in(&self) -> Option<(&ZoneExpr, &Ref)> {
+        match self {
+            Self::Matching { zone, filter } => match filter.0.as_slice() {
+                [Atom::Is { object }] => Some((zone, object)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
     /// CR 406.3: the cards an earlier step exiled, while they stay there.
     pub fn exiled_by_step(&self) -> bool {
         matches!(

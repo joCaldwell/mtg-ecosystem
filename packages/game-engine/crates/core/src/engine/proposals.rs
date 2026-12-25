@@ -5,7 +5,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use cast::OptionRef;
-use casting::{GrantRoute, PlayPermissionId, SpellAnnouncement};
+use casting::{GrantRoute, PlayPermissionId, Route, SpellAnnouncement};
 use chosen_cost::SpellPayer;
 use mtg_contracts::SpendOnly;
 use optional_costs::{KeyedOption, printed};
@@ -212,7 +212,8 @@ pub(super) fn options_for<'d>(
     let blocks = turn.turn.step == TurnStep::DeclareBlockers && turn.active == Some(place.player);
     let now = |option: &CastOption| match option.timing {
         None => true,
-        Some(CastTiming::Flash) => place.late,
+        // CR 118.9: an alternative cost is there in time too.
+        Some(CastTiming::Flash) => place.late || option.alternative(),
         Some(CastTiming::DeclareBlockers) => blocks,
     };
     let mut options: Vec<_> = (definition.keyed_cast_options())
@@ -236,7 +237,12 @@ pub(super) fn options_for<'d>(
 pub(super) fn timed_option(definition: &Definition) -> Option<optional_costs::PrintedOption<'_>> {
     definition
         .keyed_cast_options()
-        .find(|(_, option)| option.timing.is_some() || option.makes_aura())
+        .find(|(_, option)| allows_late(option))
+}
+
+/// CR 601.3b, e: whether a spell can be cast out of time by announcing it.
+pub(super) fn allows_late(option: &CastOption) -> bool {
+    option.timing.is_some() || option.makes_aura()
 }
 
 /// What a cast may begin as (CR 601.3).
@@ -265,7 +271,7 @@ fn start(
     };
     let Some(aura) = attachments::as_bestowed(object, definition) else {
         let late = !begins(object)?;
-        return match late && timed_option(definition).is_none() {
+        return match late && timed_option(definition).is_none() && !spell_gifts::any_timed(txn)? {
             true => Err(RuleError::illegal(casting::OUT_OF_TIME)),
             false => Ok(Start {
                 late,
@@ -273,20 +279,25 @@ fn start(
             }),
         };
     };
-    let allowed = |form: &Object| -> Result<bool, RuleError> {
+    // `None` for a form a rule or its permission forbids, whatever the time.
+    let allowed = |form: &Object| -> Result<Option<bool>, RuleError> {
         if let Some(id) = permission {
-            let held = txn.play_permissions(player, form, face.0, false)?;
-            if !held.iter().any(|(held, _)| held == id) {
-                return Ok(false);
+            let held = txn.routes(player, form, face.0, false)?;
+            if !held.iter().any(|held| held.id == *id) {
+                return Ok(None);
             }
         }
         match begins(form) {
-            Err(RuleError::Illegal(_)) => Ok(false),
-            in_time => in_time,
+            Err(RuleError::Illegal(_)) => Ok(None),
+            in_time => in_time.map(Some),
         }
     };
-    let (late, as_printed) = (!allowed(object)?, !allowed(&aura)?);
-    match late && as_printed {
+    let (card, aura) = (allowed(object)?, allowed(&aura)?);
+    let (late, as_printed) = (card != Some(true), aura != Some(true));
+    // CR 101.2, 118.9a: a timed gift is an alternative cost, which only the
+    // spell its card is can have.
+    let gifted = card.is_some() && spell_gifts::any_timed(txn)?;
+    match late && as_printed && !gifted {
         true => Err(RuleError::illegal("this spell can't be cast now")),
         false => Ok(Start { late, as_printed }),
     }
@@ -326,12 +337,17 @@ fn live_options<'d>(
     })?;
     // CR 118.9a: an instruction's own price is the one alternative.
     options.retain(|(_, option)| cast.price.is_none() || !option.alternative());
-    if spell_gifts::any_static(txn) {
+    if spell_gifts::any(txn) {
         let (source, from) = (cast.source(), cast.cast_from);
         let reads = |aura| {
             Ok(Some(spell_gifts::SpellCast {
                 caster: cast.player,
                 from,
+                object: std::borrow::Cow::Owned(Object {
+                    id: source,
+                    face_down: FaceDown::cast(txn, source.card, cast.face_down)?,
+                    ..txn.current(cast.original_object)?.clone()
+                }),
                 characteristics: cast_values(txn, cast, definition, aura)?,
                 entry: None,
             }))
@@ -383,7 +399,11 @@ fn quote(txn: &RulesTxn, proposal: &Proposal, declared: &Declaration) -> Result<
     let timed = (cast.late)
         .then(|| timed_option(txn.proposal_definition(source, cast.face_down).ok()?))
         .flatten()
-        .filter(|(key, option)| option.announced_extra() && !declared.chose(*key))
+        .filter(|(key, option)| {
+            let other = (proposal.needs.as_ref())
+                .and_then(|needs| needs.resolve(txn.proposal_definition(source, false).ok()?));
+            option.announced_extra() && !declared.chose(*key) && !other.is_some_and(allows_late)
+        })
         .map(|(key, _)| OptionRef::Printed(key));
     for option in proposal.needs.iter().cloned().chain(timed) {
         (declared.to_mut().options.get_or_insert_default()).push(ChosenOption::once(option));
@@ -444,7 +464,7 @@ pub(super) fn price_changes(txn: &RulesTxn, cast: &SpellAnnouncement) -> Result<
     let lock = txn.cost_lock_inputs(
         cast.source(),
         cast.player,
-        cast.cast_from,
+        (cast.cast_from, cast.play_permission.as_ref()),
         0,
         &[],
         Some(&zero),
@@ -476,7 +496,8 @@ pub(super) fn open_price(txn: &RulesTxn, way: &Proposal) -> Result<Option<OpenPr
     }
     // A change that reads the mana value: this X is compared, never priced.
     let (none, far) = (Quantity::zero(), Quantity::from(1_000_000_000));
-    let changes = |x| txn.cost_lock_inputs(source, cast.player, cast.cast_from, 0, &[], Some(x));
+    let from = (cast.cast_from, cast.play_permission.as_ref());
+    let changes = |x| txn.cost_lock_inputs(source, cast.player, from, 0, &[], Some(x));
     let lock = changes(&none)?;
     if lock != changes(&far)? {
         return Ok(None);
@@ -610,6 +631,7 @@ fn propose_by(
     let printed = &definition.characteristics;
     let values = casting::proposal_values(txn, object, face.0, face.1, player, printed)?;
     let cast = SpellAnnouncement {
+        then: casting::permission_then(txn, play_permission.as_ref()),
         player,
         original_object: object.id,
         cast_from: object.zone,
@@ -636,13 +658,11 @@ pub(super) fn legal_prices(
     prices: Prices,
 ) -> Result<Vec<Option<OptionRef>>, RuleError> {
     let (player, spell) = (cast.player, cast.original_object);
-    // CR 601.2h: a resolving instruction's cast pays no graveyard route.
-    let payer = if prices == Prices::Own {
-        SpellPayer::new(player, spell, definition, &[])
-    } else {
-        SpellPayer::proposed(txn, cast, definition)
-    };
-    let unpayable = !payer.pays_owed(txn)? || !pays_a_choice(txn, &payer, definition)?;
+    let payer = SpellPayer::proposed(txn, cast, definition);
+    let life = cast.price.as_ref().map_or(Ok(true), |price| {
+        casting::route_life_payable(txn, cast, !price.cost().base_mana().is_zero())
+    })?;
+    let unpayable = !life || !payer.pays_owed(txn)? || !pays_a_choice(txn, &payer, definition)?;
     let obstacle = |program: &SpellProgram, values: &Characteristics| {
         if unpayable {
             return Ok(Some("no payable additional cost"));
@@ -659,8 +679,11 @@ pub(super) fn legal_prices(
             Some((_, option)) => payer.pays(txn, option, true)?,
             None => false,
         };
+    let by = casting::permission_keyword(txn, cast.play_permission.as_ref());
     let mut legal = vec![];
-    if timed && own.is_none() {
+    if by.is_some() {
+        // CR 118.9a: only for the cost its permission names.
+    } else if timed && own.is_none() {
         legal.push(None);
     } else if let Some((key, program)) = optional_costs::other_program(definition)
         && timed
@@ -678,7 +701,7 @@ pub(super) fn legal_prices(
     }
     if prices == Prices::All || legal.is_empty() && prices == Prices::First {
         // An extra that gives the spell its targets goes with any of these.
-        let unaimed = own.is_some() && legal.is_empty();
+        let unaimed = own.is_some() && legal.is_empty() || by.is_some() && own.is_some();
         for (key, option) in live_options(txn, cast, definition)? {
             // CR 601.3e: another program has its own targets.
             let blocked = match option.program() {
@@ -689,7 +712,8 @@ pub(super) fn legal_prices(
                 None => unaimed,
             };
             if option.alternative()
-                && (timed || option.timing.is_some() || option.makes_aura())
+                && (by.is_none() || option.keyword == by)
+                && (timed || allows_late(&option))
                 && !blocked
                 && payer.pays(txn, &option, true)?
             {
@@ -818,18 +842,17 @@ fn face_up_route<'t>(
     let play_permission = match action.grant {
         // CR 601.2b, 609.4b: the ordinary cast pays the printed cost where a
         // permission allows it (`granted_cast_choices` offers the others),
-        // under the one whose mana spending is widest; the first of equals.
+        // under one without a use limit, then the one whose mana spending is
+        // widest; the first of equals.
         Grant::Ordinary if object.zone == Zone::Exile => {
             casting::cast_permissions(txn, player, object, face)?
                 .into_iter()
                 .rev()
-                .filter_map(|(id, limit)| limit.is_none().then_some(id))
-                .max_by_key(|id| {
-                    (
-                        txn.permission_cost(id).is_none(),
-                        txn.permission_spend(Some(id)),
-                    )
+                .max_by_key(|Route { id, limited }| {
+                    let spend = txn.permission_spend(Some(id));
+                    (txn.permission_cost(id).is_none(), !limited, spend)
                 })
+                .map(|route| route.id)
         }
         Grant::Ordinary => None,
         Grant::Unnamed => named(None)?,
@@ -845,23 +868,23 @@ fn face_up_route<'t>(
     // Adventure's (not as an Adventure) or a resolved effect's permission.
     let printed_graveyard_route =
         object.zone == (Zone::Graveyard { owner: player }) && !ordinary_graveyard;
+    // CR 108.3, 601.3: without a permission a player casts only their own
+    // cards; a permission says whose and where (`casting::routes`).
+    let unaided = match object.zone {
+        Zone::Hand { owner } => owner == player,
+        Zone::Command { owner } => {
+            owner == player && txn.state.rules.commanders.history(card).is_some()
+        }
+        Zone::Graveyard { owner } => {
+            owner == player
+                && (casting::opens_graveyard(txn, player, object.id, definition)?
+                    || transformed_cast)
+        }
+        _ => false,
+    };
     if !casting::allows_cast_origin(face, definition, object.zone)
         || (transformed_cast && !printed_graveyard_route)
-        || !(object.zone == (Zone::Hand { owner: player })
-            || (object.zone == (Zone::Command { owner: player })
-                && txn.state.rules.commanders.history(card).is_some())
-            || (object.zone == (Zone::Graveyard { owner: player })
-                && (ordinary_graveyard
-                    || casting::opens_graveyard(txn, player, object.id, definition)?
-                    || transformed_cast))
-            || (matches!(object.zone, Zone::Exile | Zone::Library { .. })
-                && play_permission.is_some()))
-        // CR 108.3, 601.3: every other cast here is of the player's own.
-        || (txn.state.rules.cards[&card].owner != player
-            && play_permission != Some(PlayPermissionId::Prepare)
-            && !(object.zone == Zone::Exile
-                && (play_permission.as_ref())
-                    .is_some_and(PlayPermissionId::names_exiled_cards)))
+        || !(unaided || play_permission.is_some())
         || definition.spell.is_none()
         || !casting::permission_mana_payable(txn, play_permission.as_ref(), definition)
     {
@@ -896,14 +919,14 @@ fn face_down_route<'t>(
         };
         // CR 601.2b: the action names no permission, so it takes the one that
         // costs least: no use, nothing added, the widest mana spending.
-        txn.play_permissions(player, &spell, CardFace::Front, false)?
+        txn.routes(player, &spell, CardFace::Front, false)?
             .into_iter()
-            .filter(|(id, _)| casting::casts_face_down(txn, object, Some(id)))
-            .min_by_key(|(id, limit)| {
+            .filter(|route| casting::casts_face_down(txn, object, Some(&route.id)))
+            .min_by_key(|Route { id, limited }| {
                 let spend = std::cmp::Reverse(txn.permission_spend(Some(id)));
-                (limit.is_some(), txn.permission_cost(id).is_some(), spend)
+                (*limited, txn.permission_cost(id).is_some(), spend)
             })
-            .map(|(id, _)| Some(id))
+            .map(|route| Some(route.id))
     };
     let definition = txn.proposal_definition(object.id, true)?;
     Ok((permission.ok_or_else(refused)?, definition))
@@ -964,10 +987,11 @@ pub(super) fn still_castable(txn: &RulesTxn, entry: &StackInstance) -> Result<bo
         true => std::borrow::Cow::Owned(aura_values(txn, entry)?),
         false => txn.color_layer(source)?,
     };
+    let from = (entry.cast.as_ref()).ok_or("missing cast facts")?.from;
     Ok(txn.validate_cast_permission(entry.controller).is_ok()
         // CR 601.2e: a permission still held, until the total cost is locked.
         && (entry.permission().is_none() || txn.valid_stack_play_permission(entry)?)
-        && !txn.cast_prohibited(entry.controller, &txn.object_names(live)?, &values)?
+        && !txn.cast_prohibited((entry.controller, from), &txn.object_names(live)?, &values)?
         && play_window::allows_cast(txn, entry.controller, &values, txn.stack_definition(entry)?)?
         && gifts_stand(txn, entry)?)
 }

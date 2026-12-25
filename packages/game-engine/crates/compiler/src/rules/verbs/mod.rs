@@ -60,8 +60,12 @@ pub(crate) use named::{copies_linked, from_your_library, supply as step_supply};
 mod phasing;
 mod piles;
 mod play_card;
-pub(crate) use play_card::casts_own_graveyard_card;
+pub(in crate::rules) use continuous::as_long_as;
+pub(in crate::rules) use named::plural;
+pub(in crate::rules) use play_card::{chosen_count, offered_cards, offered_target, spell_quality};
+pub(in crate::rules) use referent::answer;
 mod play_permission;
+pub(in crate::rules) use play_permission::{lasting_cards, permitted_target};
 pub(crate) mod prevention;
 pub(crate) use prevention::damage_kind;
 mod pump;
@@ -92,7 +96,6 @@ pub(super) use filters::attached_host;
 use filters::{
     cards_elsewhere, measured_object, pilot_board_set, pilot_object, than,
 };
-use players::{check_optional_chooser, optional_setter};
 pub(crate) use sentences::append_spell_effects;
 use sentences::lower_step;
 use tap::choose_permanents;
@@ -215,6 +218,11 @@ pub(crate) fn reads_only(s: &ast::Effect, read: &[&str]) -> Result<(), Failure> 
         Some(field) => Err(step(s.tag(), field)),
         None => Ok(()),
     }
+}
+
+/// [`reads_only`] for an instruction whose "may" is its own question.
+pub(crate) fn reads_besides_offer(s: &ast::Effect, read: &[&str]) -> Result<(), Failure> {
+    reads_only(&s.take_offer().1, read)
 }
 
 /// The printed duration a row requires.

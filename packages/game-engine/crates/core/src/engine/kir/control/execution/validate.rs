@@ -50,17 +50,12 @@ fn validate_optional_draws_stage(
     txn: &RulesTxn,
     task: &Task,
     named: &PlayerExpr,
-    up_to: bool,
     remaining: &[PlayerId],
     choices: &[(PlayerId, Quantity)],
 ) -> Result<(), String> {
-    // CR 107.1c: a count from 0 to N, or all or none of the draw.
+    // CR 107.1c: a count from 0 to N.
     let most = txn.optional_draw_count(task)?;
-    if choices.iter().any(|(_, count)| {
-        count.is_negative()
-            || *count > most
-            || (!up_to && *count != Quantity::zero() && *count != most)
-    }) {
+    if (choices.iter()).any(|(_, count)| count.is_negative() || *count > most) {
         return Err("invalid optional draw count".into());
     }
     if !named.is_group() {
@@ -272,7 +267,8 @@ fn validate_ask_stage(
             },
         ) => {
             if txn.control_players(task, named)? != [*chooser]
-                || (child.attachment_operands().is_some() && !txn.performable(task, child)?)
+                || (child.attachment_operands().is_some()
+                    && !txn.performable(&task.child(0), child)?)
             {
                 return Err("kernel chooser differs from its node".into());
             }
@@ -282,13 +278,11 @@ fn validate_ask_stage(
             AskKind::OptionalDraws { remaining, choices },
             Node::Optional {
                 chooser: named,
-                up_to,
+                up_to: true,
                 node,
             },
-        ) if (named.is_group() || *up_to)
-            && matches!(node.verb(), Some(Verb::Draw { player, .. }) if player == named) =>
-        {
-            validate_optional_draws_stage(txn, task, named, *up_to, remaining, choices)
+        ) if matches!(node.verb(), Some(Verb::Draw { player, .. }) if player == named) => {
+            validate_optional_draws_stage(txn, task, named, remaining, choices)
         }
         (
             AskKind::Pick {
@@ -440,11 +434,14 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
             Ok(())
         }
         // A specialist transaction holds this saved task as its parent.
-        (Stage::Step(StepProgress::Damage { .. } | StepProgress::Counters { .. }), Node::Do(_))
-            if txn.specialist_resumes(depth) =>
-        {
-            Ok(())
-        }
+        (
+            Stage::Step(
+                StepProgress::Damage { .. }
+                | StepProgress::Fight { .. }
+                | StepProgress::Counters { .. },
+            ),
+            Node::Do(_),
+        ) if txn.specialist_resumes(depth) => Ok(()),
         (Stage::Complete { outcomes, .. }, _)
             if task.resume == FrameLink(0)
                 && task.path.is_empty()

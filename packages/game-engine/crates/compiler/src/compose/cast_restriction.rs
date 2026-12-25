@@ -35,7 +35,7 @@ fn restricted(source: &ast::StaticEffectCastRestriction) -> Result<CastRestricti
         .as_deref()
         .map(|clause| match clause {
             ast::Condition::WasAttacked(attacked) => was_attacked(attacked, window),
-            clause => printed_alternative::announced(&uncounted(clause), "/condition", &reject),
+            clause => printed_alternative::announced(clause, "/condition", &reject),
         })
         .transpose()?;
     let restriction = CastRestriction { window, condition };
@@ -43,16 +43,6 @@ fn restricted(source: &ast::StaticEffectCastRestriction) -> Result<CastRestricti
         return Err(reject("form"));
     }
     Ok(restriction)
-}
-
-/// CR 601.2i: "another spell" is any the turn's history has: this one is no
-/// part of it before it is cast.
-fn uncounted(clause: &ast::Condition) -> ast::Condition {
-    let mut clause = clause.clone();
-    if let ast::Condition::CastCount(casts) = &mut clause {
-        casts.what.other = None;
-    }
-    clause
 }
 
 /// CR 508.1b, 508.6: "if you've been attacked this step": a creature was

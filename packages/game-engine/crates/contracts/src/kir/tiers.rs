@@ -25,7 +25,7 @@ pub fn check_executes_program(
 ) -> Result<(), String> {
     executes::program(p, context, zone, event, announced_x)
 }
-pub(in crate::kir) use executes::given_cost_admitted;
+pub(in crate::kir) use executes::{alternative_mana, given_cost_admitted, given_terms};
 pub(super) use executes::{modal_shape, validate_resolution_targets};
 
 /// CR 113.3: the `Executes` tier of a definition: its card shell and every
@@ -58,7 +58,7 @@ pub(crate) fn validate_body(
                 | Verb::SetCombatRules { .. }
                 | Verb::InstallReplacement { .. }
                 | Verb::InstallRule { .. }
-                | Verb::GrantPlay { .. }
+                | Verb::Permit { .. }
                 | Verb::AdditionalLandPlays { .. }
                 | Verb::Play { .. }
                 | Verb::CreateEmblem { .. }
@@ -693,7 +693,7 @@ fn reviewed_cast_and_activation_paths(d: &Definition) -> bool {
         && !d.convoke
         && !d.delve
         && d.cast_options.is_empty()
-        && d.play_permission_costs().next().is_none()
+        && d.permit_prices().next().is_none()
         && d.face_down.is_none()
         && !d.triggered.iter().any(|t| {
             matches!(

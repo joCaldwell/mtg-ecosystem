@@ -19,7 +19,7 @@ pub(super) fn game_prohibition(x: &ast::GameProhibition, site: &StaticSite<'_>) 
             rule(
                 FunctioningZone::Battlefield,
                 StaticRule::PlayerRestriction(PlayerRestriction {
-                    player: player(who)?,
+                    player: whom(who)?,
                     action,
                 }),
                 your_turn_window(x.when.as_deref())?,
@@ -262,7 +262,7 @@ pub(super) fn player_keywords(
     Ok(rule(
         FunctioningZone::Battlefield,
         StaticRule::PlayerKeywords {
-            player: player(&value.who)?,
+            player: whom(&value.who)?,
             keywords,
         },
         None,
@@ -277,7 +277,7 @@ pub(super) fn player_rule(value: &ast::PlayerRule) -> Result<StaticAbility, Fail
         return Ok(rule(
             FunctioningZone::Battlefield,
             StaticRule::MaximumHandSize {
-                player: player(&x.who)?,
+                player: whom(&x.who)?,
                 change: hand_size(x)?,
             },
             None,
@@ -296,7 +296,7 @@ pub(super) fn player_rule(value: &ast::PlayerRule) -> Result<StaticAbility, Fail
         return Ok(rule(
             FunctioningZone::Battlefield,
             StaticRule::UnspentMana {
-                player: player(&kept.who)?,
+                player: whom(&kept.who)?,
                 mana,
                 becomes: None,
             },
@@ -307,7 +307,7 @@ pub(super) fn player_rule(value: &ast::PlayerRule) -> Result<StaticAbility, Fail
     Ok(rule(
         FunctioningZone::Battlefield,
         StaticRule::PlayerRestriction(PlayerRestriction {
-            player: player(who)?,
+            player: whom(who)?,
             action,
         }),
         None,
@@ -348,22 +348,64 @@ pub(in crate::rules) fn restricted_action(
 /// [spells]", shared by the static rule and the resolving install, which
 /// each lower the player and its window and reject with their own prefix.
 /// The spell filter is one [`kir::Pred::matches_characteristics`] reads (face-fixed
-/// values, CR 601.2a); a zone the spell is cast from (Grafdigger's Cage) or
-/// "can't play" rejects by name.
+/// values, CR 601.2a). "Can't play lands" is the same rule for lands.
 pub(in crate::rules) fn cast_prohibition(
     x: &ast::GameProhibitionVariant0,
 ) -> Result<(&ast::PlayerRef, PlayerAction), String> {
-    if x.prohibition != ast::CardPlayInstructionAction::Cast {
-        return Err(format!("prohibit:{}", x.prohibition.as_str()));
-    }
-    if x.from.is_some() {
-        return Err("prohibit:cast:from".into());
-    }
+    let from = (x.from.as_deref())
+        .map(|from| played_from(from, &x.who))
+        .transpose()?;
     let ast::ObjectRef::Each(each) = &*x.what else {
         return Err(format!("prohibit:cast:spells:{}", variant(&*x.what)));
     };
-    let spells = banned_spells(&each.filter)?;
-    Ok((&x.who, PlayerAction::Cast { spells, after: 0 }))
+    let action = match x.prohibition {
+        ast::CardPlayInstructionAction::Cast => PlayerAction::Cast {
+            spells: banned_spells(&each.filter)?,
+            from,
+            after: 0,
+        },
+        // CR 305.9: "lands" is every card that can be played but not cast.
+        ast::CardPlayInstructionAction::Play
+            if crate::operands::present_fields(&each.filter) == ["types"]
+                && each.filter.types.as_deref() == Some(&["land".to_owned()]) =>
+        {
+            PlayerAction::PlayLand { from }
+        }
+        ast::CardPlayInstructionAction::Play => return Err("prohibit:play".into()),
+    };
+    Ok((&x.who, action))
+}
+
+/// CR 601.3: "from graveyards", "from your hand", "from anywhere other than
+/// their hands".
+fn played_from(
+    from: &ast::ProhibitionSource,
+    who: &ast::PlayerRef,
+) -> Result<kir::PlayedFrom, String> {
+    use HistoryZone as H;
+    use ast::ProhibitionSourceZonesItemOwner as Owner;
+    let you = matches!(who, ast::PlayerRef::You(_));
+    let own = |owner: &Owner| match owner {
+        Owner::Your => you,
+        _ => *owner == Owner::ActingPlayer,
+    };
+    let zones = (from.zones.iter())
+        .map(|at| match (at.zone, at.owner.as_deref()) {
+            _ if at.position.is_some() || at.depth.is_some() => Err("prohibit:from:part"),
+            (ast::Zone::Hand, Some(owner)) if own(owner) => Ok(H::OwnHand),
+            (ast::Zone::Graveyard, Some(owner)) if own(owner) => Ok(H::OwnGraveyard),
+            (ast::Zone::Hand, None | Some(Owner::Any)) => Ok(H::Hand),
+            (ast::Zone::Graveyard, None | Some(Owner::Any)) => Ok(H::Graveyard),
+            (ast::Zone::Library, None | Some(Owner::Any)) => Ok(H::Library),
+            (ast::Zone::Exile, None) => Ok(H::Exile),
+            (ast::Zone::Command, None) => Ok(H::Command),
+            _ => Err("prohibit:from"),
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(kir::PlayedFrom {
+        zones,
+        elsewhere: from.relation == ast::ProhibitionSourceRelation::Outside,
+    })
 }
 
 /// The spells a cast prohibition describes.
@@ -399,8 +441,12 @@ pub(super) fn cast_limit(limit: &ast::CastLimit) -> Result<StaticAbility, Failur
     Ok(rule(
         FunctioningZone::Battlefield,
         StaticRule::PlayerRestriction(PlayerRestriction {
-            player: player(who)?,
-            action: PlayerAction::Cast { spells, after },
+            player: whom(who)?,
+            action: PlayerAction::Cast {
+                spells,
+                from: None,
+                after,
+            },
         }),
         None,
     ))
@@ -415,7 +461,7 @@ fn cast_prohibition_rule(x: &ast::GameProhibitionVariant0) -> Result<StaticAbili
     Ok(rule(
         FunctioningZone::Battlefield,
         StaticRule::PlayerRestriction(PlayerRestriction {
-            player: player(who)?,
+            player: whom(who)?,
             action,
         }),
         your_turn_window(x.when.as_deref())?,

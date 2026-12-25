@@ -417,7 +417,7 @@ impl Things {
             .reaching(Stat::ManaValue, mana_value)
     }
 
-    fn reaching(self, stat: Stat, least: u32) -> Self {
+    pub fn reaching(self, stat: Stat, least: u32) -> Self {
         Self {
             n: CostN::Any,
             together: Some(Together::TotalAtLeast {
@@ -634,6 +634,9 @@ impl Things {
                 matches!(self.n, CostN::Any)
                     && match (self.act, self.total()) {
                         (Act::Tap, Some((Stat::Power, 1..))) => part.filter == Pred::creatures(),
+                        (Act::Sacrifice, Some((Stat::Power, 1..))) => {
+                            Acting::Payment { battlefield: true }.reads(&part.filter)
+                        }
                         (Act::Exile, Some((Stat::ManaValue, 1..))) => {
                             part.zone == CostCardZone::Graveyard && part.filter.is_empty()
                         }
@@ -654,10 +657,10 @@ impl Things {
             || self.objects_valid() && matches!(self.n, CostN::X | CostN::Any | CostN::UpTo(_))
     }
 
-    /// CR 601.2h: a cost taking every matching hand card or permanent.
+    /// CR 601.2h: a cost taking every matching card or permanent.
     pub(crate) fn valid_taking_all(&self) -> bool {
         self.takes_all()
-            && matches!(self.act, Act::Discard | Act::Sacrifice)
+            && matches!(self.act, Act::Discard | Act::Exile | Act::Sacrifice)
             && !self.random
             && !self.excludes_source()
             && self.together.is_none()

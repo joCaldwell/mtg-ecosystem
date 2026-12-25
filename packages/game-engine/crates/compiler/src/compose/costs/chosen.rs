@@ -30,13 +30,21 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<Things, Failure> {
         },
         ast::Cost::Reveal(reveal) if reveal.from.is_none() => (Reveal, &*reveal.what),
         ast::Cost::TapObjects(tap) => {
-            if let Some(cost) = total_power(&tap.what) {
+            if let Some(cost) = crewed(&tap.what) {
                 return Ok(cost);
             }
             (Tap, &*tap.what)
         }
         ast::Cost::UntapObjects(untap) => (Untap, &*untap.what),
-        ast::Cost::Sacrifice(sacrifice) => (Sacrifice, &*sacrifice.what),
+        ast::Cost::Sacrifice(sacrifice) => {
+            if let Some((creatures, least)) = total_power(&sacrifice.what)
+                && creatures.other_than.is_none()
+            {
+                let filter = Printed::cost().describe(&creatures, Thing::Permanent)?;
+                return Ok(Things::new(Sacrifice, filter, 1).reaching(kir::Stat::Power, least));
+            }
+            (Sacrifice, &*sacrifice.what)
+        }
         // The exiled card's zone is in its filter.
         ast::Cost::Exile(exile) if exile.from.is_none() => (Exile, &*exile.what),
         ast::Cost::Return(ret)
@@ -158,14 +166,43 @@ fn beheld(behold: &ast::CostBehold) -> Option<Things> {
     ))
 }
 
-/// CR 118.3, 601.2h, 701.9a, 701.21a: "Discard your hand" and "sacrifice all
-/// [quality] you control": every such card or permanent, chosen by nobody.
+/// CR 118.3, 601.2h, 701.9a, 701.13a, 701.21a: "Discard your hand", "sacrifice
+/// all [quality] you control" and "exile all cards from their graveyard":
+/// every such card or permanent, chosen by nobody. "Their" is the payer's.
 fn takes_all(cost: &ast::Cost) -> Result<Option<Things>, Failure> {
     let (act, filter) = match cost {
-        ast::Cost::Discard(discard)
-            if discard.random.is_none() && matches!(*discard.what, ast::CostDiscardWhat::Hand) =>
-        {
+        ast::Cost::Discard(discard) if discard.random.is_none() => {
+            let hand = match &*discard.what {
+                ast::CostDiscardWhat::Hand => true,
+                ast::CostDiscardWhat::ObjectRef(what) => matches!(&**what,
+                    ast::ObjectRef::ZoneCards(cards)
+                        if matches!(cards.zone, ast::ObjectRefZoneCardsZone::Hand)
+                            && matches!(*cards.owner, ast::PlayerRef::You(_) | ast::PlayerRef::They(_))),
+            };
+            if !hand {
+                return Ok(None);
+            }
             (Discard, Pred::default())
+        }
+        ast::Cost::Exile(exile) if exile.from.is_none() => {
+            let ast::ObjectRef::All(all) = &*exile.what else {
+                return Ok(None);
+            };
+            let mut filter = (*all.filter).clone();
+            let graveyard = (filter.zone.take()).is_some_and(|zone| {
+                let theirs = ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Their;
+                your_graveyard(&zone)
+                    || zone.zone == ast::Zone::Graveyard
+                        && zone.position.is_none()
+                        && zone.depth.is_none()
+                        && zone.owner.as_deref() == Some(&theirs)
+            });
+            if !graveyard {
+                return Ok(None);
+            }
+            let cards = Printed::cost().describe(&filter, Thing::Card(None))?;
+            let things = Things::new(Exile, cards, 1).from(CostCardZone::Graveyard);
+            return Ok(Some(things.number(CostN::All)));
         }
         ast::Cost::Sacrifice(sacrifice) => {
             let ast::ObjectRef::All(all) = &*sacrifice.what else {
@@ -187,7 +224,24 @@ fn takes_all(cost: &ast::Cost) -> Result<Option<Things>, Failure> {
 
 /// CR 602.2b, 701.26a: "Tap any number of other untapped creatures you
 /// control with total power N or greater". Any other wording keeps the gap.
-fn total_power(what: &ast::ObjectRef) -> Option<Things> {
+fn crewed(what: &ast::ObjectRef) -> Option<Things> {
+    let (mut candidates, minimum) = total_power(what)?;
+    let untapped = strings(&candidates.status) == ["untapped"];
+    candidates.status = None;
+    let others = matches!(
+        candidates.other_than.take().as_deref(),
+        Some(ast::ObjectFilterOtherThan::ObjectRef(object))
+            if matches!(**object, ast::ObjectRef::This(_))
+    );
+    let yours = candidates.control.take() == Some(ast::ObjectFilterControl::You);
+    let filter = Printed::cost()
+        .describe(&candidates, Thing::Permanent)
+        .ok()?;
+    (untapped && others && yours && filter == Pred::creatures()).then(|| Things::crewed_by(minimum))
+}
+
+/// "Any number of [creatures] with total power N or greater".
+fn total_power(what: &ast::ObjectRef) -> Option<(ast::ObjectFilter, u32)> {
     let ast::ObjectRef::Filter(what) = what else {
         return None;
     };
@@ -207,21 +261,9 @@ fn total_power(what: &ast::ObjectRef) -> Option<Things> {
     if !any_number(count)
         || sum.attribute != ast::ObjectFilterImplicitComparisonAttribute::Power
         || sum.comparison.op != ast::ComparisonOp::Ge
-        || strings(&filter.status) != ["untapped"]
     {
         return None;
     }
     let minimum = fixed_count(&sum.comparison.value).filter(|minimum| *minimum > 0)?;
-    let mut candidates = (**filter).clone();
-    candidates.status = None;
-    let others = matches!(
-        candidates.other_than.take().as_deref(),
-        Some(ast::ObjectFilterOtherThan::ObjectRef(object))
-            if matches!(**object, ast::ObjectRef::This(_))
-    );
-    let yours = candidates.control.take() == Some(ast::ObjectFilterControl::You);
-    let filter = Printed::cost()
-        .describe(&candidates, Thing::Permanent)
-        .ok()?;
-    (others && yours && filter == Pred::creatures()).then(|| Things::crewed_by(minimum))
+    Some(((**filter).clone(), minimum))
 }
