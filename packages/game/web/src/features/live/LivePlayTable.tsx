@@ -32,6 +32,7 @@ import { LIVE_HOTKEYS, REPLAY_HOTKEYS } from './live-hotkeys.ts';
 import { liveThumb } from './live-media.tsx';
 import { LiveBar, type LiveBack, type PassOffer } from './LiveBar.tsx';
 import { muteOffers } from './ability-mutes.ts';
+import type { Company } from './company.ts';
 import { useLiveDecisionBand } from './LiveDecisionBand.tsx';
 import { clickable, declareStep, foesOf, handByName, MOVES, NO_CARDS, NO_RULES, partnerBoard, sharedBoard, sourceName, tableCards, withHandOrder, type BrowseState, type DraftState, type DraftStep, type LiveBeats, type Move, type TableRules } from './live-table-model.ts';
 import { useStackDecision } from './StackDecision.tsx';
@@ -71,7 +72,7 @@ const NO_OFFERS: readonly PassOffer[] = [];
  * answer by clicking (amounts, splits, sections) are forms in the bar.
  * Nothing here decides legality. */
 export function LivePlayTable({ model, view, forecast, draft, request, enabled, onIntent, status, limit, command, stops, onStopsChange, rules = NO_RULES, onRulesChange, held, onHeldChange,
-  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, mats, onMatsChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, gallery = GALLERY_DISPLAY, onGalleryChange, log, printed = NO_PRINTED, passedSource, coin, coinSources, onCoinDone, reveal, onRevealDone, checkDraft, findNames, advise, pilot, back, replay, menu = [], over = null, away, ended = false, winner, beats, departed, casts, onCastsSeen, startHand, keptHand, onHandOrder }: {
+  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, mats, onMatsChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, gallery = GALLERY_DISPLAY, onGalleryChange, log, printed = NO_PRINTED, passedSource, coin, coinSources, onCoinDone, reveal, onRevealDone, checkDraft, findNames, advise, pilot, back, replay, menu = [], over = null, company, cursor = '', ended = false, winner, beats, departed, casts, onCastsSeen, startHand, keptHand, onHandOrder }: {
   readonly model: LiveTableModel;
   readonly view: View;
   /** The view's rows on what combat damage will do, by attacked player. */
@@ -152,8 +153,10 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   readonly menu?: readonly TableMenuItem[];
   /** The game is over or stopped: the bar says so ("Seat 4 wins") in place of who acts. */
   readonly over?: string | null;
-  /** Players whose browser is not at the table. */
-  readonly away?: readonly number[] | undefined;
+  /** The other people of a shared game. */
+  readonly company?: Company | undefined;
+  /** Where the game's events stand. */
+  readonly cursor?: string | undefined;
   /** The rules ended the game (a pause or stop does not): the felt shows the
    * winner's board, none on a draw, and the stack shows empty. */
   readonly ended?: boolean;
@@ -433,7 +436,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const autopilot = useLiveAutopilot({
     view: live?.view ?? view, request: pilotRequest, asked, current, command, stops, rules, onRulesChange, held, onHeldChange, manaWarning, pilot, printed, cardAt,
     requestKey: pilotRequest ? `${pilotRequest.player}:${pilotRequest.token}` : '', passKey, inFlight, move, send, respond, sendingPass,
-    onYield: () => { actedOnTurn?.(); late.acted(); }, onPassed: (token) => setMoved({ token, to: 'pass', id: '' }), holdDecisionToken: back?.holdDecisionToken,
+    onYield: () => { actedOnTurn?.(); late.acted(); }, onPassed: (token) => setMoved({ token, to: 'pass', id: '' }), holdDecisionToken: back?.holdDecisionToken, shared: !!company,
   });
   flushStops.current = autopilot.flushStops;
 
@@ -525,7 +528,8 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
 
   const barView = beat.playingView?.view ?? view;
   const muteName = (key: { readonly oracle: string }, handle: string | null) => printed.get(key.oracle)?.name ?? sourceName(handle ? cardAt(handle)?.face.name : undefined) ?? 'Ability';
-  const mutable = current && onRulesChange && asked?.reason.reason === 'priority' && autopilot.verdict?.verdict === 'stop' ? muteOffers(pick?.options ?? [], autopilot.pilotStatus?.abilities ?? [], rules.mutes,
+  // The host stops on every offer between people, so there an ability can't be told not to.
+  const mutable = current && !company && onRulesChange && asked?.reason.reason === 'priority' && autopilot.verdict?.verdict === 'stop' ? muteOffers(pick?.options ?? [], autopilot.pilotStatus?.abilities ?? [], rules.mutes,
     muteName, (key, handle) => liveThumb(cardAt, printed, handle, key.oracle), (mutes) => onRulesChange({ ...rules, mutes })) : NO_OFFERS;
   // A card on the table or in a pile is played there. What is left, such as a
   // library card below its top, has only Pass ▾.
@@ -535,7 +539,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
       .map((option): PassOffer => ({ id: `act:${option.index}`, group: 'act', label: option.label, media: liveThumb(cardAt, printed, option.object, option.oracle), onSelect: () => take([option], true) }))
     : NO_OFFERS;
   const bar = useLiveBar({
-    model, view: barView, request, asked, draft, binding, current, catching, over, away, requestKey,
+    model, view: barView, request, asked, draft, binding, current, catching, over, requestKey,
     stops, onStopsChange, rules, onRulesChange, printed, passedSource, cardAt, chipNames, seatName,
     beats, beat, move, declaring: !!declaring, paymentRunning: !!payment.running, autopilot, mutable, unplaced, onHold: hold,
   });
@@ -543,12 +547,12 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const adapter = useLiveAdapter({
     own, model, view, asked, explanation, draft, binding, current, identity, handIds, setHandOrder,
     pick, pairing, declaring, attacking, ordering, state, draftStep, take, takes, offered,
-    move, browse, setBrowse, autopilot, payment, stage, form, piles, goHome, stackMenu: bar.stackMenuAdapter, printed, cardAt, rules, onRulesChange,
+    move, browse, setBrowse, autopilot, payment, stage, form, piles, goHome, stackMenu: bar.stackMenuAdapter, printed, cardAt, rules, onRulesChange: company ? undefined : onRulesChange,
   });
 
   const { band, deciding, passIdle } = useLiveDecisionBand({
     scope, own, model, ordered, view, request, asked, draft, binding, explanation, labels,
-    current, catching, identity, requestKey, command, status, limit: limit?.(autopilot.flushStops), over, inFlight, answeredFor, pressed,
+    current, catching, identity, requestKey, command, status, limit: limit?.(autopilot.flushStops), over, inFlight, answeredFor, pressed, company, cursor,
     cardAt, chipNames, opponentCards, seatName, printed, departed, reachable, pick, pairing, declaring,
     declaration, state, draftStep, stepBack, take, takes, offered, openingAction, browse, setBrowse,
     send, respond, pilot, autopilot, payment, stage, stackDecision, form, bar, beatHurried: beat.hurried,
@@ -590,7 +594,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
       layout={layout.available ? { active: layout.active, toggle: layout.toggle, limit: layout.limit, mats, onMatsChange: n => { layout.changed(); onMatsChange(n); } } : undefined}
       owner={bar.ownerLabel} next={bar.next}
       firstStrike={bar.firstStrike} combatNumber={bar.combatNumber} toCome={bar.toCome} without={barView.turn.without} stops={stops} onStopsChange={onStopsChange} primary={bar.primary} passIdle={passIdle} back={back}
-      rules={{ ...rules, onChange: (next) => onRulesChange?.(next), image: (oracle) => printed.get(oracle)?.image ?? null }}
+      rules={{ ...rules, mutesOff: !!company, onChange: (next) => onRulesChange?.(next), image: (oracle) => printed.get(oracle)?.image ?? null }}
       passed={bar.passed} notice={bar.notice} warning={bar.warning} stack={bar.stack} full={autopilot.full || autopilot.fullTurn === view.turn.number}
       onCancelFull={autopilot.fullTurn === view.turn.number ? () => autopilot.setFullTurn(null) : null}
       manaWarning={manaWarning} onManaWarningChange={onManaWarningChange}

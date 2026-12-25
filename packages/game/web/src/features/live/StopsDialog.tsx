@@ -13,6 +13,8 @@ export interface StopsRules {
   readonly every: readonly PassRule[];
   readonly game: readonly PassRule[];
   readonly mutes: readonly AbilityMute[];
+  /** Mutes do nothing between people, where every stop holds. */
+  readonly mutesOff?: boolean;
   readonly onChange: (next: { readonly every: readonly PassRule[]; readonly game: readonly PassRule[]; readonly mutes: readonly AbilityMute[] }) => void;
   readonly image: (oracle: string) => string | null;
 }
@@ -124,6 +126,7 @@ export function StopsDialog({ stops, onChange, rules, current, onClose }: {
     </>}
     {rules.mutes.length > 0 && <>
       <h3 className={styles.section}>Don't stop for</h3>
+      {rules.mutesOff && <p className={styles.quiet}>These don't count in games with other people.</p>}
       <ul className={styles.rules}>
         {rules.mutes.map((mute) => <li key={JSON.stringify(mute.key)} className={styles.rule}>
           <span className={styles.art}><PlayImg src={rules.image(mute.key.oracle)} alt="" referrerPolicy="no-referrer" decoding="async" /></span>

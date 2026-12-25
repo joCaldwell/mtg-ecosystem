@@ -77,10 +77,11 @@ export function createSharedGames(ctx: SharedContext) {
     const deck = withLands(found, replacements);
     return { deck: { ...deck, sha256: hash(deck.cards) }, fill: false };
   }
-  const deals = (seats: FrozenLobby["seats"]): Dealt[] => seats.map(seat => {
+  /** A bot's own deck is the host's, read by nobody else's right. */
+  const deals = (host: Actor, seats: FrozenLobby["seats"]): Dealt[] => seats.map(seat => {
     if (!seat.bot) return dealt(seat);
-    const deck = precon(seat.deck.precon, DEFAULT_FORMAT);
-    if (!deck) throw new Refused({ kind: "deck", seat: seat.seat });
+    const own = "deck_id" in seat.deck, deck = "deck_id" in seat.deck ? ownDeck(host.user_id, seat.deck.deck_id, seat.deck.revision) : precon(seat.deck.precon, DEFAULT_FORMAT);
+    if (!deck) throw new Refused({ kind: own ? "changed" : "deck", seat: seat.seat });
     return { deck, fill: true };
   });
 
@@ -109,7 +110,7 @@ export function createSharedGames(ctx: SharedContext) {
     try {
       const first = seats[0];
       if (!first || first.bot || first.user_id !== actor.user_id || !playersFit(DEFAULT_FORMAT, seats.length) || seats.some(({ seat }, at) => seat !== at)) throw new Refused({ kind: "failed" });
-      const sent = await sql(() => deals(seats)), decks = sent.map(({ deck }) => deck);
+      const sent = await sql(() => deals(actor, seats)), decks = sent.map(({ deck }) => deck);
       // Only now do the lists leave the site.
       const { admission, decks: played } = await admissions.check(DEFAULT_FORMAT, decks, server, sent.map(({ fill }) => fill), true);
       if (admission.state !== "supported" || !played) throw refusal(admission);
@@ -118,7 +119,7 @@ export function createSharedGames(ctx: SharedContext) {
       record = await sql(() => transaction(() => {
         if (isClosed() || !sameIdentity(ready(actor, lobby).identity, admission.identity)) throw new Refused({ kind: "failed" });
         // Whoever changed their deck while the host looked at it agreed to another one.
-        const latest = deals(seats), moved = latest.findIndex(({ deck }, seat) => deck.sha256 !== decks[seat]!.sha256);
+        const latest = deals(actor, seats), moved = latest.findIndex(({ deck }, seat) => deck.sha256 !== decks[seat]!.sha256);
         if (moved >= 0) throw new Refused({ kind: "changed", seat: moved });
         const fresh: StoredGame = { ...newRecord(DEFAULT_FORMAT.id, player, others, admission.identity, server), modes: seats.map(({ bot }) => bot ? "bot" as const : "person" as const), shared: true, lobby_id };
         insertLaunch(actor, request_id, inputHash, fresh);
