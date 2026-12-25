@@ -9,7 +9,7 @@ import { createApp } from "../src/app.ts";
 import { openDb } from "../src/db.ts";
 import { applyChanges, undo } from "../src/deck/membership.ts";
 import { forkDeck } from "../src/deck/fork.ts";
-import { createDeck, getDeck, listDecks, setDeckCover } from "../src/deck/service.ts";
+import { createDeck, createTag, getDeck, listDecks, organizeCard, setDeckCover } from "../src/deck/service.ts";
 import { listPublicDecks } from "../src/discover.ts";
 import { deckProblems, FORMATS, type CheckedCard } from "../src/formats.ts";
 import { ingestCards, type ScryfallCard } from "../src/ingest.ts";
@@ -18,7 +18,13 @@ import { dealtDeck } from "../src/playtest/service.ts";
 import { newSession } from "../src/playtest/session.ts";
 import { search } from "../src/search/index.ts";
 import { createToken } from "../src/tokens.ts";
-import { OWNER } from "./actors.ts";
+import { agent, OWNER } from "./actors.ts";
+import { withoutSideboards } from "./helpers.ts";
+import { applicationPorts } from "../src/application.ts";
+import { setCopies } from "../src/deck/membership.ts";
+import { applyImport, exportDeck } from "../src/deck/interop.ts";
+import { acceptItems, createProposal, pendingItemIds } from "../src/deck/proposals.ts";
+import { stageCatalog } from "../src/printings.ts";
 
 // The decks the engine checks too (sim/src/pod_cli/tests.rs), over the same card facts.
 const fixtures = new URL("../../game-engine/tests/fixtures/", import.meta.url);
@@ -95,6 +101,61 @@ test("over MCP a deck is made in a format, its banned card named and a legal one
   } finally { await client.close(); await app.close(); db.close(); }
 });
 
+test("one card with a copy in the deck and three beside it keeps its tag and looks through moves, cuts, undo, a proposal, fork and export", async () => {
+  const db = cardDb(), bolt = table.cards["Lightning Bolt"]!, forest = table.cards.Forest!, catalog = stageCatalog(db);
+  for (const n of ["1", "2"]) {
+    const id = `00000000-0000-0000-0000-00000000000${n}`;
+    catalog.add({ ...read(`cards/${bolt}.json`).source, id, set: "tst", collector_number: n, games: ["paper"], finishes: ["nonfoil"],
+      image_uris: { normal: `https://cards.scryfall.io/normal/front/0/0/${id}.jpg?1` }, prices: { usd: "1.00" } });
+  }
+  await catalog.publish();
+  const deck = createDeck(db, OWNER, "Burn", { format: "modern" });
+  applyImport(db, OWNER, deck, "59 Forest\n1 Lightning Bolt (TST) 1\n\nSideboard\n1 Lightning Bolt (TST) 1\n1 Lightning Bolt (TST) 2\n1 Lightning Bolt");
+  const tag = createTag(db, OWNER, deck, "burn");
+  organizeCard(db, OWNER, deck, bolt, { tagIds: [tag] });
+  const held = (id = deck) => { const c = getDeck(db, OWNER, id).cards.find(c => c.oracle_id === bolt); return c && [c.quantity, c.side, c.tag_ids.length, c.printings?.map(p => p.number + "x" + p.quantity).join() ?? "", c.side_printings?.map(p => p.number + "x" + p.quantity).join() ?? ""]; };
+  const start = [1, 3, 1, "1x1", "1x1,2x1"];
+  assert.deepEqual(held(), start);
+  const { computed } = getDeck(db, OWNER, deck);
+  assert.deepEqual([computed.card_count, computed.side_count, computed.problems, computed.curve["1"]], [60, 3, [], 1]);
+
+  // The only copy in the deck moves out and back with its look; its row, and so its tag, stays.
+  const all = setCopies(db, OWNER, deck, bolt, { quantity: 0, side: 4 })!;
+  assert.deepEqual(held(), [0, 4, 1, "", "1x2,2x1"]);
+  assert.equal(getDeck(db, OWNER, deck).computed.card_count, 59);
+  undo(db, OWNER, all);
+  assert.deepEqual(held(), start);
+  const cut = applyChanges(db, OWNER, deck, [{ action: "cut", oracle_id: bolt, quantity: "all" }, { action: "cut", oracle_id: bolt, side: true, quantity: "all" }], { kind: "edit" })!;
+  assert.equal(held(), undefined);
+  undo(db, OWNER, cut);
+  assert.deepEqual(held(), start);
+  assert.throws(() => applyChanges(db, OWNER, deck, [{ action: "cut", oracle_id: bolt, park: true }], { kind: "edit" }), /3 copies in the sideboard/);
+
+  // An agent proposes the same move as one change.
+  const move = [{ action: "cut" as const, oracle_id: bolt, side: true, reason: "In." }, { action: "add" as const, oracle_id: bolt, reason: "In." }];
+  assert.throws(() => createProposal(db, agent("a"), deck, { items: move }), /same group/);
+  const proposal = createProposal(db, agent("a"), deck, { items: move.map(item => ({ ...item, group: "move" })) });
+  const accepted = acceptItems(db, OWNER, pendingItemIds(db, OWNER, proposal));
+  assert.deepEqual(held(), [2, 2, 1, "1x1", "1x1,2x1"]);
+  undo(db, OWNER, accepted);
+
+  assert.deepEqual(held(forkDeck(db, OWNER, deck, "Burn again")), start);
+  const list = exportDeck(db, OWNER, deck, { categories: false }).text, copy = createDeck(db, OWNER, "Pasted", { format: "modern" });
+  applyImport(db, OWNER, copy, list);
+  assert.deepEqual(held(copy), [1, 3, 0, "1x1", "1x1,2x1"]);
+  assert.deepEqual(applyImport(db, OWNER, copy, "59 Forest\n1 Lightning Bolt").diff.cuts, [], "a list without a sideboard leaves it alone");
+  const captured = applicationPorts(db).captureOwnedDeck(OWNER, deck, getDeck(db, OWNER, deck).deck.revision);
+  assert.ok(!("state" in captured));
+  assert.deepEqual([captured.cards.length, captured.sideboard, captured.side_looks?.[bolt]?.length], [2, [{ oracle_id: bolt, quantity: 3 }], 2]);
+
+  // A format without a sideboard takes its copies into the deck, and undo returns them.
+  const format = applyChanges(db, OWNER, deck, [], { kind: "edit", format: FORMATS.find(f => !f.sideboard)! })!;
+  assert.deepEqual(held(), [4, 0, 1, "1x2,2x1", ""]);
+  undo(db, OWNER, format);
+  assert.deepEqual(held(), start);
+  db.close();
+});
+
 test("a deck without commanders goes by its chosen cover or its rarest legend, and Browse finds it by format and colours", () => {
   const dir = mkdtempSync(join(tmpdir(), "deck-builder-formats-")), path = join(dir, "decks.db");
   let db = cardDb(path);
@@ -123,6 +184,7 @@ test("a deck without commanders goes by its chosen cover or its rarest legend, a
   assert.equal(copied("Led"), null);
   format.run("pioneer", deck);
   // Version 39 kept no colours for these decks.
+  withoutSideboards(db);
   db.exec("ALTER TABLE cards DROP COLUMN rarity; UPDATE decks SET color_identity = ''; UPDATE meta SET value = '39' WHERE key = 'schema_version'");
   db.close(); db = openDb(path);
   assert.deepEqual(found({ format: "pioneer", colors: "W" }), [["Dogs", "Isamaru, Hound of Konda"]]);

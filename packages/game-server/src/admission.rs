@@ -336,7 +336,8 @@ fn admit_dynamic(request: AdmissionRequest, preloaded: Option<&BulkArtifact>) ->
         if seat.fill && crate::bulk::fill(artifact, format, &mut deck, &mut sideboard).is_err() {
             return rejected("unavailable", "basic lands unavailable");
         }
-        let inspection = inspect_dynamic_deck(artifact, format, &crate::bulk::rows(&deck, &sideboard));
+        let inspection =
+            inspect_dynamic_deck(artifact, format, &crate::bulk::rows(&deck, &sideboard));
         seats.push(if inspection.admissible() {
             for pile in [&mut deck.cards, &mut sideboard] {
                 pile.sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));

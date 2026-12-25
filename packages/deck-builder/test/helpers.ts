@@ -41,3 +41,18 @@ export function cut(db: Database, deckId: number, oracleId: string, opts: Partia
     kind: "edit",
   });
 }
+
+/** Takes a file back to version 40, whose decks had no sideboard. */
+export function withoutSideboards(db: Database): void {
+  const triggers = db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND instr(sql, 'deck_cards')").all() as { name: string; sql: string }[];
+  const columns = "deck_id, oracle_id, slot_id, role, maybe, maybe_note, quantity, added_at, printings";
+  db.exec(`PRAGMA foreign_keys = OFF; ${triggers.map(({ name }) => `DROP TRIGGER ${name};`).join(" ")}
+    CREATE TABLE old_cards (deck_id INTEGER NOT NULL REFERENCES decks(id) ON DELETE CASCADE, oracle_id TEXT NOT NULL REFERENCES cards(oracle_id),
+      slot_id INTEGER REFERENCES slots(id) ON DELETE SET NULL, role TEXT NOT NULL DEFAULT 'card', maybe INTEGER NOT NULL DEFAULT 0, maybe_note TEXT NOT NULL DEFAULT '',
+      quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1), added_at TEXT NOT NULL DEFAULT (datetime('now')), printings TEXT NOT NULL DEFAULT '[]', PRIMARY KEY (deck_id, oracle_id));
+    INSERT INTO old_cards (${columns}) SELECT ${columns} FROM deck_cards;
+    DROP TABLE deck_cards; ALTER TABLE old_cards RENAME TO deck_cards; CREATE INDEX idx_deck_cards_card ON deck_cards(oracle_id);
+    ${triggers.map(({ sql }) => `${sql};`).join("\n")}
+    ALTER TABLE log_cards DROP COLUMN side; ALTER TABLE proposal_items DROP COLUMN side;
+    UPDATE meta SET value = '40' WHERE key = 'schema_version'; PRAGMA foreign_keys = ON;`);
+}

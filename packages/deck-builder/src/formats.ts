@@ -32,6 +32,8 @@ export function formatOf(id: string): Format {
   if (!format) throw new Error(`Unknown format ${id}`);
   return format;
 }
+/** In the deck itself: neither on the maybe list nor only in the sideboard. */
+export const inDeck = (card: { maybe: number; quantity: number }): boolean => !card.maybe && card.quantity > 0;
 /** In the format, if only as one copy. */
 export const isLegal = (legality: Legality | null): boolean => legality === "legal" || legality === "restricted";
 /** Whether a deck of `count` cards has a legal size. */

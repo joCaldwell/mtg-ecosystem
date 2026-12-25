@@ -15,6 +15,7 @@ import { ingestCards } from "../src/ingest.ts";
 import { acquireProcessLock } from "../src/process-lock.ts";
 import { Database } from "../src/sqlite.ts";
 import { OWNER } from "./actors.ts";
+import { withoutSideboards } from "./helpers.ts";
 import { FIXTURES } from "./fixtures.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "deck-builder-migrations-"));
@@ -91,10 +92,10 @@ test("a version 21 file with appended columns upgrades to a new file's exact sha
   const record = { id: "kept-match", identity, consumers_stopped: false };
   const played = { bots: null, opponents: ["passive", "bot"], human_waiting_since: 5, host_waiting_since: 7 };
   old.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json) VALUES(?,?,?,?,?)").run(record.id, 1, "req", "in", JSON.stringify({ ...record, ...played }));
-  const before = { decks: rows(old, "decks").map(row => ({ ...row, format: "commander", cover_oracle_id: null })), cards: rows(old, "deck_cards").map(row => ({ ...row, printings: "[]" })), launches: rows(old, "game_launches").map(row => ({ ...row, title: null, shared: 0,
+  const before = { decks: rows(old, "decks").map(row => ({ ...row, format: "commander", cover_oracle_id: null })), cards: rows(old, "deck_cards").map(row => ({ ...row, printings: "[]", side: 0, side_printings: "[]" })), launches: rows(old, "game_launches").map(row => ({ ...row, title: null, shared: 0,
     record_json: JSON.stringify({ ...record, others: null, modes: ["person", "passive", "bot"], waits: [{ seat: 0, since: 5, host_since: 7 }], format: "commander" }) })) };
-  const items = rows(old, "proposal_items").map(row => ({ ...row, printings: null }));
-  const history = rows(old, "log_cards");
+  const items = rows(old, "proposal_items").map(row => ({ ...row, printings: null, side: 0 }));
+  const history = rows(old, "log_cards").map(row => ({ ...row, side: 0 }));
   old.close();
 
   const upgraded = openDb(path), fresh = openDb(":memory:");
@@ -116,6 +117,20 @@ test("a version 21 file with appended columns upgrades to a new file's exact sha
     upgraded.prepare("DELETE FROM game_launches WHERE id=?").run(record.id);
     assert.deepEqual(JSON.parse((upgraded.prepare("SELECT target_json FROM game_stop_jobs WHERE id=?").get(record.id) as { target_json: string }).target_json), { id: record.id, identity });
     assert.deepEqual(upgraded.prepare("PRAGMA foreign_key_check").all(), []);
+    // Version 40 had no sideboards: every row and what refers to it survives the rebuild, and no deck counts as edited.
+    upgraded.exec(`INSERT INTO slots(id,deck_id,name) VALUES (1,7,'Lands'),(2,7,'Ramp'); INSERT INTO tags(id,deck_id,name) VALUES (1,7,'mine');
+      CREATE TEMP TABLE one AS SELECT * FROM cards WHERE oracle_id='id-forest'; UPDATE one SET oracle_id='id-lead'; INSERT INTO cards SELECT * FROM one;
+      UPDATE one SET oracle_id='id-maybe'; INSERT INTO cards SELECT * FROM one; DROP TABLE one;
+      UPDATE deck_cards SET slot_id=1, added_at='2026-01-02 03:04:05', printings='[{"id":"p","set":"TST","number":"1","finish":"foil","quantity":2}]' WHERE oracle_id='id-forest';
+      INSERT INTO deck_cards(deck_id,oracle_id,role) VALUES (7,'id-lead','commander'); INSERT INTO deck_cards(deck_id,oracle_id,maybe,maybe_note) VALUES (7,'id-maybe',1,'later');
+      INSERT INTO deck_card_secondary_slots VALUES (7,'id-forest',2); INSERT INTO deck_card_tags VALUES (7,'id-forest',1),(7,'id-maybe',1);`);
+    const kinds = ["decks", "deck_cards", "deck_card_secondary_slots", "deck_card_tags", "log_cards", "proposal_items"];
+    const whole = kinds.map(table => rows(upgraded, table));
+    withoutSideboards(upgraded);
+    const again = openDb(path);
+    assert.deepEqual([master(again), kinds.map(table => rows(again, table))], [master(fresh), whole]);
+    again.close();
+    withoutSideboards(upgraded);
     // Version 36 kept every deck's cards in a saved replay.
     const face = { name: "Seen", image_url: null }, card = (oracle_id: string) => ({ oracle_id, printing_id: "p", source_sha256: "s", ability_mapping: "unavailable", faces: [{ face_index: 0, ...face }] });
     const replay = { schema_version: 2, read: { match_id: "m", catalog_sha256: "c" }, metadata: { catalog_sha256: "c", cards: [card("seen"), card("revealed"), card("in-hand"), card("never-seen")] }, steps: [{ oracle_id: "seen", text: "never-seen", events: [{ cards: ["revealed"] }], view: { known_searched_hand: [[1, "in-hand"]] } }] };

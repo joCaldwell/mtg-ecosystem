@@ -70,7 +70,7 @@ fn admissible(
     decks: &mtg_core::Seats<Decklist>,
 ) -> Result<(), String> {
     for (seat, deck) in decks.iter().enumerate() {
-        let inspection = inspect_dynamic_deck(artifact, format, &rows(deck));
+        let inspection = inspect_dynamic_deck(artifact, format, &rows(deck, &[]));
         if !inspection.admissible() {
             return Err(format!(
                 "seat {seat} deck is not admissible: {} cards, {} deck issues",

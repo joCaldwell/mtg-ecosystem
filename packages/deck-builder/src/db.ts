@@ -14,7 +14,7 @@ export const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DATA_DIR = resolve(process.env.DECKBUILDER_DATA ?? join(PKG_ROOT, "data"));
 export const DEFAULT_DB_PATH = resolve(process.env.DECKBUILDER_DB ?? join(DATA_DIR, "deck-builder.db"));
 
-export const SCHEMA_VERSION = 40;
+export const SCHEMA_VERSION = 41;
 
 // Step 38, from 37: playing together. A row of lobby_seats is a taken seat and
 // a row of game_people a person's seat in a shared game. starting_revision is
@@ -390,6 +390,30 @@ CREATE TABLE comments_off (
 // statement's text, comments inside it included, in sqlite_master, and an
 // existing file keeps the text it was made with: change a statement only
 // together with a step that brings existing files to the same text.
+// One row per card with a count in the deck and one in the sideboard, each with
+// its own chosen printings. SQLite quotes a renamed table's name in the stored
+// text, so a new file's is quoted too.
+const deckCards = (name: string) => `CREATE TABLE ${name} (
+  deck_id   INTEGER NOT NULL REFERENCES decks(id) ON DELETE CASCADE,
+  oracle_id TEXT NOT NULL REFERENCES cards(oracle_id),
+  slot_id   INTEGER REFERENCES slots(id) ON DELETE SET NULL,
+  role      TEXT NOT NULL DEFAULT 'card' CHECK (role IN ('card', 'commander', 'companion')),
+  -- The maybe list (spec §5.4): considered for the deck but in neither pile.
+  -- A flag rather than a role or a slot because it is orthogonal to both — a
+  -- parked card keeps the slot it would fill and the tags describing it.
+  maybe     INTEGER NOT NULL DEFAULT 0,
+  -- Why a card was shortlisted. Free text, linted on write (spec §10.5).
+  maybe_note TEXT NOT NULL DEFAULT '',
+  quantity  INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 0),
+  side      INTEGER NOT NULL DEFAULT 0 CHECK (side >= 0),
+  added_at  TEXT NOT NULL DEFAULT (datetime('now')),
+  printings TEXT NOT NULL DEFAULT '[]',
+  side_printings TEXT NOT NULL DEFAULT '[]',
+  CHECK (quantity + side > 0),
+  CHECK (maybe = 0 OR side = 0),
+  PRIMARY KEY (deck_id, oracle_id)
+);`;
+
 const PROPOSAL_ITEMS = `CREATE TABLE proposal_items (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   proposal_id INTEGER NOT NULL REFERENCES proposals(id) ON DELETE CASCADE,
@@ -406,6 +430,9 @@ const PROPOSAL_ITEMS = `CREATE TABLE proposal_items (
   resolved_at TEXT,
   printings TEXT
 );`;
+
+// The pile an act changed: 1 is the sideboard.
+const SIDE = "side INTEGER NOT NULL DEFAULT 0 CHECK (side IN (0, 1))";
 
 const LOG_CARDS = `CREATE TABLE log_cards (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -516,21 +543,7 @@ CREATE TABLE tags (
   UNIQUE (deck_id, name COLLATE NOCASE)
 );
 
-CREATE TABLE deck_cards (
-  deck_id   INTEGER NOT NULL REFERENCES decks(id) ON DELETE CASCADE,
-  oracle_id TEXT NOT NULL REFERENCES cards(oracle_id),
-  slot_id   INTEGER REFERENCES slots(id) ON DELETE SET NULL,
-  role      TEXT NOT NULL DEFAULT 'card' CHECK (role IN ('card', 'commander', 'companion')),
-  -- The maybe list (spec §5.4): considered for the deck but not in the 100.
-  -- A flag rather than a role or a slot because it is orthogonal to both — a
-  -- parked card keeps the slot it would fill and the tags describing it.
-  maybe     INTEGER NOT NULL DEFAULT 0,
-  -- Why a card was shortlisted. Free text, linted on write (spec §10.5).
-  maybe_note TEXT NOT NULL DEFAULT '',
-  quantity  INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1),
-  added_at  TEXT NOT NULL DEFAULT (datetime('now')),
-  PRIMARY KEY (deck_id, oracle_id)
-);
+${deckCards('"deck_cards"')}
 
 -- slot_id is the primary purpose; additional purposes belong to the same
 -- deck and survive parking, forks and membership undo (contract §5).
@@ -1219,6 +1232,10 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
       if (version !== null && Number(version) < 38) { seatModes(db); db.exec(TOGETHER); }
       if (version !== null && Number(version) < 39) addFormats(db);
       if (version !== null && Number(version) < 40) addCovers(db);
+      if (Number(version) < 41) {
+        if (version !== null) addSideboards(db);
+        for (const table of ["log_cards", "proposal_items"]) db.exec(`ALTER TABLE ${table} ADD COLUMN ${SIDE}`);
+      }
       if (version !== String(SCHEMA_VERSION))
         db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
           .run(String(SCHEMA_VERSION));
@@ -1227,6 +1244,34 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
     db.exec("PRAGMA foreign_keys = ON");
   } catch (error) { db.close(); throw error; }
   return db;
+}
+
+// Step 41, from 40: room for a sideboard. The count's CHECK changes, so the
+// table is rebuilt; the old one goes before the new one takes its name, which
+// keeps the tags and slots that refer to it. Anything unexpected rolls back.
+// https://www.sqlite.org/lang_altertable.html#making_other_kinds_of_table_schema_changes
+function addSideboards(db: Database) {
+  const triggers = db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND instr(sql, 'deck_cards')").all() as { name: string; sql: string }[];
+  if (triggers.length !== 6) throw new Error(`Step 41 expected 6 triggers on deck cards and found ${triggers.length}`);
+  const index = db.prepare("SELECT sql FROM sqlite_master WHERE name = 'idx_deck_cards_card'").get() as { sql: string };
+  const versions = () => JSON.stringify(db.prepare("SELECT id, revision, edit_version FROM decks ORDER BY id").all());
+  const broken = () => JSON.stringify(db.prepare("PRAGMA foreign_key_check").all());
+  const before = versions(), brokenBefore = broken();
+  const columns = "deck_id, oracle_id, slot_id, role, maybe, maybe_note, quantity, added_at, printings";
+  for (const { name } of triggers) db.exec(`DROP TRIGGER ${name}`);
+  db.exec(`${deckCards("deck_cards_new")} INSERT INTO deck_cards_new (${columns}) SELECT ${columns} FROM deck_cards;`);
+  for (const [a, b] of [["deck_cards", "deck_cards_new"], ["deck_cards_new", "deck_cards"]])
+    if (db.prepare(`SELECT ${columns} FROM ${a} EXCEPT SELECT ${columns} FROM ${b}`).get()) throw new Error("Step 41 changed a deck's card");
+  db.exec("DROP TABLE deck_cards; ALTER TABLE deck_cards_new RENAME TO deck_cards;");
+  db.exec(index.sql);
+  for (const { sql } of triggers) db.exec(sql);
+  for (const child of ["deck_card_tags", "deck_card_secondary_slots"])
+    if (db.prepare(`SELECT 1 FROM ${child} t WHERE NOT EXISTS (SELECT 1 FROM deck_cards c WHERE c.deck_id = t.deck_id AND c.oracle_id = t.oracle_id)`).get())
+      throw new Error(`Step 41 left ${child} without its card`);
+  if (versions() !== before) throw new Error("Step 41 changed a deck's revision");
+  if (broken() !== brokenBefore) throw new Error("Step 41 left a foreign key reference");
+  const integrity = db.prepare("PRAGMA integrity_check").get() as { integrity_check: string };
+  if (integrity.integrity_check !== "ok") throw new Error(`Step 41 failed its integrity check: ${integrity.integrity_check}`);
 }
 
 // Step 40, from 39: each card's rarity, unknown until the next full card

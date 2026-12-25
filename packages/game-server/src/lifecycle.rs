@@ -78,7 +78,13 @@ impl BindingStart {
     }
     /// Whether the start left who goes first to the draw.
     pub(crate) fn drawn(&self) -> bool {
-        matches!(self, Self::Decks { starting_player: None, .. })
+        matches!(
+            self,
+            Self::Decks {
+                starting_player: None,
+                ..
+            }
+        )
     }
     /// Who answers for each seat, if the start names one mode for each.
     pub(crate) fn seats(&self) -> Result<Seats<SeatMode>, String> {

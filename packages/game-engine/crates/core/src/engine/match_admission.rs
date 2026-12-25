@@ -417,7 +417,9 @@ fn validate_pod_decks(
         }
         let commanders: Vec<_> = designated.iter().map(String::as_str).collect();
         let definition = |id: &str| definitions.get(id).copied();
-        if let Some(fault) = construction_faults(format, &commanders, &counts, &BTreeMap::new(), definition).first() {
+        if let Some(fault) =
+            construction_faults(format, &commanders, &counts, &BTreeMap::new(), definition).first()
+        {
             return Err(match fault {
                 // A match knows no sideboard, so none is ever too large here.
                 ConstructionFault::Size

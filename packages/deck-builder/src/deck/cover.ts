@@ -9,7 +9,7 @@ export interface DeckFace { commanders: string[]; commander_art: CardArt[]; cove
 type Row = Parameters<typeof creditedArt>[0] & { deck_id: number };
 
 const UNLED = JSON.stringify(FORMATS.filter((format) => !format.commanders).map((format) => format.id));
-const CARDS = `FROM decks d JOIN deck_cards dc ON dc.deck_id = d.id AND dc.maybe = 0 JOIN cards c ON c.oracle_id = dc.oracle_id
+const CARDS = `FROM decks d JOIN deck_cards dc ON dc.deck_id = d.id AND dc.maybe = 0 AND dc.quantity > 0 JOIN cards c ON c.oracle_id = dc.oracle_id
   WHERE d.id IN (SELECT value FROM json_each(?))`;
 /** The printed front face's types. */
 export const FRONT_TYPE = "substr(c.type_line, 1, instr(c.type_line || ' // ', ' // '))";
