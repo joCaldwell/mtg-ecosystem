@@ -107,6 +107,7 @@ pub(super) enum MoveOrigin {
     /// CR 601.2c: one target group names permanents and graveyard cards.
     BattlefieldOrGraveyard,
     Hand,
+    Library,
     /// CR 400.7j, 608.2c: what an earlier step acted on, wherever that step
     /// left it. Any further move would have made it a new object.
     Result,
@@ -124,6 +125,7 @@ fn move_member_present(txn: &RulesTxn, object: ObjectId, origin: MoveOrigin) -> 
                     o.present_on_battlefield() || matches!(o.zone, Zone::Graveyard { .. })
                 }
                 MoveOrigin::Hand => matches!(o.zone, Zone::Hand { .. }),
+                MoveOrigin::Library => matches!(o.zone, Zone::Library { .. }),
                 MoveOrigin::Exile => o.zone == Zone::Exile,
                 MoveOrigin::Command => matches!(o.zone, Zone::Command { .. }),
                 // CR 111.8: a token that left the battlefield can't move.
@@ -169,14 +171,12 @@ fn move_origin(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<MoveOrigin
     {
         return Ok(MoveOrigin::Hand);
     }
-    if matches!(
-        what,
-        SetExpr::Matching {
-            zone: ZoneExpr::Hand { .. },
-            ..
+    if let SetExpr::Matching { zone, .. } = what {
+        match zone {
+            ZoneExpr::Hand { .. } => return Ok(MoveOrigin::Hand),
+            ZoneExpr::Library { .. } => return Ok(MoveOrigin::Library),
+            _ => {}
         }
-    ) {
-        return Ok(MoveOrigin::Hand);
     }
     if matches!(
         what,

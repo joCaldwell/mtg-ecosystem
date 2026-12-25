@@ -61,6 +61,33 @@ fn descriptions_say_what_a_thing_is_not_and_stands_by() {
             "cast 0; pay 3..=7; pass 4; cast 1; t 0; pay 8; settle",
             "pt 0=3/3; pt 2=4/4",
         ),
+        (
+            "cards in a hand and in a graveyard are exiled at once",
+            &[record!(witness_only "0abe0584-d876-4827-972b-589da53dbe96")],
+            "any; 0H Identity Crisis; 0B Plains*2; 0B Swamp*4; 1H Forest; 1G Grizzly Bears; 1B Grizzly Bears; 0G Forest",
+            "cast 0; t p1; pay 1..=6; settle",
+            "zone 7=E; zone 8=E; zone 9=B; zone 10=G0",
+        ),
+        (
+            "CR 108.3: a spell's owner puts it on the bottom of their library",
+            &[
+                record!(witness_only "565ba85c-bad8-4cbd-a2ff-b4384b886308"),
+                record!("4457ed35-7c10-48c8-9776-456485fdf070"),
+            ],
+            "any; 0H Lightning Bolt; 0B Mountain; 1H Sudden Setback; 1B Island*4; libs Forest*4",
+            "play 0 t=p1 pay=1 prio; pass; cast 2; t s0; pay 3..=6; to_choice; inst 1; settle",
+            "zone 0=L0; life 1=40",
+        ),
+        (
+            "damage by a spell, and none by the permanent that says so",
+            &[
+                record!(witness_only "dbf64afa-ace6-44b9-b47f-750c7e52cc29"),
+                record!("4457ed35-7c10-48c8-9776-456485fdf070"),
+            ],
+            "any; 0B Fire Servant; 0H Lightning Bolt; 0B Mountain; libs Forest*8",
+            "play 1 t=p1 pay=2; settle; chk life 1=34; to BeginCombat; atk 0->1; to PostcombatMain",
+            "life 1=30",
+        ),
     ]);
 }
 

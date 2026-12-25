@@ -334,9 +334,13 @@ impl Walk<'_, '_> {
                 refusal: self.reads(zone, filter).err(),
                 ..origin(At::Graveyard).of(Whose::Everyone)
             },
-            ZoneExpr::Hand { of } => Origin {
+            ZoneExpr::Hand { of } | ZoneExpr::Library { of } => Origin {
                 refusal: self.names(of).err(),
-                ..origin(At::Hand).of(if of.is_you() {
+                ..origin(match zone {
+                    ZoneExpr::Hand { .. } => At::Hand,
+                    _ => At::Hidden,
+                })
+                .of(if of.is_you() {
                     Whose::You
                 } else if *of == PlayerExpr::EachPlayer {
                     Whose::Everyone
@@ -346,7 +350,6 @@ impl Walk<'_, '_> {
                     Whose::Unsaid
                 })
             },
-            ZoneExpr::Library { .. } => origin(At::Hidden),
             ZoneExpr::Command { of } => Origin {
                 refusal: Self::commanders_of(of, filter).err(),
                 ..origin(At::Command)

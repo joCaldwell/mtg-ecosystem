@@ -700,7 +700,12 @@ impl<'a> Binder<'a> {
         };
         // CR 400.3, 404.2, 408.3: whose hand, graveyard or commanders.
         let owners = match zone {
-            Some(ZoneExpr::Hand { of } | ZoneExpr::Graveyard { of } | ZoneExpr::Command { of }) => {
+            Some(
+                ZoneExpr::Hand { of }
+                | ZoneExpr::Library { of }
+                | ZoneExpr::Graveyard { of }
+                | ZoneExpr::Command { of },
+            ) => {
                 match self.owners(txn, of)? {
                     Resolved::Present(owners) => owners,
                     Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
@@ -722,6 +727,7 @@ impl<'a> Binder<'a> {
                 card(row) && owners.contains(&owner)
             }
             (Some(ZoneExpr::Hand { .. }), Zone::Hand { owner })
+            | (Some(ZoneExpr::Library { .. }), Zone::Library { owner })
             | (Some(ZoneExpr::Command { .. }), Zone::Command { owner }) => owners.contains(&owner),
             _ => false,
         };

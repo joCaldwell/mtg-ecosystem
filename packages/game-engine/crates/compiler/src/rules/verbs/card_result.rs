@@ -339,14 +339,7 @@ impl ThisWay<'_> {
         let permanents = matches!(
             step.verb,
             Verb::Destroy { .. } | Verb::Sacrifice { .. } | Verb::Damage { .. }
-        ) || self.filter.cls == Some(ast::ObjectFilterCls::Permanent)
-            && matches!(
-                step.out_of(),
-                Some(SetExpr::Matching {
-                    zone: kir::ZoneExpr::Battlefield,
-                    ..
-                })
-            );
+        ) || self.filter.cls == Some(ast::ObjectFilterCls::Permanent);
         let mut filter = if permanents {
             describe(
                 &self.filter,
