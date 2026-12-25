@@ -49,8 +49,11 @@ impl Walker<'_> {
         ) {
             return Ok(false);
         }
-        if matches!(named, Named::Selection | Named::Produced { .. })
-            && self.replaced_half(at, path).is_some()
+        // CR 614.15: nor does the half that is not performed make anything
+        // ("instead create two tokens that are copies of it").
+        if matches!(named, Named::Produced { .. })
+            && self.other_half(at, path)
+            && !(self.paths.effect(at)).is_some_and(|effect| steps::effect(effect).finds)
         {
             return Ok(false);
         }
@@ -572,6 +575,11 @@ impl Walker<'_> {
                 Ok(target_ref(*slot)),
                 if acted { Tier::Acted } else { Tier::Named },
             ),
+            // CR 608.2c, 614.15: what the replaced half would have chosen or
+            // found is what the words mean, and is not there.
+            Named::Selection | Named::Produced { .. } if self.other_half(at, path) => {
+                referent(Err("ref:evaluated"), Tier::Acted)
+            }
             // A selection an instruction evaluates in a description, or
             // its own instruction is still choosing, has members only that
             // instruction can bind.

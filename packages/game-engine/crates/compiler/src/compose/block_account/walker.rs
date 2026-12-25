@@ -810,7 +810,7 @@ impl<'a> Walker<'a> {
             self.refer(path.to_owned(), bound_var("/effect/scope/spells"));
         } else if printed_ref == Some("affected-object")
             && !discourse::within("/effect/what", path)
-            && let Some(changed) = self.changed_one("/effect/what")
+            && let Some(changed) = self.each_acted_on("/effect")
         {
             self.refer(path.to_owned(), changed);
         } else if let Some(printed) = printed_ref {

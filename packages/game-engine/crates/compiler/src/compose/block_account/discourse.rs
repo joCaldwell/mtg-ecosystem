@@ -318,19 +318,12 @@ impl Walker<'_> {
         if local.is_some() && candidates.is_empty() {
             return Err(no("ref:unrepresented"));
         }
-        // What may restate the replaced half's object names only the
-        // "instead" half's own mention, never an earlier object in its place.
-        let restated = self.restated(anaphor, trigger);
         if local.is_none()
-            && restated.is_none()
             && let Some((entry, at)) = self.stack_subject(anaphor, candidates.is_empty())
         {
             self.live(path, &entry)?;
             super::super::meanings::note(|| self.meaning(anaphor, &entry, Some(at), vec![]));
             return Ok((entry, Some(at.to_owned())));
-        }
-        if restated.is_some() && candidates.is_empty() {
-            return Err(no("ref:evaluated"));
         }
         let together = || match anaphor.one || local.is_some() {
             true => None,
@@ -345,9 +338,6 @@ impl Walker<'_> {
         }
         let places: Vec<String> = candidates.iter().map(|c| c.at.clone()).collect();
         let pick = self.salient(anaphor, candidates, &agreement)?;
-        if restated.is_some_and(|base| !within(&format!("{base}/instead"), &pick.at)) {
-            return Err(no("ref:evaluated"));
-        }
         let mut entry = pick.named.map_err(no)?;
         if !anaphor.one
             && local.is_none()
@@ -513,8 +503,8 @@ impl Walker<'_> {
     /// for two basic land cards, put them ..."; "If that token is a
     /// Squirrel, instead create two tokens that are copies of it"). What
     /// another replacement replaces is an event that "it" does name.
-    fn replaced_half<'p>(&self, at: &'p str, path: &str) -> Option<&'p str> {
-        self.originals(at).find(|base| {
+    fn other_half(&self, at: &str, path: &str) -> bool {
+        self.originals(at).any(|base| {
             path.strip_prefix(base)
                 .is_some_and(|half| within("/condition", half) || within("/instead", half))
         })
@@ -530,42 +520,6 @@ impl Walker<'_> {
                     Some(ast::Effect::SelfReplacement(_))
                 ))
             .then_some(base)
-        })
-    }
-
-    /// The self-replacement whose hidden original chose or found an object
-    /// the anaphor may restate ("Put a +1/+1 counter on a creature you
-    /// control. If ..., put two +1/+1 counters on it instead"; "Look at the
-    /// top card of your library. If ..., put that card into your hand
-    /// instead"): one it agrees with in noun and number. Outside its own
-    /// instruction an "each" set is a group, so "it deals 4 damage ...
-    /// instead" does not restate one. A token the original would create is
-    /// not there to restate: "instead create two tokens that are copies of
-    /// it" names an earlier object.
-    fn restated(&self, anaphor: &Anaphor<'_>, trigger: Option<&ast::Trigger>) -> Option<&str> {
-        let chosen = self.mentions.iter().find_map(|(named, at)| {
-            let base = self.replaced_half(at, anaphor.path)?;
-            let one = match self.paths.object(at) {
-                Some(ast::ObjectRef::Each(_)) => Some(false),
-                object => object.and_then(printed_number),
-            };
-            (matches!(named, Named::Selection)
-                && one.is_none_or(|one| one == anaphor.one)
-                && !recipient_as_source(anaphor, at)
-                && self.agrees(anaphor, named, at, trigger))
-            .then_some(base)
-        });
-        chosen.or_else(|| {
-            let cards = Named::Produced {
-                moved: vec![],
-                onto_battlefield: false,
-            };
-            self.paths.nodes().find_map(|(at, node)| {
-                matches!(node, ast::AbilityNode::Effect(effect) if steps::effect(effect).finds)
-                    .then(|| self.replaced_half(at, anaphor.path))
-                    .flatten()
-                    .filter(|_| self.agrees(anaphor, &cards, at, trigger))
-            })
         })
     }
 
@@ -647,20 +601,6 @@ impl Walker<'_> {
         }
     }
 
-    /// CR 611.3a, 613.4c: the one a static's change is read for: each of a
-    /// described set, or the permanent it names.
-    pub(super) fn changed_one(&self, at: &str) -> Option<ResolvedRef> {
-        match self.paths.object(at)? {
-            ast::ObjectRef::Each(_) | ast::ObjectRef::All(_) => Some(bound_var(at)),
-            _ => self.out.iter().find_map(|entry| match entry {
-                RefEntry::Ref(row) if row.path == at && row.scope.is_none() => {
-                    Some(row.r#ref.as_ref().clone())
-                }
-                _ => None,
-            }),
-        }
-    }
-
     /// CR 608.2f, h: a description describes one thing. Whatever else its own
     /// instruction or static effect says of it is said of each of those it
     /// describes ("those creatures each get +X/+0, where X is its toughness",
@@ -680,6 +620,17 @@ impl Walker<'_> {
         at.match_indices('/').any(|(end, _)| {
             (self.tree.nodes(&at[..end])).any(|node| matches!(node, ast::AbilityNode::Amount(_)))
         })
+    }
+
+    /// CR 608.2h, 611.3a: the one a word inside the instruction or static
+    /// change at `step` means by what it acts on: each of those described, or
+    /// the one it names.
+    pub(super) fn each_acted_on(&self, step: &str) -> Option<ResolvedRef> {
+        let what = format!("{step}/what");
+        match self.paths.object(&what)? {
+            ast::ObjectRef::Each(_) | ast::ObjectRef::All(_) => Some(bound_var(&what)),
+            _ => self.acted_on(step),
+        }
     }
 
     /// The referent the instruction at `step` acted on, as resolved.

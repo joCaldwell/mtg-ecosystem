@@ -174,6 +174,14 @@ impl Walker<'_> {
         if self.acts_in_play(anaphor) && candidates.iter().any(|c| !gone(c)) {
             candidates.retain(|c| !gone(c));
         }
+        // CR 614.15: the half that is performed comes before what the other
+        // would have found ("instead search for three ..., put them ...").
+        if let Some((half, _)) = anaphor.path.rsplit_once("/instead/")
+            && let half = format!("{half}/instead")
+            && candidates.iter().any(|c| within(&half, &c.at))
+        {
+            candidates.retain(|c| !self.other_half(&c.at, anaphor.path));
+        }
         // CR 701.3a: what is attached is not what it is attached to.
         if let Some(step) = anaphor.path.strip_suffix("/to")
             && matches!(self.paths.effect(step), Some(ast::Effect::Attach(_)))

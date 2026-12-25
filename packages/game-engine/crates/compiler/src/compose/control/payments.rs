@@ -274,10 +274,25 @@ impl crate::operands::Place for Asked<'_> {
         .player(who)
     }
     fn count(&mut self, of: &ast::ObjectFilter) -> Result<kir::Amount, Failure> {
-        crate::operands::Printed {
+        let mut plain = of.clone();
+        let shared = crate::operands::shared_value(of, &mut plain, |with| {
+            let object = self.object(crate::operands::compared_object(with)?)?;
+            Ok(SetExpr::One { object })
+        })?;
+        let mut count = crate::operands::Printed {
             context: self.site.context,
             vars: self.site.vars,
         }
-        .count(of)
+        .count(&crate::references::copied(of, plain))?;
+        if let Some(shared) = shared {
+            let kir::Amount::Count {
+                set: SetExpr::Matching { filter, .. },
+            } = &mut count
+            else {
+                return Err(unsupported("compose.control", "payment:count"));
+            };
+            filter.0.push(shared);
+        }
+        Ok(count)
     }
 }
