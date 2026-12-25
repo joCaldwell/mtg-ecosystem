@@ -14,7 +14,7 @@ import { gameApplication } from "../server/index.ts";
 import { runBridge, type BridgeOptions } from "../server/self-hosted-bridge.ts";
 import { parseHello, RELAY_LIMITS, validRemoteSeat, type ServerRelease } from "../server/relay-protocol.ts";
 import { installRelease, payloadDigest, prepareInstall, readArchive, verifyInstall, verifyPackage } from "../server/self-hosted-update.ts";
-import type { GameIdentity, StoredGame, GameServersView, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
+import type { GameIdentity, SeatCall, StoredGame, GameServersView, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
 
 const identity: GameIdentity = { catalog_sha256: "b".repeat(64), profile: "fixture", engine_build_id: "fixture-engine", server_build_id: "fixture-server" };
 const HUMAN = "http://127.0.0.1:8791";
@@ -38,17 +38,17 @@ async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>
   };
   const { key, server } = pair();
   const calls: string[] = [], stops: string[] = [];
-  let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], human_waiting_since: null, human_clock_expired: false, rule_fault: false, limit_stop: null, outcome: null, catalog_sha256: "c".repeat(64) };
+  let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], people: [{ seat: 0, waiting_since: null, clock_expired: false }], rule_fault: false, limit_stop: null, outcome: null, catalog_sha256: "c".repeat(64) };
   const local: NativeGameAdapter = {
     identity, lifecycle_qualified: true,
     async admit(d) { calls.push("admit"); return { state: "supported", identity, decks: d.map(deck => deck.cards) }; },
     async checkBoard() { return { state: "checked", identity, refusals: [] }; },
     async board(game) { calls.push(`export:${game.id}`); return { before: "pause", started: { turn: 3 }, answer: { state: "ready", export: { board: { turn: 9 }, dropped: [] } } } as never; },
     async lastAnswer(game) { calls.push(`answer:${game.id}`); return 41; },
-    async ensure(game, _signal, board) { calls.push(`ensure:${game.id}`); if (board) calls.push(`board:${JSON.stringify([board, game.opponents])}`); },
+    async ensure(game, _signal, board) { calls.push(`ensure:${game.id}`); if (board) calls.push(`board:${JSON.stringify([board, game.modes.slice(1)])}`); },
     async status() { return status; },
     async stop(_game, reason) { stops.push(reason); },
-    async proxy(_game, request) { return { status: 200, body: JSON.stringify({ echoed: request.path, auth: request.authorization }) }; },
+    async proxy({ request }) { return { status: 200, body: JSON.stringify({ echoed: request.path, auth: request.authorization }) }; },
     async humanBootstrap() { return "not-a-seat"; },
     validateHumanBootstrap: () => true,
   };
@@ -109,8 +109,8 @@ test("a board is checked and started on the owner's server over the relay", asyn
     f.local.board = async () => ({ started: {}, answer: { state: "not_now", reason: "deciding" } }) as never;
     assert.deepEqual([(await read("board")).board, await read("board/ready")], [{ state: "not_now", reason: "deciding" }, { not_now: "deciding" }]);
     f.setStatus({ rule_fault: true }); await until(() => f.record(game.id).state === "paused", "rules error");
-    f.local.board = async stopped => ({ before: "error", started: {}, answer: { state: "ready", export: stopped.pause } }) as never;
-    assert.partialDeepStrictEqual((await read("board")).board, { before: "error", export: "rule_fault" }, "a game a rules error stopped still answers");
+    f.local.board = async (_game, fault) => ({ before: "error", started: {}, answer: { state: "ready", export: fault } }) as never;
+    assert.partialDeepStrictEqual((await read("board")).board, { before: "error", export: true }, "a game a rules error stopped still answers");
     await f.api(`/api/games/${game.id}/end`, { method: "POST", body: "{}" });
     assert.deepEqual(await read("board/ready"), { not_now: "game_over" });
   } finally { await f.close(); }
@@ -169,7 +169,7 @@ test("replies to the site's own requests never spend the relay's frame budget", 
     // Thirty reads in flight answer far faster than five frames a second,
     // and so do the late answers to thirty reads the browser gave up on.
     const echo = f.local.proxy!;
-    f.local.proxy = async (g, request, signal) => { if (request.path.includes("/events")) await new Promise(r => setTimeout(r, 60)); return echo(g, request, signal); };
+    f.local.proxy = async (call, signal) => { if (call.request.path.includes("/events")) await new Promise(r => setTimeout(r, 60)); return echo(call, signal); };
     const read = (path = "resume", signal?: AbortSignal) => f.api(`/api/games/${game.id}/native/v1/matches/${game.id}/${path}`, { headers: { Authorization: `Bearer ${"e".repeat(64)}` }, signal }).then(r => r.status, () => 0);
     await Promise.all(Array.from({ length: 30 }, () => read("events?after=1", AbortSignal.timeout(20))));
     await new Promise(r => setTimeout(r, 120));
@@ -203,7 +203,7 @@ test("the relay checks upgrades and hello, then disconnects a banned owner", asy
     assert.ok(parseHello(hello)); assert.ok(parseHello({ ...hello, payload_sha256: null }));
     for (const bad of [{ human_origin: "http://example.com:1" }, { human_origin: "http://localhost:8791" }, { version: 2 }, { identity: { ...identity, catalog_sha256: "x" } }, { lifecycle_qualified: "yes" }, { payload_sha256: "E".repeat(64) }, { payload_sha256: undefined }])
       assert.equal(parseHello({ ...hello, ...bad }), null);
-    const game = { id: "a".repeat(32), identity } as StoredGame;
+    const game = { id: "a".repeat(32), identity, seat: 0 };
     assert.equal(validRemoteSeat("{}", game, HUMAN), false);
   } finally { await f.close(); }
 });
@@ -217,25 +217,25 @@ test("think time runs on the site's clock, whatever the server's clock says", as
     const id = launched.game.id as string;
     await until(() => f.record(id).state === "active", "active");
     // A server clock an hour ahead is neither invalid status nor a long wait.
+    const waiting = (waiting_since: number | null) => f.setStatus({ people: [{ seat: 0, waiting_since, clock_expired: false }] });
     const ahead = Date.now() + 3_600_000, before = Date.now();
-    f.setStatus({ human_waiting_since: ahead });
-    await until(() => f.record(id).host_waiting_since === ahead, "first wait");
+    waiting(ahead);
+    await until(() => f.record(id).waits[0]?.host_since === ahead, "first wait");
     let game = f.record(id);
     assert.equal(game.state, "active");
-    assert.ok(game.human_waiting_since! >= before && game.human_waiting_since! <= Date.now());
+    assert.ok(game.waits[0]!.since >= before && game.waits[0]!.since <= Date.now());
     // The same wait keeps its site time on later sweeps.
-    const seen = game.human_waiting_since;
+    const seen = game.waits[0]!.since;
     await new Promise(r => setTimeout(r, 50));
-    assert.equal(f.record(id).human_waiting_since, seen);
+    assert.equal(f.record(id).waits[0]?.since, seen);
     // A clock far behind does not time the human out early.
-    f.setStatus({ human_waiting_since: 5 });
-    await until(() => f.record(id).host_waiting_since === 5, "second wait");
+    waiting(5);
+    await until(() => f.record(id).waits[0]?.host_since === 5, "second wait");
     await new Promise(r => setTimeout(r, 50));
     game = f.record(id);
-    assert.equal(game.state, "active"); assert.ok(game.human_waiting_since! > seen!);
-    f.setStatus({ human_waiting_since: null });
-    await until(() => f.record(id).human_waiting_since === null, "no wait");
-    assert.equal(f.record(id).host_waiting_since, null);
+    assert.equal(game.state, "active"); assert.ok(game.waits[0]!.since > seen);
+    waiting(null);
+    await until(() => f.record(id).waits.length === 0, "no wait");
   } finally { await f.close(); }
 });
 
@@ -417,14 +417,14 @@ test("the supervisor verifies the offered archive and restarts in place with the
 test("site caches admission by exact deck content and server identity, expires on hello, and bundles opening", async () => {
   const f = await fixture();
   try {
-    const validSeat = (game: StoredGame) => JSON.stringify({
+    const validSeat = (game: SeatCall) => JSON.stringify({
       bootstrap_version: 1, protocol_version: 2, server_origin: HUMAN, match_id: game.id, viewer: 0,
       capability: "a".repeat(64), engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id,
     });
     const adapter: NativeGameAdapter = {
       ...f.local,
       async humanBootstrap(game) { return validSeat(game); },
-      async proxy(_game, req) {
+      async proxy({ request: req }) {
         if (req.path === "/client-config.json") return { status: 200, body: JSON.stringify({ client_config_version: 1, server_origin: HUMAN }) };
         if (req.path.endsWith("/resume")) return { status: 200, body: '{"stub":"resume"}' };
         return { status: 404, body: "{}" };
@@ -453,14 +453,14 @@ test("site caches admission by exact deck content and server identity, expires o
 test("speculative relay ensure claims in one round trip, evicts on host TTL, and pauses cleanly if claim fails", async () => {
   const f = await fixture();
   try {
-    const validSeat = (game: StoredGame) => JSON.stringify({
+    const validSeat = (game: SeatCall) => JSON.stringify({
       bootstrap_version: 1, protocol_version: 2, server_origin: HUMAN, match_id: game.id, viewer: 0,
       capability: "a".repeat(64), engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id,
     });
     const adapter: NativeGameAdapter = {
       ...f.local,
       async humanBootstrap(game) { return validSeat(game); },
-      async proxy(_game, req) {
+      async proxy({ request: req }) {
         if (req.path === "/client-config.json") return { status: 200, body: JSON.stringify({ client_config_version: 1, server_origin: HUMAN }) };
         if (req.path.endsWith("/resume")) return { status: 200, body: '{"stub":"spec-resume"}' };
         return { status: 404, body: "{}" };

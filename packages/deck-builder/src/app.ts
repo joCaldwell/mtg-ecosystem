@@ -176,7 +176,7 @@ const GAME_NATIVE = /^\/api\/games\/[a-f0-9]{32}\/native\//;
 /** What a suspended account may still write (§19.6): leave, cut off its
  * agents and servers, block people, leave a playgroup, mark mentions and
  * comments read, delete comments, report focus, make a deck private and turn its comments off. */
-const SUSPENDED_WRITES = /^(?:DELETE \/api\/(?:account|account\/oauth|settings\/tokens\/\d+|servers\/[a-f0-9]{32}|blocks\/[a-z0-9_-]+)|POST \/api\/(?:blocks|playgroups\/\d+\/leave|playgroups\/mentions\/seen|comments\/seen)|DELETE \/api\/comments\/\d+|(?:PUT|POST) \/api\/focus)$/;
+const SUSPENDED_WRITES = /^(?:DELETE \/api\/(?:account|account\/oauth|settings\/tokens\/\d+|servers\/[a-f0-9]{32}|blocks\/[a-z0-9_-]+)|POST \/api\/(?:blocks|playgroups\/\d+\/leave|(?:lobbies|games)\/[a-f0-9]{32}\/leave|playgroups\/mentions\/seen|comments\/seen)|DELETE \/api\/comments\/\d+|(?:PUT|POST) \/api\/focus)$/;
 function stillWritable(method: string, path: string, body: Record<string, unknown>): boolean {
   if (SUSPENDED_WRITES.test(`${method} ${path}`)) return true;
   if (method === "PATCH" && /^\/api\/public\/decks\/[0-9A-Za-z]+\/comments$/.test(path)) return body.off === true;
