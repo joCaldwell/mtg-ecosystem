@@ -89,11 +89,10 @@ impl card_result::Steps for &Siblings<'_> {
     }
 }
 
-/// What a test of a card says of it, "has the chosen name" included.
+/// What a test of a shown card says of it: "a land card", "snow", "a land".
 fn card_filter(filter: &ast::ObjectFilter) -> Option<ast::ObjectFilter> {
     let card = Some(ast::ObjectFilterCls::Card);
-    let named = filter.cls.is_none() && filter.chosen_name.is_some();
-    (named || filter.cls == card).then(|| ast::ObjectFilter {
+    (filter.cls.is_none() || filter.cls == card).then(|| ast::ObjectFilter {
         cls: card,
         ..filter.clone()
     })
@@ -675,6 +674,13 @@ impl Site<'_> {
     ) -> Result<Option<kir::Amount>, Failure> {
         use crate::resolution::vocabulary::Past as Left;
         let refused = || unsupported("compose.control", "condition:measured");
+        // CR 202.3, 701.20a: of the card an earlier step showed.
+        if let (ast::Amount::Attribute(attribute), Some(siblings)) = (amount, siblings)
+            && let Some(set) = crate::rules::shown_card(siblings.nodes.iter(), &attribute.of)?
+        {
+            let (_, stat) = crate::operands::measured_attribute(amount).ok_or_else(refused)?;
+            return Ok(Some(kir::Amount::Total { set, stat }));
+        }
         let (ast::Amount::Variant(quantity), Some(siblings)) = (amount, siblings) else {
             return Ok(None);
         };

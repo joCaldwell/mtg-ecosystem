@@ -236,13 +236,15 @@ pub(super) fn every(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option
     let filter = picked_filter(cx, &filter)?;
     let set = match other {
         true => {
-            let picks = match references::other(printed) {
-                Some(one) => match references::shown_past(&one) {
-                    Some(one) if one.from == Some(pool.var) => vec![one],
-                    _ => return Err(reject("remainder_choice")),
-                },
-                None => references::picked_from(pool.var),
-            };
+            // CR 608.2c: other than the one the text named: a source is
+            // never among them.
+            let one = references::other(printed)
+                .and_then(|one| references::shown_past(&one))
+                .filter(|one| one.from == Some(pool.var));
+            let picks = one.map_or_else(|| references::picked_from(pool.var), |one| vec![one]);
+            if picks.is_empty() {
+                return Err(reject("remainder_choice"));
+            }
             but(&pool, filter.clone(), &picks)?
         }
         false => left(&pool, filter.clone())?,
@@ -644,12 +646,17 @@ fn rest(what: &ast::ObjectRef) -> Result<Option<(SetExpr, Shown)>, Failure> {
 /// CR 701.24a, 701.24d: "shuffle the rest into your library". The rest never
 /// left the top of your library, so shuffling it is the whole step, even with
 /// no cards shown. `None` when `what` is not the rest of such picks. A pick
-/// put at an end of the library would lose its place.
+/// put at an end of the library would lose its place. Whose library it is.
 pub(super) fn shuffle_rest(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
-) -> Result<Option<Instruction>, Failure> {
-    let Some((_, pool)) = rest(what)? else {
+) -> Result<Option<PlayerExpr>, Failure> {
+    let every = every(cx, what)?.filter(|every| every.filter.is_empty());
+    let named = match every {
+        Some(every) => Some(every.pool),
+        None => rest(what)?.map(|(_, pool)| pool),
+    };
+    let Some(pool) = named else {
         return Ok(None);
     };
     let placed = |verb: &Verb| {
@@ -661,10 +668,7 @@ pub(super) fn shuffle_rest(
     {
         return Err(reject("remainder_shuffle"));
     }
-    Ok(Some(cx.act(Verb::Shuffle {
-        player: pool.owner,
-        except: None,
-    })))
+    Ok(Some(pool.owner))
 }
 
 /// CR 400.7j, 608.2c-d, 701.17c: "put a [filter] card from among them into

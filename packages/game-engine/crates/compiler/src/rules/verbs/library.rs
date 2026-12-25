@@ -228,10 +228,19 @@ pub(super) fn shuffle_into(
     let reject = || step("shuffle-into-library", "object_or_owner");
     let into = |owner| zone_is(library, ast::Zone::Library, Some(&owner), None);
     if let [one] = what {
+        let whose = |cx: &mut StepCx<'_>, owner: &PlayerExpr| {
+            Ok::<_, Failure>(match owner.is_you() {
+                true => matches!(who, ast::PlayerRef::You(_)) && into(Owner::Your),
+                false => into(Owner::Their) && referent::player(cx, who)?.as_ref() == Some(owner),
+            })
+        };
+        if let Some(player) = selection::shuffle_rest(cx, one)? {
+            return match whose(cx, &player)? {
+                true => Ok(cx.act(Verb::shuffle(player))),
+                false => Err(reject()),
+            };
+        }
         if matches!(who, ast::PlayerRef::You(_)) && into(Owner::Your) {
-            if let Some(shuffled) = selection::shuffle_rest(cx, one)? {
-                return Ok(shuffled);
-            }
             if let Some(cards) = chosen_cards(one, &Owner::Your)? {
                 let you = PlayerExpr::you(cx.context);
                 let to = Destination::shuffled_into(you.clone());
@@ -241,12 +250,7 @@ pub(super) fn shuffle_into(
         // CR 608.2c, 701.20a: a card you were shown, shuffled by its owner.
         if let Some(shown) = referent::inspection(one) {
             let (what, owner) = (shown.set(), shown.owner);
-            let named = if owner.is_you() {
-                matches!(who, ast::PlayerRef::You(_)) && into(Owner::Your)
-            } else {
-                into(Owner::Their) && referent::player(cx, who)?.as_ref() == Some(&owner)
-            };
-            if !named {
+            if !whose(cx, &owner)? {
                 return Err(reject());
             }
             let to = Destination::shuffled_into(owner);

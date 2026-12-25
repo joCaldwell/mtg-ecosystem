@@ -85,6 +85,7 @@ mod tokens;
 mod transform;
 mod vote;
 
+pub(crate) use amounts::shown_card;
 use amounts::{SentenceX, board_for_each, contains_x, pilot_each_filter};
 pub(crate) use choices::{acted_operand, tied_operand};
 use choices::{instruction_choice, try_lower_resolution_choice};

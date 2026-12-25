@@ -237,7 +237,9 @@ impl crate::operands::Place for Step<'_, '_> {
             }
             // CR 202.3, 208.3: of the card an earlier step showed.
             ast::Amount::Attribute(attribute) => {
-                let Some(shown) = shown_card(cx, &attribute.of)? else {
+                let nodes =
+                    (cx.program.instructions.iter()).map(|Instruction::Kernel { node, .. }| node);
+                let Some(shown) = shown_card(nodes, &attribute.of)? else {
                     return Ok(None);
                 };
                 let (_, stat) = crate::operands::measured_attribute(amount)
@@ -262,12 +264,16 @@ impl crate::operands::Place for Step<'_, '_> {
 /// CR 608.2h, 701.20a: the one card an earlier step showed where it still
 /// is ("reveal the top card of your library. You gain life equal to that
 /// card's toughness"), as the set that is empty when there was none. An
-/// instruction between them that can move a card is refused.
-fn shown_card(cx: &StepCx<'_>, of: &ast::ObjectRef) -> Result<Option<SetExpr>, Failure> {
+/// instruction between them, the last of `steps`, that can move a card is
+/// refused.
+pub(crate) fn shown_card<'n>(
+    steps: impl DoubleEndedIterator<Item = &'n kir::Node>,
+    of: &ast::ObjectRef,
+) -> Result<Option<SetExpr>, Failure> {
     let Some(references::Shown { var: shown, .. }) = references::shown(of) else {
         return Ok(None);
     };
-    let shows = |Instruction::Kernel { node, .. }: &Instruction| {
+    let shows = |node: &&kir::Node| {
         matches!(node.unnamed(),
             kir::Node::Inspect { var, .. } | kir::Node::Choose { var, .. } if *var == shown)
     };
@@ -281,10 +287,8 @@ fn shown_card(cx: &StepCx<'_>, of: &ast::ObjectRef) -> Result<Option<SetExpr>, F
                 | kir::Verb::PutCounters { .. }
         )
     };
-    let since = (cx.program.instructions.iter().rposition(shows)).map_or(0, |at| at + 1);
-    let moves = cx.program.instructions[since..]
-        .iter()
-        .any(|Instruction::Kernel { node, .. }| node.any_verb(&mut |verb| !stays(verb)));
+    let moves = (steps.rev().take_while(|node| !shows(node)))
+        .any(|node| node.any_verb(&mut |verb| !stays(verb)));
     match moves {
         true => Err(operand("amount", "shown_card:moved")),
         false => Ok(Some(SetExpr::shown(shown, kir::Pred::default()))),
