@@ -218,6 +218,16 @@ fn attach_on_resolution_skullclamp_and_protection() {
             "attach 1=-; attach 2=3; attach 4=3",
         ),
         (
+            "nothing is asked any more once the creature to attach Equipment to has left",
+            &[
+                record!(witness_only "c5b85aa7-6a76-4fe2-a63e-4f376b6c9af7"),
+                SKULLCLAMP,
+            ],
+            "any; 0H Battlefield Improvisation; 0B Skullclamp; 0B Plains*2; 1B Grizzly Bears; libs Forest*4",
+            "to_main 1; atk 4->0; pass 3; play 0 t=4 pay=2,3 prio; choice; chk offer_objs=1; concede 1; req; chk reason=2:Priority; recover",
+            "attach 1=-",
+        ),
+        (
             "a found Equipment is attached before the shuffle",
             &[
                 record!(witness_only "b3d99ea0-d61f-4394-8913-b4057c38ff3e"),
