@@ -11,7 +11,7 @@ import { databaseGate } from "./auth-database.ts";
 import { withTransaction } from "./db.ts";
 import { ServiceError } from "./errors.ts";
 import { lobbyPort } from "./lobbies.ts";
-import type { DeckCheck, DeckChoice, LobbyProblem, PublicDeck, Replacement } from "./together.ts";
+import type { DeckCheck, DeckChoice, LobbyDeck, LobbyProblem, PublicDeck, Replacement } from "./together.ts";
 import { listServers, recordServerConnection, recordServerDisconnection, requireOwnedServer, serverExists, type GameServerPrincipal, type GameServerRecord } from "./servers.ts";
 export { ServiceError } from "./errors.ts";
 export type { GameServerPrincipal, GameServerRecord } from "./servers.ts";
@@ -24,6 +24,8 @@ export interface DeckCapture {
   deck_looks?: Record<string, (string | null)[]>;
   deck_id: number;
   revision: number;
+  /** For its owner alone. */
+  name: string;
   format: string;
   cards: ReadonlyArray<{ oracle_id: string; role: "card" | "commander" | "companion"; quantity: number }>;
 }
@@ -46,9 +48,6 @@ export interface FrozenLobby {
   server_id: string;
   seats: ReadonlyArray<FrozenPerson | FrozenBot>;
 }
-/** A person's deck, read for that person and never by the host's right.
- * `shown` and `works` are for everyone in the lobby; `name` and `check` for its owner alone. */
-export interface LobbyDeck { shown: PublicDeck; works?: boolean; name: string; check: DeckCheck }
 /** The lobby's side of a start (docs/deck-builder-contract.md §18.9). Every call
  * is synchronous and runs inside the coordinator's own `transaction`. The
  * coordinator checks what only it knows: the server is online, and nobody has
@@ -114,15 +113,15 @@ export function applicationPorts(db: Database) {
         }
         return card;
       });
-      return { deck_id: deckId, revision, format: deck.format, cards, ...(Object.keys(looks).length && { deck_looks: looks }) };
+      return { deck_id: deckId, revision, name: deck.name, format: deck.format, cards, ...(Object.keys(looks).length && { deck_looks: looks }) };
     },
     cardLook,
-    /** Every list card (no maybes) of the actor's own decks, and its status in
-     * its deck's format. Callers hold `sql`. */
-    ownedDeckCards(actor: Actor): Array<{ deck_id: number; format: string; oracle_id: string; role: DeckCapture["cards"][number]["role"]; quantity: number } & CheckedCard> {
+    /** Every list card (no maybes) of the actor's own decks, or of one of them, and
+     * its status in its deck's format. Callers hold `sql`. */
+    ownedDeckCards(actor: Actor, deckId: number | null = null): Array<{ deck_id: number; format: string; oracle_id: string; role: DeckCapture["cards"][number]["role"]; quantity: number } & CheckedCard> {
       authorizeHuman(actor);
       const rows = db.prepare(`SELECT dc.deck_id, d.format, dc.oracle_id, dc.role, dc.quantity, c.name, c.type_line, c.oracle_text, c.color_identity, c.legalities FROM deck_cards dc
-        JOIN decks d ON d.id = dc.deck_id JOIN cards c ON c.oracle_id = dc.oracle_id WHERE d.user_id = ? AND dc.maybe = 0`).all(actor.user_id) as never as Array<{ format: string; legalities: string }>;
+        JOIN decks d ON d.id = dc.deck_id JOIN cards c ON c.oracle_id = dc.oracle_id WHERE d.user_id = ? AND dc.maybe = 0 AND d.id = coalesce(?, d.id)`).all(actor.user_id, deckId) as never as Array<{ format: string; legalities: string }>;
       return rows.map(({ legalities, ...row }) => ({ ...row, legality: legalityIn(formatOf(row.format), legalities) })) as never;
     },
     /** The status in the format of each of these cards the card data has. Callers hold `sql`. */
@@ -190,7 +189,7 @@ export interface ApplicationExtension {
     /** Undefined for a precon nobody can play. */
     precon(id: number): PublicDeck | undefined;
     /** What `user_id` chose for a lobby on that server. Undefined when it is not a
-     * Commander deck of theirs or a precon. Absent until the game side has it. */
+     * Commander deck of theirs or a precon. Callers hold `sql`. */
     deck?(user_id: number, server_id: string, choice: DeckChoice): LobbyDeck | undefined;
     /** A game as this account's browser is told of it. */
     game(actor: Actor, id: string): unknown;

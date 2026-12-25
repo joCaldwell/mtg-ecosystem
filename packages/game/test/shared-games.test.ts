@@ -23,7 +23,7 @@ function fixture() {
     seats: [{ seat: 0, user_id: OWNER.user_id, handle: "josh", deck: { precon: 98 } }, { seat: 1, user_id: guest.user_id, handle: "maya", deck: { precon: 98 } }] });
   const ensured: HostGame[] = [], stops: string[] = [];
   let clock = 1_000_000, online = true, wait: ((signal: AbortSignal) => Promise<void>) | undefined;
-  let status: NativeGameStatus = { identity, consumers: [], people: [0, 1].map(seat => ({ seat, waiting_since: null, clock_expired: false })), rule_fault: false, limit_stop: null, outcome: null, catalog_sha256: "c".repeat(64) };
+  let status: NativeGameStatus = { identity, consumers: [], people: [0, 1].map(seat => ({ seat, waiting_since: null, clock_expired: false, out: false })), rule_fault: false, limit_stop: null, outcome: null, catalog_sha256: "c".repeat(64) };
   const adapter: NativeGameAdapter = {
     identity, lifecycle_qualified: true,
     async admit(_format, decks) { return { state: "supported", identity, decks: decks.map(d => d.cards) }; },
@@ -202,7 +202,7 @@ test("either person's clock ends the game with their seat, and a guest leaves on
     try {
       const { id } = await f.playing(), games = f.coordinator;
       await assert.rejects(games.leaveGame(f.guest, id), { status: 409 });
-      f.set({ people: [0, 1].map(seat => ({ seat, waiting_since: null, clock_expired: seat === late })) });
+      f.set({ people: [0, 1].map(seat => ({ seat, waiting_since: null, clock_expired: seat === late, out: false })) });
       await games.tick();
       const { state, pause, pause_seat } = await games.get(f.guest, id);
       assert.deepEqual([state, pause, pause_seat], ["interrupted", "human_timeout", late]);

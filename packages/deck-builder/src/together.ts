@@ -37,6 +37,9 @@ export type DeckCheck =
   | { state: "lands"; replacements: Replacement[]; key: string }
   /** Not playable, whatever they agree to. `cards`: the ones at fault, where cards are. */
   | { state: "blocked"; reason: "commanders" | "copies" | "companion" | "size" | "legality" | "cards" | "refused"; cards: { oracle_id: string; name: string }[] };
+/** A person's deck, read for that person and never by the host's right.
+ * `shown` and `works` are for everyone in the lobby; `name` and `check` for its owner alone. */
+export interface LobbyDeck { shown: PublicDeck; works?: boolean; name: string; check: DeckCheck }
 /** The reader's own choice. No other reader's answer holds any of it. */
 export interface OwnSelection {
   deck: { precon: number; name: string } | { deck_id: number; revision: number; name: string };
