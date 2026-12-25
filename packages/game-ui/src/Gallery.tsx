@@ -7,6 +7,7 @@ import { PlayManaText } from './PlayMana.tsx';
 import { PlayContext, usePlay } from './play-context.ts';
 import { useDrop } from './play-drag.tsx';
 import { writing } from './play-dismiss.ts';
+import { seenFaceDown } from './play-badges.ts';
 import type { PlayCard } from './play-model.ts';
 import { TableAction, TableDecisionBar } from './TableActions.tsx';
 import { fitGallerySize, galleryCols, GALLERY_SIZES, type GalleryDisplay } from './gallery-display.ts';
@@ -14,8 +15,10 @@ import styles from './Gallery.module.css';
 
 // Printed card types, in the type sort's order (CR 300.1).
 const TYPES = ['Artifact', 'Battle', 'Creature', 'Enchantment', 'Instant', 'Kindred', 'Land', 'Planeswalker', 'Sorcery'] as const;
+/** The face the viewer sees: a card exiled face down that they may look at shows it here too. */
+const faceOf = (card: PlayCard) => seenFaceDown(card) ?? card.face;
 const typesOf = (card: PlayCard) => {
-  const line = (card.face.typeLine ?? '').split('—')[0]!;
+  const line = (faceOf(card).typeLine ?? '').split('—')[0]!;
   return TYPES.filter((type) => line.includes(type));
 };
 type Sort = 'order' | 'name' | 'type';
@@ -46,7 +49,7 @@ const FINDER_FIT = 18;
  * `ordered`, a drag reorders the zone. It holds no rules: what is legal,
  * how many and where come from the host. Hidden, it keeps its search,
  * filters and scroll. */
-export function Gallery({ title, detail, cards, zone, eligible, groups, ordered = false, search = false, finder, display, onDisplay, onView }: {
+export function Gallery({ title, detail, cards, zone, eligible, groups, ordered = false, search = false, narrow, finder, display, onDisplay, onView }: {
   readonly title: string;
   /** The host's line under the title, verbatim, such as where found cards go; nothing when absent. */
   readonly detail?: string | null | undefined;
@@ -63,6 +66,8 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
   readonly ordered?: boolean | undefined;
   /** A library search: it opens with the cursor in its search box, on the eligible cards when there are any. */
   readonly search?: boolean | undefined;
+  /** It opens on the eligible cards when there are any, as a search does. */
+  readonly narrow?: boolean | undefined;
   /** The host finds the cards; always a grid, and it leaves the filters out. */
   readonly finder?: GalleryFinder | undefined;
   readonly display: GalleryDisplay;
@@ -75,7 +80,7 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
   const query = finder?.text ?? typed, setQuery = finder?.onText ?? setTyped;
   const [type, setType] = useState('');
   const [sort, setSort] = useState<Sort>('order');
-  const [only, setOnly] = useState(() => search && cards.some((card) => eligible?.has(card.id)));
+  const [only, setOnly] = useState(() => (search || narrow) && cards.some((card) => eligible?.has(card.id)));
   const [current, setCurrent] = useState<string | null>(null);
   const [end, setEnd] = useState(true);
   const [fit, setFit] = useState(7);
@@ -91,7 +96,7 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
       && (!needle || [card.face.name, card.hiddenFace?.name].some((name) => name?.toLocaleLowerCase().includes(needle))));
     if (sort === 'order') return found;
     const rank = (card: PlayCard) => { const at = TYPES.indexOf(typesOf(card)[0]!); return at < 0 ? TYPES.length : at; };
-    return [...found].sort((a, b) => (sort === 'type' ? rank(a) - rank(b) : 0) || a.face.name.localeCompare(b.face.name));
+    return [...found].sort((a, b) => (sort === 'type' ? rank(a) - rank(b) : 0) || faceOf(a).name.localeCompare(faceOf(b).name));
   }, [cards, only, type, needle, sort, eligible]);
   const some = eligible !== undefined && cards.some((card) => off(card.id));
   const view = finder ? 'grid' : display.view, list_ = view === 'list';
@@ -167,8 +172,8 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
   const cardsShown = shown.map((card) => {
     const tile = list_
       ? <PlayCardView key={card.id} card={card} zone={zone} size="row" group={groups?.get(card.id)} body={<span className={styles.row}>
-        <span className={styles.art} style={card.face.image ? { backgroundImage: `url("${card.face.image}")` } : undefined} />
-        <span className={styles.caption} data-stage-words=""><b data-card-reference="">{card.face.name}{(groups?.get(card.id)?.length ?? 0) > 1 && ` ×${groups!.get(card.id)!.length}`}</b><small>{card.face.typeLine}</small></span>
+        <span className={styles.art} style={faceOf(card).image ? { backgroundImage: `url("${faceOf(card).image}")` } : undefined} />
+        <span className={styles.caption} data-stage-words=""><b data-card-reference="">{faceOf(card).name}{(groups?.get(card.id)?.length ?? 0) > 1 && ` ×${groups!.get(card.id)!.length}`}</b><small>{faceOf(card).typeLine}</small></span>
       </span>}>{off(card.id) && <span data-gallery-off="" hidden />}</PlayCardView>
       : <PlayCardView key={card.id} card={card} zone={zone} size="grid" group={groups?.get(card.id)}>{off(card.id) && <span data-gallery-off="" hidden />}</PlayCardView>;
     const caption = finder?.captions?.get(card.id);
@@ -234,8 +239,8 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
     <div className={styles.body}>
       {list_ ? <PlayContext.Provider value={listPlay}>{body}</PlayContext.Provider> : body}
       {list_ && previewed && <aside className={styles.preview} aria-label="Preview">
-        <button type="button" data-play-id={previewed.id} aria-label={`Inspect ${previewed.face.name}`} onClick={(e) => play.inspect(previewed, e.currentTarget)}>
-          <PlayFaceView face={previewed.face} textOnly={!previewed.face.image} />
+        <button type="button" data-play-id={previewed.id} aria-label={`Inspect ${faceOf(previewed).name}`} onClick={(e) => play.inspect(previewed, e.currentTarget)}>
+          <PlayFaceView face={faceOf(previewed)} textOnly={!faceOf(previewed).image} />
         </button>
       </aside>}
     </div>
