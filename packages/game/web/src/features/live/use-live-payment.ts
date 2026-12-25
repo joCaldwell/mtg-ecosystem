@@ -509,11 +509,12 @@ export function useLivePayment({
       // Its badge: the activation core's plan has for it, which leaves the rest payable.
       const badge = next ? undefined : suggested.find(p => p.plan.source === id);
       const able = badge ? useOf(badge)?.pays ?? [] : mine.flatMap(u => u.pays), part = partFor(able, id), alike = sameButMana(all);
-      const other = turnInstead(part, (badge ? [badge] : alike).flatMap(p => p.mana));
+      // Core says whether it may be picked unasked: another of its outputs may be better for a card that reads the mana.
+      const unasked = !part || (badge ? [useOf(badge)] : mine).some(u => has(u?.click ?? [], part));
+      const other = unasked ? turnInstead(part, (badge ? [badge] : alike).flatMap(p => p.mana)) : null;
       const turned = other && (badge ? [badge] : alike).find(p => other.half === 'pay_two_generic' || p.mana.some(color => color === other.half));
       if (turned) { turn(other, part => named(turned, part)); return; }
-      // Core says whether it may be picked unasked: another of its outputs may be better for a card that reads the mana.
-      if (badge && (!part || has(useOf(badge)?.click ?? [], part))) { commitHalves(named(badge, part)); return; }
+      if (badge && unasked) { commitHalves(named(badge, part)); return; }
       // An open symbol only some of its outputs pay, which differ in more than color: the player picks.
       if (!alike.length && turnInstead(part, all.flatMap(p => p.mana))) { openChooser(id); return; }
       const one = part && mine.find(u => has(u.click, part)), p = one && one.mana.from === 'step' && offeredAs([one.mana])[0];

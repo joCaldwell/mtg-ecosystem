@@ -588,11 +588,20 @@ fn stage_taps_again(txn: &mut RulesTxn, staged: &[(ObjectId, TapPay)]) -> Result
             candidate,
             pay: None,
         };
+        // One of those kept makes room where it can, else any of them.
+        let open_up = |which: Option<usize>| {
+            let mut all = kept.clone();
+            for (at, (_, pick)) in all.iter_mut().enumerate() {
+                if which.is_none_or(|one| one == at) {
+                    pick.pay = None;
+                }
+            }
+            fits(&all, object, open)
+        };
         let moved = || {
-            let any = kept
-                .iter()
-                .map(|(object, pick)| (*object, TapPick { pay: None, ..*pick }));
-            fits(&any.collect::<Vec<_>>(), object, open)
+            (0..kept.len())
+                .find_map(|at| open_up(Some(at)))
+                .or_else(|| open_up(None))
         };
         if let Some(all) = fits(&kept, object, open).or_else(moved) {
             kept = all;
