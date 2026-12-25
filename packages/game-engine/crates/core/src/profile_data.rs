@@ -148,7 +148,6 @@ pub(crate) fn parse_commander_bans(banned_raw: &str) -> Result<Vec<BanRecord>, P
         .collect();
     let mut ids = BTreeSet::new();
     for ban in &bans {
-        #[mtg_de::via_value]
         #[derive(Deserialize)]
         struct Record {
             source: Box<serde_json::value::RawValue>,

@@ -8,7 +8,6 @@ use mtg_view::VisibleAnswer;
 use schemars::JsonSchema;
 
 /// The client's own id for a card or permanent; a refusal repeats it.
-#[mtg_de::via_value]
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]

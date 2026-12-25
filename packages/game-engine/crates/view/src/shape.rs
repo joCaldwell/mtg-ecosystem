@@ -385,7 +385,6 @@ pub struct CombatLethal {
 
 /// The mana a payment may spend, each entry a kind that can matter to it, in
 /// canonical order: without a rule first (CR 106.6).
-#[mtg_de::via_value]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(transparent)]
 pub struct ManaPool(pub Vec<VisibleMana>);

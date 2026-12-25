@@ -72,7 +72,6 @@ impl TurnState {
 }
 
 /// The turn one effect added, which "that turn" names.
-#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ExtraTurnId(pub u64);

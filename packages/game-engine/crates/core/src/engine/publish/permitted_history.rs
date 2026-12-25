@@ -9,7 +9,6 @@ use super::*;
 /// Clones share immutable entries; each getter/iterator item is an independent
 /// owned public view. Collecting the iterator explicitly allocates all views.
 /// Construction/deserialization is data only and never seals a SearchCapture.
-#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct PermittedHistory(StoredHistory);

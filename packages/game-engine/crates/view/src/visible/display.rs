@@ -71,7 +71,6 @@ impl From<DoorHalf> for mtg_contracts::kir::SplitHalf {
 }
 
 /// Public text from a current ability, independent of any printed card or action key.
-#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(transparent)]
 pub struct VisibleAbilityLine(pub String);

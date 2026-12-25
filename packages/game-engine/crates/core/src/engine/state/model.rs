@@ -39,7 +39,6 @@ impl AttachmentHost {
 
 /// How many of each step have begun in one player's turns, in
 /// `BeginningStep` order.
-#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct StepCounts([u64; BeginningStep::ALL.len()]);
