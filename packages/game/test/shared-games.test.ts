@@ -145,12 +145,15 @@ test("two people and two bots play: an own deck goes as agreed, or the start say
     assert.deepEqual(await f.start(), { problem: { kind: "changed", seat: 3 } });
     f.sit({ seat: 3, bot: true, deck: f.deckOf(OWNER, "id-solring") });
     const fills: unknown[] = [];
-    f.adapter.admit = async (...call) => { fills.push(call[1].map(deck => deck.fill)); return admit(...call); };
+    f.adapter.admit = async (...call) => { 
+      fills.push(call[1].map(deck => deck.fill));
+      return { state: "supported", identity, decks: call[1].map(deck => deck.fill ? deck.cards.map(card => card.oracle_id === "id-solring" ? { ...card, oracle_id: "id-llanowar" } : card) : deck.cards) };
+    };
     const { id } = await f.playing(), sent = f.ensured.at(-1)!;
     assert.deepEqual(fills, [[true, false, true, true]]);
     assert.deepEqual(sent.modes, ["person", "person", "bot", "bot"]);
     assert.deepEqual(sent.decks![1]!.cards.map(card => [card.oracle_id, card.quantity]).sort(), [["bc71ebf6-2056-41f7-be35-b2e5c34afa99", 1], ["id-atraxa", 1], ["id-forest", 98]]);
-    assert.equal(sent.decks![3]!.cards.some(card => card.oracle_id === "id-solring"), true);
+    assert.equal(sent.decks![3]!.cards.some(card => card.oracle_id === "id-solring"), false);
     const theirs = await f.coordinator.savedView(OWNER, id), own = await f.coordinator.savedView(f.guest, id);
     assert.deepEqual(own.deck, { deck_id: chosen.deck_id, revision });
     assert.doesNotMatch(JSON.stringify(own), /Josh secret|Sol Ring|id-solring/);

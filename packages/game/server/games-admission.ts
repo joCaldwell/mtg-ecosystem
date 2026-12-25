@@ -11,11 +11,13 @@ import { validOpeningReads } from "./relay-protocol.ts";
 export type DiagnosticContext = Omit<Extract<GameDiagnosticEvent, { source: "coordinator" }>, "source" | "cause">;
 export type CallFn = <T>(work: (signal: AbortSignal) => Promise<T>, deadline?: number, context?: DiagnosticContext, caller?: AbortSignal) => Promise<T>;
 
-/** Freeze each precon as admitted, including the host's basic land substitutions. */
-export function playedDecks(seats: readonly SeatDeck[], played: readonly GameCards[]): [SeatDeck, ...SeatDeck[]] {
-  return seats.map((deck, i) => "precon" in deck
-    ? { ...deck, cards: played[i]!, sha256: hash(played[i]) }
-    : deck) as [SeatDeck, ...SeatDeck[]];
+/** Freeze each filled deck, by default every precon, as admitted, including the host's basic land substitutions. */
+export function playedDecks(seats: readonly SeatDeck[], played: readonly GameCards[], filled: readonly boolean[] = seats.map(deck => "precon" in deck)): [SeatDeck, ...SeatDeck[]] {
+  return seats.map((deck, i) => {
+    if (!filled[i]) return deck;
+    const cards = played[i]!, looks = "deck_looks" in deck && deck.deck_looks ? { deck_looks: Object.fromEntries(Object.entries(deck.deck_looks).filter(([id]) => cards.some(card => card.oracle_id === id))) } : {};
+    return { ...deck, cards, sha256: hash(cards), ...looks };
+  }) as [SeatDeck, ...SeatDeck[]];
 }
 
 export const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");

@@ -115,7 +115,7 @@ export function createSharedGames(ctx: SharedContext) {
       const { admission, decks: played } = await admissions.check(DEFAULT_FORMAT, decks, server, sent.map(({ fill }) => fill), true);
       if (admission.state !== "supported" || !played) throw refusal(admission);
       if (!admission.launch_ready) throw new Refused({ kind: "update_required" });
-      const [player, ...others] = playedDecks(decks, played);
+      const [player, ...others] = playedDecks(decks, played, sent.map(({ fill }) => fill));
       record = await sql(() => transaction(() => {
         if (isClosed() || !sameIdentity(ready(actor, lobby).identity, admission.identity)) throw new Refused({ kind: "failed" });
         // Whoever changed their deck while the host looked at it agreed to another one.
