@@ -1,5 +1,5 @@
 import type { Answer, AutopilotRequest, AutopilotResult, Decision, DecisionContext, Observation, PassStops, PaymentAdviceResponse } from '@multiverse/game-server-sdk';
-import { costText, costTotal, manaPool, partKey } from '../mana/cost.ts';
+import { costSymbols, costText, costTotal, manaPool, partKey } from '../mana/cost.ts';
 export type PlannedMana = NonNullable<NonNullable<AutopilotRequest['pay']>['plan']>[number];
 /** What picked mana pays: a part of the payment, or a planned source's own cost. */
 export type ManaUse = NonNullable<PlannedMana['pays']>;
@@ -210,6 +210,43 @@ export function hybridPick(decision: Decision, halves: readonly HybridPayment[])
     return c?.candidate === 'cost_outcome' && c.cost.generic === generic && [...c.cost.colored].sort().join() === colored && (c.life ?? '0') === life; });
   return index === undefined ? null : { answer: 'pick', picks: [[index]] };
 }
+/** A hybrid symbol of the spell being paid for, announced as one `half` but open until that is paid: `at` is its place among the halves. */
+export interface OpenHybrid { readonly symbol: HybridSymbol; readonly half: HybridPayment; readonly at: number }
+/** The spell's symbols whose half is a matter of mana alone; one that life can pay stays as it was answered. */
+export function openHybrids(symbols: readonly HybridSymbol[] = [], halves: readonly HybridPayment[] = []): OpenHybrid[] {
+  return symbols.length !== halves.length ? []
+    : symbols.flatMap((symbol, at) => symbol.colors.includes('pay_two_life') ? [] : [{ symbol, half: halves[at]!, at }]);
+}
+/** The open symbols `cost` still owes whole: the printed symbols of a color, and other generic mana, are paid before them. */
+export function owedHybrids(open: readonly OpenHybrid[], cost: ManaCost): OpenHybrid[] {
+  const colored: string[] = [...cost.colored];
+  let generic = BigInt(cost.generic);
+  return open.filter(({ half }) => {
+    if (half === 'pay_two_generic') { if (generic < 2n) return false; generic -= 2n; return true; }
+    const at = colored.indexOf(half);
+    if (at >= 0) colored.splice(at, 1);
+    return at >= 0;
+  });
+}
+/** The cost's symbols, each open one as it is printed: "{2}{R/W}", never the half it stands at. */
+export function openSymbols(cost: ManaCost, open: readonly OpenHybrid[]): ReturnType<typeof costSymbols> {
+  const owed = owedHybrids(open, cost), twos = owed.filter(({ half }) => half === 'pay_two_generic');
+  const rest = costSymbols({ ...cost, generic: String(BigInt(cost.generic) - 2n * BigInt(twos.length)) }).filter(({ symbol }) => symbol !== '0' || !owed.length);
+  const tokens = owed.filter(({ half }) => half !== 'pay_two_generic');
+  for (const symbol of rest.toReversed()) {
+    const { part } = symbol, at = tokens.findLastIndex(({ half }) => part !== 'generic' && 'color' in part && part.color === half);
+    if (at >= 0) symbol.symbol = hybridToken(tokens.splice(at, 1)[0]!.symbol);
+  }
+  return [...rest, ...twos.map(({ symbol }, i) => ({ part: 'generic' as const, at: i + 1, symbol: hybridToken(symbol) }))];
+}
+/** The symbol, and its half, that mana of one of `colors` pays once it is announced anew. */
+export function otherHalf(owed: readonly OpenHybrid[], colors: readonly ManaColor[]): { at: number; color: ManaColor } | null {
+  for (const { symbol, half, at } of owed) {
+    const color = symbol.colors.filter(colorHalf).find((other) => other !== half && colors.includes(other));
+    if (color) return { at, color };
+  }
+  return null;
+}
 /** A mana option's own cost, hybrid symbols included; empty when it has none. */
 export function optionCostText(option: Pick<ManaOption, 'cost' | 'hybrid'>): string {
   const hybrid = (option.hybrid ?? []).map(h => `{${hybridToken(h)}}`).join('');
@@ -377,6 +414,12 @@ export const addsNothing = ({ outputs }: Pick<ManaOption, 'outputs'>) => outputs
  * and more than nothing. */
 export const canPayWith = (productions: readonly Production[]) =>
   productions.some(({ ability }) => (!ability.restricted || ability.eligible) && !addsNothing(ability));
+
+/** The activations of one source when they differ in nothing but the mana they make; none when a cost, an effect or a rule tells some apart. */
+export function sameButMana(all: readonly Production[]): readonly Production[] {
+  const kind = (p: Production) => JSON.stringify([p.effect, optionCostText(p.ability), p.ability.rule ?? null, p.ability.restricted, p.mana.length]);
+  return all.every((p) => p.mana.length > 0 && kind(p) === kind(all[0]!)) ? all : [];
+}
 
 /** What a whole plan does besides its mana: one total each of the damage,
  * life and energy its sources name, one count of like sacrifices, every other effect source by source. */
