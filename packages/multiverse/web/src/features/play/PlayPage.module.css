@@ -4,7 +4,7 @@
 .controls > [role="combobox"] { max-width: min(16rem, 60vw); }
 .deckActions { display: flex; gap: var(--s-3); }
 .deckActions, .shuffle { margin-left: auto; }
-.strip { display: flex; align-items: center; gap: var(--s-5); }
+.strip { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-5); }
 .strip h2 { font-size: var(--text-lg); margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .players { display: flex; align-items: center; gap: var(--s-4); font-size: var(--text-sm); color: var(--muted); }
 .strip { margin-top: var(--s-4); }

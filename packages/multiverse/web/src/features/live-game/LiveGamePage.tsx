@@ -5,7 +5,8 @@ import { useToast } from "../../ui/index.ts";
 import { useEffect, useMemo, useState } from "react";
 import { REPLAY_LIMITS, LiveGamePage as GameLiveGamePage, LiveGameStarting as GameLiveGameStarting } from "@multiverse/game/live-page";
 import { beginGameRequestBudget, productFetch, waitForGameRequestCooldown } from "../../api/request-budget.ts";
-import { cancelStartingLaunch, clearPendingLaunches, finishStartingLaunchOnConflict, gameBrowserHost, type ReplayLink } from "../../app/game-host.ts";
+import { cancelStartingLaunch, clearPendingLaunches, finishStartingLaunchOnConflict, gameBrowserHost, lobbyReturn, type ReplayLink } from "../../app/game-host.ts";
+import { href, navigate } from "../../app/routes.ts";
 import { useSession } from "../../app/Session.tsx";
 
 function useHostedGameHost() {
@@ -93,10 +94,14 @@ export function LiveGamePage({ gameId, replay }: { gameId: string; replay?: stri
       return inflight;
     };
   }, [gameId, userId]);
-  const recapHost = useMemo(() => ({ ...host, onRename: async () => {
+  const lobby = lobbyReturn(userId, gameId);
+  const recapHost = useMemo(() => ({ ...host, ...(lobby && {
+    backHref: href({ page: "play", lobby }) + "#back",
+    navigateBack: () => navigate({ page: "play", lobby }, { hash: "back" }),
+  }), onRename: async () => {
     try { setNaming((await api.getGame(gameId)).game); }
     catch { toast("Couldn’t load the game name.", { tone: "error" }); }
-  }, onRecap: (board: GameHistoryItem["outcome"], link?: ReplayLink) => setRecap({ board, replay: link }), recordRounds: flush, saveReplay }), [host, flush, saveReplay, gameId, toast]);
+  }, onRecap: (board: GameHistoryItem["outcome"], link?: ReplayLink) => setRecap({ board, replay: link }), recordRounds: flush, saveReplay }), [host, flush, saveReplay, gameId, lobby, toast]);
   return <>
     <GameLiveGamePage key={userId} host={recapHost} gameId={gameId} initialReplay={replay} TableAppearance={TableAppearance} />
     {naming && <RenameGame item={naming} onClose={() => setNaming(undefined)} />}

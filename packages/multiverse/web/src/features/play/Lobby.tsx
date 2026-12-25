@@ -8,6 +8,7 @@ import { ColorIdentity, DeckThumbnail } from "../../mtg/index.ts";
 import { Button, Chevron, Icon, IconButton, Segmented, TextField, useLocalStorage } from "../../ui/index.ts";
 import type { DeckRecord } from "../../domain/gameHistory.ts";
 import { commanderNames, dealBots, deckKey as keyOf, PLAYER_COUNTS, type MatchDeck as Deck, type Strength } from "../../domain/lineup.ts";
+import { InviteFriends, SeatLayout } from "./FriendsLobby.tsx";
 import { GameLaunch } from "./GameLaunch.tsx";
 import styles from "./PlayPage.module.css";
 
@@ -97,19 +98,18 @@ export function Lobby({ playerKey, precons, decks, playable, blocked, records, h
   </Button>;
   return <>
     <div className={styles.strip}>
-      <h2>{custom ? "Customize match" : title.trim() || "Play vs bots"}</h2>
+      <h2>{custom ? "Customize match" : title.trim() || "New game"}</h2>
       <div className={styles.players}><span aria-hidden="true">Players</span>
         <Segmented label="Players" disabled={!!frozen} value={String(bots.length + 1)} options={PLAYERS}
           onChange={value => setPlayers(Number(value))} />
       </div>
+      {host?.server && !gameOpen && !custom && <InviteFriends server={host.server} disabled={!!frozen}
+        precon={player && !("revision" in player) && player.commanders_playable !== false ? player.id : undefined} />}
       <Button className={styles.shuffle} icon={<Icon name="shuffle" />} disabled={!canShuffle} aria-label="Shuffle opponents"
         title={bots.every(b => b.locked) ? "Unlock an opponent to shuffle" : "Shuffle unlocked opponents"} onClick={() => shuffle(strength)}>
         <span>Shuffle<span className={styles.long}> opponents</span></span>
       </Button>
-      <Segmented label="Seat layout" className={styles.views} value={view} onChange={setView} options={[
-        { value: "gallery", label: <><Icon name="grid" /><span>Gallery</span></> },
-        { value: "list", label: <><Icon name="log" /><span>List</span></> },
-      ]} />
+      <SeatLayout value={view} onChange={setView} />
     </div>
     <div className={gallery ? styles.gallery : styles.list} role="group" aria-label="Game seats" data-players={lineup.length}>
       {lineup.map((deck, i) => {

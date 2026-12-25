@@ -1,0 +1,26 @@
+.invite { margin-inline-start: auto; }
+.invite + button { margin-inline-start: 0; }
+.server, .link, .renew { display: flex; align-items: center; gap: var(--s-3); }
+.link input { flex: 1; min-inline-size: 0; }
+.renew { justify-content: space-between; color: var(--muted); font-size: var(--text-sm); }
+.renew button { flex: none; }
+.seats { display: flex; justify-content: center; gap: var(--s-7); margin-block: var(--s-6); }
+.seats > div { display: grid; align-content: start; justify-items: center; gap: var(--s-2); width: 7.5rem; }
+.seats > div > span:first-child, .open { --avatar-size: 4.25rem; font-size: var(--text-xl); }
+.seats small { color: var(--muted); font-size: var(--text-xs); }
+.open { width: var(--avatar-size); height: var(--avatar-size); border-radius: 50%; background: var(--surface); display: grid; place-items: center; color: var(--muted); }
+.wait { position: absolute; inset: 0; z-index: -1; display: grid; place-items: center; --avatar-size: 5.5rem; font-size: var(--text-2xl); }
+.wait .open { background: var(--raised); }
+.friends[data-players] > div:first-child { padding-right: 0; }
+.friends[data-players] > div > :first-child > span:first-of-type { overflow-wrap: anywhere; }
+.friends[data-players] > div > :first-child > span:has(> span:not(:first-child)) { white-space: normal; }
+.footer { display: grid; gap: var(--s-4); }
+.footer p { margin: 0; color: var(--text-soft); font-size: var(--text-sm); }
+.cards h3 { margin: var(--s-4) 0; font-size: var(--text-md); }
+.cards:first-child h3 { margin-top: 0; }
+.cards ul { list-style: none; margin: 0; padding: 0; columns: 15rem; column-gap: var(--s-6); }
+.cards li { break-inside: avoid; padding-block: var(--s-1); }
+.cards span { color: var(--muted); margin-inline-end: var(--s-2); }
+@container (max-width: 61rem) {
+  .invite { margin-inline-start: 0; }
+}
