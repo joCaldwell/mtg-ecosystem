@@ -597,13 +597,16 @@ test('between people the table waits for people only, each on a clock that a lat
   const company = { at: 100_000, people: [{ seat: 1, online: true, waited_ms: 42_000 }, { seat: 2, online: false }] };
   const base = { viewer: 0, priority: null, setup: null, choosing: null, turn: { step: 'upkeep' }, combat: [], objects: [], effects: [] };
   const seats = (more: object) => waitedFor({ ...base, ...more } as unknown as Observation['view'], company).map((person) => person.seat);
-  const setup = (kept: boolean[]) => ({ setup: { players: kept.map((kept, player) => ({ player, kept, mulligans_taken: 0 })) } });
+  const setup = (chooser: number) => ({ setup: { players: [] }, choosing: { chooser, member: chooser } });
   assert.deepEqual([seats({ priority: 1 }), seats({ priority: 3 }), seats({ priority: 0 }), seats({ choosing: { chooser: 2, member: 2 } })], [[1], [], [], [2]]);
-  // Hands: whoever has yet to keep; then, as the view names nobody, whoever the site says has a question open.
-  assert.deepEqual([seats(setup([true, false, false, false])), seats(setup([false, false, true, true])), seats(setup([true, true, true, true]))], [[1, 2], [], [1]]);
+  // Opening hands are asked one person at a time.
+  assert.deepEqual([seats(setup(0)), seats(setup(1)), seats(setup(3))], [[], [1], []]);
   const maya = company.people[0]!;
   // Opened in the middle of a wait, the page takes the site's word; it saw a later decision open itself.
-  assert.equal(waitClock(undefined, 'a', maya, 100_000, 100_100, true).start, 58_000);
+  const opened = waitClock(undefined, 'a', maya, 100_000, 100_100, true);
+  assert.equal(opened.start, 58_000);
+  // That first word was about the decision before.
+  assert.equal(waitClock(opened, 'a', { ...maya, waited_ms: 12_000 }, 112_000, 112_000, true).start, 100_000);
   const seen = waitClock(undefined, 'b', maya, 100_000, 99_000, false);
   assert.deepEqual([seen.start, waitClock(seen, 'b', maya, 105_000, 105_000, false).start], [99_000, 99_000]);
   assert.equal(waitClock({ ...seen, start: 120_000 }, 'b', maya, 150_000, 150_000, false).start, 108_000);

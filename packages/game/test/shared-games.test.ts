@@ -1,3 +1,4 @@
+import { openGame } from "../shared/open-game.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DEFAULT_FORMAT } from "@mtg-ecosystem/deck-builder/formats";
@@ -46,7 +47,7 @@ function fixture(bots = 0) {
     async proxy({ seat, request }, signal) {
       if (request.authorization !== `Bearer ${bearer(seat)}` && request.path !== "/client-config.json") throw new Error("not this seat's bearer");
       await wait?.(signal);
-      return { status: 200, body: JSON.stringify({ seat }) };
+      return { status: 200, body: JSON.stringify(request.method === "POST" ? { status: "accepted" } : { seat }) };
     },
     async humanBootstrap({ seat }) { return `seat ${seat}`; },
     validateHumanBootstrap: (bytes, { seat }) => bytes === `seat ${seat}`,
@@ -173,7 +174,15 @@ test("whoever is out of a game of three stays its spectator while it runs, and m
     f.advance(5_000);
     assert.equal((await games.savedView(OWNER, id)).seats[2]!.waited_ms, 5_000);
     await assert.rejects(games.launch(f.guest, DEFAULT_FORMAT, [{ precon: 98 }, { precon: 98 }], "solo_request_00001"), { status: 409 });
-    f.set({ people: people(1) }); await games.tick();
+    // The others aren't told that a miracle is being decided (CR 702.94a).
+    f.set({ people: people(-1).map(person => ({ ...person, hidden: true as const, waiting_since: person.waiting_since && 4 })) }); await games.tick();
+    assert.equal((await games.savedView(OWNER, id)).seats[2]!.waited_ms, undefined);
+    // They concede, and the server is gone before the next sweep.
+    await games.nativeProxy(f.guest, id, { method: "POST", path: `/v1/matches/${id}/commands`, body: JSON.stringify({ command: { kind: "concede" } }), authorization: `Bearer ${bearer(1)}` });
+    f.away(true); await games.tick(); await games.tick();
+    assert.deepEqual([(await games.savedView(OWNER, id)).state, (await games.savedView(OWNER, id)).seats[1]!.outcome], ["paused", "lost"]);
+    await assert.rejects(games.leaveGame(f.guest, id), { status: 409 });
+    f.away(false); f.set({ people: people(1) }); await games.tick();
     const { state, seats } = await games.savedView(OWNER, id);
     assert.deepEqual([state, seats.map(seat => seat.outcome)], ["active", [null, "lost", null, null, null, null]]);
     assert.equal(JSON.parse((await games.nativeProxy(f.guest, id, poll(id, 1))).body).seat, 1);
@@ -181,6 +190,7 @@ test("whoever is out of a game of three stays its spectator while it runs, and m
     f.away(true); await games.tick();
     await assert.rejects(games.leaveGame(f.guest, id), { status: 409 });
     f.away(false); await games.tick();
+    assert.deepEqual([openGame([await games.savedView(f.guest, id)]), openGame([await games.savedView(OWNER, id)])?.id], [undefined, id]);
     const solo = await games.launch(f.guest, DEFAULT_FORMAT, [{ precon: 98 }, { precon: 98 }], "solo_request_00001").catch(error => error.message);
     assert.doesNotMatch(JSON.stringify(solo), /already|open game/);
   } finally { await f.close(); }

@@ -54,7 +54,8 @@ function gameView(game: StoredGame, grant: SeatGrant, people: Person[], facts: R
       const hidden = !played || others && !played.cards.some(c => c.role === "commander");
       const { commanders, deck_name, art } = hidden ? { commanders: [], deck_name: null, art: [] } : facts(played);
       return { seat, handle: person?.handle ?? null, online: person?.online ?? null, ...(person?.waited_ms !== undefined && { waited_ms: person.waited_ms }), commanders, deck_name, art,
-        outcome: !outcome ? game.out?.includes(seat) ? "lost" : null : outcome.kind === "draw" ? "draw" : outcome.winner === seat ? "won" : "lost" };
+        // Whoever was out before a draw had lost.
+        outcome: outcome?.kind === "win" ? outcome.winner === seat ? "won" : "lost" : game.out?.includes(seat) ? "lost" : outcome ? "draw" : null };
     }),
     from_board: !decks,
     state: game.state, pause: game.pause, outcome,
