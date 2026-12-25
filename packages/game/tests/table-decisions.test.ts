@@ -132,6 +132,12 @@ test('targets draft into slots, honor distinct/repeat/picked_at_most, and prompt
   // A trigger's one mode says what the target is for; several slots already do in their names.
   const aimed = { ...modal, shape: { ...request.shape, slots: [slot(0)] } } as Decision, trigger = { prompt: 'Choose a target', source: { kind: 'triggered', oracle_id: 'o', text: 'Choose one —' }, slots: [{ name: 'a' }, { name: 'b' }] } as unknown as NonNullable<Parameters<typeof modeSlotNames>[0]>;
   assert.deepEqual([aimed, modal].map((asked) => choiceNote(asked, modeSlotNames({ ...trigger, slots: trigger.slots!.slice(0, asked.shape === modal.shape ? 2 : 1) }, asked, ['Drain.', 'Discard.'])!)), ['Discard.', null]);
+  // A spell or an activated ability says what its target is for, unless that is only what it hits.
+  const does = (kind: string, text: string) => choiceNote(request, { prompt: 'Choose a creature', source: { kind, oracle_id: 'o', text } } as Parameters<typeof choiceNote>[1]);
+  const fell = "Destroy all creatures with power greater than target creature's power.";
+  assert.deepEqual([does('spell', fell), does('spell', 'Destroy target creature.'), does('spell', 'Enchant creature\nEnchanted creature gets +2/+2.'),
+    does('activated', "Scavenge {0} ({0}, Exile this card from your graveyard: Put a number of +1/+1 counters equal to this card's power on target creature. Scavenge only as a sorcery.)")],
+    [fell, null, 'Enchanted creature gets +2/+2.', "Put a number of +1/+1 counters equal to this card's power on target creature."]);
   const pick = tablePick(request, labels, null)!;
   let draft = emptyTableDraft(request);
   assert.equal(tableDraftComplete(request, draft), false);

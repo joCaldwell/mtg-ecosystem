@@ -199,10 +199,24 @@ export function pickProgress(request: Decision, draft: TableDraft, asked: string
   return range && !/\d|\b(any|up to|at least|or more|or both)\b/i.test(asked) ? `${progress}, ${range}` : progress;
 }
 
-/** What a trigger asking for its targets does (CR 603.3d), its mode's line if it has
- * modes: unlike a spell, the player didn't just pick it. */
+/** The printed lines of a spell or activated ability that say what becomes of its targets, without its cost: for an Aura,
+ * what it gives (CR 303.4a), and for a keyword its reminder. Null where they only say that the target is hit. */
+function aimedText(text: string, spell: boolean): string | null {
+  const aura = spell && /^Enchant /m.test(text), lines = text.split('\n').map((line) => {
+    const bare = line.replace(/\s*\([^)]*\)/g, '').trim(), said = spell || /\btarget/i.test(bare) ? bare : /\(([^)]*)\)/.exec(line)?.[1] ?? bare;
+    return spell ? said : said.replace(/^[^"“]*?: /, '').replace(/ (?:Activate|\p{Lu}[\p{L} ]*) only as a sorcery\.$/u, '');
+  }).filter((line) => !spell || aura || !/^(?:When|Whenever|At the|As an additional cost)|^[^"“]*: /.test(line));
+  const aimed = lines.filter((line) => aura ? /\benchanted\b/i.test(line) : /\b(?:target|(?:that|those) (?:creature|permanent|player|card|spell)s?)\b/i.test(line));
+  const plainly = aimed.length === 1 && /^(?:(?:Destroy|Exile|Counter|Tap|Untap) (?:up to \w+ )?target [^.,]+|[^.,]+ deals (?:\d+|X) damage to (?:any target|target [^.,]+))\.$/.test(aimed[0]!)
+    && !/\b(?:until|unless|if|then|and|equal|where)\b/.test(aimed[0]!);
+  return !plainly && (aura || aimed.some((line) => /\btarget/i.test(line))) && aimed.join(' ') || null;
+}
+
+/** What a spell or ability asking for its targets does with them (CR 601.2c, 603.3d), its mode's line if it has modes. */
 export function targetNote(request: Decision, { source, slots }: Pick<DecisionContext, 'source' | 'slots'>): string | null {
-  return request.reason.reason === 'targets' && source?.kind === 'triggered' ? slots?.[0]?.mode ?? source.text : null;
+  if (request.reason.reason !== 'targets' || !source) return null;
+  if (source.kind === 'triggered') return slots?.[0]?.mode ?? source.text;
+  return slots?.some((slot) => slot.mode || slot.original) ? null : aimedText(source.text, source.kind === 'spell');
 }
 
 /** What the line a resolving spell or ability is at says about the choice it asks for: core's `detail`
@@ -241,7 +255,7 @@ export const keepsWords = (context: Pick<DecisionContext, 'prompt' | 'detail' | 
 /** What a choice does, to read beside its question: for an offer (an accept,
  * or plays or cards to pay with beside a decline, as ward's sacrifice) core's `detail`, unless that only repeats the
  * question or `shown` elsewhere, after why a decline is all there is; for exerting attackers (CR 701.43a), what it costs;
- * for a trigger's targets, its `targetNote`; for a cost, what its card decides; for who chooses modes, the modes; for a vote, what each outcome does; for any other choice as something resolves, its `resolvingNote`. */
+ * for targets, their `targetNote`; for a cost, what its card decides; for who chooses modes, the modes; for a vote, what each outcome does; for any other choice as something resolves, its `resolvingNote`. */
 export function choiceNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction' | 'among' | 'source' | 'slots' | 'vote'>, shown = false): string | null {
   const flag = (name: 'accept' | 'decline') => request.candidates.some((c) => c.candidate === 'flag' && c.flag === name);
   const over = context.among?.length ?? 0, plays = request.candidates.some((c) => c.candidate === 'action');
