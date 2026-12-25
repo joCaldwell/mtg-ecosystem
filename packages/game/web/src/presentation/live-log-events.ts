@@ -281,13 +281,14 @@ export function marked(lines: Lines, was: ReadonlyMap<string, VisibleObject>, no
     if (e.kind !== 'marked') continue;
     const { holder, mark } = e;
     if (holder.entity === 'player') {
-      if (PLAYER_LINES[mark.name]) lines.add(holder.player, [PLAYER_LINES[mark.name]!]);
+      if (mark.name === 'speed') lines.add(holder.player, [`Speed is now ${mark.number}`]);
+      else if (PLAYER_LINES[mark.name]) lines.add(holder.player, [PLAYER_LINES[mark.name]!]);
       continue;
     }
     const object = now.get(holder.object) ?? was.get(holder.object);
     if (!object) continue;
     if (mark.name === 'goaded') lines.group(e.player, DESIGNATED.goaded, object);
-    else if (mark.name === 'monstrous') lines.group(e.player, DESIGNATED.monstrous, object, { subject: true });
+    else if (mark.name === 'monstrous' || mark.name === 'solved') lines.group(e.player, DESIGNATED[mark.name], object, { subject: true });
     else if (mark.name === 'unlocked') lines.add(e.player, ['Unlocked ', { object, half: mark.half! }]);
   }
   lines.at = undefined;

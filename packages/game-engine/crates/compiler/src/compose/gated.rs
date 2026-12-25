@@ -182,7 +182,7 @@ pub(super) fn split(
         }
         let mut shift = heading.len();
         blocks.push(ability);
-        let title = heading.trim_end_matches(['\n', ' ', '|']);
+        let title = (heading.lines().next().unwrap_or_default()).trim_end_matches(" | ");
         lines.push(anchor_words::part_line(&line, title, 0, |key| {
             key.starts_with("/costs/").then(|| key.to_owned())
         }));

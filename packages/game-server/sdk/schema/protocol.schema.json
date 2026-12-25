@@ -6751,6 +6751,7 @@
             "bushido",
             "craft",
             "crew",
+            "station",
             "dethrone",
             "devour",
             "echo",
@@ -6883,6 +6884,11 @@
         {
           "const": "storied",
           "description": "CR 702.195a: any time you control three artifacts, Sagas and legendary\npermanents.",
+          "type": "string"
+        },
+        {
+          "const": "start your engines!",
+          "description": "CR 702.179a: a player who controls one and has no speed gets speed 1.",
           "type": "string"
         },
         {
@@ -8094,6 +8100,11 @@
           "type": "string"
         },
         {
+          "const": "solved",
+          "description": "CR 720.3b.",
+          "type": "string"
+        },
+        {
           "const": "citys_blessing",
           "description": "CR 702.131c.",
           "type": "string"
@@ -8101,6 +8112,11 @@
         {
           "const": "enduring_story",
           "description": "CR 702.195b.",
+          "type": "string"
+        },
+        {
+          "const": "speed",
+          "description": "CR 702.179b: a player without it has no speed.",
           "type": "string"
         },
         {

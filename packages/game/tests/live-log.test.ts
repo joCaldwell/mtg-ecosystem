@@ -991,10 +991,11 @@ test('a player leaving reveals their face-down cards by name, once (CR 708.9)', 
   assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'player_left', player: 1, objects: ['f1', 'f2'], permanents: 2 }] }, c!])),
     ['Seat 2: Left the game\u00a0· 2 permanents removed', 'Seat 2: Revealed face-down cards: [Bear] ×2']);
 });
-test('the monarch, the city\'s blessing and an emblem read once gained', () => {
+test('the monarch, the city\'s blessing, speed and an emblem read once gained', () => {
   const emblems = [{ owner: 0, creator: 'alpha', abilities: ['Fly.'] }, { owner: 0, name: 'The Ring', abilities: ['Tempt.'] }], gains = ['monarch', 'citys_blessing'].map((name) => ({ kind: 'marked', player: 1, holder: { entity: 'player', player: 0 }, mark: { name } }) as Event);
+  gains.push({ kind: 'marked', player: 1, holder: { entity: 'player', player: 0 }, mark: { name: 'speed', number: 2 } } as Event);
   const [a, b, c] = steps(view({ emblems: [{ ...emblems[0]!, owner: 1 }] }), view({ emblems }), view({ emblems }));
-  assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: gains }, c!])), ['You: Became the monarch', "You: Got the city's blessing", 'You: Got an emblem from [Alpha]', 'You: Got an emblem named The Ring']);
+  assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: gains }, c!])), ['You: Became the monarch', "You: Got the city's blessing", 'You: Speed is now 2', 'You: Got an emblem from [Alpha]', 'You: Got an emblem named The Ring']);
   // Its trigger goes by the emblem from the stack to its end, never by its text.
   const row = (label: string) => ({ ...spell('', 0, { handle: label }), spell: null, triggered: { handle: label, ability: { origin: 'emblem', label } } }) as unknown as View['stack'][number];
   const [quiet, both, over] = steps(view({ emblems }), view({ emblems, stack: [row('Fly.'), row('Tempt.')] }), view({ emblems }));

@@ -201,7 +201,7 @@ function playerBadges(player: View['players'][number]): PlayBadge[] {
 }
 
 function playerDesignations(player: View['players'][number]) {
-  return (player.marks ?? []).flatMap(({ name }) => PLAYER_MARKS[name] ? [{ ...PLAYER_MARKS[name], active: true }] : []);
+  return (player.marks ?? []).flatMap(({ name, number }) => PLAYER_MARKS[name] ? [{ ...PLAYER_MARKS[name], active: true, ...(number == null ? {} : { value: number }) }] : []);
 }
 
 type Skip = NonNullable<View['turn']['skips']>[number];

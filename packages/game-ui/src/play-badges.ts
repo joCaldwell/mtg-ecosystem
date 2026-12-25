@@ -98,7 +98,7 @@ export function markBadges(marks: readonly { readonly name: string; readonly num
     return badge ? [badge] : [];
   });
 }
-const FLAGS: Readonly<Record<string, PlayBadge>> = { monstrous: MONSTROUS, prepared: PREPARED, ring_bearer: RING_BEARER };
+const FLAGS: Readonly<Record<string, PlayBadge>> = { monstrous: MONSTROUS, prepared: PREPARED, ring_bearer: RING_BEARER, solved: { key: 'solved', short: 'Solved', label: 'Solved' } };
 
 /** Whether an ability can be used now, within its limit alone. */
 export const limitedState = ({ used, once }: PlayLimited) => !used ? 'Ready' : once ? 'Used' : 'Used this turn';
@@ -119,7 +119,7 @@ export function usedMarks(abilities: readonly PlayLimited[] = []): PlayBadge[] {
 
 /** What both logs say as a permanent is goaded (before its name) or becomes
  * monstrous (after it). */
-export const DESIGNATED = { goaded: 'Goaded', monstrous: ' became monstrous', plotted: ' became plotted' } as const;
+export const DESIGNATED = { goaded: 'Goaded', monstrous: ' became monstrous', solved: ' became solved', plotted: ' became plotted' } as const;
 
 /** CR 717.2b: a Class above level 1 (level 1 is what the card prints). */
 export function classLevelMark(level: number): PlayBadge {
@@ -136,6 +136,7 @@ export const PLAYER_MARKS: Readonly<Record<string, PlayBadge>> = {
   monarch: { key: 'monarch', short: 'Monarch', label: 'The monarch', icon: 'monarch' },
   citys_blessing: { key: 'citys_blessing', short: "City's blessing", label: "The city's blessing", icon: 'citys_blessing' },
   enduring_story: { key: 'enduring_story', short: 'Enduring story', label: 'An enduring story' },
+  speed: { key: 'speed', short: 'Speed', label: 'Speed' },
 };
 
 /** CR 708.2: public abilities in the supplied values, including on face-up copies. */
