@@ -55,7 +55,16 @@ pub(super) fn pick_bounds(
             _ => 0,
         })
     };
-    let maximum = number(maximum)?;
+    // Cards that must fit together are asked for until so many are found or
+    // the player stops, however few there are: the number of questions would
+    // tell the others what is there.
+    let maximum = match together {
+        Some(_) => match txn.number(task, maximum)? {
+            Resolved::Present(count) if count.is_positive() => capped(&count, usize::MAX),
+            _ => 0,
+        },
+        None => number(maximum)?,
+    };
     // Whose zone a card is found in is not a quality of the card.
     let quality = |atom: &Atom| !matches!(atom, Atom::OwnedBy { .. });
     let stated = filter.0.iter().any(quality);
@@ -87,6 +96,30 @@ pub(super) fn owes(
     Ok(fit.iter().any(|&card| public(txn, card))
         && matches!(txn.number(task, minimum)?, Resolved::Present(least)
             if least > Quantity::from_u64(found.len() as u64)))
+}
+
+/// CR 701.23b: the public `candidates`, when all there are must be found: a
+/// card no one else sees can't stand in for one everyone does.
+pub(super) fn found_first(
+    txn: &RulesTxn,
+    task: &Task,
+    domain: &ChoiceDomain,
+    candidates: &[ObjectId],
+) -> Result<Vec<ObjectId>, String> {
+    let ChoiceDomain::Objects {
+        set,
+        minimum,
+        together: None,
+        ..
+    } = domain
+    else {
+        return Ok(vec![]);
+    };
+    let all = task.searched(set).is_some()
+        && matches!(txn.number(task, minimum)?, Resolved::Present(least)
+            if least >= Quantity::from_u64(candidates.len() as u64));
+    let seen = candidates.iter().copied();
+    Ok(seen.filter(|&card| all && public(txn, card)).collect())
 }
 
 /// The cards that fit with those already `found`.

@@ -304,13 +304,22 @@ impl RulesTxn {
     }
 
     /// CR 701.23a: record that `player` searches their library at `task`.
+    /// Whether that is new: a step a loop repeats before the one shuffle is
+    /// one search (CR 701.23h).
     #[inline]
     pub(in crate::engine::kir::control) fn record_search(
         &mut self,
         task: &Task,
         player: PlayerId,
-    ) -> Result<(), String> {
-        record(self, task, Did::Searched(player))
+    ) -> Result<bool, String> {
+        let did = Did::Searched(player);
+        let names = names_at(self, task, &did)?;
+        let kept = &self.kernel_root()?.kept;
+        let new = !(kept.iter()).any(|entry| {
+            names.iter().any(|(id, _)| *id == entry.id) && entry.searched.contains(&player)
+        });
+        record(self, task, did)?;
+        Ok(new)
     }
 
     /// Record what the step at `task` did.
@@ -456,9 +465,9 @@ fn add_result(txn: &mut RulesTxn, task: &Task, more: &StepResult) -> Result<(), 
     Ok(())
 }
 
-/// Saves what the step at `task` did under each name it stands for; an
-/// unnamed step saves nothing.
-fn record(txn: &mut RulesTxn, task: &Task, did: Did) -> Result<(), String> {
+/// The names of the steps around `task` that what it `did` belongs to, with
+/// their addresses.
+fn names_at(txn: &RulesTxn, task: &Task, did: &Did) -> Result<Vec<(u32, Vec<u32>)>, String> {
     let frame = txn.kernel_root()?;
     let node = instruction(txn, frame, frame.cursor)?;
     let mut names = vec![];
@@ -471,10 +480,17 @@ fn record(txn: &mut RulesTxn, task: &Task, did: Did) -> Result<(), String> {
             names.push((id, at.to_vec()));
         }
     }
+    Ok(names)
+}
+
+/// Saves what the step at `task` did under each name it stands for; an
+/// unnamed step saves nothing.
+fn record(txn: &mut RulesTxn, task: &Task, did: Did) -> Result<(), String> {
+    let names = names_at(txn, task, &did)?;
     if names.is_empty() {
         return Ok(());
     }
-    let cursor = frame.cursor;
+    let cursor = txn.kernel_root()?.cursor;
     let Some(Frame::Resolve { frame }) = txn.rules_mut().frames.first_mut() else {
         return Err("missing kernel invocation".into());
     };

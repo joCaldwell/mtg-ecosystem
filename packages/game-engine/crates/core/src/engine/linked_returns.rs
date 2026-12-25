@@ -492,8 +492,31 @@ impl RulesTxn {
     }
 }
 
+impl RulesTxn {
+    /// Whether the resolving trigger, if it is `source`'s own, was printed on
+    /// another card its source was then a copy of. An activated ability
+    /// borrowed from another card reads the same, so it isn't asked.
+    fn running_as_copy(&self, source: ObjectId) -> Option<bool> {
+        let running = self.entry(self.kernel_root().ok()?.stack_id).ok()?;
+        let own = matches!(
+            running.kind,
+            StackKind::Triggered {
+                ability: EffectiveTriggerAbility::Intrinsic { .. },
+                ..
+            }
+        );
+        (own && running.source == Some(source)).then_some(())?;
+        Some(self.program_face(running)?.card() != source.card)
+    }
+}
+
 fn linked_cards(txn: &RulesTxn, source: ObjectId) -> Vec<ObjectId> {
-    let copied = (txn.current(source).ok()).map(|object| txn.as_copy(object));
+    // CR 113.7a, 607.5: a waiting ability reads as the object it is from did,
+    // whatever its source has become a copy of since.
+    let copied = txn.running_as_copy(source).or_else(|| {
+        let object = txn.current(source).ok()?;
+        Some(txn.as_copy(object))
+    });
     txn.state
         .rules
         .linked_exile

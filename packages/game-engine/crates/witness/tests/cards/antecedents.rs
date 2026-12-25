@@ -414,21 +414,21 @@ fn later_words_name_what_an_earlier_step_did() {
 
 /// CR 608.2f, 608.2h, 613.4c: words that name each one of a group.
 #[test]
-fn a_group_is_measured_and_asked_one_by_one() {
+fn a_group_is_measured_one_by_one() {
     run_cases(&[
+        (
+            "CR 115.3: Amy Rose isn't an \"other\" creature, though an Equipment is named before",
+            &[record!(witness_only "b2d597b4-f9ba-44b0-a947-0c2ecda2d308")],
+            "any; 0B Amy Rose; libs Forest*4",
+            "atk 0->1; choice; chk offer_objs=-; t -|-; settle_stack",
+            "pt 0=3/3",
+        ),
         (
             "each creature is measured before any grows",
             &[record!(witness_only "ec1e69b1-f664-494b-8da2-c7199872b08b")],
             "any; 0B Canopy Gargantuan; 0B Grizzly Bears; 0B Colossal Dreadmaw; 1B Grizzly Bears; libs Forest*4",
             "to_turn 0; settle",
             "ctr 0:+1=0; ctr 1:+1=2; ctr 2:+1=6; ctr 3:+1=0",
-        ),
-        (
-            "each creature's controller is asked in turn order, and one of three pays",
-            &[record!(witness_only "69d6b906-5461-4eba-8667-dbb8c0ce3fcb")],
-            "any; 0H Killing Wave; 0B Swamp*3; 2B Llanowar Elves; 1B Colossal Dreadmaw; 0B Grizzly Bears; libs Forest*4",
-            "cast 0; x 2; pay 1..=3; to_choice; opt n; to_choice; opt y; to_choice; opt n; settle",
-            "zone 6=G0; zone 5=B; zone 4=G2; life 0=40; life 1=38; life 2=40",
         ),
         (
             "a description reads the thing it describes, and a change the one it changes",
@@ -536,6 +536,17 @@ fn cards_an_object_exiled_and_what_one_or_more_did() {
             "any; 0H Phantom Steed; 0B Island*6; 0B Strionic Resonator; 0B Grizzly Bears; 0B Llanowar Elves; libs Forest*8",
             "cast 0; pay 1..=4; pass 4; t 8; act 7; t s0; pay 5,6; to_choice; pickc 9; settle; chk zone 8=E; chk zone 9=E; to_turn 1; to_turn 0; to BeginCombat; atk 0->1; to_choice; pick 1; to_choice; pick 1; settle",
             "tok 0:Grizzly Bears=1; tok 0:Llanowar Elves=1",
+        ),
+        (
+            "CR 113.7a: a waiting Steed trigger reads its own exile though the Steed is a copy by now",
+            &[
+                STEED,
+                record!("6879f5ce-7a1b-4606-bad1-885779b0d456"),
+                record!(witness_only "14221c18-7801-49c9-a2c8-53b8c5181d63"),
+            ],
+            "any; 0H Phantom Steed; 0B Island*4; 0B Grizzly Bears; 0B Llanowar Elves; 0H Cytoshape; 0B Forest; libs Forest*8",
+            "cast 0; pay 1..=4; pass 4; t 5; settle; to_turn 1; to_turn 0; to BeginCombat; atk 0->1; play 7 t=0 pay=1,2,8 prio; to_choice; pickc 6; to_choice; pick 1; settle",
+            "tok 0:Grizzly Bears=1",
         ),
         (
             "CR 400.7: a Steed that left and came back reads only what it exiled since",

@@ -915,6 +915,22 @@ pub(super) fn validate(txn: &RulesTxn, task: &Task, node: &Node) -> Result<(), S
     }) {
         return invalid();
     }
+    // CR 701.23a: each searcher found no more than they could, among their own.
+    if let ChoiceDomain::Objects { set, maximum, .. } = choice.domain
+        && task.searched(set).is_some()
+    {
+        for (answer, asked) in (answers.iter())
+            .filter_map(|answer| Some((answer, done.iter().find(|a| a.for_ == answer.for_)?)))
+            .filter(|(answer, _)| txn.is_live(answer.for_))
+        {
+            let (found, probe) = (answer.picked.objects(), asking(task, &choice, *asked));
+            let there = txn.control_objects(&probe, set)?;
+            let most = super::execution::capped(&txn.amount(&probe, maximum)?, there.len());
+            if found.len() > most || !found.iter().all(|card| there.contains(card)) {
+                return invalid();
+            }
+        }
+    }
     match (vote, choice.domain) {
         (None, _) if !choice.vote() => Ok(()),
         // CR 701.38a: the vote is this resolution's own record between the

@@ -9,6 +9,21 @@ use crate::compose::block_account::{
 };
 use crate::resolution;
 
+/// Whether the two describe things of different card types, as "target
+/// Equipment" and "other target creature": "other" can't mean that one.
+fn kinds_apart(prior: &ast::ObjectFilter, later: &ast::ObjectFilter) -> bool {
+    let kinds = |filter: &ast::ObjectFilter| {
+        let subtypes = filter.subtypes.iter().flatten();
+        let implied = subtypes.filter_map(|subtype| mtg_contracts::kir::subtype_card_type(subtype));
+        let printed = filter.types.iter().flatten();
+        (printed.map(|word| format!("{word:?}")))
+            .chain(implied.map(|kind| format!("{kind:?}")))
+            .collect::<Vec<_>>()
+    };
+    let (prior, later) = (kinds(prior), kinds(later));
+    !prior.is_empty() && !later.is_empty() && !prior.iter().any(|kind| later.contains(kind))
+}
+
 impl Walker<'_> {
     /// CR 603.2: an object mentioned before `path`. A trigger alternative's
     /// subject is context for an "other" inside that alternative and for
@@ -190,6 +205,7 @@ impl Walker<'_> {
         own: &str,
         path: &str,
     ) -> Proof<bool> {
+        let later = target;
         let mut prior: Vec<_> = self
             .out
             .iter()
@@ -201,7 +217,8 @@ impl Walker<'_> {
                 match row.r#ref.as_ref() {
                     ResolvedRef::Target(target)
                         if self.permanent_targets.contains(&target.slot)
-                            && matches!(self.paths.object(at), Some(ast::ObjectRef::Target(_)))
+                            && matches!(self.paths.object(at), Some(ast::ObjectRef::Target(earlier))
+                                if !kinds_apart(&earlier.filter, &later.filter))
                             && self.paths.selection_id(at).is_some_and(|id| id != own)
                             && in_scope(at, path)
                             && mode_step(at).is_some_and(|step| {
