@@ -3,7 +3,7 @@ import { cx } from "./internal.ts";
 import styles from "./Badge.module.css";
 
 export interface BadgeProps extends HTMLAttributes<HTMLSpanElement> {
-  tone?: "neutral" | "agent" | "warn";
+  tone?: "neutral" | "agent" | "warn" | "brand";
 }
 
 /** A small count pill. */

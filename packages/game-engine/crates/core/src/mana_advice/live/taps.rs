@@ -201,10 +201,12 @@ fn count_made(
     let offers = offered_sources(decision, sources, &objects_by_handle(view)?)?;
     let taps_for_mana = ManaTaps::read(catalog, view, &offers, &[], work)?;
     let mut counted = BTreeMap::new();
-    let mut tapping = vec![];
+    let mut choosing = vec![];
     for (_, object, offer) in &offers {
-        if offer.options.iter().all(|option| option.taps) {
-            tapping.push((*object, *offer));
+        // Options that don't tap may cost other things, so only one of them
+        // leaves nothing but its mana to choose.
+        if offer.options.len() == 1 || offer.options.iter().all(|option| option.taps) {
+            choosing.push((*object, *offer));
         }
         for (option, offered) in (0u32..).zip(&offer.options) {
             work.charge(1 + offered.outputs.len() + offered.effects.len())?;
@@ -230,7 +232,7 @@ fn count_made(
             });
         }
     }
-    let alike = (taps_for_mana.alike(&tapping, work)).unwrap_or_default();
+    let alike = (taps_for_mana.alike(&choosing, work)).unwrap_or_default();
     let asks = counted.values().any(|made| !made.asked.is_empty());
     let colors_matter = asks && taps_for_mana.spent_colors_matter(work).unwrap_or(true);
     Some(MadeMana {
@@ -401,8 +403,9 @@ impl<'a> ManaTaps<'a> {
         Some(taps)
     }
 
-    /// Which of these offers, whose sources always tap, have outputs that
-    /// nothing visible tells apart but by the symbols they can pay.
+    /// Which of these offers, whose options all tap their source or are but
+    /// one, have outputs that nothing visible tells apart but by the symbols
+    /// they can pay.
     fn alike(
         &self,
         offers: &[(&VisibleObject, &ManaSource)],
@@ -420,7 +423,9 @@ impl<'a> ManaTaps<'a> {
                 continue;
             }
             let types = outputs().flatten().copied().collect();
-            for trigger in &self.triggers {
+            // CR 106.12a: they trigger as a permanent is tapped for mana.
+            let taps = offer.options.iter().any(|option| option.taps);
+            for trigger in self.triggers.iter().filter(|_| taps) {
                 if trigger.matches(self.view, object, &types, work)? != Tri::No {
                     continue 'offers;
                 }

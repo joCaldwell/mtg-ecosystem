@@ -11,6 +11,7 @@ pub struct PhasingSchedule {
     members: BTreeMap<ObjectId, PhaseReturn>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum PhaseReturn {

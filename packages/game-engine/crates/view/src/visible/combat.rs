@@ -51,6 +51,7 @@ pub struct CommanderDamageForecast {
     pub damage: Quantity,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ForecastLoss {

@@ -2,18 +2,103 @@ use num_bigint::{BigInt, Sign};
 use num_traits::ToPrimitive;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize, de};
-use std::{borrow::Cow, cmp::Ordering, fmt, str::FromStr};
+use std::{
+    borrow::Cow,
+    cmp::Ordering,
+    fmt,
+    hash::{Hash, Hasher},
+    str::FromStr,
+};
 
 use QuantityRepr::{Big, Small};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Quantity(QuantityRepr);
 
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Eq)]
 enum QuantityRepr {
     Small(i64),
     // Always outside the i64 range, so each quantity has one representation.
     Big(Box<BigInt>),
+}
+
+impl Hash for QuantityRepr {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            Small(value) => {
+                0u8.hash(state);
+                value.hash(state);
+            }
+            Big(value) => {
+                1u8.hash(state);
+                value.hash(state);
+            }
+        }
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn clone_big(value: &BigInt) -> QuantityRepr {
+    Big(Box::new(value.clone()))
+}
+
+#[cold]
+#[inline(never)]
+fn eq_big(left: &BigInt, right: &BigInt) -> bool {
+    left == right
+}
+
+#[cold]
+#[inline(never)]
+fn cmp_big(left: &BigInt, right: &BigInt) -> Ordering {
+    left.cmp(right)
+}
+
+#[cold]
+#[inline(never)]
+fn format_big(value: &BigInt) -> String {
+    value.to_string()
+}
+
+fn format_small(value: i64, buf: &mut [u8; 24]) -> &str {
+    let mut n = value.unsigned_abs();
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    if value < 0 {
+        i -= 1;
+        buf[i] = b'-';
+    }
+    std::str::from_utf8(&buf[i..]).expect("ascii quantity")
+}
+
+impl Clone for QuantityRepr {
+    #[inline]
+    fn clone(&self) -> Self {
+        match self {
+            Small(value) => Small(*value),
+            Big(value) => clone_big(value),
+        }
+    }
+}
+
+impl PartialEq for QuantityRepr {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Small(left), Small(right)) => left == right,
+            (Big(left), Big(right)) => eq_big(left, right),
+            _ => false,
+        }
+    }
 }
 
 impl Quantity {
@@ -178,7 +263,7 @@ impl Ord for Quantity {
     fn cmp(&self, other: &Self) -> Ordering {
         match (&self.0, &other.0) {
             (Small(left), Small(right)) => left.cmp(right),
-            (Big(left), Big(right)) => left.cmp(right),
+            (Big(left), Big(right)) => cmp_big(left, right),
             // All negative Big values precede the Small range, and positive ones follow it.
             (Small(_), Big(right)) => Sign::NoSign.cmp(&right.sign()),
             (Big(left), Small(_)) => left.sign().cmp(&Sign::NoSign),
@@ -239,29 +324,13 @@ impl fmt::Debug for QuantityRepr {
 }
 
 impl Serialize for Quantity {
-    #[inline]
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         match &self.0 {
             Small(value) => {
                 let mut buf = [0u8; 24];
-                let mut n = value.unsigned_abs();
-                let mut i = buf.len();
-                loop {
-                    i -= 1;
-                    buf[i] = b'0' + (n % 10) as u8;
-                    n /= 10;
-                    if n == 0 {
-                        break;
-                    }
-                }
-                if *value < 0 {
-                    i -= 1;
-                    buf[i] = b'-';
-                }
-                let text = std::str::from_utf8(&buf[i..]).expect("ascii quantity");
-                s.serialize_str(text)
+                s.serialize_str(format_small(*value, &mut buf))
             }
-            Big(value) => s.serialize_str(&value.to_string()),
+            Big(value) => s.serialize_str(&format_big(value)),
         }
     }
 }

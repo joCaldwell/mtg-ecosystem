@@ -11,6 +11,7 @@ use mtg_contracts::{
     kir::{ContributionValue, Stat, StaticRule},
 };
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Suppression {
@@ -33,6 +34,7 @@ impl Suppression {
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::engine) struct Contribution {
@@ -128,6 +130,7 @@ pub(in crate::engine) fn bind(
     })
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TotalPowerPayment {
@@ -304,6 +307,7 @@ pub(super) fn validate_receipt(
 
 /// CR 702.122b. At publication the activation has not yet finished. Use
 /// the authorized tap member now and join the completed ledger on restore.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TapWitness {

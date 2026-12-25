@@ -41,6 +41,7 @@ pub enum Observed {
 
 /// CR 603.4, 602.5: what a trigger or activation condition read, and
 /// whether it held.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConditionEvidence {
