@@ -207,7 +207,9 @@ function view(db: Database, lobby: Lobby, actor: Actor, { tables, seen }: Channe
   return {
     id: lobby.id, state: lobby.state, revision: lobby.revision, you: you.seat,
     ...(you.seat === 0 && lobby.code && { code: lobby.code, code_expires_at: lobby.code_expires_at! }),
-    ...(lobby.game_id && { game_id: lobby.game_id }),
+    // Leaving the game keeps the lobby place, but the lobby must no longer open that seat.
+    ...(lobby.game_id && db.prepare("SELECT 1 FROM game_grants WHERE game_id=? AND user_id=?")
+      .get(lobby.game_id, actor.user_id) && { game_id: lobby.game_id }),
     server: { name: lobby.server, online: status === "online" }, problems,
     seats: Array.from({ length: lobby.players }, (_, seat) => {
       const member = members.find(m => m.seat === seat);

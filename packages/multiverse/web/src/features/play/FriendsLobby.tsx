@@ -197,9 +197,11 @@ export function FriendsLobby({ id }: { id: string }) {
     if (location.hash === "#invite") navigate({ page: "play", lobby: id }, { replace: true });
   }, [id]);
   const close = () => show(null);
-  if (returning && lobby?.state === "playing" && lobby.game_id) return <Page width="lg" header={<PageHeader title="Game in progress" />}>
+  if (lobby?.state === "playing" && (returning || !lobby.game_id)) return <Page width="lg" header={<PageHeader title="Game in progress" />}>
     <div className={styles.controls}>
-      <Button variant="primary" onClick={() => enterLobbyGame(lobby, session.user?.id)}>Return to game</Button>
+      {lobby.game_id
+        ? <Button variant="primary" onClick={() => enterLobbyGame(lobby, session.user?.id)}>Return to game</Button>
+        : <span>You left this game. Your place in the lobby is saved for the next one.</span>}
       <ButtonLink variant="ghost" href={href({ page: "play" })}>Back to Play</ButtonLink>
     </div>
   </Page>;

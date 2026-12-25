@@ -37,6 +37,7 @@ export function OpenGame({ host, game, deckName, rename, onChanged }: {
       const result = await api.resumeGame(game.id);
       if (!mounted.current) return;
       const started = opened(result);
+      if (started && (game.left || started.left)) { onChanged(); return; }
       if (started) { host.navigateGame(started.id, result.opening, started); return; }
       failed(resumeMessage(result), retry);
       onChanged();
@@ -56,18 +57,21 @@ export function OpenGame({ host, game, deckName, rename, onChanged }: {
     <div className={styles.text}>
       <h2 id="open-game-title">{stopping ? "Your last game is still stopping" : game.title || (deckName ?? status)}</h2>
       {stopping ? <p>You can start a new game in a moment.</p> :
+        game.left ? <p>{(game.title || deckName) && `${status} · `}You left the table. Your server is still hosting the game.</p> :
         deckName !== undefined && <p>{deckName === null ? "Deck unavailable" : game.title ? `${deckName}, ${status}` : status}{game.practice ? " · Practice from replay" : game.from_board && " · From a playtest"}</p>}
     </div>
     <Toolbar label="Current game">
       {stopping ? <Button onClick={onChanged}>Check again</Button> : <>
-        <Button variant="primary" disabled={resuming} onClick={() => void resume()}>{resuming ? "Resuming…" : "Resume"}</Button>
+        {(!game.left || game.state === "paused") && <Button variant="primary" disabled={resuming} onClick={() => void resume()}>
+          {resuming ? "Resuming…" : game.left ? "Resume for others" : "Resume"}
+        </Button>}
         {game.owner && rename}
         {game.owner && <Button variant="ghost" disabled={ending !== null || resuming} onClick={() => setEnding({ busy: false })}>End</Button>}
       </>}
     </Toolbar>
     {ending && <ConfirmDialog title={game.practice ? "End this practice game?" : match ? "End this match?" : "End this game?"} tone="danger" confirmLabel={game.practice ? "End practice" : match ? "End match" : "End game"} busy={ending.busy}
       onClose={() => setEnding(null)} onConfirm={() => void end()}>
-      {game.practice ? "It ends with no result. The original game is unchanged." : match ? "This game and its match stop with no result, and you can start another." : "It stops with no result, and you can start another."}
+      {game.practice ? "It ends with no result. The original game is unchanged." : match ? "This game and its match stop with no result, and you can start another." : game.shared ? "This ends the game for everyone without a result." : "It stops with no result, and you can start another."}
       {ending.error && <ErrorLine>{ending.error}</ErrorLine>}
     </ConfirmDialog>}
   </section>;
