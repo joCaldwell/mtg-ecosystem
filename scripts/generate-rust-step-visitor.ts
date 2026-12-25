@@ -524,6 +524,8 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     }
     return `            Self::${variant}(m) => StepModifiers { optional: m.optional.is_some(), decided_by: m.decided_by.as_deref() },`;
   });
+  const offers = unions.get("Effect")!.map(({ variant }) =>
+    `            Self::${variant}(m) => (&mut m.optional, &mut m.decided_by),`);
   const triggerGrouped = unions.get("Trigger")!.map(({ variant }) => `            Self::${variant}(t) => t.grouping.is_some(),`);
 
   const headers = unions.get("Ability")!.map(({ variant, type }) => {
@@ -777,6 +779,32 @@ ${tagArms("Effect")}
 ${stepModifiers.join("\n")}
         }
     }
+
+    fn offer_fields(&mut self) -> (&mut Option<crate::True>, &mut Option<Box<PlayerRef>>) {
+        match self {
+${offers.join("\n")}
+        }
+    }
+
+    /// CR 608.2d: the printed "may" of this instruction, and the instruction
+    /// without it.
+    pub fn take_offer(&self) -> (Option<Offer>, Self) {
+        let mut bare = self.clone();
+        let (optional, decided_by) = bare.offer_fields();
+        let offer = optional.take().map(|_| Offer { who: decided_by.take() });
+        (offer, bare)
+    }
+
+    /// This instruction with the player \`who\` named beside it.
+    pub fn named_beside(mut self, who: Option<Box<PlayerRef>>) -> Self {
+        *self.offer_fields().1 = who;
+        self
+    }
+}
+
+/// CR 608.2d: "[who] may" or "[who] may have"; you when no one is named.
+pub struct Offer {
+    pub who: Option<Box<PlayerRef>>,
 }
 
 /// The archived modifiers common to every instruction.

@@ -184,12 +184,28 @@ pub(super) fn members(
     {
         return Err(step("for_each", "unpaid_together"));
     }
-    Ok(Instruction::Kernel {
-        node: kir::Node::ForEach {
-            var: member.id(),
+    let var = member.id();
+    let node = match body {
+        // CR 611.2c: a permission for each of them is one permission that
+        // names them all. A limit would be each card's own.
+        kir::Node::Do(Verb::Permit { mut permit, until })
+            if permit.uses.is_none()
+                && permit.cards
+                    == (SetExpr::One {
+                        object: Ref::BoundVar { id: var },
+                    }) =>
+        {
+            permit.cards = set;
+            kir::Node::Do(Verb::Permit { permit, until })
+        }
+        body => kir::Node::ForEach {
+            var,
             over: kir::Domain::Objects { set },
             body: Box::new(body),
         },
+    };
+    Ok(Instruction::Kernel {
+        node,
         source_block: cx.source_block,
     })
 }

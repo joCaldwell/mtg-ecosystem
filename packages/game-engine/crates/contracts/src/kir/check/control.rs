@@ -372,52 +372,34 @@ impl Walk<'_, '_> {
             self.player(chooser)?;
             return self.control_body(child, true);
         }
-        // CR 608.2d, 800.4a/g: a player may choose to draw. If
-        // that player has left, the draw cannot be performed.
-        let own_draw = matches!(child.verb(), Some(Verb::Draw { player, .. })
-            if player == chooser);
         // CR 107.1c: "up to N" counts only the chooser's own fixed draw.
-        if up_to
-            && !matches!(child, Node::Do(Verb::Draw { player, amount })
-                if player == chooser && amount.as_fixed().is_some_and(|n| *n > Quantity::zero()))
-        {
-            return unaudited("up to N needs the chooser's fixed draw");
+        if up_to {
+            let own = matches!(child, Node::Do(Verb::Draw { player, amount })
+                if player == chooser && amount.as_fixed().is_some_and(|n| *n > Quantity::zero()));
+            if !own {
+                return unaudited("up to N needs the chooser's fixed draw");
+            }
         }
-        let own_copy = matches!(child.verb(), Some(Verb::CopyStackObject { copier, .. })
-            if copier == chooser);
         if self.target_controller_chooser(chooser) {
-            // CR 608.2h, 800.4a, 800.4g: the last-known controller
-            // of a filtered target may only search or shuffle their
-            // own library. Once they leave, that library left with
-            // them, so skipping the choice deprives no live player.
+            // CR 608.2h, 800.4a: the target's last controller; one who has
+            // left the game does nothing.
             self.player(chooser)?;
-            if !own_draw && !own_copy && !Self::own_library(child, chooser) {
-                return unaudited("target controller choice outside their library");
-            }
         } else {
-            self.control_player(chooser, !own_draw)?;
-            if !own_draw && !own_copy {
-                self.decider(chooser)?;
-            }
-        }
-        // CR 118.3, 608.2d: the continuation decides before asking
-        // whether the action can be started.
-        if !crate::kir::optional_feasible(child) {
-            return unaudited("optional action feasibility");
+            self.control_player(chooser, !up_to)?;
         }
         self.control_body(child, true)
     }
 
-    /// CR 118.12, 609.3: a required action reads as done or impossible, so
-    /// one that could be done in part has no single answer.
+    /// CR 118.12, 609.3: a required action of one player, done as far as it
+    /// can be; "if they can't" asks whether all of it could.
     pub(super) fn attempt(&mut self, actor: &PlayerExpr, child: &Node) -> Result<(), KirError> {
         if self.scan {
             self.player(actor)?;
             return self.control_body(child, true);
         }
         self.control_player(actor, true)?;
-        if actor.is_group() || !crate::kir::attempt_feasible(child) {
-            return unaudited("required action feasibility");
+        if actor.is_group() {
+            return unaudited("a required action of a group");
         }
         self.control_body(child, true)
     }

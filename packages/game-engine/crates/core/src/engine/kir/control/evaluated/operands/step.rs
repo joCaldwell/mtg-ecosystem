@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use mtg_contracts::KeywordAbility;
 use mtg_contracts::kir::{
     self, Amount, CounterPart, DamageHit, Distribution, Evaluated, EvaluatedVerb, OperandSlot,
-    PlayerExpr, QuantityDomain, Ref, Resolved, Until, Verb, VerbSignature,
+    Permit, PlayerExpr, QuantityDomain, Ref, Resolved, Until, Verb, VerbSignature,
 };
 
 use super::super::super::{Stage, Task};
@@ -14,7 +14,8 @@ use super::battlefield_result;
 use crate::engine::kir::exec::{exchange_control, exchange_life};
 use crate::engine::{
     EventFacts, EventGroup, InstructionOutcome, Object, ObjectId, PlayerDrawAttempts, PlayerId,
-    ProposedEvent, Quantity, ResolvedEffectKind, RulesTxn, Zone, attachments, combat, publish,
+    ProposedEvent, Quantity, ResolvedEffectKind, RulesTxn, Zone, attachments, combat,
+    linked_returns, publish,
 };
 
 impl RulesTxn {
@@ -195,6 +196,11 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
             matches!(txn.evaluated_objects(task, what)?, Resolved::Present(objects) if
                     objects.iter().any(|&id| txn.current(id).is_ok_and(Object::present_on_battlefield)))
         }
+        // CR 406.3: only a card exiled face down is looked at.
+        Evaluated::LetLook { what, .. } => {
+            matches!(txn.evaluated_objects(task, what)?, Resolved::Present(objects) if
+                    objects.iter().any(|&id| (txn.current(id)).is_ok_and(|o| o.exiled_face_down.is_some())))
+        }
         // CR 701.12a: only a whole exchange can happen.
         Evaluated::ExchangeControl { what } => {
             exchange_control::exchanged_control(txn, task, what)?.is_some()
@@ -233,8 +239,13 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
             }
             false
         }
-        Evaluated::GrantPlay { what, .. }
-        | Evaluated::Play { what, .. }
+        Evaluated::Permit {
+            permit: Permit { cards: what, .. },
+            ..
+        }
+        | Evaluated::Play {
+            permit: Permit { cards: what, .. },
+        }
         | Evaluated::CopyCard { what, .. } => {
             matches!(txn.evaluated_objects(task, what)?, Resolved::Present(objects) if !objects.is_empty())
         }
@@ -394,11 +405,25 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
     if let Evaluated::CopyCard { what, count } = operands {
         return perform::perform_card_copies(txn, &task, what, count, block);
     }
-    if let Evaluated::Play { what, .. } = operands {
-        return txn.begin_plays(task, what);
+    if let Evaluated::Play { permit } = operands {
+        return txn.begin_plays(task, permit);
     }
-    if matches!(operands, Evaluated::GrantPlay { .. }) {
-        return txn.grant_play(task, operands, block);
+    if let Evaluated::Permit { permit, until } = operands {
+        return txn.grant_play(task, (permit, until), block);
+    }
+    if let Evaluated::LetLook { what, who } = operands {
+        if let (Resolved::Present(cards), Resolved::Present(players)) = (
+            txn.evaluated_objects(&task, what)?,
+            txn.evaluated_players(&task, who)?,
+        ) {
+            for card in cards {
+                for &player in &players {
+                    linked_returns::allow_look(txn, card, player);
+                }
+            }
+        }
+        let done = InstructionOutcome::Effect { actual: None };
+        return txn.complete_evaluated(&task, None, [done]);
     }
     if let Evaluated::ExchangeControl { what } = operands {
         // A lone instruction is performed without its task running.

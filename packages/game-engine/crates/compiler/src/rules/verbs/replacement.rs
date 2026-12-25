@@ -105,7 +105,7 @@ pub(crate) fn move_replaced<'a>(
         && to.is_some()
         && duration.is_none()
         && matches!(owner, None | Some(Owner::Your | Owner::Any))
-        && play_card::names_cast_spell(what)
+        && play_card::is_cast_spell(what)
     {
         return Ok(MoveExile::CastSpell);
     }
@@ -209,7 +209,7 @@ fn lower_move(
     let subject = move_exile(effect).map_err(reject)?;
     let mut cause = None;
     let object = match subject {
-        MoveExile::CastSpell => return play_card::lower_graveyard_exile(cx),
+        MoveExile::CastSpell => return play_card::exile_cast_spells(cx),
         MoveExile::Matching(filter) => {
             let mut filter = filter.clone();
             if filter.cls == Some(ast::ObjectFilterCls::Card) {

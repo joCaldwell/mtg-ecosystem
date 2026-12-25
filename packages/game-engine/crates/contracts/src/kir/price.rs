@@ -1,7 +1,7 @@
 //! CR 118: what something costs, one form for every place that asks for a
 //! payment.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use super::{Amount, CounterKind, PlayerCounterKind, PlayerExpr, Pred, Ref};
+use super::{Amount, Cond, CounterKind, PlayerCounterKind, PlayerExpr, Pred, Ref, StepRole};
 use crate::{ColorHybridSymbol, ManaCost, SpendOnly, Together};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -58,6 +58,35 @@ impl Pay {
         Self {
             times: Some(CostN::X),
             ..Self::may(who, one)
+        }
+    }
+
+    /// CR 101.4: every player of a group chooses whether to pay, and what
+    /// with, before any of them does.
+    pub fn each_decides(&self) -> bool {
+        self.who.is_group() && !self.first
+    }
+
+    /// CR 118.12a: the players this payment, saved as `id`, asked who `paid`,
+    /// or those who didn't.
+    pub fn payers(&self, id: u32, var: u32, paid: bool) -> PlayerExpr {
+        let did = Cond::Among {
+            player: PlayerExpr::Is {
+                who: Ref::BoundVar { id: var },
+            },
+            players: PlayerExpr::Is {
+                who: Ref::kept(id, StepRole::Player),
+            },
+        };
+        PlayerExpr::Where {
+            players: Box::new(self.who.clone()),
+            var,
+            condition: Box::new(match paid {
+                true => did,
+                false => Cond::Not {
+                    condition: Box::new(did),
+                },
+            }),
         }
     }
 

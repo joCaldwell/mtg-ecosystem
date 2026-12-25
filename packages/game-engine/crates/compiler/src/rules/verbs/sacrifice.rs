@@ -10,8 +10,8 @@ pub(super) fn lower(
     sacrifice: &ast::EffectSacrifice,
 ) -> Result<Instruction, Failure> {
     let ast::EffectSacrifice {
-        optional,
-        decided_by,
+        optional: _,
+        decided_by: _,
         starting_with,
         for_each,
         for_each_beyond,
@@ -32,28 +32,22 @@ pub(super) fn lower(
     {
         return Err(step("sacrifice", "chooser_or_distribution"));
     }
-    check_optional_chooser("sacrifice", optional.is_some(), who, decided_by.as_deref())?;
     let player = pilot_player(cx, who)?;
     if let ast::ObjectRef::Rest(rest) = what.as_ref()
-        && let Some(instruction) = kept_rest(cx, who, &player, rest, what, optional.is_some())?
+        && let Some(instruction) = kept_rest(cx, who, &player, rest, what)?
     {
         return Ok(instruction);
     }
     if let Some((what, _)) = crate::operands::chosen_cards_of(what) {
-        return Ok(wrap(
-            cx,
-            Verb::Sacrifice {
-                player,
-                count: None,
-                up_to: false,
-                what,
-            },
-            optional.is_some(),
-        ));
+        return Ok(cx.act(Verb::Sacrifice {
+            player,
+            count: None,
+            up_to: false,
+            what,
+        }));
     }
     if let ast::ObjectRef::All(set) = what.as_ref() {
-        if optional.is_some()
-            || set.filter.zone.is_some()
+        if set.filter.zone.is_some()
             || !matches!(
                 who.as_ref(),
                 ast::PlayerRef::You(_)
@@ -81,25 +75,17 @@ pub(super) fn lower(
             None => return Err(step("sacrifice", "subject")),
         };
         let count = (subjects.kept_id().is_none()).then(|| Amount::fixed(1));
-        return Ok(wrap(
-            cx,
-            Verb::Sacrifice {
-                player,
-                count,
-                up_to: false,
-                what: subjects,
-            },
-            optional.is_some(),
-        ));
+        return Ok(cx.act(Verb::Sacrifice {
+            player,
+            count,
+            up_to: false,
+            what: subjects,
+        }));
     };
-    // CR 107.1c, 608.2d: "any number of" is up to all of them. A "may" around
-    // it is a second way to take none.
+    // CR 107.1c, 608.2d: "any number of" is up to all of them.
     let any = counters::any_number(&selection.count);
     let up_to = any || selection.up_to.is_some();
-    if up_to && optional.is_some()
-        || selection.group_constraints.is_some()
-        || selection.random.is_some()
-    {
+    if selection.group_constraints.is_some() || selection.random.is_some() {
         return Err(step("sacrifice", "choice"));
     }
     if let Some(greatest) = crate::operands::greatest_among(&selection.filter)? {
@@ -123,16 +109,12 @@ pub(super) fn lower(
     let mut filter = lower_sacrifice_filter(&source_filter, cx.context)?;
     filter.0.extend(compared);
     filter.0.extend(other);
-    Ok(wrap(
-        cx,
-        Verb::Sacrifice {
-            player,
-            count,
-            up_to,
-            what: SetExpr::battlefield(filter),
-        },
-        optional.is_some(),
-    ))
+    Ok(cx.act(Verb::Sacrifice {
+        player,
+        count,
+        up_to,
+        what: SetExpr::battlefield(filter),
+    }))
 }
 
 /// CR 701.21a: "[each player] sacrifices all [permanents] they control":
@@ -151,16 +133,12 @@ fn all(
     let other = referent::other_atom(cx, printed, &mut filter)?;
     let mut pred = lower_sacrifice_filter(&filter, cx.context)?;
     pred.0.extend(other);
-    Ok(wrap(
-        cx,
-        Verb::Sacrifice {
-            player,
-            count: None,
-            up_to: false,
-            what: SetExpr::battlefield(pred),
-        },
-        false,
-    ))
+    Ok(cx.act(Verb::Sacrifice {
+        player,
+        count: None,
+        up_to: false,
+        what: SetExpr::battlefield(pred),
+    }))
 }
 
 /// CR 101.4, 701.21a: "sacrifices the rest" ("all other [pool] they
@@ -174,7 +152,6 @@ fn kept_rest(
     player: &PlayerExpr,
     rest: &ast::ObjectRefRest,
     what: &ast::ObjectRef,
-    optional: bool,
 ) -> Result<Option<Instruction>, Failure> {
     let set = match rest {
         ast::ObjectRefRest {
@@ -210,34 +187,12 @@ fn kept_rest(
     let Some(what) = set else {
         return Ok(None);
     };
-    if optional {
-        return Err(step("sacrifice", "rest"));
-    }
-    Ok(Some(wrap(
-        cx,
-        Verb::Sacrifice {
-            player: player.clone(),
-            count: None,
-            up_to: false,
-            what,
-        },
-        false,
-    )))
-}
-
-fn wrap(cx: &StepCx<'_>, verb: Verb, optional: bool) -> Instruction {
-    if optional {
-        Instruction::Kernel {
-            node: kir::Node::Optional {
-                chooser: PlayerExpr::you(cx.context),
-                up_to: false,
-                node: Box::new(kir::Node::Do(verb)),
-            },
-            source_block: cx.source_block,
-        }
-    } else {
-        cx.act(verb)
-    }
+    Ok(Some(cx.act(Verb::Sacrifice {
+        player: player.clone(),
+        count: None,
+        up_to: false,
+        what,
+    })))
 }
 
 // CR 506.4 and 509.1g: a disjunction of combat statuses is tested on
@@ -345,14 +300,10 @@ fn member_sacrifice(
         .0
         .push(crate::operands::measured_property(property, value)?);
     filter.0.extend(other);
-    Ok(wrap(
-        cx,
-        Verb::Sacrifice {
-            player,
-            count: Some(count),
-            up_to: false,
-            what: SetExpr::battlefield(filter),
-        },
-        sacrifice.optional.is_some(),
-    ))
+    Ok(cx.act(Verb::Sacrifice {
+        player,
+        count: Some(count),
+        up_to: false,
+        what: SetExpr::battlefield(filter),
+    }))
 }

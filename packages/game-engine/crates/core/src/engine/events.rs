@@ -187,7 +187,7 @@ pub enum BatchCause {
         face: CardFace,
         /// See [`casting::land_permission`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        permission: Option<cast_uses::StaticPlace>,
+        permission: Option<casting::PlayPermissionId>,
     },
     TurnProgression,
     UntapStep,

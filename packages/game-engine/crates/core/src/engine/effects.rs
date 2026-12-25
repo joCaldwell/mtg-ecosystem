@@ -117,8 +117,7 @@ pub struct VisiblePtDelta {
 }
 use mtg_contracts::kir::{
     Amount, Change, ChangeOp, CombatScope, DamageEvent, EventChange, Fixed, Lasting, Layer,
-    ManaChange, Node, PlayAction, PlayHolder, PlayZone, PlayerExpr, Pred, Ref, ReplacedEvent,
-    SetExpr, StaticRule, Until, Verb,
+    ManaChange, Node, Past, PlayerExpr, Pred, Ref, ReplacedEvent, SetExpr, StaticRule, Until, Verb,
 };
 pub(in crate::engine) use statics::{Facts, Holder, ReadAt, UntapStepSet, live_battlefield_rules};
 
@@ -305,8 +304,17 @@ impl ResolvedEffect {
                 affects: CombatScope::Matching { of, .. },
                 ..
             } => *of,
+            ResolvedEffectKind::Permit { players, .. } => match players.as_slice() {
+                [player] => Some(*player),
+                _ => None,
+            },
             _ => None,
         }
+    }
+
+    /// CR 601.2e: see [`ResolvedEffectKind::Permit`].
+    pub(in crate::engine) fn over(&self) -> bool {
+        matches!(self.kind, ResolvedEffectKind::Permit { over: true, .. })
     }
 
     pub(super) fn additional_land_plays(&self, player: PlayerId, turn: u64) -> Option<&Quantity> {
@@ -380,7 +388,7 @@ impl ResolvedEffectKind {
         match self {
             Self::Continuous { targets, .. }
             | Self::Copy { targets, .. }
-            | Self::PlayPermission {
+            | Self::Permit {
                 objects: targets, ..
             } => targets.into(),
             Self::Replacement { bound, .. } | Self::CantBeReplaced { bound, .. } => {
@@ -412,7 +420,7 @@ impl ResolvedEffectKind {
     pub(super) fn only_objects(&self) -> Option<std::borrow::Cow<'_, [ObjectId]>> {
         match self {
             Self::Continuous { targets, .. } | Self::Copy { targets, .. } => Some(targets.into()),
-            Self::PlayPermission { objects, .. } => (!objects.is_empty()).then(|| objects.into()),
+            Self::Permit { objects, .. } => (!objects.is_empty()).then(|| objects.into()),
             Self::Replacement {
                 replacement, bound, ..
             } => happens_to(&replacement.event, bound).map(Into::into),
@@ -451,7 +459,7 @@ impl ResolvedEffectKind {
                 affects: CombatScope::Target { target },
                 ..
             } => std::slice::from_ref(target).into(),
-            Self::PlayPermission { .. }
+            Self::Permit { .. }
             | Self::Combat {
                 affects: CombatScope::Matching { .. },
                 ..
@@ -499,8 +507,13 @@ impl ResolvedEffectKind {
             | Self::DamageCantBePrevented { .. }
             | Self::ActivationProhibition { .. }
             | Self::SpellRule { .. }
-            | Self::PlayPermission { .. } => None,
+            | Self::Permit { .. } => None,
         }
+    }
+    /// CR 607.2a: a permission to play whatever its source has exiled.
+    pub(super) fn reads_linked_exile(&self) -> bool {
+        matches!(self, Self::Permit { permit, .. }
+            if matches!(permit.cards, SetExpr::Past { of: Past::Linked { .. }, .. }))
     }
     /// CR 611.2a: whether `verb` is the kind of KIR step that creates this
     /// effect; the sites that pair a step with its effect check the rest.
@@ -517,7 +530,7 @@ impl ResolvedEffectKind {
             }
             Self::Continuous { .. } | Self::Copy { .. } => matches!(verb, Verb::Continuous(_)),
             Self::Replacement { .. } => matches!(verb, Verb::InstallReplacement { .. }),
-            Self::PlayPermission { .. } => matches!(verb, Verb::GrantPlay { .. }),
+            Self::Permit { .. } => matches!(verb, Verb::Permit { .. }),
             Self::AdditionalLandPlays { .. } => matches!(verb, Verb::AdditionalLandPlays { .. }),
             Self::Combat { .. } => matches!(verb, Verb::SetCombatRules { .. }),
             Self::PlayerRestriction { .. }
@@ -645,19 +658,26 @@ pub enum ResolvedEffectKind {
     },
     /// CR 611.2c, 400.7: named cards and ability recipients are
     /// incarnation-bound. A rules change can keep a live filter.
-    PlayPermission {
-        #[serde(default, skip_serializing_if = "PlayZone::is_exile")]
-        zone: PlayZone,
+    Permit {
+        permit: mtg_contracts::kir::Permit,
+        /// CR 611.2c: who may play them; none where each card's owner may.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        players: Vec<PlayerId>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
         objects: Vec<ObjectId>,
+        /// CR 608.2h: whose zone "that player's graveyard" was as it began.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        filter: Option<Pred>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        cost: Option<mtg_contracts::kir::PlayPrice>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        spend: Option<mtg_contracts::kir::SpendAs>,
-        action: PlayAction,
-        #[serde(default, skip_serializing_if = "PlayHolder::is_you")]
-        holder: PlayHolder,
+        of: Option<PlayerId>,
+        /// CR 601.2i, 305.1: the plays made under it, if it says how many it
+        /// allows, each with the types of its spell if that is how many for
+        /// each type.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        used: Vec<Vec<CardKind>>,
+        /// CR 601.2e: its duration has ended. It opens nothing any more, but
+        /// a spell cast under it may still be on the stack, so the record
+        /// stays until the turn's cleanup.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        over: bool,
     },
 }
 /// What a spell rule gives each spell it applies to (`kir::SpellRuleGift`).
@@ -675,8 +695,12 @@ pub enum SpellGift {
     TapPayment {
         keyword: mtg_contracts::kir::TapKeyword,
     },
+    /// CR 118.9: the cast option of the install step `step`, as a trigger's.
+    Option { step: u32 },
     /// CR 601.3b.
     AsThoughFlash,
+    /// CR 614.1c.
+    Follows { does: mtg_contracts::kir::Follows },
     /// CR 601.2f, 608.2h: the change, `times` over if the rule counted
     /// something as it was installed.
     Cost {
@@ -809,7 +833,7 @@ fn instruction_until(verb: Option<&Verb>) -> Until {
             | Verb::InstallReplacement { until, .. }
             | Verb::InstallRule { until, .. }
             | Verb::SetCombatRules { until, .. }
-            | Verb::GrantPlay { until, .. },
+            | Verb::Permit { until, .. },
         ) => until.clone(),
         Some(verb)
             if verb.entry_changes().is_some()

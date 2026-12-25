@@ -134,7 +134,6 @@ fn target_information_frame_ref<'a>(
         Frame::Resolve { frame } | Frame::ResolutionChoice { frame, .. } => Some(frame),
         Frame::SettleBatch { batch } => match &batch.completion {
             BatchCompletion::Instruction { frame, .. } => Some(frame),
-            BatchCompletion::Fight { frame } => Some(frame),
             _ => None,
         },
         Frame::CounterPlacement { transaction } => Some(&transaction.frame),

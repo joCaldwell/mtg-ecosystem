@@ -2,8 +2,8 @@
 
 use mtg_contracts::Keyword;
 use mtg_contracts::kir::{
-    Change, ChangeOp, ColorsValue, Evaluated, Fixed, Lasting, Past, PickedValue, PlayerExpr, Ref,
-    Resolved, SetExpr, SubtypeFamily, SubtypesValue, Verb,
+    Change, ChangeOp, ColorsValue, Fixed, Lasting, Past, Permit, PermitHolder, PickedValue,
+    PlayerExpr, Ref, Resolved, SetExpr, SubtypeFamily, SubtypesValue, Until, Verb,
 };
 
 use super::super::super::{Task, attach};
@@ -19,10 +19,10 @@ impl RulesTxn {
     pub(in crate::engine::kir::control::evaluated) fn grant_play(
         &mut self,
         task: Task,
-        operands: Evaluated<'_>,
+        permit: (&Permit, &Until),
         block: u32,
     ) -> Result<(), String> {
-        grant_play(self, task, operands, block)
+        grant_play(self, task, permit, block)
     }
 
     /// CR 611.2a-c, 613.1, 400.7: the continuous effect a step inside an
@@ -134,58 +134,55 @@ impl RulesTxn {
 fn grant_play(
     txn: &mut RulesTxn,
     task: Task,
-    operands: Evaluated<'_>,
+    (permit, until): (&Permit, &Until),
     block: u32,
 ) -> Result<(), String> {
-    use mtg_contracts::kir::PlayZone;
-    let Evaluated::GrantPlay {
-        what,
-        action,
-        holder,
-        cost,
-        spend,
-        until,
-    } = operands
-    else {
-        return Err("expected a play permission".into());
+    // CR 611.2c: a rules change stays live; flashback captures its recipients
+    // like any granted ability.
+    let live = permit.stays_live();
+    let mut objects = match live {
+        true => vec![],
+        false => match txn.evaluated_objects(&task, &permit.cards)? {
+            Resolved::Present(objects) => objects,
+            Resolved::Absent(_) => vec![],
+        },
     };
-    let zone = match what {
-        // One chosen of the cards an earlier step exiled.
-        SetExpr::Pool { .. } => PlayZone::Exile,
-        what if what.exiled_by_step() => PlayZone::Exile,
-        _ => PlayZone::OwnGraveyard,
+    // CR 101.4, 611.2c: who may play them is settled now.
+    let mut players = match &permit.who {
+        PermitHolder::Owner => vec![],
+        PermitHolder::Is(who) => match txn.evaluated_players(&task, who)? {
+            Resolved::Present(players) => players,
+            Resolved::Absent(_) => vec![],
+        },
     };
-    let (mut objects, filter) = match what {
-        // CR 611.2c: a rules change stays live, a granted ability captures
-        // its recipients just like a targeted grant.
-        SetExpr::Matching { filter, .. } if cost.is_none() => (vec![], Some(filter.clone())),
-        _ => (
-            match txn.evaluated_objects(&task, what)? {
-                Resolved::Present(objects) => objects,
-                Resolved::Absent(_) => vec![],
-            },
-            None,
-        ),
+    players.sort_unstable();
+    let of = match permit.names_zone_owner() {
+        Some(of) => match txn.evaluated_players(&task, of)? {
+            Resolved::Present(players) => players.first().copied(),
+            Resolved::Absent(_) => None,
+        },
+        None => None,
     };
+    let nobody = (players.is_empty() && permit.who != PermitHolder::Owner)
+        || (of.is_none() && permit.names_zone_owner().is_some());
     // CR 111.7: a token that left the battlefield ceases to exist, so no
     // permission ever names one.
     objects.retain(|object| !txn.state.rules.tokens.contains_key(&object.card));
     objects.sort();
     objects.dedup();
-    if objects.is_empty() && filter.is_none() {
+    if nobody || (objects.is_empty() && !live) {
         return txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }]);
     }
     let frame = txn.kernel_root()?.clone();
     let actual = txn.create_resolved_effect(
         (&frame, &task.path),
-        ResolvedEffectKind::PlayPermission {
-            zone,
+        ResolvedEffectKind::Permit {
+            permit: permit.clone(),
+            players,
             objects,
-            filter,
-            cost: cost.cloned(),
-            spend,
-            action,
-            holder,
+            of,
+            used: vec![],
+            over: false,
         },
         until,
         block,
@@ -235,8 +232,8 @@ fn nested_continuous_targets(
     });
     // CR 701.47a: "If it isn't a [subtype], it becomes a [subtype]" (amass's
     // bound Army): a member that already has every added subtype gets no
-    // effect. A "[type] in addition" setter (CR 205.1b) shares this shape but
-    // is never optional (`kir::optional_feasible`).
+    // effect. A "[type] in addition" setter (CR 205.1b) shares this
+    // shape but is never optional.
     let additions: Option<Vec<&String>> = changes
         .iter()
         .map(|change| match change {

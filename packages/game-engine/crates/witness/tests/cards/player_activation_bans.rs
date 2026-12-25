@@ -76,6 +76,7 @@ fn grand_abolisher_and_abeyance_activation_bans() {
     let abol_rules = vec![
         PlayerAction::Cast {
             spells: Pred(vec![]),
+            from: None,
             after: 0,
         },
         PlayerAction::Activate {

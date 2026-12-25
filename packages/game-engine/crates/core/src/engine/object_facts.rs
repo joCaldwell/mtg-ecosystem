@@ -25,7 +25,6 @@ pub fn unsupplied_facts() -> u64 {
 pub struct DerivedObject<'a> {
     game: &'a RulesTxn,
     object: &'a Object,
-    proposed_face: Option<&'a Definition>,
 }
 
 /// CR 609.7a, 608.2h: `ObjectFacts` reader over a frozen [`ObjectBefore`]
@@ -44,15 +43,6 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn proposed_face_facts<'a>(
-        &'a self,
-        object: &'a Object,
-        face: &'a Definition,
-    ) -> DerivedObject<'a> {
-        proposed_face_facts(self, object, face)
-    }
-
-    #[inline]
     pub(super) fn before_facts<'a>(
         &'a self,
         fact: &'a ObjectBefore,
@@ -63,22 +53,7 @@ impl RulesTxn {
 }
 
 fn object_facts<'a>(txn: &'a RulesTxn, object: &'a Object) -> DerivedObject<'a> {
-    DerivedObject {
-        game: txn,
-        object,
-        proposed_face: None,
-    }
-}
-fn proposed_face_facts<'a>(
-    txn: &'a RulesTxn,
-    object: &'a Object,
-    face: &'a Definition,
-) -> DerivedObject<'a> {
-    DerivedObject {
-        game: txn,
-        object,
-        proposed_face: Some(face),
-    }
+    DerivedObject { game: txn, object }
 }
 fn before_facts<'a>(
     txn: &'a RulesTxn,
@@ -93,29 +68,21 @@ fn before_facts<'a>(
 }
 
 impl DerivedObject<'_> {
-    /// CR 611.3a: whether the layer reader reads this object: no proposed
-    /// face, and this incarnation is the live one (a departed split spell
-    /// keeps its copiable values).
     /// CR 406.3: a card exiled face down has no characteristics; its facts
     /// are unknown, so no filter matches it.
     fn exiled_face_down(&self) -> bool {
-        self.proposed_face.is_none() && self.object.exiled_face_down.is_some()
+        self.object.exiled_face_down.is_some()
     }
 
-    /// CR 702.103d: the values of the Aura a proposed spell would be, when it
-    /// is read as that one.
-    fn as_aura(&self) -> Option<Cow<'_, Characteristics>> {
-        let face = self.proposed_face.filter(|_| self.object.bestowed)?;
-        (self.game.proposal_types(self.object, &face.characteristics)).ok()
-    }
-
+    /// CR 611.3a: whether the layer reader reads this object: this
+    /// incarnation is the live one (a departed split spell keeps its copiable
+    /// values).
     fn layered(&self) -> bool {
-        self.proposed_face.is_none()
-            && (self.object.zone == Zone::Battlefield
-                || self
-                    .game
-                    .current(self.object.id)
-                    .is_ok_and(|live| live.id == self.object.id && live.zone == self.object.zone))
+        self.object.zone == Zone::Battlefield
+            || self
+                .game
+                .current(self.object.id)
+                .is_ok_and(|live| live.id == self.object.id && live.zone == self.object.zone)
     }
 }
 
@@ -145,9 +112,6 @@ impl ObjectFacts for DerivedObject<'_> {
     }
 
     fn bears(&self, attachment: &str) -> Tri {
-        if self.proposed_face.is_some() {
-            return Tri::Unknown;
-        }
         self.game
             .bears(self.object, attachment)
             .map_or(Tri::Unknown, Tri::from)
@@ -156,17 +120,14 @@ impl ObjectFacts for DerivedObject<'_> {
         self.game.is_transformed(self.object).into()
     }
     fn base(&self) -> Option<Cow<'_, Characteristics>> {
-        if self.proposed_face.is_some() || self.exiled_face_down() {
-            return self.as_aura().or_else(|| self.copiable());
+        if self.exiled_face_down() {
+            return self.copiable();
         }
         let base = self.game.base_characteristics(self.object.id, None);
         base.ok().map(Cow::Owned)
     }
 
     fn modified(&self) -> Tri {
-        if self.proposed_face.is_some() {
-            return Tri::Unknown;
-        }
         self.game
             .is_modified(self.object, self.object.controller)
             .map_or(Tri::Unknown, Tri::from)
@@ -216,19 +177,10 @@ impl ObjectFacts for DerivedObject<'_> {
     fn is_token(&self) -> Tri {
         self.game.is_token_card(self.object.components()).into()
     }
-    // CR 201.2: a proposed face is the spell's face on the stack.
     fn names(&self) -> Option<Vec<&str>> {
-        if let Some(face) = self.proposed_face {
-            return Some(Vec::from_iter(
-                Some(face.name.as_str()).filter(|name| !name.is_empty()),
-            ));
-        }
         self.game.object_names(self.object).ok()
     }
     fn copiable(&self) -> Option<Cow<'_, Characteristics>> {
-        if let Some(face) = self.proposed_face {
-            return Some(Cow::Borrowed(&face.characteristics));
-        }
         // COR-20: an object that has left has no copiable values; its facts
         // are unknown (`None`), never its printed face.
         if self.exiled_face_down() {
@@ -239,7 +191,7 @@ impl ObjectFacts for DerivedObject<'_> {
     // CR 611.3a, 613.1d: layer 4 in every zone (`Scope::zone`).
     fn structural(&self) -> Option<Cow<'_, Characteristics>> {
         if !self.layered() || self.exiled_face_down() {
-            return self.as_aura().or_else(|| self.copiable());
+            return self.copiable();
         }
         self.game.structural_characteristics(self.object.id).ok()
     }
@@ -248,13 +200,13 @@ impl ObjectFacts for DerivedObject<'_> {
     // in other zones (CR 611.3a).
     fn current(&self) -> Option<Cow<'_, Characteristics>> {
         if !self.layered() || self.exiled_face_down() {
-            return self.as_aura().or_else(|| self.copiable());
+            return self.copiable();
         }
         self.game.color_layer(self.object.id).ok()
     }
     fn derived(&self) -> Option<Cow<'_, Characteristics>> {
-        if self.proposed_face.is_some() || self.exiled_face_down() {
-            return self.as_aura().or_else(|| self.copiable());
+        if self.exiled_face_down() {
+            return self.copiable();
         }
         self.game
             .characteristics(self.object.id)
@@ -262,9 +214,6 @@ impl ObjectFacts for DerivedObject<'_> {
             .map(Cow::Owned)
     }
     fn has_keyword(&self, keyword: KeywordAbility) -> Tri {
-        if let Some(face) = self.proposed_face {
-            return face.keywords.has_any(keyword).into();
-        }
         self.game
             .current_keywords(self.object.id)
             .map_or(Tri::Unknown, |held| held.has_any(keyword).into())

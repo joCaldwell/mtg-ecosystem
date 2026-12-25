@@ -46,7 +46,7 @@ impl VerbDesc for Damage {
 
     fn nested(&self, _walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
-            Verb::Fight { .. } => unaudited("keyword action needs a top-level instruction"),
+            Verb::Fight { .. } => Ok(()),
             _ => nested_default(verb),
         }
     }

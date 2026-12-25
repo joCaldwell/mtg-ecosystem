@@ -23,7 +23,7 @@ mod statics;
 mod targets;
 mod triggers;
 
-pub(in crate::kir) use costs::given_cost_admitted;
+pub(in crate::kir) use costs::{alternative_mana, given_cost_admitted, given_terms};
 pub(in crate::kir) use programs::modal_shape;
 pub(super) use programs::program;
 pub(crate) use shells::{labels_fit, validate, validate_detached};

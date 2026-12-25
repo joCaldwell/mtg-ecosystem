@@ -285,7 +285,13 @@ pub(super) fn linked(
         )
     };
     let other = cards.other.take().is_some();
-    let set = SetExpr::linked(crate::operands::lower_card_filter(&cards)?);
+    let yours = (cards.own).take_if(|own| *own == ast::ObjectFilterOwn::You);
+    let mut filter = crate::operands::lower_card_filter(&cards)?;
+    let you = PlayerExpr::you(cx.context);
+    filter
+        .0
+        .extend(yours.map(|_| Atom::OwnedBy { player: you }));
+    let set = SetExpr::linked(filter);
     if !other || cx.program.instructions.last().is_some_and(took) {
         return Ok(set);
     }
