@@ -22,6 +22,9 @@ import styles from './PlaySeat.module.css';
 /** At or below `low` a life total reads as low, whatever the seat. */
 export const SEAT_LIFE = { low: 10 } as const;
 
+/** Poison from here on is close to the ten that lose the game (CR 704.5c). */
+const POISON_NEAR = 7;
+
 /** A seat candidate's word on its chip: the host's, or "Choose" where that is cut. */
 const PLAIN = 'Choose';
 const seatWord = (candidate: PlayCandidate) => candidate.short ?? candidate.label;
@@ -244,10 +247,10 @@ export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, 
   // then the Acting tag where it fits (see tag).
   const named = <>{seat.name}{seat.commander && <span className={styles.commander} data-play-commander="">{[seat.commander, commanderShort(seat.commander), ''][brief]}</span>}
     {seat.acting && <span className={tag ? styles.acting : styles.hidden}>Acting</span>}</>;
-  // A row of tags, the hand count first so nothing moves it, then the cards
-  // attached to the player, then the rest; a compact seat's most telling ones
-  // before its counters, as fewer fit (PlaySeatTags). The wide skips come after
-  // poison and crowns on every seat, so they fold first.
+  // A row of tags, the hand count first so nothing moves it, then who is the monarch or has the
+  // initiative and what may soon end the game, whatever the seat's width, then the cards attached to
+  // the player, then the rest; a compact seat's most telling ones before its counters, as fewer fit
+  // (PlaySeatTags). The wide skips come after poison and crowns on every seat, so they fold first.
   const glyph = form === 'stack' && width! < FIT.seatWords;
   const badgeTag = (badge: PlayBadge): PlaySeatTag => ({ key: badge.key, label: `${badge.label}: ${badge.value}`, view: () => {
     const hand = badge.key === 'hand';
@@ -258,18 +261,21 @@ export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, 
     return hand && revealed.length ? <span className={styles.revealing} data-glyph={glyph || undefined}>{view}{revealedMark}</span> : view;
   } });
   const isHand = (badge: PlayBadge) => badge.key === 'hand', isPoison = (badge: PlayBadge) => badge.key === 'poison';
-  const crowns = active.map((d): PlaySeatTag => ({ key: `designation:${d.key}`, label: d.label,
+  const isDeadly = (badge: PlayBadge) => isPoison(badge) ? Number(badge.value) >= POISON_NEAR : badge.tone === 'bad' && seat.damage.includes(badge);
+  const isTitle = ({ key }: { key: string }) => key === 'monarch' || key === 'initiative';
+  const crownTag = (d: PlaySeat['designations'][number]): PlaySeatTag => ({ key: `designation:${d.key}`, label: d.label,
     view: () => self ? <button type="button" className={styles.designation} aria-pressed="true"
       title={d.label} aria-label={d.label} disabled={!adapter.toggleDesignation} onClick={() => adapter.toggleDesignation?.(d.key, handle)}>
       {d.icon && <PlayIcon name={d.icon} />}
     </button> : <span className={styles.designation} title={d.label}>
       {d.icon && <PlayIcon name={d.icon} />}<span className={styles.hidden}>{d.label}</span>
-    </span> }));
+    </span> });
+  const titles = active.filter(isTitle).map(crownTag), crowns = active.filter((d) => !isTitle(d)).map(crownTag);
   const mana: PlaySeatTag[] = seat.pool && poolHeld(seat.pool) ? [{ key: 'pool', label: poolWords(seat.pool), view: () => <PlayManaChips pool={seat.pool} owner={seat.name} /> }] : [];
-  const others = shown.filter((badge) => !isHand(badge)), skips = seat.skips ?? [];
+  const deadly = shown.filter(isDeadly), others = shown.filter((badge) => !isHand(badge) && !isDeadly(badge)), skips = seat.skips ?? [];
   const skipTags = skips.map((words): PlaySeatTag => ({ key: `skip:${words}`, label: words, view: () => <span className={styles.counter}><span>{words}</span></span> }));
   const tags: PlaySeatTag[] = [
-    ...seat.counters.filter(isHand).map(badgeTag),
+    ...seat.counters.filter(isHand).map(badgeTag), ...titles, ...deadly.map(badgeTag),
     ...(attached.length ? [{ key: 'attached', label: attachedWords(attached), view: (bare: boolean) => <PlayAttachedMark name={seat.name} cards={attached} bare={bare} /> }] : []),
     ...(form ? [...crowns, ...others.filter(isPoison).map(badgeTag), ...skipTags, ...mana, ...others.filter((badge) => !isPoison(badge)).map(badgeTag)]
       : [...others.map(badgeTag), ...mana, ...crowns, ...skipTags]),

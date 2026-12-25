@@ -80,11 +80,17 @@ export function departures(lines: Lines, view: View, prior: PreviousStack, event
   const nameOf = (entry: StackIdentity | undefined) => lines.called.get(entry?.handle ?? '') ?? (entry?.spell ? stackName(entry, was, now) : stackName(entry, now, was));
   for (const [i, e] of events.entries()) {
     if (e.kind === 'pushed') pushes.set(e.handle, { entry: e, at: i });
-    if (e.kind !== 'departed' || e.outcome.result === 'withdrawn') continue;
+    if (e.kind !== 'departed') continue;
     const previous = prior.get(e.handle);
     const push = pushes.get(e.handle);
     const entry = previous ?? push?.entry;
     if (!entry) continue;
+    if (e.outcome.result === 'withdrawn') {
+      // CR 603.3c: a trigger that lists modes leaves the stack when none is chosen.
+      lines.at = i;
+      if (entry.triggered?.text?.includes('\n•')) lines.add(entry.controller, [nameOf(entry) ?? 'An ability', ' triggered: chose no mode']);
+      continue;
+    }
     // Only a concession interrupts paying (CR 104.3a, 704.3): what it cut short was never cast or activated (CR 601.2i, 800.4a).
     const quit = (player: number | undefined) => view.players.some((p) => p.player === player && p.lost === 'conceded');
     if (previous && !previous.cast_complete && e.outcome.result === 'removed' && (quit(entry.controller) || quit(was.get(entry.spell ?? '')?.owner))) { if (entry.spell) named.add(entry.spell); continue; }
