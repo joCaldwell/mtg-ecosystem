@@ -1,6 +1,6 @@
 import { guestMode } from "./guest-mode.ts";
 import { guestMethods } from "./guest-client.ts";
-import type { BlockedDeck, BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameBoard, NoBoard, GameLaunchResult, GameView, GameServersView, GameServerView, GameServerStatus, HostedHumanSeat, Opponents, PreconSummary, SeatChoice, StoredReplay } from "@multiverse/game/contracts";
+import type { BlockedDeck, BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameBoard, NoBoard, GameLaunchResult, GameView, GameServersView, GameServerView, GameServerStatus, HostedHumanSeat, Opponents, PreconPicture, PreconSummary, SeatChoice, StoredReplay } from "@multiverse/game/contracts";
 import type {
   CommandMeta, Allocation, Printing, ChosenPrinting,
   Focus as ServerFocus, FocusReport,
@@ -194,6 +194,7 @@ const accountApi = {
   launchBoard: (board: BoardStart, opponents: Opponents, seats: number[], deck_id: number, request_id: string, server_id?: string, printings?: Record<string, string>) => request<GameLaunchResult<BoardAdmission>>("POST", "/api/games", { board, opponents, board_seats: seats, deck_id, request_id, printings, ...(server_id ? { server_id } : {}) }),
   /** The token facts behind these oracle ids, for the board sent to the engine. */
   knownTokens: (ids: readonly string[], signal?: AbortSignal) => request<{ tokens: Record<string, KnownToken> }>("GET", `/api/token-printings?ids=${ids.join(",")}`, undefined, signal),
+  preconPictures: (id: number, signal?: AbortSignal) => request<{ cards: PreconPicture[] }>("GET", `/api/games/precons/${id}/pictures`, undefined, signal),
   listPrecons: () => request<{ precons: PreconSummary[] }>("GET", "/api/games/precons"),
   /** The cards live games play now (the offered server release's list); 503 until the site has it. */
   playableCards: () => request<{ sha256: string; oracle_ids: string[] }>("GET", "/api/games/playable"),
