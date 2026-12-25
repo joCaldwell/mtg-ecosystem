@@ -320,7 +320,7 @@ impl Counting<'_, '_, '_> {
                 } => true,
                 Ref::Past {
                     of: Past::Step { .. },
-                    role: StepRole::Amount | StepRole::Excess,
+                    role: StepRole::Amount | StepRole::Excess | StepRole::ExcessToNamed,
                     ..
                 } => self.sized(),
                 Ref::AnnouncedX => matches!(self.read, Read::Base),

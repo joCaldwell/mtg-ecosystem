@@ -679,15 +679,23 @@ impl Site<'_> {
             return Err(refused());
         };
         let step = siblings.step(step).ok_or_else(refused)?;
+        let to = match damage.to.as_deref() {
+            None => None,
+            Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(what)) => {
+                Some(self.acted_on(&format!("{at}/to"), what)?)
+            }
+            Some(_) => return Err(refused()),
+        };
+        let role = card_result::damage_role(damage);
         let dealt = kir::step_of(&siblings.nodes[step])
-            .is_some_and(|step| card_result::dealt_by(step.verb, None));
-        if damage.by.is_some() || damage.to.is_some() || !dealt {
+            .is_some_and(|step| card_result::measures_damage(step.verb, role, None, to.as_ref()));
+        if damage.by.is_some() || !dealt {
             return Err(refused());
         }
         Ok(Some(kir::Amount::Var {
             of: Ref::Past {
                 of: siblings.past(step),
-                role: card_result::damage_role(damage),
+                role,
                 side: None,
             },
         }))

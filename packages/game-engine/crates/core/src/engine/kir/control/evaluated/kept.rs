@@ -67,9 +67,20 @@ fn result_below(named: &Node) -> Option<Vec<u32>> {
 }
 
 impl StepResult {
+    /// CR 120.10, 608.2h: the number held for a later step or created trigger.
+    pub(super) fn number(&self, txn: &RulesTxn, role: StepRole) -> Option<Quantity> {
+        match role {
+            StepRole::Amount => self.amount.clone(),
+            StepRole::Excess => Some(txn.state.rules.history.excess_damage(&self.events)),
+            StepRole::ExcessToNamed => Some(self.named_excess.clone()),
+            StepRole::Objects | StepRole::Player => None,
+        }
+    }
+
     /// CR 608.2c: adds what another pass of the same step did.
     fn gather(&mut self, pass: &Self) {
         self.events.extend_from_slice(&pass.events);
+        self.named_excess.add(&pass.named_excess);
         for member in &pass.objects {
             if !self.objects.contains(member) {
                 self.objects.push(member.clone());
@@ -212,24 +223,15 @@ impl<'p> NamedStep<'p> {
 
 impl RulesTxn {
     /// The number a finished step made, if it made one.
-    pub(in crate::engine) fn kept_amount(
+    pub(in crate::engine) fn kept_number(
         &self,
         task: &Task,
         id: u32,
+        role: StepRole,
     ) -> Result<Option<Quantity>, String> {
-        let kept = self.kept_result(task, id)?;
-        Ok(kept.and_then(|result| result.amount.clone()))
-    }
-
-    /// CR 120.10: how much of the damage a finished step dealt was more than
-    /// lethal, for each permanent summed over all its damage at once.
-    pub(in crate::engine) fn kept_excess(
-        &self,
-        task: &Task,
-        id: u32,
-    ) -> Result<Option<Quantity>, String> {
-        let kept = self.kept_result(task, id)?;
-        Ok(kept.map(|result| self.state.rules.history.excess_damage(&result.events)))
+        Ok(self
+            .kept_result(task, id)?
+            .and_then(|result| result.number(self, role)))
     }
 
     /// CR 608.2c: what the named step `id` did in the reader's loop pass,

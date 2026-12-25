@@ -270,6 +270,23 @@ fn a_step_says_what_it_took_what_it_left_and_how_much() {
             "tok 0=4",
         ),
         (
+            "excess dealt to the named creature",
+            &[record!("201c8de7-9675-475b-8f9e-7b1935234488")],
+            "any; 0H Lacerate Flesh; 1B Grizzly Bears; 0B Mountain*5; libs Island*4",
+            "cast 0; t 1; pay 2..=6; settle",
+            "zone 1=G1; tok 0=2",
+        ),
+        (
+            "excess redirected to another creature does not count",
+            &[
+                record!("51473069-68dc-4e87-b345-d7cbcfdeea74"),
+                record!("f38fe1e9-8997-4b63-9109-7513034bac88"),
+            ],
+            "any; 0H Torch the Witness; 1B Grizzly Bears; 1B Palisade Giant; 0B Mountain*5; libs Island*4",
+            "cast 0; x 4; t 1; pay 3..=7; settle",
+            "zone 1=B; zone 2=G1; tok 0=0",
+        ),
+        (
             "damage those creatures dealt to that player",
             &[record!("178a79e2-64fd-4777-95fe-98b7834a642a")],
             "any; 0B Quartzwood Crasher; 0B Grizzly Bears; 0B Colossal Dreadmaw; libs Island*4",
