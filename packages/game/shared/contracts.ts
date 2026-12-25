@@ -1,7 +1,7 @@
 /** Product coordination DTOs, not replacements for native rules/SDK DTOs. */
 import type { BoardAnswer, BoardExport, BoardRefusal, BoardStart, DropKind, NotNow } from "@multiverse/game-server-sdk";
 import type { CommanderArt, DeckChoice, LobbyDeck } from "@mtg-ecosystem/deck-builder/together";
-import type { HostGame, HostGameRef, SeatCall, SeatMode, SeatRequest, SeatWait } from "./together.ts";
+import type { HostGame, HostGameRef, SeatCall, SeatChange, SeatChanged, SeatMode, SeatPlayer, SeatRequest, SeatWait } from "./together.ts";
 export type { BoardExport, BoardRefusal, BoardStart, DropKind, NotNow };
 export type * from "./together.ts";
 export type GameCards = ReadonlyArray<{ oracle_id: string; role: "card" | "commander" | "companion"; quantity: number }>;
@@ -76,7 +76,11 @@ export type GameOutcome = { kind: "win"; winner: number } | { kind: "draw" };
 /** `owner_paused`: the owner paused the games on a self-hosted server; like
  * host absence it counts toward neither lifetime nor think time.
  * `owner_ended`: the owner ended the game; it is interrupted with no result.
- * `person_gone`: so did someone leaving it, or an account that may no longer play. */
+ * In a shared game a person who runs out of time, leaves, or may no longer play
+ * (blocked, banned, deleted) ends nothing while another person plays a seat: a bot
+ * takes theirs. With nobody left it is interrupted: `human_timeout` if the last one's
+ * time ran out, else `person_gone`, as when the host's account goes.
+ * A solo game's `human_timeout` is as ever. Every other pause stands still for all. */
 export type GamePause = "consumer_failed" | "rule_fault" | "human_timeout" | "native_unavailable" | "identity_mismatch" | "lifetime_exceeded" | "owner_paused" | "owner_ended" | "person_gone";
 /** Who answers for every seat but 0 of a game started from a board. */
 export type Opponents = OpponentMode[];
@@ -102,7 +106,7 @@ export interface StoredGame {
   id: string;
   /** The format it is played in; for a board, that of the deck it came from. */
   format: string;
-  /** Who plays each seat, 0 first. */
+  /** Who played each seat when it began, 0 first. It never changes: the host's start is bound to it. */
   modes: SeatMode[];
   /** Began with more than one person, and stays so when they leave. */
   shared?: true;
@@ -116,7 +120,7 @@ export interface StoredGame {
   catalog_sha256?: string;
   state: "provisioning" | "active" | "paused" | "completed" | "interrupted";
   pause: GamePause | null;
-  /** Whose time ran out (`human_timeout`), or who is gone (`person_gone`). */
+  /** The last person: whose time ran out (`human_timeout`), or who is gone (`person_gone`). */
   pause_seat?: number;
   outcome: GameOutcome | null;
   created_at: number;
@@ -125,6 +129,9 @@ export interface StoredGame {
   waits: SeatWait[];
   /** The people who have left the game while others play on. */
   out?: number[];
+  /** Seats whose player ever changed, as the host last told, like `waits`. Who
+   * is gone for good is `game_people.revoked_at` alone; a sweep gives such a seat to a bot. */
+  handed?: ({ seat: number } & SeatPlayer)[];
   /** The lobby a shared game came from. */
   lobby_id?: string;
   /** The game stands still at a limit on its table's size: `paused` when its
@@ -158,6 +165,19 @@ export interface GameSeatView {
    * answered: a browser's clock is never compared with the site's. Shared games only;
    * absent when nothing is theirs to decide. */
   waited_ms?: number;
+  /** How long their browser has been gone, in ms when answered. Shared games only; absent while it is there. */
+  away_ms?: number;
+  /** The reader may pass for them now (`POST …/pass`): away for two minutes by the
+   * site's clock, still in the game and playing their own seat. It says nothing about
+   * a decision, so it may stand where `waited_ms` doesn't. */
+  can_pass?: true;
+  /** Who plays this person's seat in their place; absent while they do. `bot` is "Bot plays on". */
+  played_by?: Exclude<SeatMode, "person">;
+  /** `SeatPlayer.changes`; absent for 0. Risen between two reads, the seat was handed over meanwhile.
+   * The reader's own: their bearer may be an old one, so the page asks `POST …/seat` again. */
+  changes?: number;
+  /** They can't come back. Never why: leaving, a block and a ban look the same. */
+  gone?: true;
   /** Empty for a game that began from a board. */
   commanders: string[];
   /** What a deck without commanders goes by; null beside commanders and for another person's deck. */
@@ -175,6 +195,9 @@ export interface GameView extends Pick<StoredGame, "id" | "format" | "state" | "
   viewer: number;
   /** The reader runs the game: its server, title, pause and end are theirs alone. */
   owner: boolean;
+  /** The reader ran the game and left its table: it goes on, on their server, and they may still
+   * end or resume it, but not sit down again. A guest who left gets 404 instead. */
+  left?: true;
   shared: boolean;
   /** For the owner only. */
   title?: string;
@@ -210,6 +233,8 @@ export interface HumanSeatResult {
 /** A library deck's ID lets a reload use its appearance before the status read returns. */
 export interface HostedHumanSeat extends HumanSeatResult {
   deck_id?: number;
+  /** Who had played the reader's seat until this call gave it back to them. */
+  back_from?: Exclude<SeatMode, "person">;
 }
 export interface GameLaunchResult<Admission = GameAdmission, Game = GameView> {
   admission: Admission;
@@ -231,6 +256,8 @@ export interface NativePerson {
   clock_expired: boolean;
   /** They have left the game, which the others may play on. */
   out: boolean;
+  /** Absent while the person has played it all along. With another player there is no wait and no expired clock. */
+  handed?: SeatPlayer;
 }
 /** `consumers` is every seat no person plays, in seat order: none in a game of people only. No credential is returned by status. */
 export interface NativeGameStatus {
@@ -317,6 +344,13 @@ export interface NativeGameAdapter {
    * `board` starts a board game; the host keeps it, so later calls omit it. */
   ensure(game: HostGame, signal: AbortSignal, board?: BoardStart): Promise<void>;
   status(game: HostGameRef, signal: AbortSignal): Promise<NativeGameStatus>;
+  /** Relay operation `seat`. The site alone asks, with the host's operator
+   * capability; no browser reaches it. Rejects when the outcome is unknown.
+   * Until the seat is the person's again their bearer still reads and commands nothing,
+   * also a command already on its way. Back `to` the person, the old bearer is dead
+   * before this answers, and `humanBootstrap` gives the new one.
+   * Optional only until every adapter has it. */
+  changeSeat?(call: SeatCall & { change: SeatChange }, signal: AbortSignal): Promise<SeatChanged>;
   /** A board game as it stands now, hidden cards and all, read with the host's
    * own capability; stopped by a rules error (`fault`) or a limit, as its host
    * last kept it. Only the coordinator may ask; never a seat. */
@@ -401,6 +435,8 @@ export interface GameCoordinatorOptions {
   browser_session_qualified?: boolean;
   operation_timeout_ms?: number;
   human_think_time_ms?: number;
+  /** How long someone must be away before the others may pass for them; two minutes. */
+  away_pass_ms?: number;
   game_lifetime_ms?: number;
   supervision_interval_ms?: number;
   /** Site-side TTL (ms) for an unclaimed speculative match; defaults to 90 s,

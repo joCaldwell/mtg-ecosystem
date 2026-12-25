@@ -73,7 +73,8 @@ export interface LobbyPort {
    * site thought it playable. The lobby keeps it for that person's `mine.check`
    * alone, until they choose a deck again, and never puts it in a problem. */
   release(id: string, revision: number, problem: LobbyProblem, refused?: Extract<DeckCheck, { state: "blocked" }>): void;
-  /** A shared game is over, with a result or without. */
+  /** A shared game is over, with a result or without. Someone leaving it is not that: the others
+   * play on, the lobby stays `playing`, and they keep their place in it for the next game. */
   ended(game_id: string): void;
   /** Which of these accounts sit in a starting lobby, so a solo game waits too. Bots have none. */
   busy(user_ids: readonly number[]): number[];
