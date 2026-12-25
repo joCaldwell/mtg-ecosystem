@@ -75,6 +75,7 @@ test("an invite seats one guest, and a start holds both people only for the line
     assert.equal((await member(host)).state, "starting");
     f.db.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json) VALUES('match',1,'req','hash',?)")
       .run(JSON.stringify({ shared: true, modes: ["person", "person"] }));
+    f.db.prepare("INSERT INTO game_people(game_id,seat,user_id,handle) VALUES('match',1,?,'guest')").run(other === one ? guest : otherId);
     notified.length = 0;
     const commit = () => withTransaction(f.db, () => port.commit(id, retry.revision, "match"));
     assert.throws(() => withTransaction(f.db, () => { commit(); throw new Error("rollback"); }));
@@ -83,6 +84,8 @@ test("an invite seats one guest, and a start holds both people only for the line
     commit();
     assert.equal((await member(other)).game_id, "match");
     assert.deepEqual(notified, [OWNER.user_id, other === one ? guest : otherId]);
+    f.db.exec("UPDATE game_people SET revoked_at=1 WHERE game_id='match' AND seat=1");
+    assert.equal((await member(other)).game_id, undefined);
     port.ended("match");
     const reopened = await member(host);
     assert.ok(reopened.seats.every(s => !s.ready));

@@ -126,6 +126,21 @@ pub(crate) fn count_this_way(
     let milled =
         at + 1 == nodes.len() && matches!(step.verb, Verb::Mill { player, .. } if targeted(player));
     let set = way.members(nodes[at], of, who, context, milled)?;
+    // CR 608.2i, 731.3: a move records one departure per permanent,
+    // even when several cards arrive. Only use that amount if the entire
+    // pool was on the battlefield and the count has no further restriction.
+    if way.family == ResultFamily::Exile
+        && way.filter.cls == Some(ast::ObjectFilterCls::Permanent)
+        && matches!(&set, SetExpr::Past { filter, .. } if filter.is_empty())
+    {
+        return match step.out_of() {
+            Some(SetExpr::Matching {
+                zone: kir::ZoneExpr::Battlefield,
+                ..
+            }) => Ok(Some(number(of))),
+            _ => Err(operand("result", "exiled_permanents")),
+        };
+    }
     Ok(Some(Amount::Count { set }))
 }
 
