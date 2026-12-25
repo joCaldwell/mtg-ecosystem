@@ -109,17 +109,18 @@ test("a version 21 file with appended columns upgrades to a new file's exact sha
     assert.deepEqual(upgraded.prepare("PRAGMA foreign_key_check").all(), []);
     // Version 36 kept every deck's cards in a saved replay.
     const face = { name: "Seen", image_url: null }, card = (oracle_id: string) => ({ oracle_id, printing_id: "p", source_sha256: "s", ability_mapping: "unavailable", faces: [{ face_index: 0, ...face }] });
-    const replay = { schema_version: 2, read: { match_id: "m", catalog_sha256: "c" }, metadata: { catalog_sha256: "c", cards: [card("seen"), card("revealed"), card("never-seen")] }, steps: [{ oracle_id: "seen", text: "never-seen", events: [{ cards: ["revealed"] }] }] };
+    const replay = { schema_version: 2, read: { match_id: "m", catalog_sha256: "c" }, metadata: { catalog_sha256: "c", cards: [card("seen"), card("revealed"), card("in-hand"), card("never-seen")] }, steps: [{ oracle_id: "seen", text: "never-seen", events: [{ cards: ["revealed"] }], view: { known_searched_hand: [[1, "in-hand"]] } }] };
     upgraded.exec("PRAGMA foreign_keys = OFF; UPDATE meta SET value='36' WHERE key='schema_version'");
     upgraded.prepare("INSERT INTO game_replays VALUES('m',2,'[]',0,1,'1',0,1,?,0)").run(gzipSync(JSON.stringify(replay)));
-    upgraded.prepare("INSERT INTO game_replays VALUES('unreadable',2,'[]',0,1,'1',0,1,?,0)").run(gzipSync(JSON.stringify(replay)).subarray(0, -8));
+    for (const [id, bytes] of [["unreadable", gzipSync(JSON.stringify(replay)).subarray(0, -8)], ["malformed", gzipSync('{"metadata":{"cards":{}}}')], ["empty", gzipSync("null")]] as const)
+      upgraded.prepare("INSERT INTO game_replays VALUES(?,2,'[]',0,1,'1',0,1,?,0)").run(id, bytes);
     const next = openDb(path);
     const kept = next.prepare("SELECT payload, byte_length FROM game_replays").all() as { payload: Uint8Array; byte_length: number }[];
     next.close();
     assert.equal(kept.length, 1);
     const { payload, byte_length } = kept[0]!;
     assert.equal(byte_length, payload.length);
-    assert.deepEqual(JSON.parse(gunzipSync(payload).toString()), { schema_version: 2, read: { match_id: "m" }, steps: replay.steps, cards: ["seen", "revealed"].map(oracle_id => ({ oracle_id, faces: [face] })) });
+    assert.deepEqual(JSON.parse(gunzipSync(payload).toString()), { schema_version: 2, read: { match_id: "m" }, steps: replay.steps, cards: ["seen", "revealed", "in-hand"].map(oracle_id => ({ oracle_id, faces: [face] })) });
   } finally { upgraded.close(); fresh.close(); }
   openDb(path).close();
 

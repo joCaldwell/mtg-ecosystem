@@ -632,10 +632,15 @@ pub(crate) mod resume_reader {
                 assert_eq!(sent, shown.contains(&card));
                 assert_eq!(sent, body.contains(card));
                 hidden += u32::from(!sent);
-                let reveal = serde_json::json!({"events": [{"kind": "revealed", "cards": [card]}]});
-                let reveal = printed.attach(reveal.to_string()).unwrap();
-                let reveal: serde_json::Value = serde_json::from_str(&reveal).unwrap();
-                assert_eq!(reveal["cards"][0]["oracle_id"], card);
+                for reveal in [
+                    serde_json::json!({"events": [{"kind": "revealed", "cards": [card]}]}),
+                    serde_json::json!({"view": {"known_searched_hand": [[1, card]]}}),
+                    serde_json::json!({"view": {"revealed_library_cards": [[1, card]]}}),
+                ] {
+                    let reveal = printed.attach(reveal.to_string()).unwrap();
+                    let reveal: serde_json::Value = serde_json::from_str(&reveal).unwrap();
+                    assert_eq!(reveal["cards"][0]["oracle_id"], card);
+                }
                 // An ID the player sent, echoed in a yield, is no question.
                 let guess = serde_json::json!({
                     "protocol_version": 2, "paying": false,

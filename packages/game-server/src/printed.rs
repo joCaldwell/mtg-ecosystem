@@ -97,6 +97,12 @@ fn names<'a>(value: &'a Value, named: &mut BTreeSet<&'a str>) {
                         named.extend(rows.iter().filter_map(Value::as_str));
                         names(value, named);
                     }
+                    // Each row is a player and a card's ID.
+                    Value::Array(rows)
+                        if key == "known_searched_hand" || key == "revealed_library_cards" =>
+                    {
+                        named.extend(rows.iter().filter_map(|row| row.get(1)?.as_str()));
+                    }
                     _ if key == "yields" => {}
                     _ => names(value, named),
                 }

@@ -21,14 +21,18 @@ function keepSeenReplayCards(db: Database) {
   const read = db.prepare("SELECT payload FROM game_replays WHERE game_id = ?"), drop = db.prepare("DELETE FROM game_replays WHERE game_id = ?");
   const set = db.prepare("UPDATE game_replays SET payload = ?, byte_length = ? WHERE game_id = ?");
   for (const { game_id } of db.prepare("SELECT game_id FROM game_replays").all() as { game_id: string }[]) {
-    let replay: { metadata?: { cards?: OldCard[] } | null; read?: Record<string, unknown> };
-    try { replay = JSON.parse(gunzipSync((read.get(game_id) as { payload: Uint8Array }).payload).toString("utf8")) as typeof replay; } catch { drop.run(game_id); continue; }
-    const { metadata, ...rest } = replay, seen = new Set<string>();
-    delete rest.read?.catalog_sha256;
-    namedCards(rest, seen);
-    const cards = (metadata?.cards ?? []).filter(card => seen.has(card.oracle_id))
-      .map(({ oracle_id, faces }) => ({ oracle_id, faces: faces.map(({ face_index: _, ...face }) => face) }));
-    const packed = gzipSync(JSON.stringify({ ...rest, cards }), { level: 6 });
+    // Outside the catch: a failed read must not cost a good recording.
+    const { payload } = read.get(game_id) as { payload: Uint8Array };
+    let packed: Buffer;
+    try {
+      const { metadata, ...rest } = JSON.parse(gunzipSync(payload).toString("utf8")) as { metadata?: { cards?: OldCard[] } | null; read?: Record<string, unknown> };
+      const seen = new Set<string>();
+      delete rest.read?.catalog_sha256;
+      namedCards(rest, seen);
+      const cards = (metadata?.cards ?? []).filter(card => seen.has(card.oracle_id))
+        .map(({ oracle_id, faces }) => ({ oracle_id, faces: faces.map(({ face_index: _, ...face }) => face) }));
+      packed = gzipSync(JSON.stringify({ ...rest, cards }), { level: 6 });
+    } catch { drop.run(game_id); continue; }
     set.run(packed, packed.length, game_id);
   }
 }
@@ -40,6 +44,7 @@ function namedCards(value: unknown, seen: Set<string>): void {
     if (typeof field === "string") { if (key.endsWith("oracle_id") || key === "oracle" || key === "creator") seen.add(field); }
     else {
       if (key === "cards" && Array.isArray(field)) for (const id of field) if (typeof id === "string") seen.add(id);
+      if ((key === "known_searched_hand" || key === "revealed_library_cards") && Array.isArray(field)) for (const row of field) if (typeof row?.[1] === "string") seen.add(row[1]);
       namedCards(field, seen);
     }
   }
