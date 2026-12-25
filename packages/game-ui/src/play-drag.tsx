@@ -328,14 +328,14 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
     motion.finished.then(() => { if (l.motion === motion) done(l); }, () => {});
   }
 
-  /** The card the host remade under a new id where it was dropped (a zone
-   * change): the new one there nearest where the copy is headed. */
+  /** The card the host remade under a new id (a zone change): the new one
+   * nearest where the copy is headed. */
   function remade(l: Landing): HTMLElement | null {
-    const to = l.to!, scope = to.element.isConnected ? to.element : root.current;
+    const scope = root.current;
     // Within three card widths: farther is some other new card, and the copy fades instead.
     let best: { id: string; card: HTMLElement } | null = null, near = 3 * l.s.lift!.w;
     for (const id of scope ? ids(scope) : []) {
-      const card = to.known.has(id) ? null : find(scope, id), box = card?.getBoundingClientRect();
+      const card = l.to!.known.has(id) ? null : find(scope, id), box = card?.getBoundingClientRect();
       const d = box ? Math.hypot(box.x + box.width / 2 - l.at.x, box.y + box.height / 2 - l.at.y) : Infinity;
       if (card && d < near) { best = { id, card }; near = d; }
     }
