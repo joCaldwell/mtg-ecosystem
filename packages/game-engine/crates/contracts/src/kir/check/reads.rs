@@ -98,7 +98,7 @@ fn trigger_env() -> Env<'static> {
 /// CR 601.2h, 608.2h: a scalar operand supplied by the paid cost.
 #[derive(Clone, Copy)]
 pub enum CostRead {
-    Stat(Stat),
+    Stat { term: Option<u8>, stat: Stat },
     Amount,
 }
 

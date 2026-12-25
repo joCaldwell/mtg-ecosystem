@@ -296,7 +296,11 @@ impl kir::Node {
                 program,
             )),
             waits: kir::Waits::next(),
-            take: vec![kir::Take { id: 0, from }],
+            take: vec![kir::Take {
+                id: 0,
+                from,
+                is: kir::Pred::default(),
+            }],
         }
     }
 

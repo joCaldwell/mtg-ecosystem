@@ -622,6 +622,25 @@ impl<'a> Binder<'a> {
         txn: &RulesTxn,
         set: &SetExpr,
     ) -> Result<Resolved<Vec<ObjectId>>, String> {
+        if let SetExpr::Past {
+            of: Past::Cost { term },
+            filter,
+            ..
+        } = set
+        {
+            let paid = self.found_paid(txn, *term, filter)?;
+            return Ok(match paid {
+                Resolved::Present(paid) => Resolved::Present(
+                    (paid.iter())
+                        .filter_map(|paid| match paid {
+                            Found::Last(paid) => txn.became(paid.object),
+                            Found::Now(row) => Some(row.id),
+                        })
+                        .collect(),
+                ),
+                Resolved::Absent(reason) => Resolved::Absent(reason),
+            });
+        }
         Ok(match self.found(txn, set)? {
             Resolved::Present(found) => Resolved::Present(
                 (found.into_iter())
@@ -661,10 +680,10 @@ impl<'a> Binder<'a> {
             } => (None, filter),
             SetExpr::One { object } => return self.found_one(txn, object),
             SetExpr::Past {
-                of: Past::Cost,
+                of: Past::Cost { term },
                 filter,
                 ..
-            } => return self.found_paid(txn, filter),
+            } => return self.found_paid(txn, *term, filter),
             set => return self.found_before(txn, set),
         };
         if let (Some(holder), Some(zone)) = (self.holder, zone) {
@@ -801,6 +820,7 @@ impl<'a> Binder<'a> {
     fn found_paid<'t>(
         &self,
         txn: &'t RulesTxn,
+        term: Option<u8>,
         filter: &Pred,
     ) -> Result<Resolved<Vec<Found<'t>>>, String> {
         let entry = self.entry.ok_or("a paid group before its cost is paid")?;
@@ -809,7 +829,7 @@ impl<'a> Binder<'a> {
             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
         };
         let mut found = vec![];
-        for facts in txn.paid_cost_objects(entry)? {
+        for facts in txn.paid_cost_objects(entry, term)? {
             if meaning.holds(txn, &txn.frozen_event_fact(facts), facts.into())? {
                 found.push(Found::Last(Cow::Owned(facts.clone())));
             }
@@ -911,7 +931,7 @@ impl<'a> Binder<'a> {
                     set,
                     SetExpr::Matching { .. }
                         | SetExpr::Past {
-                            of: Past::Linked { .. } | Past::Cost,
+                            of: Past::Linked { .. } | Past::Cost { .. },
                             ..
                         }
                 ) =>

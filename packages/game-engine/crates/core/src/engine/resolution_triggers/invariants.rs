@@ -155,9 +155,8 @@ fn validate_reflexive_did(
     // CR 603.12: the producer is the step just before the
     // trigger, so its last batch is the one just before the
     // trigger's registration.
-    let verb = mtg_contracts::kir::performed_producer(step.node)
-        .map_err(|rejection| rejection.detail())?;
-    let reached = mtg_contracts::kir::performed_movement(verb);
+    let verb = mtg_contracts::kir::you_did(step.node)?.verb;
+    let reached = verb.row().arrival().cloned();
     if event.batch.checked_add(1) != Some(row.first_batch)
         || movement.is_some() != reached.is_some()
     {

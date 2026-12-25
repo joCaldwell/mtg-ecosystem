@@ -36,7 +36,7 @@ pub(super) use choose::{
 pub(super) use mana::{ChosenFunding, FundingVerdict};
 pub(super) use payable::{SpellPayer, apart};
 pub(super) use reach::count_in_reach;
-pub(super) use record::payment_reads;
+pub(super) use record::{payment_reads, read_term};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,7 +54,7 @@ pub(in crate::engine) struct PaidObject {
     pub(in crate::engine) name: Option<String>,
     /// Which of the invocation's chosen-object costs it paid, in their order.
     #[serde(default, skip_serializing_if = "first_group")]
-    group: u8,
+    pub(super) group: u8,
 }
 fn first_group(group: &u8) -> bool {
     *group == 0

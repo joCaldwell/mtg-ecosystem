@@ -262,8 +262,10 @@ fn damage_source_facts(
             let controller = facts.controller;
             (facts, controller)
         }
-        // CR 608.2h: the permanent an earlier step left, or as it last was.
-        Ref::Past {
+        // CR 608.2h: the permanent an earlier step left, or the one the source
+        // is attached to, or as it last was.
+        Ref::AttachedTo
+        | Ref::Past {
             of: Past::Step { .. },
             role: StepRole::Objects,
             ..
@@ -806,7 +808,8 @@ fn validate_evaluated_damage(
         return Err("kernel damage task is not dealing damage".into());
     };
     let (node, block) = txn.node_at(task)?;
-    let Some((_, Evaluated::Damage { source, hits })) = node.verb().and_then(Verb::evaluated)
+    let Some((_, Evaluated::Damage { source, hits })) =
+        node.verb().and_then(|verb| verb.row().evaluated)
     else {
         return Err("kernel damage task does not name damage".into());
     };

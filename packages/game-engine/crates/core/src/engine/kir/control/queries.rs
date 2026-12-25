@@ -135,7 +135,7 @@ fn begin_kernel_control(txn: &mut RulesTxn, frame: Resolving) -> Result<(), Stri
         task: Box::new(root),
     });
     if let (Node::Do(verb), block) = txn.node_at(&task)?
-        && verb.is_evaluated()
+        && verb.row().evaluated.is_some()
     {
         return txn.evaluate_step(task, &verb.clone(), block);
     }

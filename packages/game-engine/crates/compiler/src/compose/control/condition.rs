@@ -39,6 +39,18 @@ impl<'a> Siblings<'a> {
         kir::Past::Step { id }
     }
 
+    /// The instruction whose entry is `id`.
+    fn at(&self, id: u32) -> Option<&'a Node> {
+        let given = self
+            .named
+            .borrow()
+            .iter()
+            .find(|(_, name)| *name == id)
+            .copied();
+        (self.nodes.iter().find(|node| node.kept() == Some(id)))
+            .or_else(|| self.nodes.get(given?.0))
+    }
+
     /// What the step at `index` leaves.
     fn supply(&self, index: usize) -> Option<kir::Supply> {
         let nodes: Vec<_> = self.nodes.iter().collect();
@@ -59,7 +71,7 @@ impl<'a> Siblings<'a> {
     fn mover(&self, slot: u32) -> Option<usize> {
         let target = Ref::target(slot);
         let last = (self.nodes.iter()).rposition(|node| kir::moves_object(node, target))?;
-        (kir::step_producer_verb(&self.nodes[last])?.on() == Some(&SetExpr::One { object: target }))
+        (kir::step_of(&self.nodes[last])?.on() == Some(&SetExpr::One { object: target }))
             .then_some(last)
     }
 
@@ -122,9 +134,9 @@ impl Site<'_> {
         };
         let object = |at: &str, what: &ast::ObjectRef, read: Read| -> Result<Ref, Failure> {
             let previous = read == Read::Was;
-            if crate::references::names_cost(what) {
+            if let Some(of) = crate::references::paid_as(what) {
                 return Ok(Ref::Past {
-                    of: kir::Past::Cost,
+                    of,
                     role: kir::StepRole::Objects,
                     side: Some(kir::Side::Was),
                 });
@@ -191,7 +203,7 @@ impl Site<'_> {
                         _ => reject("condition:compare_x_binding"),
                     }
                 }
-                _ => Ok(None),
+                measured => self.measured(at, measured, siblings),
             }),
             reject: &|what| unsupported("compose.control", format!("condition:{what}")),
             object: Some(&object),
@@ -488,15 +500,43 @@ impl Site<'_> {
                     },
                 }
             }
+            // CR 608.2c, 614.6: "if that creature dies this way" asks the step
+            // that acted on that one thing what became of it.
+            C::IsFilter(is)
+                if is.time.is_none()
+                    && let Some(siblings) = siblings
+                    && card_result::says_this_way(&is.filter) =>
+            {
+                let refused = || unsupported("compose.control", "condition:this_way");
+                let what = self.acted_on(&format!("{path}/what"), &is.what)?;
+                let left = self
+                    .this_way(&is.filter, None, siblings)?
+                    .ok_or_else(refused)?;
+                let kir::Amount::Count {
+                    set:
+                        SetExpr::Past {
+                            of: Past::Step { id },
+                            ..
+                        },
+                } = &left
+                else {
+                    return Err(refused());
+                };
+                let step = siblings.at(*id).and_then(kir::step_of);
+                if !step.is_some_and(|step| step.on() == Some(&SetExpr::One { object: what })) {
+                    return Err(refused());
+                }
+                Cond::Compare {
+                    left,
+                    cmp: kir::Cmp::AtLeast,
+                    right: kir::Amount::fixed(1),
+                }
+            }
             // CR 608.2c: a printed count of an earlier card result reads
             // that step's objects.
             C::Count(count)
                 if let Some(siblings) = siblings
-                    && match count.of.relation.as_deref() {
-                        Some(ast::ObjectRelation::EventResult(_)) => true,
-                        Some(ast::ObjectRelation::ZoneChange(change)) => change.scope.is_some(),
-                        _ => false,
-                    } =>
+                    && card_result::says_this_way(&count.of) =>
             {
                 let who = (card_result::acting(&count.of).is_some())
                     .then(|| self.player(&format!("{path}/of/relation/who")))
@@ -586,6 +626,63 @@ impl Site<'_> {
         }))
     }
 
+    /// The target, source or event object an earlier step acted on that the
+    /// mention at `at` still names.
+    fn acted_on(&self, at: &str, what: &ast::ObjectRef) -> Result<Ref, Failure> {
+        if let Some(slot) = self.target_slot(at)? {
+            return Ok(Ref::Target { slot, member: None });
+        }
+        if crate::references::names_source(what) && self.context != Context::Spell {
+            return Ok(Ref::Source);
+        }
+        self.mention_now(at, false)?
+            .ok_or_else(|| unsupported("compose.control", "condition:this_way"))
+    }
+
+    /// CR 120.10, 608.2h: "if excess damage was dealt to that creature this
+    /// way": the number the account's step or event holds.
+    fn measured(
+        &self,
+        at: &str,
+        amount: &ast::Amount,
+        siblings: Option<&Siblings<'_>>,
+    ) -> Result<Option<kir::Amount>, Failure> {
+        use crate::resolution::vocabulary::Past as Left;
+        let refused = || unsupported("compose.control", "condition:measured");
+        let (ast::Amount::Variant(quantity), Some(siblings)) = (amount, siblings) else {
+            return Ok(None);
+        };
+        let ast::AmountVariant::Damage(damage) = &**quantity else {
+            return Ok(None);
+        };
+        let refs = self.resolution.block_refs(self.index)?;
+        let Some(ResolvedRef::Past(Left::Number(step))) =
+            crate::compose::turn_facts::reference(refs, at)
+        else {
+            return Err(refused());
+        };
+        let step = siblings.step(step).ok_or_else(refused)?;
+        let to = match damage.to.as_deref() {
+            None => None,
+            Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(what)) => {
+                Some(self.acted_on(&format!("{at}/to"), what)?)
+            }
+            Some(_) => return Err(refused()),
+        };
+        let dealt = kir::step_of(&siblings.nodes[step])
+            .is_some_and(|step| card_result::dealt_to(step.verb, None, to.as_ref()));
+        if damage.by.is_some() || !dealt {
+            return Err(refused());
+        }
+        Ok(Some(kir::Amount::Var {
+            of: Ref::Past {
+                of: siblings.past(step),
+                role: card_result::damage_role(damage),
+                side: None,
+            },
+        }))
+    }
+
     /// How many of `filter` an earlier step moved or drew this way.
     fn this_way(
         &self,
@@ -626,8 +723,8 @@ impl Site<'_> {
                 if you && contextual =>
             {
                 let step = siblings.nodes.len().checked_sub(1).ok_or_else(refused)?;
-                let (what, to) = match kir::step_producer_verb(&siblings.nodes[step]) {
-                    Some(kir::Producer {
+                let (what, to) = match kir::step_of(&siblings.nodes[step]) {
+                    Some(kir::Step {
                         verb: kir::Verb::Move { what, to },
                         ..
                     }) => (what, to),
@@ -834,7 +931,7 @@ pub(in super::super) fn compare_fixed(
 fn moved_to_hidden(nodes: &[Node], slot: u32) -> bool {
     nodes.iter().any(|node| {
         matches!(
-            kir::step_producer_verb(node).map(|step| step.verb),
+            kir::step_of(node).map(|step| step.verb),
             Some(
                 kir::Verb::Move {
                     what,

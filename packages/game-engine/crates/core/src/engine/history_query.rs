@@ -613,6 +613,26 @@ impl HistoryLedger {
         })
     }
 
+    /// CR 120.10: the damage beyond lethal that these events dealt.
+    pub(super) fn excess_damage(&self, events: &[OccurrenceId]) -> Quantity {
+        let first = events.iter().map(|event| event.batch).min();
+        let mut total = Quantity::zero();
+        for row in self.records.iter().rev() {
+            let HistoryId::Actual(id) = &row.id else {
+                continue;
+            };
+            if first.is_none_or(|first| id.occurrence.batch < first) {
+                break;
+            }
+            if let HistoryFact::ObjectDamaged { excess, .. } = &row.fact
+                && events.contains(&id.occurrence)
+            {
+                total.add(excess);
+            }
+        }
+        total
+    }
+
     /// The committed cast identified by this exact battlefield entry.
     pub(super) fn completed_cast(&self, change: &MoveOutcome) -> Option<StackId> {
         if change.from != Zone::Stack || change.destination != Zone::Battlefield {
@@ -791,6 +811,15 @@ impl RulesTxn {
     #[inline]
     pub(super) fn entered_this_turn(&self, object: ObjectId) -> Result<bool, String> {
         entered_this_turn(self, object)
+    }
+
+    /// CR 400.7j: the card the payment of a cost put into a public zone as
+    /// it took `paid`, while it is still there.
+    pub(super) fn became(&self, paid: ObjectId) -> Option<ObjectId> {
+        let row = self.state.rules.objects.get(&paid.card)?;
+        (matches!(row.zone, Zone::Graveyard { .. } | Zone::Exile)
+            && paid.incarnation.checked_add(1) == Some(row.id.incarnation))
+        .then_some(row.id)
     }
 
     /// CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its

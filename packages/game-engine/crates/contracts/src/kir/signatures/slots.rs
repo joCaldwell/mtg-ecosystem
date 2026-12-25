@@ -1,9 +1,6 @@
-//! `OperandSlot` and `VerbSignature` definitions per verb family, and `producer_signature`.
-use crate::kir::{SetExpr, StepRole, Verb};
-
+//! `OperandSlot` and `VerbSignature` definitions per verb family.
 use super::{
-    Absent, Distribution, EvaluatedVerb, ObjectUse, OperandClass, OperandSlot, QuantityDomain,
-    VerbSignature,
+    Absent, Distribution, EvaluatedVerb, OperandClass, OperandSlot, QuantityDomain, VerbSignature,
 };
 
 /// CR 603.7c, 701.8, 701.26, 702.26: a destroy, tap, untap or phase-out
@@ -72,6 +69,7 @@ const DAMAGE_SLOTS: &[OperandSlot] = &[
         field: "source",
         accepts: &[
             OperandClass::Source,
+            OperandClass::Attached,
             OperandClass::Target,
             OperandClass::EventObject,
             OperandClass::Bound,
@@ -205,69 +203,56 @@ const MOVE_SLOTS: &[OperandSlot] = &[
     },
 ];
 
-pub(super) const DRAW: VerbSignature = VerbSignature {
+pub(in crate::kir) const DRAW: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Draw,
     slots: PLAYER_AMOUNT,
     distribution: Distribution::EachSequential,
-    object_result_read: ObjectUse::ActOnLiveIncarnation,
-    projections: &[StepRole::Amount, StepRole::Objects, StepRole::Player],
 };
-pub(super) const GAIN: VerbSignature = VerbSignature {
+pub(in crate::kir) const GAIN: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::GainLife,
     slots: PLAYER_AMOUNT,
     distribution: Distribution::EachSimultaneous,
-    object_result_read: ObjectUse::ActOnLiveIncarnation,
-    projections: &[StepRole::Amount, StepRole::Player],
 };
-pub(super) const LOSS: VerbSignature = VerbSignature {
+pub(in crate::kir) const LOSS: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::LoseLife,
     ..GAIN
 };
-pub(super) const SET_LIFE: VerbSignature = VerbSignature {
+pub(in crate::kir) const SET_LIFE: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::SetLife,
     slots: &[PLAYER, quantity(QuantityDomain::Signed)],
-    projections: &[],
     ..GAIN
 };
-pub(super) const DAMAGE: VerbSignature = VerbSignature {
+pub(in crate::kir) const DAMAGE: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Damage,
     slots: DAMAGE_SLOTS,
     distribution: Distribution::EachSimultaneous,
-    object_result_read: ObjectUse::ActOnLiveIncarnation,
-    projections: &[StepRole::Amount, StepRole::Objects, StepRole::Player],
 };
-pub(super) const COUNTERS: VerbSignature = VerbSignature {
+pub(in crate::kir) const COUNTERS: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::PutCounters,
     slots: COUNTER_SLOTS,
     distribution: Distribution::EachSimultaneous,
-    object_result_read: ObjectUse::ActOnLiveIncarnation,
-    projections: &[StepRole::Amount, StepRole::Objects],
 };
 /// CR 701.34a: one simultaneous placement over every chosen permanent and
 /// player; a later step reads no result of it.
-pub(super) const EXISTING_COUNTERS: VerbSignature = VerbSignature {
+pub(in crate::kir) const EXISTING_COUNTERS: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::AddExistingCounters,
     slots: EXISTING_COUNTER_SLOTS,
     distribution: Distribution::EachSimultaneous,
-    object_result_read: ObjectUse::ActOnLiveIncarnation,
-    projections: &[],
 };
-pub(super) const MILL: VerbSignature = VerbSignature {
+pub(in crate::kir) const MILL: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Mill,
     slots: PLAYER_AMOUNT,
     distribution: Distribution::EachSimultaneous,
-    object_result_read: ObjectUse::ReadCurrentOrLastKnown,
-    projections: &[StepRole::Amount, StepRole::Objects, StepRole::Player],
 };
 /// CR 401.2, 406.3, 400.7: the library prefix moves to exile together; the
 /// public successors are the step's result.
-pub(super) const EXILE_LIBRARY_TOP: VerbSignature = VerbSignature {
+pub(in crate::kir) const EXILE_LIBRARY_TOP: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::ExileLibraryTop,
     ..MILL
 };
 /// CR 608.2g, 400.7: the live cards the controller may cast or play now.
 /// CR 702.62a: the source is the exiled card itself while it stays exiled.
-pub(super) const PLAY: VerbSignature = VerbSignature {
+pub(in crate::kir) const PLAY: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Play,
     slots: &[OperandSlot {
         field: "cards",
@@ -283,12 +268,10 @@ pub(super) const PLAY: VerbSignature = VerbSignature {
         absent: Absent::SkipVerb,
     }],
     distribution: Distribution::Single,
-    object_result_read: ObjectUse::ActOnLiveIncarnation,
-    projections: &[StepRole::Objects],
 };
 /// CR 611.2a-b, 400.7: the exact live exiled successors a prior step of the
 /// same instruction sequence produced.
-pub(super) const PERMIT: VerbSignature = VerbSignature {
+pub(in crate::kir) const PERMIT: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Permit,
     slots: &[OperandSlot {
         field: "cards",
@@ -302,87 +285,56 @@ pub(super) const PERMIT: VerbSignature = VerbSignature {
         absent: Absent::SkipVerb,
     }],
     distribution: Distribution::Single,
-    object_result_read: ObjectUse::ActOnLiveIncarnation,
-    projections: &[],
 };
-pub(super) const DISCARD: VerbSignature = VerbSignature {
+pub(in crate::kir) const DISCARD: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Discard,
     distribution: Distribution::CollectThenSimultaneous,
     ..MILL
 };
 /// CR 400.7, 608.2c: the moved objects and their number. Characteristics of
 /// a moved card are its public successor's or its last-known ones.
-pub(super) const MOVE: VerbSignature = VerbSignature {
+pub(in crate::kir) const MOVE: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Move,
     slots: MOVE_SLOTS,
     distribution: Distribution::EachSimultaneous,
-    object_result_read: ObjectUse::ReadCurrentOrLastKnown,
-    projections: &[StepRole::Amount, StepRole::Objects],
 };
-pub(super) const TAP_STATUS: VerbSignature = VerbSignature {
+pub(in crate::kir) const TAP_STATUS: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::TapStatus,
     slots: &[BATTLEFIELD_SUBJECTS],
     distribution: Distribution::EachSimultaneous,
-    object_result_read: ObjectUse::ActOnLiveIncarnation,
-    projections: &[StepRole::Amount, StepRole::Objects],
 };
 /// CR 702.26b, d, g, h: the selected permanents phase out together.
-pub(super) const PHASE_OUT: VerbSignature = VerbSignature {
+pub(in crate::kir) const PHASE_OUT: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::PhaseOut,
-    projections: &[],
     ..TAP_STATUS
 };
 /// CR 406.3: the cards an earlier step exiled face down.
-pub(super) const LET_LOOK: VerbSignature = VerbSignature {
+pub(in crate::kir) const LET_LOOK: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::LetLook,
     ..PERMIT
 };
 /// CR 701.12a: both permanents change controller together, or neither.
-pub(super) const EXCHANGE_CONTROL: VerbSignature = VerbSignature {
+pub(in crate::kir) const EXCHANGE_CONTROL: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::ExchangeControl,
     ..PHASE_OUT
 };
-pub(super) const CLEAR_STATUS: VerbSignature = VerbSignature {
+pub(in crate::kir) const CLEAR_STATUS: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::ClearStatus,
     ..PHASE_OUT
 };
 /// CR 701.8a, 608.2h: the permanents the destruction moved off the
 /// battlefield and their number, read by last-known information.
-pub(super) const DESTROY: VerbSignature = VerbSignature {
+pub(in crate::kir) const DESTROY: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Destroy,
     slots: &[BATTLEFIELD_SUBJECTS],
-    object_result_read: ObjectUse::ReadCurrentOrLastKnown,
-    projections: &[StepRole::Amount, StepRole::Objects],
     ..TAP_STATUS
 };
-/// CR 608.2c, 611.2c: a continuous step's objects are the battlefield
-/// incarnations its effect captured, phased-out permanents excluded
-/// (CR 702.26e). It has no evaluated operands.
-const CONTINUOUS: VerbSignature = VerbSignature {
-    verb: EvaluatedVerb::Continuous,
-    slots: &[],
-    distribution: Distribution::EachSimultaneous,
-    object_result_read: ObjectUse::ActOnLiveIncarnation,
-    projections: &[StepRole::Objects],
-};
-/// CR 608.2c, 701.15a: the permanents one instruction designated.
-const DESIGNATE: VerbSignature = VerbSignature {
-    verb: EvaluatedVerb::Designate,
-    ..CONTINUOUS
-};
-/// CR 608.2c, 609.3: how many counters of one kind one object lost.
-const REMOVE_COUNTERS: VerbSignature = VerbSignature {
-    verb: EvaluatedVerb::RemoveCounters,
-    distribution: Distribution::Single,
-    projections: &[StepRole::Amount],
-    ..CONTINUOUS
-};
 /// CR 701.27a: the selected permanents turn over together.
-pub(super) const CHANGE_FACE: VerbSignature = VerbSignature {
+pub(in crate::kir) const CHANGE_FACE: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::ChangeFace,
     ..PHASE_OUT
 };
-pub(super) const COUNTER: VerbSignature = VerbSignature {
+pub(in crate::kir) const COUNTER: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Counter,
     slots: &[OperandSlot {
         accepts: &[OperandClass::Target, OperandClass::EventStackObject],
@@ -398,7 +350,7 @@ const LIBRARY_ACTOR: OperandSlot = OperandSlot {
     ],
     ..PLAYER_AMOUNT[0]
 };
-pub(super) const SHUFFLE: VerbSignature = VerbSignature {
+pub(in crate::kir) const SHUFFLE: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Shuffle,
     slots: &[OperandSlot {
         accepts: &[
@@ -417,18 +369,18 @@ const LIBRARY_GROUP: OperandSlot = OperandSlot {
     accepts: &[OperandClass::PlayerDomain],
     ..LIBRARY_ACTOR
 };
-pub(super) const SHUFFLE_GROUP: VerbSignature = VerbSignature {
+pub(in crate::kir) const SHUFFLE_GROUP: VerbSignature = VerbSignature {
     slots: &[LIBRARY_GROUP],
     distribution: Distribution::EachSequential,
     ..SHUFFLE
 };
-pub(super) const PARTITION_LIBRARY: VerbSignature = VerbSignature {
+pub(in crate::kir) const PARTITION_LIBRARY: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::PartitionLibrary,
     slots: &[LIBRARY_ACTOR, quantity(QuantityDomain::Positive)],
     distribution: Distribution::CollectThenSimultaneous,
     ..SHUFFLE
 };
-pub(super) const LAND_PLAYS: VerbSignature = VerbSignature {
+pub(in crate::kir) const LAND_PLAYS: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::AdditionalLandPlays,
     slots: &[
         OperandSlot {
@@ -441,16 +393,11 @@ pub(super) const LAND_PLAYS: VerbSignature = VerbSignature {
         },
     ],
     distribution: Distribution::Single,
-    object_result_read: ObjectUse::ActOnLiveIncarnation,
-    projections: &[],
 };
-pub(super) const SACRIFICE: VerbSignature = VerbSignature {
+pub(in crate::kir) const SACRIFICE: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Sacrifice,
     slots: SACRIFICE_SLOTS,
     distribution: Distribution::CollectThenSimultaneous,
-    // CR 608.2h: a sacrificed permanent is read as it last existed.
-    object_result_read: ObjectUse::ReadCurrentOrLastKnown,
-    projections: &[StepRole::Amount, StepRole::Objects, StepRole::Player],
 };
 
 /// CR 111.1-111.2, 608.2h: who creates the tokens and how many, read as the
@@ -478,18 +425,16 @@ const TOKEN_SLOTS: &[OperandSlot] = &[
 
 /// CR 111.1, 614.1: the tokens the step created, however many a
 /// replacement made.
-pub(super) const TOKENS: VerbSignature = VerbSignature {
+pub(in crate::kir) const TOKENS: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::CreateTokens,
     slots: TOKEN_SLOTS,
     distribution: Distribution::EachSimultaneous,
-    object_result_read: ObjectUse::ActOnLiveIncarnation,
-    projections: &[StepRole::Objects],
 };
 
 /// CR 707.12, 608.2h: the cards an earlier step of the instruction (or the
 /// source's linked exile) holds, and how many copies of each; the step's
 /// objects are the copies.
-pub(super) const COPY_CARD: VerbSignature = VerbSignature {
+pub(in crate::kir) const COPY_CARD: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::CopyCard,
     slots: &[
         OperandSlot {
@@ -501,22 +446,4 @@ pub(super) const COPY_CARD: VerbSignature = VerbSignature {
         quantity(QuantityDomain::Positive),
     ],
     distribution: Distribution::Single,
-    object_result_read: ObjectUse::ActOnLiveIncarnation,
-    projections: &[StepRole::Objects],
 };
-
-/// The signature whose projections a step of `verb` records: an evaluated
-/// verb's, a continuous effect's captured set, or the counters of one kind
-/// one object lost.
-pub fn producer_signature(verb: &Verb) -> Option<&'static VerbSignature> {
-    match verb {
-        Verb::Continuous(_) => Some(&CONTINUOUS),
-        Verb::RemoveCounters {
-            from: SetExpr::One { .. },
-            counter: Some(_),
-            ..
-        } => Some(&REMOVE_COUNTERS),
-        Verb::DesignateObjects { .. } => Some(&DESIGNATE),
-        verb => Some(verb.evaluated()?.0),
-    }
-}

@@ -31,12 +31,6 @@ pub(super) fn lower(
     let player = cx.doer(who)?;
     let amount = match (for_each, amount.as_ref()) {
         (Some(filter), amount) => pilot_each_filter(cx, filter, amount, Some(&player))?,
-        (None, ast::Amount::Variant(quantity)) => {
-            let ast::AmountVariant::LifeChange(change) = quantity.as_ref() else {
-                return Err(operand("amount", variant(quantity)));
-            };
-            return linked_change(cx, gain, player, change);
-        }
         (None, amount) => cx.number_of(amount, Some(&player))?,
     };
     Ok(cx.act(action(gain, player, amount)))
@@ -111,38 +105,4 @@ fn action(gain: bool, player: PlayerExpr, amount: Amount) -> Verb {
     } else {
         Verb::LoseLife { player, amount }
     }
-}
-
-// R5 prints the polarity and "this way" but supplies no explicit reference
-// edge. Only the immediately preceding unguarded life action of that
-// polarity in the same block, and in the same chosen mode (CR 700.2),
-// supplies this projection.
-fn linked_change(
-    cx: &mut StepCx<'_>,
-    gain: bool,
-    player: PlayerExpr,
-    change: &ast::AmountVariantLifeChange,
-) -> Result<Instruction, Failure> {
-    use ast::{AmountVariantLifeChangeScope::ThisWay, PlayerFilterLifeChangeChange as Change};
-    let producer = cx
-        .program
-        .instructions
-        .get(cx.floor.instructions..)
-        .and_then(<[Instruction]>::last)
-        .filter(|previous| previous.source_block() == cx.source_block);
-    if change.scope != ThisWay
-        || change.who.is_some()
-        || !matches!(
-            (change.change, producer.and_then(Instruction::verb)),
-            (Change::Lost, Some(Verb::LoseLife { .. }))
-                | (Change::Gained, Some(Verb::GainLife { .. }))
-        )
-    {
-        return Err(operand("amount", "no dominating life-change projection"));
-    }
-    let id = card_result::keep(cx, cx.program.instructions.len() - 1);
-    let amount = Amount::Var {
-        of: kir::Ref::kept(id, kir::StepRole::Amount),
-    };
-    Ok(cx.act(action(gain, player, amount)))
 }

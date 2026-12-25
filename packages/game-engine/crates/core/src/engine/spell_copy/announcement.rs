@@ -1,8 +1,8 @@
 //! Freezing and validating what was announced for a spell or ability.
 use super::{SpellAnnouncement, updates_for};
 use crate::engine::{
-    CastOccurrence, ChosenOption, RulesTxn, StackInstance, cast, costs, last_known, optional_costs,
-    publish, state,
+    CastOccurrence, ChosenOption, RulesTxn, StackInstance, cast, chosen_cost, costs, last_known,
+    optional_costs, publish, state,
 };
 
 impl RulesTxn {
@@ -103,10 +103,13 @@ fn validate_frozen_announcement(
     {
         return Ok(false);
     }
-    let expected = match (declared.paid.as_slice(), definition.printed_cost_object()) {
-        ([paid], Some(cost)) => {
-            paid.bound_reads(txn, program, mtg_contracts::kir::Context::Spell, cost.act)?
-        }
+    let context = mtg_contracts::kir::Context::Spell;
+    let term = chosen_cost::read_term(program, context)?;
+    let group = term.unwrap_or(0);
+    let mut paid = declared.paid.iter().filter(|paid| paid.group == group);
+    let cost = (definition.required_objects().nth(usize::from(group))).filter(|cost| cost.single());
+    let expected = match (paid.next(), cost) {
+        (Some(paid), Some(cost)) => paid.bound_reads(txn, program, context, cost.act, term)?,
         _ => None,
     };
     publish::StackBound::validate(

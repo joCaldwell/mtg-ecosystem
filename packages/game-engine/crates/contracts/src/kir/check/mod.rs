@@ -52,7 +52,7 @@ pub use mana::{immediate_mana_payment_supported, immediate_mana_program, mana_ab
 use numbers::Read;
 use queries::scan_env;
 pub use queries::{
-    amount_reads_past, bound_reads, counts_its_uses, member_amount, moves_object,
+    amount_past, amount_reads_past, bound_reads, counts_its_uses, member_amount, moves_object,
     node_capabilities, past_reads, reads_past, references_moved_object, requires_target,
     target_slots, target_uses, uses_links, visit_verbs,
 };
@@ -90,7 +90,7 @@ pub struct Env<'a> {
     /// The event of a triggered ability (CR 603.2).
     pub event: Option<&'a EventPattern>,
     /// CR 601.2h, 602.2b, 118.8: what the invocation's cost records, which
-    /// `Past::Cost` reads.
+    /// `Past::Cost { .. }` reads.
     pub paid: PaidObjects,
     /// CR 113.7a, 608.2h: this activation exiles its own source as a cost.
     pub exiles_source: bool,
@@ -236,28 +236,74 @@ fn check_step(
     Ok(walk.out)
 }
 
-/// The objects a cost records as paid.
+/// The objects a cost records as paid, by the terms that take chosen ones.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PaidObjects {
-    None,
-    One,
-    /// Any number of them, all by one instruction of the cost.
-    Many,
+    Terms {
+        count: u8,
+        /// A bit for each term that takes exactly one.
+        single: u32,
+        /// CR 400.7j: a bit for each term that puts what it takes into a
+        /// public zone, where the invocation finds it.
+        found: u32,
+    },
     /// Admission of the whole definition decides it.
     Undecided,
 }
 
 impl PaidObjects {
-    pub(crate) fn of<'c>(mut costs: impl Iterator<Item = &'c crate::kir::Things>) -> Self {
-        match (costs.next(), costs.next()) {
-            (Some(cost), None) if cost.single() => Self::One,
-            (Some(_), None) => Self::Many,
-            _ => Self::None,
+    #[allow(non_upper_case_globals)]
+    pub const None: Self = Self::Terms {
+        count: 0,
+        single: 0,
+        found: 0,
+    };
+
+    pub(crate) fn of<'c>(costs: impl Iterator<Item = &'c crate::kir::Things>) -> Self {
+        use crate::kir::Act;
+        let (mut count, mut single, mut found) = (0, 0, 0);
+        for cost in costs {
+            single |= u32::from(cost.single()) << count;
+            let public = matches!(cost.act, Act::Sacrifice | Act::Discard | Act::Exile);
+            found |= u32::from(public) << count;
+            count += 1;
+        }
+        Self::Terms {
+            count,
+            single,
+            found,
         }
     }
 
-    fn one(self) -> bool {
-        matches!(self, Self::One | Self::Undecided)
+    /// CR 601.2h: whether it records what `term` took, and whether that is
+    /// one object. A cost of one term has no need to say which.
+    fn took(self, term: Option<u8>) -> Option<bool> {
+        match (self, term) {
+            (Self::Undecided, _) => Some(true),
+            (
+                Self::Terms {
+                    count: 1, single, ..
+                },
+                None,
+            ) => Some(single == 1),
+            (Self::Terms { count, single, .. }, Some(term)) if count > 1 && term < count => {
+                Some(single >> term & 1 == 1)
+            }
+            _ => None,
+        }
+    }
+
+    fn one(self, term: Option<u8>) -> bool {
+        self.took(term) == Some(true)
+    }
+
+    /// CR 400.7j: whether the invocation finds what `term` took.
+    fn finds(self, term: Option<u8>) -> bool {
+        self.took(term).is_some()
+            && match self {
+                Self::Undecided => true,
+                Self::Terms { found, .. } => found >> term.unwrap_or(0) & 1 == 1,
+            }
     }
 }
 
@@ -428,11 +474,6 @@ trait VerbDesc: Sync {
         Ok(())
     }
 
-    /// Inside a control body, after the audit.
-    fn nested(&self, _walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
-        nested_default(verb)
-    }
-
     fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>);
 }
 
@@ -456,16 +497,6 @@ fn verb_desc(verb: &Verb) -> &'static dyn VerbDesc {
 /// A verb that [`Verb::family`] gives another family's descriptor.
 fn foreign(verb: &Verb) -> ! {
     unreachable!("{:?} is described by its own family", verb.family())
-}
-
-/// A nested verb with no limit of its own runs where an evaluated
-/// signature does.
-fn nested_default(verb: &Verb) -> Result<(), KirError> {
-    if verb.is_evaluated() {
-        Ok(())
-    } else {
-        unaudited("nested verb requires an evaluated signature")
-    }
 }
 
 fn scope<T>(detail: impl Into<String>) -> Result<T, KirError> {
@@ -581,7 +612,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                     self.out.tiers = self.out.tiers.meet(self.check_verb(desc, verb)?);
                     if in_control {
-                        desc.nested(self, verb)?;
+                        self.may_nest(verb)?;
                     }
                     desc.capabilities(verb, &mut self.out.capabilities);
                 }
@@ -654,7 +685,7 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// attached only after those requirements are proved.
     /// An evaluated verb's slots and quantity, then its family's audit.
     fn check_verb(&self, desc: &dyn VerbDesc, verb: &Verb) -> Result<Tiers, KirError> {
-        let evaluated = verb.evaluated();
+        let evaluated = verb.row().evaluated;
         if let Some((signature, operands)) = evaluated {
             self.check_signature(signature, operands)?;
         }

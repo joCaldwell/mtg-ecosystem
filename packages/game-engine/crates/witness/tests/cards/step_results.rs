@@ -220,3 +220,75 @@ fn later_steps_act_on_an_earlier_steps_result() {
         ),
     ]);
 }
+
+/// CR 120.10, 400.7j, 608.2c, 608.2f, 608.2h, 614.6: a later part of the text
+/// asks a step or a cost what it took, what came of it, how much and who did it.
+#[test]
+fn a_step_says_what_it_took_what_it_left_and_how_much() {
+    const REST_IN_PEACE: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
+    const KAERVEKS_PURGE: &str = record!("daa86c76-aacb-4244-9639-81f758c634b2");
+    run_cases(&[
+        (
+            "the exiled card is not what the other part of the cost sacrificed",
+            &[
+                record!("871fbbd6-76a0-4f79-b89f-afee6ebe5a59"),
+                record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe"),
+            ],
+            "any; 0B Tawnos, Solemn Survivor; 0H Rapacious Dragon; 0B Mountain*5; 0B Plains; 0B Island*2; 0B Swamp; 0G Grizzly Bears; libs Island*4",
+            "cast 1; pay 2..=6; settle; act 0.1; pay 7,8,9,10; pickc T0,T1; pickc 11; settle",
+            "zone 11=E; tok 0=1; pt T-1=2/2; has_type T-1=Artifact",
+        ),
+        (
+            "a sacrificed creature is found again where it went",
+            &[
+                record!("20418984-bc6d-42e5-ada6-30b5281925c0"),
+                REST_IN_PEACE,
+            ],
+            "any; 0B Heart-Shaped Herb; 0B Grizzly Bears; 0B Forest*2; 1B Rest in Peace; libs Island*4",
+            "act 0; pay 2,3; pass 4; restore; opt y; settle",
+            "zone 0=E; zone 1=B; ctr 1:+1=3; monarch=0",
+        ),
+        (
+            "each opponent who does",
+            &[record!("8e356df5-ca92-4be2-871e-8965c2510fbe")],
+            "players=4; any; 0H Tempt with Vengeance; 0B Mountain*3; libs Island*4",
+            "cast 0; x 2; pay 1..=3; pass 4; opt y; restore; opt n; opt y; settle",
+            "tok 0=6; tok 1=2; tok 2=0; tok 3=2",
+        ),
+        (
+            "each opponent who can't",
+            &[record!("4c27b7cd-dcbf-45a7-9e15-a6d8dfd3a087")],
+            "any; 0H Cruel Grimnarch; 0B Swamp*6; 1H Grizzly Bears; 2H Grizzly Bears; life 0=20; libs Island*4",
+            "cast 0; pay 1..=6; settle",
+            "life 0=24; gy 1=1; gy 2=1",
+        ),
+        (
+            "excess damage",
+            &[record!("39ab72e2-04f2-41cc-ae33-4cc564b1542b")],
+            "any; 0H Windswift Slice; 0B Colossal Dreadmaw; 1B Grizzly Bears; 0B Forest*3; libs Island*4",
+            "cast 0; t 1,2; pay 3,4,5; settle",
+            "tok 0=4",
+        ),
+        (
+            "damage those creatures dealt to that player",
+            &[record!("178a79e2-64fd-4777-95fe-98b7834a642a")],
+            "any; 0B Quartzwood Crasher; 0B Grizzly Bears; 0B Colossal Dreadmaw; libs Island*4",
+            "atk 0->1,1->1,2->2; to CombatDamage; settle",
+            "tok 0=2; pt T0=6/6; pt T1=6/6",
+        ),
+        (
+            "a creature that dies this way",
+            &[KAERVEKS_PURGE],
+            "any; 0H Kaervek's Purge; 0B Swamp*3; 0B Mountain; 1B Grizzly Bears; 0B Mountain*2; life 1=20; libs Island*4",
+            "cast 0; x 2; t 5; pay 1,2,3,4,6,7; settle",
+            "zone 5=G1; life 1=18",
+        ),
+        (
+            "a creature exiled instead does not die this way",
+            &[KAERVEKS_PURGE, REST_IN_PEACE],
+            "any; 0H Kaervek's Purge; 0B Swamp*3; 0B Mountain; 1B Grizzly Bears; 0B Mountain*2; 1B Rest in Peace; life 1=20; libs Island*4",
+            "cast 0; x 2; t 5; pay 1,2,3,4,6,7; settle",
+            "zone 5=E; life 1=20",
+        ),
+    ]);
+}

@@ -71,12 +71,18 @@ impl Counting<'_, '_, '_> {
             (
                 Read::Step | Read::Question(_),
                 SetExpr::Past {
-                    of: Past::Step { .. } | Past::Cost,
+                    of: Past::Step { .. } | Past::Cost { .. },
                     ..
                 },
             ) => Ok(()),
             // CR 601.2h: what was paid no longer changes.
-            (Read::Size, SetExpr::Past { of: Past::Cost, .. }) => Ok(()),
+            (
+                Read::Size,
+                SetExpr::Past {
+                    of: Past::Cost { .. },
+                    ..
+                },
+            ) => Ok(()),
             // CR 401.3, 402.3: a hand's or library's size is public, its
             // cards are not.
             (
@@ -156,7 +162,7 @@ impl Counting<'_, '_, '_> {
             ) => self.open(step && self.walk.shown_vars.contains(var)),
             (
                 SetExpr::Past {
-                    of: Past::Step { .. } | Past::Cost,
+                    of: Past::Step { .. } | Past::Cost { .. },
                     ..
                 },
                 OfThings::Total(_)
@@ -189,7 +195,10 @@ impl Counting<'_, '_, '_> {
                 let supplied = match object {
                     Ref::Source | Ref::Recipient => true,
                     Ref::EventObject { .. }
-                    | Ref::Past { of: Past::Cost, .. }
+                    | Ref::Past {
+                        of: Past::Cost { .. },
+                        ..
+                    }
                     | Ref::BoundVar { .. } => step,
                     // CR 113.7a: a granted ability records its grantor.
                     Ref::Grantor => step && walk.env.granted,
@@ -207,7 +216,7 @@ impl Counting<'_, '_, '_> {
             (
                 OfThing::Stat(_),
                 Ref::Past {
-                    of: Past::Cost,
+                    of: Past::Cost { .. },
                     role: StepRole::Objects,
                     ..
                 },
@@ -286,15 +295,17 @@ impl Counting<'_, '_, '_> {
             (read, Held::Votes) => matches!(read, Read::Step | Read::Question(_)),
             (Read::Step | Read::Question(_), Held::Number(_)) => true,
             (Read::Size | Read::Base, Held::Number(of)) => match of {
+                // CR 603.2, 608.2h: what the event did no longer changes.
+                Ref::EventAmount => matches!(self.read, Read::Size),
                 // CR 107.3a, 602.2b: the number the activation cost paid.
                 Ref::Past {
-                    of: Past::Cost,
+                    of: Past::Cost { .. },
                     role: StepRole::Amount,
                     ..
                 } => true,
                 Ref::Past {
                     of: Past::Step { .. },
-                    role: StepRole::Amount,
+                    role: StepRole::Amount | StepRole::Excess,
                     ..
                 } => self.sized(),
                 Ref::AnnouncedX => matches!(self.read, Read::Base),
@@ -413,7 +424,10 @@ impl Walk<'_, '_> {
                 | Ref::Recipient
                 | Ref::EventObject { .. }
                 | Ref::BoundVar { .. }
-                | Ref::Past { of: Past::Cost, .. } => true,
+                | Ref::Past {
+                    of: Past::Cost { .. },
+                    ..
+                } => true,
                 Ref::Grantor => self.env.granted,
                 // CR 608.2h: the frame records a battlefield or stack target's.
                 Ref::Target { slot, .. } => self.target_records_controller(*slot),
@@ -423,7 +437,7 @@ impl Walk<'_, '_> {
                 Ref::Source
                 | Ref::EventObject { .. }
                 | Ref::BoundVar { .. }
-                | Ref::Past { of: Past::Cost, .. }
+                | Ref::Past { of: Past::Cost { .. }, .. }
                 // CR 108.3, 301.5f, 303.4m: the host's, while it is one.
                 | Ref::AttachedTo => true,
                 Ref::Grantor => self.env.granted,

@@ -233,7 +233,15 @@ impl Place for Printed<'_> {
             {
                 Ok(Ref::Source)
             }
-            _ => standing_object(what),
+            // CR 602.2b: "the sacrificed creature's power".
+            _ => match crate::references::paid_as(what) {
+                Some(of) => Ok(Ref::Past {
+                    of,
+                    role: kir::StepRole::Objects,
+                    side: Some(kir::Side::Was),
+                }),
+                None => standing_object(what),
+            },
         }
     }
     fn vars(&self) -> Option<&crate::compose::vars::VarIds<'_>> {

@@ -20,11 +20,22 @@ impl Walk<'_, '_> {
         if let Some(reads) = &mut self.cost_reads {
             match amount {
                 Amount::StatOf {
-                    object: Ref::Past { of: Past::Cost, .. },
+                    object:
+                        Ref::Past {
+                            of: Past::Cost { term },
+                            ..
+                        },
                     stat,
-                } => reads.push(CostRead::Stat(*stat)),
+                } => reads.push(CostRead::Stat {
+                    term: *term,
+                    stat: *stat,
+                }),
                 Amount::Var {
-                    of: Ref::Past { of: Past::Cost, .. },
+                    of:
+                        Ref::Past {
+                            of: Past::Cost { .. },
+                            ..
+                        },
                 } => reads.push(CostRead::Amount),
                 _ => {}
             }

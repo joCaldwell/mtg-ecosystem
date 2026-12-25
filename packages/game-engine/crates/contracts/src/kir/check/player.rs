@@ -212,18 +212,6 @@ impl VerbDesc for Player {
         }
     }
 
-    fn nested(&self, _walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
-        match verb {
-            Verb::AddPhases { .. }
-            | Verb::AddTurns { .. }
-            | Verb::GameResult { .. }
-            | Verb::LoseMana { .. }
-            | Verb::Skip { .. }
-            | Verb::SetDayNight { .. } => Ok(()),
-            _ => nested_default(verb),
-        }
-    }
-
     fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>) {
         match verb {
             Verb::SetDesignation { .. } => {

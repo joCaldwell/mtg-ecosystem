@@ -8,13 +8,13 @@ impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn kernel_exchange_life(
         &mut self,
-        frame: Resolving,
+        at: (Resolving, &[u32]),
         player: &PlayerExpr,
         object: &Ref,
         stat: Stat,
         source_block: u32,
     ) -> Result<(), String> {
-        kernel_exchange_life(self, frame, player, object, stat, source_block)
+        kernel_exchange_life(self, at, player, object, stat, source_block)
     }
 }
 
@@ -78,7 +78,7 @@ pub(in crate::engine) fn exchanged(
 /// this instruction is then performed again from its start.
 fn kernel_exchange_life(
     txn: &mut RulesTxn,
-    frame: Resolving,
+    (frame, path): (Resolving, &[u32]),
     player: &PlayerExpr,
     object: &Ref,
     stat: Stat,
@@ -88,7 +88,7 @@ fn kernel_exchange_life(
         return txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
     };
     let actual =
-        txn.create_resolved_effect((&frame, &[]), kind, &Until::Indefinite, source_block)?;
+        txn.create_resolved_effect((&frame, path), kind, &Until::Indefinite, source_block)?;
     if let Some(proposed) = change {
         let cause = txn.instruction_cause(&frame, source_block)?;
         publish::table_events::commit_set_life(txn, cause, EventGroup::Occurrence { proposed })?;

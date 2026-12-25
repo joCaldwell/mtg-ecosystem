@@ -26,6 +26,9 @@ pub(super) enum XBound<'a> {
     Entry(Option<&'a Quantity>),
 }
 
+/// What a mana ability's cost sacrificed, with its characteristics as it left.
+pub(super) type Given<'a> = (&'a ObjectBefore, &'a Characteristics);
+
 /// What a description's references mean: "you", the source ("another"), the
 /// spell or ability on the stack with its event, and the player a per-player
 /// pick is made for.
@@ -61,6 +64,7 @@ pub(super) struct Binder<'a> {
     /// that made mana (CR 113.7a, 608.2h).
     pub(super) last: Option<&'a ObjectBefore>,
     pub(super) removed: Option<&'a Quantity>,
+    pub(super) given: Option<Given<'a>>,
     /// CR 601.2f: how many targets were announced.
     pub(super) targets: Option<u32>,
     /// What the quantifiers around the read name.
@@ -88,6 +92,7 @@ impl<'a> Binder<'a> {
             spell: None,
             last: None,
             removed: None,
+            given: None,
             targets: None,
             vars: &[],
         }
@@ -186,15 +191,17 @@ impl<'a> Binder<'a> {
     }
 
     /// CR 605: mana of a source that may have left, with the counters its
-    /// cost removed.
+    /// cost removed and the permanent it sacrificed.
     pub(super) fn producing(
         self,
         last: Option<&'a ObjectBefore>,
         removed: Option<&'a Quantity>,
+        given: Option<Given<'a>>,
     ) -> Self {
         Self {
             last,
             removed,
+            given,
             ..self
         }
     }

@@ -4,8 +4,11 @@ use super::super::{
     Amount, Atom, Failure, Instruction, PlayerExpr, Ref, SetExpr, StepCx, Verb, ast, kir, named,
     operand, references,
 };
-use super::{Arrival, ResultFamily, Steps, keep, link, produced, producer, this_way};
+use super::{Arrival, Did, Steps, keep, link, produced, producer, this_way};
+use crate::compose::takes::Source;
 use crate::operands::{Printed, Thing};
+
+use ast::ObjectRelationEventResultEvent as Event;
 
 /// CR 109.4, 608.2h: how many permanents an earlier step destroyed or
 /// exiled were last controlled by `player`. Each is read as it last existed
@@ -21,18 +24,18 @@ pub(in super::super) fn last_controlled_count(
         .filter(|way| {
             way.who.is_none()
                 && matches!(
-                    way.family,
-                    ResultFamily::Destroy | ResultFamily::Exile | ResultFamily::ToGraveyard
+                    way.did,
+                    Did::Event(Event::Destroy | Event::Exile) | Did::Reached(ast::Zone::Graveyard)
                 )
         })
         .ok_or_else(|| operand("result", "last_controller"))?;
     let mut filter = cx.permanents(&way.filter, None)?;
     filter.0.push(Atom::ControlledBy { player });
-    let (index, id) = link(cx, way.family)?;
+    let (index, id) = link(cx, way.did)?;
     let destination = match way.reached {
         None => None,
         Some(Arrival::Graveyard(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any))
-            if ResultFamily::Destroy.produces(produced(cx, index)) =>
+            if Did::Event(Event::Destroy).by(produced(cx, index)) =>
         {
             Some(kir::ZoneExpr::Graveyards)
         }
@@ -66,7 +69,7 @@ pub(crate) fn count_this_way(
     context: kir::Context,
     targeted: &dyn Fn(&PlayerExpr) -> bool,
 ) -> Result<Option<Amount>, Failure> {
-    use ast::{ObjectRelationEventResultEvent as Event, ObjectRelationEventResultScope::ThisWay};
+    use ast::ObjectRelationEventResultScope::ThisWay;
 
     let number = |of| Amount::Var {
         of: Ref::Past {
@@ -81,31 +84,35 @@ pub(crate) fn count_this_way(
         let mut filter = filter.clone();
         filter.relation = None;
         if relation.scope != ThisWay
-            || relation.who.is_some()
             || relation.period.is_some()
             || !Printed::of(context)
                 .lasting_if(false)
                 .describe(&filter, Thing::Card(None))?
                 .is_empty()
         {
-            return Err(operand("result", "qualified_draw_count"));
+            return Err(operand("this_way", "drawn_card"));
         }
-        let at = producer(steps.nodes(), ResultFamily::Draw)?;
+        let at = producer(steps.nodes(), Did::Event(Event::Draw))?;
+        let drew = kir::step_of(steps.nodes()[at]).map(|step| step.verb);
+        if who.is_some_and(|who| !matches!(drew, Some(Verb::Draw { player, .. }) if *player == who))
+        {
+            return Err(operand("this_way", "who"));
+        }
         return Ok(Some(number(steps.past(at))));
     }
-    if references::paid(filter) {
+    if let Some(of) = references::paid(filter) {
         return Ok(Some(Amount::Count {
-            set: paid_group(filter, context)?,
+            set: paid_group(of, filter, context)?,
         }));
     }
     let Some(way) = this_way(filter)? else {
         return Ok(None);
     };
-    let at = producer(steps.nodes(), way.family)?;
+    let at = producer(steps.nodes(), way.did)?;
     let of = steps.past(at);
     let nodes = steps.nodes();
-    let step = kir::step_producer_verb(nodes[at]).expect("a checked producer");
-    if way.family == ResultFamily::Tap {
+    let step = kir::step_of(nodes[at]).expect("a checked producer");
+    if way.did == Did::Event(Event::Tap) {
         // CR 701.26a: every permanent it was picked from passed the filter.
         let refused = || operand("result", "tapped_filter");
         let Some(SetExpr::Matching {
@@ -149,11 +156,10 @@ pub(in super::super) fn linked_count(
 /// CR 601.2h, 608.2h: the objects of `filter` among those the cost took, as
 /// each last was.
 pub(in super::super) fn paid_group(
+    of: kir::Past,
     filter: &ast::ObjectFilter,
     context: kir::Context,
 ) -> Result<SetExpr, Failure> {
-    use ast::ObjectRelationEventResultEvent as Event;
-
     let mut printed = filter.clone();
     let permanents = match printed.relation.take().as_deref() {
         Some(ast::ObjectRelation::EventResult(result)) => match result.event {
@@ -171,7 +177,7 @@ pub(in super::super) fn paid_group(
         .lasting_if(false)
         .describe(&printed, thing)?;
     Ok(SetExpr::Past {
-        of: kir::Past::Cost,
+        of,
         reached: None,
         filter,
     })
@@ -232,11 +238,132 @@ pub(in super::super) fn greatest_discarded(
     })
 }
 
+/// CR 120.10, 603.2, 608.2h: "the damage dealt this way", "the excess damage
+/// dealt to that creature", "the amount of damage it dealt to that player":
+/// all the damage of the step or event, whose dealer and recipient are those
+/// the words name.
+pub(in super::super) fn damage(
+    cx: &mut StepCx<'_>,
+    amount: &ast::Amount,
+    printed: &ast::AmountVariantDamage,
+) -> Result<Amount, Failure> {
+    use ast::DamageHistoryPredicateSourceTo as To;
+    let other = || operand("amount", "damage:other_event");
+    let role = damage_role(printed);
+    let measured = measured(cx, amount, role)?;
+    // CR 603.2c: "those creatures" are all that dealt the grouped damage.
+    let all = printed.by.as_deref().is_some_and(|by| {
+        references::object(by).is_some_and(|found| {
+            matches!(found.entry, crate::resolution::RefEntry::Ref(row)
+                if matches!(&*row.r#ref, crate::resolution::ResolvedRef::Past(
+                    crate::resolution::Past::Event { role }) if role == "deals-damage"))
+        })
+    });
+    let by = match printed.by.as_deref().filter(|_| !all) {
+        Some(by) => Some(super::super::pilot_object(cx, by)?),
+        None => None,
+    };
+    let step = match &measured {
+        Amount::Var {
+            of:
+                Ref::Past {
+                    of: kir::Past::Step { id },
+                    ..
+                },
+        } => Some(*id),
+        _ => None,
+    };
+    let Some(id) = step else {
+        use kir::{EventObjectRole as Role, EventPlayerRole as Who};
+        let dealt = |object: &Ref| {
+            *object
+                == Ref::EventObject {
+                    role: Role::DealtDamage,
+                }
+                || *object == Ref::Source && cx.event.source_object(Role::DealtDamage)
+        };
+        if role != kir::StepRole::Amount || !by.as_ref().is_none_or(dealt) {
+            return Err(other());
+        }
+        let same = match printed.to.as_deref() {
+            None => true,
+            Some(To::PlayerRef(who)) => {
+                cx.doer(who)?
+                    == PlayerExpr::Is {
+                        who: Ref::EventPlayer {
+                            role: Who::DamagedPlayer,
+                        },
+                    }
+            }
+            Some(To::ObjectRef(what)) => {
+                super::super::pilot_object(cx, what)?
+                    == Ref::EventObject {
+                        role: Role::Damaged,
+                    }
+            }
+        };
+        return same.then_some(measured).ok_or_else(other);
+    };
+    let to = match printed.to.as_deref() {
+        None => None,
+        Some(To::ObjectRef(what)) => Some(super::super::pilot_object(cx, what)?),
+        Some(To::PlayerRef(_)) => return Err(other()),
+    };
+    let step = (cx.kept(id)).and_then(|Instruction::Kernel { node, .. }| kir::step_of(node));
+    if all || !step.is_some_and(|step| dealt_to(step.verb, by.as_ref(), to.as_ref())) {
+        return Err(other());
+    }
+    Ok(measured)
+}
+
+/// The number of a damage step the words ask for.
+pub(crate) fn damage_role(printed: &ast::AmountVariantDamage) -> kir::StepRole {
+    match printed.measure {
+        ast::AmountVariantDamageMeasure::Dealt => kir::StepRole::Amount,
+        ast::AmountVariantDamageMeasure::Excess => kir::StepRole::Excess,
+    }
+}
+
+/// Whether `verb` deals damage, all of it from `by` and to `to` where the
+/// words name them.
+pub(crate) fn dealt_to(verb: &Verb, by: Option<&Ref>, to: Option<&Ref>) -> bool {
+    let Verb::Damage { source, hits, .. } = verb else {
+        return false;
+    };
+    let hit = |object: &Ref| {
+        matches!(hits.as_slice(), [kir::DamageHit { to, .. }]
+        if match to.as_slice() {
+            [kir::DamageTo::Ref { who }] => who == object,
+            [kir::DamageTo::Objects { set: SetExpr::One { object: one } }] => one == object,
+            _ => false,
+        })
+    };
+    by.is_none_or(|by| by == source) && to.is_none_or(hit)
+}
+
 /// CR 603.2, 608.2c: lower the account's quantity producer. A local step
 /// yields what it actually did in the same sequence.
 pub(in super::super) fn counted(
     cx: &mut StepCx<'_>,
     amount: &ast::Amount,
+) -> Result<Amount, Failure> {
+    named_number(cx, amount, None)
+}
+
+/// CR 608.2h: a number the words name by its kind ("the life lost this way"),
+/// summed over every player and thing of the step.
+pub(in super::super) fn measured(
+    cx: &mut StepCx<'_>,
+    amount: &ast::Amount,
+    role: kir::StepRole,
+) -> Result<Amount, Failure> {
+    named_number(cx, amount, Some(role))
+}
+
+fn named_number(
+    cx: &mut StepCx<'_>,
+    amount: &ast::Amount,
+    measure: Option<kir::StepRole>,
 ) -> Result<Amount, Failure> {
     use crate::resolution::{Past, RefEntry, ResolvedRef};
 
@@ -272,42 +399,56 @@ pub(in super::super) fn counted(
         };
     }
 
-    if producer
-        .strip_prefix("/costs/")
-        .is_some_and(|slot| slot.parse::<usize>().is_ok())
-    {
+    if let Some(of) = references::payment_at(producer) {
         return Ok(Amount::Var {
             of: Ref::Past {
-                of: kir::Past::Cost,
+                of,
                 role: kir::StepRole::Amount,
                 side: None,
             },
         });
     }
 
+    let own = references::instruction_of(producer);
+    let creators = match own {
+        None => cx.vars.takes.done(producer),
+        Some(_) => None,
+    };
+    // CR 603.7c: a number of the ability that created this one.
+    if let Some((index, node)) = creators {
+        let role = tells(node, measure)?;
+        let id = cx.vars.takes.take(Source::Step(index));
+        return Ok(Amount::Var {
+            of: Ref::kept(id, role),
+        });
+    }
     // CR 608.2c-d: "that many" of a number chosen, while what follows the
     // choice is lowered inside it.
-    if references::instruction_of(producer).is_none() {
+    if own.is_none() {
         return crate::operands::chosen_number(false).ok_or_else(unproved);
     }
     let from = named::instruction(cx, producer).ok_or_else(unproved)?;
     let Instruction::Kernel { node, .. } = &cx.program.instructions[from];
+    let role = tells(node, measure)?;
+    Ok(Amount::Var {
+        of: Ref::kept(keep(cx, from), role),
+    })
+}
+
+/// The number of the step `node` that a word reads: `measure`, or for "that
+/// many" the one its record holds.
+fn tells(node: &kir::Node, measure: Option<kir::StepRole>) -> Result<kir::StepRole, Failure> {
+    let unproved = || operand("amount", "quantity_unproved");
     if node.pays_any() {
-        return Ok(Amount::Var {
-            of: Ref::kept(keep(cx, from), kir::StepRole::Amount),
-        });
+        return Ok(kir::StepRole::Amount);
     }
+    let step = kir::step_of(node).ok_or_else(unproved)?;
+    let role = measure.unwrap_or(kir::StepRole::Amount);
     // What each of several players did is no one number.
-    let verb = kir::step_producer_verb(node)
-        .filter(|step| !step.repeats)
-        .ok_or_else(unproved)?
-        .verb;
-    if !kir::producer_signature(verb)
-        .is_some_and(|signature| signature.projections.contains(&kir::StepRole::Amount))
-    {
+    if measure.is_none() && step.repeats || !step.verb.row().tells(role) {
         return Err(unproved());
     }
-    let several = match verb {
+    let several = match step.verb {
         Verb::Discard { player, .. }
         | Verb::Sacrifice { player, .. }
         | Verb::Draw { player, .. }
@@ -324,13 +465,10 @@ pub(in super::super) fn counted(
         } => of.is_group(),
         _ => false,
     };
-    if several {
+    if several && measure.is_none() {
         return Err(operand("amount", "quantity_per_member"));
     }
-    let id = keep(cx, from);
-    Ok(Amount::Var {
-        of: Ref::kept(id, kir::StepRole::Amount),
-    })
+    Ok(role)
 }
 
 /// CR 608.2e: a step reading a group discard's per-player actual and
@@ -415,7 +553,19 @@ pub(in super::super) fn counters_removed(
         return Err(operand("result", "removed_counter_kind"));
     };
     let kind = crate::operands::object_counter_kind(&counter.r#type)?;
-    let (index, id) = link(cx, ResultFamily::RemoveCounters)?;
+    let number = |of| Amount::Var {
+        of: Ref::Past {
+            of,
+            role: kir::StepRole::Amount,
+            side: None,
+        },
+    };
+    if let Err(none) = producer(cx.nodes(), Did::Counters { put: false }) {
+        return references::removed_as_cost(&removed.counter)
+            .map(number)
+            .ok_or(none);
+    }
+    let (index, id) = link(cx, Did::Counters { put: false })?;
     match cx.program.instructions[index].verb() {
         Some(Verb::RemoveCounters {
             from: SetExpr::One { .. },

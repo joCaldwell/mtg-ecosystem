@@ -8,9 +8,10 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::takes::{Creator, Source, Takes};
 use super::*;
-use crate::rules::card_result::{ResultFamily, ThisWay, this_way};
+use crate::rules::card_result::{ThisWay, this_way};
 use kir::{EventPattern, NamedTurn, Node, PlayerExpr, Until, WaitTimes, Waits};
 use mtg_contracts::{BeginningStep, TriggerCondition, TriggeredAbility};
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 fn reject(field: &str) -> Failure {
@@ -134,7 +135,7 @@ pub(crate) fn delayed(
         Watched::Taken(from) => Some(from),
     });
     let (program, taken) = delayed_body(effect, &event, at, taken, Some(creator))?;
-    let take = takes(cx, taken);
+    let take = takes(cx, taken, None);
     let mut ability = TriggeredAbility::created(event, program);
     ability.condition = match ability.condition {
         TriggerCondition::Event { pattern, .. } => TriggerCondition::on_if(pattern, intervening),
@@ -193,20 +194,30 @@ fn delayed_event(
 }
 
 /// The entries a created trigger reads, as its creator names them.
-fn takes(cx: &mut crate::rules::StepCx<'_>, taken: Vec<(u32, Source)>) -> Vec<kir::Take> {
+/// `about`: the objects of the instruction it follows that it is about.
+fn takes(
+    cx: &mut crate::rules::StepCx<'_>,
+    taken: Vec<(u32, Source)>,
+    about: Option<&(usize, kir::Pred)>,
+) -> Vec<kir::Take> {
     let entry = |(id, from)| {
+        let mut is = kir::Pred::default();
         let from = match from {
             Source::Step(index) => {
+                if let Some((_, of)) = about.filter(|(at, _)| *at == index) {
+                    is = of.clone();
+                }
                 let id = crate::rules::card_result::keep(cx, index);
                 kir::Past::Step { id }
             }
             Source::Event(role) => kir::Past::Event { role },
             Source::Target(kir::TargetUse { slot, member }) => kir::Past::Target { slot, member },
+            Source::Cost(term) => kir::Past::Cost { term },
             Source::Successor => kir::Past::Next {
                 of: kir::Next::Source,
             },
         };
-        kir::Take { id, from }
+        kir::Take { id, from, is }
     };
     taken.into_iter().map(entry).collect()
 }
@@ -319,9 +330,16 @@ fn created_body(
             decide(&mut program, onto.instructions.len(), paid, &vars)?;
         }
         let reads = |id: u32| {
-            names::nodes(&program.instructions).any(|node| {
-                kir::past_reads(node).is_none_or(|reads| reads.contains(&kir::Past::Step { id }))
-            })
+            let named = |reads: Option<BTreeSet<kir::Past>>| {
+                reads.is_none_or(|reads| reads.contains(&kir::Past::Step { id }))
+            };
+            // CR 603.3d: "up to that many target creatures".
+            let numbers = program
+                .targets
+                .iter()
+                .filter_map(|t| t.number.computed_count());
+            names::nodes(&program.instructions).any(|node| named(kir::past_reads(node)))
+                || numbers.map(kir::amount_past).any(named)
         };
         let mut taken = vars.takes.entries();
         taken.retain(|(id, from)| Some(*from) == watched || reads(*id));
@@ -527,12 +545,7 @@ pub(crate) fn performed_by_you(
         Event::RepeatedPayment(payment) => (Performed::Before, &*payment.who),
         Event::EventResult(result)
             if matches!(&*result.comparison, ast::Comparison { op: ast::ComparisonOp::Ge, value }
-                if matches!(&**value, ast::Amount::Fixed(one) if one.value == 1))
-                && (discarded_this_way(trigger).is_some()
-                    || present_fields(&result.of)
-                        .iter()
-                        .all(|field| matches!(*field, "cls" | "relation"))
-                        && result.of.cls == Some(ast::ObjectFilterCls::Card)) =>
+                if matches!(&**value, ast::Amount::Fixed(one) if one.value == 1)) =>
         {
             let Some(ast::ObjectRelation::EventResult(this_way)) = result.of.relation.as_deref()
             else {
@@ -565,14 +578,16 @@ pub(crate) fn reflexive(
 ) -> Result<Instruction, Failure> {
     let (performed, you) = reflexive_actor(trigger)?;
     let paid_event;
-    let when = match (performed, crate::references::performed_producer(you)) {
+    let about;
+    let when = match (performed, crate::references::reflexive_event(you)) {
         (_, Some((_, at))) => {
             let (of, paid) = performed_step(cx, performed, at)?;
             paid_event = paid;
-            let filter = match discarded_this_way(trigger) {
-                Some(way) => performed_card(cx, &way, at, of)?,
+            let filter = match event_this_way(trigger)? {
+                Some(way) => performed_objects(cx, &way, at, of)?,
                 None => kir::Pred::default(),
             };
+            about = at.map(|at| (at, filter.clone()));
             kir::ReflexiveWhen { of, filter }
         }
         (_, None) => return Err(reject("producer")),
@@ -607,7 +622,7 @@ pub(crate) fn reflexive(
     } else {
         (text(&trigger.effects, &[], &base)?, None)
     };
-    let take = takes(cx, taken);
+    let take = takes(cx, taken, about.as_ref());
     Ok(Instruction::Kernel {
         node: Node::Reflexive {
             when,
@@ -620,14 +635,14 @@ pub(crate) fn reflexive(
 }
 
 /// "When you discard a nonland card this way": what the event says of the
-/// discarded card.
-fn discarded_this_way(trigger: &ast::EffectCreateReflexiveTrigger) -> Option<ThisWay<'_>> {
+/// objects of its step.
+fn event_this_way(
+    trigger: &ast::EffectCreateReflexiveTrigger,
+) -> Result<Option<ThisWay<'_>>, Failure> {
     use ast::EffectCreateReflexiveTriggerEvent as Event;
     match trigger.event.as_ref() {
-        Event::EventResult(result) => this_way(&result.of)
-            .ok()?
-            .filter(|way| way.family == ResultFamily::Discard),
-        _ => None,
+        Event::EventResult(result) => this_way(&result.of),
+        _ => Ok(None),
     }
 }
 
@@ -643,9 +658,9 @@ fn reflexive_actor(
     Ok(event)
 }
 
-/// CR 603.12a: what `way` says of the one card the step at `at`, kept as
-/// `of`, discarded.
-fn performed_card(
+/// CR 603.12a: what `way` says of the objects of the step at `at`, kept as
+/// `of`; the trigger fires once if any of them is so.
+fn performed_objects(
     cx: &crate::rules::StepCx<'_>,
     way: &ThisWay<'_>,
     at: Option<usize>,
@@ -668,9 +683,7 @@ fn performed_card(
 
 /// CR 603.12, 608.2c: the producing action lowered to `at`, the block's
 /// last instruction unless the event names its verb, and is the controller's
-/// own admitted action ([`kir::performed_producer`]). "When you discard a
-/// card this way" would trigger for each of several (CR 603.12a), so its
-/// action is one of a single object. A "may" the peel left for that action
+/// own admitted action ([`kir::you_did`]). A "may" the peel left for that action
 /// wraps only it later (`control::apply`); the checker then proves the
 /// chooser.
 fn performed_step(
@@ -681,9 +694,7 @@ fn performed_step(
     let instructions = &cx.program.instructions;
     let admitted = |at: usize| match performed {
         Performed::Before => at + 1 == instructions.len(),
-        Performed::ThisWay(_) => {
-            crate::rules::step_supply(instructions, at).is_some_and(|supply| supply.one)
-        }
+        Performed::ThisWay(_) => crate::rules::step_supply(instructions, at).is_some(),
     };
     let Some(from) = at.filter(|&at| admitted(at)) else {
         return Err(reject("producer"));
@@ -696,15 +707,9 @@ fn performed_step(
     let paid = matches!(node.unnamed(), kir::Node::Pay(pay) if pay.who.is_you());
     let performed = match paid {
         true => Ok(()),
-        false => kir::performed_producer(node.unnamed()).map(|_| ()),
+        false => kir::you_did(node.unnamed()).map(|_| ()),
     };
-    performed.map_err(|rejection| {
-        reject(match rejection {
-            kir::PerformedRejection::Producer => "producer",
-            kir::PerformedRejection::Verb => "performed_verb",
-            kir::PerformedRejection::Actor => "actor",
-        })
-    })?;
+    performed.map_err(reject)?;
     let id = crate::rules::card_result::keep(cx, from);
     Ok((kir::Past::Step { id }, paid))
 }

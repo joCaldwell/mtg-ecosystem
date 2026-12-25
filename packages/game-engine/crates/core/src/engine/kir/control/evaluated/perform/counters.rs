@@ -342,7 +342,10 @@ fn kernel_places_existing_counters(txn: &RulesTxn, resume: FrameLink) -> Result<
         return Err("missing kernel counter task".into());
     };
     Ok(matches!(
-        txn.node_at(task)?.0.verb().and_then(Verb::evaluated),
+        txn.node_at(task)?
+            .0
+            .verb()
+            .and_then(|verb| verb.row().evaluated),
         Some((_, Evaluated::ExistingCounters { .. }))
     ))
 }
@@ -357,13 +360,10 @@ fn finish_kernel_counters<'a>(
     };
     // Only a producer records a result for later steps. Giving player
     // counters has no projection, and proliferating projects no objects.
-    let signature = txn
-        .node_at(&task)?
-        .0
-        .verb()
-        .and_then(kir::producer_signature);
-    let projects_objects =
-        signature.is_some_and(|signature| signature.projections.contains(&StepRole::Objects));
+    let node = txn.node_at(&task)?.0;
+    let row = node.verb().map(Verb::row);
+    let recorded = row.as_ref().is_some_and(|row| row.kind.is_some());
+    let projects_objects = row.is_some_and(|row| row.tells(StepRole::Objects));
     let mut result = StepResult::default();
     let mut amount = Quantity::zero();
     let mut events = vec![];
@@ -404,7 +404,7 @@ fn finish_kernel_counters<'a>(
     result.amount = Some(amount);
     txn.complete_evaluated(
         &task,
-        signature.map(|_| result),
+        recorded.then_some(result),
         [InstructionOutcome::CounterPlacements { events }],
     )
 }
@@ -464,7 +464,7 @@ fn validate_kernel_counters(
         }
         return Ok(());
     }
-    let parts = match node.verb().and_then(Verb::evaluated) {
+    let parts = match node.verb().and_then(|verb| verb.row().evaluated) {
         Some((_, Evaluated::Counters { parts }))
             if players.is_empty() && parts.len() == recipients.len() =>
         {

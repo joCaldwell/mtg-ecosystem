@@ -193,6 +193,18 @@ impl<'a> Paths<'a> {
         self.prior_step(path, "player_result:unproved", false)
     }
 
+    /// CR 603.12: the reflexive trigger whose own text holds `path`.
+    pub(crate) fn reflexive_body<'p>(&self, path: &'p str) -> Option<&'p str> {
+        path.rmatch_indices("/effects/").find_map(|(end, _)| {
+            let at = &path[..end];
+            matches!(
+                self.effect(at),
+                Some(ast::Effect::CreateReflexiveTrigger(_))
+            )
+            .then_some(at)
+        })
+    }
+
     /// CR 701.55a: the villainous choice one of whose options holds `path`,
     /// with that option's list and the place in it.
     pub(crate) fn faced_option<'p>(&self, path: &'p str) -> Option<(&'p str, usize)> {
@@ -215,7 +227,11 @@ impl<'a> Paths<'a> {
             let effect = self.effect(&previous).ok_or(unproved)?;
             return Ok(Some((previous, effect)));
         }
-        let (mode, rest) = mode_split(path);
+        // CR 603.12: a reflexive trigger's text is a sequence of its own.
+        let (mode, rest) = match self.reflexive_body(path).filter(|_| quantity) {
+            Some(body) => path.split_at(body.len()),
+            None => mode_split(path),
+        };
         let (sentence, rest) = rest
             .strip_prefix("/effects/")
             .and_then(split_index)

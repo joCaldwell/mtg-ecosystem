@@ -5,7 +5,7 @@ use super::{Anaphor, Named};
 use crate::ast;
 use crate::compose::block_account::{
     EventObjectRole, Proof, RefEntry, ResolvedRef, ResolvedRefAttachedTo, Walker, after,
-    alternative, event_mention, event_object, in_scope, no, object_evidence, source, target_ref,
+    alternative, event_mention, event_object, in_scope, no, source, steps, target_ref,
 };
 use crate::resolution;
 
@@ -392,9 +392,9 @@ impl Walker<'_> {
             if mode_step(at).is_some_and(|other| !after(other, object)) {
                 return true;
             }
-            match object_evidence::reference(self.paths, at) {
-                None | Some(object_evidence::Reference::Source) => true,
-                Some(object_evidence::Reference::Object(_)) if recipient(at) => true,
+            match steps::reference(self.paths, at) {
+                None | Some(steps::Reference::Source) => true,
+                Some(steps::Reference::Object(_)) if recipient(at) => true,
                 _ => self.out.iter().any(|entry| {
                     matches!(entry, RefEntry::Ref(row) if row.path == at
                         && matches!(*row.r#ref, ResolvedRef::Source(_)))

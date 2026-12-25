@@ -103,6 +103,9 @@ pub(super) enum Named {
     Player(Participant),
     /// CR 301.5, 303.4: the permanent the source is attached to.
     Attached,
+    /// CR 601.2h: what the spell's additional cost took, named by what the
+    /// cost did ("the sacrificed creature").
+    Paid(ResolvedRef),
 }
 
 /// A player "that player" may name (CR 603.2, 608.2h).
@@ -346,6 +349,12 @@ impl Walker<'_> {
             return Err(no("ref:evaluated"));
         }
         let mut entry = pick.named.map_err(no)?;
+        if !anaphor.one
+            && local.is_none()
+            && let Some(whole) = self.performed_whole(anaphor, &entry)
+        {
+            entry = whole;
+        }
         if local.is_some() && !matches!(entry, ResolvedRef::EventObject(_)) {
             return Err(no("ref:unrepresented"));
         }
@@ -552,7 +561,7 @@ impl Walker<'_> {
                 onto_battlefield: false,
             };
             self.paths.nodes().find_map(|(at, node)| {
-                matches!(node, ast::AbilityNode::Effect(effect) if object_evidence::finds(effect))
+                matches!(node, ast::AbilityNode::Effect(effect) if steps::effect(effect).finds)
                     .then(|| self.replaced_half(at, anaphor.path))
                     .flatten()
                     .filter(|_| self.agrees(anaphor, &cards, at, trigger))

@@ -92,10 +92,7 @@ fn validate_paid_chosen_cost(txn: &RulesTxn, entry: &StackInstance) -> Result<()
     } else {
         vec![]
     };
-    // CR 707.10: a copy retains a single object or a total-power cohort.
-    if groups.is_empty()
-        || copy && (groups.iter()).any(|(c, _)| c.together.is_none() && !c.single())
-    {
+    if groups.is_empty() {
         return if paid.is_empty() {
             Ok(())
         } else {
@@ -139,27 +136,29 @@ fn validate_paid_chosen_cost(txn: &RulesTxn, entry: &StackInstance) -> Result<()
     Ok(())
 }
 
-/// CR 707.10: a copy announcement carries the original's one printed paid
-/// object, paid by the original's caster.
+/// CR 707.10: a copy announcement carries what the original's printed costs
+/// took, paid by the original's caster.
 fn valid_copied_payment(
     txn: &RulesTxn,
     definition: &Definition,
     caster: PlayerId,
     paid: &[PaidObject],
 ) -> Result<bool, String> {
-    let cost = definition
-        .printed_cost_object()
-        .filter(|cost| cost.single());
-    if paid.len() != usize::from(cost.is_some()) {
-        return Ok(false);
-    }
-    let Some(cost) = cost else {
-        return Ok(true);
-    };
     if paid.iter().any(|object| paid_by(object) != caster) {
         return Ok(false);
     }
-    validate_paid_objects(txn, None, cost, paid, Some(caster), false)?;
+    let mut rest = paid;
+    for (group, cost) in (0..).zip(definition.required_objects()) {
+        let (mine, later) = rest.split_at(rest.partition_point(|row| row.group <= group));
+        if mine.iter().any(|row| row.group != group) || cost.single() && mine.len() != 1 {
+            return Ok(false);
+        }
+        validate_paid_objects(txn, None, cost, mine, Some(caster), false)?;
+        rest = later;
+    }
+    if !rest.is_empty() {
+        return Ok(false);
+    }
     Ok(true)
 }
 

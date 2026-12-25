@@ -29,7 +29,7 @@ impl Walk<'_, '_> {
     pub(super) fn tested_set(&mut self, set: &SetExpr) -> Result<(), KirError> {
         match set {
             SetExpr::Past {
-                of: of @ (Past::Step { .. } | Past::Cost),
+                of: of @ (Past::Step { .. } | Past::Cost { .. }),
                 reached,
                 filter,
             } => self.counted_past(*of, reached.as_ref(), filter),
@@ -146,6 +146,17 @@ impl Walk<'_, '_> {
                 union_shape(parts)?;
                 parts.iter().try_for_each(|part| self.set(part))
             }
+            // CR 400.7j: the cards what the cost took became.
+            SetExpr::Past {
+                of: of @ Past::Cost { term },
+                reached: None,
+                filter,
+            } if self.scan
+                || self.env.context != Context::Triggered && self.env.paid.finds(*term) =>
+            {
+                self.past_reads.insert(*of);
+                self.pred(filter)
+            }
             SetExpr::Past {
                 of,
                 reached,
@@ -180,7 +191,7 @@ impl Walk<'_, '_> {
                 // CR 400.7j, 701.17c: where they went tells what kind of
                 // object the filter reads.
                 let cards = producer.left_cards();
-                let told_apart = filter.is_empty() || reached.is_some() || cards;
+                let told_apart = filter.is_empty() || reached.is_some() || cards || producer.stay();
                 if !told_apart || !producer.finds(reached.as_ref()) {
                     return unaudited("live result destination");
                 }
@@ -228,13 +239,13 @@ impl Walk<'_, '_> {
         reached: Option<&ZoneExpr>,
         filter: &Pred,
     ) -> Result<(), KirError> {
-        if of == Past::Cost {
+        if let Past::Cost { term } = of {
             self.past_reads.insert(of);
             // CR 601.2h, 608.2h: what the cost took, as it last was.
-            return match self.env.paid {
-                _ if self.scan => self.pred(filter),
-                paid if paid != PaidObjects::None && reached.is_none() => self.pred(filter),
-                _ => scope("invocation cost records no group"),
+            return if self.scan || self.env.paid.took(term).is_some() && reached.is_none() {
+                self.pred(filter)
+            } else {
+                scope("invocation cost records no group")
             };
         }
         let Past::Step { id } = of else {
@@ -259,6 +270,7 @@ impl Walk<'_, '_> {
         let verb = producer.and_then(StepProducer::verb);
         let to = producer.and_then(|producer| producer.reaches().cloned());
         let left = producer.is_some_and(StepProducer::left_battlefield);
+        let stay = producer.is_some_and(StepProducer::stay);
         // How many there were needs no characteristic.
         let to_hand = matches!(reached, Some(ZoneExpr::Hand { .. }));
         let counted = to_hand || reached == Some(&ZoneExpr::Battlefield) && filter.is_empty();
@@ -313,6 +325,7 @@ impl Walk<'_, '_> {
         // controller is its owner, who discarded it (CR 108.4a).
         // A scan, which knows no producers, admits both.
         let permanents = self.scan
+            || stay
             || matches!(
                 verb,
                 Some(EvaluatedVerb::Destroy | EvaluatedVerb::Sacrifice)

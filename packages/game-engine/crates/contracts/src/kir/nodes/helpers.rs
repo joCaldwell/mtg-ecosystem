@@ -375,6 +375,13 @@ impl Node {
         } if matches!(body.as_ref(), Self::Seq(steps) if steps.is_empty()))
     }
 
+    /// CR 608.2c, 608.2h: an action performed a number of times read once,
+    /// with nothing asked between two passes.
+    pub fn performed_n_times(&self) -> bool {
+        matches!(self.unnamed(), Self::Repeat { again: Cond::All { conditions }, more: Some(_), .. }
+            if conditions.is_empty())
+    }
+
     /// CR 608.2c, 705.2: each continuing pass consumed one independent win.
     /// Its zero-based terminal iteration is exactly the number of wins.
     pub fn repeated_flipper(&self) -> Option<&PlayerExpr> {

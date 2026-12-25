@@ -40,6 +40,15 @@ impl TakenEntry {
         }
     }
 
+    /// What a step left, as [`StepProducer::taken`] says.
+    pub(super) fn step(id: u32, left: StepProducer) -> Self {
+        Self {
+            id,
+            objects: Some(left),
+            controller: false,
+        }
+    }
+
     /// A target that is no permanent: only its controller, if any.
     pub(super) fn facts(id: u32, controller: bool) -> Self {
         Self {
@@ -51,6 +60,20 @@ impl TakenEntry {
 }
 
 impl TakenEntry {
+    /// Whether `of` is a number the entry holds.
+    pub(super) fn tells(&self, of: &Ref) -> bool {
+        let Ref::Past {
+            of: Past::Step { id },
+            role: role @ (StepRole::Amount | StepRole::Excess),
+            ..
+        } = of
+        else {
+            return false;
+        };
+        *id == self.id
+            && (self.objects.as_ref()).is_some_and(|objects| objects.roles.contains(role))
+    }
+
     /// The entry's name, when it holds at most one object.
     pub(super) fn single(&self) -> Option<u32> {
         let supply = self.objects.as_ref()?.supply.as_ref()?;
@@ -71,18 +94,20 @@ struct KeptStep {
     /// CR 611.2c: how long the step's own continuous effect lasts, for a
     /// later effect over the set it captured.
     until: Option<Until>,
-    /// CR 603.7c: whether a created trigger may take the entry, and the
-    /// objects it then holds: whether one at most, and where. Restore proves
-    /// them from the tokens' creation or from the step's own movements.
-    provable: Option<(bool, Home)>,
+    /// CR 603.7c: what a created trigger that takes the entry holds, if it
+    /// may. Restore proves it from the tokens' creation, from the step's own
+    /// movements or from the entry itself.
+    provable: Option<StepProducer>,
 }
 
+#[derive(Clone)]
 pub(super) struct StepProducer {
-    /// Control results (a number, or the players who said yes) have no
-    /// verb or object projection.
-    pub(super) signature: Option<&'static VerbSignature>,
-    /// What a control result supplies when `signature` is `None`.
-    control_role: StepRole,
+    /// `None` for a control result: a number, or the players who said yes.
+    verb: Option<EvaluatedVerb>,
+    /// What its record answers for.
+    roles: Vec<StepRole>,
+    /// CR 608.2h: whether each object is shown as it was and became.
+    moves: bool,
     /// CR 400.7j: what a later step finds of its objects.
     supply: Option<Supply>,
     /// CR 608.2h: whether the object a hidden zone took was public before.
@@ -98,8 +123,8 @@ pub(super) struct StepProducer {
     /// read of it besides its own result.
     searched: bool,
     /// CR 603.12: whether "When you do" may read this step, and whether
-    /// it then leaves one movement ([`signatures::performed_movement`]).
-    pub(super) performed: Result<bool, signatures::PerformedRejection>,
+    /// it then leaves one movement ([`StepRow::arrival`]).
+    pub(super) performed: Result<bool, &'static str>,
 }
 
 /// Checks the program's next instruction, which may read what the earlier
@@ -124,7 +149,7 @@ impl Names {
     }
 
     /// CR 603.7c: what a trigger created now takes of the entry `id`.
-    pub(super) fn provable(&self, id: u32) -> Option<(bool, Home)> {
+    pub(super) fn provable(&self, id: u32) -> Option<StepProducer> {
         let mut kept = self.kept.iter().rev();
         kept.find(|step| step.id == id)?.provable.clone()
     }
@@ -149,15 +174,16 @@ impl StepProducer {
     /// What supplies `role` and nothing else, with no verb of its own.
     fn projection(role: StepRole) -> Self {
         Self {
-            signature: None,
-            control_role: role,
+            verb: None,
+            roles: vec![role],
+            moves: false,
             supply: None,
             known_before: false,
             left_battlefield: false,
             acts_on: None,
             settled_players: false,
             searched: false,
-            performed: Err(signatures::PerformedRejection::Producer),
+            performed: Err("reflexive trigger producer"),
         }
     }
 
@@ -174,7 +200,7 @@ impl StepProducer {
         if node.projects_number() {
             return Some(Self::projection(StepRole::Amount));
         }
-        let Some(producer) = step_producer_verb(node) else {
+        let Some(producer) = step_of(node) else {
             return searched.then(|| Self {
                 settled_players: true,
                 searched,
@@ -182,12 +208,20 @@ impl StepProducer {
             });
         };
         let verb = producer.verb;
+        let row = verb.row();
+        let roles = [
+            StepRole::Amount,
+            StepRole::Excess,
+            StepRole::Objects,
+            StepRole::Player,
+        ];
         Some(Self {
             searched,
-            signature: Some(signatures::producer_signature(verb)?),
-            control_role: StepRole::Amount,
+            verb: Some(row.kind?),
+            roles: roles.into_iter().filter(|role| row.tells(*role)).collect(),
+            moves: row.moves,
             supply: producer.supply(singles),
-            known_before: moved_from_view(verb).is_none_or(shown),
+            known_before: row.on().is_some() && row.from_view().is_none_or(shown),
             left_battlefield: matches!(
                 (verb, producer.out_of()),
                 (
@@ -200,8 +234,30 @@ impl StepProducer {
             ),
             acts_on: verb.acted_set().cloned(),
             settled_players: node.verb().and_then(group_movement_player).is_some(),
-            performed: signatures::performed_producer(node)
-                .map(|verb| signatures::performed_movement(verb).is_some()),
+            performed: you_did(node).map(|step| step.verb.row().arrival().is_some()),
+        })
+    }
+
+    /// CR 400.7j, 603.7c: what a trigger created after the step takes of it.
+    /// The entry itself knows the zone the step alone put its objects in. The
+    /// sets of the creator's text mean nothing in the trigger's.
+    fn taken(&self) -> Option<Self> {
+        self.verb?;
+        let supply = self.supply.clone().map(|supply| Supply {
+            home: match supply.home {
+                Home::Reached(ZoneExpr::Battlefield) => Home::Stay,
+                Home::Reached(ZoneExpr::Exile) => Home::Public,
+                home => home,
+            },
+            ..supply
+        });
+        let performed = Err("reflexive trigger producer");
+        Some(Self {
+            supply,
+            acts_on: None,
+            searched: false,
+            performed,
+            ..self.clone()
         })
     }
 
@@ -275,12 +331,16 @@ impl StepProducer {
     /// CR 608.2h: whether each of the step's objects keeps characteristics
     /// a reader sees, now or as last known.
     pub(super) fn shows_objects(&self) -> bool {
-        self.signature
-            .is_some_and(|s| s.object_result_read == ObjectUse::ReadCurrentOrLastKnown)
+        self.moves || self.stay()
+    }
+
+    /// CR 608.2h: whether its objects are permanents it left where they were.
+    pub(super) fn stay(&self) -> bool {
+        (self.supply.as_ref()).is_some_and(|supply| supply.home == Home::Stay)
     }
 
     pub(super) fn verb(&self) -> Option<EvaluatedVerb> {
-        self.signature.map(|signature| signature.verb)
+        self.verb
     }
 }
 
@@ -339,7 +399,13 @@ impl Walk<'_, '_> {
                 decision: None,
                 pay: None,
                 until: None,
-                provable: Some((false, Home::Stay)),
+                provable: Some(StepProducer {
+                    supply: Some(Supply {
+                        one: false,
+                        home: Home::Stay,
+                    }),
+                    ..StepProducer::projection(StepRole::Objects)
+                }),
             });
         }
         Ok(())
@@ -385,26 +451,17 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// CR 400.7j, 603.7c: what a trigger created after `node` can take of it:
-    /// the controller's own tokens, or the permanents it put there or exiled.
-    fn provable(&self, node: &Node, producer: &StepProducer) -> Option<(bool, Home)> {
-        let supply = producer.supply.as_ref()?;
-        let home = match &supply.home {
-            Home::Stay if node.controller_creation().is_some() => Home::Stay,
-            Home::Reached(ZoneExpr::Battlefield) => Home::Stay,
-            Home::Reached(ZoneExpr::Exile) => Home::Public,
-            _ => return None,
-        };
-        Some((supply.one, home))
-    }
-
     /// CR 400.7j, 608.2c: "it", "those permanents": the live permanents an
     /// earlier step acted on where they were or put onto the battlefield.
     pub(super) fn earlier_permanents(&self, what: &SetExpr) -> bool {
         what.kept_id().is_some_and(|id| {
             let supply = self.producer(id).and_then(|step| step.supply.as_ref());
-            supply
-                .is_some_and(|supply| supply.permanents() && supply.live(id).as_ref() == Some(what))
+            // CR 608.2c: "a creature dealt damage this way" is some of them.
+            let mut all = what.clone();
+            if let SetExpr::Past { filter, .. } = &mut all {
+                *filter = Pred::default();
+            }
+            supply.is_some_and(|supply| supply.permanents() && supply.live(id) == Some(all))
         })
     }
 
@@ -432,6 +489,9 @@ impl Walk<'_, '_> {
         let SetExpr::Past { of, reached, .. } = what else {
             return false;
         };
+        if let Past::Cost { term } = of {
+            return self.env.paid.finds(*term);
+        }
         (of.kept_id().and_then(|id| self.producer(id))).is_some_and(|step| {
             step.finds(reached.as_ref())
                 && (step.supply.as_ref()).is_some_and(|supply| {
@@ -492,19 +552,16 @@ impl Walk<'_, '_> {
             return scope(format!("name {id} has no dominating projection"));
         };
         // CR 603.7c: what the trigger took is there wherever its text is.
-        if self.kept_step(id).is_none() && role == StepRole::Objects {
+        if self.kept_step(id).is_none()
+            && (role == StepRole::Objects || producer.roles.contains(&role))
+        {
             return Ok(producer);
         }
         if self.member_steps {
             return scope("a player member reads an earlier step only as its result set");
         }
         if !self.direct_sequence_member
-            || !(role == StepRole::Player && producer.searched)
-                && !producer
-                    .signature
-                    .map_or(role == producer.control_role, |s| {
-                        s.projections.contains(&role)
-                    })
+            || !(role == StepRole::Player && producer.searched) && !producer.roles.contains(&role)
         {
             return scope(format!("name {id} does not supply {role:?} here"));
         }
@@ -619,6 +676,7 @@ impl Walk<'_, '_> {
             )
             // CR 608.2c: a search for "up to that many".
             || node.searches()
+            || node.performed_n_times()
             // CR 608.2c, 608.2f: "for each of those tokens".
             || matches!(node, Node::ForEach { over: Domain::Objects { set }, .. }
                 if set.kept_id().is_some())
@@ -666,7 +724,7 @@ impl Walk<'_, '_> {
             if producer.is_none() && decision.is_none() {
                 return scope(format!("the step named {id} saves nothing"));
             }
-            let provable = (producer.as_ref()).and_then(|step| self.provable(node, step));
+            let provable = producer.as_ref().and_then(StepProducer::taken);
             self.names.kept.push(KeptStep {
                 provable,
                 id,

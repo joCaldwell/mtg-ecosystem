@@ -331,15 +331,20 @@ fn lower_sentence_steps<'a>(
         }
         // CR 608.2c, 608.2f: a loop whose body has sentences of its own.
         if let ast::Effect::ForEach(e) = s
-            && let Some(each) = for_each::by_member(e)
+            && (for_each::by_member(e).is_some() || for_each::by_player(e).is_some())
         {
             if reads(at..at + 1) {
                 return Err(unsupported("bindings", "unconsumed count binding"));
             }
             let _names = vars.names.scope();
-            let instruction = for_each::members(&mut cx, each, &e.effects, |p, slots, effects| {
+            let body = |p: &mut _, slots: &mut _, effects: &[_]| {
                 append_spell_effects(p, effects, block, slots, scope, context, vars)
-            })?;
+            };
+            let instruction = match (for_each::by_member(e), for_each::by_player(e)) {
+                (Some(each), _) => for_each::members(&mut cx, each, &e.effects, body)?,
+                (_, Some(who)) => for_each::per_player(&mut cx, who, &e.effects, body)?,
+                _ => unreachable!("a loop's domain"),
+            };
             program.instructions.push(instruction);
             crate::references::lowered(s, program.instructions.len() - 1);
             at += 1;
@@ -439,6 +444,7 @@ fn lower_sentence_steps<'a>(
                 result_x.as_ref(),
             )?;
             program.instructions.extend(instructions);
+            crate::references::lowered(s, program.instructions.len() - 1);
             at += 1;
             continue;
         }

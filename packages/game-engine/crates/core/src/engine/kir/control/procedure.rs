@@ -41,6 +41,15 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(in crate::engine) fn procedure_players(
+        &self,
+        link: FrameLink,
+        players: &PlayerExpr,
+    ) -> Result<Resolved<Vec<PlayerId>>, String> {
+        self.evaluated_players(self.procedure_task(link)?, players)
+    }
+
+    #[inline]
     pub(super) fn procedure_child(&self, depth: usize, verb: &Verb) -> bool {
         procedure_child(self, depth, verb)
     }
@@ -170,6 +179,13 @@ fn procedure_child(txn: &RulesTxn, depth: usize, verb: &Verb) -> bool {
                 choice: ResolutionChoice::CopyTargets { .. },
             },
             Verb::CopyStackObject { .. },
+        )
+        | (
+            Frame::ResolutionChoice {
+                frame,
+                choice: ResolutionChoice::Retarget { .. },
+            },
+            Verb::RetargetStackObject { .. },
         ) => frame,
         (Frame::SettleBatch { batch }, Verb::Destroy { .. }) => {
             let BatchCompletion::Instruction { frame } = &batch.completion else {

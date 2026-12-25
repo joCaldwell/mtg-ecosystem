@@ -169,15 +169,15 @@ pub(in crate::engine::kir::control::evaluated) fn validate_step_result(
         return Ok(());
     }
     let verb = node.verb().ok_or("result does not name a verb")?;
-    let signature =
-        kir::producer_signature(verb).ok_or("result does not name an evaluated step")?;
-    if !signature.projections.contains(&StepRole::Objects) && !result.objects.is_empty() {
+    let row = verb.row();
+    let kind = row.kind.ok_or("result does not name a recorded step")?;
+    if !row.tells(StepRole::Objects) && !result.objects.is_empty() {
         return Err("step result has objects outside its projection".into());
     }
     if result.events.iter().any(|id| !events.insert(id.clone())) {
         return Err("duplicate step event".into());
     }
-    txn.validate_result(result, batches, signature.verb)?;
+    txn.validate_result(result, batches, kind)?;
     validate_battlefield_result(txn, address, verb, result)?;
     let group = kir::group_movement_player(verb).or_else(|| match verb {
         Verb::Draw { player, .. }
@@ -188,9 +188,9 @@ pub(in crate::engine::kir::control::evaluated) fn validate_step_result(
         _ => None,
     });
     if let Some(group) = group {
-        validate_reported_players(txn, group, signature.verb, result)?;
+        validate_reported_players(txn, group, kind, result)?;
     }
-    if signature.verb == EvaluatedVerb::Discard
+    if kind == EvaluatedVerb::Discard
         && let Some((_, domain)) = txn.player_action_scope(address)?
     {
         validate_member_discard(txn, address, domain, result)?;

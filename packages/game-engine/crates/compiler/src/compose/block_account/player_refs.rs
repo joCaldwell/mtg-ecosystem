@@ -234,6 +234,7 @@ impl Walker<'_> {
             {
                 let prior = self.player_result_antecedent(path, filtered, read)?;
                 self.refer(path.to_owned(), ResolvedRef::Past(Past::Player(prior)));
+                self.member_mention(path);
             }
             // CR 608.2c/h: the members an instruction evaluates, or whom a
             // description, a count or an event asks about. The base and the

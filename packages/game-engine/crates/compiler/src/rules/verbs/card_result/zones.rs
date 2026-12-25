@@ -4,9 +4,9 @@ use super::super::{
     Failure, Instruction, PlayerExpr, Ref, SetExpr, StepCx, Verb, ast, exile, kir, named, operand,
     present_fields, selection,
 };
-use super::{
-    Arrival, ResultFamily, bare_card_filter, keep, link, produced, producer, reached, this_way,
-};
+use super::{Arrival, Did, bare_card_filter, keep, link, produced, producer, reached, this_way};
+
+use ast::ObjectRelationEventResultEvent as Event;
 
 /// The one earlier instruction of this block that exiled cards.
 fn exile_producer(cx: &StepCx<'_>) -> Result<usize, Failure> {
@@ -17,7 +17,7 @@ fn exile_producer(cx: &StepCx<'_>) -> Result<usize, Failure> {
         .rposition(|instruction| instruction.source_block() != cx.source_block)
         .map_or(start, |index| start + index + 1);
     let nodes = (instructions[base..].iter()).map(|Instruction::Kernel { node, .. }| node);
-    Ok(base + producer(nodes, ResultFamily::Exile)?)
+    Ok(base + producer(nodes, Did::Event(Event::Exile))?)
 }
 
 /// CR 406.2, 608.2c: the cards this block's one exile put in exile that a
@@ -62,12 +62,12 @@ pub(in super::super) fn uncast_exiled(
     {
         if *source_block == cx.source_block {
             kir::visit_verbs(node, &mut |verb| {
-                exiles += usize::from(ResultFamily::Exile.produces(verb));
+                exiles += usize::from(Did::Event(Event::Exile).by(verb));
             });
         }
     }
     if exiles != 1 {
-        return Err(operand("result", "ambiguous_event_result"));
+        return Err(operand("this_way", "several_steps"));
     }
     let own = matches!(
         cx.program.instructions[exile].verb(),
@@ -105,12 +105,12 @@ pub(in super::super) fn exiled_by_each(
             .zip(crate::references::player_path(who))
             .is_some_and(|(they, who)| they.names_member(&who));
     if !same || present_fields(filter) != ["cls", "relation"] {
-        return Err(operand("result", "qualified_event_result"));
+        return Err(operand("this_way", "who"));
     }
     let index = exile_producer(cx)?;
     let id = crate::references::each_player_performs(index)
         .then(|| keep(cx, index))
-        .ok_or_else(|| operand("result", "qualified_event_result"))?;
+        .ok_or_else(|| operand("this_way", "who"))?;
     Ok(Some(reached(id, kir::ZoneExpr::Exile)))
 }
 
@@ -275,7 +275,7 @@ pub(in super::super) fn public_cards(
                 if !bare_card_filter(&way.filter) || way.reached.is_some() {
                     return Err(reject_pool());
                 }
-                let (index, id) = link(cx, way.family)?;
+                let (index, id) = link(cx, way.did)?;
                 (index, id, named::supply(&cx.program.instructions, index))
             }
             _ => {
@@ -305,7 +305,7 @@ pub(in super::super) fn public_cards(
             }
             _ => return Ok(None),
         };
-        let (index, id) = link(cx, way.family)?;
+        let (index, id) = link(cx, way.did)?;
         rest = way.filter;
         (index, id, named::supply(&cx.program.instructions, index))
     };
@@ -354,9 +354,9 @@ pub(in super::super) fn set_this_way(
     if let Some(set) = given_counters(cx, what)? {
         return Ok(Some(set));
     }
-    if let Some(way) = this_way(filter)?.filter(|way| way.family == ResultFamily::Damage) {
+    if let Some(way) = this_way(filter)?.filter(|way| way.did == Did::Damage) {
         let hit = cx.permanents(&way.filter, None)?;
-        let (_, id) = link(cx, way.family)?;
+        let (_, id) = link(cx, way.did)?;
         return Ok(Some(selection::matching(SetExpr::kept(id), hit)));
     }
     let Some((set, filter, _)) = public_cards(cx, filter)? else {
@@ -393,7 +393,7 @@ fn given_counters(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<S
         return Err(refused());
     }
     let kind = crate::operands::object_counter_kind(&counter.r#type)?;
-    let (index, id) = link(cx, ResultFamily::PutCounters)?;
+    let (index, id) = link(cx, Did::Counters { put: true })?;
     let Verb::PutCounters { parts } = produced(cx, index) else {
         return Err(refused());
     };

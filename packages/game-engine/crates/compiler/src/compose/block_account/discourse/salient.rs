@@ -6,7 +6,7 @@ use super::{Anaphor, Named, Referent, Tier, within};
 use crate::ast;
 use crate::compose::block_account::{
     Past, Proof, RefEntry, ResolvedRef, Walker, acts_on, after, antecedents, bound_var, entry_path,
-    in_scope, mode_split, no, object_evidence, operand, printed_number, source, target_ref,
+    in_scope, mode_split, no, operand, printed_number, source, steps, target_ref,
 };
 use crate::resolution;
 
@@ -100,10 +100,10 @@ impl Walker<'_> {
                 if !within {
                     continue;
                 }
-                match object_evidence::reference(self.paths, &object.path) {
+                match steps::reference(self.paths, &object.path) {
                     // CR 201.5: "this spell"; a trigger about its source
                     // names it as the event's object instead.
-                    Some(object_evidence::Reference::Source) if !self.source_event => {
+                    Some(steps::Reference::Source) if !self.source_event => {
                         mentions.push((source(), true));
                     }
                     Some(_) => return None,
@@ -166,8 +166,13 @@ impl Walker<'_> {
     fn usable(&self, anaphor: &Anaphor<'_>, candidates: &mut Vec<Referent>) {
         // CR 400.7, 608.2c: what left the battlefield can't be put a counter
         // on, so the words name something still there.
-        if self.acts_in_play(anaphor) && candidates.iter().any(|c| !departed(c)) {
-            candidates.retain(|c| !departed(c));
+        let gone = |c: &Referent| {
+            departed(c)
+                || matches!(&c.named, Ok(named) if named.past().is_some_and(Past::own))
+                    && mode_step(&c.at).is_some_and(|step| self.left_play(step))
+        };
+        if self.acts_in_play(anaphor) && candidates.iter().any(|c| !gone(c)) {
+            candidates.retain(|c| !gone(c));
         }
         // CR 701.3a: what is attached is not what it is attached to.
         if let Some(step) = anaphor.path.strip_suffix("/to")
@@ -451,7 +456,7 @@ impl Walker<'_> {
         let done = |c: &Referent| {
             asked.is_some()
                 && (instruction(&c.at).and_then(|step| self.paths.effect(step)))
-                    .and_then(object_evidence::performed)
+                    .and_then(|effect| steps::effect(effect).done)
                     == asked
         };
         // What a sentence made only "if ..." may not be there.
@@ -511,13 +516,7 @@ impl Walker<'_> {
     /// What the clause `path` belongs to asks was done "this way": its own
     /// sentence's "if", or the "when" of the reflexive trigger it is in.
     fn asked_event(&self, path: &str) -> Option<ast::ObjectRelationEventResultEvent> {
-        let reflexive = path.rmatch_indices("/effects/").find_map(|(end, _)| {
-            matches!(
-                self.paths.effect(&path[..end]),
-                Some(ast::Effect::CreateReflexiveTrigger(_))
-            )
-            .then(|| format!("{}/event", &path[..end]))
-        });
+        let reflexive = (self.paths.reflexive_body(path)).map(|at| format!("{at}/event"));
         let asks = reflexive.unwrap_or_else(|| format!("{}/condition", sentence_of(path)));
         self.paths.nodes().find_map(|(at, node)| {
             let ast::AbilityNode::Filter(filter) = node else {
@@ -569,6 +568,7 @@ impl Walker<'_> {
                         effect,
                         E::PutCounters(_)
                             | E::Pump(_)
+                            | E::BecomeStatus(_)
                             | E::GainAbilities(_)
                             | E::Attach(_)
                             | E::Destroy(_)
@@ -581,12 +581,7 @@ impl Walker<'_> {
     /// Whether the instruction at `step` takes its objects off the
     /// battlefield or leaves them off it.
     fn left_play(&self, step: &str) -> bool {
-        use ast::Effect as E;
-        match self.paths.effect(step) {
-            Some(E::MoveZone(to)) => to.to.zone != ast::Zone::Battlefield,
-            Some(E::Exile(_) | E::ReturnToHand(_) | E::Sacrifice(_)) => true,
-            _ => false,
-        }
+        (self.paths.effect(step)).is_some_and(|effect| steps::effect(effect).leaves_play())
     }
 
     /// Stage 6: CR 400.7, 608.2h: whether an intervening move leaves the
@@ -662,11 +657,17 @@ impl Walker<'_> {
     /// as CR 400.7 requires. A move of a group (several or all objects, or
     /// one each of several players) may have moved any referent.
     fn may_have_moved(&self, moved: &str, entry: &ResolvedRef) -> bool {
+        let row = self.paths.effect(moved).map(steps::effect);
+        // CR 400.7j: what it moved itself is named where it went.
         if entry
             .past()
             .is_some_and(|past| past.own() && past.path().and_then(mode_step) == Some(moved))
         {
-            return true;
+            return !row.is_some_and(|row| row.finds_again());
+        }
+        // Cards of a hand are nothing the text named before.
+        if row.is_some_and(|row| matches!(row.on, steps::On::HandCards)) {
+            return false;
         }
         if matches!(
             self.paths.player(&format!("{moved}/who")),

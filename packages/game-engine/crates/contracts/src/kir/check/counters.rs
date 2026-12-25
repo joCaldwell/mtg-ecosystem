@@ -410,18 +410,6 @@ impl VerbDesc for Counters {
         }
     }
 
-    fn nested(&self, _walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
-        match verb {
-            Verb::SetClassLevel { .. }
-            | Verb::DesignateObjects { .. }
-            | Verb::GiveCounters { .. }
-            | Verb::RemovePlayerCounters { .. }
-            | Verb::TransferCounters { .. }
-            | Verb::RemoveCounters { .. } => Ok(()),
-            _ => nested_default(verb),
-        }
-    }
-
     fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>) {
         match verb {
             Verb::GiveCounters { .. } | Verb::RemovePlayerCounters { .. } => {
@@ -491,7 +479,10 @@ impl Walk<'_, '_> {
                 | Ref::AttachedTo
                 | Ref::EventObject { .. }
                 | Ref::BoundVar { .. }
-                | Ref::Past { of: Past::Cost, .. } => {}
+                | Ref::Past {
+                    of: Past::Cost { .. },
+                    ..
+                } => {}
                 Ref::Target { .. } => self.audit_counter_targets(on)?,
                 _ => return unaudited("counter recipient"),
             },

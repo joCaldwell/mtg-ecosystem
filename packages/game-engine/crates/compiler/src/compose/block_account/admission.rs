@@ -330,7 +330,7 @@ fn hand_choice(tree: &Tree<'_>, path: &str, effect: &ast::Effect) -> bool {
         step_position(other).is_some_and(|(other, before)| other == list && before < at)
             && nodes
                 .iter()
-                .any(|node| matches!(node, ast::AbilityNode::Effect(effect) if object_evidence::inspects_hand(effect)))
+                .any(|node| matches!(node, ast::AbilityNode::Effect(effect) if steps::effect(effect).makes == Some(steps::Produced::Hand)))
     })
 }
 

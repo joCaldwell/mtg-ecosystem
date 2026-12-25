@@ -25,6 +25,16 @@ pub(crate) fn lowered(step: &ast::Effect, instruction: usize) {
     });
 }
 
+/// The step at the archive path `step` is what the program instruction at
+/// `instruction` does.
+pub(crate) fn lowered_at(step: String, instruction: usize) {
+    BLOCK.with(|block| {
+        if let Some(table) = block.borrow_mut().as_mut() {
+            table.lowered.insert(step, instruction);
+        }
+    });
+}
+
 /// The archive path of `step`, as [`lowered`] places it.
 pub(crate) fn step_path(step: &ast::Effect) -> Option<String> {
     BLOCK.with(|block| placed(block.borrow().as_ref()?, step))
@@ -244,7 +254,7 @@ pub(crate) fn unless_x(sentence: &str) -> Option<mtg_contracts::kir::Amount> {
 /// The producing step [`performed_reflexive`] recorded for the "When you
 /// do" step whose own "you" is `who`, and the instruction that producing
 /// step lowered to while it is still an instruction of its own.
-pub(crate) fn performed_producer(who: &ast::PlayerRef) -> Option<(String, Option<usize>)> {
+pub(crate) fn reflexive_event(who: &ast::PlayerRef) -> Option<(String, Option<usize>)> {
     BLOCK.with(|block| {
         let block = block.borrow();
         let table = block.as_ref()?;

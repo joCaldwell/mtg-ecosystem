@@ -298,15 +298,7 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             counter,
             amount,
         }) => {
-            verbs::step_remove_counters(
-                txn,
-                task,
-                &node,
-                from,
-                counter.as_ref(),
-                amount.as_ref(),
-                block,
-            )?;
+            verbs::step_remove_counters(txn, task, from, counter.as_ref(), amount.as_ref(), block)?;
         }
         // CR 608.2c, 611.2c: subsequent effects of a distributed creation
         // each read only that member's actual result, in action order.
@@ -323,9 +315,36 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             let (to, frame) = (to.clone(), txn.kernel_root()?.clone());
             txn.move_resolving_spell(frame, block, &to)?;
         }
-        Node::Do(verb) if verb.is_evaluated() => {
-            txn.evaluate_step(task, verb, block)?;
-        }
+        Node::Do(
+            verb @ (Verb::Draw { .. }
+            | Verb::GainLife { .. }
+            | Verb::LoseLife { .. }
+            | Verb::SetLife { .. }
+            | Verb::Damage { .. }
+            | Verb::Destroy { .. }
+            | Verb::Move { .. }
+            | Verb::Tap { .. }
+            | Verb::Untap { .. }
+            | Verb::PhaseOut { .. }
+            | Verb::ExchangeControl { .. }
+            | Verb::ClearStatus { .. }
+            | Verb::PutCounters { .. }
+            | Verb::AddExistingCounters { .. }
+            | Verb::CreateTokens { .. }
+            | Verb::Mill { .. }
+            | Verb::ExileLibraryTop { .. }
+            | Verb::LetLook { .. }
+            | Verb::Permit { .. }
+            | Verb::CopyCard { .. }
+            | Verb::Play { .. }
+            | Verb::Discard { .. }
+            | Verb::Sacrifice { .. }
+            | Verb::Counter { .. }
+            | Verb::AdditionalLandPlays { .. }
+            | Verb::ChangeFace { .. }
+            | Verb::PartitionLibraryTop { .. }
+            | Verb::Shuffle { .. }),
+        ) => txn.evaluate_step(task, verb, block)?,
         Node::Do(verb @ Verb::Continuous(_)) => {
             let verb = verb.clone();
             txn.nested_continuous(task, &verb, block)?;
@@ -372,7 +391,39 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             let (player, skip) = (player.clone(), (*what, *times, *during));
             txn.nested_add_skips(task, &player, skip)?;
         }
-        Node::Do(_) => return Err("kernel control requires an evaluated verb".into()),
+        Node::Do(Verb::RetargetStackObject { .. }) => {
+            let frame = txn.begin_evaluated_procedure(task)?;
+            txn.begin_retarget(frame)?;
+        }
+        Node::Do(Verb::ExchangeLife {
+            player,
+            object,
+            stat,
+        }) => {
+            let (player, object, stat) = (player.clone(), *object, *stat);
+            let path = task.path.clone();
+            let frame = txn.begin_evaluated_procedure(task)?;
+            txn.kernel_exchange_life((frame, &path), &player, &object, stat, block)?;
+        }
+        Node::Do(
+            verb @ (Verb::ReturnFromLinkedExile
+            | Verb::SetDesignation { .. }
+            | Verb::CreateEmblem { .. }
+            | Verb::EndTurn {}),
+        ) => {
+            let verb = verb.clone();
+            let frame = txn.begin_evaluated_procedure(task)?;
+            match &verb {
+                Verb::SetDesignation {
+                    designation,
+                    holder,
+                } => txn.designate_player(&frame, *designation, holder)?,
+                Verb::CreateEmblem { player, .. } => txn.create_emblems(&frame, player, &verb)?,
+                Verb::EndTurn {} => txn.end_turn(&frame, block)?,
+                _ => txn.release_linked_exile(txn.entry(frame.stack_id)?.source_id()?),
+            }
+            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })?;
+        }
         Node::Reflexive {
             when:
                 ReflexiveWhen {

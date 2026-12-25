@@ -151,13 +151,16 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
             slot: printed_target(cx, source, TargetRequirement::Permanent)?,
             member: None,
         },
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::damage_source(cx, source)?,
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::AmassedArmy(_) => {
+            referent::damage_source(cx, source)?
+        }
         ast::ObjectRef::Each(_) => Ref::BoundVar {
             id: crate::references::path(source)
                 .and_then(|path| cx.vars.named(&path))
                 .ok_or_else(|| step("damage", "source"))?,
         },
-        _ => return Err(step("damage", "source")),
+        _ => attached_host(cx, source, TargetRequirement::Permanent)?
+            .ok_or_else(|| step("damage", "source"))?,
     };
     // CR 608.2c: "they control" in a count can refer to the single
     // explicitly targeted recipient. Only declare the recipient early
@@ -397,6 +400,18 @@ fn recipient_object(
             None => pilot_object(cx, object)?,
         },
     };
+    // CR 400.7j, 608.2c: what an earlier step made or acted on, still there.
+    if matches!(
+        who,
+        Ref::Past {
+            of: kir::Past::Step { .. },
+            role: kir::StepRole::Objects,
+            ..
+        }
+    ) && let Some(set) = named::live(cx, object)?
+    {
+        return Ok(kir::DamageTo::Objects { set });
+    }
     Ok(kir::DamageTo::Ref { who })
 }
 

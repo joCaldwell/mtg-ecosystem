@@ -203,7 +203,7 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
     };
     let rfl = Node::Reflexive {
         when: ReflexiveWhen {
-            of: Past::Cost,
+            of: Past::COST,
             filter: Pred::default(),
         },
         take: vec![],
