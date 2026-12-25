@@ -10,8 +10,8 @@ use crate::pay_split::{
 };
 use crate::{Action, Candidate, Decision, ManaOption, ManaPool, PayAnswer, PayStep, Shape, Viewer};
 use crate::{
-    CostPart, CreaturePayer, ManaEffect, ManaSource, ObjectHandle, TapPayKind, TapPayer, TapPick,
-    VisibleMana,
+    CostPart, CreaturePayer, ManaEffect, ManaSource, ObjectHandle, TakeLimit, TapPayKind, TapPayer,
+    TapPick, VisibleMana,
 };
 use mtg_contracts::mana_spend::{Fund, Kept};
 use mtg_contracts::{
@@ -40,6 +40,10 @@ pub struct PlannedMana {
     /// by hand another source's own cost only as a [`ReservePick`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pays: Option<ManaUse>,
+    /// The objects the seat picked for the option's `takes`; empty leaves the
+    /// pick to the seat when the source is activated.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub takes: Vec<ObjectHandle>,
 }
 
 /// Mana already floating that the seat picked for one part of the payment.
@@ -434,6 +438,11 @@ impl Production<'_> {
         self.option.effects.iter().any(ManaEffect::takes_another)
     }
 
+    /// Whether it taps another permanent.
+    fn taps_another(&self) -> bool {
+        self.option.effects.contains(&ManaEffect::TapOther)
+    }
+
     /// What this payment asks of a mana's source that its source is.
     fn from(&self) -> SourceMarks {
         self.option.marks.iter().copied().collect()
@@ -462,6 +471,31 @@ impl Production<'_> {
         } else {
             2 + usize::from(!self.harmful())
         }
+    }
+}
+
+/// What staged steps do to the objects picked for their costs, and to their
+/// own sources.
+#[derive(Default)]
+struct Taken<'a> {
+    gone: BTreeSet<&'a str>,
+    tapped: BTreeSet<&'a str>,
+    /// The candidates picked for the steps' costs.
+    picked: BTreeSet<u32>,
+    /// What the rest of the payment needs, if a step picked.
+    limit: Option<&'a TakeLimit>,
+}
+
+impl Taken<'_> {
+    /// Whether activating `option` of `source` still has its source.
+    fn leaves(&self, source: &ObjectHandle, option: &ManaOption) -> bool {
+        let source = source.0.as_str();
+        !self.gone.contains(source) && !(option.taps && self.tapped.contains(source))
+    }
+
+    /// Whether `object` can no longer pay what `limit` keeps it for.
+    fn uses_up(&self, limit: &TakeLimit, object: &str) -> bool {
+        self.gone.contains(object) || limit.tapped && self.tapped.contains(object)
     }
 }
 
@@ -665,6 +699,8 @@ pub struct Staging<'a> {
     /// Present when the seat pays by hand: no other reserve mana is spent.
     reserve: Option<&'a [ReservePick]>,
     picks: Picks,
+    /// Empty where no step names what its cost takes.
+    taken: Taken<'a>,
 }
 
 impl<'a> Staging<'a> {
@@ -740,6 +776,7 @@ impl<'a> Staging<'a> {
                 cost: cost.clone(),
                 owed: owed.clone(),
             },
+            taken: Taken::default(),
         };
         // The decision's cost already reflects `tapped`; taps that replace
         // those give their parts back first.
@@ -750,7 +787,147 @@ impl<'a> Staging<'a> {
             None => (tapped.as_slice(), taps),
         };
         staging.picks = staging.fit(staged, back, extra, reserve.unwrap_or_default())?;
+        let taken = staging.all_taken();
+        if staged.iter().all(|step| step.takes.is_empty()) {
+            // The engine asks for what such steps take.
+            staging.taken = taken.unwrap_or_default();
+        } else {
+            staging.taken = taken?;
+            // CR 601.2h: a reserved payer pays nothing else.
+            let reserved = if taps.is_empty() { tapped } else { taps };
+            if (reserved.iter()).any(|tap| staging.taken.picked.contains(&tap.candidate)) {
+                return None;
+            }
+        }
         Some(staging)
+    }
+
+    /// CR 118.3, 601.2h: what the staged steps take, in order. None when a
+    /// pick isn't offered, or an earlier step took what a later one needs.
+    fn all_taken(&self) -> Option<Taken<'a>> {
+        let mut taken = Taken::default();
+        let mut waiting = vec![];
+        for step in self.staged {
+            let made = self.production(step)?;
+            if !taken.leaves(&step.source, made.option) {
+                return None;
+            }
+            // A cost of its own is paid by later steps, before its pick.
+            let waits = made.cost.as_ref().is_some_and(|cost| !cost.is_zero());
+            if !waits {
+                self.take(&mut taken, step, &made)?;
+            }
+            let source = step.source.0.as_str();
+            if made.option.taps {
+                taken.tapped.insert(source);
+            }
+            if made.option.effects.iter().any(ManaEffect::takes_source) {
+                taken.gone.insert(source);
+            }
+            if waits {
+                waiting.push((step, made));
+            }
+        }
+        for (step, made) in waiting {
+            self.take(&mut taken, step, &made)?;
+        }
+        let kept = |limit| self.room(&taken, limit, None).is_some();
+        taken.limit.is_none_or(kept).then_some(taken)
+    }
+
+    /// Adds what `step` picked for its cost to `taken`, if it can still have it.
+    fn take(
+        &self,
+        taken: &mut Taken<'a>,
+        step: &'a PlannedMana,
+        made: &Production<'a>,
+    ) -> Option<()> {
+        if step.takes.is_empty() {
+            return Some(());
+        }
+        let offer = made.option.takes.as_ref()?;
+        let picks = (step.takes.iter())
+            .map(|object| self.object_row(object))
+            .collect::<Option<Vec<_>>>()?;
+        let objects = || step.takes.iter().map(|object| object.0.as_str());
+        let used = |object| {
+            taken.gone.contains(object) || made.taps_another() && taken.tapped.contains(object)
+        };
+        if !offer.admits(&picks) || objects().any(used) {
+            return None;
+        }
+        taken.picked.extend(picks);
+        taken.limit = taken.limit.or(offer.limit.as_ref());
+        if made.gives_up_another() {
+            taken.gone.extend(objects());
+        } else if made.taps_another() {
+            taken.tapped.extend(objects());
+        }
+        Some(())
+    }
+
+    /// The candidate that is `object` itself.
+    fn object_row(&self, object: &ObjectHandle) -> Option<u32> {
+        (0u32..)
+            .zip(&self.decision.candidates)
+            .find_map(|(at, row)| {
+                matches!(row, Candidate::Object { object: other } if other == object).then_some(at)
+            })
+    }
+
+    /// The object that candidate `at` is.
+    fn object_at(&self, at: u32) -> Option<&'a str> {
+        match self.decision.candidates.get(at as usize)? {
+            Candidate::Object { object } => Some(object.0.as_str()),
+            _ => None,
+        }
+    }
+
+    /// How many more of its objects `limit` lets go after `taken` and
+    /// `source`. None when those are too many already.
+    fn room(&self, taken: &Taken<'_>, limit: &TakeLimit, source: Option<&str>) -> Option<usize> {
+        let used = (limit.among.iter())
+            .filter_map(|at| self.object_at(*at))
+            .filter(|object| taken.uses_up(limit, object) || source == Some(*object));
+        (limit.most as usize).checked_sub(used.count())
+    }
+
+    /// Whether the staged steps leave enough for the cost of `option` of `source`.
+    fn takes_left(&self, source: &ObjectHandle, option: &ManaOption) -> bool {
+        let taken = &self.taken;
+        let offer = option.takes.as_ref();
+        let limit = (offer.and_then(|offer| offer.limit.as_ref())).or(taken.limit);
+        let gives_up = option.effects.iter().any(ManaEffect::takes_source);
+        let own = |limit: &TakeLimit| {
+            (gives_up || limit.tapped && option.taps).then_some(source.0.as_str())
+        };
+        let room = match limit.map(|limit| self.room(taken, limit, own(limit))) {
+            Some(None) => return false,
+            Some(Some(room)) => room,
+            None => usize::MAX,
+        };
+        let Some(offer) = offer else {
+            return true;
+        };
+        let taps = option.effects.contains(&ManaEffect::TapOther);
+        let free = |at: &&u32| {
+            self.object_at(**at).is_some_and(|object| {
+                !taken.gone.contains(object) && !(taps && taken.tapped.contains(object))
+            })
+        };
+        // One used up before is no further loss to the rest of the payment.
+        let counts = |at: &u32| {
+            limit.is_some_and(|limit| {
+                (limit.tapped || !taps)
+                    && limit.among.contains(at)
+                    && (self.object_at(*at)).is_some_and(|object| {
+                        !taken.uses_up(limit, object) && own(limit) != Some(object)
+                    })
+            })
+        };
+        let (shared, own): (Vec<u32>, Vec<u32>) =
+            offer.from.iter().filter(free).copied().partition(counts);
+        own.len() + shared.len().min(room) >= offer.count as usize
     }
 
     pub fn steps(&self) -> &'a [PlannedMana] {
@@ -1899,6 +2076,7 @@ impl<'a> Staging<'a> {
                 Some(Candidate::Object { object })
                     if !(self.staged.iter())
                         .any(|step| step.source == *object && !self.converts(step))
+                        && !self.taken.picked.contains(&pick.candidate)
             )
         });
         extra
@@ -2025,8 +2203,10 @@ impl<'a> Staging<'a> {
 
     /// Whether `plan` already uses up what `step` needs of its source.
     fn clashes(&self, plan: &[PlannedMana], step: &PlannedMana) -> bool {
-        !self.converts(step)
-            && (plan.iter()).any(|other| other.source == step.source && !self.converts(other))
+        let lost = |made: Production<'_>| !self.taken.leaves(&step.source, made.option);
+        self.production(step).is_some_and(lost)
+            || !self.converts(step)
+                && (plan.iter()).any(|other| other.source == step.source && !self.converts(other))
     }
 
     fn fill(&self, advice: &[PlannedMana], taps: &[TapPick]) -> Option<Vec<PlannedMana>> {
@@ -2115,7 +2295,11 @@ impl<'a> Staging<'a> {
                     // untapped if it taps, and its limit lasts.
                     let used = staged.clone().filter(|step| step.option == option).count();
                     let over = ability.left.is_some_and(|left| used >= left as usize);
-                    if used > 0 && over || staged.clone().any(|step| self.spends(step, ability)) {
+                    if used > 0 && over
+                        || staged.clone().any(|step| self.spends(step, ability))
+                        || !self.taken.leaves(object, ability)
+                        || !self.takes_left(object, ability)
+                    {
                         continue;
                     }
                     let outputs = (0u32..)
@@ -2132,6 +2316,7 @@ impl<'a> Staging<'a> {
                                 output,
                                 hybrid,
                                 pays: None,
+                                takes: vec![],
                             };
                             let production = Production {
                                 option: ability,

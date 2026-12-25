@@ -65,6 +65,11 @@ pub(super) fn with_objects_to_come(
             continue;
         }
         for (slot, ability) in txn.current_mana_abilities(object.id)? {
+            // CR 602.5: an ability with its own timing cannot be used here,
+            // even when reading the hand would otherwise be necessary.
+            if ability.timing.is_some() {
+                continue;
+            }
             let of_hand = |own: &Things| own.takes_hand_cards() && brings(own.act);
             if !hand && holds_more && ability.cost().terms.all_things().any(of_hand) {
                 return Ok(None);
@@ -91,15 +96,26 @@ pub(super) fn with_objects_to_come(
                     _ => {}
                 }
             }
-            // CR 602.5: one with a timing of its own waits for the payment
-            // to end.
-            if taken.is_empty()
-                || ability.timing.is_some()
-                || (txn.validate_new_mana_costs(player, object.id, slot)).is_err()
-            {
+            if taken.is_empty() || (txn.validate_new_mana_costs(player, object.id, slot)).is_err() {
                 continue;
             }
-            for (mut most, from) in taken {
+            for (mut most, mut from) in taken {
+                // A limited discard or sacrifice may bring the highest-value
+                // cards. Project the same order for every graveyard cost.
+                if most < from.len() && cost.only_from(CostCardZone::Graveyard) {
+                    let mut values = std::collections::BTreeMap::new();
+                    for &id in &from {
+                        let mut value = Quantity::zero();
+                        for &card in txn.current(id)?.components() {
+                            if fits(&card)? && !pool.contains(&card) {
+                                let face = txn.physical_definition(card.card)?;
+                                value.add(&face.characteristics.printed_mana_value());
+                            }
+                        }
+                        values.insert(id, std::cmp::Reverse(value));
+                    }
+                    from.sort_by_key(|id| values[id].clone());
+                }
                 for id in from {
                     if most == 0 {
                         break;

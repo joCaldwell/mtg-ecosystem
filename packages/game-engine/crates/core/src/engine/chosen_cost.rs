@@ -30,7 +30,8 @@ pub(super) use ceiling::{
     power_may_rise, uses_staying,
 };
 pub(super) use choose::{
-    coverable, open_choices, pay_chosen_costs, pick_reason, reverse_unpayable_choice, total_pick,
+    Choices, coverable, open_choices, pay_chosen_costs, pick_reason, reverse_unpayable_choice,
+    total_pick,
 };
 pub(super) use mana::{ChosenFunding, FundingVerdict};
 pub(super) use payable::{SpellPayer, apart};

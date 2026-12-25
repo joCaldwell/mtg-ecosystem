@@ -1,4 +1,4 @@
-import { attackedBadge, attackedShort, blockedBadge, blockingBadge, castCostMark, commanderShort, costCutMark, exertedBadge, linesCrowded, spokenMana } from '@multiverse/game-ui/badges';
+import { attackedBadge, attackedShort, blockedBadge, blockingBadge, castCostMark, commanderShort, costCutMark, exertedBadge, groupCards, linesCrowded, spokenMana } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayLane, PlayPile, PlayTableModel } from '@multiverse/game-ui';
 import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { COMBAT_STEPS, type AbilityMute, type PassRule } from '../../decisions/priority-stops.ts';
@@ -347,6 +347,30 @@ export function sharedBoard(ids: readonly (string | null | undefined)[], boards:
   return one !== focus && ids.length && ids.every((id) => id && foes.has(id)) ? null : one;
 }
 
+/** Where each card of these rows stands, counted in the piles they show as. */
+function standsAt(rows: PlayTableModel['battlefield']): Map<string, number> {
+  return new Map(rows.flat().flatMap((lane) => groupCards(lane.cards)).flatMap(({ ids }, i) => ids.map((id) => [id, i] as const)));
+}
+
+/** The table with the blocked copies of each pile that attacks the viewer, on their board or its
+ * own, in the order of their blockers, so that lines onto alike attackers don't cross. */
+export function withUncrossed(model: PlayTableModel): PlayTableModel {
+  if (!model.blocks?.length) return model;
+  const blockers = new Map<string, string[]>(), front = model.battlefield[0]?.some((lane) => lane.id === 'attackers') ? 1 : 0, own = model.battlefield.slice(front);
+  for (const { attacker, blocker } of model.blocks) blockers.set(attacker, [...blockers.get(attacker) ?? [], blocker]);
+  const stand = standsAt(own);
+  // Blockers in one pile share a line.
+  const at = ({ id }: PlayCard) => { const all = [...new Set(blockers.get(id)!.map((blocker) => stand.get(blocker) ?? 0))]; return all.reduce((sum, place) => sum + place, 0) / all.length; };
+  const order = (rows: PlayTableModel['battlefield']) => rows.map((row) => row.map((lane) => {
+    const alike = new Map<string, PlayCard[]>();
+    for (const card of lane.cards) if (card.stackKey && blockers.has(card.id)) alike.set(card.stackKey, [...alike.get(card.stackKey) ?? [], card]);
+    for (const copies of alike.values()) copies.sort((a, b) => at(a) - at(b));
+    return { ...lane, cards: lane.cards.map((card) => card.stackKey && blockers.has(card.id) ? alike.get(card.stackKey)!.shift()! : card) };
+  }));
+  return { ...model, battlefield: [...order(model.battlefield.slice(0, front)), ...own],
+    ...(model.opponents ? { opponents: model.opponents.map((seat) => seat.battlefield ? { ...seat, battlefield: order(seat.battlefield) } : seat) } : {}) };
+}
+
 /** The creatures attacking the viewer, or blocking the viewer's own attackers,
  * as a front row on their board, so that each fight has both its ends there.
  * They keep their controller's seat: only core's offers act on them. One on
@@ -357,12 +381,7 @@ export function sharedBoard(ids: readonly (string | null | undefined)[], boards:
  * the viewer's own turn nothing moves until there are blocks. */
 export function withFront(model: PlayTableModel, view: View, cards: ReadonlyMap<string, PlayCard>, visibleSeats?: readonly string[], places: Map<string, number> = new Map()): PlayTableModel {
   const blocked = view.turn_owner === view.viewer, foes = new Map<string, number>();
-  // A pile stands where its first card does.
-  const piles = new Map<string, number>(), stand = new Map(model.battlefield.flat().flatMap((lane) => lane.cards).map((card, i, all) => {
-    const pile = card.stackKey ?? card.id;
-    if (!piles.has(pile)) piles.set(pile, i);
-    return [card.id, piles.get(pile)! + i / all.length];
-  }));
+  const stand = standsAt(model.battlefield);
   // By the first of a blocker's attackers on the board; those that share it as core has them on it.
   const at = (attacker: string | undefined) => stand.get(attacker ?? '') ?? 0, combat = [...view.combat].sort((a, b) => at(a.attacker) - at(b.attacker));
   for (const [id, attackers] of foesOf({ ...view, combat }, cards)) foes.set(id, at(attackers[0]));

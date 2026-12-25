@@ -8,7 +8,7 @@ import { seatForecasts, walkerForecast, type CombatForecast } from '../../presen
 import { heldSeat } from '../../presentation/live-beats.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import { decisionImage, type PrintedSource, type View } from '../../presentation/live-printings.ts';
-import { declareStep, mapCards, undeclared, withAway, withCosts, withCurrent, withCuts, withFights, withFront, withMove, withPairs, withReasons, withSlotMarks, withTapped, type Declaration, type Move } from './live-table-model.ts';
+import { declareStep, mapCards, undeclared, withAway, withCosts, withCurrent, withCuts, withFights, withFront, withMove, withPairs, withReasons, withSlotMarks, withTapped, withUncrossed, type Declaration, type Move } from './live-table-model.ts';
 import type { LivePayment } from './use-live-payment.ts';
 
 export interface LiveTableViewInput {
@@ -98,13 +98,13 @@ export function useLiveTableView({
   const exerting = declaring || current && asked?.reason.reason === 'optional_attack_costs' ? [] : exerted;
 
   const shown = useMemo(() => {
-    const base: PlayTableModel = pairs ? withPairs(fronted, pairs.pairing, pairs.asked, pairs.picks, exerting)
+    const base: PlayTableModel = withUncrossed(pairs ? withPairs(fronted, pairs.pairing, pairs.asked, pairs.picks, exerting)
       : about ? withCurrent(fronted, about)
       : (() => {
         // Cards chosen for the bottom sit lower and dimmer, as in the playtester.
         const bottom = current && bottoming && pick ? new Set(picks.flat().flatMap((index) => pick.options.filter((o) => o.index === index).map((o) => o.handle))) : null;
         return bottom?.size ? { ...fronted, hand: { ...fronted.hand, cards: fronted.hand.cards.map((card) => bottom.has(card.id) ? { ...card, setAside: true } : card) } } : fronted;
-      })();
+      })());
     const marked = withSlotMarks(withReasons(withFights(base, view, !!current && pairing?.role === 'block'), choosing ? view : null, done.filter((id) => id !== about)), { view, chipNames, tones, request, current, pick, asked, explanation, picks, aliases });
     const pooled = payment.poolLeft && marked.player.pool ? { ...marked, player: { ...marked.player, pool: payment.poolLeft } } : marked;
     const paying = payment.lines.length ? { ...pooled, funds: payment.lines } : pooled;

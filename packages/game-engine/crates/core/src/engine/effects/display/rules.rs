@@ -1,0 +1,344 @@
+//! Replacement, prevention, condition, player-action, and delayed-trigger wording.
+use crate::engine::{PlayerId, RulesTxn, replacement};
+use mtg_contracts::kir::{
+    ActivationBan, Amount, Atom, Cmp, Cond, Destination, EventChange, EventObjectRole,
+    EventPattern, LibraryPlace, NamedTurn, Node, PlayerAction, PlayerExpr, Ref, ReplacedEvent,
+    ReplacementUses, SetExpr, TokenChange, Verb, Waits, ZoneExpr,
+};
+use mtg_contracts::{Quantity, QuantityModification};
+use mtg_view::{beginning_step_label, counter_kind_label};
+
+use super::names::ref_name;
+use super::phrases::{
+    NounBase, article, controller_of, controls, from_top, noun_phrase, player_name, possessive,
+};
+
+pub(super) fn move_event(from: Option<&ZoneExpr>, to: Option<&ZoneExpr>) -> Option<&'static str> {
+    let anywhere = ZoneExpr::Anywhere;
+    let (from, to) = (from.unwrap_or(&anywhere), to.unwrap_or(&anywhere));
+    let graveyard = matches!(
+        to,
+        ZoneExpr::Graveyards
+            | ZoneExpr::Graveyard {
+                of: PlayerExpr::OwnerOf { .. }
+            }
+    );
+    if matches!(from, ZoneExpr::Battlefield) && graveyard {
+        return Some("die");
+    }
+    if matches!(from, ZoneExpr::Battlefield) && matches!(to, ZoneExpr::Anywhere) {
+        return Some("leave the battlefield");
+    }
+    if matches!((from, to), (ZoneExpr::Anywhere, ZoneExpr::Battlefield)) {
+        return Some("enter without being cast");
+    }
+    if matches!(from, ZoneExpr::Anywhere) && graveyard {
+        return Some("be put into a graveyard");
+    }
+    None
+}
+
+/// What an amount becomes: "×2", "+1".
+pub(super) fn changed_amount(change: &QuantityModification) -> String {
+    match change {
+        QuantityModification::Add { amount } => format!("+{amount}"),
+        QuantityModification::Subtract { amount } => format!("\u{2212}{amount}"),
+        QuantityModification::Multiply { factor } => format!("\u{d7}{factor}"),
+        QuantityModification::Half { .. } => "halved".into(),
+    }
+}
+
+/// What replaces a counted event: "Tokens created ×2", "The next card draw
+/// is replaced".
+pub(super) fn counted_event(
+    event: &ReplacedEvent,
+    change: &EventChange,
+    uses: &ReplacementUses,
+) -> Option<String> {
+    let (counted, once) = match event {
+        ReplacedEvent::DrawCard { .. } => ("Cards drawn", "card draw"),
+        ReplacedEvent::GainLife { .. } => ("Life gained", "life gain"),
+        ReplacedEvent::LoseLife { .. } => ("Life lost", "life loss"),
+        ReplacedEvent::Mill { .. } => ("Cards milled", "mill"),
+        ReplacedEvent::PutCounters { .. } => ("Counters put", "counter placement"),
+        ReplacedEvent::CreateTokens { .. } => ("Tokens created", "token creation"),
+        _ => return None,
+    };
+    Some(match change {
+        EventChange::Amount { change } => format!("{counted} {}", changed_amount(change)),
+        EventChange::Tokens {
+            change: TokenChange::Multiply { factor },
+        } => format!("{counted} \u{d7}{factor}"),
+        EventChange::Nothing if *uses == ReplacementUses::Next => {
+            format!("The next {once} is replaced")
+        }
+        EventChange::Nothing => format!("Each {once} is replaced"),
+        _ => return None,
+    })
+}
+
+/// The players an installed replacement of `controller`'s means by `who`.
+pub(in crate::engine) fn affected_players(
+    txn: &RulesTxn,
+    controller: PlayerId,
+    bound: &replacement::Bindings,
+    who: &PlayerExpr,
+) -> Vec<PlayerId> {
+    let reader = replacement::Reader::Installed {
+        you: controller,
+        bound,
+    };
+    let mut players = txn.live_players();
+    players.retain(|player| reader.player_in(txn, who, *player));
+    players.sort_unstable();
+    players
+}
+
+pub(super) fn destination_text(to: &Destination, source: &str) -> Option<String> {
+    Some(match to {
+        Destination::Exile { .. } | Destination::ExileLinkedToSource { .. } => "exile it".into(),
+        Destination::ExileUntilSourceLeaves => {
+            format!("exile it until {source} leaves the battlefield")
+        }
+        Destination::OwnerHand => "return it to its owner\u{2019}s hand".into(),
+        Destination::Library { at, .. } => match at {
+            LibraryPlace::Top => "put it on top of its owner\u{2019}s library".into(),
+            LibraryPlace::Bottom => "put it on the bottom of its owner\u{2019}s library".into(),
+            LibraryPlace::Nth { depth } => format!(
+                "put it into its owner\u{2019}s library {}",
+                from_top(*depth)
+            ),
+            LibraryPlace::Shuffled { .. } => "shuffle it into its owner\u{2019}s library".into(),
+        },
+        Destination::Command => "put it into the command zone".into(),
+        Destination::OwnerGraveyard => "put it into its owner\u{2019}s graveyard".into(),
+        _ => return None,
+    })
+}
+
+pub(super) fn player_action_text(
+    action: &PlayerAction,
+    viewer: PlayerId,
+    controller: PlayerId,
+) -> Option<String> {
+    match action {
+        PlayerAction::Cast { spells, after } => {
+            let noun = noun_phrase(spells, NounBase::Spells, Some(viewer), controller)?;
+            Some(match after {
+                0 => format!("can\u{2019}t cast {noun}"),
+                1 => {
+                    let noun = noun.replacen("spells", "spell", 1);
+                    format!("can\u{2019}t cast more than one {noun} each turn")
+                }
+                n => format!("can\u{2019}t cast more than {n} {noun} each turn"),
+            })
+        }
+        PlayerAction::Activate { abilities, sources } => {
+            let except = match abilities {
+                ActivationBan::NonMana => " that aren\u{2019}t mana abilities",
+                ActivationBan::All => "",
+            };
+            match sources {
+                None => Some(format!("can\u{2019}t activate abilities{except}")),
+                Some(filter) => {
+                    let noun = noun_phrase(filter, NounBase::Sources, Some(viewer), controller)?;
+                    Some(format!("can\u{2019}t activate abilities of {noun}{except}"))
+                }
+            }
+        }
+        PlayerAction::GainLife => Some("can\u{2019}t gain life".into()),
+        PlayerAction::LoseLife => Some("can\u{2019}t lose life".into()),
+        PlayerAction::LoseGame => Some("can\u{2019}t lose the game".into()),
+        PlayerAction::WinGame => Some("can\u{2019}t win the game".into()),
+    }
+}
+
+/// What else a prevention does, as sentences after its own.
+pub(super) fn prevention_followup(
+    after: Option<&Node>,
+    source: &str,
+    viewer: PlayerId,
+    controller: PlayerId,
+) -> String {
+    let Some(body) = after else {
+        return String::new();
+    };
+    let steps: &[Node] = match body {
+        Node::Seq(seq) => seq.as_slice(),
+        single => std::slice::from_ref(single),
+    };
+    let more = || format!(". Then it does what {source} says");
+    let mut phrases = Vec::new();
+    for step in steps {
+        let Node::Do(verb) = step else {
+            return more();
+        };
+        match verb {
+            Verb::GainLife { player, amount }
+                if matches!(
+                    player,
+                    PlayerExpr::Is {
+                        who: Ref::Controller { .. }
+                    }
+                ) && matches!(
+                    amount,
+                    mtg_contracts::kir::Amount::Var {
+                        of: Ref::EventAmount
+                    }
+                ) =>
+            {
+                let verb = if controller == viewer {
+                    "gain"
+                } else {
+                    "gains"
+                };
+                phrases.push(format!(
+                    "{} {verb} that much life",
+                    player_name(viewer, controller)
+                ));
+            }
+            Verb::PutCounters { parts } if parts.len() == 1 => {
+                let p = &parts[0];
+                if !matches!(
+                    p.on,
+                    SetExpr::One {
+                        object: Ref::EventObject {
+                            role: EventObjectRole::Damaged
+                        }
+                    }
+                ) || !matches!(
+                    p.amount,
+                    mtg_contracts::kir::Amount::Var {
+                        of: Ref::EventAmount
+                    }
+                ) {
+                    return more();
+                }
+                phrases.push(format!(
+                    "Put that many {} counters on it",
+                    counter_kind_label(&p.counter)
+                ));
+            }
+            _ => return more(),
+        }
+    }
+    format!(". {}", phrases.join(". "))
+}
+
+pub(in crate::engine) fn format_condition(
+    cond: &Cond,
+    viewer: PlayerId,
+    controller: PlayerId,
+    source: &str,
+    recipient: Option<&str>,
+) -> Option<String> {
+    match cond {
+        Cond::Exists { set } => {
+            if let SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                filter,
+            } = set
+                && let [Atom::Is { object }] = filter.0.as_slice()
+            {
+                let obj = ref_name(object, source, recipient)?;
+                return Some(format!("{obj} is on the battlefield"));
+            }
+            None
+        }
+        Cond::Compare {
+            left:
+                Amount::CountersOn {
+                    object,
+                    counter: Some(kind),
+                },
+            cmp: Cmp::AtLeast,
+            right: Amount::Fixed { value },
+        } if *value == Quantity::from(1) => {
+            let obj = ref_name(object, source, recipient)?;
+            let counter = format!("{} counter", counter_kind_label(kind));
+            Some(format!("{obj} has {} on it", article(&counter)))
+        }
+        Cond::Satisfies { object, filter } => {
+            let obj = ref_name(object, source, recipient)?;
+            if filter.0.is_empty() {
+                return None;
+            }
+            let mut states = Vec::new();
+            for atom in &filter.0 {
+                match atom {
+                    Atom::Tapped => states.push("tapped"),
+                    Atom::Untapped => states.push("untapped"),
+                    Atom::FaceUp => states.push("face-up"),
+                    Atom::FaceDown => states.push("face-down"),
+                    Atom::Attacking { .. } => states.push("attacking"),
+                    Atom::Blocking { attacker: None } => states.push("blocking"),
+                    Atom::ControlledBy { player } if filter.0.len() == 1 => {
+                        let who = controller_of(player, controller)?;
+                        return Some(format!("{} {obj}", controls(viewer, who)));
+                    }
+                    Atom::Equipped => states.push("equipped"),
+                    Atom::Enchanted => states.push("enchanted"),
+                    _ => return None,
+                }
+            }
+            Some(format!("{obj} is {}", states.join(" and ")))
+        }
+        Cond::All { conditions } => {
+            if conditions.is_empty() {
+                return None;
+            }
+            let parts: Option<Vec<String>> = conditions
+                .iter()
+                .map(|c| format_condition(c, viewer, controller, source, recipient))
+                .collect();
+            Some(parts?.join(" and "))
+        }
+        Cond::ChoseWord { word, .. } => Some(format!("{word} was chosen")),
+        Cond::DayNight { is } => Some(match is {
+            mtg_contracts::kir::DayNight::Day => "it\u{2019}s day".into(),
+            mtg_contracts::kir::DayNight::Night => "it\u{2019}s night".into(),
+        }),
+        _ => None,
+    }
+}
+
+pub(super) fn delayed_event_text(
+    (event, waits): (&EventPattern, &Waits),
+    viewer: PlayerId,
+    controller: PlayerId,
+) -> String {
+    if let EventPattern::StepBegins { step, active } = event {
+        let anyone = matches!(active, PlayerExpr::EachPlayer);
+        let mine = controller_of(active, controller);
+        let whose: Option<String> = if anyone {
+            Some(
+                match waits.turn {
+                    Some(NamedTurn::This) => "this turn\u{2019}s",
+                    Some(NamedTurn::Next) => "the next turn\u{2019}s",
+                    Some(NamedTurn::That) => "the extra turn\u{2019}s",
+                    None => "the next",
+                }
+                .into(),
+            )
+        } else if let Some(who) = mine
+            && waits.turn.is_none()
+        {
+            Some(format!("{} next", possessive(viewer, who)))
+        } else {
+            None
+        };
+        if let Some(whose) = whose {
+            if *step == mtg_contracts::BeginningStep::EndOfCombat {
+                return format!("At {whose} end of combat");
+            }
+            let step_str = if *step == mtg_contracts::BeginningStep::BeginningOfCombat {
+                "combat".into()
+            } else {
+                beginning_step_label(*step)
+            };
+            return format!("At the beginning of {whose} {step_str}");
+        }
+    }
+    // Its printed line, when the card has one to show, says for what.
+    "Waits for something to happen".into()
+}

@@ -341,6 +341,7 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
                         source,
                         option,
                         output,
+                        takes,
                     },
             },
         ) => Answer::Pay {
@@ -348,6 +349,7 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
                 source: index(*source)?,
                 option: *option,
                 output: *output,
+                takes: takes.iter().copied().map(index).collect::<Result<_, _>>()?,
             },
         },
         (

@@ -253,6 +253,10 @@ pub(super) fn spell_costs(d: &Definition) -> bool {
         .count();
     extras().filter(|option| !option.optional()).count() <= 1
         && announced_cohorts <= 1
+        && Things::totals_first(d.required_objects())
+        && extras().filter(|o| !o.required()).all(|o| o.price.0.iter().all(|price| {
+            Things::totals_first(d.required_objects().chain(price.terms.all_things()))
+        }))
         // CR 701.67b: only the mana an option adds is told apart from the rest.
         && d.cast_options.iter().all(|option| {
             option.choice() && !option.price.0.iter().any(kir::Cost::by_tapping)
