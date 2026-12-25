@@ -24,7 +24,7 @@
 .holds { color: var(--game-warn); }
 .holds[data-on] { color: var(--game-good); }
 .effect > .holds { display: block; margin-top: .25rem; }
-.statics { --game-mana-size: 1em; display: grid; gap: .25rem; margin: 0; padding: .625rem .75rem .75rem; list-style: none; font-weight: 500; }
+.statics { --game-mana-size: 1em; display: grid; gap: .25rem; margin: 0; padding: .5rem .625rem .625rem; list-style: none; font-weight: 500; }
 /* A line the host lets the player end: the end control sits after it. */
 .removable { display: flex; align-items: start; gap: .25rem; }
 .removable > .effect { flex: 1; inline-size: auto; }
