@@ -626,7 +626,7 @@ function parseShard(jobs: ParseJob[], names: CardNameSource[]): ShardResult {
     const printedBytes = Buffer.from(JSON.stringify(printed));
     const printedSha256 = sha256(printedBytes);
     const astField = parsed
-      ? `,"astSha256":"${sha256(JSON.stringify(faces.map(f => (f as { result: ParseCardResult }).result.abilities)))}"`
+      ? `,"astSha256":"${sha256(JSON.stringify(faces.map(f => (f as { result: Extract<ParseCardResult, { ok: true }> }).result.abilities)))}"`
       : "";
     const tail = Buffer.from(
       `,"faces":${JSON.stringify(faces)}${astField}${PRINTED_FIELD}${printedBytes.toString("utf8")},"printedSha256":"${printedSha256}"}\n`,
@@ -650,16 +650,16 @@ function parseShard(jobs: ParseJob[], names: CardNameSource[]): ShardResult {
 if (!isMainThread && workerData?.kind === "r7-parse-shard") {
   const result = parseShard(workerData.jobs as ParseJob[], workerData.names as CardNameSource[]);
   parentPort!.postMessage(result, [
-    result.indices.buffer,
-    result.parsedFlags.buffer,
-    result.lengths.buffer,
-    result.tails.buffer,
+    result.indices.buffer as ArrayBuffer,
+    result.parsedFlags.buffer as ArrayBuffer,
+    result.lengths.buffer as ArrayBuffer,
+    result.tails.buffer as ArrayBuffer,
   ]);
 }
 
 async function writeBodyParallel(
   options: Parameters<typeof prepareArchive>[0],
-  identify: () => ReturnType<typeof fingerprint>,
+  identify: () => { revision: string | null; sourceSha256: string },
   pins: WriterPins,
   expectPinned: boolean,
   bodyFile: string,
