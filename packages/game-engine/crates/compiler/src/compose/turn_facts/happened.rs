@@ -26,6 +26,7 @@ fn parts(said: &Happened) -> Vec<&'static str> {
         from,
         not_from,
         to,
+        zone,
         when,
         damage,
         excess,
@@ -46,6 +47,7 @@ fn parts(said: &Happened) -> Vec<&'static str> {
         ("from", from.is_some()),
         ("not_from", not_from.is_some()),
         ("to", to.is_some()),
+        ("zone", zone.is_some()),
         ("when", when.is_some()),
         ("damage", damage.is_some()),
         ("excess", excess.is_some()),
@@ -127,6 +129,37 @@ pub(crate) fn described(thing: Option<&HappenedThing>) -> Option<&ast::ObjectFil
 
 pub(crate) fn is_candidate(thing: Option<&HappenedThing>) -> bool {
     matches!(thing, Some(HappenedThing::Candidate(_)))
+}
+
+/// What an earlier step of the same resolution did (CR 608.2c), of the act
+/// `act` and with no part but `read`: never the whole turn's record.
+fn this_way(said: &Happened, act: ast::HappenedAct, read: &[&str]) -> bool {
+    said.act == act
+        && said.scope == Some(ast::ObjectRelationEventResultScope::ThisWay)
+        && said.during.is_none()
+        && only(said, read).is_ok()
+}
+
+/// CR 701.23a: who "searched their library this way", and which zone.
+pub(crate) fn searched(said: &Happened) -> Option<(&HappenedWho, &ast::ZoneRef)> {
+    this_way(said, ast::HappenedAct::Search, &["scope", "who", "zone"])
+        .then(|| Some((said.who.as_deref()?, said.zone.as_deref()?)))?
+}
+
+/// "Dealt damage this way", of the described object.
+pub(crate) fn damaged_this_way(said: &Happened) -> bool {
+    this_way(said, ast::HappenedAct::DealDamage, &["scope", "other"])
+        && is_candidate(other(said, ast::HappenedOtherRole::Recipient))
+}
+
+/// "That weren't cast this way", of the described card.
+pub(crate) fn uncast_this_way(said: &Happened) -> bool {
+    this_way(
+        said,
+        ast::HappenedAct::Cast,
+        &["scope", "what", "comparison"],
+    ) && is_candidate(said.what.as_deref())
+        && never(said) == Some(true)
 }
 
 /// The other participant, in the role the act gives it.

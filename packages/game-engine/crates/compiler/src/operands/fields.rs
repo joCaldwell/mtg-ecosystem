@@ -79,7 +79,6 @@ pub(crate) fn present_fields(filter: &ast::ObjectFilter) -> Vec<&'static str> {
         controller_matches,
         cast,
         cast_for_keyword_cost,
-        not_cast_this_way,
         name,
         not_name,
         chosen_type,
@@ -107,7 +106,7 @@ pub(crate) fn present_fields(filter: &ast::ObjectFilter) -> Vec<&'static str> {
         relation,
         from_among,
     } = filter;
-    let fields: [(&'static str, bool); 74] = [
+    let fields: [(&'static str, bool); 73] = [
         ("compared", compared.is_some()),
         ("all_of", all_of.is_some()),
         ("any_of", any_of.is_some()),
@@ -155,7 +154,6 @@ pub(crate) fn present_fields(filter: &ast::ObjectFilter) -> Vec<&'static str> {
         ("controller_matches", controller_matches.is_some()),
         ("cast", cast.is_some()),
         ("cast_for_keyword_cost", cast_for_keyword_cost.is_some()),
-        ("not_cast_this_way", not_cast_this_way.is_some()),
         ("name", name.is_some()),
         ("not_name", not_name.is_some()),
         ("chosen_type", chosen_type.is_some()),
@@ -248,7 +246,6 @@ pub(crate) fn cast_object(what: &ast::TriggerCastWhatObjectFilter) -> Copied<ast
         controller_matches,
         cast,
         cast_for_keyword_cost,
-        not_cast_this_way,
         name,
         not_name,
         chosen_type,

@@ -1,5 +1,6 @@
 // Object references, selections, targets, and related/chosen object refs.
 
+import { parseResultParticiple, type StepResult } from "./happened.ts";
 import { parseDefiniteDescription, parseDefiniteExtremum } from "./definite-refs.ts";
 import type { Amount, Compared, ObjectFilter, ObjectRef, ObjectRelation, PlayerRef } from "../ast.ts";
 import type { Token } from "../lexer.ts";
@@ -436,18 +437,10 @@ function parseObjectRefInternal(c: Cursor, groups: boolean): ObjectRef | null {
     ?? c.fail("object"));
 }
 
-const RESULT_EVENTS = {
-  exiled: "exile", sacrificed: "sacrifice", discarded: "discard", revealed: "reveal", destroyed: "destroy",
-} as const;
-/** Participles that name an event result only with an explicit "this way"
- * link: tapped is otherwise a status and returned/drawn have no bare
- * definite form ("the tapped creature" is a current-state description). */
-const LINKED_RESULT_EVENTS = {
-  tapped: "tap", returned: "return", countered: "counter", milled: "mill", drawn: "draw", chosen: "choose", created: "create", goaded: "goad",
-} as const;
-/** "The milled card(s)" does have a bare definite form: milled is never a
- * status, so it can only name the cards a mill just moved (CR 701.17a). */
-const DEFINITE_RESULT_EVENTS = { ...RESULT_EVENTS, milled: "mill" } as const;
+/** Participles that name a result without "this way": tapped is otherwise a
+ * status, and returned or drawn have no bare definite form. Milled is never a
+ * status, so "the milled cards" are those a mill just moved (CR 701.17a). */
+const DEFINITE: readonly (StepResult | null)[] = ["exile", "sacrifice", "discard", "reveal", "destroy", "mill"];
 
 /** CR 607.1–2: "exiled with" is an explicit link, not an arbitrary object in
  * exile. Bare definite result references can be linked or within the same
@@ -456,36 +449,22 @@ const DEFINITE_RESULT_EVENTS = { ...RESULT_EVENTS, milled: "mill" } as const;
 export function parseObjectRelation(c: Cursor): ObjectRelation | null {
   return c.attempt(c => {
     const who = parsePlayerRef(c);
-    const event = c.word("exiled", "sacrificed", "discarded", "revealed", "destroyed") as keyof typeof RESULT_EVENTS | null;
-    if (!event && !who && c.words("put", "onto", "the", "battlefield", "with")) {
+    if (!who && c.words("put", "onto", "the", "battlefield", "with")) {
       // CR 607.2a: linked to the ability of the source that put it there.
       const source = parseObjectRef(c);
       return source && (source.ref === "this" || source.ref === "self") ? { relation: "linked-entry", source } : null;
     }
-    if (!event && !who && c.words("created", "with")) {
+    if (!who && c.words("created", "with")) {
       // CR 607.2c: linked to the token-making ability printed on the source.
       const source = parseObjectRef(c);
       return source && { relation: "linked-creation", source };
     }
-    if (!event) {
-      const linked = c.word("tapped", "returned", "countered", "milled", "drawn", "chosen", "created", "goaded") as keyof typeof LINKED_RESULT_EVENTS | null;
-      if (!linked || !c.words("this", "way")) return null;
-      return { relation: "event-result", event: LINKED_RESULT_EVENTS[linked], scope: "this-way", ...(who ? { who } : {}) };
-    }
-    let relation: ObjectRelation;
-    if (c.words("this", "way")) relation = { relation: "event-result", event: RESULT_EVENTS[event], scope: "this-way" };
-    else if (event === "exiled" && c.word("with") !== null) {
-      const source = parseObjectRef(c);
-      if (!source) return null;
-      relation = { relation: "linked-exile", source };
-    } else if (event === "exiled" && c.words("used", "to", "craft")) {
-      const of = parseObjectRef(c);
-      if (!of) return null;
-      relation = { relation: "craft-material", of };
-    } else return null;
-    if (who) relation.who = who;
-    if (c.words("this", "turn")) relation.period = "this-turn";
-    return relation;
+    if (c.word("exiled") === null) return null;
+    const crafted = c.words("used", "to", "craft");
+    const source = crafted || c.word("with") !== null ? parseObjectRef(c) : null;
+    if (!source) return null;
+    return { ...(crafted ? { relation: "craft-material" as const, of: source } : { relation: "linked-exile" as const, source }), ...(who ? { who } : {}),
+      ...(c.words("this", "turn") ? { period: "this-turn" as const } : {}) };
   });
 }
 
@@ -542,8 +521,10 @@ function parseRelatedRef(c: Cursor): ObjectRef | null {
       const word = c.word("those", "that");
       return word && c.isWord("exiled", "revealed") ? word : null;
     });
-    const event = definite || all || demonstrative ? c.word("exiled", "sacrificed", "discarded", "revealed", "destroyed") as keyof typeof DEFINITE_RESULT_EVENTS | null
-      ?? (definite ? c.word("milled") as "milled" | null : null) : null;
+    const event = definite || all || demonstrative ? c.attempt(c => {
+      const result = parseResultParticiple(c);
+      return DEFINITE.includes(result) ? result : null;
+    }) : null;
     const start = c.pos;
     const parsed = parseFilter(c);
     if (!parsed) return null;
@@ -554,9 +535,9 @@ function parseRelatedRef(c: Cursor): ObjectRef | null {
       // A second explicit relation would need its own separately bound scope.
       if (parsed.relation) return null;
       // CR 702.167c: "the exiled cards used to craft it" are the craft materials.
-      const craft = event === "exiled" ? c.attempt(c => c.words("used", "to", "craft") ? parseObjectRef(c) : null) : null;
+      const craft = event === "exile" ? c.attempt(c => c.words("used", "to", "craft") ? parseObjectRef(c) : null) : null;
       if (craft) return { ref: "related", number, filter: parsed, relation: { relation: "craft-material", of: craft } };
-      return { ref: "related", number, filter: parsed, relation: { relation: "event-result", event: DEFINITE_RESULT_EVENTS[event], scope: "contextual" } };
+      return { ref: "related", number, filter: parsed, relation: { relation: "event-result", event, scope: "contextual" } };
     }
     if (!parsed.relation) return null;
     const { relation, ...filter } = parsed;

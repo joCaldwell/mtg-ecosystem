@@ -5,6 +5,7 @@ use super::super::{
     present_fields, selection,
 };
 use super::{Arrival, Did, action_of, bare_card_filter, keep, link, producer, reached, this_way};
+use crate::compose::turn_facts::happened;
 
 use ast::ObjectRelationEventResultEvent as Event;
 
@@ -318,7 +319,9 @@ pub(in super::super) fn public_cards(
             ..
         }
     ) {
-        rest.not_cast_this_way = None;
+        let said = rest.happened.take().into_iter().flatten();
+        let said: Vec<_> = (said.filter(|said| !happened::uncast_this_way(said))).collect();
+        rest.happened = (!said.is_empty()).then_some(said);
     }
     let owner = match in_yours {
         true => Some(PlayerExpr::you(cx.context)),

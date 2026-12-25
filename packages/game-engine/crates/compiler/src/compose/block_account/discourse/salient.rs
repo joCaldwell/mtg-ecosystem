@@ -670,8 +670,8 @@ impl Walker<'_> {
             && match condition {
                 Some(ast::Condition::YouDont(_)) => true,
                 Some(ast::Condition::Not(not)) => matches!(&*not.of,
-                    ast::Condition::PutActionHistory(put)
-                        if put.scope == ast::ObjectRelationEventResultScope::Contextual),
+                    ast::Condition::Happened(put)
+                        if put.of.scope == Some(ast::ObjectRelationEventResultScope::Contextual)),
                 _ => false,
             }
     }

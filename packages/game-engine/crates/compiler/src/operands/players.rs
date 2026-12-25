@@ -245,7 +245,6 @@ pub(crate) fn player_filter_fields(filter: &ast::PlayerFilter) -> Vec<&'static s
         other,
         other_than,
         preceding_action,
-        searched,
         voted_for,
     } = filter;
     [
@@ -263,7 +262,6 @@ pub(crate) fn player_filter_fields(filter: &ast::PlayerFilter) -> Vec<&'static s
         ("other", other.is_some()),
         ("otherThan", other_than.is_some()),
         ("precedingAction", preceding_action.is_some()),
-        ("searched", searched.is_some()),
         ("votedFor", voted_for.is_some()),
     ]
     .into_iter()

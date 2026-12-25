@@ -2737,31 +2737,17 @@ export interface ReplacementInstruction {
 // Conditions & durations
 // ---------------------------------------------------------------------------
 
-/** A completed movement by the stated actor, within the referenced resolving
- * instruction sequence. This is not a current-zone test, a new choice, or
- * the choice to pay an optional resolution cost (CR118.12, 608.2c/i, 609.3).
- * Definite descriptions need an antecedent; filters query historical moved
- * objects, with their characteristics at the event. */
-export type PutActionSubject =
-  | { match: "object"; what: ObjectRef }
-  | { match: "definite-description"; filter: ObjectFilter }
-  | { match: "filter"; filter: ObjectFilter; comparison: Comparison };
-
 export type Condition =
   /** CR 601.2a/e, 601.3e: compare the resulting proposed spell to the spell
    * that caused the trigger, with the chosen face and casting choices. */
   | { condition: "proposed-spell-matches-trigger-mana-value"; triggerSpell: { ref: "trigger-event-object"; event: "cast" } }
   /** CR 508.5: identity of the defender relative to the triggering attacker. */
   | { condition: "is-defending-player"; who: PlayerRef }
-  | { condition: "put-action-history"; who: PlayerRef; subject: PutActionSubject; to: ZoneRef; scope: "contextual" | "this-way" }
   /** The currently occurring phase, not the phase in which a spell was
    * cast. Ordinals count only matching phases of this turn (CR505.1b). */
   | { condition: "current-phase"; phase: "main" | "combat"; whose?: PlayerRef; ordinal?: number }
   | { condition: "damage-prevented"; source?: ObjectFilter }
   | { condition: "dice-result"; roll: { roll: "contextual" }; who?: PlayerRef; test: DiceResultTest; quantifier: "single" | "any" }
-  /** The referenced search happened in this resolving instruction sequence;
-   * whether it found a card is independent (CR 701.23b-d). */
-  | { condition: "searched-zone"; who: PlayerRef; zone: ZoneRef; scope: "this-way" }
   /** What happened over the stated period, as `of` describes it. */
   | { condition: "happened"; of: Happened }
   /** Mana actually spent, never the spell's cost or mana value (CR 609.4b).
@@ -2942,7 +2928,7 @@ export type HappenedAct =
   | "die" | "enter" | "leave-battlefield" | "leave-zone" | "put-into-zone"
   | "cast" | "warp" | "gain-life" | "lose-life" | "pay-or-lose-energy"
   | "sacrifice" | "discard" | "create-token" | "cycle" | "activate" | "draw"
-  | "play-land" | "commit-crime" | "scry" | "surveil" | "put-counters" | "occur";
+  | "play-land" | "commit-crime" | "scry" | "surveil" | "search" | "put-counters" | "occur";
 
 /** When it happened. "own-last-turn" is `who`'s own most recent previous turn
  * (CR 800.4i), `lastTurnOf` that of the stated player; neither is "last turn",
@@ -2962,6 +2948,8 @@ export type HappenedThing =
   | { match: "player"; who: PlayerRef }
   | { match: "object"; what: ObjectRef | { ref: "affected-object" } }
   | { match: "filter"; filter: ObjectFilter }
+  /** "the card": the one an earlier instruction named, by its description. */
+  | { match: "definite-description"; filter: ObjectFilter }
   | { match: "any-of"; things: HappenedThing[] };
 
 /** A look back at what happened (CR 608.2i): completed events, each with its
@@ -2970,8 +2958,10 @@ export type HappenedThing =
 export interface Happened {
   act: HappenedAct;
   during?: HappenedPeriod;
-  /** Only as an earlier instruction of this same resolution did it (608.2c). */
-  scope?: "this-way";
+  /** Only as an earlier instruction of this same resolution did it (608.2c),
+   * after replacements and impossibility (609.3, 614.6). "contextual": "if you
+   * don't put the card into your hand", which names no instruction. */
+  scope?: "this-way" | "contextual";
   /** Who did it, or whose life or energy changed. A quantified player keeps
    * its quantifier in a condition: "an opponent" is some one of them. Absent
    * is the passive that names nobody: everyone's together. */
@@ -2988,6 +2978,8 @@ export interface Happened {
   /** "from anywhere other than your hand". */
   notFrom?: ZoneRef;
   to?: ZoneRef;
+  /** The zone searched, whether or not a card was found (CR 701.23a-b). */
+  zone?: ZoneRef;
   /** The phase and whose turn a spell was cast in, never the present one. */
   when?: { phase: PhaseName; whose: PlayerRef };
   damage?: "combat" | "noncombat";
@@ -3236,11 +3228,6 @@ export interface PlayerFilter {
   /** "Each friend" / "each foe": the candidate received this label from the
    * preceding choose-friend-or-foe instruction of the same ability. */
   friendOrFoe?: "friend" | "foe";
-  /** "Who searched their library this way": the candidate searched that zone
-   * (`their`: the candidate's own) in the search instruction earlier in this
-   * resolution, whether or not they found a card (CR 701.23a-b); the player
-   * counterpart of the searched-zone condition. */
-  searched?: { zone: ZoneRef; scope: "this-way" };
   /** "Who voted for a choice you voted for / didn't vote for": in the vote
    * just finished (CR 701.38a), the candidate voted for at least one choice
    * that `as` did (`same`) or did not (`!same`) vote for. */
@@ -3575,10 +3562,6 @@ export interface ObjectFilter {
   /** CR 702.185c: the spell was cast for the alternative cost of this
    * keyword ("a spell was warped this turn"). */
   castForKeywordCost?: "warp";
-  /** "that weren't cast this way" / "not cast this way": of the described
-   * cards, only those not cast with the cast instruction or permission
-   * earlier in this same resolving sequence (CR 608.2c). */
-  notCastThisWay?: true;
   /** Literal name is unchanged when the source's name changes (CR 201.5). */
   name?: { name: "literal"; value: string };
   /** "not named X": none of the object's names is this literal name (CR

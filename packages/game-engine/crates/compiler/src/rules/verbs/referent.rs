@@ -255,12 +255,7 @@ pub(crate) fn dealt_this_way(filter: &ast::ObjectFilter) -> Option<&ast::ObjectF
     let [said] = filter.happened.as_deref()? else {
         return None;
     };
-    (said.act == ast::HappenedAct::DealDamage
-        && said.scope.is_some()
-        && said.during.is_none()
-        && happened::only(said, &["scope", "other"]).is_ok()
-        && happened::is_candidate(happened::other(said, ast::HappenedOtherRole::Recipient)))
-    .then_some(filter)
+    happened::damaged_this_way(said).then_some(filter)
 }
 
 /// CR 603.7c: the entry of its creator's target, or of the object of its

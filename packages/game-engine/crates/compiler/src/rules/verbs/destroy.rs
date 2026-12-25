@@ -80,7 +80,6 @@ fn source_combat_damage(filter: Option<&ast::PlayerFilter>) -> bool {
         preceding_action: None,
         event_results: None,
         friend_or_foe: None,
-        searched: None,
         voted_for: None,
     }) = filter
     else {

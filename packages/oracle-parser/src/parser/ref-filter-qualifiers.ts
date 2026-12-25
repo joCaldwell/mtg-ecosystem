@@ -8,13 +8,12 @@ import { parseBaseStatQualifier } from "./base-stats.ts";
 import { parseHappenedObjectQualifier } from "./happened.ts";
 import { CONDITION_GRAMMAR } from "./ref-conditions.ts";
 import { parseCountersPutRelation, parseDevouredRelation } from "./history-units.ts";
-import { parsePastControlQualifier } from "./past-control.ts";
 import { parseOtherThanDescriptions } from "./filter-exceptions.ts";
 import { parseKeywordName, parseLandwalkName } from "./keywords.ts";
 import { parseNegatedPredicate } from "./negated-predicates.ts";
 import { parseChosenNameQualifier, parseThatChoiceQualifier, parseValueOfChoiceQualifier } from "./choices.ts";
 import { parseColorSetPredicate } from "./color-predicates.ts";
-import { parseZoneChangeRelation } from "./zone-history.ts";
+import { parseStepResultQualifier } from "./event-outcomes.ts";
 import { parseCostTapperQualifier } from "./cost-tappers.ts";
 import { parseParityQualifier } from "./parity.ts";
 import { parsePileRef } from "./piles.ts";
@@ -56,8 +55,8 @@ function parseHistoryAndPredicateQualifier(c: Cursor, head: ObjectFilter): Objec
     const controllerMatches = head.controllerMatches || head.control || head.controlledBy ? null
       : parseWhoseControllerQualifier(c) ?? parseControlledByChoosers(c);
     if (controllerMatches) return { controllerMatches };
-    const pastControl = parsePastControlQualifier(c, head, { parsePlayerRef, parseQualifier: parseFilterQualifier });
-    if (pastControl) return pastControl;
+    const result = parseStepResultQualifier(c, head, { parsePlayerRef, parseZoneRef });
+    if (result) return result;
     const costTapper = parseCostTapperQualifier(c, parseObjectRef);
     if (costTapper) return head.relation ? null : costTapper;
     const parity = parseParityQualifier(c);
@@ -381,18 +380,12 @@ function parseStatAndRelationQualifier(c: Cursor, head: ObjectFilter): ObjectFil
       ] }] };
       return { properties: [property] };
     }
-    // "cards exiled this way that weren't cast" leaves "this way" to the
-    // preceding participle; the cast meant is the same one.
-    if (c.words("not", "cast", "this", "way") || c.words("that", "weren't", "cast", "this", "way")
-      || c.words("that", "wasn't", "cast", "this", "way") || c.words("that", "weren't", "cast")) return { notCastThisWay: true };
     // CR 305.6: a "basic land type" is one of these subtypes, regardless
     // of whether the land has the basic supertype.
     if (head.cls === "card" && head.types?.length === 1 && head.types[0] === "land" &&
         c.words("with", "a", "basic", "land", "type")) return {
       anyOf: ["Plains", "Island", "Swamp", "Mountain", "Forest"].map(type => ({ subtypes: [type] })),
     };
-    const zoneChange = parseZoneChangeRelation(c, parseZoneRef);
-    if (zoneChange) return { relation: zoneChange };
     const eventRelation = parseObjectRelation(c) ?? parseDevouredRelation(c, parseObjectRef) ?? parseCountersPutRelation(c, parseCounterSpec);
     if (eventRelation) return { relation: eventRelation };
     return parseCounterConstraint(c) ?? parseAbilityConstraint(c);

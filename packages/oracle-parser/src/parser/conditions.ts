@@ -8,7 +8,6 @@ import { Cursor } from "./cursor.ts";
 import { parseDiceCondition } from "./dice.ts";
 import { parseComparedCondition, parseControlledSubset } from "./compared.ts";
 import { parseCurrentPhaseCondition } from "./temporal.ts";
-import { parsePutActionOutcome } from "./action-outcomes.ts";
 import { parseEventOutcome } from "./event-outcomes.ts";
 import { parseDesignationCondition } from "./condition-designations.ts";
 import { parseLinkedCondition } from "./condition-links.ts";
@@ -18,7 +17,6 @@ import { parsePairedCondition } from "./soulbond.ts";
 import { parseMostCommonColorCondition } from "./color-majority.ts";
 import { parseGraveyardPosition } from "./graveyard-position.ts";
 import { parseAggregateCondition, parseControllerState, parseGroupState, parseCountWithCounters, parseDeclaredAttackers, parseHandCount, parseHasKeyword, parseKicked, parseManaSpent, parseOwnedInExile, parsePersonalZoneCount, parsePlayerCounters, parseQualifiedCount, parseSingleTargetCondition, parseZoneSize, parseZoneState } from "./condition-state.ts";
-import { parseSearchHistory } from "./condition-history.ts";
 import { parseHappenedCondition } from "./happened.ts";
 
 export interface ConditionGrammar {
@@ -73,7 +71,7 @@ function parseAtom(c: Cursor, g: ConditionGrammar): Condition | null {
   const aggregate = parseAggregateCondition(c, g) ?? parsePlayerCounters(c, g);
   if (aggregate) return aggregate;
   return parseCountWithCounters(c, g) ?? (g.declaredAttackers ? parseDeclaredAttackers(c, g) : null) ?? parseSingleTargetCondition(c)
-    ?? parsePutActionOutcome(c, g) ?? parseEventOutcome(c, g) ?? parseComparedCondition(c, g) ?? parseGraveyardPosition(c, g) ?? parseSearchHistory(c, g) ?? parseZoneState(c, g) ?? parseControllerState(c, g) ?? parseKicked(c, g) ?? parseHandCount(c, g) ?? parsePersonalZoneCount(c, g) ?? parseOwnedInExile(c, g) ?? parseZoneSize(c, g) ?? parseGroupState(c, g) ?? parseQualifiedCount(c, g)
+    ?? parseEventOutcome(c, g) ?? parseComparedCondition(c, g) ?? parseGraveyardPosition(c, g) ?? parseZoneState(c, g) ?? parseControllerState(c, g) ?? parseKicked(c, g) ?? parseHandCount(c, g) ?? parsePersonalZoneCount(c, g) ?? parseOwnedInExile(c, g) ?? parseZoneSize(c, g) ?? parseGroupState(c, g) ?? parseQualifiedCount(c, g)
     ?? parseHasKeyword(c, g) ?? parseManaSpent(c, g) ?? parseHappenedCondition(c, g) ?? g.parseAtomic(c);
 }
 

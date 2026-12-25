@@ -191,7 +191,7 @@ impl Walker<'_> {
             }
             // CR 608.2c: "each player who searched their library" is each
             // one's own.
-            Relation::Their if path.ends_with("/filter/searched/zone/owner") => {
+            Relation::Their if path.ends_with("/filter/happened/0/zone/owner") => {
                 self.evaluated(path.to_owned());
             }
             Relation::Their => self.player_anaphor(path, Pronoun::Personal),

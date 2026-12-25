@@ -2,6 +2,7 @@
 
 use super::super::{Failure, PlayerExpr, Ref, StepCx, Verb, ast, kir, operand, references};
 use super::keep;
+use crate::compose::turn_facts::happened;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PlayerResultRead {
@@ -21,12 +22,14 @@ pub(crate) fn player_result_read(filtered: &ast::PlayerRefFiltered) -> Option<Pl
     let preceding = (crate::operands::player_filter_fields(filter) == ["precedingAction"])
         .then_some(filter.preceding_action)
         .flatten();
-    if crate::operands::player_filter_fields(filter) == ["searched"] {
-        filter.searched.as_ref().filter(|searched| {
-            matches!(&*searched.zone, ast::ZoneRef { zone: ast::Zone::Library, position: None, depth: None, owner: Some(owner) }
-                if matches!(**owner, ast::ZoneRefOwner::Their))
-        })?;
-        Some(PlayerResultRead::Searched)
+    if crate::operands::player_filter_fields(filter) == ["happened"] {
+        let [said] = filter.happened.as_deref()? else {
+            return None;
+        };
+        matches!(happened::searched(said)?, (ast::HappenedWho::Candidate, ast::ZoneRef {
+            zone: ast::Zone::Library, position: None, depth: None, owner: Some(owner),
+        }) if matches!(**owner, ast::ZoneRefOwner::Their))
+        .then_some(PlayerResultRead::Searched)
     } else if preceding == Some(ast::ConditionPrecedingActionOutcome::Unable) {
         Some(PlayerResultRead::Unable)
     } else if preceding == Some(ast::ConditionPrecedingActionOutcome::Performed) {
@@ -55,7 +58,6 @@ fn reads_draw_players(filter: &ast::PlayerFilter) -> bool {
         preceding_action: None,
         event_results: Some(result),
         friend_or_foe: None,
-        searched: None,
         voted_for: None,
     } = filter
     else {

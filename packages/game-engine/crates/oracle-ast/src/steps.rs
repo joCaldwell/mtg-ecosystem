@@ -1139,7 +1139,7 @@ spelling! { EffectVariant75Effect: Self::Adapt => Some("adapt"), Self::Monstrosi
 spelling! { ExchangeValueVariant1Value: Self::Power => Some("power"), Self::Toughness => Some("toughness") }
 spelling! { GainedAbilityAbilitiesOfKindsItem: Self::Activated => Some("activated"), Self::Loyalty => Some("loyalty"), Self::Triggered => Some("triggered") }
 spelling! { GameProhibitionCausedActionActionsItem: Self::Sacrifice => Some("sacrifice"), Self::Exile => Some("exile") }
-spelling! { HappenedAct: Self::Cast => Some("cast"), Self::Activate => Some("activate"), Self::Attack => Some("attack"), Self::Block => Some("block"), Self::Enter => Some("enter"), Self::Sacrifice => Some("sacrifice"), Self::Discard => Some("discard"), Self::PutCounters => Some("put-counters"), Self::BecomeBlocked => Some("become-blocked"), Self::DealDamage => Some("deal-damage"), Self::Die => Some("die"), Self::LeaveBattlefield => Some("leave-battlefield"), Self::LeaveZone => Some("leave-zone"), Self::PutIntoZone => Some("put-into-zone"), Self::Warp => Some("warp"), Self::GainLife => Some("gain-life"), Self::LoseLife => Some("lose-life"), Self::PayOrLoseEnergy => Some("pay-or-lose-energy"), Self::CreateToken => Some("create-token"), Self::Cycle => Some("cycle"), Self::Draw => Some("draw"), Self::PlayLand => Some("play-land"), Self::CommitCrime => Some("commit-crime"), Self::Scry => Some("scry"), Self::Surveil => Some("surveil"), Self::Occur => Some("occur") }
+spelling! { HappenedAct: Self::Cast => Some("cast"), Self::Activate => Some("activate"), Self::Attack => Some("attack"), Self::Block => Some("block"), Self::Enter => Some("enter"), Self::Sacrifice => Some("sacrifice"), Self::Discard => Some("discard"), Self::PutCounters => Some("put-counters"), Self::BecomeBlocked => Some("become-blocked"), Self::DealDamage => Some("deal-damage"), Self::Die => Some("die"), Self::LeaveBattlefield => Some("leave-battlefield"), Self::LeaveZone => Some("leave-zone"), Self::PutIntoZone => Some("put-into-zone"), Self::Warp => Some("warp"), Self::GainLife => Some("gain-life"), Self::LoseLife => Some("lose-life"), Self::PayOrLoseEnergy => Some("pay-or-lose-energy"), Self::CreateToken => Some("create-token"), Self::Cycle => Some("cycle"), Self::Draw => Some("draw"), Self::PlayLand => Some("play-land"), Self::CommitCrime => Some("commit-crime"), Self::Scry => Some("scry"), Self::Surveil => Some("surveil"), Self::Search => Some("search"), Self::Occur => Some("occur") }
 spelling! { HappenedCounter: Self::Any => Some("any"), _ => None }
 spelling! { HappenedDamage: Self::Combat => Some("combat"), Self::Noncombat => Some("noncombat") }
 spelling! { HappenedMeasure: Self::ManaValue => Some("mana-value"), Self::Amount => Some("amount"), Self::Attackers => Some("attackers"), Self::Defenders => Some("defenders") }
@@ -1495,20 +1495,16 @@ rewrite! { HappenedPeriodEntryOf, |this, path, f| { at(path, "entryOf", |path| t
 rewrite! { HappenedThingPlayer, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { HappenedThingObject, |this, path, f| { at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
 rewrite! { HappenedThingFilter, |this, path, f| { at(path, "filter", |path| this.filter.rewrite(path, f))?; Ok(()) } }
+rewrite! { HappenedThingDefiniteDescription, |this, path, f| { at(path, "filter", |path| this.filter.rewrite(path, f))?; Ok(()) } }
 rewrite! { HappenedThingAnyOf, |this, path, f| { at(path, "things", |path| this.things.rewrite(path, f))?; Ok(()) } }
 rewrite! { HappenedOther, |this, path, f| { at(path, "thing", |path| this.thing.rewrite(path, f))?; Ok(()) } }
 rewrite! { HappenedWhen, |this, path, f| { at(path, "whose", |path| this.whose.rewrite(path, f))?; Ok(()) } }
 rewrite! { HappenedOrdinal, |this, path, f| { at(path, "among", |path| this.among.rewrite(path, f))?; Ok(()) } }
 rewrite! { TriggerAnyOf, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "events", |path| this.events.rewrite(path, f))?; Ok(()) } }
 rewrite! { ConditionIsDefendingPlayer, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
-rewrite! { PutActionSubjectObject, |this, path, f| { at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { PutActionSubjectDefiniteDescription, |this, path, f| { at(path, "filter", |path| this.filter.rewrite(path, f))?; Ok(()) } }
-rewrite! { PutActionSubjectFilter, |this, path, f| { at(path, "filter", |path| this.filter.rewrite(path, f))?; at(path, "comparison", |path| this.comparison.rewrite(path, f))?; Ok(()) } }
-rewrite! { ConditionPutActionHistory, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "subject", |path| this.subject.rewrite(path, f))?; at(path, "to", |path| this.to.rewrite(path, f))?; Ok(()) } }
 rewrite! { ConditionCurrentPhase, |this, path, f| { at(path, "whose", |path| this.whose.rewrite(path, f))?; Ok(()) } }
 rewrite! { ConditionDamagePrevented, |this, path, f| { at(path, "source", |path| this.source.rewrite(path, f))?; Ok(()) } }
 rewrite! { ConditionDiceResult, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
-rewrite! { ConditionSearchedZone, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "zone", |path| this.zone.rewrite(path, f))?; Ok(()) } }
 rewrite! { ConditionHappened, |this, path, f| { at(path, "of", |path| this.of.rewrite(path, f))?; Ok(()) } }
 rewrite! { ConditionManaSpentToCast, |this, path, f| { at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "comparison", |path| this.comparison.rewrite(path, f))?; at(path, "source", |path| this.source.rewrite(path, f))?; Ok(()) } }
 rewrite! { ConditionHasKeyword, |this, path, f| { at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
@@ -1522,8 +1518,8 @@ rewrite! { ConditionNot, |this, path, f| { at(path, "of", |path| this.of.rewrite
 rewrite! { ConditionKicked, |this, path, f| { at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "comparison", |path| this.comparison.rewrite(path, f))?; at(path, "kickerCost", |path| this.kicker_cost.rewrite(path, f))?; Ok(()) } }
 rewrite! { ConditionKeywordChoice, |this, path, f| { at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
 rewrite! { ConditionAlternativeCostPaid, |this, path, f| { at(path, "cost", |path| this.cost.rewrite(path, f))?; Ok(()) } }
-rewrite! { ConditionVariant20, |this, path, f| { at(path, "cost", |path| this.cost.rewrite(path, f))?; Ok(()) } }
-rewrite! { ConditionVariant21, |this, path, f| { at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
+rewrite! { ConditionVariant18, |this, path, f| { at(path, "cost", |path| this.cost.rewrite(path, f))?; Ok(()) } }
+rewrite! { ConditionVariant19, |this, path, f| { at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
 rewrite! { ConditionAbilityActivationCount, |this, path, f| { at(path, "comparison", |path| this.comparison.rewrite(path, f))?; Ok(()) } }
 rewrite! { ConditionControl, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerQuantityControlledCount, |this, path, f| { at(path, "of", |path| this.of.rewrite(path, f))?; Ok(()) } }
@@ -1640,14 +1636,13 @@ rewrite! { TriggerCranks, |this, path, f| { at(path, "groupSize", |path| this.gr
 rewrite! { TriggerTapsForMana, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { TriggerAddsManaFromAbility, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "abilitySource", |path| this.ability_source.rewrite(path, f))?; at(path, "quantity", |path| this.quantity.rewrite(path, f))?; Ok(()) } }
 rewrite! { TriggerDamageToPlayerPrevented, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
-rewrite! { Happened, |this, path, f| { at(path, "during", |path| this.during.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "other", |path| this.other.rewrite(path, f))?; at(path, "under", |path| this.under.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; at(path, "notFrom", |path| this.not_from.rewrite(path, f))?; at(path, "to", |path| this.to.rewrite(path, f))?; at(path, "when", |path| this.when.rewrite(path, f))?; at(path, "comparison", |path| this.comparison.rewrite(path, f))?; at(path, "groupConstraints", |path| this.group_constraints.rewrite(path, f))?; at(path, "ordinal", |path| this.ordinal.rewrite(path, f))?; at(path, "excluding", |path| this.excluding.rewrite(path, f))?; at(path, "event", |path| this.event.rewrite(path, f))?; Ok(()) } }
+rewrite! { Happened, |this, path, f| { at(path, "during", |path| this.during.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "other", |path| this.other.rewrite(path, f))?; at(path, "under", |path| this.under.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; at(path, "notFrom", |path| this.not_from.rewrite(path, f))?; at(path, "to", |path| this.to.rewrite(path, f))?; at(path, "zone", |path| this.zone.rewrite(path, f))?; at(path, "when", |path| this.when.rewrite(path, f))?; at(path, "comparison", |path| this.comparison.rewrite(path, f))?; at(path, "groupConstraints", |path| this.group_constraints.rewrite(path, f))?; at(path, "ordinal", |path| this.ordinal.rewrite(path, f))?; at(path, "excluding", |path| this.excluding.rewrite(path, f))?; at(path, "event", |path| this.event.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerFilterBeingAttacked, |this, path, f| { at(path, "by", |path| this.by.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerFilterCounterConstraintsItem, |this, path, f| { at(path, "comparison", |path| this.comparison.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerFilterControls, |this, path, f| { at(path, "filter", |path| this.filter.rewrite(path, f))?; at(path, "comparison", |path| this.comparison.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerFilterEventResults, |this, path, f| { at(path, "of", |path| this.of.rewrite(path, f))?; at(path, "comparison", |path| this.comparison.rewrite(path, f))?; Ok(()) } }
-rewrite! { PlayerFilterSearched, |this, path, f| { at(path, "zone", |path| this.zone.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerFilterVotedFor, |this, path, f| { at(path, "as", |path| this.r#as.rewrite(path, f))?; Ok(()) } }
-rewrite! { PlayerFilter, |this, path, f| { at(path, "allOf", |path| this.all_of.rewrite(path, f))?; at(path, "happened", |path| this.happened.rewrite(path, f))?; at(path, "beingAttacked", |path| this.being_attacked.rewrite(path, f))?; at(path, "handSize", |path| this.hand_size.rewrite(path, f))?; at(path, "lifeTotal", |path| this.life_total.rewrite(path, f))?; at(path, "counterConstraints", |path| this.counter_constraints.rewrite(path, f))?; at(path, "controls", |path| this.controls.rewrite(path, f))?; at(path, "otherThan", |path| this.other_than.rewrite(path, f))?; at(path, "attackingPlayer", |path| this.attacking_player.rewrite(path, f))?; at(path, "eventResults", |path| this.event_results.rewrite(path, f))?; at(path, "searched", |path| this.searched.rewrite(path, f))?; at(path, "votedFor", |path| this.voted_for.rewrite(path, f))?; Ok(()) } }
+rewrite! { PlayerFilter, |this, path, f| { at(path, "allOf", |path| this.all_of.rewrite(path, f))?; at(path, "happened", |path| this.happened.rewrite(path, f))?; at(path, "beingAttacked", |path| this.being_attacked.rewrite(path, f))?; at(path, "handSize", |path| this.hand_size.rewrite(path, f))?; at(path, "lifeTotal", |path| this.life_total.rewrite(path, f))?; at(path, "counterConstraints", |path| this.counter_constraints.rewrite(path, f))?; at(path, "controls", |path| this.controls.rewrite(path, f))?; at(path, "otherThan", |path| this.other_than.rewrite(path, f))?; at(path, "attackingPlayer", |path| this.attacking_player.rewrite(path, f))?; at(path, "eventResults", |path| this.event_results.rewrite(path, f))?; at(path, "votedFor", |path| this.voted_for.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerRefFiltered, |this, path, f| { at(path, "base", |path| this.base.rewrite(path, f))?; at(path, "filter", |path| this.filter.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerRefEachOpponentOf, |this, path, f| { at(path, "of", |path| this.of.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerRefTargetPlayer, |this, path, f| { at(path, "count", |path| this.count.rewrite(path, f))?; Ok(()) } }
@@ -2279,13 +2274,12 @@ rewrite! { ObjectRef, |this, path, f| match this { ObjectRef::SelfObject(_) => f
 rewrite! { HappenedPeriod, |this, path, f| match this { HappenedPeriod::LastTurnOf(member) => member.rewrite(path, f), HappenedPeriod::EntryOf(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { HappenedWho, |this, path, f| match this { HappenedWho::PlayerRef(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { HappenedThingObjectWhat, |this, path, f| match this { HappenedThingObjectWhat::ObjectRef(member) => member.rewrite(path, f), _ => Ok(()), } }
-rewrite! { HappenedThing, |this, path, f| match this { HappenedThing::Player(member) => member.rewrite(path, f), HappenedThing::Object(member) => member.rewrite(path, f), HappenedThing::Filter(member) => member.rewrite(path, f), HappenedThing::AnyOf(member) => member.rewrite(path, f), _ => Ok(()), } }
-rewrite! { PutActionSubject, |this, path, f| match this { PutActionSubject::Object(member) => member.rewrite(path, f), PutActionSubject::DefiniteDescription(member) => member.rewrite(path, f), PutActionSubject::Filter(member) => member.rewrite(path, f), } }
+rewrite! { HappenedThing, |this, path, f| match this { HappenedThing::Player(member) => member.rewrite(path, f), HappenedThing::Object(member) => member.rewrite(path, f), HappenedThing::Filter(member) => member.rewrite(path, f), HappenedThing::DefiniteDescription(member) => member.rewrite(path, f), HappenedThing::AnyOf(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { ConditionTargetsTarget, |this, path, f| match this { ConditionTargetsTarget::ObjectRef(member) => member.rewrite(path, f), ConditionTargetsTarget::PlayerRef(member) => member.rewrite(path, f), } }
 rewrite! { PlayerQuantity, |this, path, f| match this { PlayerQuantity::ControlledCount(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { ConditionPlayerComparisonThan, |this, path, f| match this { ConditionPlayerComparisonThan::PlayerRef(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { ConditionGraveyardPositionAbove, |this, path, f| match this { ConditionGraveyardPositionAbove::Directly(member) => member.rewrite(path, f), ConditionGraveyardPositionAbove::Count(member) => member.rewrite(path, f), } }
-rewrite! { Condition, |this, path, f| match this { Condition::IsDefendingPlayer(member) => member.rewrite(path, f), Condition::PutActionHistory(member) => member.rewrite(path, f), Condition::CurrentPhase(member) => member.rewrite(path, f), Condition::DamagePrevented(member) => member.rewrite(path, f), Condition::DiceResult(member) => member.rewrite(path, f), Condition::SearchedZone(member) => member.rewrite(path, f), Condition::Happened(member) => member.rewrite(path, f), Condition::ManaSpentToCast(member) => member.rewrite(path, f), Condition::HasKeyword(member) => member.rewrite(path, f), Condition::Paired(member) => member.rewrite(path, f), Condition::Targets(member) => member.rewrite(path, f), Condition::Compared(member) => member.rewrite(path, f), Condition::Compare(member) => member.rewrite(path, f), Condition::PlayerCounters(member) => member.rewrite(path, f), Condition::Conditions(member) => member.rewrite(path, f), Condition::Not(member) => member.rewrite(path, f), Condition::Kicked(member) => member.rewrite(path, f), Condition::KeywordChoice(member) => member.rewrite(path, f), Condition::AlternativeCostPaid(member) => member.rewrite(path, f), Condition::Variant20(member) => member.rewrite(path, f), Condition::Variant21(member) => member.rewrite(path, f), Condition::AbilityActivationCount(member) => member.rewrite(path, f), Condition::Control(member) => member.rewrite(path, f), Condition::PlayerComparison(member) => member.rewrite(path, f), Condition::ControlsSubset(member) => member.rewrite(path, f), Condition::ClashResult(member) => member.rewrite(path, f), Condition::ChoseOption(member) => member.rewrite(path, f), Condition::Beheld(member) => member.rewrite(path, f), Condition::MaxSpeed(member) => member.rewrite(path, f), Condition::RingTempted(member) => member.rewrite(path, f), Condition::RingBearerChoice(member) => member.rewrite(path, f), Condition::NotCast(member) => member.rewrite(path, f), Condition::PrecedingAction(member) => member.rewrite(path, f), Condition::Pays(member) => member.rewrite(path, f), Condition::HasDamageDealt(member) => member.rewrite(path, f), Condition::Status(member) => member.rewrite(path, f), Condition::IsFilter(member) => member.rewrite(path, f), Condition::Count(member) => member.rewrite(path, f), Condition::MostCommonColor(member) => member.rewrite(path, f), Condition::LifeTotal(member) => member.rewrite(path, f), Condition::Turn(member) => member.rewrite(path, f), Condition::Designation(member) => member.rewrite(path, f), Condition::CompletedDungeon(member) => member.rewrite(path, f), Condition::Remains(member) => member.rewrite(path, f), Condition::GraveyardPosition(member) => member.rewrite(path, f), Condition::DeclaredAttackers(member) => member.rewrite(path, f), Condition::RestatedActionUnable(member) => member.rewrite(path, f), Condition::BeingDeclaredAttacker(member) => member.rewrite(path, f), _ => Ok(()), } }
+rewrite! { Condition, |this, path, f| match this { Condition::IsDefendingPlayer(member) => member.rewrite(path, f), Condition::CurrentPhase(member) => member.rewrite(path, f), Condition::DamagePrevented(member) => member.rewrite(path, f), Condition::DiceResult(member) => member.rewrite(path, f), Condition::Happened(member) => member.rewrite(path, f), Condition::ManaSpentToCast(member) => member.rewrite(path, f), Condition::HasKeyword(member) => member.rewrite(path, f), Condition::Paired(member) => member.rewrite(path, f), Condition::Targets(member) => member.rewrite(path, f), Condition::Compared(member) => member.rewrite(path, f), Condition::Compare(member) => member.rewrite(path, f), Condition::PlayerCounters(member) => member.rewrite(path, f), Condition::Conditions(member) => member.rewrite(path, f), Condition::Not(member) => member.rewrite(path, f), Condition::Kicked(member) => member.rewrite(path, f), Condition::KeywordChoice(member) => member.rewrite(path, f), Condition::AlternativeCostPaid(member) => member.rewrite(path, f), Condition::Variant18(member) => member.rewrite(path, f), Condition::Variant19(member) => member.rewrite(path, f), Condition::AbilityActivationCount(member) => member.rewrite(path, f), Condition::Control(member) => member.rewrite(path, f), Condition::PlayerComparison(member) => member.rewrite(path, f), Condition::ControlsSubset(member) => member.rewrite(path, f), Condition::ClashResult(member) => member.rewrite(path, f), Condition::ChoseOption(member) => member.rewrite(path, f), Condition::Beheld(member) => member.rewrite(path, f), Condition::MaxSpeed(member) => member.rewrite(path, f), Condition::RingTempted(member) => member.rewrite(path, f), Condition::RingBearerChoice(member) => member.rewrite(path, f), Condition::NotCast(member) => member.rewrite(path, f), Condition::PrecedingAction(member) => member.rewrite(path, f), Condition::Pays(member) => member.rewrite(path, f), Condition::HasDamageDealt(member) => member.rewrite(path, f), Condition::Status(member) => member.rewrite(path, f), Condition::IsFilter(member) => member.rewrite(path, f), Condition::Count(member) => member.rewrite(path, f), Condition::MostCommonColor(member) => member.rewrite(path, f), Condition::LifeTotal(member) => member.rewrite(path, f), Condition::Turn(member) => member.rewrite(path, f), Condition::Designation(member) => member.rewrite(path, f), Condition::CompletedDungeon(member) => member.rewrite(path, f), Condition::Remains(member) => member.rewrite(path, f), Condition::GraveyardPosition(member) => member.rewrite(path, f), Condition::DeclaredAttackers(member) => member.rewrite(path, f), Condition::RestatedActionUnable(member) => member.rewrite(path, f), Condition::BeingDeclaredAttacker(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { TriggerEventGate, |this, path, f| match this { TriggerEventGate::Condition(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { TriggerPutIntoGraveyardFrom, |this, path, f| match this { TriggerPutIntoGraveyardFrom::ZoneRef(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { TriggerCastWhat, |this, path, f| match this { TriggerCastWhat::ObjectRef(member) => member.rewrite(path, f), TriggerCastWhat::ObjectFilter(member) => member.rewrite(path, f), } }
@@ -3462,6 +3456,13 @@ impl Visit for HappenedThingFilter {
     }
 }
 
+impl Visit for HappenedThingDefiniteDescription {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
+    }
+}
+
 impl Visit for HappenedThingAnyOf {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
@@ -3564,38 +3565,6 @@ impl Visit for ConditionIsDefendingPlayer {
     }
 }
 
-impl Visit for PutActionSubjectObject {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        at(path, "what", |path| self.what.visit(path, walk));
-    }
-}
-
-impl Visit for PutActionSubjectDefiniteDescription {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        at(path, "filter", |path| self.filter.visit(path, walk));
-    }
-}
-
-impl Visit for PutActionSubjectFilter {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        at(path, "filter", |path| self.filter.visit(path, walk));
-        at(path, "comparison", |path| self.comparison.visit(path, walk));
-    }
-}
-
-impl Visit for ConditionPutActionHistory {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        at(path, "who", |path| self.who.visit(path, walk));
-        at(path, "subject", |path| self.subject.visit(path, walk));
-        at(path, "to", |path| self.to.visit(path, walk));
-        if let Some(value) = self.scope.spelling() { at(path, "scope", |path| walk.scalar(path, value)); }
-    }
-}
-
 impl Visit for ConditionCurrentPhase {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
@@ -3671,15 +3640,6 @@ impl Visit for ConditionDiceResult {
         at(path, "who", |path| self.who.visit(path, walk));
         at(path, "test", |path| self.test.visit(path, walk));
         if let Some(value) = self.quantifier.spelling() { at(path, "quantifier", |path| walk.scalar(path, value)); }
-    }
-}
-
-impl Visit for ConditionSearchedZone {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        at(path, "who", |path| self.who.visit(path, walk));
-        at(path, "zone", |path| self.zone.visit(path, walk));
-        if let Some(value) = self.scope.spelling() { at(path, "scope", |path| walk.scalar(path, value)); }
     }
 }
 
@@ -3789,7 +3749,7 @@ impl Visit for ConditionAlternativeCostPaid {
     }
 }
 
-impl Visit for ConditionVariant20 {
+impl Visit for ConditionVariant18 {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         if let Some(value) = self.condition.spelling() { at(path, "condition", |path| walk.scalar(path, value)); }
@@ -3797,7 +3757,7 @@ impl Visit for ConditionVariant20 {
     }
 }
 
-impl Visit for ConditionVariant21 {
+impl Visit for ConditionVariant19 {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         if let Some(value) = self.condition.spelling() { at(path, "condition", |path| walk.scalar(path, value)); }
@@ -5525,6 +5485,7 @@ impl Visit for Happened {
         at(path, "from", |path| self.from.visit(path, walk));
         at(path, "notFrom", |path| self.not_from.visit(path, walk));
         at(path, "to", |path| self.to.visit(path, walk));
+        at(path, "zone", |path| self.zone.visit(path, walk));
         at(path, "when", |path| self.when.visit(path, walk));
         if let Some(value) = self.damage.spelling() { at(path, "damage", |path| walk.scalar(path, value)); }
         if let Some(value) = self.counter.spelling() { at(path, "counter", |path| walk.scalar(path, value)); }
@@ -5577,14 +5538,6 @@ impl Visit for PlayerFilterEventResults {
     }
 }
 
-impl Visit for PlayerFilterSearched {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        at(path, "zone", |path| self.zone.visit(path, walk));
-        if let Some(value) = self.scope.spelling() { at(path, "scope", |path| walk.scalar(path, value)); }
-    }
-}
-
 impl Visit for PlayerFilterVotedFor {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
@@ -5609,7 +5562,6 @@ impl Visit for PlayerFilter {
         if let Some(value) = self.preceding_action.spelling() { at(path, "precedingAction", |path| walk.scalar(path, value)); }
         at(path, "eventResults", |path| self.event_results.visit(path, walk));
         if let Some(value) = self.friend_or_foe.spelling() { at(path, "friendOrFoe", |path| walk.scalar(path, value)); }
-        at(path, "searched", |path| self.searched.visit(path, walk));
         at(path, "votedFor", |path| self.voted_for.visit(path, walk));
     }
 }
@@ -13347,12 +13299,14 @@ impl Visit for HappenedThing {
             Self::Player(_) => { at(path, "match", |path| walk.scalar(path, "player")); }
             Self::Object(_) => { at(path, "match", |path| walk.scalar(path, "object")); }
             Self::Filter(_) => { at(path, "match", |path| walk.scalar(path, "filter")); }
+            Self::DefiniteDescription(_) => { at(path, "match", |path| walk.scalar(path, "definite-description")); }
             Self::AnyOf(_) => { at(path, "match", |path| walk.scalar(path, "any-of")); }
         }
         match self {
             Self::Player(member) => member.visit(path, walk),
             Self::Object(member) => member.visit(path, walk),
             Self::Filter(member) => member.visit(path, walk),
+            Self::DefiniteDescription(member) => member.visit(path, walk),
             Self::AnyOf(member) => member.visit(path, walk),
             _ => {}
         }
@@ -13364,22 +13318,6 @@ impl Visit for HappenedCounter {
         if !walk.operands { return; }
         if let Self::CounterSpec(member) = self {
             member.visit(path, walk);
-        }
-    }
-}
-
-impl Visit for PutActionSubject {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        match self {
-            Self::Object(_) => { at(path, "match", |path| walk.scalar(path, "object")); }
-            Self::DefiniteDescription(_) => { at(path, "match", |path| walk.scalar(path, "definite-description")); }
-            Self::Filter(_) => { at(path, "match", |path| walk.scalar(path, "filter")); }
-        }
-        match self {
-            Self::Object(member) => member.visit(path, walk),
-            Self::DefiniteDescription(member) => member.visit(path, walk),
-            Self::Filter(member) => member.visit(path, walk),
         }
     }
 }
@@ -13468,11 +13406,9 @@ impl Visit for Condition {
         match self {
             Self::ProposedSpellMatchesTriggerManaValue(_) => { at(path, "condition", |path| walk.scalar(path, "proposed-spell-matches-trigger-mana-value")); }
             Self::IsDefendingPlayer(_) => { at(path, "condition", |path| walk.scalar(path, "is-defending-player")); }
-            Self::PutActionHistory(_) => { at(path, "condition", |path| walk.scalar(path, "put-action-history")); }
             Self::CurrentPhase(_) => { at(path, "condition", |path| walk.scalar(path, "current-phase")); }
             Self::DamagePrevented(_) => { at(path, "condition", |path| walk.scalar(path, "damage-prevented")); }
             Self::DiceResult(_) => { at(path, "condition", |path| walk.scalar(path, "dice-result")); }
-            Self::SearchedZone(_) => { at(path, "condition", |path| walk.scalar(path, "searched-zone")); }
             Self::Happened(_) => { at(path, "condition", |path| walk.scalar(path, "happened")); }
             Self::ManaSpentToCast(_) => { at(path, "condition", |path| walk.scalar(path, "mana-spent-to-cast")); }
             Self::HasKeyword(_) => { at(path, "condition", |path| walk.scalar(path, "has-keyword")); }
@@ -13522,11 +13458,9 @@ impl Visit for Condition {
         match self {
             Self::ProposedSpellMatchesTriggerManaValue(member) => member.visit(path, walk),
             Self::IsDefendingPlayer(member) => member.visit(path, walk),
-            Self::PutActionHistory(member) => member.visit(path, walk),
             Self::CurrentPhase(member) => member.visit(path, walk),
             Self::DamagePrevented(member) => member.visit(path, walk),
             Self::DiceResult(member) => member.visit(path, walk),
-            Self::SearchedZone(member) => member.visit(path, walk),
             Self::Happened(member) => member.visit(path, walk),
             Self::ManaSpentToCast(member) => member.visit(path, walk),
             Self::HasKeyword(member) => member.visit(path, walk),
@@ -13540,8 +13474,8 @@ impl Visit for Condition {
             Self::Kicked(member) => member.visit(path, walk),
             Self::KeywordChoice(member) => member.visit(path, walk),
             Self::AlternativeCostPaid(member) => member.visit(path, walk),
-            Self::Variant20(member) => member.visit(path, walk),
-            Self::Variant21(member) => member.visit(path, walk),
+            Self::Variant18(member) => member.visit(path, walk),
+            Self::Variant19(member) => member.visit(path, walk),
             Self::AbilityResolutionOrdinal(member) => member.visit(path, walk),
             Self::AbilityActivationCount(member) => member.visit(path, walk),
             Self::Control(member) => member.visit(path, walk),
