@@ -94,7 +94,7 @@ fn private_hash_record_shape_is_strict_and_persistence_has_no_plaintext() {
     invalid_byte["operator"][0] = json!(256);
     negatives.push(invalid_byte);
     let mut wrong_rows = value.clone();
-    wrong_rows["seats"].as_array_mut().unwrap().pop();
+    wrong_rows["seats"].as_array_mut().unwrap().truncate(1);
     negatives.push(wrong_rows);
     let mut raw_token = value;
     raw_token["seats"][0] = json!(issued.seats[0]);

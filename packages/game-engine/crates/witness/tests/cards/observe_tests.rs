@@ -1,7 +1,9 @@
 //! Unit tests moved from `mtg-observe` so `mtg-observe` compiles once
 //! (`[lib] test = false`).
 use mtg_contracts::{CURRENT_IR_VERSION, Catalog, Color, RULES_EDITION, RULES_SHA256};
-use mtg_core::{Answer, Decision, JointRule, PermittedView, Shape, TurnState, TurnStep, Viewer};
+use mtg_core::{
+    Answer, Decision, JointRule, PermittedView, PlayerId, Shape, TurnState, TurnStep, Viewer,
+};
 use mtg_observe::{
     action::{Composer, STOP, Step},
     catalog::ObservationCatalog,
@@ -133,6 +135,12 @@ fn restricted_mana_leaves_intrinsic_supply_incomplete() {
         "shape":{"shape":"pick","slots":[{"role":{"role":"choice"},"subject":null,"allowed":[0,1,2,3,4,5],"min":1,"max":1,"repeat":false}],"rules":[]}
     }))
     .unwrap();
+    // A row has room for exactly four players.
+    let players = (0..4).map(|seat| mtg_core::VisiblePlayer {
+        player: PlayerId(seat),
+        ..view.players[0].clone()
+    });
+    view.players = players.collect();
     let obs = mtg_core::Observation {
         card_looks: Default::default(),
         combat_forecast: vec![],

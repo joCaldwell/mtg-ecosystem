@@ -201,7 +201,7 @@ pub fn run_prepared<C: Serialize>(
     }
     let mut stream_losses = Vec::new();
     let mut placements = crate::pods::Placements::new(game.seating());
-    let mut survivor_counts = vec![4];
+    let mut survivor_counts = vec![game.seating().len()];
 
     let mut decisions = 0;
     let mut advances = 0;
@@ -660,7 +660,7 @@ fn timed_losses(game: &Game) -> Vec<((PlayerId, mtg_core::PlayerLossReason), u64
 }
 
 fn survivor_counts(game: &Game) -> Result<Vec<usize>, String> {
-    let mut remaining = 4usize;
+    let mut remaining = game.seating().len();
     let mut counts = vec![remaining];
     for batch in game.trace().batches() {
         let lost = batch.player_losses().count();

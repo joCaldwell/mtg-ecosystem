@@ -84,7 +84,7 @@ fn mirror_artifact() -> (BulkArtifact, Vec<DynamicDeckEntry>) {
 #[ignore = "slow tier"]
 fn pod_replays_bind_the_staged_admission_and_seed() {
     let (art, deck) = mirror_artifact();
-    let decks = Seating::of(4).unwrap().seats(|_| deck.clone());
+    let decks = Seating::of(3).unwrap().seats(|_| deck.clone());
     let tpl = DynamicPodTemplate::admit(&art, &decks).unwrap();
     let build = *crate::BUILD;
     mtg_core::install_build_identity(build).unwrap();
@@ -104,7 +104,7 @@ fn pod_replays_bind_the_staged_admission_and_seed() {
         start,
         false,
         Policy::Develop,
-        [2, 0, 1, 2].into(),
+        [2, 0, 1].into(),
         1024,
         None,
         |r| {
