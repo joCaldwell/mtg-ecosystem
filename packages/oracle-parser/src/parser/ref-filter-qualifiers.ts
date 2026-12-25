@@ -1,5 +1,6 @@
 // Postfix filter qualifiers, attachment qualifiers, and counter/ability/property constraints.
 
+import { parsePrintedName } from "./token-names.ts";
 import type { Amount, Comparison, ObjectFilter, ObjectRef, PlayerRef, PropertyConstraint, ZoneRef } from "../ast.ts";
 import { wordNumber } from "../vocab.ts";
 import { Cursor } from "./cursor.ts";
@@ -211,7 +212,14 @@ function parseAbilityChoiceAndTargetQualifier(c: Cursor, head: ObjectFilter): Ob
       const name = c.peek();
       if (name?.kind !== "card-name") return null;
       c.pos++;
-      return { name: c.mark({ name: "literal", value: name.value }, c.pos - 1) };
+      const first = { name: c.mark({ name: "literal" as const, value: name.value }, c.pos - 1) };
+      // "a card named Festering Newt or Bubbling Cauldron".
+      const second = c.attempt(c => {
+        const start = c.pos + 1;
+        const value = c.word("or") !== null ? parsePrintedName(c) : null;
+        return value && { name: c.mark({ name: "literal" as const, value }, start) };
+      });
+      return second ? { anyOf: [first, second] } : first;
     }
     return null;
 }

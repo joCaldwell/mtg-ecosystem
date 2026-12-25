@@ -1,5 +1,6 @@
 // Atomic condition productions and ConditionGrammar wiring.
 
+import { parsePrintedName } from "./token-names.ts";
 import type { Condition, ObjectFilter, ObjectRef, PlayerRef } from "../ast.ts";
 import { STATUS_WORDS } from "../vocab.ts";
 import { isManaSymbol } from "../symbols.ts";
@@ -153,6 +154,16 @@ function parseControlCondition(c: Cursor): Condition | null {
         const second = parseObjectRef(c);
         return second && isSingleIndefinite(second) ? second : null;
       }) : null;
+      // "you control artifacts named Crown of Empires and Throne of Empires":
+      // one of each, as no artifact has both names (CR 201.2).
+      const named = what.ref === "each" && what.filter.name?.name === "literal" ? c.attempt((c): Condition | null => {
+        const start = c.pos + 1;
+        const value = c.word("and") !== null ? parsePrintedName(c) : null;
+        if (!value) return null;
+        const one = (filter: ObjectFilter): Condition => ({ condition: "control", who: structuredClone(who), what: { ref: "filter", filter, count: { amount: "fixed", value: 1 } } });
+        return { condition: "all-of", conditions: [one(what.filter), one({ ...structuredClone(what.filter), name: c.mark({ name: "literal", value }, start) })] };
+      }) : null;
+      if (named) return named;
       if (also) return { condition: "all-of", conditions: [{ condition: "control", who, what }, { condition: "control", who: structuredClone(who), what: also }] };
       // "you control a God, a Demigod, or a legendary enchantment": a comma
       // list of indefinites ending in "or" is satisfied by any one of them.

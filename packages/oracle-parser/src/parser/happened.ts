@@ -692,13 +692,14 @@ function parsePredicate(c: Cursor, g: HappenedGrammar, subject: Subject, options
 
 /** "You've cast both a creature spell and a noncreature spell this turn": one
  * spell of each kind. Only kinds that no single spell can both match (a card
- * type and its negation) make two independent counts exact. */
+ * type and its negation, or two names) make two independent counts exact. */
 function parseSecondKind(c: Cursor, clause: Clause, first: Part): Part | null {
   if (first.what?.match !== "filter" || first.comparison || first.from || first.notFrom || c.word("and") === null || !c.isWord("a", "an")) return null;
   const second = parseCast(c, clause, "cast");
   if (second?.what?.match !== "filter" || second.from || second.notFrom) return null;
   const [a, b] = [first.what.filter, second.what.filter];
-  return a.types?.some(type => b.nonTypes?.includes(type)) || b.types?.some(type => a.nonTypes?.includes(type)) ? second : null;
+  const names = [a, b].map(({ name }) => name?.name === "literal" ? name.value : null);
+  return names[0] && names[1] && names[0] !== names[1] || a.types?.some(type => b.nonTypes?.includes(type)) || b.types?.some(type => a.nonTypes?.includes(type)) ? second : null;
 }
 
 const asCondition = (c: Cursor, of: Happened): Condition => {
@@ -853,6 +854,16 @@ export function parseHappenedObjectQualifier(c: Cursor, head: ObjectFilter, g: H
       const during = parsePeriod(c, COMBATS);
       return during && { happened: [c.mark({ act: "enter", what: { match: "candidate" }, under, during }, start)] };
     }
+    // "Spells you've cast this turn", "permanents you sacrificed this turn".
+    const acted = head.happened ? null : c.attempt((c): ObjectFilter | null => {
+      const actor = parseActor(c, g);
+      const verb = actor?.who ? parseVerb(c, actor.form, told) : null;
+      // "The next spell you cast this turn" is still to come.
+      if (!verb || verb.act === "draw" || verb.past === verb.base && actor!.form !== "participle" || !(verb.act === "cast" ? head.cls === "spell" : actsOn(verb.act, head))) return null;
+      const during = parsePeriod(c, TURNS);
+      return during && { happened: [c.mark({ act: verb.act, who: actor!.who, what: { match: "candidate" }, during }, start)] };
+    });
+    if (acted) return acted;
     const relative = c.word("that") !== null;
     // Only damage, and what was not cast, is described without a relative word.
     const negate = !relative && c.word("not") !== null;
@@ -892,6 +903,22 @@ function parseActor(c: Cursor, g: Pick<HappenedGrammar, "parsePlayerRef">): { wh
     if (!who || who.player === "target-player" || who.player === "target-opponent") return null;
     return { who, form: c.word("have", "has") !== null ? "participle" as const : "past" as const };
   });
+}
+
+/** The noun of "spells you've cast this turn": it ends where the clause that
+ * counts its events begins, which would otherwise describe the objects. */
+function parseActedOn(c: Cursor, g: HappenedGrammar): ObjectFilter | null {
+  for (let at = c.pos + 1; c.tokens[at]?.kind === "word"; at++) {
+    const clause = new Cursor(c.tokens.slice(at));
+    const actor = parseActor(clause, g);
+    if (!actor?.who || !parseVerb(clause, actor.form, told)) continue;
+    const noun = new Cursor(c.tokens.slice(c.pos, at));
+    const filter = g.parseFilter(noun);
+    if (!filter || !noun.done()) return null;
+    c.pos = at;
+    return filter;
+  }
+  return null;
 }
 
 /** After "the number of" (plural) or "for each": what was done, counted as it
@@ -944,7 +971,7 @@ export function parseHappenedUnit(c: Cursor, g: HappenedGrammar, plural: boolean
       return during && asAmount(c, { act: "attack", ...(actor?.who ? { who: actor.who } : {}), measure: "attackers", during }, start);
     });
     if (attackers) return attackers;
-    const described = g.parseFilter(c);
+    const described = parseActedOn(c, g) ?? g.parseFilter(c);
     if (!described || described.zone || described.control || described.controlledBy) return null;
     // "Spell you cast" may already be read as a description of one spell.
     const { cast, ...spell } = described;

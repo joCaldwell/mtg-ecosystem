@@ -67,6 +67,8 @@ test("object/player references, filters, branches, negated predicates, stat and 
     ["If you put fewer than two lands onto the battlefield this way, draw a card.", a => assert.match(JSON.stringify(a), /"of":{"act":"put-into-zone","who":{"player":"you"},"what":{"match":"filter","filter":{"types":\["land"\]}},"comparison":{"op":"lt",[^|]*"scope":"this-way"}/), "Sorcery"],
     ["Put the exiled card into your hand if it wasn't cast this way.", a => assert.match(JSON.stringify(a), /"condition":"not","of":{"condition":"happened","of":{"act":"cast","what":{"match":"object","what":{"ref":"it"}},"scope":"this-way"}}/), "Sorcery"],
     ["You and another target player each draw a card.", a => assert.match(JSON.stringify(a), /"player":"group","members":\[{"player":"you"},{"player":"filtered","base":{"player":"target-player"[^}]*},"filter":{"other":true}}\]/), "Sorcery"],
+    [`If you control artifacts named "Crown of Empires" and Throne of Empires, draw a card.`, a => assert.match(JSON.stringify(a), /"all-of","conditions":\[.*"value":"Crown of Empires".*"value":"Throne of Empires"/), "Sorcery"],
+    ["Create a 1/1 black Demon creature token named Minor Demon with haste.", a => assert.match(JSON.stringify(a), /"subtypes":\["Demon"\],"keywords":\[{"keyword":"haste"}\],.*"name":"Minor Demon"/), "Sorcery"],
     ["Destroy target nonland permanent if another permanent with the same name is on the battlefield.", a => assert.match(JSON.stringify(a), /"compared":\[{"compared":"shares","characteristic":"name","with":{"operand":"unstated"}}\]/), "Instant"],
     ["Destroy target Elf or Goblin creature.", a => assert.match(JSON.stringify(a), /"anyOf":\[{"subtypes":\["Elf"\]},{"subtypes":\["Goblin"\]}\]}\],"types":\["creature"\]/)],
   ]);
@@ -77,6 +79,7 @@ test("object/player references, filters, branches, negated predicates, stat and 
     ["Destroy target creature with greater power and toughness.", "Instant"],
     ["If you put fewer than two lands onto the battlefield, draw a card.", "Sorcery"],
     ["You and another player each draw a card.", "Sorcery"],
+    [`If you control artifacts named "Crown of Empires" and Equipment, draw a card.`, "Sorcery"],
     ["Attacking Ninjas and Rogues you control get +1/+1.", "Enchantment"],
     ["White creatures and nonbasic lands your opponents control enter tapped.", "Enchantment"],
     ["Destroy all white creatures and black creatures you control."],
