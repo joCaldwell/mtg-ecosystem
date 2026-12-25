@@ -73,3 +73,20 @@ fn enchanted_player() {
         g.checked_recoverable();
     }
 }
+
+/// A Curse that only helps whoever attacks its player goes to an opponent.
+#[test]
+fn a_bot_curses_an_opponent() {
+    let mut g = setup(
+        &[record!("dc66dbed-f979-4ad1-b5f9-08538886167f")],
+        "0H Curse of Shallow Graves; 0B Swamp*3",
+    );
+    exec(&mut g, "cast 0; to_choice");
+    let d = g.expect_decision(0, Reason::targets());
+    let prepared = g.prepared.clone();
+    let answer = Strategy::new(&prepared.catalog, Policy::Develop)
+        .choose_with_game(&g.observe_seat(0), &g)
+        .unwrap();
+    let own = Candidate::Player { player: PlayerId(0) };
+    assert_ne!(answer, d.pick_one(&own).unwrap());
+}
