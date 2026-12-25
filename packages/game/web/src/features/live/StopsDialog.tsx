@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { PlayImg, PlayManaText, spokenMana } from '@multiverse/game-ui';
 import {
-  COMBAT_STEPS, CONDITION_LABELS, PRESET_NAMES, STOP_PRESETS, STOP_STEPS, stepName, stopConditionOf, stopPreset, toggleStop,
-  type AbilityMute, type PassRule, type PriorityStops, type RuleWhose, type StopPreset, type StopStep, type TurnStep,
+  COMBAT_STEPS, CONDITION_LABELS, PRESET_NAMES, STOP_PRESETS, STOP_STEPS, answers, passes, putRule, sameRule, stepName, stopConditionOf, stopPreset, toggleStop,
+  type AbilityMute, type AnswerRule, type PriorityStops, type RuleWhose, type StopPreset, type StopStep, type TriggerRule, type TurnStep,
 } from '../../decisions/priority-stops.ts';
 import styles from './StopsDialog.module.css';
 
@@ -10,11 +10,13 @@ import styles from './StopsDialog.module.css';
  * this game's ability mutes, with the change to keep and a card's picture
  * by oracle id. */
 export interface StopsRules {
-  readonly every: readonly PassRule[];
-  readonly game: readonly PassRule[];
+  readonly every: readonly TriggerRule[];
+  readonly game: readonly TriggerRule[];
   readonly mutes: readonly AbilityMute[];
-  readonly onChange: (next: { readonly every: readonly PassRule[]; readonly game: readonly PassRule[]; readonly mutes: readonly AbilityMute[] }) => void;
+  readonly onChange: (next: { readonly every: readonly TriggerRule[]; readonly game: readonly TriggerRule[]; readonly mutes: readonly AbilityMute[] }) => void;
   readonly image: (oracle: string) => string | null;
+  /** The questions triggers have asked more than once this game. */
+  readonly questions: readonly Omit<AnswerRule, 'accept'>[];
 }
 
 const COLUMNS: Record<StopStep, string> = {
@@ -27,8 +29,8 @@ const WHOSE: readonly { value: RuleWhose; label: string }[] = [
 ];
 
 /** Every stop, from Combat ▾ or Settings: the presets, the step grid for
- * both sides of the turn (the ring is now), the stop rules and the Always
- * pass list. Changes apply at once; Escape or Done closes it. */
+ * both sides of the turn (the ring is now), the stop rules, the Always
+ * pass list and the standing answers. Changes apply at once; Escape or Done closes it. */
 export function StopsDialog({ stops, onChange, rules, current, onClose }: {
   readonly stops: PriorityStops;
   readonly onChange: (stops: PriorityStops) => void;
@@ -60,8 +62,11 @@ export function StopsDialog({ stops, onChange, rules, current, onClose }: {
     </tr>;
   };
   const list = (keep: 'game' | 'every') => rules[keep].map((rule) => ({ rule, keep }));
-  const all = [...list('every'), ...list('game')];
-  const change = (rule: PassRule, keep: 'game' | 'every', next: PassRule | null, nextKeep = keep) => {
+  const kept = [...list('every'), ...list('game')];
+  const all = kept.flatMap(({ rule, keep }) => passes(rule) ? [{ rule, keep }] : []);
+  const said = kept.flatMap(({ rule, keep }) => answers(rule) ? [{ rule, keep }] : []);
+  const open = rules.questions.filter((q) => !said.some(({ rule }) => sameRule(rule, q)));
+  const change = (rule: TriggerRule, keep: 'game' | 'every', next: TriggerRule | null, nextKeep = keep) => {
     const out = { every: rules.every.filter((r) => r !== rule), game: rules.game.filter((r) => r !== rule), mutes: rules.mutes };
     if (next) out[nextKeep] = keep === nextKeep ? rules[keep].map((r) => r === rule ? next : r) : [...out[nextKeep], next];
     rules.onChange(out);
@@ -118,6 +123,25 @@ export function StopsDialog({ stops, onChange, rules, current, onClose }: {
             <Segments label={`Keep ${rule.name} for`} value={keep} options={[{ value: 'game', label: 'This game' }, { value: 'every', label: 'Every game' }]}
               onChange={(v) => change(rule, keep, rule, v as 'game' | 'every')} />
             <button type="button" className={styles.remove} aria-label={`Remove ${rule.name}`} title="Remove" onClick={() => change(rule, keep, null)}>×</button>
+          </li>;
+        })}
+      </ul>
+    </>}
+    {said.length + open.length > 0 && <>
+      <h3 className={styles.section}>Always answer</h3>
+      <ul className={styles.rules}>
+        {[...said, ...open.map((rule) => ({ rule, keep: null }))].map(({ rule, keep }) => {
+          const image = rule.key.origin === 'rule' ? null : rules.image(rule.key.oracle);
+          return <li key={`${keep}:${JSON.stringify([rule.key, rule.prompt, rule.yes, rule.no])}`} className={styles.rule}>
+            <span className={styles.art}><PlayImg src={image} alt="" referrerPolicy="no-referrer" decoding="async" /></span>
+            <span className={styles.name}>{rule.name} <span className={styles.quiet}>· <PlayManaText text={rule.prompt} /></span></span>
+            <Segments label={`Always answer ${rule.name}, ${spokenMana(rule.prompt)}`} value={'accept' in rule ? String(rule.accept) : ''} options={[{ value: 'true', label: rule.yes }, { value: 'false', label: rule.no }]}
+              onChange={(v) => keep ? change(rule as AnswerRule, keep, { ...rule, accept: v === 'true' }) : rules.onChange({ every: rules.every, mutes: rules.mutes, game: putRule(rules.game, { ...rule, accept: v === 'true' }) })} />
+            {keep && <>
+              <Segments label={`Keep the answer to ${rule.name} for`} value={keep} options={[{ value: 'game', label: 'This game' }, { value: 'every', label: 'Every game' }]}
+                onChange={(v) => change(rule as AnswerRule, keep, rule as AnswerRule, v as 'game' | 'every')} />
+              <button type="button" className={styles.remove} aria-label={`Ask me again: ${rule.name}`} title="Ask me again" onClick={() => change(rule as AnswerRule, keep, null)}>×</button>
+            </>}
           </li>;
         })}
       </ul>

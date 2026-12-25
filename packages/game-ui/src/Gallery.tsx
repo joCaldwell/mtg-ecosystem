@@ -49,7 +49,7 @@ const FINDER_FIT = 18;
  * `ordered`, a drag reorders the zone. It holds no rules: what is legal,
  * how many and where come from the host. Hidden, it keeps its search,
  * filters and scroll. */
-export function Gallery({ title, detail, cards, zone, eligible, groups, ordered = false, search = false, narrow, finder, display, onDisplay, onView }: {
+export function Gallery({ title, detail, cards, zone, eligible, groups, ordered = false, search = false, narrow, order = 'Zone order', places, finder, display, onDisplay, onView }: {
   readonly title: string;
   /** The host's line under the title, verbatim, such as where found cards go; nothing when absent. */
   readonly detail?: string | null | undefined;
@@ -68,6 +68,10 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
   readonly search?: boolean | undefined;
   /** It opens on the eligible cards when there are any, as a search does. */
   readonly narrow?: boolean | undefined;
+  /** The unsorted order's name. */
+  readonly order?: string | undefined;
+  /** Said over a picked card, by id: where it goes ("Next draw"). */
+  readonly places?: ReadonlyMap<string, string> | undefined;
   /** The host finds the cards; always a grid, and it leaves the filters out. */
   readonly finder?: GalleryFinder | undefined;
   readonly display: GalleryDisplay;
@@ -169,13 +173,15 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
   const listPlay = useMemo(() => ({ ...play, hover: (card: PlayCard | null) => { if (card) { setCurrent(card.id); play.hover(null, null); } } }), [play]);
 
   const clear = () => { setQuery(''); setType(''); setOnly(false); };
+  const over = (card: PlayCard) => <>{off(card.id) && <span data-gallery-off="" hidden />}
+    {places?.has(card.id) && <span className={styles.place} data-stage-words="" aria-hidden="true">{places.get(card.id)}</span>}</>;
   const cardsShown = shown.map((card) => {
     const tile = list_
       ? <PlayCardView key={card.id} card={card} zone={zone} size="row" group={groups?.get(card.id)} body={<span className={styles.row}>
         <span className={styles.art} style={faceOf(card).image ? { backgroundImage: `url("${faceOf(card).image}")` } : undefined} />
         <span className={styles.caption} data-stage-words=""><b data-card-reference="">{faceOf(card).name}{(groups?.get(card.id)?.length ?? 0) > 1 && ` ×${groups!.get(card.id)!.length}`}</b><small>{faceOf(card).typeLine}</small></span>
-      </span>}>{off(card.id) && <span data-gallery-off="" hidden />}</PlayCardView>
-      : <PlayCardView key={card.id} card={card} zone={zone} size="grid" group={groups?.get(card.id)}>{off(card.id) && <span data-gallery-off="" hidden />}</PlayCardView>;
+      </span>}>{over(card)}</PlayCardView>
+      : <PlayCardView key={card.id} card={card} zone={zone} size="grid" group={groups?.get(card.id)}>{over(card)}</PlayCardView>;
     const caption = finder?.captions?.get(card.id);
     if (finder) return [<div key={card.id} className={styles.found}>{tile}{caption && <small>{caption}</small>}</div>];
     return drop.before === card.id ? [<span key={`gap ${card.id}`} className={styles.gap}>{drop.gap}</span>, tile] : [tile];
@@ -222,7 +228,7 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
       </label>
       {!finder && <><FloatSelect label="Card type" className={styles.pick} value={type} onChange={setType}
         options={[{ value: '', label: 'All types' }, ...types.map((t) => ({ value: t, label: t }))]} />
-      <FloatSelect<Sort> label="Sort cards" className={styles.pick} value={sort} onChange={setSort} options={SORTS} />
+      <FloatSelect<Sort> label="Sort cards" className={styles.pick} value={sort} onChange={setSort} options={SORTS.map((by) => by.value === 'order' ? { value: by.value, label: order } : by)} />
       <label className={styles.size} title="Card size" hidden={list_}>
         <input aria-label="Card size" type="range" min={GALLERY_SIZES.min} max={GALLERY_SIZES.max} step={1} value={size}
           onChange={(e) => onDisplay({ ...display, cardSize: Number(e.target.value) })} />

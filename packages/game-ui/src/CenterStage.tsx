@@ -440,6 +440,8 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
   const told = (shown: PlayCard) => textOnly(shown) && !shown.onStack?.targets?.length && shown.onStack?.lines?.join(' · ') === shown.face.text;
   const noted = stacked && !list && !(choose ? choose.ids : listed.flatMap(([, ids]) => ids)).every((id) => !owners && told(card(id)));
 
+  // Some of the cards go to the first row: those are the picks, the rest stay where they are.
+  const some = rows.length > 1 && rows[0]!.max !== undefined;
   const asMenu = rows.length > PICK_BUTTONS || (trio && menus);
   const entry = (id: string, shown: PlayCard, at: string) => <>
     <span className={styles.place}>{at}</span>
@@ -448,7 +450,7 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
   const item = (id: string, row: LibraryRow | null, index: number, lower: boolean) => {
     const shown = card(id), ordered = !!row?.ordered && !single, picks = row && !fixed && !whole && rows.length > 1;
     const chosen = !!choose?.chosen.includes(whole ? row!.id : id), off = !!choose?.off?.has(id), line = noted ? stackLine(shown) : null, describedBy = choose && noted ? `${notes}${id}` : undefined;
-    return <div key={id} className={styles.item} data-stage-card={id} data-lower={lower || undefined}
+    return <div key={id} className={styles.item} data-stage-card={id} data-lower={lower || undefined} data-picked={some && lower || undefined}
       data-dragging={drag?.moved && drag.id === id || undefined} data-off={off || undefined}>
       {row && !fixed && !grouped && !list && <span className={styles.place} data-stage-words="">{place(row, index)}</span>}
       <button type="button" className={list ? styles.entry : styles.card} data-face="" data-leaves-space={choose && !chosen ? undefined : ''} data-text={textOnly(shown) || undefined} data-chosen={chosen || undefined}
@@ -514,7 +516,7 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
     </div> : <div className={styles.row} role="group" aria-label={title}>
       {choose ? choose.ids.map((id) => item(id, null, 0, false)) : line.map((id) => {
         const row = rowOf(id);
-        return item(id, row, placement[row.id]!.indexOf(id), row !== rows[0]);
+        return item(id, row, placement[row.id]!.indexOf(id), (row !== rows[0]) !== some);
       })}
     </div>}
     <span className={styles.said} role="status" aria-live="polite">{said}</span>
