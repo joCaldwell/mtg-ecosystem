@@ -123,6 +123,7 @@ TEST_VALUE_FLAGS = frozenset({
     '--profile', '-j', '--jobs', '--color', '--config', '-Z', '--artifact-dir',
     '--lockfile-path', '-C',
 })
+PLAIN_PACKAGE_RE = re.compile(r'^[A-Za-z0-9_-]+$')
 
 
 def mem_available_mib():
@@ -155,6 +156,8 @@ def releasable_test_args(args):
     else:
         pre, post = list(args), []
     has_target = False
+    has_workspace = False
+    packages = []
     seen_sub = False
     i = 0
     n = len(pre)
@@ -171,20 +174,35 @@ def releasable_test_args(args):
             or arg.startswith('--message-format=')
         ):
             return None
+        if arg in ('--workspace', '--all'):
+            has_workspace = True
+            i += 1
+            continue
         if arg in TEST_VALUE_FLAGS:
             if i + 1 >= n:
                 return None
             if arg in ('--test', '--bin', '--example'):
                 has_target = True
+            elif arg in ('-p', '--package'):
+                packages.append(pre[i + 1])
             i += 2
             continue
         if '=' in arg and arg.startswith('-'):
-            if arg.split('=', 1)[0] in ('--test', '--bin', '--example'):
+            flag, val = arg.split('=', 1)
+            if flag in ('--test', '--bin', '--example'):
                 has_target = True
+            elif flag in ('-p', '--package'):
+                packages.append(val)
+        elif arg.startswith('-p') and len(arg) > 2:
+            packages.append(arg[2:])
         elif arg in ('--tests', '--lib', '--bins', '--examples'):
             has_target = True
         i += 1
-    if not has_target:
+    # Only mtg-core holds doctests (enforced by engine-structure-check.py). Hand
+    # off early only for explicit non-doc targets or unambiguous plain non-core
+    # package names (never versioned `@version` or wildcard specs).
+    plain_non_core = bool(packages) and all(PLAIN_PACKAGE_RE.match(p) and p != 'mtg-core' for p in packages)
+    if not has_target and not (not has_workspace and plain_non_core):
         return None
     return [*pre, '--message-format=json-render-diagnostics', *post]
 
