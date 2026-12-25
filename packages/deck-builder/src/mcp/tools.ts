@@ -683,10 +683,11 @@ export const TOOLS: ToolDef[] = [
     run: ({ db, actor }, a) => {
       const commanders = resolveCards(db, a.commanders ?? []);
       let thesisProposal: number | null = null;
+      let importNotes: string[] = [];
       const id = withTransaction(db, () => {
         if (process.env.DECKBUILDER_MODE === "hosted") spendAction(db, actor, "deck"); // §19.5, as over HTTP
         const deck = createDeck(db, actor, a.name, { format: a.format });
-        if (a.list?.trim()) fillFromList(db, actor, deck, a.list);
+        if (a.list?.trim()) importNotes = fillFromList(db, actor, deck, a.list).diff.notes;
         const changes: Change[] = commanders.map((c) => {
           const row = findDeckCard(db, actor, deck, c.oracle_id);
           return row && !row.maybe
@@ -700,7 +701,7 @@ export const TOOLS: ToolDef[] = [
         }
         return deck;
       });
-      return done(`Created Theorycrafted deck ${id} "${a.name.trim()}" (lifecycle ${requireDeck(db, actor, id).category}).\n${thesisProposal != null ? `Initial thesis proposed as edit #${thesisProposal}; awaiting the owner.\n` : ""}${afterWrite(db, actor, id)}`, { deck_id: id, thesis_edit_id: thesisProposal });
+      return done(`Created Theorycrafted deck ${id} "${a.name.trim()}" (lifecycle ${requireDeck(db, actor, id).category}).\n${importNotes.length ? `${importNotes.join("\n")}\n` : ""}${thesisProposal != null ? `Initial thesis proposed as edit #${thesisProposal}; awaiting the owner.\n` : ""}${afterWrite(db, actor, id)}`, { deck_id: id, thesis_edit_id: thesisProposal });
     },
   },
   {

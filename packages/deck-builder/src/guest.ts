@@ -42,7 +42,8 @@ const snapshot = z.strictObject({
   tags: z.array(z.strictObject({ id: key, name })).max(64),
   slots: z.array(slot.extend({ id: key })).max(64),
 }).refine(deck => deck.cards.reduce((n, c) => n + c.tag_ids.length + c.secondary_slot_ids.length, 0) <= 1500);
-const patch = fields.partial().extend({ side: z.int().min(0).max(MAX_COPIES).optional(), maybe: z.boolean().optional() });
+const expectedCard = z.strictObject({ quantity: z.int().min(0).max(MAX_COPIES), side: z.int().min(0).max(MAX_COPIES), maybe: z.boolean().optional() });
+const patch = fields.partial().extend({ side: z.int().min(0).max(MAX_COPIES).optional(), maybe: z.boolean().optional(), expected: expectedCard.optional() });
 const paste = z.string().max(32000).refine(text => text.split("\n").length <= 350);
 const action = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("read") }),
@@ -51,7 +52,7 @@ const action = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("format"), format: z.enum(FORMAT_IDS) }),
   z.strictObject({ kind: z.literal("add"), oid, patch }),
   z.strictObject({ kind: z.literal("patch"), oid, patch }),
-  z.strictObject({ kind: z.literal("remove"), oid }),
+  z.strictObject({ kind: z.literal("remove"), oid, expected: expectedCard.optional() }),
   z.strictObject({ kind: z.literal("brief"), patch: brief.partial(), expected: brief.partial() }),
   z.strictObject({ kind: z.literal("tag"), key: key.optional(), name }),
   z.strictObject({ kind: z.literal("slot"), key: key.optional(), patch: slot.partial() }),
@@ -147,7 +148,7 @@ export function guestDeck(db: Database, body: unknown) {
       case "brief": updateBrief(db, actor, id, a.patch, a.expected); break;
       case "add": addCard(db, actor, id, a.oid, { ...a.patch, ...assignments(a.patch) }); break;
       case "patch": patchCard(db, actor, id, a.oid, { ...a.patch, ...assignments(a.patch) }); break;
-      case "remove": removeCard(db, actor, id, a.oid); break;
+      case "remove": removeCard(db, actor, id, a.oid, a.expected); break;
       case "deleteTag": deleteTag(db, actor, id, tags.resolve(a.key)); break;
       case "deleteSlot": deleteSlot(db, actor, id, slots.resolve(a.key)); break;
       case "tag":

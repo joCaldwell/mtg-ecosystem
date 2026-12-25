@@ -519,11 +519,11 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       .map(row => JSON.parse(row.record_json) as StoredGame).filter(game => game.server === server);
   });
 
-  /** Before the host stops a game between people: a result its server has told
-   * them, and the site has not read yet, stands. Callers hold the game's slot. */
+  /** Before the host stops a game: a result its server already has, and the
+   * site has not read yet, stands. Callers hold the game's slot. */
   async function settle(actor: Actor, id: string): Promise<void> {
     const game = await sql(() => read(actor, id));
-    if (game.shared && game.state === "active") await supervisor.reconcile(game);
+    if (game.state === "active") await supervisor.reconcile(game);
   }
 
   /** The owner pauses every game on one server. Like absence, the pause counts

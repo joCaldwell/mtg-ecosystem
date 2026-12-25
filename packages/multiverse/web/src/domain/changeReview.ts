@@ -54,7 +54,8 @@ export function changesOf(proposal: Proposal): Change[] {
 /** How many cards the change moves into (+) or out of (−) the deck: an add is
  *  one copy, a cut one copy, a cut to Maybe every copy (the server's rule). */
 export function changeDelta(change: Change, copies: (oracleId: string) => number): number {
-  return change.adds.length - change.cuts.reduce((n, cut) => n + (cut.to_maybe ? Math.max(1, copies(cut.oracle_id)) : 1), 0);
+  return change.adds.filter((add) => !add.side).length
+    - change.cuts.reduce((n, cut) => n + (cut.side ? 0 : cut.to_maybe ? Math.max(1, copies(cut.oracle_id)) : 1), 0);
 }
 
 export interface Tally {

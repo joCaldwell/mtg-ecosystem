@@ -449,9 +449,9 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     patchCard(db, actor, deckId, oid, body.quantity === undefined ? body : { ...body, quantity: num(body.quantity) });
     return { state: state(actor, deckId) };
   }));
-  route("DELETE", /^\/api\/decks\/(\d+)\/cards\/([0-9a-z-]+)$/, (actor, [id, oid]) => {
+  route("DELETE", /^\/api\/decks\/(\d+)\/cards\/([0-9a-z-]+)$/, (actor, [id, oid], body) => {
     const deckId = num(id);
-    removeCard(db, actor, deckId, oid);
+    removeCard(db, actor, deckId, oid, body.expected);
     return { state: state(actor, deckId) };
   });
   route("GET", /^\/api\/decks\/(\d+)\/cards\/([0-9a-z-]+)\/history$/, (actor, [id, oid]) => ({

@@ -254,9 +254,9 @@ function OneRecap({ gameId, onClose, onRename, finalBoard, replay, beforeLoad, a
         <div className={styles.verdict} data-won={(games ? wonMatch : youWon) || undefined}>{games ? matchVerdict(data, games) : verdict(data)}{!games && !!item.round && rounds.at(-1)?.final && <span>Round {item.round}</span>}</div>
         <div className={styles.title}><h2>{title}</h2><IconButton label="Rename game" onClick={() => setEditing(true)}><Icon name="pencil" /></IconButton></div>
         {exchange && <p>{exchange}</p>}
-        {(selection || replayLink) && <Toolbar label="Game actions" className={styles.play}>
+        {(selection || same || replayLink) && <Toolbar label="Game actions" className={styles.play}>
           {replayLink && <Button variant="primary" disabled={busy} onClick={() => watch()}><Icon name="play" />{replayLink.partial ? "Watch partial replay" : "Watch replay"}</Button>}
-          {selection && same && <Button variant={replayLink ? "ghost" : "primary"} disabled={busy || !!pending} onClick={() => void rematch()}><Icon name="retry" />{starting ? "Starting…" : "Rematch"}</Button>}
+          {same && <Button variant={replayLink ? "ghost" : "primary"} disabled={busy || !!pending} onClick={() => void rematch()}><Icon name="retry" />{starting ? "Starting…" : "Rematch"}</Button>}
           {selection && <Button variant="ghost" disabled={busy} onClick={() => {
             onClose();
             resetLineup(game.format, game.from_board ? undefined : game.seats.length);

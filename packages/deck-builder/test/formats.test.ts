@@ -9,7 +9,7 @@ import { createApp } from "../src/app.ts";
 import { openDb } from "../src/db.ts";
 import { applyChanges, undo } from "../src/deck/membership.ts";
 import { forkDeck } from "../src/deck/fork.ts";
-import { createDeck, createTag, getDeck, listDecks, organizeCard, setDeckCover, shortlistCard } from "../src/deck/service.ts";
+import { createDeck, createSlot, createTag, getDeck, listDecks, organizeCard, setDeckCover, shortlistCard } from "../src/deck/service.ts";
 import { listPublicDecks } from "../src/discover.ts";
 import { deckProblems, FORMATS, type CheckedCard } from "../src/formats.ts";
 import { ingestCards, type ScryfallCard } from "../src/ingest.ts";
@@ -33,9 +33,9 @@ const table = read("format-decks.json") as {
   cards: Record<string, string>; unplayable: Omit<ScryfallCard, "layout">[];
   decks: { name: string; format: string; cards: Record<string, number>; sideboard?: Record<string, number>; commander: string | null; problems: [string, string | null][] }[];
 };
-function cardDb(path = ":memory:") {
+function cardDb(path = ":memory:", extra: ScryfallCard[] = []) {
   const db = openDb(path);
-  ingestCards(db, [...Object.values(table.cards).map(id => read(`cards/${id}.json`).source), ...table.unplayable.map(card => ({ layout: "normal", ...card }))]);
+  ingestCards(db, [...Object.values(table.cards).map(id => read(`cards/${id}.json`).source), ...table.unplayable.map(card => ({ layout: "normal", ...card })), ...extra]);
   return db;
 }
 
@@ -102,7 +102,11 @@ test("over MCP a deck is made in a format, its banned card named and a legal one
 });
 
 test("one card with a copy in the deck and three beside it keeps its tag and looks through moves, cuts, undo, a proposal, fork and export", async () => {
-  const db = cardDb(), bolt = table.cards["Lightning Bolt"]!, forest = table.cards.Forest!, catalog = stageCatalog(db);
+  const db = cardDb(":memory:", [{
+    oracle_id: "id-kaheera", name: "Kaheera, the Orphanguard", mana_cost: "{1}{G/W}{G/W}", cmc: 3,
+    type_line: "Legendary Creature — Cat Beast", oracle_text: "Companion — Each creature card in your starting deck is a Cat, Elemental, Nightmare, Dinosaur, or Beast card.",
+    colors: ["G", "W"], color_identity: ["G", "W"], legalities: { modern: "legal", commander: "legal" }, layout: "normal",
+  }]), bolt = table.cards["Lightning Bolt"]!, forest = table.cards.Forest!, catalog = stageCatalog(db);
   for (const n of ["1", "2"]) {
     const id = `00000000-0000-0000-0000-00000000000${n}`;
     catalog.add({ ...read(`cards/${bolt}.json`).source, id, set: "tst", collector_number: n, games: ["paper"], finishes: ["nonfoil"],
@@ -135,6 +139,22 @@ test("one card with a copy in the deck and three beside it keeps its tag and loo
   const counts = (id: string, of = deck) => { const c = getDeck(db, OWNER, of).cards.find(c => c.oracle_id === id); return c && [c.quantity, c.side, c.maybe, c.maybe_note]; };
   undo(db, OWNER, setCopies(db, OWNER, deck, forest, { quantity: 57, side: 1 })!);
   assert.deepEqual(counts(forest), [59, 0, 0, ""]);
+  // Moving the last main copy to the sideboard while adding another sideboard copy undoes both cleanly.
+  const elves = table.cards["Llanowar Elves"]!;
+  applyChanges(db, OWNER, deck, [{ action: "add", oracle_id: elves, quantity: 1 }, { action: "add", oracle_id: elves, side: true, quantity: 1 }], { kind: "edit" });
+  const movedAndAdded = setCopies(db, OWNER, deck, elves, { quantity: 0, side: 3 })!;
+  assert.deepEqual(counts(elves), [0, 3, 0, ""]);
+  assert.deepEqual(undo(db, OWNER, movedAndAdded).skipped, []);
+  assert.deepEqual(counts(elves), [1, 1, 0, ""]);
+  // Round-tripping a move and cutting a main copy in one act still undoes back to 2/0.
+  setCopies(db, OWNER, deck, elves, { quantity: 2, side: 0 });
+  const roundTrip = applyChanges(db, OWNER, deck, [
+    { action: "move", oracle_id: elves, side: true, quantity: 1 },
+    { action: "move", oracle_id: elves, side: false, quantity: 1 },
+    { action: "cut", oracle_id: elves, quantity: 1 },
+  ], { kind: "edit" })!;
+  assert.deepEqual([undo(db, OWNER, roundTrip).skipped, counts(elves)], [[], [2, 0, 0, ""]]);
+  applyChanges(db, OWNER, deck, [{ action: "cut", oracle_id: elves, quantity: "all" }], { kind: "edit" });
   // A maybe an import put into both piles is a maybe again, with its note.
   const listed = createDeck(db, OWNER, "Listed", { format: "modern" });
   shortlistCard(db, OWNER, listed, forest, "later");
@@ -150,12 +170,46 @@ test("one card with a copy in the deck and three beside it keeps its tag and loo
   const accepted = acceptItems(db, OWNER, pendingItemIds(db, OWNER, proposal));
   assert.deepEqual(held(), [2, 2, 1, "1x1", "1x1,2x1"]);
   undo(db, OWNER, accepted);
+  // One proposal cannot push a card past its copy limit at creation or at acceptance.
+  const capped = createDeck(db, OWNER, "Capped", { format: "modern" });
+  applyChanges(db, OWNER, capped, [{ action: "add", oracle_id: elves, quantity: 2 }], { kind: "edit" });
+  const twoAdds = [
+    { action: "add" as const, oracle_id: elves, reason: "Main." },
+    { action: "add" as const, oracle_id: elves, side: true, reason: "Side." },
+  ];
+  const growing = createProposal(db, agent("a"), capped, { items: twoAdds });
+  applyChanges(db, OWNER, capped, [{ action: "add", oracle_id: elves, quantity: 1 }], { kind: "edit" });
+  assert.throws(() => acceptItems(db, OWNER, pendingItemIds(db, OWNER, growing), "", {
+    expected_revision: getDeck(db, OWNER, capped).deck.revision, acknowledge_stale: true,
+  }), /4 copies/);
+  assert.deepEqual(counts(elves, capped), [3, 0, 0, ""]);
+  applyChanges(db, OWNER, capped, [{ action: "add", oracle_id: bolt, quantity: 3 }], { kind: "edit" });
+  assert.throws(() => createProposal(db, agent("a"), capped, { items: [
+    { action: "add", oracle_id: bolt, reason: "Main." },
+    { action: "add", oracle_id: bolt, side: true, reason: "Side." },
+  ] }), /4 copies/);
 
   assert.deepEqual(held(forkDeck(db, OWNER, deck, "Burn again")), start);
   const list = exportDeck(db, OWNER, deck, { categories: false }).text, copy = createDeck(db, OWNER, "Pasted", { format: "modern" });
   applyImport(db, OWNER, copy, list);
   assert.deepEqual(held(copy), [1, 3, 0, "1x1", "1x1,2x1"]);
   assert.deepEqual(applyImport(db, OWNER, copy, "59 Forest\n1 Lightning Bolt").diff.cuts, [], "a list without a sideboard leaves it alone");
+  // Anything under a Companion heading in a non-commander format is left out with a note, while a [Companion] slot tag round-trips into a fresh deck.
+  const compDeck = createDeck(db, OWNER, "Companion", { format: "modern" });
+  const compImport = applyImport(db, OWNER, compDeck, "Companion\n1 Llanowar Elves\n\nDeck\n60 Forest");
+  assert.deepEqual([getDeck(db, OWNER, compDeck).computed.card_count, compImport.diff.ignored.map(i => i.name)], [60, ["Llanowar Elves"]]);
+  assert.match(compImport.diff.notes.join("\n"), /Companions aren't supported in Modern/);
+  const kaheeraHeading = applyImport(db, OWNER, compDeck, "Companion\n1 Kaheera, the Orphanguard\n\nDeck\n60 Forest");
+  assert.deepEqual([getDeck(db, OWNER, compDeck).computed.card_count, kaheeraHeading.diff.ignored.map(i => i.name)], [60, ["Kaheera, the Orphanguard"]]);
+  const slotDeck = createDeck(db, OWNER, "Slotted", { format: "modern" });
+  const compSlot = createSlot(db, OWNER, slotDeck, "Companion");
+  applyChanges(db, OWNER, slotDeck, [{ action: "add", oracle_id: forest, quantity: 59, slot_id: compSlot }, { action: "add", oracle_id: "id-kaheera", quantity: 1, slot_id: compSlot }], { kind: "edit" });
+  const exportedSlot = exportDeck(db, OWNER, slotDeck).text;
+  assert.doesNotMatch(exportedSlot, /^Companion$/m);
+  assert.match(exportedSlot, /1 Kaheera, the Orphanguard \[Companion\]/);
+  const freshDeck = createDeck(db, OWNER, "Fresh", { format: "modern" });
+  const reimported = applyImport(db, OWNER, freshDeck, exportedSlot);
+  assert.deepEqual([getDeck(db, OWNER, freshDeck).computed.card_count, reimported.diff.ignored], [60, []]);
   const captured = applicationPorts(db).captureOwnedDeck(OWNER, deck, getDeck(db, OWNER, deck).deck.revision);
   assert.ok(!("state" in captured));
   assert.deepEqual([captured.cards.length, captured.sideboard, captured.side_looks?.[bolt]?.length], [2, [{ oracle_id: bolt, quantity: 3 }], 2]);

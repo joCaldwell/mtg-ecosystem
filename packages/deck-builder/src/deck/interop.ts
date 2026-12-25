@@ -287,10 +287,12 @@ export function parseDeckList(text: string, format: Format): ParseResult {
   const entries: ParsedLine[] = [];
   const unparsed: Array<{ line_no: number; raw: string }> = [];
   const ignored: ParseResult["ignored"] = [];
+  let companionIgnored = 0, companionName = "";
   // The category of the header the current line sits under. It holds until
   // the next header, not the next blank line — except a Moxfield board, which
   // a blank line ends.
   let section: string | null = null;
+  let companionSection = false;
   // The header's own words, for reporting ignored lines ("STICKERS").
   let sectionLabel = "";
   let skipping = false;
@@ -310,7 +312,7 @@ export function parseDeckList(text: string, format: Format): ParseResult {
     let line = raw.trim();
     if (!line) {
       if (blocks[block]?.entries.length || blockLabelled) { block++; blockLabelled = false; }
-      if (board) { section = null; board = false; sectionLabel = ""; }
+      if (board) { section = null; companionSection = false; board = false; sectionLabel = ""; }
       return;
     }
     if (line.startsWith("//") || line.startsWith("#")) return;
@@ -327,6 +329,7 @@ export function parseDeckList(text: string, format: Format): ParseResult {
     if (header && (SECTIONS.has(key!) || key === ABOUT)) {
       skipping = key === ABOUT;
       section = skipping ? null : SECTIONS.get(key!) ?? null;
+      companionSection = section === COMPANION_CATEGORY;
       sectionLabel = header[1];
       board = BOARD_HEADER.test(line);
       if (!board) wordHeaders = true;
@@ -340,6 +343,7 @@ export function parseDeckList(text: string, format: Format): ParseResult {
     const counted = line.match(COUNT_HEADER);
     if (counted) {
       section = SECTIONS.get(counted[1].toLowerCase()) ?? null;
+      companionSection = false;
       sectionLabel = counted[1];
       wordHeaders = true;
       if (section === COMMANDER_CATEGORY) explicitCommandZone = true;
@@ -437,6 +441,12 @@ export function parseDeckList(text: string, format: Format): ParseResult {
       ignored.push({ line_no: lineNo, name, section: sectionLabel });
       return;
     }
+    if (!format.commanders && companionSection) {
+      ignored.push({ line_no: lineNo, name, section: sectionLabel });
+      if (!companionIgnored) companionName = name;
+      companionIgnored++;
+      return;
+    }
     const entry: ParsedLine = { line_no: lineNo, raw, quantity, name, categories };
     if (printing || finish !== "nonfoil") entry.printing = { set: printing?.[1].toUpperCase() ?? "", number: printing?.[2] ?? "", finish };
     entries.push(entry);
@@ -473,8 +483,11 @@ export function parseDeckList(text: string, format: Format): ParseResult {
       "Moxfield keeps a companion under SIDEBOARD:, so sideboard cards go to the maybe list. " +
         "If one of them is the companion, set it as the companion by hand after importing.",
     );
-  if (ignored.length)
-    notes.push(`${ignored.length} line${ignored.length === 1 ? " is" : "s are"} on a board that is not part of a ${format.name} deck (attractions, stickers or contraptions) and ${ignored.length === 1 ? "is" : "are"} left out.`);
+  const boardIgnored = ignored.length - companionIgnored;
+  if (boardIgnored)
+    notes.push(`${boardIgnored} line${boardIgnored === 1 ? " is" : "s are"} on a board that is not part of a ${format.name} deck (attractions, stickers or contraptions) and ${boardIgnored === 1 ? "is" : "are"} left out.`);
+  if (companionIgnored)
+    notes.push(`Companions aren't supported in ${format.name}, so ${companionIgnored === 1 ? `${companionName} is` : `${companionIgnored} companion lines are`} left out.`);
   return { entries, unparsed, ignored, notes };
 }
 
