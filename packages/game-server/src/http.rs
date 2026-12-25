@@ -10,6 +10,7 @@ use crate::{
         self, CommandDecoder, CommandExecutionStatus, PaymentAdviceRequest, PaymentAdviceResponse,
         RejectionReason, SubmissionResult,
     },
+    seat_desk::{SeatDesk, SeatRequest},
 };
 use axum::{
     Router,
@@ -30,7 +31,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(25);
 /// A poll woken while automated seats act waits this long for them to finish.
 const POLL_LINGER: Duration = Duration::from_millis(50);
 pub struct HostedMatch {
-    pub credentials: CredentialHashes,
+    match_id: String,
+    pub desk: Arc<SeatDesk>,
     pub catalog: mtg_contracts::Catalog,
     pub broker: Broker,
     printed: PrintedCards,
@@ -45,13 +47,26 @@ impl HostedMatch {
         catalog: mtg_contracts::Catalog,
         broker: Broker,
     ) -> Result<Self, String> {
-        if !valid_match_id(&credentials.match_id) {
+        Self::with_desk(Arc::new(SeatDesk::fixed(credentials)), catalog, broker)
+    }
+    /// A match whose seats `desk` may hand over.
+    pub fn with_desk(
+        desk: Arc<SeatDesk>,
+        catalog: mtg_contracts::Catalog,
+        broker: Broker,
+    ) -> Result<Self, String> {
+        let (match_id, seating) = {
+            let access = desk.current();
+            let credentials = &access.credentials;
+            (credentials.match_id.clone(), credentials.seats.seating())
+        };
+        if !valid_match_id(&match_id) {
             return Err("match identity mismatch".into());
         }
-        let seating = credentials.seats.seating();
         Ok(Self {
+            match_id,
             printed: PrintedCards::new(&catalog)?,
-            credentials,
+            desk,
             catalog,
             broker,
             polls: seating.all().map(|_| watch::Sender::new(0)).collect(),
@@ -78,10 +93,7 @@ impl Host {
         }
         let mut map = BTreeMap::new();
         for item in matches {
-            if map
-                .insert(item.credentials.match_id.clone(), Arc::new(item))
-                .is_some()
-            {
+            if map.insert(item.match_id.clone(), Arc::new(item)).is_some() {
                 return Err("duplicate match identity".into());
             }
         }
@@ -102,6 +114,7 @@ impl Host {
             .route(protocol::AUTOPILOT_ROUTE, post(autopilot))
             .route(protocol::RESUME_ROUTE, get(resume))
             .route(protocol::BOARD_ROUTE, get(board))
+            .route(protocol::SEAT_ROUTE, post(seat))
             .fallback(public_asset)
             .layer(middleware::from_fn_with_state(
                 self.0.requests.clone(),
@@ -148,8 +161,17 @@ impl Host {
         id: &str,
         headers: &HeaderMap,
     ) -> Result<(Arc<HostedMatch>, u8), StatusCode> {
+        let (item, seat, _) = self.commander(id, headers)?;
+        Ok((item, seat))
+    }
+    /// The seat a command is sent for, and which of its bearers sent it.
+    fn commander(
+        &self,
+        id: &str,
+        headers: &HeaderMap,
+    ) -> Result<(Arc<HostedMatch>, u8, u32), StatusCode> {
         match self.authorize(id, headers)? {
-            (item, Principal::Seat(seat)) => Ok((item, seat)),
+            (item, Principal::Seat(seat, grant)) => Ok((item, seat, grant)),
             (_, Principal::Operator) => Err(StatusCode::UNAUTHORIZED),
         }
     }
@@ -171,21 +193,23 @@ impl Host {
         if values.next().is_some() {
             return Err(StatusCode::UNAUTHORIZED);
         }
-        let principal = match item.credentials.authenticate_seat(value) {
-            Some(seat) => Principal::Seat(seat),
+        let access = item.desk.current();
+        let principal = match access.seat(value) {
+            Some((seat, grant)) => Principal::Seat(seat, grant),
             // Supervision reads seat 0, so a revoked seat 0 revokes it too.
-            None if item.credentials.seats[0].is_some()
-                && item.credentials.authenticate_operator(value) =>
+            None if access.credentials.seats[0].is_some()
+                && access.credentials.authenticate_operator(value) =>
             {
                 Principal::Operator
             }
             None => return Err(StatusCode::UNAUTHORIZED),
         };
+        drop(access);
         Ok((item, principal))
     }
 }
 enum Principal {
-    Seat(u8),
+    Seat(u8, u32),
     /// The host-only operator capability; the relay forwards only the human
     /// seat's bearer, so browsers never hold or present it.
     Operator,
@@ -258,7 +282,7 @@ async fn read_body(body: Body, limit: usize) -> Result<axum::body::Bytes, Status
         .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)
 }
 async fn submit(State(host): State<Host>, Path(id): Path<String>, request: Request) -> Response {
-    let (item, seat) = match host.authenticate(&id, request.headers()) {
+    let (item, seat, grant) = match host.commander(&id, request.headers()) {
         Ok(value) => value,
         Err(status) => return failure(status),
     };
@@ -286,6 +310,7 @@ async fn submit(State(host): State<Host>, Path(id): Path<String>, request: Reque
         .broker
         .call(WorkerCommand::Submit {
             seat,
+            grant,
             request: command,
         })
         .await
@@ -297,7 +322,7 @@ async fn submit(State(host): State<Host>, Path(id): Path<String>, request: Reque
     }
 }
 async fn autopilot(State(host): State<Host>, Path(id): Path<String>, request: Request) -> Response {
-    let (item, seat) = match host.authenticate(&id, request.headers()) {
+    let (item, seat, grant) = match host.commander(&id, request.headers()) {
         Ok(value) => value,
         Err(status) => return failure(status),
     };
@@ -324,7 +349,11 @@ async fn autopilot(State(host): State<Host>, Path(id): Path<String>, request: Re
     };
     match item
         .broker
-        .call(WorkerCommand::Autopilot { seat, request })
+        .call(WorkerCommand::Autopilot {
+            seat,
+            grant,
+            request,
+        })
         .await
     {
         Ok(WorkerReply::Autopilot { result, .. }) => match serde_json::to_string(&result) {
@@ -446,7 +475,7 @@ async fn execution(
 async fn board(State(host): State<Host>, Path(id): Path<String>, headers: HeaderMap) -> Response {
     let item = match host.authorize(&id, &headers) {
         Ok((item, Principal::Operator)) => item,
-        Ok((_, Principal::Seat(_))) => return failure(StatusCode::UNAUTHORIZED),
+        Ok((_, Principal::Seat(..))) => return failure(StatusCode::UNAUTHORIZED),
         Err(status) => return failure(status),
     };
     match item.broker.call(WorkerCommand::Board).await {
@@ -454,6 +483,30 @@ async fn board(State(host): State<Host>, Path(id): Path<String>, headers: Header
         Ok(WorkerReply::Error { code }) => worker_failure(code),
         Err(error) => broker_failure(error),
         _ => failure(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+/// Says who plays a person's seat from now on. The answer names no choice.
+async fn seat(State(host): State<Host>, Path(id): Path<String>, request: Request) -> Response {
+    let item = match host.authorize(&id, request.headers()) {
+        Ok((item, Principal::Operator)) => item,
+        Ok((_, Principal::Seat(..))) => return failure(StatusCode::UNAUTHORIZED),
+        Err(status) => return failure(status),
+    };
+    let body = match read_body(request.into_body(), 512).await {
+        Ok(value) => value,
+        Err(status) => return failure(status),
+    };
+    let Some(change) = (std::str::from_utf8(&body).ok())
+        .and_then(|text| mtg_contracts::strict_read::<SeatRequest>(text).ok())
+    else {
+        return failure(StatusCode::BAD_REQUEST);
+    };
+    // On its own task: a caller who gives up must not leave a change half told.
+    let changed = tokio::spawn(async move { item.desk.change(&item.broker, change).await });
+    match changed.await {
+        Ok(Ok(answer)) => json(&answer),
+        Ok(Err(code)) => worker_failure(code),
+        Err(_) => failure(StatusCode::SERVICE_UNAVAILABLE),
     }
 }
 async fn cancel(
@@ -533,7 +586,7 @@ async fn resume(
         Err(status) => return failure(status),
     };
     let seat = match principal {
-        Principal::Seat(seat) => seat,
+        Principal::Seat(seat, _) => seat,
         // Supervision reads the lifecycle's human seat once, on its own permit.
         Principal::Operator if query.after.is_none() && query.wait_ms.is_none() => {
             return match read_body(request.into_body(), 0).await {

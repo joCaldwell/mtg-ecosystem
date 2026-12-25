@@ -15,6 +15,7 @@ use mtg_server::protocol::{CommandBody, CommandEnvelope, Counter};
 fn submission(id: u64) -> WorkerCommand {
     WorkerCommand::Submit {
         seat: 0,
+        grant: 0,
         request: CommandEnvelope {
             protocol_version: mtg_server::protocol::PROTOCOL_VERSION,
             command_id: format!("{id:032x}"),

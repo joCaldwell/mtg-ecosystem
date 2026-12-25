@@ -26,6 +26,13 @@ pub(super) fn write_canonical_host_state(
     let start = out.len();
     out.extend_from_slice(br#"{"decisions":"#);
     serde_json::to_writer(&mut *out, &host.decisions).map_err(|e| e.to_string())?;
+    if host.go_on != 0 {
+        write!(out, r#","go_on":{}"#, host.go_on).map_err(|e| e.to_string())?;
+    }
+    if !host.handed.is_empty() {
+        out.extend_from_slice(br#","handed":"#);
+        mtg_contracts::canonical_into(&host.handed, out)?;
+    }
     if let Some(stop) = &host.limit_stop {
         out.extend_from_slice(br#","limit_stop":"#);
         mtg_contracts::canonical_into(stop, out)?;

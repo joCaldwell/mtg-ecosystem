@@ -676,6 +676,9 @@ impl ReplayCursor {
                 ));
             }
             Action::Clock { control } => apply_control(&mut host, &self.game, *control)?,
+            Action::Seat { seat, to, go_on } => {
+                super::seats::hand_over(&mut host, *seat, *to, *go_on)?
+            }
             Action::RuleFault { budget } => {
                 rule_fault::replay(&self.game, &mut host, *budget, self.forced_fault.as_deref())?
             }

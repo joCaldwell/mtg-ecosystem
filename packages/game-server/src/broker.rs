@@ -370,7 +370,7 @@ impl Broker {
             if queue.dead || queue.stopping {
                 return Err(BrokerError::Unavailable);
             }
-            let index = queue.requests.iter().position(|item| matches!(&item.command, WorkerCommand::Submit {seat: owner, request} if *owner==seat && request.command_id==id));
+            let index = queue.requests.iter().position(|item| matches!(&item.command, WorkerCommand::Submit {seat: owner, request, ..} if *owner==seat && request.command_id==id));
             let Some(index) = index else {
                 return Ok(None);
             };
@@ -378,10 +378,19 @@ impl Broker {
                 .requests
                 .remove(index)
                 .expect("position exists under same lock");
-            let WorkerCommand::Submit { seat, request } = item.command else {
+            let WorkerCommand::Submit {
+                seat,
+                grant,
+                request,
+            } = item.command
+            else {
                 unreachable!()
             };
-            item.command = WorkerCommand::CancelQueued { seat, request };
+            item.command = WorkerCommand::CancelQueued {
+                seat,
+                grant,
+                request,
+            };
             let (sender, receiver) = oneshot::channel();
             item.replies.push(sender);
             // The tombstone precedes every later queued command. The original

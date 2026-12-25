@@ -280,6 +280,23 @@ fn write_unsynced(path: &Path, bytes: &[u8], owner: u32) -> Result<(), String> {
     }
     Ok(())
 }
+fn bootstrap(
+    metadata: &RegistryMetadata,
+    origin: &str,
+    seat: u8,
+    capability: String,
+) -> crate::protocol::SeatBootstrap {
+    crate::protocol::SeatBootstrap {
+        bootstrap_version: 1,
+        protocol_version: crate::protocol::PROTOCOL_VERSION,
+        server_origin: origin.into(),
+        match_id: metadata.match_id.clone(),
+        viewer: mtg_core::PlayerId(seat),
+        capability,
+        engine_build_id: metadata.engine_build_id.clone(),
+        server_build_id: metadata.server_build_id.clone(),
+    }
+}
 fn validate_credentials(credentials: &CredentialHashes, id: &str) -> Result<(), String> {
     if credentials.match_id != id || !valid_id(id) {
         return Err("credential match identity mismatch".into());
@@ -636,17 +653,7 @@ impl MatchRegistry {
             return Err("issued seat is no longer authorized".into());
         }
         let metadata = &entry.registered.metadata;
-        let bootstrap = crate::protocol::SeatBootstrap {
-            bootstrap_version: 1,
-            protocol_version: crate::protocol::PROTOCOL_VERSION,
-            server_origin: origin.into(),
-            match_id: id.into(),
-            viewer: mtg_core::PlayerId(seat),
-            capability,
-            engine_build_id: metadata.engine_build_id.clone(),
-            server_build_id: metadata.server_build_id.clone(),
-        };
-        let body = canonical(&bootstrap)?;
+        let body = canonical(&bootstrap(metadata, origin, seat, capability))?;
         if body.len() > crate::protocol::MAX_BOOTSTRAP_BYTES {
             return Err("bootstrap exceeds bound".into());
         }
@@ -655,6 +662,51 @@ impl MatchRegistry {
             return Err("bootstrap must be outside registry".into());
         }
         write_new(&output, body.as_bytes(), self.owner_uid)
+    }
+    /// What `people`'s seats are handed over with: their bootstraps as first
+    /// issued, for files in `directory`, and the secret later bearers come from.
+    pub fn seat_keys(
+        &self,
+        id: &str,
+        people: &[u8],
+        origin: &str,
+        issued: &Path,
+        directory: PathBuf,
+    ) -> Result<crate::seat_desk::SeatKeys, String> {
+        self.verify_current()?;
+        let entry = self.entries.get(id).ok_or("unknown registry match")?;
+        let input = read_private(&absolute(issued)?, self.owner_uid)?;
+        let input: ExportInput =
+            mtg_contracts::strict_read(&input).map_err(|_| "invalid issued capability file")?;
+        let ExportInput::Create {
+            registry_version: VERSION,
+            match_id,
+            initial,
+        } = input
+        else {
+            return Err("issued file identity mismatch".into());
+        };
+        if match_id != id || !valid_bootstrap_origin(origin) {
+            return Err("invalid bootstrap destination or match".into());
+        }
+        if !entry.credentials.authenticate_operator(&initial.operator) {
+            return Err("issued file authorization mismatch".into());
+        }
+        let metadata = &entry.registered.metadata;
+        let bootstrap = |&seat: &u8| {
+            let capability = (initial.seats.get(usize::from(seat)))
+                .ok_or("invalid issued capability file")?
+                .clone();
+            if entry.credentials.authenticate_seat(&capability) != Some(seat) {
+                return Err("issued seat is no longer authorized".to_string());
+            }
+            Ok(bootstrap(metadata, origin, seat, capability))
+        };
+        Ok(crate::seat_desk::SeatKeys {
+            people: people.iter().map(bootstrap).collect::<Result<_, _>>()?,
+            operator: initial.operator,
+            directory,
+        })
     }
     /// Offline only. Initializer must create and CLOSE its Worker at the supplied
     /// path before returning; SQLite handles must not remain open across rename.
