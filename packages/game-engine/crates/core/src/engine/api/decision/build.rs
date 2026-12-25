@@ -621,8 +621,9 @@ fn beginning_candidates(
         actions.push(Action::Pass);
     }
     let summary = txn.static_summary();
-    let has_external_play_permissions =
-        summary.unresolved || summary.play_permissions || !txn.state.rules.effects.is_empty();
+    let lasting_permits = (txn.state.rules.effects.iter())
+        .any(|effect| matches!(effect.kind, ResolvedEffectKind::Permit { .. }));
+    let others_graveyards = priority && casting::others_graveyards_open(txn);
     let has_granted_abilities =
         summary.unresolved || summary.grant_ability || !txn.state.rules.effects.is_empty();
     let has_type_changes =
@@ -650,7 +651,7 @@ fn beginning_candidates(
                 | Zone::Library { owner } => owner == player,
                 Zone::Exile => true,
                 Zone::Stack => false,
-            };
+            } || (others_graveyards && matches!(obj.zone, Zone::Graveyard { .. }));
             if !relevant {
                 continue;
             }
@@ -664,12 +665,14 @@ fn beginning_candidates(
         // CR 712.8b-c, 712.9: evaluate each candidate using its chosen
         // face, including when the front and back have different types.
         let graveyard = obj.zone == (Zone::Graveyard { owner: player });
-        // CR 723.3c, 611.2a, 716.3d: only a prepare copy, a resolved
-        // permission or an Adventure's exile lets a player use an exiled
-        // card another player owns.
+        let others_graveyard = !graveyard && matches!(obj.zone, Zone::Graveyard { .. });
+        // CR 723.3c, 611.2-3, 716.3d: only a prepare copy, a permission or
+        // an Adventure's exile lets a player use an exiled card another
+        // player owns.
         let exile = obj.zone == Zone::Exile
             && (txn.card_owner(id.card) == Some(player)
-                || !txn.state.rules.effects.is_empty()
+                || lasting_permits
+                || casting::statics_open(txn, obj.zone)
                 || obj.exile_permission.is_some_and(|p| p.player == player)
                 || (has_tokens
                     && txn
@@ -682,13 +685,12 @@ fn beginning_candidates(
         let library_top = obj.zone == (Zone::Library { owner: player })
             && txn.top_library_card(player) == Some(id.card);
         let mut cached_root = None;
-        if priority && (hand || command || graveyard || exile || library_top) {
+        if priority && (hand || command || graveyard || others_graveyard || exile || library_top) {
             let root = txn.card_definition(id.card)?;
             cached_root = Some(root);
-            let resolved_grants = exile && !txn.state.rules.effects.is_empty();
-            let check_grants = (graveyard || library_top || resolved_grants)
-                && (resolved_grants
-                    || has_external_play_permissions
+            let check_grants = !(hand || command)
+                && (lasting_permits
+                    || casting::statics_open(txn, obj.zone)
                     || root.static_abilities.iter().any(|a| {
                         a.functioning_zone == FunctioningZone::Graveyard
                             && matches!(

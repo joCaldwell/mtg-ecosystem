@@ -47,11 +47,43 @@ pub(super) fn lower(
     let permit = permit(Place::Lasting(cx), permission)?;
     if let ast::EffectGrantPlayPermissionDuration::AsLongAs(bound) = &**duration
         && let ast::Condition::Remains(remains) = &*bound.condition
+        && remains.zone.zone == ast::Zone::Exile
         && card_result::movement_mention(&remains.what, &kir::ZoneExpr::Exile).is_none()
     {
         return Err(operand("play_permission_duration", "remains_subject"));
     }
     Ok(cx.act(Verb::Permit { permit, until }))
+}
+
+/// CR 406.3: "you may look at those cards for as long as they remain exiled".
+/// Whoever may look at a card exiled face down goes on seeing it, so a
+/// shorter duration says the same.
+pub(super) fn look(
+    cx: &mut StepCx<'_>,
+    grant: &ast::EffectGrantLookPermission,
+) -> Result<Instruction, Failure> {
+    let ast::EffectGrantLookPermission {
+        optional: None,
+        decided_by: None,
+        starting_with: None,
+        for_each: None,
+        for_each_beyond: None,
+        for_each_vote: None,
+        duration: _,
+        permission,
+        duration_scope: _,
+    } = grant
+    else {
+        return Err(operand("look_permission", "qualified"));
+    };
+    let [cards] = permission.what.as_slice() else {
+        return Err(operand("look_permission", "cards"));
+    };
+    let who = pilot_player(cx, &permission.who)?;
+    match named::live(cx, cards)? {
+        Some(what) if what.exiled_by_step() => Ok(cx.act(Verb::LetLook { what, who })),
+        _ => Err(operand("look_permission", variant(cards))),
+    }
 }
 
 /// CR 406.3, 400.7: the exact cards earlier words name. Each was exiled face
@@ -60,10 +92,18 @@ pub(super) fn lower(
 pub(in crate::rules) fn lasting_cards(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
+    from: Option<&kir::ZoneExpr>,
 ) -> Result<SetExpr, Failure> {
-    let own_target = |cx: &StepCx<'_>, slot: u32| {
-        (cx.program.targets.get(slot as usize)).is_some_and(TargetSpec::is_own_graveyard)
+    let in_graveyard = |cx: &StepCx<'_>, slot: u32| {
+        (cx.program.targets.get(slot as usize)).is_some_and(|target| target.graveyard().is_some())
     };
+    // CR 113.6m: "you may cast it from your graveyard", the source.
+    if crate::references::names_source(what)
+        && cx.context != Context::Spell
+        && matches!(from, Some(kir::ZoneExpr::Graveyard { of }) if of.is_you())
+    {
+        return Ok(SetExpr::source());
+    }
     match named::live(cx, what)? {
         Some(SetExpr::One {
             object: Ref::BoundVar { id },
@@ -78,19 +118,58 @@ pub(in crate::rules) fn lasting_cards(
             set @ SetExpr::One {
                 object: Ref::Target { slot, .. },
             },
-        ) if own_target(cx, slot) => Ok(set),
-        Some(set) if set.exiled_by_step() || matches!(set, SetExpr::Pool { .. }) => Ok(set),
+        ) if in_graveyard(cx, slot) && from.is_none() => Ok(set),
+        // "For each card exiled this way, you may play that card": the loop
+        // names them all at once (`for_each::members`).
+        Some(
+            set @ SetExpr::One {
+                object: Ref::BoundVar { .. },
+            },
+        ) if from.is_none() && crate::operands::chosen_from().is_none() => Ok(set),
+        Some(set) if moved_where(&set, from) || matches!(set, SetExpr::Pool { .. }) => Ok(set),
+        Some(
+            set @ SetExpr::Past {
+                of: kir::Past::Linked { .. },
+                ..
+            },
+        ) => Ok(set),
         Some(_) => Err(operand("play_permission_subject", "not_exiled_in_view")),
         None => Err(operand("play_permission_subject", variant(what))),
     }
 }
 
-/// CR 601.2c: "target [card] in your graveyard".
+/// CR 400.7j: whether an earlier step put the cards into exile or a
+/// graveyard, where the sentence says they are played `from`.
+pub(super) fn moved_where(cards: &SetExpr, from: Option<&kir::ZoneExpr>) -> bool {
+    use kir::ZoneExpr as Z;
+    let SetExpr::Past {
+        of: kir::Past::Step { .. },
+        reached,
+        ..
+    } = cards
+    else {
+        return false;
+    };
+    match (reached, from) {
+        // CR 400.7j: wherever public a mill or a discard took them.
+        (None, None) => true,
+        (Some(at), from) => match (at, from) {
+            (Z::Exile, None | Some(Z::Exile)) => true,
+            (Z::Graveyards | Z::Graveyard { .. }, from) => {
+                matches!(from, None | Some(Z::Graveyard { .. } | Z::Graveyards))
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// CR 601.2c: "target [card] in a graveyard".
 pub(in crate::rules) fn permitted_target(
     cx: &mut StepCx<'_>,
     printed: &ast::ObjectRef,
 ) -> Result<SetExpr, Failure> {
-    graveyard_target(cx, printed, true).map(SetExpr::target)
+    graveyard_target(cx, printed, false).map(SetExpr::target)
 }
 
 /// CR 514.2, 611.2a-b: the permission's end.
@@ -126,6 +205,8 @@ fn until(
                 .map(|cond| kir::Until::AsLongAs { cond })
                 .ok_or_else(|| operand("play_permission_duration", variant(other))),
         },
+        D::RestOfGame(_) => Ok(kir::Until::Indefinite),
+        D::YourNextTurn(_) => Ok(kir::Until::ControllerNextTurn),
         other => Err(operand("play_permission_duration", variant(other))),
     }
 }

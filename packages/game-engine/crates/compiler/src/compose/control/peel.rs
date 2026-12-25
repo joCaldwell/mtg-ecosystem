@@ -1017,6 +1017,7 @@ fn peel_step<'e>(
             // CR 608.2c: "you may play [it] ... if [condition]" is checked
             // as the instruction is performed, as a printed "if" sentence is.
             if let (ast::Effect::PlayCard(play), ast::Effect::PlayCard(printed)) = (&mut core, step)
+                && !crate::rules::permits::asks_spell(&printed.instruction)
                 && let Some(condition) = printed.instruction.condition.as_deref()
             {
                 play.instruction.condition = None;

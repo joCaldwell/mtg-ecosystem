@@ -270,7 +270,7 @@ pub(super) fn static_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure>
     lower_static_filter(filter).map_err(|e| gap(&format!("scope:{}", e.reason)))
 }
 
-pub(super) fn player(who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+pub(in crate::rules) fn player(who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
     match who {
         ast::PlayerRef::You(_) => Ok(PlayerExpr::static_controller()),
         ast::PlayerRef::EachOpponent(_) => {

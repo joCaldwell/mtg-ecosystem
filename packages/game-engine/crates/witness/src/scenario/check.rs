@@ -599,6 +599,17 @@ fn check_offers(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
                 assert_eq!(is_short, price.ends_with('!'), "{raw}: {want}");
             }
         }
+        // Whether that seat is told which card it is.
+        "sees" => {
+            let (seat, card) = arg.split_once(':').expect("seat:card");
+            let viewer = PlayerId(parse_u8(seat));
+            let handle = g.handle_for(viewer, resolve_obj(g, card));
+            let seen = g.observe_seat(viewer.0).view.objects;
+            let told = handle.is_ok_and(|handle| {
+                (seen.iter()).any(|row| row.handle == handle && !row.oracle_id.is_empty())
+            });
+            assert_eq!(told, parse_bool(rhs), "{raw}");
+        }
         // Each rule that switches off its abilities, as another seat sees it.
         "bans" => {
             let id = resolve_obj(g, arg);

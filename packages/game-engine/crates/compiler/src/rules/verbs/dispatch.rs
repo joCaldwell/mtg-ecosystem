@@ -48,6 +48,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::ExileUntil(_)
         | E::Discover(_)
         | E::CreateReplacement(_)
+        | E::GrantLookPermission(_)
         | E::GrantPlayPermission(_)
         | E::PlayCard(_)
         | E::ShuffleIntoLibrary(_)
@@ -157,7 +158,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::OptionalGroup(_)
         | E::RepeatProcess(_)
         | E::VillainousChoice(_)
-        | E::GrantLookPermission(_)
         | E::AssembleContraption(_)
         | E::ChaosEnsues(_)
         | E::Behold(_)
@@ -510,6 +510,7 @@ fn dispatch_zones_and_cards(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Inst
         E::ExileUntil(e) => exile::lower_until(cx, e),
         E::Discover(e) => exile::discover(cx, e),
         E::CreateReplacement(e) => replacement::lower(cx, e),
+        E::GrantLookPermission(e) => play_permission::look(cx, e),
         E::GrantPlayPermission(e) => play_permission::lower(cx, e),
         E::PlayCard(e) => play_card::lower(cx, e),
         E::ShuffleIntoLibrary(e) => {

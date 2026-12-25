@@ -655,7 +655,10 @@ impl<'a> Walker<'a> {
                     Some("duration")
                         if matches!(
                             self.paths.effect(&object.path),
-                            Some(ast::Effect::GrantPlayPermission(_))
+                            Some(
+                                ast::Effect::GrantPlayPermission(_)
+                                    | ast::Effect::GrantLookPermission(_)
+                            )
                         ) =>
                     {
                         2

@@ -5,7 +5,7 @@ use crate::compose::vars::VarIds;
 pub(crate) mod activations;
 mod chosen;
 mod declarations;
-mod permits;
+pub(crate) mod permits;
 mod procedures;
 mod statics;
 mod triggers;

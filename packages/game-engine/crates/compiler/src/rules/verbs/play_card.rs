@@ -52,6 +52,7 @@ pub(in crate::rules) fn offered_cards(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
     among: Option<&ast::ObjectRef>,
+    from: Option<&kir::ZoneExpr>,
 ) -> Result<(SetExpr, kir::Pred, bool), Failure> {
     let any = kir::Pred::default;
     Ok(match (what, among) {
@@ -75,8 +76,6 @@ pub(in crate::rules) fn offered_cards(
             let any_number = chosen_count(chosen)?;
             (named::linked(cx, cards)?, any(), any_number)
         }
-        // CR 608.2c: "it", the one card the step just before exiled.
-        (it @ ast::ObjectRef::It(_), None) => (exiled_cards(cx, it)?, any(), false),
         // CR 607.2a: "the exiled card" a linked ability reads.
         (exiled, None) if crate::compose::linked_exile::read(exiled) => {
             if !matches!(exiled, ast::ObjectRef::Related(related)
@@ -96,6 +95,15 @@ pub(in crate::rules) fn offered_cards(
                 any(),
                 mention.number == ast::ObjectRefCopyResultNumber::Plural,
             )
+        }
+        // CR 608.2c: "it", "that card": what an earlier step or the event
+        // left where its player can see it.
+        (mention, None) if let Some(plural) = named::plural(mention) => {
+            let cards = match from {
+                None => among_cards(cx, mention)?,
+                Some(zone) => played_from(cx, mention, zone)?,
+            };
+            (cards, any(), plural)
         }
         (other, _) => return Err(operand("play_card_subject", variant(other))),
     })
@@ -133,6 +141,22 @@ fn among_cards(cx: &mut StepCx<'_>, among: &ast::ObjectRef) -> Result<SetExpr, F
     }
 }
 
+/// CR 400.7: "cast it from your graveyard": the card, if it is there.
+fn played_from(
+    cx: &mut StepCx<'_>,
+    card: &ast::ObjectRef,
+    zone: &kir::ZoneExpr,
+) -> Result<SetExpr, Failure> {
+    match named::live(cx, card)? {
+        Some(set) if play_permission::moved_where(&set, Some(zone)) => Ok(set),
+        Some(SetExpr::One { object }) => Ok(SetExpr::Matching {
+            zone: zone.clone(),
+            filter: kir::Pred(vec![kir::Atom::Is { object }]),
+        }),
+        _ => Err(operand("play_card_from", variant(card))),
+    }
+}
+
 fn exiled_cards(cx: &mut StepCx<'_>, exiled: &ast::ObjectRef) -> Result<SetExpr, Failure> {
     match named::live(cx, exiled)? {
         Some(
@@ -141,10 +165,21 @@ fn exiled_cards(cx: &mut StepCx<'_>, exiled: &ast::ObjectRef) -> Result<SetExpr,
                 ..
             }
             | SetExpr::Past {
-                reached: Some(kir::ZoneExpr::Exile),
+                of: kir::Past::Shown { .. },
                 ..
             }),
         ) => Ok(set),
+        Some(set) if play_permission::moved_where(&set, None) => Ok(set),
+        // CR 601.2c: "choose target card in your graveyard".
+        Some(
+            set @ SetExpr::One {
+                object: Ref::Target { slot, .. },
+            },
+        ) if (cx.program.targets.get(slot as usize))
+            .is_some_and(|target| target.graveyard().is_some()) =>
+        {
+            Ok(set)
+        }
         Some(_) => Err(operand("play_card_subject", "result_zone")),
         None => Err(operand("play_card_subject", variant(exiled))),
     }

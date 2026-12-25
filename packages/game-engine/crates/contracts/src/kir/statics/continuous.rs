@@ -117,10 +117,11 @@ pub(super) fn validate_continuous(
     // sees the result of every layer-1 effect (CR 613.8a), so it
     // depends on no other effect. Only additive modifications may
     // also read counters on the recipient (CR 122.1, 613.4c).
-    if affects.member().is_some() && !changes.iter().any(|change| match change {
-        Change::PowerToughness { power, toughness } => {
-            [power, toughness].into_iter().any(|amount| {
-                amount.any_ask(|ask| {
+    if affects.member().is_some()
+        && !changes.iter().any(|change| match change {
+            Change::PowerToughness { power, toughness } => {
+                [power, toughness].into_iter().any(|amount| {
+                    amount.any_ask(|ask| {
                     matches!(ask, Ask::Thing { object: Ref::BoundVar { id }, .. }
                             if Some(*id) == affects.member())
                         || matches!(ask, Ask::Things { set: SetExpr::Matching { filter, .. }, .. }
@@ -128,14 +129,15 @@ pub(super) fn validate_continuous(
                             matches!(object, Ref::BoundVar { id } if Some(*id) == affects.member())
                         }))
                 })
-            })
-        }
-        Change::SetPowerToughness { power, toughness } => [power, toughness]
-            .into_iter()
-            .flatten()
-            .any(|n| member_mana_value(affects, n)),
-        _ => false,
-    }) {
+                })
+            }
+            Change::SetPowerToughness { power, toughness } => [power, toughness]
+                .into_iter()
+                .flatten()
+                .any(|n| member_mana_value(affects, n)),
+            _ => false,
+        })
+    {
         return invalid("member-unread");
     }
     if !admitted {

@@ -84,6 +84,7 @@ pub(super) fn may_move(node: &Node) -> bool {
             | V::DesignateObjects { .. }
             | V::TransferCounters { .. }
             | V::RemoveCounters { .. }
+            | V::LetLook { .. }
             | V::Permit { .. }
             | V::AddMana { .. }
             | V::AdditionalLandPlays { .. }

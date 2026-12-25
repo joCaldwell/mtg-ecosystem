@@ -32,8 +32,16 @@ pub enum PlayerAction {
     /// turn, any cast before the rule began included (CR 611.3).
     Cast {
         spells: Pred,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<PlayedFrom>,
         #[serde(default, skip_serializing_if = "crate::is_zero_u8")]
         after: u8,
+    },
+    /// CR 101.2, 305.1: the player can't play a land, by any permission. An
+    /// effect may still put one onto the battlefield (CR 305.4).
+    PlayLand {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<PlayedFrom>,
     },
     /// CR 602.5, 101.2: the player can't begin to activate an activated
     /// ability `abilities` covers (a mana ability is one, CR 605.1a).
@@ -50,6 +58,16 @@ pub enum PlayerAction {
         abilities: ActivationBan,
         sources: Option<Pred>,
     },
+}
+
+/// CR 101.2, 601.3: where a card would be played from: "from graveyards or
+/// libraries"; `elsewhere`: "from anywhere other than their hands".
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlayedFrom {
+    pub zones: Vec<HistoryZone>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub elsewhere: bool,
 }
 
 // CR 601.3, 601.3e, 708.4, 109.2: a player rule's filter is read by
@@ -72,7 +90,11 @@ impl PlayerAction {
             Self::Activate { sources, .. } => {
                 sources.as_ref().is_none_or(Pred::characteristics_only)
             }
-            Self::GainLife | Self::LoseLife | Self::LoseGame | Self::WinGame => true,
+            Self::PlayLand { .. }
+            | Self::GainLife
+            | Self::LoseLife
+            | Self::LoseGame
+            | Self::WinGame => true,
         }
     }
 
@@ -94,7 +116,7 @@ impl PlayerAction {
     pub(super) fn static_admitted(&self, d: &crate::Definition) -> bool {
         match self {
             // The history of casts keeps no names.
-            Self::Cast { spells, after } => {
+            Self::Cast { spells, after, .. } => {
                 answers_linked(spells, d)
                     && spells.told_card()
                     && (*after == 0 || !spells.reads_name())

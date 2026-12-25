@@ -12,7 +12,7 @@ pub(crate) fn each_other_player(player: &ast::PlayerRef) -> bool {
         && crate::operands::player_filter_fields(&filtered.filter) == ["other"]
 }
 
-pub(super) fn pilot_player(
+pub(in crate::rules) fn pilot_player(
     cx: &mut StepCx<'_>,
     who: &ast::PlayerRef,
 ) -> Result<PlayerExpr, Failure> {

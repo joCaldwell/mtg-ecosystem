@@ -370,6 +370,13 @@ impl Walk<'_, '_> {
     }
 
     /// What the entry `id` holds, wherever its reader stands.
+    /// CR 400.7j: whether the step `id` left its cards in whichever public
+    /// zone it took them to: a graveyard, or exile instead.
+    pub(super) fn left_public(&self, id: u32) -> bool {
+        let supply = self.producer(id).and_then(|step| step.supply.as_ref());
+        supply.is_some_and(|supply| supply.home == Home::Public)
+    }
+
     pub(super) fn producer(&self, id: u32) -> Option<&StepProducer> {
         match self.kept_step(id) {
             Some(step) => step.producer.as_ref(),

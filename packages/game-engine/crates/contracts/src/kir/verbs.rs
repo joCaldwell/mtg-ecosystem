@@ -304,6 +304,13 @@ pub enum Verb {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         linked: bool,
     },
+    /// CR 406.3: `who` may look at the exiled cards of `what` that are face
+    /// down for as long as each stays exiled, whatever becomes of the words
+    /// that allowed it.
+    LetLook {
+        what: SetExpr,
+        who: PlayerExpr,
+    },
     /// CR 611.2a-c, 400.7: leave to play cards for a time. Flashback fixes
     /// its recipients as the effect begins.
     Permit {
@@ -822,9 +829,10 @@ impl Verb {
             | Self::EndTurn {}
             | Self::SetDayNight { .. }
             | Self::Discard { .. } => F::Player,
-            Self::Permit { .. } | Self::Play { .. } | Self::AdditionalLandPlays { .. } => {
-                F::Play
-            }
+            Self::LetLook { .. }
+            | Self::Permit { .. }
+            | Self::Play { .. }
+            | Self::AdditionalLandPlays { .. } => F::Play,
             Self::CopyStackObject { .. }
             | Self::RetargetStackObject { .. }
             | Self::Counter { .. } => F::Stack,

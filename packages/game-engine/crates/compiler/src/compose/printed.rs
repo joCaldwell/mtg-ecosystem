@@ -318,6 +318,15 @@ fn printed(text: &str, statics: bool) -> Counts {
         .count();
     let refused = offered.min(phrases(&["if", "no", "one", "does"]));
     let chosen_opponents = phrases(&["for", "any", "number", "of", "opponents"]);
+    // CR 609.4b: "If you cast a spell this way, you may spend mana as though
+    // ..." names the permission's own spell, not a condition.
+    let spent_this_way = clauses
+        .windows(2)
+        .filter(|pair| {
+            pair[0].join(" ") == "if you cast a spell this way"
+                && pair[1].starts_with(&["you", "may", "spend", "mana"])
+        })
+        .count();
     Counts {
         // CR 609.4b: "mana of any type can be spent" permits the same as "you
         // may spend mana as though it were mana of any type".
@@ -333,7 +342,7 @@ fn printed(text: &str, statics: bool) -> Counts {
             + phrases(&["able", "to", "block"])
             + phrases(&["attacks", "or", "blocks", "each", "combat", "if", "able"])
             + phrases(&["attacks", "or", "blocks", "this", "turn", "if", "able"]))
-        .saturating_sub(would + refused)
+        .saturating_sub(would + refused + spent_this_way)
         .saturating_sub(phrases(&["or", "if"]))
             + while_would,
         would: would
@@ -461,6 +470,8 @@ struct Carriers {
 impl Carriers {
     fn new(ability: &ast::Ability, paths: &AbilityPaths<'_>) -> Self {
         let mut clauses = Vec::new();
+        // The later permissions of a group with one fronted condition.
+        let mut fronted: Vec<String> = Vec::new();
         ability.visit_printed(|path, fact| match fact {
             PrintedCarrier::Clause(clause) => clauses.push((path.to_owned(), clause)),
             PrintedCarrier::Number(0) if path.ends_with("/minimum") || path.ends_with("/min") => {
@@ -616,12 +627,45 @@ impl Carriers {
                 ast::AbilityNode::StaticEffect(x) => static_permission(x),
                 _ => None,
             };
+            // "During your turn, if [condition]" prints both.
+            if let Some(ast::CardPlayInstruction {
+                condition: Some(condition),
+                ..
+            }) = permission
+                && let ast::Condition::Conditions(all) = &**condition
+                && all.condition == ast::ConditionConditionsCondition::AllOf
+                && let [ast::Condition::YourTurn(_), _] = all.conditions.as_slice()
+            {
+                let turn = format!("{path}/permission/condition/conditions/0");
+                clauses.push((turn, PrintedClause::Condition));
+            }
+            // CR 406.3: "you may look at and play that card for as long as
+            // it remains exiled" prints one "may" and one duration.
+            if let ast::AbilityNode::Effect(ast::Effect::Simultaneous(group)) = node
+                && let [
+                    ast::Effect::GrantLookPermission(_),
+                    ast::Effect::GrantPlayPermission(_),
+                ] = group.steps.as_slice()
+            {
+                let look = format!("{path}/steps/0");
+                clauses.retain(|(at, _)| !contains_path(&look, at));
+            }
             // CR 601.3b: "the next [spell] you cast this turn can be cast as
             // though it had flash" prints no "may".
             if permission.is_some_and(|permission| permission.occurrence.is_some()) {
                 let printed = format!("{path}/permission");
                 clauses
                     .retain(|(at, clause)| !matches!(clause, PrintedClause::May) || *at != printed);
+            }
+            // CR 611.2b: "during any turn you attacked, you may play that
+            // card" prints its condition with no "if".
+            if let ast::AbilityNode::Effect(ast::Effect::GrantPlayPermission(granted)) = node
+                && let ast::EffectGrantPlayPermissionDuration::RestOfGame(_) = &*granted.duration
+            {
+                let during = format!("{path}/permission/condition");
+                clauses.retain(|(at, clause)| {
+                    !matches!(clause, PrintedClause::Condition) || *at != during
+                });
             }
             // CR 601.3b: "as though it had flash if you pay {2} more to cast
             // it" prints the price as an "if"; other costs print "by".
@@ -682,6 +726,15 @@ impl Carriers {
                 clauses.retain(|(at, clause)| {
                     !matches!(clause, PrintedClause::May) || !repeated.contains(at)
                 });
+                // "During each of your turns, you may play a land and cast a
+                // spell ...": so does the group's one fronted condition.
+                if first.condition.is_some()
+                    && rest
+                        .iter()
+                        .all(|x| x.is_some_and(|x| x.condition == first.condition))
+                {
+                    fronted.extend(repeated.iter().map(|x| format!("{x}/condition")));
+                }
             }
             // "During your turn, your opponents can't cast spells or
             // activate abilities of ...": the parser repeats one fronted
@@ -882,6 +935,10 @@ impl Carriers {
                 quoted.push(path.to_owned());
             }
         }
+        clauses.retain(|(at, clause)| {
+            !matches!(clause, PrintedClause::Condition)
+                || !fronted.iter().any(|x| contains_path(x, at))
+        });
         Self {
             clauses,
             quoted,

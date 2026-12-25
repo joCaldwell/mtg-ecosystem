@@ -2,8 +2,8 @@
 
 use mtg_contracts::Keyword;
 use mtg_contracts::kir::{
-    Change, ChangeOp, ColorsValue, Fixed, Lasting, Past, Permit, PickedValue, PlayerExpr, Ref,
-    Resolved, SetExpr, SubtypeFamily, SubtypesValue, Until, Verb,
+    Change, ChangeOp, ColorsValue, Fixed, Lasting, Past, Permit, PermitHolder, PickedValue,
+    PlayerExpr, Ref, Resolved, SetExpr, SubtypeFamily, SubtypesValue, Until, Verb,
 };
 
 use super::super::super::{Task, attach};
@@ -147,12 +147,22 @@ fn grant_play(
             Resolved::Absent(_) => vec![],
         },
     };
+    // CR 101.4, 611.2c: who may play them is settled now.
+    let mut players = match &permit.who {
+        PermitHolder::Owner => vec![],
+        PermitHolder::Is(who) => match txn.evaluated_players(&task, who)? {
+            Resolved::Present(players) => players,
+            Resolved::Absent(_) => vec![],
+        },
+    };
+    players.sort_unstable();
+    let nobody = players.is_empty() && permit.who != PermitHolder::Owner;
     // CR 111.7: a token that left the battlefield ceases to exist, so no
     // permission ever names one.
     objects.retain(|object| !txn.state.rules.tokens.contains_key(&object.card));
     objects.sort();
     objects.dedup();
-    if objects.is_empty() && !live {
+    if nobody || (objects.is_empty() && !live) {
         return txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }]);
     }
     let frame = txn.kernel_root()?.clone();
@@ -160,6 +170,7 @@ fn grant_play(
         (&frame, &task.path),
         ResolvedEffectKind::Permit {
             permit: permit.clone(),
+            players,
             objects,
         },
         until,

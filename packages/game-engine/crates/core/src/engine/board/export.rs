@@ -1036,7 +1036,7 @@ impl Export<'_> {
         };
         match (&*effect.kind.bound_objects(), &effect.kind) {
             // It names no card, only which ones may be played.
-            ([], Kind::Permit { .. }) => players(&[effect.origin.controller]),
+            ([], Kind::Permit { players: named, .. }) => players(named),
             (objects, Kind::Continuous { .. }) => {
                 objects.iter().filter_map(|id| self.row(*id)).collect()
             }

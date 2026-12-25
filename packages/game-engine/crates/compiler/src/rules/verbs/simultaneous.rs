@@ -137,7 +137,9 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
         || nodes.iter().all(|n| {
             matches!(
                 n,
-                kir::Node::Do(Verb::InstallRule { .. } | Verb::Permit { .. })
+                kir::Node::Do(
+                    Verb::InstallRule { .. } | Verb::Permit { .. } | Verb::LetLook { .. }
+                )
             )
         })
     {

@@ -6,7 +6,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::engine::casting::{ResolutionCast, ResolutionCastEnd, SpellAnnouncement};
-use mtg_contracts::kir::Permit;
+use mtg_contracts::kir::{Permit, PermitHolder};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -63,8 +63,8 @@ impl Task {
 
 impl RulesTxn {
     #[inline]
-    pub(super) fn begin_plays(&mut self, task: Task, what: &SetExpr) -> Result<(), String> {
-        begin_plays(self, task, what)
+    pub(super) fn begin_plays(&mut self, task: Task, permit: &Permit) -> Result<(), String> {
+        begin_plays(self, task, permit)
     }
 
     /// The step's permit with what it asks of the spell read as the step is
@@ -138,8 +138,8 @@ impl RulesTxn {
         remove_departed_resolution_casts(self, lost_stack)
     }
 
-    /// A suspended play step: its chooser controls the resolving owner, every
-    /// spell it cast is one of the owner's stacked children, and it waits for
+    /// A suspended play step: its chooser controls the resolving owner unless
+    /// the step names another player, every spell it cast is one of the owner's stacked children, and it waits for
     /// a cast exactly when a later frame holds that announcement.
     #[inline]
     pub(in crate::engine::kir::control) fn validate_plays(
@@ -152,14 +152,28 @@ impl RulesTxn {
     }
 }
 
-fn begin_plays(txn: &mut RulesTxn, mut task: Task, what: &SetExpr) -> Result<(), String> {
-    let mut remaining = match txn.evaluated_objects(&task, what)? {
+fn begin_plays(txn: &mut RulesTxn, mut task: Task, permit: &Permit) -> Result<(), String> {
+    let mut remaining = match txn.evaluated_objects(&task, &permit.cards)? {
         Resolved::Present(objects) => objects,
         Resolved::Absent(_) => vec![],
     };
     remaining.sort();
     remaining.dedup();
-    let chooser = txn.entry(txn.kernel_root()?.stack_id)?.controller;
+    let PermitHolder::Is(who) = &permit.who else {
+        return Err("a resolving permit names its player".into());
+    };
+    // CR 608.2g, 800.4a: a player who left, or was never named, plays nothing.
+    let chooser = match txn.evaluated_players(&task, who)? {
+        Resolved::Present(players) => players.first().copied(),
+        Resolved::Absent(_) => None,
+    };
+    let Some(chooser) = chooser.filter(|player| txn.is_live(*player)) else {
+        return txn.complete_evaluated(
+            &task,
+            Some(StepResult::default()),
+            [InstructionOutcome::Effect { actual: None }],
+        );
+    };
     task.stage = Stage::Step(StepProgress::Plays {
         play: PlayProgress {
             chooser,
@@ -194,7 +208,7 @@ fn private_pool_remains(txn: &RulesTxn, task: &Task, play: &PlayProgress) -> Res
         SetExpr::Matching {
             zone: ZoneExpr::Hand { of },
             ..
-        } => of.is_you(),
+        } => open_permit(txn, task)?.who == PermitHolder::Is(of.clone()),
         SetExpr::Past {
             of: Past::Shown { var },
             ..
@@ -478,7 +492,11 @@ fn validate_plays(
     let mut remaining = play.remaining.clone();
     remaining.sort();
     remaining.dedup();
-    if play.chooser != owner.controller
+    let named = match &open_permit(txn, task)?.who {
+        PermitHolder::Is(who) => !who.is_you() || play.chooser == owner.controller,
+        PermitHolder::Owner => false,
+    };
+    if !named
         || remaining != play.remaining
         || !play
             .cast

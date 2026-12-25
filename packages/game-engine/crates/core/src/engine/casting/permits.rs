@@ -8,7 +8,7 @@ use crate::engine::{
     CardFace, CardId, CastKeyword, CastZone, Definition, ExileDesignation, FaceLayout,
     FunctioningZone, Kept, LockedTerm, Object, ObjectId, PlayerId, ResolvedEffect,
     ResolvedEffectKind, RulesTxn, StackInstance, StaticEffect, Zone, attachments, cast_uses,
-    effects, proposals, tokens,
+    described::Binder, effects, proposals, tokens,
 };
 use mtg_contracts::kir::{
     Permit, PermitHolder, PlayAction, PlayPrice, PlayerExpr, SetExpr, StaticRule, Then, UsesPer,
@@ -23,8 +23,11 @@ pub(super) struct Leave<'a> {
     /// The cards it named once (CR 400.7); none if `permit.cards` is read
     /// live (CR 611.2c, 611.3a).
     pub(super) named: Option<&'a [ObjectId]>,
-    /// CR 109.5: "you".
+    /// CR 109.5: "you", and the object whose ability says it.
     pub(super) you: PlayerId,
+    source: Option<ObjectId>,
+    /// CR 611.2c: who a lasting effect's words named as it began.
+    players: Option<&'a [PlayerId]>,
     /// CR 702.143a: the permission applies only after this turn.
     after_turn: Option<u64>,
     /// CR 702.170d: only during its player's main phase while the stack is
@@ -53,6 +56,8 @@ impl<'a> Leave<'a> {
             permit,
             named: Some(named),
             you,
+            source: None,
+            players: None,
             after_turn: None,
             main_phase: false,
         }
@@ -76,10 +81,17 @@ impl<'a> Leave<'a> {
     }
 
     fn resolved(effect: &'a ResolvedEffect) -> Option<Self> {
-        let ResolvedEffectKind::Permit { permit, objects } = &effect.kind else {
+        let ResolvedEffectKind::Permit {
+            permit,
+            players,
+            objects,
+        } = &effect.kind
+        else {
             return None;
         };
         Some(Self {
+            source: Some(effect.origin.source),
+            players: Some(players),
             named: (!permit.stays_live()).then_some(objects.as_slice()),
             ..Self::named(
                 PlayPermissionId::Resolved(effect.id),
@@ -97,31 +109,66 @@ impl<'a> Leave<'a> {
         let own = permit.cards == SetExpr::source();
         Some(Self {
             named: own.then(|| std::slice::from_ref(source)),
+            source: Some(*source),
             ..Self::named(id.clone(), Cow::Borrowed(permit), &[], you)
         })
     }
 
     /// CR 108.3, 601.3: whether `player` is who may play `card`.
     fn lets(&self, txn: &RulesTxn, player: PlayerId, card: CardId) -> bool {
-        match self.permit.who {
-            PermitHolder::Owner => txn.card_owner(card) == Some(player),
-            PermitHolder::Is(_) => self.you == player,
+        match (&self.permit.who, self.players) {
+            (PermitHolder::Owner, _) => txn.card_owner(card) == Some(player),
+            (PermitHolder::Is(_), Some(players)) => players.contains(&player),
+            (PermitHolder::Is(who), None) => self.names(txn, who, player),
+        }
+    }
+
+    fn names(&self, txn: &RulesTxn, who: &PlayerExpr, player: PlayerId) -> bool {
+        match who.is_you() || who.names_one() {
+            true => self.you == player,
+            false => txn.static_player(who, self.you, player),
         }
     }
 
     /// CR 400.7: whether the card is one it names, where it names it.
-    fn reaches(&self, object: &Object) -> bool {
+    fn reaches(&self, txn: &RulesTxn, object: &Object) -> Result<bool, String> {
         if let Some(named) = self.named {
-            return named
+            return Ok(named
                 .iter()
-                .any(|id| id.card == object.id.card && id.incarnation == object.id.incarnation);
+                .any(|id| id.card == object.id.card && id.incarnation == object.id.incarnation));
         }
-        match self.permit.live_zone() {
-            Some(ZoneExpr::Graveyard { .. }) => {
-                object.zone == (Zone::Graveyard { owner: self.you })
+        let filter = match &self.permit.cards {
+            SetExpr::Matching { zone, filter } => {
+                let there = match (zone, object.zone) {
+                    (ZoneExpr::Graveyards, Zone::Graveyard { .. })
+                    | (ZoneExpr::Exile, Zone::Exile) => true,
+                    (ZoneExpr::Graveyard { of }, Zone::Graveyard { owner })
+                    | (ZoneExpr::Library { of }, Zone::Library { owner }) => {
+                        self.names(txn, of, owner)
+                    }
+                    _ => false,
+                };
+                there.then_some(filter)
             }
-            Some(ZoneExpr::Library { .. }) => object.zone == (Zone::Library { owner: self.you }),
-            _ => false,
+            // CR 607.2a: the cards this incarnation of its source exiled.
+            SetExpr::Past { filter, .. } => (object.zone == Zone::Exile
+                && (self.source).is_some_and(|source| txn.linked_to(source, object.id)))
+            .then_some(filter),
+            _ => None,
+        };
+        let Some(filter) = filter else {
+            return Ok(false);
+        };
+        Ok(filter.is_empty()
+            || txn.described_at(filter, self.holder(), object, effects::ReadAt::Now, None)?)
+    }
+
+    fn holder(&self) -> effects::Holder<'_> {
+        match &self.id {
+            PlayPermissionId::Static { source, kept, .. } => {
+                effects::Holder::permission(self.you, *source, Kept::all(kept))
+            }
+            _ => effects::Holder::resolved(self.you),
         }
     }
 
@@ -145,7 +192,7 @@ impl<'a> Leave<'a> {
         });
         let mine = txn.state.rules.turn_owner == player;
         if !self.lets(txn, player, object.id.card)
-            || !self.reaches(object)
+            || !self.reaches(txn, object)?
             || !copy_admitted
             // CR 406.3b: a face-down card only by a player who may look at it.
             || object
@@ -189,15 +236,9 @@ impl<'a> Leave<'a> {
         let base = txn.proposal_characteristics(&object, &definition.characteristics)?;
         let (spell, characteristics) =
             txn.spell_values(&object, player, definition, base.into_owned())?;
-        let holder = match &self.id {
-            PlayPermissionId::Static { source, kept, .. } => {
-                effects::Holder::permission(self.you, *source, Kept::all(kept))
-            }
-            _ => effects::Holder::resolved(self.you),
-        };
         txn.static_predicate(
             &self.permit.spell,
-            holder,
+            self.holder(),
             &effects::Facts::draft(
                 &spell,
                 &characteristics,
@@ -248,8 +289,6 @@ pub(super) fn routes(
     {
         return Ok(matches);
     }
-    let summary = txn.static_summary();
-    let statics = summary.unresolved || summary.play_permissions;
     let mut add = |leave: Leave| -> Result<(), String> {
         if (!leave.main_phase || txn.main_phase_action(player))
             && leave.admits(txn, player, object, face, land)?
@@ -272,8 +311,14 @@ pub(super) fn routes(
     {
         add(Leave::exiled(object, grant))?;
     }
-    for leave in txn.state.rules.effects.iter().filter_map(Leave::resolved) {
-        add(leave)?;
+    for effect in &txn.state.rules.effects {
+        if let Some(leave) = Leave::resolved(effect)
+            && (leave.permit.when.as_ref()).map_or(Ok(true), |when| {
+                txn.evaluate_condition(&Binder::lasting(effect), when)
+            })?
+        {
+            add(leave)?;
+        }
     }
     // CR 113.6m: a card's own permission functions where the card is. A card
     // exiled face down shows none (CR 406.3).
@@ -290,10 +335,8 @@ pub(super) fn routes(
         .zip(local)
         .filter(|(_, ability)| Some(ability.functioning_zone) == zone)
         .map(|(index, ability)| (object, None, index, &ability.effect));
-    // CR 305.2a: a graveyard land play uses a land play like any other. No
-    // permanent's rule opens exile.
-    let opened = matches!(object.zone, Zone::Graveyard { .. } | Zone::Library { .. });
-    let battlefield = match opened && statics {
+    // CR 305.2a: a graveyard land play uses a land play like any other.
+    let battlefield = match statics_open(txn, object.zone) {
         true => txn.battlefield_statics_keyed(None)?,
         false => Vec::new(),
     }
@@ -307,9 +350,6 @@ pub(super) fn routes(
         else {
             continue;
         };
-        if source.controller != player {
-            continue;
-        }
         // CR 611.3a: the permission is read live at each offer; the
         // id fixes the key only once a cast is proposed with it.
         let (key, ability) = match live {
@@ -329,6 +369,30 @@ pub(super) fn routes(
         }
     }
     Ok(matches)
+}
+
+/// Whether a permanent's rule can open `zone` to anyone.
+pub(in crate::engine) fn statics_open(txn: &RulesTxn, zone: Zone) -> bool {
+    let summary = txn.static_summary();
+    let opened = match zone {
+        Zone::Graveyard { .. } => summary.opened.graveyards,
+        Zone::Library { .. } => summary.opened.libraries,
+        Zone::Exile => summary.opened.exile,
+        _ => return false,
+    };
+    summary.unresolved || opened
+}
+
+/// Whether `player` can have a permission for a card in another player's
+/// graveyard.
+pub(in crate::engine) fn others_graveyards_open(txn: &RulesTxn) -> bool {
+    let opens = |permit: &Permit| !matches!(permit.live_zone(), Some(ZoneExpr::Graveyard { of }) if of.is_you());
+    let summary = txn.static_summary();
+    summary.unresolved
+        || summary.opened.others_graveyards
+        || (txn.state.rules.effects.iter()).any(|effect| {
+            matches!(&effect.kind, ResolvedEffectKind::Permit { permit, .. } if opens(permit))
+        })
 }
 pub(super) fn may_play_land_with_permission(
     txn: &RulesTxn,
@@ -495,40 +559,38 @@ pub(super) fn valid_lasting(
     txn: &RulesTxn,
     printed: &Permit,
     you: PlayerId,
-    saved: (&Permit, &[ObjectId]),
+    saved: (&Permit, &[PlayerId], &[ObjectId]),
     live: bool,
 ) -> bool {
-    let (permit, objects) = saved;
-    if permit != printed {
+    let (permit, players, objects) = saved;
+    let holder = match &permit.who {
+        PermitHolder::Owner => players.is_empty(),
+        PermitHolder::Is(who) if who.is_you() => players == [you],
+        PermitHolder::Is(who) => {
+            (!who.names_one() || players.len() == 1)
+                && players.windows(2).all(|pair| pair[0] < pair[1])
+                && players.iter().all(|player| txn.seating().has(*player))
+        }
+    };
+    if permit != printed || !holder {
         return false;
     }
-    let exile = match &permit.cards {
-        SetExpr::Matching { .. } if objects.is_empty() => return permit.stays_live(),
-        SetExpr::Matching { .. } => false,
-        SetExpr::One { .. } if objects.len() != 1 => return false,
-        SetExpr::One { .. } => false,
-        _ => true,
-    };
-    !objects.is_empty()
+    if permit.stays_live() || objects.is_empty() {
+        return permit.stays_live() && objects.is_empty();
+    }
+    (!matches!(permit.cards, SetExpr::One { .. }) || objects.len() == 1)
         && objects.windows(2).all(|pair| pair[0] < pair[1])
         && objects.iter().all(|id| {
             // CR 400.7, 611.2c: a named card can have moved on.
             let there = match txn.state.rules.objects.get(&id.card) {
                 Some(object) => {
-                    (!live && id.incarnation < object.id.incarnation)
-                        || (object.id == *id
-                            && match exile {
-                                true => object.zone == Zone::Exile,
-                                false => object.zone == (Zone::Graveyard { owner: you }),
-                            })
+                    (!live && id.incarnation < object.id.incarnation) || object.id == *id
                 }
                 // CR 731.2, 800.4a: the card merged into a permanent, or
                 // left the game with its owner.
                 None => !live && txn.is_rowless(*id),
             };
-            there
-                && !txn.state.rules.tokens.contains_key(&id.card)
-                && (txn.card_owner(id.card)).is_some_and(|owner| exile || owner == you)
+            there && !txn.state.rules.tokens.contains_key(&id.card)
         })
 }
 /// Whether a card with this definition can carry `designation` in exile.
@@ -646,7 +708,16 @@ pub(super) fn valid_stack_play_permission(
             // CR 109.5, 611.3a: it was the caster's own, whoever has the
             // source now.
             permit(txn, &id)
-                .and_then(|permit| Leave::of_static(&id, permit, entry.controller))
+                .and_then(|permit| {
+                    // CR 109.5: a permission for others is its source's.
+                    let you = match &permit.who {
+                        PermitHolder::Is(who) if !who.is_you() => {
+                            grantor.map_or(entry.controller, |source| source.controller)
+                        }
+                        _ => entry.controller,
+                    };
+                    Leave::of_static(&id, permit, you)
+                })
                 .filter(|leave| {
                     let top = matches!(leave.permit.live_zone(), Some(ZoneExpr::Library { .. }));
                     grantor.is_some()

@@ -216,10 +216,19 @@ fn validate_effect_node_match(
                 permit: printed,
                 until,
             }),
-            ResolvedEffectKind::Permit { permit, objects },
+            ResolvedEffectKind::Permit {
+                permit,
+                players,
+                objects,
+            },
         ) => {
             *until == e.duration.until
-                && txn.valid_lasting_permit(printed, e.origin.controller, (permit, objects), false)
+                && txn.valid_lasting_permit(
+                    printed,
+                    e.origin.controller,
+                    (permit, players, objects),
+                    false,
+                )
                 && objects.len() <= txn.event_group_limit()
                 && (permit.price.is_none() || txn.handles_fit(&e.target_handles, objects.len()))
         }

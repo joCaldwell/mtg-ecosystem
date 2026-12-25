@@ -228,7 +228,8 @@ fn linked_looker(txn: &RulesTxn, source: ObjectId) -> Option<PlayerId> {
         })
         .then_some(object.controller)
 }
-fn allow_look(txn: &mut RulesTxn, exiled: ObjectId, player: PlayerId) {
+/// CR 406.3: `player` may look at this card while it stays exiled face down.
+pub(in crate::engine) fn allow_look(txn: &mut RulesTxn, exiled: ObjectId, player: PlayerId) {
     if txn.current(exiled).is_ok()
         && let Some(face_down) = txn
             .rules_mut()
@@ -270,7 +271,8 @@ fn grant_linked_looks(
 }
 /// CR 607.2a, 400.7, 113.7a: only the linked abilities of the source's own
 /// incarnation read its links: on the battlefield, or already on the stack
-/// (resolving included) or triggered and waiting to be put there. A link
+/// (resolving included) or triggered and waiting to be put there, or in a
+/// lasting permission. A link
 /// nothing can read again is dropped. Readers check the incarnation
 /// themselves, so this is hygiene, never correctness.
 fn linked_source_readable(txn: &RulesTxn, source: ObjectId) -> bool {
@@ -290,6 +292,10 @@ fn linked_source_readable(txn: &RulesTxn, source: ObjectId) -> bool {
             .values()
             .flatten()
             .any(|watcher| names(watcher.source()))
+        // CR 611.2a: a lasting permission outlives the object that gave it.
+        || rules.effects.iter().any(|effect| {
+            effect.kind.reads_linked_exile() && names(Some(effect.origin.source))
+        })
 }
 /// A link made while its source's ability resolved after the source left is
 /// read by nothing once that entry leaves the stack.
@@ -478,6 +484,13 @@ impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn linked_cards(&self, source: ObjectId) -> Vec<ObjectId> {
         linked_cards(self, source)
+    }
+
+    /// Whether `card` is one of [`Self::linked_cards`] of `source`.
+    pub(in crate::engine) fn linked_to(&self, source: ObjectId, card: ObjectId) -> bool {
+        linked_cards(self, source)
+            .iter()
+            .any(|exiled| exiled.card == card.card && exiled.incarnation == card.incarnation)
     }
 
     /// CR 607.2a, 610.3, 400.7: the permanent on the battlefield that exiled

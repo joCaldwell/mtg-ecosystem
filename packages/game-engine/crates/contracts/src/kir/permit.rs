@@ -10,12 +10,16 @@ use crate::SpellProgram;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Permit {
-    /// Which cards, and where. `Matching` is whatever is there at the offer
-    /// (CR 611.2c: a permission changes no characteristic); any other set
-    /// names its cards once.
+    /// Which cards, and where. `Matching` and the source's linked exile are
+    /// whatever is there at the offer (CR 607.2a, 611.2c: a permission
+    /// changes no characteristic); any other set names its cards once.
     pub cards: SetExpr,
     pub who: PermitHolder,
     pub action: PlayAction,
+    /// CR 611.2b: a lasting one's own condition, asked at each offer ("during
+    /// any turn you attacked with a Rogue, you may cast that card").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<Cond>,
     /// CR 601.3e: the spell as it would be cast; for a land, the land.
     #[serde(default, skip_serializing_if = "Pred::is_empty")]
     pub spell: Pred,
@@ -99,6 +103,7 @@ impl Permit {
             cards,
             who: PermitHolder::Is(who),
             action,
+            when: None,
             spell: Pred::default(),
             price: None,
             spend: None,
@@ -134,10 +139,14 @@ impl Permit {
         self.uses.as_ref() == Some(&Uses::once())
     }
 
-    /// The zone of the set a rule keeps live; `None` for named cards.
+    /// The zone of a set read at each offer; `None` for named cards.
     pub fn live_zone(&self) -> Option<&ZoneExpr> {
         match &self.cards {
             SetExpr::Matching { zone, .. } => Some(zone),
+            SetExpr::Past {
+                of: Past::Linked { .. },
+                ..
+            } => Some(&ZoneExpr::Exile),
             _ => None,
         }
     }

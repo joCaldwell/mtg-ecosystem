@@ -6,7 +6,7 @@ use mtg_contracts::kir::{
     ActivationBan, Amount, Atom, ChangeOp, Cmp, CombatAct, CombatObstacle, CombatOther, CombatRule,
     CombatSays, CombatScope, Cond, ControllerRole, DamageAssignment, DamageKindFilter, Destination,
     EventChange, EventObjectRole, EventPattern, HandSizeChange, HistoryZone, LibraryPlace,
-    NamedTurn, Node, PermitHolder, PlayAction, PlayerAction, PlayerExpr, Pred, Ref,
+    NamedTurn, Node, PermitHolder, PlayAction, PlayedFrom, PlayerAction, PlayerExpr, Pred, Ref,
     ReplacedEvent, ReplacementUses, Scope, SetExpr, SpendAs, SubtypeFamily, TokenChange, Verb,
     Waits, ZoneExpr,
 };
@@ -805,14 +805,48 @@ fn destination_text(to: &Destination, source: &str) -> Option<String> {
     })
 }
 
+/// " from graveyards or libraries".
+fn played_from_text(from: &PlayedFrom) -> String {
+    let zones: Vec<_> = (from.zones.iter())
+        .map(|zone| match zone {
+            HistoryZone::Hand => "hands",
+            HistoryZone::OwnHand => "their hand",
+            HistoryZone::Graveyard => "graveyards",
+            HistoryZone::OwnGraveyard => "their graveyard",
+            HistoryZone::Library => "libraries",
+            HistoryZone::Exile => "exile",
+            HistoryZone::Command => "the command zone",
+            _ => "anywhere",
+        })
+        .collect();
+    let except = if from.elsewhere {
+        "anywhere other than "
+    } else {
+        ""
+    };
+    format!(" from {except}{}", zones.join(" or "))
+}
+
 fn player_action_text(
     action: &PlayerAction,
     viewer: PlayerId,
     controller: PlayerId,
 ) -> Option<String> {
     match action {
-        PlayerAction::Cast { spells, after } => {
-            let noun = noun_phrase(spells, NounBase::Spells, Some(viewer), controller)?;
+        PlayerAction::PlayLand { from } => {
+            let from = from.as_ref().map(played_from_text);
+            Some(format!(
+                "can\u{2019}t play lands{}",
+                from.unwrap_or_default()
+            ))
+        }
+        PlayerAction::Cast {
+            spells,
+            from,
+            after,
+        } => {
+            let mut noun = noun_phrase(spells, NounBase::Spells, Some(viewer), controller)?;
+            noun.extend(from.as_ref().map(played_from_text));
             Some(match after {
                 0 => format!("can\u{2019}t cast {noun}"),
                 1 => {
@@ -2045,7 +2079,9 @@ where
         } => {
             kind = VisibleEffectKind::PlayerRule;
             mark = match action {
-                PlayerAction::Cast { .. } | PlayerAction::Activate { .. } => {
+                PlayerAction::Cast { .. }
+                | PlayerAction::PlayLand { .. }
+                | PlayerAction::Activate { .. } => {
                     EffectMark::new(EffectMarkIcon::Ban, EffectMarkTone::Bad)
                 }
                 PlayerAction::GainLife => {
@@ -2192,7 +2228,11 @@ where
                 }
             }
         }
-        ResolvedEffectKind::Permit { permit, objects } => {
+        ResolvedEffectKind::Permit {
+            permit,
+            players: named,
+            objects,
+        } => {
             let (action, cost) = (&permit.action, &permit.price);
             mark = EffectMark::new(EffectMarkIcon::Play, EffectMarkTone::Accent);
             let ordered = set_views(objects)?;
@@ -2202,7 +2242,7 @@ where
                 .collect();
             cards = live_objs.iter().map(|(_, h)| h.clone()).collect();
             players = match permit.who {
-                PermitHolder::Is(_) => vec![controller],
+                PermitHolder::Is(_) => named.clone(),
                 // CR 701.65a: each card's own owner.
                 PermitHolder::Owner => (objects.iter())
                     .filter_map(|id| txn.state.rules.cards.get(&id.card).map(|card| card.owner))
@@ -2221,7 +2261,8 @@ where
             };
             let subject = match players[..] {
                 [player] => format!("{} may {verb}", player_name(viewer, player)),
-                _ => format!("Each owner may {verb}"),
+                _ if permit.who == PermitHolder::Owner => format!("Each owner may {verb}"),
+                _ => format!("Each player may {verb}"),
             };
             let perm_text = if !objects.is_empty() {
                 let n = live_objs.len();

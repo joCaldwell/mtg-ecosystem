@@ -36,6 +36,8 @@ pub enum EvaluatedVerb {
     Mill,
     /// CR 401.2, 406.3: the top cards of a library move to exile face up.
     ExileLibraryTop,
+    /// CR 406.3: a look at cards exiled face down.
+    LetLook,
     /// CR 611.2a-b: a permission to play exact exiled cards.
     Permit,
     /// CR 608.2g: cast or play exact cards during resolution.

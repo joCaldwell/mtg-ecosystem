@@ -27,6 +27,7 @@ pub(in crate::kir) fn permit(permit: &Permit, stands: Stands<'_>) -> Result<(), 
         cards,
         who: _,
         action: _,
+        when,
         spell: _,
         price,
         spend: _,
@@ -57,6 +58,10 @@ pub(in crate::kir) fn permit(permit: &Permit, stands: Stands<'_>) -> Result<(), 
     {
         return unaudited("what a play permission does to its card");
     }
+    // A static has its own condition; an instruction stands under an "if".
+    if when.is_some() && !matches!(stands, Stands::Lasting(_)) {
+        return unaudited("play permission condition");
+    }
     if let Stands::Lasting(Until::ControllerNextStep { step }) = stands
         // CR 500.4: only the steps a card names. A main phase or combat step
         // raises its own questions (CR 500.5a, extra combat phases).
@@ -77,34 +82,68 @@ fn static_permit(
     zone: FunctioningZone,
     of: &crate::Definition,
 ) -> Result<(), KirError> {
-    if permit.who != PermitHolder::Is(PlayerExpr::static_controller()) {
+    let you = PlayerExpr::static_controller();
+    let holder = match &permit.who {
+        PermitHolder::Is(player) => {
+            *player == you || *player == PlayerExpr::EachPlayer || player.is_opponents_of_you()
+        }
+        PermitHolder::Owner => false,
+    };
+    if !holder {
         return unaudited("play permission holder");
     }
+    let told = |zone: &ZoneExpr, filter: &Pred| {
+        let site = Site {
+            links: Links::of(of),
+            ..Site::permanents(Moment::Now)
+        };
+        site.within(zone).answers(filter)
+    };
     let reaches = match &permit.cards {
         // CR 118.9, 702.34a: a card's own permission functions where the
         // card is.
         cards if *cards == SetExpr::source() => {
             permit.uses.is_none()
                 && permit.action == PlayAction::Cast
+                && permit.who == PermitHolder::Is(you)
                 && matches!(zone, FunctioningZone::Graveyard | FunctioningZone::Exile)
         }
-        SetExpr::Matching {
-            zone: ZoneExpr::Graveyard { of: owner } | ZoneExpr::Library { of: owner },
-            filter,
-        } => {
+        _ => {
             zone == FunctioningZone::Battlefield
                 && !matches!(
                     of.characteristics.kind,
                     CardKind::Instant | CardKind::Sorcery
                 )
-                && *owner == PlayerExpr::static_controller()
-                && filter.is_empty()
+                && opens(permit, told)
         }
-        _ => false,
     };
     match reaches && spell_told(&permit.spell, of) {
         true => Ok(()),
         false => unaudited("play permission scope"),
+    }
+}
+
+/// CR 400.2, 401.5, 601.3: cards read at each offer, in a zone whose cards
+/// their player may see: a public one, or the top of their own library.
+/// Your own hand needs no permission.
+fn opens(permit: &Permit, told: impl Fn(&ZoneExpr, &Pred) -> bool) -> bool {
+    match &permit.cards {
+        SetExpr::Matching { zone, filter } => {
+            (match zone {
+                ZoneExpr::Graveyards | ZoneExpr::Exile => true,
+                ZoneExpr::Graveyard { of } => of.is_you() || of.is_opponents_of_you(),
+                ZoneExpr::Library { of } => {
+                    of.is_you() && permit.who == PermitHolder::Is(of.clone())
+                }
+                _ => false,
+            }) && told(zone, filter)
+        }
+        SetExpr::Past {
+            of: Past::Linked { .. },
+            reached: None,
+            filter,
+        } => told(&ZoneExpr::Exile, filter),
+        _ => false,
     }
 }
 
@@ -179,83 +218,85 @@ fn requires_instant_or_sorcery(filter: &Pred) -> bool {
     })
 }
 
-/// CR 107.3a, 601.3e, 608.2h: the quality of the spell cast reads its
-/// characteristics; a bound may be the X announced for the resolving object
-/// or a characteristic of its source.
-fn audited_quality(spell: &Pred) -> Result<(), KirError> {
-    let fixed = spell.measured(&mut |bound| match bound {
-        Amount::StatOf {
-            object: Ref::Source,
-            ..
-        } => Ok(Some(Resolved::Present(Quantity::zero()))),
-        bound if bound.is_announced_x() => Ok(Some(Resolved::Present(Quantity::zero()))),
-        _ => unaudited("resolution cast quality"),
-    })?;
-    match fixed {
-        Resolved::Present(fixed) => described(&Plain::CARD, &fixed),
-        Resolved::Absent(_) => unaudited("resolution cast quality"),
-    }
-}
-
 impl Walk<'_, '_> {
-    /// CR 601.3: the player a resolving permit names is its controller, or
-    /// each card's owner.
-    fn permit_holder(&self, who: &PermitHolder) -> Result<(), KirError> {
+    /// CR 601.3: who a resolving permit names: players told as it resolves,
+    /// one if they play now, or each card's owner.
+    fn permit_holder(&self, who: &PermitHolder, now: bool) -> Result<(), KirError> {
         match who {
-            PermitHolder::Is(player) if *player == PlayerExpr::you(self.env.context) => Ok(()),
-            PermitHolder::Is(_) => unaudited("play permission holder"),
-            PermitHolder::Owner => Ok(()),
+            PermitHolder::Is(player) if player.names_one() || (!now && everyone(player)) => Ok(()),
+            PermitHolder::Owner if !now => Ok(()),
+            _ => unaudited("play permission holder"),
         }
     }
 
-    /// CR 611.2a-b, 400.7: the cards an earlier step exiled, whoever owns
-    /// them, or cards of the holder's own graveyard.
+    /// CR 611.2a-b, 400.7: exact cards an earlier step left where everybody,
+    /// or their player, can see them, an announced one, or a live set.
     fn lasting_cards(&self, given: &Permit, until: &Until) -> Result<(), KirError> {
-        if let Until::AsLongAs { cond } = until {
+        let bounds = [&given.when].into_iter().flatten();
+        let until_bound = match until {
+            Until::AsLongAs { cond } => Some(cond),
+            _ => None,
+        };
+        for cond in bounds.chain(until_bound) {
             self.audit_play_permission_bound(cond)?;
         }
         if !cast_spell_filter_admitted(&given.spell) {
             return unaudited("play permission spell");
         }
-        let exiled = given.cards.exiled_by_step()
-            || matches!(given.cards, SetExpr::Pool { pool: Ref::BoundVar { id } }
-                if self.card_pool(id).is_some_and(|pool| pool.exiled));
-        let graveyard = match &given.cards {
-            SetExpr::One {
-                object: Ref::Target { slot, .. },
-            } => self.target(*slot)?.is_own_graveyard(),
+        let admitted = match &given.cards {
+            // CR 611.2c: flashback names its cards once; anything else asks
+            // the spell as each is played.
             SetExpr::Matching {
                 zone: ZoneExpr::Graveyard { of },
                 filter,
-            } if of.is_you() => {
+            } if !given.stays_live() => {
                 self.reads(&ZoneExpr::Graveyards, filter)?;
-                // CR 611.2c: flashback names its cards once; anything else
-                // asks the spell as each is played.
-                filter.is_empty() || !given.stays_live()
+                of.is_you()
             }
-            _ => false,
+            SetExpr::Matching { .. }
+            | SetExpr::Past {
+                of: Past::Linked { .. },
+                ..
+            } => opens(given, |zone, filter| {
+                let site = Site::permanents(Moment::Now).within(zone);
+                // CR 611.2: "you" is whoever the permission is given to.
+                let yours =
+                    |atom: &&Atom| matches!(atom, Atom::OwnedBy { player } if player.is_you());
+                site.answers(&Pred(
+                    filter.0.iter().filter(|a| !yours(a)).cloned().collect(),
+                ))
+            }),
+            SetExpr::One {
+                object: Ref::Target { slot, .. },
+            } => self.target(*slot)?.graveyard().is_some(),
+            SetExpr::One {
+                object: Ref::Source | Ref::EventObject { .. },
+            } => true,
+            SetExpr::Pool {
+                pool: Ref::BoundVar { id },
+            } => self.card_pool(*id).is_some_and(|pool| pool.exiled),
+            SetExpr::Past {
+                of: Past::Step { id },
+                reached: None,
+                ..
+            } => self.left_public(*id),
+            SetExpr::Past {
+                of: Past::Step { .. },
+                reached: Some(ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. }),
+                ..
+            } => true,
+            cards => cards.exiled_by_step(),
         };
-        match until {
-            _ if given.who == PermitHolder::Owner && !exiled => {
-                unaudited("an owner's play permission")
-            }
-            Until::EndOfTurn if exiled || graveyard => Ok(()),
-            Until::EndOfControllerNextTurn
-            | Until::Indefinite
-            | Until::ControllerNextStep { .. }
-            | Until::AsLongAs { .. }
-                if exiled =>
-            {
-                Ok(())
-            }
-            _ => unaudited("play permission subject or duration"),
+        match admitted && !matches!(until, Until::EndOfCombat | Until::DuringNextTurn) {
+            true => Ok(()),
+            false => unaudited("play permission subject or duration"),
         }
     }
 
-    /// CR 608.2g, 400.7: the live exiled results of an earlier step, an
-    /// announced target, the holder's own hand or graveyard, a linked pool,
-    /// the source's linked exile or every card an enclosing inspection shows;
-    /// each is read as it is offered.
+    /// CR 608.2g, 400.7: what an earlier step left or showed, an announced
+    /// target, cards of the player's own hand, of a graveyard, or their
+    /// commander, or the source's linked exile; each is read as it is
+    /// offered.
     fn resolving_cards(&self, given: &Permit) -> Result<(), KirError> {
         let admitted = match &given.cards {
             SetExpr::Past {
@@ -265,16 +306,32 @@ impl Walk<'_, '_> {
             } => {
                 // CR 707.12: the copies an earlier step made.
                 self.producer(*id).and_then(StepProducer::verb) == Some(EvaluatedVerb::CopyCard)
+                    || self.left_public(*id)
             }
             SetExpr::Past {
                 of: Past::Step { .. },
-                reached,
+                reached: Some(zone),
                 ..
-            } => *reached == Some(ZoneExpr::Exile),
-            SetExpr::Matching {
-                zone: ZoneExpr::Hand { of } | ZoneExpr::Graveyard { of },
-                filter,
-            } => of.is_you() && filter.is_empty(),
+            } => matches!(
+                zone,
+                ZoneExpr::Exile | ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. }
+            ),
+            set if set.one_in().is_some() => {
+                matches!(set.one_in(), Some((ZoneExpr::Graveyard { .. }, _)))
+            }
+            SetExpr::Matching { zone, filter } => {
+                self.reads(zone, filter)?;
+                match zone {
+                    // CR 400.2: a hidden zone only its own player sees.
+                    ZoneExpr::Hand { of } => {
+                        given.who == PermitHolder::Is(of.clone()) && filter.is_empty()
+                    }
+                    ZoneExpr::Graveyards
+                    | ZoneExpr::Graveyard { .. }
+                    | ZoneExpr::Command { .. } => true,
+                    _ => false,
+                }
+            }
             SetExpr::Pool { .. } | SetExpr::One { .. } | SetExpr::Targets { .. } => true,
             // CR 607.2a, 406.3a-b: a linked ability plays the cards its pair
             // exiled, face up or face down.
@@ -287,14 +344,13 @@ impl Walk<'_, '_> {
                 filter,
                 ..
             } => filter.is_empty(),
-            SetExpr::Matching { .. }
-            | SetExpr::Past { .. }
+            SetExpr::Past { .. }
             | SetExpr::Without { .. }
             | SetExpr::DamageSources { .. }
             | SetExpr::TappedFor { .. }
             | SetExpr::Union { .. } => false,
         };
-        if !admitted || given.who == PermitHolder::Owner {
+        if !admitted {
             return unaudited("resolution cast subject");
         }
         // CR 701.57a, 702.85a: the pool already asks the quality the exiled
@@ -303,7 +359,16 @@ impl Walk<'_, '_> {
         {
             return Ok(());
         }
-        audited_quality(&given.spell)
+        // CR 107.3a, 601.3e, 608.2h: the spell each would be, asked with
+        // numbers read once as the instruction is performed.
+        let asked = given.spell.measured(&mut |bound| {
+            self.counts(Read::Step, bound)?;
+            Ok(Some(Resolved::Present(Quantity::zero())))
+        })?;
+        match asked {
+            Resolved::Present(asked) => self.reads_cards(&asked),
+            Resolved::Absent(_) => unaudited("resolution cast quality"),
+        }
     }
 }
 
@@ -311,11 +376,23 @@ impl VerbDesc for Play {
     fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
             Verb::Permit { permit, .. } | Verb::Play { permit } => {
-                walk.set(&permit.cards)?;
+                match permit.cards.one_in() {
+                    Some((zone, object)) => {
+                        if let ZoneExpr::Graveyard { of } = zone {
+                            walk.player(of)?;
+                        }
+                        walk.expect(object, &[RefKind::Object], "played card")?;
+                    }
+                    None => walk.set(&permit.cards)?,
+                }
                 if let PermitHolder::Is(player) = &permit.who {
                     walk.player(player)?;
                 }
                 walk.pred(&permit.spell)
+            }
+            Verb::LetLook { what, who } => {
+                walk.set(what)?;
+                walk.player(who)
             }
             Verb::AdditionalLandPlays { player, amount } => {
                 walk.player(player)?;
@@ -337,12 +414,18 @@ impl VerbDesc for Play {
                 until,
             } => {
                 permit(given, Stands::Lasting(until))?;
-                walk.permit_holder(&given.who)?;
+                walk.permit_holder(&given.who, false)?;
                 walk.lasting_cards(given, until)?;
+            }
+            // CR 406.3: only a card in exile can be face down there.
+            Verb::LetLook { what, who } => {
+                if !what.exiled_by_step() || !(who.names_one() || everyone(who)) {
+                    return unaudited("look at exiled cards");
+                }
             }
             Verb::Play { permit: given } => {
                 permit(given, Stands::Resolving)?;
-                walk.permit_holder(&given.who)?;
+                walk.permit_holder(&given.who, true)?;
                 walk.resolving_cards(given)?;
             }
             _ => match evaluated {
@@ -379,7 +462,7 @@ impl VerbDesc for Play {
                     _ => Capability::GraveyardPlayPermissionV1,
                 });
             }
-            Verb::AdditionalLandPlays { .. } => {}
+            Verb::LetLook { .. } | Verb::AdditionalLandPlays { .. } => {}
             _ => foreign(verb),
         }
     }

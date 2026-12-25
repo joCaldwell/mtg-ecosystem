@@ -64,7 +64,7 @@ pub(super) fn play_rules(
     }
     // CR 113.6m: a card's permission to be cast works where the card is.
     let from = permission.from.as_deref();
-    let zones = from.map_or_else(|| Ok(vec![]), |from| zones(&place, from))?;
+    let zones = from.map_or_else(|| Ok(vec![]), |from| zones(&mut place, from))?;
     permits
         .into_iter()
         .zip(zones)

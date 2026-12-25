@@ -64,11 +64,11 @@ use prohibitions::{
 use protection::granted_protection;
 use replacement::*;
 pub(super) use replacement::{Stated, stated_replacement};
-pub(super) use scope::spells;
 use scope::{
-    and, class_alternatives, graveyard_zone, host_filter_fold, matching, player,
-    qualified_condition, same_host, scope, static_filter, zoned_scope,
+    and, class_alternatives, graveyard_zone, host_filter_fold, matching, qualified_condition,
+    same_host, scope, static_filter, zoned_scope,
 };
+pub(super) use scope::{player, spells};
 pub(crate) use spell_grants::*;
 use turn_steps::*;
 

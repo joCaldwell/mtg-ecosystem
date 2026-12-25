@@ -19,6 +19,12 @@ const PIKER: &str = record!("50608184-90d3-43d2-a221-deb186c78323");
 const ASCENDANCY: &str = record!("d1438681-241b-4d53-9470-4d04a7797ea8");
 const PARAGON: &str = record!("ecd8d7f4-7b11-4097-afc0-ef3c81edd90c");
 const TOSHIRO: &str = record!("11838086-db2f-4588-ae18-4129c9e2b67d");
+const GOLEM: &str = record!("aaed2f39-6d5d-4880-a7c4-5a045399dab3");
+const MUSIC_BOX: &str = record!("8110f15d-82db-4299-a959-09c22475daec");
+const NATURALIZE: &str = record!("bdb3ca68-ec1f-4e16-81cc-d23f8f52c728");
+const FLAMES: &str = record!("37a18736-5fe2-4897-809b-013497bdd890");
+const MIND_EATER: &str = record!("dfea918b-5702-4c12-ba36-e6aa4ace09c7");
+const FRENZY: &str = record!("3715e8b8-31df-499b-8a91-1bcd1199d6eb");
 
 #[test]
 fn a_spell_is_cast_with_what_a_permanent_gives_it() {
@@ -155,6 +161,49 @@ fn permissions_with_a_limit_a_price_or_a_consequence() {
             "any; 0H Lightning Bolt; 0G Lightning Bolt; 0B Toshiro Umezawa; 1B Goblin Piker; 0B Mountain*2",
             "cast 0; t 3; pay 4; choice; t 1; choice; flag decline; settle",
             "life 1=40; zone 1=G0; tap 5=n",
+        ),
+    ]);
+}
+
+/// CR 400.2, 406.3, 601.3, 607.2a, 611.2c, 903.8: which cards a permission
+/// opens, who sees them, and how long.
+#[test]
+fn the_cards_a_permission_opens() {
+    run_cases(&[
+        (
+            "a free commander still costs its tax",
+            &[GOLEM, PIKER],
+            "any; 0C! Goblin Piker; 0B Geode Golem; 0H Lightning Bolt; 0B Mountain*5",
+            "cast 0; pay 3,4; settle_stack; cast 2; t 0; pay 5; pass 4; flag cmd; settle; atk 1->1; blk -; choice; cast 0; req; chk reason=0:Pay; chk cost=2; pay 6,7; settle",
+            "zone 0=B; life 1=35",
+        ),
+        (
+            "cards exiled with a permanent may still be played once it left",
+            &[MUSIC_BOX, NATURALIZE, PIKER],
+            "any; 0L Goblin Piker; 0B Kayla's Music Box; 0H Naturalize; 0B Plains; 0B Mountain*2; 0B Forest*2; 0L Forest*3",
+            "act 1.0; pay 3; settle; chk sees 0:0=y; chk sees 1:0=n; to_main 0; act 1.1; settle; cast 2; t 1; pay 6,7; settle; cast 0; pay 4,5; settle",
+            "zone 0=B; zone 1=G0",
+        ),
+        (
+            "flashback is given to the cards there then",
+            &[FLAMES],
+            "any; 0H Past in Flames; 0G Lightning Bolt; 0H Lightning Bolt; 0B Mountain*6",
+            "cast 0; pay 3..=6; settle; cast 2; t p1; pay 7; settle; chk can_cast 2=n; cast 1; t p1; pay 8; settle",
+            "life 1=34; zone 1=E; zone 2=G0",
+        ),
+        (
+            "only its new holder sees a card exiled face down",
+            &[MIND_EATER, PIKER],
+            "any; 0B Kheru Mind-Eater; 1H Goblin Piker; 0B Mountain*2",
+            "atk 0->1; blk -; to PostcombatMain; chk face_down 1=y; chk sees 0:1=y; chk sees 2:1=n; cast_grant 1@0; pay 2,3; settle",
+            "ctrl 1=0; face_down 1=n",
+        ),
+        (
+            "the top of the library stays open while the hand is closed",
+            &[FRENZY, PIKER],
+            "any; 0H Forest; 0H Goblin Piker; 0L Forest; 0B Experimental Frenzy; 0B Mountain*2",
+            "chk can_land 0=n; chk can_cast 1=n; land 2",
+            "zone 2=B; hand 0=2",
         ),
     ]);
 }

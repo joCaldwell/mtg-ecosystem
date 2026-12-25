@@ -18,7 +18,8 @@ pub(super) use announcement::{
 };
 pub(super) use permits::{
     Route, cast_permissions, casts_face_down, designates, grant_routes, land_permission,
-    land_permission_source, permission_mana_payable, permission_oracle_id, permission_then, route_life_payable,
+    land_permission_source, others_graveyards_open, permission_mana_payable, permission_oracle_id,
+    permission_then, route_life_payable, statics_open,
 };
 
 /// CR 716.3d, 702.143a, 702.170d, 702.185a: a rule's permission to play an exiled card, stored
@@ -235,7 +236,7 @@ impl RulesTxn {
         &self,
         printed: &Permit,
         you: PlayerId,
-        saved: (&Permit, &[ObjectId]),
+        saved: (&Permit, &[PlayerId], &[ObjectId]),
         live: bool,
     ) -> bool {
         permits::valid_lasting(self, printed, you, saved, live)

@@ -17,6 +17,7 @@ const UNWORDED: &str = "An effect forbids this";
 /// A card the viewer could cast from where it is, and each spell it could be cast as.
 struct Held<'a> {
     handle: ObjectHandle,
+    zone: Zone,
     ways: Vec<Way<'a>>,
 }
 
@@ -68,14 +69,14 @@ pub(super) fn rows(
         }
         rows.push(made_by(
             source(txn, viewer, effect),
-            stopped(&held, |(names, spell)| {
-                txn.forbids_cast(viewer, action, names, spell)
+            stopped(&held, |zone, (names, spell)| {
+                txn.forbids_cast((viewer, zone), action, names, spell)
             })?,
             abilities,
         ));
     }
     rows.push(StoppedCasts {
-        cards: stopped(&held, |(_, spell)| txn.lacks_legend(viewer, spell))?,
+        cards: stopped(&held, |_, (_, spell)| txn.lacks_legend(viewer, spell))?,
         abilities: vec![],
         by: None,
         text: "Needs a legendary creature or planeswalker you control".into(),
@@ -220,12 +221,12 @@ fn maker_name(txn: &RulesTxn, effect: &EffectKey) -> Result<Option<String>, Stri
 /// The cards `forbids` leaves no way to cast.
 fn stopped(
     held: &[Held<'_>],
-    forbids: impl Fn(&Way<'_>) -> Result<bool, String>,
+    forbids: impl Fn(Zone, &Way<'_>) -> Result<bool, String>,
 ) -> Result<Vec<ObjectHandle>, String> {
     let mut cards = vec![];
     'cards: for card in held {
         for way in &card.ways {
-            if !forbids(way)? {
+            if !forbids(card.zone, way)? {
                 continue 'cards;
             }
         }
@@ -293,7 +294,11 @@ fn held<'a>(
         let handle = txn.handle_for(viewer, object.id)?;
         let ways = ways(txn, viewer, object.id)?;
         if !ways.is_empty() && !offered(&handle) {
-            held.push(Held { handle, ways });
+            held.push(Held {
+                handle,
+                zone: object.zone,
+                ways,
+            });
         }
     }
     // The map's order is internal.

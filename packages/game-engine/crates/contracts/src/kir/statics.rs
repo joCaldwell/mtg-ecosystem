@@ -53,7 +53,7 @@ pub(in crate::kir) use spells::spell_told;
 use spells::validate_spell_or_player_rule;
 pub use spells::{
     ActivationBan, ActivationProhibition, Allowance, CastOrigin, CostChange, HandSizeChange,
-    LookAudience, ManaChange, PlayerAction, PlayerRestriction, Priced, PricedAction,
+    LookAudience, ManaChange, PlayedFrom, PlayerAction, PlayerRestriction, Priced, PricedAction,
     SpellAbilityGrant, SpellOptionGift, SpellRule, SpellRuleGift, TapKeyword,
     cast_spell_filter_admitted, cast_trigger_admitted, program_grants_ability,
 };

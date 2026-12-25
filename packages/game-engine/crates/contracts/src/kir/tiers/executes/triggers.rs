@@ -373,6 +373,14 @@ pub(super) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), Strin
         .flatten()
         .filter(|change| kir::statics::change_reads_linked(change))
         .count();
+    linked_reads += (d.static_abilities.iter())
+        .filter(|ability| {
+            matches!(&ability.effect, kir::StaticEffect::Rule {
+                rule: kir::StaticRule::Permit(permit),
+                ..
+            } if matches!(permit.cards, kir::SetExpr::Past { of: kir::Past::Linked { .. }, .. }))
+        })
+        .count();
     for ability in &d.triggered {
         if let Some(kir::EventPattern::BecomesTapped { object, .. }) = ability.condition.event()
             && object.0.iter().any(kir::Atom::shares_linked_name)

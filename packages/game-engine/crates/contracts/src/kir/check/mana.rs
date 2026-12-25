@@ -254,6 +254,7 @@ fn moves_library_card(verb: &Verb) -> Option<bool> {
         | Verb::TransferCounters { .. }
         | Verb::RemoveCounters { .. }
         | Verb::CreateTokens { .. }
+        | Verb::LetLook { .. }
         | Verb::Permit { .. }
         | Verb::CopyCard { .. }
         | Verb::Discard { .. }

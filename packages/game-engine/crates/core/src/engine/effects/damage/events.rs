@@ -322,14 +322,18 @@ fn valid_effect_creation(
                 permit: printed,
                 until
             }),
-            ResolvedEffectKind::Permit { permit, objects },
+            ResolvedEffectKind::Permit {
+                permit,
+                players,
+                objects,
+            },
         ) => {
             txn.is_live(effect.origin.controller)
                 && *until == effect.duration.until
                 && txn.valid_lasting_permit(
                     printed,
                     effect.origin.controller,
-                    (permit, objects),
+                    (permit, players, objects),
                     true,
                 )
         }

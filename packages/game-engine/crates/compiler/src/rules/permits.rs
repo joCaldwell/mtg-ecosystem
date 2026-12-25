@@ -9,8 +9,8 @@ use super::verbs::{self, StepCx};
 use super::*;
 use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
 use kir::{
-    Atom, Change, Follows, Permit, PermitHolder, PlayAction, PlayPrice, PlayerExpr, Pred, SetExpr,
-    SpendAs, Then, Until, Uses, ZoneExpr,
+    Atom, Change, Cond, Follows, Permit, PermitHolder, PlayAction, PlayPrice, PlayerExpr, Pred,
+    SetExpr, SpendAs, Then, Until, Uses, ZoneExpr,
 };
 
 /// What carries the sentence.
@@ -77,14 +77,15 @@ pub(super) fn permits(
         }
         Some(_) => return Err(place.refuse("turn-use-ledger")),
     };
-    used(place, play, limit)
+    used(place, play, limit, true)
 }
 
-/// [`permits`] with this limit on their uses.
+/// [`permits`] with this limit on their uses, and what `follows` a play.
 fn used(
     place: &mut Place<'_, '_>,
     play: &ast::CardPlayInstruction,
     limit: Option<Uses>,
+    follows: bool,
 ) -> Result<Vec<Permit>, Failure> {
     let ast::CardPlayInstruction {
         who,
@@ -101,8 +102,8 @@ fn used(
         using_keyword,
         as_adventure,
         occurrence,
-        // The carrier's own: a static's condition, an "if" sentence.
-        condition,
+        // Read by `bounds`.
+        condition: _,
         use_limit: _,
         mana_payment,
         riders,
@@ -118,10 +119,6 @@ fn used(
         ("using_keyword", using_keyword.is_some()),
         ("as_adventure", as_adventure.is_some()),
         ("occurrence", occurrence.is_some()),
-        (
-            "condition",
-            condition.is_some() && !matches!(place, Place::Static(_)),
-        ),
     ] {
         if present {
             return Err(place.refuse(field));
@@ -144,18 +141,29 @@ fn used(
         ast::PlayerRef::You(_) => PermitHolder::Is(place.you()),
         // CR 108.3, 611.2a: "its owner may cast it", each card by its owner.
         ast::PlayerRef::Owner(owner) if owner.of == play.what => PermitHolder::Owner,
-        other => return Err(place.refuse(&format!("holder:{}", variant(other)))),
+        other => PermitHolder::Is(match place {
+            Place::Static(_) => statics::player(other)?,
+            Place::Lasting(cx) | Place::Now(cx) => verbs::pilot_player(cx, other)?,
+        }),
     };
+    let (when, quality) = bounds(place, play)?;
     named(place, play, action, limit.is_some())?
         .into_iter()
-        .map(|Named { cards, spell, one }| {
-            let then = (riders.iter().flatten())
+        .map(|named| {
+            let Named {
+                cards,
+                mut spell,
+                one,
+            } = named;
+            spell.0.extend(quality.0.iter().cloned());
+            let then = (riders.iter().flatten().filter(|_| follows))
                 .map(|rider| rider_then(place, rider, &spell))
                 .collect::<Result<_, _>>()?;
             Ok(Permit {
                 cards,
                 who: holder.clone(),
                 action,
+                when: when.clone(),
                 spell,
                 price: price.clone(),
                 spend,
@@ -175,6 +183,42 @@ pub(super) fn permit(
     <[Permit; 1]>::try_from(permits)
         .map(|[permit]| permit)
         .map_err(|_| place.refuse("zone"))
+}
+
+/// CR 601.3e: whether the condition is "if it's an instant spell", a quality
+/// of the spell the card would be.
+pub(crate) fn asks_spell(play: &ast::CardPlayInstruction) -> bool {
+    matches!(play.condition.as_deref(), Some(ast::Condition::IsFilter(is))
+        if is.time.is_none()
+            && (is.what == play.what
+                || matches!(&*is.what, ast::ObjectRef::It(_))
+                    && verbs::plural(&play.what) == Some(false)))
+}
+
+/// CR 601.3e, 611.2b: a quality is a term of the spell; any other condition bounds a lasting permit and is
+/// asked at each offer. A static's is its ability's own.
+fn bounds(
+    place: &mut Place<'_, '_>,
+    play: &ast::CardPlayInstruction,
+) -> Result<(Option<Cond>, Pred), Failure> {
+    let none = (None, Pred::default());
+    let Some(condition) = play.condition.as_deref() else {
+        return Ok(none);
+    };
+    let (cx, lasts) = match place {
+        Place::Static(_) => return Ok(none),
+        Place::Lasting(cx) => (cx, true),
+        Place::Now(cx) => (cx, false),
+    };
+    match condition {
+        ast::Condition::IsFilter(is) if asks_spell(play) => {
+            Ok((None, verbs::spell_quality(cx, &is.filter)?))
+        }
+        bound if lasts => verbs::as_long_as(cx, bound, None)
+            .map(|when| (Some(when), Pred::default()))
+            .ok_or_else(|| place.refuse("condition")),
+        _ => Err(place.refuse("condition")),
+    }
 }
 
 fn named(
@@ -198,25 +242,56 @@ fn named(
         if let ast::ObjectRef::Target(target) = what {
             return Ok(vec![target_card(place, what, target, from)?]);
         }
-        return in_zones(place, what, from, action, limited);
+        if let ast::ObjectRef::Commander(_) = what {
+            return Ok(vec![commander(place, what, from)?]);
+        }
+        if verbs::plural(what).is_none() {
+            return in_zones(place, what, from, action, limited);
+        }
     }
+    let among = play.from_among.as_deref();
+    let from = zones_of_named(place, from)?;
+    let casts = action == PlayAction::Cast;
     match place {
-        Place::Static(_) if play.from_among.is_some() => Err(place.refuse("from-among")),
-        Place::Static(_) => Err(place.refuse("qualifier")),
-        _ if from.is_some() => Err(place.refuse("from")),
-        Place::Lasting(cx) => {
-            // CR 601.3: "spells from among those exiled cards" is every one
-            // of them, since a land card can't be cast (CR 305.9).
-            let cards = match play.from_among.as_deref() {
-                Some(cards) if action == PlayAction::Cast && any_spell(what) => cards,
-                Some(_) => return Err(place.refuse("from_among")),
-                None => what,
+        Place::Static(_) if from.is_some() => Err(place.refuse("from")),
+        Place::Static(_) => {
+            // CR 607.2a, 611.3a: "cards exiled with this", "spells from
+            // among [cards]", whichever they are at the offer.
+            let spell = match among {
+                Some(_) => {
+                    let filter = statics::one_or_each(what, limited)
+                        .ok_or_else(|| place.refuse("limited-scope"))?;
+                    statics::spells(filter, casts)?
+                }
+                None => Pred::default(),
             };
-            verbs::lasting_cards(cx, cards).map(|cards| vec![Named::all(cards)])
+            let cards = pool(among.unwrap_or(what)).unwrap_or_else(|| {
+                Err(place.refuse(match among {
+                    Some(_) => "from-among",
+                    None => "qualifier",
+                }))
+            })?;
+            Ok(vec![Named {
+                spell,
+                ..Named::all(cards)
+            }])
+        }
+        Place::Lasting(cx) => {
+            // CR 601.3e: "noncreature spells from among those cards".
+            let spell = match (among, what) {
+                (None, _) => Pred::default(),
+                (Some(_), ast::ObjectRef::Each(each)) => statics::spells(&each.filter, casts)?,
+                _ => return Err(place.refuse("from_among")),
+            };
+            let cards = verbs::lasting_cards(cx, among.unwrap_or(what), from.as_ref())?;
+            Ok(vec![Named {
+                spell,
+                ..Named::all(cards)
+            }])
         }
         Place::Now(cx) => {
-            let among = play.from_among.as_deref();
-            verbs::offered_cards(cx, what, among).map(|(cards, spell, any_number)| {
+            let named = verbs::offered_cards(cx, what, among, from.as_ref());
+            named.map(|(cards, spell, any_number)| {
                 vec![Named {
                     cards,
                     spell,
@@ -225,6 +300,78 @@ fn named(
             })
         }
     }
+}
+
+/// The zone a sentence says its already named card is played from.
+fn zones_of_named(
+    place: &mut Place<'_, '_>,
+    from: Option<&ast::CardPlayInstructionFrom>,
+) -> Result<Option<ZoneExpr>, Failure> {
+    let Some(from) = from else {
+        return Ok(None);
+    };
+    <[ZoneExpr; 1]>::try_from(zones(place, from)?)
+        .map(|[zone]| Some(zone))
+        .map_err(|_| place.refuse("from"))
+}
+
+/// CR 607.2a, 404.1: the cards a static ability's words describe: the ones
+/// its pair exiled, or some in the graveyards.
+fn pool(cards: &ast::ObjectRef) -> Option<Result<SetExpr, Failure>> {
+    if let Some(mut rest) = crate::compose::linked_exile::cards(cards) {
+        rest.cls.take_if(|cls| *cls == ast::ObjectFilterCls::Card);
+        return Some(statics::spells(&rest, false).map(SetExpr::linked));
+    }
+    let ast::ObjectRef::Each(each) = cards else {
+        return None;
+    };
+    let zone = each.filter.zone.as_deref().filter(|zone| {
+        zone.zone == ast::Zone::Graveyard
+            && zone.position.is_none()
+            && zone.depth.is_none()
+            && matches!(zone.owner.as_deref(), None | Some(Owner::Any))
+    })?;
+    let mut rest = each.filter.clone();
+    rest.zone = None;
+    rest.cls.take_if(|cls| *cls == ast::ObjectFilterCls::Card);
+    let moved = rest.zone_change_history.take();
+    let moved = moved
+        .map(|moved| crate::operands::zone_change_history(&moved, Some(zone), "play-permission"));
+    Some(statics::spells(&rest, false).and_then(|mut filter| {
+        filter.0.extend(moved.transpose()?);
+        Ok(SetExpr::Matching {
+            zone: ZoneExpr::Graveyards,
+            filter,
+        })
+    }))
+}
+
+/// CR 903.3d, 903.8: "your commander from the command zone"; with two there,
+/// one of them.
+fn commander(
+    place: &Place<'_, '_>,
+    what: &ast::ObjectRef,
+    from: &ast::CardPlayInstructionFrom,
+) -> Result<Named, Failure> {
+    let ast::ObjectRef::Commander(commander) = what else {
+        return Err(place.refuse("subject"));
+    };
+    let you = place.you();
+    if crate::operands::fixed_count(&commander.count) != Some(1)
+        || !matches!(*commander.owner, ast::PlayerRef::You(_))
+        || !matches!(place, Place::Now(_))
+        || !matches!(from, ast::CardPlayInstructionFrom::ZoneRef(at)
+            if at.zone == ast::Zone::Command
+                && at.owner.is_none()
+                && at.position.is_none()
+                && at.depth.is_none())
+    {
+        return Err(place.refuse("commander"));
+    }
+    Ok(Named::one(SetExpr::Matching {
+        zone: ZoneExpr::Command { of: you.clone() },
+        filter: Pred(vec![Atom::CommanderOf { player: you }]),
+    }))
 }
 
 /// CR 201.5, 108.2: "this card" or "this [face type]" (the account's source
@@ -250,21 +397,28 @@ pub(crate) fn casts_own_graveyard_card(effect: &ast::EffectPlayCard) -> bool {
                     && zone.owner.as_deref() == Some(&Owner::Your))
 }
 
-/// "Spells", with nothing else said about them.
-fn any_spell(what: &ast::ObjectRef) -> bool {
-    matches!(what, ast::ObjectRef::Each(each)
-        if each.filter.cls == Some(ast::ObjectFilterCls::Spell)
-            && crate::operands::present_fields(&each.filter) == ["cls"])
-}
-
 /// The zones "from your graveyard", "from the top of your library", "from
 /// exile", or two of them, name.
 pub(super) fn zones(
-    place: &Place<'_, '_>,
+    place: &mut Place<'_, '_>,
     from: &ast::CardPlayInstructionFrom,
 ) -> Result<Vec<ZoneExpr>, Failure> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Top;
-    let read = |zone: ast::Zone, owner: Option<&Owner>, position, depth: bool| {
+    let mut read = |zone: ast::Zone, owner: Option<&Owner>, position: Option<_>, depth: bool| {
+        // CR 608.2c: "their hand", "that player's graveyard".
+        if let (Place::Now(cx) | Place::Lasting(cx), Some(Owner::ThatPlayer | Owner::Their)) =
+            (&mut *place, owner)
+            && !depth
+            && position.is_none()
+            && let Some(named) = crate::references::possessive(owner)
+        {
+            let of = verbs::answer(cx, &named)?;
+            return match zone {
+                ast::Zone::Hand => Ok(ZoneExpr::Hand { of }),
+                ast::Zone::Graveyard => Ok(ZoneExpr::Graveyard { of }),
+                _ => Err(place.refuse("zone")),
+            };
+        }
         let of = place.you();
         match (zone, owner, position) {
             _ if depth => Err(place.refuse("zone")),
@@ -272,6 +426,7 @@ pub(super) fn zones(
             // CR 401.5: only its top card.
             (ast::Zone::Library, Some(Owner::Your), Some(Top)) => Ok(ZoneExpr::Library { of }),
             (ast::Zone::Graveyard, Some(Owner::Your), None) => Ok(ZoneExpr::Graveyard { of }),
+            (ast::Zone::Graveyard, None | Some(Owner::Any), None) => Ok(ZoneExpr::Graveyards),
             (ast::Zone::Exile, None, None) => Ok(ZoneExpr::Exile),
             _ => Err(place.refuse("zone")),
         }
@@ -521,8 +676,12 @@ pub(super) fn either(
         return Err(place.refuse("qualifier"));
     }
     let limit = statics::turn_limit(limit.maximum, limit.during)?;
-    let lands = used(place, land, Some(limit.clone()))?;
-    let spells = used(place, spell, Some(limit))?;
+    // The sentence prints what follows once, for both (CR 601.3).
+    if land.riders != spell.riders {
+        return Err(place.refuse("members"));
+    }
+    let lands = used(place, land, Some(limit.clone()), true)?;
+    let spells = used(place, spell, Some(limit), false)?;
     let kind = CardKind::Land;
     if lands.len() != spells.len() {
         return Err(place.refuse("members"));
@@ -535,6 +694,7 @@ pub(super) fn either(
             let same = Permit {
                 spell: land.spell.clone(),
                 action: PlayAction::Play,
+                then: land.then.clone(),
                 ..spell
             } == land;
             if !same || !land.spell.0.contains(&Atom::Type { kind }) {

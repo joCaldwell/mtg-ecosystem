@@ -7,10 +7,10 @@ use crate::engine::proposals::{self, Prices};
 use crate::engine::{
     AnnouncementOrigin, BatchCause, Binder, CardFace, CastDeparture, CastKeyword, CastOption,
     CastZone, Casting, Characteristics, ChosenOption, Definition, EffectId, Event, FaceDown,
-    FaceLayout, Frame, Object, ObjectBefore, ObjectId, PlayerId, Quantity,
-    ResolvedEffectKind, RuleError, RulesTxn, SpellTiming, StackDeparture, StackId, StackInstance,
-    StackKind, Zone, attachments, cast, cast_from, costs, history_query, optional_costs,
-    play_window, publish, spell_gifts, stack_costs, triggers,
+    FaceLayout, Frame, Object, ObjectBefore, ObjectId, PlayerId, Quantity, ResolvedEffectKind,
+    RuleError, RulesTxn, SpellTiming, StackDeparture, StackId, StackInstance, StackKind, Zone,
+    attachments, cast, cast_from, costs, history_query, optional_costs, play_window, publish,
+    spell_gifts, stack_costs, triggers,
 };
 use mtg_contracts::kir::{Follows, Permit};
 use std::borrow::Cow;
@@ -29,7 +29,7 @@ pub(in crate::engine) fn begin_cast_values<'a>(
     let printed = &definition.characteristics;
     let values = proposal_values(txn, object, face, face_down, player, printed)?;
     if txn.cast_prohibited(
-        player,
+        (player, object.zone),
         &proposed_names(txn, object, face, face_down)?,
         &values,
     )? {
@@ -360,9 +360,7 @@ pub(super) fn begin_spell_announcement(
         ..StackInstance::ability(id, player, Some(source), StackKind::Spell)
     };
     entry.departure = txn.printed_departure(&entry);
-    if entry.departure == StackDeparture::Unchanged
-        && exiles_instead(txn, &entry)?
-    {
+    if entry.departure == StackDeparture::Unchanged && exiles_instead(txn, &entry)? {
         entry.departure = StackDeparture::ExileInsteadOfGraveyard;
     }
     txn.rules_mut().stack.push(entry);

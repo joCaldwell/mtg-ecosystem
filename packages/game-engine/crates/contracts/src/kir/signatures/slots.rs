@@ -330,6 +330,11 @@ pub(super) const PHASE_OUT: VerbSignature = VerbSignature {
     projections: &[],
     ..TAP_STATUS
 };
+/// CR 406.3: the cards an earlier step exiled face down.
+pub(super) const LET_LOOK: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::LetLook,
+    ..PERMIT
+};
 /// CR 701.12a: both permanents change controller together, or neither.
 pub(super) const EXCHANGE_CONTROL: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::ExchangeControl,

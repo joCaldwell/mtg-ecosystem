@@ -117,8 +117,7 @@ pub struct VisiblePtDelta {
 }
 use mtg_contracts::kir::{
     Amount, Change, ChangeOp, CombatScope, DamageEvent, EventChange, Fixed, Lasting, Layer,
-    ManaChange, Node, PlayerExpr, Pred, Ref, ReplacedEvent,
-    SetExpr, StaticRule, Until, Verb,
+    ManaChange, Node, Past, PlayerExpr, Pred, Ref, ReplacedEvent, SetExpr, StaticRule, Until, Verb,
 };
 pub(in crate::engine) use statics::{Facts, Holder, ReadAt, UntapStepSet, live_battlefield_rules};
 
@@ -502,6 +501,11 @@ impl ResolvedEffectKind {
             | Self::Permit { .. } => None,
         }
     }
+    /// CR 607.2a: a permission to play whatever its source has exiled.
+    pub(super) fn reads_linked_exile(&self) -> bool {
+        matches!(self, Self::Permit { permit, .. }
+            if matches!(permit.cards, SetExpr::Past { of: Past::Linked { .. }, .. }))
+    }
     /// CR 611.2a: whether `verb` is the kind of KIR step that creates this
     /// effect; the sites that pair a step with its effect check the rest.
     pub(super) fn produced_by(&self, verb: &Verb) -> bool {
@@ -647,6 +651,9 @@ pub enum ResolvedEffectKind {
     /// incarnation-bound. A rules change can keep a live filter.
     Permit {
         permit: mtg_contracts::kir::Permit,
+        /// CR 611.2c: who may play them; none where each card's owner may.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        players: Vec<PlayerId>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         objects: Vec<ObjectId>,
     },

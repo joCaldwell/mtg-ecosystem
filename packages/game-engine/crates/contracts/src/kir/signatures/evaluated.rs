@@ -1,14 +1,14 @@
 //! Evaluated verb operand views, slot classification (`classes`), and `Verb::evaluated`.
 use crate::kir::{
     Amount, AttackEntry, Change, ClearedStatus, CombatScope, CounterPart, DamageHit, Destination,
-    EntryCounter, Fixed, Lasting, LibraryPartitionDestination, Permit,
-    PlayerExpr, Pred, Ref, SetExpr, TokenPart, Until, Verb,
+    EntryCounter, Fixed, Lasting, LibraryPartitionDestination, Permit, PlayerExpr, Pred, Ref,
+    SetExpr, TokenPart, Until, Verb,
 };
 
 use super::slots::{
     CHANGE_FACE, CLEAR_STATUS, COPY_CARD, COUNTER, COUNTERS, DAMAGE, DESTROY, DISCARD, DRAW,
-    EXCHANGE_CONTROL, EXILE_LIBRARY_TOP, EXISTING_COUNTERS, GAIN, PERMIT, LAND_PLAYS, LOSS,
-    MILL, MOVE, PARTITION_LIBRARY, PHASE_OUT, PLAY, SACRIFICE, SET_LIFE, SHUFFLE, SHUFFLE_GROUP,
+    EXCHANGE_CONTROL, EXILE_LIBRARY_TOP, EXISTING_COUNTERS, GAIN, LAND_PLAYS, LET_LOOK, LOSS, MILL,
+    MOVE, PARTITION_LIBRARY, PERMIT, PHASE_OUT, PLAY, SACRIFICE, SET_LIFE, SHUFFLE, SHUFFLE_GROUP,
     TAP_STATUS, TOKENS,
 };
 use super::{OperandClass, OperandSlot, VerbSignature};
@@ -70,6 +70,10 @@ pub enum Evaluated<'a> {
     ExchangeControl {
         what: &'a SetExpr,
     },
+    LetLook {
+        what: &'a SetExpr,
+        who: &'a PlayerExpr,
+    },
     ClearStatus {
         what: &'a SetExpr,
         status: ClearedStatus,
@@ -129,6 +133,7 @@ impl<'a> Evaluated<'a> {
             | Self::ChangeFace { .. }
             | Self::Counter { .. }
             | Self::Shuffle { .. }
+            | Self::LetLook { .. }
             | Self::Permit { .. }
             | Self::Damage { .. }
             | Self::Counters { .. }
@@ -182,6 +187,7 @@ impl<'a> Evaluated<'a> {
             Self::Permit { permit, .. } | Self::Play { permit } => {
                 vec![(slot(0), OperandClass::set(&permit.cards))]
             }
+            Self::LetLook { what, .. } => vec![(slot(0), OperandClass::set(what))],
             Self::CopyCard { what, count } => vec![
                 (slot(0), OperandClass::set(what)),
                 (slot(1), OperandClass::amount(count)),
@@ -394,9 +400,8 @@ impl Verb {
             Self::CopyCard { what, count } => {
                 Some((&COPY_CARD, Evaluated::CopyCard { what, count }))
             }
-            Self::Permit { permit, until } => {
-                Some((&PERMIT, Evaluated::Permit { permit, until }))
-            }
+            Self::LetLook { what, who } => Some((&LET_LOOK, Evaluated::LetLook { what, who })),
+            Self::Permit { permit, until } => Some((&PERMIT, Evaluated::Permit { permit, until })),
             // CR 608.2n: spell_departure handles the resolving spell
             // before evaluation. An ability moves its source normally.
             Self::Move { what, to } => Some((&MOVE, Evaluated::Move { what, to })),
