@@ -482,9 +482,7 @@ pub(super) fn connive(
     };
     let amount = match count {
         None => Amount::fixed(1),
-        Some(n) => Amount::fixed(
-            crate::operands::fixed_count(n).ok_or_else(|| step("connive", "amount"))? as i64,
-        ),
+        Some(n) => cx.number(n)?,
     };
     let discarded = cx.free_name();
     let body = Node::Seq(vec![

@@ -229,13 +229,11 @@ impl crate::operands::Place for Step<'_, '_> {
                 ast::AmountVariant::CounterRemoval(removed) => {
                     card_result::counters_removed(cx, removed)?
                 }
-                // CR 603.2: "the amount of life you gained", where the
-                // account names the trigger's own life change.
-                ast::AmountVariant::LifeChange(_)
-                    if crate::references::amount(amount).is_some() =>
-                {
-                    card_result::counted(cx, amount)?
+                // CR 603.2, 608.2h: the step or trigger the account names.
+                ast::AmountVariant::LifeChange(_) => {
+                    card_result::measured(cx, amount, kir::StepRole::Amount)?
                 }
+                ast::AmountVariant::Damage(damage) => card_result::damage(cx, amount, damage)?,
                 _ => return Ok(None),
             },
             ast::Amount::ThatMuch(_) => card_result::counted(cx, amount)?,

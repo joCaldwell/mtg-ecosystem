@@ -40,6 +40,7 @@ pub enum Leaves<'a> {
 pub enum Measure {
     Things,
     Damage,
+    Excess,
     Life,
     Counters,
 }
@@ -164,6 +165,7 @@ impl<'a> StepRow<'a> {
     pub fn tells(&self, role: StepRole) -> bool {
         match role {
             StepRole::Amount => !self.much.is_empty(),
+            StepRole::Excess => self.much.contains(&Measure::Excess),
             StepRole::Objects => self.leaves != Leaves::Nothing,
             StepRole::Player => self.lists_players,
         }
@@ -279,7 +281,7 @@ impl Verb {
                     },
                     _ => row.leaves(Home::Stay, None, false),
                 };
-                row.much(&[Measure::Damage]).lists()
+                row.much(&[Measure::Damage, Measure::Excess]).lists()
             }
             Self::Destroy {
                 what,

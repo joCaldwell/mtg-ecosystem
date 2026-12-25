@@ -227,11 +227,115 @@ pub(in super::super) fn greatest_discarded(
     })
 }
 
+/// CR 120.10, 603.2, 608.2h: "the damage dealt this way", "the excess damage
+/// dealt to that creature", "the amount of damage it dealt to that player":
+/// all the damage of the step or event, whose dealer and recipient are those
+/// the words name.
+pub(in super::super) fn damage(
+    cx: &mut StepCx<'_>,
+    amount: &ast::Amount,
+    printed: &ast::AmountVariantDamage,
+) -> Result<Amount, Failure> {
+    use ast::DamageHistoryPredicateSourceTo as To;
+    let other = || operand("amount", "damage:other_event");
+    let role = match printed.measure {
+        ast::AmountVariantDamageMeasure::Dealt => kir::StepRole::Amount,
+        ast::AmountVariantDamageMeasure::Excess => kir::StepRole::Excess,
+    };
+    let measured = measured(cx, amount, role)?;
+    let by = match printed.by.as_deref() {
+        Some(by) => Some(super::super::pilot_object(cx, by)?),
+        None => None,
+    };
+    let step = match &measured {
+        Amount::Var {
+            of:
+                Ref::Past {
+                    of: kir::Past::Step { id },
+                    ..
+                },
+        } => Some(*id),
+        _ => None,
+    };
+    let Some(id) = step else {
+        use kir::{EventObjectRole as Role, EventPlayerRole as Who};
+        let dealt = |object: &Ref| {
+            *object
+                == Ref::EventObject {
+                    role: Role::DealtDamage,
+                }
+                || *object == Ref::Source && cx.event.source_object(Role::DealtDamage)
+        };
+        if role != kir::StepRole::Amount || !by.as_ref().is_none_or(dealt) {
+            return Err(other());
+        }
+        let same = match printed.to.as_deref() {
+            None => true,
+            Some(To::PlayerRef(who)) => {
+                pilot_player(cx, who)?
+                    == PlayerExpr::Is {
+                        who: Ref::EventPlayer {
+                            role: Who::DamagedPlayer,
+                        },
+                    }
+            }
+            Some(To::ObjectRef(what)) => {
+                super::super::pilot_object(cx, what)?
+                    == Ref::EventObject {
+                        role: Role::Damaged,
+                    }
+            }
+        };
+        return same.then_some(measured).ok_or_else(other);
+    };
+    let to = match printed.to.as_deref() {
+        None => None,
+        Some(To::ObjectRef(what)) => Some(super::super::pilot_object(cx, what)?),
+        Some(To::PlayerRef(_)) => return Err(other()),
+    };
+    let Some(Verb::Damage { source, hits, .. }) = cx
+        .kept(id)
+        .and_then(|Instruction::Kernel { node, .. }| Some(kir::step_of(node)?.verb))
+    else {
+        return Err(other());
+    };
+    let hit = |object: &Ref| {
+        matches!(hits.as_slice(), [kir::DamageHit { to, .. }]
+        if match to.as_slice() {
+            [kir::DamageTo::Ref { who }] => who == object,
+            [kir::DamageTo::Objects { set: SetExpr::One { object: one } }] => one == object,
+            _ => false,
+        })
+    };
+    if by.as_ref().is_some_and(|by| by != source) || !to.as_ref().is_none_or(hit) {
+        return Err(other());
+    }
+    Ok(measured)
+}
+
 /// CR 603.2, 608.2c: lower the account's quantity producer. A local step
 /// yields what it actually did in the same sequence.
 pub(in super::super) fn counted(
     cx: &mut StepCx<'_>,
     amount: &ast::Amount,
+) -> Result<Amount, Failure> {
+    named_number(cx, amount, None)
+}
+
+/// CR 608.2h: a number the words name by its kind ("the life lost this way"),
+/// summed over every player and thing of the step.
+pub(in super::super) fn measured(
+    cx: &mut StepCx<'_>,
+    amount: &ast::Amount,
+    role: kir::StepRole,
+) -> Result<Amount, Failure> {
+    named_number(cx, amount, Some(role))
+}
+
+fn named_number(
+    cx: &mut StepCx<'_>,
+    amount: &ast::Amount,
+    measure: Option<kir::StepRole>,
 ) -> Result<Amount, Failure> {
     use crate::resolution::{Past, RefEntry, ResolvedRef};
 
@@ -288,6 +392,14 @@ pub(in super::super) fn counted(
         return Ok(Amount::Var {
             of: Ref::kept(keep(cx, from), kir::StepRole::Amount),
         });
+    }
+    if let Some(role) = measure {
+        let verb = kir::step_of(node).ok_or_else(unproved)?.verb;
+        if !verb.row().tells(role) {
+            return Err(unproved());
+        }
+        let of = Ref::kept(keep(cx, from), role);
+        return Ok(Amount::Var { of });
     }
     // What each of several players did is no one number.
     let verb = kir::step_of(node)

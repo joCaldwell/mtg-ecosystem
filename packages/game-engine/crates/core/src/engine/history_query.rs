@@ -613,6 +613,26 @@ impl HistoryLedger {
         })
     }
 
+    /// CR 120.10: the damage beyond lethal that these events dealt.
+    pub(super) fn excess_damage(&self, events: &[OccurrenceId]) -> Quantity {
+        let first = events.iter().map(|event| event.batch).min();
+        let mut total = Quantity::zero();
+        for row in self.records.iter().rev() {
+            let HistoryId::Actual(id) = &row.id else {
+                continue;
+            };
+            if first.is_none_or(|first| id.occurrence.batch < first) {
+                break;
+            }
+            if let HistoryFact::ObjectDamaged { excess, .. } = &row.fact
+                && events.contains(&id.occurrence)
+            {
+                total.add(excess);
+            }
+        }
+        total
+    }
+
     /// The committed cast identified by this exact battlefield entry.
     pub(super) fn completed_cast(&self, change: &MoveOutcome) -> Option<StackId> {
         if change.from != Zone::Stack || change.destination != Zone::Battlefield {

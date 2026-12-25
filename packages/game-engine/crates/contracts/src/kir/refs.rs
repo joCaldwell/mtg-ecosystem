@@ -168,6 +168,8 @@ pub enum StepRole {
     Player,
     /// The number the step actually produced (cards drawn, damage dealt).
     Amount,
+    /// CR 120.10: how much of the damage the step dealt was more than lethal.
+    Excess,
 }
 
 /// What an earlier step, event, target or ability left, by its one address

@@ -316,11 +316,15 @@ impl<'a> Binder<'a> {
             },
             Ref::Past {
                 of: Past::Step { id },
-                role: StepRole::Amount,
+                role: role @ (StepRole::Amount | StepRole::Excess),
                 ..
             } => {
                 let task = self.task.ok_or("a step's number outside its steps")?;
-                match txn.kept_amount(task, *id)? {
+                let held = match role {
+                    StepRole::Excess => txn.kept_excess(task, *id)?,
+                    _ => txn.kept_amount(task, *id)?,
+                };
+                match held {
                     Some(amount) => amount,
                     None => return missing,
                 }

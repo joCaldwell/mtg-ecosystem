@@ -288,6 +288,8 @@ impl Counting<'_, '_, '_> {
             (read, Held::Votes) => matches!(read, Read::Step | Read::Question(_)),
             (Read::Step | Read::Question(_), Held::Number(_)) => true,
             (Read::Size | Read::Base, Held::Number(of)) => match of {
+                // CR 603.2, 608.2h: what the event did no longer changes.
+                Ref::EventAmount => matches!(self.read, Read::Size),
                 // CR 107.3a, 602.2b: the number the activation cost paid.
                 Ref::Past {
                     of: Past::Cost { .. },
@@ -296,7 +298,7 @@ impl Counting<'_, '_, '_> {
                 } => true,
                 Ref::Past {
                     of: Past::Step { .. },
-                    role: StepRole::Amount,
+                    role: StepRole::Amount | StepRole::Excess,
                     ..
                 } => self.sized(),
                 Ref::AnnouncedX => matches!(self.read, Read::Base),

@@ -568,17 +568,50 @@ impl Walker<'_> {
         Ok(prior)
     }
 
-    /// CR 603.2: the trigger is `change`'s own player gaining or losing life.
-    pub(super) fn trigger_changes_life(&self, change: &ast::AmountVariantLifeChange) -> bool {
+    /// CR 603.2, 608.2c, 608.2h: the step or the trigger whose damage or life
+    /// change an amount names. The word names its kind, so what stands between
+    /// them is no matter; two of that kind would be a guess.
+    pub(super) fn measured_event(
+        &self,
+        path: &str,
+        quantity: &ast::AmountVariant,
+    ) -> Proof<Option<String>> {
         use ast::PlayerFilterLifeChangeChange::{Gained, Lost};
-        let changed = match self.trigger {
-            Some(ast::Trigger::GainsLife(gains)) => (Gained, &gains.who),
-            Some(ast::Trigger::LosesLife(loses)) => (Lost, &loses.who),
-            _ => return false,
+        use ast::{AmountVariant as Q, ReplacementEventVariant4Event as Life, Trigger};
+        let (scope, step): (_, &dyn Fn(&ast::Effect) -> bool) = match quantity {
+            Q::Damage(damage) => (damage.scope, &|step| matches!(step, ast::Effect::Damage(_))),
+            Q::LifeChange(change) => (change.scope, &|step| {
+                matches!(step, ast::Effect::Variant98(life)
+                    if (life.effect == Life::GainLife) == (change.change == Gained))
+            }),
+            _ => return Ok(None),
         };
-        change.scope == ast::AmountVariantLifeChangeScope::Contextual
-            && (change.change, change.who.as_ref()) == (changed.0, Some(changed.1))
-            && matches!(**changed.1, ast::PlayerRef::You(_))
+        let (body, trigger) = match self.delayed_body(path) {
+            Some((at, delayed)) => (at, Some(&*delayed.trigger)),
+            None => ("", self.trigger),
+        };
+        let mine = |who: &ast::PlayerRef, change: &ast::AmountVariantLifeChange| {
+            matches!(who, ast::PlayerRef::You(_)) && change.who.as_deref() == Some(who)
+        };
+        let triggered = match (trigger, quantity) {
+            (Some(Trigger::GainsLife(gains)), Q::LifeChange(change)) => {
+                change.change == Gained && mine(&gains.who, change)
+            }
+            (Some(Trigger::LosesLife(loses)), Q::LifeChange(change)) => {
+                change.change == Lost && mine(&loses.who, change)
+            }
+            (Some(Trigger::DealsDamage(_)), Q::Damage(_)) => true,
+            _ => false,
+        } && scope == ast::AmountVariantLifeChangeScope::Contextual;
+        let before = (self
+            .earlier_step(path, "amount:quantity:unproved", step)
+            .ok())
+        .filter(|_| body.is_empty());
+        match (triggered, before) {
+            (true, None) => Ok(Some(format!("{body}/trigger"))),
+            (false, Some(step)) => Ok(Some(step)),
+            _ => Err(no("amount:quantity:event")),
+        }
     }
 
     /// CR 603.2, 608.2c, 608.2h–i: a settled quantity in the same

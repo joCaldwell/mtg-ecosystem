@@ -185,7 +185,12 @@ impl StepProducer {
         };
         let verb = producer.verb;
         let row = verb.row();
-        let roles = [StepRole::Amount, StepRole::Objects, StepRole::Player];
+        let roles = [
+            StepRole::Amount,
+            StepRole::Excess,
+            StepRole::Objects,
+            StepRole::Player,
+        ];
         Some(Self {
             searched,
             verb: Some(row.kind?),

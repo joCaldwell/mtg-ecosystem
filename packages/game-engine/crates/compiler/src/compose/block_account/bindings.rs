@@ -108,20 +108,12 @@ impl Walker<'_> {
                 self.refer(path.to_owned(), ResolvedRef::Past(Past::Number(producer)));
             }
         }
-        // CR 107.3f, 603.2: the most the payer may choose for X, "the amount
-        // of life you gained", is the trigger's own life change.
+        // CR 603.2, 608.2h: "the damage dealt this way" is a step's, "the
+        // amount of life you gained" the trigger's own event.
         if let Some(ast::Amount::Variant(quantity)) = amount
-            && let ast::AmountVariant::LifeChange(change) = quantity.as_ref()
-            && self.priced_x.as_ref().is_some_and(|payment| {
-                path.strip_prefix(payment.as_str()) == Some("/variableConstraints/0/maximum")
-            })
-            && self.trigger_changes_life(change)
-            && self.quantity_antecedent(path)? == "/trigger"
+            && let Some(producer) = self.measured_event(path, quantity)?
         {
-            self.refer(
-                path.to_owned(),
-                ResolvedRef::Past(Past::Number("/trigger".to_owned())),
-            );
+            self.refer(path.to_owned(), ResolvedRef::Past(Past::Number(producer)));
         }
         // CR 702.54b, 702.77a: bloodthirst defines its own X, and reinforce's
         // cost announces it.

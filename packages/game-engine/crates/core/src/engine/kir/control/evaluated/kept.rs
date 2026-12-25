@@ -221,6 +221,17 @@ impl RulesTxn {
         Ok(kept.and_then(|result| result.amount.clone()))
     }
 
+    /// CR 120.10: how much of the damage a finished step dealt was more than
+    /// lethal, for each permanent summed over all its damage at once.
+    pub(in crate::engine) fn kept_excess(
+        &self,
+        task: &Task,
+        id: u32,
+    ) -> Result<Option<Quantity>, String> {
+        let kept = self.kept_result(task, id)?;
+        Ok(kept.map(|result| self.state.rules.history.excess_damage(&result.events)))
+    }
+
     /// CR 608.2c: what the named step `id` did in the reader's loop pass,
     /// `None` when it was not performed.
     #[inline]
