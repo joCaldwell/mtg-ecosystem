@@ -100,7 +100,7 @@ impl Knows for Reading<'_, '_, '_> {
                 self.player(players)
                     && member.is_some_and(|member| asked(&member, condition).is_ok())
             }
-            PlayerExpr::OpponentsOf { player } => player.names_one(),
+            PlayerExpr::OpponentsOf { player } => player.names_one() && self.player(player),
             player => everyone(player) || player.names_one(),
         }
     }

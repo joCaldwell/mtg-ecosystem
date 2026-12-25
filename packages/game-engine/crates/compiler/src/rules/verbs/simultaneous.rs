@@ -270,6 +270,14 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
         return Ok(cx.act(Verb::PutCounters { parts }));
     }
     let action = action.expect("two members");
+    // CR 303.4b, 608.2c: in "all A and B attached to ...", the archive
+    // can split the shared restriction onto B alone. Don't act on all A.
+    if operands.windows(2).any(|pair| {
+        matches!(pair, [SetExpr::Matching { filter: a, .. }, SetExpr::Matching { filter: b, .. }]
+            if b.0.iter().any(|atom| matches!(atom, Atom::AttachedTo { .. }) && !a.0.contains(atom)))
+    }) {
+        return Err(step("simultaneous", "attachment_scope"));
+    }
     let what = combine_sets(operands, matches!(action, Action::Tap | Action::Untap))
         .ok_or_else(|| step("simultaneous", "unlowered"))?;
     Ok(cx.act(action.verb(what)))

@@ -150,6 +150,14 @@ fn members(
 /// CR 608.2c, 608.2h: the players a printed filter leaves of its group, each
 /// tested alone.
 fn qualified(filtered: &ast::PlayerRefFiltered, at: &mut dyn Place) -> Result<Who, Failure> {
+    // CR 601.2c, 602.2b, 608.2b: a target must satisfy its description
+    // both when announced and on resolution. Where only filters the effect.
+    if matches!(
+        filtered.base.as_ref(),
+        ast::PlayerRef::TargetPlayer(_) | ast::PlayerRef::TargetOpponent(_)
+    ) {
+        return Err(operand("player", "target_player:qualified"));
+    }
     if filtered.random.is_some() {
         return Err(operand("player", "random"));
     }

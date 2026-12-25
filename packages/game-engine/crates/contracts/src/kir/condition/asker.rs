@@ -168,6 +168,11 @@ impl<'a> Asker<'a> {
     fn set(&self, set: &SetExpr) -> Result<(), KirError> {
         if let SetExpr::Union { parts } = set {
             super::super::check::union_shape(parts)?;
+            // CR 608.2h: summing counts requires disjoint parts. A named
+            // object may also belong to another part of this union.
+            if parts.iter().any(|part| matches!(part, SetExpr::One { .. })) {
+                return Err(unread("set"));
+            }
             return parts.iter().try_for_each(|set| self.set(set));
         }
         match set {
