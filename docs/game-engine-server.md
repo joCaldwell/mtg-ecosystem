@@ -4,7 +4,7 @@ Kind: Contract.
 
 ## Hosted profiles
 
-`commander-foundations-v1` uses its reviewed pool. `dynamic` requires legal decks with every card executable. The profile pins the bulk manifest digest under install-root `catalog/` or `MULTIVERSE_CATALOG_DIR`. Validate the whole deck or board projection at registration. Match and worker pin that projection’s digest.
+`commander-foundations-v1` uses its reviewed pool. `dynamic` requires decks legal in the request’s format with every card executable. The profile pins the bulk manifest digest under install-root `catalog/` or `MULTIVERSE_CATALOG_DIR`. Validate the whole deck or board projection at registration. Match and worker pin that projection’s digest.
 
 Limits pause play without deciding outcomes. At table capacity all seats receive `stop`. Only the owner may use `go_on` when offered to retry with more room. Keep the game active without think time while `status.json` reports `limit_stop`.
 
@@ -14,7 +14,7 @@ Limits pause play without deciding outcomes. At table capacity all seats receive
 
 - `admit` checks two to six decks. Return each admitted deck or reject its seat. Dynamic inspections list deck issues and all card gaps. Dynamic precon `fill` replaces unplayable main-deck cards with basics in commander colours or Wastes if colourless.
 - Dynamic `check_board` returns all refusals. An empty checked list permits play. Request failures are separate. Never echo hidden cards.
-- `mtg-server playable` lists dynamic Oracle IDs with profile and catalog digest.
+- `mtg-server playable` lists every executable Oracle ID, legal in a format or not, with profile and catalog digest.
 
 ## Product native lifecycle
 

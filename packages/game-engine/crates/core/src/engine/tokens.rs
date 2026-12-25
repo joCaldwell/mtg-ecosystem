@@ -228,6 +228,18 @@ impl TokenIdentity {
             .as_ref()
             .ok_or_else(|| "missing generated definition".into())
     }
+    /// CR 708.2a: a copy of a face-down permanent has no name.
+    pub(super) fn shown_name(&self) -> Result<Option<String>, String> {
+        let named = !matches!(
+            self.spec,
+            TokenTemplate::TokenCopy {
+                original_face_down: Some(_),
+                ..
+            }
+        );
+        let definition = self.generated_definition()?;
+        Ok(named.then(|| definition.name.clone()))
+    }
     pub(super) fn prepare_source(&self) -> Option<ObjectId> {
         matches!(self.spec, TokenTemplate::PrepareCopy { .. }).then_some(self.source)
     }

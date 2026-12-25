@@ -288,6 +288,16 @@ pub(super) fn entering(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> Optio
     Some(object_candidate_text(txn, viewer, &handle, false))
 }
 
+/// CR 508.4: the name of the token being created that asks what it attacks.
+pub(super) fn entering_token(frame: &Frame) -> Option<&str> {
+    match request(frame)? {
+        ReplacementChoice::EntryQuestion {
+            question: kir::EntryQuestion::Attack { token, .. },
+        } => token.as_ref()?.name.as_deref(),
+        _ => None,
+    }
+}
+
 /// CR 614.12a: what is given for the entry the question is about.
 pub(super) fn entry_gift(frame: &Frame) -> Option<&Things> {
     match request(frame)? {

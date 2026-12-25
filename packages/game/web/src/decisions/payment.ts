@@ -210,13 +210,14 @@ export function hybridPick(decision: Decision, halves: readonly HybridPayment[])
     return c?.candidate === 'cost_outcome' && c.cost.generic === generic && [...c.cost.colored].sort().join() === colored && (c.life ?? '0') === life; });
   return index === undefined ? null : { answer: 'pick', picks: [[index]] };
 }
-/** A hybrid symbol of the spell being paid for, announced as one `half` but open until that is paid: `at` is its place among the halves. */
+/** A hybrid symbol of the spell or ability being paid for, announced as one `half` but open until that is paid: `at` is its place among the halves. */
 export interface OpenHybrid { readonly symbol: HybridSymbol; readonly half: HybridPayment; readonly at: number }
-/** The spell's symbols whose half is a matter of mana alone; one that life can pay stays as it was answered. */
-export function openHybrids(symbols: readonly HybridSymbol[] = [], halves: readonly HybridPayment[] = []): OpenHybrid[] {
-  return symbols.length !== halves.length ? []
-    : symbols.flatMap((symbol, at) => symbol.colors.includes('pay_two_life') ? [] : [{ symbol, half: halves[at]!, at }]);
+/** Core's open symbols whose half is a matter of mana alone; one that life can pay stays as it was answered. */
+export function openHybrids(hybrid: readonly Omit<OpenHybrid, 'at'>[] = []): OpenHybrid[] {
+  return hybrid.flatMap(({ symbol, half }, at) => symbol.colors.includes('pay_two_life') ? [] : [{ symbol, half, at }]);
 }
+/** The part of the cost a half is, for the mana that pays it. */
+export function halfPart(half: HybridPayment): CostPart { return colorHalf(half) ? { color: half } : 'generic'; }
 /** The open symbols `cost` still owes whole: the printed symbols of a color, and other generic mana, are paid before them. */
 export function owedHybrids(open: readonly OpenHybrid[], cost: ManaCost): OpenHybrid[] {
   const colored: string[] = [...cost.colored];
@@ -239,13 +240,15 @@ export function openSymbols(cost: ManaCost, open: readonly OpenHybrid[]): Return
   }
   return [...rest, ...twos.map(({ symbol }, i) => ({ part: 'generic' as const, at: i + 1, symbol: hybridToken(symbol) }))];
 }
-/** The symbol, and its half, that mana of one of `colors` pays once it is announced anew. */
-export function otherHalf(owed: readonly OpenHybrid[], colors: readonly ManaColor[]): { at: number; color: ManaColor } | null {
+/** The symbol, and its half, that mana of one of `colors` pays once it is announced anew: by its color, else, for mana
+ * that pays nothing as it stands (`any`), as generic mana. */
+export function otherHalf(owed: readonly OpenHybrid[], colors: readonly ManaColor[], any = false): { at: number; half: HybridPayment } | null {
   for (const { symbol, half, at } of owed) {
     const color = symbol.colors.filter(colorHalf).find((other) => other !== half && colors.includes(other));
-    if (color) return { at, color };
+    if (color) return { at, half: color };
   }
-  return null;
+  const two = any && colors.length ? owed.find(({ symbol, half }) => half !== 'pay_two_generic' && symbol.colors.includes('pay_two_generic')) : undefined;
+  return two ? { at: two.at, half: 'pay_two_generic' } : null;
 }
 /** A mana option's own cost, hybrid symbols included; empty when it has none. */
 export function optionCostText(option: Pick<ManaOption, 'cost' | 'hybrid'>): string {
@@ -409,6 +412,48 @@ export function productions(source: PaymentSource, name: string): Production[] {
 
 /** An activation listed with no mana at all (X at 0, no counters); no list means too many to name. */
 export const addsNothing = ({ outputs }: Pick<ManaOption, 'outputs'>) => outputs.length === 1 && !outputs[0]!.length;
+
+/** What a mana ability does to the objects picked for its cost: the word that asks for one, and what one then is. */
+const TAKE_WORDS = { sacrifice: ['Sacrifice', 'sacrificed'], exile: ['Exile', 'exiled'], return_to_hand: ['Return', 'returned'], discard: ['Discard', 'discarded'], tap_other: ['Tap', 'tapped'] } as const;
+const takesSource = ({ effects = [] }: ManaOption) => effects.some((e) => 'source' in e && e.source);
+function takeEffect({ effects = [] }: ManaOption): keyof typeof TAKE_WORDS | null {
+  const kinds = effects.flatMap((e) => e.effect in TAKE_WORDS && !('source' in e && e.source) ? [e.effect as keyof typeof TAKE_WORDS] : []);
+  return kinds.find((kind) => kind !== 'tap_other') ?? kinds[0] ?? null;
+}
+export const takeWords = (ability: ManaOption): readonly [string, string] => { const effect = takeEffect(ability); return effect ? TAKE_WORDS[effect] : ['Choose', 'chosen']; };
+/** The question for that pick, in the cost's own printed words where `text` has them once: "Sacrifice a creature for Phyrexian Altar". */
+export function takeQuestion(ability: ManaOption, text: string | null | undefined, name: string): string {
+  const verb = takeWords(ability)[0], costs = (text ?? '').replace(/\([^)]*\)/g, '').split('\n').flatMap((line) => /^([^:"]+): Add\b/.exec(line)?.[1]?.split(', ') ?? []);
+  const said = [...new Set(costs.filter((cost) => cost.startsWith(`${verb} `)))];
+  return `${said.length === 1 ? said[0]!.replace(/ you control$/, '') : `Choose what to ${verb === 'Choose' ? 'use' : verb.toLowerCase()}`} for ${name}`;
+}
+/** What the `staged` uses give up, and what they tap. */
+function spentBy(staged: readonly Production[]) {
+  const gone = new Set<string>(), tapped = new Set<string>();
+  for (const { plan, ability: used } of staged) {
+    const effect = takeEffect(used);
+    if (used.taps) tapped.add(plan.source);
+    if (takesSource(used)) gone.add(plan.source);
+    if (effect) for (const id of plan.takes ?? []) (effect === 'tap_other' ? tapped : gone).add(id);
+  }
+  return { gone, tapped };
+}
+/** Whether using `source` up for `ability` too leaves what `limit` keeps for the rest of the cost. */
+export function withinLimit(limit: NonNullable<NonNullable<ManaOption['takes']>['limit']>, ability: ManaOption, source: string, staged: readonly Production[], at: (candidate: number) => string | null): boolean {
+  const { gone, tapped } = spentBy(staged), among = new Set(limit.among.flatMap((candidate) => at(candidate) ?? []));
+  const usedUp = (id: string) => gone.has(id) || limit.tapped && tapped.has(id);
+  return !among.has(source) || usedUp(source) || !(takesSource(ability) || limit.tapped && ability.taps) || [...among].filter(usedUp).length < limit.most;
+}
+/** What `ability` of `source` can still take after the `staged` uses, those `picked` for it included: of what core offers, less what a use before it
+ * gave up or tapped, and less what `limit` keeps for the rest of the cost. `at` reads a candidate's handle. */
+export function takeable(ability: ManaOption, source: string, staged: readonly Production[], picked: readonly string[], at: (candidate: number) => string | null): string[] {
+  const { from = [], limit } = ability.takes ?? {}, { gone, tapped } = spentBy(staged), taps = takeEffect(ability) === 'tap_other';
+  const handles = (of: readonly number[]) => of.flatMap((candidate) => at(candidate) ?? []), among = new Set(handles(limit?.among ?? []));
+  const usedUp = (id: string) => gone.has(id) || !!limit?.tapped && tapped.has(id) || id === source && (takesSource(ability) || !!limit?.tapped && !!ability.taps);
+  const counts = (id: string) => (!taps || !!limit?.tapped) && among.has(id) && !usedUp(id);
+  const room = limit ? limit.most - [...among].filter(usedUp).length - picked.filter(counts).length : 0;
+  return handles(from).filter((id) => !gone.has(id) && !(taps && tapped.has(id)) && (picked.includes(id) || !counts(id) || room > 0));
+}
 
 /** Whether any of a source's mana can pay here: not spend-restricted away from this cost (CR 106.6),
  * and more than nothing. */

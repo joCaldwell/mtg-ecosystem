@@ -568,8 +568,12 @@ pub enum VisibleTableEvent {
         player: PlayerId,
         pile: u8,
     },
-    /// What players chose in secret, shown to everyone at once.
-    ChoicesRevealed {
+    /// CR 608.2d: the values and players chosen as an effect resolved, by who
+    /// chose; one entry for each when one player chose several. `secretly`:
+    /// chosen in secret, and shown to everyone now. A choice made as a
+    /// permanent enters is on the permanent instead.
+    ChoicesMade {
+        secretly: bool,
         choices: Vec<RevealedChoice>,
     },
     /// CR 104.2b: an effect made `player` win. Its source is named as in

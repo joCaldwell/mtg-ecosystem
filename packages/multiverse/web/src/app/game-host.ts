@@ -4,7 +4,7 @@ import { api, ApiError, type GameLaunchResult, type GameView, type SeatChoice } 
 import { useQuery } from "../api/useQuery.ts";
 import { PHONE_QUERY } from "./breakpoints.ts";
 import { href, navigate } from "./routes.ts";
-import { cancelDeckImagePrefetch, pauseDeckImagePrefetch } from "./deck-image-cache.ts";
+import { cancelDeckImagePrefetch, pauseDeckImagePrefetch, prefetchDeckImages } from "./deck-image-cache.ts";
 import { Button, ButtonLink, ConfirmDialog, ErrorLine, ErrorPanel, Loading, Toolbar, useToast } from "../ui/index.ts";
 
 export type { ReplayLink };
@@ -171,6 +171,7 @@ export const gameBrowserHost: GameBrowserHost = {
   ApiError, backHref: href({ page: "play" }),
   // Deck-builder serves exact Scryfall card art from this origin.
   cardImages: "/api/card-images",
+  warmDeck: prefetchDeckImages,
   // Signed-in token art by creator (deck-builder `deck/tokens.ts`).
   tokenPrintings: "/api/token-printings",
   gameHref: gameId => href({ page: "live-game", gameId }),
