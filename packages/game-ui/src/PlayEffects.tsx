@@ -1,5 +1,6 @@
 import { useMemo, useState, type CSSProperties } from 'react';
-import { groupEffects, markGroups, type PlayEffect } from './play-effect-model.ts';
+import { alike, groupEffects, joined, markGroups, panelLine, type PlayEffect } from './play-effect-model.ts';
+export { effectLine } from './play-effect-model.ts';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayArrow } from './PlayArrow.tsx';
 import { PlayManaText } from './PlayMana.tsx';
@@ -78,6 +79,7 @@ export function PlayEffects({ effects, active, seats, onHover, onShow, onRemove 
                     : <PlayPanelWords text={effect.affects} names={names} />}</span></>}
                 </span>
                 {effect.unmet && <span className={styles.unmet}>{effect.unmet}</span>}
+                {effect.holds != null && <>{' '}<span className={styles.holds} data-on={effect.holds || undefined}>{effect.holds ? 'On now' : 'Not on now'}</span></>}
               </button>
               {onRemove && <button type="button" className={styles.remove} aria-label={`End ${effect.text}`} title="End"
                 onClick={() => { onHover?.(null); onRemove(effect); }}><PlayIcon name="close" /></button>}
@@ -154,40 +156,6 @@ export function PlayEffectTip({ effects, cards, style }: { effects: readonly Pla
       <p className={styles.tipEnds}>{capital(group[0].duration)}</p>
     </section>)}
   </div>;
-}
-
-/** A source's effects that read alike (the same words, both pending or
- * not, and the same `more`), such as one trigger resolved three times: one
- * line with its count. */
-function alike(group: readonly PlayEffect[], more: (effect: PlayEffect) => string = () => ''): { key: string; effect: PlayEffect; count: number; all: PlayEffect[] }[] {
-  const lines = new Map<string, { key: string; effect: PlayEffect; count: number; all: PlayEffect[] }>();
-  for (const effect of group) {
-    const key = alikeKey(effect, more), line = lines.get(key);
-    if (line) { line.count += 1; line.all.push(effect); } else lines.set(key, { key, effect, count: 1, all: [effect] });
-  }
-  return [...lines.values()];
-}
-const alikeKey = (effect: PlayEffect, more: (effect: PlayEffect) => string) => `${effect.text}\u0000${effect.pending ? 1 : 0}\u0000${more(effect)}`;
-
-/** The rest of what a side panel line shows: alike there means the same whole line. */
-const panelLine = (effect: PlayEffect) => [effect.by, effect.source.id ?? effect.source.name, effect.affects, effect.unmet].join('\u0000');
-
-/** The side panel line holding effect `id`, as it is now, its alike effects
- * joined: what the table lights while that line is pointed at. Null once
- * the effect has gone. */
-export function effectLine(effects: readonly PlayEffect[], id: string): PlayEffect | null {
-  const one = effects.find((effect) => effect.id === id);
-  if (!one) return null;
-  const key = alikeKey(one, panelLine);
-  return joined(effects.filter((effect) => effect.ends === one.ends && effect.endsLabel === one.endsLabel && alikeKey(effect, panelLine) === key));
-}
-
-/** A line's effects as one, applying to all their cards and players. */
-function joined(all: readonly PlayEffect[]): PlayEffect {
-  const [first] = all;
-  if (all.length === 1) return first!;
-  return { ...first!, cards: [...new Set(all.flatMap((effect) => effect.cards ?? []))], seats: [...new Set(all.flatMap((effect) => effect.seats ?? []))],
-    table: all.some((effect) => effect.table) };
 }
 
 function capital(text: string): string {

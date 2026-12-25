@@ -20,6 +20,11 @@
 .effect:is(:hover, [data-active]) .description { color: var(--game-text); }
 /* What it gives that a card lacks now, on its own line. */
 .unmet { display: block; color: var(--game-muted); }
+/* Whether a static ability's condition holds now, in the side panel and preview. */
+.holds { color: var(--game-warn); }
+.holds[data-on] { color: var(--game-good); }
+.effect > .holds { display: block; margin-top: .25rem; }
+.statics { --game-mana-size: 1em; display: grid; gap: .25rem; margin: 0; padding: .625rem .75rem .75rem; list-style: none; font-weight: 500; }
 /* A line the host lets the player end: the end control sits after it. */
 .removable { display: flex; align-items: start; gap: .25rem; }
 .removable > .effect { flex: 1; inline-size: auto; }
