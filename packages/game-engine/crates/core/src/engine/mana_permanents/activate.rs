@@ -163,6 +163,16 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(in crate::engine) fn mana_option_takes(
+        &self,
+        player: PlayerId,
+        source: ObjectId,
+        object: &mut dyn FnMut(ObjectId) -> u32,
+    ) -> Result<Vec<Option<ManaTakes>>, String> {
+        mana_option_takes(self, player, source, object)
+    }
+
+    #[inline]
     pub(super) fn mana_cost_picks(
         &self,
         activation: &ManaActivation,
@@ -212,7 +222,7 @@ impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn begin_payment_mana(
         &mut self,
-        input: &AcceptedInput,
+        input: &PendingInput,
         source: ObjectId,
         resume: Frame,
     ) -> Result<(), String> {
@@ -237,7 +247,7 @@ impl RulesTxn {
         slot: ManaSlot,
         resume: Frame,
     ) -> Result<(), String> {
-        start_mana_ability(self, input, source, slot, None, resume)
+        start_mana_ability(self, input, source, slot, Named::default(), resume)
     }
 
     #[inline]
@@ -568,12 +578,17 @@ fn remaining_payment_budget(
     }))
 }
 
-/// The objects a mana ability's cost may take, and what limits the pick.
-type ManaCostOffer = (Vec<ObjectId>, Option<JointRule>);
+/// The objects a mana ability's cost may take. Of those in `shared`, which
+/// the outer payment can use too, all its mana abilities may take `spare`.
+struct ManaCostOffer {
+    objects: Vec<ObjectId>,
+    shared: Vec<ObjectId>,
+    spare: usize,
+}
 
 /// CR 601.2h, 118.3: the objects a mana ability's chosen cost may take at
-/// once, and the rule that keeps enough of them for the outer payment
-/// `budget` describes. None when no selection pays the cost.
+/// once, leaving enough of them for the outer payment `budget` describes.
+/// None when no selection pays the cost.
 fn mana_cost_offer(
     txn: &RulesTxn,
     player: PlayerId,
@@ -590,30 +605,70 @@ fn mana_cost_offer(
                 && (objects.iter())
                     .all(|id| !budget.committed(cost.act, id) && !budget.consumes(cost.act, *id))
         });
-        return Ok(free.then_some((objects, None)));
+        return Ok(free.then_some(ManaCostOffer {
+            objects,
+            shared: vec![],
+            spare: 0,
+        }));
     }
     let count = cost.locked_count()? as usize;
-    let mut rule = None;
+    let (mut shared, mut spare) = (vec![], 0);
     if let Some(budget) = budget {
         if !budget.available() {
             return Ok(None);
         }
-        let spare = budget.eligible.len() - budget.required;
+        spare = budget.eligible.len() - budget.required;
         let needed = |id: &ObjectId| budget.consumes(cost.act, *id);
         objects.retain(|id| !budget.committed(cost.act, id) && (spare > 0 || !needed(id)));
-        let shared = objects.iter().filter(|id| needed(id)).count();
-        if objects.len() - shared + shared.min(spare) < count {
+        shared = objects.iter().copied().filter(|id| needed(id)).collect();
+        if objects.len() - shared.len() + shared.len().min(spare) < count {
             return Ok(None);
         }
-        if shared.min(count) > spare {
-            let weight = |id| Quantity::from(-i64::from(needed(id)));
-            rule = Some(JointRule::WeightAtLeast {
-                weights: objects.iter().map(weight).collect(),
-                min: Quantity::from(-(spare as i64)),
-            });
-        }
     }
-    Ok((objects.len() >= count).then_some((objects, rule)))
+    Ok((objects.len() >= count).then_some(ManaCostOffer {
+        objects,
+        shared,
+        spare,
+    }))
+}
+
+/// CR 605.3a: what each ability `mana_options` lists for `source` may take,
+/// where its cost has the seat choose, with `object` naming the candidates.
+fn mana_option_takes(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    object: &mut dyn FnMut(ObjectId) -> u32,
+) -> Result<Vec<Option<ManaTakes>>, String> {
+    let frame = &txn.state.rules.frame;
+    let outer = outer_payment_budget(txn, frame)?.filter(|budget| !budget.eligible.is_empty());
+    let takes = |identity| -> Result<_, String> {
+        let slot = match identity {
+            ManaAbilityIdentity::Intrinsic { .. } => return Ok(None),
+            ManaAbilityIdentity::Printed { index } => ManaSlot::Printed(index),
+            ManaAbilityIdentity::Granted { grant } => ManaSlot::Granted(grant),
+        };
+        let ability = txn.mana_ability_at(source, slot)?;
+        let terms = &ability.cost().terms;
+        let Some(cost) = terms.things().filter(|cost| !cost.takes_all()) else {
+            return Ok(None);
+        };
+        let budget = remaining_payment_budget(txn, frame, source, terms)?;
+        let offer = mana_cost_offer(txn, player, source, terms, cost, budget.as_ref())?;
+        let count = cost.locked_count()?;
+        Ok(offer.map(|offer| ManaTakes {
+            count,
+            from: offer.objects.into_iter().map(&mut *object).collect(),
+            limit: outer.as_ref().map(|outer| TakeLimit {
+                among: outer.eligible.iter().copied().map(&mut *object).collect(),
+                most: outer.eligible.len().saturating_sub(outer.required) as u32,
+                tapped: outer.needs_untapped,
+            }),
+        }))
+    };
+    (txn.mana_option_identities(player, source)?.into_iter())
+        .map(takes)
+        .collect()
 }
 
 /// One pick of every object the pending mana ability's cost takes.
@@ -624,14 +679,26 @@ fn mana_cost_request(
     let terms = &a.ability.cost().terms;
     let cost = terms.things().ok_or("missing chosen mana cost")?;
     let budget = remaining_payment_budget(txn, txn.saved_frame(a.resume)?, a.source, terms)?;
-    let Some((objects, rule)) =
-        mana_cost_offer(txn, a.player, a.source, terms, cost, budget.as_ref())?
+    let Some(ManaCostOffer {
+        objects,
+        shared,
+        spare,
+    }) = mana_cost_offer(txn, a.player, a.source, terms, cost, budget.as_ref())?
     else {
         return Ok(None);
     };
     let reason = chosen_cost::pick_reason(cost);
     let count = cost.locked_count()? as usize;
     let mut decision = txn.pick_objects(a.player, reason, objects, count);
+    // By the decision's own order of its candidates.
+    let weight = |row: &_| {
+        let needed = matches!(row, Candidate::Object { object } if shared.contains(object));
+        Quantity::from(-i64::from(needed))
+    };
+    let rule = (shared.len().min(count) > spare).then(|| JointRule::WeightAtLeast {
+        weights: decision.candidates.iter().map(weight).collect(),
+        min: Quantity::from(-(spare as i64)),
+    });
     if let Shape::Pick { rules, .. } = &mut decision.shape {
         rules.extend(rule);
     }
@@ -647,15 +714,18 @@ fn mana_cost_picks(
     let offer = txn
         .mana_cost_request(a)?
         .ok_or("chosen mana cost no longer payable")?;
-    let mut objects = input.objects()?;
+    admitted(&offer, input.objects()?).ok_or_else(|| "ineligible cost selection".into())
+}
+
+/// `objects`, ascending, if `offer` admits them as its pick.
+fn admitted(offer: &Decision<Rules>, mut objects: Vec<ObjectId>) -> Option<Vec<ObjectId>> {
     let picks = objects
         .iter()
         .map(|&object| offer.index(&Candidate::Object { object }))
-        .collect::<Option<Vec<_>>>()
-        .ok_or("ineligible cost selection")?;
-    offer.check(&Answer::Pick { picks: vec![picks] })?;
+        .collect::<Option<Vec<_>>>()?;
+    offer.check(&Answer::Pick { picks: vec![picks] }).ok()?;
     objects.sort_unstable();
-    Ok(objects)
+    Some(objects)
 }
 
 fn mixed_mana_choices(
@@ -746,7 +816,7 @@ fn mana_source_choice_step(
 
 fn begin_payment_mana(
     txn: &mut RulesTxn,
-    input: &AcceptedInput,
+    input: &PendingInput,
     source: ObjectId,
     resume: Frame,
 ) -> Result<(), String> {
@@ -757,6 +827,7 @@ fn begin_payment_mana(
             PayAnswer::Activate {
                 option: Some(option),
                 output,
+                takes,
                 ..
             },
     } = &input.answer
@@ -769,7 +840,17 @@ fn begin_payment_mana(
             let option = txn.mana_option(input.player, source, identity, None).ok()?;
             option.outputs.get(output as usize).cloned()
         });
-        return begin_selected_mana(txn, input, source, identity, preset, resume);
+        let takes = (takes.iter())
+            .map(|at| match input.decision.candidate(*at)? {
+                Candidate::Object { object } => Ok(*object),
+                _ => Err("mana cost pick is no object".to_string()),
+            })
+            .collect::<Result<_, _>>()?;
+        let named = Named {
+            output: preset,
+            takes,
+        };
+        return begin_selected_mana(txn, input, source, identity, named, resume);
     }
     if txn.is_permanent_mana(source)? {
         txn.begin_permanent_mana(input, source, resume)
@@ -798,18 +879,25 @@ fn begin_permanent_mana(
         Ok(())
     } else {
         let slot = txn.only_mana_slot(source)?;
-        start_mana_ability(txn, input, source, slot, None, resume)
+        start_mana_ability(txn, input, source, slot, Named::default(), resume)
     }
 }
 
+/// What an activation's answer already chose.
+#[derive(Default)]
+struct Named {
+    output: Option<Vec<Color>>,
+    takes: Vec<ObjectId>,
+}
+
 /// CR 605.3a: activate the named ability of `source` without its pick;
-/// `preset` is the production chosen up front.
+/// `named` is what was chosen up front.
 fn begin_selected_mana(
     txn: &mut RulesTxn,
     input: &AcceptedInput,
     source: ObjectId,
     identity: ManaAbilityIdentity<ObjectId, crate::EffectKey>,
-    preset: Option<Vec<Color>>,
+    named: Named,
     resume: Frame,
 ) -> Result<(), String> {
     if txn.is_permanent_mana(source)? {
@@ -827,7 +915,7 @@ fn begin_selected_mana(
         ManaAbilityIdentity::Printed { index } => ManaSlot::Printed(index),
         ManaAbilityIdentity::Granted { grant } => ManaSlot::Granted(grant),
     };
-    start_mana_ability(txn, input, source, slot, preset, resume)
+    start_mana_ability(txn, input, source, slot, named, resume)
 }
 
 fn start_mana_ability(
@@ -835,7 +923,7 @@ fn start_mana_ability(
     input: &AcceptedInput,
     source: ObjectId,
     slot: ManaSlot,
-    preset: Option<Vec<Color>>,
+    named: Named,
     resume: Frame,
 ) -> Result<(), String> {
     let ability = txn.mana_ability_at(source, slot)?;
@@ -862,7 +950,8 @@ fn start_mana_ability(
         receipts: vec![],
         paid: None,
         order: None,
-        preset,
+        preset: named.output,
+        takes: named.takes,
     };
     // CR 118.5: a cost of no mana is paid without a question.
     if activation.stage == ManaStage::Payment && !activation.owes_mana()? {
@@ -886,6 +975,15 @@ fn pay_other_costs(
     spending: ManaUnits,
 ) -> Result<(), String> {
     if a.asks().is_some() {
+        // CR 601.2h: a pick named with the activation is made here, unless
+        // what paid the ability's own mana took it.
+        let named = std::mem::take(&mut a.takes);
+        if !named.is_empty()
+            && let Some(offer) = txn.mana_cost_request(&a)?
+            && let Some(selected) = admitted(&offer, named)
+        {
+            return pay_mana_ability(txn, a, spending, selected);
+        }
         a.stage = ManaStage::TapObject;
         a.spending = spending;
         install(txn, a);
