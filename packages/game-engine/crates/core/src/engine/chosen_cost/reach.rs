@@ -99,7 +99,23 @@ pub(super) fn with_objects_to_come(
             if taken.is_empty() || (txn.validate_new_mana_costs(player, object.id, slot)).is_err() {
                 continue;
             }
-            for (mut most, from) in taken {
+            for (mut most, mut from) in taken {
+                // A limited discard or sacrifice may bring the highest-value
+                // cards. Project the same order for every graveyard cost.
+                if most < from.len() && cost.only_from(CostCardZone::Graveyard) {
+                    let mut values = std::collections::BTreeMap::new();
+                    for &id in &from {
+                        let mut value = Quantity::zero();
+                        for &card in txn.current(id)?.components() {
+                            if fits(&card)? && !pool.contains(&card) {
+                                let face = txn.physical_definition(card.card)?;
+                                value.add(&face.characteristics.printed_mana_value());
+                            }
+                        }
+                        values.insert(id, std::cmp::Reverse(value));
+                    }
+                    from.sort_by_key(|id| values[id].clone());
+                }
                 for id in from {
                     if most == 0 {
                         break;
