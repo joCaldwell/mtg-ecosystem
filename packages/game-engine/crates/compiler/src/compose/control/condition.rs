@@ -278,7 +278,10 @@ impl Site<'_> {
         &self,
         path: &str,
         top: &str,
-        (who, outcome): (Option<&ast::PlayerRef>, ast::PlayerFilterPrecedingAction),
+        (who, outcome): (
+            Option<&ast::PlayerRef>,
+            ast::ConditionPrecedingActionOutcome,
+        ),
         siblings: Option<&Siblings<'_>>,
     ) -> Result<Cond, Failure> {
         // CR 107.1c, 608.2d: "you may discard any number of cards. If you do,
@@ -312,8 +315,8 @@ impl Site<'_> {
                 right: kir::Amount::fixed(1),
             };
             return match outcome {
-                ast::PlayerFilterPrecedingAction::Performed => Ok(took),
-                ast::PlayerFilterPrecedingAction::NotPerformed => Ok(Cond::Not {
+                ast::ConditionPrecedingActionOutcome::Performed => Ok(took),
+                ast::ConditionPrecedingActionOutcome::NotPerformed => Ok(Cond::Not {
                     condition: Box::new(took),
                 }),
                 _ => reject("decision:up_to_unable"),
@@ -344,10 +347,10 @@ impl Site<'_> {
         // "doesn't" or "can't" means when nothing was offered is unsettled.
         // A card nobody was offered was not cast.
         let plays = kir::plays(decided);
-        if plays && outcome == ast::PlayerFilterPrecedingAction::Unable {
+        if plays && outcome == ast::ConditionPrecedingActionOutcome::Unable {
             return reject("decision:play_unable");
         }
-        if conditional && !plays && outcome != ast::PlayerFilterPrecedingAction::Performed {
+        if conditional && !plays && outcome != ast::ConditionPrecedingActionOutcome::Performed {
             return reject("decision:conditional_step");
         }
         let decider = match (who, decided) {
@@ -377,11 +380,11 @@ impl Site<'_> {
                 }
             )
         });
-        if outcome == ast::PlayerFilterPrecedingAction::Unable && hidden {
+        if outcome == ast::ConditionPrecedingActionOutcome::Unable && hidden {
             return reject("decision:hidden_choice");
         }
         let of = siblings.past(index);
-        use ast::PlayerFilterPrecedingAction as O;
+        use ast::ConditionPrecedingActionOutcome as O;
         let is = |is| Cond::Past { of, is };
         let not_done = || Cond::Not {
             condition: Box::new(is(kir::StepDecision::Accepted)),
@@ -616,15 +619,15 @@ impl Site<'_> {
             // the spell's own committed cast; a copy was not cast, so it
             // reads false both ways. Only the whole condition: a printed
             // "not" over it would read true for a copy.
-            C::WasCast(cast)
-                if (path == top || cast.when.is_some())
+            C::Happened(said)
+                if (path == top || said.of.when.is_some())
                     && self.context == Context::Spell
-                    && turn_facts::names_this_spell(&cast.what)
-                    && let Some(was) = turn_facts::was_cast(cast, None) =>
+                    && turn_facts::own_cast(&said.of).is_some_and(turn_facts::names_this_spell)
+                    && let Some(was) = turn_facts::was_cast(&said.of, None) =>
             {
                 was
             }
-            C::Variant28(_)
+            C::Variant22(_)
                 if self.context == Context::Spell
                     && crate::compose::costs::this_spell_cost_paid(condition)
                     && self.optional_sentence =>
@@ -681,7 +684,7 @@ impl Site<'_> {
         let step = siblings.step(step).ok_or_else(refused)?;
         let to = match damage.to.as_deref() {
             None => None,
-            Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(what)) => {
+            Some(ast::ObjectFilterAttachedTo::ObjectRef(what)) => {
                 Some(self.acted_on(&format!("{at}/to"), what)?)
             }
             Some(_) => return Err(refused()),
@@ -726,7 +729,7 @@ impl Site<'_> {
         use ast::PutActionSubject as Subject;
         let refused = || unsupported("compose.control", "condition:put_card");
         let you = matches!(*put.who, ast::PlayerRef::You(_));
-        let contextual = put.scope == ast::AmountVariantLifeChangeScope::Contextual;
+        let contextual = put.scope == ast::ObjectRelationEventResultScope::Contextual;
         let (set, (cmp, value)) = match &*put.subject {
             Subject::Filter(cards) if you && !contextual => {
                 let printed = card_result::put_this_way(&cards.filter, &put.to);
@@ -861,7 +864,7 @@ pub(crate) fn decision_sentence<'e>(
     reader: usize,
     at: impl Fn(usize) -> Option<&'e ast::Sentence>,
 ) -> Option<usize> {
-    use ast::PlayerFilterPrecedingAction as O;
+    use ast::ConditionPrecedingActionOutcome as O;
     let read = |index| {
         let sentence: &'e ast::Sentence = at(index)?;
         let read = decision_read(sentence.condition.as_deref()?)?;
@@ -902,8 +905,11 @@ pub(crate) fn required_action(sentence: &ast::Sentence) -> Option<&ast::Effect> 
 /// every decision condition.
 pub(crate) fn decision_read(
     condition: &ast::Condition,
-) -> Option<(Option<&ast::PlayerRef>, ast::PlayerFilterPrecedingAction)> {
-    use ast::PlayerFilterPrecedingAction as O;
+) -> Option<(
+    Option<&ast::PlayerRef>,
+    ast::ConditionPrecedingActionOutcome,
+)> {
+    use ast::ConditionPrecedingActionOutcome as O;
     match condition {
         ast::Condition::YouDo(_) => Some((None, O::Performed)),
         ast::Condition::YouDont(_) => Some((None, O::NotPerformed)),

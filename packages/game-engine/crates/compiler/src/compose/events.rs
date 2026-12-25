@@ -55,7 +55,7 @@ mod zones;
 
 use super::*;
 use crate::operands::{Printed, Thing};
-use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as GraveyardOwner;
+use ast::ZoneRefOwner as GraveyardOwner;
 
 pub(super) use actions::beginning;
 pub(super) use combat::attack_player;

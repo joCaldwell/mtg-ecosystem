@@ -746,8 +746,9 @@ function asEntries(c: Cursor, clauses: Clauses | null): Happened[] | null {
   if (!clauses) return null;
   const { happened, negate } = clauses;
   if (!negate) return happened;
-  if (happened.length > 1 || happened[0].comparison) return null;
-  return [c.mark({ ...happened[0], comparison: { op: "eq", value: fixed(0) } }, c.pos)];
+  // "Didn't attack or enter" is neither of them.
+  if (happened.some(({ comparison }) => comparison)) return null;
+  return happened.map(of => c.mark({ ...of, comparison: { op: "eq", value: fixed(0) } }, c.pos));
 }
 
 /** What an object did or what was done to it: "that attacked this turn", "it
@@ -792,7 +793,7 @@ export function parseHappenedPlayerQualifier(c: Cursor, g: HappenedGrammar, rela
     const passive = !relative && c.word("who", "that") === null;
     if (passive && !c.isWord("dealt")) return null;
     const clauses = parsePredicate(c, g, { is: "player", who: "candidate" }, { head: {}, passive });
-    const happened = clauses?.join === "or" ? null : asEntries(c, clauses);
+    const happened = clauses?.join === "or" && !clauses.negate ? null : asEntries(c, clauses);
     return happened && { happened };
   });
 }
@@ -890,6 +891,28 @@ export function parseLifeChanged(c: Cursor, g: Pick<HappenedGrammar, "parsePlaye
     const change = act(parseVerb(c, actor.form));
     const during = change && parsePeriod(c, ["this-turn"]);
     return during && asAmount(c, { act: change!, who: actor.who, measure: "amount", during }, start);
+  });
+}
+
+/** "[Noncombat] damage dealt to your opponents this turn", "damage dealt to ~
+ * this turn by sources they controlled": all of it added together (CR 120.4,
+ * 608.2i), each source's controller read as it dealt the damage. */
+export function parseDamageTotal(c: Cursor, g: Pick<HappenedGrammar, "parsePlayerRef" | "parseObjectRef">): Amount | null {
+  return c.attempt((c): Amount | null => {
+    const start = c.pos;
+    const damage = c.word("combat", "noncombat") as "combat" | "noncombat" | null;
+    if (!c.words("damage", "dealt", "to")) return null;
+    const at = c.pos;
+    const who: PlayerRef | null = c.words("your", "opponents") ? c.mark({ player: "each-opponent" }, at)
+      : c.attempt(c => c.word("you") !== null ? { player: "you" } : null);
+    const what = who ? null : parseHistoricalObject(c, g);
+    if (!who && (!what || what.ref === "them" || "plural" in what && what.plural)) return null;
+    const during = parsePeriod(c, TURNS);
+    if (!during || c.isWord("by") && !what) return null;
+    const by = c.pos;
+    const under = c.words("by", "sources", "they", "controlled") ? c.mark({ player: "they" } as PlayerRef, by + 2, by + 3) : null;
+    return asAmount(c, { act: "deal-damage", other: { role: "recipient", thing: who ? { match: "player", who } : { match: "object", what: what! } },
+      ...(under ? { under } : {}), ...(damage ? { damage } : {}), measure: "amount", during }, start);
   });
 }
 

@@ -139,7 +139,7 @@ pub(crate) fn share_graveyard(
     target: &mut TargetSpec,
     what: &ast::ObjectRef,
 ) -> Result<(), Failure> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    use ast::ZoneRefOwner as Owner;
     let ast::ObjectRef::Target(printed) = what else {
         return Ok(());
     };

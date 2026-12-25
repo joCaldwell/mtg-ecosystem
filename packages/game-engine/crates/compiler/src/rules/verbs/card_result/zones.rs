@@ -239,7 +239,7 @@ pub(in super::super) fn public_cards(
     cx: &mut StepCx<'_>,
     filter: &ast::ObjectFilter,
 ) -> Result<Option<(SetExpr, ast::ObjectFilter, Option<PlayerExpr>)>, Failure> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    use ast::ZoneRefOwner as Owner;
     // CR 607.2a: "a [filter] card exiled with this".
     if let Some(cards) = crate::compose::linked_exile::matching(filter) {
         let yours = cards.own == Some(ast::ObjectFilterOwn::You);

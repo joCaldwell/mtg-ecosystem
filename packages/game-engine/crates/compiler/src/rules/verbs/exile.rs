@@ -134,7 +134,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
         let there = library::zone_is(
             from,
             ast::Zone::Graveyard,
-            Some(&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your),
+            Some(&ast::ZoneRefOwner::Your),
             None,
         );
         let set = named::live(cx, what)?.filter(|set| there && set.event_cards());
@@ -320,14 +320,8 @@ pub(super) fn exile_object(
 /// library prefix or as top-positioned library cards.
 pub(super) fn library_prefix(
     what: &ast::ObjectRef,
-) -> Result<
-    Option<(
-        Option<&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner>,
-        &ast::Amount,
-    )>,
-    Failure,
-> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Top;
+) -> Result<Option<(Option<&ast::ZoneRefOwner>, &ast::Amount)>, Failure> {
+    use ast::ZoneRefPosition::Top;
     let (zone, position, count) = match what {
         ast::ObjectRef::LibraryCards(prefix) => {
             let ast::ObjectRefLibraryCards {

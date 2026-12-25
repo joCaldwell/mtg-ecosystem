@@ -229,7 +229,7 @@ pub(super) fn is_filter(
                 }
                 // CR 301.5a: the source has a host matching the printed quality.
                 ["attached_to"]
-                    if let Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(node)) =
+                    if let Some(ast::ObjectFilterAttachedTo::ObjectRef(node)) =
                         filter.attached_to.as_deref()
                         && let Some(host) = crate::operands::one_filter(node) =>
                 {
@@ -249,8 +249,7 @@ pub(super) fn is_filter(
     // CR 608.2c: "that creature" after "if enchanted Equipment is attached to
     // a creature" is the one it is attached to, which no reference names.
     if !matches!(**what, ast::ObjectRef::Filter(_))
-        && let Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(host)) =
-            filter.attached_to.as_deref()
+        && let Some(ast::ObjectFilterAttachedTo::ObjectRef(host)) = filter.attached_to.as_deref()
         && crate::operands::one_filter(host).is_some()
     {
         return Err((site.reject)("attached_host"));
@@ -482,7 +481,7 @@ pub(super) fn strict_extremum(
     let ast::ConditionStrictAttributeExtremum {
         what: _,
         attribute,
-        extremum: ast::AmountAttributeExtremumExtremum::Maximum,
+        extremum: ast::ConditionStrictAttributeExtremumExtremum::Maximum,
         among,
     } = strict
     else {

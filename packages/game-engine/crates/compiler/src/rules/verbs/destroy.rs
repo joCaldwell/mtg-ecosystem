@@ -1,5 +1,6 @@
 //! "Destroy" (CR 701.8, 701.19c).
 use super::*;
+use crate::compose::turn_facts::happened;
 
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
@@ -66,15 +67,13 @@ fn destroy_set(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Fa
 fn source_combat_damage(filter: Option<&ast::PlayerFilter>) -> bool {
     let Some(ast::PlayerFilter {
         all_of: None,
-        damage_history: Some(history),
+        happened: Some(happened),
+        being_attacked: None,
         hand_size: None,
         life_total: None,
         counter_constraints: None,
         controls: None,
-        life_change: None,
         chose_option: None,
-        cast_history: None,
-        attack_history: None,
         other_than: None,
         other: None,
         attacking_player: None,
@@ -83,22 +82,18 @@ fn source_combat_damage(filter: Option<&ast::PlayerFilter>) -> bool {
         friend_or_foe: None,
         searched: None,
         voted_for: None,
-        zone_change_history: None,
     }) = filter
     else {
         return false;
     };
-    let ast::PlayerFilterDamageHistory {
-        damage,
-        window,
-        role,
-        source,
-    } = history.as_ref();
-    *damage == Some(ast::PlayerFilterDamageHistoryDamage::Combat)
-        && *role == ast::LitRecipient::Recipient
-        && matches!(&**window, ast::PlayerFilterDamageHistoryWindow::During(during)
-            if during.during == ast::PlayerFilterDamageHistoryWindowDuringDuring::ThisTurn)
-        // CR 510.2: combat damage the source dealt this turn, whatever it is now.
-        && matches!(source.as_deref(), Some(ast::PlayerFilterDamageHistorySource::ObjectRef(source))
-            if crate::references::names_source(source))
+    // CR 510.2: combat damage the source dealt this turn, whatever it is now.
+    let [said] = happened.as_slice() else {
+        return false;
+    };
+    said.act == ast::HappenedAct::DealDamage
+        && said.damage == Some(ast::HappenedDamage::Combat)
+        && happened::only(said, &["what", "other", "damage"]).is_ok()
+        && happened::window(said) == Ok(kir::HistoryWindow::Turn)
+        && happened::is_candidate(happened::other(said, ast::HappenedOtherRole::Recipient))
+        && happened::named(said.what.as_deref()).is_some_and(crate::references::names_source)
 }

@@ -175,14 +175,7 @@ pub(super) fn condition(
         set: &set,
         amount: None,
         reject: &|what| {
-            if [
-                "life_change:",
-                "player_action_history:",
-                "zone_change_history:",
-            ]
-            .iter()
-            .any(|prefix| what.starts_with(prefix))
-            {
+            if what.starts_with("history:") {
                 unsupported("restriction", what)
             } else {
                 reject()

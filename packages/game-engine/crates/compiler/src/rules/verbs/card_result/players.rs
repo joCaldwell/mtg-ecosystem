@@ -24,12 +24,12 @@ pub(crate) fn player_result_read(filtered: &ast::PlayerRefFiltered) -> Option<Pl
     if crate::operands::player_filter_fields(filter) == ["searched"] {
         filter.searched.as_ref().filter(|searched| {
             matches!(&*searched.zone, ast::ZoneRef { zone: ast::Zone::Library, position: None, depth: None, owner: Some(owner) }
-                if matches!(**owner, ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Their))
+                if matches!(**owner, ast::ZoneRefOwner::Their))
         })?;
         Some(PlayerResultRead::Searched)
-    } else if preceding == Some(ast::PlayerFilterPrecedingAction::Unable) {
+    } else if preceding == Some(ast::ConditionPrecedingActionOutcome::Unable) {
         Some(PlayerResultRead::Unable)
-    } else if preceding == Some(ast::PlayerFilterPrecedingAction::Performed) {
+    } else if preceding == Some(ast::ConditionPrecedingActionOutcome::Performed) {
         Some(PlayerResultRead::Performed)
     } else if reads_draw_players(filter) {
         Some(PlayerResultRead::Drew)
@@ -42,15 +42,13 @@ pub(crate) fn player_result_read(filtered: &ast::PlayerRefFiltered) -> Option<Pl
 fn reads_draw_players(filter: &ast::PlayerFilter) -> bool {
     let ast::PlayerFilter {
         all_of: None,
-        damage_history: None,
+        happened: None,
+        being_attacked: None,
         hand_size: None,
         life_total: None,
         counter_constraints: None,
         controls: None,
-        life_change: None,
         chose_option: None,
-        cast_history: None,
-        attack_history: None,
         other_than: None,
         other: None,
         attacking_player: None,
@@ -59,7 +57,6 @@ fn reads_draw_players(filter: &ast::PlayerFilter) -> bool {
         friend_or_foe: None,
         searched: None,
         voted_for: None,
-        zone_change_history: None,
     } = filter
     else {
         return false;

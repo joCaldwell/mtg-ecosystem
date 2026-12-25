@@ -35,7 +35,7 @@ pub(in super::super) fn last_controlled_count(
     let (index, id) = link(cx, way.did)?;
     let destination = match way.reached {
         None => None,
-        Some(Arrival::Graveyard(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any))
+        Some(Arrival::Graveyard(ast::ZoneRefOwner::Any))
             if Did::Event(Event::Destroy).by(action_of(cx, index)) =>
         {
             Some(kir::ZoneExpr::Graveyards)
@@ -296,7 +296,7 @@ pub(in super::super) fn damage(
     amount: &ast::Amount,
     printed: &ast::AmountVariantDamage,
 ) -> Result<Amount, Failure> {
-    use ast::DamageHistoryPredicateSourceTo as To;
+    use ast::ObjectFilterAttachedTo as To;
     let other = || operand("amount", "damage:other_event");
     let role = damage_role(printed);
     let measured = measured(cx, amount, role)?;
@@ -591,7 +591,7 @@ pub(in super::super) fn counters_removed(
             from: SetExpr::One { .. },
             counter: Some(taken),
             ..
-        }) if *taken == kind && removed.scope == ast::AmountVariantLifeChangeScope::ThisWay => {
+        }) if *taken == kind && removed.scope == ast::ObjectRelationEventResultScope::ThisWay => {
             Ok(Amount::Var {
                 of: Ref::kept(id, kir::StepRole::Amount),
             })

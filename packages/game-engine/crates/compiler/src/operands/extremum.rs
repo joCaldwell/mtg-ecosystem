@@ -38,8 +38,8 @@ pub(super) fn greatest_term(
         _ => return None,
     };
     let end = match extremum.extremum {
-        ast::AmountAttributeExtremumExtremum::Maximum => kir::Extremum::Greatest,
-        ast::AmountAttributeExtremumExtremum::Minimum => kir::Extremum::Least,
+        ast::ConditionStrictAttributeExtremumExtremum::Maximum => kir::Extremum::Greatest,
+        ast::ConditionStrictAttributeExtremumExtremum::Minimum => kir::Extremum::Least,
     };
     (property.comparison.op == ast::ComparisonOp::Eq).then_some((
         property,

@@ -67,13 +67,13 @@ fn chooses_player(effect: &ast::Effect) -> bool {
         ast::Effect::ChooseObject(choice) => {
             matches!(
                 choice.what.as_ref(),
-                ast::AmountCounterCountOn::PlayerRef(_)
+                ast::ConditionTargetsTarget::PlayerRef(_)
             )
         }
         ast::Effect::DeclareTarget(target) => {
             matches!(
                 target.what.as_ref(),
-                ast::AmountCounterCountOn::PlayerRef(_)
+                ast::ConditionTargetsTarget::PlayerRef(_)
             )
         }
         _ => false,

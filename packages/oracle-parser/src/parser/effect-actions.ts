@@ -40,16 +40,6 @@ export const parseDraw: StepParser = transactionalStep((c, ctx) => {
     amount = { amount: "chosen", minimum: 0, maximum: amount };
   } else if (amount) c.word("additional");
   if (c.word("card", "cards") === null) return null;
-  if (!amount && who.player === "each-player" && ctx.triggerScope === "leaves-self") {
-    amount = c.attempt(c => {
-      if (!c.words("equal", "to", "the", "amount", "of", "damage", "dealt", "to")) return null;
-      const to = parseObjectRef(c);
-      if (!to || !["self", "this"].includes(to.ref) || !c.words("this", "turn", "by", "sources", "they", "controlled"))
-        return null;
-      return { amount: "happened", of: { act: "deal-damage", other: { role: "recipient", thing: { match: "object", what: to } }, under: { player: "they" },
-        measure: "amount", during: "this-turn" } } satisfies Amount;
-    });
-  }
   const shared = !amount && ctx.sharedTrailingAmount?.at === c.pos ? ctx.sharedTrailingAmount : undefined;
   if (shared) {
     ctx.sharedTrailingAmount = undefined;

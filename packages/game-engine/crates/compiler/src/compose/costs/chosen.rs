@@ -194,7 +194,7 @@ fn takes_all(cost: &ast::Cost) -> Result<Option<Things>, Failure> {
             };
             let mut filter = (*all.filter).clone();
             let graveyard = (filter.zone.take()).is_some_and(|zone| {
-                let theirs = ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Their;
+                let theirs = ast::ZoneRefOwner::Their;
                 your_graveyard(&zone)
                     || zone.zone == ast::Zone::Graveyard
                         && zone.position.is_none()

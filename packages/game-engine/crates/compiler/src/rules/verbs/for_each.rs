@@ -21,7 +21,7 @@ fn scale(count: &mut Amount, size: &Amount) -> Option<()> {
 /// executor as other accounted player members.
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
-    each: &ast::AmountCounterCountOn,
+    each: &ast::ConditionTargetsTarget,
     effects: &[ast::Sentence],
 ) -> Result<Instruction, Failure> {
     let [sentence] = effects else {
@@ -43,8 +43,8 @@ pub(super) fn lower(
         return Err(step("for_each", "instructions"));
     };
     let object = match each {
-        ast::AmountCounterCountOn::PlayerRef(who) => return player_body(cx, who, body),
-        ast::AmountCounterCountOn::ObjectRef(object) => object,
+        ast::ConditionTargetsTarget::PlayerRef(who) => return player_body(cx, who, body),
+        ast::ConditionTargetsTarget::ObjectRef(object) => object,
     };
     let ast::ObjectRef::Each(each) = object.as_ref() else {
         return Err(step("for_each", "domain"));
@@ -188,7 +188,7 @@ fn puts_the_same(node: &kir::Node, var: u32) -> bool {
 /// The players of a loop whose body is more than one plain step and names
 /// none of them.
 pub(super) fn by_player(e: &ast::EffectForEach) -> Option<&ast::PlayerRef> {
-    let ast::AmountCounterCountOn::PlayerRef(who) = &*e.each else {
+    let ast::ConditionTargetsTarget::PlayerRef(who) = &*e.each else {
         return None;
     };
     let one = matches!(e.effects.as_slice(), [ast::Sentence { condition: None, steps, .. }]
@@ -228,7 +228,7 @@ pub(super) fn per_player(
 /// The objects a loop goes through one at a time: its body is more than the
 /// one token creation or draw [`lower`] does for all of them at once.
 pub(super) fn by_member(e: &ast::EffectForEach) -> Option<&ast::ObjectRef> {
-    let ast::AmountCounterCountOn::ObjectRef(each) = &*e.each else {
+    let ast::ConditionTargetsTarget::ObjectRef(each) = &*e.each else {
         return None;
     };
     let at_once = matches!(e.effects.as_slice(), [ast::Sentence { condition: None, steps, .. }]
@@ -389,7 +389,7 @@ pub(super) fn named_member<'s>(
     cx: &StepCx<'_>,
     step: &'s ast::Effect,
 ) -> Option<(&'s ast::PlayerRef, String)> {
-    use ast::AmountCounterCountOn::PlayerRef;
+    use ast::ConditionTargetsTarget::PlayerRef;
     let groups: Vec<&ast::PlayerRef> = match step {
         ast::Effect::Damage(damage) => match damage.to.as_ref() {
             ast::DamageTarget::Player(to) => vec![to.r#ref.as_ref()],
@@ -465,10 +465,7 @@ fn member_free(body: &ast::Effect) -> bool {
                     | ast::ObjectRef::This(_)
             ),
             N::Player(player) => matches!(player, ast::PlayerRef::You(_)),
-            N::ZoneOwner(owner) => matches!(
-                owner,
-                ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your
-            ),
+            N::ZoneOwner(owner) => matches!(owner, ast::ZoneRefOwner::Your),
             N::Filter(filter) => !filter
                 .attacking
                 .iter()

@@ -16,8 +16,8 @@
 use super::*;
 use crate::compose::vars::ids_in;
 use crate::references::Shown;
-use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
-use ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition as Position;
+use ast::ZoneRefOwner as Owner;
+use ast::ZoneRefPosition as Position;
 
 fn search_error(detail: &str) -> Failure {
     step("search", detail)

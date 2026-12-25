@@ -82,7 +82,7 @@ pub(super) fn paid_counter_production(
             else {
                 return Err(operand("amount", "chosen_counter_removal_reference"));
             };
-            if removed.scope != ast::AmountVariantLifeChangeScope::ThisWay
+            if removed.scope != ast::ObjectRelationEventResultScope::ThisWay
                 || crate::operands::object_counter_kind(&counter.r#type)? != *removed_kind
             {
                 return Err(operand("amount", "chosen_counter_removal_reference"));

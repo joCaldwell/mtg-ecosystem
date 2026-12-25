@@ -5,7 +5,7 @@ use crate::rules::permits::{Place, exile_after, permits, zones};
 /// CR 401.5: a continuing private look at exactly the controller's top card.
 /// CR 406.3, 607.2a: "You may look at cards exiled with this [permanent]".
 pub(super) fn look_permission(permission: &ast::LookPermission) -> Result<StaticAbility, Failure> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Top;
+    use ast::ZoneRefPosition::Top;
     if matches!(&*permission.who, ast::PlayerRef::You(_))
         && permission.top_library_changes.is_none()
         && matches!(permission.what.as_slice(), [ast::ObjectRef::Related(cards)]
@@ -26,7 +26,7 @@ pub(super) fn look_permission(permission: &ast::LookPermission) -> Result<Static
         || !matches!(permission.what.as_slice(), [ast::ObjectRef::LibraryCards(cards)]
             if cards.position == Top && one(&cards.count)
                 && cards.of.zone == ast::Zone::Library && cards.of.depth.is_none()
-                && cards.of.owner.as_deref() == Some(&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your) && cards.of.position.is_none())
+                && cards.of.owner.as_deref() == Some(&ast::ZoneRefOwner::Your) && cards.of.position.is_none())
     {
         return Err(gap("look-permission:library-top"));
     }

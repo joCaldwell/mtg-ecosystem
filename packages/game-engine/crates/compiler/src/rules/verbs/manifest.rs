@@ -8,7 +8,7 @@
 //! Pinned Comprehensive Rules 2026-11-06:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+use ast::ZoneRefOwner as Owner;
 
 fn reject(detail: &str) -> Failure {
     step("manifest", detail)
@@ -60,7 +60,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
         return Err(reject("library_prefix"));
     };
     let ast::ObjectRefLibraryCards {
-        position: ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Top,
+        position: ast::ZoneRefPosition::Top,
         count,
         of,
     } = prefix.as_ref()

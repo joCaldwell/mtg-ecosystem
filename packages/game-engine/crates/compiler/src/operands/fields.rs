@@ -34,8 +34,6 @@ pub(crate) fn present_fields(filter: &ast::ObjectFilter) -> Vec<&'static str> {
     let ast::ObjectFilter {
         characteristic_relations,
         all_of,
-        damage_history,
-        zone_change_history,
         any_of,
         none_of,
         types,
@@ -70,7 +68,7 @@ pub(crate) fn present_fields(filter: &ast::ObjectFilter) -> Vec<&'static str> {
         non_token,
         status,
         non_status,
-        combat_history,
+        happened,
         other,
         other_than,
         kicked,
@@ -111,14 +109,12 @@ pub(crate) fn present_fields(filter: &ast::ObjectFilter) -> Vec<&'static str> {
         relation,
         from_among,
     } = filter;
-    let fields: [(&'static str, bool); 78] = [
+    let fields: [(&'static str, bool); 76] = [
         (
             "characteristic_relations",
             characteristic_relations.is_some(),
         ),
         ("all_of", all_of.is_some()),
-        ("damage_history", damage_history.is_some()),
-        ("zone_change_history", zone_change_history.is_some()),
         ("any_of", any_of.is_some()),
         ("none_of", none_of.is_some()),
         ("types", types.is_some()),
@@ -153,7 +149,7 @@ pub(crate) fn present_fields(filter: &ast::ObjectFilter) -> Vec<&'static str> {
         ("non_token", non_token.is_some()),
         ("status", status.is_some()),
         ("non_status", non_status.is_some()),
-        ("combat_history", combat_history.is_some()),
+        ("happened", happened.is_some()),
         ("other", other.is_some()),
         ("other_than", other_than.is_some()),
         ("kicked", kicked.is_some()),
@@ -217,8 +213,6 @@ pub(crate) fn cast_object(what: &ast::TriggerCastWhatObjectFilter) -> Copied<ast
     let copy = twin!(
         characteristic_relations,
         all_of,
-        damage_history,
-        zone_change_history,
         any_of,
         none_of,
         types,
@@ -253,7 +247,7 @@ pub(crate) fn cast_object(what: &ast::TriggerCastWhatObjectFilter) -> Copied<ast
         non_token,
         status,
         non_status,
-        combat_history,
+        happened,
         other,
         other_than,
         kicked,

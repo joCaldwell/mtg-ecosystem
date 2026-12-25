@@ -35,7 +35,7 @@ pub(crate) use compare::{bound, characteristic, held_keyword, lower_counter_comp
 pub(crate) use defenders::{attacked_planeswalker, attacked_player};
 use describe::{Taken, aims, everywhere, one_of, terms};
 pub(crate) use describe::{Thing, describe, printed_controller};
-use did::{declared, moved};
+use did::did;
 pub(crate) use extremum::names_extreme;
 use extremum::{greatest_term, least_or_greatest};
 use fields::only_field;

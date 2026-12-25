@@ -126,7 +126,7 @@ pub(super) fn wins(
         .len()
         .checked_sub(1)
         .ok_or_else(|| reject("missing_repeat"))?;
-    if count.scope != ast::AmountVariantLifeChangeScope::Contextual
+    if count.scope != ast::ObjectRelationEventResultScope::Contextual
         || !matches!(count.who.as_ref(), ast::PlayerRef::You(_))
         || from < cx.floor.instructions
         || !matches!(&instructions[from], Instruction::Kernel { node, source_block }

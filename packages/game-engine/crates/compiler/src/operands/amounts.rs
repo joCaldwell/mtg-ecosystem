@@ -27,28 +27,6 @@ pub(crate) fn signed_fixed(value: &ast::SignedAmount) -> Result<Quantity, Failur
     }))
 }
 
-fn other_casts_mana_value(sum: &ast::AmountCastManaValueSum) -> Result<Amount, Failure> {
-    match (&*sum.who, &*sum.excluding) {
-        (ast::PlayerRef::You(_), ast::ObjectRef::This(this)) if this.noun == "spell" => {
-            Ok(kir::HistoryQuery {
-                window: kir::HistoryWindow::Turn,
-                player: kir::HistoryPlayer::Controller,
-                event: kir::HistoryEvent::Cast {
-                    filter: kir::HistoryCast {
-                        exclude_invocation: true,
-                        ..kir::HistoryCast::default()
-                    },
-                },
-                aggregate: kir::HistoryAggregate::Sum {
-                    field: kir::HistoryField::ManaValue {},
-                },
-            }
-            .amount())
-        }
-        _ => Err(operand("amount", "cast_mana_value_sum:scope")),
-    }
-}
-
 pub(crate) fn fixed_product(factors: Vec<Amount>) -> Result<Amount, Failure> {
     if factors.len() < 2 {
         return Err(operand("amount", "product:arity"));
@@ -79,7 +57,7 @@ pub(crate) fn counted_zone(
     owner: Option<PlayerExpr>,
     at: &dyn Place,
 ) -> Result<kir::ZoneExpr, Failure> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    use ast::ZoneRefOwner as Owner;
     use kir::ZoneExpr as Z;
     let Some(printed) = printed else {
         return Ok(Z::Battlefield);
@@ -254,7 +232,7 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
         A::Third(of) => half(at, &of.of, 3, of.round)?,
         A::Count(count) => at.count(&count.of)?,
         A::CounterCount(count) => {
-            use ast::AmountCounterCountOn as On;
+            use ast::ConditionTargetsTarget as On;
             lower_counter_amount(count, |on| {
                 Ok(match on {
                     On::ObjectRef(on) => CounterHolder::Object(at.object(on)?),
@@ -268,7 +246,7 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
             stat: attribute_stat(sum.attribute),
         },
         A::AttributeExtremum(extremum) => {
-            if extremum.extremum != ast::AmountAttributeExtremumExtremum::Maximum {
+            if extremum.extremum != ast::ConditionStrictAttributeExtremumExtremum::Maximum {
                 return Err(operand("amount", "attribute_extremum:minimum"));
             }
             let set = counted(at.count(&extremum.among)?)?;
@@ -361,7 +339,7 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
         },
         // CR 102.2-102.3, 608.2h: one player's total, the highest in a group.
         A::LifeTotalExtremum(highest)
-            if highest.extremum == ast::AmountAttributeExtremumExtremum::Maximum =>
+            if highest.extremum == ast::ConditionStrictAttributeExtremumExtremum::Maximum =>
         {
             let over = kir::Domain::players(players::player(&highest.among, at)?);
             let var = at.member();
@@ -410,7 +388,6 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
                 of: Box::new(of),
             }
         }
-        A::CastManaValueSum(sum) => other_casts_mana_value(sum)?,
         // CR 701.22a: only a scry's own trigger has the number, which the
         // instruction's check asks of its event.
         A::Variant(event) if matches!(event.as_ref(), ast::AmountVariant::ScryLookedAt(_)) => {
@@ -421,11 +398,11 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
         A::ChosenNumber(_) => crate::operands::chosen_number(at.lasting())
             .ok_or_else(|| operand("amount", "chosen-number"))?,
         // CR 119.3, 601.2h, 608.2i, 903.8: what the committed record says.
-        other => match crate::compose::history_amount(other) {
-            Ok(Some(query)) => query.amount(),
-            Ok(None) => return Err(operand("amount", variant(other))),
-            Err(reason) => return Err(operand("amount", reason)),
-        },
+        A::Happened(clause) => crate::compose::turn_facts::how_many(&clause.of)?.amount(),
+        A::ManaSpent(spent) => crate::compose::turn_facts::reader_spent(spent)
+            .map_err(|reason| operand("amount", reason))?
+            .amount(),
+        other => return Err(operand("amount", variant(other))),
     })
 }
 
@@ -464,7 +441,7 @@ pub(crate) enum CounterHolder {
 /// names. A group of players is counted only as a printed total.
 pub(crate) fn lower_counter_amount(
     count: &ast::AmountCounterCount,
-    resolve: impl FnOnce(&ast::AmountCounterCountOn) -> Result<CounterHolder, Failure>,
+    resolve: impl FnOnce(&ast::ConditionTargetsTarget) -> Result<CounterHolder, Failure>,
 ) -> Result<Amount, Failure> {
     let ast::AmountCounterCount { counter, on, total } = count;
     use ast::ObjectFilterCounterConstraintsItemCounter as Counter;

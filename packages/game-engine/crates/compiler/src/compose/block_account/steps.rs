@@ -13,19 +13,21 @@ use ast::{Cost, Effect, ObjectRef, Trigger};
 pub(super) enum Reference<'a> {
     Source,
     Object(&'a ObjectRef),
-    EntryObject,
     Recipient,
 }
 
 pub(super) fn reference<'a>(paths: &AbilityPaths<'a>, path: &str) -> Option<Reference<'a>> {
-    use ast::AbilityNode;
+    use ast::{AbilityNode, HappenedThingObjectWhat as What};
+    let object = |what: &'a ObjectRef| match what {
+        ObjectRef::This(_) | ObjectRef::SelfObject(_) => Reference::Source,
+        what => Reference::Object(what),
+    };
     match paths.node(path)? {
-        AbilityNode::Object(ObjectRef::This(_) | ObjectRef::SelfObject(_))
-        | AbilityNode::CastRestrictionObject(_)
+        AbilityNode::Object(what) => Some(object(what)),
+        AbilityNode::HappenedObject(What::ObjectRef(what)) => Some(object(what)),
+        AbilityNode::CastRestrictionObject(_)
         | AbilityNode::PregameChoiceObject(_)
         | AbilityNode::PaymentRestrictionObject(_) => Some(Reference::Source),
-        AbilityNode::Object(object) => Some(Reference::Object(object)),
-        AbilityNode::EntryObject(_) => Some(Reference::EntryObject),
         AbilityNode::AbilityRecipient(_) | AbilityNode::CastKeywordRecipient(_) => {
             Some(Reference::Recipient)
         }
@@ -343,7 +345,7 @@ pub(super) fn effect(effect: &Effect) -> Step<'_> {
         },
         // CR 608.2d: a choice among cards or permanents leaves them in place.
         Effect::ChooseObject(step) => match step.what.as_ref() {
-            ast::AmountCounterCountOn::ObjectRef(what) => Step::on(what)
+            ast::ConditionTargetsTarget::ObjectRef(what) => Step::on(what)
                 .done(Event::Choose)
                 .leaving(Produced::InPlace),
             _ => Step::NONE.done(Event::Choose),

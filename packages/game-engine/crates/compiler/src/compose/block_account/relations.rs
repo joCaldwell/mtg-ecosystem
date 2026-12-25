@@ -61,7 +61,7 @@ pub(super) fn relation(field: &str, word: &str, pregame: Pregame) -> Relation {
         (
             "during",
             "any" | "this-combat" | "this-turn" | "this-game" | "last-turn" | "own-last-turn"
-            | "turn" | "next-turn",
+            | "own-cast" | "own-entry" | "object-lifetime" | "turn" | "next-turn",
         )
         // CR 500.1: a step or phase of the turn.
         | (

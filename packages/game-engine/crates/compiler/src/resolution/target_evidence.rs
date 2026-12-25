@@ -104,9 +104,7 @@ impl<'a> Paths<'a> {
     pub(crate) fn their_zone(&self, path: &str) -> bool {
         matches!(
             self.0.get(path),
-            Some(ast::AbilityNode::ZoneOwner(
-                ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Their
-            ))
+            Some(ast::AbilityNode::ZoneOwner(ast::ZoneRefOwner::Their))
         )
     }
 
@@ -118,7 +116,7 @@ impl<'a> Paths<'a> {
         else {
             return false;
         };
-        use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+        use ast::ZoneRefOwner as Owner;
         matches!(self.node(filter), Some(ast::AbilityNode::Filter(filter))
             if matches!(filter.zone.as_deref(), Some(zone)
                 if matches!(zone.zone, ast::Zone::Hand | ast::Zone::Graveyard)
@@ -137,7 +135,7 @@ impl<'a> Paths<'a> {
     pub(crate) fn installed_move_subject(&self, path: &str) -> Option<String> {
         let step = path
             .strip_suffix("/replacement/replace/effects/0/steps/0/what")
-            .or_else(|| path.strip_suffix("/replacement/condition/of/what"))?;
+            .or_else(|| path.strip_suffix("/replacement/condition/of/of/what/what"))?;
         let ast::Effect::CreateReplacement(replacement) = self.effect(step)? else {
             return None;
         };
@@ -262,7 +260,7 @@ impl<'a> Paths<'a> {
             let own = self.sentence(&own).ok_or(unproved)?;
             if !own.condition.as_deref().is_none_or(|condition| {
                 crate::compose::control::decision_read(condition)
-                    == Some((None, ast::PlayerFilterPrecedingAction::Performed))
+                    == Some((None, ast::ConditionPrecedingActionOutcome::Performed))
             }) {
                 return Err(unproved);
             }
@@ -548,18 +546,18 @@ pub(super) fn verify(
             || matches!(paths.player(path), Some(ast::PlayerRef::ChosenPlayer(_)))
             || path.strip_suffix("/to/owner").is_some_and(|step| {
                 matches!(paths.effect(step), Some(ast::Effect::MoveZone(movement))
-                    if matches!(movement.to.owner.as_deref(), Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::ThatPlayer)))
+                    if matches!(movement.to.owner.as_deref(), Some(ast::ZoneRefOwner::ThatPlayer)))
             })
             || (path.ends_with("/instruction/from/owner")
                 && matches!(
                     paths.0.get(path),
                     Some(ast::AbilityNode::ZoneOwner(
-                        ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::ThatPlayer
+                        ast::ZoneRefOwner::ThatPlayer
                     ))
                 ))
             || path.strip_suffix("/library/owner").is_some_and(|step| {
                 matches!(paths.effect(step), Some(ast::Effect::ShuffleIntoLibrary(shuffled))
-                    if matches!(shuffled.library.owner.as_deref(), Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::ThatPlayer)))
+                    if matches!(shuffled.library.owner.as_deref(), Some(ast::ZoneRefOwner::ThatPlayer)))
             })
             || path
                 .strip_suffix("/control")

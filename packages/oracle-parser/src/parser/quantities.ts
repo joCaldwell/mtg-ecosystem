@@ -3,7 +3,7 @@
 // is an object count. CR 103.4, 107.1–107.3, 119.1–119.4, 120.3–120.4,
 // 120.10, 608.2h and 700.5.
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-import { parseLifeChanged } from "./happened.ts";
+import { parseDamageTotal, parseLifeChanged } from "./happened.ts";
 import type { Amount, ChosenValueRef, Color, EventQuantity, ObjectRef, PlayerRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { COLORS } from "../vocab.ts";
@@ -182,6 +182,8 @@ function parseDefiniteQuantity(c: Cursor, g: QuantityGrammar): Amount | null {
     const mana = amountOf ? parseManaPaid(c, g) : null;
     if (mana) return mana;
     if (c.word("life") !== null) return parseLifeTail(c, g);
+    const total = parseDamageTotal(c, g);
+    if (total) return total;
     const excess = c.word("excess") !== null;
     if (c.word("damage") === null) return null;
     return parseDamageTail(c, g, excess ? "excess" : "dealt");

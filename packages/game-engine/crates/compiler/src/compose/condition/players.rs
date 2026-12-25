@@ -454,16 +454,22 @@ fn passes(
     var: u32,
     asked: &mut Vec<Cond>,
 ) -> Result<(), Failure> {
-    if crate::compose::reads_player_history(filter) {
+    for said in filter.happened.iter().flatten() {
         let player = kir::HistoryPlayer::BoundVar { id: var };
-        asked.push(crate::compose::player_history(filter, player, site.reject)?);
-        return Ok(());
+        asked.push(crate::compose::turn_facts::of_member(
+            said,
+            player,
+            site.reject,
+        )?);
     }
     for part in filter.all_of.iter().flatten() {
         passes(site, part, var, asked)?;
     }
     for field in crate::operands::player_filter_fields(filter) {
-        if !matches!(field, "allOf" | "other" | "otherThan" | "attackingPlayer") {
+        if !matches!(
+            field,
+            "allOf" | "happened" | "other" | "otherThan" | "attackingPlayer"
+        ) {
             asked.push(passes_one(site, filter, field, var)?);
         }
     }

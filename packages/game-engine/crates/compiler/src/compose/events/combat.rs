@@ -23,7 +23,7 @@ pub(in super::super) fn attack_player(whom: &ast::PlayerRef) -> Option<kir::Atta
                     if matches!(who.filter.life_total.as_deref(),
                     Some(ast::Comparison { op: ast::ComparisonOp::Eq, value })
                         if matches!(value.as_ref(), ast::Amount::LifeTotalExtremum(x)
-                            if x.extremum == ast::AmountAttributeExtremumExtremum::Maximum
+                            if x.extremum == ast::ConditionStrictAttributeExtremumExtremum::Maximum
                             && matches!(*x.among, P::EachPlayer(_)))) =>
                 {
                     Some(Test::MostLife)
@@ -52,9 +52,9 @@ fn attack_planeswalker(
 }
 
 fn creature_attack_defender(
-    whom: &[ast::AmountCounterCountOn],
+    whom: &[ast::ConditionTargetsTarget],
 ) -> Result<kir::AttackDefenderTest, Failure> {
-    use ast::AmountCounterCountOn as Destination;
+    use ast::ConditionTargetsTarget as Destination;
     let reject = || trigger_field("attacks", "whom");
     let mut result = kir::AttackDefenderTest::default();
     if whom.is_empty() {

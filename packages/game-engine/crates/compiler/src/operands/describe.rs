@@ -131,9 +131,7 @@ pub(super) fn terms(
         attacking,
         ring_bearer,
         has_attached,
-        combat_history,
-        zone_change_history,
-        damage_history,
+        happened,
         commander,
         non_commander,
         control: _,
@@ -404,20 +402,12 @@ pub(super) fn terms(
         });
     }
 
-    if let Some(history) = combat_history {
-        is.push(declared(history, at)?);
-    }
-    if let Some(history) = zone_change_history {
+    for said in happened.iter().flatten() {
         let graveyard = match of {
             Thing::Card(zone) => zone,
             _ => None,
         };
-        is.push(moved(history, graveyard)?);
-    }
-    if let Some(history) = damage_history {
-        is.push(
-            crate::compose::dealt_or_received(history).ok_or_else(|| refused("damage_history"))?,
-        );
+        is.push(did(said, graveyard, at)?);
     }
 
     // CR 903.3d: the designation, control and ownership are independent.
@@ -595,7 +585,7 @@ fn related(filter: &ast::ObjectFilter, at: &mut dyn Place) -> Result<Vec<Atom>, 
     match filter.attached_to.as_deref() {
         None => {}
         // CR 303.4: a plural that names no other object is the enchanted player.
-        Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(host))
+        Some(ast::ObjectFilterAttachedTo::ObjectRef(host))
             if !(matches!(**host, ast::ObjectRef::Them(_))
                 && crate::references::names_source(host)) =>
         {
@@ -678,12 +668,12 @@ fn aimed(filter: &ast::ObjectFilter, at: &mut dyn Place) -> Result<Vec<Atom>, Fa
 }
 
 fn aim(
-    to: &ast::DamageHistoryPredicateSourceTo,
+    to: &ast::ObjectFilterAttachedTo,
     at: &mut dyn Place,
 ) -> Result<Vec<kir::TargetKind>, Failure> {
     use ast::{Amount, ObjectRef, PlayerRef};
     let object = match to {
-        ast::DamageHistoryPredicateSourceTo::PlayerRef(player) => {
+        ast::ObjectFilterAttachedTo::PlayerRef(player) => {
             return match &**player {
                 PlayerRef::APlayer(_) => Ok(vec![kir::TargetKind::player(PlayerExpr::EachPlayer)]),
                 PlayerRef::You(_) | PlayerRef::AnOpponent(_) => {
@@ -692,7 +682,7 @@ fn aim(
                 _ => Err(refused("targets")),
             };
         }
-        ast::DamageHistoryPredicateSourceTo::ObjectRef(object) => &**object,
+        ast::ObjectFilterAttachedTo::ObjectRef(object) => &**object,
     };
     match object {
         ObjectRef::Filter(what)
