@@ -467,10 +467,15 @@ impl Walker<'_> {
             said => return said,
         }
         match parent
-            .strip_suffix("/of")
+            .strip_suffix("/value/of")
             .and_then(|at| self.paths.condition(at))
         {
-            Some(ast::Condition::ControlCount(count)) => player_side(&count.who),
+            Some(ast::Condition::Compare(compare))
+                if let ast::Amount::Count(count) = &*compare.value
+                    && let Some(who) = &count.who =>
+            {
+                player_side(who)
+            }
             _ => Side::Unsaid,
         }
     }

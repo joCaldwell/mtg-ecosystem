@@ -5,6 +5,7 @@ import { Cursor } from "./cursor.ts";
 import { isManaSymbol } from "../symbols.ts";
 import { parseKeywordName } from "./keywords.ts";
 import { parseAggregateCount } from "./aggregates.ts";
+import { handOf } from "./comparatives.ts";
 import { type ConditionGrammar, negated, one, parseComparison, zero } from "./conditions.ts";
 import { parseHistoricalObject } from "./happened.ts";
 
@@ -52,7 +53,7 @@ export function parseHandCount(c: Cursor, g: ConditionGrammar): Condition | null
     if (!comparison || c.word("card", "cards") === null || c.word("in") === null) return null;
     if (c.word("your") !== null && who.player !== "you") return null;
     if (c.word("hand") === null) return null;
-    return { condition: "cards-in-hand", who, comparison };
+    return { condition: "compare", value: handOf(who), comparison };
   });
 }
 
@@ -264,7 +265,7 @@ export function parseQualifiedCount(c: Cursor, g: ConditionGrammar): Condition |
     if (!c.isWord("no", "exactly", "at", "more", "fewer")) return null;
     const comparison = parseComparison(c, g);
     const of = comparison && g.parseFilter(c);
-    return of && comparison ? { condition: "control-count", who, of, comparison } : null;
+    return of && comparison ? { condition: "compare", value: { amount: "count", who, of }, comparison } : null;
   });
 }
 

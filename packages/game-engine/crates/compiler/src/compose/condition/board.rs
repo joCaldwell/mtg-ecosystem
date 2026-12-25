@@ -18,6 +18,17 @@ pub(super) fn compare(
     compare: &ast::ConditionCompare,
 ) -> Result<Cond, Failure> {
     let ast::ConditionCompare { value, comparison } = compare;
+    // CR 102.2-102.3: "an opponent controls two or more" is said of one.
+    if let ast::Amount::Count(count) = value.as_ref()
+        && let Some(who) = &count.who
+    {
+        let at = format!("{path}/value");
+        return if super::players::whole_hand(&count.of).is_some_and(|owner| owner.is_none()) {
+            super::players::cards_in_hand(site, &at, who, comparison)
+        } else {
+            control_count(site, &at, who, &count.of, comparison)
+        };
+    }
     let (cmp, n) = match compared(site, comparison) {
         Ok(fixed) => fixed,
         Err(refused) => return between(site, path, compare).map_err(|_| refused),

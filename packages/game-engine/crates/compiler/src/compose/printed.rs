@@ -584,7 +584,7 @@ impl Carriers {
             }) = permission
                 && let ast::Condition::Conditions(all) = &**condition
                 && all.condition == ast::ConditionConditionsCondition::AllOf
-                && let [ast::Condition::YourTurn(_), _] = all.conditions.as_slice()
+                && let [ast::Condition::Turn(_), _] = all.conditions.as_slice()
             {
                 let turn = format!("{path}/permission/condition/conditions/0");
                 clauses.push((turn, PrintedClause::Condition));

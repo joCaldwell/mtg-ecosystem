@@ -685,11 +685,11 @@ function parseStaticPermission(c: Cursor, complete: boolean): StaticEffect | nul
       activePlayer = true;
     } else if (c.words("during", "your", "turn") || c.words("during", "each", "of", "your", "turns")) {
       if (!c.punct(",")) return null;
-      condition = { condition: "your-turn" };
+      condition = { condition: "turn", who: { player: "you" } };
     }
     // "During each of your turns, you may play a land and cast a spell from
     // …": each counted action is its own allowance for each of your turns.
-    const perTurn = condition?.condition === "your-turn";
+    const perTurn = condition?.condition === "turn";
     if (c.word("if") !== null) {
       const value = parseCondition(c);
       if (!value || !c.punct(",")) return null;

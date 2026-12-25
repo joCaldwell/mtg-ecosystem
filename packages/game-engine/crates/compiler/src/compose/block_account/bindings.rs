@@ -311,22 +311,20 @@ impl Walker<'_> {
             self.refer(format!("{path}/who"), you);
         }
         let your_turn = tree.nodes(path).any(|node| {
-            use ast::{Condition, Duration, EffectGrantPlayPermissionDuration as Permission};
+            use ast::{Duration, EffectGrantPlayPermissionDuration as Permission};
             matches!(
                 node,
-                AbilityNode::Condition(Condition::YourTurn(_) | Condition::NotYourTurn(_))
-                    | AbilityNode::Duration(
-                        Duration::YourNextTurn(_)
-                            | Duration::EndOfYourNextTurn(_)
-                            | Duration::YourNextEndStep(_)
-                            | Duration::YourNextUpkeep(_)
-                    )
-                    | AbilityNode::PermissionDuration(
-                        Permission::YourNextTurn(_)
-                            | Permission::EndOfYourNextTurn(_)
-                            | Permission::YourNextEndStep(_)
-                            | Permission::YourNextUpkeep(_)
-                    )
+                AbilityNode::Duration(
+                    Duration::YourNextTurn(_)
+                        | Duration::EndOfYourNextTurn(_)
+                        | Duration::YourNextEndStep(_)
+                        | Duration::YourNextUpkeep(_)
+                ) | AbilityNode::PermissionDuration(
+                    Permission::YourNextTurn(_)
+                        | Permission::EndOfYourNextTurn(_)
+                        | Permission::YourNextEndStep(_)
+                        | Permission::YourNextUpkeep(_)
+                )
             )
         });
         if your_turn {

@@ -292,9 +292,9 @@ function rebindItToAffected(node: unknown): boolean {
 /** Current-state predicates a static ability can check continuously (CR
  * 611.3a). Anything scoped to an event, a roll, a choice or a history is a
  * resolution outcome, not a state. */
-const STATE_CONDITIONS = new Set(["control", "count", "control-count", "status", "compare", "is-filter", "has-keyword",
-  "cards-in-hand", "not", "any-of", "all-of", "designation", "most-common-color", "life-total", "completed-dungeon",
-  "player-counters", "your-turn", "not-your-turn", "day-night", "full-party", "paired", "opponent-count", "current-phase"]);
+const STATE_CONDITIONS = new Set(["control", "count", "status", "compare", "is-filter", "has-keyword",
+  "not", "any-of", "all-of", "designation", "most-common-color", "life-total", "completed-dungeon",
+  "player-counters", "turn", "day-night", "paired", "current-phase"]);
 /** Quantities of the current game state, never of an event, payment, choice
  * or history (e.g. "the amount of mana spent to cast it"). */
 const STATE_AMOUNTS = new Set(["fixed", "count", "attribute", "attribute-extremum", "attribute-sum", "counter-count", "devotion",
@@ -326,5 +326,6 @@ function isAllowlistedUnlessState(condition: Condition): boolean {
     return Object.keys(condition).length === 3 && (ref === "it" || ref === "self" || ref === "this") &&
       ["attacking", "blocking", "tapped", "untapped"].includes(condition.status as string);
   }
-  return condition.condition === "current-phase" || condition.condition === "your-turn" || condition.condition === "not-your-turn";
+  const of = condition.condition === "not" ? condition.of : condition;
+  return of.condition === "turn" && of.who.player === "you" || condition.condition === "current-phase";
 }

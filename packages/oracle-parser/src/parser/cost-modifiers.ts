@@ -297,10 +297,10 @@ function parseCostModificationSentence(c: Cursor, mode: SentenceMode): ParsedSen
     let condition: Condition | undefined;
     if (mode !== "effect" && c.words("during", "your", "turn")) {
       if (!c.punct(",")) return null;
-      condition = { condition: "your-turn" };
+      condition = { condition: "turn", who: { player: "you" } };
     } else if (mode !== "effect" && c.words("during", "turns", "other", "than", "yours")) {
       if (!c.punct(",")) return null;
-      condition = { condition: "not-your-turn" };
+      condition = { condition: "not", of: { condition: "turn", who: { player: "you" } } };
     }
     const start = c.pos;
     let marker = start;
@@ -363,7 +363,7 @@ function parseCostModificationSentence(c: Cursor, mode: SentenceMode): ParsedSen
       scope = parseScope(subject, action, mode === "effect", mode === "static" ? turn : undefined);
       if (scope && turn.yourTurn) {
         if (condition) return null;
-        condition = { condition: "your-turn" };
+        condition = { condition: "turn", who: { player: "you" } };
       }
     }
     if (!scope) return null;
@@ -419,7 +419,7 @@ function parseCostModificationSentence(c: Cursor, mode: SentenceMode): ParsedSen
         continue;
       }
       if (c.words("during", "your", "turn")) {
-        const next: Condition = { condition: "your-turn" };
+        const next: Condition = { condition: "turn", who: { player: "you" } };
         condition = condition ? { condition: "all-of", conditions: [condition, next] } : next;
         continue;
       }

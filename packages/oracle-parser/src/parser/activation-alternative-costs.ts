@@ -59,6 +59,6 @@ export function parseAlternativeActivationCost(c: Cursor): StaticEffect | null {
     c.punct(".");
     if (!c.done()) return c.fail("complete alternative activation cost");
     const effect: StaticEffect = { static: "alternative-activation-cost", who: { player: "you" }, scope, costs };
-    return turn.yourTurn ? { static: "conditional", condition: { condition: "your-turn" }, effect } : effect;
+    return turn.yourTurn ? { static: "conditional", condition: { condition: "turn", who: { player: "you" } }, effect } : effect;
   });
 }

@@ -96,9 +96,6 @@ function parseTargetingAndTurnCondition(c: Cursor): Condition | null {
     });
     if (notCast) return notCast;
     if (c.words("you", "don't")) return { condition: "you-dont" };
-    if (c.words("it's", "your", "turn")) return { condition: "your-turn" };
-    if (c.words("it's", "not", "your", "turn")) return { condition: "not-your-turn" };
-    if (c.words("it", "is", "your", "turn")) return { condition: "your-turn" };
     return null;
 }
 
@@ -128,7 +125,7 @@ function parseControlCondition(c: Cursor): Condition | null {
         const comparison = parseComparison(c);
         if (!comparison || comparison.op === "eq") return null;
         const of = parseFilter(c);
-        return of ? { condition: "control-count", who, of, comparison } : null;
+        return of ? { condition: "compare", value: { amount: "count", who, of }, comparison } : null;
       });
       if (counted) return counted;
       // "the creature with the greatest power or tied for the greatest

@@ -561,7 +561,7 @@ export function parseStaticPrevention(c: Cursor, parseBody: BodyParser): StaticE
     const effect = parseStaticPreventionClause(inner, parseBody);
     if (!effect || effect.static !== "prevent-damage" || !inner.done()) return null;
     c.pos = c.tokens.length;
-    return { static: "conditional", condition: { condition: "your-turn" }, effect };
+    return { static: "conditional", condition: { condition: "turn", who: { player: "you" } }, effect };
   });
   return turnScoped ?? parseStaticPreventionClause(c, parseBody) ?? parseSharedColorPrevention(c);
 }

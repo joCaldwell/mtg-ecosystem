@@ -2821,17 +2821,12 @@ export type Condition =
   | { condition: "control"; who: PlayerRef; what: ObjectRef; time?: "previous";
       /** "if you controlled a Faerie as you cast this spell": control at that moment. */
       asOf?: AnnouncementTime }
-  | { condition: "control-count"; who: PlayerRef; of: ObjectFilter; comparison: Comparison }
   /** The same quantity measured for two player operands. Each operand keeps
    * its printed quantifier: an opponent / a player is existential, each
    * opponent / each other player universal. Every pair is compared
    * separately; quantities of several players are never summed. */
   | { condition: "player-comparison"; who: PlayerRef; quantity: PlayerQuantity; op: "gt" | "lt";
       than: PlayerRef | { player: "each-other-player" } }
-  /** CR 102.2–102.3: how many opponents this player currently has; players
-   * who have left the game are no longer opponents. Players are counted,
-   * never the objects they control. */
-  | { condition: "opponent-count"; who: PlayerRef; comparison: Comparison }
   /** There exists a subset of the controlled eligible objects of at least
    * minimum size satisfying all group constraints. This makes no choice and
    * need not include every controlled object. Names obey CR201.2b, including
@@ -2889,10 +2884,8 @@ export type Condition =
    * An object counts toward each of its colors (CR 105.2). */
   | { condition: "most-common-color"; color: Color; among: ObjectRef; ties: "included" | "excluded" }
   | { condition: "life-total"; who: PlayerRef; comparison: Comparison }
-  | { condition: "your-turn" }
-  | { condition: "not-your-turn" }
   /** The active player is one of the stated players (CR 102.1). */
-  | { condition: "turn-of"; who: PlayerRef }
+  | { condition: "turn"; who: PlayerRef }
   /** Monarch (CR 726) and the initiative (727) have at most one holder; any
    * number of players can have the city's blessing (702.131c). `a-player`
    * asks whether any player currently holds the designation. */
@@ -2902,8 +2895,6 @@ export type Condition =
   | { condition: "day-night"; state: "day" | "night" | "neither" }
   /** CR 309.7: this player has completed at least one dungeon this game. */
   | { condition: "completed-dungeon"; who: PlayerRef }
-  /** CR 700.8c: four creatures in that player's party. */
-  | { condition: "full-party"; who: PlayerRef }
   | { condition: "remains"; what: ObjectRef; zone: ZoneRef }
   /** CR 404.2: a graveyard keeps its order. `what` is in that one
    * graveyard and the cards above it there satisfy `above`: "directly", the
@@ -2911,7 +2902,6 @@ export type Condition =
    * anywhere above it is compared. False when `what` is not in it. */
   | { condition: "graveyard-position"; what: ObjectRef; graveyard: ZoneRef;
       above: { match: "directly"; filter: ObjectFilter } | { match: "count"; filter: ObjectFilter; comparison: Comparison } }
-  | { condition: "cards-in-hand"; who: PlayerRef; comparison: Comparison }
   /** How many creatures of the enclosing player-attacks trigger's
    * declaration have one of `defenders`. "declared": "if they attacked you",
    * "none of those creatures attacked you", as declared (CR 508.6).
@@ -3725,7 +3715,11 @@ export type Amount =
   | ({ amount: "event-quantity" } & EventQuantity)
   | { amount: "x" }
   | { amount: "chosen"; minimum: number; maximum?: Amount }
-  | { amount: "count"; of: ObjectFilter }                    // "the number of Elves you control"
+  /** "The number of Elves you control". A condition that says whose they are
+   * by its subject ("an opponent controls more lands than you", "you have no
+   * cards in hand") names that player in `who`, with the quantifier: "an
+   * opponent" is some one of them, "your opponents" all of them together. */
+  | { amount: "count"; of: ObjectFilter; who?: PlayerRef }
   /** CR 709.5c, 709.5j: halves with an unlocked designation among the Room
    * permanents matched by `among`. */
   | { amount: "unlocked-door-count"; among: ObjectFilter }

@@ -313,15 +313,7 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
             }
         }
         // CR 505.1: whose turn it is.
-        C::YourTurn(_) => Cond::Among {
-            player: PlayerExpr::active(),
-            players: site.you.clone(),
-        },
-        C::NotYourTurn(_) => not(Cond::Among {
-            player: PlayerExpr::active(),
-            players: site.you.clone(),
-        }),
-        C::TurnOf(turn) => Cond::Among {
+        C::Turn(turn) => Cond::Among {
             player: PlayerExpr::active(),
             players: players::player(site, &format!("{path}/who"), &turn.who)?,
         },
@@ -347,26 +339,6 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
             };
             board::control_one(site, path, who, what, Read::at(time.is_some()))?
         }
-        C::ControlCount(count) => {
-            let ast::ConditionControlCount {
-                who,
-                of,
-                comparison,
-            } = count.as_ref();
-            board::control_count(site, path, who, of, comparison)?
-        }
-        // CR 102.3: the number of opponents.
-        C::OpponentCount(count) => {
-            require(site, matches!(*count.who, ast::PlayerRef::You(_)), "player")?;
-            let (cmp, n) = compared(site, &count.comparison)?;
-            fixed_compare(
-                kir::Amount::CountPlayers {
-                    players: PlayerExpr::opponents_of(site.you.clone()),
-                },
-                cmp,
-                n,
-            )
-        }
         // CR 608.2: "if this is the second time this ability has resolved".
         C::AbilityResolutionOrdinal(time) => {
             let [nth] = time.ordinals.as_slice() else {
@@ -384,14 +356,6 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
             let made = kir::UseMade::Activated;
             fixed_compare(kir::Amount::AbilityUses { made }, cmp, n)
         }
-        // CR 700.8c: one of each of the four types.
-        C::FullParty(party) => fixed_compare(
-            kir::Amount::Party {
-                player: players::player(site, &format!("{path}/who"), &party.who)?,
-            },
-            Cmp::AtLeast,
-            4.into(),
-        ),
         C::MostCommonColor(most) => board::most_common_color(site, most)?,
         C::Compare(compare) => board::compare(site, path, compare)?,
         // CR 400.1: the cards in a zone or the permanents matching a filter.
@@ -412,7 +376,6 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
                 _ => count(None)?,
             }
         }
-        C::CardsInHand(hand) => players::cards_in_hand(site, path, hand)?,
         // CR 508.6, 603.4: the creatures of the triggering declaration.
         C::DeclaredAttackers(test) => {
             let ast::ConditionDeclaredAttackers {

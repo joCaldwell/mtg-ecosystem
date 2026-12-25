@@ -86,7 +86,7 @@ function parseOpponentCount(c: Cursor, g: ConditionGrammar): Condition | null {
     const explicit = c.isWord("exactly");
     const comparison = g.parseComparison(c);
     if (!comparison || (comparison.op === "eq" && !explicit) || c.word("opponent", "opponents") === null) return null;
-    return { condition: "opponent-count", who, comparison };
+    return { condition: "compare", value: { amount: "opponent-count", who }, comparison };
   });
 }
 

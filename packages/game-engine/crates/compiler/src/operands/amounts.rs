@@ -230,7 +230,7 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
         )?,
         A::Half(of) => half(at, &of.of, 2, of.round)?,
         A::Third(of) => half(at, &of.of, 3, of.round)?,
-        A::Count(count) => at.count(&count.of)?,
+        A::Count(count) if count.who.is_none() => at.count(&count.of)?,
         A::CounterCount(count) => {
             use ast::ConditionTargetsTarget as On;
             lower_counter_amount(count, |on| {
