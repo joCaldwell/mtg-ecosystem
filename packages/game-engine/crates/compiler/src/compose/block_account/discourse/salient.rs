@@ -642,17 +642,19 @@ impl Walker<'_> {
     }
 
     /// Whether `path`'s sentence is performed only if the sentence before
-    /// it, which holds the move at `at`, did not put its card anywhere ("If
-    /// you don't put the card onto the battlefield, ...").
+    /// it, which holds the move at `at`, was not performed ("If you don't, ...",
+    /// "If you don't put the card onto the battlefield, ...").
     pub(super) fn undone(&self, at: &str, path: &str) -> bool {
         let own = sentence_of(path);
+        let condition = (self.paths.sentence(&own)).and_then(|own| own.condition.as_deref());
         antecedents::prior_sentence(&own).is_some_and(|prior| within(&prior, at))
-            && matches!(
-                self.paths.sentence(&own).and_then(|sentence| sentence.condition.as_deref()),
-                Some(ast::Condition::Not(not)) if matches!(&*not.of,
+            && match condition {
+                Some(ast::Condition::YouDont(_)) => true,
+                Some(ast::Condition::Not(not)) => matches!(&*not.of,
                     ast::Condition::PutActionHistory(put)
-                        if put.scope == ast::AmountVariantLifeChangeScope::Contextual)
-            )
+                        if put.scope == ast::AmountVariantLifeChangeScope::Contextual),
+                _ => false,
+            }
     }
 
     /// Whether the move at `moved` may have moved what `entry` names.

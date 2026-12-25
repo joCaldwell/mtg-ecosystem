@@ -11,7 +11,7 @@ use mtg_contracts::{Instruction, kir};
 use crate::Context;
 use crate::operands::EventRoles;
 use crate::references;
-use crate::rules::{StepCx, copies_linked, from_your_library, step_supply};
+use crate::rules::{StepCx, copies_linked, library_owner, step_supply};
 
 /// Where an entry comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,7 +94,7 @@ fn left(node: &kir::Node, supply: kir::Supply) -> Left {
         supply: kir::Supply { one, home },
         made,
         linked: copies_linked(node),
-        yours: from_your_library(node),
+        yours: library_owner(node).is_some_and(mtg_contracts::kir::PlayerExpr::is_you),
     }
 }
 

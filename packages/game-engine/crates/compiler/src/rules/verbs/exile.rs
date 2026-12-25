@@ -400,35 +400,6 @@ pub(super) fn library_prefix(
     }
 }
 
-/// CR 406.2: "the exiled cards that weren't cast this way" and "all cards
-/// exiled this way that weren't cast this way" are the successors of this
-/// exile still there after the cast, including a declined hit.
-pub(super) fn uncast_cards(what: &ast::ObjectRef) -> bool {
-    use ast::ObjectRelationEventResultEvent::Exile;
-    use ast::ObjectRelationEventResultScope::ThisWay;
-    let related = match what {
-        ast::ObjectRef::Related(related) => related,
-        ast::ObjectRef::All(all) => {
-            return matches!(all.filter.relation.as_deref(),
-                Some(ast::ObjectRelation::EventResult(event))
-                    if event.event == Exile && event.scope == ThisWay
-                        && event.who.is_none() && event.period.is_none())
-                && all.filter.cls == Some(ast::ObjectFilterCls::Card)
-                && crate::operands::present_fields(&all.filter)
-                    .iter()
-                    .all(|field| matches!(*field, "cls" | "not_cast_this_way" | "relation"))
-                && all.filter.not_cast_this_way.is_some();
-        }
-        _ => return false,
-    };
-    crate::resolution::event_result(related) == Some(ast::ObjectRelationEventResultEvent::Exile)
-        && matches!(related.relation.as_ref(), ast::ObjectRelation::EventResult(event)
-            if event.scope == ast::ObjectRelationEventResultScope::Contextual)
-        && related.number == ast::ObjectRefCopyResultNumber::Plural
-        && related.filter.cls == Some(ast::ObjectFilterCls::Card)
-        && crate::operands::present_fields(&related.filter) == ["cls", "not_cast_this_way"]
-}
-
 /// CR 608.2g, 118.9: offer only live successors of the exile named `id`.
 /// The filter is the one the exile stopped at.
 fn cast_exiled(id: u32, you: PlayerExpr, filter: kir::Pred) -> kir::Node {

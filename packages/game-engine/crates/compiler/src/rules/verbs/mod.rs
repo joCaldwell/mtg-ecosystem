@@ -56,7 +56,7 @@ mod move_zone;
 mod moving;
 pub(crate) mod named;
 mod pay;
-pub(crate) use named::{copies_linked, from_your_library, supply as step_supply};
+pub(crate) use named::{copies_linked, library_owner, supply as step_supply};
 mod phasing;
 mod piles;
 mod play_card;

@@ -17,6 +17,8 @@ pub(crate) struct Shown {
     pub(crate) owner: PlayerExpr,
     /// CR 701.20e: the one player who sees them; `None` once revealed.
     pub(crate) looker: Option<PlayerExpr>,
+    /// The words that name who looked, which later steps repeat.
+    pub(crate) who: Option<ast::PlayerRef>,
     /// CR 402.3: whether they are a whole hand.
     pub(crate) hand: bool,
     /// How many there are, when that number is fixed.
@@ -34,6 +36,7 @@ impl Shown {
             var,
             owner,
             looker: None,
+            who: None,
             hand: false,
             count: None,
             from: None,
@@ -44,6 +47,13 @@ impl Shown {
     /// Shown to `looker` alone.
     pub(crate) fn seen_by(self, looker: Option<PlayerExpr>) -> Self {
         Self { looker, ..self }
+    }
+
+    pub(crate) fn found_by(self, who: &ast::PlayerRef) -> Self {
+        Self {
+            who: Some(who.clone()),
+            ..self
+        }
     }
 
     pub(crate) fn hand(self, hand: bool) -> Self {

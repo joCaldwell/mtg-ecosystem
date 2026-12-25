@@ -11,9 +11,6 @@ impl Site<'_> {
         siblings: &Siblings<'_>,
         (moved_before, source_moved): (bool, bool),
     ) -> Result<Node, Failure> {
-        // What shows cards has its readers here, or alone is read after.
-        let mut body = body;
-        crate::compose::inspection::fold_node(&mut body)?;
         if let Kind::Instead {
             path,
             condition,

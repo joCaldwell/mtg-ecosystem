@@ -92,6 +92,9 @@ fn mover(
     let Some(who) = who else {
         return Ok(actor);
     };
+    if shown.who.as_ref() == Some(who) {
+        return Ok(actor);
+    }
     let named = pilot_player(cx, who)?;
     match named == actor || shown.looker.is_none() && named == shown.owner {
         true => Ok(named),
@@ -623,17 +626,17 @@ pub(super) fn shuffle_rest(
 
 /// CR 400.7j, 608.2c-d, 701.17c: "put a [filter] card from among them into
 /// your hand" chooses among the cards an earlier step put in a public zone,
-/// each still there, and moves the choice where `to` says, given whether the
-/// cards are all yours. `None` when `what` picks from no such step.
+/// each still there, and moves the choice where `to` says, given whose they
+/// all are. `None` when `what` picks from no such step.
 pub(super) fn earlier_cards(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
-    to: impl FnOnce(&mut StepCx<'_>, bool) -> Result<Destination, Failure>,
+    to: impl FnOnce(&mut StepCx<'_>, Option<&PlayerExpr>) -> Result<Destination, Failure>,
 ) -> Result<Option<Instruction>, Failure> {
     let ast::ObjectRef::Filter(selected) = what else {
         return Ok(None);
     };
-    let Some((set, filter, yours)) = super::card_result::public_cards(cx, &selected.filter)? else {
+    let Some((set, filter, owner)) = super::card_result::public_cards(cx, &selected.filter)? else {
         return Ok(None);
     };
     let ast::ObjectRefFilter {
@@ -646,7 +649,7 @@ pub(super) fn earlier_cards(
     else {
         return Err(reject("selection"));
     };
-    let to = to(cx, yours)?;
+    let to = to(cx, owner.as_ref())?;
     let set = matching(set, crate::operands::lower_card_filter(&filter)?);
     let maximum = super::look::count(count)?;
     let minimum = if *up_to == Some(true) { 0 } else { maximum };
@@ -740,7 +743,8 @@ pub(super) fn earlier_move(
     if let ast::ObjectRef::FromPool(pick) = movement.what.as_ref() {
         return event_pick(cx, movement, pick);
     }
-    earlier_cards(cx, &movement.what, |cx, yours| {
+    earlier_cards(cx, &movement.what, |cx, owner| {
+        let yours = owner.is_some_and(PlayerExpr::is_you);
         let ast::EffectMoveZone {
             optional: _,
             decided_by: None,

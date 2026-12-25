@@ -277,20 +277,19 @@ pub(super) fn lower(
     if entry.is_some() {
         return Err(step("move-zone", "entry_modifier"));
     }
-    // CR 406.2, 608.2c: the cards an exile left once some were cast. Cards
-    // exiled from your library go to their owner's zones (CR 400.3).
-    if let Some((what, own)) = card_result::uncast_exiled(cx, what)? {
-        if tapped.is_some() {
-            return Err(step("move-zone", "entry_modifier"));
-        }
-        if who.is_some() || controller.is_some() {
-            return Err(step("move-zone", "mover"));
-        }
-        let mut place = to.as_ref().clone();
-        if own && place.owner.as_deref() == Some(&Owner::Your) {
-            place.owner = Some(Box::new(Owner::ItsOwner));
-        }
-        let to = owners_place(&place, *order)?;
+    // CR 400.3, 406.2, 608.2c: exiled cards go to their owner's zones, put
+    // there by you or by the player they were exiled from.
+    if let Some((what, owner)) = card_result::exiled_cards(cx, what)? {
+        let to = match owner {
+            Some(owner) => {
+                let shown = references::Shown::new(0, owner);
+                selection::destination(cx, movement, &shown)?
+            }
+            None if who.is_some() || controller.is_some() => {
+                return Err(step("move-zone", "mover"));
+            }
+            None => owners_place(to, *order)?,
+        };
         return Ok(cx.act(Verb::Move { what, to }));
     }
     if tapped.is_some() {
@@ -406,14 +405,19 @@ pub(super) fn lower(
 /// matching cards an earlier instruction put in a public zone.
 fn your_cards(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<SetExpr>, Failure> {
     if let ast::ObjectRef::All(all) = what {
-        let Some((set, filter, true)) = card_result::public_cards(cx, &all.filter)? else {
+        let Some((set, filter, Some(owner))) = card_result::public_cards(cx, &all.filter)? else {
             return Ok(None);
         };
+        if !owner.is_you() {
+            return Ok(None);
+        }
         let filter = crate::operands::lower_card_filter(&filter)?;
         return Ok(Some(selection::matching(set, filter)));
     }
     // CR 406.2: so is a card an earlier step exiled from your library.
-    if named::earlier(cx, what)?.is_some_and(|found| found.yours) {
+    if named::earlier(cx, what)?
+        .is_some_and(|found| found.owner.is_some_and(|owner| owner.is_you()))
+    {
         return named::live(cx, what);
     }
     let one = match named::live(cx, what)? {

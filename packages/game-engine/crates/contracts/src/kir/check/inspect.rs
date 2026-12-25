@@ -122,7 +122,10 @@ impl Walk<'_, '_> {
         // their filter reads no hidden or private state.
         if let Some(until) = until {
             let found = (self.pred(&until.filter))
-                .and_then(|()| self.reads_cards(&until.filter))
+                .and_then(|()| match self.scan {
+                    true => Ok(()),
+                    false => self.reads_cards(&until.filter),
+                })
                 .and_then(|()| self.bind(until.found, RefKind::Inspected));
             if let Err(error) = found {
                 self.bound.pop();

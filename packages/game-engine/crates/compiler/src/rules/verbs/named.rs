@@ -18,8 +18,8 @@ pub(super) struct Earlier {
     /// Whether the step copied the source's linked cards, which may be one or
     /// several (CR 607.3).
     linked: bool,
-    /// Whether they are cards from the top of your library.
-    pub(super) yours: bool,
+    /// Whose library they are cards from the top of.
+    pub(super) owner: Option<PlayerExpr>,
 }
 
 #[derive(Clone, Copy)]
@@ -67,7 +67,7 @@ pub(super) fn step(cx: &StepCx<'_>, result: &Past) -> Option<Earlier> {
             supply: left.supply,
             made: left.made,
             linked: left.linked,
-            yours: left.yours,
+            owner: left.yours.then(|| PlayerExpr::you(cx.context)),
         });
     };
     let index = own(cx, index)?;
@@ -75,7 +75,7 @@ pub(super) fn step(cx: &StepCx<'_>, result: &Past) -> Option<Earlier> {
     let Instruction::Kernel { node, .. } = &cx.program.instructions[index];
     Some(Earlier {
         linked: copies_linked(node),
-        yours: from_your_library(node),
+        owner: library_owner(node).cloned(),
         at: At::Own(index),
         made: makes(node, &supply),
         supply,
@@ -95,17 +95,18 @@ pub(crate) fn copies_linked(node: &kir::Node) -> bool {
     }
 }
 
-/// CR 400.3: whether the step `node` took its cards from the top of your
-/// library, so "your hand" is their owner's.
-pub(crate) fn from_your_library(node: &kir::Node) -> bool {
-    match node.unnamed() {
+/// CR 400.3: the player from the top of whose library the step `node` took its
+/// cards, whose hand and graveyard are theirs.
+pub(crate) fn library_owner(node: &kir::Node) -> Option<&PlayerExpr> {
+    let player = match node.unnamed() {
         kir::Node::Do(Verb::ExileLibraryTop { player, .. })
         | kir::Node::Inspect {
             source: kir::InspectSource::LibraryTop { player, .. },
             ..
-        } => player.is_you(),
-        _ => false,
-    }
+        } => player,
+        _ => return None,
+    };
+    (!player.is_group()).then_some(player)
 }
 
 /// Whether the step `node` put or made its objects where they are.
@@ -218,7 +219,16 @@ fn holds_one(node: &kir::Node, id: u32) -> bool {
                     until: None,
                 },
             ..
-        } if *player != PlayerExpr::EachPlayer && !player.is_opponents_of_you() => (var, count),
+        } if !player.is_group() => (var, count),
+        kir::Node::Inspect {
+            source:
+                kir::InspectSource::LibraryTop {
+                    player,
+                    count,
+                    until: Some(until),
+                },
+            ..
+        } if !player.is_group() => (&until.found, count),
         _ => return false,
     };
     *bound == id && maximum.as_fixed() == Some(&Quantity::from(1))
@@ -488,7 +498,7 @@ pub(super) fn mover(cx: &StepCx<'_>, named: Ref, end: usize) -> Result<Option<Ea
         made: supply.enters(),
         supply,
         linked: false,
-        yours: false,
+        owner: None,
     }))
 }
 

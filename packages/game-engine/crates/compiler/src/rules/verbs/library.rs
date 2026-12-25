@@ -94,7 +94,9 @@ pub(super) fn search(
     let maximum = maximum.unwrap_or_else(|| Amount::Count {
         set: SetExpr::shown(vars[0], filter.clone()),
     });
-    let shown = Shown::new(vars[1], of.clone()).seen_by(Some(player.clone()));
+    let shown = Shown::new(vars[1], of.clone())
+        .seen_by(Some(player.clone()))
+        .found_by(&searched.who);
     crate::references::shows(s, "/for", shown.counted(&maximum));
     let search = kir::Search {
         by: player.clone(),
