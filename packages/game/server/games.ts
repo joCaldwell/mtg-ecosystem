@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { ServiceError, type Actor, type ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
 import { DEFAULT_FORMAT, formatOf, type Format } from "@mtg-ecosystem/deck-builder/formats";
 import type { BoardStart } from "@multiverse/game-server-sdk";
-import type { BoardAdmission, GameAdmission, GameBoard, GameCoordinatorOptions, GameDiagnosticEvent, GameDeck, GameIdentity, GameOpening, SeatChoice, SeatDeck, GameLaunchResult, StoredGame, GameServersView, GameStopTarget, HostedHumanSeat, HumanSeatResult, MatchGameRequest, NativeGameAdapter, Opponents, NativeGameProxyRequest, NativeGameProxyResponse, ReplayDecisionLocator, SeatGrant } from "../shared/contracts.ts";
+import type { Departure, BoardAdmission, GameAdmission, GameBoard, GameCoordinatorOptions, GameDiagnosticEvent, GameDeck, GameIdentity, GameOpening, SeatChoice, SeatDeck, GameLaunchResult, StoredGame, GameServersView, GameStopTarget, HostedHumanSeat, HumanSeatResult, MatchGameRequest, NativeGameAdapter, Opponents, NativeGameProxyRequest, NativeGameProxyResponse, ReplayDecisionLocator, SeatGrant } from "../shared/contracts.ts";
 import { openGame, REPORT_NOTE_MAX } from "../shared/open-game.ts";
 import { hostRef, seatCall } from "./host-game.ts";
 import { gameViews, reportable, savedGameView, seatGrant, type Table } from "./game-view.ts";
@@ -15,9 +15,9 @@ import { leaveMatch, matchSummary, settleMatch } from "./match-score.ts";
 import { createGameSupervisor, interrupt } from "./games-supervision.ts";
 import { beginRecords, followGame, ownRecord } from "./game-records.ts";
 import { precon, precons } from "./bot-decks.ts";
-import { concedes, heldPoll, nativeRequestAllowed } from "./native-routes.ts";
+import { concedes, heldPoll, nativeRequestAllowed, readDepartures } from "./native-routes.ts";
 import { createPresence } from "./presence.ts";
-import { playerOf } from "./seat-players.ts";
+import { playerOf, rememberDepartures } from "./seat-players.ts";
 import { collectOpening, validOpeningReads } from "./relay-protocol.ts";
 
 /** One coordinator per account DB/process lease. SQL reservations never span
@@ -48,7 +48,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     passable: (game, seat) => game.state === "active" && !game.out?.includes(seat) && playerOf(game, seat).player === "person" && (presence.away(game, seat) ?? 0) >= awayPass,
     waited(game, seat) {
       const wait = game.state === "active" ? game.waits.find(wait => wait.seat === seat && !wait.hidden) : undefined;
-      return wait && Math.max(0, now() - Math.max(wait.since, game.resumed_at ?? 0));
+      return wait && Math.max(0, now() - wait.since);
     },
   };
   /** Reports kept per game, and forms opened on it but not sent. */
@@ -136,6 +136,14 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     return saved;
   }
   const save = (record: StoredGame): Promise<boolean> => sql(() => transaction(() => writeRecord(record)));
+  /** Serialize new losses with sweeps and Leave before releasing the read. The caller checks the grant again afterwards. */
+  async function recordDepartures(actor: Actor, snapshot: StoredGame, departures: Departure[]) {
+    if (!rememberDepartures(snapshot, departures)) return;
+    await supervisor.exclusive(snapshot.id, snapshot, () => sql(() => transaction(() => {
+      const { game } = sitting(actor, snapshot.id);
+      if (rememberDepartures(game, departures)) writeRecord(game);
+    })));
+  }
   function validLaunch(requestId: string, server: string | undefined): void {
     if (typeof requestId !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(requestId)) throw new ServiceError("Use a stable launch request ID (16–128 letters, numbers, _ or -)");
     if (server !== undefined && (typeof server !== "string" || !/^[a-f0-9]{32}$/.test(server))) throw new ServiceError("That server is no longer connected to your account.", 404);
@@ -729,15 +737,13 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
         await sql(() => sitting(actor, id));
         throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503);
       } finally { poll?.close(); }
+      if (response.status === 200) {
+        const route = request.path.split("?")[0];
+        if (route.endsWith("/resume") || route.endsWith("/events")) await recordDepartures(actor, game, readDepartures(response.body, route.endsWith("/events")));
+        else if (concedes(request, response)) await recordDepartures(actor, game, [{ seat: grant.seat }]);
+      }
       const { game: current } = await sql(() => sitting(actor, id));
       if (closed || !readable(current) || adapterFor(current) !== native || !sameIdentity(current.identity, game.identity) || !sameIdentity(current.identity, native.identity)) throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503);
-      // Whoever conceded is out at once, not at the next sweep: a server lost in between must not let them end it for the others.
-      if (current.shared && concedes(request, response)) void supervisor.exclusive(id, current, () => sql(() => transaction(() => {
-        const { game: latest } = sitting(actor, id);
-        if (ended(latest) || latest.out?.includes(grant.seat)) return;
-        latest.out = [...latest.out ?? [], grant.seat].sort((a, b) => a - b);
-        writeRecord(latest);
-      }))).catch(() => {});
       return { status: response.status, body: response.body };
     },
     async humanSeat(actor: Actor, id: string): Promise<HostedHumanSeat> {
@@ -757,6 +763,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
         const bytes = delivered.bootstrap_file;
         if (typeof bytes !== "string" || Buffer.byteLength(bytes) > 4096 || bytes.length === 0 || native.validateHumanBootstrap(bytes, seat) !== true) throw new Error("Invalid seat delivery");
       } catch { await sql(() => sitting(actor, id)); throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503); }
+      if (validOpeningReads(delivered.opening)) await recordDepartures(actor, game, readDepartures(delivered.opening.resume));
       // Native adapter must validate generated SeatBootstrap and exact human
       // binding. Recheck ownership after I/O before releasing any capability.
       const { game: current } = await sql(() => sitting(actor, id));

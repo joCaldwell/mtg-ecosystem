@@ -2,6 +2,8 @@ import type { Actor, ApplicationPorts } from "@mtg-ecosystem/deck-builder/applic
 import { playersFit, type Format } from "@mtg-ecosystem/deck-builder/formats";
 import type { AdmittedDeck, GameAdmission, GameIdentity, GameOpening, StoredGame, GameStopTarget, NativeGameAdapter, NativeGameStatus, SeatChoice, SeatDeck } from "../shared/contracts.ts";
 import { hash, playedDecks, sameIdentity, statusValid, validateOpening, type CallFn } from "./games-admission.ts";
+import { rememberDepartures } from "./seat-players.ts";
+import { readDepartures } from "./native-routes.ts";
 import { hostGame, hostRef, seatCall } from "./host-game.ts";
 import { collectOpening } from "./relay-protocol.ts";
 
@@ -254,6 +256,8 @@ export function createSpeculativeManager(ctx: SpeculativeContext) {
       consumers_stopped: false,
       ...(server ? { server } : {}),
     };
+    rememberDepartures(record, status.departures ?? []);
+    rememberDepartures(record, readDepartures(claimedSpec.opening!.resume));
     insertLaunch(actor, requestId, inputHash, record);
     // Consume the speculative entry only after the durable insert succeeds.
     clearTimeout(claimedSpec.timer);

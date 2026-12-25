@@ -1,11 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, readFileSync } from "node:fs";
 import { link, mkdir, open, rm } from "node:fs/promises";
+import { availableParallelism } from "node:os";
 import { basename, dirname, resolve } from "node:path";
+import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
+import { buildCardNameCatalog, type CardNameSource } from "../packages/oracle-parser/src/card-names.ts";
 import type { PrintedCard, PrintedNode } from "../packages/oracle-parser/src/printed/schema.ts";
 import {
-  prepareArchive, publishSourceSnapshot, requireSnapshot, verifyRecordHashes,
-  type ArchiveManifest, type ArchiveRecord,
+  archiveCardRow, prepareArchive, publishSourceSnapshot, requireSnapshot, verifyRecordHashes,
+  type ArchiveJob, type ArchiveManifest, type ArchiveRecord,
 } from "./archive-parser.ts";
 import { printedIdentity } from "./generate-rust-ast.ts";
 import { lockedInput, type WriterPins } from "./lib/inputs.ts";
@@ -524,6 +527,115 @@ export async function checkR7Candidate(candidate: string, predecessor: Predecess
   return reportArchive(result, true);
 }
 
+const WRITE_FLUSH_BYTES = 4 * 1024 * 1024;
+const PARALLEL_THRESHOLD = 256;
+
+interface ShardResult {
+  indices: Int32Array;
+  lengths: Uint32Array;
+  digestEntries: string[];
+  lines: Uint8Array;
+  cardsOk: number;
+  linesChecked: number;
+  linesOk: number;
+  printedSummary: ReturnType<typeof emptyPrintedSummary>;
+}
+
+function archiveWorkerCount(jobCount: number): number {
+  const override = Number(process.env.MTG_ARCHIVE_THREADS);
+  if (Number.isInteger(override) && override >= 1) return Math.min(16, override, jobCount);
+  // 4 workers stays under ~6 GiB peak RSS on a shared 30 GiB machine while giving ~4.5-5x speedup.
+  return Math.max(1, Math.min(4, Math.floor(availableParallelism() / 4), jobCount));
+}
+
+function mergePrintedSummary(target: ReturnType<typeof emptyPrintedSummary>, part: ReturnType<typeof emptyPrintedSummary>): void {
+  target.records += part.records;
+  for (const k of ["read", "missing-oracle-text", "unmappable"] as const) target.faces[k] += part.faces[k];
+  for (const k of ["read", "failed"] as const) target.blocks[k] += part.blocks[k];
+  target.failedLexLines += part.failedLexLines;
+  for (const k of ["recorded", "hull", "alias", "implicit", "unlocated"] as const) target.bases[k] += part.bases[k];
+}
+
+function parseShard(jobs: ArchiveJob[], cardNames: ReturnType<typeof buildCardNameCatalog>): ShardResult {
+  const printedSummary = emptyPrintedSummary();
+  const indices = new Int32Array(jobs.length);
+  const lengths = new Uint32Array(jobs.length);
+  const digestEntries: string[] = new Array(jobs.length);
+  const chunks: Buffer[] = new Array(jobs.length);
+  let totalBytes = 0;
+  let cardsOk = 0;
+  let linesChecked = 0;
+  let linesOk = 0;
+  for (let i = 0; i < jobs.length; i++) {
+    const job = jobs[i];
+    const row = archiveCardRow(job.source, job.sourceIndex, cardNames, job.excludedReason);
+    const { line, printedSha256 } = serializeR7Row(row.record, row.printed);
+    if (row.record.status === "parsed") cardsOk++;
+    linesChecked += row.linesChecked;
+    linesOk += row.linesOk;
+    if (row.printed) countPrinted(printedSummary, row.printed);
+    indices[i] = job.sourceIndex;
+    lengths[i] = line.length;
+    digestEntries[i] = orderedDigestEntry(row.record, printedSha256);
+    chunks[i] = line;
+    totalBytes += line.length;
+  }
+  const lines = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    lines.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return { indices, lengths, digestEntries, lines, cardsOk, linesChecked, linesOk, printedSummary };
+}
+
+if (!isMainThread && workerData?.kind === "r7-parse-shard") {
+  const result = parseShard(workerData.jobs as ArchiveJob[], buildCardNameCatalog(workerData.names as CardNameSource[]));
+  parentPort!.postMessage(result, [
+    result.indices.buffer as ArrayBuffer,
+    result.lengths.buffer as ArrayBuffer,
+    result.lines.buffer as ArrayBuffer,
+  ]);
+}
+
+async function runShards(
+  jobs: ArchiveJob[],
+  cardNames: ReturnType<typeof buildCardNameCatalog>,
+): Promise<ShardResult[]> {
+  const shards = jobs.length >= PARALLEL_THRESHOLD ? archiveWorkerCount(jobs.length) : 1;
+  if (shards <= 1) return [parseShard(jobs, cardNames)];
+  const nameSources: CardNameSource[] = jobs.map(({ source }) => ({
+    name: source.name,
+    layout: source.layout,
+    ...(source.oracle_id ? { oracle_id: source.oracle_id } : {}),
+    ...(source.card_faces ? { card_faces: source.card_faces.map(f => ({ name: f.name, ...(f.oracle_id ? { oracle_id: f.oracle_id } : {}) })) } : {}),
+  }));
+  const buckets: ArchiveJob[][] = Array.from({ length: shards }, () => []);
+  for (let i = 0; i < jobs.length; i++) buckets[i % shards].push(jobs[i]);
+  jobs.length = 0;
+  const workerUrl = new URL(import.meta.url);
+  const workers: Worker[] = [];
+  const pending: Promise<ShardResult>[] = [];
+  try {
+    for (const shardJobs of buckets) {
+      const worker = new Worker(workerUrl, { workerData: { kind: "r7-parse-shard", jobs: shardJobs, names: nameSources } });
+      shardJobs.length = 0;
+      workers.push(worker);
+      pending.push(new Promise<ShardResult>((resolveWorker, rejectWorker) => {
+        let settled = false;
+        worker.once("message", (msg: ShardResult) => { settled = true; resolveWorker(msg); });
+        worker.once("error", err => { settled = true; rejectWorker(err); });
+        worker.once("exit", code => { if (!settled) rejectWorker(new Error(`archive worker exited ${code}`)); });
+      }));
+    }
+    nameSources.length = 0;
+    return await Promise.all(pending);
+  } catch (error) {
+    await Promise.allSettled(workers.map(worker => worker.terminate()));
+    throw error;
+  }
+}
+
 export async function writeR7Candidate(options: {
   output: string; rulesFile: string;
   archive: Parameters<typeof prepareArchive>[0];
@@ -549,10 +661,8 @@ export async function writeR7Candidate(options: {
   const rulesSha256 = sha256(readFileSync(rulesFile));
   if (rulesSha256 !== pins.rules.sha256) throw new Error("Rules file differs from the frozen edition pin");
   const archive = prepareArchive({ ...options.archive, fingerprint: identify });
-  const { manifest: sourceManifest, cardNames } = archive;
+  const { manifest: sourceManifest, cardNames, sourceBytes, paperEvidenceBytes } = archive;
   if (sourceManifest.inputRecords > ARCHIVE_LIMITS.rows) throw new Error("line 1: archive row limit exceeded");
-  // Fresh reproduction reads exactly the compile pins. A new cut may read
-  // another source only when both snapshot files are locked inputs.
   const sources = [sourceManifest.corpus, sourceManifest.paperEvidence];
   const pinned = sources.map((source, i) =>
     source.sha256 === [pins.oracle, pins.paperEvidence][i].sha256 && source.bytes === [pins.oracle, pins.paperEvidence][i].bytes);
@@ -572,20 +682,52 @@ export async function writeR7Candidate(options: {
   const temporary = `${output}.${randomUUID()}.tmp`;
   const bodyFile = `${temporary}.rows`;
   try {
+    const jobs = archive.planRows();
+    const rowCount = jobs.length;
+    const shardResults = await runShards(jobs, cardNames);
+    requireSnapshot(sourceManifest.parser, identify);
+
+    const printedSummary = emptyPrintedSummary();
+    const rows = new Array<{ line: Buffer; digestEntry: string }>(rowCount);
+    for (const res of shardResults) {
+      sourceManifest.cardsOk += res.cardsOk;
+      sourceManifest.linesChecked += res.linesChecked;
+      sourceManifest.linesOk += res.linesOk;
+      mergePrintedSummary(printedSummary, res.printedSummary);
+      let offset = 0;
+      for (let i = 0; i < res.indices.length; i++) {
+        const len = res.lengths[i];
+        rows[res.indices[i]] = {
+          line: Buffer.from(res.lines.buffer, res.lines.byteOffset + offset, len),
+          digestEntry: res.digestEntries[i],
+        };
+        offset += len;
+      }
+    }
+
     const body = await open(bodyFile, "wx");
     const printedHash = createHash("sha256");
-    const printedSummary = emptyPrintedSummary();
     let bytes = 0;
+    let pending: Buffer[] = [];
+    let pendingBytes = 0;
+    const flush = async () => {
+      if (!pending.length) return;
+      await body.writeFile(pending.length === 1 ? pending[0] : Buffer.concat(pending, pendingBytes));
+      pending = [];
+      pendingBytes = 0;
+    };
     try {
-      for (const { record, printed } of archive.records()) {
-        const { line, printedSha256 } = serializeR7Row(record, printed);
-        printedHash.update(orderedDigestEntry(record, printedSha256));
-        if (printed) countPrinted(printedSummary, printed);
-        limitLine(line, record.sourceIndex + 2);
+      for (let sourceIndex = 0; sourceIndex < rows.length; sourceIndex++) {
+        const { line, digestEntry } = rows[sourceIndex];
+        printedHash.update(digestEntry);
+        limitLine(line, sourceIndex + 2);
         bytes += line.length;
-        if (bytes > ARCHIVE_LIMITS.bytes) throw new Error(`line ${record.sourceIndex + 2}: archive byte limit exceeded`);
-        await body.writeFile(line);
+        if (bytes > ARCHIVE_LIMITS.bytes) throw new Error(`line ${sourceIndex + 2}: archive byte limit exceeded`);
+        pending.push(line);
+        pendingBytes += line.length;
+        if (pendingBytes >= WRITE_FLUSH_BYTES) await flush();
       }
+      await flush();
     } finally {
       await body.close();
     }
@@ -610,8 +752,8 @@ export async function writeR7Candidate(options: {
     }
     const result = await verifyR7Archive(temporary, pins.rules, baseline, predecessor);
     const report = reportArchive(result, predecessor !== undefined);
-    await publishSourceSnapshot(archive.sourceBytes, header.corpus, directory);
-    await publishSourceSnapshot(archive.paperEvidenceBytes, header.paperEvidence, directory);
+    await publishSourceSnapshot(sourceBytes, header.corpus, directory);
+    await publishSourceSnapshot(paperEvidenceBytes, header.paperEvidence, directory);
     await publishSourceSnapshot(headerLine, {
       sha256: sha256(headerLine), bytes: headerLine.length, snapshotFile: report.registryEntry.manifest_file,
     }, directory);

@@ -13,7 +13,7 @@
     "engine:frames": "node scripts/server-release.mjs frames",
     "engine:dev": "sh scripts/engine-dev.sh",
     "engine:decks": "sh scripts/engine-env.sh python3 -B scripts/engine-decks.py",
-    "engine:regen": "sh scripts/engine-env.sh sh -c 'UPDATE_FORMATS=1 cargo test --locked --workspace --features mtg-core/testkit --test host --test recovery shape_fingerprint && node packages/game-server/sdk/scripts/refresh-schema.mjs'",
+    "engine:regen": "sh scripts/engine-env.sh sh -c 'cargo build --locked --workspace --features mtg-core/testkit --bin mtg-server && UPDATE_FORMATS=1 cargo test --locked --workspace --features mtg-core/testkit --test recovery shape_fingerprint && node packages/game-server/sdk/scripts/refresh-schema.mjs'",
     "check:engine": "sh scripts/engine-env.sh node scripts/check-engine.ts",
     "check:engine:gate": "sh scripts/engine-env.sh node scripts/check-engine.ts --gate",
     "check:engine:review-diff": "sh scripts/engine-env.sh python3 -B scripts/review_diff.py --build",

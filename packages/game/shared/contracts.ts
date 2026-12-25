@@ -134,8 +134,9 @@ export interface StoredGame {
   updated_at: number;
   /** The people who owe a decision. */
   waits: SeatWait[];
-  /** The people who have left the game while others play on. */
+  /** Seats eliminated before the game ended, with the earliest round seen when known. */
   out?: number[];
+  out_round?: Record<number, number>;
   /** Seats whose player ever changed, as the host last told, like `waits`. Who
    * is gone for good is `game_people.revoked_at` alone; a sweep gives such a seat to a bot. */
   handed?: ({ seat: number } & SeatPlayer)[];
@@ -310,8 +311,11 @@ export interface NativePerson {
   /** Absent while the person has played it all along. With another player there is no wait and no expired clock. */
   handed?: SeatPlayer;
 }
+export interface Departure { seat: number; round?: number }
 /** `consumers` is every seat no person plays, in seat order: none in a game of people only. No credential is returned by status. */
 export interface NativeGameStatus {
+  /** Public losses in the host’s view, including automated seats. */
+  departures?: Departure[];
   identity: GameIdentity;
   /** The match's own catalog ; no seat is told it. */
   catalog_sha256: string;
