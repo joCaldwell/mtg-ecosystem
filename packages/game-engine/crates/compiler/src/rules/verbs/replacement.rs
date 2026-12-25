@@ -164,21 +164,6 @@ fn plain(
     Some((replacement, duration.as_deref()))
 }
 
-/// Whether the block's instructions may create this replacement effect.
-pub(crate) fn creates_replacement(effect: &ast::EffectCreateReplacement) -> bool {
-    use ast::ReplacementEvent as E;
-    plain(effect).is_some_and(|(replacement, _)| match &*replacement.event {
-        E::MoveZone(_) => move_exile(effect).is_ok(),
-        E::Damage(_)
-        | E::PutCounters(_)
-        | E::Draw(_)
-        | E::Variant4(_)
-        | E::Variant9(_)
-        | E::CreateToken(_) => true,
-        _ => false,
-    })
-}
-
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
     effect: &ast::EffectCreateReplacement,
