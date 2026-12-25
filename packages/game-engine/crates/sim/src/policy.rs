@@ -989,7 +989,12 @@ impl Strategy<'_> {
                             undo_on_failure: true,
                         },
                     }
-                } else if let Some(next) = self.memory.mana_plan.pop_front() {
+                } else if let Some(next) = self.memory.mana_plan.pop_front().filter(|next| {
+                    // An earlier source can take the life a later one costs.
+                    let object = next.source.clone();
+                    let action = Action::ActivateMana { object };
+                    d.index(&Candidate::Action { action }).is_some()
+                }) {
                     self.memory.mana_color = next.color;
                     self.memory.mana_bundle = next.bundle;
                     self.memory.mana_ability = next.ability;
@@ -999,6 +1004,7 @@ impl Strategy<'_> {
                     }
                     payment_source(d, next.source)?
                 } else {
+                    self.memory.mana_plan.clear();
                     if outer {
                         self.memory.payment.abandoned(v.viewer);
                     }
