@@ -1,5 +1,5 @@
 import { attackedBadge, attackedShort, blockedBadge, blockingBadge, castCostMark, commanderShort, costCutMark, exertedBadge, linesCrowded, spokenMana } from '@multiverse/game-ui/badges';
-import type { PlayBadge, PlayCard, PlayLane, PlayTableModel } from '@multiverse/game-ui';
+import type { PlayBadge, PlayCard, PlayLane, PlayPile, PlayTableModel } from '@multiverse/game-ui';
 import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { COMBAT_STEPS, type AbilityMute, type PassRule } from '../../decisions/priority-stops.ts';
 import { seatHandle, namedSlots, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
@@ -394,10 +394,13 @@ export function withMove(model: PlayTableModel, move: Move | null): PlayTableMod
   return { ...model, hand, battlefield: model.battlefield.map((row) => row.map((lane) => lane.id === 'lands' ? { ...lane, cards: [...lane.cards, land] } : lane)) };
 }
 
-/** The table with card `id`, in hand or on the battlefield, shown as what
- * the viewer is answering, out of its pile. Display only. */
+/** The table with card `id`, in hand, on the battlefield or on top of a pile
+ * (a clash, CR 701.30), shown as what the viewer is answering, out of its
+ * stack of copies. Display only. */
 export function withCurrent(model: PlayTableModel, id: string): PlayTableModel {
-  return mapCards(model, (card) => card.id === id ? { ...card, current: true, stackKey: null } : card);
+  const tops = (piles: readonly PlayPile[]) => piles.map((pile) => pile.top?.id === id ? { ...pile, top: { ...pile.top, current: true } } : pile);
+  const next = mapCards(model, (card) => card.id === id ? { ...card, current: true, stackKey: null } : card);
+  return { ...next, piles: tops(next.piles), ...(next.opponents ? { opponents: next.opponents.map((seat) => seat.piles ? { ...seat, piles: tops(seat.piles) } : seat) } : {}) };
 }
 
 /** The table with each copy a choice can turn on out of its alike copies'

@@ -4,7 +4,7 @@ import { seenFaceDown } from '@multiverse/game-ui/badges';
 import { xCost, type DecisionBinding, type DecisionCompletion, type DecisionContext, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { costText } from '../../mana/cost.ts';
 import { anyManaText, poolText, priceText, type PayShape, type Pilot } from '../../decisions/payment.ts';
-import { admitsTablePick, anotherTarget, askedPrompt, countTablePick, emptyTableDraft, hasLeft, keepsTargets, namedSlots, noneLabel, noneShort, choiceNote, listNote, noneOf, offeredPass, openingTableDraft, ownTablePicks, pickProgress, reopensTargets, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableSlotOrder, takenSlot, tiedTo, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { admitsTablePick, anotherTarget, askedPrompt, countTablePick, emptyTableDraft, hasLeft, keepsTargets, keepsWords, namedSlots, noneLabel, noneShort, choiceNote, listNote, noneOf, offeredPass, openingTableDraft, ownTablePicks, pickProgress, reopensTargets, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableSlotOrder, takenSlot, tiedTo, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { commanderNote } from '../../presentation/live-effects.ts';
 import { chargedNote, draftedCost, draftedPairs, pairTablePick, subjectSlots, type PairEnd, type TablePairing } from '../../decisions/table-pairing.ts';
 import { ownCreatureTypes } from '../../presentation/creature-types.ts';
@@ -380,7 +380,7 @@ export function useDecisionRow({
     // While catching up, a payment's row stays, busy, so its buttons hold still.
     if (!request || !asked || !draft || !binding || autopilot.passing || autopilot.forcing || (catching && !payment.sources)) return setupRow();
     if (!explanation || !words) return null;
-    const ballots = asked.reason.reason === 'choose_value' && explanation.vote != null ? voteProgress(view, explanation.vote, chipNames) : null;
+    const ballots = explanation.vote != null ? voteProgress(view, explanation.vote, chipNames) : null;
     if (payment.produce) return dearRow();
     if (payment.follow) return { ...words, name: payment.nameOf(payment.follow), options: [], commits: [], busy: !current };
     if (stage.even) return null;
@@ -528,7 +528,7 @@ export function useDecisionRow({
     // CR 614.12c: anchor words, each with the printed line it turns on.
     const lineOf = (option: TableOption) => asked.candidates[option.index]?.candidate === 'instruction' ? explanation.candidates?.[option.index]?.source?.text : undefined;
     const anchors = pick.options.some(lineOf);
-    const printedRows = !focused?.length && (anchors || asked.reason.reason === 'choose_modes'
+    const printedRows = !focused?.length && (anchors || (asked.reason.reason === 'choose_modes' && !asked.candidates.some((c) => c.candidate === 'player'))
       || (asked.reason.reason === 'additional_costs' && !pick.single));
     const above = printedRows ? listNote(asked, explanation) : null;
     const choices = printedRows ? <>
@@ -620,7 +620,7 @@ export function useDecisionRow({
   const mode = asked && explanation?.slots?.[state.armed ?? tableSlotOrder(asked, state.picks)[0] ?? filled()]?.mode;
   const manyModes = (explanation?.slots?.filter((slot) => slot.mode).length ?? 0) > 1;
   const shownRow = ownRow && mode && !stage.browsed
-    ? { ...ownRow, note: mode, steadyNote: manyModes } : ownRow;
+    ? { ...ownRow, note: [keepsWords(explanation), mode].filter(Boolean).join(' · '), steadyNote: manyModes } : ownRow;
   // A "draw up to N" chooser reads the earlier answers beside its maximum.
   // CR 603.3b: equal triggers still wait for their own question after this one.
   const more = request && explanation?.waiting && !stage.browsed ? `${explanation.waiting} more after this` : null;

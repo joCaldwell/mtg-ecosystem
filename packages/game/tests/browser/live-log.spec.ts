@@ -162,7 +162,7 @@ test('the Log tab reads the game from its committed views, by turn and seat', as
   for (const n of [1, 2]) await (await turnIn(n, 'You')).click();
   await expect(panel).toContainText('Cast Isamaru, Hound of Konda from the command zone');
   await expect(panel).toContainText(/from the command zone\s*Resolved/);
-  await expect(panel).toContainText('Mulliganed');
+  await expect(panel).toContainText(/You\s*Kept 7Seat 2/);
   // A seat's own turn reads its lines under its label, unnamed, its draws a count;
   // its run in another's turn is named once on its colour.
   const seat2 = await under(await turnIn(1, 'Seat 2'));

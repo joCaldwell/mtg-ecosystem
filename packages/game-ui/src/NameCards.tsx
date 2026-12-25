@@ -15,6 +15,12 @@ export interface NamesFound {
 }
 export type NameSearch = (text: string, signal: AbortSignal) => Promise<NamesFound | null>;
 
+/** What may be named (CR 201.4a): "nonland card", "card other than a basic land". */
+export function nameRule({ card_type, without = [], not_basic_land }: { readonly card_type?: string | null | undefined; readonly without?: readonly string[] | undefined; readonly not_basic_land?: boolean | undefined }): string {
+  const kinds = [...without.map((type) => `non${type}`), ...(card_type ? [card_type] : [])];
+  return `${kinds.length ? `${kinds.join(', ')} ` : ''}card${not_basic_land ? ' other than a basic land' : ''}`;
+}
+
 /** A pause in typing before the host is asked. */
 const TYPING_MS = 120;
 /** What answers Enter itself while a name is picked. */

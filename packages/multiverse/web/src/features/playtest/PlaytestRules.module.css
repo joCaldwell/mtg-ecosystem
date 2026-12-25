@@ -46,6 +46,8 @@ button.about:focus-visible { outline: var(--focus-width) solid var(--sel); outli
 .words > span { color: var(--game-muted); font-size: var(--game-panel-meta); }
 .fix { justify-self: end; max-inline-size: 100%; padding: 0 var(--s-4) var(--s-4); }
 
+.typed { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--s-3); }
+
 /* What "Fix all" will do. */
 .changes { display: grid; gap: var(--s-3); margin: 0; padding: var(--s-4); border-radius: var(--r-md); background: var(--game-panel-tile); list-style: none; }
 .changes li { display: flex; gap: var(--s-4); color: var(--game-muted); line-height: 1.25rem; overflow-wrap: anywhere; }

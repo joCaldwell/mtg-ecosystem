@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CenterStage, Gallery, NameCards, placeAll, placementSteps, type GalleryDisplay, type LibraryPlacement, type PlayCard, type PlayPile, type PlayStage } from '@multiverse/game-ui';
+import { CenterStage, Gallery, NameCards, nameRule, placeAll, placementSteps, type GalleryDisplay, type LibraryPlacement, type PlayCard, type PlayPile, type PlayStage } from '@multiverse/game-ui';
 import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { castPool, emptyLook, evenSplit, libraryCards, stagedOrder, type LibraryLayout, type StagedLibrary } from '../../decisions/library-view.ts';
 import type { AutoPayRun, paymentSources } from '../../decisions/payment.ts';
 import { askedPrompt, choiceNote, listNote, seatHandle, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
 import type { TablePairing } from '../../decisions/table-pairing.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
-import { nameRule, type FindNames } from '../../presentation/live-names.ts';
+import type { FindNames } from '../../presentation/live-names.ts';
 import type { View } from '../../presentation/live-printings.ts';
 import { NO_CARDS, sourceName, type BrowseState } from './live-table-model.ts';
 import styles from './LivePlayTable.module.css';
