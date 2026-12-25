@@ -113,14 +113,25 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   // A product tab keeps it, and the passes held, across a reload or Resume.
   const kept = useRef<{ readonly scope: string; readonly log: LiveLog | null; readonly passes: HeldPasses | null; readonly cards: readonly PrintedCard[] } | null>(null);
   if (!savedRecording && account && coinScope && kept.current?.scope !== coinScope) kept.current = { scope: coinScope, log: takeLog(coinScope), passes: takePasses(coinScope), cards: takeCards(coinScope) };
-  // Cards restored in the background from a saved replay or host-ring backfill.
+  // Cards seen during this session and cards restored in the background from a saved replay or host-ring backfill.
   const [restoredCards, setRestoredCards] = useState<{ readonly scope: string; readonly cards: readonly PrintedCard[] } | null>(null);
+  const seenCards = useRef<{ readonly scope: string; cards: readonly PrintedCard[] } | null>(null);
+  if (coinScope && seenCards.current?.scope !== coinScope) seenCards.current = { scope: coinScope, cards: [] };
+  if (coinScope && snapshot.cards.length && seenCards.current) seenCards.current.cards = withCards(seenCards.current.cards, snapshot.cards);
   // The log a reload kept can name a card that has left; its card was kept with it.
-  const cards = useMemo(() => withCards(withCards(restoredCards?.scope === coinScope ? restoredCards.cards : [], kept.current?.cards ?? []), snapshot.cards), [coinScope, restoredCards, snapshot.cards]);
+  const cards = useMemo(() => withCards(withCards(restoredCards?.scope === coinScope ? restoredCards.cards : [], kept.current?.cards ?? []), seenCards.current?.scope === coinScope ? seenCards.current.cards : snapshot.cards), [coinScope, restoredCards, snapshot.cards]);
   // Every tab keeps the order its hand was dragged into.
   const keptHand = useRef<{ readonly scope: string; readonly order: readonly string[] | null } | null>(null);
   if (!savedRecording && coinScope && keptHand.current?.scope !== coinScope) keptHand.current = { scope: coinScope, order: takeHand(coinScope) };
-  const recording = useMemo(() => savedRecording ?? (coinScope && way?.recap ? new Recording() : null), [savedRecording, coinScope, !!way?.recap]);
+  // Keep the live recording across a brief session restart (e.g. Resume after host restart or seat handback)
+  // when coinScope temporarily clears and returns for the same game and seat.
+  const liveRecording = useRef<{ readonly scope: string; readonly recording: Recording } | null>(null);
+  if (!savedRecording && coinScope && way?.recap) {
+    if (liveRecording.current?.scope !== coinScope) liveRecording.current = { scope: coinScope, recording: new Recording() };
+  } else if (savedRecording || !way?.recap) {
+    liveRecording.current = null;
+  }
+  const recording = savedRecording ?? (coinScope && liveRecording.current?.scope === coinScope ? liveRecording.current.recording : null);
   const [review, setReview] = useState<{ recording: Recording; position: number } | null>(() => {
     if (!savedRecording || initialReplay === undefined) return null;
     const position = initialReplay === 'start' ? 0
@@ -140,7 +151,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const [restoreTick, setRestoreTick] = useState(0);
   const restore = useRef<{ readonly scope: string; done: boolean; readonly promise: Promise<void> } | null>(null);
   const triedGaps = useRef<{ scope: string | null; settled: Set<string>; aborted: Set<string> }>({ scope: null, settled: new Set(), aborted: new Set() });
-  if (triedGaps.current.scope !== coinScope) triedGaps.current = { scope: coinScope, settled: new Set(), aborted: new Set() };
+  if (coinScope && triedGaps.current.scope !== coinScope) triedGaps.current = { scope: coinScope, settled: new Set(), aborted: new Set() };
   const sessionOnline = snapshot.connection === 'ready' || snapshot.connection === 'ended';
   const wasOnlineRef = useRef(false);
   if (!sessionOnline && wasOnlineRef.current) {
@@ -188,15 +199,18 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10_000);
     const scope = coinScope;
+    const viewer = snapshot.read?.viewer ?? observation?.view.viewer;
     const isInitial = pendingGap.index === 0;
     const until = pendingGap.cursor;
     const prevStep = isInitial ? null : recording.steps[pendingGap.index - 1] ?? null;
     const load = isInitial ? way?.loadReplay : undefined;
+    const releaseHold = session.holdForBackfill();
     const cancel = () => {
       active = false;
       clearTimeout(timer);
       controller.abort();
       cancelBackfill?.();
+      releaseHold();
     };
     const job = { scope, cancel };
     bridge.current = job;
@@ -212,7 +226,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         if (load) {
           const loaded = await load(controller.signal).catch(() => null);
           if (!active || controller.signal.aborted) return;
-          if (loaded && loaded.recording.steps.length) {
+          if (loaded && loaded.recording.steps.length && (viewer === undefined || loaded.read.viewer === viewer)) {
             mergeCards(loaded.cards);
             if (recording.merge(loaded.recording.steps, loaded.recording.choiceEntries(), loaded.recording.isTrimmed, pendingChoice.current?.token)) didMerge = true;
             const tail = loaded.recording.steps[loaded.recording.steps.length - 1]!;
@@ -262,6 +276,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         }
       } finally {
         clearTimeout(timer);
+        releaseHold();
         if (bridge.current === job) bridge.current = null;
         if (restore.current?.scope === scope) restore.current.done = true;
         if (active) setRestoreTick(t => t + 1);
@@ -455,7 +470,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const saveTrack = useRef<{ scope: string | null; lastSavedAt: number; lastRound: number | null; wasReady: boolean; hostWasAway: boolean }>({
     scope: null, lastSavedAt: Date.now(), lastRound: null, wasReady: false, hostWasAway: false,
   });
-  if (saveTrack.current.scope !== coinScope) {
+  if (coinScope && saveTrack.current.scope !== coinScope) {
     saveTrack.current = { scope: coinScope, lastSavedAt: Date.now(), lastRound: null, wasReady: false, hostWasAway: false };
     archived.current = null;
   }

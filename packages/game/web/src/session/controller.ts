@@ -79,7 +79,10 @@ interface Run {
   readonly cancel: ReturnType<SessionEffects<unknown>['cancellation']>;
   pollCancel: ReturnType<SessionEffects<unknown>['cancellation']> | null;
   pollPreempted: boolean;
+  bfInFlight: boolean;
   backfill: BackfillJob | null;
+  backfillHolds: number;
+  wakeHold: (() => void) | null;
   release: (() => void) | null;
   commands: CommandLifecycle | null;
   transport?: ReadTransport;
@@ -113,10 +116,26 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
       run.backfill = null;
       if (!bf.cancelled) { bf.cancelled = true; bf.onDone('aborted'); }
     }
+    run.wakeHold?.();
+    run.wakeHold = null;
     run.pollCancel?.abort();
     run.cancel.abort();
     run.release?.();
     run.release = null;
+  };
+  /** Keeps the poll loop open across an outcome while an async restore is still
+   * fetching a stored checkpoint before calling `backfill`, capped at 10 s. */
+  holdForBackfill = (): (() => void) => {
+    const run = this.#run;
+    if (!run || !this.#current(run)) return () => {};
+    run.backfillHolds += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      run.backfillHolds = Math.max(0, run.backfillHolds - 1);
+      if (run.backfillHolds === 0) { run.wakeHold?.(); run.wakeHold = null; }
+    };
   };
   /** Pages historical entries from the host's recent ring inside this session's
    * single poll loop (never opening a second concurrent poll on the host). */
@@ -130,6 +149,8 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
     }
     const job: BackfillJob = { ...request, retries: 0, retryAt: 0, cancelled: false };
     run.backfill = job;
+    run.wakeHold?.();
+    run.wakeHold = null;
     if (run.pollCancel) {
       run.pollPreempted = true;
       run.pollCancel.abort();
@@ -174,7 +195,10 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
     if (this.#current(run) && cards !== this.#snapshot.cards) this.#update({ cards });
     return result;
   };
-  submitIntent = async (intent: DecisionIntent): Promise<void> => { await this.#run?.commands?.submitIntent(intent); };
+  submitIntent = async (intent: DecisionIntent): Promise<void> => {
+    if (this.#run?.bfInFlight) this.#run.pollCancel?.abort();
+    await this.#run?.commands?.submitIntent(intent);
+  };
   /** The read a concession would answer, while the seat may concede: a live
    * game with no command on its way; null otherwise. */
   concedeAt = (): string | null => {
@@ -184,6 +208,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
   };
   /** Concedes the game at `revision` (CR 104.3a), on the player's confirmation only. */
   concede = async (revision: string): Promise<void> => {
+    if (this.#run?.bfInFlight) this.#run.pollCancel?.abort();
     const intent: ConcedeIntent = { kind: 'concede', source: 'human', revision };
     await this.#run?.commands?.submitIntent(intent);
   };
@@ -211,7 +236,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
     this.stop();
     const intent = this.#joinIntent;
     if (intent !== this.#joinIntent) return;
-    const run: Run = { cancel: this.#effects.cancellation(), pollCancel: null, pollPreempted: false, backfill: null, release: null, commands: null, finishing: false, incarnation: ++nextIncarnation };
+    const run: Run = { cancel: this.#effects.cancellation(), pollCancel: null, pollPreempted: false, bfInFlight: false, backfill: null, backfillHolds: 0, wakeHold: null, release: null, commands: null, finishing: false, incarnation: ++nextIncarnation };
     this.#run = run;
     this.#update({ connection: 'importing' });
     const signal = run.cancel.signal;
@@ -260,10 +285,16 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
               let page: ResolvedPage | null = null;
               let failed = false;
               const bfCancel = this.#effects.cancellation();
+              const bfTimer = setTimeout(() => bfCancel.abort(), 3_000);
               run.pollCancel = bfCancel;
+              run.bfInFlight = true;
               try { page = await transport.poll(bf.after, bfCancel.signal, bf.base, 0); }
               catch { if (!this.#current(run)) return; failed = true; }
-              finally { if (run.pollCancel === bfCancel) run.pollCancel = null; }
+              finally {
+                clearTimeout(bfTimer);
+                run.bfInFlight = false;
+                if (run.pollCancel === bfCancel) run.pollCancel = null;
+              }
               if (!this.#current(run)) return;
               if (bf.cancelled) { if (run.backfill === bf) run.backfill = null; continue; }
               if (failed) {
@@ -305,7 +336,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
                 if (BigInt(page.next) >= untilBig || !page.has_more || !page.entries.length) {
                   if (run.backfill === bf) run.backfill = null;
                   bf.onDone(BigInt(page.next) >= untilBig ? 'complete' : 'gap');
-                  if (current.outcome) { await run.commands?.awaitInFlight(3_000); return; }
+                  if (current.outcome && run.backfillHolds === 0) { await run.commands?.awaitInFlight(3_000); return; }
                   continue;
                 }
                 if (current.outcome) continue;
@@ -315,6 +346,20 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
               if (bf && !bf.cancelled && Date.now() < bf.retryAt) {
                 await this.#effects.wait(Math.max(100, bf.retryAt - Date.now()), signal);
                 continue;
+              }
+              if (run.backfillHolds > 0) {
+                await new Promise<void>(resolve => {
+                  const timer = setTimeout(done, 10_000);
+                  function done() { clearTimeout(timer); if (run.wakeHold === done) run.wakeHold = null; resolve(); }
+                  run.wakeHold = done;
+                  signal.addEventListener('abort', done, { once: true });
+                });
+                if (!this.#current(run)) return;
+                if (run.backfill || run.backfillHolds > 0) {
+                  // If the 10 s hold deadline elapsed with no backfill, close cleanly.
+                  if (!run.backfill) { await run.commands?.awaitInFlight(3_000); return; }
+                  continue;
+                }
               }
               await run.commands?.awaitInFlight(3_000);
               return;
@@ -360,7 +405,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
           this.#update({ connection: read.outcome ? 'ended' : read.state.status === 'pending' ? 'pending' : 'ready', retry: 0, failure: null });
           await run.commands?.read();
           if (!this.#current(run)) return;
-          if (read.outcome && !run.backfill) {
+          if (read.outcome && !run.backfill && run.backfillHolds === 0) {
             await run.commands?.awaitInFlight(3_000);
             return;
           }

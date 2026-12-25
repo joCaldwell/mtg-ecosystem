@@ -353,4 +353,53 @@ test('backfill pages ring entries inside the single poll loop without overlappin
     assert.equal(outcome2, 'aborted');
     r2.controller.stop(); await run2;
   } finally { Date.now = origNow; }
+
+  // C: Game ends while an async restore holds the loop -> backfill still runs before closing.
+  {
+    const endPoll = deferred<StreamPage>();
+    const r3 = rig({
+      async resume() { return { ...structuredClone(original), next: '100' }; },
+      async poll(after, signal) {
+        if (after === '100') return await endPoll.promise;
+        if (after === '50') return { protocol_version: 2, next: '100', has_more: false, entries: [viewEntry('51'), viewEntry('100')] };
+        return await new Promise<StreamPage>((_, reject) => { signal.addEventListener('abort', () => reject(new SessionFailure('disconnected')), { once: true }); });
+      },
+    });
+    const run3 = r3.controller.join('seat0'); await flush();
+    const release = r3.controller.holdForBackfill();
+    endPoll.resolve({ protocol_version: 2, next: '101', has_more: false, entries: [{ cursor: '101', publication: { kind: 'outcome', result: { outcome: 'win', player: 0 } } }] });
+    await flush();
+    assert.equal(r3.controller.getSnapshot().connection, 'ended');
+    // Stored checkpoint arrives after outcome: backfill still runs and completes!
+    const got3: string[] = []; let out3: string | null = null;
+    r3.controller.backfill({ after: '50', base: obs, until: '100', onPage(s) { got3.push(...s.map(x => x.cursor)); }, onDone(o) { out3 = o; release(); } });
+    await run3;
+    assert.deepEqual(got3, ['51', '100']);
+    assert.equal(out3, 'complete');
+  }
+
+  // D: A stalled backfill page breaks off immediately when the player submits a command, letting live poll proceed.
+  {
+    let bfAborted = false;
+    const r4 = rig({
+      async resume() { return { ...structuredClone(original), next: '10' }; },
+      async poll(after, signal, _base, waitMs) {
+        if (after === '10' && waitMs === undefined) {
+          return await new Promise<StreamPage>((_, reject) => { signal.addEventListener('abort', () => reject(new SessionFailure('disconnected')), { once: true }); });
+        }
+        if (after === '1') {
+          return await new Promise<StreamPage>((_, reject) => { signal.addEventListener('abort', () => { bfAborted = true; reject(new SessionFailure('disconnected')); }, { once: true }); });
+        }
+        return await new Promise<StreamPage>((_, reject) => { signal.addEventListener('abort', () => reject(new SessionFailure('disconnected')), { once: true }); });
+      },
+    });
+    const run4 = r4.controller.join('seat0'); await flush();
+    r4.controller.backfill({ after: '1', base: obs, until: '10', onPage() {}, onDone() {} });
+    await flush();
+    assert.equal(bfAborted, false);
+    await r4.controller.submitIntent({} as never);
+    await flush();
+    assert.equal(bfAborted, true, 'submitting a command immediately aborts a stalled backfill page');
+    r4.controller.stop(); await run4;
+  }
 });
