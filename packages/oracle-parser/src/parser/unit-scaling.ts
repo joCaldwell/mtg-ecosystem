@@ -3,6 +3,10 @@
 // events. CR 608.2c/h/i.
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, Effect } from "../ast.ts";
+import type { Cursor } from "./cursor.ts";
+import { parseCount } from "./ref-amounts.ts";
+import { parsePooledEachFilter } from "./ref-filters.ts";
+import { parseUnit } from "./units.ts";
 
 /** Scales every instruction, or none of them (false) when one has no quantity
  * to multiply. Instructions other than the plain amounts scale only alone,
@@ -29,8 +33,9 @@ export function scaleByUnit(effects: Effect[], unit: Amount): boolean {
 function scaleSpecial(e: Effect, unit: Amount, product: (amount: Amount) => Amount): boolean {
   if (e.effect === "add-mana") {
     const mana = e.mana;
-    if (mana.mana === "fixed" && mana.symbols.length === 1 && /^[WUBRGC]$/.test(mana.symbols[0])) {
-      e.mana = { mana: "scaled-symbol", symbol: mana.symbols[0], amount: unit };
+    if (mana.mana === "fixed" && /^[WUBRGC]$/.test(mana.symbols[0]) && mana.symbols.every(symbol => symbol === mana.symbols[0])) {
+      const each = mana.symbols.length;
+      e.mana = { mana: "scaled-symbol", symbol: mana.symbols[0], amount: each === 1 ? unit : product({ amount: "fixed", value: each }) };
       return true;
     }
     if (mana.mana === "any-color" || mana.mana === "any-type" || mana.mana === "chosen-color") {
@@ -60,4 +65,28 @@ function scaleSpecial(e: Effect, unit: Amount, product: (amount: Amount) => Amou
     return true;
   }
   return false;
+}
+
+/** "… loses 2 life plus 2 life for each Spirit sacrificed this way", "add {C},
+ * plus an additional {C} for each art counter on ~": the restated quantity is
+ * added to the first within the one event. */
+export function addByUnit(c: Cursor, e: Effect): boolean | null {
+  const separate = c.punct(",");
+  if (c.word("plus") === null) return null;
+  const additional = c.words("an", "additional");
+  if (e.effect === "add-mana") {
+    const mana = e.mana;
+    if (mana.mana !== "fixed" || mana.symbols.length !== 1 || !additional || c.symbol() !== mana.symbols[0]) return null;
+    const unit = c.words("for", "each") ? parseUnit(c, { objects: parsePooledEachFilter }) : null;
+    if (!unit) return null;
+    e.mana = { mana: "scaled-symbol", symbol: mana.symbols[0], amount: { amount: "plus", a: { amount: "fixed", value: 1 }, b: unit } };
+    return true;
+  }
+  const noun = { draw: ["card", "cards"], "gain-life": ["life"], "lose-life": ["life"], damage: ["damage"] }[e.effect as "draw"];
+  if (separate || !noun) return null;
+  const count = parseCount(c) ?? (additional ? { amount: "fixed", value: 1 } as Amount : null);
+  const unit = count && c.word(...noun) !== null && c.words("for", "each") ? parseUnit(c, { objects: parsePooledEachFilter }) : null;
+  if (!count || !unit || !("amount" in e)) return null;
+  (e as { amount: Amount }).amount = { amount: "plus", a: e.amount as Amount, b: { amount: "product", factors: [count, unit] } };
+  return true;
 }

@@ -20,7 +20,7 @@ import { parseAnyOnePlayerMay } from "./any-player.ts";
 import { parseOtherPlayerCausative } from "./causatives.ts";
 import { looksBackAtCombat } from "./happened.ts";
 import { parseUnit } from "./units.ts";
-import { scaleByUnit } from "./unit-scaling.ts";
+import { addByUnit, scaleByUnit } from "./unit-scaling.ts";
 import { foldUnpreventableClause } from "./damage-riders.ts";
 import { parseElidedCounterRemoval } from "./counter-alternatives.ts";
 import { defineChosenDifference, withConditionDifference } from "./condition-differences.ts";
@@ -652,6 +652,11 @@ function attachRiders(c: Cursor, effects: Effect[]): void {
         fold();
         continue;
       }
+    }
+    if (!scaled && !e.forEach && !e.forEachVote && effects.length === 1 && c.attempt(c => addByUnit(c, e))) {
+      scaled = true;
+      fold();
+      continue;
     }
     if (!scaled && !e.forEach && e.effect !== "choice" && e.effect !== "put-counters-of") {
       const forEach = c.attempt((c) => {

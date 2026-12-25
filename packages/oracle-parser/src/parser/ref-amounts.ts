@@ -110,6 +110,8 @@ function parseAmountTerm(c: Cursor): Amount | null {
     if (diceResult) return diceResult;
     const difference = parseConditionDifference(c);
     if (difference) return difference;
+    const between = parseDifferenceBetween(c);
+    if (between) return between;
     if (c.words("that", "number")) return { amount: "that-number" };
     const chosenNumber = c.attempt((c): Amount | null => {
       if (c.word("the") === null) return null;
@@ -131,6 +133,20 @@ function parseAmountTerm(c: Cursor): Amount | null {
     const base = c.attempt(parseCount);
     if (base) return base;
     return c.fail("amount");
+  });
+}
+
+/** "The difference between its power and [its] toughness": the larger minus
+ * the smaller, each measured once. */
+function parseDifferenceBetween(c: Cursor): Amount | null {
+  return c.attempt((c): Amount | null => {
+    if (!c.words("the", "difference", "between")) return null;
+    const a = parseAmountTerm(c);
+    if (!a || c.word("and") === null) return null;
+    const other = a.amount === "attribute" && (a.attribute === "power" || a.attribute === "toughness")
+      ? c.word(a.attribute === "power" ? "toughness" : "power") as "power" | "toughness" | null : null;
+    const b = other && a.amount === "attribute" ? { ...a, of: c.alias(a.of), attribute: other } : parseAmountTerm(c);
+    return b && { amount: "minus", a, b, absolute: true };
   });
 }
 
@@ -343,6 +359,7 @@ function parseExactHalf(c: Cursor): Amount | null {
 }
 
 const OPERATORS: readonly [Comparison["op"], ...string[]][] = [
+  ["le", "equal", "to", "or", "less", "than"], ["ge", "equal", "to", "or", "greater", "than"],
   ["ge", "at", "least"], ["le", "at", "most"], ["eq", "exactly"], ["eq", "equal", "to"],
   ["le", "less", "than", "or", "equal", "to"], ["ge", "greater", "than", "or", "equal", "to"],
   ["lt", "less", "than"], ["lt", "fewer", "than"], ["gt", "greater", "than"], ["gt", "more", "than"],
@@ -354,7 +371,9 @@ export function parseComparison(c: Cursor): Comparison | null {
     const op = OPERATORS.find(([, ...words]) => c.words(...words))?.[0];
     if (op) {
       const value = parseExactHalf(c) ?? parseAmount(c);
-      return value && { op, value };
+      // "At least 10 greater than your starting life total" raises the bound.
+      const over = value && op === "ge" ? c.attempt(c => c.word("greater", "more") !== null && c.word("than") !== null ? parseAmount(c) : null) : null;
+      return value && { op, value: over ? { amount: "plus", a: over, b: value } : value };
     }
     const value = parseAmount(c);
     if (!value) return c.fail("comparison");

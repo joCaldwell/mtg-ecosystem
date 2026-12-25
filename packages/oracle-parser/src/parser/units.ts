@@ -37,8 +37,9 @@ export function parseUnit(c: Cursor, { plural = false, it, objects }: UnitOption
 function parsePlayers(c: Cursor, plural: boolean): Amount | null {
   return c.attempt((c): Amount | null => {
     const start = c.pos;
-    const yours = plural && c.word("your") !== null;
-    const opponents = c.word(plural ? "opponents" : "opponent") !== null;
+    // "Each of your opponents who …" is each opponent who … (CR 102.2).
+    const yours = plural ? c.word("your") !== null : c.words("of", "your");
+    const opponents = c.word(plural || yours ? "opponents" : "opponent") !== null;
     if (!opponents && (yours || c.word(plural ? "players" : "player") === null)) return null;
     // One player's own opponents: a quantified player would need a
     // per-player or summed reading that nothing prints.
@@ -61,7 +62,7 @@ function parseKeywordUnit(c: Cursor, plural: boolean): Amount | null {
     // CR 702.33, 702.140d: "time it was kicked", "times this creature has mutated".
     if (c.word(plural ? "times" : "time") !== null) {
       const of = parseObjectRef(c);
-      if (!of || !["it", "self", "this"].includes(of.ref)) return null;
+      if (!of || !["it", "self", "this", "that"].includes(of.ref)) return null;
       return c.words("has", "mutated") ? { amount: "mutation-count", of } : c.words("was", "kicked") ? { amount: "kicker-count", of } : null;
     }
     // CR 700.8a: the game computes the size of a party, from zero to four. It
@@ -72,18 +73,17 @@ function parseKeywordUnit(c: Cursor, plural: boolean): Amount | null {
     // CR 705.2: the flips won in the coin-flip instruction this refers to.
     if (c.word(plural ? "flips" : "flip") !== null) return c.word("you") !== null && c.word("won", "win") !== null
       ? { amount: "event-quantity", event: "coin-flip", result: "win", who: { player: "you" }, scope: "contextual" } : null;
-    if (!plural) return null;
-    if (c.words("colors", "in", "your")) return c.possessive("commander", "commanders") !== null && c.words("color", "identity")
+    if (plural && c.words("colors", "in", "your")) return c.possessive("commander", "commanders") !== null && c.words("color", "identity")
       ? { amount: "commander-color-identity-count", whose: { player: "you" } } : null;
     // CR 709.5c.
-    if (c.words("unlocked", "doors", "among")) {
+    if (plural && c.words("unlocked", "doors", "among")) {
       const among = parseFilter(c);
       return among?.subtypes?.includes("Room") ? { amount: "unlocked-door-count", among } : null;
     }
     // Chroma (CR 207.2c): a hybrid or Phyrexian symbol is a symbol of each of
     // its colors (107.4e-f). This is not devotion (700.5).
     const color = c.anyWord()?.value;
-    if (!color || !COLORS.has(color) || !c.words("mana", "symbols", "in", "the", "mana", "costs", "of")) return null;
+    if (!color || !COLORS.has(color) || !c.words("mana", plural ? "symbols" : "symbol", "in", "the", "mana", "costs", "of")) return null;
     const among = parseFilter(c);
     return among && !among.relation ? { amount: "mana-symbols", color: color as Color, in: among } : null;
   });

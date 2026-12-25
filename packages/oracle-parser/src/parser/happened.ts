@@ -817,7 +817,13 @@ export function parseHappenedUnit(c: Cursor, g: HappenedGrammar, plural: boolean
       if (c.words("it's", "been", "cast") && command(c))
         return asAmount(c, { act: "cast", what: { match: "object", what: it }, from: { zone: "command" }, during: "this-game" }, start);
       const actor = parseActor(c, g);
-      if (!actor?.who || actor.who.player !== "you" || c.word("cast") === null) return null;
+      if (!actor?.who || actor.who.player !== "you") return null;
+      // CR 700.11: once for each permanent card put into that graveyard.
+      if (c.word("descended") !== null) {
+        const during = parsePeriod(c, TURNS);
+        return during && asAmount(c, { ...parseDescent(c, { g, subject: { is: "player", who: actor.who }, voice: "active", negate: false, auxiliary: false }, "put-into-zone")!, during }, start);
+      }
+      if (c.word("cast") === null) return null;
       const own = c.words("your", "commander");
       return (own || c.words("a", "commander")) && command(c) ? asAmount(c, { act: "cast", who: actor.who,
         what: { match: "filter", filter: { cls: "spell", commander: true, ...(own ? { own: "you" as const } : {}) } }, from: { zone: "command" }, during: "this-game" }, start) : null;

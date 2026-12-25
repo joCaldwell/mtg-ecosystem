@@ -3829,7 +3829,8 @@ export type Amount =
    * fractional is generated, so no rounding is stated (CR 107.1a). */
   | { amount: "half"; of: Amount; round: "up" | "down" | "exact" }
   | { amount: "plus"; a: Amount; b: Amount }
-  | { amount: "minus"; a: Amount; b: Amount }
+  /** `absolute`: "the difference between A and B", whichever is larger. */
+  | { amount: "minus"; a: Amount; b: Amount; absolute?: true }
   | { amount: "that-number" }
   /** "the chosen number" / "the last chosen number": the value of a linked
    * number choice (CR 607.2d), not a fresh choice. */

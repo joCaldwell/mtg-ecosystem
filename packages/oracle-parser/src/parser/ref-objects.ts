@@ -259,10 +259,12 @@ function parsePoolAndZoneObjectRef(c: Cursor, groups: boolean): ObjectRef | null
     // N cards of that library (CR 401.1), the amount fixed as it resolves.
     const equalCount = c.attempt((c): ObjectRef | null => {
       if (c.word("cards") === null) return null;
-      const count = parseEqualTo(c);
-      if (!count || !c.words("from", "the", "top", "of")) return null;
+      const before = parseEqualTo(c);
+      if (!c.words("from", "the", "top", "of")) return null;
       const of = parseZoneRef(c);
       if (of?.zone !== "library" || of.position) return null;
+      const count = before ?? parseEqualTo(c);
+      if (!count) return null;
       return { ref: "library-cards", position: "top", count, of };
     });
     if (equalCount) return equalCount;

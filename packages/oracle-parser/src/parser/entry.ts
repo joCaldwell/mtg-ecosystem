@@ -274,6 +274,13 @@ function parseEntryWith(c: Cursor, what: ObjectRef, parseAbilities?: AbilityList
     if (c.word("on") !== null && c.word("it", "him", "her", "them") === null) return null;
     if (dynamic) count = parseEqualTo(c);
     if (!count) return null;
+    // "… plus an additional +1/+1 counter on it for each other creature you control".
+    const added = c.attempt((c): Amount | null => {
+      if (!c.words("plus", "an", "additional") || JSON.stringify(parseCounterSpec(c)) !== JSON.stringify(counter)) return null;
+      if (c.word("counter") === null || c.word("on") === null || c.word("it", "him", "her") === null || c.word("for") === null) return null;
+      return multiplier(c, what);
+    });
+    if (added) count = { amount: "plus", a: count, b: added };
     const repeated = c.word("for") !== null ? multiplier(c, what) : undefined;
     if (repeated === null) return null;
     // "a +1/+1 counter on it for each other red creature you control and a

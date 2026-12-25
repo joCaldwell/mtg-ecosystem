@@ -215,10 +215,20 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
         A::PartySize(party) => Amount::Party {
             player: players::player(&party.who, at)?,
         },
-        A::Minus(difference) => Amount::Difference {
-            minuend: Box::new(lower_number(at, &difference.a)?),
-            subtrahend: Box::new(lower_number(at, &difference.b)?),
-        },
+        A::Minus(difference) => {
+            let ast::AmountMinus { a, b, absolute } = &**difference;
+            let (a, b) = (lower_number(at, a)?, lower_number(at, b)?);
+            let less = |minuend: &Amount, subtrahend: &Amount| Amount::Difference {
+                minuend: Box::new(minuend.clone()),
+                subtrahend: Box::new(subtrahend.clone()),
+            };
+            match absolute {
+                None => less(&a, &b),
+                Some(_) => Amount::GreaterOf {
+                    terms: vec![less(&a, &b), less(&b, &a)],
+                },
+            }
+        }
         A::Twice(twice) => Amount::Times {
             factor: 2.into(),
             of: Box::new(lower_number(at, &twice.of)?),

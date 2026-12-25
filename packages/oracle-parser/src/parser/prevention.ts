@@ -203,6 +203,7 @@ function eventBindings(prevention: DamagePrevention) {
       const of = amount(value.of, anaphor);
       return of && { ...value, of };
     }
+    if (value.amount === "minus" && value.absolute) return null;
     if (value.amount === "plus" || value.amount === "minus") {
       const a = amount(value.a, anaphor), b = amount(value.b, anaphor);
       return a && b && { ...value, a, b };
