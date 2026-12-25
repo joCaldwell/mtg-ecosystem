@@ -640,11 +640,14 @@ impl<'a> Walker<'a> {
         ) && matches!((start("to"), start("amount")), (Some(to), Some(amount)) if to < amount);
         // CR 601.2c: "each other creature becomes a copy of target creature":
         // the target was named before the others are found.
-        let target = |field: &str| {
-            let at = format!("{}/{field}", object.path);
-            matches!(self.paths.object(&at), Some(ast::ObjectRef::Target(_)))
-        };
-        let copied_target = target("spec/copyOf") && !target("what");
+        let operand = |field| self.paths.object(&format!("{}/{field}", object.path));
+        let copied_target = matches!(
+            (operand("what"), operand("spec/copyOf")),
+            (
+                Some(ast::ObjectRef::Each(_) | ast::ObjectRef::All(_)),
+                Some(ast::ObjectRef::Target(_))
+            )
+        );
         let rank = |member: &Member<'_>| match member {
             Member::Object(child) => {
                 let child = &tree.objects[*child];
