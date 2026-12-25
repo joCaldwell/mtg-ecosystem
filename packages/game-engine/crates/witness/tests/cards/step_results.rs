@@ -292,3 +292,77 @@ fn a_step_says_what_it_took_what_it_left_and_how_much() {
         ),
     ]);
 }
+
+/// CR 400.2, 608.2c, 608.2h, 701.9b, 701.20a, 701.20e: later steps read the
+/// cards a step showed, found or let a player choose, and who saw them.
+#[test]
+fn a_later_step_reads_the_cards_shown_before_it() {
+    const HYPOTHESIZZLE: &str = record!("e4e6cb61-f673-4f36-b95c-c84a68459503");
+    const HYPOTHESIZZLE_BOARD: &str = "any; 0H Hypothesizzle; 0H Grizzly Bears; 1B Grizzly Bears; 0B Island*4; 0B Mountain; libs Island*6";
+    const RAG_MAN: &str = record!("8132c521-44e2-4fc0-b3de-e5b92d04463a");
+    run_cases(&[
+        (
+            "\"when you do\" after a hand card was chosen",
+            &[HYPOTHESIZZLE],
+            HYPOTHESIZZLE_BOARD,
+            "cast 0; pay 3..=7; pass 4; pickc 1; t 2; settle",
+            "zone 1=G0; zone 2=G1; hand 0=2",
+        ),
+        (
+            "\"when you do\" after none was",
+            &[HYPOTHESIZZLE],
+            HYPOTHESIZZLE_BOARD,
+            "cast 0; pay 3..=7; pass 4; pickc; settle",
+            "zone 1=H0; zone 2=B; hand 0=3",
+        ),
+        (
+            "a card that has moved since was still revealed",
+            &[record!("b8780f7b-3093-4509-9cb9-afa9c5f218fa")],
+            "any; 0H Stomping Slabs; 0B Mountain*3; life 1=20; 0L Stomping Slabs; 0L Island*6; libs Forest*4",
+            "cast 0; t p1; pay 1..=3; pass 4; orderc 4..=10; req",
+            "life 1=13",
+        ),
+        (
+            "a price counts the cards revealed",
+            &[record!("64c88c94-3a9d-4fd4-b58c-4d2167c2b8d5")],
+            "any; empty; 0B Brine Seer; 0H Brine Seer*2; 0B Island*3; 1H Grizzly Bears; 1B Forest*4; libs Island*4",
+            "to_main 1; cast 6; pay 7,8; pass 3; act 0; t s0; pay 3,4,5; pass 4; pickc 1,2; to_choice; opt y; pay 9,10; settle",
+            "zone 6=B",
+        ),
+        (
+            "an amount counts the cards revealed",
+            &[record!("2e88f39d-6177-42d9-b756-144219dc0961"), RAG_MAN],
+            "any; 0H Scent of Nightshade; 0H Rag Man*2; 0H Grizzly Bears; 1B Colossal Dreadmaw; 0B Swamp*2; libs Forest*4",
+            "cast 0; t 4; pay 5,6; pass 4; pickc 1,2; req",
+            "pt 4=4/4; hand 0=3",
+        ),
+        (
+            "the card a reveal stops at, and all others",
+            &[record!("de9e8b71-897d-4a9d-942b-af10f31e0425")],
+            "any; empty; 0B Sacred Guide; 0B Plains*2; 0L Island; 0L Sacred Guide; 0L Island",
+            "act 0; pay 1,2; settle",
+            "hand 0=1; zone 3=E; zone 4=H0; zone 5=L0",
+        ),
+        (
+            "only the player who looks sees the cards",
+            &[record!("db8b4869-f898-40ad-bbad-62390a02d1b1")],
+            "any; empty; 0H Stargaze; 0B Swamp*4; 0L Grizzly Bears*2; 0L Island*4; life 0=20",
+            "cast 0; x 2; pay 1..=4; pass 4; restore; chk sees 0:5=y; chk sees 1:5=n; pickc 5,7; settle",
+            "zone 5=H0; zone 6=G0; zone 7=H0; zone 8=G0; zone 9=L0; life 0=18",
+        ),
+        (
+            "chance picks among revealed cards of a kind",
+            &[RAG_MAN],
+            "any; empty; 0B Rag Man; 0B Swamp*3; 1H Grizzly Bears; 1H Island*2; libs Island*4",
+            "act 0; t p1; pay 1..=3; settle",
+            "zone 4=G1; hand 1=2",
+        ),
+        (
+            "that creature is the revealed card that was put onto the battlefield",
+            &[record!("f44f2d2d-7899-4cf4-baf0-64d5bef60006")],
+            "any; empty; 0H Treacherous Urge; 0B Swamp*5; 1H Grizzly Bears; 1H Island; libs Island*4",
+            "cast 0; t p1; pay 1..=5; pass 4; opt y; pickc 6; chk ctrl 6=0; to_main 1",
+            "zone 6=G1",
+        ),
+    ]);
+}
