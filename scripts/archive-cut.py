@@ -221,7 +221,8 @@ def register_cut(args, name):
         staged = Path(scratch)
 
         def sim(*command):
-            done = subprocess.run([str(args.sim.resolve()), 'catalog', *map(str, command)],
+            prefix = [] if args.sim.name == 'mtg-catalog' else ['catalog']
+            done = subprocess.run([str(args.sim.resolve()), *prefix, *map(str, command)],
                                   capture_output=True, check=False)
             require(done.returncode == 0, f'{command[0]} refused the archive: {done.stderr.decode(errors="replace").strip()}')
             return json.loads(done.stdout)

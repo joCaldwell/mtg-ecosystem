@@ -537,7 +537,10 @@ fn project_sampled_world(
             || txn.handle_for(view.viewer, source).map_or(true, |handle| {
                 let row = view.objects.iter().find(|row| row.handle == handle);
                 let rows = row.iter().flat_map(|row| &row.limited_abilities);
-                rows.filter(|a| a.once && a.used).count() < uses
+                let mode = |a: &mtg_view::VisibleLimitedAbility| {
+                    matches!(a.ability, mtg_view::LimitedAbilityId::Mode { .. })
+                };
+                rows.filter(|a| a.once && a.used && !mode(a)).count() < uses
             })
     };
     for (populated, path) in [

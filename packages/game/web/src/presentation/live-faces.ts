@@ -103,12 +103,13 @@ export function objectState(object: VisibleObject, name: (player: number) => str
   ].filter((fact): fact is string => fact !== null);
 }
 
-const LIMITED_KINDS = { activated: 'Ability', gained: 'Gained ability', mana: 'Mana ability' } as const;
+const LIMITED_KINDS = { activated: 'Ability', gained: 'Gained ability', mana: 'Mana ability', mode: 'Mode' } as const;
 /** A permanent's abilities with a limit, in the order its face prints them
  * (core lists the mana abilities last). One core has no line for goes by its number. */
 export function limitedAbilities(rows: NonNullable<VisibleObject['limited_abilities']>, printed: string | null | undefined): PlayLimited[] {
   const at = (text: string | null | undefined) => (text && printed?.includes(text) ? printed.indexOf(text) : Infinity);
   return [...rows].sort((a, b) => at(a.text) === at(b.text) ? 0 : at(a.text) - at(b.text)).map(({ ability, once, used, text }) => {
+    if (ability.kind === 'mode') return { id: `mode:${ability.link}:${ability.index}`, word: LIMITED_KINDS.mode, text: text ?? `${ability.index + 1}`, used, once };
     const [, word, rest] = /^(\p{Lu}[\p{L}-]*) — (.+)$/su.exec(text ?? '') ?? [];
     return { id: `${ability.kind}:${ability.index}`, ...(word ? { word } : {}), text: rest ?? text ?? `${LIMITED_KINDS[ability.kind]} ${ability.index + 1}`, used, once };
   });

@@ -229,7 +229,8 @@ def coverage(args):
     snapshot = read_snapshot(snapshot_path)
     out = new_directory(args.out)
     receipts = out / 'receipts'
-    command = [str(args.sim), 'catalog', 'coverage', str(Path(args.archive).resolve()), '--out', str(receipts)]
+    prefix = ['coverage'] if Path(args.sim).name == 'mtg-catalog' else ['catalog', 'coverage']
+    command = [str(args.sim), *prefix, str(Path(args.archive).resolve()), '--out', str(receipts)]
     if not args.all:
         command += ['--only-deck-snapshot', str(snapshot_path)]
     result = subprocess.run(command, capture_output=True, text=True)
