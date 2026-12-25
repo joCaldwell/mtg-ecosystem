@@ -355,8 +355,8 @@ export function useDecisionRow({
   function browsedWords(cards: string, title: string): Pick<Row, 'name' | 'progress' | 'prompt'> {
     if (!payment.produce || !explanation) return { name: 'Browsing', progress: cards, prompt: title };
     const { step, paid, remaining } = payment.symbols, left = step?.cost ?? remaining;
-    return { name: step ? `Pay for ${step.name}` : explanation.name, prompt: `${title}, ${cards}`,
-      progress: paid || !left ? 'Paid' : <PlayManaText text={`${costText(left)} left to pay`} /> };
+    return { name: step ? step.asks ?? `Pay for ${step.name}` : explanation.name, prompt: `${title}, ${cards}`,
+      progress: step?.asks ? undefined : paid || !left ? 'Paid' : <PlayManaText text={`${costText(left)} left to pay`} /> };
   }
 
   /** The chosen targets cost more than the player can pay: back to choosing them. */

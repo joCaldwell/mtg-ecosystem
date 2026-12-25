@@ -413,6 +413,48 @@ export function productions(source: PaymentSource, name: string): Production[] {
 /** An activation listed with no mana at all (X at 0, no counters); no list means too many to name. */
 export const addsNothing = ({ outputs }: Pick<ManaOption, 'outputs'>) => outputs.length === 1 && !outputs[0]!.length;
 
+/** What a mana ability does to the objects picked for its cost: the word that asks for one, and what one then is. */
+const TAKE_WORDS = { sacrifice: ['Sacrifice', 'sacrificed'], exile: ['Exile', 'exiled'], return_to_hand: ['Return', 'returned'], discard: ['Discard', 'discarded'], tap_other: ['Tap', 'tapped'] } as const;
+const takesSource = ({ effects = [] }: ManaOption) => effects.some((e) => 'source' in e && e.source);
+function takeEffect({ effects = [] }: ManaOption): keyof typeof TAKE_WORDS | null {
+  const kinds = effects.flatMap((e) => e.effect in TAKE_WORDS && !('source' in e && e.source) ? [e.effect as keyof typeof TAKE_WORDS] : []);
+  return kinds.find((kind) => kind !== 'tap_other') ?? kinds[0] ?? null;
+}
+export const takeWords = (ability: ManaOption): readonly [string, string] => { const effect = takeEffect(ability); return effect ? TAKE_WORDS[effect] : ['Choose', 'chosen']; };
+/** The question for that pick, in the cost's own printed words where `text` has them once: "Sacrifice a creature for Phyrexian Altar". */
+export function takeQuestion(ability: ManaOption, text: string | null | undefined, name: string): string {
+  const verb = takeWords(ability)[0], costs = (text ?? '').replace(/\([^)]*\)/g, '').split('\n').flatMap((line) => /^([^:"]+): Add\b/.exec(line)?.[1]?.split(', ') ?? []);
+  const said = [...new Set(costs.filter((cost) => cost.startsWith(`${verb} `)))];
+  return `${said.length === 1 ? said[0]!.replace(/ you control$/, '') : `Choose what to ${verb === 'Choose' ? 'use' : verb.toLowerCase()}`} for ${name}`;
+}
+/** What the `staged` uses give up, and what they tap. */
+function spentBy(staged: readonly Production[]) {
+  const gone = new Set<string>(), tapped = new Set<string>();
+  for (const { plan, ability: used } of staged) {
+    const effect = takeEffect(used);
+    if (used.taps) tapped.add(plan.source);
+    if (takesSource(used)) gone.add(plan.source);
+    if (effect) for (const id of plan.takes ?? []) (effect === 'tap_other' ? tapped : gone).add(id);
+  }
+  return { gone, tapped };
+}
+/** Whether using `source` up for `ability` too leaves what `limit` keeps for the rest of the cost. */
+export function withinLimit(limit: NonNullable<NonNullable<ManaOption['takes']>['limit']>, ability: ManaOption, source: string, staged: readonly Production[], at: (candidate: number) => string | null): boolean {
+  const { gone, tapped } = spentBy(staged), among = new Set(limit.among.flatMap((candidate) => at(candidate) ?? []));
+  const usedUp = (id: string) => gone.has(id) || limit.tapped && tapped.has(id);
+  return !among.has(source) || usedUp(source) || !(takesSource(ability) || limit.tapped && ability.taps) || [...among].filter(usedUp).length < limit.most;
+}
+/** What `ability` of `source` can still take after the `staged` uses, those `picked` for it included: of what core offers, less what a use before it
+ * gave up or tapped, and less what `limit` keeps for the rest of the cost. `at` reads a candidate's handle. */
+export function takeable(ability: ManaOption, source: string, staged: readonly Production[], picked: readonly string[], at: (candidate: number) => string | null): string[] {
+  const { from = [], limit } = ability.takes ?? {}, { gone, tapped } = spentBy(staged), taps = takeEffect(ability) === 'tap_other';
+  const handles = (of: readonly number[]) => of.flatMap((candidate) => at(candidate) ?? []), among = new Set(handles(limit?.among ?? []));
+  const usedUp = (id: string) => gone.has(id) || !!limit?.tapped && tapped.has(id) || id === source && (takesSource(ability) || !!limit?.tapped && !!ability.taps);
+  const counts = (id: string) => (!taps || !!limit?.tapped) && among.has(id) && !usedUp(id);
+  const room = limit ? limit.most - [...among].filter(usedUp).length - picked.filter(counts).length : 0;
+  return handles(from).filter((id) => !gone.has(id) && !(taps && tapped.has(id)) && (picked.includes(id) || !counts(id) || room > 0));
+}
+
 /** Whether any of a source's mana can pay here: not spend-restricted away from this cost (CR 106.6),
  * and more than nothing. */
 export const canPayWith = (productions: readonly Production[]) =>
