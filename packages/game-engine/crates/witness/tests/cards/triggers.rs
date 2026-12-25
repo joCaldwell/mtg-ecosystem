@@ -180,14 +180,13 @@ fn core_triggers_apnap_intervening_entered_dies_and_attacks() {
     );
 
     // Simultaneous dies lookback + tribal attack trigger.
-    let mut g = setup(
+    // CR 603.3b: neither Augur's trigger reads its source, so no order is asked.
+    run(
         &[UNDEAD_AUGUR],
         "0B Undead Augur*2; 0B Grizzly Bears; 0H Infest; 0B Swamp*3; libs Island*6",
+        "play 3 pay=4,5,6 prio; settle",
+        "hand 0=4; life 0=36",
     );
-    exec(&mut g, "play 3 pay=4,5,6 prio");
-    drive(&mut g, &[], |g| g.state.rules.pending_triggers.len() == 4);
-    exec(&mut g, "restore; settle_order");
-    check(&g, "hand 0=4; life 0=36");
     run(
         &[UTVARA_HELLKITE],
         "step=BeginCombat; 0B Utvara Hellkite; 0B Grizzly Bears; libs Island*6",
