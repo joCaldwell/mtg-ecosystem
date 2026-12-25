@@ -91,6 +91,9 @@ test('public ballots are visible on resume and logged once as a vote progresses'
   const a = view({ votes: [{ ...vote, ballots: [first] }] }), b = view({ votes: [{ ...vote, ballots: [first, next] }] });
   assert.equal(voteProgress(b, b.votes![0]!.id, new Map([[seatHandle(0), 'You']])), 'Seat 2 → death · You → torture');
   assert.deepEqual(lines(read(view(), a, a, b)), ['Seat 2: Voted for death on [Zap]', 'You: Voted for torture on [Zap]']);
+  // The table tells the votes once the viewer's is in, and what comes after it.
+  const more = view({ votes: [{ ...vote, ballots: [first, next, { voter: 1, choice: 1 }] }] }), told = (...views: View[]) => observeReveals(null, 'match', steps(...views)).queue.map((r) => r.vote?.ballots?.length);
+  assert.deepEqual([told(view(), a), told(view(), a, b, more)], [[], [3]]);
   // Ballots that arrive with what they decided still read first, and are counted.
   const cast = { stack: [spell('s', 0, { handle: 'k' })], objects: [card('s', 'bolt', stack)] }, [asked, voted, end] = steps(view(cast), view({ ...cast, votes: a.votes! }),
     view({ votes: [{ ...vote, ballots: [first, next, { voter: 1, choice: 1 }] }] }));

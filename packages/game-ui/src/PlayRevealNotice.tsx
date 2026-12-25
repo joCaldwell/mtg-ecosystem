@@ -21,6 +21,8 @@ export interface PlayReveal {
   /** The source's name, when one was sent. */
   readonly source?: string | null | undefined;
   readonly cards: readonly PlayLogCard[];
+  /** A vote's ballots, told in place of who revealed what. */
+  readonly votes?: readonly string[] | undefined;
   /** `brief`: another waits, or its turn is over. `stay`: an open question needs it. */
   readonly pace?: 'brief' | 'stay' | undefined;
 }
@@ -44,14 +46,14 @@ export function PlayRevealNotice({ frame, reveal, announce, onDone, onRoom }: {
   const [pointer, setPointer] = useState(false);
   const [focused, setFocused] = useState(false);
   const [expired, setExpired] = useState(false);
-  const { id, seat, player, looked, zone, source, cards, pace } = reveal;
+  const { id, seat, player, looked, zone, source, cards, votes, pace } = reveal;
   const fading = expired && !pointer && !focused;
   const position = useNoticePlacement(frame, panel, null, seat, true, onRoom);
   const who = looked ? 'You' : player;
   const what = looked ? `looked at ${player === 'You' ? 'your' : `${player}'s`} ${zone.toLowerCase()}` : `revealed from ${zone.toLowerCase()}`;
   const from = `${what}${source ? ` · ${source}` : ''}`;
-  const heading = `${who} ${from}`;
-  const message = `${who} ${what}: ${cards.map((card) => card.name).join(', ')}${source ? ` · ${source}` : ''}`;
+  const heading = votes ? `Votes${source ? ` · ${source}` : ''}` : `${who} ${from}`;
+  const message = votes ? `${heading}: ${votes.join(', ')}` : `${who} ${what}: ${cards.map((card) => card.name).join(', ')}${source ? ` · ${source}` : ''}`;
 
   useEffect(() => announce(`reveal:${id}`, message), [announce, id, message]);
   const [since] = useState(() => performance.now());
@@ -77,7 +79,7 @@ export function PlayRevealNotice({ frame, reveal, announce, onDone, onRoom }: {
       onFocus={() => setFocused(true)}
       // A click's focus is dropped (TableActions), but the pointer still rests on the card.
       onBlur={() => { setFocused(false); if (!pointer) play.hover(null, null); }}>
-      <div className={roll.source}><span><b>{who}</b> {from}</span></div>
+      <div className={roll.source}>{votes ? <span>{heading}{votes.map((line, i) => <b key={i} className={styles.vote}>{line}</b>)}</span> : <span><b>{who}</b> {from}</span>}</div>
       <div className={styles.cards}>
         {cards.map((card, i) => {
           // The preview's id on its element keeps the preview through table updates.

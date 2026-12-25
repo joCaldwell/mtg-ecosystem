@@ -1,4 +1,5 @@
 import { allByName, byName, seatName as tableName } from '../../presentation/seat-names.ts';
+import type { Vote } from '../../presentation/reveal-feed.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { GALLERY_DISPLAY, HotkeySheet, PlayTable, TableDecisionBar, TableAction, TableActions, TableMenu, type GalleryDisplay, type PlayCard, type PlayCasts, type PlayFace, type PlayReveal, type PlayRows, type PlaySettings, type TableMenuItem } from '@multiverse/game-ui';
 import { seenFaceDown } from '@multiverse/game-ui/badges';
@@ -134,7 +135,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   readonly coinSources?: ReadonlyMap<string, PrintedSource> | undefined;
   readonly onCoinDone?: (id: number) => void;
   /** The oldest reveal not yet shown (reveal-feed.ts), its cards and source resolved. */
-  readonly reveal?: (Omit<PlayReveal, 'seat' | 'player'> & { readonly player: number }) | undefined;
+  readonly reveal?: (Omit<PlayReveal, 'seat' | 'player' | 'votes'> & { readonly player: number; readonly vote?: Vote }) | undefined;
   readonly onRevealDone?: (id: number) => void;
   readonly checkDraft: CheckDraft;
   /** The host's search of every card's name. */
