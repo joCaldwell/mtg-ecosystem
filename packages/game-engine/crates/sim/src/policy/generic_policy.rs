@@ -463,7 +463,15 @@ impl Strategy<'_> {
 
     /// CR 614.12: play a land that enters untapped under this policy
     /// before one that enters tapped, keeping hand order otherwise.
-    fn main_phase_land(&self, v: &PermittedView) -> Option<Action<Viewer>> {
+    fn main_phase_land(&self, observation: &Observation) -> Option<Action<Viewer>> {
+        let v = &observation.view;
+        // CR 101.2: a rule can forbid a land play that the count allows.
+        let offered = |object: &ObjectHandle| {
+            let candidates = observation.decision.iter().flat_map(|d| &d.candidates);
+            candidates.into_iter().any(|candidate| {
+                matches!(candidate, Candidate::Action { action: Action::PlayLand { object: land } } if land == object)
+            })
+        };
         let land_allowance = v
             .effects
             .iter()
@@ -483,6 +491,7 @@ impl Strategy<'_> {
                 .iter()
                 .filter(|o| {
                     in_viewers_hand(v, o)
+                        && offered(&o.handle)
                         && self
                             .def(o.values_oracle_id())
                             .is_ok_and(|d| d.characteristics.kind == CardKind::Land)
@@ -630,7 +639,7 @@ impl Strategy<'_> {
         {
             return Ok(self.reactive_activation(v).unwrap_or(Action::Pass));
         }
-        if let Some(action) = self.main_phase_land(v) {
+        if let Some(action) = self.main_phase_land(observation) {
             return Ok(action);
         }
         if let Some(r) = self.turn_face_up(observation) {

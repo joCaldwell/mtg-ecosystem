@@ -49,7 +49,20 @@ pub(super) fn closed_subtrees(ability: &ast::Ability) -> Vec<String> {
     let one = closed_rider(ability).or_else(|| closed_activation_clause(ability));
     let mut closed = closed_declaration_costs(ability);
     closed.extend(one.map(str::to_owned));
+    ability.visit_operands(|path, node| {
+        if matches!(node, ast::AbilityNode::Object(ast::ObjectRef::It(_))) && names_spell_cast(path)
+        {
+            closed.push(path.to_owned());
+        }
+    });
     closed
+}
+
+/// CR 118.9, 202.3: whether "it" at `path` is the spell cast, in "pay life
+/// equal to its mana value rather than pay its mana cost". Only the price
+/// names that spell, and it is read whole.
+pub(crate) fn names_spell_cast(path: &str) -> bool {
+    path.contains("/permission/alternativeCost/costs/") && path.ends_with("/amount/of")
 }
 
 /// CR 605.1a: "if it isn't a mana ability" on an "activates an ability"

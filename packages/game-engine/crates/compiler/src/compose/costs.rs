@@ -8,6 +8,8 @@
 use super::*;
 
 pub(crate) mod chosen;
+mod resolving;
+pub(crate) use resolving::price as resolving;
 
 /// CR 701.17a: "Mill N cards" from the payer's own library.
 pub(super) fn mill_term(mill: &ast::CostMill) -> Result<CostTerm, Failure> {

@@ -1,12 +1,12 @@
 import { gameHistory, gameTitle } from "./history.ts";
 import { randomBytes } from "node:crypto";
 import { ServiceError, type Actor, type ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
-import { formatOf, type Format } from "@mtg-ecosystem/deck-builder/formats";
+import { DEFAULT_FORMAT, formatOf, type Format } from "@mtg-ecosystem/deck-builder/formats";
 import type { BoardStart } from "@multiverse/game-server-sdk";
 import type { BoardAdmission, GameAdmission, GameBoard, GameCoordinatorOptions, GameDiagnosticEvent, GameDeck, GameIdentity, GameOpening, SeatChoice, SeatDeck, GameLaunchResult, StoredGame, GameServersView, GameStopTarget, HostedHumanSeat, HumanSeatResult, MatchGameRequest, NativeGameAdapter, Opponents, NativeGameProxyRequest, NativeGameProxyResponse, ReplayDecisionLocator, SeatGrant } from "../shared/contracts.ts";
 import { openGame, REPORT_NOTE_MAX } from "../shared/open-game.ts";
 import { hostRef, seatCall } from "./host-game.ts";
-import { gameViews, reportable, savedGameView, seatGrant, type Online } from "./game-view.ts";
+import { gameViews, reportable, savedGameView, seatGrant, type Table } from "./game-view.ts";
 import { atTable, createAdmissionChecker, ended, hash, playedDecks, identityMismatch, publicIdentity, sameIdentity, unavailable, type DiagnosticContext } from "./games-admission.ts";
 import { createSpeculativeManager, deckKeyOf, seatsInputHash } from "./games-speculative.ts";
 import { createSharedGames } from "./games-shared.ts";
@@ -14,7 +14,7 @@ import { createMatches } from "./matches.ts";
 import { leaveMatch, matchSummary, settleMatch } from "./match-score.ts";
 import { createGameSupervisor, interrupt } from "./games-supervision.ts";
 import { precon, precons } from "./bot-decks.ts";
-import { heldPoll, nativeRequestAllowed } from "./native-routes.ts";
+import { concedes, heldPoll, nativeRequestAllowed } from "./native-routes.ts";
 import { createPresence } from "./presence.ts";
 import { collectOpening, validOpeningReads } from "./relay-protocol.ts";
 
@@ -40,7 +40,13 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   const inflight = new Map<string, Promise<StoredGame>>();
   const owned = new Map<string, StoredGame>();
   const presence = createPresence(now);
-  const online: Online = (game, seat) => presence.online(game, seat);
+  const table: Table = {
+    online: (game, seat) => presence.online(game, seat),
+    waited(game, seat) {
+      const wait = game.state === "active" ? game.waits.find(wait => wait.seat === seat && !wait.hidden) : undefined;
+      return wait && Math.max(0, now() - Math.max(wait.since, game.resumed_at ?? 0));
+    },
+  };
   /** Reports kept per game, and forms opened on it but not sent. */
   const MAX_REPORTS = 20, MAX_OPEN_REPORTS = 8;
   const sql = <T>(work: () => T) => ports.sql(work);
@@ -48,10 +54,16 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   function capture(actor: Actor, deckId: number, revision: number): { format: string; deck: GameDeck } | Stale {
     const body = ports.captureOwnedDeck(actor, deckId, revision);
     if ("state" in body) return body;
-    const { format, ...deck } = body;
+    const { format, name: _, ...deck } = body;
     // Nothing that goes on to the host is made of what is beside the deck.
     return { format, deck: { ...deck, sha256: hash(atTable(deck as GameDeck)) } };
   }
+  const ownDeck = (user_id: number, deckId: number, revision: number): GameDeck | null => {
+    try {
+      const own = capture({ user_id, via: "ui", label: "ui" }, deckId, revision);
+      return "state" in own || own.format !== DEFAULT_FORMAT.id ? null : own.deck;
+    } catch (error) { if (error instanceof ServiceError) return null; throw error; }
+  };
   /** Each seat's deck as it is now: the owner's decks at their revisions,
    * precons as listed. Every one must be of the game's format. */
   function seatDecks(actor: Actor, format: Format, seats: readonly SeatChoice[]): SeatDeck[] | Stale {
@@ -124,11 +136,13 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   }
   // No more than one live or uncertain match per owner. A failed create
   // must be reconciled with its exact key, never replaced by a new match.
-  /** A guest's seat in somebody else's game counts until that game is over. */
+  /** A guest's seat in somebody else's game counts until they are out or that game is over;
+   * the owner's own counts to its end, as their server runs it. */
   function occupied(user: number): boolean {
     const records = (rows: unknown[]) => (rows as { record_json: string }[]).map(r => JSON.parse(r.record_json) as StoredGame);
     return openGame(records(db.prepare("SELECT record_json FROM game_launches WHERE user_id=?").all(user))) !== undefined
-      || records(db.prepare("SELECT record_json FROM game_launches WHERE user_id<>? AND id IN (SELECT game_id FROM game_grants WHERE user_id=?)").all(user, user)).some(game => !ended(game));
+      || (db.prepare("SELECT l.record_json, g.seat FROM game_launches l JOIN game_grants g ON g.game_id=l.id WHERE l.user_id<>? AND g.user_id=?").all(user, user) as { record_json: string; seat: number }[])
+        .some(({ record_json, seat }) => { const game: StoredGame = JSON.parse(record_json); return !ended(game) && !game.out?.includes(seat); });
   }
   function requireNoOpenGame(actor: Actor): void {
     if (ports.lobbies.busy([actor.user_id]).length) throw new ServiceError("The game at your table is starting. Try again in a minute.", 409);
@@ -184,7 +198,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   const admissions = createAdmissionChecker({ ports, options, timeout, sql, authorize, owns, adapterFor, browserQualified, call });
   const speculative = createSpeculativeManager({ db, transaction, sql, now, timeout, speculativeTtl, isClosed, adapterFor, browserQualified, call, newRecord, insertLaunch, writeRecord, save, owned, inflight });
   const supervisor = createGameSupervisor({ ports, options, sql, now, timeout, thinkTime, lifetime, isClosed, adapterFor, browserQualified, call, diagnostic, read, writeRecord, save, owned, inflight, presence });
-  const shared = createSharedGames({ ports, options, sql, isClosed, adapterFor, browserQualified, owns, seated, occupied, launched, newRecord, insertLaunch, writeRecord, dropPrepared: user => void speculative.evictOwnerSpeculative(user), admissions, supervisor });
+  const shared = createSharedGames({ ports, options, sql, isClosed, adapterFor, browserQualified, owns, seated, occupied, ownDeck, launched, newRecord, insertLaunch, writeRecord, dropPrepared: user => void speculative.evictOwnerSpeculative(user), admissions, supervisor });
   const matches = createMatches({ ports, options, sql, now, adapterFor, browserQualified, owns, requireNoOpenGame, launched, newRecord, insertLaunch, dropPrepared: user => void speculative.evictOwnerSpeculative(user), resume: (actor, id) => resume(actor, id), endGame: (actor, id) => endGame(actor, id), ownRefusal: admission => ownRefusal(admission), admissions, supervisor });
   options.servers?.onServerChange(server => { admissions.evictServer(server); speculative.evictServerSpeculative(server); supervisor.changed.set(server, now()); });
 
@@ -636,7 +650,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       authorize(actor);
       const games = (db.prepare("SELECT record_json FROM game_launches WHERE user_id=? ORDER BY rowid DESC").all(actor.user_id) as { record_json: string }[])
         .map(row => JSON.parse(row.record_json) as StoredGame).filter(game => game.server);
-      return { records: ports.servers.list(actor), games: games.map(gameViews(ports, actor, online)) };
+      return { records: ports.servers.list(actor), games: games.map(gameViews(ports, actor, table)) };
     });
     return {
       site_host: options.native !== undefined,
@@ -664,7 +678,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
         return game.server === server && game.state !== "paused" && (!ended(game) || !game.consumers_stopped);
       });
     },
-    ...gameHistory(ports, { read, solo, seated: (actor, id) => seated(actor, id).game }, { online, reconcile: game => supervisor.run(game), now, rematch: (actor, game) => game.match ? matchSummary(db, game.match.id).closed !== null : sameLineup(actor, game) !== null }),
+    ...gameHistory(ports, { read, solo, seated: (actor, id) => seated(actor, id).game }, { table, reconcile: game => supervisor.run(game), now, rematch: (actor, game) => game.match ? matchSummary(db, game.match.id).closed !== null : sameLineup(actor, game) !== null }),
     admission, launch, startMatch, matchGame, match: matches.get, openMatch: matches.open, endMatch: matches.end, rematch, branch, checkBoard: admissions.checkBoard, launchBoard, resume, precons: (format: Format, playable?: ReadonlySet<string>) => sql(() => precons(ports, format, playable)), servers, pauseServer, restartServer, serverRemoved, endGame, removeGame, report, startShared: shared.start, leaveGame: shared.leave,
     async nativeProxy(actor: Actor, id: string, request: NativeGameProxyRequest, disconnected?: AbortSignal): Promise<NativeGameProxyResponse> {
       const { game, grant } = await sql(() => seated(actor, id));
@@ -690,6 +704,13 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       } finally { poll?.close(); }
       const { game: current } = await sql(() => seated(actor, id));
       if (closed || !readable(current) || adapterFor(current) !== native || !sameIdentity(current.identity, game.identity) || !sameIdentity(current.identity, native.identity)) throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503);
+      // Whoever conceded is out at once, not at the next sweep: a server lost in between must not let them end it for the others.
+      if (current.shared && concedes(request, response)) void supervisor.exclusive(id, current, () => sql(() => transaction(() => {
+        const { game: latest } = seated(actor, id);
+        if (ended(latest) || latest.out?.includes(grant.seat)) return;
+        latest.out = [...latest.out ?? [], grant.seat].sort((a, b) => a - b);
+        writeRecord(latest);
+      }))).catch(() => {});
       return { status: response.status, body: response.body };
     },
     async humanSeat(actor: Actor, id: string): Promise<HostedHumanSeat> {
@@ -726,8 +747,8 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       return answer.state === "ready" ? { state: "ready", before, started, export: answer.export, seats: game.board_seats! } : { state: "not_now", reason: answer.reason };
     },
     /** Turns records into what this account's browser may know of them. */
-    views: (actor: Actor, games: readonly StoredGame[]) => sql(() => games.map(gameViews(ports, actor, online))),
-    savedView: (actor: Actor, id: string) => savedGameView(ports, actor, id, online),
+    views: (actor: Actor, games: readonly StoredGame[]) => sql(() => games.map(gameViews(ports, actor, table))),
+    savedView: (actor: Actor, id: string) => savedGameView(ports, actor, id, table),
     get: (actor: Actor, id: string) => sql(() => seated(actor, id).game),
     list: (actor: Actor) => sql(() => {
       authorize(actor);

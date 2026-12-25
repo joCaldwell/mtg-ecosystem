@@ -1,6 +1,6 @@
 /** Product coordination DTOs, not replacements for native rules/SDK DTOs. */
 import type { BoardAnswer, BoardExport, BoardRefusal, BoardStart, DropKind, NotNow } from "@multiverse/game-server-sdk";
-import type { CommanderArt } from "@mtg-ecosystem/deck-builder/together";
+import type { CommanderArt, DeckChoice, LobbyDeck } from "@mtg-ecosystem/deck-builder/together";
 import type { HostGame, HostGameRef, SeatCall, SeatMode, SeatRequest, SeatWait } from "./together.ts";
 export type { BoardExport, BoardRefusal, BoardStart, DropKind, NotNow };
 export type * from "./together.ts";
@@ -130,6 +130,10 @@ export interface StoredGame {
   updated_at: number;
   /** The people who owe a decision. */
   waits: SeatWait[];
+  /** The people who have left the game while others play on. */
+  out?: number[];
+  /** The lobby a shared game came from. */
+  lobby_id?: string;
   /** The game stands still at a limit on its table's size: `paused` when its
    * player can go on, `stopped` when it can't. It stays `active`: its host
    * runs, its seats keep reading, and no think time counts. */
@@ -161,12 +165,17 @@ export interface GameSeatView {
   handle: string | null;
   /** Null as `handle` is. */
   online: boolean | null;
+  /** How long the game has waited for this person's open decision, in ms when
+   * answered: a browser's clock is never compared with the site's. Shared games only;
+   * absent when nothing is theirs to decide. */
+  waited_ms?: number;
   /** Empty for a game that began from a board. */
   commanders: string[];
   /** What a deck without commanders goes by; null beside commanders and for another person's deck. */
   deck_name: string | null;
   art: CommanderArt[];
-  /** Null until the game has a result. */
+  /** Null until the game has a result, except `lost` for a person who is out of
+   * a game that others play on. */
   outcome: "won" | "lost" | "draw" | null;
 }
 /** A game as one of its players' browsers is told of it (server/game-view.ts):
@@ -192,6 +201,9 @@ export interface GameView extends Pick<StoredGame, "id" | "format" | "state" | "
   reportable: boolean;
   /** The match it is a game of. */
   match?: MatchSummary;
+  /** For everyone seated in a shared game: the lobby it came from, for a rematch.
+   * It is no right to read that lobby, which decides itself who may. */
+  lobby_id?: string;
 }
 /** Why a match is over: `decided` has a winner, the rest have none.
  * `replaced`: something else was started; `refused`: a deck is no longer
@@ -262,8 +274,12 @@ export interface NativePerson {
   /** Stable across native recovery for the current decision; a new decision
    * starts a new wait, polling/heartbeats never reset it. */
   waiting_since: number | null;
+  /** Nobody else is told that this decision is open, so nor of its wait. */
+  hidden?: true;
   /** The native host paused because this seat's own clock ran out. */
   clock_expired: boolean;
+  /** They have left the game, which the others may play on. */
+  out: boolean;
 }
 /** `consumers` is every seat no person plays, in seat order: none in a game of people only. No credential is returned by status. */
 export interface NativeGameStatus {
@@ -423,6 +439,8 @@ export interface GameServersView {
   servers: GameServerView[];
 }
 export interface GameCoordinatorOptions {
+  /** `tables.deck` of the site's application, on its own server. Callers hold `sql`. */
+  lobbyDeck?(user_id: number, choice: DeckChoice): LobbyDeck | undefined;
   native?: NativeGameAdapter;
   servers?: GameServerAdapters;
   /** Optional private diagnostics; failures must never affect game operations. */

@@ -117,8 +117,7 @@ pub(crate) fn lower_remove_counter_cost(
     }
     let source = match &**from {
         ast::ObjectRef::SelfObject(_) => !crate::references::in_quoted(),
-        ast::ObjectRef::This(_) => crate::references::names_source(from),
-        _ => false,
+        from => crate::references::names_source(from),
     };
     if source && amount.fixed().is_none_or(|count| count > &Quantity::zero()) {
         return Ok(kir::CostTerm::Counters {

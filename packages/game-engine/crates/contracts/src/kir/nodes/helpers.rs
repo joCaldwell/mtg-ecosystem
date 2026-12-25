@@ -443,7 +443,8 @@ impl Node {
                 domain: ChoiceDomain::Players { .. },
                 ..
             }
-        ) || self.done_by().is_some()
+        ) || matches!(self.unnamed(), Self::Pay(pay) if pay.each_decides())
+            || self.done_by().is_some()
     }
 
     /// CR 608.2c, 701.30d: the address below this node of the player action
@@ -526,6 +527,19 @@ impl Node {
         [Self::Pay(pay).keep(id), reader]
     }
 
+    /// CR 101.4, 118.12a: each of `pay.who` may pay, saved as `id`. Then
+    /// `reader` acts at once on those who `paid`, or on those who didn't, as
+    /// [`Pay::payers`] names them; with none of them it isn't performed.
+    pub fn paying_each(id: u32, var: u32, pay: Pay, paid: bool, reader: Self) -> [Self; 2] {
+        let them = pay.payers(id, var, paid);
+        let reader = Self::If {
+            condition: Cond::is_any(them),
+            then: Box::new(reader),
+            otherwise: None,
+        };
+        [Self::Pay(pay).keep(id), reader]
+    }
+
     /// CR 118.12: what the step `next`, right after this payment, does about
     /// it, and whether it does it when the price was paid ("if you do",
     /// "when you do") or when it was not ("unless").
@@ -544,6 +558,22 @@ impl Node {
                 then,
                 ..
             } if paid(condition) => Some((pay, false, then)),
+            Self::If {
+                condition:
+                    Cond::Compare {
+                        left: Amount::CountPlayers { players },
+                        ..
+                    },
+                then,
+                ..
+            } if pay.each_decides()
+                && let PlayerExpr::Where { var, .. } = players
+                && let Some(id) = self.kept() =>
+            {
+                ([true, false].into_iter())
+                    .find(|paid| *players == pay.payers(id, *var, *paid))
+                    .map(|paid| (pay, paid, &**then))
+            }
             trigger @ Self::Reflexive { when, .. } if own(&when.of) => Some((pay, true, trigger)),
             _ => None,
         }

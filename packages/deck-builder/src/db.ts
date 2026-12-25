@@ -14,7 +14,13 @@ export const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DATA_DIR = resolve(process.env.DECKBUILDER_DATA ?? join(PKG_ROOT, "data"));
 export const DEFAULT_DB_PATH = resolve(process.env.DECKBUILDER_DB ?? join(DATA_DIR, "deck-builder.db"));
 
-export const SCHEMA_VERSION = 41;
+export const SCHEMA_VERSION = 42;
+
+// A bot belongs to the host's setup. A person occupying its seat takes
+// precedence until they leave, including through a block, ban or deletion.
+const LOBBY_BOTS = `ALTER TABLE game_lobbies ADD COLUMN bots TEXT NOT NULL DEFAULT '{}' CHECK (json_type(bots) = 'object');
+CREATE TRIGGER lobby_bots_changed AFTER UPDATE OF bots ON game_lobbies WHEN OLD.bots <> NEW.bots
+  BEGIN UPDATE game_lobbies SET revision = revision + 1 WHERE id = NEW.id; END;`;
 
 // Step 38, from 37: playing together. A row of lobby_seats is a taken seat and
 // a row of game_people a person's seat in a shared game. starting_revision is
@@ -198,7 +204,7 @@ const GAME_BOARDS = `CREATE TABLE game_boards (
   board_json TEXT NOT NULL CHECK(json_valid(board_json))
 );`;
 
-// Step 41, from 40: a match of several games, open until `closed_reason` says
+// Step 42, from 41: a match of several games, open until `closed_reason` says
 // why not. `registered` is every seat's deck and sideboard as admitted; the
 // score is only ever counted from its games. One account has one open match.
 const GAME_MATCHES = `CREATE TABLE game_matches (
@@ -1108,6 +1114,7 @@ ${COMMENTS}
 ${PERFORMANCE_INDEXES}
 ${GAME_REPLAYS}
 ${TOGETHER}
+${LOBBY_BOTS}
 `;
 
 /** Thrown when the file on disk is not a supported schema version. */
@@ -1264,7 +1271,8 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
       if (version !== null && Number(version) < 38) { seatModes(db); db.exec(TOGETHER); }
       if (version !== null && Number(version) < 39) addFormats(db);
       if (version !== null && Number(version) < 40) addCovers(db);
-      if (Number(version) < 41) {
+      if (version !== null && Number(version) < 41) db.exec(LOBBY_BOTS);
+      if (Number(version) < 42) {
         if (version !== null) addSideboards(db);
         for (const table of ["log_cards", "proposal_items"]) db.exec(`ALTER TABLE ${table} ADD COLUMN ${SIDE}`);
         db.exec(GAME_MATCHES);
@@ -1279,13 +1287,13 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
   return db;
 }
 
-// Step 41, from 40: room for a sideboard. The count's CHECK changes, so the
+// Step 42, from 41: room for a sideboard. The count's CHECK changes, so the
 // table is rebuilt; the old one goes before the new one takes its name, which
 // keeps the tags and slots that refer to it. Anything unexpected rolls back.
 // https://www.sqlite.org/lang_altertable.html#making_other_kinds_of_table_schema_changes
 function addSideboards(db: Database) {
   const triggers = db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND instr(sql, 'deck_cards')").all() as { name: string; sql: string }[];
-  if (triggers.length !== 6) throw new Error(`Step 41 expected 6 triggers on deck cards and found ${triggers.length}`);
+  if (triggers.length !== 6) throw new Error(`Step 42 expected 6 triggers on deck cards and found ${triggers.length}`);
   const index = db.prepare("SELECT sql FROM sqlite_master WHERE name = 'idx_deck_cards_card'").get() as { sql: string };
   const versions = () => JSON.stringify(db.prepare("SELECT id, revision, edit_version FROM decks ORDER BY id").all());
   const broken = () => JSON.stringify(db.prepare("PRAGMA foreign_key_check").all());
@@ -1294,17 +1302,17 @@ function addSideboards(db: Database) {
   for (const { name } of triggers) db.exec(`DROP TRIGGER ${name}`);
   db.exec(`${deckCards("deck_cards_new")} INSERT INTO deck_cards_new (${columns}) SELECT ${columns} FROM deck_cards;`);
   for (const [a, b] of [["deck_cards", "deck_cards_new"], ["deck_cards_new", "deck_cards"]])
-    if (db.prepare(`SELECT ${columns} FROM ${a} EXCEPT SELECT ${columns} FROM ${b}`).get()) throw new Error("Step 41 changed a deck's card");
+    if (db.prepare(`SELECT ${columns} FROM ${a} EXCEPT SELECT ${columns} FROM ${b}`).get()) throw new Error("Step 42 changed a deck's card");
   db.exec("DROP TABLE deck_cards; ALTER TABLE deck_cards_new RENAME TO deck_cards;");
   db.exec(index.sql);
   for (const { sql } of triggers) db.exec(sql);
   for (const child of ["deck_card_tags", "deck_card_secondary_slots"])
     if (db.prepare(`SELECT 1 FROM ${child} t WHERE NOT EXISTS (SELECT 1 FROM deck_cards c WHERE c.deck_id = t.deck_id AND c.oracle_id = t.oracle_id)`).get())
-      throw new Error(`Step 41 left ${child} without its card`);
-  if (versions() !== before) throw new Error("Step 41 changed a deck's revision");
-  if (broken() !== brokenBefore) throw new Error("Step 41 left a foreign key reference");
+      throw new Error(`Step 42 left ${child} without its card`);
+  if (versions() !== before) throw new Error("Step 42 changed a deck's revision");
+  if (broken() !== brokenBefore) throw new Error("Step 42 left a foreign key reference");
   const integrity = db.prepare("PRAGMA integrity_check").get() as { integrity_check: string };
-  if (integrity.integrity_check !== "ok") throw new Error(`Step 41 failed its integrity check: ${integrity.integrity_check}`);
+  if (integrity.integrity_check !== "ok") throw new Error(`Step 42 failed its integrity check: ${integrity.integrity_check}`);
 }
 
 // Step 40, from 39: each card's rarity, unknown until the next full card

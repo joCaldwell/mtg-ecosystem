@@ -45,9 +45,6 @@ pub enum BatchCompletion {
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         toughness_sources: BTreeSet<ObjectId>,
     },
-    Fight {
-        frame: Box<Resolving>,
-    },
     Evaluated {
         resume: FrameLink,
     },
@@ -65,7 +62,6 @@ impl BatchCompletion {
     pub(super) fn frame_mut(&mut self) -> Option<&mut Resolving> {
         match self {
             Self::Instruction { frame, .. } => Some(frame),
-            Self::Fight { frame } => Some(frame),
             _ => None,
         }
     }
@@ -76,7 +72,6 @@ impl BatchCompletion {
         batch: Option<&CommittedBatch>,
         journal: Option<&ActualJournal>,
     ) -> Result<(), String> {
-        let occurrences = batch.map_or(&[][..], |b| b.occurrences.as_slice());
         match self {
             Self::StateBased {
                 resume, checked, ..
@@ -94,17 +89,6 @@ impl BatchCompletion {
             }
             Self::Instruction { frame } => return game.finish_destruction(frame, batch),
             Self::Combat { .. } => game.grant_turn_priority()?,
-            Self::Fight { frame } => {
-                let [receipt] = occurrences else {
-                    return Err("fight requires one damage receipt".into());
-                };
-                game.finish_instruction(
-                    *frame,
-                    InstructionOutcome::Damage {
-                        actual: Some(receipt.actual.clone()),
-                    },
-                )?;
-            }
             Self::Evaluated { resume } => game.complete_evaluated_damage(
                 resume,
                 batch.ok_or("missing evaluated damage batch")?,
@@ -273,25 +257,6 @@ impl PendingBatch {
                         {
                             return Err("invalid frozen combat assignment total".into());
                         }
-                    }
-                    (DamageKind::Noncombat, BatchCompletion::Fight { frame }) => {
-                        game.validate_resolving(frame)?;
-                        let instruction = game
-                            .program_for(game.entry(frame.stack_id)?)?
-                            .instructions
-                            .get(frame.cursor as usize)
-                            .ok_or("missing fight instruction")?;
-                        let kernel!(Fight { first, second }) = instruction.verb() else {
-                            return Err("fight batch requires a fight instruction".into());
-                        };
-                        game.validate_fight_damage(
-                            damage,
-                            &self.cause,
-                            frame,
-                            first,
-                            second,
-                            instruction.source_block(),
-                        )?;
                     }
                     (DamageKind::Noncombat, BatchCompletion::Evaluated { resume }) => {
                         game.validate_evaluated_damage(damage, &self.cause, *resume)?;

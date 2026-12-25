@@ -6,8 +6,9 @@ use crate::engine::{
     decision_context, replacement,
 };
 use mtg_contracts::kir::{
-    CombatScope, DamageEvent, EventChange, HandSizeChange, HistoryZone, ManaChange, PlayAction,
-    PlayHolder, PlayZone, PlayerAction, Pred, ReplacedEvent, Replacement, Scope, SpendAs, Until,
+    CombatScope, DamageEvent, EventChange, HandSizeChange, HistoryZone, ManaChange, Permit,
+    PermitHolder, PlayAction, PlayerAction, Pred, ReplacedEvent, Replacement, Scope, SetExpr,
+    SpendAs, Until,
 };
 use mtg_contracts::{ClauseAt, KeywordAbility, Quantity};
 use mtg_view::{
@@ -535,7 +536,9 @@ pub(super) fn player_restriction_effect<O>(
 ) {
     out.kind = VisibleEffectKind::PlayerRule;
     out.mark = match action {
-        PlayerAction::Cast { .. } | PlayerAction::Activate { .. } => {
+        PlayerAction::Cast { .. }
+        | PlayerAction::PlayLand { .. }
+        | PlayerAction::Activate { .. } => {
             EffectMark::new(EffectMarkIcon::Ban, EffectMarkTone::Bad)
         }
         PlayerAction::GainLife => EffectMark::new(EffectMarkIcon::Nolife, EffectMarkTone::Bad),
@@ -636,6 +639,19 @@ pub(super) fn spell_rule_effect<O>(
                         one("has", "have"),
                         mtg_view::TapPayKind::from(*keyword).as_str()
                     ),
+                    SpellGift::Option { .. } => {
+                        format!("can be cast for another cost with {}", ctx.source_name)
+                    }
+                    SpellGift::Follows { does } => match does.counters() {
+                        [one] => format!(
+                            "enters with {} additional {} counters",
+                            one.amount
+                                .as_fixed()
+                                .map_or_else(String::new, ToString::to_string),
+                            decision_context::counter_name(&one.counter)
+                        ),
+                        _ => format!("is changed by {}", ctx.source_name),
+                    },
                     SpellGift::Trigger { .. } => {
                         format!(
                             "{} an ability from {}",
@@ -675,19 +691,15 @@ pub(super) fn spell_rule_effect<O>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn play_permission_effect<O: Clone>(
+pub(super) fn permit_effect<O: Clone>(
     ctx: &ResolvedCtx<'_, O>,
     out: &mut ResolvedBody<O>,
-    zone: PlayZone,
+    permit: &Permit,
+    named: &[PlayerId],
     objects: &[ObjectId],
-    filter: Option<&Pred>,
-    action: PlayAction,
-    spend: Option<SpendAs>,
-    cost: Option<&mtg_contracts::kir::PlayPrice>,
-    holder: PlayHolder,
     set_views: &impl Fn(&[ObjectId]) -> Result<Vec<(usize, Option<ObjectId>, O)>, String>,
 ) -> Result<(), String> {
+    let (action, cost) = (&permit.action, &permit.price);
     out.mark = EffectMark::new(EffectMarkIcon::Play, EffectMarkTone::Accent);
     let ordered = set_views(objects)?;
     let live_objs: Vec<(ObjectId, O)> = ordered
@@ -695,10 +707,10 @@ pub(super) fn play_permission_effect<O: Clone>(
         .filter_map(|(_, cur, h)| cur.map(|id| (id, h.clone())))
         .collect();
     out.cards = live_objs.iter().map(|(_, h)| h.clone()).collect();
-    out.players = match holder {
-        PlayHolder::You => vec![ctx.controller],
+    out.players = match permit.who {
+        PermitHolder::Is(_) => named.to_vec(),
         // CR 701.65a: each card's own owner.
-        PlayHolder::Owner => (objects.iter())
+        PermitHolder::Owner => (objects.iter())
             .filter_map(|id| {
                 ctx.txn
                     .state
@@ -715,24 +727,22 @@ pub(super) fn play_permission_effect<O: Clone>(
         PlayAction::Play => "play",
         PlayAction::Cast => "cast",
     };
-    let origin_str = match zone {
-        PlayZone::Exile => "exile".into(),
-        PlayZone::OwnLibraryTop => {
-            format!("the top of {} library", own(ctx.viewer, ctx.controller))
-        }
-        PlayZone::OwnGraveyard => format!("{} graveyard", own(ctx.viewer, ctx.controller)),
+    let exile = !matches!(permit.cards, SetExpr::Matching { .. } | SetExpr::One { .. });
+    let origin_str = match exile {
+        true => "exile".into(),
+        false => format!("{} graveyard", own(ctx.viewer, ctx.controller)),
     };
-    let has_filter = filter.is_some_and(|f| !f.0.is_empty());
     let subject = match out.players[..] {
         [player] => format!("{} may {verb}", player_name(ctx.viewer, player)),
-        _ => format!("Each owner may {verb}"),
+        _ if permit.who == PermitHolder::Owner => format!("Each owner may {verb}"),
+        _ => format!("Each player may {verb}"),
     };
-    let perm_text = if !objects.is_empty() && !has_filter {
+    let perm_text = if !objects.is_empty() {
         let n = live_objs.len();
         // CR 611.2a: with no stated end, it lasts as long as its cards stay.
-        let lasts = match (zone, &ctx.effect.duration.until) {
-            (PlayZone::Exile, Until::Indefinite) if n == 1 => " while it remains exiled",
-            (PlayZone::Exile, Until::Indefinite) => " while they remain exiled",
+        let lasts = match (exile, &ctx.effect.duration.until) {
+            (true, Until::Indefinite) if n == 1 => " while it remains exiled",
+            (true, Until::Indefinite) => " while they remain exiled",
             _ => "",
         };
         let said = if n == 0 {
@@ -757,7 +767,7 @@ pub(super) fn play_permission_effect<O: Clone>(
                 .is_some_and(|s| s.iter().collect::<BTreeSet<_>>().len() == s.len());
             if let Some(names) = seen.filter(|_| unique) {
                 Some(format!("{subject} {} from {origin_str}", list(&names)))
-            } else if zone == PlayZone::Exile {
+            } else if exile {
                 Some(format!(
                     "{subject} {}",
                     if n == 1 {
@@ -778,31 +788,30 @@ pub(super) fn play_permission_effect<O: Clone>(
             }
         };
         said.map(|said| said + lasts)
-    } else if objects.is_empty()
-        && let Some(f) = filter.filter(|f| !f.0.is_empty())
-    {
+    } else if !permit.spell.is_empty() {
         let base = match action {
             PlayAction::Cast => NounBase::Spells,
             PlayAction::Play => NounBase::Cards,
         };
-        noun_phrase(f, base, Some(ctx.viewer), ctx.controller)
+        noun_phrase(&permit.spell, base, Some(ctx.viewer), ctx.controller)
             .map(|noun| format!("{subject} {noun} from {origin_str}"))
     } else {
         None
     };
-    let paid = match spend {
+    let paid = match permit.spend {
         Some(SpendAs::AnyColor) => ", spending mana as though it were any color",
         Some(SpendAs::AnyType) => ", spending mana of any type",
         None => "",
     };
     // CR 702.34a: a granted flashback is more than a permission to cast.
-    let flashback = cost.is_some_and(|cost| cost.own_mana_flashback());
+    let flashback = cost.as_ref().is_some_and(|cost| cost.exiles());
     let perm_text = perm_text.map(|t| t + if flashback { " with flashback" } else { "" });
-    let price = cost
-        .filter(|cost| **cost != mtg_contracts::kir::PlayPrice::free())
-        .and_then(|cost| cost.stated_mana())
-        .map_or_else(String::new, |mana| {
-            format!(" for {}", decision_context::mana_symbols(mana))
+    let price =
+        cost.as_ref().map_or_else(String::new, |cost| {
+            match decision_context::price_words(cost) {
+                words if words.is_empty() || cost.own_mana() => String::new(),
+                words => format!(" for {words}"),
+            }
         });
     out.text = perm_text.unwrap_or_else(|| fallback("Permission", ctx.source_name)) + &price + paid;
     Ok(())

@@ -32,8 +32,16 @@ pub enum PlayerAction {
     /// turn, any cast before the rule began included (CR 611.3).
     Cast {
         spells: Pred,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<PlayedFrom>,
         #[serde(default, skip_serializing_if = "crate::is_zero_u8")]
         after: u8,
+    },
+    /// CR 101.2, 305.1: the player can't play a land, by any permission. An
+    /// effect may still put one onto the battlefield (CR 305.4).
+    PlayLand {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<PlayedFrom>,
     },
     /// CR 602.5, 101.2: the player can't begin to activate an activated
     /// ability `abilities` covers (a mana ability is one, CR 605.1a).
@@ -50,6 +58,16 @@ pub enum PlayerAction {
         abilities: ActivationBan,
         sources: Option<Pred>,
     },
+}
+
+/// CR 101.2, 601.3: where a card would be played from: "from graveyards or
+/// libraries"; `elsewhere`: "from anywhere other than their hands".
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlayedFrom {
+    pub zones: Vec<HistoryZone>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub elsewhere: bool,
 }
 
 // CR 601.3, 601.3e, 708.4, 109.2: a player rule's filter is read by
@@ -72,7 +90,11 @@ impl PlayerAction {
             Self::Activate { sources, .. } => {
                 sources.as_ref().is_none_or(Pred::characteristics_only)
             }
-            Self::GainLife | Self::LoseLife | Self::LoseGame | Self::WinGame => true,
+            Self::PlayLand { .. }
+            | Self::GainLife
+            | Self::LoseLife
+            | Self::LoseGame
+            | Self::WinGame => true,
         }
     }
 
@@ -94,7 +116,7 @@ impl PlayerAction {
     pub(super) fn static_admitted(&self, d: &crate::Definition) -> bool {
         match self {
             // The history of casts keeps no names.
-            Self::Cast { spells, after } => {
+            Self::Cast { spells, after, .. } => {
                 answers_linked(spells, d)
                     && spells.told_card()
                     && (*after == 0 || !spells.reads_name())
@@ -157,34 +179,58 @@ pub fn cast_spell_filter_admitted(spells: &Pred) -> bool {
 }
 
 impl SpellAbilityGrant {
-    /// CR 601.2i, 113.10: a static grant's caster is bound and its grant is
-    /// [`Self::grant_admitted`].
-    pub fn admitted(&self) -> bool {
-        player_is_bound(&self.caster) && self.grant_admitted()
+    /// CR 601.3b: "you may cast this spell as though it had flash".
+    pub fn own_flash() -> Self {
+        Self {
+            caster: PlayerExpr::static_controller(),
+            spells: Pred::source(),
+            from: None,
+            nth: None,
+            gives: SpellRuleGift::AsThoughFlash,
+        }
     }
 
-    /// CR 601.2i, 113.10: the filter is read, the zone is one a spell is
+    fn is_own_flash(&self) -> bool {
+        *self == Self::own_flash()
+    }
+
+    /// CR 601.2i, 113.10: the caster is bound, the filter is read, the zone is one a spell is
     /// cast from, and the gift is a trigger on its holder's own cast with no
     /// condition, limit or window (each would key a use row or gate by a
     /// printed index the grant does not have), a tap payment (CR 702.51a,
-    /// 702.126a) or a cast option (CR 118.8-9). (D) The last two are read
-    /// before a cast, from characteristics alone
-    /// ([`Pred::matches_characteristics`]), and an ordinal counts casts by
-    /// them, so neither filter reads a mana value. The static and the
-    /// installed arm share it; each checks its own caster.
-    pub fn grant_admitted(&self) -> bool {
+    /// 702.126a) or a cast option (CR 118.8-9) or flash, whose filter may say
+    /// what any static says of a spell. (D) A tap payment is read before X is
+    /// announced and an ordinal counts casts, so both read characteristics
+    /// alone ([`Pred::matches_characteristics`]).
+    pub fn admitted(&self, definition: &crate::Definition) -> bool {
         let steady = self.spells.0.iter().all(Atom::is_characteristic);
-        cast_spell_filter_admitted(&self.spells)
+        player_is_bound(&self.caster)
             && cast_zone_admitted(self.from)
             && self.nth.is_none_or(|nth| (1..=4).contains(&nth) && steady)
             && match &self.gives {
-                SpellRuleGift::Trigger { ability } => cast_trigger_admitted(ability),
+                SpellRuleGift::Trigger { ability } => {
+                    cast_spell_filter_admitted(&self.spells) && cast_trigger_admitted(ability)
+                }
                 SpellRuleGift::TapPayment { .. } => steady,
-                SpellRuleGift::Option(given) => steady && given.admitted(),
+                SpellRuleGift::Option(given) => self.told_live(definition) && given.admitted(),
+                SpellRuleGift::AsThoughFlash => self.told_live(definition),
                 SpellRuleGift::CantBeCountered
-                | SpellRuleGift::AsThoughFlash
+                | SpellRuleGift::Follows { .. }
                 | SpellRuleGift::Cost { .. } => false,
             }
+    }
+
+    /// CR 611.3a: the filter with each bound a number the source's
+    /// controller counts as the spell is cast.
+    fn told_live(&self, definition: &crate::Definition) -> bool {
+        let zero = |bound: &Amount| {
+            let known = bound.described_stat().is_some() || Counting::cost().supplies(bound);
+            known
+                .then_some(Some(Resolved::Present(Quantity::zero())))
+                .ok_or(())
+        };
+        matches!(self.spells.measured(&mut { zero }), Ok(Resolved::Present(told))
+            if spell_told(&told, definition))
     }
 }
 
@@ -271,12 +317,14 @@ pub enum SpellRuleGift {
     /// installed rule gives it only as `next` until a card needs a lasting one.
     TapPayment { keyword: TapKeyword },
     /// CR 118.8-9, 601.2b: another way to cast the spell or another cost it
-    /// may add. (D) Only a static gives one until a card needs an installed
-    /// one.
+    /// may add. An installed rule gives only an alternative cost, and only as
+    /// `next`.
     Option(SpellOptionGift),
-    /// CR 601.3b: the caster may cast the spell as though it had flash. (D)
-    /// Installed rules only; a static has [`StaticRule::CastAsThoughFlash`].
+    /// CR 601.3b: the caster may cast the spell as though it had flash.
     AsThoughFlash,
+    /// CR 614.1c: what the cast does to the permanent the spell becomes. (D)
+    /// Only a `next` rule gives it; a permission has [`Permit::then`].
+    Follows { does: Follows },
     /// CR 601.2f: the spell costs more or less. The multiplier is read once,
     /// as the rule is installed (CR 608.2h). (D) Installed rules only; a
     /// static has [`StaticRule::CostChange`].
@@ -292,6 +340,7 @@ impl SpellRuleGift {
             Self::CantBeCountered
             | Self::TapPayment { .. }
             | Self::AsThoughFlash
+            | Self::Follows { .. }
             | Self::Cost { .. } => None,
         }
     }
@@ -311,7 +360,7 @@ pub struct SpellOptionGift {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trigger: Option<crate::TriggeredAbility>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit: Option<super::super::TurnUseLimit>,
+    pub limit: Option<Uses>,
 }
 
 impl SpellOptionGift {
@@ -322,14 +371,15 @@ impl SpellOptionGift {
         option.opens.is_empty()
             && option.usable_from.is_empty()
             && option.when.is_none()
-            && option.timing.is_none()
+            && (option.timing.is_none()
+                || option.timing == Some(crate::CastTiming::Flash) && option.alternative())
             && option.less.is_none()
             && !option.opponent
             && option.becomes.is_none()
             && option.then.is_none()
             && option.completion.is_none()
             && self.trigger.as_ref().is_none_or(cast_trigger_admitted)
-            && self.limit.is_none_or(|limit| limit.maximum > 0)
+            && (self.limit.as_ref()).is_none_or(|limit| limit.turn_limit().is_some())
             && crate::kir::tiers::given_cost_admitted(option)
             && match option.role {
                 crate::CastRole::Instead => self.trigger.is_none() && !option.cost().own_mana(),
@@ -359,8 +409,11 @@ impl SpellRule {
             && match &self.gives {
                 SpellRuleGift::Trigger { ability } => cast_trigger_admitted(ability),
                 SpellRuleGift::CantBeCountered | SpellRuleGift::TapPayment { .. } => self.next,
-                SpellRuleGift::Option(_) => false,
+                SpellRuleGift::Option(given) => given.option.alternative() && given.admitted(),
                 SpellRuleGift::AsThoughFlash => true,
+                SpellRuleGift::Follows { does } => {
+                    self.next && matches!(does, Follows::Enters { .. })
+                }
                 // The multiplier is a resolving amount, checked where it is read.
                 SpellRuleGift::Cost(change) => {
                     let mana = change.by.mana();
@@ -738,6 +791,21 @@ pub(crate) fn counts_all_counter_kinds(
     multiplier.is_some_and(amount) || condition.is_some_and(cond)
 }
 
+/// CR 601.2f: a spell's keywords are not read; its other values are the
+/// spell's as it is proposed or on the stack.
+fn spell_scope(s: &Scope, definition: &crate::Definition) -> bool {
+    s.attachment().is_none()
+        && action_scope_valid(s, definition)
+        && s.filter().is_none_or(|p| {
+            !p.has(&|atom| matches!(atom, Atom::Keyword { .. } | Atom::NotKeyword { .. }))
+        })
+}
+
+/// Whether a static of `definition` can say this of a spell.
+pub(in crate::kir) fn spell_told(spell: &Pred, definition: &crate::Definition) -> bool {
+    spell_scope(&Scope::matching(spell.clone()), definition)
+}
+
 pub(super) fn validate_spell_or_player_rule(
     rule: &StaticRule,
     functioning_zone: crate::FunctioningZone,
@@ -747,15 +815,7 @@ pub(super) fn validate_spell_or_player_rule(
 ) -> bool {
     let kind = definition.characteristics.kind;
     let on_stack = kind != CardKind::Land && functioning_zone == crate::FunctioningZone::Stack;
-    // CR 601.2f: a spell's keywords are not read; its other
-    // values are the spell's as it is proposed or on the stack.
-    let spell_scope = |s: &Scope| {
-        s.attachment().is_none()
-            && action_scope_valid(s, definition)
-            && s.filter().is_none_or(|p| {
-                !p.has(&|atom| matches!(atom, Atom::Keyword { .. } | Atom::NotKeyword { .. }))
-            })
-    };
+    let spell_scope = |s: &Scope| spell_scope(s, definition);
     match rule {
         StaticRule::CantBeCountered { affects } => {
             spell_scope(affects)
@@ -871,19 +931,14 @@ pub(super) fn validate_spell_or_player_rule(
                 && (*player == PlayerExpr::static_controller()
                     || (*audience == LookAudience::AllPlayers && *player == PlayerExpr::EachPlayer))
         }
-        StaticRule::PlayPermission { affects, .. } => play_permission_admitted(
-            rule,
-            functioning_zone,
-            definition,
-            on_battlefield,
-            spell_scope(affects),
-        ),
-        StaticRule::CastAsThoughFlash { affects, caster } => {
-            on_battlefield
-                && matches!(affects, Scope::Matching { .. })
-                && spell_scope(affects)
-                && player_is_bound(caster)
-        }
+        StaticRule::Permit(given) => super::super::check::permit(
+            given,
+            super::super::check::Stands::Static {
+                zone: functioning_zone,
+                of: definition,
+            },
+        )
+        .is_ok(),
         StaticRule::ActivationProhibition(ActivationProhibition { affects, .. }) => {
             on_battlefield && action_scope_valid(affects, definition)
         }
@@ -899,7 +954,7 @@ pub(super) fn validate_spell_or_player_rule(
                 })
         }
         StaticRule::SpellAbility(grant) => {
-            on_battlefield && condition.is_none() && grant.admitted()
+            on_battlefield && grant.admitted(definition) || on_stack && grant.is_own_flash()
         }
         _ => unreachable!("non-spell/player rule passed to validate_spell_or_player_rule"),
     }

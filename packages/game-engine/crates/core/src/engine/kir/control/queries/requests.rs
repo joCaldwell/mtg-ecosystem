@@ -135,21 +135,14 @@ fn optional_draws_request(
         previous: choices.to_vec(),
     };
     // CR 107.1c: "up to N" names any count from 0 to N.
-    if matches!(txn.node_at(task)?.0, Node::Optional { up_to: true, .. }) {
-        return Ok(Some(txn.decision(
-            player,
-            reason,
-            vec![],
-            Shape::Number {
-                min: Quantity::zero(),
-                max: Some(txn.optional_draw_count(task)?),
-            },
-        )));
-    }
-    Ok(Some(txn.pick_flags(
+    Ok(Some(txn.decision(
         player,
         reason,
-        &[Flag::Accept, Flag::Decline],
+        vec![],
+        Shape::Number {
+            min: Quantity::zero(),
+            max: Some(txn.optional_draw_count(task)?),
+        },
     )))
 }
 
@@ -359,7 +352,7 @@ pub(in crate::engine::kir::control) fn offered_pick(
 fn still_offered(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
     match (&task.stage, txn.node_at(task)?.0) {
         (Stage::Ask(AskKind::Optional { .. }), Node::Optional { node, .. }) => {
-            txn.performable(task, node)
+            txn.performable(&task.child(0), node)
         }
         (Stage::Ask(AskKind::Divide { candidates, .. }), _) => Ok(txn.division_offered(candidates)),
         // CR 701.20e, 800.4a: asked while any inspected card remains, even

@@ -185,6 +185,7 @@ test("a deck without commanders goes by its chosen cover or its rarest legend, a
   format.run("pioneer", deck);
   // Version 39 kept no colours for these decks.
   withoutSideboards(db);
+  db.exec("DROP TRIGGER lobby_bots_changed; ALTER TABLE game_lobbies DROP COLUMN bots");
   db.exec("ALTER TABLE cards DROP COLUMN rarity; UPDATE decks SET color_identity = ''; UPDATE meta SET value = '39' WHERE key = 'schema_version'");
   db.close(); db = openDb(path);
   assert.deepEqual(found({ format: "pioneer", colors: "W" }), [["Dogs", "Isamaru, Hound of Konda"]]);

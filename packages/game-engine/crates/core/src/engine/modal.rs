@@ -389,7 +389,14 @@ fn can_pay_mode(txn: &RulesTxn, entry: &StackInstance, mask: u8) -> Result<bool,
     if txn.open_target_cut(source, entry.controller, cast.from)? != costs::OpenCut::None {
         return Ok(true);
     }
-    let lock = txn.cost_lock_inputs(source, entry.controller, cast.from, 0, &[], None)?;
+    let lock = txn.cost_lock_inputs(
+        source,
+        entry.controller,
+        (cast.from, entry.permission()),
+        0,
+        &[],
+        None,
+    )?;
     let declared = cast::Declaration {
         modes: Some(mask),
         ..Default::default()

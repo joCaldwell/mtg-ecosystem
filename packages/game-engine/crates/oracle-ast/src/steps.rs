@@ -681,6 +681,192 @@ impl Effect {
             Self::ChooseDirection(m) => StepModifiers { optional: m.optional.is_some(), decided_by: m.decided_by.as_deref() },
         }
     }
+
+    fn offer_fields(&mut self) -> (&mut Option<crate::True>, &mut Option<Box<PlayerRef>>) {
+        match self {
+            Self::SkipTime(m) => (&mut m.optional, &mut m.decided_by),
+            Self::AddTurns(m) => (&mut m.optional, &mut m.decided_by),
+            Self::AddSteps(m) => (&mut m.optional, &mut m.decided_by),
+            Self::AddPhases(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Variant4(m) => (&mut m.optional, &mut m.decided_by),
+            Self::ForEach(m) => (&mut m.optional, &mut m.decided_by),
+            Self::RollDice(m) => (&mut m.optional, &mut m.decided_by),
+            Self::RollAgain(m) => (&mut m.optional, &mut m.decided_by),
+            Self::FlipCoin(m) => (&mut m.optional, &mut m.decided_by),
+            Self::ChooseRandom(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Draw(m) => (&mut m.optional, &mut m.decided_by),
+            Self::GetCounters(m) => (&mut m.optional, &mut m.decided_by),
+            Self::LoseCounters(m) => (&mut m.optional, &mut m.decided_by),
+            Self::GetEmblem(m) => (&mut m.optional, &mut m.decided_by),
+            Self::DeclareTarget(m) => (&mut m.optional, &mut m.decided_by),
+            Self::ChooseObject(m) => (&mut m.optional, &mut m.decided_by),
+            Self::ChooseFriendOrFoe(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Color(m) => (&mut m.optional, &mut m.decided_by),
+            Self::CardType(m) => (&mut m.optional, &mut m.decided_by),
+            Self::CreatureType(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Variant20(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Number(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Parity(m) => (&mut m.optional, &mut m.decided_by),
+            Self::CardName(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Type(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Variant25(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Flip(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Variant27(m) => (&mut m.optional, &mut m.decided_by),
+            Self::ManifestDread(m) => (&mut m.optional, &mut m.decided_by),
+            Self::TurnFace(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Detain(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Variant31(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Variant32(m) => (&mut m.optional, &mut m.decided_by),
+            Self::BecomeStatus(m) => (&mut m.optional, &mut m.decided_by),
+            Self::SetDayNight(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Attach(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Unattach(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Variant37(m) => (&mut m.optional, &mut m.decided_by),
+            Self::CreateDelayedTrigger(m) => (&mut m.optional, &mut m.decided_by),
+            Self::CreateReflexiveTrigger(m) => (&mut m.optional, &mut m.decided_by),
+            Self::CreateReplacement(m) => (&mut m.optional, &mut m.decided_by),
+            Self::SelfReplacement(m) => (&mut m.optional, &mut m.decided_by),
+            Self::OptionalGroup(m) => (&mut m.optional, &mut m.decided_by),
+            Self::RepeatProcess(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Choice(m) => (&mut m.optional, &mut m.decided_by),
+            Self::VillainousChoice(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Simultaneous(m) => (&mut m.optional, &mut m.decided_by),
+            Self::PayCost(m) => (&mut m.optional, &mut m.decided_by),
+            Self::PlayCard(m) => (&mut m.optional, &mut m.decided_by),
+            Self::GrantPlayPermission(m) => (&mut m.optional, &mut m.decided_by),
+            Self::GrantLookPermission(m) => (&mut m.optional, &mut m.decided_by),
+            Self::AdditionalLandPlays(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Variant52(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Variant53(m) => (&mut m.optional, &mut m.decided_by),
+            Self::TimeTravel(m) => (&mut m.optional, &mut m.decided_by),
+            Self::AssembleContraption(m) => (&mut m.optional, &mut m.decided_by),
+            Self::ChaosEnsues(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Behold(m) => (&mut m.optional, &mut m.decided_by),
+            Self::CollectEvidence(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Venture(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Incubate(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Earthbend(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Airbend(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Goad(m) => (&mut m.optional, &mut m.decided_by),
+            Self::UnlockDoor(m) => (&mut m.optional, &mut m.decided_by),
+            Self::LockOrUnlockDoor(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Endure(m) => (&mut m.optional, &mut m.decided_by),
+            Self::EmpowerJace(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Clash(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Vote(m) => (&mut m.optional, &mut m.decided_by),
+            Self::CreateRole(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Recruit(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Blight(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Discover(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Amass(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Variant75(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Explore(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Connive(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Damage(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Destroy(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Exile(m) => (&mut m.optional, &mut m.decided_by),
+            Self::ShufflePile(m) => (&mut m.optional, &mut m.decided_by),
+            Self::SeparatePiles(m) => (&mut m.optional, &mut m.decided_by),
+            Self::ChoosePile(m) => (&mut m.optional, &mut m.decided_by),
+            Self::ExileUntil(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Counter(m) => (&mut m.optional, &mut m.decided_by),
+            Self::MoveZone(m) => (&mut m.optional, &mut m.decided_by),
+            Self::ReturnToHand(m) => (&mut m.optional, &mut m.decided_by),
+            Self::CreateToken(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Pump(m) => (&mut m.optional, &mut m.decided_by),
+            Self::MultiplyPt(m) => (&mut m.optional, &mut m.decided_by),
+            Self::SwitchPt(m) => (&mut m.optional, &mut m.decided_by),
+            Self::SetPt(m) => (&mut m.optional, &mut m.decided_by),
+            Self::LoseAbilities(m) => (&mut m.optional, &mut m.decided_by),
+            Self::CantHaveAbilities(m) => (&mut m.optional, &mut m.decided_by),
+            Self::GainAbilities(m) => (&mut m.optional, &mut m.decided_by),
+            Self::GrantCastKeyword(m) => (&mut m.optional, &mut m.decided_by),
+            Self::PlayerGainAbilities(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Variant98(m) => (&mut m.optional, &mut m.decided_by),
+            Self::LoseUnspentMana(m) => (&mut m.optional, &mut m.decided_by),
+            Self::SetLifeTotal(m) => (&mut m.optional, &mut m.decided_by),
+            Self::DoubleLifeTotal(m) => (&mut m.optional, &mut m.decided_by),
+            Self::DoubleManaPool(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Variant103(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Variant104(m) => (&mut m.optional, &mut m.decided_by),
+            Self::RemoveFromCombat(m) => (&mut m.optional, &mut m.decided_by),
+            Self::UntapStepSuppression(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Sacrifice(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Discard(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Mill(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Variant110(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Fateseal(m) => (&mut m.optional, &mut m.decided_by),
+            Self::PutCounters(m) => (&mut m.optional, &mut m.decided_by),
+            Self::PutSticker(m) => (&mut m.optional, &mut m.decided_by),
+            Self::RemoveCounters(m) => (&mut m.optional, &mut m.decided_by),
+            Self::DoubleCounters(m) => (&mut m.optional, &mut m.decided_by),
+            Self::PutCountersOf(m) => (&mut m.optional, &mut m.decided_by),
+            Self::MoveCounters(m) => (&mut m.optional, &mut m.decided_by),
+            Self::DistributeCounters(m) => (&mut m.optional, &mut m.decided_by),
+            Self::AddMana(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Search(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Shuffle(m) => (&mut m.optional, &mut m.decided_by),
+            Self::ShuffleIntoLibrary(m) => (&mut m.optional, &mut m.decided_by),
+            Self::GainControl(m) => (&mut m.optional, &mut m.decided_by),
+            Self::ExchangeControl(m) => (&mut m.optional, &mut m.decided_by),
+            Self::ExchangeLifeTotals(m) => (&mut m.optional, &mut m.decided_by),
+            Self::ExchangeValues(m) => (&mut m.optional, &mut m.decided_by),
+            Self::ExchangeZones(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Reveal(m) => (&mut m.optional, &mut m.decided_by),
+            Self::ScanLibrary(m) => (&mut m.optional, &mut m.decided_by),
+            Self::LookAt(m) => (&mut m.optional, &mut m.decided_by),
+            Self::LookTopMayRevealForMana(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Fight(m) => (&mut m.optional, &mut m.decided_by),
+            Self::FightEachOther(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Modal(m) => (&mut m.optional, &mut m.decided_by),
+            Self::CopyStackObject(m) => (&mut m.optional, &mut m.decided_by),
+            Self::CopyCard(m) => (&mut m.optional, &mut m.decided_by),
+            Self::ChooseNewTargets(m) => (&mut m.optional, &mut m.decided_by),
+            Self::ChangeTargets(m) => (&mut m.optional, &mut m.decided_by),
+            Self::ChangeText(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Regenerate(m) => (&mut m.optional, &mut m.decided_by),
+            Self::PreventDamage(m) => (&mut m.optional, &mut m.decided_by),
+            Self::RedirectDamage(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Prohibit(m) => (&mut m.optional, &mut m.decided_by),
+            Self::CastLimit(m) => (&mut m.optional, &mut m.decided_by),
+            Self::TargetingAsThough(m) => (&mut m.optional, &mut m.decided_by),
+            Self::LoyaltyActivationLimit(m) => (&mut m.optional, &mut m.decided_by),
+            Self::EndEffectAction(m) => (&mut m.optional, &mut m.decided_by),
+            Self::PlayerRule(m) => (&mut m.optional, &mut m.decided_by),
+            Self::ControlPlayer(m) => (&mut m.optional, &mut m.decided_by),
+            Self::LegendRuleExemption(m) => (&mut m.optional, &mut m.decided_by),
+            Self::CostModification(m) => (&mut m.optional, &mut m.decided_by),
+            Self::ModifySpellsCast(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Become(m) => (&mut m.optional, &mut m.decided_by),
+            Self::ModifyCharacteristics(m) => (&mut m.optional, &mut m.decided_by),
+            Self::Cant(m) => (&mut m.optional, &mut m.decided_by),
+            Self::BecomeBlocked(m) => (&mut m.optional, &mut m.decided_by),
+            Self::CombatRule(m) => (&mut m.optional, &mut m.decided_by),
+            Self::PlayerCombatRule(m) => (&mut m.optional, &mut m.decided_by),
+            Self::ChooseOption(m) => (&mut m.optional, &mut m.decided_by),
+            Self::ChooseDirection(m) => (&mut m.optional, &mut m.decided_by),
+        }
+    }
+
+    /// CR 608.2d: the printed "may" of this instruction, and the instruction
+    /// without it.
+    pub fn take_offer(&self) -> (Option<Offer>, Self) {
+        let mut bare = self.clone();
+        let (optional, decided_by) = bare.offer_fields();
+        let offer = optional.take().map(|_| Offer { who: decided_by.take() });
+        (offer, bare)
+    }
+
+    /// This instruction with the player `who` named beside it.
+    pub fn named_beside(mut self, who: Option<Box<PlayerRef>>) -> Self {
+        *self.offer_fields().1 = who;
+        self
+    }
+}
+
+/// CR 608.2d: "[who] may" or "[who] may have"; you when no one is named.
+pub struct Offer {
+    pub who: Option<Box<PlayerRef>>,
 }
 
 /// The archived modifiers common to every instruction.
@@ -746,7 +932,6 @@ impl StaticEffect {
             Self::TriggerSuppression(_) => "trigger-suppression",
             Self::RetainDamageDuringCleanup(_) => "retain-damage-during-cleanup",
             Self::PlayPermission(_) => "play-permission",
-            Self::PlayPermissionChoice(_) => "play-permission-choice",
             Self::LookPermission(_) => "look-permission",
             Self::CastRestriction(_) => "cast-restriction",
             Self::TargetChoiceRequirement(_) => "target-choice-requirement",
@@ -873,7 +1058,7 @@ spelling! { CantAction: Self::Attack => Some("attack"), Self::Block => Some("blo
 spelling! { CardPlayInstructionAction: Self::Cast => Some("cast"), Self::Play => Some("play") }
 spelling! { CardPlayInstructionManaPayment: Self::AnyColor => Some("any-color"), Self::AnyType => Some("any-type") }
 spelling! { CardPlayInstructionUseLimitTurnDuring: Self::Your => Some("your"), Self::Any => Some("any") }
-spelling! { CardPlayInstructionUsingKeyword: Self::Warp => Some("warp"), Self::Blitz => Some("blitz"), Self::Mutate => Some("mutate"), Self::Bestow => Some("bestow") }
+spelling! { CardPlayInstructionUsingKeyword: Self::Warp => Some("warp"), Self::Blitz => Some("blitz"), Self::Mutate => Some("mutate"), Self::Bestow => Some("bestow"), Self::Suspend => Some("suspend") }
 spelling! { CastTimingPoint: Self::Combat => Some("combat"), Self::AttackersDeclared => Some("attackers-declared"), Self::BlockersDeclared => Some("blockers-declared"), Self::CombatDamageStep => Some("combat-damage-step"), Self::UpkeepStep => Some("upkeep-step") }
 spelling! { CastWindowDuring: Self::Combat => Some("combat"), Self::Upkeep => Some("upkeep"), Self::DeclareAttackers => Some("declare-attackers"), Self::DeclareBlockers => Some("declare-blockers"), Self::EndStep => Some("end-step") }
 spelling! { CastWindowTurn: Self::Your => Some("your"), Self::Opponent => Some("opponent") }
@@ -900,9 +1085,9 @@ spelling! { ConditionDamageHistoryDuring: Self::ThisTurn => Some("this-turn"), S
 spelling! { ConditionDamageHistoryQuantity: Self::PositiveEvent => Some("positive-event"), Self::Total => Some("total") }
 spelling! { ConditionDayNightState: Self::Day => Some("day"), Self::Night => Some("night"), Self::Neither => Some("neither") }
 spelling! { ConditionDeclaredAttackersRead: Self::Declared => Some("declared"), Self::Current => Some("current") }
-spelling! { ConditionDiceResultQuantifier: Self::Any => Some("any"), Self::Single => Some("single") }
+spelling! { ConditionDiceResultQuantifier: Self::Single => Some("single"), Self::Any => Some("any") }
 spelling! { ConditionLifeChangeDuring: Self::ThisTurn => Some("this-turn"), Self::LastTurn => Some("last-turn") }
-spelling! { ConditionManaSpentToCastMana: Self::Any => Some("any"), Self::White => Some("white"), Self::Blue => Some("blue"), Self::Black => Some("black"), Self::Red => Some("red"), Self::Green => Some("green"), Self::Colored => Some("colored"), Self::Colorless => Some("colorless"), Self::Snow => Some("snow"), Self::SameColor => Some("same-color") }
+spelling! { ConditionManaSpentToCastMana: Self::White => Some("white"), Self::Blue => Some("blue"), Self::Black => Some("black"), Self::Red => Some("red"), Self::Green => Some("green"), Self::Any => Some("any"), Self::Colored => Some("colored"), Self::Colorless => Some("colorless"), Self::Snow => Some("snow"), Self::SameColor => Some("same-color") }
 spelling! { ConditionMostCommonColorTies: Self::Included => Some("included"), Self::Excluded => Some("excluded") }
 spelling! { ConditionPlayerComparisonOp: Self::Gt => Some("gt"), Self::Lt => Some("lt") }
 spelling! { ConditionStrictAttributeExtremumAttribute: Self::Power => Some("power"), Self::Toughness => Some("toughness") }
@@ -1047,7 +1232,7 @@ spelling! { LitManaAbilities: Self::ManaAbilities => Some("mana-abilities") }
 spelling! { LitMaximum: Self::Maximum => Some("maximum") }
 spelling! { LitNatural: Self::Natural => Some("natural") }
 spelling! { LitNext: Self::Next => Some("next") }
-spelling! { LitNonlandCardType: Self::NonlandCardType => Some("nonland-card-type") }
+spelling! { LitNonland: Self::Nonland => Some("nonland") }
 spelling! { LitNumeric: Self::Numeric => Some("numeric") }
 spelling! { LitObjectIncarnations: Self::ObjectIncarnations => Some("object-incarnations") }
 spelling! { LitOmit: Self::Omit => Some("omit") }
@@ -1069,7 +1254,6 @@ spelling! { LitPayCost: Self::PayCost => Some("pay-cost") }
 spelling! { LitPerMemberOccurrence: Self::PerMemberOccurrence => Some("per-member-occurrence") }
 spelling! { LitPermanentSpell: Self::PermanentSpell => Some("permanent-spell") }
 spelling! { LitPermanentTypes: Self::PermanentTypes => Some("permanent-types") }
-spelling! { LitPermission: Self::Permission => Some("permission") }
 spelling! { LitPhase: Self::Phase => Some("phase") }
 spelling! { LitPile: Self::Pile => Some("pile") }
 spelling! { LitPlayer: Self::Player => Some("player") }
@@ -1094,7 +1278,6 @@ spelling! { LitSingleResult: Self::SingleResult => Some("single-result") }
 spelling! { LitSourceFace: Self::SourceFace => Some("source-face") }
 spelling! { LitSourcePrintedName: Self::SourcePrintedName => Some("source-printed-name") }
 spelling! { LitStatic: Self::Static => Some("static") }
-spelling! { LitSuspend: Self::Suspend => Some("suspend") }
 spelling! { LitTargetSlot: Self::TargetSlot => Some("target-slot") }
 spelling! { LitThat: Self::That => Some("that") }
 spelling! { LitThatPlayer: Self::ThatPlayer => Some("that-player") }
@@ -1116,10 +1299,8 @@ spelling! { LitTwoTarget: Self::TwoTarget => Some("two-target") }
 spelling! { LitUpkeep: Self::Upkeep => Some("upkeep") }
 spelling! { LitWarp: Self::Warp => Some("warp") }
 spelling! { LitWhenDamageWouldBeDealt: Self::WhenDamageWouldBeDealt => Some("when-damage-would-be-dealt") }
-spelling! { LitWhenGranted: Self::WhenGranted => Some("when-granted") }
 spelling! { LitWhenProtectionEffectBegins: Self::WhenProtectionEffectBegins => Some("when-protection-effect-begins") }
 spelling! { LitWin: Self::Win => Some("win") }
-spelling! { LitWithoutManaCost: Self::WithoutManaCost => Some("without-mana-cost") }
 spelling! { LitWon: Self::Won => Some("won") }
 spelling! { LitX: Self::X => Some("x") }
 spelling! { LitYou: Self::You => Some("you") }
@@ -1173,7 +1354,7 @@ spelling! { PlayerHistoryActionVariant0Action: Self::Sacrifice => Some("sacrific
 spelling! { PlayerHistoryActionVariant2Action: Self::Draw => Some("draw"), Self::PlayLand => Some("play-land"), Self::CommitCrime => Some("commit-crime"), Self::Scry => Some("scry"), Self::Surveil => Some("surveil") }
 spelling! { PlayerRefInDirectionSeat: Self::NextPlayer => Some("next-player"), Self::NearestOpponent => Some("nearest-opponent") }
 spelling! { PlayerRefReplacementEventPlayerRole: Self::Recipient => Some("recipient"), Self::Actor => Some("actor") }
-spelling! { PlayerRuleKeepUnspentManaMana: Self::Any => Some("any"), Self::White => Some("white"), Self::Blue => Some("blue"), Self::Black => Some("black"), Self::Red => Some("red"), Self::Green => Some("green") }
+spelling! { PlayerRuleKeepUnspentManaMana: Self::White => Some("white"), Self::Blue => Some("blue"), Self::Black => Some("black"), Self::Red => Some("red"), Self::Green => Some("green"), Self::Any => Some("any") }
 spelling! { PlayerRuleVariant1Rule: Self::CantGainLife => Some("cant-gain-life"), Self::CantLoseLife => Some("cant-lose-life") }
 spelling! { PlayerRuleVariant2Rule: Self::CantDrawCards => Some("cant-draw-cards"), Self::CantSearchLibraries => Some("cant-search-libraries"), Self::CantCycleCards => Some("cant-cycle-cards") }
 spelling! { PlayerRuleVariant4Rule: Self::CantWinGame => Some("cant-win-game"), Self::CantLoseGame => Some("cant-lose-game") }
@@ -1759,14 +1940,12 @@ rewrite! { EffectPayCost, |this, path, f| { at(path, "decidedBy", |path| this.de
 rewrite! { CardPlayInstructionFromZoneRef, |this, path, f| { at(path, "owner", |path| this.owner.rewrite(path, f))?; Ok(()) } }
 rewrite! { CardPlayInstructionFromAnyOf, |this, path, f| { at(path, "anyOf", |path| this.any_of.rewrite(path, f))?; Ok(()) } }
 rewrite! { CardPlayInstructionAlternativeCostPay, |this, path, f| { at(path, "costs", |path| this.costs.rewrite(path, f))?; Ok(()) } }
-rewrite! { CardPlayInstructionOptionalAlternativeCost, |this, path, f| { at(path, "condition", |path| this.condition.rewrite(path, f))?; Ok(()) } }
-rewrite! { CardPlayInstructionUseLimitVariant1, |this, path, f| { at(path, "maximum", |path| this.maximum.rewrite(path, f))?; Ok(()) } }
-rewrite! { PermissionRiderEntry, |this, path, f| { at(path, "appliesTo", |path| this.applies_to.rewrite(path, f))?; at(path, "counters", |path| this.counters.rewrite(path, f))?; Ok(()) } }
-rewrite! { PermissionRiderCastOffSorceryTiming, |this, path, f| { at(path, "effects", |path| this.effects.rewrite(path, f))?; Ok(()) } }
-rewrite! { PermissionRiderCostChange, |this, path, f| { at(path, "caster", |path| this.caster.rewrite(path, f))?; Ok(()) } }
-rewrite! { PermissionRiderGainAbilities, |this, path, f| { at(path, "appliesTo", |path| this.applies_to.rewrite(path, f))?; at(path, "abilities", |path| this.abilities.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; Ok(()) } }
-rewrite! { PermissionRiderUseTrigger, |this, path, f| { at(path, "appliesTo", |path| this.applies_to.rewrite(path, f))?; at(path, "effects", |path| this.effects.rewrite(path, f))?; Ok(()) } }
-rewrite! { CardPlayInstruction, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; at(path, "fromAmong", |path| this.from_among.rewrite(path, f))?; at(path, "alternativeCost", |path| this.alternative_cost.rewrite(path, f))?; at(path, "optionalAlternativeCost", |path| this.optional_alternative_cost.rewrite(path, f))?; at(path, "additionalCosts", |path| this.additional_costs.rewrite(path, f))?; at(path, "spellAbilities", |path| this.spell_abilities.rewrite(path, f))?; at(path, "condition", |path| this.condition.rewrite(path, f))?; at(path, "useLimit", |path| this.use_limit.rewrite(path, f))?; at(path, "riders", |path| this.riders.rewrite(path, f))?; Ok(()) } }
+rewrite! { CardPlayInstructionUseLimitPermission, |this, path, f| { at(path, "maximum", |path| this.maximum.rewrite(path, f))?; Ok(()) } }
+rewrite! { PlayRiderEntry, |this, path, f| { at(path, "appliesTo", |path| this.applies_to.rewrite(path, f))?; at(path, "counters", |path| this.counters.rewrite(path, f))?; Ok(()) } }
+rewrite! { PlayRiderCostChange, |this, path, f| { at(path, "caster", |path| this.caster.rewrite(path, f))?; Ok(()) } }
+rewrite! { PlayRiderGainAbilities, |this, path, f| { at(path, "appliesTo", |path| this.applies_to.rewrite(path, f))?; at(path, "abilities", |path| this.abilities.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; Ok(()) } }
+rewrite! { PlayRiderUseTrigger, |this, path, f| { at(path, "appliesTo", |path| this.applies_to.rewrite(path, f))?; at(path, "effects", |path| this.effects.rewrite(path, f))?; Ok(()) } }
+rewrite! { CardPlayInstruction, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; at(path, "fromAmong", |path| this.from_among.rewrite(path, f))?; at(path, "alternativeCost", |path| this.alternative_cost.rewrite(path, f))?; at(path, "additionalCosts", |path| this.additional_costs.rewrite(path, f))?; at(path, "spellAbilities", |path| this.spell_abilities.rewrite(path, f))?; at(path, "condition", |path| this.condition.rewrite(path, f))?; at(path, "useLimit", |path| this.use_limit.rewrite(path, f))?; at(path, "riders", |path| this.riders.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectPlayCard, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "instruction", |path| this.instruction.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectGrantPlayPermissionDurationAsLongAs, |this, path, f| { at(path, "condition", |path| this.condition.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectGrantPlayPermissionDurationUntilCast, |this, path, f| { at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; Ok(()) } }
@@ -2039,8 +2218,6 @@ rewrite! { StaticEffectAdditionalTriggers, |this, path, f| { at(path, "abilities
 rewrite! { StaticEffectTriggerSuppression, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite(path, f))?; at(path, "cause", |path| this.cause.rewrite(path, f))?; Ok(()) } }
 rewrite! { StaticEffectRetainDamageDuringCleanup, |this, path, f| { at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
 rewrite! { StaticEffectPlayPermission, |this, path, f| { at(path, "permission", |path| this.permission.rewrite(path, f))?; Ok(()) } }
-rewrite! { StaticEffectPlayPermissionChoiceUseLimitVariantVariant1, |this, path, f| { at(path, "maximum", |path| this.maximum.rewrite(path, f))?; Ok(()) } }
-rewrite! { StaticEffectPlayPermissionChoice, |this, path, f| { at(path, "permissions", |path| this.permissions.rewrite(path, f))?; at(path, "useLimit", |path| this.use_limit.rewrite(path, f))?; Ok(()) } }
 rewrite! { StaticEffectLookPermission, |this, path, f| { at(path, "permission", |path| this.permission.rewrite(path, f))?; Ok(()) } }
 rewrite! { StaticEffectCastRestriction, |this, path, f| { at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "condition", |path| this.condition.rewrite(path, f))?; Ok(()) } }
 rewrite! { StaticEffectTargetChoiceRequirement, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "mustChoose", |path| this.must_choose.rewrite(path, f))?; at(path, "minimum", |path| this.minimum.rewrite(path, f))?; Ok(()) } }
@@ -2214,8 +2391,8 @@ rewrite! { EffectRepeatProcessTimes, |this, path, f| match this { EffectRepeatPr
 rewrite! { EffectPayCostTimes, |this, path, f| match this { EffectPayCostTimes::UpTo(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { CardPlayInstructionFrom, |this, path, f| match this { CardPlayInstructionFrom::ZoneRef(member) => member.rewrite(path, f), CardPlayInstructionFrom::AnyOf(member) => member.rewrite(path, f), } }
 rewrite! { CardPlayInstructionAlternativeCost, |this, path, f| match this { CardPlayInstructionAlternativeCost::Pay(member) => member.rewrite(path, f), _ => Ok(()), } }
-rewrite! { CardPlayInstructionUseLimit, |this, path, f| match this { CardPlayInstructionUseLimit::Variant1(member) => member.rewrite(path, f), _ => Ok(()), } }
-rewrite! { PermissionRider, |this, path, f| match this { PermissionRider::Entry(member) => member.rewrite(path, f), PermissionRider::CastOffSorceryTiming(member) => member.rewrite(path, f), PermissionRider::CostChange(member) => member.rewrite(path, f), PermissionRider::GainAbilities(member) => member.rewrite(path, f), PermissionRider::UseTrigger(member) => member.rewrite(path, f), _ => Ok(()), } }
+rewrite! { CardPlayInstructionUseLimit, |this, path, f| match this { CardPlayInstructionUseLimit::Permission(member) => member.rewrite(path, f), _ => Ok(()), } }
+rewrite! { PlayRider, |this, path, f| match this { PlayRider::Entry(member) => member.rewrite(path, f), PlayRider::CostChange(member) => member.rewrite(path, f), PlayRider::GainAbilities(member) => member.rewrite(path, f), PlayRider::UseTrigger(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { EffectGrantPlayPermissionDuration, |this, path, f| match this { EffectGrantPlayPermissionDuration::AsLongAs(member) => member.rewrite(path, f), EffectGrantPlayPermissionDuration::UntilCast(member) => member.rewrite(path, f), EffectGrantPlayPermissionDuration::UntilNextLinkedExile(member) => member.rewrite(path, f), EffectGrantPlayPermissionDuration::DuringNextTurnOf(member) => member.rewrite(path, f), EffectGrantPlayPermissionDuration::DuringNextCombatOf(member) => member.rewrite(path, f), EffectGrantPlayPermissionDuration::UntilLeavesBattlefield(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { LandPlayAllowanceAdditional, |this, path, f| match this { LandPlayAllowanceAdditional::Amount(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { VoteChoices, |this, path, f| match this { VoteChoices::Objects(member) => member.rewrite(path, f), _ => Ok(()), } }
@@ -2254,12 +2431,10 @@ rewrite! { PlayerCombatRule, |this, path, f| match this { PlayerCombatRule::Atta
 rewrite! { Effect, |this, path, f| match this { Effect::SkipTime(member) => member.rewrite(path, f), Effect::AddTurns(member) => member.rewrite(path, f), Effect::AddSteps(member) => member.rewrite(path, f), Effect::AddPhases(member) => member.rewrite(path, f), Effect::Variant4(member) => member.rewrite(path, f), Effect::ForEach(member) => member.rewrite(path, f), Effect::RollDice(member) => member.rewrite(path, f), Effect::RollAgain(member) => member.rewrite(path, f), Effect::FlipCoin(member) => member.rewrite(path, f), Effect::ChooseRandom(member) => member.rewrite(path, f), Effect::Draw(member) => member.rewrite(path, f), Effect::GetCounters(member) => member.rewrite(path, f), Effect::LoseCounters(member) => member.rewrite(path, f), Effect::GetEmblem(member) => member.rewrite(path, f), Effect::DeclareTarget(member) => member.rewrite(path, f), Effect::ChooseObject(member) => member.rewrite(path, f), Effect::ChooseFriendOrFoe(member) => member.rewrite(path, f), Effect::Color(member) => member.rewrite(path, f), Effect::CardType(member) => member.rewrite(path, f), Effect::CreatureType(member) => member.rewrite(path, f), Effect::Variant20(member) => member.rewrite(path, f), Effect::Number(member) => member.rewrite(path, f), Effect::Parity(member) => member.rewrite(path, f), Effect::CardName(member) => member.rewrite(path, f), Effect::Type(member) => member.rewrite(path, f), Effect::Variant25(member) => member.rewrite(path, f), Effect::Flip(member) => member.rewrite(path, f), Effect::Variant27(member) => member.rewrite(path, f), Effect::ManifestDread(member) => member.rewrite(path, f), Effect::TurnFace(member) => member.rewrite(path, f), Effect::Detain(member) => member.rewrite(path, f), Effect::Variant31(member) => member.rewrite(path, f), Effect::Variant32(member) => member.rewrite(path, f), Effect::BecomeStatus(member) => member.rewrite(path, f), Effect::SetDayNight(member) => member.rewrite(path, f), Effect::Attach(member) => member.rewrite(path, f), Effect::Unattach(member) => member.rewrite(path, f), Effect::Variant37(member) => member.rewrite(path, f), Effect::CreateDelayedTrigger(member) => member.rewrite(path, f), Effect::CreateReflexiveTrigger(member) => member.rewrite(path, f), Effect::CreateReplacement(member) => member.rewrite(path, f), Effect::SelfReplacement(member) => member.rewrite(path, f), Effect::OptionalGroup(member) => member.rewrite(path, f), Effect::RepeatProcess(member) => member.rewrite(path, f), Effect::Choice(member) => member.rewrite(path, f), Effect::VillainousChoice(member) => member.rewrite(path, f), Effect::Simultaneous(member) => member.rewrite(path, f), Effect::PayCost(member) => member.rewrite(path, f), Effect::PlayCard(member) => member.rewrite(path, f), Effect::GrantPlayPermission(member) => member.rewrite(path, f), Effect::GrantLookPermission(member) => member.rewrite(path, f), Effect::AdditionalLandPlays(member) => member.rewrite(path, f), Effect::Variant52(member) => member.rewrite(path, f), Effect::Variant53(member) => member.rewrite(path, f), Effect::TimeTravel(member) => member.rewrite(path, f), Effect::AssembleContraption(member) => member.rewrite(path, f), Effect::ChaosEnsues(member) => member.rewrite(path, f), Effect::Behold(member) => member.rewrite(path, f), Effect::CollectEvidence(member) => member.rewrite(path, f), Effect::Venture(member) => member.rewrite(path, f), Effect::Incubate(member) => member.rewrite(path, f), Effect::Earthbend(member) => member.rewrite(path, f), Effect::Airbend(member) => member.rewrite(path, f), Effect::Goad(member) => member.rewrite(path, f), Effect::UnlockDoor(member) => member.rewrite(path, f), Effect::LockOrUnlockDoor(member) => member.rewrite(path, f), Effect::Endure(member) => member.rewrite(path, f), Effect::EmpowerJace(member) => member.rewrite(path, f), Effect::Clash(member) => member.rewrite(path, f), Effect::Vote(member) => member.rewrite(path, f), Effect::CreateRole(member) => member.rewrite(path, f), Effect::Recruit(member) => member.rewrite(path, f), Effect::Blight(member) => member.rewrite(path, f), Effect::Discover(member) => member.rewrite(path, f), Effect::Amass(member) => member.rewrite(path, f), Effect::Variant75(member) => member.rewrite(path, f), Effect::Explore(member) => member.rewrite(path, f), Effect::Connive(member) => member.rewrite(path, f), Effect::Damage(member) => member.rewrite(path, f), Effect::Destroy(member) => member.rewrite(path, f), Effect::Exile(member) => member.rewrite(path, f), Effect::ShufflePile(member) => member.rewrite(path, f), Effect::SeparatePiles(member) => member.rewrite(path, f), Effect::ChoosePile(member) => member.rewrite(path, f), Effect::ExileUntil(member) => member.rewrite(path, f), Effect::Counter(member) => member.rewrite(path, f), Effect::MoveZone(member) => member.rewrite(path, f), Effect::ReturnToHand(member) => member.rewrite(path, f), Effect::CreateToken(member) => member.rewrite(path, f), Effect::Pump(member) => member.rewrite(path, f), Effect::MultiplyPt(member) => member.rewrite(path, f), Effect::SwitchPt(member) => member.rewrite(path, f), Effect::SetPt(member) => member.rewrite(path, f), Effect::LoseAbilities(member) => member.rewrite(path, f), Effect::CantHaveAbilities(member) => member.rewrite(path, f), Effect::GainAbilities(member) => member.rewrite(path, f), Effect::GrantCastKeyword(member) => member.rewrite(path, f), Effect::PlayerGainAbilities(member) => member.rewrite(path, f), Effect::Variant98(member) => member.rewrite(path, f), Effect::LoseUnspentMana(member) => member.rewrite(path, f), Effect::SetLifeTotal(member) => member.rewrite(path, f), Effect::DoubleLifeTotal(member) => member.rewrite(path, f), Effect::DoubleManaPool(member) => member.rewrite(path, f), Effect::Variant103(member) => member.rewrite(path, f), Effect::Variant104(member) => member.rewrite(path, f), Effect::RemoveFromCombat(member) => member.rewrite(path, f), Effect::UntapStepSuppression(member) => member.rewrite(path, f), Effect::Sacrifice(member) => member.rewrite(path, f), Effect::Discard(member) => member.rewrite(path, f), Effect::Mill(member) => member.rewrite(path, f), Effect::Variant110(member) => member.rewrite(path, f), Effect::Fateseal(member) => member.rewrite(path, f), Effect::PutCounters(member) => member.rewrite(path, f), Effect::PutSticker(member) => member.rewrite(path, f), Effect::RemoveCounters(member) => member.rewrite(path, f), Effect::DoubleCounters(member) => member.rewrite(path, f), Effect::PutCountersOf(member) => member.rewrite(path, f), Effect::MoveCounters(member) => member.rewrite(path, f), Effect::DistributeCounters(member) => member.rewrite(path, f), Effect::AddMana(member) => member.rewrite(path, f), Effect::Search(member) => member.rewrite(path, f), Effect::Shuffle(member) => member.rewrite(path, f), Effect::ShuffleIntoLibrary(member) => member.rewrite(path, f), Effect::GainControl(member) => member.rewrite(path, f), Effect::ExchangeControl(member) => member.rewrite(path, f), Effect::ExchangeLifeTotals(member) => member.rewrite(path, f), Effect::ExchangeValues(member) => member.rewrite(path, f), Effect::ExchangeZones(member) => member.rewrite(path, f), Effect::Reveal(member) => member.rewrite(path, f), Effect::ScanLibrary(member) => member.rewrite(path, f), Effect::LookAt(member) => member.rewrite(path, f), Effect::LookTopMayRevealForMana(member) => member.rewrite(path, f), Effect::Fight(member) => member.rewrite(path, f), Effect::FightEachOther(member) => member.rewrite(path, f), Effect::Modal(member) => member.rewrite(path, f), Effect::CopyStackObject(member) => member.rewrite(path, f), Effect::CopyCard(member) => member.rewrite(path, f), Effect::ChooseNewTargets(member) => member.rewrite(path, f), Effect::ChangeTargets(member) => member.rewrite(path, f), Effect::ChangeText(member) => member.rewrite(path, f), Effect::Regenerate(member) => member.rewrite(path, f), Effect::PreventDamage(member) => member.rewrite(path, f), Effect::RedirectDamage(member) => member.rewrite(path, f), Effect::Prohibit(member) => member.rewrite(path, f), Effect::CastLimit(member) => member.rewrite(path, f), Effect::TargetingAsThough(member) => member.rewrite(path, f), Effect::LoyaltyActivationLimit(member) => member.rewrite(path, f), Effect::EndEffectAction(member) => member.rewrite(path, f), Effect::PlayerRule(member) => member.rewrite(path, f), Effect::ControlPlayer(member) => member.rewrite(path, f), Effect::LegendRuleExemption(member) => member.rewrite(path, f), Effect::CostModification(member) => member.rewrite(path, f), Effect::ModifySpellsCast(member) => member.rewrite(path, f), Effect::Become(member) => member.rewrite(path, f), Effect::ModifyCharacteristics(member) => member.rewrite(path, f), Effect::Cant(member) => member.rewrite(path, f), Effect::BecomeBlocked(member) => member.rewrite(path, f), Effect::CombatRule(member) => member.rewrite(path, f), Effect::PlayerCombatRule(member) => member.rewrite(path, f), Effect::ChooseOption(member) => member.rewrite(path, f), Effect::ChooseDirection(member) => member.rewrite(path, f), } }
 rewrite! { PaymentRestrictionMana, |this, path, f| match this { PaymentRestrictionMana::ProducedBy(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { StaticEffectEntryCopyModel, |this, path, f| match this { StaticEffectEntryCopyModel::Choose(member) => member.rewrite(path, f), StaticEffectEntryCopyModel::Reference(member) => member.rewrite(path, f), } }
-rewrite! { StaticEffectPlayPermissionChoiceUseLimitVariant, |this, path, f| match this { StaticEffectPlayPermissionChoiceUseLimitVariant::Variant1(member) => member.rewrite(path, f), _ => Ok(()), } }
-rewrite! { StaticEffectPlayPermissionChoiceUseLimit, |this, path, f| match this { StaticEffectPlayPermissionChoiceUseLimit::Variant(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { StaticEffectCastRestrictionWhat, |this, path, f| match this { StaticEffectCastRestrictionWhat::SelfObject(_) => f(path, SelfReference::StaticEffectCastRestrictionWhat(this)), _ => Ok(()), } }
 rewrite! { ValueChoice, |this, path, f| match this { ValueChoice::Color(member) => member.rewrite(path, f), ValueChoice::CardName(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { StaticModifier, |this, path, f| match this { StaticModifier::CombatRule(member) => member.rewrite(path, f), StaticModifier::Cant(member) => member.rewrite(path, f), StaticModifier::Goaded(member) => member.rewrite(path, f), StaticModifier::Pt(member) => member.rewrite(path, f), StaticModifier::BasePt(member) => member.rewrite(path, f), StaticModifier::Colors(member) => member.rewrite(path, f), StaticModifier::Types(member) => member.rewrite(path, f), StaticModifier::LoseAbilities(member) => member.rewrite(path, f), StaticModifier::CantHaveAbilities(member) => member.rewrite(path, f), StaticModifier::CantHaveCounters(member) => member.rewrite(path, f), StaticModifier::Abilities(member) => member.rewrite(path, f), } }
-rewrite! { StaticEffect, |this, path, f| match this { StaticEffect::LandwalkForBasicLandTypes(member) => member.rewrite(path, f), StaticEffect::KeywordActivationLimit(member) => member.rewrite(path, f), StaticEffect::Group(member) => member.rewrite(path, f), StaticEffect::EntryCopy(member) => member.rewrite(path, f), StaticEffect::SkipTime(member) => member.rewrite(path, f), StaticEffect::LevelBand(member) => member.rewrite(path, f), StaticEffect::StationBand(member) => member.rewrite(path, f), StaticEffect::Replacement(member) => member.rewrite(path, f), StaticEffect::CostModification(member) => member.rewrite(path, f), StaticEffect::SpellAdditionalCost(member) => member.rewrite(path, f), StaticEffect::AsEnters(member) => member.rewrite(path, f), StaticEffect::AsTurnedFaceUp(member) => member.rewrite(path, f), StaticEffect::AsTransforms(member) => member.rewrite(path, f), StaticEffect::EntryChoice(member) => member.rewrite(path, f), StaticEffect::PreventDamage(member) => member.rewrite(path, f), StaticEffect::RedirectDamage(member) => member.rewrite(path, f), StaticEffect::Prohibit(member) => member.rewrite(path, f), StaticEffect::CastLimit(member) => member.rewrite(path, f), StaticEffect::PlayerRule(member) => member.rewrite(path, f), StaticEffect::LegendRuleExemption(member) => member.rewrite(path, f), StaticEffect::AdditionalTriggers(member) => member.rewrite(path, f), StaticEffect::TriggerSuppression(member) => member.rewrite(path, f), StaticEffect::RetainDamageDuringCleanup(member) => member.rewrite(path, f), StaticEffect::PlayPermission(member) => member.rewrite(path, f), StaticEffect::PlayPermissionChoice(member) => member.rewrite(path, f), StaticEffect::LookPermission(member) => member.rewrite(path, f), StaticEffect::CastRestriction(member) => member.rewrite(path, f), StaticEffect::TargetChoiceRequirement(member) => member.rewrite(path, f), StaticEffect::AdditionalLandPlays(member) => member.rewrite(path, f), StaticEffect::ActivationAsThoughHaste(member) => member.rewrite(path, f), StaticEffect::LoyaltyActivationLimit(member) => member.rewrite(path, f), StaticEffect::ActivationTiming(member) => member.rewrite(path, f), StaticEffect::TargetingAsThough(member) => member.rewrite(path, f), StaticEffect::ManaSpending(member) => member.rewrite(path, f), StaticEffect::PlayRevealed(member) => member.rewrite(path, f), StaticEffect::RevealFirstDraw(member) => member.rewrite(path, f), StaticEffect::CommanderEligibility(member) => member.rewrite(path, f), StaticEffect::CommanderPregameChoice(member) => member.rewrite(path, f), StaticEffect::BeginOnBattlefield(member) => member.rewrite(path, f), StaticEffect::Reveal(member) => member.rewrite(path, f), StaticEffect::PregameDeckReveal(member) => member.rewrite(path, f), StaticEffect::OptionalUntap(member) => member.rewrite(path, f), StaticEffect::UntapDuringStep(member) => member.rewrite(path, f), StaticEffect::UntapStepLimit(member) => member.rewrite(path, f), StaticEffect::CastSpellAbilities(member) => member.rewrite(path, f), StaticEffect::CastTiming(member) => member.rewrite(path, f), StaticEffect::AlternativeCost(member) => member.rewrite(path, f), StaticEffect::DamageAsThough(member) => member.rewrite(path, f), StaticEffect::AlternativeActivationCost(member) => member.rewrite(path, f), StaticEffect::PaymentRestriction(member) => member.rewrite(path, f), StaticEffect::VariableConstraints(member) => member.rewrite(path, f), StaticEffect::PlayerAbilities(member) => member.rewrite(path, f), StaticEffect::Control(member) => member.rewrite(path, f), StaticEffect::Modify(member) => member.rewrite(path, f), StaticEffect::LinkedCreatureCharacteristics(member) => member.rewrite(path, f), StaticEffect::CdaPt(member) => member.rewrite(path, f), StaticEffect::Conditional(member) => member.rewrite(path, f), StaticEffect::CdaColors(member) => member.rewrite(path, f), StaticEffect::CdaTypes(member) => member.rewrite(path, f), StaticEffect::EntersTapped(member) => member.rewrite(path, f), StaticEffect::EntersUntapped(member) => member.rewrite(path, f), StaticEffect::EntersPrepared(member) => member.rewrite(path, f), StaticEffect::EntersUnderControl(member) => member.rewrite(path, f), StaticEffect::EntersWithAbilities(member) => member.rewrite(path, f), StaticEffect::UntapStepSuppression(member) => member.rewrite(path, f), StaticEffect::EntersWithCounters(member) => member.rewrite(path, f), StaticEffect::EntersWithCounterChoice(member) => member.rewrite(path, f), StaticEffect::AttachmentLimit(member) => member.rewrite(path, f), StaticEffect::Cant(member) => member.rewrite(path, f), StaticEffect::CombatRule(member) => member.rewrite(path, f), StaticEffect::PlayerCombatRule(member) => member.rewrite(path, f), StaticEffect::CrewContribution(member) => member.rewrite(path, f), _ => Ok(()), } }
+rewrite! { StaticEffect, |this, path, f| match this { StaticEffect::LandwalkForBasicLandTypes(member) => member.rewrite(path, f), StaticEffect::KeywordActivationLimit(member) => member.rewrite(path, f), StaticEffect::Group(member) => member.rewrite(path, f), StaticEffect::EntryCopy(member) => member.rewrite(path, f), StaticEffect::SkipTime(member) => member.rewrite(path, f), StaticEffect::LevelBand(member) => member.rewrite(path, f), StaticEffect::StationBand(member) => member.rewrite(path, f), StaticEffect::Replacement(member) => member.rewrite(path, f), StaticEffect::CostModification(member) => member.rewrite(path, f), StaticEffect::SpellAdditionalCost(member) => member.rewrite(path, f), StaticEffect::AsEnters(member) => member.rewrite(path, f), StaticEffect::AsTurnedFaceUp(member) => member.rewrite(path, f), StaticEffect::AsTransforms(member) => member.rewrite(path, f), StaticEffect::EntryChoice(member) => member.rewrite(path, f), StaticEffect::PreventDamage(member) => member.rewrite(path, f), StaticEffect::RedirectDamage(member) => member.rewrite(path, f), StaticEffect::Prohibit(member) => member.rewrite(path, f), StaticEffect::CastLimit(member) => member.rewrite(path, f), StaticEffect::PlayerRule(member) => member.rewrite(path, f), StaticEffect::LegendRuleExemption(member) => member.rewrite(path, f), StaticEffect::AdditionalTriggers(member) => member.rewrite(path, f), StaticEffect::TriggerSuppression(member) => member.rewrite(path, f), StaticEffect::RetainDamageDuringCleanup(member) => member.rewrite(path, f), StaticEffect::PlayPermission(member) => member.rewrite(path, f), StaticEffect::LookPermission(member) => member.rewrite(path, f), StaticEffect::CastRestriction(member) => member.rewrite(path, f), StaticEffect::TargetChoiceRequirement(member) => member.rewrite(path, f), StaticEffect::AdditionalLandPlays(member) => member.rewrite(path, f), StaticEffect::ActivationAsThoughHaste(member) => member.rewrite(path, f), StaticEffect::LoyaltyActivationLimit(member) => member.rewrite(path, f), StaticEffect::ActivationTiming(member) => member.rewrite(path, f), StaticEffect::TargetingAsThough(member) => member.rewrite(path, f), StaticEffect::ManaSpending(member) => member.rewrite(path, f), StaticEffect::PlayRevealed(member) => member.rewrite(path, f), StaticEffect::RevealFirstDraw(member) => member.rewrite(path, f), StaticEffect::CommanderEligibility(member) => member.rewrite(path, f), StaticEffect::CommanderPregameChoice(member) => member.rewrite(path, f), StaticEffect::BeginOnBattlefield(member) => member.rewrite(path, f), StaticEffect::Reveal(member) => member.rewrite(path, f), StaticEffect::PregameDeckReveal(member) => member.rewrite(path, f), StaticEffect::OptionalUntap(member) => member.rewrite(path, f), StaticEffect::UntapDuringStep(member) => member.rewrite(path, f), StaticEffect::UntapStepLimit(member) => member.rewrite(path, f), StaticEffect::CastSpellAbilities(member) => member.rewrite(path, f), StaticEffect::CastTiming(member) => member.rewrite(path, f), StaticEffect::AlternativeCost(member) => member.rewrite(path, f), StaticEffect::DamageAsThough(member) => member.rewrite(path, f), StaticEffect::AlternativeActivationCost(member) => member.rewrite(path, f), StaticEffect::PaymentRestriction(member) => member.rewrite(path, f), StaticEffect::VariableConstraints(member) => member.rewrite(path, f), StaticEffect::PlayerAbilities(member) => member.rewrite(path, f), StaticEffect::Control(member) => member.rewrite(path, f), StaticEffect::Modify(member) => member.rewrite(path, f), StaticEffect::LinkedCreatureCharacteristics(member) => member.rewrite(path, f), StaticEffect::CdaPt(member) => member.rewrite(path, f), StaticEffect::Conditional(member) => member.rewrite(path, f), StaticEffect::CdaColors(member) => member.rewrite(path, f), StaticEffect::CdaTypes(member) => member.rewrite(path, f), StaticEffect::EntersTapped(member) => member.rewrite(path, f), StaticEffect::EntersUntapped(member) => member.rewrite(path, f), StaticEffect::EntersPrepared(member) => member.rewrite(path, f), StaticEffect::EntersUnderControl(member) => member.rewrite(path, f), StaticEffect::EntersWithAbilities(member) => member.rewrite(path, f), StaticEffect::UntapStepSuppression(member) => member.rewrite(path, f), StaticEffect::EntersWithCounters(member) => member.rewrite(path, f), StaticEffect::EntersWithCounterChoice(member) => member.rewrite(path, f), StaticEffect::AttachmentLimit(member) => member.rewrite(path, f), StaticEffect::Cant(member) => member.rewrite(path, f), StaticEffect::CombatRule(member) => member.rewrite(path, f), StaticEffect::PlayerCombatRule(member) => member.rewrite(path, f), StaticEffect::CrewContribution(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { AbilityStickerSticker, |this, path, f| match this { AbilityStickerSticker::Ability(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { AbilityCaseSolvedAbility, |this, path, f| match this { AbilityCaseSolvedAbility::Activated(member) => member.rewrite(path, f), AbilityCaseSolvedAbility::Loyalty(member) => member.rewrite(path, f), AbilityCaseSolvedAbility::Triggered(member) => member.rewrite(path, f), AbilityCaseSolvedAbility::Static(member) => member.rewrite(path, f), AbilityCaseSolvedAbility::Keywords(member) => member.rewrite(path, f), } }
 rewrite! { AbilityAnchorWordsOptionsItemAbility, |this, path, f| match this { AbilityAnchorWordsOptionsItemAbility::Activated(member) => member.rewrite(path, f), AbilityAnchorWordsOptionsItemAbility::Triggered(member) => member.rewrite(path, f), AbilityAnchorWordsOptionsItemAbility::Static(member) => member.rewrite(path, f), } }
@@ -2335,9 +2510,8 @@ rewrite_lists! { EffectOptionalGroup, |this, path, f| { let list = &mut this.ste
 rewrite_lists! { EffectChoice, |this, path, f| { at(path, "options", |path| this.options.rewrite_lists(path, f)); } }
 rewrite_lists! { EffectVillainousChoice, |this, path, f| { at(path, "options", |path| { at(path, 0, |path| this.options.0.rewrite_lists(path, f)); at(path, 1, |path| this.options.1.rewrite_lists(path, f)); }); } }
 rewrite_lists! { EffectSimultaneous, |this, path, f| { let list = &mut this.steps; at(path, "steps", |path| { list.rewrite_lists(path, f); f(path, StepList::Steps(list)) }); } }
-rewrite_lists! { PermissionRiderCastOffSorceryTiming, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
-rewrite_lists! { PermissionRiderGainAbilities, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
-rewrite_lists! { PermissionRiderUseTrigger, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { PlayRiderGainAbilities, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
+rewrite_lists! { PlayRiderUseTrigger, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
 rewrite_lists! { CardPlayInstruction, |this, path, f| { at(path, "riders", |path| this.riders.rewrite_lists(path, f)); } }
 rewrite_lists! { EffectPlayCard, |this, path, f| { at(path, "instruction", |path| this.instruction.rewrite_lists(path, f)); } }
 rewrite_lists! { EffectGrantPlayPermission, |this, path, f| { at(path, "permission", |path| this.permission.rewrite_lists(path, f)); } }
@@ -2376,7 +2550,6 @@ rewrite_lists! { StaticEffectAsTurnedFaceUp, |this, path, f| { let list = &mut t
 rewrite_lists! { StaticEffectAsTransforms, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
 rewrite_lists! { StaticEffectPreventDamage, |this, path, f| { at(path, "prevention", |path| this.prevention.rewrite_lists(path, f)); } }
 rewrite_lists! { StaticEffectPlayPermission, |this, path, f| { at(path, "permission", |path| this.permission.rewrite_lists(path, f)); } }
-rewrite_lists! { StaticEffectPlayPermissionChoice, |this, path, f| { at(path, "permissions", |path| this.permissions.rewrite_lists(path, f)); } }
 rewrite_lists! { StaticEffectCommanderPregameChoice, |this, path, f| { at(path, "linked", |path| this.linked.rewrite_lists(path, f)); } }
 rewrite_lists! { StaticEffectReveal, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
 rewrite_lists! { StaticEffectPregameDeckReveal, |this, path, f| { at(path, "effects", |path| this.effects.rewrite_lists(path, f)); } }
@@ -2420,14 +2593,14 @@ rewrite_lists! { TokenSpec, |this, path, f| match this { TokenSpec::SpecifiedTok
 rewrite_lists! { ReplacementInstructionReplace, |this, path, f| match this { ReplacementInstructionReplace::AugmentTokens(member) => member.rewrite_lists(path, f), ReplacementInstructionReplace::ReplaceTokenSpec(member) => member.rewrite_lists(path, f), ReplacementInstructionReplace::ReplaceTokenSpecs(member) => member.rewrite_lists(path, f), ReplacementInstructionReplace::Skip(member) => member.rewrite_lists(path, f), ReplacementInstructionReplace::Effects(member) => member.rewrite_lists(path, f), _ => {} } }
 rewrite_lists! { EffectSelfReplacementOriginal, |this, path, f| match this { EffectSelfReplacementOriginal::Effect(member) => member.rewrite_lists(path, f), EffectSelfReplacementOriginal::InstructionSequence(member) => member.rewrite_lists(path, f), } }
 rewrite_lists! { EffectSelfReplacementInstead, |this, path, f| match this { EffectSelfReplacementInstead::Array(member) => member.rewrite_lists(path, f), EffectSelfReplacementInstead::InstructionSequence(member) => member.rewrite_lists(path, f), } }
-rewrite_lists! { PermissionRider, |this, path, f| match this { PermissionRider::CastOffSorceryTiming(member) => member.rewrite_lists(path, f), PermissionRider::GainAbilities(member) => member.rewrite_lists(path, f), PermissionRider::UseTrigger(member) => member.rewrite_lists(path, f), _ => {} } }
+rewrite_lists! { PlayRider, |this, path, f| match this { PlayRider::GainAbilities(member) => member.rewrite_lists(path, f), PlayRider::UseTrigger(member) => member.rewrite_lists(path, f), _ => {} } }
 rewrite_lists! { AbilityRemoval, |this, path, f| if let AbilityRemoval::Listed(member) = this { member.rewrite_lists(path, f) } }
 rewrite_lists! { ManaSpendingRider, |this, path, f| match this { ManaSpendingRider::Effect(member) => member.rewrite_lists(path, f), ManaSpendingRider::DelayedTrigger(member) => member.rewrite_lists(path, f), _ => {} } }
 rewrite_lists! { EffectModifySpellsCastModifiersItem, |this, path, f| if let EffectModifySpellsCastModifiersItem::Abilities(member) = this { member.rewrite_lists(path, f) } }
 rewrite_lists! { ResolvingCharacteristicModifier, |this, path, f| match this { ResolvingCharacteristicModifier::Abilities(member) => member.rewrite_lists(path, f), ResolvingCharacteristicModifier::LoseAbilities(member) => member.rewrite_lists(path, f), _ => {} } }
 rewrite_lists! { Effect, |this, path, f| match this { Effect::ForEach(member) => member.rewrite_lists(path, f), Effect::RollDice(member) => member.rewrite_lists(path, f), Effect::FlipCoin(member) => member.rewrite_lists(path, f), Effect::GetEmblem(member) => member.rewrite_lists(path, f), Effect::CreateDelayedTrigger(member) => member.rewrite_lists(path, f), Effect::CreateReflexiveTrigger(member) => member.rewrite_lists(path, f), Effect::CreateReplacement(member) => member.rewrite_lists(path, f), Effect::SelfReplacement(member) => member.rewrite_lists(path, f), Effect::OptionalGroup(member) => member.rewrite_lists(path, f), Effect::Choice(member) => member.rewrite_lists(path, f), Effect::VillainousChoice(member) => member.rewrite_lists(path, f), Effect::Simultaneous(member) => member.rewrite_lists(path, f), Effect::PlayCard(member) => member.rewrite_lists(path, f), Effect::GrantPlayPermission(member) => member.rewrite_lists(path, f), Effect::CreateToken(member) => member.rewrite_lists(path, f), Effect::LoseAbilities(member) => member.rewrite_lists(path, f), Effect::GainAbilities(member) => member.rewrite_lists(path, f), Effect::PlayerGainAbilities(member) => member.rewrite_lists(path, f), Effect::AddMana(member) => member.rewrite_lists(path, f), Effect::Modal(member) => member.rewrite_lists(path, f), Effect::CopyStackObject(member) => member.rewrite_lists(path, f), Effect::PreventDamage(member) => member.rewrite_lists(path, f), Effect::ModifySpellsCast(member) => member.rewrite_lists(path, f), Effect::Become(member) => member.rewrite_lists(path, f), Effect::ModifyCharacteristics(member) => member.rewrite_lists(path, f), _ => {} } }
 rewrite_lists! { StaticModifier, |this, path, f| match this { StaticModifier::LoseAbilities(member) => member.rewrite_lists(path, f), StaticModifier::Abilities(member) => member.rewrite_lists(path, f), _ => {} } }
-rewrite_lists! { StaticEffect, |this, path, f| match this { StaticEffect::Group(member) => member.rewrite_lists(path, f), StaticEffect::EntryCopy(member) => member.rewrite_lists(path, f), StaticEffect::LevelBand(member) => member.rewrite_lists(path, f), StaticEffect::StationBand(member) => member.rewrite_lists(path, f), StaticEffect::Replacement(member) => member.rewrite_lists(path, f), StaticEffect::AsEnters(member) => member.rewrite_lists(path, f), StaticEffect::AsTurnedFaceUp(member) => member.rewrite_lists(path, f), StaticEffect::AsTransforms(member) => member.rewrite_lists(path, f), StaticEffect::PreventDamage(member) => member.rewrite_lists(path, f), StaticEffect::PlayPermission(member) => member.rewrite_lists(path, f), StaticEffect::PlayPermissionChoice(member) => member.rewrite_lists(path, f), StaticEffect::CommanderPregameChoice(member) => member.rewrite_lists(path, f), StaticEffect::Reveal(member) => member.rewrite_lists(path, f), StaticEffect::PregameDeckReveal(member) => member.rewrite_lists(path, f), StaticEffect::CastSpellAbilities(member) => member.rewrite_lists(path, f), StaticEffect::PlayerAbilities(member) => member.rewrite_lists(path, f), StaticEffect::Modify(member) => member.rewrite_lists(path, f), StaticEffect::Conditional(member) => member.rewrite_lists(path, f), StaticEffect::EntersWithAbilities(member) => member.rewrite_lists(path, f), _ => {} } }
+rewrite_lists! { StaticEffect, |this, path, f| match this { StaticEffect::Group(member) => member.rewrite_lists(path, f), StaticEffect::EntryCopy(member) => member.rewrite_lists(path, f), StaticEffect::LevelBand(member) => member.rewrite_lists(path, f), StaticEffect::StationBand(member) => member.rewrite_lists(path, f), StaticEffect::Replacement(member) => member.rewrite_lists(path, f), StaticEffect::AsEnters(member) => member.rewrite_lists(path, f), StaticEffect::AsTurnedFaceUp(member) => member.rewrite_lists(path, f), StaticEffect::AsTransforms(member) => member.rewrite_lists(path, f), StaticEffect::PreventDamage(member) => member.rewrite_lists(path, f), StaticEffect::PlayPermission(member) => member.rewrite_lists(path, f), StaticEffect::CommanderPregameChoice(member) => member.rewrite_lists(path, f), StaticEffect::Reveal(member) => member.rewrite_lists(path, f), StaticEffect::PregameDeckReveal(member) => member.rewrite_lists(path, f), StaticEffect::CastSpellAbilities(member) => member.rewrite_lists(path, f), StaticEffect::PlayerAbilities(member) => member.rewrite_lists(path, f), StaticEffect::Modify(member) => member.rewrite_lists(path, f), StaticEffect::Conditional(member) => member.rewrite_lists(path, f), StaticEffect::EntersWithAbilities(member) => member.rewrite_lists(path, f), _ => {} } }
 rewrite_lists! { AbilityStickerSticker, |this, path, f| if let AbilityStickerSticker::Ability(member) = this { member.rewrite_lists(path, f) } }
 rewrite_lists! { AbilityCaseSolvedAbility, |this, path, f| match this { AbilityCaseSolvedAbility::Activated(member) => member.rewrite_lists(path, f), AbilityCaseSolvedAbility::Loyalty(member) => member.rewrite_lists(path, f), AbilityCaseSolvedAbility::Triggered(member) => member.rewrite_lists(path, f), AbilityCaseSolvedAbility::Static(member) => member.rewrite_lists(path, f), _ => {} } }
 rewrite_lists! { AbilityAnchorWordsOptionsItemAbility, |this, path, f| match this { AbilityAnchorWordsOptionsItemAbility::Activated(member) => member.rewrite_lists(path, f), AbilityAnchorWordsOptionsItemAbility::Triggered(member) => member.rewrite_lists(path, f), AbilityAnchorWordsOptionsItemAbility::Static(member) => member.rewrite_lists(path, f), } }
@@ -8557,23 +8730,6 @@ impl Visit for CardPlayInstructionAlternativeCostPay {
     }
 }
 
-impl Visit for CardPlayInstructionAlternativeCostKeywordCost {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if !walk.operands { return; }
-        if let Some(value) = self.keyword.spelling() { at(path, "keyword", |path| walk.scalar(path, value)); }
-    }
-}
-
-impl Visit for CardPlayInstructionOptionalAlternativeCost {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        walk.clause(path, "condition", PrintedClause::Condition);
-        if let Some(value) = self.cost.spelling() { at(path, "cost", |path| walk.scalar(path, value)); }
-        at(path, "condition", |path| self.condition.visit(path, walk));
-        if let Some(value) = self.check.spelling() { at(path, "check", |path| walk.scalar(path, value)); }
-    }
-}
-
 impl Visit for CardPlayInstructionUseLimitTurn {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if !walk.operands { return; }
@@ -8582,24 +8738,15 @@ impl Visit for CardPlayInstructionUseLimitTurn {
     }
 }
 
-impl Visit for CardPlayInstructionUseLimitVariant1 {
+impl Visit for CardPlayInstructionUseLimitPermission {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         at(path, "maximum", |path| self.maximum.visit(path, walk));
-        if let Some(value) = self.period.spelling() { at(path, "period", |path| walk.scalar(path, value)); }
+        if let Some(value) = self.per_type.spelling() { at(path, "perType", |path| walk.scalar(path, value)); }
     }
 }
 
-impl Visit for CardPlayInstructionUseLimitPer {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if !walk.operands { return; }
-        if walk.printed.is_some() { at(path, "maximum", |path| self.maximum.visit(path, walk)); }
-        if let Some(value) = self.period.spelling() { at(path, "period", |path| walk.scalar(path, value)); }
-        if let Some(value) = self.per.spelling() { at(path, "per", |path| walk.scalar(path, value)); }
-    }
-}
-
-impl Visit for PermissionRiderEntry {
+impl Visit for PlayRiderEntry {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         at(path, "appliesTo", |path| self.applies_to.visit(path, walk));
@@ -8607,13 +8754,7 @@ impl Visit for PermissionRiderEntry {
     }
 }
 
-impl Visit for PermissionRiderCastOffSorceryTiming {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        at(path, "effects", |path| self.effects.visit(path, walk));
-    }
-}
-
-impl Visit for PermissionRiderCostChange {
+impl Visit for PlayRiderCostChange {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         at(path, "change", |path| self.change.visit(path, walk));
@@ -8621,7 +8762,7 @@ impl Visit for PermissionRiderCostChange {
     }
 }
 
-impl Visit for PermissionRiderGainAbilities {
+impl Visit for PlayRiderGainAbilities {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         at(path, "appliesTo", |path| self.applies_to.visit(path, walk));
         at(path, "abilities", |path| self.abilities.visit(path, walk));
@@ -8629,7 +8770,7 @@ impl Visit for PermissionRiderGainAbilities {
     }
 }
 
-impl Visit for PermissionRiderUseTrigger {
+impl Visit for PlayRiderUseTrigger {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if let Some(value) = self.event.spelling() { at(path, "event", |path| walk.scalar(path, value)); }
         at(path, "appliesTo", |path| self.applies_to.visit(path, walk));
@@ -8647,7 +8788,6 @@ impl Visit for CardPlayInstruction {
         at(path, "from", |path| self.from.visit(path, walk));
         at(path, "fromAmong", |path| self.from_among.visit(path, walk));
         at(path, "alternativeCost", |path| self.alternative_cost.visit(path, walk));
-        at(path, "optionalAlternativeCost", |path| self.optional_alternative_cost.visit(path, walk));
         at(path, "additionalCosts", |path| self.additional_costs.visit(path, walk));
         at(path, "spellAbilities", |path| self.spell_abilities.visit(path, walk));
         if let Some(value) = self.timing.spelling() { at(path, "timing", |path| walk.scalar(path, value)); }
@@ -12281,46 +12421,6 @@ impl Visit for StaticEffectPlayPermission {
     }
 }
 
-impl Visit for StaticEffectPlayPermissionChoiceUseLimitVariantTurn {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if !walk.operands { return; }
-        if walk.printed.is_some() { at(path, "maximum", |path| self.maximum.visit(path, walk)); }
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-    }
-}
-
-impl Visit for StaticEffectPlayPermissionChoiceUseLimitVariantVariant1 {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        at(path, "maximum", |path| self.maximum.visit(path, walk));
-        if let Some(value) = self.period.spelling() { at(path, "period", |path| walk.scalar(path, value)); }
-    }
-}
-
-impl Visit for StaticEffectPlayPermissionChoiceUseLimitVariantPer {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if !walk.operands { return; }
-        if walk.printed.is_some() { at(path, "maximum", |path| self.maximum.visit(path, walk)); }
-        if let Some(value) = self.period.spelling() { at(path, "period", |path| walk.scalar(path, value)); }
-        if let Some(value) = self.per.spelling() { at(path, "per", |path| walk.scalar(path, value)); }
-    }
-}
-
-impl Visit for StaticEffectPlayPermissionChoiceUseLimitActivePlayer {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if !walk.operands { return; }
-        if walk.printed.is_some() { at(path, "maximum", |path| self.maximum.visit(path, walk)); }
-        if let Some(value) = self.period.spelling() { at(path, "period", |path| walk.scalar(path, value)); }
-    }
-}
-
-impl Visit for StaticEffectPlayPermissionChoice {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        at(path, "permissions", |path| self.permissions.visit(path, walk));
-        at(path, "useLimit", |path| self.use_limit.visit(path, walk));
-    }
-}
-
 impl Visit for StaticEffectLookPermission {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
@@ -15156,12 +15256,9 @@ impl Visit for CardPlayInstructionAlternativeCost {
         match self {
             Self::WithoutManaCost(_) => { at(path, "cost", |path| walk.scalar(path, "without-mana-cost")); }
             Self::Pay(_) => { at(path, "cost", |path| walk.scalar(path, "pay")); }
-            Self::KeywordCost(_) => { at(path, "cost", |path| walk.scalar(path, "keyword-cost")); }
         }
-        match self {
-            Self::Pay(member) => member.visit(path, walk),
-            Self::KeywordCost(member) => member.visit(path, walk),
-            _ => {}
+        if let Self::Pay(member) = self {
+            member.visit(path, walk);
         }
     }
 }
@@ -15169,20 +15266,21 @@ impl Visit for CardPlayInstructionAlternativeCost {
 impl Visit for CardPlayInstructionUseLimit {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
-        if let Self::Turn(_) = self { at(path, "period", |path| walk.scalar(path, "turn")); }
+        match self {
+            Self::Turn(_) => { at(path, "period", |path| walk.scalar(path, "turn")); }
+            Self::Permission(_) => { at(path, "period", |path| walk.scalar(path, "permission")); }
+        }
         match self {
             Self::Turn(member) => member.visit(path, walk),
-            Self::Variant1(member) => member.visit(path, walk),
-            Self::Per(member) => member.visit(path, walk),
+            Self::Permission(member) => member.visit(path, walk),
         }
     }
 }
 
-impl Visit for PermissionRider {
+impl Visit for PlayRider {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         match self {
             Self::Entry(_) => { at(path, "rider", |path| walk.scalar(path, "entry")); }
-            Self::CastOffSorceryTiming(_) => { at(path, "rider", |path| walk.scalar(path, "cast-off-sorcery-timing")); }
             Self::CantBeCountered(_) => { at(path, "rider", |path| walk.scalar(path, "cant-be-countered")); }
             Self::CostChange(_) => { at(path, "rider", |path| walk.scalar(path, "cost-change")); }
             Self::GainAbilities(_) => { at(path, "rider", |path| walk.scalar(path, "gain-abilities")); }
@@ -15190,7 +15288,6 @@ impl Visit for PermissionRider {
         }
         match self {
             Self::Entry(member) => member.visit(path, walk),
-            Self::CastOffSorceryTiming(member) => member.visit(path, walk),
             Self::CostChange(member) => member.visit(path, walk),
             Self::GainAbilities(member) => member.visit(path, walk),
             Self::UseTrigger(member) => member.visit(path, walk),
@@ -16167,29 +16264,6 @@ impl Visit for StaticEffectEntryCopyModel {
     }
 }
 
-impl Visit for StaticEffectPlayPermissionChoiceUseLimitVariant {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Self::Turn(_) = self { at(path, "period", |path| walk.scalar(path, "turn")); }
-        match self {
-            Self::Turn(member) => member.visit(path, walk),
-            Self::Variant1(member) => member.visit(path, walk),
-            Self::Per(member) => member.visit(path, walk),
-        }
-    }
-}
-
-impl Visit for StaticEffectPlayPermissionChoiceUseLimit {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Self::ActivePlayer(_) = self { at(path, "during", |path| walk.scalar(path, "active-player")); }
-        match self {
-            Self::Variant(member) => member.visit(path, walk),
-            Self::ActivePlayer(member) => member.visit(path, walk),
-        }
-    }
-}
-
 impl Visit for StaticEffectCastRestrictionWhat {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
@@ -16321,7 +16395,6 @@ impl Visit for StaticEffect {
             Self::TriggerSuppression(_) => { at(path, "static", |path| walk.scalar(path, "trigger-suppression")); }
             Self::RetainDamageDuringCleanup(_) => { at(path, "static", |path| walk.scalar(path, "retain-damage-during-cleanup")); }
             Self::PlayPermission(_) => { at(path, "static", |path| walk.scalar(path, "play-permission")); }
-            Self::PlayPermissionChoice(_) => { at(path, "static", |path| walk.scalar(path, "play-permission-choice")); }
             Self::LookPermission(_) => { at(path, "static", |path| walk.scalar(path, "look-permission")); }
             Self::CastRestriction(_) => { at(path, "static", |path| walk.scalar(path, "cast-restriction")); }
             Self::TargetChoiceRequirement(_) => { at(path, "static", |path| walk.scalar(path, "target-choice-requirement")); }
@@ -16397,7 +16470,6 @@ impl Visit for StaticEffect {
             Self::TriggerSuppression(member) => member.visit(path, walk),
             Self::RetainDamageDuringCleanup(member) => member.visit(path, walk),
             Self::PlayPermission(member) => member.visit(path, walk),
-            Self::PlayPermissionChoice(member) => member.visit(path, walk),
             Self::LookPermission(member) => member.visit(path, walk),
             Self::CastRestriction(member) => member.visit(path, walk),
             Self::TargetChoiceRequirement(member) => member.visit(path, walk),

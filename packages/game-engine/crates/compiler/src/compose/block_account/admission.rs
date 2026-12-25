@@ -242,6 +242,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::GrantCastKeyword(_)
                 | E::ModifySpellsCast(_)
                 | E::CostModification(_)
+                | E::GrantLookPermission(_)
                 | E::GrantPlayPermission(_)
                 | E::GetCounters(_)
                 | E::LookAt(_)
@@ -403,6 +404,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::CombatRule(_)
             | S::Conditional(_)
             | S::CommanderEligibility(_)
+            | S::CastTiming(_)
             | S::Control(_)
             | S::CostModification(_)
             | S::EntersPrepared(_)
@@ -420,7 +422,6 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::PaymentRestriction(_)
             | S::PlayRevealed(_)
             | S::PlayPermission(_)
-            | S::PlayPermissionChoice(_)
             | S::PlayerAbilities(_)
             | S::SkipTime(_)
             | S::PlayerCombatRule(_)
@@ -607,6 +608,7 @@ fn admitted_duration(duration: &ast::Duration) -> bool {
             | D::EndOfYourNextTurn(_)
             | D::YourNextUpkeep(_)
             | D::DuringNextTurnOf(_)
+            | D::UntilNextLinkedExile(_)
     )
 }
 

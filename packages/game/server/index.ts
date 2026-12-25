@@ -6,7 +6,7 @@ import { openPrecon } from "./game-view.ts";
 import { handleGameRequest } from "./routes.ts";
 import { createServerRelay, type ServerRelayOptions } from "./server-relay.ts";
 import { parseRelease, type ServerRelease } from "./relay-protocol.ts";
-import { parsePlayableAsset, playableList, type PlayableAsset } from "./playable.ts";
+import { lobbyDeck, parsePlayableAsset, playableList, type PlayableAsset, type PlayableList } from "./playable.ts";
 export { nativeLifecycleFromEnvironment } from "./native-lifecycle.ts";
 export { nativeAdmissionFromEnvironment } from "./native-admission.ts";
 export interface GameApplicationOptions extends Omit<GameCoordinatorOptions, "servers"> {
@@ -27,18 +27,21 @@ export function gameApplication(options: GameApplicationOptions = {}): Applicati
   return ports => {
     const { self_hosted, playable: source, ...coordinator } = options;
     const playable = playableList(source ? source.asset : parsePlayableAsset(trackedRelease()), source?.fetchBytes);
+    // Read inside transactions, so kept from the last time it was asked for.
+    let known: PlayableList | null = null;
+    const current = () => { if (!known) void playable().then(list => { known = list; }); return known; };
     let games: ReturnType<typeof createGameCoordinator> | undefined;
     // A server that comes back resumes the games its absence paused.
     const relay = self_hosted && createServerRelay(ports, { release: currentServerRelease(), ...self_hosted,
       updateBlocked: (server, user) => games!.updateBlocked(server, user), online: () => void games?.tick().catch(() => {}) });
-    games = createGameCoordinator(ports, { ...coordinator, ...(relay ? { servers: relay.adapters } : {}) });
+    games = createGameCoordinator(ports, { ...coordinator, lobbyDeck: (user, choice) => lobbyDeck(ports, current(), user, choice), ...(relay ? { servers: relay.adapters } : {}) });
     return {
       matches: url => url.pathname === "/api/games" || url.pathname.startsWith("/api/games/"),
       handle: request => handleGameRequest(games!, { list: playable, ports }, request),
       // Removing a server drops its connection and ends its games, no result.
       ...(relay ? { upgrade: request => relay.upgrade(request), revoked: server => { relay.revoke(server); void games!.serverRemoved(server).catch(() => {}); } } : {}),
-      tables: { serverStatus: server => relay?.adapters.status(server).status ?? "offline", precon: id => openPrecon(ports, id), game: (actor, id) => games!.savedView(actor, id) },
-      start: () => games!.start(),
+      tables: { serverStatus: server => relay?.adapters.status(server).status ?? "offline", precon: id => openPrecon(ports, id), deck: (user, _server, choice) => lobbyDeck(ports, current(), user, choice), game: (actor, id) => games!.savedView(actor, id) },
+      start: () => { current(); games!.start(); },
       // Stop games first so their servers hear it, then drop connections.
       close: async () => { await games!.close(); relay?.close(); },
     };

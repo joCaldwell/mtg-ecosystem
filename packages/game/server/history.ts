@@ -1,7 +1,7 @@
 import { ServiceError, type Actor, type ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
 import { playerCount } from "../shared/contracts.ts";
 import { matchSummary } from "./match-score.ts";
-import { seatFacts, gameViews, type Online } from "./game-view.ts";
+import { seatFacts, gameViews, type Table } from "./game-view.ts";
 import type { GameHistoryItem, GameRecap, StoredGame, GameRound, RoundSeat, SharedRecap } from "../shared/contracts.ts";
 import { REPLAY_SCHEMA_VERSION } from "../web/src/presentation/replay-format.ts";
 import { isNonLossyReplayUpdate, readVerifiedReplay, validateUploadedReplay, type ExistingReplayMeta } from "./replay.ts";
@@ -34,7 +34,7 @@ function checked(value: unknown, players: number): GameRound {
 
 type Read = (actor: Actor, id: string) => StoredGame;
 /** `read` is for a game's owner, `solo` refuses every shared game, `seated` is for whoever sits in it. */
-export function gameHistory(ports: ApplicationPorts, { read, solo, seated }: { read: Read; solo: Read; seated: Read }, options: { online: Online; rematch?: (actor: Actor, game: StoredGame) => boolean; reconcile?: (game: StoredGame) => Promise<StoredGame>; now?: () => number }) {
+export function gameHistory(ports: ApplicationPorts, { read, solo, seated }: { read: Read; solo: Read; seated: Read }, options: { table: Table; rematch?: (actor: Actor, game: StoredGame) => boolean; reconcile?: (game: StoredGame) => Promise<StoredGame>; now?: () => number }) {
   const db = ports.database;
   const now = options.now ?? Date.now;
   function item(game: StoredGame, title: string | null, round: number | null, facts = seatFacts(ports)): GameHistoryItem {
@@ -66,7 +66,7 @@ export function gameHistory(ports: ApplicationPorts, { read, solo, seated }: { r
     }),
     recap: (actor: Actor, id: string) => ports.sql((): GameRecap | SharedRecap => {
       const game = seated(actor, id);
-      const view = gameViews(ports, actor, options.online)(game);
+      const view = gameViews(ports, actor, options.table)(game);
       if (game.shared) return { shared: true, id, seats: view.seats.map(({ seat, handle, commanders, deck_name, outcome }) => ({ seat, handle, commanders, deck_name, outcome })) };
       if (game.practice) throw new ServiceError("Practice games don't have a recap.", 404);
       const { title } = db.prepare("SELECT title FROM game_launches WHERE id=?").get(id) as { title: string | null };

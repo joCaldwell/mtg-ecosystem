@@ -655,7 +655,10 @@ impl<'a> Walker<'a> {
                     Some("duration")
                         if matches!(
                             self.paths.effect(&object.path),
-                            Some(ast::Effect::GrantPlayPermission(_))
+                            Some(
+                                ast::Effect::GrantPlayPermission(_)
+                                    | ast::Effect::GrantLookPermission(_)
+                            )
                         ) =>
                     {
                         2
@@ -736,6 +739,11 @@ impl<'a> Walker<'a> {
             });
         }
         if self.resolve_chosen_value(index, path)? {
+            return Ok(());
+        }
+        // CR 118.9, 202.3: "pay life equal to its mana value rather than pay its
+        // mana cost" reads the spell cast, which only the price names.
+        if resolution::names_spell_cast(path) && tree.word(index, "ref") == Some("it") {
             return Ok(());
         }
         let static_effect = tree.nodes(path).find_map(|node| match node {

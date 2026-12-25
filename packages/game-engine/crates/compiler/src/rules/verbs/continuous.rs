@@ -85,7 +85,7 @@ pub(super) fn late_until(
 /// source is never on the battlefield, so its bound can't read it. A
 /// mention of what the effect captures ([`names_recipient`]) is read as
 /// [`Ref::Recipient`].
-pub(super) fn as_long_as(
+pub(in crate::rules) fn as_long_as(
     cx: &mut StepCx<'_>,
     condition: &ast::Condition,
     recipient: Option<&SetExpr>,
@@ -111,6 +111,7 @@ pub(super) fn as_long_as(
     use crate::compose::condition::Read;
 
     let reject = || step("duration", "as_long_as");
+    let you = PlayerExpr::you(context);
     let cx = std::cell::RefCell::new(cx);
     let object = |_: &str, what: &ast::ObjectRef, read: Read| {
         (read != Read::Was
@@ -119,10 +120,12 @@ pub(super) fn as_long_as(
         .ok_or_else(reject)
     };
     let site = crate::compose::condition::Site {
-        you: PlayerExpr::you(context),
+        you: you.clone(),
         resolved: None,
         event_pattern: None,
-        set: &|_, _| Err(reject()),
+        set: &|filter, controller| {
+            crate::compose::condition::public_set(filter, &you, controller, reject)
+        },
         amount: None,
         reject: &|_| reject(),
         object: recipient.is_some().then_some(&object),

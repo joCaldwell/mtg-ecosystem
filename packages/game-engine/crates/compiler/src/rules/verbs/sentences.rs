@@ -659,9 +659,20 @@ fn set_aside_original(cx: &mut StepCx<'_>, step: &ast::Effect) -> Option<Instruc
     cx.program.instructions.pop()
 }
 
-/// CR 608.2c-d: scope each resolution choice to its own action. If
-/// the action lowered its own "may", choose only after accepting it.
+/// CR 608.2c-d: scope each resolution choice to its own action. A "may" the
+/// sentence control doesn't peel (a mode, a for-each body) is asked first.
 pub(super) fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failure> {
+    let printed = s.modifiers();
+    if printed.optional && !compose::control::asks_itself(s) {
+        let decider = match printed.decided_by {
+            Some(who) => pilot_player(cx, who)?,
+            None => PlayerExpr::you(cx.context),
+        };
+        let bare = crate::references::copied(s, s.take_offer().1);
+        let Instruction::Kernel { node, source_block } = lower_step(cx, &bare)?;
+        let node = compose::control::offer(cx.vars, decider, node)?;
+        return Ok(Instruction::Kernel { node, source_block });
+    }
     if let Some(instruction) = super::choices::tied(cx, s)? {
         return Ok(instruction);
     }
@@ -674,24 +685,14 @@ pub(super) fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruc
         return instruction;
     };
     let Instruction::Kernel { node, source_block } = instruction?;
-    let choose = |body| kir::Node::Choose {
-        var,
-        chooser: kir::ChoiceBy::decision(chooser),
-        domain,
-        body,
-        keep: None,
-    };
-    let node = match node {
-        kir::Node::Optional {
-            chooser,
-            up_to,
-            node,
-        } => kir::Node::Optional {
-            chooser,
-            up_to,
-            node: Box::new(choose(node)),
+    Ok(Instruction::Kernel {
+        source_block,
+        node: kir::Node::Choose {
+            var,
+            chooser: kir::ChoiceBy::decision(chooser),
+            domain,
+            body: Box::new(node),
+            keep: None,
         },
-        node => choose(Box::new(node)),
-    };
-    Ok(Instruction::Kernel { source_block, node })
+    })
 }

@@ -67,7 +67,7 @@ fn graveyard_route(d: &Definition, option: &CastOption) -> bool {
         && option.opens == [CastZone::Graveyard]
         && option.usable_from == [CastZone::Graveyard]
         && terms.len() == option.cost().terms.len()
-        && alternative_mana(option)
+        && alternative_mana(option.cost())
         && option.less == harmonize.then_some(PaidReduction::Power)
         && match option.keyword {
             // CR 702.34a: mana, one life payment or one fixed cohort
@@ -220,7 +220,7 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
     // CR 122.1: counters put for an extra cost are not judged beside the
     // objects a graveyard cast gives up.
     let chosen_graveyard_cost = route.is_some_and(|option| option.things().is_some())
-        || d.play_permission_costs()
+        || d.permit_prices()
             .flat_map(|cost| cost.cost().terms.iter())
             .any(|term| term.things().is_some());
     let replaces_mana = d
@@ -366,7 +366,7 @@ fn alternative(
         Mutate, Overload, Prowl, Sneak, Spectacle, Surge, Warp, WebSlinging,
     };
     let c = &d.characteristics;
-    let mana = || option.cost().mana_only().is_some() && alternative_mana(option);
+    let mana = || option.cost().mana_only().is_some() && alternative_mana(option.cost());
     let announced = |condition: &kir::Cond| kir::Asker::ANNOUNCED.check(condition).is_ok();
     // CR 118.9: a printed alternative is there wherever the card is cast,
     // under any permission without an alternative cost of its own.
@@ -396,7 +396,7 @@ fn alternative(
             || matches!(option.keyword, Some(Dash | Blitz | Sneak | Warp)))
         && read
         && (option.timing == Some(CastTiming::DeclareBlockers)) == (option.keyword == Some(Sneak))
-        && option.timing != Some(CastTiming::Flash)
+        && (option.timing != Some(CastTiming::Flash) || option.keyword.is_none())
         && option.less == (option.keyword == Some(Emerge)).then_some(PaidReduction::ManaValue)
         && (evoke_triggers.is_empty() || option.keyword == Some(Evoke));
     shape
@@ -428,7 +428,7 @@ fn alternative(
                         .is_some_and(|i| **t == TriggeredAbility::blitz_draw(i.source_block(), key))
                 });
                 c.kind == CardKind::Creature
-                    && mana()
+                    && printed_alternative_terms(d, option)
                     && completes(option, PermanentCompletion::blitz)
                     && draws.count() == 1
             }

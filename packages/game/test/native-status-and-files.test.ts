@@ -25,7 +25,7 @@ function fixture(sink?: GameDiagnosticSink) {
   const operator = join(directory, "operator.json"), status = join(directory, "status.json");
   fs.writeFileSync(operator, JSON.stringify({ registry_version: 1, match_id: game.id, purpose: "create",
     initial: { seats: ["0", "1", "2", "3"].map(d => d.repeat(64)), operator: "c".repeat(64) } }), { mode: 0o600 });
-  const setStatus = (decision_token: string | null, expired: number[] = []) => fs.writeFileSync(status, JSON.stringify({ version: 1, people: [0, 2].map(seat => ({ seat, waiting_since: null, decision_token: seat ? "another-token" : decision_token, clock_expired: expired.includes(seat) })), stalled: false, rule_fault: false, limit_stop: null }), { mode: 0o600 });
+  const setStatus = (decision_token: string | null, expired: number[] = []) => fs.writeFileSync(status, JSON.stringify({ version: 1, people: [0, 2].map(seat => ({ seat, waiting_since: null, decision_token: seat ? "another-token" : decision_token, clock_expired: expired.includes(seat), out: false })), stalled: false, rule_fault: false, limit_stop: null }), { mode: 0o600 });
   setStatus(null);
   const events: GameDiagnosticEvent[] = [];
   const input = { identity, state,

@@ -276,17 +276,6 @@ impl RulesTxn {
         kept_incarnations(self, task, id)
     }
 
-    /// CR 400.7j, 603.7c: the one permanent, still there, that the named step
-    /// `id` of `frame` left or that its trigger took.
-    #[inline]
-    pub(in crate::engine) fn earlier_permanent(
-        &self,
-        frame: &Resolving,
-        id: u32,
-    ) -> Result<Option<ObjectId>, String> {
-        earlier_permanent(self, frame, id)
-    }
-
     /// The verb the named step `id` performed.
     #[inline]
     pub(super) fn kept_verb(&self, task: &Task, id: u32) -> Result<Option<&Verb>, String> {
@@ -359,35 +348,6 @@ fn kept_result<'txn>(
 fn kept_decision(txn: &RulesTxn, task: &Task, id: u32) -> Result<Option<StepDecision>, String> {
     let entry = txn.kernel_root()?.kept_step(&task.iterations, id);
     Ok(entry.and_then(|entry| entry.decision))
-}
-
-fn earlier_permanent(
-    txn: &RulesTxn,
-    frame: &Resolving,
-    id: u32,
-) -> Result<Option<ObjectId>, String> {
-    let members: Vec<_> = match txn.taken_entry(frame, id)? {
-        Some(taken) => taken.live(txn).collect(),
-        None => {
-            let result = frame.kept_result(&[], id);
-            (result.iter().flat_map(|result| &result.objects))
-                .flat_map(|member| {
-                    let still = member.destination.is_none().then_some(member.prior);
-                    let moved = member.arrivals().map(|part| part.successor);
-                    still.into_iter().chain(moved)
-                })
-                .collect()
-        }
-    };
-    let mut there = members.into_iter().filter(|&id| {
-        txn.current(id)
-            .is_ok_and(|object| object.present_on_battlefield())
-    });
-    let found = there.next();
-    match there.next() {
-        None => Ok(found),
-        Some(_) => Err("expected one earlier permanent".into()),
-    }
 }
 
 fn kept_objects(txn: &RulesTxn, task: &Task, id: u32) -> Result<Vec<ObjectId>, String> {

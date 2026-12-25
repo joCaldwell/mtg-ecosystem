@@ -56,6 +56,7 @@ pub(crate) fn links(blocks: &[ast::Ability]) -> Result<Option<Links>, Failure> {
                     || linked_relation(&related.relation);
             }
             ast::AbilityNode::Filter(filter) => reads |= linked_filter(filter),
+            ast::AbilityNode::Duration(duration) => reads |= next_exile(duration),
             _ => {}
         });
         reads |= !borrowed_operands(block).is_empty();
@@ -120,9 +121,15 @@ fn reads(blocks: &[ast::Ability], index: usize) -> bool {
             reads |= exiled_card(related) || linked_relation(&related.relation);
         }
         ast::AbilityNode::Filter(filter) => reads |= linked_filter(filter),
+        ast::AbilityNode::Duration(duration) => reads |= next_exile(duration),
         _ => {}
     });
     reads
+}
+
+/// CR 607.2a: "until you exile another card with [this]".
+fn next_exile(duration: &ast::Duration) -> bool {
+    matches!(duration, ast::Duration::UntilNextLinkedExile(_))
 }
 
 /// CR 607.2a: every exile the producer itself performs, anywhere in its

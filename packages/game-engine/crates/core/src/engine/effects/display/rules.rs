@@ -2,8 +2,8 @@
 use crate::engine::{PlayerId, RulesTxn, replacement};
 use mtg_contracts::kir::{
     ActivationBan, Amount, Atom, Cmp, Cond, Destination, EventChange, EventObjectRole,
-    EventPattern, LibraryPlace, NamedTurn, Node, PlayerAction, PlayerExpr, Ref, ReplacedEvent,
-    ReplacementUses, SetExpr, TokenChange, Verb, Waits, ZoneExpr,
+    EventPattern, HistoryZone, LibraryPlace, NamedTurn, Node, PlayedFrom, PlayerAction, PlayerExpr,
+    Ref, ReplacedEvent, ReplacementUses, SetExpr, TokenChange, Verb, Waits, ZoneExpr,
 };
 use mtg_contracts::{Quantity, QuantityModification};
 use mtg_view::{beginning_step_label, counter_kind_label};
@@ -116,14 +116,48 @@ pub(super) fn destination_text(to: &Destination, source: &str) -> Option<String>
     })
 }
 
+/// " from graveyards or libraries".
+fn played_from_text(from: &PlayedFrom) -> String {
+    let zones: Vec<_> = (from.zones.iter())
+        .map(|zone| match zone {
+            HistoryZone::Hand => "hands",
+            HistoryZone::OwnHand => "their hand",
+            HistoryZone::Graveyard => "graveyards",
+            HistoryZone::OwnGraveyard => "their graveyard",
+            HistoryZone::Library => "libraries",
+            HistoryZone::Exile => "exile",
+            HistoryZone::Command => "the command zone",
+            _ => "anywhere",
+        })
+        .collect();
+    let except = if from.elsewhere {
+        "anywhere other than "
+    } else {
+        ""
+    };
+    format!(" from {except}{}", zones.join(" or "))
+}
+
 pub(super) fn player_action_text(
     action: &PlayerAction,
     viewer: PlayerId,
     controller: PlayerId,
 ) -> Option<String> {
     match action {
-        PlayerAction::Cast { spells, after } => {
-            let noun = noun_phrase(spells, NounBase::Spells, Some(viewer), controller)?;
+        PlayerAction::PlayLand { from } => {
+            let from = from.as_ref().map(played_from_text);
+            Some(format!(
+                "can\u{2019}t play lands{}",
+                from.unwrap_or_default()
+            ))
+        }
+        PlayerAction::Cast {
+            spells,
+            from,
+            after,
+        } => {
+            let mut noun = noun_phrase(spells, NounBase::Spells, Some(viewer), controller)?;
+            noun.extend(from.as_ref().map(played_from_text));
             Some(match after {
                 0 => format!("can\u{2019}t cast {noun}"),
                 1 => {

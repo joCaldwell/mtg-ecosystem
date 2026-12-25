@@ -42,7 +42,7 @@ export function cut(db: Database, deckId: number, oracleId: string, opts: Partia
   });
 }
 
-/** Takes a file back to version 40, whose decks had no sideboard. */
+/** Takes a file back to version 41, whose decks had no sideboard. */
 export function withoutSideboards(db: Database): void {
   const triggers = db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND instr(sql, 'deck_cards')").all() as { name: string; sql: string }[];
   const columns = "deck_id, oracle_id, slot_id, role, maybe, maybe_note, quantity, added_at, printings";
@@ -56,5 +56,5 @@ export function withoutSideboards(db: Database): void {
     ALTER TABLE log_cards DROP COLUMN side; ALTER TABLE proposal_items DROP COLUMN side;
     DROP TRIGGER game_launches_immutable; DROP INDEX idx_game_launches_match;
     ALTER TABLE game_launches DROP COLUMN match_number; ALTER TABLE game_launches DROP COLUMN match_id; DROP TABLE game_matches;
-    UPDATE meta SET value = '40' WHERE key = 'schema_version'; PRAGMA foreign_keys = ON;`);
+    UPDATE meta SET value = '41' WHERE key = 'schema_version'; PRAGMA foreign_keys = ON;`);
 }

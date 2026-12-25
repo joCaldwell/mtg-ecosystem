@@ -117,7 +117,7 @@ test("a version 21 file with appended columns upgrades to a new file's exact sha
     upgraded.prepare("DELETE FROM game_launches WHERE id=?").run(record.id);
     assert.deepEqual(JSON.parse((upgraded.prepare("SELECT target_json FROM game_stop_jobs WHERE id=?").get(record.id) as { target_json: string }).target_json), { id: record.id, identity });
     assert.deepEqual(upgraded.prepare("PRAGMA foreign_key_check").all(), []);
-    // Version 40 had no sideboards: every row and what refers to it survives the rebuild, and no deck counts as edited.
+    // Version 41 had no sideboards: every row and what refers to it survives the rebuild, and no deck counts as edited.
     upgraded.exec(`INSERT INTO slots(id,deck_id,name) VALUES (1,7,'Lands'),(2,7,'Ramp'); INSERT INTO tags(id,deck_id,name) VALUES (1,7,'mine');
       CREATE TEMP TABLE one AS SELECT * FROM cards WHERE oracle_id='id-forest'; UPDATE one SET oracle_id='id-lead'; INSERT INTO cards SELECT * FROM one;
       UPDATE one SET oracle_id='id-maybe'; INSERT INTO cards SELECT * FROM one; DROP TABLE one;

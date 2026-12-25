@@ -38,15 +38,14 @@ pub(in super::super) fn uncast_exiled(
     if index < cx.floor.instructions || last.source_block() != cx.source_block {
         return Ok(None);
     }
-    let Some(Verb::Play {
-        what:
-            SetExpr::Past {
-                of: kir::Past::Step { id },
-                reached: Some(kir::ZoneExpr::Exile),
-                ..
-            },
+    let Some(Verb::Play { permit }) = last.verb() else {
+        return Ok(None);
+    };
+    let SetExpr::Past {
+        of: kir::Past::Step { id },
+        reached: Some(kir::ZoneExpr::Exile),
         ..
-    }) = last.verb()
+    } = &permit.cards
     else {
         return Ok(None);
     };

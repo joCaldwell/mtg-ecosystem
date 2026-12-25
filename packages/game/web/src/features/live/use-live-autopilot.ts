@@ -9,6 +9,7 @@ import type { PrintedSource, View } from '../../presentation/live-printings.ts';
 import type { PassOffer } from './LiveBar.tsx';
 import { liveThumb } from './live-media.tsx';
 import { emptyLook, emptySearch, libraryCards } from '../../decisions/library-view.ts';
+import { usedOpeningHand } from './company.ts';
 import { canonical, nothingToChoose, paymentOf, sourceName, spendsItself, type Move, type TableRules } from './live-table-model.ts';
 import { useCtrlHeld } from './your-move.ts';
 
@@ -47,6 +48,8 @@ export interface LiveAutopilotInput {
   readonly onYield?: (() => void) | undefined;
   /** Initial branched decision token held against auto-pass on mount. */
   readonly holdDecisionToken?: string | undefined;
+  /** Other people play too: each confirms their opening hand once. */
+  readonly shared: boolean;
 }
 
 /** Stops, rules, yields and host autopilot exchanges for the live table.
@@ -56,7 +59,7 @@ export interface LiveAutopilotInput {
  * answer only the decision token that status judged. */
 export function useLiveAutopilot({
   view, request, asked, context, current, command, stops, rules, onRulesChange, held, onHeldChange, manaWarning, pilot, printed, cardAt,
-  requestKey, passKey, inFlight, move, send, respond, sendingPass, onPassed, onYield, holdDecisionToken,
+  requestKey, passKey, inFlight, move, send, respond, sendingPass, onPassed, onYield, holdDecisionToken, shared,
 }: LiveAutopilotInput) {
   const [yields, setYields] = useState<readonly PriorityYield[]>(held?.yields ?? []);
   const ruleList = useMemo(() => [...rules.game, ...rules.every], [rules]);
@@ -176,13 +179,15 @@ export function useLiveAutopilot({
   const sent = useRef(new Set<string>());
   // A pick with nothing to choose has one answer, none: the client gives it
   // once and shows no step. Core still asks every seat about opening-hand
-  // actions (CR 103.6) so no seat learns who holds one.
+  // actions (CR 103.6) so no seat learns who holds one; between people each
+  // confirms once, or their quick answers would tell.
   // A look that took in cards waits, though none may be taken: they are seen.
   // The Pay the player last said: the payment and the step it was said at.
   const [saidPay, setSaidPay] = useState<{ readonly payment: string; readonly token: string } | null>(null);
   const spending = saidPay && request && request.player === view.viewer ? spendsItself(request, saidPay.payment) : null;
   const sayPay = (at: DecisionRequest | null) => setSaidPay(at && { payment: paymentOf(at), token: at.token });
   const forced = !hostPass && !!request && request.player === view.viewer && (!!spending || (nothingToChoose(request)
+    && !(shared && request.reason.reason === 'opening_hand_action' && !usedOpeningHand(view))
     && !(emptyLook(request) && libraryCards(view, (id) => !!cardAt(id)).length) && !emptySearch(request, view, (id) => !!cardAt(id)).length));
   // A search that finds nothing says so for a moment before it is answered.
   const fruitless = forced && request.reason.reason === 'search_library';

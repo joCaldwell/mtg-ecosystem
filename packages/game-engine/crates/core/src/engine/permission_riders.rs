@@ -1,20 +1,20 @@
 //! CR 611.2a, 611.3d: what a play permission gives the spell or land played
-//! under it ([`PermissionRider::Gains`]), saved as a resolved effect: it
+//! under it (`kir::Follows::Gains`), saved as a resolved effect: it
 //! stays after the permission's source left, and it follows a spell to the
 //! permanent it becomes (CR 400.7a), not the card later.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use cast_uses::StaticPlace;
-use mtg_contracts::kir::{Change, Node, PermissionRider, StaticRule, Verb};
+use mtg_contracts::kir::{Change, Node, StaticRule, Verb};
 
 /// The program of what `ability`, a play permission, gives.
 pub(super) fn gains<'t>(txn: &'t RulesTxn, ability: &StaticPlace) -> Option<&'t SpellProgram> {
     let face = txn.face_definition(ability.key).ok()?;
     match &(face.static_abilities.get(ability.ability as usize)?).effect {
         StaticEffect::Rule {
-            rule: StaticRule::PlayPermission { riders, .. },
+            rule: StaticRule::Permit(permit),
             ..
-        } => riders.iter().find_map(PermissionRider::program),
+        } => permit.gains().next(),
         _ => None,
     }
 }

@@ -1,9 +1,11 @@
-import { ServiceError, type ApplicationPorts, type LobbyPort, type LobbyProblem } from "@mtg-ecosystem/deck-builder/application";
+import { ServiceError, type ApplicationPorts, type DeckCheck, type FrozenLobby, type LobbyPort, type LobbyProblem } from "@mtg-ecosystem/deck-builder/application";
 
 export interface StandInLobby {
   id: string; server_id: string; revision: number;
   state: "open" | "starting" | "playing"; game_id?: string; problem?: LobbyProblem; ended: number;
-  seats: { seat: number; user_id: number; handle: string; deck: { precon: number } }[];
+  /** What the host said of the refused seat's deck, for its owner. */
+  refused?: Extract<DeckCheck, { state: "blocked" }>;
+  seats: FrozenLobby["seats"];
 }
 /** One lobby where everybody is always Ready: the game's side of a start, tried
  * without the lobby's own code. Kept in the connection, so a transaction undoes it. */
@@ -15,7 +17,7 @@ export function standInLobby(ports: ApplicationPorts, first: StandInLobby) {
   const set = (next: Partial<StandInLobby>) => { db.prepare("UPDATE stand_in SET lobby=?").run(JSON.stringify({ ...lobby(), ...next })); };
   const lobbies: LobbyPort = {
     caller(actor, id) {
-      const seat = lobby().seats.find(seat => seat.user_id === actor.user_id)?.seat;
+      const seat = lobby().seats.find(seat => !seat.bot && seat.user_id === actor.user_id)?.seat;
       return id !== first.id || seat === undefined ? null : seat ? "guest" : "host";
     },
     freeze(actor, id, revision) {
@@ -30,11 +32,11 @@ export function standInLobby(ports: ApplicationPorts, first: StandInLobby) {
       if (id !== first.id || revision !== lobby().revision || lobby().state !== "starting") throw new ServiceError("The table changed while the game was starting.", 409);
       set({ state: "playing", game_id });
     },
-    release(id, revision, problem) {
-      if (id === first.id && revision === lobby().revision && lobby().state === "starting") set({ state: "open", revision: revision + 1, problem });
+    release(id, revision, problem, refused) {
+      if (id === first.id && revision === lobby().revision && lobby().state === "starting") set({ state: "open", revision: revision + 1, problem, refused });
     },
     ended(game_id) { if (game_id === lobby().game_id) set({ ended: lobby().ended + 1 }); },
-    busy: users => lobby().state === "starting" ? users.filter(user => lobby().seats.some(seat => seat.user_id === user)) : [],
+    busy: users => lobby().state === "starting" ? users.filter(user => lobby().seats.some(seat => !seat.bot && seat.user_id === user)) : [],
   };
   return { ports: { ...ports, lobbies }, lobby, set };
 }

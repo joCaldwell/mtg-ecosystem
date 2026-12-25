@@ -16,12 +16,12 @@ export function atTable<D extends SeatDeck>(deck: D): D {
   const { sideboard: _, side_looks: __, ...rest } = deck as SeatDeck & GameDeck;
   return rest as unknown as D;
 }
-/** Freeze each precon as admitted, including the host's basic land substitutions. */
-export function playedDecks(seats: SeatDeck[], played: AdmittedDeck[]): [SeatDeck, ...SeatDeck[]] {
-  return seats.map((deck, i): SeatDeck => {
-    if (!("precon" in deck)) return deck;
-    const { sideboard: _, ...own } = deck;
-    return { ...own, ...played[i]!, sha256: hash(played[i]!.cards) };
+/** Freeze each filled deck, by default every precon, as admitted, including the host's basic land substitutions. */
+export function playedDecks(seats: readonly SeatDeck[], played: readonly AdmittedDeck[], filled: readonly boolean[] = seats.map(deck => "precon" in deck)): [SeatDeck, ...SeatDeck[]] {
+  return seats.map((deck, i) => {
+    if (!filled[i]) return deck;
+    const { sideboard: _, ...own } = deck, { cards } = played[i]!, looks = "deck_looks" in deck && deck.deck_looks ? { deck_looks: Object.fromEntries(Object.entries(deck.deck_looks).filter(([id]) => cards.some(card => card.oracle_id === id))) } : {};
+    return { ...own, ...played[i]!, sha256: hash(cards), ...looks } as SeatDeck;
   }) as [SeatDeck, ...SeatDeck[]];
 }
 
@@ -66,7 +66,7 @@ export function statusValid(status: NativeGameStatus, game: StoredGame, now: () 
   return !!status && validIdentity(status.identity) && /^[a-f0-9]{64}$/.test(status.catalog_sha256) && Array.isArray(status.consumers) && status.consumers.length === game.modes.filter(mode => mode !== "person").length && status.consumers.every(v => ["running", "failed", "stopped"].includes(v)) &&
     typeof status.rule_fault === "boolean" && limitStop(status.limit_stop) &&
     JSON.stringify(people?.map(person => person.seat)) === JSON.stringify(game.modes.flatMap((mode, seat) => mode === "person" ? [seat] : [])) &&
-    people.every(({ waiting_since: since, clock_expired }) => typeof clock_expired === "boolean" && (since === null || Number.isSafeInteger(since) && since >= 0 && (remote || since <= now()))) &&
+    people.every(({ waiting_since: since, clock_expired, out }) => typeof clock_expired === "boolean" && typeof out === "boolean" && (since === null || Number.isSafeInteger(since) && since >= 0 && (remote || since <= now()))) &&
     (status.outcome === null || status.outcome.kind === "draw" || status.outcome.kind === "win" && seatOf(status.outcome.winner, players));
 }
 
@@ -109,14 +109,15 @@ export function createAdmissionChecker(ctx: AdmissionContext) {
   }
 
   /** `fill`: precons are a launch's raw lists, whose unplayable cards the
-   * host replaces; a game's recorded decks are already filled. */
-  async function check(format: Format, decks: readonly SeatDeck[], server: string | undefined, fill: boolean, useCache = false, caller?: AbortSignal): Promise<{ admission: GameAdmission; decks?: AdmittedDeck[] }> {
+   * host replaces; a game's recorded decks are already filled. In a shared
+   * game each seat says for itself. */
+  async function check(format: Format, decks: readonly SeatDeck[], server: string | undefined, fill: boolean | readonly boolean[], useCache = false, caller?: AbortSignal): Promise<{ admission: GameAdmission; decks?: AdmittedDeck[] }> {
     const native = adapterFor({ server });
     if (!native) return { admission: unavailable(server ? "server_offline" : "native_unconfigured") };
     // A server on another build may judge by other rules, or not know the format.
     if (server && options.servers?.status(server).status === "update_required") return { admission: unavailable("update_required") };
     if (!validIdentity(native.identity)) return { admission: unavailable("identity_mismatch") };
-    const request = decks.map(deck => ({ cards: deck.cards, ...(deck.sideboard?.length && { sideboard: deck.sideboard }), fill: fill && "precon" in deck }));
+    const request = decks.map((deck, seat) => ({ cards: deck.cards, ...(deck.sideboard?.length && { sideboard: deck.sideboard }), fill: typeof fill === "boolean" ? fill && "precon" in deck : fill[seat] === true }));
     const serverKey = server ?? "", cacheKey = admissionKey(format, server, native.identity, request);
     if (useCache) {
       const bucket = admissionCache.get(serverKey);

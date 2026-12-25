@@ -52,8 +52,8 @@ use affinity::{affinity, affinity_atoms, only, split_second, undaunted};
 use cast_costs::{NUMBERS, casualty, suspended, teamwork};
 pub(super) use cast_costs::{
     alternative_cost, cast_option, discard_to_cast, escape, face_down, flashback, foretell,
-    harmonize, keyword_mana, madness, miracle, mode_cost, mode_cost_instance, numbered_alternative,
-    optional_cost, permanent_cost, plot, suspend,
+    harmonize, keyword_mana, land_mayhem, later_cost, mode_cost, mode_cost_instance,
+    numbered_alternative, optional_cost, permanent_cost, plot, suspend,
 };
 pub(crate) use cast_costs::{given_option, printed_mana};
 use catalog::amount;

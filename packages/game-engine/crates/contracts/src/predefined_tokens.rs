@@ -534,16 +534,16 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                             source_block: 0,
                         },
                         Instruction::act(
-                            Verb::GrantPlay {
-                                what: kir::SetExpr::Past {
-                                    of: kir::Past::Step { id: 0 },
-                                    reached: Some(kir::ZoneExpr::Exile),
-                                    filter: kir::Pred(vec![]),
-                                },
-                                action: kir::PlayAction::Play,
-                                holder: kir::PlayHolder::You,
-                                cost: None,
-                                spend: None,
+                            Verb::Permit {
+                                permit: kir::Permit::new(
+                                    kir::SetExpr::Past {
+                                        of: kir::Past::Step { id: 0 },
+                                        reached: Some(kir::ZoneExpr::Exile),
+                                        filter: kir::Pred(vec![]),
+                                    },
+                                    you(),
+                                    kir::PlayAction::Play,
+                                ),
                                 until: kir::Until::EndOfTurn,
                             },
                             0,
