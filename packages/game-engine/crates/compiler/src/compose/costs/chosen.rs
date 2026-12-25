@@ -59,19 +59,21 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<Things, Failure> {
     // as one alternative inside `allOf`.
     // Throne of Eldraine Release Notes, Elite Headhunter:
     // https://magic.wizards.com/en/news/feature/throne-eldraine-release-notes-2019-09-20
+    let apart = |branches: &[ast::ObjectFilter]| branches.iter().any(|one| one.other.is_some());
     if act == Sacrifice
-        && another
+        && (another || filter.any_of.as_deref().is_some_and(apart))
         && let Some(branches) = filter.any_of.take()
     {
         if !present_fields(&filter).is_empty() {
             return Err(gap());
         }
         let mut any_of = vec![];
-        for (at, branch) in branches.iter().enumerate() {
+        for (at, mut branch) in branches.into_iter().enumerate() {
+            let other = branch.other.take() == Some(true);
             any_of.push(kir::Part {
-                filter: Printed::cost().describe(branch, Thing::Permanent)?,
+                filter: Printed::cost().describe(&branch, Thing::Permanent)?,
                 zone: CostCardZone::Battlefield,
-                another: at == 0,
+                another: other || another && at == 0,
             });
         }
         let things = Things::new(act, Pred::default(), 1).number(count);
@@ -100,6 +102,8 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<Things, Failure> {
             Printed::cost().describe(&filter, Thing::Permanent)?
         }
         Sacrifice if !present_fields(&filter).is_empty() => {
+            // CR 701.21a: only its controller sacrifices a permanent.
+            filter.control = (filter.control).filter(|who| *who != ast::ObjectFilterControl::You);
             Printed::cost().describe(&filter, Thing::Permanent)?
         }
         Discard if filter.cls == Some(Card) => {

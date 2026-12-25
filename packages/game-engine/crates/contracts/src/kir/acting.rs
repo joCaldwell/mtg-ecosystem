@@ -135,14 +135,10 @@ impl Knows for Acting {
                 // A chosen-cost reader would need a hidden card's names.
                 Atom::Named { .. } => true,
                 Atom::Token | Atom::Keyword { .. } => !battlefield,
-                // The paid record keeps neither who was attacked nor what
-                // stood around the permanent.
+                // The paid record doesn't say who was attacked.
                 Atom::Attacking { defender } => defender.is_some(),
                 Atom::Blocking { .. }
                 | Atom::Blocked { .. }
-                | Atom::Equipped
-                | Atom::Enchanted
-                | Atom::Modified
                 | Atom::BackFaceUp
                 | Atom::Designated { .. }
                 | Atom::Attached { .. } => true,
