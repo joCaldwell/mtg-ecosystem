@@ -377,17 +377,17 @@ test('Scry 3: keys and a drag reorder and move cards, View table and back keep t
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[0]] }]);
 });
 
-test('Brainstorm: row keys put two hand cards on top, in the order they stand whichever goes first, and Set order sends them', async ({ page }) => {
+test('Brainstorm: row keys put two hand cards on top, in the order they stand whichever goes first, and Put on top sends them', async ({ page }) => {
   const proof = await host(page, 'put-back');
   const card = (i: number) => page.locator('[data-stage-card] [data-face]').nth(i);
-  const order = () => page.locator('[data-stage-card]').evaluateAll((all) => all.map((e) => `${e.hasAttribute('data-lower') ? 'H' : 'T'}:${e.getAttribute('data-stage-card')}`));
+  const order = () => page.locator('[data-stage-card]').evaluateAll((all) => all.map((e) => `${e.hasAttribute('data-picked') ? 'T' : 'H'}:${e.getAttribute('data-stage-card')}`));
   const [a, b] = (await order()).map((x) => x.slice(2));
   await card(1).focus();
   await page.keyboard.press('t');
   await card(0).focus();
   await page.keyboard.press('t');
   await expect.poll(async () => (await order()).slice(0, 2)).toEqual([`T:${a}`, `T:${b}`]);
-  await page.getByRole('button', { name: 'Set order', exact: true }).click();
+  await page.getByRole('button', { name: 'Put on top', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'order', order: [0, 1] }]);
 });
 

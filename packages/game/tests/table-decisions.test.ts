@@ -7,7 +7,7 @@ import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPass
 import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, modeSlotNames, namedSlots, choiceNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, seatHandle, shortCasts, tableAnswer, tableDraftComplete, tiedTo, tablePick, tableProgress, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { pairChoose, undeclared, withPairs, withUncrossed } from '../web/src/features/live/live-table-model.ts';
 import { groupCards } from '../../game-ui/src/play-groups.ts';
-import { castPool, emptySearch, libraryLayout, stagedOrder } from '../web/src/decisions/library-view.ts';
+import { castPool, emptySearch, libraryLayout, pickedPlaces, pickFromHand, stagedOrder, type LibraryPlacement } from '../web/src/decisions/library-view.ts';
 import { fromTop } from '../web/src/presentation/library-words.ts';
 import { draftedPairs, dropped, dropTablePairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
 import { seatHandle as tableSeat } from '../web/src/presentation/live-printings.ts';
@@ -360,6 +360,19 @@ test('scry 3 in the library panel: one bottom pick, then core\'s follow-up order
   const deep = libraryLayout(orderTop(['l1', 'l2']), () => true, () => false, () => true, { depth: 3 } as never, undefined, undefined, fromTop)!;
   assert.ok(deep.mode === 'arrange');
   assert.deepEqual([deep.rows[0]!.label, deep.rows[0]!.first], ['Third from the top', 'Third from the top']);
+});
+
+test('Brainstorm with a large hand picks in the Gallery: the first click is the next draw, and a card given back moves the next one up', () => {
+  const hand = (n: number): Decision => ({ reason: { reason: 'order_library_top' }, player: 0, token: 'b', candidates: Array.from({ length: n }, (_, i) => ({ candidate: 'object' as const, object: `h${i}` })),
+    shape: { shape: 'order', items: Array.from({ length: n }, (_, i) => i), min: 2, max: 2 } });
+  const of = (n: number) => { const layout = libraryLayout(hand(n), () => true, () => true, () => false)!; assert.ok(layout.mode === 'arrange'); return layout; };
+  assert.equal(of(8).picks?.large, undefined);
+  const { rows, start, draft, picks } = of(24), click = (from: LibraryPlacement, ...ids: string[]) => ids.reduce((at, id) => pickFromHand(rows, at, id) ?? at, from);
+  assert.ok(picks?.large);
+  const two = click(start, 'h7', 'h3', 'h5');
+  assert.deepEqual([...pickedPlaces(rows[0]!, two)], [['h7', 'Next draw'], ['h3', 'Top 2']]);
+  assert.deepEqual(tableAnswer(hand(24), draft(two)), { answer: 'order', order: [7, 3] });
+  assert.deepEqual(tableAnswer(hand(24), draft(click(two, 'h7', 'h5'))), { answer: 'order', order: [3, 5] });
 });
 
 test('an offer to cast shows the cards core says it is over, never a guess, and leaves the table\'s own where they are', () => {

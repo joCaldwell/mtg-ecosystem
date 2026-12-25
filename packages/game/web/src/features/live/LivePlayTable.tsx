@@ -443,7 +443,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   });
 
   const stage = useLiveStage({
-    model, view, request, asked, explanation, current, identity, requestKey, library, pick, pairing,
+    model, hand: ordered.hand.cards, view, request, asked, explanation, current, identity, requestKey, library, pick, pairing,
     passing: autopilot.passing, forcing: autopilot.forcing, sources: payment.sources, running: payment.running,
     aliases, reachable, cards, cardAt, chipNames, focus, gallery, onGalleryChange, browse, setBrowse, findNames, send, respond,
   });

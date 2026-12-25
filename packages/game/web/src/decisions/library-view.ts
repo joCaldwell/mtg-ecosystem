@@ -32,6 +32,10 @@ export type LibraryLayout = ({
   /** Two piles (CR 700.3): each row a labelled group, a click moving a
    * card to the other pile. */
   readonly piles?: true;
+  /** Some of a hand go there, in the order they are picked: words for the button that sends them. */
+  readonly picks?: { readonly submit: string;
+    /** The hand is too large for the stage: it opens in the Gallery. */
+    readonly large?: { readonly title: string; readonly detail: string | null } };
 } | {
   readonly mode: 'choose';
   readonly ids: readonly string[];
@@ -51,6 +55,8 @@ export type LibraryLayout = ({
 export interface LibraryStage { readonly title: string | null; readonly of?: string; readonly heading?: string }
 /** Inspected cards from this many on go to the Gallery, not the stage. */
 const STAGE_PICKS = 5;
+/** A hand of this many overlaps on the table, and in the stage's one row its cards are too small to read. */
+const HAND_GALLERY = 12;
 const CARDS: LibraryStage = { title: null };
 
 /** The rows a partition left, each in the player's order: top first, and
@@ -175,7 +181,10 @@ export function libraryLayout(request: Decision, shown: (handle: string) => bool
     const label = `${place ? row.label : row.short} of ${library}`;
     if (shape.min === items.length) return { mode: 'arrange', label, stage, rows: [row], start: { [row.id]: items }, draft, progress: () => null, staged: () => null };
     const from: LibraryRow = items.every(inHand) ? HAND : { ...HAND, label: 'Cards', short: 'Back' };
-    return { mode: 'arrange', label, stage, rows: [{ ...row, max: shape.max }, from], start: { [row.id]: [], from: items }, draft,
+    const onto = place ? `Put ${place}` : row.id === 'top' ? 'Put on top' : 'Put on bottom';
+    const picks = { submit: onto, ...(from === HAND && items.length >= HAND_GALLERY && { large: { title: onto.replace('Put', `Put ${shape.max}`),
+      detail: shape.max < 2 ? null : row.first === TOP.first ? 'Click your next draw first' : 'Click the uppermost first' } }) };
+    return { mode: 'arrange', label, stage, picks, rows: [{ ...row, max: shape.max }, from], start: { [row.id]: [], from: items }, draft,
       progress: (p) => tableProgress(request, draft(p)), staged: () => null };
   }
   // A few looked-at or found cards, or a few to pick among in piles (a mill's
@@ -198,6 +207,18 @@ export function libraryLayout(request: Decision, shown: (handle: string) => bool
   }
   return null;
 }
+
+/** A click on a hand's card in the Gallery: it goes after those picked, or back to the hand, and the
+ * later ones move up. Null when no more may go. */
+export function pickFromHand(rows: readonly LibraryRow[], placement: LibraryPlacement, id: string): LibraryPlacement | null {
+  const to = rows[0]!, from = rows[1]!, picked = placement[to.id] ?? [], rest = placement[from.id] ?? [];
+  if (picked.includes(id)) return { [to.id]: picked.filter((x) => x !== id), [from.id]: [...rest, id] };
+  return rest.includes(id) && picked.length < (to.max ?? Infinity) ? { [to.id]: [...picked, id], [from.id]: rest.filter((x) => x !== id) } : null;
+}
+
+/** What each picked card is there: "Next draw", "Top 2". */
+export const pickedPlaces = (row: LibraryRow, placement: LibraryPlacement): ReadonlyMap<string, string> =>
+  new Map((placement[row.id] ?? []).map((id, i) => [id, i === 0 && row.first ? row.first : `${row.short} ${i + 1}`]));
 
 /** Core's follow-up order of a partition's top or bottom group, answered
  * from the staged arrangement only when its cards are exactly that group. */
