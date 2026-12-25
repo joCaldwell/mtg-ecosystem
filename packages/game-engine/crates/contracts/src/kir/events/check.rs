@@ -153,9 +153,7 @@ impl Knows for ObjectReads<'_> {
             }
             // Read once, beside the other terms.
             Atom::SharesValue { .. } => part,
-            Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => {
-                !crate::cast_subtype::subtype_spelling(subtype)
-            }
+            Atom::Subtype { subtype } => !crate::cast_subtype::subtype_spelling(subtype),
             Atom::FaceUp | Atom::FaceDown | Atom::Equipped | Atom::Enchanted | Atom::BackFaceUp => {
                 !self.permanent
             }
@@ -186,6 +184,7 @@ pub(super) fn told(is: &Pred, reads: ObjectReads<'_>) -> Result<(), KirError> {
                 Atom::AnyOf { alternatives } => {
                     depth < 8 && alternatives.iter().all(|is| bounded(is, depth + 1))
                 }
+                Atom::Not { is } => depth < 8 && bounded(is, depth + 1),
                 _ => true,
             })
     }

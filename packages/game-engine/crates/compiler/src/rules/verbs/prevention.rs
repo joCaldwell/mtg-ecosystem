@@ -222,8 +222,10 @@ pub(super) fn objects(
         }
         one => return object(cx, one, reject).map(Scope::one),
     };
-    let filter = match names_controller(filter) {
-        true => named_board_filter(cx, filter)?,
+    let whose = filter.controlled_by.is_some()
+        || filter.control == Some(ast::ObjectFilterControl::ThatPlayer);
+    let filter = match whose {
+        true => cx.permanents(filter, None)?,
         false => crate::rules::statics::source_filter(filter)?,
     };
     Ok(Scope::matching(filter))

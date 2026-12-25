@@ -29,11 +29,7 @@ pub(super) fn choose_permanents(
     if fixed.is_none() && !(any_number && up_to.is_none()) {
         return Err(operand("permanent_choice", "count"));
     }
-    let set = SetExpr::battlefield(if chooser.is_you() {
-        board_filter(filter, cx.context, false)?
-    } else {
-        named_board_filter(cx, filter)?
-    });
+    let set = SetExpr::battlefield(cx.permanents(filter, None)?);
     let domain = kir::ChoiceDomain::Objects {
         minimum: Amount::fixed(if *up_to == Some(true) {
             0

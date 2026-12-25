@@ -401,13 +401,21 @@ impl Parts {
                 self.another = true;
                 return Some(());
             }
-            Atom::NotSubtype { subtype } => before(format!("non-{subtype}")),
-            Atom::NotType { kind } => before(format!("non{}", kind_name(kind))),
+            Atom::Not { is } => match is.0.as_slice() {
+                [Atom::Subtype { subtype }] => before(format!("non-{subtype}")),
+                [Atom::Type { kind }] => before(format!("non{}", kind_name(kind))),
+                [Atom::Supertype { supertype }] => before(format!("non{}", supertype.word())),
+                [Atom::Color { color }] => before(format!("non{}", colour(color).to_lowercase())),
+                [Atom::Token] => before("nontoken".into()),
+                [Atom::Keyword { keyword }] => {
+                    self.with
+                        .push(format!("without {}", keyword_name(*keyword)));
+                    return Some(());
+                }
+                _ => return None,
+            },
             Atom::Supertype { supertype } => before(supertype.word().into()),
-            Atom::NotSupertype { supertype } => before(format!("non{}", supertype.word())),
             Atom::Color { color } => before(colour(color).to_lowercase()),
-            Atom::NotColor { color } => before(format!("non{}", colour(color).to_lowercase())),
-            Atom::NotToken => before("nontoken".into()),
             Atom::FaceUp => before("face-up".into()),
             Atom::FaceDown => before("face-down".into()),
             Atom::Tapped => before("tapped".into()),
@@ -443,11 +451,6 @@ impl Parts {
             }
             Atom::Keyword { keyword } => {
                 self.with.push(format!("with {}", keyword_name(*keyword)));
-                return Some(());
-            }
-            Atom::NotKeyword { keyword } => {
-                self.with
-                    .push(format!("without {}", keyword_name(*keyword)));
                 return Some(());
             }
             Atom::Power { cmp, value, .. } => {
@@ -505,7 +508,6 @@ impl Parts {
             Atom::History { .. }
             | Atom::ManaCostX {}
             | Atom::Named { .. }
-            | Atom::NotNamed { .. }
             | Atom::CommanderOf { .. }
             | Atom::SharesValue { .. }
             | Atom::ClassLevel { .. }

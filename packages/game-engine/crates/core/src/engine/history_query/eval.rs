@@ -450,8 +450,8 @@ pub(super) fn history_matches(
                 && reached
                 && triggers::all_hold(object, &|atom| match atom {
                     // CR 111.1, 111.7: a token that left is still known as one.
-                    Atom::NotToken => {
-                        (!(appearance.token || txn.is_token_card(appearance.components()))).into()
+                    Atom::Token => {
+                        (appearance.token || txn.is_token_card(appearance.components())).into()
                     }
                     atom => {
                         triggers::names(atom, appearance.object.map(same_incarnation), &identity)

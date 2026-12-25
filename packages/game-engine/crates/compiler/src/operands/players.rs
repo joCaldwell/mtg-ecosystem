@@ -48,7 +48,7 @@ pub(crate) fn counted_players(
 ) -> Result<PlayerExpr, Failure> {
     match of {
         ast::PlayerRef::Filtered(filtered) => {
-            crate::compose::condition::who(filtered, context, vars, None)
+            crate::compose::condition::who(filtered, PlayerExpr::you(context), vars, None)
         }
         ast::PlayerRef::EachOpponent(_) | ast::PlayerRef::AnOpponent(_) => {
             Ok(PlayerExpr::opponents(context))

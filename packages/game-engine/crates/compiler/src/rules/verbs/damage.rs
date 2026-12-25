@@ -50,7 +50,7 @@ pub(super) fn replacement(
     {
         return Err(step("damage", "replacement_subject"));
     }
-    let filter = crate::operands::lower_object_filter(&test.filter, PlayerExpr::you(cx.context))?;
+    let filter = cx.permanents(&test.filter, None)?;
     let Instruction::Kernel { node, source_block } = lower_step(cx, original)?;
     let mut doubled = node.clone();
     let kir::Node::Do(Verb::Damage { hits, .. }) = &mut doubled else {

@@ -1,5 +1,6 @@
 use super::*;
 use crate::compose::condition::Read;
+use crate::operands::{Printed, Thing};
 use crate::rules::{card_result, named};
 use mtg_contracts::kir::Past;
 
@@ -103,37 +104,10 @@ impl Site<'_> {
         let leaf = |at: &str, clause: &ast::Condition| self.leaf(at, path, clause, siblings);
         let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| match controller {
             Some(player) if filter.zone.is_none() => self.controlled(player, filter),
-            owner
-                if matches!(
-                    filter.zone.as_deref(),
-                    Some(ast::ZoneRef {
-                        zone: ast::Zone::Graveyard | ast::Zone::Hand | ast::Zone::Library,
-                        ..
-                    })
-                ) =>
-            {
-                let kir::Amount::Count { set } = crate::operands::lower_count_with(
-                    filter,
-                    self.context,
-                    owner,
-                    crate::operands::lower_card_filter,
-                )?
-                else {
-                    return reject("count_condition");
-                };
-                Ok(set)
-            }
             // CR 607.2a: the cards exiled with the source.
-            _ => match crate::compose::linked_exile::counted(filter)? {
-                Some(exiled) => Ok(exiled),
-                None => {
-                    match crate::operands::lower_count_with(filter, self.context, None, |filter| {
-                        crate::operands::board_filter(filter, self.context, false)
-                    })? {
-                        kir::Amount::Count { set } => Ok(set),
-                        _ => reject("count_condition"),
-                    }
-                }
+            owner => match crate::compose::linked_exile::counted(filter)? {
+                Some(exiled) if owner.is_none() => Ok(exiled),
+                _ => crate::operands::matching(filter, &mut self.place().whose(owner)),
             },
         };
         let resolved = |at: &str| self.named_player(at);
@@ -431,11 +405,10 @@ impl Site<'_> {
                     && let Some(filter) = card_filter(&is.filter) =>
             {
                 Cond::Exists {
-                    set: SetExpr::shown(var, if self.context == Context::Triggered {
-                            crate::operands::lower_linked_card_filter(&filter)?
-                        } else {
-                            crate::operands::lower_card_filter(&filter)?
-                        }),
+                    set: SetExpr::shown(
+                        var,
+                        self.place().describe(&filter, Thing::Card(None))?,
+                    ),
                 }
             }
             // CR 608.2h: "if it's a [card filter]" of the one object an
@@ -462,7 +435,8 @@ impl Site<'_> {
                         set: SetExpr::Past {
                             of: siblings.past(step),
                             reached: Some(kir::ZoneExpr::Exile),
-                            filter: crate::operands::lower_card_filter(&is.filter)?,
+                            filter: self.place()
+                                .describe(&is.filter, Thing::Card(None))?,
                         },
                     },
                     cmp: kir::Cmp::AtLeast,
@@ -670,6 +644,11 @@ impl Site<'_> {
         })
     }
 
+    /// A resolving condition's own words.
+    fn place(&self) -> Printed<'_> {
+        Printed::within(self.context, self.vars).lasting_if(false)
+    }
+
     /// The matching permanents "you" or an existential member controls.
     fn controlled(
         &self,
@@ -679,7 +658,7 @@ impl Site<'_> {
         if filter.control.is_some() || filter.zone.is_some() {
             return reject("control_filter");
         }
-        let mut pred = board_filter(filter, self.context, false)?;
+        let mut pred = (self.place()).describe(filter, Thing::Permanent)?;
         pred.0.push(kir::Atom::ControlledBy { player });
         Ok(SetExpr::battlefield(pred))
     }

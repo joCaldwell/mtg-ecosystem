@@ -461,7 +461,7 @@ impl EventPattern {
                     successor: to.is_some_and(HistoryZone::is_graveyard),
                     // CR 603.2c, 603.10a: one card filter and one observer
                     // view.
-                    groups: if not_from.is_none() && object.0.contains(&Atom::NotToken) {
+                    groups: if not_from.is_none() && object.asks_nontoken() {
                         BY_EVENT
                     } else {
                         NOT_GROUPED

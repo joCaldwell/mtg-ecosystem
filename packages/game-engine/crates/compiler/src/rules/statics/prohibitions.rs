@@ -132,11 +132,8 @@ fn banned_activation(x: &ast::GameProhibitionActivate) -> Result<PlayerAction, S
     let sources = match source {
         None => None,
         Some(ast::ObjectRef::Each(each)) if each.filter.cls.is_none() || by_name(&each.filter) => {
-            let filter = ast::ObjectFilter {
-                cls: None,
-                ..(*each.filter).clone()
-            };
-            let filter = lower_static_filter(&filter)
+            let filter = Printed::rule()
+                .describe(&each.filter, Thing::Source)
                 .map_err(|e| format!("prohibit:activate:sources:{}", e.reason))?;
             if !filter.told_card() {
                 return Err("player_restriction:activate:sources".into());
@@ -374,10 +371,9 @@ fn banned_spells(filter: &ast::ObjectFilter) -> Result<Pred, String> {
     if filter.cls != Some(ast::ObjectFilterCls::Spell) {
         return Err("prohibit:cast:spells:class".into());
     }
-    let mut filter = filter.clone();
-    filter.cls = None;
-    let spells =
-        lower_static_filter(&filter).map_err(|e| format!("prohibit:cast:spells:{}", e.reason))?;
+    let spells = Printed::rule()
+        .describe(filter, Thing::Spell)
+        .map_err(|e| format!("prohibit:cast:spells:{}", e.reason))?;
     if !spells.told_card() {
         return Err("player_restriction:cast:spell_filter".into());
     }

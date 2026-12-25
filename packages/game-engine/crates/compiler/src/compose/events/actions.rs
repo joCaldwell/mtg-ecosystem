@@ -1,15 +1,15 @@
 //! Action, phase, status, counter, target, activation, and sacrifice trigger patterns.
 
+use crate::operands::{Printed, Thing};
 use mtg_contracts::kir;
 
 use super::{host_of, only, player_match, subject, tiers, unbound};
 use crate::ast;
 use crate::compose::{
-    Atom, BeginningStep, Card, Context, EventPattern, Failure, PlayerExpr, Pred, SetExpr, Shape,
-    Subject, attached_host, cast_object, cast_trigger, class, linked_exile, lower_event_filter,
-    present_fields, shared_value, trigger_field, unsupported,
+    Atom, BeginningStep, Card, Context, EventPattern, Failure, PlayerExpr, Pred, Shape, Subject,
+    attached_host, cast_object, cast_trigger, class, present_fields, trigger_field, unsupported,
 };
-use crate::operands::{compared_object, one_filter as one};
+use crate::operands::one_filter as one;
 
 pub(super) fn cast(
     trigger: &ast::Trigger,
@@ -40,8 +40,8 @@ pub(super) fn crews(
     if let Some(field) = trigger.first_unread_field(&["what", "recipient"]) {
         return Err(trigger_field(name, field));
     }
-    let source =
-        lower_event_filter(one(&t.recipient).ok_or_else(|| trigger_field(name, "recipient"))?)?;
+    let source = one(&t.recipient).ok_or_else(|| trigger_field(name, "recipient"))?;
+    let source = Printed::event().describe(source, Thing::Permanent)?;
     Ok(EventPattern::BecomesTapped {
         object: subject(card, &t.what)?,
         activator: None,
@@ -79,17 +79,7 @@ pub(super) fn taps_for_mana(
         ast::ObjectRef::Variant29(host) => attached_host(card, host)?,
         what => {
             let printed = one(what).ok_or_else(|| fail("what"))?;
-            let mut plain = printed.clone();
-            let relation = shared_value(printed, &mut plain, |with| {
-                if linked_exile::read(compared_object(with)?) {
-                    Ok(SetExpr::linked(kir::Pred::default()))
-                } else {
-                    Err(fail("characteristicRelations"))
-                }
-            })?;
-            let mut pred = lower_event_filter(&plain)?;
-            pred.0.extend(relation);
-            pred
+            Printed::event().describe(printed, Thing::Permanent)?
         }
     };
     let activator = match tapped.who.as_deref() {
@@ -125,7 +115,7 @@ pub(super) fn adds_mana(
     }
     let source = one(&added.ability_source).ok_or_else(|| fail("abilitySource"))?;
     Ok(EventPattern::BecomesTapped {
-        object: lower_event_filter(source)?,
+        object: Printed::event().describe(source, Thing::Permanent)?,
         activator: Some(player_match(&added.who).ok_or_else(|| fail("who"))?),
         produced: Some(chosen_mana().ok_or_else(|| fail("quantity"))?),
         any_ability: true,
@@ -404,7 +394,7 @@ pub(super) fn transforms(
         match change.into.as_deref() {
             Some(ast::TriggerTransformsInto::Filter(into)) => object
                 .0
-                .extend(crate::operands::lower_linked_event_filter(&into.filter)?.0),
+                .extend(Printed::event().describe(&into.filter, Thing::Permanent)?.0),
             Some(ast::TriggerTransformsInto::Face(_)) if object != Pred::source() => {
                 return Err(trigger_field(name, "into"));
             }
@@ -450,8 +440,8 @@ pub(super) fn targeting(
         {
             TargetingKind::SpellOrAbility
         }
-        _ if of.cls.take_if(|cls| *cls == Spell).is_some() => {
-            let spell = lower_event_filter(&of)?;
+        _ if of.cls == Some(Spell) => {
+            let spell = Printed::event().describe(&of, Thing::Spell)?;
             return Ok(Some((by, TargetingKind::Spell, spell)));
         }
         _ => return Ok(None),
@@ -580,7 +570,13 @@ pub(super) fn activates(
         };
         Ok(Some(EventPattern::Activates {
             player,
-            source: lower_event_filter(&source)?,
+            source: Printed::event().describe(
+                &source,
+                match from {
+                    Some(_) => Thing::Permanent,
+                    None => Thing::Source,
+                },
+            )?,
             from,
         }))
     })
@@ -629,7 +625,9 @@ pub(super) fn sacrifices(
         };
         let object = match sacrificed.what.as_ref() {
             ast::TriggerCastWhat::ObjectRef(what) => subject(card, what)?,
-            ast::TriggerCastWhat::ObjectFilter(what) => lower_event_filter(&cast_object(what))?,
+            ast::TriggerCastWhat::ObjectFilter(what) => {
+                Printed::event().describe(&cast_object(what), Thing::Permanent)?
+            }
         };
         Ok(Some(EventPattern::Sacrifices { player, object }))
     })

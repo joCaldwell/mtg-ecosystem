@@ -122,7 +122,7 @@ pub(super) fn move_replacement(
             // battlefield; a card moved from anywhere only by its own type.
             let filter = match move_subject(&selection.filter, battlefield) {
                 Some(filter) => filter,
-                None if battlefield => static_filter(&selection.filter)?,
+                None if battlefield => static_filter(&selection.filter, Thing::Permanent)?,
                 None => return Err(reject("subject")),
             };
             (
@@ -412,7 +412,7 @@ pub(crate) fn move_subject(filter: &ast::ObjectFilter, battlefield: bool) -> Opt
         return None;
     }
     let mut atoms = match filter.cls {
-        Some(Class::Card) => vec![Atom::NotToken],
+        Some(Class::Card) => vec![Atom::not(Atom::Token)],
         Some(Class::Token) => vec![Atom::Token],
         Some(Class::Permanent) if battlefield => vec![],
         None => vec![],
@@ -420,7 +420,7 @@ pub(crate) fn move_subject(filter: &ast::ObjectFilter, battlefield: bool) -> Opt
     };
     match filter.non_token {
         None => {}
-        Some(true) => atoms.push(Atom::NotToken),
+        Some(true) => atoms.push(Atom::not(Atom::Token)),
         Some(false) => return None,
     }
     if let Some(types) = &filter.types {

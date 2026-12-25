@@ -272,11 +272,8 @@ fn covered(
     let ast::ObjectRef::Each(each) = spells else {
         return Err(step(name, "spells"));
     };
-    let mut filter = (*each.filter).clone();
-    if filter.cls.take() != Some(ast::ObjectFilterCls::Spell) {
-        return Err(step(name, "spells"));
-    }
-    let spells = crate::operands::lower_static_filter(&filter)?;
+    let mut at = Printed::rule();
+    let spells = describe(&each.filter, Thing::Spell, &mut at)?;
     let caster = pilot_player(cx, caster.ok_or_else(|| step(name, "caster"))?)?;
     if reads_game_state(&caster) {
         return Err(step(name, "conditional_players"));

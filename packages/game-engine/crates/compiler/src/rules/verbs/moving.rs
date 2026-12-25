@@ -112,7 +112,7 @@ pub(super) fn own_pick(
         if !referent::mover_matches(cx, who, &players, what)? {
             return Err(operand("own_pick", "mover"));
         }
-        if let Some(cards) = chosen_cards(what, &Owner::Their)? {
+        if let Some(cards) = chosen_cards(what, &Owner::Their, &mut cx.at(None))? {
             // CR 110.2a: under the control of the player who puts it there.
             let to = under(to, players.clone());
             return Ok(Some(picked(cx, players, cards, to)));
@@ -136,7 +136,7 @@ pub(super) fn own_pick(
         }
         SetExpr::Matching {
             zone: kir::ZoneExpr::Hand { of: subject },
-            filter: crate::operands::zoned_card_filter(&selection.filter)?,
+            filter: cx.zoned(&selection.filter)?,
         }
     } else {
         crate::operands::as_member(member.id(), || {

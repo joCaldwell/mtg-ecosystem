@@ -51,11 +51,11 @@ pub(super) fn check_shape(pattern: &EventPattern) -> Result<(), KirError> {
             not_from: None,
             to: Some(HistoryZone::Exile),
             ..
-        } if object.0.contains(&Atom::NotToken)
+        } if object.asks_nontoken()
             && (object.0.iter()).all(|atom| {
                 matches!(
-                    atom,
-                    Atom::NotToken
+                    atom.stripped(),
+                    Atom::Token
                         | Atom::OwnedBy { .. }
                         | Atom::IsNot {
                             object: Ref::Source
@@ -85,7 +85,7 @@ pub(super) fn check_shape(pattern: &EventPattern) -> Result<(), KirError> {
             to,
         } if *from == Some(HistoryZone::Battlefield)
             || not_from.is_some_and(|zone| zone != HistoryZone::Battlefield)
-            || (from.is_none() && not_from.is_none() && !object.0.contains(&Atom::NotToken))
+            || (from.is_none() && not_from.is_none() && !object.asks_nontoken())
             || !from.is_some_and(HistoryZone::is_graveyard)
                 && !to.is_some_and(HistoryZone::is_graveyard)
             || to.is_some_and(|to| !to.is_graveyard()) =>
@@ -137,21 +137,17 @@ pub(super) fn check_card_atoms(pattern: &EventPattern, object: &Pred) -> Result<
         ) && !pattern.puts_source_card())
         && object.has(&|a| {
             if matches!(pattern, EventPattern::Moves { .. })
-                && matches!(a, Atom::NotToken | Atom::OwnedBy { .. })
+                && matches!(a, Atom::Token | Atom::OwnedBy { .. })
             {
                 return false;
             }
             !matches!(
                 a,
                 Atom::Type { .. }
-                    | Atom::NotType { .. }
                     | Atom::AnyType { .. }
                     | Atom::Subtype { .. }
-                    | Atom::NotSubtype { .. }
                     | Atom::Color { .. }
-                    | Atom::NotColor { .. }
                     | Atom::Supertype { .. }
-                    | Atom::NotSupertype { .. }
                     | Atom::ManaCostX {}
                     | Atom::ManaValue { .. }
                     | Atom::AnyOf { .. }

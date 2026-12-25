@@ -148,6 +148,15 @@ fn terms(site: &impl Knows, is: &Pred, part: bool) -> Result<(), KirError> {
             }
             return alternatives.iter().try_for_each(|is| terms(site, is, true));
         }
+        if let Atom::Not { is } = atom {
+            // A missing choice or number answers no, which a denial would
+            // make a yes.
+            let missing = is.reads_answer() || is.computed_bounds().next().is_some();
+            return match is.is_empty() || missing {
+                true => unread("negation"),
+                false => terms(site, is, true),
+            };
+        }
         if !atom.found_on().covers(site.here()) {
             return unread("fact its place lacks");
         }
@@ -159,7 +168,7 @@ fn terms(site: &impl Knows, is: &Pred, part: bool) -> Result<(), KirError> {
         }
         let known = match atom {
             Atom::AnyType { kinds } => !kinds.is_empty(),
-            Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => !subtype.is_empty(),
+            Atom::Subtype { subtype } => !subtype.is_empty(),
             Atom::ControlledBy { player } => site.player(player),
             Atom::OwnedBy { player } | Atom::CommanderOf { player } => site.owner(player),
             Atom::Power { value, .. }
@@ -242,6 +251,7 @@ impl Pred {
             | Atom::Toughness { value, .. }
             | Atom::ManaValue { value, .. } => value.any_ask(|ask| ask.names_missing(test)),
             Atom::AnyOf { alternatives } => alternatives.iter().any(|is| is.any_object(test)),
+            Atom::Not { is } => is.any_object(test),
             atom => atom.relation().is_some_and(|(_, other)| test(other)),
         })
     }
@@ -304,6 +314,6 @@ impl Knows for Plain {
     }
     // A card's keywords are read in no hidden zone.
     fn closed(&self, atom: &Atom, _part: bool) -> bool {
-        !self.players && matches!(atom, Atom::Keyword { .. } | Atom::NotKeyword { .. })
+        !self.players && matches!(atom, Atom::Keyword { .. })
     }
 }

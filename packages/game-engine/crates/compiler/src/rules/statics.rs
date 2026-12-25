@@ -1,6 +1,7 @@
 //! Static source lowering (CR 604, 611.3, 613, 118.7 and 601.2f).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::operands::{Printed, Thing};
 use kir::{
     ActivationBan, ActivationProhibition, Allowance, Change, Cond, CostChange, GrantedAbility,
     HandSizeChange, HistoryZone, ManaChange, PlayerAction, PlayerRestriction, Priced, PricedAction,
@@ -49,7 +50,6 @@ use modify::{modify, negative};
 use move_replacement::{discard_replacement, move_replacement};
 pub(crate) use move_replacement::{entry_gift, move_subject, uncast_entry};
 pub(super) use numbers::number;
-use numbers::{counted_beside, counted_set};
 use permissions::{
     cast_permission, exiled_instead, granted_graveyard_flashback, library_top_look,
     look_permission, play_or_cast,

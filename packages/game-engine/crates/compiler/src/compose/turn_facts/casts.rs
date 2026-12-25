@@ -1,5 +1,6 @@
 //! Cast-history conditions, cast-mana checks, and paid-cost / kicker queries.
 
+use crate::operands::{Printed, Thing};
 use mtg_contracts::kir::{
     self, Cmp, Cond, HistoryAggregate, HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow,
     HistoryZone, Ref,
@@ -119,9 +120,9 @@ pub(super) fn cast(clause: &ast::ConditionCastCount) -> Option<Check> {
             }) =>
         {
             HistoryCast {
-                spell: Pred(vec![kir::Atom::NotType {
+                spell: Pred(vec![kir::Atom::not(kir::Atom::Type {
                     kind: CardKind::Creature,
-                }]),
+                })]),
                 ..HistoryCast::default()
             }
         }
@@ -160,12 +161,8 @@ pub(super) fn cast(clause: &ast::ConditionCastCount) -> Option<Check> {
                 matches!(*field, "cls" | "colors" | "types" | "all_of" | "any_of")
             }) =>
         {
-            let printed = ast::ObjectFilter {
-                cls: None,
-                ..what.as_ref().clone()
-            };
             HistoryCast {
-                spell: crate::operands::lower_event_filter(&printed).ok()?,
+                spell: Printed::event().describe(what, Thing::Spell).ok()?,
                 ..HistoryCast::default()
             }
         }

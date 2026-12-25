@@ -1,13 +1,14 @@
 //! Mana spending restrictions, spend-time riders, delayed triggers, and purchase predicates.
 use crate::ast;
 use crate::compose::vars::VarIds;
+use crate::operands::{Printed, Thing};
 use crate::operands::{fixed_positive_amount, present_fields};
 use crate::{Failure, unsupported};
 use mtg_contracts::kir::{self, Atom, EventPattern, HistoryZone, PlayerExpr, Pred};
 use mtg_contracts::mana_spend::CostMark;
 use mtg_contracts::{
-    CardKind, CastKeyword, FunctioningZone, KeywordAbility, ManaPurchase, ManaSpendEffect,
-    ManaUnitRule, SpellProgram, SpellTiming, TriggerCondition, TriggeredAbility,
+    CastKeyword, FunctioningZone, KeywordAbility, ManaPurchase, ManaSpendEffect, ManaUnitRule,
+    SpellProgram, SpellTiming, TriggerCondition, TriggeredAbility,
 };
 
 /// CR 106.6: prove the permit and spend-time rider for each unit of mana.
@@ -132,9 +133,8 @@ fn entry_counters_rider(rider: &ast::ManaSpendingRiderEntry) -> Result<ManaSpend
     match effect.what.as_ref() {
         ast::ObjectRef::It(_) => {}
         ast::ObjectRef::That(that) if that.plural.is_none() => {
-            let mut filter = that.filter.as_ref().clone();
-            filter.cls = None;
-            let restated = spend_filter(filter, kir::Context::Spell)?;
+            let restated = Printed::of(kir::Context::Spell)
+                .describe(&that.filter, Thing::said(&that.filter))?;
             if !restated.0.iter().all(|atom| spell.0.contains(atom)) {
                 return Err(reject());
             }
@@ -158,27 +158,6 @@ fn entry_counters_rider(rider: &ast::ManaSpendingRiderEntry) -> Result<ManaSpend
         kind,
         amount,
     })
-}
-
-/// "Shares a creature type with your commander" (CR 903.3): the shared
-/// creature type of exactly one commander you own, with no "among" scope.
-fn shares_creature_type_with_your_commander(relation: &ast::CharacteristicRelation) -> bool {
-    let ast::CharacteristicRelation::SharedValue(shared) = relation else {
-        return false;
-    };
-    let ast::CharacteristicOperand::Object(operand) = shared.with.as_ref() else {
-        return false;
-    };
-    let ast::CharacteristicOperandObjectWhat::ObjectRef(what) = operand.what.as_ref() else {
-        return false;
-    };
-    let ast::ObjectRef::Commander(commander) = what.as_ref() else {
-        return false;
-    };
-    shared.characteristic == ast::SharedCharacteristic::CreatureType
-        && shared.among.is_none()
-        && matches!(*commander.owner, ast::PlayerRef::You(_))
-        && matches!(commander.count.as_ref(), ast::Amount::Fixed(fixed) if fixed.value == 1)
 }
 
 /// CR 106.6, 603.7a: "When that mana is spent to cast [spell], [effects]."
@@ -267,32 +246,7 @@ fn spend_trigger_filter(purchase: &ast::ManaSpendingUse) -> Result<Pred, Failure
     if cast.from.is_some() || cast.filter.cls != Some(ast::ObjectFilterCls::Spell) {
         return Err(reject("purchase"));
     }
-    let mut filter = cast.filter.as_ref().clone();
-    filter.cls = None;
-    let relations = filter.characteristic_relations.take().unwrap_or_default();
-    let mut spell = spend_filter(filter, kir::Context::Triggered)?;
-    for relation in &relations {
-        if !shares_creature_type_with_your_commander(relation)
-            || !spell.0.contains(&Atom::Type {
-                kind: CardKind::Creature,
-            })
-        {
-            return Err(reject("spell relation"));
-        }
-        spell.0.push(Atom::SharesValue {
-            characteristic: kir::SharedCharacteristic::CreatureType,
-            set: kir::SetExpr::Matching {
-                zone: kir::ZoneExpr::Anywhere,
-                filter: Pred(vec![Atom::CommanderOf {
-                    player: PlayerExpr::you(kir::Context::Triggered),
-                }]),
-            },
-        });
-    }
-    if relations.len() > 1 {
-        return Err(reject("spell relation"));
-    }
-    Ok(spell)
+    Printed::event().describe(&cast.filter, Thing::Spell)
 }
 
 fn cannot_counter_purchased_spell(effects: &[ast::Sentence]) -> bool {
@@ -352,7 +306,7 @@ pub(in crate::rules) fn spend_purchases(
                             .all(|field| ["any_of", "cls"].contains(field))
                 });
                 for spell in either.unwrap_or(std::slice::from_ref(&*cast.filter)) {
-                    rows.push(cast_purchase(spell.clone(), from)?);
+                    rows.push(cast_purchase(spell, from)?);
                 }
                 continue;
             }
@@ -378,16 +332,15 @@ pub(in crate::rules) fn spend_purchases(
                     });
                     continue;
                 };
-                let mut source = source.clone();
-                let battlefield = match source.cls.take() {
+                let (of, battlefield) = match source.cls {
                     // CR 109.2: a bare type or subtype denotes a permanent.
-                    None | Some(ObjectFilterCls::Permanent) => true,
+                    None | Some(ObjectFilterCls::Permanent) => (Thing::Permanent, true),
                     // CR 113.7: a source of an ability can be in any zone.
-                    Some(ObjectFilterCls::Source) => false,
+                    Some(ObjectFilterCls::Source) => (Thing::Source, false),
                     _ => return Err(unsupported("mana", "unsupported spend source class")),
                 };
                 ManaPurchase::Activation {
-                    source: spend_filter(source, kir::Context::Activated)?,
+                    source: Printed::cost().describe(source, of)?,
                     battlefield,
                     keyword,
                 }
@@ -414,15 +367,10 @@ pub(in crate::rules) fn spend_purchases(
                 },
                 _ => return Err(unsupported("mana", "unsupported spend purchase")),
             },
-            Use::TurnFaceUp(turned) => {
-                let mut permanent = turned.what.as_ref().clone();
-                if permanent.cls == Some(ObjectFilterCls::Permanent) {
-                    permanent.cls = None;
-                }
-                ManaPurchase::TurnFaceUp {
-                    permanent: spend_filter(permanent, kir::Context::Spell)?,
-                }
-            }
+            Use::TurnFaceUp(turned) => ManaPurchase::TurnFaceUp {
+                permanent: Printed::of(kir::Context::Spell)
+                    .describe(&turned.what, Thing::Permanent)?,
+            },
             Use::Foretell(_) => ManaPurchase::Foretell {},
             Use::UnlockDoor(_) => ManaPurchase::UnlockDoor {},
             _ => return Err(unsupported("mana", "unsupported spend purchase")),
@@ -445,14 +393,10 @@ fn cast_origin(zone: &ast::ZoneRef) -> Result<HistoryZone, Failure> {
 }
 
 fn cast_purchase(
-    mut spell: ast::ObjectFilter,
+    printed: &ast::ObjectFilter,
     from: Option<HistoryZone>,
 ) -> Result<ManaPurchase, Failure> {
-    if !matches!(spell.cls.take(), None | Some(ast::ObjectFilterCls::Spell)) {
-        return Err(unsupported("mana", "unsupported spend purchase"));
-    }
-    let paid = spell.kicked.take().map(|_| CastKeyword::Kicker);
-    let has = match spell.with_ability.as_deref() {
+    let has = match printed.with_ability.as_deref() {
         Some([keyword]) => match keyword.as_str() {
             "flashback" => Some(CastKeyword::Flashback),
             "freerunning" => Some(CastKeyword::Freerunning),
@@ -460,55 +404,20 @@ fn cast_purchase(
         },
         _ => None,
     };
+    let mut spell = printed.clone();
+    let paid = spell.kicked.take().map(|_| CastKeyword::Kicker);
     if has.is_some() {
         spell.with_ability = None;
     }
-    let x_cost = (spell.mana_cost_contains).take_if(|symbols| symbols.as_slice() == ["X"]);
-    let mut filter = spend_filter(spell, kir::Context::Spell)?;
-    filter.0.extend(x_cost.map(|_| Atom::ManaCostX {}));
+    spell.cls = Some(ast::ObjectFilterCls::Spell);
+    let spell = crate::references::copied(printed, spell);
+    if !matches!(printed.cls, None | Some(ast::ObjectFilterCls::Spell)) {
+        return Err(unsupported("mana", "unsupported spend purchase"));
+    }
     Ok(ManaPurchase::Spell {
-        filter,
+        filter: Printed::of(kir::Context::Spell).describe(&spell, Thing::Spell)?,
         from,
         has,
         paid,
     })
-}
-
-fn spend_filter(mut filter: ast::ObjectFilter, context: kir::Context) -> Result<Pred, Failure> {
-    if filter.cls.is_some() {
-        return Err(unsupported("mana", "class in spend predicate group"));
-    }
-    let all_of = filter.all_of.take();
-    let any_of = filter.any_of.take();
-    let site = crate::operands::FilterSite::linked(kir::PlayerExpr::you(context));
-    let mut pred = crate::operands::lower_filter_for(&filter, &site)?;
-    if let Some(all_of) = all_of {
-        match crate::operands::type_alternatives(&all_of, "spend") {
-            Ok(kinds) => pred.0.push(Atom::AnyType { kinds }),
-            Err(_) if !all_of.is_empty() => {
-                for group in all_of {
-                    let group = spend_filter(group, context)?;
-                    if group.is_empty() {
-                        return Err(unsupported("mana", "empty spend predicate conjunct"));
-                    }
-                    pred.0.extend(group.0);
-                }
-            }
-            Err(error) => return Err(error),
-        }
-    }
-    if let Some(any_of) = any_of {
-        if any_of.len() < 2 {
-            return Err(unsupported("mana", "spend predicate alternatives"));
-        }
-        let alternatives: Vec<_> = any_of
-            .into_iter()
-            .map(|filter| spend_filter(filter, context))
-            .collect::<Result<_, _>>()?;
-        if alternatives.iter().any(Pred::is_empty) {
-            return Err(unsupported("mana", "empty spend predicate alternative"));
-        }
-        pred.0.push(Atom::AnyOf { alternatives });
-    }
-    Ok(pred)
 }

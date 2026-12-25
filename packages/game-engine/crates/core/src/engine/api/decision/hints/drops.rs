@@ -248,8 +248,7 @@ impl<'t> Reach<'t> {
         fn reads_taps(filter: &Pred) -> bool {
             filter.0.iter().any(|atom| match atom {
                 Atom::Tapped | Atom::Untapped => true,
-                Atom::AnyOf { alternatives } => alternatives.iter().any(reads_taps),
-                _ => false,
+                atom => atom.parts().iter().any(reads_taps),
             })
         }
         !self.ripples

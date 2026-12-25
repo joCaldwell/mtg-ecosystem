@@ -543,7 +543,7 @@ pub(crate) fn until_put(
     let reveal = reveal_until(step)?;
     let (puts, sentences) = puts(&reveal, rest, next)?;
     Some((|| {
-        let filter = card_filter(cx, reveal.filter, lower_card_filter)?;
+        let filter = cx.cards(reveal.filter)?;
         let you = kir::PlayerExpr::you(cx.context);
         // CR 701.20a: the found cards are bound inside the revealed prefix.
         let (shown, found) = (cx.vars.bind(), cx.vars.bind());

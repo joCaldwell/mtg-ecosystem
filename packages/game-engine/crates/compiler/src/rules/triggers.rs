@@ -1,5 +1,6 @@
 //! Triggered abilities and their event subjects (CR 603).
 use super::*;
+use crate::operands::{Printed, Thing};
 
 /// A trigger outside the reviewed forms, or one field of it no lowerer
 /// reads: `trigger:<name>:<field>`.
@@ -15,7 +16,9 @@ pub(crate) fn cast_operands(cast: &ast::TriggerCast) -> Result<Pred, Failure> {
     let field = |field| trigger_field("cast", field);
     selector(&cast.who).ok_or_else(|| field("who"))?;
     match cast.what.as_ref() {
-        ast::TriggerCastWhat::ObjectFilter(what) => lower_cast_filter(&cast_object(what)),
+        ast::TriggerCastWhat::ObjectFilter(what) => {
+            Printed::event().describe(&cast_object(what), Thing::Spell)
+        }
         // CR 113.6k, 601.2i: this source's own cast, from the stack.
         ast::TriggerCastWhat::ObjectRef(object)
             if matches!(object.as_ref(), ast::ObjectRef::This(this) if this.noun == "spell")
@@ -86,7 +89,7 @@ pub(crate) fn plays_trigger(plays: &ast::TriggerPlays) -> Result<EventPattern, F
     if !card {
         return Ok(EventPattern::LandPlayed {
             player,
-            land: lower_event_filter(&what)?,
+            land: Printed::event().describe(&what, Thing::Card(None))?,
             from,
             not_from,
         });
@@ -131,7 +134,7 @@ pub(crate) fn cast_origin(zone: &ast::ZoneRef) -> Option<kir::HistoryZone> {
 pub(crate) fn copy_trigger(copy: &ast::TriggerCopy) -> Result<EventPattern, Failure> {
     Ok(EventPattern::Copy {
         copier: event_caster(&copy.who, Context::Triggered)?,
-        spell: lower_cast_filter(&copy.what)?,
+        spell: Printed::event().describe(&copy.what, Thing::Spell)?,
     })
 }
 

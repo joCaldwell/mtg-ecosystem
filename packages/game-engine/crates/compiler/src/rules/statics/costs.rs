@@ -78,7 +78,9 @@ fn changes(
 }
 
 /// CR 115.1: `filter` without its "that target [an object]", and that object.
-fn targeting(filter: &ast::ObjectFilter) -> Result<(ast::ObjectFilter, Option<Scope>), Failure> {
+fn targeting(
+    filter: &ast::ObjectFilter,
+) -> Result<(crate::references::Copied<ast::ObjectFilter>, Option<Scope>), Failure> {
     // The account knows the printed node, not a copy of it.
     let targets = match filter.targets.as_deref() {
         None => None,
@@ -93,9 +95,9 @@ fn targeting(filter: &ast::ObjectFilter) -> Result<(ast::ObjectFilter, Option<Sc
         }
         Some(_) => return Err(gap("cost-modification:targets")),
     };
-    let mut filter = filter.clone();
-    filter.targets = None;
-    Ok((filter, targets))
+    let mut rest = filter.clone();
+    rest.targets = None;
+    Ok((crate::references::copied(filter, rest), targets))
 }
 
 /// "A [quality]" as a target: a permanent, a spell or a graveyard card.
@@ -104,20 +106,17 @@ fn one_target(f: &ast::ObjectRefFilter) -> Result<Scope, Failure> {
     if !one || f.up_to.is_some() || f.group_constraints.is_some() || f.random.is_some() {
         return Err(gap("cost-modification:targets"));
     }
-    let mut filter = (*f.filter).clone();
-    let zone = match filter.cls {
-        _ if on_battlefield(&filter) => {
-            return static_filter(&filter).map(Scope::matching);
-        }
-        Some(ast::ObjectFilterCls::Spell) => ZoneExpr::Stack,
+    let filter = &*f.filter;
+    let (of, zone) = match filter.cls {
+        _ if on_battlefield(filter) => (Thing::Permanent, ZoneExpr::Battlefield),
+        Some(ast::ObjectFilterCls::Spell) => (Thing::Spell, ZoneExpr::Stack),
         // CR 109.2a: a card a spell targets with no zone named is in a
         // graveyard.
-        Some(ast::ObjectFilterCls::Card) => ZoneExpr::Graveyards,
+        Some(ast::ObjectFilterCls::Card) => (Thing::Card(None), ZoneExpr::Graveyards),
         _ => return Err(gap("cost-modification:targets")),
     };
-    filter.cls = None;
     Ok(Scope::Matching {
-        filter: crate::operands::lower_card_filter(&filter)?,
+        filter: static_filter(filter, of)?,
         member: None,
         zone,
     })
@@ -335,7 +334,8 @@ fn activation_cost(
         let ast::ObjectRef::Each(each) = abilities.as_ref() else {
             return Err(reject());
         };
-        let (mut filter, wanted) = targeting(&each.filter)?;
+        let (rest, wanted) = targeting(&each.filter)?;
+        let mut filter = (*rest).clone();
         // CR 605.1a: an ability that targets is no mana ability.
         if filter.mana_ability.take().is_some_and(|mana| !mana) || wanted.is_some() {
             which = ActivationBan::NonMana;

@@ -448,7 +448,7 @@ fn your_cards(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<SetEx
         let Some((set, filter, true)) = card_result::public_cards(cx, &all.filter)? else {
             return Ok(None);
         };
-        let filter = crate::operands::lower_card_filter(&filter)?;
+        let filter = cx.cards(&filter)?;
         return Ok(Some(selection::matching(set, filter)));
     }
     // CR 406.2: so is a card an earlier step exiled from your library.
@@ -647,7 +647,7 @@ fn one_of_zones(what: &ast::ObjectRef) -> Option<Vec<ast::ObjectRef>> {
 /// CR 608.2c-d, 110.2: move cards of your hand or graveyard chosen as the
 /// instruction resolves. `None` when `what` names no such cards.
 pub(super) fn chosen(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
     to: Destination,
 ) -> Result<Option<Instruction>, Failure> {
@@ -664,7 +664,7 @@ pub(super) fn chosen(
             source_block: cx.source_block,
         }));
     }
-    let Some(cards) = chosen_cards(what, &Owner::Your)? else {
+    let Some(cards) = chosen_cards(what, &Owner::Your, &mut cx.at(None))? else {
         return Ok(None);
     };
     let ChosenCards { from, up_to, .. } = cards;
@@ -693,7 +693,8 @@ pub(crate) fn fixed_entry_counters(
         .map(|item| {
             let only = (item.entrant.as_deref())
                 .map(|only| {
-                    crate::operands::lower_object_filter(only, PlayerExpr::static_controller())
+                    let mut at = Printed::rule();
+                    describe(only, Thing::Permanent, &mut at)
                 })
                 .transpose()?;
             let count = crate::operands::fixed_count(&item.count)

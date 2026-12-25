@@ -171,7 +171,10 @@ pub(super) fn try_lower_resolution_choice<'a>(
     let may = matches!(s, ast::Effect::ChooseObject(choice) if choice.optional.is_some());
     let you = PlayerExpr::you(cx.context);
     // CR 608.2c: "if it's a [filter]" tests the thing chosen.
-    let tested = |next: &ast::Sentence, var: u32| -> Result<Option<kir::Cond>, Failure> {
+    let tested = |cx: &mut StepCx<'_>,
+                  next: &ast::Sentence,
+                  var: u32|
+     -> Result<Option<kir::Cond>, Failure> {
         let of = Ref::BoundVar { id: var };
         Ok(match next.condition.as_deref() {
             Some(ast::Condition::YouDo(_)) if may => Some(kir::Cond::Compare {
@@ -184,10 +187,8 @@ pub(super) fn try_lower_resolution_choice<'a>(
             Some(ast::Condition::IsFilter(is)) if !may => Some(kir::Cond::Satisfies {
                 object: of,
                 filter: match is.filter.cls {
-                    Some(ast::ObjectFilterCls::Card) => {
-                        crate::operands::lower_card_filter(&is.filter)?
-                    }
-                    _ => crate::operands::lower_object_filter(&is.filter, you.clone())?,
+                    Some(ast::ObjectFilterCls::Card) => cx.cards(&is.filter)?,
+                    _ => cx.permanents(&is.filter, None)?,
                 },
             }),
             _ => None,
@@ -355,7 +356,7 @@ pub(super) fn try_lower_resolution_choice<'a>(
                 read(cx, &mut body, step)?;
             }
             if next.condition.is_some() {
-                let condition = tested(next, var)?.ok_or_else(|| step(verb, "condition"))?;
+                let condition = tested(cx, next, var)?.ok_or_else(|| step(verb, "condition"))?;
                 let then = kir::Node::Seq(body.drain(from..).collect());
                 for step in next.otherwise.iter().flat_map(|other| &other.steps) {
                     read(cx, &mut body, step)?;

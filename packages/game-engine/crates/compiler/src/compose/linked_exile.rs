@@ -4,6 +4,7 @@
 //! (CR 603.2).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::operands::{Printed, Thing};
 use std::cell::Cell;
 
 thread_local! {
@@ -331,7 +332,7 @@ pub(crate) fn counted(filter: &ast::ObjectFilter) -> Result<Option<kir::SetExpr>
         return Err(crate::operands::operand("filter", "linked_exile_other"));
     }
     Ok(Some(kir::SetExpr::linked(
-        crate::operands::lower_card_filter(&rest)?,
+        Printed::event().describe(&rest, Thing::Card(None))?,
     )))
 }
 

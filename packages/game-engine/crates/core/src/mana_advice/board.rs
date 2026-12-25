@@ -444,10 +444,8 @@ pub(super) fn possible_ability_loss<'a>(
                                 && (!after_types
                                     || !filter.0.iter().any(|atom| {
                                         matches!(
-                                            atom,
-                                            Atom::Type { .. }
-                                                | Atom::NotType { .. }
-                                                | Atom::AnyType { .. }
+                                            atom.stripped(),
+                                            Atom::Type { .. } | Atom::AnyType { .. }
                                         ) && query::matches_atom(
                                             object,
                                             holder.controller.into(),

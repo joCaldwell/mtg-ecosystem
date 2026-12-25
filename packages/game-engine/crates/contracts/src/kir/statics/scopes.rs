@@ -14,12 +14,9 @@ pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
         }
         | Atom::Blocked { by: Some(other) } => matches!(other, Ref::Source | Ref::AttachedTo),
         Atom::Type { .. }
-        | Atom::NotType { .. }
         | Atom::Supertype { .. }
-        | Atom::NotSupertype { .. }
         | Atom::ManaCostX {}
         | Atom::Color { .. }
-        | Atom::NotColor { .. }
         | Atom::Designated { .. }
         | Atom::Tapped
         | Atom::Untapped
@@ -32,17 +29,14 @@ pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
         | Atom::Blocking { .. }
         | Atom::Blocked { .. }
         | Atom::Token
-        | Atom::NotToken
         | Atom::Keyword { .. }
-        | Atom::NotKeyword { .. }
-        | Atom::Named { .. }
-        | Atom::NotNamed { .. } => true,
+        | Atom::Named { .. } => true,
         // CR 607.2d: read from the source, which [`answers_linked`] proves.
         atom if atom.answer_read().is_some() => atom.reads_kept(),
         Atom::Chosen { .. } => false,
         Atom::Parity { .. } => true,
         Atom::AnyType { kinds } => !kinds.is_empty(),
-        Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => !subtype.is_empty(),
+        Atom::Subtype { subtype } => !subtype.is_empty(),
         // CR 903.3: commander designation belongs to the card.
         Atom::ControlledBy { player } | Atom::OwnedBy { player } | Atom::CommanderOf { player } => {
             player_is_bound(player)
@@ -58,6 +52,7 @@ pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
         Atom::AnyOf { alternatives } => {
             !alternatives.is_empty() && alternatives.iter().all(declaration_pred_valid)
         }
+        Atom::Not { is } => !is.is_empty() && declaration_pred_valid(is),
         Atom::Is { .. }
         | Atom::SharesValue { .. }
         | Atom::AttachedTo { .. }

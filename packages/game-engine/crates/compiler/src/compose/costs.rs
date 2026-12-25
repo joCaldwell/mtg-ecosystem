@@ -6,6 +6,7 @@
 //! pinned 2026-11-06.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::operands::{Printed, Thing};
 
 pub(crate) mod chosen;
 
@@ -757,7 +758,7 @@ fn counter_cost_filter(cost: &ast::Cost, subject: &ast::ObjectRef) -> Result<kir
     let mut filter = filter.clone();
     filter.control = None;
     let another = filter.other.take() == Some(true);
-    let mut filter = crate::operands::lower_cost_permanent_filter(&filter)?;
+    let mut filter = Printed::cost().describe(&filter, Thing::Permanent)?;
     if another {
         filter.0.push(Atom::IsNot {
             object: kir::Ref::Source,
@@ -1104,7 +1105,7 @@ fn paid_reduction(
     let noun = match present_fields(&of).as_slice() {
         ["cls"] => true,
         ["types"] => {
-            let named = crate::operands::lower_cost_permanent_filter(&of).ok()?;
+            let named = Printed::cost().describe(&of, Thing::Permanent).ok()?;
             cost.filters().eq([&named])
         }
         _ => false,

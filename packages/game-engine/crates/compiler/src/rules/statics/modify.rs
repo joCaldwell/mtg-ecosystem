@@ -174,12 +174,13 @@ fn pt_modifier(
                 _ if affects.attachment().is_some() => Ref::AttachedTo,
                 _ => Ref::BoundVar { id: member_id },
             };
-            let set = counted_beside(each, None, Some(&changed)).map_err(|e| {
-                gap(&format!(
-                    "modifier:for-each:{}",
-                    e.reason.strip_prefix("static:").unwrap_or(&e.reason)
-                ))
-            })?;
+            let set = crate::operands::matching(each, &mut Printed::rule().changing(changed))
+                .map_err(|e| {
+                    gap(&format!(
+                        "modifier:for-each:{}",
+                        e.reason.strip_prefix("static:").unwrap_or(&e.reason)
+                    ))
+                })?;
             *reads_member |= matches!(&set, SetExpr::Matching { filter, .. }
                 if filter.any_object(&|object| *object == Ref::BoundVar { id: member_id }));
             Ok(Change::PowerToughness {

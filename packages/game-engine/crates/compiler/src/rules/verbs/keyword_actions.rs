@@ -507,9 +507,9 @@ pub(super) fn connive(
                 set: SetExpr::Past {
                     of: kir::Past::Step { id: discarded },
                     reached: None,
-                    filter: Pred(vec![Atom::NotType {
+                    filter: Pred(vec![Atom::not(Atom::Type {
                         kind: CardKind::Land,
-                    }]),
+                    })]),
                 },
             },
         )),
@@ -723,9 +723,9 @@ pub(super) fn recruit(cx: &mut StepCx<'_>) -> kir::Node {
                 set: SetExpr::Past {
                     of: kir::Past::Step { id: discarded },
                     reached: None,
-                    filter: Pred(vec![Atom::NotType {
+                    filter: Pred(vec![Atom::not(Atom::Type {
                         kind: CardKind::Land,
-                    }]),
+                    })]),
                 },
             },
             then: Box::new(one_token(you, soldier)),

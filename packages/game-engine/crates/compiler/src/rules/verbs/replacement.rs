@@ -211,14 +211,15 @@ fn lower_move(
     let object = match subject {
         MoveExile::CastSpell => return play_card::lower_graveyard_exile(cx),
         MoveExile::Matching(filter) => {
-            let mut filter = filter.clone();
-            if filter.cls == Some(ast::ObjectFilterCls::Card) {
-                filter.cls = None;
-            }
-            let mut filter = crate::operands::lower_declaration_filter(&filter)?;
+            let thing = match filter.cls {
+                Some(ast::ObjectFilterCls::Card) => Thing::Card(None),
+                _ => Thing::Permanent,
+            };
+            let mut at = Printed::rule();
+            let mut filter = describe(filter, thing, &mut at)?;
             // CR 111.1, 111.7: a token is no card.
             if matches!(event.from.as_deref(), Some(Anywhere)) {
-                filter.0.push(Atom::NotToken);
+                filter.0.push(Atom::not(Atom::Token));
             }
             Scope::matching(filter)
         }

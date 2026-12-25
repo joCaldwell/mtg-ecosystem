@@ -390,15 +390,8 @@ pub(super) fn enters_with_counters(
 
 /// CR 607.2d, 614.12a: a count where "that player" is `who`, just chosen.
 fn of_the_chosen(filter: &ast::ObjectFilter, who: &PlayerExpr) -> Result<Amount, Failure> {
-    let mut terms = filter.clone();
-    let that = terms.control == Some(ast::ObjectFilterControl::ThatPlayer);
-    if that {
-        terms.control = None;
-    }
-    let terms = crate::references::copied(filter, terms);
-    let controller = that.then(|| who.clone());
     Ok(Amount::Count {
-        set: super::numbers::counted_set(&terms, controller)?,
+        set: crate::operands::matching(filter, &mut Printed::rule().whose(Some(who.clone())))?,
     })
 }
 
@@ -493,8 +486,8 @@ fn entry_reveal_filter(cost: &ast::CostReveal) -> Result<Pred, Failure> {
     {
         return Err(gap("entry-choice:reveal:count"));
     }
-    let mut filter = (*what.filter).clone();
-    match filter.zone.take().as_deref() {
+    let zone = what.filter.zone.as_deref();
+    match zone {
         Some(ast::ZoneRef {
             zone: ast::Zone::Hand,
             owner,
@@ -503,10 +496,10 @@ fn entry_reveal_filter(cost: &ast::CostReveal) -> Result<Pred, Failure> {
         }) if owner.as_deref() == Some(&Owner::Your) => {}
         _ => return Err(gap("entry-choice:reveal:zone")),
     }
-    if filter.cls != Some(ast::ObjectFilterCls::Card) {
+    if what.filter.cls != Some(ast::ObjectFilterCls::Card) {
         return Err(gap("entry-choice:reveal:class"));
     }
-    let pred = lower_card_filter(&filter)?;
+    let pred = Printed::rule().describe(&what.filter, Thing::Card(zone))?;
     if pred.0.is_empty() {
         return Err(gap("entry-choice:reveal:unfiltered"));
     }

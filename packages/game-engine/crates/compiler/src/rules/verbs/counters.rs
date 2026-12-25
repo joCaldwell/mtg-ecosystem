@@ -366,7 +366,7 @@ pub(super) fn distribute(
     }
     let counter = object_counter_kind(&d.counter.r#type)?;
     let total = cx.number(&d.count)?;
-    let among = SetExpr::battlefield(pilot_filter_relative(cx, &among.filter, None)?);
+    let among = SetExpr::battlefield(cx.permanents(&among.filter, None)?);
     Ok(division(cx, among, total, false, |on, var| {
         Verb::put_counters(on, counter, Amount::Share { var })
     }))
@@ -395,7 +395,7 @@ fn divided_transfer(
         object: Ref::Source,
         counter: Some(counter.clone()),
     };
-    let among = SetExpr::battlefield(pilot_filter_relative(cx, &to.filter, None)?);
+    let among = SetExpr::battlefield(cx.permanents(&to.filter, None)?);
     Ok(division(cx, among, total, true, |to, var| {
         Verb::TransferCounters {
             from: Ref::Source,

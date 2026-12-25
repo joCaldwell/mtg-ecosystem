@@ -68,10 +68,10 @@ fn spells_cast(
         .as_deref()
         .map(|zone| cast_zone(zone, &caster))
         .transpose()?;
-    let mut filter = filter.clone();
-    filter.cls = None;
-    filter.cast = None;
-    Ok((caster, static_filter(&filter)?, from))
+    let mut spells = filter.clone();
+    spells.cast = None;
+    let spells = crate::references::copied(filter, spells);
+    Ok((caster, static_filter(&spells, Thing::Spell)?, from))
 }
 
 /// One rule for each gift. A tap payment or a cost is read before X is
@@ -200,8 +200,7 @@ pub(super) fn free_from_hand(
         Some(_) => return None,
     };
     let filter = one_or_each(what, limit.is_some())?;
-    let mut filter = filter.clone();
-    if filter.cls.take() != Some(ast::ObjectFilterCls::Spell) {
+    if filter.cls != Some(ast::ObjectFilterCls::Spell) {
         return None;
     }
     Some((|| {
@@ -209,7 +208,7 @@ pub(super) fn free_from_hand(
             .map(|limit| turn_limit(limit.maximum, limit.during))
             .transpose()?;
         let free = instead(no_mana(), limit);
-        let spells = static_filter(&filter)?;
+        let spells = static_filter(filter, Thing::Spell)?;
         let caster = PlayerExpr::static_controller();
         grants(caster, spells, Some(HistoryZone::OwnHand), None, vec![free])
     })())
@@ -274,11 +273,10 @@ pub(super) fn cast_spell_abilities(
     let ast::ObjectRef::Each(each) = &*scope.spells else {
         return Err(gap("cast-spell-abilities:spells"));
     };
-    let mut rest = (*each.filter).clone();
-    if rest.cls.take() != Some(ast::ObjectFilterCls::Spell) {
+    if each.filter.cls != Some(ast::ObjectFilterCls::Spell) {
         return Err(gap("cast-spell-abilities:spells"));
     }
-    let spells = static_filter(&rest)?;
+    let spells = static_filter(&each.filter, Thing::Spell)?;
     if scope.not_from.is_some() {
         return Err(gap("cast-spell-abilities:not-from"));
     }

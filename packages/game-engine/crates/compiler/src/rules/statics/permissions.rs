@@ -247,9 +247,9 @@ pub(super) fn play_or_cast(
         return Err(refuse("land"));
     }
     let mut spells = member(spell, ast::CardPlayInstructionAction::Cast, true)?;
-    spells.0.push(kir::Atom::NotType {
+    spells.0.push(kir::Atom::not(kir::Atom::Type {
         kind: CardKind::Land,
-    });
+    }));
     let affects = Scope::matching(Pred(vec![kir::Atom::AnyOf {
         alternatives: vec![lands, spells],
     }]));
@@ -447,14 +447,12 @@ pub(super) fn granted_graveyard_flashback(
     {
         return Err(gap("modifier:grant:cost-definition"));
     }
-    let mut filter = each.filter.clone();
-    filter.cls = None;
-    filter.zone = None;
+    let cards = Thing::Card(each.filter.zone.as_deref());
     Ok(Some(rule(
         FunctioningZone::Battlefield,
         StaticRule::PlayPermission {
             zone: kir::PlayZone::OwnGraveyard,
-            affects: Scope::matching(static_filter(&filter)?),
+            affects: Scope::matching(static_filter(&each.filter, cards)?),
             action: kir::PlayAction::Cast,
             use_limit: None,
             cost: Some(kir::PlayPrice::granted_flashback()),

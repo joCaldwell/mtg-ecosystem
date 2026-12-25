@@ -14,6 +14,7 @@ pub(crate) use board::status_atom;
 mod players;
 
 use super::*;
+use crate::operands::{Printed, Thing};
 use kir::{Atom, Cmp, Cond};
 
 pub(super) use players::another_opponent;
@@ -34,6 +35,7 @@ pub(super) fn public_set(
     filter: &ast::ObjectFilter,
     you: &PlayerExpr,
     controller: Option<PlayerExpr>,
+    vars: &VarIds,
     reject: impl Fn() -> Failure,
 ) -> Result<kir::SetExpr, Failure> {
     // CR 607.2a: the cards exiled with the condition's own source.
@@ -42,28 +44,19 @@ pub(super) fn public_set(
     {
         return Ok(set);
     }
-    let printed = filter;
-    let mut filter = printed.clone();
-    let zone =
-        crate::operands::counted_zone(filter.zone.take().as_deref(), you, controller.clone())?;
-    if zone != kir::ZoneExpr::Battlefield {
-        if zone.hidden() && present_fields(&filter) != ["cls"] {
+    let mut at = Printed::by(you.clone())
+        .naming(vars)
+        .whose(controller.clone());
+    let mut set = crate::operands::matching(filter, &mut at)?;
+    if let (kir::SetExpr::Matching { zone, filter: is }, Some(player)) = (&mut set, controller)
+        && zone.is_battlefield()
+    {
+        if filter.control.is_some() {
             return Err(reject());
         }
-        return Ok(kir::SetExpr::Matching {
-            zone,
-            filter: lower_card_filter(&filter)?,
-        });
+        is.0.push(Atom::ControlledBy { player });
     }
-    if controller.is_some() && filter.control.is_some() {
-        return Err(reject());
-    }
-    let filter = crate::references::copied(printed, filter);
-    let mut filter = lower_permanent_filter(&filter, you)?;
-    if let Some(player) = controller {
-        filter.0.push(Atom::ControlledBy { player });
-    }
-    Ok(kir::SetExpr::battlefield(filter))
+    Ok(set)
 }
 
 /// CR 608.2c, 608.2h: the object a printed mention at a path names, where
@@ -491,7 +484,7 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
                 object: Ref::EventObject {
                     role: kir::EventObjectRole::Chosen,
                 },
-                filter: crate::operands::lower_static_filter(&c.chosen)?,
+                filter: Printed::rule().describe(&c.chosen, Thing::Permanent)?,
             }
         }
         C::IsFilter(is) => board::is_filter(site, path, is)?,

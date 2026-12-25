@@ -247,13 +247,15 @@ fn from_graveyard(
                 }
             } =>
         {
-            let mut filter = (*group.filter).clone();
-            filter.cls = Some(ast::ObjectFilterCls::Card);
+            let thing = match action {
+                kir::PlayAction::Cast => Thing::Spell,
+                kir::PlayAction::Play => Thing::Card(None),
+            };
             SetExpr::Matching {
                 zone: kir::ZoneExpr::Graveyard {
                     of: PlayerExpr::you(cx.context),
                 },
-                filter: crate::operands::lower_card_filter(&filter)?,
+                filter: cx.describe(&group.filter, thing)?,
             }
         }
         _ => return Err(operand("play_permission_subject", variant(what))),

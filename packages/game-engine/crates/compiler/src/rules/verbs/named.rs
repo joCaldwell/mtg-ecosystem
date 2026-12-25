@@ -285,7 +285,7 @@ pub(super) fn linked(
         )
     };
     let other = cards.other.take().is_some();
-    let set = SetExpr::linked(crate::operands::lower_card_filter(&cards)?);
+    let set = SetExpr::linked(cx.cards(&cards)?);
     if !other || cx.program.instructions.last().is_some_and(took) {
         return Ok(set);
     }

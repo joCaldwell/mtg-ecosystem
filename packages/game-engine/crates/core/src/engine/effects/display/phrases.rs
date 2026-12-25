@@ -209,8 +209,10 @@ fn cardinality(groups: &[Pred]) -> Option<&'static str> {
             .0
             .iter()
             .filter_map(|a| match a {
-                Atom::NotColor { color } => Some(*color),
-                _ => None,
+                a => match a.denied() {
+                    Some(Atom::Color { color }) => Some(*color),
+                    _ => None,
+                },
             })
             .collect();
         if groups.len() == 5 {
@@ -302,10 +304,9 @@ pub(in crate::engine) fn noun_phrase(
     for atom in &pred.0 {
         if base == NounBase::Quality
             && !matches!(
-                atom,
+                atom.stripped(),
                 Atom::Type { .. }
                     | Atom::Subtype { .. }
-                    | Atom::NotSubtype { .. }
                     | Atom::Supertype { .. }
                     | Atom::AnyOf { .. }
             )
@@ -338,11 +339,8 @@ pub(in crate::engine) fn noun_phrase(
                     either = Some(ks);
                 }
             }
-            Atom::NotType { kind } => before.push(format!("non{}", kind_word(*kind))),
             Atom::Subtype { subtype } => subtypes.push(subtype.clone()),
-            Atom::NotSubtype { subtype } => before.push(format!("non-{subtype}")),
             Atom::Supertype { supertype } => before.push(supertype.word().into()),
-            Atom::NotSupertype { supertype } => before.push(format!("non{}", supertype.word())),
             Atom::Tapped => before.push("tapped".into()),
             Atom::Untapped => before.push("untapped".into()),
             Atom::FaceUp => before.push("face-up".into()),
@@ -355,18 +353,23 @@ pub(in crate::engine) fn noun_phrase(
             Atom::BackFaceUp => before.push("transformed".into()),
             Atom::Modified => before.push("modified".into()),
             Atom::Color { color } => before.push(color.word().into()),
-            Atom::NotColor { color } => {
-                if *color == Color::C {
-                    return None;
-                }
-                before.push(format!("non{}", color.word()));
-            }
             Atom::Token => token = true,
-            Atom::NotToken => before.push("nontoken".into()),
             Atom::Keyword { keyword } => after.push(format!("with {}", keyword_name(*keyword))),
-            Atom::NotKeyword { keyword } => {
-                after.push(format!("without {}", keyword_name(*keyword)))
-            }
+            Atom::Not { is } => match is.0.as_slice() {
+                [Atom::Type { kind }] => before.push(format!("non{}", kind_word(*kind))),
+                [Atom::Subtype { subtype }] => before.push(format!("non-{subtype}")),
+                [Atom::Supertype { supertype }] => {
+                    before.push(format!("non{}", supertype.word()));
+                }
+                [Atom::Color { color }] if *color != Color::C => {
+                    before.push(format!("non{}", color.word()));
+                }
+                [Atom::Token] => before.push("nontoken".into()),
+                [Atom::Keyword { keyword }] => {
+                    after.push(format!("without {}", keyword_name(*keyword)));
+                }
+                _ => return None,
+            },
             Atom::Named { name } => after.push(format!("named {name}")),
             Atom::ManaCostX {} => after.push("with {X} in their mana costs".into()),
             Atom::ManaValue {

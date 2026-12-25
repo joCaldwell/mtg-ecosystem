@@ -125,29 +125,20 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
     }
     Ok(match atom {
         Atom::Type { .. }
-        | Atom::NotType { .. }
         | Atom::AnyType { .. }
         | Atom::Subtype { .. }
-        | Atom::NotSubtype { .. }
-        | Atom::Supertype { .. }
-        | Atom::NotSupertype { .. } => known(object.try_structural()?, |c| {
+        | Atom::Supertype { .. } => known(object.try_structural()?, |c| {
             atom.matches_characteristics(c).unwrap()
         }),
         // CR 202.1, 613.2a: the mana cost is a copiable value.
         Atom::ManaCostX {} => known(base.copiable(), |c| {
             atom.matches_characteristics(c).unwrap()
         }),
-        Atom::Color { .. } | Atom::NotColor { .. } => {
-            known(base.current(), |c| atom.matches_characteristics(c).unwrap())
-        }
-        // CR 201.2, 708.2a: one of the object's names is (or none is) the
-        // printed name; an object with no name is named nothing.
+        Atom::Color { .. } => known(base.current(), |c| atom.matches_characteristics(c).unwrap()),
+        // CR 201.2, 708.2a: one of the object's names is the printed name; an object with no name is named nothing.
         Atom::Named { name } => object
             .try_names()?
             .map_or(Tri::Unknown, |names| names.contains(&name.as_str()).into()),
-        Atom::NotNamed { name } => object.try_names()?.map_or(Tri::Unknown, |names| {
-            (!names.contains(&name.as_str())).into()
-        }),
         Atom::Chosen { .. } => Tri::Unknown,
         Atom::ControlledBy { player } => {
             matches_player(base, view, player, base.controller(), true)
@@ -174,9 +165,7 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
         Atom::Blocking { attacker: None } => base.blocking(),
         Atom::Blocked { by: None } => base.blocked(),
         Atom::Token => base.is_token(),
-        Atom::NotToken => base.is_token().negate(),
         Atom::Keyword { keyword } => base.has_keyword(*keyword),
-        Atom::NotKeyword { keyword } => base.has_keyword(*keyword).negate(),
         Atom::Power { cmp, value, base } => stat(|c| c.power.as_ref(), *cmp, value, *base)?,
         Atom::Toughness { cmp, value, base } => stat(|c| c.toughness.as_ref(), *cmp, value, *base)?,
         Atom::Parity { stat, is } => {
@@ -237,6 +226,7 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
         Atom::AnyOf { alternatives } => {
             match_alternatives(alternatives, &|atom| try_matches_atom(object, view, atom))?
         }
+        Atom::Not { is } => match_pred(is, &|atom| try_matches_atom(object, view, atom))?.negate(),
     })
 }
 
@@ -272,6 +262,7 @@ pub(crate) fn match_pred<E>(
     for atom in &pred.0 {
         let matched = match atom {
             Atom::AnyOf { alternatives } => match_alternatives(alternatives, leaf)?,
+            Atom::Not { is } => match_pred(is, leaf)?.negate(),
             _ => leaf(atom)?,
         };
         all = all.and(matched);

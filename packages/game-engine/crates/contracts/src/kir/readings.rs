@@ -81,9 +81,7 @@ impl Atom {
         let own = |object: &Ref| matches!(object, Ref::Source | Ref::AttachedTo);
         match self {
             // CR 613.1a, 613.2: copiable values change only in layer 1.
-            Self::Named { .. } | Self::NotNamed { .. } | Self::ManaCostX {} => {
-                Needs::settled(Layer::Copy)
-            }
+            Self::Named { .. } | Self::ManaCostX {} => Needs::settled(Layer::Copy),
             Self::ManaValue { value, .. } => Needs {
                 stats: value.as_fixed().is_none(),
                 board: value.as_fixed().is_none(),
@@ -101,22 +99,19 @@ impl Atom {
                 ..Needs::settled(Layer::Control)
             },
             Self::Type { .. }
-            | Self::NotType { .. }
             | Self::AnyType { .. }
             | Self::Subtype { .. }
-            | Self::NotSubtype { .. }
-            | Self::Supertype { .. }
-            | Self::NotSupertype { .. } => Needs::settled(Layer::Type),
+            | Self::Supertype { .. } => Needs::settled(Layer::Type),
             // CR 301.5a, 700.9: an attachment is told by its subtypes and
             // its controller.
             Self::Equipped | Self::Enchanted | Self::Modified => Needs::settled(Layer::Type),
-            Self::Color { .. } | Self::NotColor { .. } => Needs::settled(Layer::Color),
+            Self::Color { .. } => Needs::settled(Layer::Color),
             // CR 607.2d: a quality of the kind the source chose.
             Self::Chosen { what, of, .. } if of.answer_link().is_some() => match what {
                 ValueKind::Colors => Needs::settled(Layer::Color),
                 _ => Needs::settled(Layer::Type),
             },
-            Self::Keyword { .. } | Self::NotKeyword { .. } => Needs::settled(Layer::Ability),
+            Self::Keyword { .. } => Needs::settled(Layer::Ability),
             // CR 208.4b: base values are final before any modification.
             Self::Power { value, base, .. } | Self::Toughness { value, base, .. } => Needs {
                 stats: true,
@@ -133,7 +128,6 @@ impl Atom {
             | Self::Tapped
             | Self::Untapped
             | Self::Token
-            | Self::NotToken
             | Self::BackFaceUp
             | Self::Counters { .. } => Needs::default(),
             Self::OwnedBy { player } | Self::CommanderOf { player } => Needs {
@@ -183,7 +177,8 @@ impl Atom {
             | Self::History { .. }
             | Self::Targets { .. }
             | Self::From { .. } => Needs::ALL,
-            Self::AnyOf { alternatives } => alternatives
+            Self::AnyOf { .. } | Self::Not { .. } => self
+                .parts()
                 .iter()
                 .map(Pred::needs)
                 .fold(Needs::default(), Needs::and),

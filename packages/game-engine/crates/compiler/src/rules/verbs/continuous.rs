@@ -302,7 +302,7 @@ fn owners_regain(
     };
     Ok(Instruction::Kernel {
         node: kir::Node::Do(effect(
-            SetExpr::battlefield(board_filter(&filter, cx.context, cx.x.is_none())?),
+            SetExpr::battlefield(cx.permanents(&filter, None)?),
             vec![Change::Controller {
                 player: PlayerExpr::OwnerOf {
                     object: Ref::Recipient,

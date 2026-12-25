@@ -384,7 +384,12 @@ fn own_cond_stable(cond: &Cond, counters_move: bool) -> bool {
 /// match.
 pub(crate) fn admits_noncreature(filter: &Pred) -> bool {
     filter.0.iter().any(|atom| match atom {
-        Atom::NotType { .. } | Atom::NotSubtype { .. } => true,
+        Atom::Not { is } => is.has(&|atom| {
+            matches!(
+                atom,
+                Atom::Type { .. } | Atom::AnyType { .. } | Atom::Subtype { .. }
+            )
+        }),
         Atom::AnyOf { alternatives } => alternatives.iter().any(admits_noncreature),
         _ => false,
     })
@@ -487,6 +492,7 @@ pub(crate) fn taps_keep(filter: &Pred) -> Option<bool> {
                     reads_pt |= taps_keep(filter)?;
                 }
             }
+            Atom::Not { is } => reads_pt |= taps_keep(is)?,
             atom if atom_stable(atom, false) => {}
             _ => return None,
         }
@@ -529,22 +535,16 @@ pub(crate) fn tap_stable(filter: &Pred, counters_move: bool) -> bool {
 fn atom_stable(atom: &Atom, counters_move: bool) -> bool {
     match atom {
         Atom::Type { .. }
-        | Atom::NotType { .. }
         | Atom::AnyType { .. }
         | Atom::Subtype { .. }
-        | Atom::NotSubtype { .. }
         | Atom::Token
-        | Atom::NotToken
         | Atom::Supertype { .. }
-        | Atom::NotSupertype { .. }
         | Atom::BackFaceUp
         | Atom::FaceUp
         | Atom::FaceDown
         | Atom::ManaCostX {}
         | Atom::Named { .. }
-        | Atom::NotNamed { .. }
         | Atom::Color { .. }
-        | Atom::NotColor { .. }
         | Atom::IsNot {
             object: Ref::Source,
         }
@@ -565,6 +565,7 @@ fn atom_stable(atom: &Atom, counters_move: bool) -> bool {
         Atom::AnyOf { alternatives } => alternatives
             .iter()
             .all(|filter| tap_stable(filter, counters_move)),
+        Atom::Not { is } => tap_stable(is, counters_move),
         // Taps, pumps or a sacrificed anthem, Equipment or Aura change these.
         Atom::Tapped
         | Atom::Untapped
@@ -587,7 +588,6 @@ fn atom_stable(atom: &Atom, counters_move: bool) -> bool {
         | Atom::Blocked { .. }
         | Atom::Unblocked
         | Atom::Keyword { .. }
-        | Atom::NotKeyword { .. }
         | Atom::Is { .. }
         | Atom::IsNot { .. }
         | Atom::AttachedTo { .. }

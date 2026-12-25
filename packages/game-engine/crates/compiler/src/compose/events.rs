@@ -54,6 +54,7 @@ mod intervening;
 mod zones;
 
 use super::*;
+use crate::operands::{Printed, Thing};
 use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as GraveyardOwner;
 
 pub(super) use actions::beginning;
@@ -728,7 +729,7 @@ fn subject(card: &Card<'_>, what: &ast::ObjectRef) -> Result<Pred, Failure> {
                 && f.random.is_none()
                 && matches!(&*f.count, ast::Amount::Fixed(n) if n.value == 1) =>
         {
-            crate::operands::lower_linked_event_filter(&f.filter)
+            Printed::event().describe(&f.filter, Thing::Permanent)
         }
         other => Err(unsupported(
             "trigger.what",

@@ -1144,6 +1144,7 @@ fn announced_source(pred: &Pred) -> bool {
             },
         } => true,
         Atom::AnyOf { alternatives } => alternatives.iter().all(announced_source),
+        Atom::Not { is } => announced_source(is),
         _ => first_uncaptured(&Pred(vec![atom.clone()]), false, false).is_none(),
     })
 }
@@ -1152,22 +1153,19 @@ fn announced_source(pred: &Pred) -> bool {
 fn first_uncaptured(pred: &Pred, source: bool, moved: bool) -> Option<&Atom> {
     pred.0.iter().find_map(|atom| match atom {
         Atom::Type { .. }
-        | Atom::NotType { .. }
         | Atom::AnyType { .. }
         | Atom::Subtype { .. }
-        | Atom::NotSubtype { .. }
         | Atom::Supertype { .. }
-        | Atom::NotSupertype { .. }
         | Atom::ManaCostX {}
-        | Atom::Color { .. }
-        | Atom::NotColor { .. } => None,
+        | Atom::Color { .. } => None,
         Atom::Is {
             object: Ref::Source,
         }
         | Atom::IsNot {
             object: Ref::Source,
         } if source => None,
-        Atom::NotToken if moved => None,
+        Atom::Token if moved => None,
+        Atom::Not { is } => first_uncaptured(is, source, moved),
         Atom::AnyOf { alternatives } => alternatives
             .iter()
             .find_map(|pred| first_uncaptured(pred, source, moved)),

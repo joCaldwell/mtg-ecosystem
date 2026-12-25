@@ -1,5 +1,6 @@
 //! Committed-history amounts, per-player history filters, combat declarations, and damage history.
 
+use crate::operands::{Printed, Thing};
 use mtg_contracts::kir::{
     self, Atom, Cmp, DamageKindFilter, HistoryAggregate, HistoryCast, HistoryCombatRole,
     HistoryDamageRole, HistoryEvent, HistoryField, HistoryPlayer, HistoryQuery, HistoryWindow,
@@ -199,7 +200,9 @@ fn one_damage_source(source: &ast::ObjectRef) -> Option<Pred> {
                 && matches!(source.count.as_ref(), ast::Amount::Fixed(value) if value.value == 1)
                 && source.filter.cls.is_none() =>
         {
-            crate::operands::lower_event_filter(&source.filter).ok()?
+            Printed::event()
+                .describe(&source.filter, Thing::Permanent)
+                .ok()?
         }
         _ => return None,
     })

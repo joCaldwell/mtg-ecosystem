@@ -349,8 +349,7 @@ pub fn granted_creator_refused(program: &crate::SpellProgram) -> bool {
 fn untap_status(filter: &Pred) -> bool {
     filter.0.iter().any(|atom| match atom {
         Atom::Designated { .. } | Atom::Tapped | Atom::Untapped => true,
-        Atom::AnyOf { alternatives } => alternatives.iter().any(untap_status),
-        _ => false,
+        atom => atom.parts().iter().any(untap_status),
     })
 }
 

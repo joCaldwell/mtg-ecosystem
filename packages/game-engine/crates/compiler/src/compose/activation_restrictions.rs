@@ -164,8 +164,9 @@ pub(super) fn condition(
     player: &PlayerAt<'_>,
 ) -> Result<Cond, Failure> {
     let you = PlayerExpr::you(kir::Context::Activated);
+    let vars = crate::compose::vars::VarIds::default();
     let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| {
-        condition::public_set(filter, &you, controller, reject)
+        condition::public_set(filter, &you, controller, &vars, reject)
     };
     let site = condition::Site {
         you: you.clone(),
@@ -201,7 +202,7 @@ pub(super) fn condition(
         }),
         asker: Some(kir::Asker::PERMANENT),
         leaf: None,
-        vars: &crate::compose::vars::VarIds::default(),
+        vars: &vars,
         defending: None,
     };
     condition::lower(&site, path, clause)

@@ -1,12 +1,11 @@
 //! Damage and life trigger patterns: deals damage, is dealt damage, damage prevented, and life gained or lost.
 
+use crate::operands::{Printed, Thing};
 use mtg_contracts::kir;
 
 use super::{only, player_match, subject, tiers, unbound};
 use crate::ast;
-use crate::compose::{
-    Card, Context, EventPattern, Failure, PlayerExpr, lower_event_filter, trigger_field,
-};
+use crate::compose::{Card, Context, EventPattern, Failure, PlayerExpr, trigger_field};
 use crate::operands::one_filter as one;
 
 /// CR 120.1, 603.2c: a source deals damage to a player or permanent, once for
@@ -66,10 +65,16 @@ pub(super) fn deals_damage(
                 && matches!(walker.types.as_deref(), Some([kind]) if kind == "planeswalker")
             {
                 let first = Box::new(hit(Some(PlayerExpr::EachPlayer), None));
-                let second = Box::new(hit(None, Some(lower_event_filter(&walker)?)));
+                let second = Box::new(hit(
+                    None,
+                    Some(Printed::event().describe(&walker, Thing::Permanent)?),
+                ));
                 return Ok(EventPattern::AnyOf { first, second });
             }
-            return Ok(hit(None, Some(lower_event_filter(filter)?)));
+            return Ok(hit(
+                None,
+                Some(Printed::event().describe(filter, Thing::Permanent)?),
+            ));
         }
     };
     let pattern = hit(Some(recipient), None);

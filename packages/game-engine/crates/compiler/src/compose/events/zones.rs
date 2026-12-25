@@ -1,13 +1,13 @@
 //! Zone-change trigger patterns: enters, dies, leaves, token creation, graveyard moves, discard, cycle, and mill.
 
+use crate::operands::{Printed, Thing};
 use mtg_contracts::kir;
 
 use super::{group_if_needed, only, plain, player_match, single, subject, tiers, unbound};
 use crate::ast;
 use crate::compose::{
     Atom, Card, CardKind, Context, EventPattern, Failure, PlayerExpr, Pred, Ref, Subject,
-    attached_host, is_other_creature, lower_event_filter, present_fields, rules, strings,
-    unsupported,
+    attached_host, is_other_creature, rules, strings, unsupported,
 };
 use crate::operands::one_filter as one;
 use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as GraveyardOwner;
@@ -402,12 +402,12 @@ pub(super) fn mills(
         let Some(player) = mill.who.as_deref().and_then(player_match) else {
             return reject("player");
         };
-        let Some(filter) = one(&mill.what).and_then(card_filter) else {
+        let Some(filter) = one(&mill.what).filter(card) else {
             return reject("what");
         };
         Ok(Some(EventPattern::Mills {
             player,
-            card: lower_event_filter(&filter)?,
+            card: Printed::event().describe(filter, Thing::Card(None))?,
         }))
     })
 }
@@ -429,13 +429,13 @@ fn creature_death(what: &Subject<'_>) -> Option<(Pred, bool)> {
             atoms.extend(
                 strings(&f.non_subtypes)
                     .iter()
-                    .map(|s| Atom::NotSubtype { subtype: s.clone() }),
+                    .map(|s| Atom::not(Atom::Subtype { subtype: s.clone() })),
             );
             atoms.push(Atom::ControlledBy {
                 player: PlayerExpr::you(Context::Triggered),
             });
             if f.non_token == Some(true) {
-                atoms.push(Atom::NotToken);
+                atoms.push(Atom::not(Atom::Token));
             }
             Some((Pred(atoms), f.other == Some(true)))
         }
@@ -467,12 +467,11 @@ fn moved_card(what: &ast::ObjectRef, unread: Option<&str>) -> Result<kir::Pred, 
     if let Some(field) = unread {
         return moves_reject(field);
     }
-    let Some(filter) = one(what).and_then(card_filter) else {
+    let Some(filter) = one(what).filter(card) else {
         return moves_reject("what");
     };
-    // Preserve the card class consumed by card_filter across the whole predicate.
-    let mut object = lower_event_filter(&filter)?;
-    object.0.push(Atom::NotToken);
+    let mut object = Printed::event().describe(filter, Thing::Card(None))?;
+    object.0.push(Atom::not(Atom::Token));
     Ok(object)
 }
 
@@ -483,19 +482,9 @@ fn moved_card(what: &ast::ObjectRef, unread: Option<&str>) -> Result<kir::Pred, 
 /// battlefield ability's discarded card never is. "This card" functions from
 /// the zone the card was put into (CR 702.29c); any other source card
 /// rejects by name, as do a cause, a grouping and the remaining qualifiers.
-/// CR 108.1: the printed "card" class names the moved object itself, here
-/// and in each alternative.
-fn card_filter(filter: &ast::ObjectFilter) -> Option<ast::ObjectFilter> {
-    let mut filter = filter.clone();
-    if filter.cls.take() != Some(ast::ObjectFilterCls::Card) {
-        return None;
-    }
-    for child in filter.any_of.iter_mut().flatten() {
-        if child.cls.is_some() {
-            *child = card_filter(child).filter(|child| !present_fields(child).is_empty())?;
-        }
-    }
-    Some(filter)
+/// CR 108.1: the printed "card" class names the moved object itself.
+fn card(filter: &&ast::ObjectFilter) -> bool {
+    filter.cls == Some(ast::ObjectFilterCls::Card)
 }
 
 fn discard_event(
@@ -528,14 +517,14 @@ fn discard_event(
             return reject("source-card");
         }
         Some(what) if let Some(filter) = one(what) => {
-            let Some(filter) = card_filter(filter) else {
+            if !card(&filter) {
                 return reject("filter");
-            };
+            }
             // CR 113.10: an exclusion in a grant needs the holder's scope.
             if filter.other.is_some() && crate::references::in_quoted() {
                 return reject("quoted_other");
             }
-            lower_event_filter(&filter)?
+            Printed::event().describe(filter, Thing::Card(None))?
         }
         _ => return reject("what"),
     };

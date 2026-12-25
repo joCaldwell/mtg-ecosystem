@@ -2,7 +2,7 @@
 //! says of the creatures it affects, for static abilities and resolving
 //! instructions alike.
 use super::*;
-use crate::operands::{lower_declaration_filter, present_fields};
+use crate::operands::{Printed, Thing, ambiguous_nouns, present_fields};
 use kir::{
     CombatAct, CombatObstacle, CombatOther, CombatRule, CombatSays, CombatWanted, DamageAssignment,
     PlayerExpr, Pred, Ref,
@@ -557,7 +557,12 @@ pub(crate) fn declaration_filter(
     named: &impl Named,
     filter: &ast::ObjectFilter,
 ) -> Result<Pred, Failure> {
-    lower_declaration_filter(filter).map_err(|e| named.gap(&format!("set:{}", e.reason)))
+    if ambiguous_nouns(filter) {
+        return Err(named.gap("set:ambiguous_nouns"));
+    }
+    Printed::rule()
+        .describe(filter, Thing::Permanent)
+        .map_err(|e| named.gap(&format!("set:{}", e.reason)))
 }
 
 /// CR 302.6, 609.4, 702.3b, 702.10b: what "can attack as though it had

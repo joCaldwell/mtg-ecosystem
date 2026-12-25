@@ -103,16 +103,26 @@ fn affected(
         }
     };
     // CR 608.2c: whose creatures they are, and which one they are not.
-    let of = super::printed_controller(cx, printed, None)?;
-    let mut filter = printed.clone();
+    let whose = printed.controlled_by.is_some()
+        || printed.control == Some(ast::ObjectFilterControl::ThatPlayer);
+    let of = match whose {
+        true => crate::operands::printed_controller(printed, &mut cx.at(None))?,
+        false => None,
+    };
+    let except = referent::excluded_other(cx, printed)?;
+    let mut filter = (**printed).clone();
     if of.is_some() {
-        filter.control = None;
-        filter.controlled_by = None;
+        (filter.control, filter.controlled_by) = (None, None);
     }
-    let except = referent::excluded_other(cx, printed, &mut filter)?;
-    let filter = crate::references::copied(printed.as_ref(), *filter);
+    if except.is_some() {
+        filter.other = None;
+    }
+    let filter = crate::references::copied(printed.as_ref(), filter);
+    if crate::operands::ambiguous_nouns(&filter) {
+        return Err(operand("describe", "postmodified_alternatives"));
+    }
     Ok(CombatScope::Matching {
-        filter: lower_declaration_filter(&filter)?,
+        filter: describe(&filter, Thing::Permanent, &mut Printed::rule())?,
         of,
         except,
     })

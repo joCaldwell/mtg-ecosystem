@@ -301,7 +301,7 @@ impl Walk<'_, '_> {
                 if self.scan
                     || of.is_you()
                         && verb == Some(EvaluatedVerb::Move)
-                        && filter.0.iter().all(|atom| *atom == Atom::NotToken) =>
+                        && filter.0.iter().all(|atom| *atom == Atom::not(Atom::Token)) =>
             {
                 self.player(of)?;
             }
@@ -325,7 +325,7 @@ impl Walk<'_, '_> {
                 Atom::ControlledBy { player } if controlled && player.names_one() => {
                     self.player(player)?;
                 }
-                Atom::Token | Atom::NotToken if permanents || to_hand => {}
+                atom if *atom.stripped() == Atom::Token && (permanents || to_hand) => {}
                 atom => {
                     if let Atom::Chosen { what, of, .. } = atom {
                         self.expect(of, &[RefKind::Value(*what)], "chosen value")?;

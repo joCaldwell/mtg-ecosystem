@@ -28,16 +28,8 @@ pub(super) fn entry_copy(
     if !you(&choose.who) || optional.as_ref().is_some_and(|o| !you(&o.who)) {
         return Err(gap("entry-copy:who"));
     }
-    let mut filter = (*choose.filter).clone();
     // CR 707.5: the choice is among permanents, as the AST's zone says.
-    if filter
-        .zone
-        .take()
-        .is_some_and(|zone| zone.zone != ast::Zone::Battlefield)
-    {
-        return Err(gap("entry-copy:zone"));
-    }
-    let choices = static_filter(&filter)?;
+    let choices = static_filter(&choose.filter, Thing::Permanent)?;
     let duration = match duration.as_deref() {
         None => None,
         Some(ast::Duration::EndOfTurn(_)) => Some(mtg_contracts::Duration::UntilEndOfTurn),

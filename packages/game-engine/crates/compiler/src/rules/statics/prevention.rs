@@ -33,11 +33,8 @@ fn damage_source_filter(filter: &ast::ObjectFilter) -> Result<Scope, Failure> {
 
 /// The damage-time facts a printed description of a source reads.
 pub(in crate::rules) fn source_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
-    let mut filter = filter.clone();
-    if filter.cls == Some(ast::ObjectFilterCls::Source) {
-        filter.cls = None;
-    }
-    let filter = lower_declaration_filter(&filter)
+    let filter = Printed::rule()
+        .describe(filter, Thing::Source)
         .map_err(|e| gap(&format!("damage:source:{}", e.reason)))?;
     if !kir::damage_source_pred_valid(&filter.without_answers()) {
         return Err(gap("damage:source:filter"));
@@ -90,7 +87,8 @@ pub(super) fn event_recipients(
 }
 
 fn recipient_filter(filter: &ast::ObjectFilter) -> Result<Scope, Failure> {
-    let filter = lower_declaration_filter(filter)
+    let filter = Printed::rule()
+        .describe(filter, Thing::Permanent)
         .map_err(|e| gap(&format!("damage:recipient:{}", e.reason)))?;
     Ok(Scope::matching(filter))
 }

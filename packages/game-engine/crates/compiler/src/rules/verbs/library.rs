@@ -76,13 +76,12 @@ pub(super) fn search(
     if some_zones && (group || of != player) {
         return Err(search_error("zones"));
     }
-    let announced = cx.x.is_none();
     let Found {
         filter,
         maximum,
         up_to,
         together,
-    } = found(cx, &searched.r#for, announced)?;
+    } = found(cx, &searched.r#for)?;
     if joined_x && (group || !up_to || !matches!(maximum, Maximum::X)) {
         return Err(search_error("found_cards"));
     }
@@ -510,7 +509,7 @@ pub(super) fn shuffle_into(
             if let Some(shuffled) = selection::shuffle_rest(cx, one)? {
                 return Ok(shuffled);
             }
-            if let Some(cards) = chosen_cards(one, &Owner::Your)? {
+            if let Some(cards) = chosen_cards(one, &Owner::Your, &mut cx.at(None))? {
                 let you = PlayerExpr::you(cx.context);
                 let to = Destination::shuffled_into(you.clone());
                 return Ok(moving::picked(cx, you, cards, to));
@@ -795,16 +794,10 @@ fn searcher(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Fai
 /// card, a blue card, and a black card"), each found card filling a
 /// different slot. A player may fail to find any of them (CR 701.23b), so
 /// "and" and "and/or" between the slots find the same groups.
-fn found<'f>(
-    cx: &mut StepCx<'_>,
-    find: &'f ast::ObjectRef,
-    announced: bool,
-) -> Result<Found<'f>, Failure> {
+fn found<'f>(cx: &mut StepCx<'_>, find: &'f ast::ObjectRef) -> Result<Found<'f>, Failure> {
     // CR 701.23b: "all cards named" lets a hidden card be missed.
     if let ast::ObjectRef::All(all) = find {
-        let filter = card_filter(cx, &all.filter, |filter| {
-            crate::operands::lower_search_filter(filter, announced)
-        })?;
+        let filter = cx.cards(&all.filter)?;
         return Ok(Found {
             filter,
             maximum: Maximum::All,
@@ -814,7 +807,7 @@ fn found<'f>(
     }
     let found = match find {
         ast::ObjectRef::Filter(found) => found,
-        ast::ObjectRef::CardExtractionGroup(group) => return extraction_group(group),
+        ast::ObjectRef::CardExtractionGroup(group) => return extraction_group(cx, group),
         _ => return Err(search_error("for")),
     };
     let together = match found.group_constraints.as_deref() {
@@ -862,9 +855,7 @@ fn found<'f>(
         Some(true) => true,
         Some(false) => return Err(search_error("for")),
     };
-    let filter = card_filter(cx, &found.filter, |filter| {
-        crate::operands::lower_search_filter(filter, announced)
-    })?;
+    let filter = cx.cards(&found.filter)?;
     if together.is_some() && filter.0.is_empty() {
         return Err(search_error("group"));
     }
@@ -878,7 +869,10 @@ fn found<'f>(
 
 /// CR 701.23a: two to eight slots of the searcher's own library, one card
 /// each, every slot with a printed quality.
-fn extraction_group(group: &ast::ObjectRefCardExtractionGroup) -> Result<Found<'_>, Failure> {
+fn extraction_group<'f>(
+    cx: &mut StepCx<'_>,
+    group: &'f ast::ObjectRefCardExtractionGroup,
+) -> Result<Found<'f>, Failure> {
     let ast::ObjectRefCardExtractionGroup {
         members,
         combine: _,
@@ -900,7 +894,7 @@ fn extraction_group(group: &ast::ObjectRefCardExtractionGroup) -> Result<Found<'
                 up_to: None,
                 group_constraints: None,
             } if matches!(&**count, ast::Amount::Fixed(n) if n.value == 1) => {
-                let slot = lower_card_filter(filter)?;
+                let slot = cx.cards(filter)?;
                 if slot.0.is_empty() {
                     return Err(search_error("group"));
                 }

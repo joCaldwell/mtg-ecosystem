@@ -371,7 +371,7 @@ pub(super) fn than(
 /// tested alone. Only a resolving instruction can supply a player `excluded`.
 pub(crate) fn who(
     filtered: &ast::PlayerRefFiltered,
-    context: Context,
+    you: PlayerExpr,
     vars: &VarIds,
     excluded: Option<PlayerExpr>,
 ) -> Result<PlayerExpr, Failure> {
@@ -379,14 +379,15 @@ pub(crate) fn who(
     if filtered.random.is_some() {
         return Err(reject("random"));
     }
-    let you = PlayerExpr::you(context);
     let players = match &*filtered.base {
         ast::PlayerRef::EachOpponent(_) => PlayerExpr::opponents_of(you.clone()),
         ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
         other => return Err(reject(&format!("base:{}", variant(other)))),
     };
     let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| {
-        super::public_set(filter, &you, controller, || reject("controls:controller"))
+        super::public_set(filter, &you, controller, vars, || {
+            reject("controls:controller")
+        })
     };
     let site = plain_site(you.clone(), &set, &reject, vars);
     let member = vars.bind();
@@ -437,9 +438,12 @@ pub(crate) fn of_choice(
     vars: &VarIds,
 ) -> Result<Cond, Failure> {
     let reject = |detail: &str| crate::operands::operand("condition", detail);
-    let you = PlayerExpr::you(context);
     let set = |_: &ast::ObjectFilter, _: Option<PlayerExpr>| Err(reject("set"));
-    super::lower(&plain_site(you, &set, &reject, vars), "", clause)
+    super::lower(
+        &plain_site(PlayerExpr::you(context), &set, &reject, vars),
+        "",
+        clause,
+    )
 }
 
 /// CR 122.1f, 608.2h: what a printed player filter asks of the member `var`.

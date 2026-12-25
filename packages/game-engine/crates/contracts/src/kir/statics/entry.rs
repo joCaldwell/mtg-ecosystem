@@ -32,12 +32,13 @@ pub fn entry_tap_filter(filter: &Pred) -> bool {
         | Atom::IsNot {
             object: Ref::Source,
         } => true,
-        Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => !subtype.is_empty(),
+        Atom::Subtype { subtype } => !subtype.is_empty(),
         Atom::AnyType { kinds } => !kinds.is_empty(),
         Atom::ControlledBy { player } => player_is_bound(player),
         Atom::AnyOf { alternatives } => {
             !alternatives.is_empty() && alternatives.iter().all(entry_tap_filter)
         }
+        Atom::Not { is } => !is.is_empty() && entry_tap_filter(is),
         _ => false,
     })
 }

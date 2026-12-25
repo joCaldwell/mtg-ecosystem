@@ -63,18 +63,10 @@ fn destroy_set(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Fa
     if filter.zone.is_some() {
         return Err(operand("filter", "controller_matches:zone"));
     }
-    let mut ordinary = what.clone();
-    let filter = match &mut ordinary {
-        ast::ObjectRef::All(set) => &mut set.filter,
-        ast::ObjectRef::Each(set) => &mut set.filter,
-        _ => unreachable!("checked set shape"),
-    };
-    filter.controller_matches = None;
-    let SetExpr::Matching { zone, mut filter } =
-        lower_board_set(&ordinary, context, cx.x.is_none())?
-    else {
-        unreachable!("board set lowering always matches the battlefield");
-    };
+    let mut plain = (**filter).clone();
+    plain.controller_matches = None;
+    let plain = crate::references::copied(filter.as_ref(), plain);
+    let mut filter = cx.permanents(&plain, None)?;
     filter.0.push(Atom::History {
         query: Box::new(kir::HistoryQuery {
             aggregate: kir::HistoryAggregate::Exists {},
@@ -91,7 +83,7 @@ fn destroy_set(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Fa
         cmp: kir::Cmp::AtLeast,
         value: Quantity::from(1),
     });
-    Ok(SetExpr::Matching { zone, filter })
+    Ok(SetExpr::battlefield(filter))
 }
 
 fn source_combat_damage(filter: Option<&ast::PlayerFilter>) -> bool {

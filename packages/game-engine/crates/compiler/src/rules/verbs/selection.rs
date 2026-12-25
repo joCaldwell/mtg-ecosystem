@@ -110,10 +110,7 @@ pub(super) fn picked_filter(
     cx: &mut StepCx<'_>,
     filter: &ast::ObjectFilter,
 ) -> Result<kir::Pred, Failure> {
-    let announced = cx.x.is_none();
-    card_filter(cx, filter, |filter| {
-        crate::operands::lower_picked_card_filter(filter, announced)
-    })
+    cx.cards(filter)
 }
 
 /// CR 608.2c, 608.2g: the inspected cards `among` names, in a library or a
@@ -744,7 +741,7 @@ pub(super) fn earlier_cards(
         return Err(reject("selection"));
     };
     let to = to(cx, yours)?;
-    let set = matching(set, crate::operands::lower_card_filter(&filter)?);
+    let set = matching(set, cx.cards(&filter)?);
     let maximum = super::look::count(count)?;
     let minimum = if *up_to == Some(true) { 0 } else { maximum };
     let var = cx.vars.bind().hold();

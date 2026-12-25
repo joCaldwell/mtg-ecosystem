@@ -1175,7 +1175,7 @@ impl Pred {
     fn identity_only(&self) -> bool {
         self.0.iter().all(|atom| match atom {
             Atom::Is { .. } | Atom::IsNot { .. } => true,
-            Atom::AnyOf { alternatives } => alternatives.iter().all(Self::identity_only),
+            Atom::AnyOf { .. } | Atom::Not { .. } => atom.parts().iter().all(Self::identity_only),
             _ => false,
         })
     }

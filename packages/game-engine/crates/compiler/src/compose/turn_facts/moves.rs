@@ -1,5 +1,6 @@
 //! Zone-change history conditions, departure checks, and move-route counts.
 
+use crate::operands::{Printed, Thing};
 use mtg_contracts::kir::{
     self, HistoryEvent, HistoryPlayer, HistoryQuery, HistoryWindow, HistoryZone,
 };
@@ -67,7 +68,7 @@ fn move_count(
     player: HistoryPlayer,
     reject: &dyn Fn(&str) -> Failure,
 ) -> Result<HistoryQuery, Failure> {
-    let object = crate::operands::lower_event_filter(object)?;
+    let object = Printed::event().describe(object, Thing::Permanent)?;
     let event = HistoryEvent::Move {
         from,
         to,
@@ -175,7 +176,7 @@ fn graveyard_cards(
             Some(_) => return None,
         })
     };
-    let card = || crate::operands::zoned_card_filter(subject);
+    let card = || Printed::event().describe(subject, Thing::Card(subject.zone.as_deref()));
     Ok(
         match (clause.event, clause.from.as_deref(), clause.to.as_deref()) {
             (LeavesZone, Some(From::ZoneRef(from)), None) => match graveyard(&origin(from)) {

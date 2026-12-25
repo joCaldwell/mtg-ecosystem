@@ -1,5 +1,6 @@
 //! Activated keyword abilities: crew, equip, cycling, ninjutsu, graveyard copies (CR 702).
 use super::*;
+use crate::operands::{Printed, Thing};
 
 /// An ability with this cost and program, with no other term of its own.
 fn activation(
@@ -511,6 +512,6 @@ pub(in crate::compose) fn materials(keyword: &ast::KeywordInstance) -> Option<(S
         1 => name.clone(),
         _ => format!("{} {name}s", NUMBERS[count as usize - 2]),
     };
-    let filter = crate::operands::lower_card_filter(filter).ok()?;
+    let filter = Printed::cost().describe(filter, Thing::Card(None)).ok()?;
     Some((words, filter, count))
 }

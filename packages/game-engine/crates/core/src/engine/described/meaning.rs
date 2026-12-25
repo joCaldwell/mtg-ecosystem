@@ -263,8 +263,8 @@ impl<'a> Binder<'a> {
                     characteristic,
                     set,
                 } => Known::Shares(self.shared(txn, *characteristic, set)?),
-                Atom::AnyOf { alternatives } => {
-                    for alternative in alternatives {
+                Atom::AnyOf { .. } | Atom::Not { .. } => {
+                    for alternative in atom.parts() {
                         if let Resolved::Absent(reason) = self.terms(txn, alternative, known)? {
                             return Ok(Resolved::Absent(reason));
                         }

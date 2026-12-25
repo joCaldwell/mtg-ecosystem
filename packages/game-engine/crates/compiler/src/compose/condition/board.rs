@@ -1,5 +1,6 @@
 //! Board, permanent-control, status, object-filter, extremum, and amount-comparison clauses.
 
+use crate::operands::{Printed, Thing};
 use mtg_contracts::kir::{self, Atom, Cmp, Cond, PlayerExpr, Ref};
 
 use super::players::{OneOf, one_of, player, those};
@@ -244,10 +245,9 @@ pub(super) fn is_filter(
             }
         }
     }
-    let is = match filter.cls {
-        Some(ast::ObjectFilterCls::Card) => crate::operands::lower_card_filter(filter)?,
-        _ => crate::operands::lower_object_filter(filter, site.you.clone())?,
-    };
+    let is = Printed::by(site.you.clone())
+        .naming(site.vars)
+        .describe(filter, Thing::said(filter))?;
     // CR 607.2d: "if it's controlled by the chosen player".
     if let [Atom::ControlledBy { player }] = is.0.as_slice()
         && player.answer_link().is_some()
@@ -290,8 +290,9 @@ pub(super) fn characteristic_relation(
     };
     let set = |filter: &ast::ObjectFilter| (site.set)(filter, None);
     let sets = match shared.with.as_ref() {
-        ast::CharacteristicOperand::Object(_) => {
-            let with = crate::operands::compared_object(&shared.with)?;
+        ast::CharacteristicOperand::Object(with)
+            if let ast::CharacteristicOperandObjectWhat::ObjectRef(with) = with.what.as_ref() =>
+        {
             let object = named(site, &format!("{at}/with/what"), with, Read::Now)?;
             vec![kir::SetExpr::One { object }]
         }
@@ -399,7 +400,7 @@ pub(super) fn control_one(
             if filter.commander.is_some() {
                 // CR 903.3, 903.3d: the permanent's controller and its
                 // designation as a commander are independent.
-                let designation = crate::operands::lower_event_filter(filter)?;
+                let designation = Printed::event().describe(filter, Thing::Permanent)?;
                 if !matches!(who, ast::PlayerRef::You(_))
                     || designation.0
                         != [Atom::CommanderOf {
@@ -420,9 +421,6 @@ pub(super) fn control_one(
                 });
             }
             those(site, controller(site, path, who)?, &|who| {
-                if let Some(greatest) = crate::operands::greatest_among(filter)? {
-                    return controls_greatest(site, &greatest, who);
-                }
                 Ok(Cond::Exists {
                     set: (site.set)(filter, Some(who))?,
                 })
@@ -460,27 +458,6 @@ pub(super) fn control_one(
     }
 }
 
-/// CR 208.1, 202.3, 603.4: "if you control the [kind] with the greatest
-/// [stat]", among the entire population, the controller's own permanents
-/// included. Ties qualify; a player with none has no such permanent.
-fn controls_greatest(
-    site: &Site<'_>,
-    greatest: &crate::operands::GreatestAmong<'_>,
-    who: PlayerExpr,
-) -> Result<Cond, Failure> {
-    greatest.check_population()?;
-    let population = public_set(&greatest.population(), &site.you, None, || {
-        (site.reject)("control")
-    })?;
-    let mut set = (site.set)(&greatest.rest, Some(who))?;
-    let kir::SetExpr::Matching { filter, .. } = &mut set else {
-        return Err((site.reject)("control"));
-    };
-    let member = site.vars.bind();
-    filter.0.push(greatest.compare(member.id(), population)?);
-    Ok(Cond::Exists { set })
-}
-
 /// CR 208.3, 608.2h: "if its power is greater than each other creature's
 /// power": the object is a creature, and no other member of the printed set
 /// matches or passes its stat. The first part also answers no when the
@@ -501,7 +478,7 @@ pub(super) fn strict_extremum(
     else {
         return Err(reject());
     };
-    let mut others = public_set(among, &site.you, None, reject)?;
+    let mut others = public_set(among, &site.you, None, site.vars, reject)?;
     let kir::SetExpr::Matching { filter, .. } = &mut others else {
         return Err(reject());
     };

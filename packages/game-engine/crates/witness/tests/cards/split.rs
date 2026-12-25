@@ -286,7 +286,7 @@ fn split_halves_characteristics_privacy_and_departed_queries() {
         query::matches_atom(
             f,
             PlayerId(0).into(),
-            &kir::Atom::NotNamed { name: n.into() },
+            &kir::Atom::not(kir::Atom::Named { name: n.into() }),
         )
     }
     for i in 0..5u32 {

@@ -3,7 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::{
     Capability, CardKind, Quantity,
-    kir::{Atom, Pred, Supertype},
+    kir::{Atom, Pred},
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de, ser::SerializeStruct};
@@ -422,9 +422,9 @@ impl Keyword {
                         Atom::Supertype { supertype } => {
                             before.push_str(&format!("{} ", supertype.word()));
                         }
-                        Atom::NotSupertype {
-                            supertype: Supertype::Basic,
-                        } => before.push_str("nonbasic "),
+                        atom if atom.denied() == Some(&Atom::BASIC) => {
+                            before.push_str("nonbasic ");
+                        }
                         Atom::Type {
                             kind: CardKind::Artifact,
                         } => before.push_str("artifact "),

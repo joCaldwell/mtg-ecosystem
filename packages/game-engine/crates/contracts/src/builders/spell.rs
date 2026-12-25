@@ -166,9 +166,9 @@ impl SpellProgram {
                     kir::Atom::Type {
                         kind: CardKind::Creature,
                     },
-                    kir::Atom::NotSubtype {
+                    kir::Atom::not(kir::Atom::Subtype {
                         subtype: "Human".into(),
-                    },
+                    }),
                     kir::Atom::OwnedBy {
                         player: kir::PlayerExpr::OwnerOf {
                             object: kir::Ref::Source,

@@ -75,7 +75,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
     } else {
         maximum
     };
-    let filter = crate::operands::lower_card_filter(&filter)?;
+    let filter = cx.cards(&filter)?;
     let var = cx.vars.bind().hold();
     crate::references::inspected(s, var, owner, false);
     if let Some(looker) = crate::references::looker(pool) {
@@ -389,19 +389,12 @@ pub(super) fn public_pool(
     filter: &ast::ObjectFilter,
 ) -> Result<Option<SetExpr>, Failure> {
     match filter.zone.as_deref().map(|zone| zone.zone) {
-        None => {}
-        Some(ast::Zone::Battlefield) => {
-            let mut there = filter.clone();
-            there.zone = None;
-            return Ok(Some(SetExpr::battlefield(pilot_filter_relative(
-                cx, &there, None,
-            )?)));
-        }
-        Some(_) => return graveyard_filter(cx, filter, None),
+        None | Some(ast::Zone::Battlefield) => cx
+            .permanents(filter, None)
+            .map(SetExpr::battlefield)
+            .map(Some),
+        Some(_) => graveyard_filter(cx, filter, None),
     }
-    Ok(Some(SetExpr::battlefield(pilot_filter_relative(
-        cx, filter, None,
-    )?)))
 }
 
 /// CR 608.2c: one member's own objects matching `filter`: the permanents
@@ -447,38 +440,18 @@ pub(super) fn member_pool(
     let own = Atom::ControlledBy {
         player: subject.clone(),
     };
-    let Some(greatest) = crate::operands::greatest_among(filter)? else {
-        let pool = pilot_filter_relative(cx, filter, Some(subject))?;
-        if !pool.0.contains(&own) {
-            return Err(reject("pool"));
-        }
-        let rest = Pred(
-            pool.0
-                .iter()
-                .filter(|atom| **atom != own)
-                .cloned()
-                .collect(),
-        );
-        return Ok((SetExpr::battlefield(pool), Some(rest)));
-    };
-    // The archive repeats the population on the set, so each chosen object
-    // is a member of it.
-    let Some(copy) = greatest.copy else {
-        return Err(reject("greatest"));
-    };
-    let mut pool = pilot_filter_relative(cx, copy, Some(subject))?;
+    let pool = cx.permanents(filter, Some(subject))?;
     if !pool.0.contains(&own) {
         return Err(reject("pool"));
     }
-    let var = cx.vars.bind().id();
-    let measured = greatest.compare(var, SetExpr::battlefield(pool.clone()))?;
-    for atom in lower_filter(&greatest.rest, cx.context)?.0 {
-        if !pool.0.contains(&atom) {
-            pool.0.push(atom);
-        }
-    }
-    pool.0.push(measured);
-    Ok((SetExpr::battlefield(pool), None))
+    let extreme = crate::operands::names_extreme(filter);
+    let rest = Pred(
+        (pool.0.iter())
+            .filter(|atom| **atom != own)
+            .cloned()
+            .collect(),
+    );
+    Ok((SetExpr::battlefield(pool), (!extreme).then_some(rest)))
 }
 
 /// The printed quantity of a choice among `set`, or one per listed type.

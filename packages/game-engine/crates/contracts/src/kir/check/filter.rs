@@ -154,9 +154,7 @@ impl Knows for Reading<'_, '_, '_> {
     // it, and counters on a card outside exile, which can have none.
     fn closed(&self, atom: &Atom, _part: bool) -> bool {
         match atom {
-            Atom::Keyword { .. } | Atom::NotKeyword { .. } => {
-                self.zone.is_none() && self.thing.is_none()
-            }
+            Atom::Keyword { .. } => self.zone.is_none() && self.thing.is_none(),
             Atom::Counters { .. } => {
                 !matches!(self.zone, Some(ZoneExpr::Battlefield | ZoneExpr::Exile))
                     && self.thing != Some(FoundOn::PERMANENT)
@@ -174,7 +172,7 @@ pub fn cost_characteristic_predicate(filter: &Pred, battlefield: bool) -> bool {
     filter.0.iter().all(|atom| match atom {
         atom if atom.unreadable_attack() => false,
         Atom::AnyType { kinds } => !kinds.is_empty(),
-        Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => !subtype.is_empty(),
+        Atom::Subtype { subtype } => !subtype.is_empty(),
         Atom::AnyOf { alternatives } => {
             alternatives.len() >= 2
                 && alternatives.iter().all(|alternative| {
@@ -182,12 +180,13 @@ pub fn cost_characteristic_predicate(filter: &Pred, battlefield: bool) -> bool {
                         && cost_characteristic_predicate(alternative, battlefield)
                 })
         }
-        Atom::Token | Atom::NotToken => battlefield,
+        Atom::Not { is } => !is.is_empty() && cost_characteristic_predicate(is, battlefield),
+        Atom::Token => battlefield,
         // CR 110.5: a permanent's tapped status, read live as the cost is
         // paid and kept in its last known information.
         Atom::Tapped | Atom::Untapped | Atom::FaceUp | Atom::FaceDown => battlefield,
         // CR 113.3: a permanent's abilities, read live and kept likewise.
-        Atom::Keyword { .. } | Atom::NotKeyword { .. } if battlefield => true,
+        Atom::Keyword { .. } if battlefield => true,
         // CR 607.2d: read from the permanent whose ability it is.
         atom if atom.reads_kept() => battlefield,
         // CR 702.78a: read as the colors the spell has once it is proposed.
@@ -198,7 +197,7 @@ pub fn cost_characteristic_predicate(filter: &Pred, battlefield: bool) -> bool {
         Atom::Attacking { defender: Some(_) } => false,
         // No cost reads a name; a chosen-cost reader would need the hidden
         // card's names, so the card audit's admission does not carry over.
-        Atom::Named { .. } | Atom::NotNamed { .. } => false,
+        Atom::Named { .. } => false,
         atom => described(&Plain::CARD, &Pred(vec![atom.clone()])).is_ok(),
     })
 }
@@ -236,6 +235,7 @@ pub(in crate::kir) fn names_object(filter: &Pred) -> bool {
             ..
         } => true,
         Atom::AnyOf { alternatives } => alternatives.iter().any(names_object),
+        Atom::Not { is } => names_object(is),
         _ => false,
     })
 }
@@ -249,14 +249,10 @@ impl Walk<'_, '_> {
                     return kind("unreadable attack defender test");
                 }
                 Atom::Type { .. }
-                | Atom::NotType { .. }
                 | Atom::Supertype { .. }
-                | Atom::NotSupertype { .. }
                 | Atom::ManaCostX {}
                 | Atom::Named { .. }
-                | Atom::NotNamed { .. }
                 | Atom::Color { .. }
-                | Atom::NotColor { .. }
                 | Atom::Designated { .. }
                 | Atom::Tapped
                 | Atom::Untapped
@@ -267,9 +263,7 @@ impl Walk<'_, '_> {
                 | Atom::Blocking { attacker: None }
                 | Atom::Blocked { by: None }
                 | Atom::Token
-                | Atom::NotToken
                 | Atom::Keyword { .. }
-                | Atom::NotKeyword { .. }
                 | Atom::Counters { .. }
                 | Atom::Equipped
                 | Atom::Enchanted
@@ -281,7 +275,7 @@ impl Walk<'_, '_> {
                         return kind("empty type alternatives");
                     }
                 }
-                Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => {
+                Atom::Subtype { subtype } => {
                     if subtype.is_empty() {
                         return kind("empty subtype");
                     }
@@ -352,6 +346,7 @@ impl Walk<'_, '_> {
                         self.pred(alternative)?;
                     }
                 }
+                Atom::Not { is } => self.pred(is)?,
             }
         }
         Ok(())

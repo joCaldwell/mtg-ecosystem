@@ -96,13 +96,11 @@ pub(super) fn lower(
                         .as_deref()
                         .is_some_and(crate::compose::costs::your_graveyard) =>
             {
-                let mut filter = each.filter.clone();
-                filter.zone = None;
                 SetExpr::Matching {
                     zone: kir::ZoneExpr::Graveyard {
                         of: PlayerExpr::you(cx.context),
                     },
-                    filter: crate::operands::lower_card_filter(&filter)?,
+                    filter: cx.zoned(&each.filter)?,
                 }
             }
             _ => return Err(operand("flashback_subject", variant(object))),

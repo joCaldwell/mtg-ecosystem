@@ -1,5 +1,6 @@
 //! CR 702.16a,g,h: one independently functioning protection per quality.
 use super::*;
+use crate::operands::{Printed, Thing};
 use mtg_contracts::fixed_color_protection::{KEYWORDS, keyword_for_name};
 
 #[derive(Default)]
@@ -141,14 +142,11 @@ pub(crate) fn protection(
                 {
                     return Err(format!("filter:{name}"));
                 }
-                let mut fixed = (*f.filter).clone();
-                fixed.chosen_type = None;
-                let mut quality =
-                    crate::operands::lower_card_filter(&fixed).map_err(|_| "filter")?;
-                let chosen = crate::operands::chosen_terms(&f.filter, lasting, "filter")
-                    .map_err(|_| "filter:chosen_type")?;
-                if !chosen.is_empty() {
-                    quality.0.extend(chosen);
+                let quality = Printed::rule()
+                    .lasting_if(lasting)
+                    .describe(&f.filter, Thing::Source)
+                    .map_err(|_| "filter")?;
+                if f.filter.chosen_type.is_some() {
                     let qualities = vec![quality];
                     result
                         .dynamic

@@ -1,6 +1,7 @@
 //! Fixed chosen-object terms (CR 302.6, 400.3, 602.2b, 701.9, 701.13, 701.20, 701.21, 701.26).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::operands::{Printed, Thing};
 use kir::Act::{Discard, Exile, Return, Reveal, Sacrifice, Tap, Untap};
 use kir::{CostCardZone, Things};
 
@@ -68,7 +69,7 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<Things, Failure> {
         let mut any_of = vec![];
         for (at, branch) in branches.iter().enumerate() {
             any_of.push(kir::Part {
-                filter: crate::operands::lower_cost_permanent_filter(branch)?,
+                filter: Printed::cost().describe(branch, Thing::Permanent)?,
                 zone: CostCardZone::Battlefield,
                 another: at == 0,
             });
@@ -84,7 +85,7 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<Things, Failure> {
         {
             filter.control = None;
             filter.status = None;
-            crate::operands::lower_cost_permanent_filter(&filter)?
+            Printed::cost().describe(&filter, Thing::Permanent)?
         }
         Untap
             if filter.control == Some(ast::ObjectFilterControl::You)
@@ -92,26 +93,28 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<Things, Failure> {
         {
             filter.control = None;
             filter.status = None;
-            crate::operands::lower_cost_permanent_filter(&filter)?
+            Printed::cost().describe(&filter, Thing::Permanent)?
         }
         Return if filter.control == Some(ast::ObjectFilterControl::You) => {
             filter.control = None;
-            crate::operands::lower_cost_permanent_filter(&filter)?
+            Printed::cost().describe(&filter, Thing::Permanent)?
         }
         Sacrifice if !present_fields(&filter).is_empty() => {
-            crate::operands::lower_cost_permanent_filter(&filter)?
+            Printed::cost().describe(&filter, Thing::Permanent)?
         }
-        Discard if filter.cls == Some(Card) => crate::operands::lower_card_filter(&filter)?,
+        Discard if filter.cls == Some(Card) => {
+            Printed::cost().describe(&filter, Thing::Card(None))?
+        }
         // CR 701.20b: the revealed card stays in its owner's hand.
         Reveal
             if filter.cls == Some(Card) && filter.zone.take().as_deref().is_some_and(your_hand) =>
         {
-            crate::operands::lower_card_filter(&filter)?
+            Printed::cost().describe(&filter, Thing::Card(None))?
         }
         Exile if filter.cls.is_none() && filter.control == Some(ast::ObjectFilterControl::You) => {
             filter.control = None;
             from = CostCardZone::Battlefield;
-            crate::operands::lower_cost_permanent_filter(&filter)?
+            Printed::cost().describe(&filter, Thing::Permanent)?
         }
         Exile if filter.cls == Some(Card) => {
             from = match filter.zone.take().as_deref() {
@@ -119,7 +122,7 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<Things, Failure> {
                 Some(zone) if your_hand(zone) => CostCardZone::Hand,
                 _ => return Err(gap()),
             };
-            crate::operands::lower_card_filter(&filter)?
+            Printed::cost().describe(&filter, Thing::Card(None))?
         }
         _ => return Err(gap()),
     };
@@ -145,8 +148,10 @@ fn beheld(behold: &ast::CostBehold) -> Option<Things> {
     let mut card = (*behold.quality).clone();
     card.cls = Some(ast::ObjectFilterCls::Card);
     Some(Things::beheld(
-        crate::operands::lower_card_filter(&card).ok()?,
-        crate::operands::lower_cost_permanent_filter(&behold.quality).ok()?,
+        Printed::cost().describe(&card, Thing::Card(None)).ok()?,
+        Printed::cost()
+            .describe(&behold.quality, Thing::Permanent)
+            .ok()?,
         count,
     ))
 }
@@ -170,7 +175,7 @@ fn takes_all(cost: &ast::Cost) -> Result<Option<Things>, Failure> {
             }
             (
                 Sacrifice,
-                crate::operands::lower_cost_permanent_filter(&filter)?,
+                Printed::cost().describe(&filter, Thing::Permanent)?,
             )
         }
         _ => return Ok(None),
@@ -213,6 +218,8 @@ fn total_power(what: &ast::ObjectRef) -> Option<Things> {
             if matches!(**object, ast::ObjectRef::This(_))
     );
     let yours = candidates.control.take() == Some(ast::ObjectFilterControl::You);
-    let filter = crate::operands::lower_cost_permanent_filter(&candidates).ok()?;
+    let filter = Printed::cost()
+        .describe(&candidates, Thing::Permanent)
+        .ok()?;
     (others && yours && filter == Pred::creatures()).then(|| Things::crewed_by(minimum))
 }

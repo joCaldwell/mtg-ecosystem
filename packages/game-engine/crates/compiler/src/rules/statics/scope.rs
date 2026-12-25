@@ -77,7 +77,7 @@ pub(super) fn host_filter_fold(
         return Err(gap("conditional:is_filter:subject"));
     };
     let mut held = host.to_vec();
-    let described = static_filter(filter)?.0;
+    let described = static_filter(filter, Thing::Permanent)?.0;
     if otherwise {
         let [atom] = described.as_slice() else {
             return Err(gap("conditional:otherwise"));
@@ -154,45 +154,22 @@ pub(super) fn same_host(
 fn lacks(atom: &kir::Atom) -> Option<kir::Atom> {
     use kir::Atom;
     Some(match atom.clone() {
-        Atom::Type { kind } => Atom::NotType { kind },
-        Atom::Subtype { subtype } => Atom::NotSubtype { subtype },
-        Atom::Color { color } => Atom::NotColor { color },
-        Atom::Supertype { supertype } => Atom::NotSupertype { supertype },
-        Atom::Keyword { keyword } => Atom::NotKeyword { keyword },
+        Atom::Type { kind } => Atom::not(Atom::Type { kind }),
+        Atom::Subtype { subtype } => Atom::not(Atom::Subtype { subtype }),
+        Atom::Color { color } => Atom::not(Atom::Color { color }),
+        Atom::Supertype { supertype } => Atom::not(Atom::Supertype { supertype }),
+        Atom::Keyword { keyword } => Atom::not(Atom::Keyword { keyword }),
         _ => return None,
     })
 }
 
 pub(super) fn matching(filter: &ast::ObjectFilter, spell: bool) -> Result<Scope, Failure> {
-    let mut filter = filter.clone();
-    if spell {
-        spell_class(&mut filter)?;
-    }
-    // CR 110.4b: "a permanent spell" is one that would become a permanent.
-    let permanent = (filter.permanent.take_if(|_| spell)).map(|_| kir::Atom::permanent_card());
-    let mut pred = static_filter(&filter)?;
-    pred.0.extend(permanent);
-    Ok(Scope::matching(pred))
-}
-
-/// CR 109.2: a spell rule's subject and each of its alternatives at any
-/// depth ("Treefolk spells and Shaman spells") are spells. The class is
-/// dropped; any other class ("artifact permanents") is refused.
-fn spell_class(filter: &mut ast::ObjectFilter) -> Result<(), Failure> {
-    match filter.cls {
-        Some(ast::ObjectFilterCls::Spell) => filter.cls = None,
-        Some(_) => return Err(gap("scope:spell-class")),
-        None => {}
-    }
-    for child in filter
-        .any_of
-        .iter_mut()
-        .chain(filter.all_of.iter_mut())
-        .flatten()
-    {
-        spell_class(child)?;
-    }
-    Ok(())
+    let of = if spell {
+        Thing::Spell
+    } else {
+        Thing::Permanent
+    };
+    Ok(Scope::matching(static_filter(filter, of)?))
 }
 
 /// CR 611.3a: a set named as alternatives of different classes ("cards
@@ -232,37 +209,42 @@ pub(super) fn class_alternatives(what: &ast::ObjectRef) -> Option<Vec<ast::Objec
 /// zone. "Permanent" there is the card's type (CR 110.4a-b). `None` for any
 /// other subject, which [`scope`] lowers.
 pub(super) fn zoned_scope(what: &ast::ObjectRef) -> Result<Option<Scope>, Failure> {
-    let mut filter = match what {
-        ast::ObjectRef::Each(x) => x.filter.clone(),
-        ast::ObjectRef::All(x) => x.filter.clone(),
+    let filter = match what {
+        ast::ObjectRef::Each(x) => &x.filter,
+        ast::ObjectRef::All(x) => &x.filter,
         _ => return Ok(None),
     };
-    let zone = match (filter.cls.as_ref(), filter.outside_zone.as_deref()) {
-        (Some(ast::ObjectFilterCls::Spell), None) => kir::ZoneExpr::Stack,
+    let (filter, zone) = match (filter.cls.as_ref(), filter.outside_zone.as_deref()) {
+        (Some(ast::ObjectFilterCls::Spell), None) => {
+            (static_filter(filter, Thing::Spell)?, ZoneExpr::Stack)
+        }
         (Some(ast::ObjectFilterCls::Card), Some(outside))
             if outside.zone == ast::Zone::Battlefield
                 && outside.position.is_none()
                 && outside.depth.is_none()
                 && outside.owner.is_none() =>
         {
-            filter.outside_zone = None;
-            kir::ZoneExpr::NotBattlefield
+            let mut cards = (**filter).clone();
+            cards.outside_zone = None;
+            let cards = crate::references::copied(filter.as_ref(), cards);
+            (
+                static_filter(&cards, Thing::Card(None))?,
+                ZoneExpr::NotBattlefield,
+            )
         }
         _ => return Ok(None),
     };
-    filter.cls = None;
-    let permanent = filter.permanent.take().map(|_| kir::Atom::permanent_card());
-    let mut pred = static_filter(&filter)?;
-    pred.0.extend(permanent);
     Ok(Some(Scope::Matching {
-        filter: pred,
+        filter,
         member: None,
         zone,
     }))
 }
 
-pub(super) fn static_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
-    lower_static_filter(filter).map_err(|e| gap(&format!("scope:{}", e.reason)))
+pub(super) fn static_filter(filter: &ast::ObjectFilter, of: Thing<'_>) -> Result<Pred, Failure> {
+    Printed::rule()
+        .describe(filter, of)
+        .map_err(|e| gap(&format!("scope:{}", e.reason)))
 }
 
 pub(super) fn player(who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {

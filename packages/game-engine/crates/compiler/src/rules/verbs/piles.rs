@@ -143,7 +143,7 @@ fn separated(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Fail
         ast::ObjectRef::That(that)
             if that.plural.is_some()
                 && that.filter.cls == Some(ast::ObjectFilterCls::Card)
-                && crate::operands::lower_card_filter(&that.filter)?.is_empty() => {}
+                && cx.cards(&that.filter)?.is_empty() => {}
         ast::ObjectRef::All(all) if all.filter.zone.is_some() => {
             let owner = referent::zone_owner(cx, &all.filter)?;
             return graveyard_filter(cx, &all.filter, owner)?.ok_or_else(|| reject("zone"));

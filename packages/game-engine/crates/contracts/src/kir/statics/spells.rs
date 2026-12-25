@@ -152,6 +152,7 @@ pub fn cast_spell_filter_admitted(spells: &Pred) -> bool {
         Atom::AnyOf { alternatives } => {
             !alternatives.is_empty() && alternatives.iter().all(cast_spell_filter_admitted)
         }
+        Atom::Not { is } => !is.is_empty() && cast_spell_filter_admitted(is),
         atom => atom.is_characteristic(),
     })
 }
@@ -378,8 +379,7 @@ impl SpellRule {
 fn reads_mana_value(spells: &Pred) -> bool {
     spells.0.iter().any(|atom| match atom {
         Atom::ManaValue { .. } => true,
-        Atom::AnyOf { alternatives } => alternatives.iter().any(reads_mana_value),
-        _ => false,
+        atom => atom.parts().iter().any(reads_mana_value),
     })
 }
 
@@ -752,9 +752,8 @@ pub(super) fn validate_spell_or_player_rule(
     let spell_scope = |s: &Scope| {
         s.attachment().is_none()
             && action_scope_valid(s, definition)
-            && s.filter().is_none_or(|p| {
-                !p.has(&|atom| matches!(atom, Atom::Keyword { .. } | Atom::NotKeyword { .. }))
-            })
+            && s.filter()
+                .is_none_or(|p| !p.has(&|atom| matches!(atom, Atom::Keyword { .. })))
     };
     match rule {
         StaticRule::CantBeCountered { affects } => {

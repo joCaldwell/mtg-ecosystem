@@ -9,6 +9,7 @@ mod history;
 mod moves;
 
 use super::*;
+use crate::operands::{Printed, Thing};
 use kir::{
     Cmp, HistoryAggregate, HistoryCombatRole, HistoryEvent, HistoryField, HistoryPlayer,
     HistoryQuery, HistoryWindow, HistoryZone,
@@ -219,7 +220,7 @@ fn counters_placed(
     }
     use ast::PlayerHistoryActionPutCountersOn as On;
     let holder = match put.on.as_ref() {
-        On::Filter(on) => crate::operands::lower_event_filter(&on.filter)?,
+        On::Filter(on) => Printed::event().describe(&on.filter, Thing::Permanent)?,
         On::Object(on) if crate::references::names_source(&on.what) => Pred::source(),
         On::Object(_) => return Err(reject("counter_holder")),
     };
@@ -256,7 +257,7 @@ fn sacrificed(
     if player != HistoryPlayer::Controller {
         return Err(reject("sacrificer"));
     }
-    let object = crate::operands::lower_event_filter(what)?;
+    let object = Printed::event().describe(what, Thing::Permanent)?;
     if during != ast::ConditionLifeChangeDuring::ThisTurn {
         return Err(reject("sacrifice_window"));
     }
@@ -321,7 +322,7 @@ fn other(condition: &ast::Condition) -> Option<Check> {
                     if present_fields(f) != ["types"]
                         || !matches!(f.types.as_deref(), Some([kind]) if kind == "creature") =>
                 {
-                    crate::operands::lower_event_filter(f).ok()?
+                    Printed::event().describe(f, Thing::Permanent).ok()?
                 }
                 _ => Pred::default(),
             };

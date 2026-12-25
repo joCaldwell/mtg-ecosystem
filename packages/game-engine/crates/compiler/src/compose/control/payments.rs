@@ -1,4 +1,5 @@
 use super::*;
+use crate::operands::Printed;
 
 impl Site<'_> {
     pub(super) fn player(&self, path: &str) -> Result<PlayerExpr, Failure> {
@@ -33,11 +34,8 @@ impl Site<'_> {
         let Some(ast::Amount::Count(count)) = multiplier else {
             return reject("payment_shape");
         };
-        let count = crate::operands::Printed {
-            context: self.context,
-            vars: self.vars,
-        }
-        .count(&count.of)?;
+        let mut at = Printed::within(self.context, self.vars);
+        let count = crate::operands::count(&count.of, &mut at)?;
         if x.is_some()
             || !matches!(
                 &count,

@@ -88,7 +88,7 @@ pub(super) fn pilot_player(
                 },
                 _ => None,
             };
-            crate::compose::condition::who(filtered, cx.context, cx.vars, excluded)
+            crate::compose::condition::who(filtered, PlayerExpr::you(cx.context), cx.vars, excluded)
         }
         ast::PlayerRef::Group(group) if listed_player_group(group) => Ok(PlayerExpr::Union {
             members: group

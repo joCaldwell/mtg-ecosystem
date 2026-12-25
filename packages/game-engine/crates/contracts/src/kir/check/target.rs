@@ -107,6 +107,7 @@ impl TargetSite<'_> {
                 Atom::AnyOf { alternatives } if !alternatives.iter().any(Pred::is_empty) => {
                     (alternatives.iter()).try_for_each(|is| self.stack(holds, is))
                 }
+                Atom::Not { is } if !is.is_empty() => self.stack(holds, is),
                 Atom::ControlledBy { player } if self.names(player) => Ok(()),
                 Atom::Targets { things, .. } => self.targeted(things),
                 // Read of a source that may be gone (CR 113.7a).
@@ -228,6 +229,6 @@ impl Knows for Aimed<'_> {
     }
     // Asked of a card by no printed target the game reads.
     fn closed(&self, atom: &Atom, _part: bool) -> bool {
-        self.1.card && matches!(atom, Atom::Keyword { .. } | Atom::NotKeyword { .. })
+        self.1.card && matches!(atom, Atom::Keyword { .. })
     }
 }

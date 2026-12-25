@@ -499,9 +499,9 @@ impl TriggeredAbility {
                     kir::Atom::Type {
                         kind: CardKind::Creature,
                     },
-                    kir::Atom::NotKeyword {
+                    kir::Atom::not(kir::Atom::Keyword {
                         keyword: KeywordAbility::Flanking,
-                    },
+                    }),
                 ]),
             }),
             program,

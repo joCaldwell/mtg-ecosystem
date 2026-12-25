@@ -391,13 +391,13 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
             };
             take(&creature, true)
                 && take(
-                    &Atom::NotSubtype {
+                    &Atom::not(Atom::Subtype {
                         subtype: "Spirit".into(),
-                    },
+                    }),
                     false,
                 )
                 && take(&Atom::ControlledBy { player: you() }, true)
-                && take(&Atom::NotToken, false)
+                && take(&Atom::not(Atom::Token), false)
                 && take(
                     &Atom::IsNot {
                         object: kir::Ref::Source,
@@ -570,7 +570,7 @@ fn add_target_kinds(set: &mut BTreeSet<Capability>, target: &TargetSpec) {
             is.0.iter().any(|atom| !plain(atom) || *atom == Atom::permanent_card())
                 // "Colorless".
                 || (is.0.iter())
-                    .filter(|atom| matches!(atom, Atom::NotColor { .. }))
+                    .filter(|atom| matches!(atom.denied(), Some(Atom::Color { .. })))
                     .count()
                     == 5
                 || (is.0.iter())
@@ -598,11 +598,10 @@ fn add_target_kinds(set: &mut BTreeSet<Capability>, target: &TargetSpec) {
                     set.insert(Capability::TappedPermanentTargetV1);
                 }
                 let described = described(|atom| match atom {
-                    Atom::Type { .. }
-                    | Atom::AnyType { .. }
-                    | Atom::NotType { .. }
-                    | Atom::NotColor { .. }
-                    | Atom::Tapped => true,
+                    Atom::Type { .. } | Atom::AnyType { .. } | Atom::Tapped => true,
+                    Atom::Not { .. } => {
+                        matches!(atom.denied(), Some(Atom::Type { .. } | Atom::Color { .. }))
+                    }
                     Atom::ControlledBy { player } => {
                         player.is_you() || player.is_opponents_of_you()
                     }

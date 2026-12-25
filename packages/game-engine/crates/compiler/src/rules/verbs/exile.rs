@@ -187,7 +187,7 @@ fn exile_what(
     };
     // CR 608.2d, 607.2a: or a card you choose from your own hand, or chance
     // does from your graveyard.
-    let chosen = crate::operands::chosen_cards(what, &Owner::Your)
+    let chosen = crate::operands::chosen_cards(what, &Owner::Your, &mut cx.at(None))
         .ok()
         .flatten()
         .filter(|c| (c.from == ast::Zone::Hand || c.random) && mover.is_none());
@@ -564,7 +564,7 @@ pub(super) fn printed_until(
     if !matches!(scan.until.count.as_ref(), ast::Amount::Fixed(n) if n.value == 1) {
         return Err(reject("count"));
     }
-    let found = lower_card_filter(&scan.until.matching)?;
+    let found = cx.cards(&scan.until.matching)?;
     if found.is_empty() || !found.characteristics_only() {
         return Err(reject("filter"));
     }
@@ -658,9 +658,9 @@ pub(super) fn discover(
     }
     let value = cx.number(amount)?;
     let found = kir::Pred(vec![
-        kir::Atom::NotType {
+        kir::Atom::not(kir::Atom::Type {
             kind: CardKind::Land,
-        },
+        }),
         kir::Atom::ManaValue {
             cmp: kir::Cmp::AtMost,
             value,

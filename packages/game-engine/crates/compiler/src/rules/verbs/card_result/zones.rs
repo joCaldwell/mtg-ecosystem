@@ -350,15 +350,14 @@ pub(in super::super) fn set_this_way(
         return Ok(Some(set));
     }
     if let Some(way) = this_way(filter)?.filter(|way| way.family == ResultFamily::Damage) {
-        let hit =
-            crate::operands::lower_permanent_filter(&way.filter, &PlayerExpr::you(cx.context))?;
+        let hit = cx.permanents(&way.filter, None)?;
         let (_, id) = link(cx, way.family)?;
         return Ok(Some(selection::matching(SetExpr::kept(id), hit)));
     }
     let Some((set, filter, _)) = public_cards(cx, filter)? else {
         return Ok(None);
     };
-    let filter = crate::operands::lower_card_filter(&filter)?;
+    let filter = cx.cards(&filter)?;
     Ok(Some(selection::matching(set, filter)))
 }
 

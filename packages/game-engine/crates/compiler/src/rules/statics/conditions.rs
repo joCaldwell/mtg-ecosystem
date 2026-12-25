@@ -55,7 +55,9 @@ fn asked(
         you: PlayerExpr::static_controller(),
         resolved: None,
         event_pattern: None,
-        set: &counted_set,
+        set: &|of, controller| {
+            crate::operands::matching(of, &mut Printed::rule().whose(controller))
+        },
         amount: Some(&|_, value| number(value).map(Some)),
         reject: &|what| gap(&format!("{kind}:{what}")),
         object: Some(&|_, what, read| standing(what, read)),

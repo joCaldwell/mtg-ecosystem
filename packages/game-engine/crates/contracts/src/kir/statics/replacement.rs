@@ -56,10 +56,11 @@ pub enum TokenAugmentCount {
 /// current-zone type and card/token status. No choice or member is read.
 pub(in crate::kir) fn move_subject(filter: &Pred) -> bool {
     filter.0.iter().all(|atom| match atom {
-        Atom::Type { .. } | Atom::Token | Atom::NotToken => true,
+        Atom::Type { .. } | Atom::Token => true,
         Atom::AnyOf { alternatives } => {
             !alternatives.is_empty() && alternatives.iter().all(move_subject)
         }
+        Atom::Not { is } => !is.is_empty() && move_subject(is),
         _ => false,
     })
 }
@@ -67,7 +68,7 @@ pub(in crate::kir) fn move_subject(filter: &Pred) -> bool {
 /// CR 111.1, 614.12: whether a replaced entry of one that wasn't cast names
 /// only cards; a token's entry is its creation.
 pub(in crate::kir) fn uncast_entrant(filter: &Pred) -> bool {
-    filter.0.contains(&Atom::NotToken) && move_subject(filter)
+    filter.asks_nontoken() && move_subject(filter)
 }
 
 /// CR 111.3-111.4: a proposed token is read by its recipe's types only.
