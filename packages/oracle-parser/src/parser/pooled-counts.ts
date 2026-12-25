@@ -12,7 +12,7 @@ import type { Cursor } from "./cursor.ts";
 /** Where every member of a pool is: the battlefield (a permanent
  * description with no zone phrase, CR 110.1) or one named zone. */
 function poolZone(filter: ObjectFilter): string | null {
-  if (filter.anyOf || filter.allOf || filter.zoneChangeHistory) return null;
+  if (filter.anyOf || filter.allOf || filter.happened) return null;
   // CR 702.62b: a suspended card is necessarily in exile.
   if (filter.cls === "card" && filter.status?.includes("suspended")) {
     if (filter.zone && (filter.zone.zone !== "exile" || filter.zone.position)) return null;

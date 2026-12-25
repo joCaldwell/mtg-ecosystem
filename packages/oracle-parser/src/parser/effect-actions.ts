@@ -46,7 +46,8 @@ export const parseDraw: StepParser = transactionalStep((c, ctx) => {
       const to = parseObjectRef(c);
       if (!to || !["self", "this"].includes(to.ref) || !c.words("this", "turn", "by", "sources", "they", "controlled"))
         return null;
-      return { amount: "damage-history-total", to, during: "this-turn", sourceControllerAtDamage: { player: "they" } } satisfies Amount;
+      return { amount: "happened", of: { act: "deal-damage", other: { role: "recipient", thing: { match: "object", what: to } }, under: { player: "they" },
+        measure: "amount", during: "this-turn" } } satisfies Amount;
     });
   }
   const shared = !amount && ctx.sharedTrailingAmount?.at === c.pos ? ctx.sharedTrailingAmount : undefined;
@@ -480,7 +481,7 @@ export const parseLifeGainLoss: StepParser = transactionalStep((c, ctx) => {
   if (!amount) {
     amount = gained && who.player === "you" && ctx.triggerScope === "leaves-self"
       && c.words("equal", "to", "the", "life", "you", "lost", "when", "it", "entered")
-      ? { amount: "life-lost-on-entry", who, what: { ref: "it" } } : parseEqualTo(c) ?? sharedTrailingAmount(c, ctx);
+      ? { amount: "happened", of: { act: "lose-life", who, measure: "amount", during: { entryOf: { ref: "it" } } } } : parseEqualTo(c) ?? sharedTrailingAmount(c, ctx);
     if (!amount) return null;
   }
   const effect = gained ? "gain-life" : "lose-life";

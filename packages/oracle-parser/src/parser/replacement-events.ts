@@ -290,7 +290,7 @@ export function parseHeader(tokens: Token[]): ParsedHeader | null {
   let condition: ReplacementInstruction["condition"];
   // CR 400.7d: the entering permanent's own casting history.
   if (event.event === "move-zone" && event.to?.zone === "battlefield" && !event.from && c.words("and", "it", "wasn't", "cast"))
-    condition = { condition: "not", of: { condition: "was-cast", what: eventObject("affected") } };
+    condition = { condition: "not", of: { condition: "happened", of: { act: "cast", what: { match: "object", what: eventObject("affected") }, during: "own-cast" } } };
   else if (c.word("while") !== null) {
     // "Your library has no cards in it" is "there are no cards in your library".
     const empty = c.attempt(c => {

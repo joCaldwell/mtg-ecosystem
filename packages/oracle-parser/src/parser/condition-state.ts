@@ -6,7 +6,7 @@ import { isManaSymbol } from "../symbols.ts";
 import { parseKeywordName } from "./keywords.ts";
 import { parseAggregateCount } from "./aggregates.ts";
 import { type ConditionGrammar, negated, one, parseComparison, zero } from "./conditions.ts";
-import { parseHistoricalObject } from "./condition-history.ts";
+import { parseHistoricalObject } from "./happened.ts";
 
 export function parseKicked(c: Cursor, g: ConditionGrammar): Condition | null {
   return c.attempt(c => {

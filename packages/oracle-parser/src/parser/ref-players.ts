@@ -3,8 +3,7 @@
 import { parseLabeledPlayers } from "./friend-or-foe.ts";
 import type { Comparison, PlayerFilter, PlayerRef } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
-import { parseCandidateZoneHistory } from "./conditions.ts";
-import { parseDamageHistoryPredicate } from "./history-filters.ts";
+import { parseHappenedPlayerQualifier } from "./happened.ts";
 import { parseComparativePlayerQualifier } from "./comparatives.ts";
 import { parseDefiniteMostPlayer, parseMostPlayerQualifier } from "./player-most.ts";
 import { parseEachOtherPlayer, parseOrThatObjectsController, parseOrThatPlayer, parseRelationalPlayer } from "./player-refs.ts";
@@ -13,7 +12,6 @@ import { parseEventResultPlayerQualifier, parseSearchedPlayerQualifier } from ".
 import { parseVotedForQualifier } from "./votes.ts";
 import { parseCounterSpec, parseZoneRef, targetSelectionProvenance } from "./refs.ts";
 import { parseAmount, parseComparison, parseCount, parsePossessiveObject } from "./ref-amounts.ts";
-import { parseRelationObject } from "./ref-filter-heads.ts";
 import { parseFilter } from "./ref-filters.ts";
 import { parseObjectRef } from "./ref-objects.ts";
 import { CONDITION_GRAMMAR } from "./ref-conditions.ts";
@@ -37,16 +35,9 @@ export function isPluralPlayerRef(ref: PlayerRef): boolean {
 }
 
 /** "whose controller was dealt combat damage by this creature this turn":
- * the candidate object's controller is the recipient of that damage
- * history (CR 108.4, 120.3). Only the passive recipient reading is a
- * description of the controller; other relatives stay unsupported. */
+ * what happened describes the candidate object's controller (CR 108.4). */
 export function parseWhoseControllerQualifier(c: Cursor): PlayerFilter | null {
-  return c.attempt((c): PlayerFilter | null => {
-    if (!c.words("whose", "controller")) return null;
-    if (c.word("was") === null && !c.words("has", "been")) return null;
-    const damageHistory = parseDamageHistoryPredicate(c, { parseRelationObject, parsePlayerRef });
-    return damageHistory?.role === "recipient" ? { damageHistory } : null;
-  });
+  return c.attempt(c => c.words("whose", "controller") ? parseHappenedPlayerQualifier(c, CONDITION_GRAMMAR, true) : null);
 }
 
 /** "who chose war" after a player noun: the named option that player picked. */
@@ -78,11 +69,9 @@ function parsePlayerQualifier(c: Cursor, base?: PlayerRef): PlayerFilter | null 
   return c.attempt(c => {
     const most = parseMostPlayerQualifier(c, { parseFilter }, base);
     if (most) return most;
-    const damageHistory = c.attempt(c => {
-      const history = parseDamageHistoryPredicate(c, { parseRelationObject, parsePlayerRef });
-      return history?.role === "recipient" ? history : null;
-    });
-    if (damageHistory) return { damageHistory };
+    // "Opponents being attacked", "opponents you're attacking": right now.
+    if (c.words("being", "attacked")) return { beingAttacked: {} };
+    if (c.words("you're", "attacking")) return { beingAttacked: { by: c.mark({ player: "you" }, c.pos - 2, c.pos - 1) } };
     if (c.words("other", "than")) {
       const otherThan = parsePlayerBase(c);
       if (c.isWord("with", "who")) return null;
@@ -99,39 +88,14 @@ function parsePlayerQualifier(c: Cursor, base?: PlayerRef): PlayerFilter | null 
     if (precedingAction) return precedingAction;
     const eventResults = parseEventResultPlayerQualifier(c, { parseComparison, parseFilter, parseObjectRef });
     if (eventResults) return eventResults;
-    const zoneChangeHistory = parseCandidateZoneHistory(c, CONDITION_GRAMMAR);
-    if (zoneChangeHistory) return { zoneChangeHistory };
+    const happened = parseHappenedPlayerQualifier(c, CONDITION_GRAMMAR);
+    if (happened) return happened;
     const searched = parseSearchedPlayerQualifier(c, parseZoneRef);
     if (searched) return searched;
     const votedFor = parseVotedForQualifier(c, { parsePlayerRef });
     if (votedFor) return votedFor;
-    // "Who cast a spell this turn" / "who attacked with a creature this
-    // turn": at least one such completed action in the period.
-    const castHistory = c.attempt((c): PlayerFilter | null => {
-      const start = c.pos;
-      if (c.words("who", "cast", "a") || c.words("who", "cast", "an")) {
-        const what = parseFilter(c);
-        return what?.cls === "spell" && c.words("this", "turn")
-          ? { castHistory: c.mark({ what, during: "this-turn" as const }, start) } : null;
-      }
-      if (!c.words("who", "attacked", "with", "a")) return null;
-      const attackers = parseFilter(c);
-      return attackers && Object.keys(attackers).length === 1 && attackers.types?.length === 1 && attackers.types[0] === "creature"
-        && c.words("this", "turn") ? { attackHistory: c.mark({ with: attackers, during: "this-turn" as const }, start) } : null;
-    });
-    if (castHistory) return castHistory;
     const chose = parseChoseOption(c);
     if (chose) return chose;
-    // CR 119.3: "who lost life this turn" is any life-loss event that turn.
-    const lifeChange = c.attempt(c => {
-      if (c.word("who") === null) return null;
-      const change = c.word("gained", "lost");
-      // "who lost 3 or more life this turn": the turn's total against a bound.
-      const comparison = change && !c.isWord("life") ? parseComparison(c) : null;
-      if (!change || (comparison === null && !c.isWord("life")) || !c.words("life", "this", "turn")) return null;
-      return { lifeChange: { change: change as "gained" | "lost", during: "this-turn" as const, ...(comparison ? { comparison } : {}) } };
-    });
-    if (lifeChange) return lifeChange;
     // "who doesn't control an Elf" is "who controls no Elves".
     const controlsNone = c.attempt(c => {
       if (c.word("who") === null || c.word("doesn't", "don't") === null || c.word("control") === null || c.word("a", "an") === null) return null;
@@ -183,6 +147,10 @@ export function parsePlayerQualifiers(c: Cursor, base?: PlayerRef): PlayerFilter
       return parsePlayerQualifier(c, base);
     });
     if (!qualifier) break;
+    if (filter.happened && qualifier.happened) {
+      filter.happened.push(...qualifier.happened);
+      continue;
+    }
     const keys = Object.keys(qualifier) as (keyof PlayerFilter)[];
     if (keys.some(key => filter[key] !== undefined)) (filter.allOf ??= []).push(qualifier);
     else Object.assign(filter, qualifier);

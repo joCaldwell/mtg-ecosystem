@@ -8,10 +8,10 @@ import { parseAllCreatureTypes, parseLoseAllTypesAndAbilities } from "./type-gra
 import { hasFreshProtectionChoice } from "./protection.ts";
 import { parseCharacteristicModifiers, parseStaticBasePt } from "./characteristics.ts";
 import { parseAbilityProhibition, parseCounterProhibition } from "./ability-grants.ts";
-import { hasCombatHistory, parseAggregateCount } from "./aggregates.ts";
+import { looksBackAtCombat } from "./happened.ts";
+import { parseAggregateCount } from "./aggregates.ts";
 import { parseOpponentUnit } from "./player-counts.ts";
 import { parsePartySize } from "./quantities.ts";
-import { parseCommanderCastUnit } from "./history-amounts.ts";
 import { parseCondition, parseDuration, isPluralPlayerRef, parseCounterSpec, parsePooledEachFilter, parseObjectRef, parsePlayerRef } from "./refs.ts";
 
 export function parseStaticSubject(c: Cursor): ObjectRef | null {
@@ -28,7 +28,7 @@ export function parseStaticSubject(c: Cursor): ObjectRef | null {
 
 function parseStaticMultiplier(c: Cursor): Amount | null {
   return parseAggregateCount(c, { parseObjectRef }, { singular: true }) ?? parseOpponentUnit(c, { parsePlayerRef, isPluralPlayerRef })
-    ?? parsePartySize(c, "singular") ?? parseCommanderCastUnit(c) ?? c.attempt((c): Amount | null => {
+    ?? parsePartySize(c, "singular") ?? c.attempt((c): Amount | null => {
     const counter = c.isWord("counter", "counters") ? "any" : parseCounterSpec(c);
     if (!counter || c.word("counter", "counters") === null) return null;
     if (c.word("on") !== null) {
@@ -160,7 +160,7 @@ function parseStaticModifierQualifiers(c: Cursor, what: ObjectRef, modifier: Sta
         continue;
       }
       const forEach = parsePooledEachFilter(c);
-      if (!forEach || hasCombatHistory(forEach)) return null;
+      if (!forEach || looksBackAtCombat(forEach)) return null;
       // "Each creature gets +1/+1 for each other creature that shares a
       // creature type with it": "it" is each affected object in turn, so
       // the count is taken per affected object (CR 611.3a).
@@ -242,7 +242,7 @@ export function parseStaticModifiers(c: Cursor, what: ObjectRef, allowFreshChoic
           const pt = parsePtModifier(c);
           if (!pt || !c.words("for", "each")) return null;
           const forEach = parsePooledEachFilter(c);
-          return forEach && !hasCombatHistory(forEach) ? { modifier: "pt", power: pt.power, toughness: pt.toughness, forEach } : null;
+          return forEach && !looksBackAtCombat(forEach) ? { modifier: "pt", power: pt.power, toughness: pt.toughness, forEach } : null;
         });
         if (!more) break;
         modifiers.push(more);

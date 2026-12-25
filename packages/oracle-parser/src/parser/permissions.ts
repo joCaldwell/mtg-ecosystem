@@ -256,8 +256,7 @@ function parsePlay(c: Cursor, options: PlayInstructionOptions): ParsedPlay | nul
       const condition = parseCondition(clause);
       // Summon: Brynhildr: "During any turn you put a lore counter on this
       // Saga" is the same kind of recurring test of the current turn.
-      if (!condition || !clause.done() || !(condition.condition === "attacked" || condition.condition === "player-action-history")
-          || condition.during !== "this-turn") return null;
+      if (!condition || !clause.done() || condition.condition !== "happened" || condition.of.during !== "this-turn") return null;
       c.pos = comma + 1;
       return condition;
     });

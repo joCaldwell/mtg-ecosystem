@@ -81,19 +81,21 @@ test("object/player references, filters, branches, negated predicates, stat and 
 test("turn-history player qualifiers, library-origin graveyard pools, per-turn counted permissions, failure constructs", () => {
   const json = (a: Ability[]) => JSON.stringify(a);
   runCases([
-    ["Draw a card for each opponent who discarded a card this turn.", a => assert.match(json(a), /"event":"discard","scope":"this-turn"/)],
-    ["Each player who had two or more creatures enter the battlefield under their control this turn loses 2 life.", a => assert.match(json(a), /"filter":\{"zoneChangeHistory":\{"event":"enters"/)],
+    ["Draw a card for each opponent who discarded a card this turn.", a => assert.match(json(a), /"happened":\[\{"act":"discard","who":"candidate"/)],
+    ["Each player who had two or more creatures enter the battlefield under their control this turn loses 2 life.", a => assert.match(json(a), /"happened":\[\{"act":"enter".*"under":"candidate"/)],
     ["Exile all cards in graveyards that were put there from libraries this turn.", a => assert.match(json(a), /"from":\{"zone":"library","owner":"any"\}/)],
     ["During each of your turns, you may cast an instant spell from among cards in your graveyard.", a => assert.match(json(a), /"useLimit":\{"maximum":1,"period":"turn","during":"your"\}/)],
-    ["Create X 1/1 white Soldier creature tokens, where X is the number of nontoken creatures you had enter the battlefield under your control this turn.", a => assert.match(json(a), /"event":"enters","to":{"zone":"battlefield"},"controllerAtMove":{"player":"you"},"during"/)],
-    ["Destroy each creature that didn't enter this turn.", a => assert.match(json(a), /"event":"enters","to":{"zone":"battlefield"},"negated":true/)],
-    ["Draw a card for each opponent who was dealt combat damage by this creature or a Dragon this turn.", a => assert.match(json(a), /"source":\[{"ref":"this","noun":"creature"},{"ref":"filter","filter":{"subtypes":\["Dragon"\]}/)],
-    ["At the beginning of your end step, if a counter was put on this creature this turn, draw a card.", a => assert.match(json(a), /"who":{"player":"a-player"},"action":{"action":"put-counters","counter":"any","on":{"match":"object"/)],
-    ["For each spell you've cast this turn, create a Treasure token.", a => assert.match(json(a), /"factors":\[.*"amount":"cast-count"/)],
+    ["Create X 1/1 white Soldier creature tokens, where X is the number of nontoken creatures you had enter the battlefield under your control this turn.", a => assert.match(json(a), /"act":"enter","what":{"match":"candidate"},"under":{"player":"you"},"during"/)],
+    ["At the beginning of your end step, if three or more creatures attacked this turn, draw a card.", a => assert.match(json(a), /"act":"attack","measure":"attackers","comparison":\{"op":"ge"/)],
+    ["Destroy each creature that didn't enter this turn.", a => assert.match(json(a), /"act":"enter","what":{"match":"candidate"},"during":"this-turn","comparison":{"op":"eq"/)],
+    ["Draw a card for each opponent who was dealt combat damage by this creature or a Dragon this turn.", a => assert.match(json(a), /"any-of","things":\[{"match":"object","what":{"ref":"this","noun":"creature"}},{"match":"filter","filter":{"subtypes":\["Dragon"\]}/)],
+    ["At the beginning of your end step, if a counter was put on this creature this turn, draw a card.", a => assert.match(json(a), /"act":"put-counters","counter":"any","other":{"role":"holder","thing":{"match":"object"/)],
+    ["For each spell you've cast this turn, create a Treasure token.", a => assert.match(json(a), /"factors":\[.*"amount":"happened","of":{"act":"cast"/)],
     ["For any number of opponents, destroy target nonland permanent that player controls.", a => assert.match(json(a), /"each":{"player":"each-opponent"}.*"control":"that-player"}.*"upTo":true/)],
   ]);
   runRejects([
     ["Draw a card for each creature you had enter this turn."],
+    ["At the beginning of your end step, if a source you controlled dealt 5 or more damage this turn, draw a card."],
     ["Destroy each creature that didn't enter the battlefield under your control this turn."],
     ["Draw a card for each opponent who was dealt combat damage by this creature and a Dragon this turn."],
     ["At the beginning of your end step, if two counters were put on this creature this turn, draw a card."],

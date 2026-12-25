@@ -5,7 +5,8 @@
 // removed (608.2h/i). Either one multiplies a quantity inside one instruction.
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, CounterSpec, Effect, ObjectFilter, ObjectRef, PlayerRef } from "../ast.ts";
-import { hasCombatHistory, parseAggregateCount } from "./aggregates.ts";
+import { looksBackAtCombat } from "./happened.ts";
+import { parseAggregateCount } from "./aggregates.ts";
 import { wordNumber } from "../vocab.ts";
 import type { Cursor } from "./cursor.ts";
 import { isPluralObjectRef } from "./quantified-selections.ts";
@@ -62,7 +63,7 @@ export interface EachUnitGrammar extends CounterUnitGrammar {
 export function parseEachUnit(c: Cursor, g: EachUnitGrammar): Amount | null {
   return parseCounterUnit(c, g) ?? parseAggregateCount(c, g, { singular: true }) ?? c.attempt((c): Amount | null => {
     const of = g.parseFilter(c);
-    return of && !hasCombatHistory(of) ? { amount: "count", of } : null;
+    return of && !looksBackAtCombat(of) ? { amount: "count", of } : null;
   });
 }
 

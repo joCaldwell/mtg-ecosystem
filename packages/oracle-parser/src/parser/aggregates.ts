@@ -1,32 +1,12 @@
 // Distinct game values and summed attributes are different from object counts.
 // CR 105.2c, 205.2b, 305.6, 601.2f/h, 608.2h and 609.4b.
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-import type { Amount, ObjectFilter, ObjectRef } from "../ast.ts";
+import type { Amount, ObjectRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
-import { parseCombatActionHistoryPredicate } from "./history-filters.ts";
+import { parseHappenedUnit } from "./happened.ts";
+import { CONDITION_GRAMMAR } from "./ref-conditions.ts";
 import { parsePossessiveObject } from "./refs.ts";
 import { parseManaSpentUnit } from "./mana-spent-units.ts";
-
-/** History-qualified current objects and historical event participants are
- * different sets. Unknown mixes of current qualifiers and past events must
- * not fall through to an ordinary object-count interpretation. */
-export function hasCombatHistory(filter: ObjectFilter): boolean {
-  return !!filter.combatHistory || !!filter.anyOf?.some(hasCombatHistory) || !!filter.allOf?.some(hasCombatHistory);
-}
-
-function parseCombatHistoryCount(c: Cursor, singular: boolean): Amount | null {
-  return c.attempt(c => {
-    if (c.word(singular ? "creature" : "creatures") === null) return null;
-    // "creatures you attacked with this turn": declared as attackers by that player.
-    const by = c.attempt(c => {
-      if (!c.words("you", "attacked", "with")) return null;
-      return c.words("this", "turn") ? { action: "attacked" as const, during: "this-turn" as const } : null;
-    });
-    if (by) return { amount: "combat-history-count", ...by, by: { player: "you" }, distinct: "object-incarnations" };
-    const history = parseCombatActionHistoryPredicate(c);
-    return history ? { amount: "combat-history-count", ...history, distinct: "object-incarnations" } : null;
-  });
-}
 
 export interface AggregateGrammar {
   parseObjectRef(c: Cursor): ObjectRef | null;
@@ -35,13 +15,10 @@ export interface AggregateGrammar {
 /** Descriptor after "the number of" or "for each". A singular descriptor
  * still counts distinct values, not one arbitrarily selected representative.
  * References to a previously selected pool remain ObjectRefs. */
-export function parseAggregateCount(c: Cursor, g: AggregateGrammar, options: { singular?: boolean } = {}): Amount | null {
+export function parseAggregateCount(c: Cursor, g: AggregateGrammar, options: { singular?: boolean; it?: Parameters<typeof parseHappenedUnit>[3] } = {}): Amount | null {
   return c.attempt(c => {
-    // Rowdy Research / Witchstalker Frenzy count past attacking creatures,
-    // including those no longer on the battlefield (400.7,508.4). There is
-    // no current controller/zone qualifier in this narrow production.
-    const history = parseCombatHistoryCount(c, !!options.singular);
-    if (history) return history;
+    const happened = parseHappenedUnit(c, CONDITION_GRAMMAR, !options.singular, options.it);
+    if (happened) return happened;
     const plural = !options.singular;
     if (!plural) {
       const spent = parseManaSpentUnit(c);
@@ -119,14 +96,11 @@ export function parseAggregateAmount(c: Cursor, g: AggregateGrammar): Amount | n
     if (c.word("of") === null) return null;
     if (attribute === "mana-value") {
       const castSum = c.attempt((c): Amount | null => {
+        const start = c.pos;
         if (!c.words("other", "spells")) return null;
         if (!c.words("you've", "cast", "this", "turn") && !c.words("you", "have", "cast", "this", "turn")) return null;
-        return {
-          amount: "cast-mana-value-sum",
-          who: { player: "you" },
-          during: "this-turn",
-          excluding: { ref: "this", noun: "spell" },
-        };
+        return { amount: "happened", of: c.mark({ act: "cast", who: c.mark({ player: "you" }, start + 2, start + 3), measure: "mana-value",
+          excluding: { ref: "this", noun: "spell" }, during: "this-turn" }, start) };
       });
       if (castSum) return castSum;
     }

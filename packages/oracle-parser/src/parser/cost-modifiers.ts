@@ -7,12 +7,12 @@ import type { Token } from "../lexer.ts";
 import { isManaSymbol } from "../symbols.ts";
 import { Cursor } from "./cursor.ts";
 import { isPluralPlayerRef, isTargetedPlayerRef, parseAmount, parseCondition, parseCounterSpec, parseDuration, parseObjectRef, parsePlayerRef, parsePossessivePlayer, parseZoneRef } from "./refs.ts";
-import { parseCommanderCastUnit, parseEnergySpentUnit, parseHistoryUnit, parseTimesCastUnit } from "./history-amounts.ts";
 import { parseUnitQuantity } from "./quantities.ts";
-import { parseAttackedPlayerUnit, parseOpponentUnit } from "./player-counts.ts";
+import { parseOpponentUnit } from "./player-counts.ts";
 import { parseTargetedUnit, parseTargetedValue } from "./cost-target-units.ts";
 import { parseEligibleCardRef } from "./permissions.ts";
-import { hasCombatHistory, parseAggregateCount } from "./aggregates.ts";
+import { looksBackAtCombat } from "./happened.ts";
+import { parseAggregateCount } from "./aggregates.ts";
 
 type Modifier = Extract<StaticEffect, { static: "cost-modification" }>;
 
@@ -230,7 +230,7 @@ function parseEachMultiplier(c: Cursor, payee: TargetCountOwner, ownCost = false
     const party = c.attempt((c): Amount | null => c.words("each", "creature", "in", "your", "party")
       ? { amount: "party-size", who: { player: "you" } } : null);
     const aggregate = party ?? c.attempt(c => c.word("each") !== null
-      ? parseAggregateCount(c, { parseObjectRef }, { singular: true }) : null);
+      ? parseAggregateCount(c, { parseObjectRef }, { singular: true, it: { ref: "affected-object" } }) : null);
     const counterCount = aggregate ? null : c.attempt((c): Amount | null => {
       if (c.word("each") === null || c.isWord("different", "kind", "type", "color")) return null;
       const counter = c.isWord("counter", "counters") ? "any" : parseCounterSpec(c);
@@ -256,14 +256,14 @@ function parseEachMultiplier(c: Cursor, payee: TargetCountOwner, ownCost = false
     const history = aggregate || counterCount ? null : c.attempt((c): Amount | null => {
       if (c.word("each") === null) return null;
       if (c.words("opponent", "you", "have")) return { amount: "opponent-count", who: { player: "you" } };
-      return parseAttackedPlayerUnit(c) ?? parseOpponentUnit(c, { parsePlayerRef, isPluralPlayerRef }) ?? parseHistoryUnit(c) ?? parseCommanderCastUnit(c) ?? parseEnergySpentUnit(c) ?? parseTimesCastUnit(c, false, { ref: "affected-object" }) ?? parseUnitQuantity(c, { parseObjectRef, parsePlayerRef, parsePossessivePlayer, isPluralPlayerRef });
+      return parseOpponentUnit(c, { parsePlayerRef, isPluralPlayerRef }) ?? parseUnitQuantity(c, { parseObjectRef, parsePlayerRef, parsePossessivePlayer, isPluralPlayerRef });
     });
     const each = aggregate || counterCount || history ? null : parseEligibleCardRef(c, { distributive: true });
     let result: Amount;
     if (aggregate) result = aggregate;
     else if (counterCount) result = counterCount;
     else if (history) result = history;
-    else if (each?.ref === "each" && !hasCombatHistory(each.filter)) result = { amount: "count", of: each.filter };
+    else if (each?.ref === "each" && !looksBackAtCombat(each.filter)) result = { amount: "count", of: each.filter };
     else return null;
     if (c.attempt(c => c.word("and") !== null && c.isWord("each") ? true : null)) {
       const next = parseEachMultiplier(c, payee, ownCost);

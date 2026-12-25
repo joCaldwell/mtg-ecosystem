@@ -4,15 +4,15 @@ import type { Amount, Comparison, ObjectFilter, ObjectRef } from "../ast.ts";
 import { singularize, wordNumber } from "../vocab.ts";
 import { Cursor } from "./cursor.ts";
 import { parseDiceResultAmount } from "./dice.ts";
-import { hasCombatHistory, parseAggregateAmount } from "./aggregates.ts";
+import { looksBackAtCombat } from "./happened.ts";
+import { parseAggregateAmount } from "./aggregates.ts";
 import { parsePartySize, parseQuantity } from "./quantities.ts";
 import { parseManaSymbolCount } from "./mana-symbol-counts.ts";
 import { parseUnlockedDoorCount } from "./rooms.ts";
 import { parseKickCount } from "./history-units.ts";
-import { parseAttackedPlayerCountAmount, parseOpponentCountAmount } from "./player-counts.ts";
+import { parseOpponentCountAmount } from "./player-counts.ts";
 import { parsePlayerExtremum } from "./player-extrema.ts";
 import { isPluralObjectRef } from "./quantified-selections.ts";
-import { parseHistoryUnit, parseTimesCastUnit } from "./history-amounts.ts";
 import { parseVoteCountAmount } from "./votes.ts";
 import { parseSpeedAmount } from "./keyword-actions.ts";
 import { deferredHalf } from "./half-amounts.ts";
@@ -133,8 +133,6 @@ function parseAmountTerm(c: Cursor): Amount | null {
     if (extremum) return extremum;
     const opponentCount = parseOpponentCountAmount(c, { parsePlayerRef, isPluralPlayerRef, parsePlayerQualifiers });
     if (opponentCount) return opponentCount;
-    const attackedPlayers = parseAttackedPlayerCountAmount(c);
-    if (attackedPlayers) return attackedPlayers;
     const playerExtremum = parsePlayerExtremum(c, { parseFilter });
     if (playerExtremum) return playerExtremum;
     const aggregate = parseAggregateAmount(c, { parseObjectRef });
@@ -185,9 +183,6 @@ function parseAmountTerm(c: Cursor): Amount | null {
         return on && !isPluralPlayerRef(on) && c.word("have", "has") !== null ? { amount: "counter-count", counter, on } : null;
       });
       if (counters) return counters;
-      // "The number of spells you've cast this turn": completed actions.
-      const history = parseHistoryUnit(c) ?? parseTimesCastUnit(c, true, { ref: "it" });
-      if (history) return history;
       const countedAt = c.pos;
       let of = parseFilter(c);
       // "Reveal a creature card with mana value less than or equal to the
@@ -202,7 +197,7 @@ function parseAmountTerm(c: Cursor): Amount | null {
         c.pos = from;
         of = narrowed;
       }
-      if (!of || hasCombatHistory(of)) return null;
+      if (!of || looksBackAtCombat(of)) return null;
       return { amount: "count", of };
     }
     const base = c.attempt(parseCount);

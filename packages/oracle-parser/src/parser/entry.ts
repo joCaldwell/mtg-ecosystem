@@ -11,7 +11,6 @@ import { parseEligibleCardRef } from "./permissions.ts";
 import { parseAggregateCount } from "./aggregates.ts";
 import { parseOpponentUnit } from "./player-counts.ts";
 import { parsePartySize } from "./quantities.ts";
-import { parseCommanderCastUnit } from "./history-amounts.ts";
 
 type EntryDetails = Pick<Extract<Effect, { effect: "move-zone" }>, "tapped" | "controller" | "from" | "entry">;
 type EntryCounter = NonNullable<BattlefieldEntryModifiers["counters"]>[number];
@@ -207,7 +206,7 @@ function multiplier(c: Cursor, subject: ObjectRef): Amount | null {
       return on ? { amount: "counter-count", counter, on } : null;
     });
     const players = aggregate || kicks || counterCount ? null : c.attempt(c => c.word("each") !== null
-      ? parseOpponentUnit(c, { parsePlayerRef, isPluralPlayerRef }) ?? parsePartySize(c, "singular") ?? parseCommanderCastUnit(c) : null);
+      ? parseOpponentUnit(c, { parsePlayerRef, isPluralPlayerRef }) ?? parsePartySize(c, "singular") : null);
     let result: Amount;
     if (aggregate || kicks || counterCount || players) result = (aggregate ?? kicks ?? counterCount ?? players)!;
     else {

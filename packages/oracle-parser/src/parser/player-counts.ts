@@ -66,28 +66,3 @@ export function parseOpponentUnit(c: Cursor, g: PlayerCountGrammar): Amount | nu
       ? { amount: "player-count", of } : null;
   });
 }
-
-/** "players being attacked", "opponents you attacked this combat": the
- * number of players (not creatures) in that attacked state. Singular nouns
- * are the unit after "for each"; plural nouns follow "the number of". */
-function parseAttackedPlayers(c: Cursor, plural: boolean): Amount | null {
-  return c.attempt((c): Amount | null => {
-    const noun = c.word(plural ? "players" : "player", plural ? "opponents" : "opponent");
-    if (!noun) return null;
-    const players = noun.startsWith("opponent") ? "opponents" as const : "players" as const;
-    if (c.words("being", "attacked")) return { amount: "attacked-player-count", players, which: { status: "being-attacked" } };
-    // "opponents you're attacking": being attacked by that player right now.
-    if (c.words("you're", "attacking")) return { amount: "attacked-player-count", players, which: { status: "being-attacked", by: { player: "you" } } };
-    if (!c.words("you", "attacked")) return null;
-    const during = c.words("this", "turn") ? "this-turn" as const : c.words("this", "combat") ? "this-combat" as const : null;
-    return during && { amount: "attacked-player-count", players, which: { by: { player: "you" }, during } };
-  });
-}
-
-export function parseAttackedPlayerCountAmount(c: Cursor): Amount | null {
-  return c.attempt(c => c.words("the", "number", "of") ? parseAttackedPlayers(c, true) : null);
-}
-
-export function parseAttackedPlayerUnit(c: Cursor): Amount | null {
-  return parseAttackedPlayers(c, false);
-}

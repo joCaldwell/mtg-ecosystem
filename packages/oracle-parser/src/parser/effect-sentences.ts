@@ -15,14 +15,16 @@ import { parseClashOutcomeCondition } from "./keyword-actions.ts";
 import { parseBeheldCondition } from "./behold.ts";
 import { parseVoteResultCondition, parseVoteRiderChoice } from "./votes.ts";
 import { parseExileReturnReplacement, parsePermanentRepresentatives } from "./compound-results.ts";
-import { parseCommanderCastUnit, parseHistoryUnit } from "./history-amounts.ts";
+import { parseHappenedUnit } from "./happened.ts";
+import { CONDITION_GRAMMAR } from "./ref-conditions.ts";
 import { parseOtherPlayerMay, performedBy } from "./player-actors.ts";
 import { parseAnyOnePlayerMay } from "./any-player.ts";
 import { parseManaSpentUnit } from "./mana-spent-units.ts";
 import { parseOtherPlayerCausative } from "./causatives.ts";
-import { hasCombatHistory, parseAggregateCount } from "./aggregates.ts";
+import { looksBackAtCombat } from "./happened.ts";
+import { parseAggregateCount } from "./aggregates.ts";
 import { parseUnitQuantity } from "./quantities.ts";
-import { parseAttackedPlayerUnit, parseOpponentUnit } from "./player-counts.ts";
+import { parseOpponentUnit } from "./player-counts.ts";
 import { parseCounterUnit, scaleByUnit } from "./counter-quantities.ts";
 import { parseKickCount } from "./history-units.ts";
 import { foldUnpreventableClause } from "./damage-riders.ts";
@@ -139,7 +141,7 @@ export function parseSentence(c: Cursor, ctx: EffectContext): Sentence | null {
     // actions scales one token creation (CR 608.2i).
     const leadingHistory = leadingVote || leadingUnit ? null : c.attempt(c => {
       if (!c.words("for", "each")) return null;
-      const unit = parseHistoryUnit(c);
+      const unit = parseHappenedUnit(c, CONDITION_GRAMMAR, false);
       return unit && c.punct(",") ? unit : null;
     });
     const leadingScale = leadingUnit ?? leadingHistory;
@@ -678,7 +680,7 @@ function attachRiders(c: Cursor, effects: Effect[]): void {
       // …": that many copies, put onto the stack together.
       // "Copy it for each kind of counter among permanents you control": as
       // many copies as the aggregate counts.
-      const unit = c.attempt(c => c.words("for", "each") ? parseCommanderCastUnit(c) ?? parseAggregateCount(c, { parseObjectRef }, { singular: true }) : null);
+      const unit = c.attempt(c => c.words("for", "each") ? parseAggregateCount(c, { parseObjectRef }, { singular: true }) : null);
       if (unit) {
         e.count = { amount: "product", factors: [e.count, unit] };
         scaled = true;
@@ -706,7 +708,7 @@ function attachRiders(c: Cursor, effects: Effect[]): void {
         const unit = c.words("for", "each") ? parseCounterUnit(c, { parseCounterSpec, parseObjectRef, parsePlayerRef, isPluralPlayerRef })
           ?? parseKickCount(c, parseObjectRef) ?? parseManaSpentUnit(c)
           // "Add {C} for each card you've drawn this turn": a completed-action count.
-          ?? (effects.length === 1 && e.effect === "add-mana" ? parseHistoryUnit(c) : null) : null;
+          ?? (effects.length === 1 && e.effect === "add-mana" ? parseHappenedUnit(c, CONDITION_GRAMMAR, false) : null) : null;
         if (!unit) return null;
         if (effects.every(canScaleQuantity)) { effects.forEach(effect => scaleQuantity(effect, unit)); return true; }
         return effects.length === 1 && scaleByUnit(e, unit) ? true : null;
@@ -721,8 +723,7 @@ function attachRiders(c: Cursor, effects: Effect[]): void {
       const aggregate = c.attempt(c => c.words("for", "each")
         ? parseAggregateCount(c, { parseObjectRef }, { singular: true })
           ?? parseUnitQuantity(c, { parseObjectRef, parsePlayerRef, parsePossessivePlayer, isPluralPlayerRef })
-          ?? parseOpponentUnit(c, { parsePlayerRef, isPluralPlayerRef }) ?? parseAttackedPlayerUnit(c) ?? parseHistoryUnit(c)
-          ?? parseCommanderCastUnit(c) : null);
+          ?? parseOpponentUnit(c, { parsePlayerRef, isPluralPlayerRef }) : null);
       if (aggregate) {
         effects.forEach(effect => scaleQuantity(effect, aggregate));
         scaled = true;
@@ -747,7 +748,7 @@ function attachRiders(c: Cursor, effects: Effect[]): void {
       const forEach = c.attempt((c) => {
         if (!c.words("for", "each")) return null;
         const filter = parsePooledEachFilter(c);
-        if (!filter || hasCombatHistory(filter)) return null;
+        if (!filter || looksBackAtCombat(filter)) return null;
         return { filter, beyond: c.words("beyond", "the", "first") };
       });
       if (forEach) {

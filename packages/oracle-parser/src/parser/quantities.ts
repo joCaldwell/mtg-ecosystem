@@ -3,6 +3,7 @@
 // is an object count. CR 103.4, 107.1–107.3, 119.1–119.4, 120.3–120.4,
 // 120.10, 608.2h and 700.5.
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+import { parseLifeChanged } from "./happened.ts";
 import type { Amount, ChosenValueRef, Color, EventQuantity, ObjectRef, PlayerRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { COLORS } from "../vocab.ts";
@@ -84,24 +85,16 @@ function parseLifeTail(c: Cursor, g: QuantityGrammar): Amount | null {
         ? { amount: "entry-payment", of, paid: "life" } : null;
     });
     if (entry) return entry;
+    const happened = parseLifeChanged(c, g);
+    if (happened) return happened;
     const passive = c.word("gained", "lost") as LifeChange | null;
     if (passive) {
       if (c.words("this", "way")) return { amount: "event-quantity", event: "life-change", change: passive, scope: "this-way" };
-      if (c.words("by", "all", "players", "this", "turn"))
-        return { amount: "life-change", who: "all-players-combined", change: passive, during: "this-turn" };
       return null;
-    }
-    // "Your opponents have lost this turn": all of their life changes over
-    // the turn added together, like the other history totals.
-    const opponents = c.attempt(c => c.words("your", "opponents", "have") ? true : null);
-    if (opponents) {
-      const change = c.word("gained", "lost") as LifeChange | null;
-      return change && c.words("this", "turn") ? { amount: "life-change", who: { player: "each-opponent" }, change, during: "this-turn" } : null;
     }
     const who = parseLifeSubject(c, g);
     const change = who && c.word("gained", "lost") as LifeChange | null;
     if (!who || !change) return null;
-    if (c.words("this", "turn")) return { amount: "life-change", who, change, during: "this-turn" };
     if (c.words("this", "way")) return { amount: "event-quantity", event: "life-change", change, who, scope: "this-way" };
     return endsQuantity(c) ? { amount: "event-quantity", event: "life-change", change, who, scope: "contextual" } : null;
   });

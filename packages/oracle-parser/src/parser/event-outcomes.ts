@@ -29,7 +29,7 @@ const ACTIVE: [ResultEvent, string, string, string][] = [
 const atLeastOne: Comparison = { op: "ge", value: { amount: "fixed", value: 1 } };
 
 function hasRelation(filter: ObjectFilter): boolean {
-  return !!filter.relation || !!filter.damageHistory || !!filter.allOf?.some(hasRelation) || !!filter.anyOf?.some(hasRelation);
+  return !!filter.relation || !!filter.happened || !!filter.allOf?.some(hasRelation) || !!filter.anyOf?.some(hasRelation);
 }
 
 /** "A creature card" is one or more; a bare number is that many or more, as
@@ -90,7 +90,7 @@ function parseSubject(c: Cursor, g: SubjectGrammar, barePlural = false): Subject
   });
 }
 
-function outcome(subject: Subject, link: Pick<ObjectFilter, "relation" | "damageHistory">): Condition {
+function outcome(subject: Subject, link: Pick<ObjectFilter, "relation" | "happened">): Condition {
   return subject.match === "object"
     ? { condition: "is-filter", what: subject.what, filter: link }
     : { condition: "count", of: { ...subject.filter, ...link }, comparison: subject.comparison };
@@ -109,7 +109,7 @@ function parsePassiveOutcome(c: Cursor, g: ConditionGrammar): Condition | null {
     }) : null;
     if (pastControl && subject.match === "filter")
       subject.filter = { ...subject.filter, ...(pastControl.player === "you" ? { control: "you" as const } : { controlledBy: pastControl }) };
-    let link: Pick<ObjectFilter, "relation" | "damageHistory">;
+    let link: Pick<ObjectFilter, "relation" | "happened">;
     if (c.word("dies", "die", "died") !== null) link = { relation: { relation: "event-result", event: "die", scope: "this-way" } };
     else {
       if (c.word("is", "was", "are", "were") === null) return null;
@@ -123,7 +123,7 @@ function parsePassiveOutcome(c: Cursor, g: ConditionGrammar): Condition | null {
         // CR 120.3: damage actually dealt to the object, not damage marked.
         const damage = c.word("combat", "noncombat") as "combat" | "noncombat" | null;
         if (c.word("damage") === null) return null;
-        link = { damageHistory: { role: "recipient", window: { event: "this-way" }, ...(damage ? { damage } : {}) } };
+        link = { happened: [{ act: "deal-damage", other: { role: "recipient", thing: { match: "candidate" } }, ...(damage ? { damage } : {}), scope: "this-way" }] };
       } else {
         const participle = c.anyWord();
         const event = participle && PARTICIPLES[participle.value];
@@ -190,12 +190,9 @@ export function parseEventResultPlayerQualifier(c: Cursor, g: SubjectGrammar): P
     if (!entry) return null;
     const article = c.isWord("a", "an");
     const subject = parseSubject(c, g, true);
-    // "who drew two or more cards this turn": the player's own events this
-    // turn (CR 608.2i looks back over the turn), not one instruction's.
-    const scope = c.words("this", "way") ? "this-way" as const : c.words("this", "turn") ? "this-turn" as const : null;
-    if (!subject || subject.match !== "filter" || !scope || (negate && !article)) return null;
+    if (!subject || subject.match !== "filter" || !c.words("this", "way") || (negate && !article)) return null;
     const comparison: Comparison = negate ? { op: "eq", value: { amount: "fixed", value: 0 } } : subject.comparison;
-    return { eventResults: { of: { ...subject.filter, relation: { relation: "event-result", event: entry[0], scope } }, comparison } };
+    return { eventResults: { of: { ...subject.filter, relation: { relation: "event-result", event: entry[0], scope: "this-way" } }, comparison } };
   });
 }
 

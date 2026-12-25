@@ -5,7 +5,8 @@ import { wordNumber } from "../vocab.ts";
 import { Cursor } from "./cursor.ts";
 import { parseCharacteristicRelationQualifier } from "./characteristic-relations.ts";
 import { parseBaseStatQualifier } from "./base-stats.ts";
-import { parseBlockHistoryQualifier, parseCombatActionHistoryPredicate, parseDamageHistoryPredicate } from "./history-filters.ts";
+import { parseHappenedObjectQualifier } from "./happened.ts";
+import { CONDITION_GRAMMAR } from "./ref-conditions.ts";
 import { parseCountersPutRelation, parseDevouredRelation } from "./history-units.ts";
 import { parsePastControlQualifier } from "./past-control.ts";
 import { parseOtherThanDescriptions } from "./filter-exceptions.ts";
@@ -18,7 +19,6 @@ import { parseZoneChangeRelation } from "./zone-history.ts";
 import { parseCostTapperQualifier } from "./cost-tappers.ts";
 import { parseParityQualifier } from "./parity.ts";
 import { parsePileRef } from "./piles.ts";
-import { parseZoneChangeHistoryQualifier } from "./zone-history-filters.ts";
 import { parseStickerKind } from "./stickers.ts";
 import { PLURAL_PERSONAL_ZONES, parseCounterSpec, parseZoneRef } from "./refs.ts";
 import { parseAttributeExtremum, parseComparison, parsePossessiveObject } from "./ref-amounts.ts";
@@ -52,17 +52,11 @@ function parseHasAttachedQualifier(c: Cursor): ObjectFilter | null {
 function parseHistoryAndPredicateQualifier(c: Cursor, head: ObjectFilter): ObjectFilter | null {
     const characteristicRelation = parseCharacteristicRelationQualifier(c, { parseObjectRef });
     if (characteristicRelation) return characteristicRelation;
-    const combatHistory = parseCombatActionHistoryPredicate(c);
-    if (combatHistory) return head.combatHistory ? null : { combatHistory };
-    const blockHistory = parseBlockHistoryQualifier(c, { parseRelationObject, parsePlayerRef });
-    if (blockHistory) return head.combatHistory ? null : blockHistory;
-    const damageHistory = parseDamageHistoryPredicate(c, { parseRelationObject, parsePlayerRef });
-    if (damageHistory) return { damageHistory };
+    const happened = parseHappenedObjectQualifier(c, head, CONDITION_GRAMMAR);
+    if (happened) return happened;
     const controllerMatches = head.controllerMatches || head.control || head.controlledBy ? null
       : parseWhoseControllerQualifier(c) ?? parseControlledByChoosers(c);
     if (controllerMatches) return { controllerMatches };
-    const zoneHistory = parseZoneChangeHistoryQualifier(c, head, { parseZoneRef, parsePossessivePlayer });
-    if (zoneHistory) return zoneHistory;
     const pastControl = parsePastControlQualifier(c, head, { parsePlayerRef, parseQualifier: parseFilterQualifier });
     if (pastControl) return pastControl;
     const costTapper = parseCostTapperQualifier(c, parseObjectRef);
