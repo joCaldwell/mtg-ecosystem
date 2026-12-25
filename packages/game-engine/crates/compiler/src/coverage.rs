@@ -145,11 +145,13 @@ fn source_oracle_text(source: &Value) -> Option<String> {
 
 /// Stream the registered archive, verify its SHA-256 against the pinned header,
 /// and verify + lower only rows whose exact card name or Oracle ID is in `selectors`.
-/// Returns `(matched_records, missing_selectors)`.
+/// Unless `all_legalities` is true, non-Commander-legal rows (including excluded tokens)
+/// are skipped to match `coverage` counts. Returns `(matched_records, missing_selectors)`.
 pub fn try_records(
     archive: &Path,
     selectors: &[String],
     with_blockers: bool,
+    all_legalities: bool,
 ) -> Result<(Vec<TriedRecord>, Vec<String>), CoverageError> {
     use std::io::{BufRead, BufReader};
     let file = fs::File::open(archive).map_err(io)?;
@@ -217,13 +219,16 @@ pub fn try_records(
         if !id_hit && !name_hit {
             continue;
         }
+        let commander_legal = row.source["legalities"]["commander"].as_str() == Some("legal");
+        if !all_legalities && !commander_legal {
+            continue;
+        }
         if id_hit {
             matched_selectors.insert(id.to_owned());
         }
         if name_hit {
             matched_selectors.insert(name.to_owned());
         }
-        let commander_legal = row.source["legalities"]["commander"].as_str() == Some("legal");
         let oracle_text = source_oracle_text(&row.source);
         let (status, reason, result, blockers) = if let Some(excluded) = exclusion(&row) {
             (
@@ -306,7 +311,7 @@ pub fn inspect_records(
     archive: &Path,
     names: &[String],
 ) -> Result<Vec<InspectedRecord>, CoverageError> {
-    let (records, _) = try_records(archive, names, false)?;
+    let (records, _) = try_records(archive, names, false, true)?;
     Ok(records
         .into_iter()
         .map(|r| InspectedRecord {

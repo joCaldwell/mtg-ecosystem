@@ -80,7 +80,7 @@ const CRATE_DEPS: Readonly<Record<string, readonly string[]>> = {
   "mtg-observe": ["mtg-view", "mtg-contracts"],
   "mtg-core": ["mtg-view", "mtg-contracts", "mtg-de"],
   "mtg-compiler": ["mtg-contracts", "mtg-oracle-ast"],
-  "mtg-catalog": ["mtg-compiler", "mtg-contracts", "mtg-build-id"],
+  "mtg-catalog": ["mtg-compiler", "mtg-contracts"],
   "mtg-core-tests": ["mtg-core", "mtg-contracts", "mtg-view"],
   "mtg-sim": ["mtg-contracts", "mtg-build-id", "mtg-catalog", "mtg-compiler", "mtg-core"],
   "mtg-witness": ["mtg-compiler", "mtg-contracts", "mtg-core", "mtg-observe", "mtg-sim"],

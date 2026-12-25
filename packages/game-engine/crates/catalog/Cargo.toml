@@ -5,11 +5,15 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# Enables `build-ir`, `identity`, and `compile` on the standalone binary.
+# Off by default so editing `mtg-core` never rebuilds `mtg-catalog`.
+build-id = ["dep:mtg-build-id"]
+
 [dependencies]
-mtg-build-id.workspace = true
+mtg-build-id = { workspace = true, optional = true }
 mtg-compiler.workspace = true
 mtg-contracts.workspace = true
-regex = "=1.13.1"
 serde.workspace = true
 serde_json.workspace = true
 

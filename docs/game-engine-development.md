@@ -72,7 +72,7 @@ Never nest `target/engine` locks in a process tree, pin `CARGO_BUILD_JOBS` or sp
 ## Measurement and deck work
 
 ```sh
-npm run engine:dev -- build -p mtg-catalog   # compiler-only CLI (try, inspect, show, find, diff, coverage, build-ir; 10-name default bound)
+npm run engine:dev -- build -p mtg-catalog   # compiler-only CLI (try, inspect, coverage, build, verify, extract)
 npm run engine:decks -- COMMAND
 sh scripts/engine-env.sh python3 -B scripts/rework-baseline.py ensure
 python3 -B scripts/blocker-probe.py run --base origin/main

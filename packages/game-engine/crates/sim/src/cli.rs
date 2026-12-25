@@ -84,7 +84,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     mtg_core::install_build_identity(build)?;
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("catalog") => mtg_catalog::run(build.id, &args[1..])?,
+        Some("catalog") => mtg_catalog::run(Some(build.id), &args[1..])?,
         Some("schema") if args.len() == 1 => println!(
             "{}",
             serde_json::to_string_pretty(&mtg_contracts::catalog_schema())?

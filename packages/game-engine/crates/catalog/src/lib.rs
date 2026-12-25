@@ -1,12 +1,13 @@
-//! Compiler-only catalog, coverage, and archive lookup CLI.
+//! Compiler-only catalog, coverage, and card-compile CLI.
 //!
 //! Owns the single implementation of every catalog command; `mtg-sim catalog`
-//! delegates directly to [`run`].
+//! delegates directly to [`run`]. Commands that need the engine build identity
+//! (`build-ir`, `identity`, `compile`) require either `mtg-sim catalog` or
+//! `mtg-catalog --features build-id`.
 // Doctests belong to mtg-core alone; rustdoc's collection pass skips this crate.
 #![cfg(not(doctest))]
 
 mod coverage_cli;
-mod diff_cmd;
 mod query;
 
 use mtg_contracts::canonical;
@@ -14,8 +15,8 @@ use std::path::{Path, PathBuf};
 
 pub const USAGE: &str = "usage: mtg-catalog COMMAND
   coverage ARCHIVE [--out DIR] [--only-oracle-ids FILE | --only-deck-snapshot FILE]
-  build-ir ARCHIVE --out NEW_DIR
-  identity --inputs FROZEN_MANIFEST --cache DIR
+  build-ir ARCHIVE --out NEW_DIR                     (requires build-id feature or mtg-sim catalog)
+  identity --inputs FROZEN_MANIFEST --cache DIR      (requires build-id feature or mtg-sim catalog)
   compile --inputs FROZEN_MANIFEST --cache DIR --out NEW_DIR [--fresh-reader ROOT | --reader-if-missing ROOT]
   stages [PARENT]
   stages --remove STAGE
@@ -23,11 +24,8 @@ pub const USAGE: &str = "usage: mtg-catalog COMMAND
   build --promotion MANIFEST
   extract [--promotion] ARCHIVE PROVENANCE EXACT_NAME_OR_ORACLE_ID...
   verify [--promotion] ARCHIVE PROVENANCE
-  try [--archive ARCHIVE] [--names-file FILE] [--oracle-ids FILE] [--blockers] [--limit N | --all] [NAME_OR_ID...]
-  inspect [--archive ARCHIVE] [--catalog | --compact] NAME_OR_ID... | inspect --schema
-  show [--archive ARCHIVE] [--text | --ast | --printed | --raw] [--coverage DIR] [--limit N | --all] NAME_OR_ID...
-  find [--archive ARCHIVE] [--text RE] [--ast RE] [--coverage DIR] [--reason RE] [--refused | --compiled] [--unparsed] [--all-legalities] [--show-text] [--oracle-ids-only] [--limit N | --all]
-  diff OLD_COV NEW_COV [--limit N | --all] [--reasons]";
+  try [--archive ARCHIVE] [--names-file FILE] [--oracle-ids FILE] [--blockers] [--all-legalities] [--limit N | --all] [NAME_OR_ID...]
+  inspect [--archive ARCHIVE] [--catalog | --compact] NAME_OR_ID... | inspect --schema";
 
 /// Default current archive path from the pinned header and input store.
 pub(crate) fn default_archive() -> Result<PathBuf, String> {
@@ -49,6 +47,14 @@ pub(crate) fn default_archive() -> Result<PathBuf, String> {
         ));
     }
     Ok(path)
+}
+
+fn require_build_id<'a>(build_id: Option<&'a str>, command: &str) -> Result<&'a str, String> {
+    build_id.ok_or_else(|| {
+        format!(
+            "`{command}` requires engine build identity; use `mtg-sim catalog {command}` or build `mtg-catalog --features build-id`"
+        )
+    })
 }
 
 /// `identity|compile`: exact named options, each once. Usage errors exit 2;
@@ -105,7 +111,7 @@ fn frozen_compile(build_id: &str, args: &[String]) -> ! {
 }
 
 fn json_command(
-    build_id: &str,
+    build_id: Option<&str>,
     args: &[String],
 ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
     Ok(match args.first().map(String::as_str) {
@@ -122,9 +128,14 @@ fn json_command(
                 only.as_ref(),
             )?)?
         }
-        Some("build-ir") if args.len() == 4 && args[2] == "--out" => serde_json::to_value(
-            mtg_compiler::bulk::build_ir(Path::new(&args[1]), Path::new(&args[3]), build_id)?,
-        )?,
+        Some("build-ir") if args.len() == 4 && args[2] == "--out" => {
+            let build_id = require_build_id(build_id, "build-ir")?;
+            serde_json::to_value(mtg_compiler::bulk::build_ir(
+                Path::new(&args[1]),
+                Path::new(&args[3]),
+                build_id,
+            )?)?
+        }
         Some("stages") => match &args[1..] {
             [] => serde_json::to_value(mtg_compiler::bulk::list_stages(Path::new("."))?)?,
             [parent] if !parent.starts_with("--") => {
@@ -184,18 +195,18 @@ fn json_command(
 }
 
 /// Dispatch one catalog subcommand (args start with the subcommand name).
-pub fn run(build_id: &str, args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+pub fn run(build_id: Option<&str>, args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     match args.first().map(String::as_str) {
         Some("-h" | "--help" | "help") => {
             println!("{USAGE}");
             Ok(())
         }
-        Some("identity" | "compile") => frozen_compile(build_id, args),
+        Some(cmd @ ("identity" | "compile")) => {
+            let build_id = require_build_id(build_id, cmd)?;
+            frozen_compile(build_id, args)
+        }
         Some("try") => query::cmd_try(&args[1..]),
         Some("inspect") => query::cmd_inspect(&args[1..]),
-        Some("show") => query::cmd_show(&args[1..]),
-        Some("find") => query::cmd_find(&args[1..]),
-        Some("diff") => diff_cmd::cmd_diff(&args[1..]),
         _ => {
             println!("{}", canonical(&json_command(build_id, args)?)?);
             Ok(())

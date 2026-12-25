@@ -669,7 +669,6 @@ dependencies = [
  "mtg-build-id",
  "mtg-compiler",
  "mtg-contracts",
- "regex",
  "serde",
  "serde_json",
 ]
