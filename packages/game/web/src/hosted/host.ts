@@ -74,9 +74,8 @@ export interface GameBrowserHost {
   navigateGame(id: string, opening?: GameOpening, game?: GameView, hand?: StashedLaunch['hand']): void;
   /** Consume and immediately delete any in-memory launch handoff stashed for `id`. */
   takeLaunch?(id: string): StashedLaunch | undefined;
-  backHref: string;
-  /** Go to `backHref` in place; without it the page loads it. */
-  navigateBack?(): void;
+  /** A shared game's lobby waits for an explicit return to the table. */
+  backToPlay(lobbyId?: string): { href: string; go(): void };
   /** Open a deck's playtest, where a board game began. */
   navigatePlaytest(deckId: number): void;
   /** Return to a finished game's replay at `cursor` (`?replayCursor=<decimal>`, never a token). */

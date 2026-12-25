@@ -53,6 +53,7 @@ export function withoutSideboards(db: Database): void {
     INSERT INTO old_cards (${columns}) SELECT ${columns} FROM deck_cards;
     DROP TABLE deck_cards; ALTER TABLE old_cards RENAME TO deck_cards; CREATE INDEX idx_deck_cards_card ON deck_cards(oracle_id);
     ${triggers.map(({ sql }) => `${sql};`).join("\n")}
+    ALTER TABLE game_lobbies DROP COLUMN rules;
     ALTER TABLE log_cards DROP COLUMN side; ALTER TABLE proposal_items DROP COLUMN side;
     DROP TRIGGER game_launches_immutable; DROP INDEX idx_game_launches_match;
     ALTER TABLE game_launches DROP COLUMN match_number; ALTER TABLE game_launches DROP COLUMN match_id; DROP TABLE game_matches;

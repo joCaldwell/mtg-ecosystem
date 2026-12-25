@@ -3,17 +3,24 @@ import { test } from "node:test";
 import { createInvite } from "../src/accounts.ts";
 import { withTransaction } from "../src/db.ts";
 import { lobbyPort } from "../src/lobbies.ts";
-import type { LobbyView } from "../src/together.ts";
+import type { LobbyView, PublicPrecon, DeckChoice, LobbyDeck } from "../src/together.ts";
 import { OWNER } from "./actors.ts";
 import { enroll, env, fixture } from "./hosted-fixture.ts";
 
 test("an invite seats one guest, and a start holds both people only for the lineup they accepted", async () => {
-  const f = await fixture(undefined, () => ({
-    matches: () => false, async handle() {}, start() {}, async close() {},
-    tables: { serverStatus: () => "online", game: () => undefined,
-      precon: precon => ({ kind: "precon", precon, name: "Deck", commanders: [], art: [], cards: [] }) },
-  }));
-  const notified: number[] = [], port = lobbyPort(f.db, user => notified.push(user));
+  let rules: string | null = "server-build";
+  const precon = (precon: number): PublicPrecon => ({ kind: "precon", precon, name: "Deck", commanders: [], art: [], cards: [] });
+  const tables = {
+    serverStatus: () => "online" as const, rules: () => rules, game: () => undefined, precon,
+    deck(user: number, _server: string, choice: DeckChoice): LobbyDeck | undefined {
+      if ("precon" in choice) return { shown: precon(choice.precon), name: "Deck", check: { state: "playable" } };
+      if (user !== choice.deck_id) return;
+      return { shown: { kind: "own", commanders: ["Leader"], art: [] }, name: "My secret",
+        check: { state: "lands", key: "agreed", replacements: [{ oracle_id: "id", name: "Private", land: "Forest", quantity: 2 }] } };
+    },
+  };
+  const f = await fixture(undefined, () => ({ matches: () => false, async handle() {}, start() {}, async close() {}, tables }));
+  const notified: number[] = [], port = lobbyPort(f.db, user => notified.push(user), () => tables);
   try {
     enroll(f.db, "owner", env.DECKBUILDER_CLAIM_CODE, "Private name");
     const [guest, otherId] = ["guest", "other"].map(name => enroll(f.db, name, createInvite(f.db, OWNER).code).user_id);
@@ -82,7 +89,25 @@ test("an invite seats one guest, and a start holds both people only for the line
     port.ended("match");
     const reopened = await member(host);
     assert.ok(reopened.seats.every(s => !s.ready));
-    const mixed = await member(host, "/size", { revision: reopened.revision, players: 4, bots: [{ seat: 2, precon: 7 }, { seat: 3, precon: 8 }] });
+    const own = await member(other, "/deck", { revision: reopened.revision, deck_id: other === one ? guest : otherId, deck_revision: 1 });
+    assert.ok(own.mine?.check.state === "lands");
+    const consent = { revision: own.revision, ready: true };
+    assert.equal((await ask(other, "/"+id+"/ready", consent)).status, 409);
+    await member(other, "/ready", { ...consent, lands: own.mine.check.key });
+    const publicSeat = (await member(host, "/ready", consent)).seats[1];
+    assert.equal(publicSeat.replacements, 2);
+    assert.doesNotMatch(JSON.stringify(publicSeat), /Private|secret|deck_id|agreed/);
+    rules = null;
+    assert.equal((await member(host)).revision, own.revision);
+    assert.ok("problem" in port.freeze(OWNER, id, own.revision));
+    rules = "server-build";
+    assert.ok((await member(other)).seats.every(s => s.ready));
+    rules = "new-build";
+    assert.ok("problem" in port.freeze(OWNER, id, own.revision));
+    const refreshed = await member(other);
+    assert.ok(refreshed.seats.every(s => !s.ready));
+    const back = await member(other, "/deck", { revision: refreshed.revision, precon: 98 });
+    const mixed = await member(host, "/size", { revision: back.revision, players: 4, bots: [{ seat: 2, precon: 7 }, { seat: 3, precon: 8 }] });
     assert.equal((await ask(other, "/"+id+"/bot", { revision: mixed.revision, seat: 2, precon: 9 })).status, 404);
     const edited = await member(host, "/bot", { revision: mixed.revision, seat: 2, precon: 9 });
     assert.deepEqual((await ready(edited.revision)).filter(s => s.bot).map(s => s.deck), [{ precon: 9 }, { precon: 8 }]);

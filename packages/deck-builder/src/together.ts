@@ -57,6 +57,8 @@ export interface LobbySeat {
   /** False: "can't be played yet", and no more than that to anyone but its owner.
    * Absent without a deck, and while the check is `checking` or `changed`. `lands` is true. */
   works?: boolean;
+  /** Number of copies replaced for this game. Names stay with the owner. */
+  replacements?: number;
   /** They agreed to exactly this revision, and to the basic lands their deck needs now. */
   ready: boolean;
 }

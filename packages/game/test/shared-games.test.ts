@@ -69,7 +69,10 @@ function fixture(bots = 0) {
     adapter: () => online ? adapter : undefined, browser_session_qualified: () => online, restart: () => false, onServerChange() {},
     status: () => ({ status: online ? "online" : "offline", engine_build_id: null, needed_version: null }),
   };
-  const open = () => createGameCoordinator(ports, { servers, native: adapter, browser_session_qualified: true, operation_timeout_ms: 200, now: () => clock, lobbyDeck: (user, choice) => lobbyDeck(ports, list, user, choice) });
+  const open = () => createGameCoordinator(ports, { servers, native: adapter, browser_session_qualified: true, operation_timeout_ms: 200, now: () => clock, lobbyDeck: (user, choice) => {
+    const deck = lobbyDeck(ports, list, user, choice);
+    return deck && "precon" in choice ? { ...deck, check: { state: "playable" } } : deck;
+  } });
   const start = (games = coordinator, request_id = REQUEST) => games.startShared(OWNER, { lobby_id: LOBBY, revision: lobby().revision, request_id });
   const coordinator = open();
   return { changed, lose: () => { lost = true; }, db, guest, stranger, deckOf, sit, list, lobby, change, ensured, stops, adapter, servers, ports, coordinator, open, start,
@@ -164,7 +167,7 @@ test("two people and two bots play: an own deck goes as agreed, or the start say
       return { state: "supported", identity, decks: call[1].map(deck => ({ cards: deck.fill ? deck.cards.map(card => card.oracle_id === "id-solring" ? { ...card, oracle_id: "id-llanowar" } : card) : deck.cards })) };
     };
     const { id } = await f.playing(), sent = f.ensured.at(-1)!;
-    assert.deepEqual(fills, [[true, false, true, true]]);
+    assert.deepEqual(fills, [[false, false, true, true]]);
     assert.deepEqual(sent.modes, ["person", "person", "bot", "bot"]);
     assert.deepEqual(sent.decks![1]!.cards.map(card => [card.oracle_id, card.quantity]).sort(), [["bc71ebf6-2056-41f7-be35-b2e5c34afa99", 1], ["id-atraxa", 1], ["id-forest", 98]]);
     assert.equal(sent.decks![3]!.cards.some(card => card.oracle_id === "id-solring"), false);

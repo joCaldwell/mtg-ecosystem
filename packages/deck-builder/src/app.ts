@@ -1,7 +1,7 @@
 import { addCard, patchCard, removeCard } from "./deck/card-edit.ts";
 import { guestDeck } from "./guest.ts";
 import { saveDeckLayout } from "./folders.ts";
-import { applicationPorts, SERVER_RELAY_PATH, type ApplicationFactory } from "./application.ts";
+import { applicationPorts, SERVER_RELAY_PATH, type ApplicationExtension, type ApplicationFactory } from "./application.ts";
 import { approvePairing, createPairing, listServers, pairingDetails, pairingPending, pairingState, removeServer, renameServer, verifyServerKey } from "./servers.ts";
 import type { Duplex } from "node:stream";
 import { executeCommand } from "./commands.ts";
@@ -236,7 +236,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   };
   const lobbyPresence = new Map<string, number>();
   const lobbyChanged = (user: number) => notify(user, { kind: "lobbies", resources: ["lobbies"] });
-  const application = opts.application?.({ ...applicationPorts(db), lobbies: lobbyPort(db, lobbyChanged) });
+  const application: ApplicationExtension | undefined = opts.application?.({ ...applicationPorts(db), lobbies: lobbyPort(db, lobbyChanged, () => application?.tables) });
   const notifyAll = (change: Change) => { for (const id of listeners.keys()) notify(id, change); };
   const agents = createAgentEndpoint(db, { mode, version: APP_VERSION, onChange: notify, verifyOAuth: auth?.verifyAccessToken, rateLimit, withDatabase: work => withDatabase(work) });
 
