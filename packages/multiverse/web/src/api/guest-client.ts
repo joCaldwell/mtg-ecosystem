@@ -255,7 +255,7 @@ export function guestMethods(account: AccountApi): Pick<AccountApi, Methods> {
       return { ok: true };
     },
     addCard: (id, oid, opts = {}) => edit(id, { kind: "add", oid, patch: {
-      slot_id: opts.slotId, secondary_slot_ids: opts.secondarySlotIds, role: opts.role, maybe: opts.maybe,
+      slot_id: opts.slotId, secondary_slot_ids: opts.secondarySlotIds, role: opts.role, maybe: opts.maybe, side: opts.side,
     } }),
     updateCard: (id, oid, patch) => edit(id, { kind: "patch", oid, patch }),
     removeCard: (id, oid) => edit(id, { kind: "remove", oid }),

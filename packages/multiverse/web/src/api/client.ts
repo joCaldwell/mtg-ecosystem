@@ -330,23 +330,27 @@ const accountApi = {
     request<DeckComparison>("GET", `/api/decks/${deckId}/compare?${new URLSearchParams({ slug })}`),
 
   // ---------- cards in a deck ----------
-  addCard: (deckId: number, oracleId: string, opts: { slotId?: number | null; secondarySlotIds?: number[]; role?: DeckCard["role"]; maybe?: boolean } = {}) =>
+  addCard: (deckId: number, oracleId: string, opts: { slotId?: number | null; secondarySlotIds?: number[]; role?: DeckCard["role"]; maybe?: boolean; side?: number } = {}) =>
     request<StateResponse>("POST", `/api/decks/${deckId}/cards`, {
       oracle_id: oracleId,
       slot_id: opts.slotId ?? null,
       secondary_slot_ids: opts.secondarySlotIds,
       role: opts.role,
       maybe: opts.maybe,
+      side: opts.side,
     }),
   updateCard: (
     deckId: number,
     oracleId: string,
     patch: Partial<{
       printings: Allocation[];
+      side_printings: Allocation[];
       slot_id: number | null;
       secondary_slot_ids: number[];
       role: DeckCard["role"];
       quantity: number;
+      /** Copies in the sideboard. Changing both counts moves copies between them. */
+      side: number;
       tag_ids: number[];
       /** true parks the card on the maybe list; false promotes it into the deck. */
       maybe: boolean;

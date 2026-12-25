@@ -73,7 +73,7 @@ function Deck() {
           </div>
           <p className={styles.facts}>
             <ColorIdentity colors={deck.color_identity} />
-            <a href="#deck-list">{model.list.computed.card_count} of {formatOf(deck.format).deck.min} cards</a>
+            <a href="#deck-list">{model.list.computed.card_count} of {formatOf(deck.format).deck.min} cards{model.list.computed.side_count > 0 && `, ${model.list.computed.side_count} sideboard`}</a>
             {deck.visibility !== "private" && deck.slug && <a href={href({ page: "shared", slug: deck.slug })}><Icon name={VISIBILITY_ICON[deck.visibility]} /> {VISIBILITY_LABEL[deck.visibility]} page</a>}
           </p>
           {state!.computed.chosen && <PriceLink state={state!} />}

@@ -8,20 +8,25 @@ import styles from "./CopiesControl.module.css";
 // clicks waits this long, showing its running number, and saves as one write.
 const SETTLE_MS = 500;
 
-/** The copies of a card in the deck. Mount per card (`key`), so a run of clicks
+/** The copies of a card in one pile: the deck, or the sideboard. A pile can go
+ *  to none while the other has copies, and both count toward the card's limit. Mount per card (`key`), so a run of clicks
  *  saves to the card it was made on, and is saved if the panel moves on. */
-export function CopiesControl({ card }: { card: DeckCard }) {
+export function CopiesControl({ card, pile = "quantity" }: { card: DeckCard; pile?: "quantity" | "side" }) {
+  const count = card[pile], elsewhere = pile === "side" ? card.quantity : card.side;
+  const floor = elsewhere > 0 ? 0 : 1;
+  const limit = card.copy_limit === null ? null : Math.max(0, card.copy_limit - elsewhere);
+  const what = `${pile === "side" ? "sideboard copy" : "copy"} of ${card.name}`;
   const { deckId, run } = useDeck();
-  const [draft, setDraft] = useState(String(card.quantity));
+  const [draft, setDraft] = useState(String(count));
   const [error, setError] = useState<string | null>(null);
   const errorId = useId();
-  const latest = useRef({ draft, quantity: card.quantity });
+  const latest = useRef({ draft, count });
   const typing = useRef(false);
   const settling = useRef<ReturnType<typeof setTimeout> | null>(null);
   const writing = useRef(false);
   const queued = useRef<number | null>(null);
   useLayoutEffect(() => {
-    latest.current.quantity = card.quantity;
+    latest.current.count = count;
   });
 
   function show(text: string) {
@@ -36,12 +41,12 @@ export function CopiesControl({ card }: { card: DeckCard }) {
 
   // A live refresh mid-run must not overwrite the number being built.
   useEffect(() => {
-    if (!typing.current && settling.current === null && !writing.current) show(String(card.quantity));
-  }, [card.quantity]);
+    if (!typing.current && settling.current === null && !writing.current) show(String(count));
+  }, [count]);
 
   const parsed = (text: string) => {
     const n = Number(text.trim());
-    return /^\d+$/.test(text.trim()) && Number.isSafeInteger(n) && n >= 1 ? n : null;
+    return /^\d+$/.test(text.trim()) && Number.isSafeInteger(n) && n >= floor ? n : null;
   };
 
   // One at a time, newest wins: each write is the absolute number, and a later
@@ -54,25 +59,25 @@ export function CopiesControl({ card }: { card: DeckCard }) {
     while (saved && queued.current !== null) {
       const next = queued.current;
       queued.current = null;
-      saved = (await run(() => api.updateCard(deckId, card.oracle_id, { quantity: next }))) !== null;
+      saved = (await run(() => api.updateCard(deckId, card.oracle_id, { [pile]: next }))) !== null;
     }
     writing.current = false;
     queued.current = null;
-    if (!saved && !typing.current) show(String(latest.current.quantity));
+    if (!saved && !typing.current) show(String(latest.current.count));
   }
 
   function commit() {
     holdFire();
     const n = parsed(latest.current.draft);
-    if (n === null) { setError("Enter a whole number of at least 1."); return; }
-    if (card.copy_limit !== null && n > card.copy_limit && n > latest.current.quantity) {
-      setError(`This card allows at most ${card.copy_limit} ${card.copy_limit === 1 ? "copy" : "copies"}.`);
+    if (n === null) { setError(`Enter a whole number of at least ${floor}.`); return; }
+    if (limit !== null && n > limit && n > latest.current.count) {
+      setError(`This card allows at most ${card.copy_limit} ${card.copy_limit === 1 ? "copy" : "copies"}${elsewhere ? ", deck and sideboard together" : ""}.`);
       return;
     }
     typing.current = false;
     setError(null);
     show(String(n));
-    if (n !== latest.current.quantity || writing.current) void write(n);
+    if (n !== latest.current.count || writing.current) void write(n);
   }
 
   function settle() {
@@ -81,14 +86,14 @@ export function CopiesControl({ card }: { card: DeckCard }) {
   }
 
   const proposed = parsed(draft);
-  const ceiling = card.copy_limit === null ? Number.MAX_SAFE_INTEGER : Math.max(card.copy_limit, card.quantity);
-  const current = proposed !== null && proposed <= ceiling ? proposed : card.quantity;
-  const atFloor = current <= 1;
+  const ceiling = limit === null ? Number.MAX_SAFE_INTEGER : Math.max(limit, count);
+  const current = proposed !== null && proposed <= ceiling ? proposed : count;
+  const atFloor = current <= floor;
   const atLimit = current >= ceiling;
 
   function step(delta: 1 | -1) {
     const value = parsed(latest.current.draft);
-    const base = value === null || value > ceiling ? latest.current.quantity : value;
+    const base = value === null || value > ceiling ? latest.current.count : value;
     setError(null);
     show(String(base + delta));
     settle();
@@ -105,9 +110,9 @@ export function CopiesControl({ card }: { card: DeckCard }) {
       value={draft}
       invalid={!!error}
       aria-describedby={error ? errorId : undefined}
-      aria-label={`Copies of ${card.name}`}
-      upLabel={`Add a copy of ${card.name}`}
-      downLabel={`Remove a copy of ${card.name}`}
+      aria-label={`${pile === "side" ? "Sideboard copies" : "Copies"} of ${card.name}`}
+      upLabel={`Add a ${what}`}
+      downLabel={`Remove a ${what}`}
       upDisabled={atLimit}
       downDisabled={atFloor}
       onStepUp={() => step(1)}
@@ -133,7 +138,7 @@ export function CopiesControl({ card }: { card: DeckCard }) {
           holdFire();
           typing.current = false;
           setError(null);
-          show(String(latest.current.quantity));
+          show(String(latest.current.count));
         }
       }}
     />

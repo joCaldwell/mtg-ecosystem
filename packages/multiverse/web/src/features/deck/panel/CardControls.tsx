@@ -1,6 +1,7 @@
 // The owner's own edits to a card already in this deck (or on its maybe list).
 // They apply at once and are logged; nothing here is a proposal.
 
+import { formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import type { ReactNode } from "react";
 import { api, type DeckCard } from "../../../api/client.ts";
 import { Button, KeyValue, MultiSelect, Segmented, Select } from "../../../ui/index.ts";
@@ -26,7 +27,9 @@ export function CardControls({ card, part = "all" }: { card: DeckCard; part?: "a
   const inDeck = !card.maybe;
   // Singleton format: the field appears for a card that allows more than one
   // copy, and for any stack the deck already has, so it can be lowered.
-  const showQuantity = inDeck && (card.quantity > 1 || card.copy_limit !== 1);
+  const showQuantity = inDeck && (card.quantity > 1 || card.side > 0 || card.copy_limit !== 1);
+  const showSide = showQuantity && card.role === "card" && (card.side > 0 || formatOf(deck.format).sideboard > 0);
+  const COPIES = showSide ? "In the deck" : "Copies";
   // Keep an invalid current role available so it can always be moved back.
   const roles = ROLES.filter(role => role === "card" || role === card.role ||
     (role === "commander" ? card.can_be_commander : card.can_be_companion));
@@ -82,7 +85,10 @@ export function CardControls({ card, part = "all" }: { card: DeckCard; part?: "a
     value={card.role}
     onChange={role => void patch({ role })}
   />;
-  const copies: Array<[string, ReactNode]> = showQuantity ? [["Copies", <CopiesControl key={card.oracle_id} card={card} />]] : [];
+  const copies: Array<[string, ReactNode]> = showQuantity ? [
+    [COPIES, <CopiesControl key={card.oracle_id} card={card} />],
+    ...(showSide ? [["In the sideboard", <CopiesControl key={`side-${card.oracle_id}`} card={card} pile="side" />] as [string, ReactNode]] : []),
+  ] : [];
 
   if (deck.category === "archived") return (
     <div className={`${styles.form} ${styles.readOnly}`}>
@@ -91,7 +97,8 @@ export function CardControls({ card, part = "all" }: { card: DeckCard; part?: "a
         ["Primary slot", slots.find(s => s.id === card.slot_id)?.name ?? "Unfiled"],
         ["Secondary slots", slots.filter(s => card.secondary_slot_ids.includes(s.id)).map(s => s.name).join(", ") || "None"],
         ["Tags", tags.filter(t => card.tag_ids.includes(t.id)).map(t => t.name).join(", ") || "None"],
-        ["Copies", card.quantity],
+        [COPIES, card.quantity],
+        ...(card.side > 0 ? [["In the sideboard", card.side] as [string, ReactNode]] : []),
       ]} />
     </div>
   );

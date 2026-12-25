@@ -13,8 +13,9 @@ export interface AddBarResultProps {
 }
 
 /** What to know before opening it, in a word; the preview says the rest. */
-function status({ inDeck, onMaybe, legal, proposed, lastRejection }: AnnotatedResult): string | null {
+function status({ inDeck, onSide, onMaybe, legal, proposed, lastRejection }: AnnotatedResult): string | null {
   if (inDeck) return "in deck";
+  if (onSide) return "sideboard";
   if (onMaybe) return "maybe list";
   if (!legal) return "not legal";
   if (proposed) return "proposed";
@@ -23,11 +24,11 @@ function status({ inDeck, onMaybe, legal, proposed, lastRejection }: AnnotatedRe
 
 /** One line of the results: picking it shows the card beside the list. */
 export const AddBarResult = memo(function AddBarResult({ result, id, index, highlighted, onHighlight }: AddBarResultProps) {
-  const { card, inDeck, onMaybe, unplayable, legal } = result;
+  const { card, inDeck, onSide, onMaybe, unplayable, legal } = result;
   const word = status(result);
   return (
     <div id={id} role="option" aria-selected={highlighted} className={styles.row}
-      data-here={inDeck || onMaybe || undefined} onClick={() => onHighlight(index)}>
+      data-here={inDeck || onSide || onMaybe || undefined} onClick={() => onHighlight(index)}>
       <span className={styles.label}>
         <span className={styles.name}>{card.name}</span>
         {word && <span className={styles.status}>{word}</span>}
