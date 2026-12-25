@@ -103,7 +103,11 @@ impl OperandClass {
             Ref::Grantor => Self::Grantor,
             Ref::AttachedTo => Self::Attached,
             Ref::Controller { .. } => Self::Controller,
-            Ref::AttachedPlayer | Ref::ActivePlayer | Ref::Recipient | Ref::PickPlayer => {
+            Ref::AttachedPlayer
+            | Ref::ActivePlayer
+            | Ref::Recipient
+            | Ref::PickPlayer
+            | Ref::Described => {
                 return None;
             }
             Ref::Target { .. } => Self::Target,

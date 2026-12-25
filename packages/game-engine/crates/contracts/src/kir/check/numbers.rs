@@ -176,10 +176,10 @@ impl Counting<'_, '_, '_> {
         }
         let step = matches!(self.read, Read::Step | Read::Question(_));
         match (fact, object) {
-            (OfThing::Merged, _) | (OfThing::Stat(_), Ref::Source) => Ok(()),
+            (OfThing::Merged, _) | (OfThing::Stat(_), Ref::Source | Ref::Recipient) => Ok(()),
             (OfThing::Counters(kind), object) => {
                 let supplied = match object {
-                    Ref::Source => true,
+                    Ref::Source | Ref::Recipient => true,
                     Ref::EventObject { .. }
                     | Ref::Past { of: Past::Cost, .. }
                     | Ref::BoundVar { .. } => step,
@@ -229,6 +229,16 @@ impl Counting<'_, '_, '_> {
             OfPlayer::Life | OfPlayer::StartingLife => self.closed(),
             // CR 122.1: one player's, or a group's added together.
             OfPlayer::Counters if self.member(who) => Ok(()),
+            OfPlayer::Counters
+                if matches!(
+                    who,
+                    PlayerExpr::ControllerOf {
+                        object: Ref::Recipient
+                    }
+                ) =>
+            {
+                Ok(())
+            }
             OfPlayer::Counters if step => self.walk.names(who),
             OfPlayer::Counters => self.closed(),
             // CR 700.5.
@@ -392,6 +402,7 @@ impl Walk<'_, '_> {
             }
             PlayerExpr::ControllerOf { object } => match object {
                 Ref::Source
+                | Ref::Recipient
                 | Ref::EventObject { .. }
                 | Ref::BoundVar { .. }
                 | Ref::Past { of: Past::Cost, .. } => true,

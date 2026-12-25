@@ -317,7 +317,9 @@ fn continuous_kind(
             }
             Change::PowerToughness { power, toughness } => {
                 let binder = Binder::resolving(txn, frame, None)?;
-                match pump(targets.len(), power, toughness, |n| binder.number(txn, n))? {
+                match pump(&targets, power, toughness, |n, of| {
+                    binder.acting_on(of).number(txn, n)
+                })? {
                     Some(pump) => pump,
                     None => return Ok(None),
                 }
@@ -395,22 +397,30 @@ fn copy_effect(
 /// CR 608.2h, 611.2c: a count or X is read once, as the effect begins; the
 /// delta keeps that value. `None` when `read` finds nothing to count.
 pub(in crate::engine::kir) fn pump(
-    members: usize,
+    members: &[ObjectId],
     power: &Amount,
     toughness: &Amount,
-    read: impl Fn(&Amount) -> Result<Resolved<Quantity>, String>,
+    read: impl Fn(&Amount, &[ObjectId]) -> Result<Resolved<Quantity>, String>,
 ) -> Result<Option<ResolvedChange>, String> {
-    let (Resolved::Present(by_power), Resolved::Present(by_toughness)) =
-        (read(power)?, read(toughness)?)
-    else {
-        return Ok(None);
+    let delta = |of: &[ObjectId]| -> Result<Option<VisiblePtDelta>, String> {
+        let (Resolved::Present(by_power), Resolved::Present(by_toughness)) =
+            (read(power, of)?, read(toughness, of)?)
+        else {
+            return Ok(None);
+        };
+        Ok(Some(VisiblePtDelta {
+            power: signed(power, by_power),
+            toughness: signed(toughness, by_toughness),
+        }))
     };
-    let delta = VisiblePtDelta {
-        power: signed(power, by_power),
-        toughness: signed(toughness, by_toughness),
+    // CR 608.2h: each member's own number, all read before any changes.
+    let deltas = match power.reads_recipient() || toughness.reads_recipient() {
+        true => (members.iter())
+            .map(|member| delta(std::slice::from_ref(member)))
+            .collect::<Result<Option<_>, _>>()?,
+        false => delta(&[])?.map(|delta| vec![delta; members.len()]),
     };
-    let deltas = vec![delta; members];
-    Ok(Some(ResolvedChange::PowerToughness { deltas }))
+    Ok(deltas.map(|deltas| ResolvedChange::PowerToughness { deltas }))
 }
 
 /// A printed change keeps its sign; a count never crosses 0 (CR 107.1b).

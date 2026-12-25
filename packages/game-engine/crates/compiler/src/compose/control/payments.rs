@@ -154,7 +154,11 @@ impl Site<'_> {
 
 /// CR 107.3: a mana payment whose first symbol is {X}.
 pub(super) fn reads_x(costs: &[ast::Cost]) -> bool {
-    matches!(costs, [ast::Cost::Mana(mana)] if mana.symbols.first().is_some_and(|symbol| symbol == "X"))
+    match costs {
+        [ast::Cost::Mana(mana)] => mana.symbols.first().is_some_and(|symbol| symbol == "X"),
+        [ast::Cost::PayLife(life)] => matches!(*life.amount, ast::Amount::X(_)),
+        _ => false,
+    }
 }
 
 /// CR 107.3: the only constraint a payment prints on X, a maximum ("X

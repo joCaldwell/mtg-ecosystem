@@ -35,10 +35,11 @@ use crate::resolution::vocabulary::{Past, RefEntry, ResolvedRef};
 
 pub(crate) use copy::{Copied, copied, copied_sentences};
 pub(crate) use queries::{
-    amount, announced_x, distinct_target, effects_read_cast_source, filter_control, library_owner,
-    measures_own_cast, names_attached_host, names_cost, names_objects_of, names_remainder,
-    names_result, names_source, names_target_of, object, other, paid, path, player, player_path,
-    possessive, recipient, step_result, unread_exclusion, zone_owner,
+    acted_group, amount, announced_x, describes, distinct_target, effects_read_cast_source,
+    filter_control, library_owner, measures_own_cast, names_attached_host, names_cost,
+    names_objects_of, names_remainder, names_result, names_source, names_target_of, object, other,
+    paid, path, player, player_path, possessive, recipient, step_result, unread_exclusion,
+    zone_owner,
 };
 pub(crate) use tracking::{
     PrefixPick, defer_x_to_payment, each_player_performs, enclosed, hand_inspection, inspected,

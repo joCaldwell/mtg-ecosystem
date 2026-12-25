@@ -216,8 +216,11 @@ pub(super) fn valid_resolved_changes(
         return false;
     };
     // CR 611.2c, 613.4c: one delta per captured member, read once, so every
-    // member holds the same value.
+    // member holds the same value unless it is a number of its own.
     let pump = |amount: &Amount, values: Vec<&Quantity>| {
+        if amount.reads_recipient() {
+            return values.iter().all(|value| delta(amount, value));
+        }
         values.windows(2).all(|pair| pair[0] == pair[1])
             && values.first().is_some_and(|value| delta(amount, value))
     };

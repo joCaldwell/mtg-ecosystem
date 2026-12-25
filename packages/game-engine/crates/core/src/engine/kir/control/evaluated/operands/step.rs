@@ -75,7 +75,7 @@ fn counters_performable(
 ) -> Result<bool, String> {
     let mut positive = vec![];
     for part in parts {
-        if part.amount.reads_per_recipient(&part.counter) {
+        if part.amount.reads_per_recipient() {
             for id in txn.counter_recipients(task, &part.on)? {
                 if perform::own_amount(txn, task, part, id)? > Quantity::zero() {
                     positive.push(part);

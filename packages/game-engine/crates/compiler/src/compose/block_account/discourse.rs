@@ -213,6 +213,30 @@ impl Walker<'_> {
         self.antecedent_at(anaphor).map(|(entry, _)| entry)
     }
 
+    /// "A creature with toughness greater than its power": inside a
+    /// description, power beside toughness is the described thing's own.
+    fn own_stat(&self, anaphor: &Anaphor<'_>) -> bool {
+        use ast::PropertyConstraintProperty::{BasePower, BaseToughness, Power, Toughness};
+        let Some((filter, property)) = (anaphor.path.strip_suffix("/comparison/value/of"))
+            .and_then(|at| at.rsplit_once("/properties/"))
+        else {
+            return false;
+        };
+        anaphor.it
+            && (self.paths.filter(filter))
+                .and_then(|filter| {
+                    filter
+                        .properties
+                        .as_ref()?
+                        .get(property.parse::<usize>().ok()?)
+                })
+                .is_some_and(|property| {
+                    matches!(&*property.comparison.value, ast::Amount::Attribute(own)
+                        if matches!((property.property, own.attribute),
+                            (Power | BasePower, Toughness) | (Toughness | BaseToughness, Power)))
+                })
+    }
+
     /// [`Self::antecedent`] with the path of the mention it picked, when
     /// one named mention was picked.
     pub(super) fn antecedent_at(
@@ -220,6 +244,9 @@ impl Walker<'_> {
         anaphor: &Anaphor<'_>,
     ) -> Proof<(ResolvedRef, Option<String>)> {
         let path = anaphor.path;
+        if self.own_stat(anaphor) {
+            return Ok((ResolvedRef::Described, None));
+        }
         if let Some((entry, at)) = self.dealt_by(anaphor) {
             self.live(path, &entry)?;
             super::super::meanings::note(|| self.meaning(anaphor, &entry, Some(&at), vec![]));
@@ -606,6 +633,20 @@ impl Walker<'_> {
         }
     }
 
+    /// CR 611.3a, 613.4c: the one a static's change is read for: each of a
+    /// described set, or the permanent it names.
+    pub(super) fn changed_one(&self, at: &str) -> Option<ResolvedRef> {
+        match self.paths.object(at)? {
+            ast::ObjectRef::Each(_) | ast::ObjectRef::All(_) => Some(bound_var(at)),
+            _ => self.out.iter().find_map(|entry| match entry {
+                RefEntry::Ref(row) if row.path == at && row.scope.is_none() => {
+                    Some(row.r#ref.as_ref().clone())
+                }
+                _ => None,
+            }),
+        }
+    }
+
     /// Whether the mention at `path` names each member of the static
     /// effect's described set at `at`: the block is a static, `at` is the
     /// subject of a `modify` effect, and the mention is in one of its
@@ -636,15 +677,11 @@ impl Walker<'_> {
                 && self.mana_spent_on(path)
                 && matches!(self.paths.object(at), Some(ast::ObjectRef::Each(_)));
         }
-        // CR 608.2f, 707.2: "its controller" and the permanent a token
-        // copies ("a copy of that creature") name the member of this loop.
+        // CR 608.2c, 608.2f: a loop's body names the one it is at.
         if let Some(step) = at.strip_suffix("/each") {
             return matches!(self.paths.effect(step), Some(ast::Effect::ForEach(_)))
                 && matches!(self.paths.object(at), Some(ast::ObjectRef::Each(_)))
-                && matches!(
-                    path.strip_prefix(step),
-                    Some("/effects/0/steps/0/who/of" | "/effects/0/steps/0/token/copyOf")
-                );
+                && within(&format!("{step}/effects"), path);
         }
         // CR 120.3, 608.2h: an instruction whose damage source is "each"
         // object is dealt by every member, each with its own amount and
@@ -658,6 +695,21 @@ impl Walker<'_> {
                 && !(step.len() + 1..path.len())
                     .filter(|&end| path.as_bytes()[end] == b'/')
                     .any(|end| self.paths.ability(&path[..end]).is_some());
+        }
+        // CR 608.2f, h: "put a number of +1/+1 counters on each other creature
+        // equal to that creature's toughness": each is measured for itself.
+        let group = matches!(
+            self.paths.object(at),
+            Some(ast::ObjectRef::Each(_) | ast::ObjectRef::All(_))
+        );
+        if let Some((step, to)) = at.rsplit_once('/')
+            && group
+            && matches!(
+                (self.paths.effect(step), to),
+                (Some(ast::Effect::PutCounters(_)), "on") | (Some(ast::Effect::Pump(_)), "what")
+            )
+        {
+            return within(step, path) && !within(at, path);
         }
         let Some(effect) = at.strip_suffix("/what") else {
             return false;

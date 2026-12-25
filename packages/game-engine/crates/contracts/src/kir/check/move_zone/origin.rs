@@ -290,6 +290,9 @@ impl Walk<'_, '_> {
             Ref::BoundVar { id } if (self.manifested.iter()).any(|(member, _)| member == id) => {
                 Origin::one(Named::Manifested, At::Hidden, object)
             }
+            object if self.chosen_permanent(object) => {
+                Origin::one(Named::Earlier, At::Battlefield, object)
+            }
             _ => Origin::one(Named::Other, At::Unproven, object),
         })
     }

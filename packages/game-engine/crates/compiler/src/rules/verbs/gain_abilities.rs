@@ -214,7 +214,7 @@ pub(super) fn lower(
 /// CR 702.16a: the qualities one protection grant names. "The color of your
 /// choice" binds `fresh`, chosen as the effect is applied (CR 608.2d).
 fn protection_changes<'v>(
-    vars: &'v crate::compose::vars::VarIds,
+    vars: &'v crate::compose::vars::VarIds<'v>,
     from: &[ast::ProtectionScope],
     fresh: &mut Option<(crate::compose::vars::BoundId<'v>, kir::ValueDomain)>,
 ) -> Result<Vec<kir::Change>, Failure> {

@@ -624,6 +624,9 @@ impl Walk<'_, '_> {
                         ..
                     }
             )
+            // CR 608.2c, 608.2f: "for each of those tokens".
+            || matches!(node, Node::ForEach { over: Domain::Objects { set }, .. }
+                if set.kept_id().is_some())
             || owners;
         // CR 608.2c: a repeat can also be the producer in a top-level sequence.
         let repeat = !in_control && node.repeated_flipper().is_some();

@@ -181,6 +181,31 @@ pub(crate) fn names_attached_host(node: &ast::ObjectRef) -> bool {
         })
 }
 
+/// "Its power" in "toughness greater than its power": the thing the
+/// enclosing description describes.
+pub(crate) fn describes(node: &ast::ObjectRef) -> bool {
+    object(node).is_some_and(|resolved| {
+        matches!(&resolved.entry, RefEntry::Ref(entry)
+            if matches!(*entry.r#ref, ResolvedRef::Described))
+    })
+}
+
+/// Whether an instruction acts on the whole group described at `at`.
+pub(crate) fn acted_group(at: &str) -> bool {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        let group = |held: &super::Held| {
+            held.path == at
+                && matches!(
+                    held.node,
+                    Owned::Object(ast::ObjectRef::Each(_) | ast::ObjectRef::All(_))
+                )
+        };
+        (at.ends_with("/on") || at.ends_with("/what"))
+            && (block.as_ref()).is_some_and(|table| table.nodes.values().any(group))
+    })
+}
+
 /// The block path of an object node of the block lowering now.
 pub(crate) fn path(node: &ast::ObjectRef) -> Option<String> {
     BLOCK.with(|block| {

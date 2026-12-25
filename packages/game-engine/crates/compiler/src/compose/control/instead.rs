@@ -183,6 +183,7 @@ pub(super) fn names_only_the_originals(refs: &[RefEntry], base: &str, reads_no_s
         ResolvedRef::Source(_)
         | ResolvedRef::Controller(_)
         | ResolvedRef::AttachedTo(_)
+        | ResolvedRef::Described
         | ResolvedRef::EventObject(_)
         | ResolvedRef::EventStackObject(_)
         | ResolvedRef::Past(Past::Event { .. } | Past::Next)

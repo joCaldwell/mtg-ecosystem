@@ -12,8 +12,11 @@ use std::cell::{Cell, RefCell};
 
 /// The allocator of one ability: one per printed block, and one for each
 /// ability a resolution creates (CR 603.12 reflexive triggers).
-#[derive(Debug, Default)]
-pub(crate) struct VarIds {
+#[derive(Default)]
+pub(crate) struct VarIds<'b> {
+    /// The printed block they are for, where a step lowers sentences of its
+    /// own ([`super::control`]).
+    pub(crate) block: Option<Block<'b>>,
     depth: Cell<u32>,
     named: RefCell<Vec<(String, u32)>>,
     chosen_opponents: RefCell<std::collections::BTreeMap<String, u32>>,
@@ -26,7 +29,14 @@ pub(crate) struct VarIds {
     pub(crate) reflexive_modes: RefCell<Option<super::modal::ReflexiveModes>>,
 }
 
-impl VarIds {
+/// A printed block: its account, its place among the card's, and its tree.
+pub(crate) type Block<'b> = (
+    &'b crate::resolution::Resolution,
+    usize,
+    &'b crate::ast::Ability,
+);
+
+impl VarIds<'_> {
     /// The ids of a created trigger that takes `takes`.
     pub(crate) fn taking(takes: super::takes::Takes) -> Self {
         let ids = Self {
@@ -89,9 +99,8 @@ impl VarIds {
 }
 
 /// An id held by a binder whose body is being lowered.
-#[derive(Debug)]
 pub(crate) struct BoundId<'a> {
-    ids: &'a VarIds,
+    ids: &'a VarIds<'a>,
     id: u32,
 }
 

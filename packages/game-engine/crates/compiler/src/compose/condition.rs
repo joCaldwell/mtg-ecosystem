@@ -124,7 +124,7 @@ pub(crate) struct Site<'a> {
     pub(crate) asker: Option<kir::Asker<'a>>,
     pub(crate) leaf: Option<&'a LeafAt<'a>>,
     /// The ability's bound-variable ids.
-    pub(crate) vars: &'a VarIds,
+    pub(crate) vars: &'a VarIds<'a>,
     /// CR 508.5: "defending player", in a rule read for each of them.
     pub(crate) defending: Option<PlayerExpr>,
 }

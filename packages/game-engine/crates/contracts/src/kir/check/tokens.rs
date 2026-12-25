@@ -446,7 +446,9 @@ pub(crate) fn copy_original(domain: OriginalDomain<'_>) -> Option<CopyOriginal> 
         } else {
             CopyOriginal::Permanent
         }),
-        OriginalDomain::Reference => Some(CopyOriginal::Permanent),
+        // "For each of those creatures, create a copy of that creature".
+        OriginalDomain::Chosen(SetExpr::Targets { .. } | SetExpr::Past { .. })
+        | OriginalDomain::Reference => Some(CopyOriginal::Permanent),
         _ => None,
     }
 }

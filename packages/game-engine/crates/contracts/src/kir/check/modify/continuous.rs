@@ -17,10 +17,10 @@ impl Walk<'_, '_> {
     /// values are read by [`Change::admitted`].
     pub(super) fn resolving_change(&mut self, change: &Change) -> Result<(), KirError> {
         match change {
-            Change::PowerToughness { power, toughness } => {
-                self.amount(power)?;
-                self.amount(toughness)
-            }
+            Change::PowerToughness { power, toughness } => self.per_recipient(|walk| {
+                walk.amount(power)?;
+                walk.amount(toughness)
+            }),
             Change::SetPowerToughness { power, toughness } => {
                 for amount in [power, toughness].into_iter().flatten() {
                     self.amount(amount)?;

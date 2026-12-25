@@ -126,6 +126,7 @@ fn pt_modifier(
     m: &ast::StaticModifierPt,
     what: &ast::ObjectRef,
     member_id: u32,
+    affects: &Scope,
     bound: Option<&Amount>,
     bound_read: &mut bool,
     reads_member: &mut bool,
@@ -166,17 +167,21 @@ fn pt_modifier(
             })
         }
         Some(each)
-            if m.multiplier.is_none()
-                && m.value_scope.is_none()
-                && m.condition.is_none()
-                && m.condition_scope.is_none() =>
+            if m.multiplier.is_none() && m.condition.is_none() && m.condition_scope.is_none() =>
         {
-            let set = counted_set(each, None).map_err(|e| {
+            let changed = match affects {
+                Scope::Source => Ref::Source,
+                _ if affects.attachment().is_some() => Ref::AttachedTo,
+                _ => Ref::BoundVar { id: member_id },
+            };
+            let set = counted_beside(each, None, Some(&changed)).map_err(|e| {
                 gap(&format!(
                     "modifier:for-each:{}",
                     e.reason.strip_prefix("static:").unwrap_or(&e.reason)
                 ))
             })?;
+            *reads_member |= matches!(&set, SetExpr::Matching { filter, .. }
+                if filter.any_object(&|object| *object == Ref::BoundVar { id: member_id }));
             Ok(Change::PowerToughness {
                 power: counted(&m.power, &set)?,
                 toughness: counted(&m.toughness, &set)?,
@@ -408,6 +413,7 @@ pub(super) fn modify(
                 m,
                 &x.what,
                 member.id(),
+                &affects,
                 bound.as_ref(),
                 &mut bound_read,
                 &mut reads_member,

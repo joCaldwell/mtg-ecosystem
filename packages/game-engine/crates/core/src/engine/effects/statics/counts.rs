@@ -3,7 +3,9 @@ use mtg_contracts::kir::{Atom, Cond, Layer, PlayerExpr, Pred, Ref, SetExpr, Zone
 use mtg_contracts::{Color, Quantity};
 
 use crate::engine::described::Named;
-use crate::engine::{Binder, Object, ObjectId, PlayerId, RulesTxn, Zone};
+use crate::engine::triggers::SharedValues;
+use crate::engine::{AttachmentHost, Binder, Object, ObjectId, PlayerId, RulesTxn, Zone};
+use crate::query::CharacteristicsFacts;
 
 use super::{Holder, ReadAt};
 
@@ -117,18 +119,52 @@ fn static_members<'a>(
         Some(one) => one == player,
         None => txn.static_player(of, txn.seats(source), player),
     };
+    // CR 611.3a: the permanent a change is read for, or the host.
+    let thing = |object: &Ref| match object {
+        Ref::Source => Some(source.id),
+        Ref::AttachedTo => source.attached_to.and_then(AttachmentHost::object),
+        Ref::BoundVar { id } => bound.iter().rev().find_map(|(var, named)| match named {
+            Named::Object(object) if var == id => Some(*object),
+            _ => None,
+        }),
+        _ => None,
+    };
     // "An opponent controls": each opponent is asked in turn.
-    let mut controllers = vec![];
+    let (mut controllers, mut others, mut shared) = (vec![], vec![], vec![]);
     let mut filter = std::borrow::Cow::Borrowed(filter);
-    if !bound.is_empty() {
-        filter.to_mut().0.retain(|atom| {
-            let one = match atom {
-                Atom::ControlledBy { player } => named(player),
-                _ => None,
-            };
-            controllers.extend(one);
-            one.is_none()
-        });
+    let reads_bound = |atom: &Atom| match atom {
+        Atom::ControlledBy { player } => named(player).is_some(),
+        Atom::IsNot { object }
+        | Atom::SharesValue {
+            set: SetExpr::One { object },
+            ..
+        } => thing(object).is_some(),
+        _ => false,
+    };
+    if filter.0.iter().any(reads_bound) {
+        for atom in &filter.0 {
+            match atom {
+                Atom::ControlledBy { player } => controllers.extend(named(player)),
+                Atom::IsNot { object } => others.extend(thing(object)),
+                Atom::SharesValue {
+                    characteristic,
+                    set: SetExpr::One { object },
+                } if let Some(one) = thing(object) => {
+                    let facts =
+                        txn.facts_at(at, txn.current(one)?, characteristic.needs(), None)?;
+                    let values = facts.into_characteristics();
+                    shared.push((
+                        *characteristic,
+                        SharedValues::of_characteristics(
+                            *characteristic,
+                            std::iter::once(&*values),
+                        ),
+                    ));
+                }
+                _ => {}
+            }
+        }
+        filter.to_mut().0.retain(|atom| !reads_bound(atom));
     }
     let mut members = vec![];
     for target in txn.objects_for_static_counts() {
@@ -144,13 +180,22 @@ fn static_members<'a>(
             || target.zone != Zone::Battlefield
                 && txn.state.rules.tokens.contains_key(&target.id.card)
             || controllers.iter().any(|one| *one != target.controller)
+            || others.contains(&target.id)
         {
             continue;
         }
         if filter.is_empty()
             || txn.described_at(&filter, Holder::of(txn, source), target, at, None)?
         {
-            members.push(target);
+            let mut alike = true;
+            for (what, values) in &shared {
+                let facts = txn.facts_at(at, target, what.needs(), None)?;
+                let own = facts.into_characteristics();
+                alike &= values.shared_by(&CharacteristicsFacts(&own));
+            }
+            if alike {
+                members.push(target);
+            }
         }
     }
     Ok(members)

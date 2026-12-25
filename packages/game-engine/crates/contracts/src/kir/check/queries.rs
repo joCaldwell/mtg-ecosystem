@@ -100,6 +100,13 @@ pub fn requires_target(node: &Node, target: TargetUse) -> bool {
     }
 }
 
+/// [`Amount::reads_recipient`].
+pub(crate) fn reads_recipient(amount: &Amount) -> bool {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    walk.amount(amount).is_ok() && walk.reads.contains(&Ref::Recipient)
+}
+
 /// CR 608.2b: a batch condition must not depend on an absent target.
 pub(crate) fn target_free_condition(condition: &Cond) -> bool {
     let env = scan_env();

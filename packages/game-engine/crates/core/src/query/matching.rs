@@ -89,7 +89,20 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
         let Some(c) = values else {
             return Ok(Tri::Unknown);
         };
-        let Some(bound) = object.try_stat_bound(value)? else {
+        let bound = match value.described_stat() {
+            Some((stat, more)) => (match stat {
+                Stat::Power => c.power.as_ref(),
+                Stat::Toughness => c.toughness.as_ref(),
+                Stat::ManaValue => None,
+            })
+            .map(|own| {
+                let mut bound = own.clone();
+                bound.add(&more);
+                bound
+            }),
+            None => object.try_stat_bound(value)?,
+        };
+        let Some(bound) = bound else {
             return Ok(Tri::No);
         };
         // CR 208.3: a noncreature permanent has no power or toughness; off the

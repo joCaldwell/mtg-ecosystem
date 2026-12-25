@@ -31,8 +31,8 @@ pub(crate) use extremum::{GreatestAmong, greatest_among};
 pub(crate) use filters::{
     FilterSite, attacked_planeswalker, attacked_player, board_filter, held_keyword,
     lower_board_set, lower_counter_comparison, lower_filter, lower_filter_for,
-    lower_fixed_property, lower_object_filter, measured_property, one_filter, present_fields,
-    relations, standing_object, take_relations, type_alternatives,
+    lower_fixed_property, lower_object_filter, measured_property, one_filter, own_stat,
+    present_fields, relations, standing_object, take_relations, type_alternatives,
 };
 use filters::{
     excluded_object, filter_property, lower_color_cardinality, lower_control,

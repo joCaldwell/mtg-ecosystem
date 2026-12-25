@@ -428,6 +428,20 @@ impl Walk<'_, '_> {
         self.control_body(child, true)
     }
 
+    /// CR 608.2c: "for each creature", "for each of those tokens": each
+    /// member is one permanent. [`Self::for_each`] checked any targets.
+    fn loops_permanents(&self, set: &SetExpr) -> bool {
+        self.earlier_permanents(set)
+            || matches!(
+                set,
+                SetExpr::Targets { .. }
+                    | SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        ..
+                    }
+            )
+    }
+
     pub(super) fn for_each(
         &mut self,
         node: &Node,
@@ -452,7 +466,16 @@ impl Walk<'_, '_> {
                 RefKind::Player
             }
             Domain::Objects { set } => {
-                self.control_set(set)?;
+                self.set(set)?;
+                match set {
+                    // CR 608.2b-c: "for each of those creatures": the legal
+                    // targets, or what an earlier step acted on or made.
+                    SetExpr::Targets { slots } if !self.scan => {
+                        self.battlefield_target_set(slots)?;
+                    }
+                    set if set.kept_id().is_some() => {}
+                    set => self.audit_control_set(set)?,
+                }
                 RefKind::Object
             }
         };
@@ -527,13 +550,7 @@ impl Walk<'_, '_> {
             (Domain::Objects { set }, body)
                 if !in_control && signatures::distributes_object_actions(var, body) =>
             {
-                let board = matches!(
-                    set,
-                    SetExpr::Matching {
-                        zone: ZoneExpr::Battlefield,
-                        ..
-                    }
-                );
+                let board = self.loops_permanents(set);
                 if board {
                     self.permanent_choices.push((var, set.clone(), true));
                 }
@@ -543,7 +560,18 @@ impl Walk<'_, '_> {
                 }
                 result
             }
-            (Domain::Objects { .. }, _) => self.nested(body, true),
+            // CR 608.2f: one member at a time, each still that permanent.
+            (Domain::Objects { set }, _) => {
+                let board = self.loops_permanents(set);
+                if board {
+                    self.permanent_choices.push((var, set.clone(), true));
+                }
+                let result = self.nested(body, true);
+                if board {
+                    self.permanent_choices.pop();
+                }
+                result
+            }
         };
         self.bound.pop();
         if result.is_ok()

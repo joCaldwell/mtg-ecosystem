@@ -373,6 +373,19 @@ impl Walker<'_> {
                 let owner = Candidate::Related(PlayerRelation::Owner, target_ref(slot));
                 self.participant(&what, Ok(owner), Reach::Implied);
             }
+            // "For each Spirit, return it to its owner's hand unless that
+            // player pays {3}".
+            let member = self.out.iter().find_map(|entry| match entry {
+                RefEntry::Ref(row) if row.path == what => match &*row.r#ref {
+                    of @ ResolvedRef::BoundVar(_) => Some(of.clone()),
+                    _ => None,
+                },
+                _ => None,
+            });
+            if let Some(member) = member {
+                let owner = Candidate::Related(PlayerRelation::Owner, member);
+                self.participant(&what, Ok(owner), Reach::Implied);
+            }
         }
         let (_, local) = instruction_scope(path);
         if !local.is_empty()

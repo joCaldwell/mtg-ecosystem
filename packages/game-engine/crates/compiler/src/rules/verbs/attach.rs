@@ -11,6 +11,12 @@ fn permanent(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failur
             Ok(Ref::Source)
         }
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, object),
+        // CR 608.2d: "attach it to a creature you control".
+        ast::ObjectRef::Filter(choice)
+            if crate::operands::fixed_count(&choice.count) == Some(1) && choice.up_to.is_none() =>
+        {
+            choose_permanents(cx, choice, PlayerExpr::you(cx.context), false)
+        }
         _ => Err(step("attach", "permanent")),
     }
 }

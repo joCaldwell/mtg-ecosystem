@@ -602,6 +602,7 @@ impl Resolution {
         ability: &ast::Ability,
         path: &str,
         context: kir::Context,
+        member: impl Fn(&str) -> Option<u32>,
     ) -> Result<Option<kir::PlayerExpr>, Failure> {
         let block = self
             .blocks()?
@@ -625,8 +626,8 @@ impl Resolution {
         let of = format!("{path}/of");
         // CR 608.2h: the explicit reference and a cost's derived payer
         // must identify the same object, measured at resolution.
-        let controller = |reference: &ResolvedRef| {
-            let object = match reference {
+        let named = |reference: &ResolvedRef| {
+            Some(match reference {
                 ResolvedRef::Target(t) => kir::Ref::Target {
                     slot: u32::try_from(t.slot).ok()?,
                     member: None,
@@ -639,9 +640,14 @@ impl Resolution {
                 ResolvedRef::EventStackObject(_) if kind == BlockKind::Triggered => {
                     kir::Ref::EventStackObject
                 }
+                ResolvedRef::BoundVar(b) => kir::Ref::BoundVar { id: member(&b.id)? },
                 _ => return None,
-            };
-            Some(kir::PlayerExpr::ControllerOf { object })
+            })
+        };
+        let controller = |reference: &ResolvedRef| {
+            Some(kir::PlayerExpr::ControllerOf {
+                object: named(reference)?,
+            })
         };
         Ok(block.refs.iter().find_map(|entry| match entry {
             // The account names no scope for an evaluated player; its path is
@@ -686,6 +692,15 @@ impl Resolution {
                     && d.derived.relation == vocabulary::PlayerRelation::Controller =>
             {
                 controller(&d.derived.of)
+            }
+            RefEntry::Derived(d)
+                if d.path == path
+                    && in_scope(&d.scope)
+                    && d.derived.relation == vocabulary::PlayerRelation::Owner =>
+            {
+                Some(kir::PlayerExpr::OwnerOf {
+                    object: named(&d.derived.of)?,
+                })
             }
             _ => None,
         }))

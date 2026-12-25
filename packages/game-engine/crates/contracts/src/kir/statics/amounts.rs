@@ -126,7 +126,9 @@ impl<'a> Counting<'a> {
     }
 
     pub fn modifying(source: Option<&crate::Definition>, member: Option<u32>) -> Self {
-        Self::layered(Read::Modify(member), Layer::PowerToughnessModify, source)
+        let mut read = Self::layered(Read::Modify(member), Layer::PowerToughnessModify, source);
+        read.site.changing = Some(member);
+        read
     }
 
     pub fn supplies(&self, amount: &Amount) -> bool {

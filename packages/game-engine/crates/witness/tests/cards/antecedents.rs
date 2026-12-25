@@ -412,6 +412,37 @@ fn later_words_name_what_an_earlier_step_did() {
     ]);
 }
 
+/// CR 608.2f, 608.2h, 613.4c: words that name each one of a group.
+#[test]
+fn a_group_is_measured_and_asked_one_by_one() {
+    run_cases(&[
+        (
+            "each creature is measured before any grows",
+            &[record!(witness_only "ec1e69b1-f664-494b-8da2-c7199872b08b")],
+            "any; 0B Canopy Gargantuan; 0B Grizzly Bears; 0B Colossal Dreadmaw; 1B Grizzly Bears; libs Forest*4",
+            "to_turn 0; settle",
+            "ctr 0:+1=0; ctr 1:+1=2; ctr 2:+1=6; ctr 3:+1=0",
+        ),
+        (
+            "each creature's controller is asked in turn order, and one of three pays",
+            &[record!(witness_only "69d6b906-5461-4eba-8667-dbb8c0ce3fcb")],
+            "any; 0H Killing Wave; 0B Swamp*3; 2B Llanowar Elves; 1B Colossal Dreadmaw; 0B Grizzly Bears; libs Forest*4",
+            "cast 0; x 2; pay 1..=3; to_choice; opt n; to_choice; opt y; to_choice; opt n; settle",
+            "zone 6=G0; zone 5=B; zone 4=G2; life 0=40; life 1=38; life 2=40",
+        ),
+        (
+            "a description reads the thing it describes, and a change the one it changes",
+            &[
+                record!(witness_only "d714f1f6-539e-4a2a-b738-226854d7ff09"),
+                record!(witness_only "5f7f133e-58ea-41ab-b1be-be4b400fac4c"),
+            ],
+            "any; 0B Ancient Lumberknot; 0B Coat of Arms; 0B Llanowar Elves*2; 0B Grizzly Bears; 1B Llanowar Elves; libs Forest*4",
+            "chk pt 0=1/4; chk pt 2=3/3; chk pt 4=2/2; chk pt 5=3/3; atk 0->1,4->1; to PostcombatMain",
+            "life 1=34",
+        ),
+    ]);
+}
+
 #[test]
 fn conditions_about_a_thing_named_before() {
     const SADDLE: &str = record!(witness_only "d6780d29-0dd7-4f04-95b8-4ca6a55308f2");

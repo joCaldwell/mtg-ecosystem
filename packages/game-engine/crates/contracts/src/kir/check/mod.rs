@@ -56,7 +56,8 @@ pub use queries::{
     target_slots, target_uses, uses_links, visit_verbs,
 };
 pub(crate) use queries::{
-    announced, reads_linked_cards, reads_source, source_free_condition, target_free_condition,
+    announced, reads_linked_cards, reads_recipient, reads_source, source_free_condition,
+    target_free_condition,
 };
 pub use reads::{
     CostRead, EventReads, cost_reads, event_players, event_reads, reads_event_subject,
@@ -377,6 +378,9 @@ struct Walk<'a, 'e> {
     /// address (`Node::performed_once_at`), so it is admitted outside such
     /// bodies only.
     iterated: bool,
+    /// The number being walked is read once for each thing its instruction
+    /// acts on.
+    recipient: bool,
     /// Inside a repeat's body (CR 608.2c): every pass performs the same
     /// nodes, so only a fixed token recipe there has one durable address.
     repeated: bool,
@@ -511,6 +515,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             direct_sequence_member: false,
             member_steps: false,
             iterated: false,
+            recipient: false,
             repeated: false,
             random_value: false,
             value_choice: None,
@@ -527,6 +532,14 @@ impl<'a, 'e> Walk<'a, 'e> {
             event_subject,
             ..Self::new(env)
         }
+    }
+
+    /// Walks a number an instruction may read for each thing it acts on.
+    fn per_recipient<R>(&mut self, walk: impl FnOnce(&mut Self) -> R) -> R {
+        let outer = std::mem::replace(&mut self.recipient, true);
+        let result = walk(self);
+        self.recipient = outer;
+        result
     }
 
     fn program(&mut self, program: &SpellProgram) -> Result<(), KirError> {

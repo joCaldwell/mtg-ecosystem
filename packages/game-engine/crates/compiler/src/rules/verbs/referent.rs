@@ -741,11 +741,14 @@ fn bound_ref(
     cx: &StepCx<'_>,
     bound: &crate::resolution::vocabulary::ResolvedRefBoundVar,
 ) -> Result<Ref, Failure> {
-    let id = cx
-        .vars
-        .named(&bound.id)
-        .ok_or_else(|| operand("ref", "member_out_of_scope"))?;
-    Ok(Ref::BoundVar { id })
+    if let Some(id) = cx.vars.named(&bound.id) {
+        return Ok(Ref::BoundVar { id });
+    }
+    // CR 608.2h: each of those this instruction acts on.
+    match crate::references::acted_group(&bound.id) {
+        true => Ok(Ref::Recipient),
+        false => Err(operand("ref", "member_out_of_scope")),
+    }
 }
 
 /// The object `of` names by the word for it; `None` for what an earlier step
@@ -756,6 +759,7 @@ fn standing(cx: &StepCx<'_>, of: &ResolvedRef) -> Result<Option<Ref>, Failure> {
         ResolvedRef::Target(row) => Ref::target(slot(cx, row.slot)?),
         ResolvedRef::SpellTarget(row) => Ref::target(spell_slot(cx, row)?),
         ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
+        ResolvedRef::Described => Ref::Described,
         ResolvedRef::EventObject(row) => Ref::EventObject {
             role: accounted_event_object(cx, row)?,
         },

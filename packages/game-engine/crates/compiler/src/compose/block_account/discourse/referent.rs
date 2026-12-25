@@ -83,8 +83,8 @@ impl Walker<'_> {
             }
             // CR 701.21a: the player an instruction names chooses what it
             // selects, so does not refer to it.
-            if let Some(step) = mode_step(path)
-                && mode_step(at) == Some(step)
+            if let Some(step) = instruction(path)
+                && instruction(at) == Some(step)
                 && ["who", "chosenBy"]
                     .iter()
                     .any(|f| path.starts_with(&format!("{step}/{f}/")))

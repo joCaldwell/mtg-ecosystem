@@ -162,6 +162,8 @@ pub enum ResolvedRef {
     BoundVar(Box<ResolvedRefBoundVar>),
     AnnouncedX(Box<ResolvedRefAnnouncedX>),
     Together(Box<ResolvedRefTogether>),
+    /// The thing the enclosing description describes.
+    Described,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

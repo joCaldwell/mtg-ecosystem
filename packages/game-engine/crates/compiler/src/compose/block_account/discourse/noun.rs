@@ -41,6 +41,11 @@ impl Walker<'_> {
             );
         }
         let described = self.paths.filter(&format!("{at}/filter"))?;
+        // "For each of those creatures": the noun is the group's.
+        let described = match described.from_among.as_deref() {
+            Some(ast::ObjectRef::That(group)) => &group.filter,
+            _ => described,
+        };
         if described.any_of.is_some() || described.all_of.is_some() && !types.is_empty() {
             return None;
         }

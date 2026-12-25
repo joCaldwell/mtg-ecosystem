@@ -550,6 +550,13 @@ pub(crate) fn declaration_set(named: &impl Named, what: &ast::ObjectRef) -> Resu
         ast::ObjectRef::All(x) => &x.filter,
         other => return Err(named.gap(&format!("set:{}", variant(other)))),
     };
+    declaration_filter(named, filter)
+}
+
+pub(crate) fn declaration_filter(
+    named: &impl Named,
+    filter: &ast::ObjectFilter,
+) -> Result<Pred, Failure> {
     lower_declaration_filter(filter).map_err(|e| named.gap(&format!("set:{}", e.reason)))
 }
 

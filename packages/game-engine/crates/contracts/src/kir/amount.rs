@@ -428,6 +428,29 @@ impl Amount {
             }
         )
     }
+    /// "Its power" in "toughness greater than its power": the described
+    /// thing's own power or toughness, and what is added to it.
+    pub fn described_stat(&self) -> Option<(Stat, Quantity)> {
+        match self {
+            Self::StatOf {
+                object: Ref::Described,
+                stat: stat @ (Stat::Power | Stat::Toughness),
+            } => Some((*stat, Quantity::zero())),
+            Self::Sum { terms } => match terms.as_slice() {
+                [of, more] => Some((of.described_stat()?.0, more.as_fixed()?.clone())),
+                _ => None,
+            },
+            Self::Difference {
+                minuend,
+                subtrahend,
+            } => {
+                let mut less = Quantity::zero();
+                less.subtract(subtrahend.as_fixed()?);
+                Some((minuend.described_stat()?.0, less))
+            }
+            _ => None,
+        }
+    }
     /// CR 601.2d: the target group whose picks each read their announced share.
     pub fn divided_share(&self) -> Option<u32> {
         match self {
@@ -438,12 +461,18 @@ impl Amount {
         }
     }
     /// An amount read once for each placement recipient: the number of these
-    /// counters already on it (CR 701.10e) or its divided share (CR 601.2d,
-    /// 608.2d).
-    pub fn reads_per_recipient(&self, kind: &CounterKind) -> bool {
+    /// counters already on it (CR 701.10e), another number of its own, or its
+    /// divided share (CR 601.2d, 608.2d).
+    pub fn reads_per_recipient(&self) -> bool {
         matches!(self, Self::Share { .. })
             || self.divided_share().is_some()
-            || matches!(self, Self::CountersOn { object: Ref::Recipient, counter: Some(counter) } if counter == kind)
+            || self.reads_recipient()
+    }
+    /// CR 608.2f, h: a number read once for each thing an instruction acts
+    /// on, before the first of them changes ("equal to that creature's
+    /// toughness").
+    pub fn reads_recipient(&self) -> bool {
+        self.as_fixed().is_none() && crate::kir::check::reads_recipient(self)
     }
     /// CR 107.1b: `value` as a change adds it. A count below 0 is 0, whether
     /// the change adds it or takes it away.

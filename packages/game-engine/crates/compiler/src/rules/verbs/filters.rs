@@ -119,12 +119,8 @@ pub(super) fn measured_properties(
         .flatten()
         .filter(|property| measured(property))
         .map(|property| {
-            // CR 208.1: "with toughness greater than its power" compares each
-            // candidate with itself, which no atom reads yet.
-            if let ast::Amount::Attribute(value) = &*property.comparison.value
-                && matches!(*value.of, ast::ObjectRef::It(_))
-            {
-                return Err(operand("filter", "candidate_attribute"));
+            if let Some(own) = crate::operands::own_stat(property) {
+                return crate::operands::measured_property(property, own);
             }
             let value = cx.number_of(&property.comparison.value, relative_player)?;
             crate::operands::measured_property(property, value)

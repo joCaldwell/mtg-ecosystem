@@ -129,7 +129,7 @@ impl VerbDesc for Counters {
                     {
                         return scope("divided share outside its division's placement");
                     }
-                    if !amount.reads_per_recipient(counter) || amount.divided_share().is_some() {
+                    if !matches!(amount, Amount::Share { .. }) {
                         // CR 601.2d: a pick's announced share is put only on
                         // that pick.
                         walk.divided_hit = match on {
@@ -139,7 +139,7 @@ impl VerbDesc for Counters {
                             SetExpr::Targets { slots } => super::damage::sole_slot(slots),
                             _ => None,
                         };
-                        let read = walk.amount(amount);
+                        let read = walk.per_recipient(|walk| walk.amount(amount));
                         walk.divided_hit = None;
                         read?;
                     }
@@ -147,7 +147,7 @@ impl VerbDesc for Counters {
                 walk.part_reads(
                     &parts
                         .iter()
-                        .filter(|part| !part.amount.reads_per_recipient(&part.counter))
+                        .filter(|part| !part.amount.reads_per_recipient())
                         .map(|part| &part.amount)
                         .collect::<Vec<_>>(),
                 )
@@ -262,7 +262,7 @@ impl VerbDesc for Counters {
                     amount,
                 } in parts
                 {
-                    if !amount.reads_per_recipient(counter) {
+                    if !amount.reads_per_recipient() || amount.reads_recipient() {
                         walk.counts(Read::Step, amount)?;
                     }
                     tiers = tiers.meet(walk.audit_evaluated_counters(on, counter, amount)?);

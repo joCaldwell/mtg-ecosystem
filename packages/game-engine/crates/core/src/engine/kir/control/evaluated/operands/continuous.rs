@@ -348,7 +348,10 @@ fn resolve_nested_change(
         },
         // CR 608.2h, 611.2c: save a settled count as the effect begins.
         Change::PowerToughness { power, toughness } => {
-            match continuous::pump(targets.len(), power, toughness, |n| txn.number(task, n))? {
+            let binder = crate::engine::Binder::resolving(txn, txn.kernel_root()?, Some(task))?;
+            match continuous::pump(targets, power, toughness, |n, of| {
+                binder.acting_on(of).number(txn, n)
+            })? {
                 Some(pump) => pump,
                 None => return Ok(None),
             }

@@ -217,6 +217,7 @@ impl VerbDesc for Modify {
                                     event.supplies_battlefield_object(*role)
                                 }) => {}
                         Ref::BoundVar { id } if walk.attachment_choices.contains(id) => {}
+                        object if walk.chosen_permanent(object) => {}
                         _ => return unaudited("attachment needs a single battlefield object"),
                     }
                 }
@@ -348,7 +349,18 @@ impl Walk<'_, '_> {
     ) -> Result<(), KirError> {
         if to == (Ref::BoundVar { id: var }) {
             self.expect(&what, &[RefKind::Object, RefKind::Pool], "attachment")?;
+            // "For each Equipment you control, attach it to a creature".
+            let given = chooser.is_you()
+                && self.chosen_permanent(&what)
+                && matches!(
+                    from,
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        ..
+                    }
+                );
             if !self.scan
+                && !given
                 && (!self.earlier_permanents(from)
                     || *chooser != (PlayerExpr::ControllerOf { object: what })
                     || !(what == Ref::Source

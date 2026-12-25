@@ -296,6 +296,9 @@ impl Walk<'_, '_> {
                         self.expect(&of, &[RefKind::Value(what)], "chosen number")?;
                         continue;
                     }
+                    if value.described_stat().is_some() {
+                        continue;
+                    }
                     self.amount(value)?
                 }
                 // CR 608.2c: "the rest" excludes an enclosing pick's pool;

@@ -306,11 +306,14 @@ pub(super) fn step_for_each_node(
                 .map(|player| Binding::Players(vec![player])))
             .collect::<Vec<_>>()
         }
-        Domain::Objects { set } => txn
-            .control_objects(&task, set)?
-            .into_iter()
-            .map(|id| Binding::Objects(vec![id]))
-            .collect(),
+        // CR 608.2f: in turn order of their controllers.
+        Domain::Objects { set } => {
+            let mut members = txn.control_objects(&task, set)?;
+            members.sort_by_key(|id| (txn.current(*id).ok()).map(|o| txn.apnap_rank(o.controller)));
+            (members.into_iter())
+                .map(|id| Binding::Objects(vec![id]))
+                .collect()
+        }
     };
     txn.schedule(
         task.resume,

@@ -9,12 +9,12 @@ pub(super) struct Siblings<'a> {
     pub(super) nodes: &'a [Node],
     /// The program instruction each of `nodes` begins at, where it is known.
     starts: &'a [usize],
-    vars: &'a VarIds,
+    vars: &'a VarIds<'a>,
     named: std::cell::RefCell<Vec<(usize, u32)>>,
 }
 
 impl<'a> Siblings<'a> {
-    pub(super) fn new(nodes: &'a [Node], starts: &'a [usize], vars: &'a VarIds) -> Self {
+    pub(super) fn new(nodes: &'a [Node], starts: &'a [usize], vars: &'a VarIds<'a>) -> Self {
         Self {
             nodes,
             starts,

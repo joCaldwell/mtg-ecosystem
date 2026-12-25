@@ -182,8 +182,11 @@ impl<'a, 'e> Walk<'a, 'e> {
             Ref::Source => RefKind::Object,
             Ref::Grantor if self.env.granted => RefKind::Object,
             Ref::Grantor => return scope("grantor outside a granted ability"),
+            Ref::Recipient if self.recipient => RefKind::Object,
             // Read only by its enclosing per-recipient change.
             Ref::Recipient => return scope("recipient outside a per-recipient amount"),
+            // Read only by the comparison of its own description.
+            Ref::Described => return scope("the thing described outside its description"),
             // Read only through a per-player slot's filter ([`TargetSite`]).
             Ref::PickPlayer => return scope("pick player outside a per-player target filter"),
             Ref::ActivePlayer => RefKind::Player,
@@ -584,8 +587,19 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// CR 608.2d: only a battlefield selection proves that every
     /// member of a bound pool is a permanent.
     pub(super) fn chosen_permanents(&self, what: &SetExpr) -> bool {
-        matches!(what, SetExpr::Pool { pool: Ref::BoundVar { id } }
-            if self.permanent_choices.iter().any(|(var, ..)| var == id))
+        match what {
+            SetExpr::Pool {
+                pool: Ref::BoundVar { id },
+            } => self.permanent_choices.iter().any(|(var, ..)| var == id),
+            SetExpr::One { object } => self.chosen_permanent(object),
+            _ => false,
+        }
+    }
+
+    /// CR 608.2c-d: the one permanent an enclosing choice or loop is at.
+    pub(super) fn chosen_permanent(&self, object: &Ref) -> bool {
+        matches!(object, Ref::BoundVar { id }
+            if (self.permanent_choices.iter()).any(|(var, _, one)| var == id && *one))
     }
 
     /// CR 608.2c, 608.2h: the battlefield snapshot of the enclosing

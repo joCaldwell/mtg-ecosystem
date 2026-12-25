@@ -110,6 +110,7 @@ fn affected(
         filter.controlled_by = None;
     }
     let except = referent::excluded_other(cx, printed, &mut filter)?;
+    let filter = crate::references::copied(printed.as_ref(), *filter);
     Ok(CombatScope::Matching {
         filter: lower_declaration_filter(&filter)?,
         of,

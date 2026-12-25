@@ -166,6 +166,17 @@ impl Atom {
                     ..Needs::default()
                 }
             }
+            // CR 613.4c: with one permanent, settled as the count is.
+            Self::SharesValue {
+                characteristic,
+                set:
+                    SetExpr::One {
+                        object: Ref::Source | Ref::AttachedTo | Ref::BoundVar { .. },
+                    },
+            } => Needs {
+                board: true,
+                ..characteristic.needs()
+            },
             // What these compare with may be anything.
             Self::SharesValue { .. }
             | Self::Chosen { .. }
@@ -273,6 +284,10 @@ pub(in crate::kir) struct Site {
     pub entering: bool,
     /// CR 717.2a: the thing described is the ability's own source.
     pub own: bool,
+    /// CR 611.3a: a count for the permanents an effect changes, which may
+    /// leave out or be compared with what the source is attached to, or with
+    /// the changed one, bound as this.
+    pub changing: Option<Option<u32>>,
 }
 
 impl Site {
@@ -284,6 +299,7 @@ impl Site {
             members: Members::NONE,
             entering: false,
             own: false,
+            changing: None,
         }
     }
 
@@ -292,6 +308,15 @@ impl Site {
             place: FoundOn::within(zone),
             ..self
         }
+    }
+
+    /// Whether `object` is the one a counting effect changes.
+    fn changed(&self, object: &Ref) -> bool {
+        self.changing.is_some_and(|member| match object {
+            Ref::Source | Ref::AttachedTo => true,
+            Ref::BoundVar { id } => member == Some(*id),
+            _ => false,
+        })
     }
 
     /// Whether every term of `pred` has an answer here.
@@ -342,9 +367,13 @@ impl Knows for Site {
     fn object(&self, object: &Ref, names: Compared) -> bool {
         match names {
             Compared::Same => false,
-            Compared::Other => *object == Ref::Source,
+            Compared::Other => *object == Ref::Source || self.changed(object),
             Compared::Related => matches!(object, Ref::Source | Ref::AttachedTo),
         }
+    }
+    fn shares(&self, characteristic: SharedCharacteristic, set: &SetExpr) -> bool {
+        characteristic != SharedCharacteristic::Name
+            && matches!(set, SetExpr::One { object } if self.changed(object))
     }
     fn level(&self) -> bool {
         self.own
@@ -374,6 +403,9 @@ impl Knows for Site {
                 designation: ObjectDesignation::Unlocked { .. } | ObjectDesignation::Exiled { .. },
             }
             | Atom::AttachedTo { .. } => true,
+            // The whole count is read for the changed one, not a part of it.
+            Atom::IsNot { object } if part => self.changed(object),
+            Atom::SharesValue { .. } => part,
             Atom::Counters { .. } => self.place.card,
             // CR 613.8: what is attached is told by types layer 4 settles.
             Atom::Equipped | Atom::Enchanted | Atom::Modified => {

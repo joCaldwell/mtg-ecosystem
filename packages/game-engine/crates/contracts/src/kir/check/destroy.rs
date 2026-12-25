@@ -167,7 +167,10 @@ impl Walk<'_, '_> {
             // CR 113.7a, 400.7: a granted ability's grantor is the exact
             // incarnation recorded on its stack entry; a new object is not it.
             let grantor = self.env.granted && *object == Ref::Grantor;
-            if !grantor && !matches!(object, Ref::Source | Ref::EventObject { .. }) {
+            if !grantor
+                && !matches!(object, Ref::Source | Ref::EventObject { .. })
+                && !self.chosen_permanent(object)
+            {
                 return unaudited("designated sacrifice object");
             }
             return Ok(Tiers::EXECUTES);

@@ -347,6 +347,10 @@ pub enum Ref {
     /// creature that player controls").
     #[serde(deserialize_with = "no_operands")]
     PickPlayer,
+    /// Inside a description, the thing it describes, read for a comparison
+    /// with itself ("with toughness greater than its power").
+    #[serde(deserialize_with = "no_operands")]
+    Described,
 }
 
 #[mtg_de::via_value(crate)]
