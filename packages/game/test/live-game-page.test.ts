@@ -150,10 +150,10 @@ test("durable outcomes disable only commands; transport failure does not invent 
     const originalFile = active.find(node => node.type === "GameSession")!.props.bootstrapFile;
     r.reads[0]!.resolve(r.status("active")); await flush();
     r.nextPoll(); r.reads[1]!.reject(new Error("network")); await flush();
-    assert.doesNotMatch(text(r.render()), /Game complete|You won|draw/);
+    assert.equal(elements(r.render()).find(node => node.type === "GameSession")?.props.over, false);
     r.nextPoll(); r.reads[2]!.resolve(r.status("completed", { kind: "win", winner: 0 })); await flush();
     const view = r.render(), session = elements(view).find(node => node.type === "GameSession")!;
-    assert.match(text(view), /Game complete/); assert.match(text(view), /You won/);
+    assert.equal(elements(view).some(node => node.props.role === "status"), false, "Only the table announces the result after playback");
     assert.equal(session.props.stopped, "You win");
     assert.equal(session.props.bootstrapFile, originalFile, "Result updates preserve the independent session/journal lifetime");
     assert.equal(r.timers.size, 0);
@@ -216,7 +216,6 @@ test("a reload of a finished game shows the final table this tab kept, read-only
   r.reads[0]!.resolve(r.status("completed", { kind: "win", winner: 0 })); await flush();
   const view = r.render();
   assert.equal(elements(view).find(node => node.type === "FinalGameTable")?.props.stopped, "You win");
-  assert.match(text(view), /Game complete/);
   r.stop(); assert.deepEqual(r.forgotten, [gameId]);
 });
 for (const [] of [["human_timeout", "human decision time limit"], ["lifetime_exceeded", "game time limit"]]) {

@@ -345,25 +345,26 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   // A reload or revisit after the end shows the server-archived replay or tab-kept final board, read-only.
   const finalData = archivedReplay ? { read: archivedReplay.read, metadata: archivedReplay.metadata } : kept;
   const final = !!finalData && !loadingReplay && !current?.file && game?.state === "completed";
+  const hasTable = !!current?.file || final;
   return <TableAppearance deckId={deckId}><div className={styles.page}>
-    {current?.file || showShell || final ? <h1 className={styles.hidden}>Game</h1>
+    {hasTable || showShell ? <h1 className={styles.hidden}>Game</h1>
       : <header className={styles.header}><h1>Game</h1><ButtonLink href={host.backHref}>Back to Play</ButtonLink></header>}
-    {/* Over a table that shows, its bar already says who won: a notice would only push the board down. */}
-    {inactive && !loadingReplay && <section className={!current?.file && !final ? styles.summary : game.state === "completed" ? styles.hidden : styles.notice} aria-labelledby="saved-game-status"><h2 id="saved-game-status">{game.state === "completed" ? "Game complete" : game.state === "provisioning" ? "Preparing game" : game.pause === "rule_fault" ? "Game stopped" : game.state === "paused" ? "Game paused" : "Game interrupted"}</h2><p className={styles.stateDetail} role="status">{savedStatus(game)}</p>
+    {/* The table announces its own result after playback. The saved outcome can arrive before lethal damage is shown. */}
+    {inactive && !loadingReplay && (!hasTable || game.state !== "completed") && <section className={hasTable ? styles.notice : styles.summary} aria-labelledby="saved-game-status"><h2 id="saved-game-status">{game.state === "completed" ? "Game complete" : game.state === "provisioning" ? "Preparing game" : game.pause === "rule_fault" ? "Game stopped" : game.state === "paused" ? "Game paused" : "Game interrupted"}</h2><p className={styles.stateDetail} role="status">{savedStatus(game)}</p>
       {initialReplay !== undefined && stored?.status === "missing" && !final && <p className={styles.stateDetail}>A replay isn’t available for this game.</p>}
-      {(game.state === "paused" || !current?.file && !final && (endable || playtest || report || host.onRecap)) && <div className={styles.actions}>
+      {(game.state === "paused" || !hasTable && (endable || playtest || report || host.onRecap)) && <div className={styles.actions}>
         {game.state === "paused" && game.pause !== "rule_fault" && <Button variant="primary" disabled={resuming?.busy === true} onClick={() => void resume()}>{resuming?.busy ? "Resuming…" : "Resume"}</Button>}
         {keepBoard && game.pause === "rule_fault" && <Button variant="primary" onClick={() => keepBoard.ask()}>Switch rules off, keep this board</Button>}
         {!current?.file && endable && <Button disabled={resuming?.busy === true} onClick={() => setEnding({ busy: false })}>End game</Button>}
         {rulesOff ? <Button disabled={resuming?.busy === true} onClick={rulesOff}>Switch rules off, go back</Button>
           : playtest && <Button onClick={playtest}>Back to playtest</Button>}
-        {!current?.file && !final && host.onRecap && !practice && (game.state === "completed" || game.state === "interrupted") &&
+        {!hasTable && host.onRecap && !practice && (game.state === "completed" || game.state === "interrupted") &&
           <Button variant="primary" onClick={() => host.onRecap?.(null)}>View recap</Button>}
-        {!current?.file && !final && practice && leavePractice &&
+        {!hasTable && practice && leavePractice &&
           <Button variant="primary" onClick={leavePractice}>Back to replay</Button>}
-        {!current?.file && !final && report && <Button variant="ghost" onClick={report.open}>Report a problem</Button>}
+        {!hasTable && report && <Button variant="ghost" onClick={report.open}>Report a problem</Button>}
       </div>}
-      {!current?.file && !final && report?.form && <div className={styles.report}><ReportForm report={report} /></div>}
+      {!hasTable && report?.form && <div className={styles.report}><ReportForm report={report} /></div>}
       {resuming?.error && <ErrorLine>{resuming.error}</ErrorLine>}</section>}
     {/* An open table says itself that it is reconnecting. */}
     {record?.error && (denied ? current?.file || inactive : !current?.file) && <div className={styles.notice}>
