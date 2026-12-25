@@ -817,6 +817,8 @@ fn token_words(part: &TokenPart, tapped: bool) -> Option<String> {
         size,
         (!colours.is_empty()).then(|| and_list(&colours)),
         Some(name.strip_suffix("Token").unwrap_or(&name).trim().into()),
+        // CR 111.10j: "a Royal Role token".
+        (token.subtypes.iter().any(|s| s == "Role")).then(|| "Role".into()),
         Some("token".into()),
     ];
     let noun = (words.into_iter().flatten())
