@@ -264,10 +264,15 @@ impl PaymentAttempt {
         }
         let mut now = view.clone();
         uses.any(|before| {
-            // Moving on to a later step alone is no change.
+            // Moving on to a later step alone is no change; a phase added in
+            // the same step is.
             now.passed.clone_from(&before.passed);
             now.turn.step = before.turn.step;
-            now.turn.schedule.clone_from(&before.turn.schedule);
+            if view.turn.step == before.turn.step {
+                now.turn.schedule.clone_from(&view.turn.schedule);
+            } else {
+                now.turn.schedule.clone_from(&before.turn.schedule);
+            }
             now == *before
         })
     }
