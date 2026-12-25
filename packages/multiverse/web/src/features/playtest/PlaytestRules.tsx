@@ -79,7 +79,7 @@ function Row({ row, n, disabled, onShow, onFix, onName }: { row: FixRow; n?: num
   </li>;
 }
 /** A card's name to find for a card of the table. */
-export interface NameAsked { of: string; filter: NameFilter; give: (name: string) => void }
+export interface NameAsked { row: string; of: string; filter: NameFilter; give: (name: string) => void }
 
 function Group({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   const id = useId();
@@ -89,7 +89,7 @@ function Group({ title, action, children }: { title: string; action?: ReactNode;
 /** "Play on with rules…": what keeps this table from a rules game, one fix a
  * row, who plays the opponents, and Start. Fixes are the playtest's own edits;
  * every other choice is kept beside the table until its next game. */
-export function PlaytestRules({ view, rules, onRules, busy, act, printings, onMarks, onShow, onName, onClose }: {
+export function PlaytestRules({ view, rules, onRules, busy, act, printings, onMarks, onShow, naming, onName, onClose }: {
   view: PlaytestView;
   /** What was settled here before. */
   rules: RulesChoices | undefined;
@@ -102,8 +102,10 @@ export function PlaytestRules({ view, rules, onRules, busy, act, printings, onMa
   onMarks: (marks: ReadonlyMap<string, number>) => void;
   /** Shows a card, or a seat's side. */
   onShow: (at: { card: string } | { seat: number }) => void;
-  /** Asks for a card's name on the table, and gives it back. */
-  onName: (asked: NameAsked) => void;
+  /** The row whose card's name is asked for on the table. */
+  naming: string | undefined;
+  /** Asks for a card's name on the table, or stops asking. */
+  onName: (asked: NameAsked | null) => void;
   onClose: () => void;
 }) {
   const s = view.session, f = s.frame;
@@ -154,9 +156,20 @@ export function PlaytestRules({ view, rules, onRules, busy, act, printings, onMa
   useEffect(() => { if (!checking) setPressed(new Set()); }, [checking]);
   const fix = (row: FixRow, { act: edit, choose }: Fix) => {
     setPressed((keys) => new Set([...keys, row.key]));
+    if (row.key === naming) onName(null);
     if (choose) setHeld(choose);
     if (edit) act(edit);
   };
+  // The name asked for answers its row as it now stands, and is asked for no longer than that row and this panel are here.
+  const giving = useRef({ rows, fix, onName });
+  giving.current = { rows, fix, onName };
+  const askName = ({ key, title, name }: FixRow) => onName({ row: key, of: title, filter: name!.filter, give: (given) => {
+    const { rows: now, fix: settle } = giving.current, row = now.find((x) => x.key === key);
+    if (row?.name) settle(row, row.name.choose(given));
+  } });
+  const unasked = naming !== undefined && !checking && !rows.some((row) => row.key === naming && row.name);
+  useEffect(() => { if (unasked) giving.current.onName(null); }, [unasked]);
+  useEffect(() => () => giving.current.onName(null), []);
   // "Fix all": its changes are listed first, and one press of Apply makes them.
   const plan = useMemo(() => fixAll(view, rows), [view, rows]);
   const [listing, setListing] = useState(false), fixAllButton = useRef<HTMLButtonElement>(null), body = useRef<HTMLDivElement>(null);
@@ -167,6 +180,7 @@ export function PlaytestRules({ view, rules, onRules, busy, act, printings, onMa
   const applyAll = () => {
     setPressed(new Set(rows.map((row) => row.key)));
     setListing(false);
+    onName(null);
     setHeld(plan.choose);
     if (plan.act) act(plan.act);
     body.current?.focus({ preventScroll: true });
@@ -311,7 +325,7 @@ export function PlaytestRules({ view, rules, onRules, busy, act, printings, onMa
         <Button ref={fixAllButton} size="sm" disabled={busy || launching || checking} onClick={() => setListing(true)}>{fixAllLabel}</Button>}><ByOwner all={rows}>
         {(row) => <Row key={row.key} row={row} n={row.card ? marks.get(row.card) : undefined} disabled={busy || launching || checking && pressed.has(row.key)}
           onShow={row.card ? () => onShow({ card: row.card! }) : row.seat !== undefined ? () => onShow({ seat: row.seat! }) : undefined} onFix={(chosen) => fix(row, chosen)}
-          onName={() => onName({ of: row.title, filter: row.name!.filter, give: (name) => fix(row, row.name!.choose(name)) })} />}
+          onName={() => askName(row)} />}
       </ByOwner></Group>}
       {kept.length > 0 && <Group title="For this game only"><ByOwner all={kept}>
         {({ id, name, what, undo }) => <li key={`${what} ${id}`} className={styles.seat}>

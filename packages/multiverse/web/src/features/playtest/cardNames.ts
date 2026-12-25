@@ -19,14 +19,14 @@ function misfit(typeLine: string, { card_type, without = [], not_basic_land }: N
   return card_type && !types.includes(card_type) ? `isn’t ${kind(card_type)}` : null;
 }
 
-/** The names among these cards that fit, each once. */
+/** The names among these cards that fit, each once, under ids no table command takes for the cards. */
 export function namedIn(cards: readonly PlayCard[], filter: NameFilter): PlayCard[] {
   const seen = new Set<string>();
   return cards.flatMap(({ id, face }) => {
     const line = face.typeLine ?? "";
     if (!line || seen.has(face.name) || typesOf(line).includes("token") || misfit(line, filter)) return [];
     seen.add(face.name);
-    return [{ id, face }];
+    return [{ id: `name:${id}`, face }];
   });
 }
 

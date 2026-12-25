@@ -293,12 +293,12 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   // A card's name asked for by the rules panel, while that is open.
   const [nameAsked, setNameAsked] = useState<(NameAsked & { open: boolean; name: string | null }) | null>(null);
   const naming = drawer === "rules" ? nameAsked : null;
-  const askName = (asked: NameAsked) => { setScry(null); setBrowse(null); setNameAsked({ ...asked, open: true, name: null }); };
+  const askName = (asked: NameAsked | null) => { if (!asked) return setNameAsked(null); setScry(null); setBrowse(null); setNameAsked({ ...asked, open: true, name: null }); };
   const nameFilter = naming?.filter, findNames = useMemo(() => nameFilter && nameSearch(nameFilter), [nameFilter]);
   const quickNames = useMemo(() => {
     const cards = nameFilter ? namedIn([...f.zones.battlefield, ...f.zones.stack, ...ownedIds(v, "hand", 0), ...f.zones.graveyard, ...f.zones.exile]
       .filter((id) => !f.objects[id]!.face_down && !f.objects[id]!.token).map(card), nameFilter) : [];
-    return { cards, captions: new Map(cards.map(({ id }) => [id, f.objects[id]!.controller ? seatName(v, f.objects[id]!.controller) : "You"])) };
+    return { cards, captions: new Map(cards.map(({ id }) => { const seat = f.objects[id.slice(5)]!.controller; return [id, seat ? seatName(v, seat) : "You"]; })) };
   }, [nameFilter, card, f, v]); // eslint-disable-line react-hooks/exhaustive-deps
   /** The top bar stays live over the stage, but what it opens on the table
    * would sit inert under it: the stage steps aside, its draft kept. */
@@ -503,7 +503,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     4: showSeat(4),
     5: showSeat(5),
     // A look or the mana chooser owns the keyboard (its own keys, Esc to view the table or close).
-  }, { enabled: scry === null && !mana && !merging });
+  }, { enabled: scry === null && !naming?.open && !mana && !merging });
 
   const current = rolls[0];
   // A revealed top card or hand cards show beside the seat's chip for a
@@ -657,7 +657,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
                 options={<TableAction tone="quiet" onClick={nameToggle}>{naming.open ? "View table" : "Show names"}</TableAction>}
                 commits={<><TableAction tone="quiet" onClick={() => setNameAsked(null)}>Cancel</TableAction>
                   <TableAction tone="go" keys={["Enter"]} disabled={busy || !naming.name} onClick={nameIt}>Name card</TableAction></>} />,
-              content: <NameCards key={naming.of} rule={`Any ${nameRule(naming.filter)}, in this playtest or not`} only={`${naming.of} can only name a ${nameRule(naming.filter)}.`} quick={quickNames.cards} captions={quickNames.captions}
+              content: <NameCards key={naming.row} rule={`Any ${nameRule(naming.filter)}, in this playtest or not`} only={`${naming.of} can only name a ${nameRule(naming.filter)}.`} quick={quickNames.cards} captions={quickNames.captions}
                 search={findNames!} picked={naming.name} onPick={(name) => setNameAsked({ ...naming, name })} onConfirm={nameIt} display={display} onDisplay={setDisplay} /> } : null}
           onTableMenu={(x, y) => gameMenuAt.current?.(x, y)}
           focus={boardShown ? focus : null}
@@ -707,7 +707,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
                 // A player attachment's line ends by detaching its card.
                 onRemove={(effect) => act(effect.id === `attached:${effect.source.id}` ? { type: "attach", id: effect.source.id!, host: null }
                   : { type: "effect-remove", ids: [effect.id] })} />
-              : drawer === "rules" ? <PlaytestRules key={game} view={v} rules={c.ui.rules} onRules={(rules) => c.editUi({ rules })} busy={busy} act={act} printings={printings} onMarks={setFixes} onShow={showFix} onName={askName} onClose={closeDrawer} />
+              : drawer === "rules" ? <PlaytestRules key={game} view={v} rules={c.ui.rules} onRules={(rules) => c.editUi({ rules })} busy={busy} act={act} printings={printings} onMarks={setFixes} onShow={showFix} naming={naming?.row} onName={askName} onClose={closeDrawer} />
               : <PlaytestNotes controller={c} deck={deck} objectId={pinned} onDeckReload={onDeckReload} />,
           }}
         />
