@@ -19,11 +19,11 @@ pub struct AdmissionRequest {
     pub server_build_id: String,
     pub catalog_sha256: String,
     /// The pod's decks, seat 0 (the human's) first.
-    pub decks: [SeatDeck; 4],
+    pub decks: mtg_core::Seats<SeatDeck>,
 }
 /// `fill`: a bot's precon, whose unplayable cards become basic lands
 /// (`bulk::fill`); the dynamic profile only.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SeatDeck {
     pub commanders: Vec<String>,

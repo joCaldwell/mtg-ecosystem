@@ -1,6 +1,7 @@
 //! The counter and seat of an issued handle, including its permission namespace.
 //! Public requests may carry arbitrary strings. Keep those bytes on decoding and
 //! never normalize them into a valid permission.
+use mtg_view::PlayerCount;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{cmp::Ordering, fmt, sync::Arc};
 
@@ -15,17 +16,23 @@ enum Representation {
 
 pub const HYPOTHESIS: &str = "hypothesis-v1";
 
+/// An issued handle is its serial above these bits: the seat, then the scope.
+const SEAT: u64 = 7;
+const SCOPE: u64 = 8;
+const SERIAL: u32 = 4;
+const LAST_SEAT: u8 = b'0' + PlayerCount::MAX as u8 - 1;
+
 impl<const KIND: u8> HandleId<KIND> {
     pub fn new(viewer: u8, serial: u64, namespace: Option<&str>) -> Self {
-        if viewer < 4 && serial <= u64::MAX >> 3 {
+        if usize::from(viewer) < PlayerCount::MAX && serial <= u64::MAX >> SERIAL {
             let scope = match namespace {
                 None => Some(0),
-                Some(HYPOTHESIS) => Some(4),
+                Some(HYPOTHESIS) => Some(SCOPE),
                 _ => None,
             };
             if let Some(scope) = scope {
                 return Self(Representation::Issued(
-                    serial << 3 | scope | u64::from(viewer),
+                    serial << SERIAL | scope | u64::from(viewer),
                 ));
             }
         }
@@ -37,19 +44,19 @@ impl<const KIND: u8> HandleId<KIND> {
     }
 
     pub(in crate::engine) fn issued_to(&self, viewer: u8) -> bool {
-        matches!(self.0, Representation::Issued(bits) if bits & 3 == u64::from(viewer))
+        matches!(self.0, Representation::Issued(bits) if bits & SEAT == u64::from(viewer))
     }
 
     pub(super) fn issued_before(&self, viewer: u8, next: u64, namespace: Option<&str>) -> bool {
         matches!(self.0, Representation::Issued(bits)
-            if bits >> 3 < next && *self == Self::new(viewer, bits >> 3, namespace))
+            if bits >> SERIAL < next && *self == Self::new(viewer, bits >> SERIAL, namespace))
     }
 
     fn parse_issued(text: &str) -> Option<Self> {
         let (text, scope) = text
             .strip_prefix("hypothesis-v1:")
-            .map_or((text, 0), |s| (s, 4));
-        let [b'v', seat @ b'0'..=b'3', b'-', kind, serial @ ..] = text.as_bytes() else {
+            .map_or((text, 0), |s| (s, SCOPE));
+        let [b'v', seat @ b'0'..=LAST_SEAT, b'-', kind, serial @ ..] = text.as_bytes() else {
             return None;
         };
         if *kind != KIND
@@ -59,9 +66,9 @@ impl<const KIND: u8> HandleId<KIND> {
             return None;
         }
         let serial: u64 = std::str::from_utf8(serial).ok()?.parse().ok()?;
-        (serial <= u64::MAX >> 3).then(|| {
+        (serial <= u64::MAX >> SERIAL).then(|| {
             Self(Representation::Issued(
-                serial << 3 | scope | u64::from(*seat - b'0'),
+                serial << SERIAL | scope | u64::from(*seat - b'0'),
             ))
         })
     }
@@ -73,17 +80,17 @@ impl<const KIND: u8> HandleId<KIND> {
     #[inline]
     fn format_issued(bits: u64, buf: &mut [u8; 40]) -> &str {
         let mut len = 0usize;
-        if bits & 4 != 0 {
+        if bits & SCOPE != 0 {
             let prefix = b"hypothesis-v1:";
             buf[..prefix.len()].copy_from_slice(prefix);
             len = prefix.len();
         }
         buf[len] = b'v';
-        buf[len + 1] = b'0' + (bits & 3) as u8;
+        buf[len + 1] = b'0' + (bits & SEAT) as u8;
         buf[len + 2] = b'-';
         buf[len + 3] = KIND;
         len += 4;
-        let mut serial = bits >> 3;
+        let mut serial = bits >> SERIAL;
         let mut digits = [0u8; 20];
         let mut d = 0usize;
         loop {
@@ -119,10 +126,10 @@ impl<const KIND: u8> fmt::Display for HandleId<KIND> {
         match &self.0 {
             Representation::Text(text) => f.write_str(text),
             Representation::Issued(bits) => {
-                if bits & 4 != 0 {
+                if bits & SCOPE != 0 {
                     f.write_str("hypothesis-v1:")?;
                 }
-                write!(f, "v{}-{}{}", bits & 3, char::from(KIND), bits >> 3)
+                write!(f, "v{}-{}{}", bits & SEAT, char::from(KIND), bits >> SERIAL)
             }
         }
     }
@@ -132,7 +139,11 @@ impl<const KIND: u8> Ord for HandleId<KIND> {
     fn cmp(&self, other: &Self) -> Ordering {
         match (&self.0, &other.0) {
             // One seat and namespace: the serials' order is the handles' order.
-            (Representation::Issued(a), Representation::Issued(b)) if a & 7 == b & 7 => a.cmp(b),
+            (Representation::Issued(a), Representation::Issued(b))
+                if a & (SEAT | SCOPE) == b & (SEAT | SCOPE) =>
+            {
+                a.cmp(b)
+            }
             _ => mtg_view::handle_order(&self.to_public_string(), &other.to_public_string()),
         }
     }

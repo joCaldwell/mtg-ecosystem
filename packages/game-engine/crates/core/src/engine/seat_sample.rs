@@ -102,8 +102,9 @@ fn flip_coin(
     if random.open.is_some() {
         return Err("coin flip inside an open random stream".into());
     }
-    let ordinal = &mut random.seat_random[player.0 as usize];
-    let stream = setup::stream_id(setup::SEAT_RANDOM, player, *ordinal)?;
+    let seating = random.seat_random.seating();
+    let ordinal = &mut random.seat_random[player];
+    let stream = setup::stream_id(seating, setup::SEAT_RANDOM, player, *ordinal)?;
     *ordinal += 1;
     let word = random.word(stream)?;
     random.open = None;
@@ -141,8 +142,9 @@ fn advance_die_roll(
         if random.open.is_some() {
             return Err("die roll inside an open random stream".into());
         }
-        let ordinal = &mut random.seat_random[player.0 as usize];
-        progress.stream = setup::stream_id(setup::SEAT_RANDOM, player, *ordinal)?;
+        let seating = random.seat_random.seating();
+        let ordinal = &mut random.seat_random[player];
+        progress.stream = setup::stream_id(seating, setup::SEAT_RANDOM, player, *ordinal)?;
         *ordinal += 1;
     }
     match setup::sample_bounded_word(random.word(progress.stream)?, sides) {
@@ -164,7 +166,9 @@ fn open_seat_stream(txn: &RulesTxn, player: PlayerId, progress: &SeatSampleProgr
             s.random.open.is_some_and(|p| p.stream == progress.stream)
                 && s.random.seat_random[player.0 as usize]
                     .checked_sub(1)
-                    .and_then(|n| setup::stream_id(setup::SEAT_RANDOM, player, n).ok())
+                    .and_then(|n| {
+                        setup::stream_id(txn.seating(), setup::SEAT_RANDOM, player, n).ok()
+                    })
                     == Some(progress.stream)
         })
 }
@@ -217,8 +221,9 @@ fn advance_seat_sample(
             .ok_or("random selection requires a seeded match")?
             .random;
         if !ongoing {
-            let ordinal = &mut random.seat_random[player.0 as usize];
-            progress.stream = setup::stream_id(setup::SEAT_RANDOM, player, *ordinal)?;
+            let seating = random.seat_random.seating();
+            let ordinal = &mut random.seat_random[player];
+            progress.stream = setup::stream_id(seating, setup::SEAT_RANDOM, player, *ordinal)?;
             *ordinal += 1;
         }
         if let Some(index) = setup::sample_bounded_word(random.word(progress.stream)?, upper) {

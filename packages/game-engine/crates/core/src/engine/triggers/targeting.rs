@@ -431,7 +431,7 @@ fn valid_target_match(
     pattern: &EventPattern,
     witness: &TriggerEventWitness,
 ) -> Result<bool, String> {
-    let seated = |id: PlayerId| txn.state.rules.original_seating.contains(&id);
+    let seated = |id: PlayerId| txn.seating().has(id);
     let (TriggerEventWitness::BecameTarget {
         actor,
         is_spell,
@@ -551,7 +551,7 @@ fn validate_target_triggers(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
                 target,
                 draft.repeat,
             ))
-            || !txn.state.rules.original_seating.contains(&draft.controller)
+            || !txn.seating().has(draft.controller)
             || draft.source.zone != Zone::Battlefield
             || txn
                 .state
@@ -582,11 +582,7 @@ fn validate_target_triggers(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
                 || last_known.owner != draft.source.owner
                 || last_known.zone != Zone::Battlefield
                 || last_known.transforms < draft.source.transforms
-                || !txn
-                    .state
-                    .rules
-                    .original_seating
-                    .contains(&last_known.controller)
+                || !txn.seating().has(last_known.controller)
             {
                 return Err("snapshot target announcement last-known source invariant".into());
             }

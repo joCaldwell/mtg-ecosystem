@@ -105,7 +105,7 @@ pub(crate) fn proposal(c: &SearchCapture, rev: bool) -> WorldProposal {
         assert!(*n > 0);
         *n -= 1;
     };
-    let seats = std::array::from_fn(|s| {
+    let seats: [SeatHypothesis; 4] = std::array::from_fn(|s| {
         let p = PlayerId(s as u8);
         if v.players[s].status != PlayerStatus::Live {
             return SeatHypothesis {
@@ -158,7 +158,7 @@ pub(crate) fn proposal(c: &SearchCapture, rev: bool) -> WorldProposal {
         context_id: c.context_id().into(),
         sampler_version: mtg_core::SEARCH_SAMPLER.into(),
         world_index: 0,
-        seats,
+        seats: seats.into(),
         future_seed: [73; 32],
     }
 }

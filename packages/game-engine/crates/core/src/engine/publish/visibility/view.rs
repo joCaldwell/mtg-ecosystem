@@ -249,7 +249,7 @@ fn view_header_with<O: for<'a> From<&'a HandleId<b'o'>>>(
     live_turn_order: Vec<PlayerId>,
     include_commanders: bool,
 ) -> Result<PermittedView<O>, String> {
-    if viewer.0 >= 4 {
+    if !txn.seating().has(viewer) {
         return Err("invalid viewer".into());
     }
     Ok(PermittedView {
@@ -352,9 +352,9 @@ fn permitted_view(
 ) -> Result<PermittedView, String> {
     let mut view = txn.blank_view(viewer)?;
     view.effects = txn.visible_effects_from(viewer, effects)?;
-    for player in 0..4 {
+    for player in txn.seating().all() {
         view.players
-            .push(project_player(txn, viewer, PlayerId(player), Some(index))?);
+            .push(project_player(txn, viewer, player, Some(index))?);
     }
     for object in visible {
         let object: VisibleObject =
@@ -435,7 +435,7 @@ pub(super) struct ViewReuse<'a> {
     pub(super) turn_changed: bool,
     pub(super) same_handles: bool,
     pub(super) reuse_commanders: bool,
-    pub(super) player_clean: [bool; 4],
+    pub(super) player_clean: Seats<bool>,
     pub(super) live_turn_order: &'a [PlayerId],
 }
 
@@ -539,7 +539,7 @@ fn stored_view(
         && let Some(last) = last_view
         && last.objects.len() == visible_len
         && last.objects.len() == knowledge.handles.entries.len()
-        && last.players.len() == 4
+        && last.players.len() == txn.seating().len()
         && dirty.len() * 2 <= last.objects.len().max(1)
     {
         try_fast_stored_objects(txn, viewer, knowledge, last, (index, cores), dirty)?
@@ -551,9 +551,9 @@ fn stored_view(
         let players = if reuse.player_clean.iter().all(|&clean| clean) {
             stored_history::StoredPlayers::Reused(last.players.clone())
         } else {
-            let mut stored = Vec::with_capacity(4);
+            let mut stored = Vec::with_capacity(txn.seating().len());
             let mut all_reused = true;
-            for seat in 0..4usize {
+            for seat in 0..txn.seating().len() {
                 let old_row = &last.players[seat];
                 if reuse.player_clean[seat] {
                     stored.push(old_row.clone());
@@ -586,9 +586,9 @@ fn stored_view(
         };
         (players, objects)
     } else {
-        let mut raw_players = Vec::with_capacity(4);
-        for player in 0..4 {
-            raw_players.push(project_player(txn, viewer, PlayerId(player), Some(index))?);
+        let mut raw_players = Vec::with_capacity(txn.seating().len());
+        for player in txn.seating().all() {
+            raw_players.push(project_player(txn, viewer, player, Some(index))?);
         }
         // The handle map is ordered by handle and names every visible
         // object, so walking it yields the rows already in view order.

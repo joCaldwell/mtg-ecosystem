@@ -24,7 +24,7 @@ fn verified_replay_rejects_forged_terminal_facts() {
     let mut e = Evidence {
         config,
         policy: Policy::Develop,
-        mulligans: [0; 4],
+        mulligans: [0; 4].into(),
         journal: g.replay_journal(),
         trace_mode: TraceMode::Detailed,
         losses: losses(&g),
@@ -88,7 +88,7 @@ fn foundations_stream_delivers_every_record_through_terminal_triggers() {
         &cat,
         cfg,
         Policy::Develop,
-        [0; 4],
+        [0; 4].into(),
         1024,
         Some(&mut sink),
         |_| Ok(()),

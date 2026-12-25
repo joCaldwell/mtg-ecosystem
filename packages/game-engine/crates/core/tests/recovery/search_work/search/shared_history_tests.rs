@@ -93,7 +93,7 @@ fn shared_capture_is_seed_free_survives_cow_and_rejects_tamper_and_stale_work() 
             other => panic!("unexpected {other:?}"),
         }
     }
-    let want = std::array::from_fn(|s| view_chain(live[s].iter().cloned()));
+    let want = (fg.seating()).seats(|s| view_chain(live[usize::from(s.0)].iter().cloned()));
     assert!(fg.view_history_sha256().unwrap() == want && live.iter().all(|v| v.len() > 1));
 }
 

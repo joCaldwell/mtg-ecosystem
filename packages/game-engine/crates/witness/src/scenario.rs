@@ -6,7 +6,7 @@
 //!
 //! Board specs (`;` separated):
 //!   `<owner>[><ctrl>]<B|H|G|E|C|L>[!] <Card Name>[*<N>]`
-//!   `step=<Step>`, `life <seat>=<N>`, `seed=<byte>`, `libs <Name>*<N>`,
+//!   `players=<2..6>` (4 if absent), `step=<Step>`, `life <seat>=<N>`, `seed=<byte>`, `libs <Name>*<N>`,
 //!   `empty`, `any`, `unstarted`, `trace=<Off|Compact|Stream|Detailed>`, `profile=<name>`
 //!
 //! Script commands (`;` separated):
@@ -68,7 +68,8 @@ pub fn setup(cards: &[&str], board: &str) -> Game {
     let mut lives: Vec<(u8, i64)> = Vec::new();
     let mut libs: Option<(&str, usize)> = None;
     let mut placements: Vec<(u8, u8, Zone, bool, &str, usize)> = Vec::new();
-    let mut lib_seats = [false; 4];
+    let mut lib_seats = std::collections::BTreeSet::new();
+    let mut players = 4;
 
     for raw in parts(board) {
         if raw == "any" {
@@ -77,6 +78,8 @@ pub fn setup(cards: &[&str], board: &str) -> Game {
             unstarted = true;
         } else if raw == "empty" {
             empty = true;
+        } else if let Some(s) = raw.strip_prefix("players=") {
+            players = usize::from(parse_u8(s));
         } else if let Some(s) = raw.strip_prefix("step=") {
             step = parse_step(s);
         } else if let Some(s) = raw.strip_prefix("seed=") {
@@ -105,7 +108,7 @@ pub fn setup(cards: &[&str], board: &str) -> Game {
             let (owner, ctrl, zone, is_cmd) = parse_placement_head(head);
             let (name, count) = split_count(rest.trim());
             if matches!(zone, Zone::Library { .. }) {
-                lib_seats[usize::from(owner)] = true;
+                lib_seats.insert(owner);
             }
             placements.push((owner, ctrl, zone, is_cmd, name, count));
         }
@@ -116,6 +119,7 @@ pub fn setup(cards: &[&str], board: &str) -> Game {
     } else {
         Board::from_catalog(crate::prepared_catalog(cards, !any_tier), profile)
     }
+    .players(players)
     .step(step)
     .seed(seed);
     for (seat, amount) in lives {
@@ -135,12 +139,10 @@ pub fn setup(cards: &[&str], board: &str) -> Game {
         b = b.libraries(name, count);
     } else if empty {
         b = b.empty_libraries();
-    } else if lib_seats.iter().any(|&s| s) {
-        for (seat, &has) in lib_seats.iter().enumerate() {
-            if !has {
-                for _ in 0..4 {
-                    b = b.library_card("Island", seat as u8);
-                }
+    } else if !lib_seats.is_empty() {
+        for seat in (0..players as u8).filter(|seat| !lib_seats.contains(seat)) {
+            for _ in 0..4 {
+                b = b.library_card("Island", seat);
             }
         }
     } else if !has_libs {

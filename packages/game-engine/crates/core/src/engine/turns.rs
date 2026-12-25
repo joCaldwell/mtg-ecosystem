@@ -503,8 +503,7 @@ fn enter_turn_step(txn: &mut RulesTxn) -> Result<(), String> {
             }
         }
         TurnStep::DeclareBlockers => {
-            let remaining = (1..4)
-                .map(|n| PlayerId((txn.state.rules.turn_owner.0 + n) % 4))
+            let remaining = (txn.seating().after(txn.state.rules.turn_owner))
                 .filter(|p| {
                     txn.is_live(*p) && txn.state.rules.combat.iter().any(|a| a.defender == *p)
                 })

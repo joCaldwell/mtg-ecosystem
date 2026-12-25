@@ -53,23 +53,16 @@ impl ScenarioConfig {
                 }
             })
             .collect();
-        Self {
-            initial: ScenarioInitial {
+        Self::of(
+            Mode::Scenario,
+            "four-seat-effects-v1".into(),
+            ScenarioInitial {
                 turn_step: TurnStep::PrecombatMain,
-                libraries: ScenarioInitial::library_orders([
-                    &[14, 15],
-                    &[29, 30],
-                    &[40, 41],
-                    &[44, 45],
-                ]),
-                ..ScenarioInitial::default()
+                ..ScenarioInitial::dealt([&[14, 15], &[29, 30], &[40, 41], &[44, 45]])
             },
-            mode: Mode::Scenario,
-            players: 4,
-            profile: "four-seat-effects-v1".into(),
-            commanders: vec![CardId(0)],
+            vec![CardId(0)],
             cards,
-        }
+        )
     }
 
     pub fn triggers() -> Self {
@@ -115,23 +108,16 @@ impl ScenarioConfig {
                 }
             })
             .collect();
-        Self {
-            initial: ScenarioInitial {
+        Self::of(
+            Mode::Scenario,
+            "four-seat-triggers-v1".into(),
+            ScenarioInitial {
                 turn_step: TurnStep::PrecombatMain,
-                libraries: ScenarioInitial::library_orders([
-                    &[14, 15],
-                    &[26, 27],
-                    &[32, 33],
-                    &[36, 37],
-                ]),
-                ..ScenarioInitial::default()
+                ..ScenarioInitial::dealt([&[14, 15], &[26, 27], &[32, 33], &[36, 37]])
             },
-            mode: Mode::Scenario,
-            players: 4,
-            profile: "four-seat-triggers-v1".into(),
-            commanders: vec![CardId(0)],
+            vec![CardId(0)],
             cards,
-        }
+        )
     }
 
     pub fn damage_life() -> Self {
@@ -176,28 +162,21 @@ impl ScenarioConfig {
                 }
             })
             .collect();
-        Self {
-            initial: ScenarioInitial {
+        Self::of(
+            Mode::Scenario,
+            "four-seat-damage-life-v1".into(),
+            ScenarioInitial {
                 turn_step: TurnStep::PrecombatMain,
-                libraries: ScenarioInitial::library_orders([
-                    &[12, 13],
-                    &[24, 25],
-                    &[29, 30],
-                    &[32, 33],
-                ]),
-                ..ScenarioInitial::default()
+                ..ScenarioInitial::dealt([&[12, 13], &[24, 25], &[29, 30], &[32, 33]])
             },
-            mode: Mode::Scenario,
-            players: 4,
-            profile: "four-seat-damage-life-v1".into(),
-            commanders: vec![CardId(14)],
+            vec![CardId(14)],
             cards,
-        }
+        )
     }
 
     pub fn damage_life_low() -> Self {
         let mut c = Self::damage_life();
-        c.initial.life = std::array::from_fn(|_| Quantity::from(4));
+        c.initial.life = c.initial.life.map(|_| Quantity::from(4));
         c.profile = "four-seat-damage-life-low-v1".into();
         c
     }

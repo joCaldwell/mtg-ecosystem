@@ -28,7 +28,7 @@ testkit_fields! {
     pub struct MatchProfile {
         pub name: String,
         pub catalog_manifest: String,
-        pub decks: [Decklist; 4],
+        pub decks: mtg_view::Seats<Decklist>,
         pub commanders: Vec<String>,
         pub commander_policy: CommanderPolicy,
         pub hosted: bool,
@@ -53,7 +53,7 @@ pub struct DeckEntry {
     pub count: u32,
 }
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Decklist {
     /// CR 903.3, 702.124: one commander, or two joined by a partner ability.

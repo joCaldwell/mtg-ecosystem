@@ -122,7 +122,7 @@ export function createGameSupervisor(ctx: SupervisionContext) {
         status = await call(signal => native.status(structuredClone(record), signal), timeout, { game_id: record.id, stage: "status", phase: "operation" });
       }
       supervising = false; failures.delete(record.id);
-      const validStatus = statusValid(status, !!record.server, now);
+      const validStatus = statusValid(status, record, now);
       // The host's first report names the match's own catalog for good.
       if (validStatus && record.catalog_sha256 === undefined) {
         record.catalog_sha256 = status.catalog_sha256;

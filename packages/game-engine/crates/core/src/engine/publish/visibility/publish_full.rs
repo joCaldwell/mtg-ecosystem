@@ -368,7 +368,7 @@ fn publish_full(
         layer_epoch,
     );
     let cores = ObjectCores::new(cached);
-    let reuse_viewer: [bool; 4] = std::array::from_fn(|v| {
+    let reuse_viewer = _txn.seating().seats(|v| {
         previous
             .as_ref()
             .is_some_and(|old| old.same_viewer(v, &_txn.state))
@@ -407,8 +407,8 @@ fn publish_full(
         Zone::Library { .. } => false,
         _ => true,
     };
-    for v in 0..4 {
-        let viewer = PlayerId(v);
+    for viewer in _txn.seating().all() {
+        let v = viewer.0;
         let can_incremental_handles = fast_visibility_base
             && reuse_viewer[v as usize]
             && _txn.state.knowledge.visibility[v as usize]
@@ -558,7 +558,7 @@ fn publish_full(
                 player_clean: if reuse_viewer[v as usize] {
                     player_clean_global
                 } else {
-                    [false; 4]
+                    _txn.seating().seats(|_| false)
                 },
                 live_turn_order: &live_turn_order,
             },

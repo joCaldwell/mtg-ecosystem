@@ -136,7 +136,7 @@ impl TurnOrder {
         self.next_id.checked_sub(1).map(ExtraTurnId)
     }
     /// CR 614.10a: skips of the same thing add up.
-    pub(super) fn skip(
+    pub(in crate::engine) fn skip(
         &mut self,
         player: PlayerId,
         (what, times, during): NewSkip,
@@ -203,7 +203,7 @@ impl TurnOrder {
     /// included.
     fn take(&mut self, txn: &RulesTxn) -> Result<Taken, String> {
         let (player, extra) = if self.waiting.is_empty() {
-            self.pass_from = PlayerId((self.pass_from.0 + 1) % 4);
+            self.pass_from = txn.seating().next(self.pass_from);
             (self.pass_from, None)
         } else {
             let turn = self.waiting.remove(0);
@@ -246,13 +246,14 @@ impl TurnOrder {
     }
     pub(in crate::engine) fn validate(
         &self,
+        seating: Seating,
         turn: &TurnState,
         owner: PlayerId,
     ) -> Result<(), String> {
         let ids: BTreeSet<_> = self.waiting.iter().map(|turn| turn.id).collect();
-        if self.pass_from.0 >= 4
+        if !seating.has(self.pass_from)
             || turn.extra.is_none() && self.pass_from != owner
-            || self.waiting.iter().any(|turn| turn.player.0 >= 4)
+            || self.waiting.iter().any(|turn| !seating.has(turn.player))
             || ids.len() != self.waiting.len()
             || turn.extra.is_some_and(|id| ids.contains(&id))
             || ids.iter().chain(&turn.extra).any(|id| id.0 >= self.next_id)
@@ -264,7 +265,7 @@ impl TurnOrder {
             let same = |other: &Skip| {
                 (other.player, other.what, kind(other)) == (skip.player, skip.what, kind(skip))
             };
-            if skip.player.0 >= 4
+            if !seating.has(skip.player)
                 || !skip.what.skipped_by_effect(skip.times, skip.during)
                 || self.skips[..at].iter().any(same)
             {
@@ -512,7 +513,7 @@ pub(in crate::engine) fn visible_turn(txn: &RulesTxn) -> Result<VisibleTurn, Str
     let mut coming = vec![];
     if !order.is_plain(rules.turn_owner) {
         let mut seats = 0;
-        while seats < 4 {
+        while seats < txn.seating().len() {
             let turn = order.take(txn)?;
             seats += usize::from(turn.extra.is_none());
             if turn.skipped.is_none() && txn.is_live(turn.player) {
@@ -522,7 +523,7 @@ pub(in crate::engine) fn visible_turn(txn: &RulesTxn) -> Result<VisibleTurn, Str
                 });
             }
         }
-        let pass = (1..=4).map(|n| PlayerId((rules.turn_owner.0 + n) % 4));
+        let pass = (txn.seating().after(rules.turn_owner)).chain([rules.turn_owner]);
         let plain = pass.filter(|player| txn.is_live(*player));
         if coming.iter().all(|turn| !turn.extra) && plain.eq(coming.iter().map(|turn| turn.player))
         {

@@ -234,10 +234,10 @@ impl HistoryReplay {
 /// Computes each seat's domain-separated rolling SHA-256 view-history digest on
 /// demand by replaying from `Prepared` and `audit.journal`, verifying each
 /// seat's whole `Knowledge` at the current boundary.
-pub(in crate::engine) fn view_history_sha256(txn: &RulesTxn) -> Result<[String; 4], String> {
-    let mut digests: [String; 4] = Default::default();
-    for (seat, slot) in digests.iter_mut().enumerate() {
-        let viewer = PlayerId(seat as u8);
+pub(in crate::engine) fn view_history_sha256(txn: &RulesTxn) -> Result<Seats<String>, String> {
+    let mut digests = txn.seating().seats(|_| String::new());
+    for viewer in txn.seating().all() {
+        let seat = usize::from(viewer.0);
         let expected_len = txn.state.knowledge.visibility[seat].history_len;
         let mut replay = HistoryReplay::new(txn, viewer);
         let mut digest = String::new();
@@ -250,7 +250,7 @@ pub(in crate::engine) fn view_history_sha256(txn: &RulesTxn) -> Result<[String; 
         replay
             .finish_and_verify(txn)
             .map_err(|e| format!("view history verify failed for seat {seat}: {e:?}"))?;
-        *slot = digest;
+        digests[viewer] = digest;
     }
     Ok(digests)
 }
@@ -474,7 +474,7 @@ fn observe_for_policy<'c>(
     if txn.setup_automatic() {
         return Err(QueryRejection::UnavailableDuringSetup);
     }
-    if viewer.0 >= 4 {
+    if !txn.seating().has(viewer) {
         return Err(QueryRejection::InvalidViewer);
     }
     if !txn.state.rules.pending_concessions.is_empty() {
@@ -485,7 +485,8 @@ fn observe_for_policy<'c>(
             .last_view
             .as_ref()
         && budget.remaining
-            >= 5 + txn.state.rules.objects.len() as u64
+            >= 1 + txn.seating().len() as u64
+                + txn.state.rules.objects.len() as u64
                 + txn.state.rules.stack.len() as u64
                 + row.effects.len() as u64
         && let Ok(decision) = txn.viewer_decision_without_hints(viewer)
@@ -509,7 +510,7 @@ fn observe_committed_view(
     if txn.setup_automatic() {
         return Err(QueryRejection::UnavailableDuringSetup);
     }
-    if viewer.0 >= 4 {
+    if !txn.seating().has(viewer) {
         return Err(QueryRejection::InvalidViewer);
     }
     if !txn.state.rules.pending_concessions.is_empty() {
@@ -522,7 +523,8 @@ fn observe_committed_view(
             .last_view
             .as_ref()
         && budget.remaining
-            >= 5 + txn.state.rules.objects.len() as u64
+            >= 1 + txn.seating().len() as u64
+                + txn.state.rules.objects.len() as u64
                 + txn.state.rules.stack.len() as u64
                 + row.effects.len() as u64
         && let Ok(decision) = txn.viewer_decision(viewer)
@@ -647,7 +649,7 @@ fn start_work(txn: &RulesTxn, query: Query) -> Result<Work, QueryRejection> {
     if txn.setup_automatic() {
         return Err(QueryRejection::UnavailableDuringSetup);
     }
-    if viewer.0 >= 4 {
+    if !txn.seating().has(viewer) {
         return Err(QueryRejection::InvalidViewer);
     }
     if !txn.state.rules.pending_concessions.is_empty() {
@@ -740,12 +742,13 @@ fn observation_unit(
 ) -> Result<bool, QueryRejection> {
     let cursor = b.cursor as usize;
     let viewer = b.view.viewer;
-    if cursor < 4 {
+    let seats = txn.seating().len();
+    if cursor < seats {
         b.view.players.push(
             txn.visible_player_indexed(viewer, PlayerId(cursor as u8), cache.projection(txn))
                 .map_err(|_| QueryRejection::Invariant)?,
         );
-    } else if cursor < 4 + txn.state.rules.objects.len() {
+    } else if cursor < seats + txn.state.rules.objects.len() {
         if let Some(object) = cache.next_object(txn)
             && let Some(visible) = txn
                 .visible_object_indexed(viewer, object, cache.projection(txn))
@@ -758,13 +761,13 @@ fn observation_unit(
             }
             b.view.objects.push(visible);
         }
-    } else if cursor < 4 + txn.state.rules.objects.len() + txn.state.rules.stack.len() {
+    } else if cursor < seats + txn.state.rules.objects.len() + txn.state.rules.stack.len() {
         b.view.stack.push(
-            txn.visible_stack(viewer, cursor - 4 - txn.state.rules.objects.len())
+            txn.visible_stack(viewer, cursor - seats - txn.state.rules.objects.len())
                 .map_err(|_| QueryRejection::Invariant)?,
         );
     }
-    let base = 4 + txn.state.rules.objects.len() + txn.state.rules.stack.len();
+    let base = seats + txn.state.rules.objects.len() + txn.state.rules.stack.len();
     let live_effect_count = cache.effects(txn).len();
     let effect_count = live_effect_count;
     b.cursor = b.cursor.checked_add(1).ok_or(QueryRejection::Invariant)?;
@@ -776,8 +779,7 @@ fn observation_unit(
     }
 
     let extra = effect_count;
-    if b.cursor as usize >= 4 + txn.state.rules.objects.len() + txn.state.rules.stack.len() + extra
-    {
+    if b.cursor as usize >= base + extra {
         RulesTxn::order_view_objects(&mut b.view);
         return Ok(true);
     }
@@ -875,7 +877,7 @@ fn query_unit(
             if expected_len == 0 {
                 cache.history_replay(txn, *viewer).finish_and_verify(txn)?;
             }
-            if decks.len() < 4 {
+            if decks.len() < txn.seating().len() {
                 let player = PlayerId(decks.len() as u8);
                 let mut definitions = BTreeMap::new();
                 for card in txn
@@ -966,7 +968,8 @@ impl RulesTxn {
 }
 
 fn observation_work_units(txn: &RulesTxn, _viewer: PlayerId) -> Result<u64, String> {
-    4u64.checked_add(txn.state.rules.objects.len() as u64)
+    (txn.seating().len() as u64)
+        .checked_add(txn.state.rules.objects.len() as u64)
         .and_then(|n| n.checked_add(txn.state.rules.stack.len() as u64))
         .and_then(|n| n.checked_add(txn.published_effect_keys().len() as u64))
         .ok_or_else(|| "observation work resource limit".into())
@@ -985,7 +988,7 @@ fn query_work_units(txn: &RulesTxn, query: &Query) -> Result<u64, String> {
                     .ok_or("invalid context viewer")?
                     .history_len,
             )
-            .and_then(|n| n.checked_add(5))
+            .and_then(|n| n.checked_add(txn.seating().len() as u64 + 1))
             .ok_or_else(|| "context work resource limit".into()),
     };
     body_units?

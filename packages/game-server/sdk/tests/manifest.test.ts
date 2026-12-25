@@ -33,8 +33,8 @@ test('public manifest rejects hidden metadata, embedded catalogs and malformed d
   }
   const nestedDeck = fixture(); nestedDeck.decks[0].seed = [7];
   const unsafeCount = fixture(); unsafeCount.decks[0].cards[0].count = Number.MAX_SAFE_INTEGER + 1;
-  const shortDecks = fixture(); shortDecks.decks.pop();
-  const longDecks = fixture(); longDecks.decks.push(structuredClone(deck));
+  const shortDecks = fixture(); shortDecks.decks.length = 1;
+  const longDecks = fixture(); longDecks.decks = Array(7).fill(deck);
   for (const invalid of [nestedDeck, unsafeCount, shortDecks, longDecks]) {
     assert.throws(() => manifest(invalid), ProtocolError);
   }

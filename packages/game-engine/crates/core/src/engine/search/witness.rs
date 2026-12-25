@@ -9,7 +9,7 @@ pub struct SearchWorldWitness {
 impl SearchWorldWitness {
     pub fn new(board: &Game) -> Self {
         assert_eq!(board.prepared.config.mode, Mode::Scenario);
-        assert_eq!(board.prepared.config.players, 4);
+        assert_eq!(board.prepared.seating().len(), 4);
         assert_eq!(board.state.rules.turn.step, TurnStep::PrecombatMain);
         assert!(matches!(board.state.rules.frame, Frame::Priority));
         assert!(board.state.rules.stack.is_empty());
@@ -19,14 +19,14 @@ impl SearchWorldWitness {
         let mut root = board.fork();
         let config = MatchConfig {
             profile: "commander-foundations-v1".into(),
-            decks: std::array::from_fn(|i| {
+            decks: root.seating().seats(|seat| {
                 let mut cards = BTreeMap::<_, u32>::new();
                 for card in root
                     .prepared
                     .config
                     .cards
                     .iter()
-                    .filter(|c| c.owner.0 as usize == i)
+                    .filter(|c| c.owner == seat)
                 {
                     *cards.entry(card.oracle_id.clone()).or_default() += 1;
                 }

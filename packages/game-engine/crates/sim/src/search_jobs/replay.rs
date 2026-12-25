@@ -85,8 +85,10 @@ pub fn replay_report(
     {
         return Err("trial references absent world".into());
     }
-    let all = aggregates(&candidates.candidates, &report.trials);
+    let seating = capture.data().context.observation.view.seating();
+    let all = aggregates(seating, &candidates.candidates, &report.trials);
     let first = aggregates(
+        seating,
         &candidates.candidates,
         &report
             .trials
@@ -373,8 +375,10 @@ mod tests {
             })
             .collect();
         rep.requested_pairs = DESIRED_WORLDS * rep.candidate_policy.candidates.len();
-        rep.aggregates = aggregates(&rep.candidate_policy.candidates, &rep.trials);
-        rep.selection_aggregates = aggregates(&rep.candidate_policy.candidates, &rep.trials);
+        let seating = cap.data().context.observation.view.seating();
+        rep.aggregates = aggregates(seating, &rep.candidate_policy.candidates, &rep.trials);
+        rep.selection_aggregates =
+            aggregates(seating, &rep.candidate_policy.candidates, &rep.trials);
         let proof = replay_report(&cat, &cap, &rep).unwrap();
         assert!(
             proof["verified_trials"] == 0

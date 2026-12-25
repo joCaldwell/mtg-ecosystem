@@ -114,6 +114,20 @@ test("request retries and concurrent retries deduplicate; changed input conflict
   } finally { await f.coordinator.close(); f.db.close(); }
 });
 
+test("games of two and of six launch, and their status names exactly their seats", async () => {
+  for (const [players, winner] of [[2, 1], [6, 5], [2, 2]] as const) {
+    const f = fixture();
+    try {
+      const [seat] = f.seats(), bots = players - 1;
+      f.setStatus({ consumers: Array(bots).fill("running") });
+      const { id } = (await f.coordinator.launch(OWNER, Array(players).fill(seat), key)).game!;
+      assert.equal(f.ensured[0]!.bots!.length, bots);
+      f.setStatus({ outcome: { kind: "win", winner } }); await f.coordinator.tick();
+      assert.deepEqual((await f.coordinator.get(OWNER, id)).outcome, winner < players ? { kind: "win", winner } : null);
+    } finally { await f.coordinator.close(); f.db.close(); }
+  }
+});
+
 test("player and bot seats play filled precons, and a seat's unplayable cards come back named", async () => {
   const f = fixture();
   try {
@@ -137,11 +151,11 @@ test("a board starts a game once nothing in it is refused, and its host keeps it
   let successor: ReturnType<typeof createGameCoordinator> | undefined;
   try {
     const board = { seats: ["private-board"] } as unknown as BoardStart, sent: unknown[] = [];
-    const opponents: Opponents = ["bot", "passive", "bot"], played: unknown[] = [];
+    const opponents: Opponents = ["bot", "passive", "bot"], playtestSeats = [0, 1, 3, 4], played: unknown[] = [];
     const refusals = [{ at: { seat: 0 }, code: "status_not_allowed" }, { at: { card: "banner" }, code: { remembers_choice: { asks: [{ ask: "listed", answers: [{ chosen: "word", word: "Khans" }] }] } } }] as never;
     f.adapter.checkBoard = async () => ({ state: "checked", identity, refusals });
     f.adapter.ensure = async (game, _signal, given) => { sent.push(given); played.push(game.opponents); if (sent.length === 1) throw new Error("away"); };
-    const launch = () => f.coordinator.launchBoard(OWNER, board, opponents, f.id, key);
+    const launch = () => f.coordinator.launchBoard(OWNER, board, opponents, playtestSeats, f.id, key);
     await assert.rejects(f.coordinator.checkBoard(agent("owner-agent"), board), { status: 403 });
     assert.deepEqual(await f.coordinator.checkBoard(OWNER, board), { state: "refused", refusals });
     assert.deepEqual(await launch(), { admission: { state: "refused", refusals } });
@@ -149,7 +163,7 @@ test("a board starts a game once nothing in it is refused, and its host keeps it
     f.adapter.checkBoard = async () => ({ state: "checked", identity, refusals: [] });
     // A game that ends before its host reports leaves no board behind.
     sent.push(null); f.setStatus({ consumers: [] as never });
-    const stillborn = (await f.coordinator.launchBoard(OWNER, board, opponents, f.id, key + "_ended")).game!;
+    const stillborn = (await f.coordinator.launchBoard(OWNER, board, opponents, playtestSeats, f.id, key + "_ended")).game!;
     await f.coordinator.endGame(OWNER, stillborn.id);
     assert.equal(JSON.stringify(exportAccount(f.db, OWNER)).includes("private-board"), false);
     sent.length = 0; f.setStatus({ consumers: ["running", "running", "running"] });
@@ -157,12 +171,12 @@ test("a board starts a game once nothing in it is refused, and its host keeps it
     assert.deepEqual([game.state, game.bots, "deck_id" in game.deck && game.deck.deck_id], ["paused", null, f.id]);
     await assert.rejects(f.coordinator.board(agent("owner-agent"), game.id), { status: 403 });
     await assert.rejects(f.coordinator.board({ ...OWNER, user_id: 999 }, game.id), { status: 404 });
-    await assert.rejects(f.coordinator.launchBoard(OWNER, { ...board, turn: 2 } as BoardStart, opponents, f.id, key), { status: 409 });
-    await assert.rejects(f.coordinator.launchBoard(OWNER, board, ["bot", "bot", "bot"], f.id, key), { status: 409 });
+    await assert.rejects(f.coordinator.launchBoard(OWNER, { ...board, turn: 2 } as BoardStart, opponents, playtestSeats, f.id, key), { status: 409 });
+    await assert.rejects(f.coordinator.launchBoard(OWNER, board, ["bot", "bot", "bot"], playtestSeats, f.id, key), { status: 409 });
     // The host never answered, so a restarted site still has the board to send.
     await f.coordinator.close();
     successor = createGameCoordinator(applicationPorts(f.db), { native: f.adapter, browser_session_qualified: true, now: () => 500 });
-    assert.equal((await successor.launchBoard(OWNER, board, opponents, f.id, key)).game!.state, "active");
+    assert.equal((await successor.launchBoard(OWNER, board, opponents, playtestSeats, f.id, key)).game!.state, "active");
     assert.equal((await successor.resume(OWNER, game.id)).game!.id, game.id);
     assert.deepEqual(sent.slice(0, 2), [board, board]);
     assert.ok(sent.slice(2).every(given => given === undefined));
@@ -526,10 +540,10 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
       const base = `http://127.0.0.1:${addr.port}`;
       const printing = "01234567-89ab-cdef-0123-456789abcdef";
       f.db.prepare("UPDATE cards SET artist='Artist', image_art_crop=? WHERE oracle_id='id-atraxa'").run(`https://cards.scryfall.io/art_crop/front/0/1/${printing}.jpg?123`);
-      f.db.prepare("UPDATE game_launches SET record_json=json_set(record_json,'$.bots[0].deck_looks',json('{}'),'$.board_looks',json('{}')) WHERE id=?").run(id);
+      f.db.prepare("UPDATE game_launches SET record_json=json_set(record_json,'$.bots[0].deck_looks',json('{}'),'$.board_looks',json('{}'),'$.board_seats',json('[]')) WHERE id=?").run(id);
       const history = await (await fetch(`${base}/api/games/history`)).json() as { games: GameHistoryItem[] };
       const recap = await (await fetch(`${base}/api/games/${id}/recap`)).json() as GameRecap;
-      assert.ok(!("deck_looks" in recap.game.bots![0]) && !("board_looks" in recap.game));
+      assert.ok(!("deck_looks" in recap.game.bots![0]) && !("board_looks" in recap.game) && !("board_seats" in recap.game));
       for (const item of [history.games[0]!, recap.item])
         assert.equal(item.seats[1]!.art[0]?.image_art_crop, `/api/card-images/private/art/front/${printing}@123`);
       const got = await fetch(`${base}/api/games/${id}/replay`);

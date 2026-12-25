@@ -13,7 +13,7 @@ export function readRequestBody(req: IncomingMessage): Promise<Buffer> {
     const fail=(e:Error)=>{if(failed)return;failed=true;clearTimeout(timer);chunks.length=0;reject(e);};
     req.on("data",(chunk:Buffer)=>{
       if(failed)return;size+=chunk.length;
-      if(size>1024*1024)return fail(new AppError("Request body too large",413));
+      if(size>1536*1024)return fail(new AppError("Request body too large",413));
       chunks.push(chunk);
     });
     req.on("error",fail);req.on("aborted",()=>fail(new AppError("Request aborted",400)));

@@ -28,7 +28,7 @@ impl Game {
     }
     /// On-demand per-seat rolling SHA-256 chain over every distinct published
     /// permitted view, reconstructed via verified replay from boundary zero.
-    pub fn view_history_sha256(&self) -> Result<[String; 4], String> {
+    pub fn view_history_sha256(&self) -> Result<Seats<String>, String> {
         work::view_history_sha256(&self.committed)
     }
     pub fn config(&self) -> &ScenarioConfig {

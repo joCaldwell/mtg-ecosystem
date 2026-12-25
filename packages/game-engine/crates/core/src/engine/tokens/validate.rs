@@ -108,7 +108,7 @@ fn validate_prepare_copy(
             .rules
             .cards
             .get(&id)
-            .is_none_or(|c| c.owner.0 >= 4 || c.oracle_id != format!("token:{}", id.0))
+            .is_none_or(|c| !txn.seating().has(c.owner) || c.oracle_id != format!("token:{}", id.0))
         || txn.state.rules.objects.get(&id).is_some_and(|o| {
             // CR 704.3: a departed or phased-out source can still
             // have a pending cessation during resolution. A present
@@ -526,7 +526,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                 .rules
                 .cards
                 .get(id)
-                .is_none_or(|c| c.owner.0 >= 4 || c.oracle_id != expected.oracle_id)
+                .is_none_or(|c| !txn.seating().has(c.owner) || c.oracle_id != expected.oracle_id)
         {
             return Err("snapshot token characteristic identity invariant".into());
         }
@@ -535,8 +535,8 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
         validate_row_counters(txn, o)?;
         if txn.state.rules.tokens.contains_key(&id)
             && (o.id.card != id
-                || o.controller.0 >= 4
-                || o.default_controller.0 >= 4
+                || !txn.seating().has(o.controller)
+                || !txn.seating().has(o.default_controller)
                 || !txn.is_live(o.controller)
                 || !txn.is_live(txn.state.rules.cards[&id].owner)
                 || !txn.state.rules.tokens[&id].valid_incarnation(o)

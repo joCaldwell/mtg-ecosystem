@@ -27,7 +27,7 @@ const seats = process.argv.slice(2).map(file => {
   assert.equal(value.server_build_id, nativeInfo.server_build_id, 'Server build mismatch');
   return { file, viewer: value.viewer, match: value.match_id };
 });
-assert(seats.length > 0 && seats.length <= 4, 'Pass one to four single-seat file paths');
+assert(seats.length > 0 && seats.length <= 6, 'Pass one to six single-seat file paths');
 const buildBytes = fs.readFileSync(path.join(sdk, 'dist/build.json'));
 const build = JSON.parse(buildBytes);
 for (const file of build.files) assert.equal(sha(fs.readFileSync(path.join(sdk, 'dist', file.path))), file.sha256, 'Build artifact mismatch');

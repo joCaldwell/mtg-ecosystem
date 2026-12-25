@@ -153,13 +153,12 @@ fn queued_concessions_invalidate_queries_and_receipts_and_end_at_one_survivor() 
 fn commander_and_departure_metadata_cannot_be_forged_in_rehashed_snapshots() {
     let mut g = base_game(ScenarioConfig::commander_foundation());
     depart(&mut g, 0);
-    let muts: [fn(&mut Snapshot); 4] = [
+    let muts: [fn(&mut Snapshot); 3] = [
         |s| {
             let rec = s.state.rules.commanders.records.get_mut(&c(3)).unwrap();
             rec.command_casts.insert(p(0), q(1));
         },
         |s| s.state.rules.players[0].last_known.as_mut().unwrap().life = q(1),
-        |s| s.state.rules.original_seating.swap(1, 2),
         |s| s.state.rules.pending_concessions.push(p(0)),
     ];
     reject_forged_snaps(&g, &muts);

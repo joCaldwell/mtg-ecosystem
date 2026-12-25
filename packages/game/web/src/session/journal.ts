@@ -39,7 +39,7 @@ export function decodeRecord(value: unknown, codec: CommandCodec): JournalRecord
     const binding = value.binding as unknown as JournalBinding;
     const origin = new URL(binding.origin);
     if (!/^https?:\/\/[^/?#@]+$/.test(binding.origin) || origin.username !== '' || origin.password !== '' || !['http:', 'https:'].includes(origin.protocol)
-      || !/^[0-9a-f]{1,64}$/.test(binding.match) || !/^[0-3]$/.test(binding.seat)
+      || !/^[0-9a-f]{1,64}$/.test(binding.match) || !/^[0-5]$/.test(binding.seat)
       || ![binding.engineBuild, binding.serverBuild, binding.catalog, binding.protocol].every(item => /^[0-9a-f]{64}$/.test(item))) throw new Error();
     const prepared = codec.parse(value.exactBody);
     return immutable({ version: 1, binding: { ...binding }, ...prepared });

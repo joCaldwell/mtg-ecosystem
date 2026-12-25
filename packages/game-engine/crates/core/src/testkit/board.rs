@@ -47,7 +47,8 @@ pub fn oracle_id<'a>(catalog: &'a Catalog, name: &str) -> &'a str {
         .oracle_id
 }
 
-/// Fluent four-seat private scenario builder assigning sequential `CardId`s.
+/// Fluent private scenario builder assigning sequential `CardId`s. Four
+/// players unless [`Self::players`] says otherwise.
 pub struct Board {
     catalog: PreparedCatalog,
     /// Scenario configuration mutated before `prepare()`.
@@ -55,22 +56,21 @@ pub struct Board {
 }
 
 impl Board {
-    /// Start an empty four-seat board with `catalog` and `profile`.
+    /// Start an empty board with `catalog` and `profile`.
     pub fn new(catalog: impl Into<PreparedCatalog>, profile: &str) -> Self {
         Self {
             catalog: catalog.into(),
-            config: ScenarioConfig {
-                // No seat's library is stated yet; `prepare` requires all four.
-                initial: ScenarioInitial {
+            config: ScenarioConfig::of(
+                Mode::Scenario,
+                profile.into(),
+                ScenarioInitial {
+                    // No seat's library is stated yet; `prepare` requires each.
                     libraries: BTreeMap::new(),
-                    ..ScenarioInitial::default()
+                    ..ScenarioInitial::dealt([&[], &[], &[], &[]])
                 },
-                mode: Mode::Scenario,
-                players: 4,
-                profile: profile.into(),
-                cards: Vec::new(),
-                commanders: Vec::new(),
-            },
+                Vec::new(),
+                Vec::new(),
+            ),
         }
     }
 
@@ -86,6 +86,14 @@ impl Board {
             .get_or_init(|| PreparedCatalog::new(FixtureCatalog::Witness.get().clone()))
             .clone();
         Self::from_catalog(catalog, profile)
+    }
+
+    /// The number of players, named before any seat's life or library.
+    pub fn players(mut self, count: usize) -> Self {
+        let seating = Seating::of(count).unwrap();
+        self.config.players = seating.count();
+        self.config.initial.life = ScenarioInitial::new(seating).life;
+        self
     }
 
     /// Set the starting turn step.
@@ -140,9 +148,9 @@ impl Board {
         self
     }
 
-    /// Place `count` copies of `name` in each of the four seats' libraries.
+    /// Place `count` copies of `name` in every seat's library.
     pub fn libraries(mut self, name: &str, count: usize) -> Self {
-        for seat in 0..self.config.players {
+        for seat in self.config.seating().all().map(|seat| seat.0) {
             for _ in 0..count {
                 self = self.card(
                     name,
@@ -183,7 +191,7 @@ impl Board {
 
     /// Leave every seat without stated library cards with an empty library.
     pub fn empty_libraries(mut self) -> Self {
-        for seat in 0..self.config.players {
+        for seat in self.config.seating().all().map(|seat| seat.0) {
             self.config
                 .initial
                 .libraries
@@ -193,10 +201,10 @@ impl Board {
         self
     }
 
-    /// Validate all four libraries are stated and construct `Prepared`.
+    /// Validate every library is stated and construct `Prepared`.
     #[track_caller]
     pub fn prepare(self) -> Prepared {
-        for seat in 0..self.config.players {
+        for seat in self.config.seating().all().map(|seat| seat.0) {
             assert!(
                 self.config.initial.libraries.contains_key(&PlayerId(seat)),
                 "seat {seat}'s library is not stated; stock it or call empty_libraries()"

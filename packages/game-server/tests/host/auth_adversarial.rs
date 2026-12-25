@@ -10,7 +10,8 @@ fn restored(hashes: &CredentialHashes) -> CredentialHashes {
 
 #[test]
 fn persisted_role_hash_substitution_and_match_relabeling_cannot_promote_tokens() {
-    let (original, issued) = CredentialHashes::issue("a123").unwrap();
+    let (original, issued) =
+        CredentialHashes::issue("a123", mtg_core::Seating::of(4).unwrap()).unwrap();
     for seat in 0..4 {
         let mut forged = original.clone();
         forged.operator = original.seats[seat].unwrap();
@@ -32,7 +33,8 @@ fn persisted_role_hash_substitution_and_match_relabeling_cannot_promote_tokens()
 
 #[test]
 fn persisted_revocation_and_rotation_preserve_only_the_intended_authority() {
-    let (mut hashes, issued) = CredentialHashes::issue("abcdef").unwrap();
+    let (mut hashes, issued) =
+        CredentialHashes::issue("abcdef", mtg_core::Seating::of(4).unwrap()).unwrap();
     hashes.revoke(0).unwrap();
     hashes.revoke(3).unwrap();
     let (rotated, new_token) = restored(&hashes).rotate(0).unwrap();
@@ -56,7 +58,7 @@ fn persisted_revocation_and_rotation_preserve_only_the_intended_authority() {
 
 #[test]
 fn private_hash_record_shape_is_strict_and_persistence_has_no_plaintext() {
-    let (hashes, issued) = CredentialHashes::issue("a").unwrap();
+    let (hashes, issued) = CredentialHashes::issue("a", mtg_core::Seating::of(4).unwrap()).unwrap();
     let serialized = canonical(&hashes).unwrap();
     let value: Value = serde_json::from_str(&serialized).unwrap();
     assert_eq!(value.as_object().unwrap().len(), 3);
@@ -92,7 +94,7 @@ fn private_hash_record_shape_is_strict_and_persistence_has_no_plaintext() {
     invalid_byte["operator"][0] = json!(256);
     negatives.push(invalid_byte);
     let mut wrong_rows = value.clone();
-    wrong_rows["seats"].as_array_mut().unwrap().pop();
+    wrong_rows["seats"].as_array_mut().unwrap().truncate(1);
     negatives.push(wrong_rows);
     let mut raw_token = value;
     raw_token["seats"][0] = json!(issued.seats[0]);

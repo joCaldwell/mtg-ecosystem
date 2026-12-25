@@ -1,4 +1,4 @@
-//! Matched four-rotation blocks. A worker owns both arms of an entire block.
+//! Matched blocks of one rotation for each seat. A worker owns both arms of an entire block.
 use crate::pods::{Outcome, PodSource, paired_game};
 use mtg_core::{BuildIdentity, DynamicPodTemplate, PlayerId};
 use serde::Serialize;
@@ -40,9 +40,10 @@ fn play_block(
     focal: usize,
     decision_limit: usize,
 ) -> Result<(Block, Vec<Row>), String> {
-    let mut rows = Vec::with_capacity(8);
+    let rotations = sources[0].seating().len();
+    let mut rows = Vec::with_capacity(2 * rotations);
     let mut block = Block::default();
-    for rotation in 0..4 {
+    for rotation in 0..rotations {
         let [a, prime] = sources.map(|s| paired_game(s, b, rotation, focal, decision_limit));
         let (a, prime) = (a?, prime?);
         let first = a
@@ -112,7 +113,7 @@ pub fn run(
         .and_then(|n| seed_start.checked_add(n));
     if last.is_none()
         || !(1..=32).contains(&threads)
-        || focal >= 4
+        || focal >= base.seating().len()
         || !(1..=crate::play::DECISION_LIMIT).contains(&decision_limit)
     {
         return Err("invalid block range, thread count, focal slot or decision limit".into());
@@ -188,7 +189,7 @@ pub fn run(
     let seed = std::array::from_fn(|i| {
         u8::from_str_radix(&digest[i * 2..i * 2 + 2], 16).expect("SHA256 hex")
     });
-    let stats = statistics::report(&data, table, invalid, seed);
+    let stats = statistics::report(base.seating().len(), &data, table, invalid, seed);
     Ok(json!({"run":run,"run_sha256":digest,"workers":workers,"statistics":stats}))
 }
 
@@ -207,7 +208,7 @@ mod tests {
             assert_eq!(row.focal_opening_hand_matched, Some(true));
             assert!(row.outcome.terminal());
         }
-        let report = statistics::report(&[block], [[4, 0], [0, 0]], false, [0; 32]);
+        let report = statistics::report(4, &[block], [[4, 0], [0, 0]], false, [0; 32]);
         assert_eq!(report["estimate"], 0.);
         assert_eq!(report["ci95"], json!([0., 0.]));
     }

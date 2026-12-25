@@ -225,7 +225,7 @@ fn the_bot_targets_for_the_announced_program() {
     ] {
         let mut g = setup(&cards, board);
         let catalog = g.prepared.catalog.clone();
-        let mut bot = Strategy::new(&catalog, Policy::Develop, [0; 4]);
+        let mut bot = Strategy::new(&catalog, Policy::Develop);
         exec(&mut g, cast);
         while !matches!(g.req().reason, Reason::Mana { .. } | Reason::Priority) {
             let d = g.req();

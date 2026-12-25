@@ -277,10 +277,13 @@ fn validate_paid_object(
     }
     txn.validate_fact_identity(&paid.before)?;
     // CR 400.2: every seat knew a public object; a hand card only its lookers.
-    if !paid.hidden_origin() && paid.handles.iter().any(Option::is_none) {
+    let everyone = |handles: &mtg_view::Seats<_>| handles.iter().all(Option::is_some);
+    if !paid.hidden_origin() && !paid.handles.as_ref().is_some_and(everyone) {
         return Err("snapshot chosen-object payment handle invariant".into());
     }
-    txn.check_issued_object_handles(id, &paid.handles)?;
+    if let Some(handles) = &paid.handles {
+        txn.check_issued_object_handles(id, handles)?;
+    }
     let valid = match (&paid.outcome, action) {
         (CostOutcome::Tapped { later_untapped, .. }, Tap) => {
             paid.before.zone == Zone::Battlefield

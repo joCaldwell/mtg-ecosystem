@@ -183,8 +183,8 @@ pub fn choose(
             |n| {
                 let mut defenders = problem.rows[n].allowed.clone();
                 defenders.sort_by_key(|i| match d.candidates[*i as usize] {
-                    Candidate::Player { player } => (player.0 + 4 - view.viewer.0) % 4,
-                    _ => u8::MAX,
+                    Candidate::Player { player } => view.seating().distance(view.viewer, player),
+                    _ => usize::MAX,
                 });
                 defenders
             },

@@ -7,7 +7,7 @@
 use crate::protocol::{StreamEntry, StreamPage};
 use crate::start::CardLooks;
 use crate::views::{Encoded, LatestPayload, Staged, WirePayload};
-use mtg_core::CommittedObservation;
+use mtg_core::{CommittedObservation, Seating, Seats};
 use std::{collections::VecDeque, fmt::Write as _, sync::Arc};
 
 /// Entry bytes kept per seat. Bots keep playing once the human is out, and
@@ -53,34 +53,26 @@ type RingEntry = (u64, WirePayload, usize);
 
 #[doc(hidden)]
 pub struct Recent {
-    entries: [VecDeque<RingEntry>; 4],
-    bytes: [usize; 4],
+    entries: Seats<VecDeque<RingEntry>>,
+    bytes: Seats<usize>,
     /// `RING_BYTES`; a test shrinks it.
     #[doc(hidden)]
     pub budget: usize,
-    latest: [[Option<Stamped>; 3]; 4],
+    latest: Seats<[Option<Stamped>; 3]>,
     /// Each seat's latest view, the base its next changes are computed from.
-    views: [Option<CommittedObservation>; 4],
+    views: Seats<Option<CommittedObservation>>,
     /// What every one of those views puts on the cards it shows.
     looks: CardLooks,
 }
-impl Default for Recent {
-    fn default() -> Self {
-        Self {
-            entries: Default::default(),
-            bytes: [0; 4],
-            budget: RING_BYTES,
-            latest: Default::default(),
-            views: Default::default(),
-            looks: Default::default(),
-        }
-    }
-}
 impl Recent {
-    pub fn with_looks(looks: CardLooks) -> Self {
+    pub fn new(seating: Seating, looks: CardLooks) -> Self {
         Self {
+            entries: seating.seats(|_| VecDeque::new()),
+            bytes: seating.seats(|_| 0),
+            budget: RING_BYTES,
+            latest: seating.seats(|_| Default::default()),
+            views: seating.seats(|_| None),
             looks,
-            ..Self::default()
         }
     }
     pub(crate) fn looks(&self) -> &CardLooks {
@@ -99,7 +91,7 @@ impl Recent {
             .map(|(cursor, _)| *cursor)
     }
     /// Appends one committed transition after each seat's prior cursor.
-    pub(crate) fn apply(&mut self, cursors: &[u64; 4], staged: Staged) {
+    pub(crate) fn apply(&mut self, cursors: &Seats<u64>, staged: Staged) {
         for (seat, view) in staged.views.into_iter().enumerate() {
             for (offset, publication) in staged.rows[seat].iter().enumerate() {
                 self.push(seat, cursors[seat] + offset as u64 + 1, publication);
@@ -162,7 +154,7 @@ impl Recent {
             .collect()
     }
     pub(crate) fn page(&self, seat: u8, after: u64, head: u64, limit: u32) -> Result<Page, String> {
-        if seat >= 4 || !(1..=PAGE_ENTRIES).contains(&limit) {
+        if usize::from(seat) >= self.entries.len() || !(1..=PAGE_ENTRIES).contains(&limit) {
             return Err("invalid private page bound".into());
         }
         if after > head {

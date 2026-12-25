@@ -1,7 +1,7 @@
-import { playedCard, predict } from "@mtg-ecosystem/deck-builder/playtest";
+import { MAX_OPPONENTS, playedCard, predict } from "@mtg-ecosystem/deck-builder/playtest";
 import { MANA_NAMES } from "@multiverse/game-ui/badges";
 import type { BoardRefusal, PlaytestAction, PlaytestView, TableObject, Zone } from "../../api/client.ts";
-import { dealtCards, effectAsked, engineCounter, engineSeats, exiledBy, hasType, leftOut, liveSeats, looseEffect, permanentOf, pileCards, rememberedBy, saidNoEffect, seatMode, shownBy, type BoardChoices, type Chosen, type FaceDownKind, type Remembered } from "./boardStart.ts";
+import { dealtCards, effectAsked, engineCounter, exiledBy, hasType, leftOut, liveSeats, looseEffect, permanentOf, pileCards, rememberedBy, saidNoEffect, seatMode, shownBy, type BoardChoices, type Chosen, type FaceDownKind, type Remembered } from "./boardStart.ts";
 import { faceOf } from "../../domain/table.ts";
 import { resolvesInto } from "./playPicks.ts";
 import { commanderIn, counterLabel, playedName, playerState, publicNames, seatName } from "./playModel.ts";
@@ -347,7 +347,6 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
     return { reason: "Is it on an adventure?", ask: "Choose", fixes: [true, false].map((on) => ({
       label: on ? "On an adventure" : "Not on an adventure", choose: (c) => ({ ...c, adventure: { ...c.adventure, [s.id!]: on } }) })) };
   },
-  no_opponent: (s) => ({ reason: "At least one opponent must be in the game.", fixes: [{ label: "Add an opponent", act: { type: "opponents", count: s.view.session.frame.opponents.length + 1 } }] }),
   bad_reference: (s) => s.id ? remove(s, "It points at a player or card that isn't in the game.") : { reason: "Something here points at a player who isn't in the game.", fixes: [] },
   bad_value: (s) => ringTrouble(s) ?? (s.id ? remove(s, "It has a number the rules don't allow.") : lost(s, "Something here has a number the rules don't allow.", null)),
   would_die: (s, { reason }) => reason === "zero_toughness" ? whatCopied(s) ?? { reason: "Its toughness is 0, so it would die at once.", fixes: [bury(s)] }
@@ -380,7 +379,7 @@ export function fixRow(view: PlaytestView, choices: BoardChoices, { at, code }: 
   const named = typeof at === "object" && "card" in at ? at.card : null, top = named && permanentOf(f, named);
   // Cards that can't merge are the pile's trouble, whichever the engine names.
   const id = code === "cannot_merge" ? top : named;
-  const seat = typeof at === "object" && "player" in at ? engineSeats(f)[at.player] ?? null : null;
+  const seat = typeof at === "object" && "player" in at ? liveSeats(f)[at.player] ?? null : null;
   const obj = id ? f.objects[id] ?? null : null;
   const s: Subject = { view, choices, id, obj, seat };
   const [name, detail] = typeof code === "string" ? [code, null] : Object.entries(code)[0]!;
@@ -459,7 +458,7 @@ function planFixes(view: PlaytestView, rows: readonly FixRow[], each: boolean): 
   return { rows: settles, lines: [...lines.values()].sort((a, b) => Number(b.loses) - Number(a.loses)), act: edits.length ? { type: "batch", actions: edits } : null,
     choose: (choices) => chosen.reduce((c, fix) => fix.choose!(c), choices) };
 }
-/** What no board can say, settled before it is checked: more than four players, or
+/** What no board can say, settled before it is checked: nobody to play against, or
  * the turn, monarchy or initiative of one who left. */
 export function tableRow(view: PlaytestView): FixRow | null {
   const { active, opponents } = view.session.frame, live = liveSeats(view.session.frame), others = live.slice(1);
@@ -471,8 +470,8 @@ export function tableRow(view: PlaytestView): FixRow | null {
     if (left) return { key: name, title: seatName(view, left), reason, ask: name === "monarch" ? "Who is it now?" : "Who has it now?",
       fixes: live.map((seat) => ({ label: seat ? seatName(view, seat) : "You", act: { type: "designation", name, value: true, ...(seat ? { seat } : {}) } })) };
   }
-  return others.length <= 3 ? null : { key: "crowded", title: "This table", reason: "A game has at most three opponents.", ask: "Remove one",
-    fixes: others.map((seat) => ({ label: seatName(view, seat), act: { type: "out", seat } })) };
+  return others.length ? null : { key: "alone", title: "This table", reason: "At least one opponent must be in the game.",
+    fixes: opponents.length < MAX_OPPONENTS ? [{ label: "Add an opponent", act: { type: "opponents", count: opponents.length + 1 } }] : [] };
 }
 /** Each card that says how it was turned face down: `now` is its place in `fixes`. */
 export function faceDownSaid(view: PlaytestView, choices: BoardChoices): { id: string; name: string; from?: Owner; now: number; fixes: Fix[] }[] {

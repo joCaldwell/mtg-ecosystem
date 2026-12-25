@@ -123,6 +123,12 @@ pub struct PermittedView<O = ObjectHandle> {
     pub objects: Vec<VisibleObject>,
     pub stack: Vec<VisibleStackEntry>,
 }
+impl<O> PermittedView<O> {
+    /// The seats of the game, which has a row for each player, left or not.
+    pub fn seating(&self) -> Seating {
+        Seating::of(self.players.len()).expect("a view has a row for each player")
+    }
+}
 
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

@@ -84,7 +84,7 @@ test('host pauses and bounded resource stops never become Magic outcomes', async
 });
 test('private bootstrap is closed and validation errors never echo bearer material', () => {
   assert.deepEqual(parseBootstrap(bootstrap(3)), bootstrap(3));
-  for (const value of [{ ...bootstrap(0), seed: [1] }, { ...bootstrap(0), viewer: 4 }, { ...bootstrap(0), capability: 'secret\n' }, { ...bootstrap(0), matchId: bootstrap(0).capability }]) {
+  for (const value of [{ ...bootstrap(0), seed: [1] }, { ...bootstrap(0), viewer: 6 }, { ...bootstrap(0), capability: 'secret\n' }, { ...bootstrap(0), matchId: bootstrap(0).capability }]) {
     assert.throws(() => parseBootstrap(value), error => !String(error).includes(bootstrap(0).capability));
   }
 });

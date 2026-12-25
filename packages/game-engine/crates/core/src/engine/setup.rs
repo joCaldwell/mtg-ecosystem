@@ -2,15 +2,21 @@
 //! pinned20261106: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 //! Each shuffle or seat-local random effect consumes its own ChaCha20 stream.
 use super::*;
+use mtg_contracts::kir::{SkipDuring, SkipTimes, TurnPart};
 use rand_chacha::ChaCha20Rng;
 use rand_core::{Rng, SeedableRng};
 pub(super) const LIBRARY_SHUFFLE: u8 = 1;
 pub(super) const SEAT_RANDOM: u8 = 2;
 const TABLE: u8 = 3;
 const ORDINAL_LIMIT: u64 = 1 << 48;
-pub fn stream_id(domain: u8, seat: PlayerId, ordinal: u64) -> Result<u64, String> {
+pub fn stream_id(
+    seating: Seating,
+    domain: u8,
+    seat: PlayerId,
+    ordinal: u64,
+) -> Result<u64, String> {
     if ordinal >= ORDINAL_LIMIT
-        || seat.0 >= 4
+        || !seating.has(seat)
         || !matches!(
             (domain, seat.0),
             (LIBRARY_SHUFFLE | SEAT_RANDOM, _) | (TABLE, 0)
@@ -32,7 +38,7 @@ pub struct OpenStream {
 pub struct MatchRandom {
     pub version: u32,
     pub seed: [u8; 32],
-    pub seat_random: [u64; 4],
+    pub seat_random: Seats<u64>,
     pub table: u64,
     pub open: Option<OpenStream>,
 }
@@ -54,11 +60,11 @@ pub(super) fn sample_bounded_word(word: u32, upper: u32) -> Option<u32> {
     (u64::from(word) < limit).then_some(word % upper)
 }
 impl MatchRandom {
-    pub fn new(seed: [u8; 32]) -> Self {
+    pub fn new(seed: [u8; 32], seating: Seating) -> Self {
         Self {
             version: 2,
             seed,
-            seat_random: [0; 4],
+            seat_random: seating.seats(|_| 0),
             table: 0,
             open: None,
         }
@@ -67,6 +73,7 @@ impl MatchRandom {
     pub(crate) fn word(&mut self, stream: u64) -> Result<u32, String> {
         let ordinal = stream & (ORDINAL_LIMIT - 1);
         stream_id(
+            self.seat_random.seating(),
             (stream >> 56) as u8,
             PlayerId((stream >> 48) as u8),
             ordinal,
@@ -116,7 +123,7 @@ pub enum SetupPhase {
     },
     Finish,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OpeningPlayer {
     pub kept: bool,
@@ -126,28 +133,53 @@ pub struct OpeningPlayer {
 #[serde(deny_unknown_fields)]
 pub struct OpeningSetup {
     pub round: u8,
-    pub players: [OpeningPlayer; 4],
+    pub players: Seats<OpeningPlayer>,
     pub takers: Vec<PlayerId>,
     pub phase: SetupPhase,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(from = "SavedMatchState")]
 pub struct MatchState {
-    #[serde(default, skip_serializing_if = "no_library_shuffles")]
-    pub library_shuffles: [u64; 4],
+    #[serde(skip_serializing_if = "no_library_shuffles")]
+    pub library_shuffles: Seats<u64>,
     pub random: MatchRandom,
     pub setup: Option<OpeningSetup>,
 }
-pub(super) fn no_library_shuffles(counts: &[u64; 4]) -> bool {
+/// A save leaves the shuffles out while there are none.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedMatchState {
+    library_shuffles: Option<Seats<u64>>,
+    random: MatchRandom,
+    setup: Option<OpeningSetup>,
+}
+impl From<SavedMatchState> for MatchState {
+    fn from(saved: SavedMatchState) -> Self {
+        let none = || saved.random.seat_random.map_ref(|_| 0);
+        Self {
+            library_shuffles: saved.library_shuffles.unwrap_or_else(none),
+            random: saved.random,
+            setup: saved.setup,
+        }
+    }
+}
+pub(super) fn no_library_shuffles(counts: &Seats<u64>) -> bool {
     counts.iter().all(|n| *n == 0)
 }
-fn first_shuffle_index(sizes: &[u32; 4], players: &[PlayerId]) -> u32 {
+fn first_shuffle_index(sizes: &Seats<u32>, players: &[PlayerId]) -> u32 {
     // Retain the existing empty-queue sentinel until normalization
     // switches to the next phase. The queue selects the actual bound.
     players
         .first()
         .and_then(|p| sizes.get(p.0 as usize))
         .map_or(98, |size| size.saturating_sub(1))
+}
+/// CR 103.5: a player may mulligan until their hand would have no cards.
+const COUNTED_LIMIT: u8 = 7;
+/// CR 103.5c, 800.6: in a multiplayer game a player's first mulligan doesn't
+/// count toward the cards they put back or the mulligans they may take.
+fn counted(seating: Seating, taken: u8) -> u8 {
+    taken.saturating_sub(u8::from(seating.multiplayer()))
 }
 impl MatchState {
     fn valid_open_stream(&self, open: OpenStream) -> bool {
@@ -165,37 +197,36 @@ impl MatchState {
                 .and_then(|n| n.checked_sub(1)),
             _ => None,
         };
-        open.word > 0 && ordinal.and_then(|n| stream_id(domain, seat, n).ok()) == Some(open.stream)
+        open.word > 0
+            && ordinal
+                .and_then(|n| stream_id(self.random.seat_random.seating(), domain, seat, n).ok())
+                == Some(open.stream)
     }
 
     /// A private board's randomness for resolving effects, with no opening.
-    pub(super) fn scenario(seed: [u8; 32]) -> Self {
+    pub(super) fn scenario(seating: Seating, seed: [u8; 32]) -> Self {
         Self {
-            library_shuffles: [0; 4],
-            random: MatchRandom::new(seed),
+            library_shuffles: seating.seats(|_| 0),
+            random: MatchRandom::new(seed, seating),
             setup: None,
         }
     }
 
     pub(super) fn new(
+        seating: Seating,
         seed: [u8; 32],
         starting_player: PlayerId,
         initial_library_size: u32,
     ) -> Self {
         Self {
-            library_shuffles: [0; 4],
-            random: MatchRandom::new(seed),
+            library_shuffles: seating.seats(|_| 0),
+            random: MatchRandom::new(seed, seating),
             setup: Some(OpeningSetup {
                 round: 0,
-                players: std::array::from_fn(|_| OpeningPlayer {
-                    kept: false,
-                    mulligans_taken: 0,
-                }),
+                players: seating.seats(|_| OpeningPlayer::default()),
                 takers: vec![],
                 phase: SetupPhase::Shuffle {
-                    players: (0..4)
-                        .map(|i| PlayerId((starting_player.0 + i) % 4))
-                        .collect(),
+                    players: seating.from(starting_player).collect(),
                     index: initial_library_size.saturating_sub(1),
                     redraw: false,
                 },
@@ -417,7 +448,7 @@ fn setup_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             .find(|p| txn.is_live(*p) && !s.players[p.0 as usize].kept)
             .map(|player| {
                 let n = s.players[player.0 as usize].mulligans_taken;
-                let flags = if n < 8 {
+                let flags = if counted(txn.seating(), n) < COUNTED_LIMIT {
                     &[Flag::Keep, Flag::Mulligan][..]
                 } else {
                     &[Flag::Keep][..]
@@ -426,7 +457,7 @@ fn setup_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                     player,
                     Reason::OpeningHand {
                         mulligans_taken: n,
-                        bottom_if_mulligan: n,
+                        bottom_if_mulligan: counted(txn.seating(), n + 1),
                     },
                     flags,
                 )
@@ -437,11 +468,8 @@ fn setup_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                 .copied()
                 .find(|p| txn.is_live(*p))
                 .map(|player| {
-                    let count = u32::from(
-                        s.players[player.0 as usize]
-                            .mulligans_taken
-                            .saturating_sub(1),
-                    );
+                    let count =
+                        u32::from(counted(txn.seating(), s.players[player].mulligans_taken));
                     let cards = txn
                         .action_hand(player)
                         .into_iter()
@@ -466,8 +494,7 @@ fn setup_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
 }
 fn setup_order(txn: &RulesTxn) -> Vec<PlayerId> {
     let (_, anchor) = txn.prepared.match_start().expect("match start");
-    (0..4)
-        .map(|i| PlayerId((anchor.0 + i) % 4))
+    (txn.seating().from(anchor))
         .filter(|p| txn.is_live(*p))
         .collect()
 }
@@ -516,7 +543,8 @@ fn normalize_setup(txn: &mut RulesTxn) -> Result<(), String> {
                                 .iter()
                                 .copied()
                                 .filter(|p| {
-                                    live.contains(p) && s.players[p.0 as usize].mulligans_taken > 1
+                                    live.contains(p)
+                                        && counted(txn.seating(), s.players[*p].mulligans_taken) > 0
                                 })
                                 .collect(),
                         };
@@ -664,8 +692,9 @@ fn apply_setup_action(txn: &mut RulesTxn, action: &SetupAction) -> Result<SetupO
                 return Err("invalid shuffle range".into());
             }
             let state = cold.match_state.as_mut().ok_or("missing match random")?;
-            let ordinal = &mut state.library_shuffles[player.0 as usize];
-            let stream = stream_id(LIBRARY_SHUFFLE, *player, *ordinal)?;
+            let seating = state.library_shuffles.seating();
+            let ordinal = &mut state.library_shuffles[*player];
+            let stream = stream_id(seating, LIBRARY_SHUFFLE, *player, *ordinal)?;
             let word = state.random.word(stream)?;
             let position = OpenStream {
                 stream,
@@ -775,7 +804,8 @@ fn apply_setup_action(txn: &mut RulesTxn, action: &SetupAction) -> Result<SetupO
         {
             if !txn.is_live(*player)
                 || s.players[player.0 as usize].kept
-                || (*take && s.players[player.0 as usize].mulligans_taken >= 8)
+                || (*take
+                    && counted(txn.seating(), s.players[*player].mulligans_taken) >= COUNTED_LIMIT)
             {
                 return Err("invalid mulligan declaration".into());
             }
@@ -796,11 +826,7 @@ fn apply_setup_action(txn: &mut RulesTxn, action: &SetupAction) -> Result<SetupO
         (SetupAction::Bottom { player, objects }, SetupPhase::Bottom { players })
             if players.first() == Some(player) =>
         {
-            let count = usize::from(
-                s.players[player.0 as usize]
-                    .mulligans_taken
-                    .saturating_sub(1),
-            );
+            let count = usize::from(counted(txn.seating(), s.players[*player].mulligans_taken));
             if !txn.is_live(*player)
                 || count != objects.len()
                 || objects.iter().collect::<BTreeSet<_>>().len() != count
@@ -827,7 +853,7 @@ fn apply_setup_action(txn: &mut RulesTxn, action: &SetupAction) -> Result<SetupO
                 moves.push(movement);
             }
             players.remove(0);
-            if s.players[player.0 as usize].mulligans_taken == 8 {
+            if counted(txn.seating(), s.players[*player].mulligans_taken) == COUNTED_LIMIT {
                 s.players[player.0 as usize].kept = true;
             }
             SetupOutcome::Moved {
@@ -905,7 +931,13 @@ fn apply_setup_action(txn: &mut RulesTxn, action: &SetupAction) -> Result<SetupO
             }
             txn.rules_mut().active = Some(player);
             txn.rules_mut().turn_owner = player;
-            txn.rules_mut().turn_order = TurnOrder::from_seat(player);
+            let mut order = TurnOrder::from_seat(player);
+            // CR 103.8a, 103.8c: only the first of two players goes without.
+            if !txn.seating().multiplayer() {
+                let once = SkipTimes::Next { count: 1 };
+                order.skip(player, (TurnPart::Draw, once, SkipDuring::ThisTurn))?;
+            }
+            txn.rules_mut().turn_order = order;
             txn.rules_mut().priority = player;
             let (number, round) = (txn.state.rules.turn.number, 1);
             txn.rules_mut().turn = Shared::new(TurnState::new(number, round, TurnStep::Untap));
@@ -999,8 +1031,11 @@ fn validate_match_state(txn: &RulesTxn) -> Result<(), String> {
                 if !matches!(
                     txn.state.rules.frame,
                     Frame::Setup | Frame::Fault { .. } | Frame::Finished { .. }
-                ) || setup.round > 8
-                    || setup.players.iter().any(|p| p.mulligans_taken > 8)
+                ) || counted(txn.seating(), setup.round) > COUNTED_LIMIT
+                    || setup
+                        .players
+                        .iter()
+                        .any(|p| counted(txn.seating(), p.mulligans_taken) > COUNTED_LIMIT)
                 {
                     return Err("snapshot opening phase".into());
                 }
@@ -1031,8 +1066,7 @@ fn validate_match_state(txn: &RulesTxn) -> Result<(), String> {
                     .into_iter()
                     .chain(std::iter::once(setup.takers.as_slice()))
                 {
-                    if queue.len() > 4
-                        || queue.iter().any(|p| p.0 >= 4)
+                    if queue.iter().any(|p| !txn.seating().has(*p))
                         || queue.iter().collect::<BTreeSet<_>>().len() != queue.len()
                     {
                         return Err("snapshot opening seats".into());

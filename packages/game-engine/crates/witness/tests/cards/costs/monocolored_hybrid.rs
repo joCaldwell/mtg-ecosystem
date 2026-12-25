@@ -10,7 +10,7 @@ const MERROW_SKYSWIMMER: &str = record!("d709f396-021f-49eb-adb5-374aa790eaae");
 
 fn develop_hybrid(g: &mut Game) -> Vec<Candidate<Rules>> {
     let prepared = g.prepared.clone();
-    let mut strat = Strategy::new(&prepared.catalog, Policy::Develop, [0; 4]);
+    let mut strat = Strategy::new(&prepared.catalog, Policy::Develop);
     let mut out = vec![];
     for _ in 0..24 {
         let d = g.req();

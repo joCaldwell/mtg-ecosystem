@@ -81,7 +81,7 @@ pub(super) fn single_facts(
         Code::NotMainPhase,
     );
     out.unless(
-        (1..TURN_LIMIT).contains(&board.turn),
+        (1..TURN_LIMIT).contains(&board.turn) && (1..=board.turn).contains(&board.round),
         &At::Board,
         Code::OutOfTurnRange,
     );
@@ -90,7 +90,6 @@ pub(super) fn single_facts(
         &At::Board,
         Code::BadReference,
     );
-    out.unless(board.players().count() > 1, &At::Board, Code::NoOpponent);
     // CR 723.3c: a prepared permanent's copy takes a token's place too.
     let slots = board.battlefield.iter().map(|p| {
         let tokens = p.parts().filter(|part| part.kind.card().is_none());

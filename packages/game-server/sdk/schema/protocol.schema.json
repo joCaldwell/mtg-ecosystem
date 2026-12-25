@@ -1552,10 +1552,21 @@
             "$ref": "#/$defs/BoardDrop"
           },
           "type": "array"
+        },
+        "seats": {
+          "description": "The game's own seat of each player on the board: who isn't here has\nleft the game.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
         }
       },
       "required": [
         "board",
+        "seats",
         "dropped"
       ],
       "type": "object"
@@ -2520,11 +2531,6 @@
           "type": "string"
         },
         {
-          "const": "no_opponent",
-          "description": "CR 104.2a: fewer than two seats play.",
-          "type": "string"
-        },
-        {
           "const": "bad_reference",
           "description": "A seat or handle that names nothing on this board.",
           "type": "string"
@@ -2602,48 +2608,6 @@
         }
       ]
     },
-    "BoardSeat": {
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "properties": {
-            "playing": {
-              "$ref": "#/$defs/BoardPlayer"
-            }
-          },
-          "required": [
-            "playing"
-          ],
-          "type": "object"
-        },
-        {
-          "const": "unused",
-          "description": "Starts as a player who has left the game (CR 800.4a).",
-          "type": "string"
-        }
-      ]
-    },
-    "BoardSeatOutbound": {
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "properties": {
-            "playing": {
-              "$ref": "#/$defs/BoardPlayerOutbound"
-            }
-          },
-          "required": [
-            "playing"
-          ],
-          "type": "object"
-        },
-        {
-          "const": "unused",
-          "description": "Starts as a player who has left the game (CR 800.4a).",
-          "type": "string"
-        }
-      ]
-    },
     "BoardStart": {
       "additionalProperties": false,
       "properties": {
@@ -2686,12 +2650,17 @@
             "null"
           ]
         },
+        "round": {
+          "description": "The turns of the player who began this one, this turn included.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "seats": {
+          "description": "The players still in the game, and nobody else.",
           "items": {
-            "$ref": "#/$defs/BoardSeat"
+            "$ref": "#/$defs/BoardPlayer"
           },
-          "maxItems": 4,
-          "minItems": 4,
           "type": "array"
         },
         "step": {
@@ -2715,6 +2684,7 @@
         "seats",
         "active",
         "turn",
+        "round",
         "step",
         "lands_played",
         "battlefield",
@@ -2765,12 +2735,18 @@
             "null"
           ]
         },
+        "round": {
+          "description": "The turns of the player who began this one, this turn included.",
+          "format": "uint64",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
         "seats": {
+          "description": "The players still in the game, and nobody else.",
           "items": {
-            "$ref": "#/$defs/BoardSeatOutbound"
+            "$ref": "#/$defs/BoardPlayerOutbound"
           },
-          "maxItems": 4,
-          "minItems": 4,
           "type": "array"
         },
         "step": {
@@ -2795,6 +2771,7 @@
         "seats",
         "active",
         "turn",
+        "round",
         "step",
         "lands_played",
         "monarch",
@@ -10079,8 +10056,8 @@
           "items": {
             "$ref": "#/$defs/Decklist"
           },
-          "maxItems": 4,
-          "minItems": 4,
+          "maxItems": 6,
+          "minItems": 2,
           "type": "array"
         },
         "engine_build_id": {

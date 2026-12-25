@@ -239,7 +239,7 @@ fn validate_reflexive_did(
 
 pub(super) fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
     let rules = &txn.state.rules;
-    let seated = |player| rules.original_seating.contains(&player);
+    let seated = |player| txn.seating().has(player);
     let in_flight = txn.resolution_triggers_in_flight();
     let mut consumed_ids = BTreeSet::new();
     if rules

@@ -2,6 +2,8 @@
 //! CR 101.4, 105.4, 400.7, 607.2d, 608.2c-d, 614.12, 614.12c, 702.16, 702.155, 707.2, 800.4a, 800.4i.
 use mtg_witness::{record, run_cases};
 
+const LAST_ONE_STANDING: &str = record!("b01465ea-cab9-4a59-81a6-8db4648b89f4");
+const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
 const ADAPTIVE_AUTOMATON: &str = record!("53c730c6-2f8c-4af8-b400-b9d573a71e60");
 const MIRAGE_MIRROR: &str = record!("6a84eda1-7e72-4b5a-849f-b6e177565aeb");
 const CLONE: &str = record!("42226b87-0746-4ebf-9fd0-108d508462af");
@@ -182,6 +184,13 @@ fn a_chosen_thing_is_acted_on() {
             "any; 0B Brudiclad, Telchor Engineer; 0H Cackling Counterpart; 0B Island*3; libs Island*8",
             "cast 1; t 0; pay 2,3,4; pass 4; req; pick 0; settle; chk zone 0=G0; to_choice; pick 1; settle",
             "tok 0:Phyrexian Myr Token=2",
+        ),
+        (
+            "a copy nobody paid for chooses at random too",
+            &[LAST_ONE_STANDING, TWINCAST],
+            "any; 0H Last One Standing; 0H Twincast; 0B Swamp; 0B Mountain*2; 0B Island*2; 1B Grizzly Bears*3; libs Island*8",
+            "cast 0; pay 2,3,4; cast 1; t s0; pay 5,6; pass 4; settle",
+            "gy 1=2",
         ),
         (
             "a card chosen at random that isn't a creature goes to hand",

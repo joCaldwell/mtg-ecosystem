@@ -176,7 +176,7 @@ pub(crate) fn drive<C: Serialize + Clone>(
     mut sink: Option<&mut dyn EventSink>,
 ) -> Driven<C> {
     const QUANTUM: u64 = 1024;
-    let mut strategy = Strategy::new(catalog, Policy::Develop, [0; 4]);
+    let mut strategy = Strategy::new(catalog, Policy::Develop);
     let mut game = Game::with_trace(prepared, mode);
     let (mut advances, mut work, mut queries) = (0, 0, 0);
     let mut stream_losses = vec![];
@@ -224,7 +224,7 @@ pub(crate) fn drive<C: Serialize + Clone>(
     let evidence = Evidence {
         config,
         policy: Policy::Develop,
-        mulligans: [0; 4],
+        mulligans: [0; 4].into(),
         journal: game.replay_journal(),
         trace_mode: mode,
         losses: if mode == TraceMode::Stream {

@@ -312,7 +312,7 @@ fn validate_phasing_state(txn: &RulesTxn) -> Result<(), String> {
             PhaseReturn::Direct {
                 controller_at_phase_out,
                 ..
-            } if controller_at_phase_out.0 >= 4 => {
+            } if !txn.seating().has(controller_at_phase_out) => {
                 return Err("invalid phasing return seat".into());
             }
             // CR 702.26g: an indirect member's host is a phased-out

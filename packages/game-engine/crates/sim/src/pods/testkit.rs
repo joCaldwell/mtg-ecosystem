@@ -11,7 +11,7 @@ use mtg_core::RuleFault;
 pub struct Truncated {
     prepared: Prepared,
     game: Game,
-    facts: [analytics::SeatFacts; 4],
+    facts: Seats<analytics::SeatFacts>,
     row: ResultRow,
 }
 
@@ -21,7 +21,7 @@ pub struct Truncated {
 pub fn truncate(catalog: &Catalog, prepared: Prepared) -> Truncated {
     let mut game = Game::with_trace(prepared.clone(), TraceMode::Stream);
     let mut sink = analytics::AnalyticsSink::new(catalog, game.config(), game.turn().number);
-    let mut strategy = Strategy::new(catalog, Policy::Develop, [0; 4]);
+    let mut strategy = Strategy::new(catalog, Policy::Develop);
     let (mut work, mut queries) = (0, 0);
     let detail = loop {
         let next = game.advance(Budget::new(QUANTUM));
@@ -39,13 +39,13 @@ pub fn truncate(catalog: &Catalog, prepared: Prepared) -> Truncated {
         sink.decision(&observation, &answer).unwrap();
     };
     let row = ResultRow {
-        case: Options::parse(&[]).unwrap().case(0),
+        case: Options::parse(&[]).unwrap().case(game.seating(), 0),
         starting_seat: 0,
         admission_sha256: None,
         outcome: Outcome::ResourceTruncation,
         detail: Some(detail),
         winner: None,
-        placements: [None; 4],
+        placements: game.seating().seats(|_| None),
         turns: game.turn().number,
         decisions: game.journal().len(),
         rule_steps: game.rule_boundary(),

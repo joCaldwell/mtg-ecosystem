@@ -6,6 +6,7 @@ use crate::{
 use mtg_contracts::{canonical, strict_read};
 use mtg_core::{
     BuildIdentity, DynamicAdmissionIdentity, DynamicMatchConfig, DynamicPodTemplate, PlayerId,
+    Seating, Seats,
 };
 use serde::{Deserialize, Serialize};
 use std::{fs::File, io::BufReader, path::Path, time::Instant};
@@ -96,6 +97,11 @@ impl PodMatchConfig {
     }
 }
 
+/// How many hands each seat of recorded game `index` throws back: none to two.
+pub(crate) fn planned_mulligans(seating: Seating, index: u32) -> Seats<u8> {
+    seating.seats(|seat| ((index as usize + usize::from(seat.0)) % 3) as u8)
+}
+
 pub fn match_command(build: BuildIdentity, args: &[String]) -> Result<(), String> {
     if args == ["--help"] {
         println!("{MATCH_USAGE}");
@@ -117,7 +123,8 @@ pub fn match_command(build: BuildIdentity, args: &[String]) -> Result<(), String
             if mode == "game" && journal_flag == "--journal-dir" =>
         {
             let index: u32 = index.parse().map_err(|_| "expected a u32 seed index")?;
-            let starting_player = PlayerId((index % 4) as u8);
+            let seating = template.seating();
+            let starting_player = seating.nth(index as usize);
             let pod = template
                 .prepare(starting_player, play::seed_for(domain, index), 0)
                 .map_err(|e| e.to_string())?;
@@ -134,7 +141,7 @@ pub fn match_command(build: BuildIdentity, args: &[String]) -> Result<(), String
                     starting_player,
                     index == 0,
                     Policy::Develop,
-                    std::array::from_fn(|p| ((index as usize + p) % 3) as u8),
+                    planned_mulligans(seating, index),
                     1024,
                     None,
                     record,

@@ -35,8 +35,8 @@ pub struct HostedMatch {
     pub broker: Broker,
     /// Per-seat long-poll owner: a new poll takes the seat and the held one
     /// returns 429, so a dropped browser poll never locks the seat out.
-    polls: [watch::Sender<u64>; 4],
-    resumes: [Arc<Semaphore>; 4],
+    polls: Vec<watch::Sender<u64>>,
+    resumes: Vec<Arc<Semaphore>>,
 }
 impl HostedMatch {
     pub fn new(
@@ -48,13 +48,14 @@ impl HostedMatch {
         if credentials.match_id != manifest.match_id || !valid_match_id(&manifest.match_id) {
             return Err("match identity mismatch".into());
         }
+        let seating = manifest.decks.seating();
         Ok(Self {
             credentials,
             manifest,
             catalog,
             broker,
-            polls: std::array::from_fn(|_| watch::Sender::new(0)),
-            resumes: std::array::from_fn(|_| Arc::new(Semaphore::new(1))),
+            polls: seating.all().map(|_| watch::Sender::new(0)).collect(),
+            resumes: seating.all().map(|_| Arc::new(Semaphore::new(1))).collect(),
         })
     }
 }
