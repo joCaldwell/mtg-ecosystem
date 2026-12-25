@@ -66,6 +66,7 @@ test("object/player references, filters, branches, negated predicates, stat and 
     ["Whenever you attack, if you control eight or more artifacts with the same name as one another, draw a card.", a => assert.match(JSON.stringify(a), /"groupConstraints":\[{"compared":"shares","characteristic":"name","with":{"operand":"each-other"}}\]/), "Enchantment"],
     ["If you put fewer than two lands onto the battlefield this way, draw a card.", a => assert.match(JSON.stringify(a), /"of":{"act":"put-into-zone","who":{"player":"you"},"what":{"match":"filter","filter":{"types":\["land"\]}},"comparison":{"op":"lt",[^|]*"scope":"this-way"}/), "Sorcery"],
     ["Put the exiled card into your hand if it wasn't cast this way.", a => assert.match(JSON.stringify(a), /"condition":"not","of":{"condition":"happened","of":{"act":"cast","what":{"match":"object","what":{"ref":"it"}},"scope":"this-way"}}/), "Sorcery"],
+    ["You and another target player each draw a card.", a => assert.match(JSON.stringify(a), /"player":"group","members":\[{"player":"you"},{"player":"filtered","base":{"player":"target-player"[^}]*},"filter":{"other":true}}\]/), "Sorcery"],
     ["Destroy target nonland permanent if another permanent with the same name is on the battlefield.", a => assert.match(JSON.stringify(a), /"compared":\[{"compared":"shares","characteristic":"name","with":{"operand":"unstated"}}\]/), "Instant"],
     ["Destroy target Elf or Goblin creature.", a => assert.match(JSON.stringify(a), /"anyOf":\[{"subtypes":\["Elf"\]},{"subtypes":\["Goblin"\]}\]}\],"types":\["creature"\]/)],
   ]);
@@ -75,6 +76,7 @@ test("object/player references, filters, branches, negated predicates, stat and 
     ["Whenever a creature you control enters, if it has greater power than another creature you control, draw a card.", "Enchantment"],
     ["Destroy target creature with greater power and toughness.", "Instant"],
     ["If you put fewer than two lands onto the battlefield, draw a card.", "Sorcery"],
+    ["You and another player each draw a card.", "Sorcery"],
     ["Attacking Ninjas and Rogues you control get +1/+1.", "Enchantment"],
     ["White creatures and nonbasic lands your opponents control enter tapped.", "Enchantment"],
     ["Destroy all white creatures and black creatures you control."],

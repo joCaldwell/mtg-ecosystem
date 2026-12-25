@@ -1,12 +1,10 @@
 // Player references, qualifiers, possessives, and chosen players.
 
-import { parseLabeledPlayers } from "./friend-or-foe.ts";
-import type { Comparison, PlayerFilter, PlayerRef } from "../ast.ts";
+import type { Comparison, ObjectRef, PlayerFilter, PlayerRef } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseHappenedPlayerQualifier } from "./happened.ts";
 import { parseComparativePlayerQualifier } from "./comparatives.ts";
-import { parseDefiniteMostPlayer, parseMostPlayerQualifier } from "./player-most.ts";
-import { parseEachOtherPlayer, parseOrThatObjectsController, parseOrThatPlayer, parseRelationalPlayer } from "./player-refs.ts";
+import { parseSuperlative } from "./player-most.ts";
 import { parsePrecedingActionQualifier } from "./player-actors.ts";
 import { parseEventResultPlayerQualifier } from "./event-outcomes.ts";
 import { parseVotedForQualifier } from "./votes.ts";
@@ -67,19 +65,19 @@ export function parseControlledByChoosers(c: Cursor): PlayerFilter | null {
  * of an event outcome ("who didn't discard a card this way"). */
 function parsePlayerQualifier(c: Cursor, base?: PlayerRef): PlayerFilter | null {
   return c.attempt(c => {
-    const most = parseMostPlayerQualifier(c, { parseFilter }, base);
+    const most = parseSuperlative(c, { parseFilter }, base);
     if (most) return most;
     // "Opponents being attacked", "opponents you're attacking": right now.
     if (c.words("being", "attacked")) return { beingAttacked: {} };
     if (c.words("you're", "attacking")) return { beingAttacked: { by: c.mark({ player: "you" }, c.pos - 2, c.pos - 1) } };
     if (c.words("other", "than")) {
-      const otherThan = parsePlayerBase(c);
+      const otherThan = readPlayer(c);
       if (c.isWord("with", "who")) return null;
       return otherThan && { otherThan };
     }
     // "Each opponent attacking that player" (CR 506.2, 508.1b).
     if (c.word("attacking") !== null) {
-      const attackingPlayer = parsePlayerBase(c);
+      const attackingPlayer = readPlayer(c);
       return attackingPlayer && ["you", "that-player", "enchanted-player"].includes(attackingPlayer.player) ? { attackingPlayer } : null;
     }
     const comparative = parseComparativePlayerQualifier(c, { parseAmount, parseCount, parseFilter, parsePlayerRef });
@@ -156,158 +154,152 @@ export function parsePlayerQualifiers(c: Cursor, base?: PlayerRef): PlayerFilter
   return Object.keys(filter).length ? filter : null;
 }
 
+/** A player and everything said of them: "each other player who lost life". */
 export function parsePlayerRef(c: Cursor): PlayerRef | null {
   return c.attempt(c => {
-    const labeled = parseLabeledPlayers(c);
-    if (labeled) return labeled;
-    const other = parseEachOtherPlayer(c);
-    const base = other?.base ?? parsePlayerBase(c);
-    if (!base) return null;
+    const player = readPlayer(c);
+    if (!player) return null;
+    const base = player.player === "filtered" ? player.base : player;
     const filter = parsePlayerQualifiers(c, base);
-    if (other) return { player: "filtered", base, filter: { ...other.filter, ...filter } };
-    return filter ? { player: "filtered", base, filter } : base;
+    if (!filter) return player;
+    return { player: "filtered", base, filter: player.player === "filtered" ? { ...player.filter, ...filter } : filter };
   });
 }
 
-/** "target opponent chosen at random": the game picks the target (CR 601.2c). */
-function randomTarget(c: Cursor): { random?: true } {
-  return c.words("chosen", "at", "random") ? { random: true } : {};
+/** "Your", "that player's", "its controller's": the same phrase as an owner. */
+export function parsePossessivePlayer(c: Cursor): PlayerRef | null {
+  return readPlayer(c, true);
 }
 
-function parsePlayerBase(c: Cursor): PlayerRef | null {
+/** Determiner, noun, player. Monarch: CR 726.1; attacking player: 506.2;
+ * "that opponent" is that player, whose antecedent was introduced as an
+ * opponent (102.2-3); an enchanted player is not the Aura's controller
+ * (303.4b, e), and "enchant opponent" already restricts who that can be. */
+const PLAYERS = {
+  a: { player: "a-player" }, an: { opponent: "an-opponent" }, each: { player: "each-player", opponent: "each-opponent" },
+  that: { player: "that-player", opponent: "that-player" }, those: { players: "those-players" },
+  the: { monarch: "the-monarch", player: "the-player" }, your: { team: "your-team" },
+  defending: { player: "defending-player" }, enchanted: { player: "enchanted-player", opponent: "enchanted-player" },
+  attacking: { player: "attacking-player" }, "the attacking": { player: "attacking-player" }, "that attacking": { player: "attacking-player" },
+  "the active": { player: "active-player" },
+} as const;
+
+/** Determiner and noun, or pronoun; `possessive` reads the phrase as an owner. */
+function readPlayer(c: Cursor, possessive = false): PlayerRef | null {
+  const noun = <N extends string>(c: Cursor, ...nouns: N[]): N | null => (possessive ? c.possessive(...nouns) : c.word(...nouns)) as N | null;
+  return c.attempt((c): PlayerRef | null => readTargetPlayer(c, noun, possessive) ?? readEachPlayer(c, noun) ?? readThePlayer(c, noun, possessive)
+    ?? c.attempt((c): PlayerRef | null => {
+      for (const [lead, nouns] of Object.entries(PLAYERS)) {
+        const named = c.attempt(c => c.words(...lead.split(" ")) ? noun(c, ...Object.keys(nouns)) : null);
+        if (!named) continue;
+        // "The player with the most life" must keep its qualifier.
+        if (named === "player" && lead === "the" && !possessive && c.isWord("who", "whose", "with", "to")) return null;
+        const player = { player: (nouns as Record<string, string>)[named] } as PlayerRef;
+        // CR 608.2d: "an opponent" is already the controller's choice.
+        if (lead === "an" && !possessive) c.words("of", "your", "choice");
+        return lead === "that" && named === "player" && !possessive ? readEither(c, player) : player;
+      }
+      return null;
+    })
+    ?? (c.word(possessive ? "your" : "you") !== null ? c.mark({ player: "you" }, c.pos - 1) : null)
+    ?? (c.word(possessive ? "their" : "they") !== null ? { player: "they" } : null)
+    ?? c.attempt((c): PlayerRef | null => {
+      const of = parsePossessiveObject(c);
+      const relation = of && noun(c, "controller", "owner");
+      return !relation ? null : possessive ? { player: relation, of } : readEither(c, { player: relation, of });
+    })
+    ?? c.fail("player"));
+}
+
+type Nouns = <N extends string>(c: Cursor, ...nouns: N[]) => N | null;
+
+/** "Target player", "another target opponent": one more target word whose
+ * player differs from a contrasted one (an earlier target, the trigger's
+ * player); the contrast stays unresolved, as PlayerFilter.other. "Chosen at
+ * random": the game picks the target (CR 601.2c). */
+function readTargetPlayer(c: Cursor, noun: Nouns, possessive: boolean): PlayerRef | null {
   return c.attempt((c): PlayerRef | null => {
+    const another = c.word("another") !== null;
     const target = c.peek();
-    const chosen = parseChosenPlayer(c);
-    if (chosen) return chosen;
-    // CR 101.4: "the next player in the chosen direction", "the nearest
-    // opponent in the last chosen direction".
-    const inDirection = c.attempt((c): PlayerRef | null => {
+    const named = c.word("target") !== null ? noun(c, "player", "opponent") : null;
+    if (!named) return null;
+    const random = !possessive && !another && c.words("chosen", "at", "random");
+    const base: PlayerRef = { player: `target-${named}`, ...(random ? { random } : {}), ...targetSelectionProvenance(target) };
+    return another ? { player: "filtered", base, filter: { other: true } } : base;
+  });
+}
+
+/** "Each other player", "each friend", "each of its controller's opponents",
+ * "one of your opponents" (the same players as "an opponent", CR 102.2-3). */
+function readEachPlayer(c: Cursor, noun: Nouns): PlayerRef | null {
+  return c.attempt((c): PlayerRef | null => {
+    const one = c.word("one") !== null;
+    if (!one && c.word("each") === null) return null;
+    if (c.word("of") !== null) {
+      const of = readPlayer(c, true);
+      if (!of || noun(c, "opponents") === null) return null;
+      return of.player === "you" ? { player: one ? "an-opponent" : "each-opponent" }
+        : !one && (of.player === "controller" || of.player === "that-player") ? { player: "each-opponent-of", of } : null;
+    }
+    if (one) return null;
+    const other = c.word("other") !== null;
+    const named = other ? noun(c, "player", "opponent") : noun(c, "friend", "foe");
+    return named && { player: "filtered", base: { player: named === "opponent" ? "each-opponent" : "each-player" },
+      filter: named === "friend" || named === "foe" ? { friendOrFoe: named } : { other: true } };
+  });
+}
+
+/** One player the words single out. */
+function readThePlayer(c: Cursor, noun: Nouns, possessive: boolean): PlayerRef | null {
+  return c.attempt((c): PlayerRef | null => {
+    // CR 607.1c, 607.2d: a self-linked or separately printed choice. Its kind
+    // and recency are kept; neither supplies its origin link.
+    const chosen = c.attempt((c): PlayerRef | null => {
       if (c.word("the") === null) return null;
-      const seat = c.words("next", "player") ? "next-player" : c.words("nearest", "opponent") ? "nearest-opponent" : null;
-      if (!seat || !c.words("in", "the")) return null;
+      const which = c.word("last") !== null ? "last-chosen" : "chosen";
+      return c.word("chosen") !== null && noun(c, "player") !== null ? { player: "chosen-player", choice: { choice: "chosen-value", category: "player", which } } : null;
+    });
+    if (chosen || possessive || c.word("the") === null) return chosen;
+    // CR 101.4: "the nearest opponent in the last chosen direction".
+    const seat = c.words("next", "player") ? "next-player" : c.words("nearest", "opponent") ? "nearest-opponent" : null;
+    if (seat) {
+      if (!c.words("in", "the")) return null;
       const direction = c.word("last") !== null ? "last-chosen" : "chosen";
       return c.words("chosen", "direction") ? { player: "in-direction", seat, direction } : null;
-    });
-    if (inDirection) return inDirection;
-    if (c.words("a", "player")) return { player: "a-player" };
-    if (c.words("your", "team")) return { player: "your-team" };
-    if (c.words("each", "player")) return { player: "each-player" };
-    if (c.words("each", "opponent")) return { player: "each-opponent" };
-    // "each of your opponents" / "one of your opponents": the same players as
-    // "each opponent" / "an opponent" (CR 102.2-3).
-    if (c.words("each", "of", "your", "opponents")) return { player: "each-opponent" };
-    if (c.attempt(c => c.words("each", "of", "that") && c.possessive("player") !== null
-      && c.word("opponents") !== null ? true : null))
-      return { player: "each-opponent-of", of: { player: "that-player" } };
-    // "each of its controller's opponents" (Bounty Board).
-    const opponentsOf = c.attempt((c): PlayerRef | null => {
-      if (!c.words("each", "of")) return null;
-      const of = parsePossessivePlayer(c);
-      return of && of.player === "controller" && c.word("opponents") !== null ? { player: "each-opponent-of", of } : null;
-    });
-    if (opponentsOf) return opponentsOf;
-    if (c.words("one", "of", "your", "opponents")) return { player: "an-opponent" };
-    if (c.words("target", "player")) return { player: "target-player", ...randomTarget(c), ...targetSelectionProvenance(target) };
-    if (c.words("target", "opponent")) return { player: "target-opponent", ...randomTarget(c), ...targetSelectionProvenance(target) };
-    // "another target player": one more target word whose player differs from
-    // a contrasted one (an earlier target, the trigger's player). The contrast
-    // stays unresolved, exactly as PlayerFilter.other. A bare "another player"
-    // keeps the readings of its own contexts (see parseTriggerPlayer).
-    if (c.isWord("another") && c.peek(1)?.kind === "word" && (c.peek(1) as { value: string }).value === "target") {
-      c.pos++;
-      const targetWord = c.peek();
-      c.pos++;
-      const noun = c.word("player", "opponent");
-      if (!noun) return null;
-      return { player: "filtered", base: { player: noun === "player" ? "target-player" : "target-opponent", ...targetSelectionProvenance(targetWord) }, filter: { other: true } };
     }
-    if (c.words("an", "opponent")) return { player: "an-opponent" };
-    if (c.words("that", "player")) return parseOrThatObjectsController(c, parsePossessiveObject) ?? { player: "that-player" };
-    // "that opponent" is the same contextual reference as "that player"; its
-    // antecedent was introduced as an opponent (CR 102.2–3), nothing more.
-    if (c.words("that", "opponent")) return { player: "that-player" };
-    const definite = parseDefiniteMostPlayer(c, { parseFilter });
-    if (definite) return definite;
-    if (c.words("those", "players")) return { player: "those-players" };
-    if (c.words("the", "player", "who", "has", "the", "initiative"))
-      return { player: "the-initiative-holder" };
-    if (c.words("the", "player")) {
-      // Definite descriptions such as "the player with the most life" are
-      // not this bare contextual reference and must retain their qualifier.
-      if (c.isWord("who", "whose", "with", "to")) return null;
-      return { player: "the-player" };
+    // "The owner of target creature" (CR 108.3-4) names one player only if one
+    // object is meant: "the owner of each card" would name several.
+    const relation = c.word("owner", "controller") as "owner" | "controller" | null;
+    if (relation) {
+      const of = c.word("of") !== null ? parseObjectRef(c) : null;
+      return of && singleObject(of) ? { player: relation, of } : null;
     }
-    // CR 726.1: the player who is the monarch.
-    if (c.words("the", "monarch")) return { player: "the-monarch" };
-    if (c.word("they") !== null) return { player: "they" };
-    if (c.words("defending", "player")) return { player: "defending-player" };
-    // CR 506.2: the active player during the combat phase.
-    if (c.words("the", "attacking", "player") || c.words("that", "attacking", "player") || c.words("attacking", "player"))
-      return { player: "attacking-player" };
-    // CR 303.4b,e: an enchanted player is not this Aura's controller.
-    // "Enchant opponent" (a separate line) already restricts what the Aura can
-    // enchant, so "enchanted opponent" is the same player as "enchanted player".
-    if (c.words("enchanted", "player") || c.words("enchanted", "opponent")) return { player: "enchanted-player" };
-    if (c.word("you") !== null) return c.mark({ player: "you" }, c.pos - 1);
-    const relational = parseRelationalPlayer(c, parseObjectRef);
-    if (relational) return relational;
-    const of = parsePossessiveObject(c);
-    if (of) {
-      const relation = c.word("controller", "owner");
-      if (relation === "controller") {
-        const dependent = parseOrThatPlayer(c, of);
-        if (dependent) return dependent;
-      }
-      if (relation) return { player: relation as "controller" | "owner", of };
-    }
-    return c.fail("player");
+    if (c.word("player") === null) return null;
+    if (c.words("who", "has", "the", "initiative")) return { player: "the-initiative-holder" };
+    if (c.words("whose", "turn", "it", "is")) return { player: "active-player" };
+    const filter = parseSuperlative(c, { parseFilter }, { player: "the-player" });
+    return filter && { player: "definite", filter };
   });
 }
 
-export function parsePossessivePlayer(c: Cursor): PlayerRef | null {
-  return c.attempt(c => {
-    const chosen = parseChosenPlayer(c, true);
-    if (chosen) return chosen;
-    const dependent = c.attempt(c => {
-      const of = parsePossessiveObject(c);
-      if (!of) return null;
-      const relation = c.possessive("controller", "owner");
-      return relation ? { player: relation as "controller" | "owner", of } : null;
-    });
-    if (dependent) return dependent;
-    if (c.attempt(c => c.word("enchanted") !== null && c.possessive("player", "opponent") !== null ? true : null))
-      return { player: "enchanted-player" };
-    if (c.attempt(c => c.word("defending") !== null && c.possessive("player") !== null ? true : null))
-      return { player: "defending-player" };
-    if (c.word("your") !== null) return c.mark({ player: "you" }, c.pos - 1);
-    if (c.word("their") !== null) return { player: "they" };
-    const target = c.peek();
-    if (c.word("target") !== null) {
-      if (c.possessive("player") !== null) return { player: "target-player", ...targetSelectionProvenance(target) };
-      if (c.possessive("opponent") !== null) return { player: "target-opponent", ...targetSelectionProvenance(target) };
-      return null;
-    }
-    if (c.word("that") !== null && c.possessive("player", "opponent") !== null) return { player: "that-player" };
-    // CR 725.1: the monarch is a designation one player holds at a time.
-    if (c.attempt(c => c.word("the") !== null && c.possessive("monarch") !== null ? true : null)) return { player: "the-monarch" };
-    if (c.word("the") !== null && c.possessive("player") !== null) return { player: "the-player" };
-    if (c.word("an") !== null && c.possessive("opponent") !== null) return { player: "an-opponent" };
-    if (c.word("each") !== null) {
-      if (c.possessive("player") !== null) return { player: "each-player" };
-      if (c.possessive("opponent") !== null) return { player: "each-opponent" };
-    }
-    return null;
-  });
+/** "That player or that planeswalker's controller", or the reverse: the one
+ * player implied by a single player-or-object antecedent (Blightning), not a
+ * second participant. */
+function readEither(c: Cursor, player: PlayerRef): PlayerRef {
+  return c.attempt((c): PlayerRef | null => {
+    if (c.word("or") === null || !c.isWord("that")) return null;
+    const of = player.player === "that-player" ? parsePossessiveObject(c) : player.player === "controller" && c.words("that", "player") ? player.of : null;
+    if (of?.ref !== "that" || of.plural || player.player === "that-player" && c.word("controller") === null) return null;
+    return { player: "that-player-or-controller", of };
+  }) ?? player;
 }
 
-/** CR607.1c/607.2d includes both self-linked and separate printed choices.
- * Preserve the choice kind and recency; neither supplies its origin link.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
-function parseChosenPlayer(c: Cursor, possessive = false): PlayerRef | null {
-  return c.attempt(c => {
-    if (c.word("the") === null) return null;
-    const last = c.word("last") !== null;
-    if (c.word("chosen") === null || (possessive ? c.possessive("player") : c.word("player")) === null) return null;
-    return { player: "chosen-player", choice: { choice: "chosen-value", category: "player", which: last ? "last-chosen" : "chosen" } };
-  });
+function singleObject(of: ObjectRef): boolean {
+  switch (of.ref) {
+    case "it": case "self": case "this": case "equipped": case "enchanted": return true;
+    case "that": return !of.plural;
+    case "related": case "choice-result": return of.number === "singular";
+    case "target": return of.count.amount === "fixed" && of.count.value === 1;
+    default: return false;
+  }
 }

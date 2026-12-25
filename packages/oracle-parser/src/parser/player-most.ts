@@ -75,19 +75,30 @@ function implicitAmong(base: PlayerRef | undefined): Among | null {
 }
 
 /** Qualifier after a player noun: "with the most life …", "who controls the
- * most lands …". */
-export function parseMostPlayerQualifier(c: Cursor, g: PlayerMostGrammar, base: PlayerRef | undefined): PlayerFilter | null {
+ * most lands …". After "the player" it is a definite description over every
+ * player: the one whose measurement exceeds every other's, so a tie clause,
+ * which would admit several, is not it. */
+export function parseSuperlative(c: Cursor, g: PlayerMostGrammar, base: PlayerRef | undefined): PlayerFilter | null {
   return c.attempt((c): PlayerFilter | null => {
-    const implicit = implicitAmong(base);
+    const start = c.pos;
+    const definite = base?.player === "the-player";
+    const each: Among = { player: "each-player" };
+    const untied = (filter: PlayerFilter | null): PlayerFilter | null =>
+      definite && (c.isWord("or") || c.tokens.slice(start, c.pos).some(t => t.kind === "word" && t.value === "tied")) ? null : filter;
     if (c.word("with") !== null) {
+      if (definite) {
+        const extremum = c.words("the", "most", "life") || c.words("the", "highest", "life", "total") ? "maximum"
+          : c.words("the", "lowest", "life", "total") ? "minimum" : null;
+        return extremum && untied({ lifeTotal: { op: "eq", value: { amount: "life-total-extremum", extremum, among: each } } });
+      }
       // An indefinite player is chosen among the stated players.
       if (base?.player !== "a-player" && base?.player !== "an-opponent") return null;
-      const lifeTotal = parseMostLife(c, implicit);
+      const lifeTotal = parseMostLife(c, implicitAmong(base));
       return lifeTotal ? { lifeTotal } : null;
     }
     if (c.word("who") === null || c.word("controls", "control") === null) return null;
-    const controls = parseMostControlled(c, g, implicit);
-    return controls ? { controls } : null;
+    const controls = parseMostControlled(c, g, definite ? each : implicitAmong(base));
+    return controls ? untied({ controls }) : null;
   });
 }
 
@@ -105,32 +116,5 @@ export function parseMostPredicate(c: Cursor, g: PlayerMostGrammar):
     }
     const comparison = parseMostLife(c, { player: "each-player" });
     return comparison ? { measure: "life" as const, comparison } : null;
-  });
-}
-
-/** "the player with the most life / lowest life total", "the player who
- * controls the most creatures": a definite description over every player, denoting the one
- * player whose measurement exceeds every other player's. A tie clause would
- * admit several players and is not this description. */
-export function parseDefiniteMostPlayer(c: Cursor, g: PlayerMostGrammar): PlayerRef | null {
-  return c.attempt((c): PlayerRef | null => {
-    if (!c.words("the", "player")) return null;
-    const start = c.pos;
-    const each: Among = { player: "each-player" };
-    let filter: PlayerFilter | null = null;
-    const life = c.words("with", "the", "most", "life") ? "maximum"
-      : c.attempt(c => {
-        if (!c.words("with", "the")) return null;
-        const adjective = c.word("highest", "lowest");
-        return adjective && c.words("life", "total") ? (adjective === "highest" ? "maximum" : "minimum") : null;
-      });
-    if (life) {
-      filter = { lifeTotal: { op: "eq", value: { amount: "life-total-extremum", extremum: life, among: each } } };
-    } else if (c.words("who", "controls")) {
-      const controls = parseMostControlled(c, g, each);
-      filter = controls ? { controls } : null;
-    }
-    if (!filter || c.isWord("or") || c.tokens.slice(start, c.pos).some(t => t.kind === "word" && t.value === "tied")) return null;
-    return { player: "definite", filter };
   });
 }
