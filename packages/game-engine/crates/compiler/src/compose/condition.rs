@@ -17,7 +17,7 @@ use super::*;
 use kir::{Atom, Cmp, Cond};
 
 pub(super) use players::another_opponent;
-pub(crate) use players::who;
+pub(crate) use players::{of_choice, who};
 
 /// The block's resolution of a printed player path.
 pub(crate) type PlayerAt<'a> = dyn Fn(&str) -> Result<Option<PlayerExpr>, Failure> + 'a;

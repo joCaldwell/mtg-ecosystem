@@ -388,19 +388,7 @@ pub(crate) fn who(
     let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| {
         super::public_set(filter, &you, controller, || reject("controls:controller"))
     };
-    let site = Site {
-        you: you.clone(),
-        resolved: None,
-        event_pattern: None,
-        set: &set,
-        amount: None,
-        reject: &reject,
-        object: None,
-        asker: None,
-        leaf: None,
-        vars,
-        defending: None,
-    };
+    let site = plain_site(you.clone(), &set, &reject, vars);
     let member = vars.bind();
     let var = member.id();
     let condition = match excluded {
@@ -417,6 +405,41 @@ pub(crate) fn who(
         var,
         condition: Box::new(condition),
     })
+}
+
+/// The site of words with no printed block of their own.
+fn plain_site<'a>(
+    you: PlayerExpr,
+    set: &'a super::SetAt<'a>,
+    reject: &'a dyn Fn(&str) -> Failure,
+    vars: &'a VarIds,
+) -> Site<'a> {
+    Site {
+        you,
+        resolved: None,
+        event_pattern: None,
+        set,
+        amount: None,
+        reject,
+        object: None,
+        asker: None,
+        leaf: None,
+        vars,
+        defending: None,
+    }
+}
+
+/// CR 608.2c: a condition on what a choice around it got, which the choice's
+/// own lowering reads.
+pub(crate) fn of_choice(
+    clause: &ast::Condition,
+    context: Context,
+    vars: &VarIds,
+) -> Result<Cond, Failure> {
+    let reject = |detail: &str| crate::operands::operand("condition", detail);
+    let you = PlayerExpr::you(context);
+    let set = |_: &ast::ObjectFilter, _: Option<PlayerExpr>| Err(reject("set"));
+    super::lower(&plain_site(you, &set, &reject, vars), "", clause)
 }
 
 /// CR 122.1f, 608.2h: what a printed player filter asks of the member `var`.

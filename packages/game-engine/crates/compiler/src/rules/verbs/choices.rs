@@ -632,9 +632,16 @@ pub(super) fn secret(
     let players = pilot_player(cx, &e.who)?;
     let (answers, member) = (cx.vars.bind(), cx.vars.bind());
     let scope = crate::operands::open_choice(answers.id(), Named::Word, true);
-    let body = coin::outcome(cx, &mut branch, rest, |detail| step("secret-choice", detail))?;
+    let reject = |detail: &str| step("secret-choice", detail);
+    let body = super::vote::guarded(cx, &mut branch, rest, reject, |cx, clause, kind| {
+        // Printed "if", or the kindless "Otherwise" (CR 608.2c).
+        if kind == Some(ast::SentenceConditionKind::Unless) {
+            return Err(reject("condition_kind"));
+        }
+        crate::compose::condition::of_choice(clause, cx.context, cx.vars)
+    })?;
     if !scope.read() {
-        return Err(step("secret-choice", "unread"));
+        return Err(reject("unread"));
     }
     Ok(Instruction::Kernel {
         source_block: cx.source_block,

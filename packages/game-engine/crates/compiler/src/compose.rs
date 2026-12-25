@@ -211,20 +211,20 @@ pub(crate) fn core_sentence(
 
 /// Sentence conditions have no block table row; the shared step lowerer
 /// would reject them later, but reject here with a stable reason. X
-/// bindings ("where X is ...") lower in the shared step lowerer, as do a vote's
-/// result sentences after it, which the vote lowerer proves (CR 701.38a), and a
+/// bindings ("where X is ...") lower in the shared step lowerer, as do the
+/// sentences that read a choice enclosing them (CR 701.38a, 101.4), and a
 /// test of the thing just chosen, which its choice lowers.
 fn plain_sentences(effects: &[ast::Sentence]) -> Result<(), Failure> {
-    let voted = |index: usize, s: &ast::Sentence| {
-        matches!(s.condition.as_deref(), Some(ast::Condition::VoteResult(_)))
+    let enclosed = |index: usize, s: &ast::Sentence| {
+        s.condition.as_deref().is_some_and(control::reads_choice)
             && s.otherwise.is_none()
             && effects[..index]
                 .iter()
-                .any(|earlier| matches!(earlier.steps.last(), Some(ast::Effect::Vote(_))))
+                .any(|earlier| earlier.steps.last().is_some_and(control::encloses))
     };
     if effects.iter().enumerate().any(|(index, s)| {
         (s.condition.is_some() || s.condition_kind.is_some() || s.otherwise.is_some())
-            && !voted(index, s)
+            && !enclosed(index, s)
             && !(index > 0 && control::tests_chosen(&effects[index - 1], s))
     }) {
         return Err(unsupported(

@@ -371,10 +371,9 @@ fn lower_sentence_steps<'a>(
             let rest = &effects[effects.len() - sentences.len()..];
             sentences.by_ref().for_each(drop);
             let _names = vars.names.scope();
-            let instruction =
-                choices::secret(&mut cx, choice, rest, |branch, slots, effects| {
-                    append_spell_effects(branch, effects, block, slots, scope, context, vars)
-                })?;
+            let instruction = choices::secret(&mut cx, choice, rest, |branch, slots, effects| {
+                append_spell_effects(branch, effects, block, slots, scope, context, vars)
+            })?;
             program.instructions.push(instruction);
             crate::references::lowered(s, program.instructions.len() - 1);
             at += 1;

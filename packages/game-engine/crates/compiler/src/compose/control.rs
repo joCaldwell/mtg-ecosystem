@@ -126,6 +126,7 @@ use payments::{printed_x, reads_x};
 use peel::Repeat;
 use peel::pays_x;
 pub(crate) use peel::{announced_decider, may_decider, object_payment, reflexive_sacrifice};
+pub(super) use peel::{encloses, reads_choice};
 pub(super) use peel::{peel, peel_at, peel_branch, peel_triggered, tests_chosen};
 
 fn reject<T>(detail: &str) -> Result<T, Failure> {

@@ -61,6 +61,13 @@ fn player_counters_are_counted() {
             "atk 0->1; settle_stack; to_main 1; chk rad 1=2; to_main 0; atk 0->1; blk -; choice; pickp 1; settle_stack",
             "rad 1=3; rad 2=0",
         ),
+        (
+            "Nightkin Ambusher can't be blocked by a player with several rad counters",
+            &[record!("2808d652-907d-4071-b386-814507a1549e")],
+            "any; 0H Nightkin Ambusher; 0B Island*2; 0B Swamp*2; 1B Grizzly Bears; libs Forest*20",
+            "cast 0; pay 1..=4; pass 4; t p1; settle_stack; to_turn 1; to_turn 0; to Attackers; atk 0->1; pass 4; chk blocks 5=!0",
+            "rad 1=4",
+        ),
     ]);
 }
 

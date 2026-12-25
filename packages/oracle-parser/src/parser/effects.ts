@@ -299,7 +299,8 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
         if (!steps) return null;
         if (!c.punct(".") && !c.done()) return null;
         if (neither) {
-          sentences.push({ condition: neither, conditionKind: "if", steps });
+          // "Otherwise" prints no "if", so this sentence has no kind.
+          sentences.push({ condition: neither, steps });
           continue;
         }
         const on = otherwiseScope(previous, steps);
