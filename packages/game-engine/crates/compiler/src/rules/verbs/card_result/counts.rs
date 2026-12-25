@@ -85,13 +85,17 @@ pub(crate) fn count_this_way(
         let mut filter = filter.clone();
         filter.relation = None;
         if relation.scope != ThisWay
-            || relation.who.is_some()
             || relation.period.is_some()
             || !crate::operands::lower_card_filter(&filter)?.is_empty()
         {
             return Err(operand("this_way", "drawn_card"));
         }
         let at = producer(steps.nodes(), Did::Event(Event::Draw))?;
+        let drew = kir::step_of(steps.nodes()[at]).map(|step| step.verb);
+        if who.is_some_and(|who| !matches!(drew, Some(Verb::Draw { player, .. }) if *player == who))
+        {
+            return Err(operand("this_way", "who"));
+        }
         return Ok(Some(number(steps.past(at))));
     }
     if let Some(of) = references::paid(filter) {

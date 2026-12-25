@@ -180,7 +180,8 @@ impl Walk<'_, '_> {
                 // CR 400.7j, 701.17c: where they went tells what kind of
                 // object the filter reads.
                 let cards = producer.left_cards();
-                let told_apart = filter.is_empty() || reached.is_some() || cards;
+                let told_apart =
+                    filter.is_empty() || reached.is_some() || cards || producer.stay();
                 if !told_apart || !producer.finds(reached.as_ref()) {
                     return unaudited("live result destination");
                 }

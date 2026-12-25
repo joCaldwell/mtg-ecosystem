@@ -157,7 +157,8 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
                 .and_then(|path| cx.vars.named(&path))
                 .ok_or_else(|| step("damage", "source"))?,
         },
-        _ => return Err(step("damage", "source")),
+        _ => attached_host(cx, source, TargetRequirement::Permanent)?
+            .ok_or_else(|| step("damage", "source"))?,
     };
     // CR 608.2c: "they control" in a count can refer to the single
     // explicitly targeted recipient. Only declare the recipient early
