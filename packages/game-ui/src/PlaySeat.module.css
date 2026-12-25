@@ -189,11 +189,13 @@ button.name:hover, button.name:focus-visible { color: var(--game-text); text-dec
 .id:has(+ .forecast) { flex-shrink: 0; min-inline-size: 5.25rem; }
 /* In a narrow chip the total keeps its width, the note wraps below it
    and the name gives way before the offer does. */
-.seat[data-candidate] .name { min-inline-size: 0; }
+.seat[data-candidate] .id:has(+ .forecast) .name { min-inline-size: 0; }
+.seat[data-tight]:not([data-form]):has(.forecast) { padding-inline: .25rem .125rem; }
+.seat[data-tight]:has(.forecast) .more { margin-inline-start: 0; }
 .seat[data-tight]:not([data-form='stack']):has(.forecast) .life { inline-size: 2.125rem; }
 .seat[data-tight] .forecast { flex: none; inline-size: min-content; min-inline-size: 3.5rem; margin-inline-start: .25rem; }
 .seat[data-tight] .forecast .note { inline-size: 100%; min-inline-size: 0; }
-.seat[data-tight] .choose { margin-inline-start: 0; }
+.seat[data-tight] .choose { margin-inline-start: 0; padding-inline: .3125rem; }
 .seat[data-tight]:has(.forecast) .counter > span { padding-inline: .1875rem; }
 .total { color: var(--game-text); font-size: 1.25rem; font-weight: 700; line-height: 1.25rem; letter-spacing: -.02em; block-size: 1.25rem; }
 .lead { margin-inline-end: .3125rem; color: var(--game-muted); font-weight: 500; letter-spacing: 0; }
