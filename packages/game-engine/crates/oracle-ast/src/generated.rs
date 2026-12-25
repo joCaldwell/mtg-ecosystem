@@ -15571,7 +15571,7 @@ impl CardPlayInstructionManaPayment {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct PermissionRiderEntry {
+pub struct PlayRiderEntry {
     #[serde(rename = "appliesTo")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub applies_to: Option<Box<ObjectFilter>>,
@@ -15583,19 +15583,19 @@ pub struct PermissionRiderEntry {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct PermissionRiderCastOffSorceryTiming {
+pub struct PlayRiderCastOffSorceryTiming {
     pub effects: Vec<Sentence>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct PermissionRiderCantBeCountered {
+pub struct PlayRiderCantBeCountered {
 
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct PermissionRiderCostChange {
+pub struct PlayRiderCostChange {
     pub change: Box<CostModificationChange>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub caster: Option<Box<PlayerRef>>,
@@ -15603,7 +15603,7 @@ pub struct PermissionRiderCostChange {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct PermissionRiderGainAbilities {
+pub struct PlayRiderGainAbilities {
     #[serde(rename = "appliesTo")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub applies_to: Option<Box<ObjectFilter>>,
@@ -15614,7 +15614,7 @@ pub struct PermissionRiderGainAbilities {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct PermissionRiderUseTrigger {
+pub struct PlayRiderUseTrigger {
     pub event: CardPlayInstructionAction,
     #[serde(rename = "appliesTo")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -15623,40 +15623,40 @@ pub struct PermissionRiderUseTrigger {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PermissionRider {
-    Entry(Box<PermissionRiderEntry>),
-    CastOffSorceryTiming(Box<PermissionRiderCastOffSorceryTiming>),
-    CantBeCountered(Box<PermissionRiderCantBeCountered>),
-    CostChange(Box<PermissionRiderCostChange>),
-    GainAbilities(Box<PermissionRiderGainAbilities>),
-    UseTrigger(Box<PermissionRiderUseTrigger>),
+pub enum PlayRider {
+    Entry(Box<PlayRiderEntry>),
+    CastOffSorceryTiming(Box<PlayRiderCastOffSorceryTiming>),
+    CantBeCountered(Box<PlayRiderCantBeCountered>),
+    CostChange(Box<PlayRiderCostChange>),
+    GainAbilities(Box<PlayRiderGainAbilities>),
+    UseTrigger(Box<PlayRiderUseTrigger>),
 }
-impl Serialize for PermissionRider {
+impl Serialize for PlayRider {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
-            PermissionRider::Entry(member) => tagged(member, &[("rider", "\"entry\"")], serializer),
-            PermissionRider::CastOffSorceryTiming(member) => tagged(member, &[("rider", "\"cast-off-sorcery-timing\"")], serializer),
-            PermissionRider::CantBeCountered(member) => tagged(member, &[("rider", "\"cant-be-countered\"")], serializer),
-            PermissionRider::CostChange(member) => tagged(member, &[("rider", "\"cost-change\"")], serializer),
-            PermissionRider::GainAbilities(member) => tagged(member, &[("rider", "\"gain-abilities\"")], serializer),
-            PermissionRider::UseTrigger(member) => tagged(member, &[("rider", "\"use-trigger\"")], serializer),
+            PlayRider::Entry(member) => tagged(member, &[("rider", "\"entry\"")], serializer),
+            PlayRider::CastOffSorceryTiming(member) => tagged(member, &[("rider", "\"cast-off-sorcery-timing\"")], serializer),
+            PlayRider::CantBeCountered(member) => tagged(member, &[("rider", "\"cant-be-countered\"")], serializer),
+            PlayRider::CostChange(member) => tagged(member, &[("rider", "\"cost-change\"")], serializer),
+            PlayRider::GainAbilities(member) => tagged(member, &[("rider", "\"gain-abilities\"")], serializer),
+            PlayRider::UseTrigger(member) => tagged(member, &[("rider", "\"use-trigger\"")], serializer),
         }
     }
 }
-impl<'de> Deserialize<'de> for PermissionRider {
+impl<'de> Deserialize<'de> for PlayRider {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[allow(unused_mut)]
         match Value::deserialize(deserializer)? {
         Value::Object(mut object) => match tag(&object, "rider").as_deref() {
-            Some("\"entry\"") => { object.remove("rider");strict(Value::Object(object)).map(PermissionRider::Entry).map_err(|e| format!("PermissionRider::Entry: {e}")) },
-            Some("\"cast-off-sorcery-timing\"") => { object.remove("rider");strict(Value::Object(object)).map(PermissionRider::CastOffSorceryTiming).map_err(|e| format!("PermissionRider::CastOffSorceryTiming: {e}")) },
-            Some("\"cant-be-countered\"") => { object.remove("rider");strict(Value::Object(object)).map(PermissionRider::CantBeCountered).map_err(|e| format!("PermissionRider::CantBeCountered: {e}")) },
-            Some("\"cost-change\"") => { object.remove("rider");strict(Value::Object(object)).map(PermissionRider::CostChange).map_err(|e| format!("PermissionRider::CostChange: {e}")) },
-            Some("\"gain-abilities\"") => { object.remove("rider");strict(Value::Object(object)).map(PermissionRider::GainAbilities).map_err(|e| format!("PermissionRider::GainAbilities: {e}")) },
-            Some("\"use-trigger\"") => { object.remove("rider");strict(Value::Object(object)).map(PermissionRider::UseTrigger).map_err(|e| format!("PermissionRider::UseTrigger: {e}")) },
-            other => Err(format!("PermissionRider: unknown rider {other:?}")),
+            Some("\"entry\"") => { object.remove("rider");strict(Value::Object(object)).map(PlayRider::Entry).map_err(|e| format!("PlayRider::Entry: {e}")) },
+            Some("\"cast-off-sorcery-timing\"") => { object.remove("rider");strict(Value::Object(object)).map(PlayRider::CastOffSorceryTiming).map_err(|e| format!("PlayRider::CastOffSorceryTiming: {e}")) },
+            Some("\"cant-be-countered\"") => { object.remove("rider");strict(Value::Object(object)).map(PlayRider::CantBeCountered).map_err(|e| format!("PlayRider::CantBeCountered: {e}")) },
+            Some("\"cost-change\"") => { object.remove("rider");strict(Value::Object(object)).map(PlayRider::CostChange).map_err(|e| format!("PlayRider::CostChange: {e}")) },
+            Some("\"gain-abilities\"") => { object.remove("rider");strict(Value::Object(object)).map(PlayRider::GainAbilities).map_err(|e| format!("PlayRider::GainAbilities: {e}")) },
+            Some("\"use-trigger\"") => { object.remove("rider");strict(Value::Object(object)).map(PlayRider::UseTrigger).map_err(|e| format!("PlayRider::UseTrigger: {e}")) },
+            other => Err(format!("PlayRider: unknown rider {other:?}")),
         },
-        other => Err(format!("PermissionRider: unexpected {other}")),
+        other => Err(format!("PlayRider: unexpected {other}")),
         }
         .map_err(D::Error::custom)
     }
@@ -15707,7 +15707,7 @@ pub struct CardPlayInstruction {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mana_payment: Option<CardPlayInstructionManaPayment>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub riders: Option<Vec<PermissionRider>>,
+    pub riders: Option<Vec<PlayRider>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]

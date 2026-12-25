@@ -1761,11 +1761,11 @@ rewrite! { CardPlayInstructionFromAnyOf, |this, path, f| { at(path, "anyOf", |pa
 rewrite! { CardPlayInstructionAlternativeCostPay, |this, path, f| { at(path, "costs", |path| this.costs.rewrite(path, f))?; Ok(()) } }
 rewrite! { CardPlayInstructionOptionalAlternativeCost, |this, path, f| { at(path, "condition", |path| this.condition.rewrite(path, f))?; Ok(()) } }
 rewrite! { CardPlayInstructionUseLimitVariant1, |this, path, f| { at(path, "maximum", |path| this.maximum.rewrite(path, f))?; Ok(()) } }
-rewrite! { PermissionRiderEntry, |this, path, f| { at(path, "appliesTo", |path| this.applies_to.rewrite(path, f))?; at(path, "counters", |path| this.counters.rewrite(path, f))?; Ok(()) } }
-rewrite! { PermissionRiderCastOffSorceryTiming, |this, path, f| { at(path, "effects", |path| this.effects.rewrite(path, f))?; Ok(()) } }
-rewrite! { PermissionRiderCostChange, |this, path, f| { at(path, "caster", |path| this.caster.rewrite(path, f))?; Ok(()) } }
-rewrite! { PermissionRiderGainAbilities, |this, path, f| { at(path, "appliesTo", |path| this.applies_to.rewrite(path, f))?; at(path, "abilities", |path| this.abilities.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; Ok(()) } }
-rewrite! { PermissionRiderUseTrigger, |this, path, f| { at(path, "appliesTo", |path| this.applies_to.rewrite(path, f))?; at(path, "effects", |path| this.effects.rewrite(path, f))?; Ok(()) } }
+rewrite! { PlayRiderEntry, |this, path, f| { at(path, "appliesTo", |path| this.applies_to.rewrite(path, f))?; at(path, "counters", |path| this.counters.rewrite(path, f))?; Ok(()) } }
+rewrite! { PlayRiderCastOffSorceryTiming, |this, path, f| { at(path, "effects", |path| this.effects.rewrite(path, f))?; Ok(()) } }
+rewrite! { PlayRiderCostChange, |this, path, f| { at(path, "caster", |path| this.caster.rewrite(path, f))?; Ok(()) } }
+rewrite! { PlayRiderGainAbilities, |this, path, f| { at(path, "appliesTo", |path| this.applies_to.rewrite(path, f))?; at(path, "abilities", |path| this.abilities.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; Ok(()) } }
+rewrite! { PlayRiderUseTrigger, |this, path, f| { at(path, "appliesTo", |path| this.applies_to.rewrite(path, f))?; at(path, "effects", |path| this.effects.rewrite(path, f))?; Ok(()) } }
 rewrite! { CardPlayInstruction, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; at(path, "fromAmong", |path| this.from_among.rewrite(path, f))?; at(path, "alternativeCost", |path| this.alternative_cost.rewrite(path, f))?; at(path, "optionalAlternativeCost", |path| this.optional_alternative_cost.rewrite(path, f))?; at(path, "additionalCosts", |path| this.additional_costs.rewrite(path, f))?; at(path, "spellAbilities", |path| this.spell_abilities.rewrite(path, f))?; at(path, "condition", |path| this.condition.rewrite(path, f))?; at(path, "useLimit", |path| this.use_limit.rewrite(path, f))?; at(path, "riders", |path| this.riders.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectPlayCard, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "instruction", |path| this.instruction.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectGrantPlayPermissionDurationAsLongAs, |this, path, f| { at(path, "condition", |path| this.condition.rewrite(path, f))?; Ok(()) } }
@@ -2215,7 +2215,7 @@ rewrite! { EffectPayCostTimes, |this, path, f| match this { EffectPayCostTimes::
 rewrite! { CardPlayInstructionFrom, |this, path, f| match this { CardPlayInstructionFrom::ZoneRef(member) => member.rewrite(path, f), CardPlayInstructionFrom::AnyOf(member) => member.rewrite(path, f), } }
 rewrite! { CardPlayInstructionAlternativeCost, |this, path, f| match this { CardPlayInstructionAlternativeCost::Pay(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { CardPlayInstructionUseLimit, |this, path, f| match this { CardPlayInstructionUseLimit::Variant1(member) => member.rewrite(path, f), _ => Ok(()), } }
-rewrite! { PermissionRider, |this, path, f| match this { PermissionRider::Entry(member) => member.rewrite(path, f), PermissionRider::CastOffSorceryTiming(member) => member.rewrite(path, f), PermissionRider::CostChange(member) => member.rewrite(path, f), PermissionRider::GainAbilities(member) => member.rewrite(path, f), PermissionRider::UseTrigger(member) => member.rewrite(path, f), _ => Ok(()), } }
+rewrite! { PlayRider, |this, path, f| match this { PlayRider::Entry(member) => member.rewrite(path, f), PlayRider::CastOffSorceryTiming(member) => member.rewrite(path, f), PlayRider::CostChange(member) => member.rewrite(path, f), PlayRider::GainAbilities(member) => member.rewrite(path, f), PlayRider::UseTrigger(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { EffectGrantPlayPermissionDuration, |this, path, f| match this { EffectGrantPlayPermissionDuration::AsLongAs(member) => member.rewrite(path, f), EffectGrantPlayPermissionDuration::UntilCast(member) => member.rewrite(path, f), EffectGrantPlayPermissionDuration::UntilNextLinkedExile(member) => member.rewrite(path, f), EffectGrantPlayPermissionDuration::DuringNextTurnOf(member) => member.rewrite(path, f), EffectGrantPlayPermissionDuration::DuringNextCombatOf(member) => member.rewrite(path, f), EffectGrantPlayPermissionDuration::UntilLeavesBattlefield(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { LandPlayAllowanceAdditional, |this, path, f| match this { LandPlayAllowanceAdditional::Amount(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { VoteChoices, |this, path, f| match this { VoteChoices::Objects(member) => member.rewrite(path, f), _ => Ok(()), } }
@@ -2335,9 +2335,9 @@ rewrite_lists! { EffectOptionalGroup, |this, path, f| { let list = &mut this.ste
 rewrite_lists! { EffectChoice, |this, path, f| { at(path, "options", |path| this.options.rewrite_lists(path, f)); } }
 rewrite_lists! { EffectVillainousChoice, |this, path, f| { at(path, "options", |path| { at(path, 0, |path| this.options.0.rewrite_lists(path, f)); at(path, 1, |path| this.options.1.rewrite_lists(path, f)); }); } }
 rewrite_lists! { EffectSimultaneous, |this, path, f| { let list = &mut this.steps; at(path, "steps", |path| { list.rewrite_lists(path, f); f(path, StepList::Steps(list)) }); } }
-rewrite_lists! { PermissionRiderCastOffSorceryTiming, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
-rewrite_lists! { PermissionRiderGainAbilities, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
-rewrite_lists! { PermissionRiderUseTrigger, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { PlayRiderCastOffSorceryTiming, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { PlayRiderGainAbilities, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
+rewrite_lists! { PlayRiderUseTrigger, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
 rewrite_lists! { CardPlayInstruction, |this, path, f| { at(path, "riders", |path| this.riders.rewrite_lists(path, f)); } }
 rewrite_lists! { EffectPlayCard, |this, path, f| { at(path, "instruction", |path| this.instruction.rewrite_lists(path, f)); } }
 rewrite_lists! { EffectGrantPlayPermission, |this, path, f| { at(path, "permission", |path| this.permission.rewrite_lists(path, f)); } }
@@ -2420,7 +2420,7 @@ rewrite_lists! { TokenSpec, |this, path, f| match this { TokenSpec::SpecifiedTok
 rewrite_lists! { ReplacementInstructionReplace, |this, path, f| match this { ReplacementInstructionReplace::AugmentTokens(member) => member.rewrite_lists(path, f), ReplacementInstructionReplace::ReplaceTokenSpec(member) => member.rewrite_lists(path, f), ReplacementInstructionReplace::ReplaceTokenSpecs(member) => member.rewrite_lists(path, f), ReplacementInstructionReplace::Skip(member) => member.rewrite_lists(path, f), ReplacementInstructionReplace::Effects(member) => member.rewrite_lists(path, f), _ => {} } }
 rewrite_lists! { EffectSelfReplacementOriginal, |this, path, f| match this { EffectSelfReplacementOriginal::Effect(member) => member.rewrite_lists(path, f), EffectSelfReplacementOriginal::InstructionSequence(member) => member.rewrite_lists(path, f), } }
 rewrite_lists! { EffectSelfReplacementInstead, |this, path, f| match this { EffectSelfReplacementInstead::Array(member) => member.rewrite_lists(path, f), EffectSelfReplacementInstead::InstructionSequence(member) => member.rewrite_lists(path, f), } }
-rewrite_lists! { PermissionRider, |this, path, f| match this { PermissionRider::CastOffSorceryTiming(member) => member.rewrite_lists(path, f), PermissionRider::GainAbilities(member) => member.rewrite_lists(path, f), PermissionRider::UseTrigger(member) => member.rewrite_lists(path, f), _ => {} } }
+rewrite_lists! { PlayRider, |this, path, f| match this { PlayRider::CastOffSorceryTiming(member) => member.rewrite_lists(path, f), PlayRider::GainAbilities(member) => member.rewrite_lists(path, f), PlayRider::UseTrigger(member) => member.rewrite_lists(path, f), _ => {} } }
 rewrite_lists! { AbilityRemoval, |this, path, f| if let AbilityRemoval::Listed(member) = this { member.rewrite_lists(path, f) } }
 rewrite_lists! { ManaSpendingRider, |this, path, f| match this { ManaSpendingRider::Effect(member) => member.rewrite_lists(path, f), ManaSpendingRider::DelayedTrigger(member) => member.rewrite_lists(path, f), _ => {} } }
 rewrite_lists! { EffectModifySpellsCastModifiersItem, |this, path, f| if let EffectModifySpellsCastModifiersItem::Abilities(member) = this { member.rewrite_lists(path, f) } }
@@ -8599,7 +8599,7 @@ impl Visit for CardPlayInstructionUseLimitPer {
     }
 }
 
-impl Visit for PermissionRiderEntry {
+impl Visit for PlayRiderEntry {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         at(path, "appliesTo", |path| self.applies_to.visit(path, walk));
@@ -8607,13 +8607,13 @@ impl Visit for PermissionRiderEntry {
     }
 }
 
-impl Visit for PermissionRiderCastOffSorceryTiming {
+impl Visit for PlayRiderCastOffSorceryTiming {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         at(path, "effects", |path| self.effects.visit(path, walk));
     }
 }
 
-impl Visit for PermissionRiderCostChange {
+impl Visit for PlayRiderCostChange {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         at(path, "change", |path| self.change.visit(path, walk));
@@ -8621,7 +8621,7 @@ impl Visit for PermissionRiderCostChange {
     }
 }
 
-impl Visit for PermissionRiderGainAbilities {
+impl Visit for PlayRiderGainAbilities {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         at(path, "appliesTo", |path| self.applies_to.visit(path, walk));
         at(path, "abilities", |path| self.abilities.visit(path, walk));
@@ -8629,7 +8629,7 @@ impl Visit for PermissionRiderGainAbilities {
     }
 }
 
-impl Visit for PermissionRiderUseTrigger {
+impl Visit for PlayRiderUseTrigger {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if let Some(value) = self.event.spelling() { at(path, "event", |path| walk.scalar(path, value)); }
         at(path, "appliesTo", |path| self.applies_to.visit(path, walk));
@@ -15178,7 +15178,7 @@ impl Visit for CardPlayInstructionUseLimit {
     }
 }
 
-impl Visit for PermissionRider {
+impl Visit for PlayRider {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         match self {
             Self::Entry(_) => { at(path, "rider", |path| walk.scalar(path, "entry")); }

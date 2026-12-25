@@ -24,7 +24,7 @@ fn perms(g: &Game) -> Vec<(EffectId, Until)> {
         .rules
         .effects
         .iter()
-        .filter(|e| matches!(e.kind, ResolvedEffectKind::PlayPermission { .. }))
+        .filter(|e| matches!(e.kind, ResolvedEffectKind::Permit { .. }))
         .map(|e| (e.id, e.duration.until.clone()))
         .collect()
 }

@@ -62,8 +62,7 @@ impl<'a> Leave<'a> {
     fn exiled(object: &'a Object, grant: ExilePermission) -> Self {
         let you = PlayerExpr::static_controller();
         let mut permit = Permit::new(SetExpr::source(), you, grant.action);
-        permit.price =
-            (grant.designation == ExileDesignation::Plotted).then(|| PLOTTED.clone());
+        permit.price = (grant.designation == ExileDesignation::Plotted).then(|| PLOTTED.clone());
         Self {
             after_turn: grant.after_turn,
             main_phase: grant.designation == ExileDesignation::Plotted,
@@ -81,9 +80,7 @@ impl<'a> Leave<'a> {
             return None;
         };
         Some(Self {
-            // CR 611.2c: flashback fixed its cards as the effect began.
-            named: (permit.live_zone().is_none() || !objects.is_empty())
-                .then_some(objects.as_slice()),
+            named: (!permit.stays_live()).then_some(objects.as_slice()),
             ..Self::named(
                 PlayPermissionId::Resolved(effect.id),
                 Cow::Borrowed(permit),
@@ -506,7 +503,7 @@ pub(super) fn valid_lasting(
         return false;
     }
     let exile = match &permit.cards {
-        SetExpr::Matching { .. } if objects.is_empty() => return permit.price.is_none(),
+        SetExpr::Matching { .. } if objects.is_empty() => return permit.stays_live(),
         SetExpr::Matching { .. } => false,
         SetExpr::One { .. } if objects.len() != 1 => return false,
         SetExpr::One { .. } => false,
@@ -738,13 +735,10 @@ pub(in crate::engine) fn grant_routes(
     face: CardFace,
 ) -> Result<Vec<GrantRoute>, String> {
     let grants = cast_permissions(txn, player, object, face)?;
-    let mut costs = grants
-        .iter()
-        .filter(|route| !route.limited)
-        .map(|route| {
-            let then = permit(txn, &route.id).map_or(&[][..], |permit| &permit.then);
-            (txn.permission_cost(&route.id), then)
-        });
+    let mut costs = grants.iter().filter(|route| !route.limited).map(|route| {
+        let then = permit(txn, &route.id).map_or(&[][..], |permit| &permit.then);
+        (txn.permission_cost(&route.id), then)
+    });
     let mixed = costs
         .next()
         .is_some_and(|first| costs.any(|cost| cost != first));

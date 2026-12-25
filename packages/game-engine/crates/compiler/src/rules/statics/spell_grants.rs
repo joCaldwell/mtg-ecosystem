@@ -216,7 +216,10 @@ pub(super) fn free_from_hand(
 }
 
 /// "Spells" or, with a use limit, "a spell".
-pub(super) fn one_or_each(what: &ast::ObjectRef, limited: bool) -> Option<&ast::ObjectFilter> {
+pub(in crate::rules) fn one_or_each(
+    what: &ast::ObjectRef,
+    limited: bool,
+) -> Option<&ast::ObjectFilter> {
     match what {
         ast::ObjectRef::Each(each) if !limited => Some(&each.filter),
         ast::ObjectRef::Filter(one)
@@ -228,17 +231,16 @@ pub(super) fn one_or_each(what: &ast::ObjectRef, limited: bool) -> Option<&ast::
     }
 }
 
-pub(super) fn turn_limit(
+pub(in crate::rules) fn turn_limit(
     maximum: i64,
     during: ast::CardPlayInstructionUseLimitTurnDuring,
-) -> Result<kir::TurnUseLimit, Failure> {
-    Ok(kir::TurnUseLimit {
-        maximum: u32::try_from(maximum)
-            .ok()
-            .filter(|maximum| *maximum > 0)
-            .ok_or_else(|| gap("play-permission:turn-use-ledger"))?,
-        only_your_turn: during == ast::CardPlayInstructionUseLimitTurnDuring::Your,
-    })
+) -> Result<kir::Uses, Failure> {
+    let most = u32::try_from(maximum)
+        .ok()
+        .filter(|most| *most > 0)
+        .ok_or_else(|| gap("play-permission:turn-use-ledger"))?;
+    let yours = during == ast::CardPlayInstructionUseLimitTurnDuring::Your;
+    Ok(kir::Uses::per_turn(most, yours))
 }
 
 fn no_mana() -> ManaCost {
@@ -246,7 +248,7 @@ fn no_mana() -> ManaCost {
 }
 
 /// CR 118.9: this mana in place of the mana cost.
-fn instead(mana: ManaCost, limit: Option<kir::TurnUseLimit>) -> SpellRuleGift {
+fn instead(mana: ManaCost, limit: Option<kir::Uses>) -> SpellRuleGift {
     let mut option = CastOption::new(None, CastRole::Instead);
     option.label = if mana == no_mana() {
         "Cast for free".into()

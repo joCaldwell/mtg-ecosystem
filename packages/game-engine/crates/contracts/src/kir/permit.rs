@@ -142,6 +142,12 @@ impl Permit {
         }
     }
 
+    /// CR 611.2c: whether a lasting one reads its cards at each offer.
+    /// Flashback changes the cards themselves, so it names them once.
+    pub fn stays_live(&self) -> bool {
+        self.live_zone().is_some() && !self.price.as_ref().is_some_and(PlayPrice::exiles)
+    }
+
     /// CR 611.2a: what it gives the card played, in written order.
     pub fn gains(&self) -> impl Iterator<Item = &SpellProgram> {
         self.then.iter().filter_map(Then::program)
@@ -361,4 +367,3 @@ impl PlayPrice {
         *self == Self::granted_flashback()
     }
 }
-

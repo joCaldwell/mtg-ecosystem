@@ -12,7 +12,7 @@ import type { Token } from "../lexer.ts";
 import { CARD_TYPES, canonicalSubtypeName, singularize } from "../vocab.ts";
 import { Cursor } from "./cursor.ts";
 import { parseLandPlayEffect } from "./casting-rules.ts";
-import { parsePermissionRider } from "./permission-riders.ts";
+import { parsePlayRider } from "./permission-riders.ts";
 import { parseCopyResultRef } from "./card-copy.ts";
 import { isPluralObjectRef } from "./quantified-selections.ts";
 import { parseCostList } from "./costs.ts";
@@ -740,7 +740,7 @@ function parseStaticPermission(c: Cursor, complete: boolean): StaticEffect | nul
       // "If you do, it enters …" needs the one card "it" can be: this card.
       const ownCard = effects.length === 1 && ["self", "this"].includes(effects[0].permission.what.ref);
       // A choice is used for one card at a time, which "it" then names.
-      const permissions = parsePermissionRider(c, effects.map(effect => effect.permission),
+      const permissions = parsePlayRider(c, effects.map(effect => effect.permission),
         alternatives ? { allowIfYouDo: true, choice: true } : { allowIfYouDo: ownCard });
       if (!permissions) break;
       effects.forEach((effect, index) => { effect.permission = permissions[index]; });

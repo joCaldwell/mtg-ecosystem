@@ -214,6 +214,9 @@ impl Walk<'_, '_> {
         if let Until::AsLongAs { cond } = until {
             self.audit_play_permission_bound(cond)?;
         }
+        if !cast_spell_filter_admitted(&given.spell) {
+            return unaudited("play permission spell");
+        }
         let exiled = given.cards.exiled_by_step()
             || matches!(given.cards, SetExpr::Pool { pool: Ref::BoundVar { id } }
                 if self.card_pool(id).is_some_and(|pool| pool.exiled));
@@ -226,7 +229,9 @@ impl Walk<'_, '_> {
                 filter,
             } if of.is_you() => {
                 self.reads(&ZoneExpr::Graveyards, filter)?;
-                true
+                // CR 611.2c: flashback names its cards once; anything else
+                // asks the spell as each is played.
+                filter.is_empty() || !given.stays_live()
             }
             _ => false,
         };

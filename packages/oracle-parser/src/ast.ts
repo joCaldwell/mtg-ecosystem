@@ -2565,7 +2565,7 @@ export interface CardPlayInstruction {
     | { maximum: 1; period: "permission"; per: "nonland-card-type" };
   /** Alters acceptable payment only; does not change mana actually spent. */
   manaPayment?: "any-color" | "any-type";
-  riders?: PermissionRider[];
+  riders?: PlayRider[];
 }
 
 /** A consequence tied to using a play permission. Its sentence forms one
@@ -2573,7 +2573,7 @@ export interface CardPlayInstruction {
  * while the granting ability resolves. Inside a rider, `it` and "that
  * creature" denote the spell cast (or land played) this way and then the
  * permanent it becomes. */
-export type PermissionRider =
+export type PlayRider =
   /** CR 614.1c, 614.12: modifies how that permanent enters the battlefield.
    * `appliesTo` restricts the rider to matching spells cast this way. */
   | { rider: "entry"; appliesTo?: ObjectFilter; tapped?: true; counters?: NonNullable<BattlefieldEntryModifiers["counters"]> }

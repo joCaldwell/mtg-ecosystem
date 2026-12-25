@@ -183,8 +183,8 @@ pub(super) fn over_group(cx: &StepCx<'_>, leaf: &Instruction, slot: u32) -> Opti
     let Instruction::Kernel { node, source_block } = leaf;
     let mut node = node.over_group(slot)?;
     // CR 608.2g: the legal picks are cast one at a time, in any order.
-    if let kir::Node::Do(Verb::Play { any_number, .. }) = &mut node {
-        *any_number = true;
+    if let kir::Node::Do(Verb::Play { permit }) = &mut node {
+        permit.uses = None;
     }
     (cx.program.whole_target_set(&node)).then_some(Instruction::Kernel {
         node,

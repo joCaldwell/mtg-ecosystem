@@ -1,5 +1,6 @@
 //! Look and cast/play static permissions (CR 116.2a, 401.5, 702.34a).
 use super::*;
+use crate::rules::permits::{Place, either, exile_after, permits, zones};
 
 /// CR 401.5: a continuing private look at exactly the controller's top card.
 /// CR 406.3, 607.2a: "You may look at cards exiled with this [permanent]".
@@ -46,310 +47,97 @@ pub(super) fn library_top_look(player: PlayerExpr, audience: kir::LookAudience) 
 /// CR 601.3, 611.3a: "You may cast [spells] / play [cards] [from a zone]" as
 /// one rule for each zone, or "you may cast [spells] as though they had
 /// flash".
-pub(super) fn cast_permission(
+pub(super) fn play_rules(
     permission: &ast::CardPlayInstruction,
     site: &StaticSite<'_>,
 ) -> Result<Vec<StaticAbility>, Failure> {
-    // "from among cards in graveyards that were put there from libraries
-    // this turn": no play-permission rule reads a pool of cards yet.
-    if permission.from_among.is_some() {
-        return Err(gap("play-permission:from-among"));
+    let guard = (permission.condition.as_deref())
+        .map(condition)
+        .transpose()?;
+    if permission.timing.is_some() {
+        return flash(permission, guard).map(|flash| vec![flash]);
     }
-    let ast::CardPlayInstruction {
-        who,
-        action,
-        what,
-        from,
-        from_among: None,
-        alternative_cost,
-        optional_alternative_cost: None,
-        required_if_able: None,
-        additional_costs,
-        spell_abilities: None,
-        timing,
-        using_keyword: None,
-        as_adventure: None,
-        occurrence: None,
-        condition: guard,
-        use_limit,
-        mana_payment: None,
-        riders,
-    } = permission
-    else {
-        return Err(gap("play-permission:qualifier"));
-    };
-    let guard = guard.as_deref().map(condition).transpose()?;
-    let cost = permission_cost(alternative_cost.as_deref(), additional_costs.as_deref())?;
-    let action = match action {
-        ast::CardPlayInstructionAction::Cast => kir::PlayAction::Cast,
-        ast::CardPlayInstructionAction::Play => kir::PlayAction::Play,
-    };
-    let Some(from) = from.as_deref() else {
-        if timing.is_none() || use_limit.is_some() || cost.is_some() || riders.is_some() {
-            return Err(gap("play-permission:qualifier"));
-        }
-        if action != kir::PlayAction::Cast {
-            return Err(gap("play-permission:action"));
-        }
-        let flash = StaticRule::CastAsThoughFlash {
-            affects: scope(what, true)?,
-            caster: player(who)?,
-        };
-        return Ok(vec![rule(FunctioningZone::Battlefield, flash, guard)]);
-    };
-    if timing.is_some() || !matches!(who.as_ref(), ast::PlayerRef::You(_)) {
-        return Err(gap("play-permission:zone-qualifier"));
+    let mut place = Place::Static(site);
+    let permits = permits(&mut place, permission)?;
+    if permits.iter().any(|one| one.cards != SetExpr::source()) {
+        return Ok(on_battlefield(permits, guard));
     }
-    let riders = riders.as_deref().unwrap_or_default();
-    let (functioning, affects, use_limit) = if own_card(what) {
-        // CR 113.6m: a card's permission to be cast works where the card is.
-        if use_limit.is_some() {
-            return Err(gap("play-permission:limited-scope"));
-        }
-        (None, Scope::Source, None)
-    } else {
-        let limit = match use_limit.as_deref() {
-            None => None,
-            Some(ast::CardPlayInstructionUseLimit::Turn(limit)) => Some(limit),
-            Some(_) => return Err(gap("play-permission:turn-use-ledger")),
-        };
-        let filter = one_or_each(what, limit.is_some())
-            .ok_or_else(|| gap("play-permission:limited-scope"))?;
-        (
-            Some(FunctioningZone::Battlefield),
-            matching(filter, action == kir::PlayAction::Cast)?,
-            limit
-                .map(|limit| turn_limit(limit.maximum, limit.during))
-                .transpose()?,
-        )
-    };
-    let riders = riders
-        .iter()
-        .map(|rider| permission_rider(rider, &affects, site))
-        .collect::<Result<Vec<_>, _>>()?;
-    play_zones(from)?
+    // CR 113.6m: a card's permission to be cast works where the card is.
+    let from = permission.from.as_deref();
+    let zones = from.map_or_else(|| Ok(vec![]), |from| zones(&place, from))?;
+    permits
         .into_iter()
-        .map(|zone| {
-            let functioning = match (functioning, zone) {
-                (Some(functioning), kir::PlayZone::OwnLibraryTop | kir::PlayZone::OwnGraveyard) => {
-                    functioning
-                }
-                (None, kir::PlayZone::OwnGraveyard) => FunctioningZone::Graveyard,
-                (None, kir::PlayZone::Exile) => FunctioningZone::Exile,
+        .zip(zones)
+        .map(|(permit, zone)| {
+            let functioning = match zone {
+                kir::ZoneExpr::Graveyard { .. } => FunctioningZone::Graveyard,
+                kir::ZoneExpr::Exile => FunctioningZone::Exile,
                 _ => return Err(gap("play-permission:zone")),
             };
-            let permission = StaticRule::PlayPermission {
-                zone,
-                affects: affects.clone(),
-                action,
-                use_limit,
-                cost: cost.clone(),
-                riders: riders.clone(),
-            };
-            Ok(rule(functioning, permission, guard.clone()))
+            Ok(rule(functioning, StaticRule::Permit(permit), guard.clone()))
         })
         .collect()
 }
 
-/// CR 201.5, 108.2: "this card" or "this [face type]" (the account's source
-/// nouns) names the card itself; a spell, token, emblem or ability is no card
-/// outside the battlefield.
-fn own_card(what: &ast::ObjectRef) -> bool {
-    matches!(what, ast::ObjectRef::This(this)
-        if !matches!(this.noun.as_str(), "spell" | "token" | "emblem" | "ability"))
-        && crate::references::names_source(what)
-}
-
-/// The zones "from your graveyard", "from the top of your library", "from
-/// exile", or two of them, name.
-fn play_zones(from: &ast::CardPlayInstructionFrom) -> Result<Vec<kir::PlayZone>, Failure> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your;
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Top;
-    let read =
-        |zone: ast::Zone, owner: Option<_>, position, depth: bool| match (zone, owner, position) {
-            _ if depth => Err(gap("play-permission:zone")),
-            (ast::Zone::Library, Some(&Your), Some(Top)) => Ok(kir::PlayZone::OwnLibraryTop),
-            (ast::Zone::Graveyard, Some(&Your), None) => Ok(kir::PlayZone::OwnGraveyard),
-            (ast::Zone::Exile, None, None) => Ok(kir::PlayZone::Exile),
-            _ => Err(gap("play-permission:zone")),
-        };
-    match from {
-        ast::CardPlayInstructionFrom::ZoneRef(x) => {
-            read(x.zone, x.owner.as_deref(), x.position, x.depth.is_some()).map(|zone| vec![zone])
-        }
-        ast::CardPlayInstructionFrom::AnyOf(zones) => (zones.any_of.iter())
-            .map(|x| read(x.zone, x.owner.as_deref(), x.position, x.depth.is_some()))
-            .collect(),
-    }
-}
-
-/// CR 601.3, 116.2a: "Once during each of your turns, you may play a land or
-/// cast [a spell] from your graveyard." One rule and one use for both: a card
-/// played as a land, or cast as a spell that is no land (CR 300.2a).
-pub(super) fn play_or_cast(
+/// CR 601.3, 116.2a: "you may play a land or cast [a spell]" with one limit.
+pub(super) fn either_rules(
     choice: &ast::StaticEffectPlayPermissionChoice,
     site: &StaticSite<'_>,
-) -> Result<StaticAbility, Failure> {
-    let refuse = |what: &str| gap(&format!("play-permission-choice:{what}"));
-    let ast::StaticEffectPlayPermissionChoiceUseLimit::Variant(limit) = &*choice.use_limit else {
-        return Err(refuse("use-limit"));
-    };
-    let ast::StaticEffectPlayPermissionChoiceUseLimitVariant::Turn(limit) = &**limit else {
-        return Err(refuse("use-limit"));
-    };
-    let [land, spell] = choice.permissions.as_slice() else {
-        return Err(refuse("members"));
-    };
-    if land.who != spell.who || land.from != spell.from || land.riders != spell.riders {
-        return Err(refuse("members"));
-    }
-    let member = |permission: &ast::CardPlayInstruction, action, spell| {
-        let ast::CardPlayInstruction {
-            who,
-            action: printed,
-            what,
-            from: Some(from),
-            from_among: None,
-            alternative_cost: None,
-            optional_alternative_cost: None,
-            required_if_able: None,
-            additional_costs: None,
-            spell_abilities: None,
-            timing: None,
-            using_keyword: None,
-            as_adventure: None,
-            occurrence: None,
-            condition: None,
-            use_limit: None,
-            mana_payment: None,
-            riders: _,
-        } = permission
-        else {
-            return Err(refuse("qualifier"));
-        };
-        let filter = one_or_each(what, true).ok_or_else(|| refuse("scope"))?;
-        if *printed != action
-            || !matches!(**who, ast::PlayerRef::You(_))
-            || play_zones(from)? != [kir::PlayZone::OwnGraveyard]
-        {
-            return Err(refuse("scope"));
-        }
-        let Scope::Matching { filter, .. } = matching(filter, spell)? else {
-            unreachable!("matching gives a matching scope")
-        };
-        Ok(filter)
-    };
-    let kind = kir::Atom::Type {
-        kind: CardKind::Land,
-    };
-    let lands = member(land, ast::CardPlayInstructionAction::Play, false)?;
-    if !lands.0.contains(&kind) {
-        return Err(refuse("land"));
-    }
-    let mut spells = member(spell, ast::CardPlayInstructionAction::Cast, true)?;
-    spells.0.push(kir::Atom::NotType {
-        kind: CardKind::Land,
-    });
-    let affects = Scope::matching(Pred(vec![kir::Atom::AnyOf {
-        alternatives: vec![lands, spells],
-    }]));
-    let riders = (land.riders.iter().flatten())
-        .map(|rider| permission_rider(rider, &affects, site))
-        .collect::<Result<Vec<_>, _>>()?;
-    let permission = StaticRule::PlayPermission {
-        zone: kir::PlayZone::OwnGraveyard,
-        affects,
-        action: kir::PlayAction::Play,
-        use_limit: Some(turn_limit(limit.maximum, limit.during)?),
-        cost: None,
-        riders,
-    };
-    Ok(rule(FunctioningZone::Battlefield, permission, None))
+) -> Result<Vec<StaticAbility>, Failure> {
+    either(&mut Place::Static(site), choice).map(|permits| on_battlefield(permits, None))
 }
 
-/// CR 611.3: "If you do, it enters with [counters] / gains [ability]": what a
-/// play under the permission does to the card it plays.
-fn permission_rider(
-    rider: &ast::PermissionRider,
-    affects: &Scope,
-    site: &StaticSite<'_>,
-) -> Result<kir::PermissionRider, Failure> {
-    let refuse = |what: &str| gap(&format!("play-permission:rider:{what}"));
-    let spell = |filter: Option<&ast::ObjectFilter>| -> Result<Pred, Failure> {
-        let Some(filter) = filter else {
-            return Ok(Pred::default());
-        };
-        let Scope::Matching { mut filter, .. } = matching(filter, true)? else {
-            unreachable!("matching gives a matching scope")
-        };
-        // The printed noun may only repeat what the permission says.
-        if let Scope::Matching { filter: played, .. } = affects {
-            filter.0.retain(|atom| !played.0.contains(atom));
-        }
-        Ok(filter)
+fn on_battlefield(permits: Vec<kir::Permit>, guard: Option<Cond>) -> Vec<StaticAbility> {
+    (permits.into_iter())
+        .map(|permit| {
+            rule(
+                FunctioningZone::Battlefield,
+                StaticRule::Permit(permit),
+                guard.clone(),
+            )
+        })
+        .collect()
+}
+
+/// CR 601.3c: "[player] may cast [spells] as though they had flash".
+fn flash(
+    permission: &ast::CardPlayInstruction,
+    guard: Option<Cond>,
+) -> Result<StaticAbility, Failure> {
+    let ast::CardPlayInstruction {
+        who,
+        action: ast::CardPlayInstructionAction::Cast,
+        what,
+        from: None,
+        from_among: None,
+        alternative_cost: None,
+        optional_alternative_cost: None,
+        required_if_able: None,
+        additional_costs: None,
+        spell_abilities: None,
+        timing: Some(_),
+        using_keyword: None,
+        as_adventure: None,
+        occurrence: None,
+        condition: _,
+        use_limit: None,
+        mana_payment: None,
+        riders: None,
+    } = permission
+    else {
+        return Err(gap("play-permission:zone-qualifier"));
     };
-    match rider {
-        ast::PermissionRider::Entry(entry) => {
-            let ast::PermissionRiderEntry {
-                applies_to,
-                tapped: None,
-                counters: Some(counters),
-            } = &**entry
-            else {
-                return Err(refuse("entry"));
-            };
-            let [one] = counters.as_slice() else {
-                return Err(refuse("counters"));
-            };
-            let counter =
-                object_counter_kind(&one.counter.r#type).map_err(|_| refuse("counter-kind"))?;
-            let count = u32::try_from(fixed_value(&one.count)?).map_err(|_| refuse("counters"))?;
-            if one.entrant.is_some() {
-                return Err(refuse("counters"));
-            }
-            Ok(kir::PermissionRider::EntryCounters {
-                counter,
-                count,
-                spell: spell(applies_to.as_deref())?,
-            })
-        }
-        ast::PermissionRider::GainAbilities(gains) => {
-            if !spell(gains.applies_to.as_deref())?.is_empty() {
-                return Err(refuse("applies-to"));
-            }
-            let until = match gains.duration.as_deref() {
-                None => kir::Until::Indefinite,
-                Some(ast::Duration::EndOfTurn(_)) => kir::Until::EndOfTurn,
-                Some(_) => return Err(refuse("duration")),
-            };
-            let [grant] = gains.abilities.as_slice() else {
-                return Err(refuse("abilities"));
-            };
-            let change = match grant {
-                // CR 611.2a: the effect of the play grants it, as a
-                // resolving effect would, not the permission itself.
-                ast::GainedAbility::Quoted(quote) => {
-                    match crate::references::resolving_quoted(|| (site.quoted)(&quote.ability))? {
-                        QuotedAbility::Triggered(ability) => Change::GrantAbility {
-                            ability: GrantedAbility::Triggered(ability),
-                        },
-                        _ => return Err(refuse("abilities")),
-                    }
-                }
-                other => Change::AddKeywords {
-                    keywords: vec![keyword(other)?.into()],
-                },
-            };
-            Ok(kir::PermissionRider::gains(change, until, site.block))
-        }
-        other => Err(refuse(&variant(other))),
-    }
+    let flash = StaticRule::CastAsThoughFlash {
+        affects: scope(what, true)?,
+        caster: player(who)?,
+    };
+    Ok(rule(FunctioningZone::Battlefield, flash, guard))
 }
 
 /// CR 614.1a: "If a spell cast this way would be put into your graveyard,
 /// exile it instead" is what the permission just before it does to its
 /// spells. `None` for any other replacement.
-pub(super) fn exiled_instead(
+pub(super) fn exile_cast_spells(
     replacement: &ast::ReplacementInstruction,
     before: &mut [StaticAbility],
 ) -> Option<Result<(), Failure>> {
@@ -358,51 +146,17 @@ pub(super) fn exiled_instead(
         Ok(crate::rules::MoveExile::CastSpell)
     );
     cast_this_way.then_some(())?;
-    Some(match before.last_mut().map(|ability| &mut ability.effect) {
+    let permit = match before.last_mut().map(|ability| &mut ability.effect) {
         Some(StaticEffect::Rule {
-            rule:
-                StaticRule::PlayPermission {
-                    action: kir::PlayAction::Cast,
-                    riders,
-                    ..
-                },
+            rule: StaticRule::Permit(permit),
             ..
-        }) if !riders.contains(&kir::PermissionRider::ExileInstead) => {
-            riders.push(kir::PermissionRider::ExileInstead);
-            Ok(())
-        }
-        _ => Err(gap("play-permission:rider:exile-instead")),
-    })
-}
-
-/// CR 118.9, 601.2f-h: "by [cost] rather than paying its mana cost" or "by
-/// [cost] in addition to paying its other costs". An alternative's mana
-/// replaces the mana cost ({0} when it names none); X and hybrid reject.
-fn permission_cost(
-    alternative: Option<&ast::CardPlayInstructionAlternativeCost>,
-    additional: Option<&[ast::Cost]>,
-) -> Result<Option<kir::PlayPrice>, Failure> {
-    let (alternative, costs) = match (alternative, additional) {
-        (None, None) => return Ok(None),
-        (Some(ast::CardPlayInstructionAlternativeCost::Pay(pay)), None) => (true, &pay.costs[..]),
-        (None, Some(costs)) => (false, costs),
-        _ => return Err(gap("play-permission:qualifier")),
+        }) if permit.action == kir::PlayAction::Cast => Some(permit),
+        _ => None,
     };
-    let paid = crate::compose::costs::activation(costs)?;
-    crate::compose::costs::printed_life(&paid)?;
-    if paid.announces_mana() {
-        return Err(gap("play-permission:cost-announcement"));
-    }
-    if !alternative && paid.mana.is_some() {
-        return Err(gap("play-permission:cost"));
-    }
-    Ok(Some(match alternative {
-        true => {
-            let mana = paid.base_mana().into();
-            kir::PlayPrice::instead(kir::Cost::of(Some(mana), paid.terms))
-        }
-        false => kir::PlayPrice::extra(paid),
-    }))
+    Some(match exile_after(permit) {
+        true => Ok(()),
+        false => Err(gap("play-permission:rider:exile-instead")),
+    })
 }
 
 /// CR 702.34a, 118.9, 611.3a: "[cards] in your graveyard have flashback. The
@@ -452,14 +206,18 @@ pub(super) fn granted_graveyard_flashback(
     filter.zone = None;
     Ok(Some(rule(
         FunctioningZone::Battlefield,
-        StaticRule::PlayPermission {
-            zone: kir::PlayZone::OwnGraveyard,
-            affects: Scope::matching(static_filter(&filter)?),
-            action: kir::PlayAction::Cast,
-            use_limit: None,
-            cost: Some(kir::PlayPrice::granted_flashback()),
-            riders: vec![],
-        },
+        StaticRule::Permit(kir::Permit {
+            spell: static_filter(&filter)?,
+            ..kir::Permit::flashback(
+                SetExpr::Matching {
+                    zone: kir::ZoneExpr::Graveyard {
+                        of: PlayerExpr::static_controller(),
+                    },
+                    filter: Pred::default(),
+                },
+                PlayerExpr::static_controller(),
+            )
+        }),
         x.condition.as_deref().map(condition).transpose()?,
     )))
 }

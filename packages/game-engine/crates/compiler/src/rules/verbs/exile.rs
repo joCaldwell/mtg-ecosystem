@@ -468,18 +468,41 @@ pub(super) fn uncast_cards(what: &ast::ObjectRef) -> bool {
 
 /// CR 608.2g: the next sentence offers just the card found or exiled.
 pub(super) fn casts_hit(sentence: &ast::Sentence) -> bool {
-    let [ast::Effect::PlayCard(play)] = sentence.steps.as_slice() else {
+    let [step @ ast::Effect::PlayCard(play)] = sentence.steps.as_slice() else {
         return false;
     };
-    let Ok((play, Some(price))) = play_card::offered(play) else {
+    let ast::CardPlayInstruction {
+        who,
+        action: ast::CardPlayInstructionAction::Cast,
+        what,
+        from: None,
+        from_among: None,
+        alternative_cost: Some(cost),
+        optional_alternative_cost: None,
+        required_if_able: None,
+        additional_costs: None,
+        spell_abilities: None,
+        timing: None,
+        using_keyword: None,
+        as_adventure: None,
+        occurrence: None,
+        condition: None,
+        use_limit: None,
+        mana_payment: None,
+        riders: None,
+    } = &*play.instruction
+    else {
         return false;
     };
-    price == kir::PlayPrice::free()
+    play.optional.is_some()
+        && reads_only(step, &["optional", "instruction"]).is_ok()
+        && matches!(**who, ast::PlayerRef::You(_))
+        && matches!(
+            **cost,
+            ast::CardPlayInstructionAlternativeCost::WithoutManaCost(_)
+        )
         && reveal::plain(sentence)
-        && play.action == ast::CardPlayInstructionAction::Cast
-        && play.from.is_none()
-        && play.from_among.is_none()
-        && card_result::movement_mention(&play.what, &kir::ZoneExpr::Exile) == Some(false)
+        && card_result::movement_mention(what, &kir::ZoneExpr::Exile) == Some(false)
 }
 
 /// CR 401.1, 406.2, 608.2c: one library, one free cast and a random
@@ -569,25 +592,30 @@ pub(super) fn printed_until(
         return Err(reject("filter"));
     }
     Ok(Instruction::Kernel {
-        node: exile_until_cast(cx.free_name(), player, found, false),
+        node: exile_until_cast(
+            cx.free_name(),
+            PlayerExpr::you(cx.context),
+            player,
+            found,
+            false,
+        ),
         source_block: cx.source_block,
     })
 }
 
 /// CR 608.2g, 118.9: offer only live successors of the exile named `id`.
 /// A reveal exiles just the hit. An exile scan also needs its stop filter.
-pub(super) fn cast_exiled(id: u32, filter: kir::Pred) -> kir::Node {
+pub(super) fn cast_exiled(id: u32, you: PlayerExpr, filter: kir::Pred) -> kir::Node {
+    let cards = SetExpr::Past {
+        of: kir::Past::Step { id },
+        reached: Some(kir::ZoneExpr::Exile),
+        filter: filter.clone(),
+    };
     kir::Node::Do(Verb::Play {
-        what: SetExpr::Past {
-            of: kir::Past::Step { id },
-            reached: Some(kir::ZoneExpr::Exile),
-            filter: filter.clone(),
+        permit: kir::Permit {
+            spell: filter,
+            ..kir::Permit::cast_one(cards, you, kir::PlayPrice::free())
         },
-        action: kir::PlayAction::Cast,
-        spell: filter,
-        cost: Some(kir::PlayPrice::free()),
-        any_number: false,
-        graveyard_exile: false,
     })
 }
 
@@ -601,6 +629,7 @@ pub(super) fn cast_exiled(id: u32, filter: kir::Pred) -> kir::Node {
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(crate) fn exile_until_cast(
     id: u32,
+    you: PlayerExpr,
     player: PlayerExpr,
     found: kir::Pred,
     uncast_to_hand: bool,
@@ -618,7 +647,7 @@ pub(crate) fn exile_until_cast(
             linked: false,
         })
         .keep(id),
-        cast_exiled(id, found.clone()),
+        cast_exiled(id, you, found.clone()),
     ];
     if uncast_to_hand {
         nodes.push(kir::Node::Do(Verb::Move {
@@ -667,7 +696,10 @@ pub(super) fn discover(
         },
     ]);
     Ok(Instruction::Kernel {
-        node: exile_until_cast(cx.free_name(), PlayerExpr::you(cx.context), found, true),
+        node: {
+            let you = PlayerExpr::you(cx.context);
+            exile_until_cast(cx.free_name(), you.clone(), you, found, true)
+        },
         source_block: cx.source_block,
     })
 }

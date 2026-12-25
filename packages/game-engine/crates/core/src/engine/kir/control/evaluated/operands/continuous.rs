@@ -2,8 +2,8 @@
 
 use mtg_contracts::Keyword;
 use mtg_contracts::kir::{
-    Change, ChangeOp, ColorsValue, Fixed, Lasting, Past, Permit, PickedValue, PlayerExpr, Ref, Until,
-    Resolved, SetExpr, SubtypeFamily, SubtypesValue, Verb,
+    Change, ChangeOp, ColorsValue, Fixed, Lasting, Past, Permit, PickedValue, PlayerExpr, Ref,
+    Resolved, SetExpr, SubtypeFamily, SubtypesValue, Until, Verb,
 };
 
 use super::super::super::{Task, attach};
@@ -139,7 +139,7 @@ fn grant_play(
 ) -> Result<(), String> {
     // CR 611.2c: a rules change stays live; flashback captures its recipients
     // like any granted ability.
-    let live = permit.live_zone().is_some() && permit.price.is_none();
+    let live = permit.stays_live();
     let mut objects = match live {
         true => vec![],
         false => match txn.evaluated_objects(&task, &permit.cards)? {

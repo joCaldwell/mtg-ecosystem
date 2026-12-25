@@ -7,7 +7,7 @@
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 
 import type {
-  BattlefieldEntryModifiers, CardPlayInstruction, Effect, GainedAbility, ObjectFilter, PermissionRider, PlayerRef, Sentence,
+  BattlefieldEntryModifiers, CardPlayInstruction, Effect, GainedAbility, ObjectFilter, PlayRider, PlayerRef, Sentence,
 } from "../ast.ts";
 import type { Token } from "../lexer.ts";
 import { isManaSymbol } from "../symbols.ts";
@@ -91,7 +91,7 @@ function parseEntryRider(c: Cursor, lead: Lead): Change | null {
     const counters = tapped ? null : parseEntryCounters(c);
     if (!tapped && !counters) return null;
     const appliesTo = lead.lead === "spell-cast" ? lead.appliesTo : undefined;
-    const rider: PermissionRider = { rider: "entry", ...(appliesTo ? { appliesTo } : {}),
+    const rider: PlayRider = { rider: "entry", ...(appliesTo ? { appliesTo } : {}),
       ...(tapped ? { tapped: true as const } : {}), ...(counters ? { counters } : {}) };
     return (permission) => {
       const what = permission.what;
@@ -115,7 +115,7 @@ function parseGainRider(c: Cursor, lead: Lead): Change | null {
     if (!abilities) return null;
     const duration = parseDuration(c);
     const appliesTo = lead.lead === "spell-cast" ? lead.appliesTo : undefined;
-    const rider: PermissionRider = { rider: "gain-abilities", ...(appliesTo ? { appliesTo } : {}), abilities,
+    const rider: PlayRider = { rider: "gain-abilities", ...(appliesTo ? { appliesTo } : {}), abilities,
       ...(duration ? { duration } : {}) };
     return permission => ({ ...permission, riders: [...(permission.riders ?? []), rider] });
   });
@@ -160,7 +160,7 @@ function parseOffTimingRider(c: Cursor): Change | null {
     const effects = sentenceParser(body);
     if (!effects || effects.length !== 1 || !body.done()) return null;
     c.pos = c.tokens.length;
-    const rider: PermissionRider = { rider: "cast-off-sorcery-timing", effects };
+    const rider: PlayRider = { rider: "cast-off-sorcery-timing", effects };
     return permission => permission.action === "cast" && (permission.what.ref === "self" || permission.what.ref === "this")
       ? { ...permission, riders: [...(permission.riders ?? []), rider] } : null;
   });
@@ -204,7 +204,7 @@ function parseUseTrigger(c: Cursor, permissions: CardPlayInstruction[], choice: 
     if (!permissions.some(usable)) return c.fail("permission the trigger can refer to");
     return permissions.map(permission => {
       if (!usable(permission)) return permission;
-      const rider: PermissionRider = { rider: "use-trigger", event: event ?? permission.action, ...(appliesTo ? { appliesTo } : {}), effects };
+      const rider: PlayRider = { rider: "use-trigger", event: event ?? permission.action, ...(appliesTo ? { appliesTo } : {}), effects };
       return { ...permission, riders: [...(permission.riders ?? []), rider] };
     });
   });
@@ -218,7 +218,7 @@ function parseNextSpellRider(c: Cursor, permissions: CardPlayInstruction[]): Car
     if (permissions.length !== 1 || !permissions[0].occurrence?.next || permissions[0].action !== "cast") return null;
     let change: Change | null;
     if (c.words("that", "spell", "can't", "be", "countered")) {
-      const rider: PermissionRider = { rider: "cant-be-countered" };
+      const rider: PlayRider = { rider: "cant-be-countered" };
       change = permission => permission.riders?.some(existing => existing.rider === "cant-be-countered") ? null
         : { ...permission, riders: [...(permission.riders ?? []), rider] };
     } else if (c.isWord("that")) change = parseEntryRider(c, { lead: "used" });
@@ -230,8 +230,8 @@ function parseNextSpellRider(c: Cursor, permissions: CardPlayInstruction[]): Car
 }
 
 /** "A spell cast this way costs {2} more to cast." and its variants. */
-function parseCostChangeRider(c: Cursor): PermissionRider | null {
-  return c.attempt((c): PermissionRider | null => {
+function parseCostChangeRider(c: Cursor): PlayRider | null {
+  return c.attempt((c): PlayRider | null => {
     let caster: PlayerRef | undefined;
     if (c.words("spells", "you", "cast", "this", "way")) caster = { player: "you" };
     else {
@@ -261,7 +261,7 @@ function parseCostChangeRider(c: Cursor): PermissionRider | null {
  * applied. "If you cast a spell this way" concerns the casting permissions of
  * a coordinated group (lands are not cast); "If you do" needs one permission
  * or a choice among permissions. */
-export function parsePermissionRider(c: Cursor, permissions: CardPlayInstruction[], options: { allowIfYouDo: boolean; choice?: true }): CardPlayInstruction[] | null {
+export function parsePlayRider(c: Cursor, permissions: CardPlayInstruction[], options: { allowIfYouDo: boolean; choice?: true }): CardPlayInstruction[] | null {
   return c.attempt((c): CardPlayInstruction[] | null => {
     // "Mana of any type can be spent to cast spells this way." qualifies the
     // casting permissions without a lead; lands played this way aren't cast.
@@ -321,7 +321,7 @@ export function parseGrantRider(c: Cursor, step: Effect): boolean {
     }
   }
   if (!grants.length) return false;
-  const permissions = parsePermissionRider(c, grants.map(grant => grant.permission), { allowIfYouDo: true });
+  const permissions = parsePlayRider(c, grants.map(grant => grant.permission), { allowIfYouDo: true });
   if (!permissions) return false;
   grants.forEach((grant, index) => { grant.permission = permissions[index]; });
   return true;

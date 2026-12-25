@@ -12,7 +12,7 @@ fn perms(g: &Game) -> usize {
         .rules
         .effects
         .iter()
-        .filter(|e| matches!(e.kind, ResolvedEffectKind::PlayPermission { .. }))
+        .filter(|e| matches!(e.kind, ResolvedEffectKind::Permit { .. }))
         .count()
 }
 

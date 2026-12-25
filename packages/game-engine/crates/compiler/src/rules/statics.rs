@@ -4,7 +4,7 @@ use super::*;
 use kir::{
     ActivationBan, ActivationProhibition, Allowance, Change, Cond, CostChange, GrantedAbility,
     HandSizeChange, HistoryZone, ManaChange, PlayerAction, PlayerRestriction, Priced, PricedAction,
-    Scope, SpellAbilityGrant, StaticRule, UntapStepRule, ZoneExpr,
+    Scope, SetExpr, SpellAbilityGrant, StaticRule, UntapStepRule, ZoneExpr,
 };
 
 mod body;
@@ -42,7 +42,8 @@ use entry::{as_enters, enters_tapped, enters_with_counters, entry_payment_choice
 pub(crate) use entry::{kept_by_trigger, kept_domains};
 use entry_copy::entry_copy;
 pub(crate) use entry_copy::{copy_change, token_copy_change};
-use grants::{hand_size, keyword};
+use grants::hand_size;
+pub(super) use grants::keyword;
 pub(super) use modify::bare_keyword;
 pub(super) use modify::bare_keyword_ability;
 use modify::{modify, negative};
@@ -51,8 +52,8 @@ pub(crate) use move_replacement::{entry_gift, move_subject, uncast_entry};
 pub(super) use numbers::number;
 use numbers::{counted_beside, counted_set};
 use permissions::{
-    cast_permission, exiled_instead, granted_graveyard_flashback, library_top_look,
-    look_permission, play_or_cast,
+    either_rules, exile_cast_spells, granted_graveyard_flashback, library_top_look,
+    look_permission, play_rules,
 };
 use prevention::*;
 pub(super) use prevention::{read_apart, source_filter};
@@ -63,6 +64,7 @@ use prohibitions::{
 use protection::granted_protection;
 use replacement::*;
 pub(super) use replacement::{Stated, stated_replacement};
+pub(super) use scope::spells;
 use scope::{
     and, class_alternatives, graveyard_zone, host_filter_fold, matching, player,
     qualified_condition, same_host, scope, static_filter, zoned_scope,
@@ -70,7 +72,7 @@ use scope::{
 pub(crate) use spell_grants::*;
 use turn_steps::*;
 
-fn gap(code: &str) -> Failure {
+pub(super) fn gap(code: &str) -> Failure {
     unsupported("static", format!("static:{code}"))
 }
 
@@ -142,7 +144,7 @@ fn rule(
     ability(functioning_zone, StaticEffect::Rule { rule, condition })
 }
 
-fn fixed_value(n: &ast::Amount) -> Result<i64, Failure> {
+pub(super) fn fixed_value(n: &ast::Amount) -> Result<i64, Failure> {
     match n {
         ast::Amount::Fixed(x) => Ok(x.value),
         _ => Err(gap(&format!("amount:{}", variant(n)))),
@@ -370,7 +372,7 @@ pub(crate) fn lower_static(
             let mut abilities = Vec::new();
             for effect in &x.effects {
                 if let S::Replacement(x) = effect
-                    && let Some(folded) = exiled_instead(&x.replacement, &mut abilities)
+                    && let Some(folded) = exile_cast_spells(&x.replacement, &mut abilities)
                 {
                     folded?;
                     continue;
@@ -512,9 +514,9 @@ pub(crate) fn lower_static(
         S::AlternativeCost(x) => return given_alternative(x),
         S::PlayPermission(x) => {
             return free_from_hand(&x.permission)
-                .unwrap_or_else(|| cast_permission(&x.permission, site));
+                .unwrap_or_else(|| play_rules(&x.permission, site));
         }
-        S::PlayPermissionChoice(x) => play_or_cast(x, site)?,
+        S::PlayPermissionChoice(x) => return either_rules(x, site),
         S::LookPermission(x) => look_permission(&x.permission)?,
         S::CastRestriction(_) => return Err(gap("cast-restriction")),
         S::TargetChoiceRequirement(_) => return Err(gap("target-choice-requirement")),
