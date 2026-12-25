@@ -358,7 +358,7 @@ fn named_in(
 fn asked(filter: &ast::ObjectFilter, casts: bool) -> Result<Pred, Failure> {
     if let (false, Some([land, spell])) = (casts, filter.any_of.as_deref())
         && spell.cls == Some(ast::ObjectFilterCls::Spell)
-        && crate::operands::present_fields(filter) == ["anyOf"]
+        && crate::operands::present_fields(filter) == ["any_of"]
     {
         let land = statics::spells(land, false)?;
         let mut spell = statics::spells(spell, true)?;

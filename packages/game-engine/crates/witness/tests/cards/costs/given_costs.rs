@@ -26,6 +26,11 @@ const FLAMES: &str = record!("37a18736-5fe2-4897-809b-013497bdd890");
 const MIND_EATER: &str = record!("dfea918b-5702-4c12-ba36-e6aa4ace09c7");
 const ALUREN: &str = record!("44e02e70-07ab-4795-8037-55185bd11d54");
 const HULK: &str = record!("8c4da760-8913-46ca-b00c-bba6d877d482");
+const JOY: &str = record!("3b3ecaf2-7e95-4b62-9bc0-a61985508808");
+const AUGURY: &str = record!("c9160997-0305-47f5-9a2f-77588d167da0");
+const AMULET: &str = record!("f3d4f5ab-0ff4-48e1-8cf0-163b290804a5");
+const ORNITHOPTER: &str = record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba");
+const RELAY: &str = record!("973c684c-a396-4e40-8aaa-365bc64a6f9a");
 const FRENZY: &str = record!("3715e8b8-31df-499b-8a91-1bcd1199d6eb");
 
 #[test]
@@ -220,6 +225,34 @@ fn the_cards_a_permission_opens() {
             "any; 0H Forest; 0H Goblin Piker; 0L Forest; 0B Experimental Frenzy; 0B Mountain*2",
             "chk can_land 0=n; chk can_cast 1=n; land 2; settle",
             "zone 2=B; hand 0=2",
+        ),
+        (
+            "one free spell of each type, whichever type an artifact creature turns out to use",
+            &[AUGURY, ORNITHOPTER, PIKER],
+            "any; 0H Aminatou's Augury; 0L Ornithopter; 0L Goblin Piker*2; 0L Forest*8; 0B Island*8",
+            "cast 0; pay 12..=19; to_choice; pick 0; settle; cast 1; settle; chk can_cast 3=y; cast 2; settle; chk can_cast 3=n",
+            "zone 1=B; zone 2=B; zone 3=E",
+        ),
+        (
+            "two of three exiled cards, a land among them, and no more",
+            &[JOY, PIKER],
+            "any; 0H March of Reckless Joy; 0L Mountain; 0L Goblin Piker*2; 0L Forest*4; 0B Mountain*8",
+            "cast 0; add_cost -; x 3; pay 8..=11; settle; chk can_cast 3=y; land 1; cast 2; pay 12,13; settle; chk can_cast 3=n",
+            "zone 1=B; zone 2=B; zone 3=E",
+        ),
+        (
+            "the next exile ends the play, though not of a spell already cast",
+            &[AMULET, PIKER],
+            "any; 0H Unstable Amulet*2; 0L Goblin Piker; 0L Forest*8; 0B Mountain*6",
+            "cast 0; pay 11,12; settle; cast 1; pay 13,14; settle; act 0; settle; to_main 0; cast 2; pay 11,12; order 0,1; act 0; pass 5; chk zone 4=E; chk zone 2=S; restore; settle",
+            "zone 2=B; life 1=38; can_land 4=y",
+        ),
+        (
+            "an exiled land waits for its player's next turn",
+            &[RELAY],
+            "any; 0H Galvanic Relay; 0L Forest*8; 0B Mountain*3",
+            "cast 0; pay 9..=11; settle; chk zone 1=E; chk can_land 1=n; restore; to_main 0; land 1; settle",
+            "zone 1=B",
         ),
     ]);
 }
