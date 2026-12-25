@@ -28,8 +28,8 @@ export interface GameBrowserHost {
   startRequestBudget?: () => () => void;
   /** Same-origin card image route (deck-builder `/api/card-images`). */
   cardImages?: string;
-  /** Load the pictures of the viewer's own deck, so a drawn card has its picture; returns how to stop. */
-  warmDeck?(deckId: number): () => void;
+  /** Load the pictures of the deck the viewer plays, their own or a precon, so a drawn card has its picture; returns how to stop. */
+  warmDeck?(deck: number | `precon:${number}`): () => void;
   /** Same-origin token printings route (deck-builder `/api/token-printings`). */
   tokenPrintings?: string;
   /** The signed-in product account, keying browser-local game preferences. */

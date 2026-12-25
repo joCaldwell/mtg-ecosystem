@@ -18,8 +18,8 @@ use mtg_contracts::{
     kir::{
         Amount, Atom, AttackEntry, ChoiceBy, ChoiceDomain, CombatAct, CombatOther, CombatRule,
         CombatSays, CombatScope, CostN, Destination, EntryFace, FaceDownEntry, FaceTurn,
-        KeywordAction, LibraryPlace, Node, Past, Pay, PlayerExpr, Ref, SetExpr, TokenSpec, Verb,
-        ZoneExpr,
+        KeywordAction, LibraryPlace, Node, ObjectDesignation, Past, Pay, PlayerExpr, Ref, SetExpr,
+        TokenSpec, Verb, ZoneExpr,
     },
 };
 
@@ -335,6 +335,11 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
                 ("Choose where to put counters", "Put counters", "Put none")
             }
             Some(Verb::CreateTokens { .. }) => ("Choose a token to copy", "Copy", "Copy none"),
+            // CR 701.54a: the choice is who becomes the Ring-bearer.
+            Some(Verb::DesignateObjects {
+                designation: ObjectDesignation::RingBearer,
+                ..
+            }) => ("Choose your Ring-bearer", "Choose", "Choose none"),
             Some(Verb::DesignateObjects { .. }) => ("Choose a creature", "Choose", "Choose none"),
             _ => ("Choose cards", "Choose", "Choose none"),
         },

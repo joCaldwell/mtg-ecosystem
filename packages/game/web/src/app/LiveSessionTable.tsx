@@ -356,8 +356,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const pace = shownReveal && revealPace(revealFeed!, asked);
   const reveal = useMemo(() => {
     if (!shownReveal) return undefined;
-    const { id, player, looked, from, cards, source } = shownReveal;
-    return { id, player, looked, pace, zone: ZONE_NAMES[from], source: source && faceOf(source, prints, images).name, cards: cards.map((oracle) => oracleCard(prints, images, oracle)) };
+    const { id, player, looked, from, cards, source, vote } = shownReveal, faces = cards.map((oracle) => oracleCard(prints, images, oracle));
+    return { id, player, looked, pace, zone: ZONE_NAMES[from], source: vote ? faces[0]?.name : source && faceOf(source, prints, images).name, cards: faces, ...(vote && { vote }) };
   },
     [shownReveal, pace, prints, images]);
   const departed = useCallback((handle: string, oracle?: string | null, name?: string) => departedCandidate(prints, images, handle, oracle, name), [prints, images]);

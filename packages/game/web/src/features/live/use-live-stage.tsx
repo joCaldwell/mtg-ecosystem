@@ -174,7 +174,10 @@ export function useLiveStage({
     const tucked = new Set([...galleryGroups.values()].flatMap((ids) => ids.slice(0, -1)));
     const looked = pooled.length > 0 && home.endsWith('library');
     const part = pooled.length > 0 && shown.length < whole.length;
-    return { title: looked ? 'Cards you looked at' : part ? 'Cards offered' : pile ? pileTitle(pile) : hand ? `${chipNames.get(hand) ?? 'Seat'}, Hand` : from.length && from.every((p) => p.label === 'Graveyard') ? 'Graveyards' : 'Cards', noun: pile && !looked && !part ? pile.label.toLowerCase() : 'cards', origin: pile?.id ?? null,
+    // The whole library, still shown for a choice that is no search: it is among the cards a search found.
+    const owner = view.objects.find((x) => x.handle === galleryIds[0])?.owner;
+    const found = !searching && home.endsWith('library') && whole.length === view.players.find((p) => p.player === owner)?.library_count;
+    return { found, title: looked ? 'Cards you looked at' : part ? 'Cards offered' : pile ? pileTitle(pile) : hand ? `${chipNames.get(hand) ?? 'Seat'}, Hand` : from.length && from.every((p) => p.label === 'Graveyard') ? 'Graveyards' : 'Cards', noun: pile && !looked && !part ? pile.label.toLowerCase() : 'cards', origin: pile?.id ?? null,
       cards: tucked.size ? shown.filter((card) => !tucked.has(card.id)) : shown };
   }, [galleryIds, galleryGroups, searching, pileCards, view, chipNames, cards]);
   const galleryOn = !!galleryShown;
@@ -187,7 +190,7 @@ export function useLiveStage({
   // finds its search, filters and scroll as they were.
   const decisionGallery = galleryShown && !onStage ? <div key="decision" className={styles.held} data-held={browsed ? '' : undefined} inert={!!browsed}>
     <Gallery key={requestKey} title={galleryShown.title} detail={asked && explanation && listNote(asked, explanation)} cards={galleryShown.cards} zone={galleryShown.origin?.split(':').at(-1) ?? 'pick'}
-      search={searching} eligible={eligible} groups={galleryGroups} display={gallery} onDisplay={onGalleryChange ?? (() => {})} onView={() => setGalleryAway(requestKey)} /></div> : null;
+      search={searching} narrow={galleryShown.found} eligible={eligible} groups={galleryGroups} display={gallery} onDisplay={onGalleryChange ?? (() => {})} onView={() => setGalleryAway(requestKey)} /></div> : null;
 
   // CR 201.4: a card's name, any there is. The cards core suggests are ones
   // every player sees, or this one's own.

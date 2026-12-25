@@ -99,9 +99,9 @@ export function buildStack({ view, cursor, byHandle, printed, images, tones, nam
   };
 }
 
-/** A trigger's text as its source prints it: core sends a keyword's bare name, whose reminder text is on the card. */
+/** An ability's text as its source prints it: core sends a keyword's bare name and cost, whose reminder text is on the card. */
 export function withReminder<T extends string | null | undefined>(text: T, printed: string | null | undefined): T | string {
-  return text && /^[A-Z][a-z' -]+$/.test(text) && printed?.split('\n').find((line) => line.startsWith(`${text} (`)) || text;
+  return text && /^[A-Z][a-z' -]+(?: (?:\{[^}]+\})+)?$/.test(text) && printed?.split('\n').find((line) => line.startsWith(`${text} (`)) || text;
 }
 
 /** What a trigger does, without what set it off (CR 603.1): "draw a card". A keyword leads its reminder text's

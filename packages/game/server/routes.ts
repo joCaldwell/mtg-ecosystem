@@ -6,6 +6,7 @@ import type { BoardStart } from "@multiverse/game-server-sdk";
 import { gunzipSync, gzipSync } from "node:zlib";
 import type { ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
 import { playableDecks, type PlayableList } from "./playable.ts";
+import { preconPictures } from "./bot-decks.ts";
 /** Gzip (RFC 9110 §8.4.1.3) when the client accepts it: a page of views shrinks many-fold. */
 function gzipped(accept: string | undefined, body: string): Buffer | null {
   return body.length >= 1024 && acceptsGzip(accept) ? gzipSync(body, { level: 3 }) : null;
@@ -167,6 +168,8 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
     return json(200, await launched(await games.launch(actor, game, seats(body.seats, game), body.request_id, server(body.server_id), body.title)));
   }
   if (req.method === "GET" && url.pathname === "/api/games/precons") return json(200, { precons: await games.precons(format(url.searchParams.get("format")), (await playable.list())?.ids) });
+  const pictured = /^\/api\/games\/precons\/(\d{1,9})\/pictures$/.exec(url.pathname);
+  if (req.method === "GET" && pictured) return json(200, { cards: await playable.ports.sql(() => preconPictures(playable.ports, Number(pictured[1]))) });
   // The deck builder's "playable now" marks: the list (revalidated by its
   // SHA-256 ETag, so a new release shows at once) and the owner's decks it admits or holds back.
   if (req.method === "GET" && (url.pathname === "/api/games/playable" || url.pathname === "/api/games/playable/decks")) {

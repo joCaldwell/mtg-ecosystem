@@ -85,7 +85,8 @@ export function PlayPage({ deckId: requested, precon: requestedPrecon, server }:
   const pickedDeck = !open && deckId !== undefined ? decks.data?.find(deck => deck.id === deckId) : undefined;
   const owned = open && "deck_id" in open.deck ? open.deck : undefined;
   const openDeck = owned && decks.data?.find(deck => deck.id === owned.deck_id);
-  const prefetchDeckId = open ? (openDeck && openDeck.revision === owned?.revision ? openDeck.id : undefined) : deckId;
+  const openPrecon = open ? "precon" in open.deck ? open.deck.precon : undefined : precon;
+  const prefetchDeckId = openPrecon ? `precon:${openPrecon}` as const : open ? (openDeck && openDeck.revision === owned?.revision ? openDeck.id : undefined) : deckId;
   const prefetchRevision = open ? openDeck?.revision : pickedDeck?.revision;
   useEffect(() => () => cancelDeckImagePrefetch(), []);
   // Warm the picked deck's (or unchanged open game's) card images in document
@@ -93,7 +94,7 @@ export function PlayPage({ deckId: requested, precon: requestedPrecon, server }:
   // deck id is known, overlapping with `/play` setup so the opening hand paints
   // with zero image fetch delay.
   useEffect(() => {
-    if (prefetchDeckId === undefined || (decks.data && !open && !pickedDeck)) {
+    if (prefetchDeckId === undefined || (decks.data && !open && !pickedDeck && !openPrecon)) {
       cancelDeckImagePrefetch();
       return;
     }

@@ -636,6 +636,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     admission, launch, rematch, branch, checkBoard: admissions.checkBoard, launchBoard, resume, precons: (format: Format, playable?: ReadonlySet<string>) => sql(() => precons(ports, format, playable)), servers, pauseServer, restartServer, serverRemoved, endGame, removeGame, report, startShared: shared.start, leaveGame: shared.leave,
     async nativeProxy(actor: Actor, id: string, request: NativeGameProxyRequest, disconnected?: AbortSignal): Promise<NativeGameProxyResponse> {
       const { game, grant } = await sql(() => seated(actor, id));
+      if (game.shared) presence.seen(id, grant.seat);
       const native = adapterFor(game);
       // A finished game still answers its seats' reads for a moment.
       const readable = (record: StoredGame) => record.state === "active" || request.method === "GET" && supervisor.finalReads(record);
