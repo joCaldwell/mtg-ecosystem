@@ -1,7 +1,7 @@
 import { validateStreamPage, type PrintedCard } from '@multiverse/game-server-sdk';
 import { gunzipSync, gzipSync } from "node:zlib";
 import { ServiceError } from "@mtg-ecosystem/deck-builder/application";
-import { playerCount, type StoredGame } from "../shared/contracts.ts";
+import type { GameRecord } from "./game-records.ts";
 import {
   MAX_CHOICE_SUMMARY_CHARS,
   MAX_REPLAY_COMPRESSED_BYTES,
@@ -45,16 +45,21 @@ const FACE_KEYS = new Set(["name", "oracle_text", "mana_cost", "type_line", "ima
 const STEP_KEYS = new Set(["cursor", "observation", "looks", "events"]);
 const OBS_KEYS = new Set(["observation_version", "view", "decision", "decision_context", "combat_forecast"]);
 
-function checkOutcome(value: unknown, game: StoredGame): StoredReplayRead["outcome"] {
-  if (!game.outcome || !isRecord(value)) invalid();
-  if (game.outcome.kind === "draw") {
+function checkOutcome(value: unknown, { result }: ReplayOwner): StoredReplayRead["outcome"] {
+  // Whoever left before the end recorded none.
+  if (value === null) return null;
+  // The same answer whatever is claimed: an upload must not ask how a running game stands.
+  if (!result) throw new ServiceError("This game is still going on.", 409);
+  const { outcome } = result;
+  if (!outcome || !isRecord(value)) invalid();
+  if (outcome.kind === "draw") {
     checkKeys(value, new Set(["outcome"]));
     if (value.outcome !== "draw") invalid();
     return { outcome: "draw" };
   }
   checkKeys(value, new Set(["outcome", "player"]));
-  if (value.outcome !== "win" || value.player !== game.outcome.winner) invalid();
-  return { outcome: "win", player: game.outcome.winner };
+  if (value.outcome !== "win" || value.player !== outcome.winner) invalid();
+  return { outcome: "win", player: outcome.winner };
 }
 
 function checkCards(value: unknown): PrintedCard[] {
@@ -78,21 +83,23 @@ function checkCards(value: unknown): PrintedCard[] {
   });
 }
 
-function checkIdentity(read: Record<string, unknown>, game: StoredGame): StoredReplayRead {
+/** Whose recording it must be. The seat is the record's, never the upload's. */
+type ReplayOwner = Pick<GameRecord, "game_id" | "seat" | "facts" | "result">;
+function checkIdentity(read: Record<string, unknown>, game: ReplayOwner): StoredReplayRead {
   checkKeys(read, READ_KEYS);
   // Start::profile() reports BOARD_PROFILE for a board, even on a dynamic host.
-  const profile = game.others === null ? "commander-board" : game.identity.profile;
-  if (read.match_id !== game.id || read.viewer !== 0 || read.profile !== profile
-    || read.engine_build_id !== game.identity.engine_build_id
-    || read.server_build_id !== game.identity.server_build_id) invalid("Replay identity does not match this game.");
+  const { identity } = game.facts, profile = game.facts.board ? "commander-board" : identity.profile;
+  if (read.match_id !== game.game_id || read.viewer !== game.seat || read.profile !== profile
+    || read.engine_build_id !== identity.engine_build_id
+    || read.server_build_id !== identity.server_build_id) invalid("Replay identity does not match this game.");
   const next = typeof read.next === "string" && CURSOR.test(read.next) ? read.next : invalid();
   return {
-    match_id: game.id,
-    viewer: 0,
+    match_id: game.game_id,
+    viewer: game.seat,
     profile,
     protocol_version: int(read.protocol_version, 1, 0xffff_ffff),
-    engine_build_id: game.identity.engine_build_id,
-    server_build_id: game.identity.server_build_id,
+    engine_build_id: identity.engine_build_id,
+    server_build_id: identity.server_build_id,
     next,
     outcome: checkOutcome(read.outcome, game),
   };
@@ -128,7 +135,7 @@ function decodeReplay(raw: Buffer, compressed: boolean): string {
 
 /** Check uploads and archives against the current SDK. Compatible changes
  * keep old replays readable even when the host's schema hash changes. */
-function validateReplay(json: string, game: StoredGame) {
+function validateReplay(json: string, game: ReplayOwner) {
   let input: unknown;
   try { input = JSON.parse(json); }
   catch { invalid(); }
@@ -155,7 +162,7 @@ function validateReplay(json: string, game: StoredGame) {
   }
   for (const item of pools.objects) {
     if (!isRecord(item) || typeof item.handle !== "string" || !item.handle.length
-      || !Number.isSafeInteger(item.owner) || item.owner < 0 || item.owner >= playerCount(game)
+      || !Number.isSafeInteger(item.owner) || item.owner < 0 || item.owner >= game.facts.seats.length
       || !isRecord(item.zone) || typeof item.zone.zone !== "string") invalid();
   }
   if (!Array.isArray(input.steps) || input.steps.length < 2 || input.steps.length > MAX_REPLAY_STEPS) invalid();
@@ -174,7 +181,7 @@ function validateReplay(json: string, game: StoredGame) {
     if (!isRecord(obs)) invalid();
     checkKeys(obs, OBS_KEYS);
     int(obs.observation_version, 1, 0xffff_ffff);
-    if (!isRecord(obs.view) || obs.view.viewer !== 0 || !isRecord(obs.view.turn)) invalid();
+    if (!isRecord(obs.view) || obs.view.viewer !== game.seat || !isRecord(obs.view.turn)) invalid();
     const round = obs.view.setup ? 0 : int(obs.view.turn.round, 0, 10_000);
     if (index === 0 && !obs.view.setup) partial = true;
     roundsSet.add(round);
@@ -197,7 +204,7 @@ function validateReplay(json: string, game: StoredGame) {
     } catch { invalid(); }
     const decision = obs.decision as StoredReplayStep["observation"]["decision"];
     if (decision) {
-      if (decision.player !== 0) invalid();
+      if (decision.player !== game.seat) invalid();
       seenTokens.add(str(decision.token, 1, 256));
     }
     weight += replayStepWeight(view, decision?.candidates.length ?? 0, events?.length ?? 0);
@@ -233,7 +240,7 @@ function validateReplay(json: string, game: StoredGame) {
 }
 
 /** Store only the validated viewer recording, compressed once on upload. */
-export function validateUploadedReplay(raw: Buffer, compressed: boolean, game: StoredGame): ValidatedReplay {
+export function validateUploadedReplay(raw: Buffer, compressed: boolean, game: ReplayOwner): ValidatedReplay {
   const { clean, rounds, lastCursor } = validateReplay(decodeReplay(raw, compressed), game);
   const expanded = Buffer.from(JSON.stringify(clean), "utf8");
   if (expanded.length > MAX_REPLAY_EXPANDED_BYTES) tooLarge();
@@ -275,7 +282,7 @@ export function isNonLossyReplayUpdate(existing: ExistingReplayMeta | undefined,
 
 /** Re-verify stored replay bytes on read (bounded decompression + game/viewer identity).
  * Returns null if incompatible or corrupted so the caller falls back cleanly. */
-export function readVerifiedReplay(row: { schema_version: number; payload: Uint8Array }, game: StoredGame): { gzipped: Buffer; json: string } | null {
+export function readVerifiedReplay(row: { schema_version: number; payload: Uint8Array }, game: ReplayOwner): { gzipped: Buffer; json: string } | null {
   if (row.schema_version !== REPLAY_SCHEMA_VERSION || !(row.payload instanceof Uint8Array) || row.payload.length > MAX_REPLAY_COMPRESSED_BYTES) return null;
   try {
     const gzipped = Buffer.from(row.payload);

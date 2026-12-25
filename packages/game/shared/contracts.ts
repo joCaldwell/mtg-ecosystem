@@ -108,7 +108,7 @@ export interface StoredGame {
   board_looks?: Record<string, string>;
   /** The playtest's seat for each of the game's, which has none for whoever was already out. */
   board_seats?: number[];
-  /** Editable display name supplied by the site on owner reads. */
+  /** The reader's own name for it, supplied by the site; no record holds it. */
   title?: string | null;
   id: string;
   /** The format it is played in; for a board, that of the deck it came from. */
@@ -210,8 +210,9 @@ export interface GameView extends Pick<StoredGame, "id" | "format" | "state" | "
    * end or resume it, but not sit down again. A guest who left gets 404 instead. */
   left?: true;
   shared: boolean;
-  /** For the owner only. */
+  /** The reader's own name for it. */
   title?: string;
+  /** For the owner only. */
   server?: string;
   /** The reader's own deck; for a board, the deck whose playtest it came from. */
   deck: { deck_id: number; revision: number } | { precon: number; name: string };
@@ -503,8 +504,13 @@ export interface GameReplaySummary {
   rounds: number[];
   partial: boolean;
 }
+/** What a game's result means for one person; null when it means nothing for them, or there is none. */
+export type OwnResult = GameSeatView["outcome"];
 export interface GameHistoryItem {
   id: string;
+  /** The reader's seat. */
+  viewer: number;
+  result: OwnResult;
   format: string;
   title: string | null;
   outcome: GameOutcome | null;
@@ -512,13 +518,15 @@ export interface GameHistoryItem {
   round: number | null;
   deckId?: number;
   preconName?: string;
-  seats: Pick<GameSeatView, "commanders" | "deck_name" | "art">[];
+  /** None for a game that began from a board. */
+  seats: Pick<GameSeatView, "handle" | "commanders" | "deck_name" | "art" | "played_by">[];
   /** In the history a match is one item, with its last game's ID and its own outcome. */
   match?: MatchSummary;
 }
-/** A solo game's; a shared one's is `SharedRecap`. */
+/** From the reader's own record alone, which stays when the game is gone. */
 export interface GameRecap {
   item: GameHistoryItem;
+  /** `active` as long as it runs on, and then nothing more is told of it. */
   game: GameView;
   /** Every deck of the game is still as it was played, so the same lineup can play again. */
   rematch: boolean;

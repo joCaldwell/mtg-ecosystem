@@ -4,14 +4,14 @@ import { precon } from "../server/bot-decks.ts";
 import { gameApplication } from "../server/index.ts";
 import { playableList } from "../server/playable.ts";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { applicationPorts, TOGETHER_ROUTES } from "@mtg-ecosystem/deck-builder/application";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createGameCoordinator } from "../server/games.ts";
 import { openGame } from "../shared/open-game.ts";
-import { REPLAY_SCHEMA_VERSION, type StoredReplay } from "../web/src/presentation/replay-format.ts";
+import type { StoredReplay } from "../web/src/presentation/replay-format.ts";
+import { recordingOf } from "./recording.ts";
 import { gameStatus } from "../web/src/hosted/status.ts";
 import type { BoardStart } from "@multiverse/game-server-sdk";
 import type { GameHistoryItem, GameRecap, GameCoordinatorOptions, GameDiagnosticSink, GameIdentity, HostGame, NativeGameAdapter, NativeGameStatus, Opponents } from "../shared/contracts.ts";
@@ -534,28 +534,8 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
   const f = fixture(), foreign = { ...OWNER, user_id: 2 };
   try {
     f.db.exec("INSERT INTO users(id,handle,display_name) VALUES (2,'other','Other')");
-    const opening = JSON.parse(readFileSync(new URL("../fixtures/foundations-opening/opening-seat0.json", import.meta.url), "utf8")).resume;
     const { id } = (await f.coordinator.launch(OWNER, DEFAULT_FORMAT, f.seats(), key)).game!;
-    const obs0 = opening.state.observation;
-    const obs1 = { ...obs0, view: { ...obs0.view, setup: null, turn: { ...obs0.view.turn, number: 1, round: 1 } }, decision: { ...obs0.decision, token: "tok-final" } };
-    const obs2 = { ...obs1, view: { ...obs1.view, turn: { ...obs1.view.turn, number: 5, round: 2 } }, decision: null, decision_context: null };
-    const { objects, stack, players, commanders } = obs0.view;
-    const indices = (items: unknown[]) => items.map((_, i) => i);
-    const refs = { objects: indices(objects), stack: indices(stack), players: indices(players), commanders: indices(commanders) };
-    const cards: StoredReplay["cards"] = opening.cards.map((c: any) => ({ ...c, faces: c.faces.map((face: any) => ({ ...face, image_url: null })) }));
-    const packed: StoredReplay = {
-      schema_version: REPLAY_SCHEMA_VERSION,
-      read: { match_id: id, viewer: 0, profile: identity.profile, protocol_version: 2, engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id, next: "3", outcome: { outcome: "win", player: 0 } },
-      partial: false,
-      cards,
-      pools: { objects, stack, players, commanders, looks: [[objects[0].handle, "art"]] },
-      steps: [
-        { cursor: "1", observation: { ...obs0, view: { ...obs0.view, ...refs } }, events: [] },
-        { cursor: "2", observation: { ...obs1, view: { ...obs1.view, ...refs } }, looks: [0], events: [] },
-        { cursor: "3", observation: { ...obs2, view: { ...obs2.view, ...refs } }, events: [] },
-      ],
-      choices: [],
-    };
+    const packed = JSON.parse(recordingOf(id, 0, 3, { outcome: "win", player: 0 }).toString()) as StoredReplay, { objects, stack } = packed.pools;
     const gz = (p: unknown) => gzipSync(Buffer.from(JSON.stringify(p), "utf8"));
     // Active game refuses save until host confirms completion.
     await assert.rejects(f.coordinator.saveReplay(OWNER, id, gz(packed), true), { status: 409 });
@@ -563,7 +543,8 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
     f.setStatus({ outcome: { kind: "win", winner: 0 } });
     assert.deepEqual(await f.coordinator.saveReplay(OWNER, id, gz(packed), true), { saved: true, kept: false });
     // The sixth player of a six-player game owns a card.
-    const boardGame = { ...await f.coordinator.get(OWNER, id), others: null, modes: ["person" as const, ...Array<"bot">(5).fill("bot")] };
+    const boardGame = { game_id: id, seat: 0, result: { state: "completed" as const, pause: null, outcome: { kind: "win" as const, winner: 0 }, out: [], bots: [] },
+      facts: { format: "commander", created_at: 0, board: true as const, identity, deck: { deck_id: 1, revision: 0, cards: [] }, seats: Array.from({ length: 6 }, () => ({ commanders: [] })) } };
     const boardReplay = { ...packed, read: { ...packed.read, profile: "commander-board" }, pools: { ...packed.pools, objects: [{ ...objects[0], owner: 5 }, ...objects.slice(1)] } };
     assert.doesNotThrow(() => validateUploadedReplay(gz(boardReplay), true, boardGame));
     assert.throws(() => validateUploadedReplay(gz(packed), true, boardGame), { status: 400 });
@@ -628,7 +609,7 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
       f.db.prepare("UPDATE game_replays SET payload=? WHERE game_id=?").run(gz(older), id);
       assert.equal((await fetch(`${base}/api/games/${id}/replay`)).status, 404);
     } finally { await app.close(); }
-    // Deleting the game cascades game_replays cleanly.
+    // Removing the game takes its replay along.
     f.advance(40_000); await f.coordinator.tick();
     await f.coordinator.removeGame(OWNER, id);
     assert.equal(f.db.prepare("SELECT COUNT(*) n FROM game_replays").get()!.n, 0);
@@ -663,7 +644,7 @@ test("branching a finished game creates isolated practice, hides it from history
     await assert.rejects(f.coordinator.launch(OWNER, DEFAULT_FORMAT, f.seats(), "launch_req_blocked1"), { status: 409 });
     await assert.rejects(f.coordinator.branch(OWNER, p.id, "1", "v0-d2", "branch_req_000004"), { status: 409 });
     await assert.rejects(f.coordinator.recap(OWNER, p.id), { status: 404 });
-    await assert.rejects(f.coordinator.recordRounds(OWNER, p.id, [{ round: 1, cursor: "1", seats: [{ seat: 0, life: 40, out: false }] }]), { status: 409 });
+    await assert.rejects(f.coordinator.recordRounds(OWNER, p.id, [{ round: 1, cursor: "1", seats: [{ seat: 0, life: 40, out: false }] }]), { status: 404 });
     await assert.rejects(f.coordinator.report(OWNER, p.id, "report_practice_01"), { status: 409 });
     f.setStatus({ outcome: { kind: "win", winner: 1 } });
     await f.coordinator.tick();

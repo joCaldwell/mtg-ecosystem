@@ -6,13 +6,14 @@ import { applicationPorts, GAME_ROUTES, type Actor, type FrozenLobby } from "@mt
 import { createGameCoordinator } from "../server/games.ts";
 import { gameApplication } from "../server/index.ts";
 import type { GameIdentity, GameServerAdapters, HostGame, NativeGameAdapter, NativeGameStatus, SeatPlayer } from "../shared/contracts.ts";
-import { exportAccount } from "../../deck-builder/src/accounts.ts";
+import { accountInfo, deleteAccount, exportAccount } from "../../deck-builder/src/accounts.ts";
 import { OWNER, agent } from "../../deck-builder/test/actors.ts";
 import { applyChanges } from "../../deck-builder/src/deck/membership.ts";
 import { createDeck } from "../../deck-builder/src/deck/service.ts";
 import { testDb } from "../../deck-builder/test/helpers.ts";
 import { lobbyDeck } from "../server/playable.ts";
 import { standInLobby } from "./lobby-port.ts";
+import { recordingOf } from "./recording.ts";
 
 const identity: GameIdentity = { catalog_sha256: "b".repeat(64), profile: "fixture", engine_build_id: "fixture-engine", server_build_id: "fixture-server" };
 const SERVER = "5".repeat(32), LOBBY = "1".repeat(32), REQUEST = "shared_request_0001";
@@ -239,9 +240,10 @@ test("everybody gets their own seat and nobody else's, as the route table says",
       // The seat a call is for comes from the account, whatever bearer it brings.
       assert.equal((await ask(f.guest, "GET", `/api/games/${id}`)).status, 200);
       const view = JSON.parse((await ask(f.guest, "GET", "/api/games")).body).games[0];
-      assert.deepEqual([view.viewer, view.owner, view.title, view.server, view.seats.map((s: { handle: string }) => s.handle)], [1, false, undefined, undefined, ["josh", "maya"]]);
-      assert.deepEqual(Object.keys(JSON.parse((await ask(f.guest, "GET", `/api/games/${id}/recap`)).body)), ["shared", "id", "seats"]);
+      assert.deepEqual([view.viewer, view.owner, view.server, view.seats.map((s: { handle: string }) => s.handle)], [1, false, undefined, ["josh", "maya"]]);
     };
+    // One's own record before one's part is over: nothing to watch or keep yet, and no rounds sent.
+    const early: Record<string, number> = { "GET /api/games/:id/replay": 404, "POST /api/games/:id/replay": 409, "POST /api/games/:id/rounds": 400 };
     // Nothing here ends the game: the rows that do are asked last.
     const rows = Object.entries(GAME_ROUTES).filter(([name]) => !["start", "list", "servers", "server_pause", "server_restart", "leave", "end", "remove"].includes(name));
     for (const [name, { path, callers, in_shared_game }] of [...rows, ...Object.entries(GAME_ROUTES).filter(([name]) => name === "leave"), ...Object.entries(GAME_ROUTES).filter(([name]) => name === "end")]) for (const method of GAME_ROUTES[name as keyof typeof GAME_ROUTES].method.split("|")) {
@@ -252,7 +254,8 @@ test("everybody gets their own seat and nobody else's, as the route table says",
       for (const who of [f.guest, f.stranger, null, agent("agent")]) seen.push((await ask(who, method, url, body)).status);
       seen.unshift((await ask(OWNER, method, url, body)).status);
       // The last to leave has ended it.
-      const guest = in_shared_game ?? (may("guest") ? 200 : 404), host = in_shared_game ?? (may("host") ? name === "end" ? 409 : 200 : 404);
+      const answer = in_shared_game ?? early[`${method} ${path}`];
+      const guest = answer ?? (may("guest") ? 200 : 404), host = answer ?? (may("host") ? name === "end" ? 409 : 200 : 404);
       assert.deepEqual(seen, [host, guest, 404, 401, 403], `${method} ${path}`);
     }
     assert.equal((await ask(OWNER, "POST", "/api/games/shared", body)).status, 404);
@@ -260,9 +263,9 @@ test("everybody gets their own seat and nobody else's, as the route table says",
     for (const [path, status] of [["", 200], ["/recap", 200], ["/seat", 404], ["/pass", 404], ["/leave", 404]] as const)
       assert.equal((await ask(OWNER, path && path !== "/recap" ? "POST" : "GET", `/api/games/${id}${path}`, body)).status, status, path);
     assert.equal((await ask(OWNER, "GET", native)).status, 404);
-    // Whoever left is a stranger from then on.
+    // Whoever left is a stranger from then on, but for their own record.
     assert.deepEqual(JSON.parse((await ask(f.guest, "GET", "/api/games")).body).games, []);
-    for (const [name, { method, path }] of rows) assert.equal((await ask(f.guest, method.split("|")[0]!, name === "native" ? native : path.replace(":id", id), body)).status, 404, path);
+    for (const [name, { method, path }] of rows) if (!["recap", "title", "rounds"].includes(name)) assert.equal((await ask(f.guest, method.split("|")[0]!, name === "native" ? native : path.replace(":id", id), body)).status, 404, path);
   } finally {
     await app.close(); await f.close();
     if (saved === undefined) delete process.env.DECKBUILDER_PUBLIC_ORIGIN; else process.env.DECKBUILDER_PUBLIC_ORIGIN = saved;
@@ -361,7 +364,7 @@ test("whoever is gone for good leaves a bot, and the game ends only when no pers
       // The host leaves: the game stays theirs to run, the seat does not.
       const left = await games.leaveGame(OWNER, id);
       assert.deepEqual([left.left, left.state, (await games.savedView(OWNER, id)).left, (await games.list(OWNER)).length], [true, "active", true, 1]);
-      for (const refused of [games.humanSeat(OWNER, id), games.nativeProxy(OWNER, id, poll(id, 0)), games.passFor(OWNER, id, { seat: 2, changes: 0 }), games.renameGame(OWNER, id, "Friday")]) await assert.rejects(refused, { status: 404 });
+      for (const refused of [games.humanSeat(OWNER, id), games.nativeProxy(OWNER, id, poll(id, 0)), games.passFor(OWNER, id, { seat: 2, changes: 0 })]) await assert.rejects(refused, { status: 404 });
       await games.pauseServer(OWNER, SERVER);
       const resumed = await games.resume(OWNER, id);
       assert.deepEqual([resumed.game?.state, resumed.opening], ["active", undefined]);
@@ -396,4 +399,67 @@ test("a result the host has told stands, whoever left, paused or ended the game 
     f.away(false); await games.tick();
     assert.deepEqual([f.stops, f.changed], [["person_gone"], []]);
   } finally { await f.close(); }
+});
+
+test("everybody keeps their own part of a game with friends: seat, result, rounds and replay, whoever leaves and when the host's account is gone", async () => {
+  const f = await three(), { games, id, db } = f, maya = f.guest, sam = f.stranger;
+  const upload = (who: Actor, seat: number, last: number, outcome: object | null = null) => games.saveReplay(who, id, recordingOf(id, seat, last, outcome), false);
+  const line = async (who: Actor) => { const [item] = await games.history(who); return item && [item.viewer, item.result, item.outcome]; };
+  const refused = (work: Promise<unknown>, status: number) => assert.rejects(work, { status });
+  try {
+    await games.recordRounds(maya, id, [{ round: 1, cursor: "2", seats: [{ seat: 1, life: 7, out: false }] }]);
+    await refused(upload(maya, 1, 3), 409);
+    // Sam is out and watches on, Maya leaves: both keep what they saw, a longer recording instead of a shorter one.
+    f.people(seat => ({ out: seat === 2 })); await games.tick();
+    assert.deepEqual([await line(sam), await line(maya), await line(OWNER)], [[2, "lost", null], undefined, undefined]);
+    await games.leaveGame(maya, id);
+    assert.deepEqual([await upload(sam, 2, 3), await upload(sam, 2, 4), await upload(sam, 2, 3), await upload(maya, 1, 3)].map(answer => answer.saved), [true, true, false, true]);
+    // Of the game that goes on nobody learns anything: any claim of a result gets one answer, and the recap tells only of oneself.
+    for (const claim of [{ outcome: "draw" }, { outcome: "win", player: 0 }, "nonsense"]) for (const [who, seat] of [[maya, 1], [sam, 2]] as const) await refused(upload(who, seat, 5, claim as object), 409);
+    const { game } = await games.recap(maya, id);
+    assert.deepEqual([game.state, game.pause, game.seats.map(seat => seat.outcome), game.seats.map(seat => seat.handle)], ["active", null, [null, null, null, null], ["owner", "maya", "sam", null]]);
+    // Nobody reaches or writes another person's, the host and an upload for their seat included.
+    await refused(upload(sam, 1, 9), 400);
+    await refused(games.getReplay(OWNER, id), 404);
+    assert.deepEqual([(await games.recap(OWNER, id)).rounds, (await games.recap(sam, id)).rounds, (await games.recap(maya, id)).rounds.length], [[], [], 1]);
+    // The bot wins in the seat Maya left, which is nobody's win; the others lost.
+    f.set({ outcome: { kind: "win", winner: 1 } }); await games.tick();
+    const won = { kind: "win", winner: 1 };
+    assert.deepEqual([await line(maya), await line(sam), await line(OWNER)], [[1, null, won], [2, "lost", won], [0, "lost", won]]);
+    await refused(upload(OWNER, 0, 5, { outcome: "draw" }), 400);
+    await upload(OWNER, 0, 5, { outcome: "win", player: 1 });
+    await games.renameGame(maya, id, "Friday");
+    assert.deepEqual([(await games.recap(maya, id)).item.title, (await games.recap(OWNER, id)).item.title], ["Friday", null]);
+    // An export has one's own record, without the numbers of the others' accounts; the host's deletion and closed account leave it whole.
+    const exported = exportAccount(db, maya).tables;
+    assert.deepEqual([exported.game_records!.length, exported.game_replays!.length], [1, 1]);
+    assert.doesNotMatch(JSON.stringify(exported.game_records), /person|owner|sam/);
+    f.advance(60_000); await games.tick(); await games.removeGame(OWNER, id);
+    assert.deepEqual([await line(OWNER), await line(maya), db.prepare("SELECT count(*) n FROM game_replays").get()!.n], [undefined, [1, null, won], 2]);
+    db.prepare("INSERT INTO users(handle,display_name,is_admin) VALUES('admin','admin',1)").run();
+    deleteAccount(db, OWNER, accountInfo(db, OWNER).handle);
+    const after = await games.recap(maya, id);
+    assert.deepEqual([after.game.seats.map(seat => seat.handle), after.rounds.length, after.replay?.rounds, after.game.owner], [["deleted_account", "maya", "sam", null], 1, [0, 1, 2], false]);
+    assert.equal(JSON.parse((await games.getReplay(maya, id)).json).read.viewer, 1);
+    // Removing it takes one's own away and no more.
+    await games.removeGame(maya, id);
+    assert.deepEqual([await line(maya), await line(sam)], [undefined, [2, "lost", won]]);
+    await refused(games.getReplay(maya, id), 404);
+  } finally { await f.close(); }
+});
+
+test("a game its host ends, or that goes with their account, ends in everybody's history without a result, and a draw leaves an earlier loss", async () => {
+  for (const way of ["ends", "account", "draw"] as const) {
+    const f = await three(), { games, id, db } = f;
+    try {
+      f.people(seat => ({ out: seat === 2 })); await games.tick();
+      if (way === "ends") await games.endGame(OWNER, id);
+      else if (way === "draw") { f.set({ outcome: { kind: "draw" } }); await games.tick(); }
+      else { db.prepare("INSERT INTO users(handle,display_name,is_admin) VALUES('admin','admin',1)").run(); deleteAccount(db, OWNER, accountInfo(db, OWNER).handle); }
+      const { item, game } = await games.recap(f.guest, id), [mine] = await games.history(f.guest), [sams] = await games.history(f.stranger);
+      assert.deepEqual([game.state, game.pause, mine!.result, sams!.result, item.seats[0]!.handle],
+        way === "draw" ? ["completed", null, "draw", "lost", "owner"] : ["interrupted", way === "ends" ? "owner_ended" : "person_gone", null, "lost", way === "ends" ? "owner" : "deleted_account"], way);
+      assert.equal((await games.saveReplay(f.guest, id, recordingOf(id, 1, 3, null), false)).saved, true);
+    } finally { await f.close(); }
+  }
 });

@@ -4,7 +4,7 @@ import { formatOf, sizeFits, type Format } from "@mtg-ecosystem/deck-builder/for
 import type { GameAdmission, GameCards, GameCoordinatorOptions, GameDeck, GameIdentity, GameLaunchResult, MatchGameRequest, MatchView, NativeGameAdapter, SeatDeck, Sideboard, StoredGame } from "../shared/contracts.ts";
 import { hash, playedDecks, publicIdentity, sameIdentity, unavailable, type createAdmissionChecker } from "./games-admission.ts";
 import type { createGameSupervisor } from "./games-supervision.ts";
-import { seatFacts } from "./game-view.ts";
+import { faceOf, seatFacts } from "./game-view.ts";
 import { OWNED_LIMIT } from "./playable.ts";
 import { closeMatch, isMatch, leaveMatch, matchSummary } from "./match-score.ts";
 
@@ -95,9 +95,9 @@ export function createMatches(ctx: MatchContext) {
   function view(row: Row): MatchView {
     const summary = matchSummary(db, row.id), game = last(row.id), registered = JSON.parse(row.registered) as SeatDeck[];
     const waits = !summary.closed && (!game || game.state === "completed");
-    const mine = registered[0]!, now = counts(game?.deck.cards ?? mine.cards), copies = counts(mine.cards, mine.sideboard ?? []);
+    const facts = seatFacts(ports), mine = registered[0]!, now = counts(game?.deck.cards ?? mine.cards), copies = counts(mine.cards, mine.sideboard ?? []);
     const lines = waits && game ? ports.cardLines([...copies.keys()]) : null;
-    return { ...summary, format: row.format, title: row.title, ...(row.server && { server: row.server }), seats: registered.map(seatFacts(ports)),
+    return { ...summary, format: row.format, title: row.title, ...(row.server && { server: row.server }), seats: registered.map(deck => facts(faceOf(deck))),
       next: !waits ? null : { number: (game?.match?.number ?? 0) + 1, after: game?.id ?? null, choose: chooserAfter(row, game) === 0,
         pool: lines && Array.from(copies, ([oracle_id, count]) => {
           const deck = now.get(oracle_id) ?? 0, line = lines.get(oracle_id);

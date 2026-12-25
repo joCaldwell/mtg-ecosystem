@@ -14,7 +14,100 @@ export const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DATA_DIR = resolve(process.env.DECKBUILDER_DATA ?? join(PKG_ROOT, "data"));
 export const DEFAULT_DB_PATH = resolve(process.env.DECKBUILDER_DB ?? join(DATA_DIR, "deck-builder.db"));
 
-export const SCHEMA_VERSION = 43;
+export const SCHEMA_VERSION = 44;
+
+// Step 44, from 43: what each person keeps of a game, theirs alone. It outlives
+// the game, whose id is therefore no foreign key, and goes with their account.
+// `facts` is fixed at the start and `fate` is how their own part ended before
+// the game did; `result` is null while the game runs. Of other people it holds
+// no more than their recap shows (game/server/game-records.ts).
+const GAME_RECORDS = `CREATE TABLE game_records (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  game_id TEXT NOT NULL,
+  seat INTEGER NOT NULL CHECK (seat BETWEEN 0 AND 5),
+  title TEXT,
+  facts TEXT NOT NULL CHECK (json_valid(facts)),
+  fate TEXT CHECK (fate IN ('out','left')),
+  done_at INTEGER,
+  result TEXT CHECK (result IS NULL OR json_valid(result) AND done_at IS NOT NULL),
+  PRIMARY KEY (user_id, game_id),
+  UNIQUE (game_id, seat)
+);
+CREATE TABLE game_rounds (
+  user_id INTEGER NOT NULL,
+  game_id TEXT NOT NULL,
+  round INTEGER NOT NULL,
+  cursor TEXT NOT NULL,
+  final INTEGER NOT NULL,
+  seats TEXT NOT NULL CHECK(json_valid(seats)),
+  PRIMARY KEY (user_id, game_id, round),
+  FOREIGN KEY (user_id, game_id) REFERENCES game_records(user_id, game_id) ON DELETE CASCADE
+);
+CREATE TABLE game_replays (
+  user_id INTEGER NOT NULL,
+  game_id TEXT NOT NULL,
+  schema_version INTEGER NOT NULL,
+  rounds TEXT NOT NULL CHECK(json_valid(rounds)),
+  partial INTEGER NOT NULL CHECK(partial IN (0, 1)),
+  step_count INTEGER NOT NULL,
+  last_cursor TEXT NOT NULL,
+  choices_count INTEGER NOT NULL,
+  byte_length INTEGER NOT NULL,
+  payload BLOB NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, game_id),
+  FOREIGN KEY (user_id, game_id) REFERENCES game_records(user_id, game_id) ON DELETE CASCADE
+);
+CREATE TRIGGER game_records_left AFTER UPDATE OF revoked_at ON game_people WHEN NEW.revoked_at IS NOT NULL
+  BEGIN UPDATE game_records SET fate = coalesce(fate, 'left'), done_at = coalesce(done_at, NEW.revoked_at)
+    WHERE game_id = NEW.game_id AND seat = NEW.seat AND result IS NULL; END;
+CREATE TRIGGER game_records_orphaned BEFORE DELETE ON game_launches
+  BEGIN UPDATE game_records SET done_at = coalesce(done_at, CAST(1000 * unixepoch('subsec') AS INTEGER)),
+      result = '{"state":"interrupted","pause":"person_gone","outcome":null,"out":[],"bots":[]}'
+    WHERE game_id = OLD.id AND result IS NULL; END;`;
+interface OldDeck { deck_id?: number; revision?: number; precon?: number; name?: string; cards?: { oracle_id: string; role: string }[] }
+/** Every saved game's people get their record; the owner's takes over the title, rounds and replay. */
+function addGameRecords(db: Database) {
+  const kept = ["game_rounds", "game_replays"] as const;
+  const count = (table: string) => (db.prepare(`SELECT count(*) n FROM ${table}`).get() as { n: number }).n;
+  for (const table of kept) db.exec(`ALTER TABLE ${table} RENAME TO old_${table}`);
+  db.exec(GAME_RECORDS);
+  const seated = db.prepare("SELECT seat, user_id, revoked_at FROM game_people WHERE game_id = ? ORDER BY seat");
+  const put = db.prepare("INSERT INTO game_records(user_id, game_id, seat, title, facts, fate, done_at, result) VALUES (?,?,?,?,?,?,?,?)");
+  for (const { id, user_id, title, record_json } of db.prepare("SELECT id, user_id, title, record_json FROM game_launches ORDER BY rowid").all() as { id: string; user_id: number; title: string | null; record_json: string }[]) {
+    const game = JSON.parse(record_json) as { practice?: unknown; shared?: true; format: string; server?: string; lobby_id?: string; created_at: number; updated_at?: number; completed_at?: number;
+      modes: string[]; deck?: OldDeck; others: OldDeck[] | null; identity: Record<string, string>; state?: string; pause?: string | null; outcome?: { kind: string } | null; out?: number[]; handed?: { seat: number; player: string }[] };
+    if (game.practice) continue;
+    const people = game.shared ? seated.all(id) as { seat: number; user_id: number | null; revoked_at: number | null }[] : [{ seat: 0, user_id, revoked_at: null }];
+    const decks = game.others && [game.deck, ...game.others], over = game.state === "completed" || game.state === "interrupted";
+    const out = game.out ?? [], bots = (game.handed ?? []).flatMap(({ seat, player }) => player === "bot" ? [seat] : []);
+    const { profile, engine_build_id, server_build_id } = game.identity;
+    for (const { seat: mine, user_id: person, revoked_at } of people) {
+      if (person === null) continue;
+      const host = person === user_id, own = decks ? decks[mine] : game.deck;
+      const seats = game.modes.map((_mode, seat) => {
+        const played = decks?.[seat], theirs = people.find(row => row.seat === seat);
+        const commanders = (played?.cards ?? []).filter(card => card.role === "commander").map(card => card.oracle_id);
+        const named = !!played && !commanders.length && (theirs ? seat === mine : host || played.precon !== undefined);
+        return { ...(theirs && { person: theirs.user_id }), commanders,
+          ...(named && (played.precon !== undefined ? { precon: played.precon, name: played.name } : { deck_id: played.deck_id })) };
+      });
+      const facts = { format: game.format, created_at: game.created_at, ...(game.shared && { shared: true }), ...(!decks && { board: true }), ...(game.lobby_id && { lobby_id: game.lobby_id }),
+        ...(host && game.server && { server: game.server }), identity: { profile, engine_build_id, server_build_id },
+        deck: own?.precon !== undefined ? { precon: own.precon, name: own.name, cards: own.cards } : { deck_id: own?.deck_id, revision: own?.revision, cards: own?.cards }, seats };
+      const fate = out.includes(mine) && (game.shared || over) ? "out" : revoked_at !== null ? "left" : null;
+      const done = revoked_at ?? (over ? game.completed_at ?? game.updated_at ?? 0 : fate ? game.updated_at ?? 0 : null);
+      put.run(person, id, mine, host ? title : null, JSON.stringify(facts), fate, done,
+        over ? JSON.stringify({ state: game.state, pause: game.pause ?? null, outcome: game.outcome ?? null, out, bots }) : null);
+    }
+  }
+  for (const table of kept) {
+    db.exec(`INSERT INTO ${table} SELECT g.user_id, o.* FROM old_${table} o JOIN game_launches g ON g.id = o.game_id JOIN game_records r ON r.game_id = g.id AND r.user_id = g.user_id ORDER BY o.rowid`);
+    if (count(table) !== count(`old_${table}`)) throw new Error(`Step 44 lost a row of ${table}`);
+    db.exec(`DROP TABLE old_${table}`);
+  }
+  db.exec("ALTER TABLE game_launches DROP COLUMN title");
+}
 
 // Step 43. A seat remembers only the chosen revision and consent key. The
 // game owns the frozen list. No saved deck is held alive by a lobby.
@@ -1298,6 +1391,7 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
         db.exec("ALTER TABLE game_lobbies ADD COLUMN rules TEXT");
         if (Number(version) >= 38) db.exec(OWN_DECKS);
       }
+      if (Number(version) < 44) addGameRecords(db);
       if (version !== String(SCHEMA_VERSION))
         db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
           .run(String(SCHEMA_VERSION));
