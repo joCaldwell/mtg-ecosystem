@@ -28,7 +28,7 @@ fn settle_vote(g: &mut Game, plan: [Option<u32>; 4]) -> Vec<u8> {
             }
             Reason::Priority => Driver::pass(g),
             Reason::ChooseValue {
-                kind: ChooseValueKind::Vote,
+                kind: ChooseValueKind::Word,
             } => {
                 assert_eq!(
                     d.candidates,
@@ -43,6 +43,8 @@ fn settle_vote(g: &mut Game, plan: [Option<u32>; 4]) -> Vec<u8> {
                         ballots(&cast)
                     );
                 }
+                let context = g.observe_seat(d.player.0).decision_context.unwrap();
+                assert!(context.vote.is_some());
                 asked.push(d.player.0);
                 match plan[usize::from(d.player.0)] {
                     Some(c) => {
@@ -144,7 +146,7 @@ fn a_vote_for_permanents_keeps_the_ties() {
             "two of three are tied",
             &[COUNCILS_JUDGMENT],
             board,
-            "play 0 pay=1,2,3 prio; choice; pickc 4; choice; pickc 5; recover; choice; pickc 5; choice; pickc 4; settle",
+            "play 0 pay=1,2,3 prio; choice; chk prompt 0=Vote for a permanent; chk vote 0=0; pickc 4; choice; pickc 5; recover; choice; pickc 5; choice; pickc 4; settle",
             "zone 4=E; zone 5=E; zone 6=B",
         ),
         (

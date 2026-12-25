@@ -39,8 +39,15 @@ fn modes_are_chosen_as_the_card_says() {
             "an opponent its controller picks chooses the mode",
             &[LIBRARY_OF_LAT_NAM],
             "any; 0H Library of Lat-Nam; 0B Island*5; libs Swamp*8",
-            "cast 0; pickp 2; recover; chk reason=2:ChooseModes; chk cancel=n; mode 0; pay 1..=5; settle; chk hand 0=0; to_turn 1",
+            "cast 0; req; chk prompt 0=Choose an opponent, who chooses one; pickp 2; recover; chk reason=2:ChooseModes; chk cancel=n; mode 0; req; chk mode_chooser=2; pay 1..=5; settle; chk hand 0=0; to_turn 1",
             "hand 0=3",
+        ),
+        (
+            "one who leaves before choosing chose nothing, and the spell says only the chosen mode",
+            &[LIBRARY_OF_LAT_NAM],
+            "any; 0H Library of Lat-Nam; 0B Island*5; libs Swamp*8",
+            "cast 0; pickp 2; concede 2; choice; pickp 3; mode 1; req; chk mode_chooser=3; pay 1..=5; choice; chk instr 0=You search your library for a card, put that card into your hand, then shuffle.",
+            "hand 0=0",
         ),
         (
             "every mode chosen costs its own mana",

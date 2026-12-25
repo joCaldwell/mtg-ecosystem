@@ -84,6 +84,13 @@ pub(in crate::engine) fn optional_answered(
     Ok(())
 }
 
+/// Whom the answer a choice waits for is about, and the vote it is cast in.
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct Asking {
+    pub for_: PlayerId,
+    pub vote: Option<u64>,
+}
+
 /// CR 101.4b: picks or answers already announced in an open APNAP choice.
 pub(in crate::engine) struct PublicChoice {
     pub chooser: PlayerId,
@@ -972,6 +979,23 @@ impl Task {
                 .then_some(current);
         }
         None
+    }
+
+    /// CR 608.2d: the answer a choice waits for, unless the controller is
+    /// still naming who gives it.
+    pub(in crate::engine) fn asking(&self) -> Option<Asking> {
+        match &self.stage {
+            Stage::Ask(AskKind::Choosing {
+                remaining,
+                vote,
+                naming: false,
+                ..
+            }) => remaining.first().map(|asked| Asking {
+                for_: asked.for_,
+                vote: *vote,
+            }),
+            _ => None,
+        }
     }
 
     fn chooser(&self) -> Option<PlayerId> {

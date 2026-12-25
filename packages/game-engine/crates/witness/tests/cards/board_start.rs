@@ -9,6 +9,8 @@ use mtg_contracts::kir::PlayerCounterKind;
 use mtg_core::testkit::*;
 use mtg_witness::{catalog, check, exec, record, reject_forged, setup};
 
+const PHYREXIAN_REVOKER: &str = record!(witness_only "786b3657-b595-4b38-83f2-d40915e51e2b");
+const SOL_RING: &str = record!("6ad8011d-3471-4369-9d68-b264cc027487");
 const REALITY_RIPPLE: &str = record!("504d5c29-7c37-4c31-8549-2a49eeef74c8");
 const BLIND_WITH_ANGER: &str = record!("97913c3c-eec0-4510-921a-d70c022f7961");
 const SWIFTFOOT_BOOTS: &str = record!("c8b143ad-43ec-4e0d-a440-e348daa31391");
@@ -216,7 +218,7 @@ fn cover(board: &mut BoardStart, top: usize) {
 /// Admit `board` with the cards of `from` it needs.
 fn admit(from: &Catalog, board: &BoardStart) -> Result<Prepared, BoardAdmissionError> {
     let cards = board_catalog(from, board).unwrap();
-    Prepared::admit_board(cards, board.clone(), [7; 32])
+    Prepared::admit_board(cards, board.clone(), [7; 32], None)
 }
 
 #[track_caller]
@@ -757,16 +759,17 @@ fn a_remembered_choice_is_asked_for_then_works() {
     let mut board = sent(built.libraries("Island", 3));
     board.battlefield[4].face_down = Some(BoardFaceDown::Manifest);
     let asks = |at, ask| (card(at), RemembersChoice { asks: vec![ask] });
+    let listed = |answers| BoardAsk::Listed { answers };
     let color = |color| VisibleAnswer::Color { color };
     let creature = |kind: &str| VisibleAnswer::CreatureType { kind: kind.into() };
     let word = |word: &str| VisibleAnswer::Word { word: word.into() };
     let grove = asks(
         "1",
-        [Color::W, Color::U, Color::B, Color::R].map(color).into(),
+        listed([Color::W, Color::U, Color::B, Color::R].map(color).into()),
     );
     let types = kir::CreatureType::all().map(|kind| creature(kind.name()));
-    let banner = asks("2", types.collect());
-    let siege = asks("3", ["Khans", "Dragons"].map(word).into());
+    let banner = asks("2", listed(types.collect()));
+    let siege = asks("3", listed(["Khans", "Dragons"].map(word).into()));
     assert_eq!(refused(&cards, &board), [grove.clone(), banner, siege]);
 
     board.battlefield[0].remembered = vec![color(Color::G)];
@@ -786,6 +789,28 @@ fn a_remembered_choice_is_asked_for_then_works() {
     );
     exec(&mut g, &script);
     g.checked_recoverable();
+}
+
+/// CR 201.4, 607.2d: a name is asked for by its filter, and one given in a game
+/// is kept with the board.
+#[test]
+fn a_named_card_is_asked_for_and_kept() {
+    let raws = [PHYREXIAN_REVOKER, SOL_RING];
+    let (cards, mut board) = on_board(&raws, "2B Phyrexian Revoker; 2B Sol Ring; libs Mountain*3");
+    let named = |name: &str| vec![VisibleAnswer::CardName { name: name.into() }];
+    let filter = serde_json::from_str(r#"{"without":["land"]}"#).unwrap();
+    let asks = vec![BoardAsk::CardName { filter }];
+    let asked = [(card("0"), RemembersChoice { asks })];
+    for remembered in [vec![], named("Forest"), named("No Such Card")] {
+        board.battlefield[0].remembered = remembered;
+        assert_eq!(refused(&cards, &board), asked);
+    }
+    board.battlefield[0].remembered = named("Sol Ring");
+    let mut g = start(&cards, &board);
+    let ring = id(&g, &cards, 2, "Sol Ring");
+    exec(&mut g, &format!("chk can_mana {ring}=n"));
+    let out = exported(&g);
+    assert_eq!((out.dropped, out.board), (vec![], board));
 }
 
 #[test]

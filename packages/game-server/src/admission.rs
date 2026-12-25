@@ -260,7 +260,7 @@ pub fn check_board(
         Ok(loaded) => loaded,
         Err(rejection) => return *rejection,
     };
-    let Ok(refusals) = inspect_board(&artifact, &board) else {
+    let Ok(refusals) = inspect_board(&artifact, &board, Some(crate::bulk::card_names)) else {
         return rejected("unavailable", "board inspection failed");
     };
     // A reply past the caller's own bound would cost it this process.

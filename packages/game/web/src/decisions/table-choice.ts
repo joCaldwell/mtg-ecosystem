@@ -222,7 +222,7 @@ function resolvingNote(request: Decision, { prompt, detail, instruction }: Pick<
  * or plays or cards to pay with beside a decline, as ward's sacrifice) core's `detail`, unless that only repeats the
  * question or `shown` elsewhere, after why a decline is all there is; for exerting attackers (CR 701.43a), what it costs;
  * for a trigger's targets, its `targetNote`; for a vote, what each outcome does; for any other choice as something resolves, its `resolvingNote`. */
-export function choiceNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction' | 'among' | 'source' | 'slots'>, shown = false): string | null {
+export function choiceNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction' | 'among' | 'source' | 'slots' | 'vote'>, shown = false): string | null {
   const flag = (name: 'accept' | 'decline') => request.candidates.some((c) => c.candidate === 'flag' && c.flag === name);
   const over = context.among?.length ?? 0, plays = request.candidates.some((c) => c.candidate === 'action');
   const offer = request.reason.reason === 'optional_attack_costs' || flag('accept') || (flag('decline') && (!!over || plays || request.candidates.some((c) => c.candidate === 'object')));
@@ -231,7 +231,7 @@ export function choiceNote(request: Decision, context: Pick<DecisionContext, 'pr
   // Core lists every permanent a limit covers: like ones read once, with their number.
   if (request.reason.reason === 'untap_step') return detailNote({ prompt: context.prompt, detail: context.detail ?? null })
     ?.replace(/(among |, )([^,·]+)((?:, \2(?=,| ·|$))+)/g, (_, before: string, name: string, more: string) => `${before}${name} ×${more.split(`, ${name}`).length}`) ?? null;
-  if (request.reason.reason === 'choose_value' && request.reason.kind === 'vote') return shown ? null : context.instruction?.text || context.source?.text || null;
+  if (request.reason.reason === 'choose_value' && context.vote != null) return shown ? null : context.instruction?.text || context.source?.text || null;
   return targetNote(request, context) || (shown ? null : resolvingNote(request, context));
 }
 

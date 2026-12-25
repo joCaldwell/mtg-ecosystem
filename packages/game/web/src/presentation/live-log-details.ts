@@ -179,7 +179,7 @@ function resolved(line: LogEntry, kids: readonly LogEntry[], { from, to, open }:
   const aims = listed(targets), aimed = cardsOf(targets), loose = targets.filter((t) => !t.modes.length);
   const set = [...(loose.length ? [told('t', ['Targeted ', ...listed(loose)], cardsOf(loose))] : []), ...modes.map((label, i) => {
     const own = targets.filter((t) => t.modes.includes(i));
-    return told(`m${i}`, [`Mode: ${label}`, ...(own.length ? [' → ', ...listed(own)] : [])], cardsOf(own));
+    return told(`m${i}`, [row?.mode_chooser == null ? `Mode: ${label}` : `${row.mode_chooser === view.viewer ? 'You' : seatWords(view, row.mode_chooser)} chose the mode: ${label}`, ...(own.length ? [' → ', ...listed(own)] : [])], cardsOf(own));
   })];
   const made = row ? madeBy(before, step, row) : [], given = [...gained(made, line.player, view), ...rules(made, view)];
   const gave = given.map(({ parts, ...did }, i): LogEntry => ({ ...told(`g${i}`, parts), did: { what: 'gained', ...did } }));

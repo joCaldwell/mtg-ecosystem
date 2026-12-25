@@ -36,26 +36,45 @@ fn is_named(face: &Definition, name: &str, filter: &CardNameFilter) -> bool {
     face.name == name && filter.fits(&types, land && printed.basic)
 }
 
-impl RulesTxn {
-    /// CR 201.4, 201.4a-f: whether a card that fits is called `name`. Nothing
-    /// is said of what this match holds: the host's table knows every card.
-    pub(in crate::engine) fn may_name(
-        &self,
-        name: &str,
-        filter: &CardNameFilter,
-    ) -> Result<bool, String> {
-        if let Some(names) = self.prepared.names {
-            return Ok(names()?.may_name(name, filter));
+/// The cards a name is judged by: every card, or without a table those of a
+/// match and [`KNOWN`].
+pub(in crate::engine) struct Nameable<'a> {
+    pub every: Option<&'static CardNames>,
+    pub own: &'a mtg_contracts::Catalog,
+}
+
+impl Nameable<'_> {
+    /// CR 201.4, 201.4a-f: whether a card that fits is called `name`.
+    pub fn fits(&self, name: &str, filter: &CardNameFilter) -> bool {
+        if let Some(names) = self.every {
+            return names.may_name(name, filter);
         }
         let own = |definition: &Definition| {
             is_named(definition, name, filter)
                 || (definition.back_face.as_deref())
                     .is_some_and(|face| is_named(face, name, filter))
         };
-        Ok(
-            (KNOWN.iter()).any(|(known, kind)| *known == name && filter.fits(&[*kind], false))
-                || self.prepared.catalog.definitions.iter().any(own),
-        )
+        (KNOWN.iter()).any(|(known, kind)| *known == name && filter.fits(&[*kind], false))
+            || self.own.definitions.iter().any(own)
+    }
+}
+
+impl RulesTxn {
+    /// Nothing is said of what this match holds: the host's table knows every
+    /// card.
+    pub(in crate::engine) fn nameable(&self) -> Result<Nameable<'_>, String> {
+        Ok(Nameable {
+            every: self.prepared.names.map(|names| names()).transpose()?,
+            own: &self.prepared.catalog,
+        })
+    }
+
+    pub(in crate::engine) fn may_name(
+        &self,
+        name: &str,
+        filter: &CardNameFilter,
+    ) -> Result<bool, String> {
+        Ok(self.nameable()?.fits(name, filter))
     }
 
     /// The names that fit among the face-up cards of public zones, each once,

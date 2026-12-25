@@ -221,6 +221,8 @@ fn permitted_decision_context(
         label.price_open = open > OpenCut::Rise;
         label.mana = (!label.price_open).then_some(total);
     }
+    let asking = txn.active_kernel_task().and_then(|task| task.asking());
+    context.vote = asking.and_then(|asking| asking.vote);
     wording::describe(txn, decision, rules.as_ref(), &mut context);
     context.among = play_pool(txn, viewer);
     if matches!(decision.reason, Reason::Priority) {

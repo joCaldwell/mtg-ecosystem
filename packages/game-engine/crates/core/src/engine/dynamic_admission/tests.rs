@@ -500,7 +500,7 @@ fn a_board_is_inspected_against_the_compiled_archive() {
         }))
         .unwrap()
     };
-    assert_eq!(inspect_board(&art, &board(known)), Ok(vec![]));
+    assert_eq!(inspect_board(&art, &board(known), None), Ok(vec![]));
     let refusal = BoardRefusal {
         at: BoardSubject::Card(BoardHandle("top 1".into())),
         code: BoardRefusalCode::CardNotSupported {
@@ -510,5 +510,8 @@ fn a_board_is_inspected_against_the_compiled_archive() {
             .unwrap(),
         },
     };
-    assert_eq!(inspect_board(&art, &board(unknown)), Ok(vec![refusal]));
+    assert_eq!(
+        inspect_board(&art, &board(unknown), None),
+        Ok(vec![refusal])
+    );
 }

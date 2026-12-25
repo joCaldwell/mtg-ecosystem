@@ -402,8 +402,8 @@ test('an offer, a choice as something resolves or a trigger\'s target shows what
   // Akroan Horse: a trigger that asks for a player in other words says what for.
   const horse = 'When this creature enters, an opponent gains control of it.';
   assert.equal(choiceNote(seats, { prompt: 'Choose an opponent', instruction: { source_block: 1, text: horse }, source: { kind: 'triggered', oracle_id: 'o', text: horse } }), horse);
-  const vote = { ...offer([]), reason: { reason: 'choose_value', kind: 'vote' } } as unknown as Decision, council = 'Each player votes for time or knowledge. If time gets more votes, take an extra turn.';
-  assert.equal(choiceNote(vote, { prompt: 'Vote for an outcome', instruction: { source_block: 0, text: council } }), council);
+  const vote = { ...offer([]), reason: { reason: 'choose_value', kind: 'word' } } as unknown as Decision, council = 'Each player votes for time or knowledge. If time gets more votes, take an extra turn.';
+  assert.equal(choiceNote(vote, { vote: 0, prompt: 'Vote for an outcome', instruction: { source_block: 0, text: council } }), council);
   const aim = { ...seats, reason: { reason: 'targets', specs: [] } } as unknown as Decision, line = 'When you do, target creature can\'t block this turn.';
   assert.deepEqual((['triggered', 'spell'] as const).map((kind) => choiceNote(aim, { prompt: 'Choose a target', source: { kind, oracle_id: 'o', text: line } })), [line, null]);
   assert.deepEqual([saysName(prompt, "Agent's Toolkit"), saysName('Choose an option', 'Opt')], [true, false]);

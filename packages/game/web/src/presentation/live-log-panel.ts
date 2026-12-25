@@ -10,9 +10,9 @@ import { cardKey, type LogEntry, type LogPart, type Shows, type VisibleObject } 
 
 export const lineText = (parts: readonly PlayLogPart[]): string => parts.map((part) => (typeof part === 'string' ? part : 'word' in part ? part.word : 'more' in part ? lineText(part.more) : part.name)).join('');
 
-/** While a vote is open its record is last, even on a fresh resume. */
-export function voteProgress(view: View, names: ReadonlyMap<string, string>): string | null {
-  const vote = view.votes?.at(-1);
+/** The ballots cast so far in the vote a question names (`DecisionContext.vote`). */
+export function voteProgress(view: View, id: number, names: ReadonlyMap<string, string>): string | null {
+  const vote = view.votes?.find((v) => v.id === id);
   if (!vote?.ballots?.length) return null;
   return vote.ballots.flatMap(({ voter, choice }) => {
     const option = vote.options[choice];
