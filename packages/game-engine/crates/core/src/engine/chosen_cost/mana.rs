@@ -672,7 +672,7 @@ fn chosen_funding_options(
         // producer. An inactive independent source cannot become available
         // during this query. Chosen-object validation may reenter funding.
         if txn
-            .check_activation_source_terms(player, source, &ability.cost().terms)
+            .check_activation_source_terms(player, source, None, &ability.cost().terms)
             .is_err()
         {
             continue;

@@ -7,7 +7,6 @@ import { creditedArt } from "./art.ts";
 import type { Database } from "./sqlite.ts";
 import type { Actor } from "./actor.ts";
 import { requireDeckOwner, requireUi } from "./actor.ts";
-import { accountInfo } from "./accounts.ts";
 import { databaseGate } from "./auth-database.ts";
 import { withTransaction } from "./db.ts";
 import { ServiceError } from "./errors.ts";
@@ -68,7 +67,11 @@ export function applicationPorts(db: Database) {
     if (!row?.front) return null;
     return [id, row.front, ...(row.back ? [row.back] : [])].join("@");
   }
-  const authorizeHuman = (actor: Actor) => { requireUi(actor, "launch or resume games"); accountInfo(db, actor); };
+  const gameAccount = db.prepare("SELECT 1 FROM users WHERE id = ? AND id > 0 AND deleted_at IS NULL AND standing != 'banned'");
+  const authorizeHuman = (actor: Actor) => {
+    requireUi(actor, "launch or resume games");
+    if (!gameAccount.get(actor.user_id)) throw new ServiceError("Account not found", 404);
+  };
   return {
     database: db,
     sql: <T>(work: () => T | Promise<T>): Promise<T> => databaseGate(db).run(work),

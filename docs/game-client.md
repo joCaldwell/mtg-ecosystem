@@ -17,6 +17,8 @@ Browser client contract for authorized game sessions, command journaling, live t
 ## Authorization, reads and ownership
 
 - Bootstrap identity must match the host's pinned builds. The match's catalog digest is host-private: it names every deck.
+- The table opens for the seat the site's `GameView` names, never one a file claims. What a tab keeps of a game is keyed by account, match and seat.
+- A shared game names people by handle. Core and the log keep saying "Seat N"; names are put in where text is shown. It has no recap, replay, rounds or report. Only the host resumes or ends it; anyone else can leave it while it is paused.
 - Seat capabilities live in memory only (discarded on unmount or reload).
 - Acquire the exclusive Web Lock before every session network or journal operation.
 - Cap `Retry-After` cooldowns at ≤60 s.

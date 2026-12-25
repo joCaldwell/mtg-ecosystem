@@ -17,10 +17,15 @@ impl VerbDesc for Status {
                 union::status_parts(parts)?;
                 parts.iter().try_for_each(|part| walk.set(part))
             }
-            Verb::Tap { what }
-            | Verb::PhaseOut { what }
-            | Verb::ChangeFace { what }
-            | Verb::ClearStatus { what, .. } => walk.set(what),
+            Verb::Tap { what } | Verb::PhaseOut { what } | Verb::ClearStatus { what, .. } => {
+                walk.set(what)
+            }
+            Verb::ChangeFace { what, to } => {
+                if let FaceTurn::Down(entry) = to {
+                    entry.check()?;
+                }
+                walk.set(what)
+            }
             Verb::Untap { what } => walk.battlefield_recipient(what),
             _ => foreign(verb),
         }
@@ -66,6 +71,7 @@ impl VerbDesc for Status {
                     SetExpr::One {
                         object: Ref::EventObject { role },
                     },
+                ..
             } if walk
                 .env
                 .event
@@ -76,7 +82,7 @@ impl VerbDesc for Status {
             // CR 702.26b: the same battlefield permanent operands as a tap.
             Evaluated::TapStatus { what, .. }
             | Evaluated::PhaseOut { what }
-            | Evaluated::ChangeFace { what }
+            | Evaluated::ChangeFace { what, .. }
             | Evaluated::ClearStatus { what, .. } => {
                 walk.check_tap_status(what)?;
                 Ok(Tiers::EXECUTES)

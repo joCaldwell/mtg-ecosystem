@@ -427,6 +427,7 @@ fn chosen<C: PartialEq>(
         ReturnToHand => ("Return a permanent to hand", "Return"),
         Sacrifice => ("Sacrifice a permanent", "Sacrifice"),
         Untap => ("Untap a permanent", "Untap"),
+        Unattach => ("Unattach a permanent", "Unattach"),
         Exert => ("Exert a permanent", "Exert"),
         Behold => ("Behold", "Behold"),
         PlaceCounters { counter, amount } => {
@@ -753,6 +754,7 @@ pub(super) fn object_action(action: Act) -> (&'static str, &'static str) {
         Act::Return => ("Return", "Leave in play"),
         Act::Tap => ("Tap", "Skip tapping"),
         Act::Untap => ("Untap", "Skip untapping"),
+        Act::Unattach => ("Unattach", "Leave attached"),
         Act::Exert => ("Exert", "Skip exerting"),
         Act::Behold => ("Behold", "Skip"),
     }
@@ -925,6 +927,11 @@ pub(super) fn cost_term_words<A: mtg_contracts::kir::CostNumber>(
             act: Act::Untap, ..
         } => "{Q}".into(),
         CostTerm::Top { exile, n } => top_words(*exile, n),
+        // CR 201.5a: the Equipment that granted this ability.
+        CostTerm::The {
+            act,
+            what: mtg_contracts::kir::Ref::Grantor,
+        } => format!("{} the Equipment", object_action(*act).0),
         CostTerm::The { act, .. } => format!("{} this", object_action(*act).0),
         CostTerm::Things(cost) => {
             let mut name = object_cost_name(cost);

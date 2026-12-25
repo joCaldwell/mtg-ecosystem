@@ -2,6 +2,7 @@
 pub(crate) mod lifecycle {
     use mtg_core::match_profile;
     use mtg_server::lifecycle::*;
+    use mtg_server::policy::SeatMode;
     use std::{
         fs,
         os::unix::fs::PermissionsExt,
@@ -22,6 +23,7 @@ pub(crate) mod lifecycle {
             start: BindingStart::Decks {
                 format: mtg_contracts::format::FormatId::of_fixed_profiles(),
                 decks: p.decks.clone(),
+                modes: [vec![SeatMode::Person], vec![SeatMode::Bot; 3]].concat(),
                 looks: Default::default(),
             },
             human_origin: "http://127.0.0.1:8787".into(),

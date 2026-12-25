@@ -42,7 +42,7 @@ function routeShape(path: string) {
       "public users sharing").split(" "));
     // A slug or handle logs as :value even when it spells a route word: an
     // unlisted deck's slug is a capability URL and stays out of the logs.
-    const named = path.match(/^\/api\/public\/(?:decks|users)\/[^/]+/)?.[0].split("/").length ?? 0;
+    const named = path.match(/^\/api\/public\/(?:decks|users|lobby-links)\/[^/]+/)?.[0].split("/").length ?? 0;
     return path.split("/").map((segment, i) => i === named - 1 ? ":value" : !segment || routes.has(segment) ? segment : /^\d+$/.test(segment) ? ":id" : ":value").join("/");
   }
   // Shared pages name the page kind, never the slug or handle (§18).

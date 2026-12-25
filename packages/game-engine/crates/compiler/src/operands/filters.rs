@@ -42,6 +42,18 @@ pub(crate) fn board_filter(
         return Err(operand("filter", "other"));
     }
     plain.other = None;
+    // CR 109.2: "on the battlefield" is the zone the operand already reads.
+    plain.zone = plain.zone.filter(|zone| {
+        !matches!(
+            **zone,
+            ast::ZoneRef {
+                zone: ast::Zone::Battlefield,
+                position: None,
+                depth: None,
+                owner: None,
+            }
+        )
+    });
     let site = FilterSite {
         announced: announced_bound,
         ..FilterSite::new(PlayerExpr::you(context))

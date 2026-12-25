@@ -224,7 +224,7 @@ fn record_static_effect(s: &mut state::StaticSummary, effect: &StaticEffect) {
 
 fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
     let mut s = state::StaticSummary::default();
-    let (mut unresolved, mut bestowed) = (false, false);
+    let (mut unresolved, mut bestowed, mut reconfigured) = (false, false, false);
 
     for id in txn.static_source_index() {
         let Some(source) = txn.state.rules.objects.get(id) else {
@@ -250,6 +250,7 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
             continue;
         };
         bestowed |= source.bestowed;
+        reconfigured |= source.reconfigured;
         for ability in &definition.static_abilities {
             if ability.functioning_zone == zone
                 || matches!(ability.effect, StaticEffect::DefinePowerToughness { .. })
@@ -288,6 +289,7 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
     }
     s.unresolved = unresolved;
     s.bestowed = bestowed;
+    s.reconfigured = reconfigured;
     s
 }
 

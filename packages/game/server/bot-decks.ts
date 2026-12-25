@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { commandersFit, isLegal, sizeFits, type Format } from "@mtg-ecosystem/deck-builder/formats";
+import { commandersFit, DEFAULT_FORMAT, isLegal, sizeFits, type Format } from "@mtg-ecosystem/deck-builder/formats";
 import type { ApplicationPorts, PublicDeck } from "@mtg-ecosystem/deck-builder/application";
 import { commanderFacts } from "./game-view.ts";
 import type { GameCards, PreconDeck, PreconSummary } from "../shared/contracts.ts";
@@ -53,7 +53,7 @@ export function precon(id: number, format?: Format): PreconDeck | undefined {
 }
 /** A precon with its whole list, as everyone in a lobby sees it. Callers hold `sql`. */
 export function openPrecon(ports: ApplicationPorts, id: number): PublicDeck | undefined {
-  const deck = precon(id);
+  const deck = precon(id, DEFAULT_FORMAT);
   if (!deck) return undefined;
   return { kind: "precon", precon: id, name: deck.name, ...commanderFacts(ports)(deck),
     cards: deck.cards.map(({ oracle_id, quantity, role }) => ({ name: ports.cardName(oracle_id) ?? oracle_id, quantity, role: role === "commander" ? "commander" : "card" })) };
