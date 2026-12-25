@@ -212,7 +212,7 @@ export function guestMethods(account: AccountApi): Pick<AccountApi, Methods> {
       const decks = await listGuestDecks();
       roster = new Map(decks.map(deck => [key(deck), deck]));
       return decks.map((d): DeckSummary => ({
-        ...d.info, id: key(d), name: d.name, category: d.category, format: d.format, revision: d.revision, edit_version: d.revision,
+        ...d.info, side_count: d.cards.reduce((n, card) => n + card.side, 0), id: key(d), name: d.name, category: d.category, format: d.format, revision: d.revision, edit_version: d.revision,
         parent_id: null, parent_name: null, visibility: "private", slug: null, pending_items: 0, pending_document_edits: 0,
       })).sort((a, b) => b.edited_at.localeCompare(a.edited_at));
     },

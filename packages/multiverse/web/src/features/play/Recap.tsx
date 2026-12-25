@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { api, errorWords, type GameHistoryItem, type GameRecap, type GameRound } from "../../api/client.ts";
+import { api, errorWords, type GameHistoryItem, type GameRecap, type GameRound, type MatchSummary } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { usePlaySetup } from "../../app/PlaySetup.tsx";
 import { useFolders } from "../../app/Folders.tsx";
 import { gameBrowserHost, navigateReplay, playAgain, type ReplayLink } from "../../app/game-host.ts";
 import { href, navigate } from "../../app/routes.ts";
-import { seatDeck } from "../../domain/gameHistory.ts";
+import { gameResult, seatDeck } from "../../domain/gameHistory.ts";
 import { DeckArt, DeckThumbnail } from "../../mtg/index.ts";
-import { Button, ButtonLink, Dialog, ErrorLine, ErrorPanel, Icon, IconButton, Loading, TextArea, TextField, Toolbar, useToast } from "../../ui/index.ts";
-import { admissionMessage, opened } from "./GameLaunch.tsx";
+import { Button, ButtonLink, Dialog, ErrorLine, ErrorPanel, Icon, IconButton, Loading, Segmented, TextArea, TextField, Toolbar, useToast } from "../../ui/index.ts";
+import { admissionMessage, matchScore, opened } from "./GameLaunch.tsx";
 import { RecapGraph, seatName, stats } from "./RecapGraph.tsx";
 import styles from "./Recap.module.css";
 
@@ -119,6 +119,13 @@ function verdict({ item, game }: GameRecap) {
   }
 }
 
+/** How the match stands, once `games` are played. */
+function matchVerdict({ item }: GameRecap, games: MatchSummary["games"]) {
+  const { wins: [you = 0, they = 0], decided } = matchScore({ ...item.match!, games });
+  if (!decided) return item.match!.closed ? `Match ended ${you}–${they}` : `Match ${you}–${they}`;
+  return you > they ? `You won the match ${you}–${they}` : `${seatDeck(item.seats[1]) || seatName(1)} won the match ${they}–${you}`;
+}
+
 function finish(rounds: GameRound[], lost: boolean) {
   if (lost) {
     const index = rounds.findIndex(r => r.seats.some(s => s.seat === 0 && s.out));
@@ -165,18 +172,29 @@ function replayCoverage(rounds: readonly number[]) {
   return parts.join(", ");
 }
 
-export function Recap({ gameId, onClose, onRename, finalBoard, replay, beforeLoad }: {
+/** One game's recap, or a match's with a way to each of its games. `gameId` is the one it opens on. */
+export function Recap({ gameId: opened, ...props }: Parameters<typeof OneRecap>[0]) {
+  const [gameId, setGameId] = useState(opened);
+  // Only the game it opened on is the one still on the table.
+  const { finalBoard, replay, beforeLoad, ...rest } = props;
+  return <OneRecap {...rest} gameId={gameId} atTable={finalBoard !== undefined} onGame={setGameId} {...(gameId === opened ? { finalBoard, replay, beforeLoad } : {})} />;
+}
+
+function OneRecap({ gameId, onClose, onRename, finalBoard, replay, beforeLoad, atTable, onGame }: {
+  atTable?: boolean; onGame?(id: string): void;
   gameId: string; onClose(): void; onRename?(): void; finalBoard?: GameHistoryItem["outcome"]; replay?: ReplayLink; beforeLoad?: () => Promise<void>;
 }) {
   const recap = useQuery(async () => { await beforeLoad?.(); return api.recap(gameId); }, [gameId], { resources: [] });
   const { decks } = useFolders();
   const { resetLineup } = usePlaySetup();
   const [editing, setEditing] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [starting, setBusy] = useState(false);
   const [error, setError] = useState("");
   const request = useRef<string | null>(null);
-  const saved = recap.data;
-  const pending = saved && !["completed", "interrupted"].includes(saved.game.state);
+  // Until another game of the match has loaded, the last one stays in view.
+  const saved = recap.data, loadingGame = !!saved && saved.item.id !== gameId;
+  const busy = starting || loadingGame && !recap.error;
+  const pending = saved && !loadingGame && !["completed", "interrupted"].includes(saved.game.state);
   useEffect(() => {
     if (!pending || recap.error) return;
     const timer = setTimeout(recap.reload, 2500);
@@ -192,6 +210,8 @@ export function Recap({ gameId, onClose, onRename, finalBoard, replay, beforeLoa
   const deck = decks.data?.find(d => d.id === item.deckId);
   const name = item.preconName ?? deck?.name;
   const selection = "precon" in game.deck ? { precon: game.deck.precon, format: game.format } : deck && { deckId: deck.id };
+  const games = item.match?.games.map(g => g.id === game.id && !g.outcome ? { ...g, outcome: item.outcome } : g);
+  const wonMatch = !!item.match && !!games && (score => score.decided && score.wins[0]! > score.wins[1]!)(matchScore({ ...item.match, games }));
   const title = item.title || name || seatDeck(item.seats[0]) || "Game recap";
   const winner = item.outcome?.kind === "win" ? item.outcome.winner : 0;
   const youWon = item.outcome?.kind === "win" && item.outcome.winner === 0;
@@ -200,7 +220,7 @@ export function Recap({ gameId, onClose, onRename, finalBoard, replay, beforeLoa
   const replayLink: ReplayLink | undefined = replay
     ? { ...replay, saved: Boolean(replay.saved || data.replay) }
     : data.replay && data.replay.rounds.length
-      ? { rounds: data.replay.rounds, partial: data.replay.partial, saved: true, watch: round => navigateReplay(gameId, round) }
+      ? { rounds: data.replay.rounds, partial: data.replay.partial, saved: true, watch: round => navigateReplay(item.id, round) }
       : undefined;
   const coverage = replayLink?.partial ? replayCoverage(replayLink.rounds) : "";
   const replayNote = replayLink
@@ -219,21 +239,22 @@ export function Recap({ gameId, onClose, onRename, finalBoard, replay, beforeLoa
       const result = await playAgain(gameId, request.current);
       const next = opened(result);
       if (next) { gameBrowserHost.navigateGame(next.id, result.opening, next); return; }
+      if (result.match) { onClose(); gameBrowserHost.navigateMatch(result.match); return; }
       setError(result.game ? "Check the current game on Play." : admissionMessage(result.admission));
       request.current = null;
     } catch (e) { setError(errorWords(e)); }
     setBusy(false);
   }
-  return <Dialog title="Game recap" width="wide" hideHeader busy={busy} onClose={onClose} bodyClassName={styles.body}>
+  return <Dialog title="Game recap" width="wide" hideHeader busy={starting} onClose={onClose} bodyClassName={styles.body}>
     <DeckArt cards={item.seats[winner]?.art} variant="banner" named priority="high">
       <div className={styles.hero}>
-        <div className={styles.back}><Button variant="glass" disabled={busy} onClick={onClose}><Icon name="back" />{finalBoard ? "Final board" : "Back"}</Button></div>
-        <div className={styles.verdict} data-won={youWon || undefined}>{verdict(data)}{!!item.round && rounds.at(-1)?.final && <span>Round {item.round}</span>}</div>
+        <div className={styles.back}><Button variant="glass" disabled={starting} onClick={onClose}><Icon name="back" />{atTable ? "Final board" : "Back"}</Button></div>
+        <div className={styles.verdict} data-won={(games ? wonMatch : youWon) || undefined}>{games ? matchVerdict(data, games) : verdict(data)}{!games && !!item.round && rounds.at(-1)?.final && <span>Round {item.round}</span>}</div>
         <div className={styles.title}><h2>{title}</h2><IconButton label="Rename game" onClick={() => setEditing(true)}><Icon name="pencil" /></IconButton></div>
         {exchange && <p>{exchange}</p>}
         {(selection || replayLink) && <Toolbar label="Game actions" className={styles.play}>
           {replayLink && <Button variant="primary" disabled={busy} onClick={() => watch()}><Icon name="play" />{replayLink.partial ? "Watch partial replay" : "Watch replay"}</Button>}
-          {selection && same && <Button variant={replayLink ? "ghost" : "primary"} disabled={busy || !!pending} onClick={() => void rematch()}><Icon name="retry" />{busy ? "Starting…" : "Rematch"}</Button>}
+          {selection && same && <Button variant={replayLink ? "ghost" : "primary"} disabled={busy || !!pending} onClick={() => void rematch()}><Icon name="retry" />{starting ? "Starting…" : "Rematch"}</Button>}
           {selection && <Button variant="ghost" disabled={busy} onClick={() => {
             onClose();
             resetLineup(game.format, game.from_board ? undefined : game.seats.length);
@@ -244,12 +265,14 @@ export function Recap({ gameId, onClose, onRename, finalBoard, replay, beforeLoa
       </div>
     </DeckArt>
     <div className={styles.inside}>
+      {games && games.length > 1 && <Segmented className={styles.games} label="Game" value={gameId} disabled={starting} onChange={id => onGame?.(id)}
+        options={games.map(g => ({ value: g.id, label: `Game ${g.number}: ${gameResult(g).toLowerCase()}` }))} />}
       {(error || recap.error) && <ErrorLine>{error || recap.error}</ErrorLine>}
       {!game.from_board && !same && selection && <small>The original lineup changed. Set up a new game with your current decks.</small>}
       {rounds.length > 1 && <RecapGraph rounds={rounds} seats={item.seats} replay={busy || !replayLink ? undefined : { ...replayLink, watch }} />}
       <Players data={data} />
       <DeckAfterGame data={data} name={name} />
-      {finalBoard === undefined && <small><a className={styles.details} href={gameBrowserHost.gameHref(gameId)}>Game details and reporting</a></small>}
+      {!atTable && <small><a className={styles.details} href={gameBrowserHost.gameHref(gameId)}>Game details and reporting</a></small>}
     </div>
     {editing && <RenameGame item={item} onClose={() => setEditing(false)} onSave={() => { recap.reload(); onRename?.(); }} />}
   </Dialog>;

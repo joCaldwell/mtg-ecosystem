@@ -24,7 +24,7 @@ export function savedBots(saved: unknown, format: Format): BotSeat[] {
 }
 /** What a deck is, in a line under its name: its commanders, or where a format has none its size or what it was sold as. */
 export function deckLine(deck: MatchDeck): string {
-  if ("revision" in deck && !formatOf(deck.format).commanders) return deck.card_count === 1 ? "1 card" : `${deck.card_count} cards`;
+  if ("revision" in deck && !formatOf(deck.format).commanders) return `${deck.card_count === 1 ? "1 card" : `${deck.card_count} cards`}${deck.side_count ? `, ${deck.side_count} sideboard` : ""}`;
   return ("kind" in deck && deck.kind) || deck.commanders.join(" + ") || "No commander";
 }
 

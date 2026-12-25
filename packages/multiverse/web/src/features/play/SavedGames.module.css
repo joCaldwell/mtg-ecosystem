@@ -24,6 +24,7 @@
   flex: 1; min-width: 0; min-height: 60px; padding: var(--s-3); text-align: left; color: var(--text);
 }
 .result[data-won] { color: var(--brand); }
+.result small { margin-left: var(--s-3); color: var(--muted); font-weight: 400; }
 .copy { display: grid; gap: var(--s-1); min-width: 0; }
 .copy > *, .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .copy small, .seats, .round, .open time { color: var(--muted); font-size: var(--text-sm); }

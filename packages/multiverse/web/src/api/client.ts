@@ -1,6 +1,7 @@
 import { guestMode } from "./guest-mode.ts";
 import { guestMethods } from "./guest-client.ts";
-import type { BlockedDeck, BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameBoard, NoBoard, GameLaunchResult, GameView, GameServersView, GameServerView, GameServerStatus, HostedHumanSeat, Opponents, PreconPicture, PreconSummary, SeatChoice, StoredReplay } from "@multiverse/game/contracts";
+import type { BlockedDeck, BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameBoard, NoBoard, GameLaunchResult, GameView, MatchGameRequest, MatchSummary, MatchView, PoolCard, GameServersView, GameServerView, GameServerStatus, HostedHumanSeat, Opponents, PreconPicture, PreconSummary, SeatChoice, StoredReplay } from "@multiverse/game/contracts";
+import type { LaunchRequest } from "@multiverse/game/browser-host";
 import type {
   CommandMeta, Allocation, Printing, ChosenPrinting,
   Focus as ServerFocus, FocusReport,
@@ -42,7 +43,7 @@ export type { PlaytestView, PlaytestAction, PlaytestUiPatch, RulesChoices, Playt
 
 
 export type { BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameBoard, NoBoard, Opponents };
-export type { BlockedDeck, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameView, GameLaunchResult, GameServersView, GameServerView, GameServerStatus, PreconSummary, SeatChoice, StoredReplay };
+export type { BlockedDeck, MatchSummary, MatchView, PoolCard, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameView, GameLaunchResult, GameServersView, GameServerView, GameServerStatus, PreconSummary, SeatChoice, StoredReplay };
 export type { GameServerRecord, PairingDetails };
 export type { Currency, Store, PriceSource, CardRow };
 
@@ -187,7 +188,12 @@ const seatsBody = (seats: SeatChoice[]) => seats.map(seat => "precon" in seat ? 
 const accountApi = {
   /** `server_id` names one of the owner's servers; omitted, the site's own host. */
   gameAdmission: (format: string, seats: SeatChoice[], server_id?: string, signal?: AbortSignal) => request<{ admission: GameAdmission }>("POST", "/api/games/admission", { format, seats: seatsBody(seats), ...(server_id ? { server_id } : {}) }, signal),
-  launchGame: (format: string, seats: SeatChoice[], request_id: string, server_id?: string, title?: string) => request<GameLaunchResult>("POST", "/api/games", { format, seats: seatsBody(seats), request_id, title, ...(server_id ? { server_id } : {}) }),
+  launchGame: ({ format, seats, length, requestId, server, title }: LaunchRequest) => request<GameLaunchResult>("POST", "/api/games", { format, seats: seatsBody(seats), length, request_id: requestId, title, ...(server ? { server_id: server } : {}) }),
+  /** The owner's match that is not over, if any. */
+  openMatch: () => request<{ match: MatchView | null }>("GET", "/api/games/matches/open"),
+  getMatch: (id: string) => request<{ match: MatchView }>("GET", `/api/games/matches/${id}`),
+  endMatch: (id: string) => request<{ match: MatchView }>("POST", `/api/games/matches/${id}/end`, {}),
+  nextMatchGame: (id: string, body: MatchGameRequest) => request<GameLaunchResult>("POST", `/api/games/matches/${id}/games`, body),
   /** What the engine refuses of a hand-built board, or that it takes it. */
   checkBoard: (board: BoardStart, server_id?: string, signal?: AbortSignal) => request<{ admission: BoardAdmission }>("POST", "/api/games/board/check", { board, ...(server_id ? { server_id } : {}) }, signal),
   /** `seats`: the playtest's seat for each of the board's; `deck_id`: the deck whose playtest it came from. */

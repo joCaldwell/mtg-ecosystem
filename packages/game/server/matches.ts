@@ -95,13 +95,14 @@ export function createMatches(ctx: MatchContext) {
   function view(row: Row): MatchView {
     const summary = matchSummary(db, row.id), game = last(row.id), registered = JSON.parse(row.registered) as SeatDeck[];
     const waits = !summary.closed && (!game || game.state === "completed");
-    const mine = registered[0]!, now = counts(game?.deck.cards ?? mine.cards);
+    const mine = registered[0]!, now = counts(game?.deck.cards ?? mine.cards), copies = counts(mine.cards, mine.sideboard ?? []);
+    const lines = waits && game ? ports.cardLines([...copies.keys()]) : null;
     return { ...summary, format: row.format, title: row.title, ...(row.server && { server: row.server }), seats: registered.map(seatFacts(ports)),
       next: !waits ? null : { number: (game?.match?.number ?? 0) + 1, after: game?.id ?? null, choose: chooserAfter(row, game) === 0,
-        pool: game ? Array.from(counts(mine.cards, mine.sideboard ?? []), ([oracle_id, copies]) => {
-          const deck = now.get(oracle_id) ?? 0;
-          return { oracle_id, name: ports.cardName(oracle_id) ?? oracle_id, deck, sideboard: copies - deck };
-        }) : null } };
+        pool: lines && Array.from(copies, ([oracle_id, count]) => {
+          const deck = now.get(oracle_id) ?? 0, line = lines.get(oracle_id);
+          return { name: oracle_id, mana_cost: null, cmc: 0, type_line: "", image_normal: null, ...line, oracle_id, deck, sideboard: count - deck };
+        }) } };
   }
   /** Whether the host that admitted the decks is still the one to play on. */
   const hostStands = (server: string | undefined, identity: GameIdentity) => {
