@@ -264,16 +264,8 @@ pub(in crate::engine) fn push_piles(
 
 /// Tells every seat what players chose in secret.
 pub(in crate::engine) fn choices_revealed(txn: &mut RulesTxn, answers: &[kir::ChoiceAnswer]) {
-    let shown = |answer: &kir::ChoiceAnswer| {
-        Some(RevealedChoice {
-            player: answer.for_,
-            answer: kept::answer_shown(&answer.picked)?,
-        })
-    };
     if let Some(events) = &mut txn.table_events {
-        events.push(Beat::ChoicesRevealed(
-            answers.iter().filter_map(shown).collect(),
-        ));
+        events.push(Beat::ChoicesRevealed(kept::answers_shown(answers)));
     }
 }
 

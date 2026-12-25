@@ -2,7 +2,7 @@
 //! it keeps, and what a player may answer as a permanent enters.
 use mtg_contracts::kir::{ChoiceDomain, CreatureType, PickedValue, ValueDomain};
 use mtg_contracts::{Color, Definition, Quantity};
-use mtg_view::{Answer, Shape, VisibleAnswer, VisibleChoice};
+use mtg_view::{Answer, RevealedChoice, Shape, VisibleAnswer, VisibleChoice};
 use serde::{Deserialize, Serialize};
 
 use super::PendingInput;
@@ -179,6 +179,17 @@ pub(in crate::engine) fn answer_shown(picked: &Picked) -> Option<VisibleAnswer> 
         },
         _ => return None,
     })
+}
+
+/// What each of `answers` names, as every player is shown it.
+pub(in crate::engine) fn answers_shown(answers: &[ChoiceAnswer]) -> Vec<RevealedChoice> {
+    let shown = |answer: &ChoiceAnswer| {
+        Some(RevealedChoice {
+            player: answer.for_,
+            answer: answer_shown(&answer.picked)?,
+        })
+    };
+    answers.iter().filter_map(shown).collect()
 }
 
 /// Whether a permanent's abilities are those of a card it is a copy of. What
