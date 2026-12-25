@@ -37,8 +37,9 @@ impl Named for Static {
         Err(self.gap(&format!("creature:{}", variant(what))))
     }
 
-    fn x(&mut self) -> Option<Amount> {
-        self.resolving.then(Amount::announced_x)
+    fn x(&mut self) -> Result<Amount, Failure> {
+        (self.resolving.then(Amount::announced_x))
+            .ok_or_else(|| self.gap("declaration-cost:symbols"))
     }
 
     fn cost(&self, value: &ast::Amount, own: bool) -> Result<Amount, Failure> {

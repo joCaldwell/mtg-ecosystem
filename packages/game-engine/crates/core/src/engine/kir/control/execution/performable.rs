@@ -39,8 +39,12 @@ fn lives(txn: &RulesTxn, task: &Task, players: &PlayerExpr) -> Result<bool, Stri
 fn follows(before: &[Node], step: &Node) -> bool {
     !before.is_empty()
         && past_reads(step).is_none_or(|reads| {
-            (reads.iter().filter_map(|of| of.kept_id()))
-                .any(|id| before.iter().any(|node| node.kept() == Some(id)))
+            (reads.iter().filter_map(|of| of.kept_id())).any(|id| {
+                (before
+                    .iter()
+                    .filter(|node| !matches!(node.unnamed(), Node::Read { .. })))
+                .any(|node| node.kept() == Some(id))
+            })
         })
 }
 
@@ -194,6 +198,8 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
                 InspectVisibility::Private | InspectVisibility::Unshown,
             ) => true,
         },
+        // CR 608.2h: reading a number does nothing.
+        Node::Read { .. } => false,
         // Its payer is asked for the price itself.
         Node::Pay(pay) => lives(txn, task, &pay.who)?,
         // CR 608.2c: the first pass is what is offered.

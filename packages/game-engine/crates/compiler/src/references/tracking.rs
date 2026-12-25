@@ -111,6 +111,16 @@ pub(crate) fn enclosed(from: usize) {
     });
 }
 
+/// One instruction was put in at `at`, before those there.
+pub(crate) fn shifted(at: usize) {
+    BLOCK.with(|block| {
+        if let Some(table) = block.borrow_mut().as_mut() {
+            let later = table.lowered.values_mut().filter(|index| **index >= at);
+            later.for_each(|index| *index += 1);
+        }
+    });
+}
+
 /// CR 603.12: `control::peel` read the "When you do" step at `reflexive`
 /// (an archive path) as reading the action at `producer`, the one step of
 /// the sentence before it.

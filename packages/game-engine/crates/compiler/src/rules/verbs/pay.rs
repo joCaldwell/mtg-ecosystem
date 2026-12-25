@@ -33,9 +33,8 @@ pub(super) fn lower(
         price.0.iter_mut().for_each(|cost| cost.x = Some(x.clone()));
         price
     } else if x.is_none()
-        && let Some(bound) = cx.x.clone()
+        && let Some(bound) = cx.bound_x()?
     {
-        cx.x_consumed = true;
         resolving(&mut at(cx), &pay.costs, None, Some(kir::CostX::Is(bound)))?
     } else {
         resolving(&mut at(cx), &pay.costs, None, x)?

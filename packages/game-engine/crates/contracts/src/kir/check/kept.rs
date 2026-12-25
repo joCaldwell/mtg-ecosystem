@@ -668,6 +668,7 @@ impl Walk<'_, '_> {
                     | Node::Optional { .. }
                     | Node::Attempt { .. }
                     | Node::Pay(_)
+                    | Node::Read { .. }
                     | Node::Choose { .. }
                     | Node::ForEach {
                         over: Domain::Players { .. },

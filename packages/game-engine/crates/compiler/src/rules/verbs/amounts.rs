@@ -1,41 +1,5 @@
 use super::*;
 
-/// CR 608.2h: a bound X is read as each reading step is performed. When
-/// several steps read it, every step from the first reader up to the last
-/// one must be a draw, life change or damage, which move no permanent or
-/// graveyard card and change no power, so each read sees the same number.
-/// A count of your hand changes as you draw and is read by one step only.
-/// "Damage changes no power" holds only while wither, infect and loyalty
-/// damage stay unmodelled; admitting them must narrow this list.
-pub(super) fn stable_rereads(
-    steps: &[ast::Effect],
-    reads_x: &[bool],
-    x: &kir::Amount,
-) -> Result<(), Failure> {
-    let readers: Vec<_> = reads_x
-        .iter()
-        .enumerate()
-        .filter_map(|(index, &reads)| reads.then_some(index))
-        .collect();
-    let (Some(&first), Some(&last)) = (readers.first(), readers.last()) else {
-        return Err(unsupported("bindings", "unused X"));
-    };
-    if first == last {
-        return Ok(());
-    }
-    if x.counts_hand()
-        || !steps[first..last].iter().all(|step| {
-            matches!(
-                step,
-                ast::Effect::Draw(_) | ast::Effect::Variant98(_) | ast::Effect::Damage(_)
-            )
-        })
-    {
-        return Err(operand("bindings", "reread_after_change"));
-    }
-    Ok(())
-}
-
 /// CR 608.2h: a set naming another object or a controller needs the
 /// step's references. Keep the ordinary "for each" rules for plain filters.
 pub(super) fn board_for_each(
@@ -207,7 +171,7 @@ impl crate::operands::Place for Step<'_, '_> {
     fn own(&mut self, amount: &ast::Amount) -> Result<Option<Amount>, Failure> {
         let cx = &mut *self.cx;
         Ok(Some(match amount {
-            ast::Amount::X(_) => cx.bound_x().unwrap_or_else(Amount::announced_x),
+            ast::Amount::X(_) => cx.bound_x()?.unwrap_or_else(Amount::announced_x),
             ast::Amount::KickerCount(count)
                 if cx.event_is_source
                     && matches!(
@@ -332,49 +296,91 @@ pub(super) fn contains_x(amount: &Amount) -> bool {
     amount.is_announced_x() || amount.parts().any(contains_x)
 }
 
-/// CR 107.3, 608.2h: the number "where X is" says X is, for the steps of the
-/// sentence to read as each is performed. One that reads an earlier step's
-/// result is the reading step's to lower.
-pub(super) fn sentence_x(
-    cx: &mut StepCx<'_>,
-    sentence: &ast::Sentence,
-) -> Result<Option<Amount>, Failure> {
-    let bindings = sentence.bindings.as_deref().unwrap_or_default();
-    let Some(printed) = crate::operands::printed_x(bindings)? else {
-        return Ok(None);
-    };
-    if let ast::Amount::Count(count) = printed
-        && let Some(zone) = &count.of.zone
-        && matches!(zone.zone, ast::Zone::Graveyard | ast::Zone::Hand)
-    {
-        // Allocate a target on the first step before lowering the count,
-        // preserving announcement order. The account identifies its slot.
-        let who = match sentence.steps.first() {
-            Some(ast::Effect::Draw(draw)) => Some(&draw.who),
-            Some(ast::Effect::Mill(mill)) => Some(&mill.who),
-            Some(ast::Effect::Variant98(life)) => Some(&life.who),
-            _ => None,
-        };
-        if let Some(who) = who
-            && matches!(
-                who.as_ref(),
-                ast::PlayerRef::TargetPlayer(_) | ast::PlayerRef::TargetOpponent(_)
-            )
-            && referent::zone_owner_names(&count.of, who)
-        {
-            pilot_player(cx, who)?;
+/// CR 107.3i, 608.2h: the X a sentence says a number is. It is read once, right
+/// before the first step that prints it, after that step has announced its
+/// targets (CR 601.2c); the steps after that one read what was kept.
+pub(crate) struct SentenceX<'a> {
+    printed: Option<&'a ast::Amount>,
+    /// Whether more than one step reads it.
+    several: bool,
+    /// What a reader reads.
+    value: std::cell::RefCell<Option<Amount>>,
+    /// The name and the number of a reading not yet placed before its step.
+    unplaced: std::cell::RefCell<Option<(u32, Amount)>>,
+}
+
+impl<'a> SentenceX<'a> {
+    pub(super) fn printed(printed: &'a ast::Amount, several: bool) -> Self {
+        Self {
+            printed: Some(printed),
+            several,
+            value: None.into(),
+            unplaced: None.into(),
         }
     }
-    let targets = cx.program.targets.len();
-    let amount = cx.number(printed)?;
-    if kir::amount_reads_past(&amount) {
-        return Err(operand("bindings", "linked_result_lifetime"));
+
+    pub(super) fn is(amount: Amount) -> Self {
+        Self {
+            printed: None,
+            several: false,
+            value: Some(amount).into(),
+            unplaced: None.into(),
+        }
     }
-    // A counted player's zone is where its target is announced.
-    let announces = matches!(&amount, Amount::Count { set: SetExpr::Matching { zone, .. } }
-        if *zone != kir::ZoneExpr::Battlefield);
-    if contains_x(&amount) || !announces && cx.program.targets.len() != targets {
-        return Err(operand("bindings", variant(printed)));
+
+    /// Puts the reading the step lowered from `start` on asked for before it.
+    pub(super) fn place(&self, program: &mut SpellProgram, start: usize, source_block: u32) {
+        let Some((id, amount)) = self.unplaced.take() else {
+            return;
+        };
+        let node = kir::Node::Read { amount }.keep(id);
+        program
+            .instructions
+            .insert(start, Instruction::Kernel { node, source_block });
+        references::shifted(start);
     }
-    Ok(Some(amount))
+}
+
+impl StepCx<'_> {
+    /// The bound X, which the step then has read. A caller uses it for every
+    /// X of its step, and announces the step's targets first.
+    pub(crate) fn bound_x(&mut self) -> Result<Option<Amount>, Failure> {
+        let Some(x) = self.x else {
+            return Ok(None);
+        };
+        self.x_consumed = true;
+        if let Some(value) = &*x.value.borrow() {
+            return Ok(Some(value.clone()));
+        }
+        let printed = x.printed.expect("an unread X is printed");
+        let amount = self.unbound(printed)?;
+        let value = match x.several {
+            true => {
+                let id = self.vars.names.next();
+                x.unplaced.replace(Some((id, amount)));
+                Amount::Var {
+                    of: Ref::kept(id, kir::StepRole::Amount),
+                }
+            }
+            false => amount,
+        };
+        x.value.replace(Some(value.clone()));
+        Ok(Some(value))
+    }
+
+    /// The number `printed` that a sentence says X is.
+    pub(super) fn unbound(&mut self, printed: &ast::Amount) -> Result<Amount, Failure> {
+        let (x, subject) = (self.x.take(), self.subject.take());
+        let targets = self.program.targets.len();
+        let amount = self.number(printed);
+        (self.x, self.subject) = (x, subject);
+        let amount = amount?;
+        // A counted player's zone is where its target is announced.
+        let announces = matches!(&amount, Amount::Count { set: SetExpr::Matching { zone, .. } }
+            if *zone != kir::ZoneExpr::Battlefield);
+        if contains_x(&amount) || !announces && self.program.targets.len() != targets {
+            return Err(operand("bindings", variant(printed)));
+        }
+        Ok(amount)
+    }
 }

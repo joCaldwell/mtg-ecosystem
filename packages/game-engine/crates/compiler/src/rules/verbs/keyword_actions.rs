@@ -541,7 +541,7 @@ pub(super) fn monstrosity(
     };
     let designation = ObjectDesignation::Monstrous;
     let amount = match amount {
-        ast::Amount::X(_) => cx.bound_x().unwrap_or_else(Amount::announced_x),
+        ast::Amount::X(_) => cx.bound_x()?.unwrap_or_else(Amount::announced_x),
         fixed => Amount::Fixed {
             value: fixed_positive_amount(fixed)?,
         },

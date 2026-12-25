@@ -494,6 +494,7 @@ impl Node {
         self.called_choice()
             || self.repeated_flipper().is_some()
             || self.pays_any()
+            || matches!(self.unnamed(), Self::Read { .. })
             || matches!(self.unnamed(), Self::Pay(pay) if pay.has_number())
     }
 

@@ -37,7 +37,7 @@ pub(super) fn look(
             Amount::fixed(n.value)
         }
         ast::Amount::Fixed(_) => return Err(step(effect, "amount")),
-        ast::Amount::X(_) => match cx.bound_x() {
+        ast::Amount::X(_) => match cx.bound_x()? {
             Some(bound) => bound,
             None => return Err(operand("amount", variant(amount))),
         },
@@ -94,7 +94,7 @@ pub(super) fn search(
         // CR 608.2c: "up to that many", what an earlier step really did.
         Maximum::Counted(that_many) if up_to => card_result::counted(cx, that_many)?,
         Maximum::Counted(_) => return Err(search_error("found_cards")),
-        Maximum::X => cx.bound_x().unwrap_or_else(Amount::announced_x),
+        Maximum::X => cx.bound_x()?.unwrap_or_else(Amount::announced_x),
         Maximum::All => Amount::fixed(0),
     };
     // The search binds its cards around what its number and filter say, so it

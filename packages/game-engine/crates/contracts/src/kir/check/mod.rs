@@ -671,6 +671,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             } => self.inspect(*var, viewer, source, *visibility, body),
             Node::Choose { .. } => self.choose(node, in_control),
             Node::Pay(pay) => self.pay(pay),
+            Node::Read { amount } => self.amount(amount).map(|_| ()),
             Node::Delayed {
                 ability,
                 waits,

@@ -1,55 +1,32 @@
 use super::*;
 
-type DeferredX<'a> = (&'a ast::Amount, Failure);
-
-/// Resolves the sentence's X binding (`bound` and any deferred `result_x`)
-/// and validates reread stability.
-fn resolve_sentence_x<'a>(
-    cx: &mut StepCx<'_>,
+/// The X the steps of `sentence` read: the number it says X is, or the one its
+/// optional payment keeps (CR 107.3). None when no step reads it.
+fn sentence_x<'a>(
     sentence: &'a ast::Sentence,
-    x_readers: &[bool],
-) -> Result<(Option<Amount>, Option<DeferredX<'a>>), Failure> {
-    let bound = sentence_x(cx, sentence);
-    // CR 608.2c, 608.2h: an X that counts an earlier step's result
-    // ("where X is the number of creatures destroyed this way") is
-    // read by each later step that prints it.
-    let (bound, result_x) = match bound {
-        Ok(bound) => (bound, None),
-        Err(failure) => match (
-            sentence.bindings.as_deref(),
-            x_readers.iter().rposition(|r| *r),
-        ) {
-            (Some([binding]), Some(_)) => (None, Some((&*binding.value, failure))),
-            _ => return Err(failure),
-        },
-    };
-    // CR 107.3: an X this sentence reads from its optional payment is the
-    // number the payment keeps.
-    let bound = match bound {
-        None if result_x.is_none()
-            && x_readers.contains(&true)
-            // CR 603.12: "When you do" is an ability of its own, which has
-            // that X as a spell has its announced one.
-            && !matches!(
+    readers: usize,
+) -> Result<Option<SentenceX<'a>>, Failure> {
+    let bindings = sentence.bindings.as_deref().unwrap_or_default();
+    match (crate::operands::printed_x(bindings)?, readers) {
+        (Some(_), 0) => Ok(None),
+        (Some(printed), readers) => Ok(Some(SentenceX::printed(printed, readers > 1))),
+        (None, 0) => Ok(None),
+        // CR 603.12: "When you do" is an ability of its own, which has that X
+        // as a spell has its announced one.
+        (None, _)
+            if matches!(
                 sentence.steps.as_slice(),
                 [ast::Effect::CreateReflexiveTrigger(_)]
             ) =>
         {
-            crate::references::kept_x(sentence).map(|id| Amount::Var {
+            Ok(None)
+        }
+        (None, _) => Ok(crate::references::kept_x(sentence).map(|id| {
+            SentenceX::is(Amount::Var {
                 of: Ref::kept(id, kir::StepRole::Amount),
             })
-        }
-        bound => bound,
-    };
-    // CR 107.3, 118.12a: an X only the sentence's "unless pays {X}"
-    // reads goes to that payment.
-    if let Some(x) = &bound
-        && !(x_readers.iter().all(|reads| !reads)
-            && crate::references::defer_x_to_payment(sentence, x))
-    {
-        stable_rereads(&sentence.steps, x_readers, x)?;
+        })),
     }
-    Ok((bound, result_x))
 }
 
 /// CR 701.47a: creation, choice, counters and the additive type change
@@ -58,19 +35,8 @@ fn lower_amass(
     cx: &mut StepCx<'_>,
     s: &ast::Effect,
     amass: &ast::EffectAmass,
-    reads_step: bool,
-    bound: Option<&Amount>,
-    result_x: Option<&DeferredX<'_>>,
 ) -> Result<[Instruction; 2], Failure> {
     reads_only(s, &["subtype", "amount"])?;
-    // CR 701.47a, 608.2h: the shared step reader, so "amass X,
-    // where X is ..." reads the sentence's bound X once.
-    if reads_step {
-        if let Some((_, original)) = result_x {
-            return Err(original.clone());
-        }
-        cx.x = bound.cloned();
-    }
     let amount = cx.number(&amass.amount)?;
     if cx.x.is_some() && !cx.x_consumed {
         return Err(unsupported("bindings", "unconsumed count binding"));
@@ -251,23 +217,31 @@ fn lower_sentence_steps<'a>(
     vars: &VarIds,
 ) -> Result<(), Failure> {
     let x_readers: Vec<bool> = sentence.steps.iter().map(reads_x).collect();
-    let (bound, result_x) = resolve_sentence_x(
-        &mut StepCx::new(program, slots, scope, context, source_block, vars),
-        sentence,
-        &x_readers,
-    )?;
+    let bound = sentence_x(sentence, x_readers.iter().filter(|reads| **reads).count())?;
     let reads = |range| {
-        (bound.is_some() || result_x.is_some())
+        bound.is_some()
             && x_readers
                 .get(range)
                 .is_some_and(|r: &[bool]| r.contains(&true))
     };
     let member_sequence = card_result::member_quantity_sequence(sentence);
     let mut members = None;
-    let mut deferred_x: Option<Amount> = None;
     let mut at = 0;
-    while let Some(s) = sentence.steps.get(at) {
+    let mut start = program.instructions.len();
+    while at <= sentence.steps.len() {
+        if let Some(x) = &bound {
+            x.place(program, start, source_block);
+        }
+        let Some(s) = sentence.steps.get(at) else {
+            break;
+        };
+        // CR 608.2h: an X a loop's passes read is read before the first.
+        start = (members.as_ref()).map_or(program.instructions.len(), |(_, _, first)| *first);
+        let from_step;
         let mut cx = StepCx::new(program, slots, scope, context, source_block, vars);
+        if reads(at..at + 1) {
+            cx.x = bound.as_ref();
+        }
         let taken = piles::lower(
             &mut cx,
             s,
@@ -297,15 +271,6 @@ fn lower_sentence_steps<'a>(
         // CR 701.23a, 701.24a: a search run spans its reveal, move and
         // shuffle steps. Only its count ("up to X ...") reads a bound X.
         if matches!(s, ast::Effect::Search(_)) {
-            if reads(at..at + 1) {
-                cx.x = match &result_x {
-                    // CR 608.2h: read once, as the search begins.
-                    Some((value, original)) => {
-                        Some(cx.number(value).map_err(|_| original.clone())?)
-                    }
-                    None => bound.clone(),
-                };
-            }
             let consumed = search_run::lower(&mut cx, sentence, at, sentences)?;
             if (cx.x.is_some() && !cx.x_consumed) || reads(at + 1..at + consumed) {
                 return Err(unsupported("bindings", "unconsumed count binding"));
@@ -435,14 +400,7 @@ fn lower_sentence_steps<'a>(
             continue;
         }
         if let ast::Effect::Amass(amass) = s {
-            let instructions = lower_amass(
-                &mut cx,
-                s,
-                amass,
-                reads(at..at + 1),
-                bound.as_ref(),
-                result_x.as_ref(),
-            )?;
+            let instructions = lower_amass(&mut cx, s, amass)?;
             program.instructions.extend(instructions);
             crate::references::lowered(s, program.instructions.len() - 1);
             at += 1;
@@ -457,12 +415,7 @@ fn lower_sentence_steps<'a>(
             at += 1;
             continue;
         }
-        // A number the sentence binds is read once for the whole group.
-        let group_x = reads(at..at + 1).then(|| bound.clone()).flatten();
-        cx.x = group_x;
-        if (!reads(at..at + 1) || cx.x.is_some() && result_x.is_none())
-            && let Some(instructions) = target_group::lower(&mut cx, s)?
-        {
+        if let Some(instructions) = target_group::lower(&mut cx, s)? {
             if cx.x.is_some() && !cx.x_consumed {
                 return Err(unsupported("bindings", "unconsumed count binding"));
             }
@@ -484,45 +437,6 @@ fn lower_sentence_steps<'a>(
             program.instructions.extend(instructions);
             at += 1;
             continue;
-        }
-        let mut target_x = None;
-        if reads(at..at + 1) {
-            cx.x = match &result_x {
-                Some((value, original)) => {
-                    // Deferring only admits a binding that reads a result.
-                    let targets = cx.program.targets.len();
-                    match cx.number(value) {
-                        Ok(amount)
-                            if kir::amount_reads_past(&amount)
-                                && !contains_x(&amount)
-                                && cx.program.targets.len() == targets =>
-                        {
-                            Some(amount)
-                        }
-                        Err(_)
-                            if cx.program.targets.len() == targets
-                                && let Some((named, amount)) = own_target_stat(&cx, s, value) =>
-                        {
-                            target_x = Some((named, targets));
-                            Some(amount)
-                        }
-                        _ => return Err(original.clone()),
-                    }
-                }
-                None => bound.clone(),
-            };
-            // CR 107.3i, 608.2h: every reader of a deferred X reads the
-            // number its first reader does.
-            if let (Some((_, original)), Some(x)) = (&result_x, &cx.x) {
-                match &deferred_x {
-                    None => {
-                        stable_rereads(&sentence.steps, &x_readers, x)?;
-                        deferred_x = Some(x.clone());
-                    }
-                    Some(first) if first != x => return Err(original.clone()),
-                    Some(_) => {}
-                }
-            }
         }
         if let ast::Effect::SetPt(setter) = s
             && let Some(next @ ast::Effect::ModifyCharacteristics(modify)) =
@@ -576,7 +490,8 @@ fn lower_sentence_steps<'a>(
         // happened, since only one of them does; the original's own
         // instruction then precedes it again.
         if cx.x.is_none() && reads_x(s) && !matches!(s, ast::Effect::Variant104(_)) {
-            cx.x = tap::result_x(&mut cx, s)?;
+            from_step = tap::result_x(&mut cx, s)?.map(SentenceX::is);
+            cx.x = from_step.as_ref();
         }
         let original = set_aside_original(&mut cx, s);
         let instruction = lower_step(&mut cx, s);
@@ -584,16 +499,6 @@ fn lower_sentence_steps<'a>(
         let instruction = instruction?;
         if cx.x.is_some() && !cx.x_consumed {
             return Err(unsupported("bindings", "unconsumed count binding"));
-        }
-        // The step announced exactly the target its X was read from.
-        if let (Some((named, slot)), Some((_, original))) = (target_x, &result_x)
-            && (cx.program.targets.len() != slot + 1
-                || referent::resolve(&mut cx, named).ok()
-                    != u32::try_from(slot)
-                        .ok()
-                        .map(|slot| Ref::Target { slot, member: None }))
-        {
-            return Err(original.clone());
         }
         let Instruction::Kernel { node, .. } = &instruction;
         let read = kir::past_reads(node).unwrap_or_default();
@@ -628,28 +533,18 @@ fn lower_sentence_steps<'a>(
         }
         at += 1;
     }
-    Ok(())
-}
-
-/// CR 601.2c, 608.2h: "put X +1/+1 counters on target creature, where X is
-/// that creature's power": the stat of the target `step` announces itself,
-/// and the mention that must name it once the step has lowered.
-fn own_target_stat<'a>(
-    cx: &StepCx<'_>,
-    step: &ast::Effect,
-    value: &'a ast::Amount,
-) -> Option<(&'a ast::ObjectRef, Amount)> {
-    let (named @ (ast::ObjectRef::It(_) | ast::ObjectRef::That(_)), stat) =
-        crate::operands::measured_attribute(value)?
-    else {
-        return None;
-    };
-    if !crate::step_shape::is_evaluated(step) {
-        return None;
+    // CR 118.12a: an X no step reads is the one of its "unless pays {X}".
+    if !x_readers.contains(&true)
+        && let bindings = sentence.bindings.as_deref().unwrap_or_default()
+        && let Some(printed) = crate::operands::printed_x(bindings)?
+    {
+        let mut cx = StepCx::new(program, slots, scope, context, source_block, vars);
+        let x = cx.unbound(printed)?;
+        if !crate::references::defer_x_to_payment(sentence, &x) {
+            return Err(unsupported("bindings", "unused X"));
+        }
     }
-    let slot = u32::try_from(cx.program.targets.len()).ok()?;
-    let object = Ref::Target { slot, member: None };
-    Some((named, Amount::StatOf { object, stat }))
+    Ok(())
 }
 
 /// The original's own instruction, set aside while its printed "instead"

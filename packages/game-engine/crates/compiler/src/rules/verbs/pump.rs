@@ -18,13 +18,13 @@ pub(super) fn lower(
     duration: Option<&ast::Duration>,
     for_each: Option<&ast::ObjectFilter>,
 ) -> Result<Instruction, Failure> {
-    let bound = cx.bound_x();
     // CR 611.2a: the one duration mapping reads the printed words; the
     // checker admits a pump's durations (`Until::admits`).
     let unread = || operand("duration", duration.map_or_else(|| "none".into(), variant));
     let early = continuous::early_until(cx, duration, &unread)?;
     let what = named::acts_on(cx, what, TargetRequirement::Permanent);
     let (set, until) = continuous::late_until(cx, duration, early, what, &unread)?;
+    let bound = cx.bound_x()?;
     let (power, toughness) = match (for_each, &bound) {
         (Some(_), Some(_)) => return Err(operand("forEach", "bound_x")),
         (Some(for_each), None) => {

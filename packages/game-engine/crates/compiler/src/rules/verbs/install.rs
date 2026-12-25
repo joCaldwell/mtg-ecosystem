@@ -313,7 +313,7 @@ pub(super) fn cost_modification(
     let (change, multiplier) = match (e.change.symbols.as_slice(), e.multiplier.as_deref()) {
         ([x], None) if x == "X" => (
             changed(e.change.direction, one_generic()),
-            Some(cx.bound_x().unwrap_or_else(kir::Amount::announced_x)),
+            Some(cx.bound_x()?.unwrap_or_else(kir::Amount::announced_x)),
         ),
         (_, None) => (cost_change(&e.change)?, None),
         (_, Some(_)) => return Err(step(S, "multiplier")),

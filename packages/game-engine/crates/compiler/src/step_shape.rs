@@ -54,28 +54,6 @@ pub(crate) fn plain_move(step: &ast::Effect) -> Option<PlainMove<'_>> {
     })
 }
 
-/// Whether the shared evaluator performs the verb and measures its amounts (CR 608.2h).
-pub(crate) fn is_evaluated(step: &ast::Effect) -> bool {
-    matches!(
-        step,
-        ast::Effect::Draw(_)
-            | ast::Effect::Variant98(_)
-            | ast::Effect::SetLifeTotal(_)
-            | ast::Effect::Damage(_)
-            | ast::Effect::PutCounters(_)
-            | ast::Effect::Sacrifice(_)
-            | ast::Effect::Discard(_)
-            | ast::Effect::Mill(_)
-            | ast::Effect::Exile(_)
-            | ast::Effect::ExileUntil(_)
-            | ast::Effect::ReturnToHand(_)
-            | ast::Effect::MoveZone(_)
-            | ast::Effect::SetPt(_)
-            | ast::Effect::CreateToken(_)
-            | ast::Effect::Incubate(_)
-    )
-}
-
 /// The operands of a [`plain_move`].
 pub(crate) struct PlainMove<'a> {
     pub(crate) what: &'a ast::ObjectRef,

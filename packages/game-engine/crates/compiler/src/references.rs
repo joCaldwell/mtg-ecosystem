@@ -47,8 +47,8 @@ pub(crate) use tracking::{
     is_payment, is_prefix, keep_x, kept_x, library_cards, looked_by, looker, lowered,
     lowered_again, lowered_at, lowered_steps, name_event_spell, objects_step, own_program, payment,
     payment_binds_x, payment_reads_x, performed_reflexive, picked_from_prefix, prefix_count,
-    prefix_picks, printed_x, reflexive_event, remainder, selected, selection_of, shown_hand,
-    slot_of_selection, step_path, target_player, unless_x,
+    prefix_picks, printed_x, reflexive_event, remainder, selected, selection_of, shifted,
+    shown_hand, slot_of_selection, step_path, target_player, unless_x,
 };
 
 /// The account's entry for one node.

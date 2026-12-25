@@ -86,7 +86,7 @@ mod tokens;
 mod transform;
 mod vote;
 
-use amounts::{board_for_each, contains_x, pilot_each_filter, sentence_x, stable_rereads};
+use amounts::{SentenceX, board_for_each, contains_x, pilot_each_filter};
 pub(crate) use choices::{acted_operand, tied_operand};
 use choices::{instruction_choice, try_lower_resolution_choice};
 pub(crate) use choose_object::{ObjectChoice, object_choice};
@@ -128,7 +128,7 @@ pub(crate) struct StepCx<'a> {
     /// CR 107.3, 608.2h: the sentence's bound X ("where X is ..."), offered
     /// only to a step that reads X. Its lowerer must consume it, and every
     /// announced-X site must take `x.is_none()` (one flag covers the step).
-    pub x: Option<kir::Amount>,
+    pub x: Option<&'a SentenceX<'a>>,
     /// The lowerer read [`Self::x`] for every X the step prints.
     pub x_consumed: bool,
     /// CR 113.6m: the ability functions from its card's graveyard or hand,
@@ -190,13 +190,6 @@ impl<'a> StepCx<'a> {
     pub(crate) fn kept(&self, id: u32) -> Option<&Instruction> {
         (self.program.instructions.iter())
             .find(|Instruction::Kernel { node, .. }| node.kept() == Some(id))
-    }
-
-    /// The bound X, marking it consumed. A caller uses it for every X of
-    /// its step.
-    pub(crate) fn bound_x(&mut self) -> Option<kir::Amount> {
-        self.x_consumed |= self.x.is_some();
-        self.x.clone()
     }
 }
 

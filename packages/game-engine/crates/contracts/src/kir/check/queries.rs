@@ -377,7 +377,7 @@ pub fn visit_verbs<'a>(node: &'a Node, visit: &mut impl FnMut(&'a Verb)) {
 fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnMut(&'a Verb)) {
     match node {
         Node::Do(verb) => visit(verb),
-        Node::Pay(_) => {}
+        Node::Pay(_) | Node::Read { .. } => {}
         Node::Seq(nodes) => nodes
             .iter()
             .for_each(|node| visit_verbs_in(node, enter_triggers, visit)),
