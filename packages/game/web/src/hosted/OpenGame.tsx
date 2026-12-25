@@ -29,6 +29,8 @@ export function OpenGame({ host, game, deckName, rename, onChanged }: {
   const retry = { label: "Try again", onAction: () => { if (mounted.current) void resume(); } };
   async function resume() {
     if (resuming) return;
+    // Only the host's server is told to go on; anyone else goes back to their seat.
+    if (!game.owner) { host.navigateGame(game.id); return; }
     setResuming(true);
     try {
       const result = await api.resumeGame(game.id);
@@ -57,7 +59,7 @@ export function OpenGame({ host, game, deckName, rename, onChanged }: {
       {stopping ? <Button onClick={onChanged}>Check again</Button> : <>
         <Button variant="primary" disabled={resuming} onClick={() => void resume()}>{resuming ? "Resuming…" : "Resume"}</Button>
         {rename}
-        <Button variant="ghost" disabled={ending !== null || resuming} onClick={() => setEnding({ busy: false })}>End</Button>
+        {game.owner && <Button variant="ghost" disabled={ending !== null || resuming} onClick={() => setEnding({ busy: false })}>End</Button>}
       </>}
     </Toolbar>
     {ending && <ConfirmDialog title={game.practice ? "End this practice game?" : "End this game?"} tone="danger" confirmLabel={game.practice ? "End practice" : "End game"} busy={ending.busy}

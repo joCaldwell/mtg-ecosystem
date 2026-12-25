@@ -1,3 +1,4 @@
+import { seatName } from './seat-names.ts';
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
 import type { PlayAmount, PlayBadge, PlayCard, PlayStackDot } from '@multiverse/game-ui';
 import { seatHandle, type View } from './live-printings.ts';
@@ -224,7 +225,7 @@ export function stackDots(view: Pick<View, 'live_turn_order' | 'active' | 'viewe
   passed: readonly number[], holder: number | null, hosted = false): PlayStackDot[] {
   const order = view.live_turn_order, at = view.active === null ? -1 : order.indexOf(view.active);
   const seats = at < 0 ? order : [...order.slice(at), ...order.slice(0, at)];
-  return seats.map((player) => ({ seat: seatHandle(player), name: player === view.viewer ? 'You' : `Seat ${player + 1}`,
+  return seats.map((player) => ({ seat: seatHandle(player), name: player === view.viewer ? 'You' : seatName(player),
     tone: player === view.viewer ? 0 : tones.get(player) ?? 0, passed: passed.includes(player), holding: holder === player,
     ...(hosted && player === view.viewer && passed.includes(player) ? { hosted } : {}) }));
 }

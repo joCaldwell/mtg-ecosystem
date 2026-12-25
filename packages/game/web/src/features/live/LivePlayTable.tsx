@@ -1,3 +1,4 @@
+import { allByName, byName, seatName as tableName } from '../../presentation/seat-names.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { GALLERY_DISPLAY, HotkeySheet, PlayTable, TableDecisionBar, TableAction, TableActions, TableMenu, type GalleryDisplay, type PlayCard, type PlayCasts, type PlayFace, type PlayReveal, type PlayRows, type PlaySettings, type TableMenuItem } from '@multiverse/game-ui';
 import { seenFaceDown } from '@multiverse/game-ui/badges';
@@ -69,7 +70,7 @@ const NO_OFFERS: readonly PassOffer[] = [];
  * answer by clicking (amounts, splits, sections) are forms in the bar.
  * Nothing here decides legality. */
 export function LivePlayTable({ model, view, forecast, draft, request, enabled, onIntent, status, limit, command, stops, onStopsChange, rules = NO_RULES, onRulesChange, held, onHeldChange,
-  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, mats, onMatsChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, gallery = GALLERY_DISPLAY, onGalleryChange, log, printed = NO_PRINTED, passedSource, coin, coinSources, onCoinDone, reveal, onRevealDone, checkDraft, findNames, advise, pilot, back, replay, menu = [], over = null, ended = false, winner, beats, departed, casts, onCastsSeen, startHand, keptHand, onHandOrder }: {
+  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, mats, onMatsChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, gallery = GALLERY_DISPLAY, onGalleryChange, log, printed = NO_PRINTED, passedSource, coin, coinSources, onCoinDone, reveal, onRevealDone, checkDraft, findNames, advise, pilot, back, replay, menu = [], over = null, away, ended = false, winner, beats, departed, casts, onCastsSeen, startHand, keptHand, onHandOrder }: {
   readonly model: LiveTableModel;
   readonly view: View;
   /** The view's rows on what combat damage will do, by attacked player. */
@@ -150,6 +151,8 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   readonly menu?: readonly TableMenuItem[];
   /** The game is over or stopped: the bar says so ("Seat 4 wins") in place of who acts. */
   readonly over?: string | null;
+  /** Players whose browser is not at the table. */
+  readonly away?: readonly number[] | undefined;
   /** The rules ended the game (a pause or stop does not): the felt shows the
    * winner's board, none on a draw, and the stack shows empty. */
   readonly ended?: boolean;
@@ -227,7 +230,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const chipNames = useMemo(() => new Map([[model.player.id ?? own, model.player.name], ...(model.opponents ?? []).map((seat) => [seat.id, seat.name] as const)]),
     [model.player, model.opponents, own]);
   const seatName = (player: number) => player === view.viewer ? 'You'
-    : model.opponents?.find((seat) => seat.id === seatHandle(player))?.name ?? `Seat ${player + 1}`;
+    : model.opponents?.find((seat) => seat.id === seatHandle(player))?.name ?? tableName(player);
   const labels = useMemo<Label[]>(() => [
     ...[...cards.values()].map((card) => ({ handle: card.id, name: card.face.name, ...(card.hiddenFace && { hidden: card.hiddenFace.name }) })),
     ...[...aliases].flatMap(([object, id]) => { const card = cards.get(id); return card ? [{ handle: object, name: card.face.name }] : []; }),
@@ -247,7 +250,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   // Join the host's original-target wording to the displayed seat or whose
   // card it is, just as for player candidates. The deciding seat already has a local label.
   const explanation = useMemo(() => {
-    const said = modeSlotNames(draft?.explanation ?? null, asked, modeLabels);
+    const said = modeSlotNames(allByName(draft?.explanation ?? null), asked, modeLabels);
     const piled = asked && said ? asked.reason.reason === 'separate_piles' ? asked.candidates.map((c) => c.candidate === 'object' ? c.object : '') : (said.candidates ?? []).flatMap((c) => c.objects ?? []) : [];
     const held = piled.map((h) => view.objects.find((o) => o.handle === h)), owner = held[0]?.owner;
     const theirs = owner !== undefined && owner !== view.viewer && held.every((o) => o?.owner === owner && o.zone.zone !== 'battlefield') ? chipNames.get(seatHandle(owner)) ?? null : null;
@@ -266,7 +269,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
       const seat = held?.zone.zone === 'battlefield' ? held.controller : stack ? view.stack.find((row) => row.handle === stack)?.controller : undefined;
       if (!name || seat === undefined) return null;
       const alone = held && view.objects.filter((o) => o.zone.zone === 'battlefield' && o.controller === seat && o.oracle_id === held.oracle_id).length === 1;
-      return `${seat === view.viewer ? 'your' : `${chipNames.get(seatHandle(seat)) ?? `Seat ${seat + 1}`}'s`} ${alone ? name.replace(/ · \d+$/, '') : name}`;
+      return `${seat === view.viewer ? 'your' : `${chipNames.get(seatHandle(seat)) ?? tableName(seat)}'s`} ${alone ? name.replace(/ · \d+$/, '') : name}`;
     };
     let prompt = context.prompt;
     const slots = context.slots.map((slot) => {
@@ -295,7 +298,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
     (h) => { const seat = theirs(h); return seat === null ? [] : view.objects.flatMap((o) => (theirs(o.handle) === seat && cardAt(o.handle) ? [o.handle] : [])); },
     (h) => libraryCards(view, (id) => !!cardAt(id), h), fromTop, (h) => {
       const held = view.objects.find((o) => o.handle === h && o.zone.zone === 'library' && o.owner !== view.viewer);
-      return held ? seatOwns(view, held.owner) : null;
+      return held ? byName(seatOwns(view, held.owner)) : null;
     }) : null,
   [asked, explanation, cards, aliases, handKey, view]);
   const pick = useMemo(() => {
@@ -530,7 +533,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
       .map((option): PassOffer => ({ id: `act:${option.index}`, group: 'act', label: option.label, media: liveThumb(cardAt, printed, option.object, option.oracle), onSelect: () => take([option], true) }))
     : NO_OFFERS;
   const bar = useLiveBar({
-    model, view: barView, request, asked, draft, binding, current, catching, over, requestKey,
+    model, view: barView, request, asked, draft, binding, current, catching, over, away, requestKey,
     stops, onStopsChange, rules, onRulesChange, printed, passedSource, cardAt, chipNames, seatName,
     beats, beat, move, declaring: !!declaring, paymentRunning: !!payment.running, autopilot, mutable, unplaced, onHold: hold,
   });
