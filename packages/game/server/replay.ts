@@ -287,24 +287,20 @@ export function isNonLossyReplayUpdate(existing: ExistingReplayMeta | undefined,
   const oldCursor = CURSOR.test(existing.last_cursor) ? BigInt(existing.last_cursor) : -1n;
   const newCursor = BigInt(incoming.lastCursor);
   if (newCursor < oldCursor) return false;
-  const existingRounds = JSON.parse(existing.rounds) as number[];
-  const existingFirst = existingRounds[0] ?? 0, incomingFirst = incoming.rounds[0] ?? 0;
   if (newCursor === oldCursor) {
     if (existing.partial === 0 && incomingStoredPartial) return false;
     if (existing.partial === 1 && !incomingStoredPartial) return true;
-    if (incoming.partial && (incomingFirst > existingFirst || incoming.rounds.length < existingRounds.length)) return false;
     if (incoming.stepCount < existing.step_count || incoming.choicesCount < existing.choices_count) return false;
     if (incoming.stepCount > existing.step_count) return true;
     // The same steps, now with how the game ended or a late decision confirmation.
     return incoming.choicesCount > existing.choices_count || incoming.finished && !incoming.payload.equals(existing.payload);
   }
-  // Further into the game without any gap or front trim: always fuller, even after quiet-step thinning.
+  // Further into the game without any gap or front trim: always fuller, even after quiet-step thinning or with fewer choices.
   if (!incoming.partial) return true;
-  // Further into the game, but partial: wins only if it starts no later and has no fewer rounds, choices or steps.
-  return incomingFirst <= existingFirst
-    && incoming.rounds.length >= existingRounds.length
-    && incoming.choicesCount >= existing.choices_count
-    && incoming.stepCount >= existing.step_count;
+  // Further into the game, but partial: wins if it has more rounds, or as many rounds and no fewer steps.
+  const existingRounds = JSON.parse(existing.rounds) as number[];
+  return incoming.rounds.length > existingRounds.length
+    || (incoming.rounds.length === existingRounds.length && incoming.stepCount >= existing.step_count);
 }
 
 /** Re-verify stored replay bytes on read (bounded decompression + game/viewer identity).

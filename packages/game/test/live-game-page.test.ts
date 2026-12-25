@@ -118,7 +118,7 @@ function rig(boot = true, final: unknown = null, host: Record<string, unknown> =
   const render = () => {
     cursor = 0;
     const view = exported.LiveGamePage({ gameId, TableAppearance: "TableAppearance", host: {
-      api: { getGame() { const d = deferred(); reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); grants.push(d); return d.promise; }, endGame: host.endGame, leaveGame: host.leaveGame, say: host.say, getReplay: host.getReplay }, ApiError,
+      api: { getGame() { const d = deferred(); reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); grants.push(d); return d.promise; }, endGame: host.endGame, leaveGame: host.leaveGame, say: host.say, getReplay: host.getReplay, resumeGame: host.resumeGame }, ApiError,
       backToPlay, navigateRecap: () => {}, startRequestBudget, ui, ...host,
     } });
     flushEffects(); return view;
@@ -447,11 +447,13 @@ test("a replay opens from one's own record, without a seat, also while the other
     assert.deepEqual([r.grants.length, r.timers.size], [0, 0]);
   } finally { r.stop(); }
   // Live table mounts immediately from resume without waiting on getReplay, exposing loadReplay for background restore,
-  // and rejects a stored replay belonging to a different seat of the same game (e.g. account switch in another tab).
+  // rejects another seat's recording, and saves through keep.current before Resume reopens cleanly.
   const slowReplay = deferred();
-  const live = rig(true, null, { onRecap: () => {}, saveReplay: async () => true, getReplay: () => slowReplay.promise });
+  const order: string[] = [];
+  const resumeCall = deferred();
+  const live = rig(true, null, { onRecap: () => {}, saveReplay: async () => true, getReplay: () => slowReplay.promise, resumeGame: () => { order.push("resume"); return resumeCall.promise; } });
   try {
-    live.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" });
+    live.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{\"v\":1}" });
     live.reads[0]!.resolve(live.status("active"));
     await flush();
     const session = elements(live.render()).find(n => n.type === "GameSession");
@@ -460,5 +462,16 @@ test("a replay opens from one's own record, without a seat, also while the other
     const loaded = session.props.back.loadReplay(new AbortController().signal);
     slowReplay.resolve({ recording: { steps: [{}, {}] }, read: { match_id: gameId, viewer: 1, outcome: null }, cards: [{ oracle_id: "secret" }] });
     assert.equal(await loaded, null, "another seat's recording is ignored completely");
+    session.props.back.keep.current = async () => { order.push("keep"); };
+    live.nextPoll(); live.reads[1]!.resolve(live.status("paused")); await flush();
+    const resumeBtn = elements(live.render()).find(n => n.type === "Button" && text(n) === "Resume")!;
+    resumeBtn.props.onClick(); await flush();
+    assert.deepEqual(order, ["keep", "resume"], "Resume saves what the page has before calling resumeGame");
+    resumeCall.resolve({ admission: { state: "supported", launch_ready: true }, game: live.status("active").game, opening: { bootstrap_file: "{\"v\":2}", client_config: "{}", resume: "{}" } });
+    await flush();
+    live.render();
+    const reopened = elements(live.render()).find(n => n.type === "GameSession");
+    assert.ok(reopened, "Resume reopens the table instead of sticking on Opening game");
+    assert.notEqual(reopened.props.bootstrapFile, session.props.bootstrapFile);
   } finally { live.stop(); }
 });

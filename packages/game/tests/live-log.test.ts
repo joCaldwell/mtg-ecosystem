@@ -11,7 +11,7 @@ import { dismissReveal, observeReveals, revealPace } from '../web/src/presentati
 import { outWords } from '../web/src/presentation/out-words.ts';
 import { liveLogPanel, voteProgress } from '../web/src/presentation/live-log-panel.ts';
 import { Recording, unpackReplay } from '../web/src/presentation/replay.ts';
-import { observeLog, type LiveLog, type LogStep } from '../web/src/presentation/live-log.ts';
+import { observeLog, restoreSeatEntries, type LiveLog, type LogStep } from '../web/src/presentation/live-log.ts';
 import { keepLog, takeLog } from '../web/src/session/effects/kept-table.ts';
 import opening from './current-opening.ts';
 
@@ -1117,4 +1117,10 @@ test('replay thins quiet mana/tap steps before cutting rounds, merges checkpoint
   const midPacked = live.pack({ protocol_version: 2, match_id: 'm1', viewer: 0, engine_build_id: 'e', server_build_id: 's', profile: 'p', next: '4', state: { status: 'available', observation: s4.observation }, lifecycle: null, outcome: null }, opening.resume.cards)!;
   assert.equal(unpackReplay(midPacked, false)!.recording.timeline().partial, false);
   assert.equal(unpackReplay(midPacked, true)!.recording.timeline().partial, true);
+  // 3) Restoring seat handover lines anchors each after its prior entry by key (even within one turn), falling back by turn only if gone.
+  const entry = (key: string, turn: number): LiveLog['entries'][number] => ({ key, turn, player: 0, parts: [key] });
+  const emptyLog: LiveLog = { scope: 'm', cursor: '4', view: null, since: null, rolled: -1, casting: {}, called: new Map(), aimed: new Map(), turns: {}, entries: [], open: null, offer: {}, begun: null };
+  const rebuilt: LiveLog = { ...emptyLog, entries: [entry('t2:a', 2), entry('t3:play1', 3), entry('t3:play2', 3), entry('t4:end', 4)] };
+  const prev: LiveLog = { ...emptyLog, entries: [entry('t2:gone', 2), entry('seat:away', 2), entry('t3:play1', 3), entry('seat:back', 3), entry('t3:play2', 3)] };
+  assert.deepEqual(restoreSeatEntries(rebuilt, prev).entries.map(e => e.key), ['t2:a', 'seat:away', 't3:play1', 'seat:back', 't3:play2', 't4:end']);
 });

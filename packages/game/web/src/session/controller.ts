@@ -250,6 +250,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
       if (!release) { this.#update({ connection: 'blocked' }); return; }
       run.release = release;
       let initialized = false;
+      let endDeadline: number | null = null;
       let consecutiveFailures = 0;
       // A successful empty poll does not reset a collision/rate-limit budget.
       let rateLimitFailures = 0;
@@ -272,20 +273,36 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
               run.commandsBinding = journalBinding(binding, commands.protocol);
               run.commands = new CommandLifecycle({ effects: commands, binding: run.commandsBinding, signal,
                 active: () => this.#current(run), context: this.commandContext,
-                publish: command => this.#update({ command }), position: () => this.#snapshot.read && position(this.#snapshot.read) });
+                publish: command => {
+                  this.#update({ command });
+                  if (command.phase !== 'sending' && command.phase !== 'unresolved') { run.wakeHold?.(); run.wakeHold = null; }
+                }, position: () => this.#snapshot.read && position(this.#snapshot.read) });
               await run.commands.recover();
               if (!this.#current(run)) return;
             }
             initialized = true;
           } else {
             const current = this.#snapshot.read!;
+            if (current.outcome && endDeadline === null) endDeadline = Date.now() + 10_000;
+            const endRemaining = endDeadline !== null ? endDeadline - Date.now() : null;
+            if (endRemaining !== null && endRemaining <= 0) {
+              const pending = run.backfill;
+              if (pending && !pending.cancelled) {
+                run.backfill = null;
+                pending.cancelled = true;
+                pending.onDone('aborted');
+              }
+              await run.commands?.awaitInFlight(3_000);
+              return;
+            }
             const bf = run.backfill;
             const commandBusy = this.#snapshot.command.phase === 'sending' || this.#snapshot.command.phase === 'unresolved';
             if (bf && !bf.cancelled && !commandBusy && Date.now() >= bf.retryAt) {
               let page: ResolvedPage | null = null;
               let failed = false;
               const bfCancel = this.#effects.cancellation();
-              const bfTimer = setTimeout(() => bfCancel.abort(), 3_000);
+              const pageLimit = endRemaining !== null ? Math.min(3_000, endRemaining) : 3_000;
+              const bfTimer = setTimeout(() => bfCancel.abort(), pageLimit);
               run.pollCancel = bfCancel;
               run.bfInFlight = true;
               try { page = await transport.poll(bf.after, bfCancel.signal, bf.base, 0); }
@@ -298,10 +315,11 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
               if (!this.#current(run)) return;
               if (bf.cancelled) { if (run.backfill === bf) run.backfill = null; continue; }
               if (failed) {
-                // Retry the same page up to 3 times with 1 s between, doing live reads in between.
-                if (bf.retries < 3) {
+                // Retry the same page up to 3 times with 1 s between; live reads run in between only while live.
+                if (bf.retries < 3 && (endDeadline === null || Date.now() + 1_000 < endDeadline)) {
                   bf.retries += 1;
                   bf.retryAt = Date.now() + 1_000;
+                  if (current.outcome) continue;
                 } else {
                   if (run.backfill === bf) run.backfill = null;
                   bf.onDone('aborted');
@@ -343,23 +361,24 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
                 backfillRan = true;
               }
             } else if (current.outcome) {
-              if (bf && !bf.cancelled && Date.now() < bf.retryAt) {
-                await this.#effects.wait(Math.max(100, bf.retryAt - Date.now()), signal);
+              if (bf && !bf.cancelled && !commandBusy && Date.now() < bf.retryAt) {
+                await this.#effects.wait(Math.min(endRemaining!, Math.max(100, bf.retryAt - Date.now())), signal);
                 continue;
               }
-              if (run.backfillHolds > 0) {
+              if ((bf && !bf.cancelled && commandBusy) || run.backfillHolds > 0) {
+                const holdCancel = this.#effects.cancellation();
                 await new Promise<void>(resolve => {
-                  const timer = setTimeout(done, 10_000);
-                  function done() { clearTimeout(timer); if (run.wakeHold === done) run.wakeHold = null; resolve(); }
+                  const done = () => {
+                    if (run.wakeHold === done) run.wakeHold = null;
+                    holdCancel.abort();
+                    resolve();
+                  };
                   run.wakeHold = done;
                   signal.addEventListener('abort', done, { once: true });
+                  void this.#effects.wait(endRemaining!, holdCancel.signal).then(done, done);
                 });
                 if (!this.#current(run)) return;
-                if (run.backfill || run.backfillHolds > 0) {
-                  // If the 10 s hold deadline elapsed with no backfill, close cleanly.
-                  if (!run.backfill) { await run.commands?.awaitInFlight(3_000); return; }
-                  continue;
-                }
+                continue;
               }
               await run.commands?.awaitInFlight(3_000);
               return;
@@ -402,6 +421,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
             if (cooledDown) { rateLimitFailures = 0; cooledDown = false; }
           }
           const read = this.#snapshot.read!;
+          if (read.outcome && endDeadline === null) endDeadline = Date.now() + 10_000;
           this.#update({ connection: read.outcome ? 'ended' : read.state.status === 'pending' ? 'pending' : 'ready', retry: 0, failure: null });
           await run.commands?.read();
           if (!this.#current(run)) return;

@@ -105,7 +105,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   const [grant, setGrant] = useState<Grant | null>(null);
   const [saved, setSaved] = useState<Saved | null>(null);
   const [archived, setArchived] = useState<{ gameId: string; attempt: number; status: "loading" | "ready" | "missing"; replay?: NonNullable<ReturnType<typeof unpackReplay>> } | null>(null);
-  const resumedLaunch = useRef<(StashedLaunch & { file?: File }) | null>(null);
+  const resumedLaunch = useRef<StashedLaunch | null>(null);
   const seenSignals = useRef<{ gameId: string; ids: Set<string> }>({ gameId, ids: new Set() });
   if (seenSignals.current.gameId !== gameId) seenSignals.current = { gameId, ids: new Set() };
   const branchRequest = useRef<{ key: string; id: string } | null>(null);
@@ -202,11 +202,11 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
       }
     }
     sitDown.current = () => void takeSeat();
-    const stashed: (StashedLaunch & { file?: File }) | undefined = initialReplay === undefined ? resumedLaunch.current ?? (attempt === 0 ? host.takeLaunch?.(gameId) : undefined) : undefined;
+    const stashed = initialReplay === undefined ? resumedLaunch.current ?? (attempt === 0 ? host.takeLaunch?.(gameId) : undefined) : undefined;
     resumedLaunch.current = null;
     if (stashed?.game && stashed.game.id === gameId) {
       grantAllowed = stashed.game.state === "active";
-      if (!stashed.file) setSaved({ gameId, attempt, game: stashed.game, at: Date.now() });
+      setSaved({ gameId, attempt, game: stashed.game, at: Date.now() });
       if (stashed.game.state !== "completed" && stashed.game.state !== "interrupted") {
         nextStatus = setTimeout(() => { void refreshStatus(); }, 5_000);
       }
@@ -218,8 +218,6 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
     // for the owner record to confirm the game is still active first.
     if (initialReplay !== undefined || kept) {
       waiting = initialReplay === undefined;
-    } else if (stashed?.file && stashedOpening) {
-      bearer = stashedOpening.bootstrap_file;
     } else if (stashedOpening && typeof stashedOpening.bootstrap_file === "string" && new TextEncoder().encode(stashedOpening.bootstrap_file).length <= 4096 && stashedOpening.bootstrap_file.length > 0) {
       bearer = stashedOpening.bootstrap_file;
       const file = new File([stashedOpening.bootstrap_file], "human-seat.json", { type: "application/json" });
@@ -322,21 +320,13 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   // Same as Resume on the Play page; a fresh attempt then reopens the table.
   async function resume() {
     setResuming({ busy: true });
+    await briefly(keep.current?.());
+    if (!mounted.current) return;
     try {
       const result = await api.resumeGame(gameId);
       if (result.admission.state === "supported" && result.admission.launch_ready && result.game?.state === "active") {
-        const nextAttempt = attempt + 1;
-        const opening = result.opening;
-        const file = opening && typeof opening.bootstrap_file === "string" && new TextEncoder().encode(opening.bootstrap_file).length <= 4096 && opening.bootstrap_file.length > 0
-          ? new File([opening.bootstrap_file], "human-seat.json", { type: "application/json" }) : undefined;
-        resumedLaunch.current = { game: result.game, opening, ...(file ? { file } : {}) };
-        if (file && opening) {
-          setSaved({ gameId, attempt: nextAttempt, game: result.game, at: Date.now() });
-          setGrant({ gameId, attempt: nextAttempt, file, opening: { client_config: opening.client_config, resume: opening.resume } });
-        }
-        setResuming(null);
-        setAttempt(nextAttempt);
-        return;
+        resumedLaunch.current = { game: result.game, opening: result.opening };
+        setResuming(null); retry(); return;
       }
       if (result.game) setSaved({ gameId, attempt, game: result.game, at: Date.now() });
       setResuming({ busy: false, error: resumeMessage(result) });

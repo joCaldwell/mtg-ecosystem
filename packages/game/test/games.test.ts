@@ -548,16 +548,24 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
     assert.equal(JSON.parse((await f.coordinator.getReplay(OWNER, id)).json).steps.length, 2);
     await assert.rejects(f.coordinator.getReplay(foreign, id), { status: 404 });
     await assert.rejects(f.coordinator.saveReplay(OWNER, id, gz(packed), true), { status: 409 });
-    // Two tabs: a partial upload at a further cursor with fewer rounds, fewer choices, or fewer steps cannot overwrite an earlier fuller checkpoint.
+    // Two tabs: a partial upload at a further cursor with fewer rounds, or the same rounds and fewer steps, cannot overwrite.
     const midWithChoice: StoredReplay = { ...packed, read: { ...packed.read, next: "3", outcome: null }, steps: packed.steps, choices: [["tok-final", "Pass"]] };
     assert.deepEqual(await f.coordinator.saveReplay(OWNER, id, gz(midWithChoice), true), { saved: true, kept: false });
     const poorerLater: StoredReplay = { ...packed, partial: true, read: { ...packed.read, next: "4", outcome: null },
       steps: [packed.steps[0]!, { ...packed.steps[2]!, cursor: "4" }], choices: [] };
     assert.deepEqual(await f.coordinator.saveReplay(OWNER, id, gz(poorerLater), true), { saved: false, kept: true });
+    // A later partial upload with MORE rounds wins even if it starts on a later round (e.g. rounds 1..3 over 0..1).
+    const twoRounds: StoredReplay = { ...packed, read: { ...packed.read, next: "2", outcome: null }, steps: packed.steps.slice(0, 2), choices: [["tok-final", "Pass"]] };
+    f.db.prepare("DELETE FROM game_replays WHERE game_id=?").run(id);
+    assert.deepEqual(await f.coordinator.saveReplay(OWNER, id, gz(twoRounds), true), { saved: true, kept: false });
+    const stepR3 = { ...packed.steps[2]!, cursor: "4", observation: { ...packed.steps[2]!.observation, view: { ...packed.steps[2]!.observation.view, turn: { ...packed.steps[2]!.observation.view.turn, round: 3, number: 4 } } } };
+    const moreRoundsPartial: StoredReplay = { ...packed, partial: true, read: { ...packed.read, next: "4", outcome: null },
+      steps: [packed.steps[1]!, packed.steps[2]!, stepR3], choices: [] };
+    assert.deepEqual(await f.coordinator.saveReplay(OWNER, id, gz(moreRoundsPartial), true), { saved: true, kept: false });
     // If the game finishes while the tab is closed, recap marks the mid-game checkpoint partial, not complete.
     f.setStatus({ outcome: { kind: "win", winner: 0 } });
     await f.coordinator.tick();
-    assert.deepEqual((await f.coordinator.recap(OWNER, id) as GameRecap).replay, { rounds: [0, 1, 2], partial: true });
+    assert.deepEqual((await f.coordinator.recap(OWNER, id) as GameRecap).replay, { rounds: [1, 2, 3], partial: true });
     // A finished partial recording is never replaced by an unfinished one, even with an extra step at the same cursor.
     const finishedPartial: StoredReplay = { ...packed, partial: true, read: { ...packed.read, next: "4" },
       steps: [packed.steps[0]!, { ...packed.steps[2]!, cursor: "4" }], choices: [] };
@@ -569,9 +577,9 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
     // When the fuller complete recording arrives (with the result), it replaces the checkpoint as complete.
     f.db.prepare("DELETE FROM game_replays WHERE game_id=?").run(id);
     assert.deepEqual(await f.coordinator.saveReplay(OWNER, id, gz(packed), true), { saved: true, kept: false });
-    // Quiet-step thinning: an unbroken upload at a further cursor replaces an earlier one even with fewer steps.
+    // Quiet-step thinning: an unbroken upload at a further cursor replaces an earlier one even with fewer steps or choices.
     const thinned: StoredReplay = { ...packed, read: { ...packed.read, next: "4" },
-      steps: [packed.steps[0]!, { ...packed.steps[2]!, cursor: "4" }] };
+      steps: [packed.steps[0]!, { ...packed.steps[2]!, cursor: "4" }], choices: [] };
     assert.deepEqual(await f.coordinator.saveReplay(OWNER, id, gz(thinned), true), { saved: true, kept: false });
     // Restore 3-step packed for remaining assertions.
     f.db.prepare("DELETE FROM game_replays WHERE game_id=?").run(id);
