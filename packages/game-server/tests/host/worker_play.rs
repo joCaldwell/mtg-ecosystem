@@ -243,12 +243,12 @@ fn a_game_of_each_kind_of_format_stops_restarts_and_ends() {
     }
     for (config, life) in [(commander, 40), (pioneer, 20)] {
         let (temp, projection, mut worker) = hosted_match(config);
-        worker.set_automation(crate::support::seats("bot,bot"));
         while observe(&worker.game, 0).is_err() {
             worker.step(Instant::now(), Worker::advance).unwrap();
         }
         let players = observe(&worker.game, 0).unwrap().view.players;
         assert!(players.iter().all(|player| player.life == life.into()));
+        worker.set_automation(crate::support::seats("bot,bot"));
         while observe(&worker.game, 0).unwrap().view.turn.number < 4 {
             worker.step(Instant::now(), Worker::advance).unwrap();
         }
