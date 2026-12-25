@@ -771,7 +771,7 @@ pub fn step_of(node: &Node) -> Option<Step<'_>> {
             Node::Seq(members) => {
                 let (last, earlier) = members.split_last()?;
                 let same = |node: &Node| {
-                    let on = |node: &Node| node.verb().and_then(Verb::acted_set).cloned();
+                    let on = |node: &Node| node.verb()?.row().on().cloned();
                     let picked = |set: &SetExpr| {
                         matches!(
                             set,

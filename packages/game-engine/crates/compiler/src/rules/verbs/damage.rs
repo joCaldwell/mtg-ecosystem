@@ -151,7 +151,9 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
             slot: printed_target(cx, source, TargetRequirement::Permanent)?,
             member: None,
         },
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::damage_source(cx, source)?,
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::AmassedArmy(_) => {
+            referent::damage_source(cx, source)?
+        }
         ast::ObjectRef::Each(_) => Ref::BoundVar {
             id: crate::references::path(source)
                 .and_then(|path| cx.vars.named(&path))

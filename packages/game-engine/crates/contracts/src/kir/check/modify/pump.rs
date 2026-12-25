@@ -59,6 +59,7 @@ impl Walk<'_, '_> {
                     self.reads(&ZoneExpr::Battlefield, filter)
                         .map(|()| Tiers::EXECUTES)
                 }
+                set if self.earlier_permanents(set) => Ok(Tiers::EXECUTES),
                 _ => unaudited("pump set"),
             };
         }
