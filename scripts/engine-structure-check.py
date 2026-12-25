@@ -14,7 +14,7 @@ CRATES = 'packages/game-engine/crates'
 ALLOWED = {
     'mtg-de': set(),
     'mtg-contracts': {'mtg-de', 'serde', 'serde_core', 'serde_json', 'schemars', 'memchr', 'num-bigint', 'num-integer', 'num-traits', 'sha2'},
-    'mtg-oracle-ast': {'serde', 'serde_core', 'serde_json'},
+    'mtg-oracle-ast': {'mtg-de', 'serde', 'serde_core', 'serde_json'},
     'mtg-compiler': {'mtg-contracts', 'mtg-oracle-ast', 'serde', 'serde_json', 'sha2', 'regex', 'regex-automata', 'rustix', 'serde_path_to_error'},
     'mtg-view': {'mtg-contracts', 'mtg-de', 'serde', 'schemars'},
     'mtg-observe': {'mtg-view', 'mtg-contracts', 'serde_json', 'sha2'},
