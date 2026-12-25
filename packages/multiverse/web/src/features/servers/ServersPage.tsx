@@ -18,7 +18,8 @@ function gameState(game: GameView): string {
   if (game.outcome?.kind === "win") {
     const winner = game.outcome.winner, seat = game.seats[winner];
     if (seat?.played_by === "bot" || (winner === game.viewer && game.left)) return winner === game.viewer ? "A bot won with your deck" : `Bot in seat ${winner + 1} won`;
-    return winner === game.viewer ? "You won" : `${seat?.handle ?? `Seat ${winner + 1}`} won`;
+    const bot = !seat?.handle && !game.from_board && winner ? `Bot ${game.seats.filter(s => s.seat > 0 && s.seat <= winner && !s.handle).length}` : null;
+    return winner === game.viewer ? "You won" : `${seat?.handle ?? bot ?? `Seat ${winner + 1}`} won`;
   }
   if (game.pause === "owner_ended") return "Ended by you";
   if (game.pause === "person_gone") return "No players left";

@@ -10,7 +10,7 @@ export const stats = [
   { value: "damage", label: "Damage dealt" }, { value: "drawn", label: "Cards drawn" },
   { value: "spells", label: "Spells cast" }, { value: "gained", label: "Life gained" },
 ] as const;
-export const seatName = (seat: number) => seat ? `Seat ${seat + 1}` : "You";
+export const seatName = (seat: number) => seat ? `Bot ${seat}` : "You";
 const label = (n: number) => n === 0 ? "Opening" : `Round ${n}`;
 const seatColor = (seat: number) => `var(--game-seat-${seat})`;
 

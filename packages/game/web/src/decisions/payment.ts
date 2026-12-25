@@ -190,12 +190,13 @@ const colorHalf = (half: HybridPayment): half is ManaColor => half !== 'pay_two_
  * colour halves (pay_staged.rs `announced`), so a symbol with a life or
  * generic half leaves the whole announcement to the seat, which keeps that
  * half on offer. */
-export function announce(p: Production): { p: Production; ask: { symbol: HybridSymbol; colors: ManaColor[] } | null } {
+export function announce(p: Production, canPay?: (color: ManaColor) => boolean): { p: Production; ask: { symbol: HybridSymbol; colors: ManaColor[] } | null } {
   const symbols = p.ability.hybrid ?? [], chosen = [...p.plan.hybrid ?? []];
   while (chosen.length < symbols.length) {
-    const symbol = symbols[chosen.length]!, colors = symbol.colors.filter(colorHalf);
-    if (colors.length < symbol.colors.length) { const { hybrid: _, ...plan } = p.plan; return { p: { ...p, plan }, ask: null }; }
-    if (colors[0] !== colors[1]) return { p: { ...p, plan: { ...p.plan, hybrid: chosen } }, ask: { symbol, colors } };
+    const symbol = symbols[chosen.length]!, all = symbol.colors.filter(colorHalf);
+    if (all.length < symbol.colors.length) { const { hybrid: _, ...plan } = p.plan; return { p: { ...p, plan }, ask: null }; }
+    const possible = canPay ? all.filter(canPay) : all, colors = possible.length ? possible : all;
+    if (colors.length > 1 && colors[0] !== colors[1]) return { p: { ...p, plan: { ...p.plan, hybrid: chosen } }, ask: { symbol, colors } };
     chosen.push(colors[0]!);
   }
   return { p: symbols.length ? { ...p, plan: { ...p.plan, hybrid: chosen } } : p, ask: null };

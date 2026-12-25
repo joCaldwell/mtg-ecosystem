@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PLAY_MANA, type PlayCard, type PlayManaChoice, type PlayManaPool, type PlayReserveMana } from '@multiverse/game-ui';
 import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
-import { adviceAt, announce, autoPayState, costParts, finishAnswer, funders, hybridPick, hybridToken, loadAdvice, optionCostText, paidRows, paysPart, paymentAnchor, anchorKey, paymentSources, planEffects, productions, reservePicks, heldMana, heldPicks, samePart, halfPart, openHybrids, openSymbols, otherHalf, owedHybrids, sameButMana, spentUses, takeable, withinLimit, takeQuestion, takeWords, waitingSources, addsNothing, canPayWith, usePart, useSource, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type CostPart, type PaidRow, type Pilot, type PaymentProgress, type PlannedMana, type Production, type HeldMana, type ManaPool, type StagedPayment } from '../../decisions/payment.ts';
+import { adviceAt, announce, autoPayState, costParts, finishAnswer, funders, hybridPick, hybridToken, loadAdvice, optionCostText, paidRows, paysPart, paymentAnchor, anchorKey, paymentSources, planEffects, productions, reservePicks, heldMana, heldPicks, samePart, halfPart, openHybrids, openSymbols, otherHalf, owedHybrids, sameButMana, spentUses, takeable, withinLimit, takeQuestion, takeWords, waitingSources, addsNothing, canPayWith, usePart, useSource, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type CostPart, type ManaColor, type PaidRow, type Pilot, type PaymentProgress, type PlannedMana, type Production, type HeldMana, type ManaPool, type StagedPayment } from '../../decisions/payment.ts';
 import type { LateSpace } from '../../decisions/late-space.ts';
 import { manaNote, manaPool, manaWord, partKey, partSymbol, unasked, type PoolMana } from '../../mana/cost.ts';
 import { partWords } from '../../presentation/live-mana.ts';
@@ -501,10 +501,44 @@ export function useLivePayment({
   const named = (p: Production, part: CostPart | null): Production => part ? { ...p, plan: { ...p.plan, pays: { use: 'part', part } } } : p;
   /** A production picked while a source waits: it pays for that one. */
   const forStep = (p: Production): Production => step ? { ...p, plan: { ...p.plan, pays: { use: 'source', source: step } } } : p;
+  /** Colors that remaining pool/spare mana or unstaged sources can make for `p`'s hybrid cost;
+   * if none match a symbol, falls back to already-staged sources (which can move to fund `p`). */
+  const canPayHalf = (p: Production): ((color: ManaColor) => boolean) => {
+    const left = new Set<ManaColor>(), staged = new Set<ManaColor>();
+    let anyLeft = false, anyStaged = false;
+    if (told) {
+      for (const { color, amount, from } of told.left) {
+        if (!color || BigInt(amount) <= 0n) continue;
+        const restricted = from.from === 'pool' ? !!shape?.pool[from.group]?.rule : from.from === 'step' && !!manual.find(m => m.plan.source === from.source)?.ability.restricted;
+        if (!restricted) left.add(color);
+      }
+    } else {
+      for (const { color, amount, rule } of shape?.pool ?? []) if (BigInt(amount) > 0n && !rule) left.add(color);
+    }
+    for (const id of available.keys()) {
+      if (tapHeld.has(id) || (id === p.plan.source && p.ability.taps)) continue;
+      const inManual = manual.some(m => m.plan.source === id), opts = offered(id);
+      if (!inManual || opts.some(o => !o.ability.taps)) {
+        for (const o of opts) {
+          if (o.ability.restricted || addsNothing(o.ability)) continue;
+          if (!o.mana.length) { anyLeft = true; break; }
+          for (const color of o.mana) left.add(color);
+        }
+      }
+    }
+    if (anyLeft) return () => true;
+    for (const m of manual) {
+      if (m.plan.source === p.plan.source || awaiting.includes(m.plan.source) || m.ability.restricted || addsNothing(m.ability)) continue;
+      if (!m.mana.length) { anyStaged = true; break; }
+      for (const color of m.mana) staged.add(color);
+    }
+    const hasLeft = (p.ability.hybrid ?? []).some(h => h.colors.some(c => c !== 'pay_two_life' && c !== 'pay_two_generic' && left.has(c)));
+    return hasLeft ? (color: ManaColor) => left.has(color) : anyStaged ? () => true : (color: ManaColor) => staged.has(color);
+  };
   // CR 107.4e: a production stages once each hybrid symbol has its half;
   // until then the card asks for the next one.
   const commitHalves = (p: Production) => {
-    const next = announce(p);
+    const next = announce(p, canPayHalf(p));
     if (next.ask) openChooser(p.plan.source, next.p);
     else commit(next.p);
   };
@@ -611,7 +645,7 @@ export function useLivePayment({
   // Cost orders name cards, too long for the bar: they open on their source, or stay in the bar when it is not on the battlefield.
   const orderSource = pick?.single && reason?.reason === 'order_costs' && !browse ? explanation?.source?.object : null;
   const orderAt = orderSource && view.objects.some((o) => o.handle === orderSource && o.zone.zone === 'battlefield') ? orderSource : null;
-  const halfAsk = chooser && edited?.half ? announce(edited.half) : null;
+  const halfAsk = chooser && edited?.half ? announce(edited.half, canPayHalf(edited.half)) : null;
   if (chooser && shape && halfAsk?.ask) {
     // The chosen output's next hybrid symbol: one row per colour half.
     const { p, ask } = halfAsk, symbol = `{${hybridToken(ask.symbol)}}`;

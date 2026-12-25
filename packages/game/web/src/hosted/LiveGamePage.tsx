@@ -6,7 +6,7 @@ import { type ComponentType, type ReactNode, Suspense, useEffect, useMemo, useRe
 import { opened, openGame, REPORT_NOTE_MAX } from "../../../shared/open-game.ts";
 import { matchGame, matchScore } from "../../../shared/match.ts";
 import { admissionMessage, refusalMessage, resumeMessage } from "./admission.ts";
-import { savedStatus, stoppedLabel } from "./status.ts";
+import { savedStatus, seatNames, stoppedLabel } from "./status.ts";
 import styles from "./LiveGamePage.module.css";
 
 export { REPLAY_LIMITS } from "../app/session.ts";
@@ -219,7 +219,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   const game = record?.game;
   // The table opens once the page knows whose seat it is and who sits in the others.
   const seated = game ? current : null;
-  nameSeats(game?.shared ? game.seats.map(({ handle }) => handle) : []);
+  nameSeats(game ? seatNames(game) : []);
   const company = useMemo(() => game?.shared && game.state === "active" ? { at: record?.at ?? Date.now(), back: tookBack, pass: passFor,
     people: game.seats.flatMap(({ seat, handle, online, waited_ms, away_ms, can_pass, played_by, changes, gone, outcome }) =>
       seat !== game.viewer && handle !== null && outcome === null ? [{ seat, online: online !== false, waited_ms, away_ms, can_pass, played_by, changes, gone }] : []) } : undefined, [game, record?.at, tookBack]);

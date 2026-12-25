@@ -318,6 +318,8 @@ test("ended games without a table lead to recap, lobby/Play toast or replay, and
   try {
     p.reads[0]!.resolve({ game: { ...p.status("paused").game, pause: "rule_fault" } }); await flush();
     const shell = elements(p.render()).find(n => n.type === "LiveTableShell")!;
+    assert.deepEqual(statusWords.seatNames({ from_board: false, seats: [{ seat: 0, handle: null }, { seat: 1, handle: null }, { seat: 2, handle: null }] as never }), [null, "Bot 1", "Bot 2"]);
+    assert.deepEqual(statusWords.seatNames({ from_board: false, seats: [{ seat: 0, handle: "josh" }, { seat: 1, handle: "maya" }, { seat: 2, handle: null }] as never }), ["josh", "maya", "Bot 1"]);
     assert.equal(shell.props.status, "Stopped");
     assert.match(text(shell.props.body), /rules error/);
   } finally { p.stop(); }

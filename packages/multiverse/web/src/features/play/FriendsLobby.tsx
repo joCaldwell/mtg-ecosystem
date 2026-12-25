@@ -115,12 +115,17 @@ function DeckList({ deck, close, change }: { deck: Extract<PublicDeck, { kind: "
   </Dialog>;
 }
 
-function Seat({ seat, mine, ownName, gallery, colors, busy, choose, inspect, remove }: {
-  seat: LobbySeat; mine: boolean; ownName?: string; gallery: boolean; colors?: string | null; busy: boolean;
+/** Bot number in lobby seat order (Bot 1, Bot 2, ...), matching the table. */
+function botNumber(seats: readonly LobbySeat[], seat: number) {
+  return seats.filter(s => s.bot && s.seat <= seat).length;
+}
+
+function Seat({ seat, botLabel, mine, ownName, gallery, colors, busy, choose, inspect, remove }: {
+  seat: LobbySeat; botLabel?: string; mine: boolean; ownName?: string; gallery: boolean; colors?: string | null; busy: boolean;
   choose?: () => void; inspect(): void; remove?: () => void;
 }) {
   const { person, deck, ready } = seat;
-  const name = mine ? "You" : person?.handle ?? (seat.bot ? `Bot ${seat.seat}` : "Open seat");
+  const name = mine ? "You" : person?.handle ?? (seat.bot ? botLabel ?? `Bot ${seat.seat}` : "Open seat");
   const art = deck?.art ?? [];
   const precon = openDeck(seat);
   const title = ownName || precon?.name || deck?.commanders.join(" + ") || (mine ? "Choose a deck" : person ? "Choosing a deck" : choose ? "Choose a bot deck" : "Waiting for the host");
@@ -145,16 +150,16 @@ function Seat({ seat, mine, ownName, gallery, colors, busy, choose, inspect, rem
   </>;
   return <div className={styles.place}>
     {action ? <button className={styles.seat} type="button" aria-haspopup="dialog" onClick={action}
-      aria-label={mine ? deck ? "Change your deck" : "Choose your deck" : choose ? `Choose Bot ${seat.seat}’s deck` : `View ${precon?.name}`}
+      aria-label={mine ? deck ? "Change your deck" : "Choose your deck" : choose ? `Choose ${name}’s deck` : `View ${precon?.name}`}
       disabled={busy && (mine || !person)}>{content}</button> : <div className={styles.seat}>{content}</div>}
     {remove && <IconButton className={styles.lock} label={`Remove ${name}`} onClick={remove} disabled={busy}><Icon name="close" /></IconButton>}
-    {choose && precon && <Button size="sm" aria-label={mine ? "View deck" : `View Bot ${seat.seat}’s deck`} className={`${styles.lock} ${s.viewDeck}`} title="View deck" onClick={inspect} icon={<Icon name="log" />}><span>View deck</span></Button>}
+    {choose && precon && <Button size="sm" aria-label={mine ? "View deck" : `View ${name}’s deck`} className={`${styles.lock} ${s.viewDeck}`} title="View deck" onClick={inspect} icon={<Icon name="log" />}><span>View deck</span></Button>}
   </div>;
 }
 
 function problemText(problem: LobbyProblem, lobby: LobbyView) {
   const seat = problem.seat === undefined ? null : lobby.seats[problem.seat];
-  const who = seat?.bot ? `Bot ${seat.seat}` : problem.seat === lobby.you ? "You" : seat?.person?.handle ?? "A player";
+  const who = seat?.bot ? `Bot ${botNumber(lobby.seats, seat.seat)}` : problem.seat === lobby.you ? "You" : seat?.person?.handle ?? "A player";
   return ({
     changed: "The table changed. Check the decks and mark yourself ready again.",
     not_open: "The lobby is no longer open.", empty_seat: "Choose a bot or invite a friend for the open seat.",
@@ -268,7 +273,7 @@ export function FriendsLobby({ id }: { id: string }) {
     : deckNotice(check);
   const status = starting ? "Starting game…" : notice ?? (!me.deck ? "Choose your deck" :
     missing?.person ? `Waiting for ${missing.person.handle} to choose a deck` :
-    missing ? me.host ? `Choose a deck for Bot ${missing.seat}` : `Waiting for ${host} to choose a bot deck` :
+    missing ? me.host ? `Choose a deck for Bot ${botNumber(lobby.seats, missing.seat)}` : `Waiting for ${host} to choose a bot deck` :
     !lobby.server.online ? "Waiting for the server." :
     !me.ready && check?.state === "lands" ? "Review the basic lands before marking yourself ready." :
     !me.ready ? "Check the decks before marking yourself ready." : waiting ? `Waiting for ${waiting.person!.handle} to be ready` :
@@ -334,7 +339,7 @@ export function FriendsLobby({ id }: { id: string }) {
         <div className={!me.host ? styles.shuffle : undefined}><SeatLayout value={view} onChange={setView} /></div>
       </div>
       <div className={`${view === "gallery" ? styles.gallery : styles.list} ${s.friends}`} data-layout={view} role="group" aria-label="Game seats" data-players={lobby.seats.length}>
-        {[me, ...others].map(seat => <Seat key={seat.seat} seat={seat} mine={seat === me} gallery={view === "gallery"} busy={locked}
+        {[me, ...others].map(seat => <Seat key={seat.seat} seat={seat} botLabel={seat.bot ? `Bot ${botNumber(lobby.seats, seat.seat)}` : undefined} mine={seat === me} gallery={view === "gallery"} busy={locked}
           ownName={seat === me ? own?.name : undefined}
           colors={seat === me && own ? personal.find(d => d.id === own.deck_id)?.color_identity : precons.data?.precons.find(p => p.id === openDeck(seat)?.precon)?.color_identity}
           choose={seat === me || me.host && !seat.person ? () => choose(seat.seat) : undefined} inspect={() => show({ list: seat.seat })}
@@ -355,7 +360,7 @@ export function FriendsLobby({ id }: { id: string }) {
     </div>
     {dialog === "invite" && me.host && !starting && <InviteDialog lobby={lobby} busy={busy} notice={notice} close={close}
       replace={() => act(() => lobbies.update(id, "link", {}), false)} />}
-    {picking && !starting && <Suspense fallback={<Loading />}><Picker format={DEFAULT_FORMAT} index={picking === me ? 0 : picking.seat}
+    {picking && !starting && <Suspense fallback={<Loading />}><Picker format={DEFAULT_FORMAT} index={picking === me ? 0 : botNumber(lobby.seats, picking.seat)}
       current={selected}
       precons={precons} decks={picking === me ? personal : []} records={[]} blocked={undefined} excluded={[]} onClose={close}
       onImport={picking === me ? () => show("import") : undefined} onPick={pick} /></Suspense>}
