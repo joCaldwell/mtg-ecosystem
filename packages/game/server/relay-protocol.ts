@@ -3,7 +3,7 @@
 // frame. The site asks; the server performs NativeGameAdapter operations on
 // its own machine and answers. The site runs no game logic.
 import { parseSeatBootstrap } from "@multiverse/game-server-sdk";
-import type { GameIdentity, GameOpeningReads, HumanSeatResult, NativeGameAdapter, SeatCall } from "../shared/contracts.ts";
+import type { GameIdentity, GameOpeningReads, HumanSeatResult, NativeGameAdapter, SeatCall, SeatChange, SeatChanged, SeatMode, SeatPlayer } from "../shared/contracts.ts";
 
 export const RELAY_VERSION = 1;
 export const RELAY_LIMITS = {
@@ -33,8 +33,8 @@ export const RELAY_LIMITS = {
 /** WebSocket close codes in the private 4000–4999 range (RFC 6455 §7.4.2). */
 /** `restart`: the owner asked the server to restart; it reconnects at once. */
 export const CLOSE = { protocol: 4400, revoked: 4401, replaced: 4409, limit: 4429, restart: 4503 } as const;
-export type RelayOperation = "admit" | "check_board" | "branch" | "ensure" | "claim" | "status" | "stop" | "proxy" | "bootstrap" | "open" | "board" | "last_answer";
-export const OPERATIONS: readonly RelayOperation[] = ["admit", "check_board", "branch", "ensure", "claim", "status", "stop", "proxy", "bootstrap", "open", "board", "last_answer"];
+export type RelayOperation = "admit" | "check_board" | "branch" | "ensure" | "claim" | "status" | "stop" | "proxy" | "bootstrap" | "open" | "board" | "last_answer" | "seat";
+export const OPERATIONS: readonly RelayOperation[] = ["admit", "check_board", "branch", "ensure", "claim", "status", "stop", "proxy", "bootstrap", "open", "board", "last_answer", "seat"];
 
 export interface Hello {
   type: "hello";
@@ -112,6 +112,23 @@ export function validRemoteSeat(bytes: string, game: SeatCall, humanOrigin: stri
     return seat.viewer === game.seat && seat.match_id === game.id && seat.server_origin === humanOrigin && seat.engine_build_id === game.identity.engine_build_id
       && seat.server_build_id === game.identity.server_build_id;
   } catch { return false; }
+}
+
+const PLAYERS: readonly unknown[] = ["person", "bot", "passive"] satisfies SeatMode[];
+export const validSeatPlayer = (value: unknown): value is SeatPlayer => {
+  const seat = value as SeatPlayer | null;
+  return typeof seat === "object" && seat !== null && PLAYERS.includes(seat.player) && Number.isSafeInteger(seat.changes) && seat.changes >= 0;
+};
+export function validSeatChange(value: unknown): value is SeatChange {
+  const change = value as SeatChange | null;
+  return typeof change === "object" && change !== null && validSeatPlayer({ player: change.to, changes: change.changes })
+    && (change.waiting_since === null || Number.isSafeInteger(change.waiting_since) && change.waiting_since >= 0);
+}
+/** What a host answered to a change; anything else says nothing about the seat. */
+export function seatChanged(value: unknown): SeatChanged {
+  const { state, player, changes } = (value ?? {}) as SeatChanged;
+  if (!["changed", "stale", "out", "over", "stopped"].includes(state) || !validSeatPlayer({ player, changes })) throw new Error("Invalid seat answer");
+  return { state, player, changes };
 }
 
 /** Size-bounded check of raw opening wire payloads before site release. */

@@ -45,6 +45,7 @@ async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>
     async admit(_format, d) { calls.push("admit"); return { state: "supported", identity, decks: d.map(deck => deck.cards) }; },
     async checkBoard() { return { state: "checked", identity, refusals: [] }; },
     async board(game) { calls.push(`export:${game.id}`); return { before: "pause", started: { turn: 3 }, answer: { state: "ready", export: { board: { turn: 9 }, dropped: [] } } } as never; },
+    async changeSeat({ seat, change }) { calls.push(`seat:${JSON.stringify([seat, change])}`); return { state: "changed", player: change.to, changes: change.changes + 1 }; },
     async lastAnswer(game) { calls.push(`answer:${game.id}`); return 41; },
     async ensure(game, _signal, board) { calls.push(`ensure:${game.id}`); if (board) calls.push(`board:${JSON.stringify([board, game.modes.slice(1)])}`); },
     async status() { return status; },

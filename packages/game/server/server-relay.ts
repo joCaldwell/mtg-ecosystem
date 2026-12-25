@@ -7,7 +7,7 @@ import type { ApplicationPorts, ApplicationUpgrade } from "@mtg-ecosystem/deck-b
 import type { GameIdentity, GameOpening, GameServerAdapters, HumanSeatResult, NativeBoard, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
 import { heldPoll } from "./native-routes.ts";
 import { acceptWebSocket, refuseUpgrade, type WebSocketPeer } from "./websocket.ts";
-import { CLOSE, parseHello, RELAY_LIMITS, validOpeningReads, validRemoteSeat, type Hello, type RelayOperation, type ServerRelease, type SiteMessage } from "./relay-protocol.ts";
+import { CLOSE, parseHello, RELAY_LIMITS, seatChanged, validOpeningReads, validRemoteSeat, type Hello, type RelayOperation, type ServerRelease, type SiteMessage } from "./relay-protocol.ts";
 
 interface Connection {
   server: string;
@@ -153,6 +153,7 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
         if (!result?.answer || !result.started) throw failure();
         return result;
       },
+      changeSeat: async ({ change, ...game }, signal) => seatChanged(await call("seat", { game, change }, signal)),
       lastAnswer: async (game, signal) => await call("last_answer", { game }, signal) as number,
       proxy: async ({ request, ...game }, signal) => unpack(await call("proxy", { game, request }, signal)),
       humanBootstrap: async (game, signal) => {

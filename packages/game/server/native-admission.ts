@@ -105,6 +105,7 @@ export function createNativeAdmission(executable: string, identity: GameIdentity
     async ensure() { throw new Error("Native provisioning bridge is not qualified"); },
     async status() { throw new Error("Native consumer supervision is not qualified"); },
     async lastAnswer() { throw new Error("Native consumer supervision is not qualified"); },
+    async changeSeat() { throw new Error("Native consumer supervision is not qualified"); },
     async board() { throw new Error("Native consumer supervision is not qualified"); },
     async stop() { throw new Error("Native consumer supervision is not qualified"); },
     async humanBootstrap() { throw new Error("Native human session delivery is not qualified"); },

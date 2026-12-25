@@ -25,13 +25,15 @@ export function createPresence(now: () => number) {
       row.open.add(poll);
       return { cut: poll.signal, close() { row.open.delete(poll); } };
     },
-    online(game: { id: string; created_at: number; resumed_at?: number }, seat: number): boolean {
-      return now() - Math.max(seats.get(key(game.id, seat))?.asked ?? 0, started, game.created_at, game.resumed_at ?? 0) < AWAY_MS;
+    /** How long the seat's browser has been gone, in ms; undefined while it is there. */
+    away(game: { id: string; created_at: number; resumed_at?: number }, seat: number): number | undefined {
+      const gone = now() - Math.max(seats.get(key(game.id, seat))?.asked ?? 0, started, game.created_at, game.resumed_at ?? 0);
+      return gone < AWAY_MS ? undefined : gone;
     },
     /** Ends the polls a removed person still holds. */
     cut(game: string, seat: number) { for (const poll of seats.get(key(game, seat))?.open ?? []) poll.abort(); },
-    /** Forgets who is away anyway. */
-    prune() { for (const [at, row] of seats) if (!row.open.size && now() - row.asked >= AWAY_MS) seats.delete(at); },
+    /** Forgets the seats of games that are over. While one goes on, how long somebody is away counts from here. */
+    prune(over: (game: string) => boolean) { for (const [at, row] of seats) if (!row.open.size && now() - row.asked >= AWAY_MS && over(at.split("/")[0]!)) seats.delete(at); },
   };
 }
 export type Presence = ReturnType<typeof createPresence>;
