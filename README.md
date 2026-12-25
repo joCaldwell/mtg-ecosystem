@@ -1,6 +1,6 @@
 # Project Multiverse
 
-A Commander deck builder and a rules engine that plays the decks, for Magic: The Gathering. You build a deck in the browser, test it alone, then play a full four-player game against bots, with the engine enforcing the rules.
+A Commander deck builder and a rules engine that plays the decks, for Magic: The Gathering. You build a deck in the browser, test it alone, then play a full game against one to five bots, with the engine enforcing the rules.
 
 ![A four-player Commander game in the browser: three opponents' boards across the top, your own board and hand below, halfway through paying for Treasure Cruise](docs/images/game-table.webp)
 
@@ -10,7 +10,7 @@ It's an unfinished personal project, open for anyone who wants to look around.
 
 - **Reads the cards.** There is no script per card. A parser turns the printed text into structured data, and a compiler turns that into rules the engine can run.
 - **Refuses what it doesn't understand.** If it can't account for part of a card's text, it rejects the whole card and says where it got stuck, instead of guessing.
-- **Plays full games.** One player against three bots, with priority, the stack, triggers, combat and hidden information handled by the engine. Finished games can be replayed.
+- **Plays full games.** One player against one to five bots, with priority, the stack, triggers, combat and hidden information handled by the engine. Finished games can be replayed.
 - **Builds decks.** Card search, imports, prices, chosen printings, deck checks, and a solo playtester that leaves the rules to you.
 - **Works with your own AI assistant.** The deck builder has an MCP server, so an assistant you already use can search cards and suggest changes. The app itself makes no AI calls.
 

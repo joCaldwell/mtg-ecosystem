@@ -328,9 +328,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   const reporting = useReport(gameId, REPORT_NOTE_MAX, api.reportGame);
   const report = game && !denied && reportable(game) ? reporting : undefined;
   function recap(winner: number | undefined, replay?: ReplayLink) {
-    if (winner === undefined) host.onRecap?.({ kind: "draw" }, replay);
-    else if (winner === 0 || winner === 1 || winner === 2 || winner === 3) host.onRecap?.({ kind: "win", winner }, replay);
-    else host.onRecap?.(null);
+    host.onRecap?.(winner === undefined ? { kind: "draw" } : { kind: "win", winner }, replay);
   }
   const canBranch = !!api.branchGame && game?.state === "completed" && reportable(game) && !denied;
   const finalBack = practice && leavePractice

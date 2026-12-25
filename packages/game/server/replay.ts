@@ -1,7 +1,7 @@
 import { validateStreamPage } from '@multiverse/game-server-sdk';
 import { gunzipSync, gzipSync } from "node:zlib";
 import { ServiceError } from "@mtg-ecosystem/deck-builder/application";
-import type { GameRecord } from "../shared/contracts.ts";
+import { playerCount, type GameRecord } from "../shared/contracts.ts";
 import {
   MAX_CHOICE_SUMMARY_CHARS,
   MAX_REPLAY_COMPRESSED_BYTES,
@@ -176,7 +176,7 @@ function validateReplay(json: string, game: GameRecord) {
   }
   for (const item of pools.objects) {
     if (!isRecord(item) || typeof item.handle !== "string" || !item.handle.length
-      || !Number.isSafeInteger(item.owner) || item.owner < 0 || item.owner > 3
+      || !Number.isSafeInteger(item.owner) || item.owner < 0 || item.owner >= playerCount(game)
       || !isRecord(item.zone) || typeof item.zone.zone !== "string") invalid();
   }
   if (!Array.isArray(input.steps) || input.steps.length < 2 || input.steps.length > MAX_REPLAY_STEPS) invalid();
