@@ -579,7 +579,8 @@ impl Payment<'_> {
     /// permanents left. The seat may have tapped or reserved one already.
     fn taps_left(&self, work: &mut Work) -> Option<bool> {
         let steps = self.picked.iter().flat_map(|p| p.staging.steps());
-        let gone = steps.map(|step| &step.source).collect();
+        let gone = steps.flat_map(|step| [&step.source].into_iter().chain(&step.takes));
+        let gone = gone.collect();
         let fits = |cost: &_, o: &VisibleObject| {
             o.controller == self.view.viewer && self.fits(cost, o).is_yes()
         };

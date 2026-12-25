@@ -5,7 +5,8 @@ use super::steady::{
 use super::{Offer, objects_by_handle, offered_sources};
 use crate::mana_advice::{
     AbilityRows, ObjectRows, PossibleAbilityLoss, Work, chosen_color, definition_faces,
-    granted_ability, granted_mana, no_mana_text, object_rows, possible_ability_loss,
+    departure_stable, granted_ability, granted_mana, no_mana_text, object_rows,
+    possible_ability_loss,
 };
 use crate::query::mana_made::MAX_LISTED_MANA;
 use crate::query::mana_steps::step_effects;
@@ -23,9 +24,9 @@ use mtg_contracts::{
     SpentRead, SpentReader, TriggerCondition, TriggeredAbility, spent_reads,
 };
 use mtg_view::{
-    AskedMana, Decision, MadeMana, ManaEffect, ManaOption, ManaSource, ManaSteps, PayStep,
-    PaymentAnchor, PermittedView, PlayerId, Shape, SpentWish, SureMana, Viewer, VisibleDuration,
-    VisibleObject, Zone,
+    AskedMana, Decision, GrantedAbilityId, MadeMana, ManaEffect, ManaOption, ManaSource, ManaSteps,
+    PayStep, PaymentAnchor, PermittedView, PlayerId, Shape, SpentWish, SureMana, Viewer,
+    VisibleDuration, VisibleObject, Zone,
 };
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -568,7 +569,48 @@ impl<'a> ManaTaps<'a> {
         you: PlayerId,
         except: Option<&VisibleObject>,
     ) -> bool {
-        (self.departing.iter())
+        self.may_match(&self.departing, filter, you, except)
+    }
+
+    /// Whether the picked `option` of `object` may make other mana, or be
+    /// lost, once `gone` have left.
+    pub(super) fn changes_without(
+        &self,
+        object: &VisibleObject,
+        offer: &ManaSource,
+        option: u32,
+        gone: &[&VisibleObject],
+        work: &mut Work,
+    ) -> Option<bool> {
+        if gone.is_empty() {
+            return Some(false);
+        }
+        let you = self.view.viewer;
+        let counts = |filter: Option<&Pred>| self.may_match(gone, filter, you, Some(object));
+        // CR 611.3a: a static's grant ends with its holder.
+        let ends = (object.granted_abilities.iter()).any(|grant| match &grant.id {
+            GrantedAbilityId::Static { grantor, .. }
+            | GrantedAbilityId::Borrowed { grantor, .. } => {
+                gone.iter().any(|gone| gone.handle == *grantor)
+            }
+            GrantedAbilityId::Effect { .. } => false,
+        });
+        let moves = |ability: &ManaAbility, granted| {
+            granted && ends || !departure_stable(ability, false, &counts)
+        };
+        let moved = self.moved_options(object, offer, moves, |_| false, work)?;
+        Some(moved.contains(&option))
+    }
+
+    /// As [`Self::may_leave`], of the objects `gone`.
+    fn may_match(
+        &self,
+        gone: &[&VisibleObject],
+        filter: Option<&Pred>,
+        you: PlayerId,
+        except: Option<&VisibleObject>,
+    ) -> bool {
+        (gone.iter())
             .filter(|departing| except.is_none_or(|object| departing.handle != object.handle))
             .any(|departing| match filter {
                 Some(filter) => {

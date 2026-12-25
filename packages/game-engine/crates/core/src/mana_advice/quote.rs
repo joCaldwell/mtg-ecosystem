@@ -130,13 +130,23 @@ fn stable_count(
     }
 }
 
+/// Which sources a quote may give up.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Departures {
+    None,
+    /// Those that only the steps after their mana give up: a board whose
+    /// departures can't all be priced.
+    BySteps,
+    Any,
+}
+
 pub(super) fn plan_quote(
     catalog: &Catalog,
     view: &PermittedView,
     exclude: Option<&ObjectHandle>,
     eligible: &[mtg_view::VisibleMana],
     quote: &FundingQuote<'_>,
-    allow_sacrifice: bool,
+    departures: Departures,
 ) -> Option<std::collections::VecDeque<PlannedMana>> {
     let FundingQuote {
         cost,
@@ -170,14 +180,14 @@ pub(super) fn plan_quote(
             view,
             exclude,
             reserved,
-            allow_sacrifice,
+            departures,
             &loss,
             object_index,
             o,
             &mut sources,
         );
     }
-    if allow_sacrifice && !sources.iter().any(|source| source.sacrifices) {
+    if departures != Departures::None && !sources.iter().any(|source| source.sacrifices) {
         return None;
     }
     let mut planner = Planner {
@@ -223,7 +233,7 @@ fn quote_object_sources<'a>(
     view: &'a PermittedView,
     exclude: Option<&ObjectHandle>,
     reserved: &[&ObjectHandle],
-    allow_sacrifice: bool,
+    departures: Departures,
     loss: &PossibleAbilityLoss<'_>,
     object_index: usize,
     o: &'a VisibleObject,
@@ -278,7 +288,7 @@ fn quote_object_sources<'a>(
         quote_ability_sources(
             catalog,
             view,
-            allow_sacrifice,
+            departures,
             object_index,
             o,
             land,
@@ -334,7 +344,7 @@ fn quote_object_sources<'a>(
 fn quote_ability_sources<'a>(
     catalog: &Catalog,
     view: &'a PermittedView,
-    allow_sacrifice: bool,
+    departures: Departures,
     object_index: usize,
     o: &'a VisibleObject,
     land: bool,
@@ -345,7 +355,7 @@ fn quote_ability_sources<'a>(
 ) {
     let sacrifices = ability.cost().terms.source_act(Act::Sacrifice);
     if sacrifices
-        && !(allow_sacrifice
+        && !(departures == Departures::Any
             && matches!(identity, ManaAbilityIdentity::Printed { .. })
             && !o.face_down
             && plain_source_sacrifice(ability))
@@ -373,7 +383,7 @@ fn quote_ability_sources<'a>(
     let holds = |cond: &_| holds_once_paid(ability, cond, |kind| Some(o.counter_count(kind)));
     let (_, steps) = step_effects_if(ability.instructions(), &holds);
     let leaves = sacrifices || steps.iter().any(ManaEffect::takes_source);
-    if leaves && !allow_sacrifice {
+    if leaves && departures == Departures::None {
         return;
     }
     // A departed object might enter another zone or cease to exist.
