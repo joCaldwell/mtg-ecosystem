@@ -1,6 +1,7 @@
 use super::costs::{cost_conditions, spell_costs, ungated};
 use super::targets::{reject_unannounced_search_x, validate_division, validate_program_targets};
 use super::{cell, name};
+use crate::kir::PaidObjects;
 use crate::*;
 
 /// One ordinary instruction program of any context.
@@ -20,7 +21,7 @@ pub(in crate::kir::tiers) fn program(
         event,
         announced_x,
         false,
-        false,
+        PaidObjects::None,
         false,
         false,
         in_combat,
@@ -68,7 +69,7 @@ pub(super) fn validate_program(
     event: Option<&kir::EventPattern>,
     announced_x: bool,
     modal: bool,
-    single_cost_object: bool,
+    paid_objects: kir::PaidObjects,
     exiles_source: bool,
     chosen_counter_removal: bool,
     in_combat: bool,
@@ -172,7 +173,7 @@ pub(super) fn validate_program(
         event,
         announced_x,
         divided: p.division.is_some(),
-        single_cost_object,
+        paid: paid_objects,
         exiles_source,
         chosen_counter_removal,
     };

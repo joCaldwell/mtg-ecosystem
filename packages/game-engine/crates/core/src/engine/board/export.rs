@@ -689,7 +689,7 @@ impl Export<'_> {
             },
         };
         let exiled_with = (memory.kind())
-            .map(|linked_ability| self.exiled_with(*id, &memory, linked_ability))
+            .map(|until_leaves| self.exiled_with(*id, &memory, until_leaves))
             .transpose()?;
         let merged = parts.split_off(1);
         let BoardComponent {
@@ -741,13 +741,13 @@ impl Export<'_> {
         &self,
         source: ObjectId,
         memory: &inspect::ExileMemory,
-        linked_ability: bool,
+        until_leaves: bool,
     ) -> Result<Vec<BoardHandle>, String> {
         let txn = self.txn;
         let mut named = vec![];
-        for (by, exiled, linked) in txn.exile_links() {
+        for (by, exiled, until) in txn.exile_links() {
             let its_own = by.card == source.card && by.incarnation == source.incarnation;
-            if !its_own || linked != linked_ability {
+            if !its_own || until != until_leaves {
                 continue;
             }
             let card = txn.state.rules.cards.get(&exiled.card);

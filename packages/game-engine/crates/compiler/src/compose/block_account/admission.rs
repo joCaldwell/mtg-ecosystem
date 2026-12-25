@@ -357,13 +357,10 @@ fn entry_choice(path: &str, effect: &ast::Effect) -> bool {
 
 /// CR 700.3a: the separation whose pile, or other pile, the mention at `path`
 /// names: the one before its instruction, in its sentence or an earlier one.
-pub(super) fn pile_operand(
-    paths: &AbilityPaths<'_>,
-    path: &str,
-) -> Option<(String, StepResultRole)> {
-    let role = match paths.object(path)? {
-        ast::ObjectRef::Rest(_) => StepResultRole::Remainder,
-        _ => StepResultRole::Selection,
+pub(super) fn pile_operand(paths: &AbilityPaths<'_>, path: &str) -> Option<ResolvedRef> {
+    let part = match paths.object(path)? {
+        ast::ObjectRef::Rest(_) => Past::Rest,
+        _ => Past::Picked,
     };
     let mut step = discourse::mode_step(path)?.to_owned();
     loop {
@@ -378,7 +375,7 @@ pub(super) fn pile_operand(
             Some(format!("{prior}/steps/{last}"))
         })?;
         if matches!(paths.effect(&step), Some(ast::Effect::SeparatePiles(_))) {
-            return Some((step, role));
+            return Some(ResolvedRef::Past(part(step)));
         }
     }
 }

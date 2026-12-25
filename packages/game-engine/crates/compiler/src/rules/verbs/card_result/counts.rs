@@ -4,33 +4,7 @@ use super::super::{
     Amount, Atom, Failure, Instruction, PlayerExpr, Ref, SetExpr, StepCx, Verb, ast, kir, named,
     operand, pilot_player, references,
 };
-use super::{Arrival, ResultFamily, ThisWay, keep, link, produced, this_way};
-
-/// CR 701.26a, 608.2h: how many permanents the step `node`, named `id`,
-/// tapped, for a filter every permanent it was picked from passed.
-fn tapped(
-    way: &ThisWay<'_>,
-    node: &kir::Node,
-    id: u32,
-    you: &PlayerExpr,
-) -> Result<Amount, Failure> {
-    let refused = || operand("result", "tapped_filter");
-    let from = kir::step_producer_verb(node).and_then(|step| step.out_of().cloned());
-    let Some(SetExpr::Matching {
-        zone: kir::ZoneExpr::Battlefield,
-        filter,
-    }) = from
-    else {
-        return Err(refused());
-    };
-    let printed = crate::operands::lower_permanent_filter(&way.filter, you)?;
-    if way.who.is_some() || !printed.0.iter().all(|atom| filter.0.contains(atom)) {
-        return Err(refused());
-    }
-    Ok(Amount::Var {
-        of: Ref::kept(id, kir::StepRole::Amount),
-    })
-}
+use super::{Arrival, ResultFamily, Steps, keep, link, produced, producer, this_way};
 
 /// CR 109.4, 608.2h: how many permanents an earlier step destroyed or
 /// exiled were last controlled by `player`. Each is read as it last existed
@@ -66,19 +40,41 @@ pub(in super::super) fn last_controlled_count(
     };
     Ok(Amount::Count {
         set: SetExpr::Past {
-            of: kir::Past::Kept { id },
+            of: kir::Past::Step { id },
             reached: destination,
             filter,
         },
     })
 }
 
-pub(in super::super) fn linked_count(
-    cx: &mut StepCx<'_>,
+/// The player a printed "[verb]ed this way" says acted.
+pub(crate) fn acting(filter: &ast::ObjectFilter) -> Option<&ast::PlayerRef> {
+    match filter.relation.as_deref()? {
+        ast::ObjectRelation::EventResult(relation) => relation.who.as_deref(),
+        _ => None,
+    }
+}
+
+/// CR 608.2c, 608.2h, 608.2i: how many objects of `filter` one of `steps`
+/// drew, tapped or moved "this way", with `who` the lowered [`acting`] player.
+/// `targeted` says whether a player is an announced target. `None` for a
+/// filter that names no step.
+pub(crate) fn count_this_way(
+    steps: &mut dyn Steps,
     filter: &ast::ObjectFilter,
+    who: Option<PlayerExpr>,
+    context: kir::Context,
+    targeted: &dyn Fn(&PlayerExpr) -> bool,
 ) -> Result<Option<Amount>, Failure> {
     use ast::{ObjectRelationEventResultEvent as Event, ObjectRelationEventResultScope::ThisWay};
 
+    let number = |of| Amount::Var {
+        of: Ref::Past {
+            of,
+            role: kir::StepRole::Amount,
+            side: None,
+        },
+    };
     if let Some(ast::ObjectRelation::EventResult(relation)) = filter.relation.as_deref()
         && relation.event == Event::Draw
     {
@@ -91,27 +87,88 @@ pub(in super::super) fn linked_count(
         {
             return Err(operand("result", "qualified_draw_count"));
         }
-        let (_, id) = link(cx, ResultFamily::Draw)?;
-        return Ok(Some(Amount::Var {
-            of: Ref::kept(id, kir::StepRole::Amount),
+        let at = producer(steps.nodes(), ResultFamily::Draw)?;
+        return Ok(Some(number(steps.past(at))));
+    }
+    if references::paid(filter) {
+        return Ok(Some(Amount::Count {
+            set: paid_group(filter, context)?,
         }));
     }
-
     let Some(way) = this_way(filter)? else {
         return Ok(None);
     };
-    let who = way.who.map(|who| pilot_player(cx, who)).transpose()?;
-    let (index, id) = link(cx, way.family)?;
-    let Instruction::Kernel { node, .. } = &cx.program.instructions[index];
+    let at = producer(steps.nodes(), way.family)?;
+    let of = steps.past(at);
+    let nodes = steps.nodes();
+    let step = kir::step_producer_verb(nodes[at]).expect("a checked producer");
     if way.family == ResultFamily::Tap {
-        return tapped(&way, node, id, &PlayerExpr::you(cx.context)).map(Some);
+        // CR 701.26a: every permanent it was picked from passed the filter.
+        let refused = || operand("result", "tapped_filter");
+        let Some(SetExpr::Matching {
+            zone: kir::ZoneExpr::Battlefield,
+            filter: from,
+        }) = step.out_of()
+        else {
+            return Err(refused());
+        };
+        let you = PlayerExpr::you(context);
+        let printed = crate::operands::lower_permanent_filter(&way.filter, &you)?;
+        if way.who.is_some() || !printed.0.iter().all(|atom| from.0.contains(atom)) {
+            return Err(refused());
+        }
+        return Ok(Some(number(of)));
     }
-    let milled = index + 1 == cx.program.instructions.len()
-        && matches!(produced(cx, index), Verb::Mill { player, .. }
-            if (cx.program.targets.get(cx.floor.targets..).unwrap_or_default().iter())
-                .any(|target| *player == PlayerExpr::target(target.slot)));
-    let set = way.members(node, kir::Past::Kept { id }, who, cx.context, milled)?;
+    let milled =
+        at + 1 == nodes.len() && matches!(step.verb, Verb::Mill { player, .. } if targeted(player));
+    let set = way.members(nodes[at], of, who, context, milled)?;
     Ok(Some(Amount::Count { set }))
+}
+
+/// [`count_this_way`], of the block the step now lowering is in.
+pub(in super::super) fn linked_count(
+    cx: &mut StepCx<'_>,
+    filter: &ast::ObjectFilter,
+) -> Result<Option<Amount>, Failure> {
+    let who = match this_way(filter)?.and_then(|way| way.who) {
+        Some(who) => Some(pilot_player(cx, who)?),
+        None => None,
+    };
+    let own = cx.program.targets.get(cx.floor.targets..);
+    let own: Vec<_> = (own.unwrap_or_default().iter())
+        .map(|target| PlayerExpr::target(target.slot))
+        .collect();
+    let context = cx.context;
+    count_this_way(cx, filter, who, context, &|player| own.contains(player))
+}
+
+/// CR 601.2h, 608.2h: the objects of `filter` among those the cost took, as
+/// each last was.
+pub(in super::super) fn paid_group(
+    filter: &ast::ObjectFilter,
+    context: kir::Context,
+) -> Result<SetExpr, Failure> {
+    use ast::ObjectRelationEventResultEvent as Event;
+
+    let mut printed = filter.clone();
+    let permanents = match printed.relation.take().as_deref() {
+        Some(ast::ObjectRelation::EventResult(result)) => match result.event {
+            Event::Sacrifice | Event::Tap | Event::Return => true,
+            Event::Discard | Event::Exile | Event::Reveal => false,
+            _ => return Err(operand("result", "paid_event")),
+        },
+        _ => return Err(operand("result", "paid_event")),
+    };
+    let filter = if permanents {
+        crate::operands::lower_permanent_filter(&printed, &PlayerExpr::you(context))?
+    } else {
+        crate::operands::lower_card_filter(&printed)?
+    };
+    Ok(SetExpr::Past {
+        of: kir::Past::Cost,
+        reached: None,
+        filter,
+    })
 }
 
 /// CR 608.2h, 701.9a: "the greatest number of cards a player discarded this
@@ -175,7 +232,7 @@ pub(in super::super) fn counted(
     cx: &mut StepCx<'_>,
     amount: &ast::Amount,
 ) -> Result<Amount, Failure> {
-    use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+    use crate::resolution::{Past, RefEntry, ResolvedRef};
 
     let unproved = || operand("amount", "quantity_unproved");
     let Some(references::Resolved {
@@ -185,21 +242,18 @@ pub(in super::super) fn counted(
         return Err(unproved());
     };
     let producer = match row.r#ref.as_ref() {
-        ResolvedRef::StepResult(producer) => producer,
+        ResolvedRef::Past(Past::Number(producer)) => producer,
         // CR 107.3f, 603.12: how many times the cost was paid.
         ResolvedRef::AnnouncedX(_) => return Ok(Amount::announced_x()),
         _ => return Err(unproved()),
     };
-    if producer.role != StepResultRole::Quantity {
-        return Err(unproved());
-    }
     // CR 113.10, 603.2c: a granted ability reads its own occurrence.
     // The innermost quote excludes both the granting trigger and outer quotes.
     let quoted = references::in_quoted();
-    if quoted || producer.step.ends_with("/trigger") {
+    if quoted || producer.ends_with("/trigger") {
         if quoted {
             let (grant, _) = row.path.rsplit_once("/ability/").ok_or_else(unproved)?;
-            if producer.step.strip_suffix("/ability/trigger") != Some(grant) {
+            if producer.strip_suffix("/ability/trigger") != Some(grant) {
                 return Err(unproved());
             }
         }
@@ -213,7 +267,6 @@ pub(in super::super) fn counted(
     }
 
     if producer
-        .step
         .strip_prefix("/costs/")
         .is_some_and(|slot| slot.parse::<usize>().is_ok())
     {
@@ -228,10 +281,10 @@ pub(in super::super) fn counted(
 
     // CR 608.2c-d: "that many" of a number chosen, while what follows the
     // choice is lowered inside it.
-    if references::instruction_of(&producer.step).is_none() {
+    if references::instruction_of(producer).is_none() {
         return crate::operands::chosen_number(false).ok_or_else(unproved);
     }
-    let from = named::instruction(cx, &producer.step).ok_or_else(unproved)?;
+    let from = named::instruction(cx, producer).ok_or_else(unproved)?;
     let Instruction::Kernel { node, .. } = &cx.program.instructions[from];
     if node.pays_any() {
         return Ok(Amount::Var {
@@ -279,7 +332,7 @@ pub(in super::super) fn counted(
 pub(in super::super) fn member_quantity_sequence(
     sentence: &ast::Sentence,
 ) -> Option<(std::ops::RangeInclusive<usize>, Vec<&ast::PlayerRef>)> {
-    use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+    use crate::resolution::{Past, RefEntry, ResolvedRef};
 
     let steps = &sentence.steps;
     let mut sequence = None;
@@ -312,9 +365,8 @@ pub(in super::super) fn member_quantity_sequence(
                         && let Some(references::Resolved {
                             entry: RefEntry::Ref(row),
                         }) = references::amount(amount)
-                        && let ResolvedRef::StepResult(producer) = row.r#ref.as_ref()
-                        && producer.role == StepResultRole::Quantity
-                        && producer.step == path
+                        && let ResolvedRef::Past(Past::Number(producer)) = row.r#ref.as_ref()
+                        && *producer == path
                     {
                         reads = true;
                     }

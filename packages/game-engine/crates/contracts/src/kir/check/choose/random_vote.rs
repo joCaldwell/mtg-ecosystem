@@ -2,7 +2,9 @@
 
 use crate::Quantity;
 use crate::kir::check::{CardPool, KirError, RefKind, Walk, kind, unaudited};
-use crate::kir::{Amount, ChoiceDomain, Node, PlayerExpr, Ref, SetExpr, ValueDomain, ZoneExpr};
+use crate::kir::{
+    Amount, ChoiceDomain, Node, Past, PlayerExpr, Ref, SetExpr, ValueDomain, ZoneExpr,
+};
 
 impl Walk<'_, '_> {
     pub(super) fn choose_random(
@@ -36,6 +38,7 @@ impl Walk<'_, '_> {
                 set,
                 minimum,
                 maximum,
+                together: None,
             } => {
                 self.set(set)?;
                 self.nonnegative_question_amount(minimum)?;
@@ -67,6 +70,7 @@ impl Walk<'_, '_> {
         }
         if let Some((owner, hand)) = cards {
             self.card_pools.push(CardPool {
+                exiled: false,
                 var,
                 hand,
                 command: false,
@@ -149,7 +153,10 @@ impl Walk<'_, '_> {
                 zone: zone @ ZoneExpr::Graveyards,
                 filter,
             } => self.reads(zone, filter)?,
-            SetExpr::LinkedExile { .. } | SetExpr::Past { .. } if self.earlier_cards(set) => {}
+            SetExpr::Past {
+                of: Past::Step { .. } | Past::Linked { .. },
+                ..
+            } if self.earlier_cards(set) => {}
             // A description would tell that the hand holds such a card.
             SetExpr::Matching {
                 zone: ZoneExpr::Hand { of },

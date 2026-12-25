@@ -4,7 +4,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use history_query::{HistoryAppearance, HistoryFact, HistoryId};
-use linked_returns::ExileLink;
+use linked_returns::LinkRow;
 use stack_costs::ActivationUse;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,7 +22,7 @@ pub struct ChosenSacrifice {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     activation_uses: BTreeSet<ActivationUse>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    released_links: Vec<ExileLink>,
+    released_links: Vec<LinkRow>,
     /// Replay compares the settled rules state after the exact inverse.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     other_departure_changes: bool,

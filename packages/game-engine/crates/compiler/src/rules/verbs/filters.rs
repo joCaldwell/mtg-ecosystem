@@ -101,23 +101,31 @@ pub(super) fn measured_properties(
             copy.properties = None;
         }
     }
-    printed
+    // CR 301.5, 303.4: "attached to target creature".
+    let host = match printed.attached_to.as_deref() {
+        Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(host))
+            if matches!(**host, ast::ObjectRef::Target(_)) =>
+        {
+            copy.attached_to = None;
+            Some(Atom::AttachedTo {
+                host: pilot_object(cx, host)?,
+            })
+        }
+        _ => None,
+    };
+    let compared = printed
         .properties
         .iter()
         .flatten()
         .filter(|property| measured(property))
         .map(|property| {
-            // CR 208.1: "with toughness greater than its power" compares each
-            // candidate with itself, which no atom reads yet.
-            if let ast::Amount::Attribute(value) = &*property.comparison.value
-                && matches!(*value.of, ast::ObjectRef::It(_))
-            {
-                return Err(operand("filter", "candidate_attribute"));
+            if let Some(own) = crate::operands::own_stat(property) {
+                return crate::operands::measured_property(property, own);
             }
             let value = cx.number_of(&property.comparison.value, relative_player)?;
             crate::operands::measured_property(property, value)
-        })
-        .collect()
+        });
+    host.map(Ok).into_iter().chain(compared).collect()
 }
 
 /// CR 608.2c,h: resolve the player on the printed occurrence before
@@ -192,9 +200,7 @@ fn shared_set(cx: &mut StepCx<'_>, with: &ast::CharacteristicOperand) -> Result<
     let ast::CharacteristicOperand::MatchingSet(set) = with else {
         let what = crate::operands::compared_object(with)?;
         if linked_exile::read(what) {
-            return Ok(SetExpr::LinkedExile {
-                filter: Pred::default(),
-            });
+            return Ok(SetExpr::linked(Pred::default()));
         }
         let object = measured_object(cx, what)?;
         return Ok(SetExpr::One { object });
@@ -294,7 +300,7 @@ pub(super) fn pilot_board_set(
     if let Some(placed) = crate::operands::counters_put_set(set) {
         return placed;
     }
-    if let Some(set) = referent::named_group(cx, set)? {
+    if let Some(set) = named::live(cx, set)? {
         return Ok(set);
     }
     let filter = match set {

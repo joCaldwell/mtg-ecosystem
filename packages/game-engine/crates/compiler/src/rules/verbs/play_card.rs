@@ -216,7 +216,7 @@ pub(super) fn lower(
             {
                 return Err(operand("play_card_subject", "linked_exile_cards"));
             }
-            (SetExpr::LinkedExile { filter: any() }, any(), false)
+            (SetExpr::linked(any()), any(), false)
         }
         // CR 707.12a: "the copy" / "the copies" an earlier step made.
         (copies @ ast::ObjectRef::CopyResult(mention), None, None) => {
@@ -254,10 +254,13 @@ fn exiled_cards(cx: &mut StepCx<'_>, exiled: &ast::ObjectRef) -> Result<SetExpr,
     match named::live(cx, exiled)? {
         Some(
             set @ (SetExpr::Past {
-                reached: Some(kir::ZoneExpr::Exile),
+                of: kir::Past::Linked { .. },
                 ..
             }
-            | SetExpr::LinkedExile { .. }),
+            | SetExpr::Past {
+                reached: Some(kir::ZoneExpr::Exile),
+                ..
+            }),
         ) => Ok(set),
         Some(_) => Err(operand("play_card_subject", "result_zone")),
         None => Err(operand("play_card_subject", variant(exiled))),

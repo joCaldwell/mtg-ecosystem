@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import type { ApplicationFactory } from "@mtg-ecosystem/deck-builder/application";
 import type { GameCoordinatorOptions } from "../shared/contracts.ts";
 import { createGameCoordinator } from "./games.ts";
+import { savedGameView } from "./game-view.ts";
+import { openPrecon } from "./precons.ts";
 import { handleGameRequest } from "./routes.ts";
 import { createServerRelay, type ServerRelayOptions } from "./server-relay.ts";
 import { parseRelease, type ServerRelease } from "./relay-protocol.ts";
@@ -32,12 +34,11 @@ export function gameApplication(options: GameApplicationOptions = {}): Applicati
       updateBlocked: (server, user) => games!.updateBlocked(server, user), online: () => void games?.tick().catch(() => {}) });
     games = createGameCoordinator(ports, { ...coordinator, ...(relay ? { servers: relay.adapters } : {}) });
     return {
-      // Only a seat observation can disclose the art of an individual copy.
-      privateFields: new Set(["deck_looks", "board_looks", "board_seats"]),
       matches: url => url.pathname === "/api/games" || url.pathname.startsWith("/api/games/"),
       handle: request => handleGameRequest(games!, { list: playable, ports }, request),
       // Removing a server drops its connection and ends its games, no result.
       ...(relay ? { upgrade: request => relay.upgrade(request), revoked: server => { relay.revoke(server); void games!.serverRemoved(server).catch(() => {}); } } : {}),
+      tables: { serverStatus: server => relay?.adapters.status(server).status ?? "offline", precon: id => openPrecon(ports, id), game: (actor, id) => savedGameView(ports, actor, id) },
       start: () => games!.start(),
       // Stop games first so their servers hear it, then drop connections.
       close: async () => { await games!.close(); relay?.close(); },

@@ -54,9 +54,9 @@ mod manifest;
 mod mill;
 mod move_zone;
 mod moving;
-mod named;
+pub(crate) mod named;
 mod pay;
-pub(crate) use named::supply as step_supply;
+pub(crate) use named::{copies_linked, from_your_library, supply as step_supply};
 mod phasing;
 mod piles;
 mod play_card;
@@ -131,7 +131,7 @@ pub(crate) struct StepCx<'a> {
     /// so its own move "from your graveyard" or "from your hand" lowers.
     pub own_zone_source: bool,
     /// The ability's bound-variable ids.
-    pub vars: &'a VarIds,
+    pub vars: &'a VarIds<'a>,
     /// CR 601.2c: the member variable a per-player target's "that player"
     /// names; such a filter reads [`Ref::PickPlayer`] instead.
     pub pick_player: Option<u32>,
@@ -146,7 +146,7 @@ impl<'a> StepCx<'a> {
         scope: Scope,
         context: Context,
         source_block: u32,
-        vars: &'a VarIds,
+        vars: &'a VarIds<'a>,
     ) -> Self {
         Self {
             program,
@@ -169,6 +169,11 @@ impl<'a> StepCx<'a> {
 
     pub(crate) fn act(&self, verb: Verb) -> Instruction {
         Instruction::act(verb, self.source_block)
+    }
+
+    pub(crate) fn act_node(&self, node: kir::Node) -> Instruction {
+        let source_block = self.source_block;
+        Instruction::Kernel { node, source_block }
     }
 
     /// The first name free in the program ([`crate::compose::names`]).

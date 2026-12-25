@@ -20,6 +20,9 @@ pub(in crate::engine) struct KeptStep {
     /// CR 118.12: does, doesn't or can't.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     decision: Option<StepDecision>,
+    /// CR 701.23a: who searched their library in it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    searched: Vec<PlayerId>,
 }
 
 /// The entries of one resolution, in performed order.
@@ -35,14 +38,19 @@ pub(in crate::engine) fn nothing_kept(kept: &KeptSteps) -> bool {
 enum Did {
     Result(StepResult),
     Decision(StepDecision),
+    /// CR 701.23a: this player searched their library, in every step around it.
+    Searched(PlayerId),
 }
 
 impl Did {
-    /// The address below `named` of the step that does this.
-    fn below(&self, named: &Node) -> Option<Vec<u32>> {
+    /// Whether the step at `below` of `named` does this for its entry.
+    fn is_at(&self, named: &Node, below: &[u32]) -> bool {
         match self {
-            Self::Result(_) => result_below(named),
-            Self::Decision(_) => Some(kir::decided_step(named)?.1.to_vec()),
+            Self::Result(_) => result_below(named).as_deref() == Some(below),
+            Self::Decision(_) => {
+                kir::decided_step(named).is_some_and(|(_, address)| address == below)
+            }
+            Self::Searched(_) => true,
         }
     }
 }
@@ -104,6 +112,20 @@ impl Resolving {
             all.gather(pass);
         }
         Some(Cow::Owned(all))
+    }
+
+    /// CR 608.2c, 701.23a: who searched their library in the step `id`, for a
+    /// reader in these passes, in the order they first did.
+    fn searchers(&self, iterations: &[u32], id: u32) -> Vec<PlayerId> {
+        let around = self.kept_step(iterations, id).into_iter();
+        let mut players = vec![];
+        for player in (around.chain(self.passes(iterations, id))).flat_map(|entry| &entry.searched)
+        {
+            if !players.contains(player) {
+                players.push(*player);
+            }
+        }
+        players
     }
 
     /// The entries of `id` in the passes inside `iterations`.
@@ -210,6 +232,19 @@ impl RulesTxn {
         kept_result(self, task, id)
     }
 
+    /// CR 608.2c: the players the named step `id` reports: who searched their
+    /// library in it, else whom it acted on.
+    pub(super) fn kept_players(&self, task: &Task, id: u32) -> Result<Vec<PlayerId>, String> {
+        let searched = self.kernel_root()?.searchers(&task.iterations, id);
+        if !searched.is_empty() {
+            return Ok(searched);
+        }
+        let kept = self.kept_result(task, id)?;
+        Ok(kept
+            .map(|result| result.players.clone())
+            .unwrap_or_default())
+    }
+
     /// CR 118.12: what was decided at the named step `id`, `None` when
     /// nothing was offered.
     #[inline]
@@ -266,6 +301,25 @@ impl RulesTxn {
         decision: StepDecision,
     ) -> Result<(), String> {
         record(self, task, Did::Decision(decision))
+    }
+
+    /// CR 701.23a: record that `player` searches their library at `task`.
+    /// Whether that is new: a step a loop repeats before the one shuffle is
+    /// one search (CR 701.23h).
+    #[inline]
+    pub(in crate::engine::kir::control) fn record_search(
+        &mut self,
+        task: &Task,
+        player: PlayerId,
+    ) -> Result<bool, String> {
+        let did = Did::Searched(player);
+        let names = names_at(self, task, &did)?;
+        let kept = &self.kernel_root()?.kept;
+        let new = !(kept.iter()).any(|entry| {
+            names.iter().any(|(id, _)| *id == entry.id) && entry.searched.contains(&player)
+        });
+        record(self, task, did)?;
+        Ok(new)
     }
 
     /// Record what the step at `task` did.
@@ -411,9 +465,9 @@ fn add_result(txn: &mut RulesTxn, task: &Task, more: &StepResult) -> Result<(), 
     Ok(())
 }
 
-/// Saves what the step at `task` did under each name it stands for; an
-/// unnamed step saves nothing.
-fn record(txn: &mut RulesTxn, task: &Task, did: Did) -> Result<(), String> {
+/// The names of the steps around `task` that what it `did` belongs to, with
+/// their addresses.
+fn names_at(txn: &RulesTxn, task: &Task, did: &Did) -> Result<Vec<(u32, Vec<u32>)>, String> {
     let frame = txn.kernel_root()?;
     let node = instruction(txn, frame, frame.cursor)?;
     let mut names = vec![];
@@ -421,15 +475,22 @@ fn record(txn: &mut RulesTxn, task: &Task, did: Did) -> Result<(), String> {
         let (at, below) = task.path.split_at(depth);
         if let Some(id) = node.kept_at(at)
             && let Some(named) = node.at(at)
-            && did.below(named).as_deref() == Some(below)
+            && did.is_at(named, below)
         {
             names.push((id, at.to_vec()));
         }
     }
+    Ok(names)
+}
+
+/// Saves what the step at `task` did under each name it stands for; an
+/// unnamed step saves nothing.
+fn record(txn: &mut RulesTxn, task: &Task, did: Did) -> Result<(), String> {
+    let names = names_at(txn, task, &did)?;
     if names.is_empty() {
         return Ok(());
     }
-    let cursor = frame.cursor;
+    let cursor = txn.kernel_root()?.cursor;
     let Some(Frame::Resolve { frame }) = txn.rules_mut().frames.first_mut() else {
         return Err("missing kernel invocation".into());
     };
@@ -446,6 +507,7 @@ fn record(txn: &mut RulesTxn, task: &Task, did: Did) -> Result<(), String> {
                 iterations: task.iterations.clone(),
                 result: None,
                 decision: None,
+                searched: vec![],
             });
             kept.len() - 1
         });
@@ -453,6 +515,12 @@ fn record(txn: &mut RulesTxn, task: &Task, did: Did) -> Result<(), String> {
         let twice = match did.clone() {
             Did::Result(result) => entry.result.replace(result).is_some(),
             Did::Decision(decision) => entry.decision.replace(decision).is_some(),
+            Did::Searched(player) => {
+                if !entry.searched.contains(&player) {
+                    entry.searched.push(player);
+                }
+                false
+            }
         };
         if twice {
             return Err("step already performed".into());
@@ -565,7 +633,10 @@ fn validate_entries(
                 _ => Ok(()),
             }
         };
-        if entry.result.is_none() && entry.decision.is_none() {
+        if !entry.searched.is_empty() && !named.searches_library() {
+            return Err("entry names no search".into());
+        }
+        if entry.result.is_none() && entry.decision.is_none() && entry.searched.is_empty() {
             return Err("empty step entry".into());
         }
         if entry.decision.is_some() {

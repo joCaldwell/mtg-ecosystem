@@ -31,14 +31,15 @@ use std::rc::Rc;
 use crate::ast;
 use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
 
-use crate::resolution::vocabulary::{RefEntry, ResolvedRef};
+use crate::resolution::vocabulary::{Past, RefEntry, ResolvedRef};
 
 pub(crate) use copy::{Copied, copied, copied_sentences};
 pub(crate) use queries::{
-    amount, announced_x, distinct_target, effects_read_cast_source, filter_control, library_owner,
-    measures_own_cast, names_attached_host, names_cost, names_objects_of, names_remainder,
-    names_result, names_source, names_target_of, object, other, path, player, player_path,
-    possessive, recipient, step_result, unread_exclusion, zone_owner,
+    acted_group, amount, announced_x, describes, distinct_target, effects_read_cast_source,
+    filter_control, library_owner, measures_own_cast, names_attached_host, names_cost,
+    names_objects_of, names_remainder, names_result, names_source, names_target_of, object, other,
+    paid, path, player, player_path, possessive, recipient, step_result, unread_exclusion,
+    zone_owner,
 };
 pub(crate) use tracking::{
     PrefixPick, defer_x_to_payment, each_player_performs, enclosed, hand_inspection, inspected,
@@ -47,7 +48,7 @@ pub(crate) use tracking::{
     lowered_again, lowered_steps, name_event_spell, objects_step, own_program, payment,
     payment_binds_x, payment_reads_x, performed_producer, performed_reflexive, picked_from_prefix,
     prefix_count, prefix_picks, printed_x, remainder, selected, selection_of, shown_hand,
-    slot_of_selection, step_path, unless_x,
+    slot_of_selection, step_path, target_player, unless_x,
 };
 
 /// The account's entry for one node.
@@ -67,8 +68,7 @@ impl Resolved {
     /// selected.
     pub(crate) fn names_selection(&self, path: &str) -> bool {
         matches!(&self.entry, RefEntry::Ref(row)
-            if matches!(&*row.r#ref, ResolvedRef::StepResult(result)
-                if result.step == path && result.role == crate::resolution::StepResultRole::Selection))
+            if matches!(&*row.r#ref, ResolvedRef::Past(Past::Picked(at)) if at == path))
     }
 
     pub(crate) fn event_object_role(&self) -> Option<mtg_contracts::kir::EventObjectRole> {
@@ -109,6 +109,8 @@ struct Held {
     distinct_target: Option<i64>,
     /// CR 608.2c: what a filter's printed "other" excludes, at `/other`.
     other: Option<Resolved>,
+    /// A filter's "sacrificed this way" names what the cost took.
+    paid: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -133,11 +135,14 @@ struct Table {
     /// Each object, player and amount node by address. A step's list may
     /// be rebuilt, but its fields live in its boxed payload, so these nodes
     /// place the step at the path the account's step results
-    /// (`StepResult { step }`) name.
+    /// ([`Past`]) name.
     nodes: HashMap<Address, Held>,
     /// The selection id of each of the account's block-local target slots
-    /// (CR 115.1, 601.2c), read from the target mention it resolved.
-    selections: HashMap<i64, String>,
+    /// (CR 115.1, 601.2c), read from the target mention it resolved. A
+    /// quoted ability numbers its own (CR 113.10).
+    selections: HashMap<(bool, i64), String>,
+    /// The printed player each selection that announces one names.
+    target_players: HashMap<String, ast::PlayerRef>,
     /// The program instruction each step path lowered to, as the block
     /// lowers (CR 608.2c: the objects that instruction affected).
     lowered: HashMap<String, usize>,
@@ -340,6 +345,9 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
     ability.visit_operands(|path, node| {
         if let Some(id) = selection(&node) {
             selections.insert(path.to_owned(), id.to_owned());
+            if let ast::AbilityNode::Player(who) = node {
+                table.target_players.insert(id.to_owned(), who.clone());
+            }
         }
         let Some(node) = typed_node(&node) else {
             return;
@@ -369,6 +377,7 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
             Node::Object(ast::ObjectRef::LibraryCards(_)) => (child("of/owner"), None),
             _ => (None, None),
         };
+        let paid = matches!(node, Node::Filter(_)) && child("relation").is_some();
         let other_target = match node {
             Node::Object(ast::ObjectRef::Target(target))
                 if target.selection_id.is_some() && target.filter.other == Some(true) =>
@@ -399,6 +408,7 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
                 zone_owner,
                 distinct_target,
                 other,
+                paid,
             },
         );
     });
@@ -426,6 +436,7 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
                 zone_owner: None,
                 distinct_target: None,
                 other: None,
+                paid: false,
             },
         );
     });
@@ -436,7 +447,8 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
                 .get(&entry.path)
                 .or_else(|| selections.get(&format!("{}/of", entry.path)))
         {
-            table.selections.insert(target.slot, id.clone());
+            let quoted = crate::resolution::in_quoted(&entry.path);
+            table.selections.insert((quoted, target.slot), id.clone());
         }
     }
     let previous = BLOCK.with(|block| block.borrow_mut().replace(table));

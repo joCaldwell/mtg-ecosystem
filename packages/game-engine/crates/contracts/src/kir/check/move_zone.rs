@@ -26,10 +26,7 @@ impl VerbDesc for MoveZone {
                     object: Ref::Source,
                 },
                 to:
-                    Destination::Library {
-                        at: LibraryPlace::Shuffled { .. },
-                        ..
-                    }
+                    Destination::Library { .. }
                     | Destination::Exile {
                         face_down: false, ..
                     }
@@ -144,31 +141,6 @@ impl VerbDesc for MoveZone {
 }
 
 impl Walk<'_, '_> {
-    pub(super) fn destination(&mut self, to: &Destination) -> Result<(), KirError> {
-        // CR 708.2a: only a move proves which cards enter face down.
-        if let Destination::Battlefield { face, .. } = to
-            && face.face_down().is_some_and(|entry| !entry.mana_turn_up)
-        {
-            return unaudited("face-down entry");
-        }
-        self.move_destination(to, false)
-    }
-
-    /// Where a search puts its cards.
-    pub(super) fn search_destination(&mut self, search: &SearchSpec) -> Result<(), KirError> {
-        if let Destination::Battlefield {
-            face,
-            attached,
-            changes,
-            ..
-        } = &search.to
-            && (*face == EntryFace::Transformed || attached.is_some() || !changes.is_empty())
-        {
-            return unaudited("search entry modifiers");
-        }
-        self.destination(&search.to)
-    }
-
     /// CR 701.40a: whether `what` is a card a player chose from their hand,
     /// which may enter face down. Several would arrive in an order read from
     /// their hidden faces (CR 708.5), so only one may.
@@ -212,18 +184,9 @@ impl Walk<'_, '_> {
                 }
                 self.entry_changes(changes)
             }
-            Destination::Exile {
-                counters,
-                face_down,
-            } => {
-                // CR 406.3: `admits` takes the one set that goes there.
-                if *face_down && !self.scan && self.looked.is_empty() {
-                    return unaudited("face-down exile");
-                }
-                counters
-                    .iter()
-                    .try_for_each(|entry| self.amount(&entry.amount))
-            }
+            Destination::Exile { counters, .. } => counters
+                .iter()
+                .try_for_each(|entry| self.amount(&entry.amount)),
             Destination::Library { at, order } => {
                 // CR 401.4: only cards put together on the bottom are ever
                 // printed in a random order.
@@ -247,7 +210,6 @@ impl Walk<'_, '_> {
             Destination::ExileUntilSourceLeaves
             | Destination::ExileLinkedToSource { .. }
             | Destination::OwnerHand
-            | Destination::OneTappedRestOwnerHand
             | Destination::OwnerGraveyard
             | Destination::Command => Ok(()),
         }
@@ -271,11 +233,12 @@ impl Walk<'_, '_> {
                     zone: ZoneExpr::Graveyards,
                     filter,
                 } => self.reads(&ZoneExpr::Graveyards, filter)?,
+                set if set.reads_links() => {}
                 SetExpr::Past {
+                    of: Past::Step { .. },
                     reached: Some(ZoneExpr::Exile),
                     ..
-                }
-                | SetExpr::LinkedExile { .. } => {}
+                } => {}
                 // CR 608.2d: what each player picked from their own cards.
                 SetExpr::Pool {
                     pool: Ref::BoundVar { id },
@@ -314,7 +277,10 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
             out.insert(Capability::BoardWipesV1);
         }
         // CR 607.2a: a linked ability moves the cards its pair exiled.
-        SetExpr::LinkedExile { .. } => {
+        SetExpr::Past {
+            of: Past::Linked { .. },
+            ..
+        } => {
             out.insert(Capability::LinkedZoneReturnV1);
         }
         SetExpr::One { .. } => {
@@ -353,10 +319,9 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
         SetExpr::Pool { .. }
         | SetExpr::Targets { .. }
         | SetExpr::Past { .. }
-        | SetExpr::EventMembers { .. }
         | SetExpr::DamageSources { .. }
         | SetExpr::TappedFor { .. }
-        | SetExpr::Revealed { .. } => {}
+        | SetExpr::Without { .. } => {}
     }
 }
 

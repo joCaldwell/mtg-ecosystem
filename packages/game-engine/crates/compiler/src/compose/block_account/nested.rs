@@ -190,15 +190,8 @@ impl Walker<'_> {
                         },
                         ResolvedRef::Controller(_)
                         | ResolvedRef::Target(_)
-                        | ResolvedRef::BoundVar(_) => Some(path),
-                        ResolvedRef::StepResult(result)
-                            if matches!(
-                                result.role,
-                                StepResultRole::Selection | StepResultRole::Remainder
-                            ) =>
-                        {
-                            Some(path)
-                        }
+                        | ResolvedRef::BoundVar(_)
+                        | ResolvedRef::Past(Past::Picked(_) | Past::Rest(_)) => Some(path),
                         // CR 702.21a: ward's payer is of the ward trigger's event.
                         ResolvedRef::EventPlayer(event) if event.role == "becomes-target" => {
                             Some(path)
@@ -284,7 +277,9 @@ impl Walker<'_> {
     fn announces(&self, at: &str, slot: i64, inner: &str) -> bool {
         at.starts_with(inner)
             && self.paths.selection_id(at).is_some()
-            && self.named.contains(&(Named::Target(slot), at.to_owned()))
+            && self
+                .mentions
+                .contains(&(Named::Target(slot), at.to_owned()))
     }
 
     /// CR 603.12: a reflexive body chooses targets on its own stack
@@ -309,17 +304,17 @@ impl Walker<'_> {
         let performed = sentence.map(|index| format!("/effects/{}/", index - 1));
         let mut body = self.clone();
         body.printed_block = false;
-        body.player_rows
-            .retain(|row| row.at.starts_with("/trigger"));
         body.player_anaphors.clear();
         body.copies.clear();
         body.permanent_targets.clear();
-        body.named.retain(|(named, at)| {
+        body.mentions.retain(|(named, at)| {
             matches!(
                 named,
                 Named::TriggerRole { .. } | Named::Produced { .. } | Named::Selection
-            ) || (matches!(named, Named::Source)
-                && (at == "/trigger/what" || performed.as_ref().is_some_and(|p| at.starts_with(p))))
+            ) || (matches!(named, Named::Player(_)) && at.starts_with("/trigger"))
+                || (matches!(named, Named::Source)
+                    && (at == "/trigger/what"
+                        || performed.as_ref().is_some_and(|p| at.starts_with(p))))
         });
         // CR 603.12, 608.2h: after "you may sacrifice [an object]",
         // the payment is the body's event, and its sacrificed
@@ -331,9 +326,9 @@ impl Walker<'_> {
                 self.paths.sentence(&format!("/effects/{index}")),
             ) && super::super::control::reflexive_sacrifice(payment, reader)
             {
-                body.named
+                body.mentions
                     .retain(|(_, at)| !at.starts_with(&format!("{paid}/")));
-                body.named.push((
+                body.mentions.push((
                     Named::TriggerRole {
                         role: EventObjectRole::Sacrificed,
                         alias: false,
@@ -352,9 +347,9 @@ impl Walker<'_> {
         // made, or an earlier step left.
         let own = |r: &ResolvedRef| match r {
             ResolvedRef::Target(target) => {
-                (body.named.iter()).any(|(_, at)| body.announces(at, target.slot, &inner))
+                (body.mentions.iter()).any(|(_, at)| body.announces(at, target.slot, &inner))
             }
-            ResolvedRef::StepResult(_) => true,
+            ResolvedRef::Past(past) => past.own(),
             ResolvedRef::BoundVar(var) => var.id.starts_with(&inner),
             _ => false,
         };

@@ -19,6 +19,9 @@ export function newCasts(before: View, view: View): Entry[] {
     && !known.has(stackId(e)) && !answersViewer(view, at));
 }
 
+/** Whether what the viewer does now puts the list away: their own turn, once past its upkeep and draw step, where others' cards ask too. */
+export const putsCastsAway = ({ turn_owner, viewer, turn }: View) => turn_owner === viewer && !['untap', 'upkeep', 'draw'].includes(turn.step);
+
 interface Cast {
   readonly id: string;
   readonly step: LogStep;
@@ -134,7 +137,7 @@ export function replayCasts(steps: readonly LogStep[], index: number, decisions:
   const step = steps[index]!, { cursor } = step;
   const { turn: { round }, players, viewer } = step.observation.view, viewAt = (i: number) => steps[i]!.observation.view;
   const out = players.some((p) => p.player === viewer && p.status === 'left');
-  let start = Math.max(decisions.findLast((i) => i < index && viewAt(i).turn_owner === viewer) ?? 0, dismissed <= index ? dismissed : 0);
+  let start = Math.max(decisions.findLast((i) => i < index && putsCastsAway(viewAt(i))) ?? 0, dismissed <= index ? dismissed : 0);
   for (let i = index; i > start; i--) {
     if (!steps[i]!.events || endsTurn(viewAt(i - 1), viewAt(i)) || (out && viewAt(i - 1).turn.round !== round)) {
       // The prior view establishes which spells are new.

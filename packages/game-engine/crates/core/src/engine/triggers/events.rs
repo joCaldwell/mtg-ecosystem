@@ -575,7 +575,7 @@ impl TriggerEventWitness {
         {
             return Some(facts.into());
         }
-        self.object_evidence(role)
+        self.named_evidence(role)
     }
 
     /// CR 603.2c, 608.2h: the group's single dealer has one appearance.
@@ -616,6 +616,11 @@ impl TriggerEventWitness {
     }
 
     pub(super) fn object_evidence(&self, role: EventObjectRole) -> Option<EventObjectEvidence<'_>> {
+        self.named_evidence(self.own_role(role))
+    }
+
+    /// The object this event itself calls `role`.
+    fn named_evidence(&self, role: EventObjectRole) -> Option<EventObjectEvidence<'_>> {
         use EventObjectRole as Role;
         let appearance = |id, zone| EventObjectEvidence {
             id,
@@ -747,6 +752,9 @@ impl TriggerEventWitness {
                 Role::Attacked,
             ) => attacker,
             (Self::BlockedCreature { attacker, .. }, Role::CombatCounterpart) => attacker,
+            (Self::BlockedCreature { blocker, .. }, Role::Subject) => blocker,
+            (Self::BlockedByCreature { attacker, .. }, Role::Subject) => attacker,
+            (Self::AbilityActivated { activation }, Role::AbilitySource) => &activation.source,
             (Self::AttachmentChanged { host, .. }, Role::Host) => host,
             (Self::BlockedByCreature { blocker, .. }, Role::CombatCounterpart) => blocker,
             (
@@ -768,6 +776,16 @@ impl TriggerEventWitness {
             _ => return None,
         };
         Some(facts.into())
+    }
+
+    /// The name this event keeps the object `role` means under.
+    pub(super) fn own_role(&self, role: EventObjectRole) -> EventObjectRole {
+        if role != EventObjectRole::Subject || self.named_evidence(role).is_some() {
+            return role;
+        }
+        (super::binding::OWN_ROLES.into_iter())
+            .find(|own| self.named_evidence(*own).is_some())
+            .unwrap_or(role)
     }
 
     /// CR 400.7, 702.26b: act on the exact matched incarnations that
@@ -799,13 +817,16 @@ impl TriggerEventWitness {
         let mut seen = BTreeSet::new();
         let mut objects = Vec::new();
         for member in members {
-            let evidence = member
-                .witness
-                .object_evidence(role)
-                .filter(|evidence| evidence.zone == Zone::Battlefield)
-                .ok_or("missing battlefield event member")?;
-            if txn.is_battlefield_object(evidence.id) && seen.insert(evidence.id) {
-                objects.push(evidence.id);
+            let evidence = (member.witness.object_evidence(role)).ok_or("missing event member")?;
+            // CR 731.3c: a merged permanent's cards all moved.
+            let others = member.witness.other_successors(role);
+            for id in std::iter::once(evidence.id).chain(others) {
+                let there = txn.current(id).is_ok_and(|object| {
+                    object.zone == evidence.zone && object.phased_out.is_none()
+                });
+                if there && seen.insert(id) {
+                    objects.push(id);
+                }
             }
         }
         Ok(objects)

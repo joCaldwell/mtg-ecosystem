@@ -79,7 +79,7 @@ code	C05	conditional|condition|intervening
 code	C16	copy_stack|stack_object|counter:ability|change_targets|choose_new_targets|stackobject|stack_spell|trigger:cast|cast:what|(?<![a-z0-9])(spell|spells)(?![a-z0-9])
 code	C07	decision_unlinked|optional|you_do|you_dont|payment|pay-cost|scope_otherwise|unless|if_pays|scope_options
 code	C08	choice|choose|chosen|friend_or_foe
-code	C09	look-at|look_at|reveal|scan-library|search|rest_group|consumer_sequence|look_permission|among|splice
+code	C09	look-at|look_at|found_cards|reveal|scan-library|search|rest_group|consumer_sequence|look_permission|among|splice
 code	C11	replacement|enters-with|entry_copy|prevent|redirect|madness|prevention|enters_with|regenerat|entry-counters|entry_modifier
 code	C14	trigger|event_gated|leaves_zone|put_into_zone|transforms|becomes_untapped|deals-damage
 code	C02	^ref:|^bindings:|operand:bindings

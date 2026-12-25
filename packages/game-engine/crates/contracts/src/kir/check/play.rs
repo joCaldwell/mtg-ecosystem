@@ -91,29 +91,29 @@ impl VerbDesc for Play {
                 spend,
                 until,
             } => {
-                let exile = matches!(
-                    what,
-                    SetExpr::Past {
-                        reached: Some(ZoneExpr::Exile),
-                        ..
-                    }
-                ) && match until {
-                    Until::EndOfTurn | Until::EndOfControllerNextTurn | Until::Indefinite => true,
-                    // CR 500.4: only the steps a card names. A main phase or
-                    // combat step raises its own questions (CR 500.5a, extra
-                    // combat phases) and waits for a card.
-                    Until::ControllerNextStep { step } => {
-                        if !matches!(step, BeginningStep::Upkeep | BeginningStep::End) {
-                            return unaudited("play permission until a step no card names");
+                let exiled = what.exiled_by_step()
+                    || matches!(what, SetExpr::Pool { pool: Ref::BoundVar { id } }
+                        if walk.card_pool(*id).is_some_and(|pool| pool.exiled));
+                let exile = exiled
+                    && match until {
+                        Until::EndOfTurn | Until::EndOfControllerNextTurn | Until::Indefinite => {
+                            true
                         }
-                        true
-                    }
-                    Until::AsLongAs { cond } => {
-                        walk.audit_play_permission_bound(cond)?;
-                        true
-                    }
-                    _ => false,
-                };
+                        // CR 500.4: only the steps a card names. A main phase or
+                        // combat step raises its own questions (CR 500.5a, extra
+                        // combat phases) and waits for a card.
+                        Until::ControllerNextStep { step } => {
+                            if !matches!(step, BeginningStep::Upkeep | BeginningStep::End) {
+                                return unaudited("play permission until a step no card names");
+                            }
+                            true
+                        }
+                        Until::AsLongAs { cond } => {
+                            walk.audit_play_permission_bound(cond)?;
+                            true
+                        }
+                        _ => false,
+                    };
                 let graveyard = *until == Until::EndOfTurn
                     && match what {
                         SetExpr::One {
@@ -184,7 +184,7 @@ impl VerbDesc for Play {
             Evaluated::Play { what, spell, .. } => {
                 let admitted = match what {
                     SetExpr::Past {
-                        of: Past::Kept { id },
+                        of: Past::Step { id },
                         reached: None,
                         ..
                     } => {
@@ -192,7 +192,11 @@ impl VerbDesc for Play {
                         walk.producer(*id).and_then(StepProducer::verb)
                             == Some(EvaluatedVerb::CopyCard)
                     }
-                    SetExpr::Past { reached, .. } => *reached == Some(ZoneExpr::Exile),
+                    SetExpr::Past {
+                        of: Past::Step { .. },
+                        reached,
+                        ..
+                    } => *reached == Some(ZoneExpr::Exile),
                     SetExpr::One {
                         object: Ref::Target { .. },
                     }
@@ -204,14 +208,20 @@ impl VerbDesc for Play {
                     SetExpr::Pool { .. } | SetExpr::One { .. } => true,
                     // CR 607.2a, 406.3a-b: a linked ability plays the cards
                     // its pair exiled, face up or face down.
-                    SetExpr::LinkedExile { .. } => {
+                    SetExpr::Past {
+                        of: Past::Linked { .. },
+                        ..
+                    } => {
                         matches!(walk.env.context, Context::Triggered | Context::Activated)
                     }
-                    SetExpr::Revealed { filter, except, .. } => {
-                        filter.is_empty() && except.is_none()
-                    }
+                    SetExpr::Past {
+                        of: Past::Shown { .. },
+                        filter,
+                        ..
+                    } => filter.is_empty(),
                     SetExpr::Matching { .. }
-                    | SetExpr::EventMembers { .. }
+                    | SetExpr::Past { .. }
+                    | SetExpr::Without { .. }
                     | SetExpr::DamageSources { .. }
                     | SetExpr::TappedFor { .. }
                     | SetExpr::Union { .. } => false,
@@ -221,7 +231,8 @@ impl VerbDesc for Play {
                 }
                 // CR 701.57a, 702.85a: the pool already asks the quality the
                 // exiled card was found by.
-                if !matches!(what, SetExpr::Past { filter, .. } if filter == spell) {
+                if !matches!(what, SetExpr::Past { of: Past::Step { .. }, filter, .. } if filter == spell)
+                {
                     audited_quality(spell)?;
                 }
                 Ok(Tiers::EXECUTES)
@@ -243,11 +254,19 @@ impl VerbDesc for Play {
                 out.insert(Capability::ResolutionCastV1);
             }
             Verb::GrantPlay { what, .. } => {
-                out.insert(if matches!(what, SetExpr::Past { .. }) {
-                    Capability::ExilePlayPermissionV1
-                } else {
-                    Capability::GraveyardPlayPermissionV1
-                });
+                out.insert(
+                    if matches!(
+                        what,
+                        SetExpr::Past {
+                            of: Past::Step { .. },
+                            ..
+                        }
+                    ) {
+                        Capability::ExilePlayPermissionV1
+                    } else {
+                        Capability::GraveyardPlayPermissionV1
+                    },
+                );
             }
             Verb::AdditionalLandPlays { .. } => {}
             _ => foreign(verb),

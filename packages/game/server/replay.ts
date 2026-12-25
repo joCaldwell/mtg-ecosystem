@@ -1,7 +1,7 @@
-import { validateStreamPage } from '@multiverse/game-server-sdk';
+import { validateStreamPage, type PrintedCard } from '@multiverse/game-server-sdk';
 import { gunzipSync, gzipSync } from "node:zlib";
 import { ServiceError } from "@mtg-ecosystem/deck-builder/application";
-import { playerCount, type GameRecord } from "../shared/contracts.ts";
+import { playerCount, type StoredGame } from "../shared/contracts.ts";
 import {
   MAX_CHOICE_SUMMARY_CHARS,
   MAX_REPLAY_COMPRESSED_BYTES,
@@ -14,15 +14,11 @@ import {
   type ReplayPools,
   REPLAY_SCHEMA_VERSION,
   type StoredReplay,
-  type StoredReplayCard,
-  type StoredReplayFace,
-  type StoredReplayMetadata,
   type StoredReplayRead,
   type StoredReplayStep,
 } from "../web/src/presentation/replay-format.ts";
 
 const CURSOR = /^(0|[1-9]\d{0,19})$/;
-const SHA256 = /^[0-9a-f]{64}$/;
 const UUID = "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}";
 const PRIVATE_GRID = new RegExp(`^/api/card-images/private/grid/(?:front|back)/${UUID}@\\d{1,12}$`);
 function invalid(message = "Invalid game replay."): never { throw new ServiceError(message, 400); }
@@ -42,15 +38,14 @@ function str(value: unknown, min: number, max: number): string {
 function nullableStr(value: unknown, max: number): string | null {
   return value === null ? null : str(value, 0, max);
 }
-const TOP_KEYS = new Set(["schema_version", "read", "partial", "metadata", "pools", "steps", "choices"]);
-const READ_KEYS = new Set(["match_id", "viewer", "profile", "catalog_sha256", "protocol_version", "engine_build_id", "server_build_id", "next", "outcome"]);
-const META_KEYS = new Set(["presentation_version", "catalog_sha256", "cards"]);
-const CARD_KEYS = new Set(["oracle_id", "printing_id", "source_sha256", "ability_mapping", "faces"]);
-const FACE_KEYS = new Set(["face_index", "name", "oracle_text", "mana_cost", "type_line", "image_url"]);
+const TOP_KEYS = new Set(["schema_version", "read", "partial", "cards", "pools", "steps", "choices"]);
+const READ_KEYS = new Set(["match_id", "viewer", "profile", "protocol_version", "engine_build_id", "server_build_id", "next", "outcome"]);
+const CARD_KEYS = new Set(["oracle_id", "faces"]);
+const FACE_KEYS = new Set(["name", "oracle_text", "mana_cost", "type_line", "image_url"]);
 const STEP_KEYS = new Set(["cursor", "observation", "looks", "events"]);
 const OBS_KEYS = new Set(["observation_version", "view", "decision", "decision_context", "combat_forecast"]);
 
-function checkOutcome(value: unknown, game: GameRecord): StoredReplayRead["outcome"] {
+function checkOutcome(value: unknown, game: StoredGame): StoredReplayRead["outcome"] {
   if (!game.outcome || !isRecord(value)) invalid();
   if (game.outcome.kind === "draw") {
     checkKeys(value, new Set(["outcome"]));
@@ -62,55 +57,39 @@ function checkOutcome(value: unknown, game: GameRecord): StoredReplayRead["outco
   return { outcome: "win", player: game.outcome.winner };
 }
 
-function checkMetadata(value: unknown, expectedCatalog: string): StoredReplayMetadata | null {
-  if (value === null) return null;
-  if (!isRecord(value)) invalid();
-  checkKeys(value, META_KEYS);
-  if (value.presentation_version !== 1 || value.catalog_sha256 !== expectedCatalog || !Array.isArray(value.cards) || value.cards.length > 1000) invalid();
-  const cards: StoredReplayCard[] = value.cards.map(card => {
+function checkCards(value: unknown): PrintedCard[] {
+  if (!Array.isArray(value) || value.length > 1000) invalid();
+  return value.map(card => {
     if (!isRecord(card)) invalid();
     checkKeys(card, CARD_KEYS);
-    if (card.ability_mapping !== "unavailable" || typeof card.source_sha256 !== "string" || !SHA256.test(card.source_sha256)
-      || !Array.isArray(card.faces) || card.faces.length < 1 || card.faces.length > 8) invalid();
-    const faces: StoredReplayFace[] = card.faces.map(face => {
+    if (!Array.isArray(card.faces) || card.faces.length < 1 || card.faces.length > 8) invalid();
+    return { oracle_id: str(card.oracle_id, 1, 128), faces: card.faces.map(face => {
       if (!isRecord(face)) invalid();
       checkKeys(face, FACE_KEYS);
-      const imageUrl = face.image_url === null ? null
-        : typeof face.image_url === "string" && PRIVATE_GRID.test(face.image_url) ? face.image_url : invalid("External art URLs are not allowed.");
       return {
-        face_index: int(face.face_index, 0, 7),
         name: str(face.name, 1, 1024),
         oracle_text: nullableStr(face.oracle_text, 16_384),
         mana_cost: nullableStr(face.mana_cost, 16_384),
         type_line: nullableStr(face.type_line, 16_384),
-        image_url: imageUrl,
+        image_url: face.image_url === null ? null
+          : typeof face.image_url === "string" && PRIVATE_GRID.test(face.image_url) ? face.image_url : invalid("External art URLs are not allowed."),
       };
-    });
-    return {
-      oracle_id: str(card.oracle_id, 1, 128),
-      printing_id: str(card.printing_id, 1, 128),
-      source_sha256: card.source_sha256,
-      ability_mapping: "unavailable",
-      faces: faces as StoredReplayCard["faces"],
-    };
+    }) };
   });
-  return { presentation_version: 1, catalog_sha256: expectedCatalog, cards };
 }
 
-function checkIdentity(read: Record<string, unknown>, game: GameRecord): StoredReplayRead {
+function checkIdentity(read: Record<string, unknown>, game: StoredGame): StoredReplayRead {
   checkKeys(read, READ_KEYS);
-  const expectedCatalog = game.catalog_sha256 ?? game.identity.catalog_sha256;
   // Start::profile() reports BOARD_PROFILE for a board, even on a dynamic host.
-  const profile = game.bots === null ? "commander-board" : game.identity.profile;
+  const profile = game.others === null ? "commander-board" : game.identity.profile;
   if (read.match_id !== game.id || read.viewer !== 0 || read.profile !== profile
-    || read.catalog_sha256 !== expectedCatalog || read.engine_build_id !== game.identity.engine_build_id
+    || read.engine_build_id !== game.identity.engine_build_id
     || read.server_build_id !== game.identity.server_build_id) invalid("Replay identity does not match this game.");
   const next = typeof read.next === "string" && CURSOR.test(read.next) ? read.next : invalid();
   return {
     match_id: game.id,
     viewer: 0,
     profile,
-    catalog_sha256: expectedCatalog,
     protocol_version: int(read.protocol_version, 1, 0xffff_ffff),
     engine_build_id: game.identity.engine_build_id,
     server_build_id: game.identity.server_build_id,
@@ -149,7 +128,7 @@ function decodeReplay(raw: Buffer, compressed: boolean): string {
 
 /** Check uploads and archives against the current SDK. Compatible changes
  * keep old replays readable even when the host's schema hash changes. */
-function validateReplay(json: string, game: GameRecord) {
+function validateReplay(json: string, game: StoredGame) {
   let input: unknown;
   try { input = JSON.parse(json); }
   catch { invalid(); }
@@ -157,7 +136,7 @@ function validateReplay(json: string, game: GameRecord) {
   checkKeys(input, TOP_KEYS);
   if (input.schema_version !== REPLAY_SCHEMA_VERSION || typeof input.partial !== "boolean" || !isRecord(input.read)) invalid();
   const read = checkIdentity(input.read, game);
-  const metadata = checkMetadata(input.metadata, read.catalog_sha256);
+  const cards = checkCards(input.cards);
   if (!isRecord(input.pools)) invalid();
   checkKeys(input.pools, new Set([...POOLED_KEYS, "looks"]));
   const pools = input.pools as ReplayPools;
@@ -249,12 +228,12 @@ function validateReplay(json: string, game: GameRecord) {
     const summary = entry[1] === null ? null : str(entry[1], 1, MAX_CHOICE_SUMMARY_CHARS);
     return [token, summary];
   });
-  const clean: StoredReplay = { schema_version: REPLAY_SCHEMA_VERSION, read, partial, metadata, pools, steps, choices };
+  const clean: StoredReplay = { schema_version: REPLAY_SCHEMA_VERSION, read, partial, cards, pools, steps, choices };
   return { clean, rounds: [...roundsSet], lastCursor };
 }
 
 /** Store only the validated viewer recording, compressed once on upload. */
-export function validateUploadedReplay(raw: Buffer, compressed: boolean, game: GameRecord): ValidatedReplay {
+export function validateUploadedReplay(raw: Buffer, compressed: boolean, game: StoredGame): ValidatedReplay {
   const { clean, rounds, lastCursor } = validateReplay(decodeReplay(raw, compressed), game);
   const expanded = Buffer.from(JSON.stringify(clean), "utf8");
   if (expanded.length > MAX_REPLAY_EXPANDED_BYTES) tooLarge();
@@ -296,7 +275,7 @@ export function isNonLossyReplayUpdate(existing: ExistingReplayMeta | undefined,
 
 /** Re-verify stored replay bytes on read (bounded decompression + game/viewer identity).
  * Returns null if incompatible or corrupted so the caller falls back cleanly. */
-export function readVerifiedReplay(row: { schema_version: number; payload: Uint8Array }, game: GameRecord): { gzipped: Buffer; json: string } | null {
+export function readVerifiedReplay(row: { schema_version: number; payload: Uint8Array }, game: StoredGame): { gzipped: Buffer; json: string } | null {
   if (row.schema_version !== REPLAY_SCHEMA_VERSION || !(row.payload instanceof Uint8Array) || row.payload.length > MAX_REPLAY_COMPRESSED_BYTES) return null;
   try {
     const gzipped = Buffer.from(row.payload);

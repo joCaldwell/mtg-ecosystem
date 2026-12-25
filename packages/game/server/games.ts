@@ -2,12 +2,15 @@ import { gameHistory, gameTitle } from "./history.ts";
 import { randomBytes } from "node:crypto";
 import { ServiceError, type Actor, type ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
 import type { BoardStart } from "@multiverse/game-server-sdk";
-import type { BoardAdmission, GameAdmission, GameBoard, GameCoordinatorOptions, GameDiagnosticEvent, GameDeck, GameIdentity, GameOpening, SeatChoice, SeatDeck, GameLaunchResult, GameRecord, GameServersView, GameStopTarget, HostedHumanSeat, HumanSeatResult, NativeGameAdapter, Opponents, NativeGameProxyRequest, NativeGameProxyResponse, ReplayDecisionLocator } from "../shared/contracts.ts";
-import { openGame, REPORT_NOTE_MAX, reportable } from "../shared/open-game.ts";
+import type { BoardAdmission, GameAdmission, GameBoard, GameCoordinatorOptions, GameDiagnosticEvent, GameDeck, GameIdentity, GameOpening, SeatChoice, SeatDeck, GameLaunchResult, StoredGame, GameServersView, GameStopTarget, HostedHumanSeat, HumanSeatResult, NativeGameAdapter, Opponents, NativeGameProxyRequest, NativeGameProxyResponse, ReplayDecisionLocator } from "../shared/contracts.ts";
+import { openGame, REPORT_NOTE_MAX } from "../shared/open-game.ts";
+import { hostRef, seatCall } from "./host-game.ts";
+import { gameViews, reportable } from "./game-view.ts";
 import { createAdmissionChecker, ended, hash, playedDecks, identityMismatch, publicIdentity, sameIdentity, unavailable, type DiagnosticContext } from "./games-admission.ts";
 import { createSpeculativeManager, deckKeyOf, seatsInputHash } from "./games-speculative.ts";
 import { createGameSupervisor } from "./games-supervision.ts";
 import { precon, precons } from "./precons.ts";
+import { nativeRequestAllowed } from "./native-routes.ts";
 import { collectOpening, validOpeningReads } from "./relay-protocol.ts";
 
 /** One coordinator per account DB/process lease. SQL reservations never span
@@ -29,8 +32,8 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
 
   let closed = false, timer: ReturnType<typeof setInterval> | undefined, ticking: Promise<void> | undefined;
   const isClosed = () => closed;
-  const inflight = new Map<string, Promise<GameRecord>>();
-  const owned = new Map<string, GameRecord>();
+  const inflight = new Map<string, Promise<StoredGame>>();
+  const owned = new Map<string, StoredGame>();
   /** Reports kept per game, and forms opened on it but not sent. */
   const MAX_REPORTS = 20, MAX_OPEN_REPORTS = 8;
   const sql = <T>(work: () => T) => ports.sql(work);
@@ -58,8 +61,8 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   }
   type SavedRow = { record_json: string; title: string | null };
   // The supervisor only writes record_json. Keep owner edits independent of that lifecycle.
-  const ownerRecord = (row: SavedRow): GameRecord => {
-    const record: GameRecord = JSON.parse(row.record_json);
+  const ownerRecord = (row: SavedRow): StoredGame => {
+    const record: StoredGame = JSON.parse(row.record_json);
     return row.title ? { ...record, title: row.title } : record;
   };
   const readRow = (actor: Actor, id: string): SavedRow => {
@@ -68,38 +71,38 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     if (!row) throw new ServiceError("This game is no longer available.", 404);
     return row;
   };
-  const read = (actor: Actor, id: string): GameRecord => JSON.parse(readRow(actor, id).record_json);
+  const read = (actor: Actor, id: string): StoredGame => JSON.parse(readRow(actor, id).record_json);
   /** Only the owner hosts on a server; anyone else sees 404. */
   const owns = (actor: Actor, server: string | undefined) => { if (server !== undefined) ports.servers.requireOwned(actor, server); };
-  function writeRecord(record: GameRecord): boolean {
+  function writeRecord(record: StoredGame): boolean {
     record.updated_at = now();
     // The site keeps a board only until the host holds the match, or it is over.
-    if (!record.bots && (record.catalog_sha256 !== undefined || ended(record))) db.prepare("DELETE FROM game_boards WHERE game_id=?").run(record.id);
+    if (!record.others && (record.catalog_sha256 !== undefined || ended(record))) db.prepare("DELETE FROM game_boards WHERE game_id=?").run(record.id);
     return db.prepare("UPDATE game_launches SET record_json=? WHERE id=?").run(JSON.stringify(record), record.id).changes > 0;
   }
-  const save = (record: GameRecord): Promise<boolean> => sql(() => writeRecord(record));
+  const save = (record: StoredGame): Promise<boolean> => sql(() => writeRecord(record));
   function validLaunch(requestId: string, server: string | undefined): void {
     if (typeof requestId !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(requestId)) throw new ServiceError("Use a stable launch request ID (16–128 letters, numbers, _ or -)");
     if (server !== undefined && (typeof server !== "string" || !/^[a-f0-9]{32}$/.test(server))) throw new ServiceError("That server is no longer connected to your account.", 404);
   }
   /** The game this request already started. */
-  function launched(actor: Actor, requestId: string, inputHash: string): GameRecord | null {
+  function launched(actor: Actor, requestId: string, inputHash: string): StoredGame | null {
     authorize(actor);
     const row = db.prepare("SELECT record_json,input_hash FROM game_launches WHERE user_id=? AND request_id=?").get(actor.user_id, requestId) as { record_json: string; input_hash: string } | undefined;
     if (row && row.input_hash !== inputHash) throw new ServiceError("This start request was already used for another deck. Reload the page and try again.", 409);
-    return row ? JSON.parse(row.record_json) as GameRecord : null;
+    return row ? JSON.parse(row.record_json) as StoredGame : null;
   }
   // No more than one live or uncertain match per owner. A failed create
   // must be reconciled with its exact key, never replaced by a new match.
   function requireNoOpenGame(actor: Actor): void {
-    const busy = openGame((db.prepare("SELECT record_json FROM game_launches WHERE user_id=?").all(actor.user_id) as { record_json: string }[]).map(r => JSON.parse(r.record_json) as GameRecord));
+    const busy = openGame((db.prepare("SELECT record_json FROM game_launches WHERE user_id=?").all(actor.user_id) as { record_json: string }[]).map(r => JSON.parse(r.record_json) as StoredGame));
     if (busy) throw new ServiceError("You already have a game in progress. Resume or end it first.", 409);
   }
-  function insertLaunch(actor: Actor, requestId: string, inputHash: string, record: GameRecord, title: string | null = null): void {
+  function insertLaunch(actor: Actor, requestId: string, inputHash: string, record: StoredGame, title: string | null = null): void {
     db.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json,title) VALUES(?,?,?,?,?,?)").run(record.id, actor.user_id, requestId, inputHash, JSON.stringify(record), title);
   }
-  const newRecord = (deck: SeatDeck, bots: GameRecord["bots"], identity: GameIdentity, server: string | undefined, at = now()): GameRecord =>
-    ({ id: randomBytes(16).toString("hex"), deck, bots, identity, state: "provisioning", pause: null, outcome: null, created_at: at, updated_at: at, human_waiting_since: null, consumers_stopped: false, ...(server ? { server } : {}) });
+  const newRecord = (deck: SeatDeck, others: SeatDeck[], identity: GameIdentity, server: string | undefined, at = now()): StoredGame =>
+    ({ id: randomBytes(16).toString("hex"), modes: ["person", ...others.map(() => "bot" as const)], deck, others, identity, state: "provisioning", pause: null, outcome: null, created_at: at, updated_at: at, waits: [], consumers_stopped: false, ...(server ? { server } : {}) });
   const diagnostic = (event: GameDiagnosticEvent) => {
     if (!/^[a-f0-9]{32}$/.test(event.game_id)) return;
     try { void Promise.resolve(options.diagnostic?.(event)).catch(() => {}); } catch { /* observations cannot affect operations */ }
@@ -154,7 +157,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     const final = await sql(() => {
       const latest = seatDecks(actor, seats);
       if ("state" in latest) return { admission: latest as GameAdmission, latest: null, open: true };
-      const open = !!openGame((db.prepare("SELECT record_json FROM game_launches WHERE user_id=?").all(actor.user_id) as { record_json: string }[]).map(r => JSON.parse(r.record_json) as GameRecord));
+      const open = !!openGame((db.prepare("SELECT record_json FROM game_launches WHERE user_id=?").all(actor.user_id) as { record_json: string }[]).map(r => JSON.parse(r.record_json) as StoredGame));
       return { admission: result.admission, latest, open };
     });
     if (final.latest && !final.open && final.admission.state === "supported" && final.admission.launch_ready && result.decks) {
@@ -189,13 +192,13 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   /** Starts a game from a board, `opponents` in every seat but 0 and `seats` the
    * playtest's seat for each. `deckId` is the deck
    * whose playtest the board came from. */
-  async function launchBoard(actor: Actor, board: BoardStart, opponents: Opponents, seats: number[], deckId: number, requestId: string, server?: string, printings?: Record<string, string>): Promise<GameLaunchResult<BoardAdmission>> {
+  async function launchBoard(actor: Actor, board: BoardStart, opponents: Opponents, seats: number[], deckId: number, requestId: string, server?: string, printings?: Record<string, string>): Promise<GameLaunchResult<BoardAdmission, StoredGame>> {
     if (closed) return { admission: unavailable("native_unavailable") };
     validLaunch(requestId, server);
     const inputHash = hash([{ board, opponents, seats, deck_id: deckId, printings }, server ?? null]);
     const previous = await sql(() => launched(actor, requestId, inputHash));
     // Resuming a board game never answers for a deck.
-    if (previous) return resume(actor, previous.id) as Promise<GameLaunchResult<BoardAdmission>>;
+    if (previous) return resume(actor, previous.id) as Promise<GameLaunchResult<BoardAdmission, StoredGame>>;
     await sql(() => currentDeck(actor, deckId));
     void speculative.evictOwnerSpeculative(actor.user_id);
     const admission = await admissions.checkBoard(actor, board, server);
@@ -207,7 +210,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       const host = adapterFor({ server });
       if (!host || !browserQualified({ server }, host) || !sameIdentity(admission.identity, host.identity)) return null;
       requireNoOpenGame(actor);
-      const fresh: GameRecord = { ...newRecord(deck, null, admission.identity, server), opponents, board_seats: seats };
+      const fresh: StoredGame = { ...newRecord(deck, [], admission.identity, server), others: null, modes: ["person", ...opponents], board_seats: seats };
       if (printings) {
         const looks = boardLooks(board, printings);
         if (looks) fresh.board_looks = looks;
@@ -222,11 +225,10 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     return { admission, ...await supervisor.runOpened(actor, record) };
   }
 
-  async function launch(actor: Actor, seats: readonly SeatChoice[], requestId: string, server?: string, title: unknown = ""): Promise<GameLaunchResult> {
+  async function launch(actor: Actor, seats: readonly SeatChoice[], requestId: string, server?: string, title: unknown = "", inputHash = seatsInputHash(seats, server)): Promise<GameLaunchResult<GameAdmission, StoredGame>> {
     if (closed) return { admission: unavailable("native_unavailable") };
     validLaunch(requestId, server);
     const name = gameTitle(title);
-    const inputHash = seatsInputHash(seats, server);
     const previous = await sql(() => launched(actor, requestId, inputHash));
     if (previous) { void speculative.evictOwnerSpeculative(actor.user_id); return resume(actor, previous.id); }
     const decks = await sql(() => transaction(() => { owns(actor, server); return seatDecks(actor, seats); }));
@@ -238,9 +240,9 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     // Recheck owner/revision even if native reported unavailable/unsupported.
     type CapturedLaunch =
       | Stale
-      | { kind: "existing"; record: GameRecord }
-      | { kind: "fresh"; record: GameRecord }
-      | { kind: "claimed"; record: GameRecord; opening: GameOpening; adapter: NativeGameAdapter }
+      | { kind: "existing"; record: StoredGame }
+      | { kind: "fresh"; record: StoredGame }
+      | { kind: "claimed"; record: StoredGame; opening: GameOpening; adapter: NativeGameAdapter }
       | null;
     let captured: CapturedLaunch;
     try {
@@ -264,8 +266,8 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
           if (name) db.prepare("UPDATE game_launches SET title=? WHERE id=?").run(name, claimed.record.id);
           return claimed;
         }
-        const [player, ...bots] = playedDecks(latest, played);
-        const record = newRecord(player, bots, admitted.identity, server);
+        const [player, ...others] = playedDecks(latest, played);
+        const record = newRecord(player, others, admitted.identity, server);
         insertLaunch(actor, requestId, inputHash, record, name);
         return { kind: "fresh", record };
       }));
@@ -285,9 +287,39 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     return { admission: admitted, ...await supervisor.runOpened(actor, captured.record) };
   }
 
+  /** The decks a game was started with, as seat choices; null once one has changed or gone. */
+  function sameLineup(actor: Actor, game: StoredGame): SeatChoice[] | null {
+    if (!game.others || game.practice || game.shared) return null;
+    const seats = [game.deck, ...game.others].map((deck): SeatChoice => "precon" in deck ? { precon: deck.precon } : { deck_id: deck.deck_id, revision: deck.revision });
+    try { return "state" in seatDecks(actor, seats) ? null : seats; } catch { return null; }
+  }
+  /** A refusal names cards of the player's own deck only, unless their request chose the other decks. */
+  const ownRefusal = (admission: GameAdmission): GameAdmission =>
+    admission.state === "unsupported" && admission.seat !== 0 ? { state: "unsupported", code: admission.code, seat: admission.seat } : admission;
+
+  /** Plays a finished game's lineup again on the same server. The browser names
+   * only the game; its decks come from the site's own record. */
+  async function rematch(actor: Actor, sourceId: string, requestId: string): Promise<GameLaunchResult<GameAdmission, StoredGame>> {
+    if (closed) return { admission: unavailable("native_unavailable") };
+    validLaunch(requestId, undefined);
+    const inputHash = hash(["again", sourceId]);
+    // A repeated request finds its game before anything asks whether the decks changed since.
+    const previous = await sql(() => launched(actor, requestId, inputHash));
+    if (previous) { void speculative.evictOwnerSpeculative(actor.user_id); return resume(actor, previous.id); }
+    const changed = () => new ServiceError("The original lineup changed. Set up a new game with your current decks.", 409);
+    const { seats, server } = await sql(() => { const game = read(actor, sourceId); return { seats: sameLineup(actor, game), server: game.server }; });
+    if (!seats) throw changed();
+    const result = await launch(actor, seats, requestId, server, "", inputHash).catch(async error => {
+      // A deck deleted meanwhile is named in the error, and may be an opponent's.
+      throw await sql(() => sameLineup(actor, read(actor, sourceId))) ? error : changed();
+    });
+    if (result.admission.state === "stale_revision") throw changed();
+    return { ...result, admission: ownRefusal(result.admission) };
+  }
+
   /** Starts an isolated practice game from a verified recorded seat-0 decision
    * of a finished single-human match. Source history, result and seat stay intact. */
-  async function branch(actor: Actor, sourceId: string, cursor: unknown, decisionToken: unknown, requestId: string): Promise<GameLaunchResult> {
+  async function branch(actor: Actor, sourceId: string, cursor: unknown, decisionToken: unknown, requestId: string): Promise<GameLaunchResult<GameAdmission, StoredGame>> {
     if (closed) return { admission: unavailable("native_unavailable") };
     validLaunch(requestId, undefined);
     if (typeof cursor !== "string" || !/^[1-9]\d{0,19}$/.test(cursor)) throw new ServiceError("Choose a recorded decision to play from.", 400);
@@ -324,9 +356,9 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       });
     }
     const locator: ReplayDecisionLocator = { game_id: source.id, cursor, decision_token: decisionToken };
-    const candidate: GameRecord = {
-      ...newRecord(source.deck, source.bots, source.identity, source.server),
-      ...(source.opponents ? { opponents: source.opponents } : {}),
+    const candidate: StoredGame = {
+      ...newRecord(source.deck, [], source.identity, source.server),
+      others: source.others, modes: source.modes,
       ...(source.board_looks && { board_looks: source.board_looks }),
       ...(source.board_seats && { board_seats: source.board_seats }),
       practice: locator,
@@ -336,13 +368,13 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     };
     let branched: { catalog_sha256: string; initial_boundary: number };
     try {
-      branched = await call(signal => native.branch!(structuredClone(source), structuredClone(candidate), locator, signal), 30_000);
+      branched = await call(signal => native.branch!(hostRef(source), hostRef(candidate), locator, signal), 30_000);
     } catch {
       cleanupCandidate();
       throw new ServiceError("Couldn't start practice from that decision.", 409);
     }
     candidate.catalog_sha256 = branched.catalog_sha256;
-    let saved: { kind: "existing" | "fresh"; record: GameRecord } | null = null;
+    let saved: { kind: "existing" | "fresh"; record: StoredGame } | null = null;
     try {
       saved = await sql(() => transaction(() => {
         const current = read(actor, source.id);
@@ -373,7 +405,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     return { admission: admitted, ...await supervisor.runOpened(actor, saved.record) };
   }
 
-  async function resume(actor: Actor, id: string): Promise<GameLaunchResult> {
+  async function resume(actor: Actor, id: string): Promise<GameLaunchResult<GameAdmission, StoredGame>> {
     void speculative.evictOwnerSpeculative(actor.user_id);
     const initial = await sql(() => read(actor, id));
     const native = adapterFor(initial);
@@ -385,11 +417,11 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     if (closed || !native?.lifecycle_qualified || !browserQualified(initial, native)) return { admission: unavailable("session_incomplete"), game: initial };
     // Reconcile the immutable game deck, never the mutable library deck.
     // A board game's host holds and checks its board; only the build can differ.
-    const { admission: admitted }: { admission: GameAdmission } = initial.bots
-      ? await admissions.check([initial.deck, ...initial.bots], initial.server, false, true)
+    const { admission: admitted }: { admission: GameAdmission } = initial.others
+      ? await admissions.check([initial.deck, ...initial.others], initial.server, false, true)
       : { admission: { state: "supported", identity: publicIdentity(native.identity), launch_ready: true } };
     const game = await sql(() => read(actor, id));
-    if (admitted.state !== "supported") return { admission: admitted, game };
+    if (admitted.state !== "supported") return { admission: ownRefusal(admitted), game };
     const mismatch = identityMismatch(game.identity, admitted.identity);
     if (mismatch) return { admission: unavailable(mismatch), game };
     return { admission: admitted, ...await supervisor.runOpened(actor, game, actor) };
@@ -398,7 +430,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   const ownedOn = (actor: Actor, server: string) => sql(() => {
     owns(actor, server);
     return (db.prepare("SELECT record_json FROM game_launches WHERE user_id=? ORDER BY rowid DESC").all(actor.user_id) as { record_json: string }[])
-      .map(row => JSON.parse(row.record_json) as GameRecord).filter(game => game.server === server);
+      .map(row => JSON.parse(row.record_json) as StoredGame).filter(game => game.server === server);
   });
 
   /** The owner pauses every game on one server. Like absence, the pause counts
@@ -439,7 +471,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
 
   /** The owner ends a starting, live or paused game: it is interrupted with no
    * result and its seats stop. An away server stops it when it reconnects. */
-  async function endGame(actor: Actor, id: string): Promise<GameRecord> {
+  async function endGame(actor: Actor, id: string): Promise<StoredGame> {
     void speculative.evictOwnerSpeculative(actor.user_id);
     return supervisor.exclusive(id, await sql(() => read(actor, id)), async () => {
       const record = await sql(() => transaction(() => {
@@ -504,7 +536,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       const native = adapterFor(game), away = () => new ServiceError("The game isn't answering right now. Try again in a minute.", 503);
       // A server on another build may not know this request.
       if (closed || !native?.lifecycle_qualified || game.server && options.servers?.status(game.server).status === "update_required") throw away();
-      answer = await call(signal => native.lastAnswer(structuredClone(game), signal)).catch(() => { throw away(); });
+      answer = await call(signal => native.lastAnswer(hostRef(game), signal)).catch(() => { throw away(); });
       if (!Number.isSafeInteger(answer) || answer < 0) throw away();
     }
     return sql(() => transaction(() => {
@@ -527,7 +559,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   async function serverRemoved(server: string): Promise<void> {
     speculative.evictServerSpeculative(server);
     const games = await sql(() => (db.prepare("SELECT record_json FROM game_launches").all() as { record_json: string }[])
-      .map(row => JSON.parse(row.record_json) as GameRecord).filter(game => game.server === server && !ended(game)));
+      .map(row => JSON.parse(row.record_json) as StoredGame).filter(game => game.server === server && !ended(game)));
     await Promise.allSettled(games.map(async game => { await inflight.get(game.id)?.catch(() => {}); await supervisor.run(game); }));
   }
 
@@ -536,8 +568,8 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     const { records, games } = await sql(() => {
       authorize(actor);
       const games = (db.prepare("SELECT record_json FROM game_launches WHERE user_id=? ORDER BY rowid DESC").all(actor.user_id) as { record_json: string }[])
-        .map(row => JSON.parse(row.record_json) as GameRecord).filter(game => game.server);
-      return { records: ports.servers.list(actor), games };
+        .map(row => JSON.parse(row.record_json) as StoredGame).filter(game => game.server);
+      return { records: ports.servers.list(actor), games: games.map(gameViews(ports, actor)) };
     });
     return {
       site_host: options.native !== undefined,
@@ -561,25 +593,25 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     updateBlocked(server: string, user: number) {
       const rows = db.prepare("SELECT record_json FROM game_launches WHERE user_id=?").all(user) as { record_json: string }[];
       return rows.some(row => {
-        const game = JSON.parse(row.record_json) as GameRecord;
+        const game = JSON.parse(row.record_json) as StoredGame;
         return game.server === server && game.state !== "paused" && (!ended(game) || !game.consumers_stopped);
       });
     },
-    ...gameHistory(ports, read, { reconcile: game => supervisor.run(game), now }),
-    admission, launch, branch, checkBoard: admissions.checkBoard, launchBoard, resume, precons: (playable?: ReadonlySet<string>) => sql(() => precons(ports.commanderDisplay, playable)), servers, pauseServer, restartServer, serverRemoved, endGame, removeGame, report,
+    ...gameHistory(ports, read, { reconcile: game => supervisor.run(game), now, rematch: (actor, game) => sameLineup(actor, game) !== null }),
+    admission, launch, rematch, branch, checkBoard: admissions.checkBoard, launchBoard, resume, precons: (playable?: ReadonlySet<string>) => sql(() => precons(ports.commanderDisplay, playable)), servers, pauseServer, restartServer, serverRemoved, endGame, removeGame, report,
     async nativeProxy(actor: Actor, id: string, request: NativeGameProxyRequest, disconnected?: AbortSignal): Promise<NativeGameProxyResponse> {
       const game = await sql(() => read(actor, id));
       const native = adapterFor(game);
       // A finished game still answers the human seat's reads for a moment.
-      const readable = (record: GameRecord) => record.state === "active" || request.method === "GET" && supervisor.finalReads(record);
-      if (closed || !native?.lifecycle_qualified || !native.proxy || !readable(game) || !sameIdentity(game.identity, native.identity)) throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503);
-      if (!["GET", "POST"].includes(request.method) || typeof request.path !== "string" || request.path.length > 2048 || typeof request.body !== "string" || Buffer.byteLength(request.body) > 65_536 || typeof request.authorization !== "string" || request.authorization.length > 4096) throw new ServiceError("This game request was not valid. Reload the page and try again.", 400);
+      const readable = (record: StoredGame) => record.state === "active" || request.method === "GET" && supervisor.finalReads(record);
+      if (closed || !native?.lifecycle_qualified || !browserQualified(game, native) || !native.proxy || !readable(game) || !sameIdentity(game.identity, native.identity)) throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503);
+      if (!["GET", "POST"].includes(request.method) || typeof request.path !== "string" || request.path.length > 2048 || typeof request.body !== "string" || Buffer.byteLength(request.body) > 65_536 || typeof request.authorization !== "string" || request.authorization.length > 4096 || !nativeRequestAllowed(id, request.method, request.path)) throw new ServiceError("This game request was not valid. Reload the page and try again.", 400);
       let response: NativeGameProxyResponse;
       try {
         // The bridge independently validates exact routes and human authority.
         // Keep the original body bytes and never hold SQLite during native I/O.
         const captured = { method: request.method, path: request.path, body: request.body, authorization: request.authorization };
-        response = await call(signal => native.proxy!(structuredClone(game), captured, disconnected ? AbortSignal.any([signal, disconnected]) : signal), 25_000);
+        response = await call(signal => native.proxy!({ ...seatCall(game, 0), request: captured }, disconnected ? AbortSignal.any([signal, disconnected]) : signal), 25_000);
         if (!Number.isInteger(response.status) || response.status < 200 || response.status > 599 || typeof response.body !== "string" || Buffer.byteLength(response.body) > 8 * 1024 * 1024) throw Error("Invalid native reply");
       } catch { throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503); }
       const current = await sql(() => read(actor, id));
@@ -592,9 +624,9 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       if (closed || !native?.lifecycle_qualified || !browserQualified(game, native) || game.state !== "active" || !sameIdentity(game.identity, native.identity)) throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503);
       let delivered: HumanSeatResult;
       try {
-        delivered = await call(signal => native.humanOpening ? native.humanOpening(structuredClone(game), signal) : collectOpening(native, structuredClone(game), signal));
+        delivered = await call(signal => native.humanOpening ? native.humanOpening(seatCall(game, 0), signal) : collectOpening(native, seatCall(game, 0), signal));
         const bytes = delivered.bootstrap_file;
-        if (typeof bytes !== "string" || Buffer.byteLength(bytes) > 4096 || bytes.length === 0 || native.validateHumanBootstrap(bytes, structuredClone(game)) !== true) throw new Error("Invalid seat delivery");
+        if (typeof bytes !== "string" || Buffer.byteLength(bytes) > 4096 || bytes.length === 0 || native.validateHumanBootstrap(bytes, seatCall(game, 0)) !== true) throw new Error("Invalid seat delivery");
       } catch { throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503); }
       // Native adapter must validate generated SeatBootstrap and exact human
       // binding. Recheck ownership after I/O before releasing any capability.
@@ -606,7 +638,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
      * error or at a limit, the last one before it. Changes nothing. */
     async board(actor: Actor, id: string): Promise<GameBoard> {
       const game = await sql(() => read(actor, id));
-      if (game.bots) throw new ServiceError("This game did not start from a playtest.", 409);
+      if (game.others) throw new ServiceError("This game did not start from a playtest.", 409);
       if (ended(game)) return { state: "not_now", reason: "game_over" };
       // A server on another build may not know this request.
       if (game.server && options.servers?.status(game.server).status === "update_required") throw new ServiceError("Your server is on an older version, which can't do this. Games started after it updates can.", 503);
@@ -614,10 +646,12 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       const fault = game.state === "paused" && game.pause === "rule_fault";
       if (closed || game.state !== "active" && !fault || !native?.lifecycle_qualified) throw away();
       if (!sameIdentity(game.identity, native.identity)) throw fault ? new ServiceError("The game server has updated since this game stopped, so its board can't be kept.", 409) : away();
-      const { before, started, answer } = await call(signal => native.board(structuredClone(game), signal)).catch(() => { throw away(); });
+      const { before, started, answer } = await call(signal => native.board(hostRef(game), fault, signal)).catch(() => { throw away(); });
       await sql(() => read(actor, id));
       return answer.state === "ready" ? { state: "ready", before, started, export: answer.export, seats: game.board_seats! } : { state: "not_now", reason: answer.reason };
     },
+    /** Turns records into what this account's browser may know of them. */
+    views: (actor: Actor, games: readonly StoredGame[]) => sql(() => games.map(gameViews(ports, actor))),
     get: (actor: Actor, id: string) => sql(() => ownerRecord(readRow(actor, id))),
     list: (actor: Actor) => sql(() => {
       authorize(actor);

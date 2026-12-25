@@ -87,7 +87,7 @@ fn discard_moves_source(discard: &kir::Node, moved: &kir::Node) -> bool {
     let kir::Node::If {
         condition:
             kir::Cond::Past {
-                of: kir::Past::Kept { id },
+                of: kir::Past::Step { id },
                 is: kir::StepDecision::Accepted,
             },
         then,

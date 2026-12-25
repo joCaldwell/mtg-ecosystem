@@ -42,7 +42,7 @@ function OwnedGameSession({ retryAction, gameId, bootstrapFile, opening, heading
   const images = useMemo(() => cardImages ? ownOriginImages(cardImages) : undefined, [cardImages]);
   useEffect(() => { void session.join(bootstrapFile); return () => session.stop(); }, [session, bootstrapFile]);
   useEffect(() => { if (over) session.gameOver(); }, [session, over]);
-  useEffect(() => { if (snapshot.read?.outcome) keepFinal(gameId, snapshot); }, [gameId, snapshot.read, snapshot.metadata]);
+  useEffect(() => { if (snapshot.read?.outcome) keepFinal(gameId, snapshot); }, [gameId, snapshot.read, snapshot.cards]);
   return <LiveSessionTable emptyActions={retryAction} session={session} snapshot={snapshot} headingLevel={headingLevel} stopped={stopped} closed={over} startHand={startHand} {...(images ? { images } : {})} {...(tokenPrintings ? { tokenPrintings } : {})} {...(requestFetch ? { requestFetch } : {})} {...(account ? { account } : {})} back={back} />;
 }
 /** Router-free real session, separate from the harness fixtures. An imported
@@ -56,6 +56,6 @@ export function FinalGameTable({ final, recording, initialReplay, stopped, cardI
   const [session] = useState(browserReadSession);
   const images = useMemo(() => cardImages ? ownOriginImages(cardImages) : undefined, [cardImages]);
   // The host published this outcome; the table announces the match as ended, not unconnected.
-  const snapshot = useMemo((): ReadSnapshot => ({ ...session.getSnapshot(), connection: 'ended', read: final.read, metadata: final.metadata }), [session, final]);
+  const snapshot = useMemo((): ReadSnapshot => ({ ...session.getSnapshot(), connection: 'ended', read: final.read, cards: final.cards }), [session, final]);
   return <LiveSessionTable session={session} snapshot={snapshot} headingLevel={2} stopped={stopped ?? 'Game over'} {...(recording ? { savedRecording: recording } : {})} {...(initialReplay !== undefined ? { initialReplay } : {})} {...(images ? { images } : {})} {...(tokenPrintings ? { tokenPrintings } : {})} {...(requestFetch ? { requestFetch } : {})} {...(account ? { account } : {})} back={back} />;
 }

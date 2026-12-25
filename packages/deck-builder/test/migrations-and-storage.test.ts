@@ -1,3 +1,4 @@
+import { gunzipSync, gzipSync } from "node:zlib";
 import { search } from "../src/search/index.ts";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -86,8 +87,10 @@ test("a version 21 file with appended columns upgrades to a new file's exact sha
     INSERT INTO deck_cards(deck_id,oracle_id,quantity) VALUES (7,'id-forest',3);
     INSERT INTO ownership_evidence(oracle_id,status,basis,author,author_label) VALUES ('id-forest','owned','Have tag','migration','migration');`);
   const record = { id: "kept-match", identity, consumers_stopped: false };
-  old.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json) VALUES(?,?,?,?,?)").run(record.id, 1, "req", "in", JSON.stringify(record));
-  const before = { decks: rows(old, "decks"), cards: rows(old, "deck_cards").map(row => ({ ...row, printings: "[]" })), launches: rows(old, "game_launches").map(row => ({ ...row, title: null })) };
+  const played = { bots: null, opponents: ["passive", "bot"], human_waiting_since: 5, host_waiting_since: 7 };
+  old.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json) VALUES(?,?,?,?,?)").run(record.id, 1, "req", "in", JSON.stringify({ ...record, ...played }));
+  const before = { decks: rows(old, "decks"), cards: rows(old, "deck_cards").map(row => ({ ...row, printings: "[]" })), launches: rows(old, "game_launches").map(row => ({ ...row, title: null, shared: 0,
+    record_json: JSON.stringify({ ...record, others: null, modes: ["person", "passive", "bot"], waits: [{ seat: 0, since: 5, host_since: 7 }] }) })) };
   const items = rows(old, "proposal_items").map(row => ({ ...row, printings: null }));
   const history = rows(old, "log_cards");
   old.close();
@@ -106,6 +109,22 @@ test("a version 21 file with appended columns upgrades to a new file's exact sha
     upgraded.prepare("DELETE FROM game_launches WHERE id=?").run(record.id);
     assert.deepEqual(JSON.parse((upgraded.prepare("SELECT target_json FROM game_stop_jobs WHERE id=?").get(record.id) as { target_json: string }).target_json), { id: record.id, identity });
     assert.deepEqual(upgraded.prepare("PRAGMA foreign_key_check").all(), []);
+    // Version 36 kept every deck's cards in a saved replay.
+    const face = { name: "Seen", image_url: null }, card = (oracle_id: string) => ({ oracle_id, printing_id: "p", source_sha256: "s", ability_mapping: "unavailable", faces: [{ face_index: 0, ...face }] });
+    const replay = { schema_version: 2, read: { match_id: "m", catalog_sha256: "c" }, metadata: { catalog_sha256: "c", cards: [card("seen"), card("revealed"), card("in-hand"), card("never-seen")] }, steps: [{ oracle_id: "seen", text: "never-seen", events: [{ cards: ["revealed"] }], view: { known_searched_hand: [[1, "in-hand"]] } }] };
+    upgraded.exec(`PRAGMA foreign_keys = OFF; UPDATE meta SET value='36' WHERE key='schema_version';
+      DROP VIEW game_grants; DROP TRIGGER blocks_part_people; DROP TRIGGER users_banned; DROP TRIGGER game_launches_stays_shared;
+      DROP TABLE lobby_seats; DROP TABLE lobby_removed; DROP TABLE game_people; DROP TABLE game_lobbies; ALTER TABLE game_launches DROP COLUMN shared`);
+    upgraded.prepare("INSERT INTO game_replays VALUES('m',2,'[]',0,1,'1',0,1,?,0)").run(gzipSync(JSON.stringify(replay)));
+    for (const [id, bytes] of [["unreadable", gzipSync(JSON.stringify(replay)).subarray(0, -8)], ["malformed", gzipSync('{"metadata":{"cards":{}}}')], ["empty", gzipSync("null")]] as const)
+      upgraded.prepare("INSERT INTO game_replays VALUES(?,2,'[]',0,1,'1',0,1,?,0)").run(id, bytes);
+    const next = openDb(path);
+    const kept = next.prepare("SELECT payload, byte_length FROM game_replays").all() as { payload: Uint8Array; byte_length: number }[];
+    next.close();
+    assert.equal(kept.length, 1);
+    const { payload, byte_length } = kept[0]!;
+    assert.equal(byte_length, payload.length);
+    assert.deepEqual(JSON.parse(gunzipSync(payload).toString()), { schema_version: 2, read: { match_id: "m" }, steps: replay.steps, cards: ["seen", "revealed", "in-hand"].map(oracle_id => ({ oracle_id, faces: [face] })) });
   } finally { upgraded.close(); fresh.close(); }
   openDb(path).close();
 

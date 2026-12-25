@@ -192,6 +192,9 @@ impl crate::operands::Place for Step<'_, '_> {
             ast::ObjectRef::Related(related) if related.filter.relation.is_none() => {
                 let mut filter = (*related.filter).clone();
                 filter.relation = Some(related.relation.clone());
+                if references::names_cost(among) {
+                    return card_result::paid_group(&filter, self.cx.context);
+                }
                 (card_result::linked_count(self.cx, &filter)?)
                     .ok_or_else(|| operand("amount", "among"))
                     .and_then(crate::operands::counted)
@@ -322,11 +325,7 @@ fn shown_card(cx: &StepCx<'_>, of: &ast::ObjectRef) -> Result<Option<SetExpr>, F
         .any(|Instruction::Kernel { node, .. }| node.any_verb(&mut |verb| !stays(verb)));
     match moves {
         true => Err(operand("amount", "shown_card:moved")),
-        false => Ok(Some(SetExpr::Revealed {
-            var: shown,
-            filter: kir::Pred::default(),
-            except: None,
-        })),
+        false => Ok(Some(SetExpr::shown(shown, kir::Pred::default()))),
     }
 }
 

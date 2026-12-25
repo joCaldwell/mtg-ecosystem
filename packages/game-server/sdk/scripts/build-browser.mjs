@@ -24,17 +24,12 @@ const sourceTree = directory => fs.readdirSync(path.join(sdk, directory), { with
   });
 const pending = fs.mkdtempSync(path.join(generated, '.browser-'));
 try {
-  // Start both esbuild bundles before synchronous TypeScript declaration emit so Go workers overlap with tsc.
+  // Start esbuild before synchronous TypeScript declaration emit so its Go worker overlaps with tsc.
   const browserPromise = build({
     absWorkingDir: sdk, entryPoints: ['src/browser.ts'], outfile: path.join(pending, 'browser.js'),
     bundle: true, minify: true, platform: 'browser', format: 'esm', target: 'es2023',
     metafile: true, legalComments: 'inline',
   });
-  // Explicit separate Node bundle; retain the original producer and schema in
-  // the input closure, never copy its algorithm into a product package.
-  const producerPromise = build({ absWorkingDir: sdk, entryPoints: ['src/presentation-producer.mjs'],
-    outfile: path.join(pending, 'presentation-producer.js'), bundle: true, platform: 'node',
-    format: 'esm', target: 'node26', metafile: true, legalComments: 'inline' });
   const config = ts.readConfigFile(path.join(sdk, 'tsconfig.json'), ts.sys.readFile);
   if (config.error) throw new Error(ts.flattenDiagnosticMessageText(config.error.messageText, '\n'));
   const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, sdk);
@@ -55,30 +50,25 @@ try {
     fs.copyFileSync(path.join(generated, file.path), path.join(pending, 'types/generated', file.path));
   }
   fs.writeFileSync(path.join(pending, 'browser.d.ts'), "export * from './types/src/browser.js';\n");
-  const [result, producer] = await Promise.all([browserPromise, producerPromise]);
+  const result = await browserPromise;
   const allowed = new Set(['src/browser.ts', 'src/client.ts', 'src/validation.ts', 'src/strict-json.ts',
-    'src/public.ts', 'src/transport.ts', 'src/views.ts', 'generated/presentation-identity.ts', 'generated/validators.js', 'generated/routes.ts', 'generated/protocol.ts']);
+    'src/public.ts', 'src/transport.ts', 'src/views.ts', 'generated/validators.js', 'generated/routes.ts', 'generated/protocol.ts']);
   for (const input of Object.keys(result.metafile.inputs)) {
     if (!allowed.has(input)) throw new Error(`Unexpected browser runtime dependency: ${input}`);
   }
   const outputs = Object.values(result.metafile.outputs);
   if (outputs.some(output => output.imports.length)) throw new Error('Browser bundle has external runtime dependencies');
-  const producerInputs = Object.keys(producer.metafile.inputs);
-  if (!producerInputs.includes('../tools/client-artifacts.ts')) throw new Error('Original producer missing from Node bundle');
-  fs.copyFileSync(path.join(generated, 'presentation.schema.json'), path.join(pending, 'presentation.schema.json'));
-  fs.writeFileSync(path.join(pending, 'presentation-producer.d.ts'), fs.readFileSync(path.join(sdk, 'src/presentation-producer.d.ts'), 'utf8').replaceAll("'../generated/", "'./types/generated/"));
   const inventory = directory => fs.readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)).flatMap(entry => {
     const file = path.join(directory, entry.name);
     return entry.isDirectory() ? inventory(file) : [{ path: path.relative(pending, file), sha256: sha(fs.readFileSync(file)), bytes: fs.statSync(file).size }];
   });
-  const sourcePaths = [...new Set([...Object.keys(result.metafile.inputs), ...producerInputs, '../tools/presentation.schema.json', 'src/presentation-producer.d.ts']), 'scripts/build-browser.mjs', 'package.json', 'package-lock.json', 'tsconfig.json'];
+  const sourcePaths = [...Object.keys(result.metafile.inputs), 'scripts/build-browser.mjs', 'package.json', 'package-lock.json', 'tsconfig.json'];
   const manifest = { format_version: 1, schema_sha256: generation.schema_sha256,
     generation_sha256: sha(fs.readFileSync(path.join(generated, 'generation.json'))),
     // Node's version is not recorded: it does not change these bytes, and the
     // image (node:26-slim) and the workstation pin different patch releases.
     esbuild: '0.28.2', typescript: ts.version,
     sources: sourcePaths.sort().map(file => ({ path: file, sha256: sha(fs.readFileSync(path.join(sdk, file))) })),
-    node_runtime_inputs: producerInputs.sort(), node_runtime_exports: Object.values(producer.metafile.outputs)[0].exports.sort(),
     runtime_inputs: Object.keys(result.metafile.inputs).sort(), runtime_exports: outputs[0].exports.sort(),
     files: inventory(pending),
     // Every shipped source file, including src/policies.ts that `./policies`

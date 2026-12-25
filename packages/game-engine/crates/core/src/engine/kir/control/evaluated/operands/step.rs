@@ -75,7 +75,7 @@ fn counters_performable(
 ) -> Result<bool, String> {
     let mut positive = vec![];
     for part in parts {
-        if part.amount.reads_per_recipient(&part.counter) {
+        if part.amount.reads_per_recipient() {
             for id in txn.counter_recipients(task, &part.on)? {
                 if perform::own_amount(txn, task, part, id)? > Quantity::zero() {
                     positive.push(part);
@@ -239,7 +239,6 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
             matches!(txn.evaluated_objects(task, what)?, Resolved::Present(objects) if !objects.is_empty())
         }
         Evaluated::Counter { .. }
-        | Evaluated::Search { .. }
         | Evaluated::Shuffle { .. }
         | Evaluated::PartitionLibrary { .. } => true,
         Evaluated::Sacrifice { player, .. } => {
@@ -389,11 +388,8 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
     if let Evaluated::Move { what, to } = operands {
         return txn.begin_move(task, what, to, block);
     }
-    if let Evaluated::Search { player, search } = operands {
-        return txn.begin_search(task, player, search);
-    }
-    if let Evaluated::Shuffle { player } = operands {
-        return txn.evaluate_shuffle(task, player, block);
+    if let Evaluated::Shuffle { player, except } = operands {
+        return txn.evaluate_shuffle(task, player, except, block);
     }
     if let Evaluated::CopyCard { what, count } = operands {
         return perform::perform_card_copies(txn, &task, what, count, block);

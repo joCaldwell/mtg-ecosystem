@@ -1,10 +1,10 @@
 import type { ComponentType, ReactNode } from "react";
-import type { GameAdmission, GameLaunchResult, GameOpening, GameRecord, HostedHumanSeat, SeatChoice } from "../../../shared/contracts.ts";
+import type { GameAdmission, GameLaunchResult, GameOpening, GameView, HostedHumanSeat, SeatChoice } from "../../../shared/contracts.ts";
 import type { PackedReplay, ReplayLink } from "../app/session.ts";
 export type { GameOpening, PackedReplay, ReplayLink };
 /** One-shot in-memory launch/resume handoff: fresh game record + opening reads. */
 export interface StashedLaunch {
-  readonly game?: GameRecord | undefined;
+  readonly game?: GameView | undefined;
   readonly opening?: GameOpening | undefined;
   /** The viewer's hand by card name, as they arranged it in the playtest the
    * game starts from; core's view gives a hand no order of its own. */
@@ -34,7 +34,7 @@ export interface GameBrowserHost {
   account?: string;
   onRename?: () => void;
   /** The final table's result, or null when opened from game details. */
-  onRecap?: (finalBoard: GameRecord["outcome"], replay?: ReplayLink) => void;
+  onRecap?: (finalBoard: GameView["outcome"], replay?: ReplayLink) => void;
   recordRounds?: (rounds: import("../../../shared/contracts.ts").GameRound[]) => void;
   /** Archive a finished game's viewer-only replay on the server. */
   saveReplay?: (pack: (startIndex?: number) => PackedReplay | null) => Promise<boolean>;
@@ -46,12 +46,12 @@ export interface GameBrowserHost {
     /** Start an isolated practice game from a recorded seat-0 decision of a finished game. */
     branchGame?(id: string, cursor: string, decisionToken: string, requestId: string): Promise<GameLaunchResult>;
     resumeGame(id: string): Promise<GameLaunchResult>;
-    listGames(): Promise<{ games: GameRecord[] }>;
-    getGame(id: string, signal: AbortSignal): Promise<{ game: GameRecord }>;
+    listGames(): Promise<{ games: GameView[] }>;
+    getGame(id: string, signal: AbortSignal): Promise<{ game: GameView }>;
     getReplay?(id: string, signal: AbortSignal): Promise<unknown>;
     humanGameSeat(id: string, signal: AbortSignal): Promise<HostedHumanSeat>;
     /** The owner ends the game with no result. */
-    endGame(id: string): Promise<{ game: GameRecord }>;
+    endGame(id: string): Promise<{ game: GameView }>;
     /** The owner removes an ended game, its host's copy included. */
     removeGame(id: string): Promise<{ removed: true }>;
     /** Opens the report `requestId` names, or with a note, sends it. */
@@ -63,7 +63,7 @@ export interface GameBrowserHost {
    * when the host took over the launch and navigation, false to stay inline. */
   beginLaunch?(seats: SeatChoice[], requestId: string, server?: string, title?: string, onCreated?: () => void): boolean;
   /** Navigate to the game; optional one-shot launch handoff stays in memory only. */
-  navigateGame(id: string, opening?: GameOpening, game?: GameRecord, hand?: StashedLaunch['hand']): void;
+  navigateGame(id: string, opening?: GameOpening, game?: GameView, hand?: StashedLaunch['hand']): void;
   /** Consume and immediately delete any in-memory launch handoff stashed for `id`. */
   takeLaunch?(id: string): StashedLaunch | undefined;
   backHref: string;
@@ -98,4 +98,4 @@ export interface GameBrowserHost {
   };
 }
 
-export interface SavedGamesQuery { data: { games: GameRecord[] } | null; error: string | null; loading: boolean; reload(): void }
+export interface SavedGamesQuery { data: { games: GameView[] } | null; error: string | null; loading: boolean; reload(): void }

@@ -68,6 +68,7 @@ pub(super) fn picked(
                 },
                 minimum: count(if cards.up_to { 0 } else { cards.count }),
                 maximum: count(cards.count),
+                together: None,
             },
             body: Box::new(kir::Node::Do(Verb::Move {
                 what: SetExpr::Pool {
@@ -172,20 +173,26 @@ pub(super) fn own_pick(
 pub(super) fn which(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
-    to: &Destination,
     requirement: TargetRequirement,
 ) -> Result<SetExpr, Failure> {
-    if let Some(object) = referent::successor(cx, what, to)? {
-        return Ok(SetExpr::One { object });
-    }
-    if crate::references::names_source(what) && cx.context != Context::Spell {
-        return Ok(SetExpr::source());
+    if crate::references::names_source(what) {
+        // CR 608.2n: the resolving spell itself.
+        if cx.context == Context::Spell {
+            return Ok(SetExpr::source());
+        }
+        return Ok(match referent::successor(cx, what)? {
+            Some(object) => SetExpr::One { object },
+            None => SetExpr::source(),
+        });
     }
     if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
         return Ok(SetExpr::One { object });
     }
-    if let Some(what) = referent::pronoun(cx, what)? {
+    if let Some(what) = named::live(cx, what)? {
         return Ok(what);
+    }
+    if is_set(what) {
+        return referent::board_set(cx, what);
     }
     zoned_target(cx, what, requirement)
 }

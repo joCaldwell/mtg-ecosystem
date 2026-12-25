@@ -2,17 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parsePreparedCommand, prepareCommand } from '@multiverse/game-server-sdk/browser';
 import type { SeatResume, StreamPage, SubmissionResult } from '@multiverse/game-server-sdk';
-import type { PresentationArtifact } from '../generated/presentation.d.ts';
 import opening from './current-opening.ts';
-import metadata from '../fixtures/foundations-opening/presentation.json' with { type: 'json' };
 import { ReadSession, type ReadTransport, type SessionEffects } from '../web/src/session/controller.ts';
 import { browserCommandSession, resolved } from '../web/src/session/effects/browser.ts';
 import { viewDigest } from '../../game-server/sdk/src/views.ts';
 import { resumeRead, streamRead, SessionFailure, type ReadBinding } from '../web/src/session/read-state.ts';
 
 const original = opening.resume as SeatResume;
-const binding: ReadBinding = { protocol_version: 2, server_origin: 'http://127.0.0.1:18741', match_id: original.match_id, viewer: 0, engine_build_id: original.engine_build_id, server_build_id: original.server_build_id, catalog_sha256: original.catalog_sha256 };
-const identity = { protocol_version: 2, match_id: original.match_id, engine_build_id: original.engine_build_id, server_build_id: original.server_build_id, catalog_sha256: original.catalog_sha256 };
+const binding: ReadBinding = { protocol_version: 2, server_origin: 'http://127.0.0.1:18741', match_id: original.match_id, viewer: 0, engine_build_id: original.engine_build_id, server_build_id: original.server_build_id };
+const identity = { protocol_version: 2, match_id: original.match_id, engine_build_id: original.engine_build_id, server_build_id: original.server_build_id };
 
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (error: unknown) => void; const promise = new Promise<T>((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; }
 async function flush() { for (let i = 0; i < 30; i++) await Promise.resolve(); }
@@ -22,7 +20,6 @@ function rig(overrides: Partial<ReadTransport> = {}) {
   const pollResults: ReturnType<typeof deferred<StreamPage>>[] = [];
   const calls: string[] = [];
   const transport: ReadTransport = {
-    async presentation() { assert.ok(acquired); calls.push('presentation'); return structuredClone(metadata) as PresentationArtifact; },
     async resume() { assert.ok(acquired); calls.push('resume'); return structuredClone(original); },
     async poll(after) { assert.ok(acquired); assert.equal(after, original.next); polls++; const result = deferred<StreamPage>(); pollResults.push(result); return result.promise; },
     ...overrides,
@@ -42,8 +39,7 @@ function rig(overrides: Partial<ReadTransport> = {}) {
 test('lock precedes reads, snapshots are frozen, duplicate/unavailable/late locks never read host', async () => {
   const r = rig();
   const running = r.controller.join('seat0'); await flush();
-  // The opening reads start together; browser never reads manifest.
-  assert.deepEqual(r.calls, ['resume', 'presentation']);
+  assert.deepEqual(r.calls, ['resume']);
   assert.equal(r.controller.getSnapshot().connection, 'ready');
   assert.equal(r.controller.getSnapshot(), r.controller.getSnapshot());
   assert.ok(Object.isFrozen(r.controller.getSnapshot().read?.state));
@@ -90,7 +86,7 @@ test('a view change applies to the current view; a digest mismatch reads a full 
 });
 
 test('identity fields, profile, viewer, observation version and atomic stream pages fail closed', () => {
-  for (const key of ['match_id', 'engine_build_id', 'server_build_id', 'catalog_sha256'] as const) {
+  for (const key of ['match_id', 'engine_build_id', 'server_build_id'] as const) {
     assert.throws(() => resumeRead(binding, null, { ...original, [key]: 'different' }), SessionFailure);
   }
   assert.throws(() => resumeRead(binding, null, { ...original, protocol_version: 1 }), SessionFailure);
@@ -190,7 +186,6 @@ test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldo
         return json({ client_config_version: 1, server_origin: origin });
       }
       assert.equal(new Headers(init?.headers).get('Authorization'), `Bearer ${'a'.repeat(64)}`);
-      if (url.pathname.endsWith('/presentation')) return json({}, 404);
       if (url.pathname.endsWith('/resume')) return json(original);
       if (url.pathname.endsWith('/events')) { queueMicrotask(() => session.stop()); return json({ protocol_version: 2, next: original.next, entries: [], has_more: false }); }
       throw new Error('Unexpected SDK route');
@@ -199,11 +194,11 @@ test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldo
     session = browserCommandSession('4'.repeat(64), scoped ? { endpoint: prefix, ...(injected ? { requestFetch } : {}) } : undefined);
     try {
       await session.join(file());
-      assert.deepEqual(seen.map(p => p.slice(prefix.length)), ['/client-config.json', `/v1/matches/${identity.match_id}/resume`, `/v1/matches/${identity.match_id}/presentation`, `/v1/matches/${identity.match_id}/events`]);
+      assert.deepEqual(seen.map(p => p.slice(prefix.length)), ['/client-config.json', `/v1/matches/${identity.match_id}/resume`, `/v1/matches/${identity.match_id}/events`]);
     } finally { session.stop(); restore(); }
   }
 
-  // Bundled opening satisfies client-config/resume/presentation without network I/O, then polls live.
+  // Bundled opening satisfies client-config and resume without network I/O, then polls live.
   {
     const prefix = `/api/games/${identity.match_id}/native`, bundledSeen: string[] = [];
     let session: ReturnType<typeof browserCommandSession>;
@@ -214,7 +209,7 @@ test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldo
     });
     session = browserCommandSession('4'.repeat(64), {
       endpoint: prefix,
-      opening: { client_config: JSON.stringify({ client_config_version: 1, server_origin: origin }), resume: JSON.stringify(original), presentation_descriptor: null, presentation_body: null },
+      opening: { client_config: JSON.stringify({ client_config_version: 1, server_origin: origin }), resume: JSON.stringify(original) },
     });
     try { await session.join(file()); assert.deepEqual(bundledSeen, [`/v1/matches/${identity.match_id}/events`]); }
     finally { session.stop(); restore(); }
@@ -253,7 +248,6 @@ test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldo
     const url = new URL(String(input)); seen.push(url.pathname);
     const json = (v: unknown, status = 200, headers = {}) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json', ...headers } });
     if (url.pathname.endsWith('/client-config.json')) return json({ client_config_version: 1, server_origin: origin });
-    if (url.pathname.endsWith('/presentation')) return json({}, 404);
     if (url.pathname.endsWith('/resume')) return json(original);
     if (url.pathname.endsWith('/events')) {
       if (++polls === 1) return json({}, 429, { 'Retry-After': '35' });

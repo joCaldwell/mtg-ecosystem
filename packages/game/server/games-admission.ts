@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { ServiceError, type Actor, type ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
 import type { BoardStart } from "@multiverse/game-server-sdk";
 import { playerCount } from "../shared/contracts.ts";
-import type { BoardAdmission, GameAdmission, GameCards, GameCoordinatorOptions, GameDiagnosticEvent, GameIdentity, GameOpening, GameRecord, NativeGameAdapter, NativeGameStatus, SeatDeck } from "../shared/contracts.ts";
+import type { BoardAdmission, GameAdmission, GameCards, GameCoordinatorOptions, GameDiagnosticEvent, GameIdentity, GameOpening, StoredGame, NativeGameAdapter, NativeGameStatus, SeatDeck } from "../shared/contracts.ts";
+import { seatCall } from "./host-game.ts";
 import { limitStop } from "./native-status.ts";
 import { validOpeningReads } from "./relay-protocol.ts";
 
@@ -28,7 +29,7 @@ export const sameIdentity = (a: GameIdentity, b: GameIdentity) => identityMismat
 export const publicIdentity = (i: GameIdentity): GameIdentity => ({ catalog_sha256: i.catalog_sha256, profile: i.profile, engine_build_id: i.engine_build_id, server_build_id: i.server_build_id });
 export const validIdentity = (i: GameIdentity) => i && /^[a-f0-9]{64}$/.test(i.catalog_sha256) && [i.profile, i.engine_build_id, i.server_build_id].every(v => typeof v === "string" && v.length > 0 && v.length <= 256);
 export const unavailable = (reason: Extract<GameAdmission, { state: "unavailable" }>["reason"]): Extract<GameAdmission, { state: "unavailable" }> => ({ state: "unavailable", reason });
-export const ended = (game: GameRecord) => game.state === "completed" || game.state === "interrupted";
+export const ended = (game: StoredGame) => game.state === "completed" || game.state === "interrupted";
 
 /** Allowlisted copy of an adapter's per-card failures, bounded to a deck;
  * `name` is the site's own card name. */
@@ -40,25 +41,24 @@ export const unplayable = (a: Extract<GameAdmission, { state: "unsupported" }>, 
   ...(a.deck_issues ? { deck_issues: a.deck_issues.slice(0, 16).map(String) } : {}),
 });
 
-export function validateOpening(native: NativeGameAdapter, record: GameRecord, candidate: GameOpening | undefined): GameOpening | undefined {
+export function validateOpening(native: NativeGameAdapter, record: StoredGame, candidate: GameOpening | undefined): GameOpening | undefined {
   if (!candidate || typeof candidate.bootstrap_file !== "string" || candidate.bootstrap_file.length === 0 || Buffer.byteLength(candidate.bootstrap_file) > 4096) return undefined;
-  if (!validOpeningReads(candidate) || native.validateHumanBootstrap(candidate.bootstrap_file, structuredClone(record)) !== true) return undefined;
+  if (!validOpeningReads(candidate) || native.validateHumanBootstrap(candidate.bootstrap_file, seatCall(record, 0)) !== true) return undefined;
   return {
     bootstrap_file: candidate.bootstrap_file,
     client_config: candidate.client_config,
     resume: candidate.resume,
-    presentation_descriptor: candidate.presentation_descriptor,
-    presentation_body: candidate.presentation_body,
   };
 }
 
 const seatOf = (seat: number, players: number) => Number.isInteger(seat) && seat >= 0 && seat < players;
-export function statusValid(status: NativeGameStatus, game: GameRecord, now: () => number): boolean {
-  const remote = !!game.server, players = playerCount(game);
+export function statusValid(status: NativeGameStatus, game: StoredGame, now: () => number): boolean {
+  const remote = !!game.server, players = playerCount(game), people = Array.isArray(status?.people) ? status.people : [];
   // A server's clock is its own, so only the site's host is held to `now()`.
-  return !!status && validIdentity(status.identity) && /^[a-f0-9]{64}$/.test(status.catalog_sha256) && Array.isArray(status.consumers) && status.consumers.length === players - 1 && status.consumers.every(v => ["running", "failed", "stopped"].includes(v)) &&
-    typeof status.human_clock_expired === "boolean" && typeof status.rule_fault === "boolean" && limitStop(status.limit_stop) &&
-    (status.human_waiting_since === null || Number.isSafeInteger(status.human_waiting_since) && status.human_waiting_since >= 0 && (remote || status.human_waiting_since <= now())) &&
+  return !!status && validIdentity(status.identity) && /^[a-f0-9]{64}$/.test(status.catalog_sha256) && Array.isArray(status.consumers) && status.consumers.length === game.modes.filter(mode => mode !== "person").length && status.consumers.every(v => ["running", "failed", "stopped"].includes(v)) &&
+    typeof status.rule_fault === "boolean" && limitStop(status.limit_stop) &&
+    JSON.stringify(people?.map(person => person.seat)) === JSON.stringify(game.modes.flatMap((mode, seat) => mode === "person" ? [seat] : [])) &&
+    people.every(({ waiting_since: since, clock_expired }) => typeof clock_expired === "boolean" && (since === null || Number.isSafeInteger(since) && since >= 0 && (remote || since <= now()))) &&
     (status.outcome === null || status.outcome.kind === "draw" || status.outcome.kind === "win" && seatOf(status.outcome.winner, players));
 }
 

@@ -327,8 +327,13 @@ fn lower_priced(
     let printed_restriction = restriction.as_deref();
     let (timing, restriction) =
         activation_restrictions::lower(*keyword, printed_restriction, &|path| {
-            face.resolution
-                .control_player(idx, &face.typed_blocks[idx], path, Context::Activated)
+            face.resolution.control_player(
+                idx,
+                &face.typed_blocks[idx],
+                path,
+                Context::Activated,
+                |_| None,
+            )
         })?;
     let keyword = keyword.and_then(|k| KeywordAbility::named(k.as_str()));
     // The whole ability as one that uses the stack.
@@ -415,8 +420,13 @@ fn lower_priced(
     }
     if adds_mana
         && let Some(mana) = conditional_mana::lower(effects, costs, idx, &|path| {
-            face.resolution
-                .control_player(idx, &face.typed_blocks[idx], path, Context::Activated)
+            face.resolution.control_player(
+                idx,
+                &face.typed_blocks[idx],
+                path,
+                Context::Activated,
+                |_| None,
+            )
         })?
     {
         if face.spell_kind

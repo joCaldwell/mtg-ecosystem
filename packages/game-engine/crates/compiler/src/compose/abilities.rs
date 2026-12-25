@@ -89,7 +89,10 @@ pub(super) fn activation_header(
     let costs = waterbend.as_deref().unwrap_or(costs);
     let (mut cost, functioning_zone) = match costs::source_zone(costs)? {
         Some(cost) => cost,
-        None => (costs::activation(costs)?, FunctioningZone::Battlefield),
+        None => (
+            costs::announced_number(costs::activation(costs)?),
+            FunctioningZone::Battlefield,
+        ),
     };
     if let (true, Some(mana)) = (waterbend.is_some(), &mut cost.mana) {
         mana.by_tapping = true;

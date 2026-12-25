@@ -4,7 +4,7 @@ use super::super::{KirError, Tiers, Walk, unaudited, union_shape};
 use super::origin::{At, CROSS_ZONE, Named, Origin, Whose};
 use crate::kir::{
     Context, Destination, EntryFace, EventObjectRole, EventPattern, LibraryOrder, LibraryPlace,
-    PlayerExpr, Pred, Ref, SetExpr, ZoneExpr,
+    Past, PlayerExpr, Pred, Ref, SetExpr, ZoneExpr,
 };
 
 /// The place of a [`Destination`], without how the cards arrive there.
@@ -24,8 +24,6 @@ enum Place {
     BottomRandom,
     Shuffled,
     Battlefield,
-    /// CR 611.2e: with changes to what enters.
-    SearchSplit,
 }
 
 const LIBRARY: &[Place] = &[
@@ -53,12 +51,7 @@ const CLOSED: &[Closed] = {
         (
             &[Spell],
             &[Stack],
-            &[&[P::ExileUntil, P::Graveyard, P::Battlefield]],
-        ),
-        (
-            &[Spell],
-            &[Stack],
-            &[&[P::Top, P::Bottom, P::Nth, P::BottomRandom]],
+            &[&[P::ExileUntil, P::Graveyard, P::Battlefield, P::BottomRandom]],
         ),
         (
             &[Source],
@@ -218,11 +211,15 @@ fn closed(from: &Origin<'_>, place: Place) -> bool {
 }
 
 impl Walk<'_, '_> {
-    /// CR 607.2a: a triggered or activated ability's face-up linked exile
-    /// moves the same cards as its plain exile; the link only records them.
+    /// CR 607.2a, 610.3: a triggered or activated ability's face-up linked
+    /// exile, or one until its source leaves, moves the same cards as its
+    /// plain exile; the link only records them.
     pub(in super::super) fn links(&self, to: &Destination) -> bool {
-        *to == Destination::ExileLinkedToSource { face_down: false }
-            && matches!(self.env.context, Context::Triggered | Context::Activated)
+        matches!(
+            to,
+            Destination::ExileLinkedToSource { face_down: false }
+                | Destination::ExileUntilSourceLeaves
+        ) && matches!(self.env.context, Context::Triggered | Context::Activated)
     }
 
     fn place(&self, to: &Destination) -> Place {
@@ -242,7 +239,6 @@ impl Walk<'_, '_> {
                 LibraryPlace::Shuffled { .. } => Place::Shuffled,
             },
             Destination::Battlefield { .. } => Place::Battlefield,
-            Destination::OneTappedRestOwnerHand => Place::SearchSplit,
         }
     }
 
@@ -276,11 +272,15 @@ impl Walk<'_, '_> {
                 })
             }
             // CR 400.3, 608.2c, 700.1: "return A and B to their owners'
-            // hands", "exile A and B": each battlefield part admitted
-            // alone, moved in one event.
-            Place::Exile | Place::Hand => {
-                self.union_audit(parts, |part| self.accepts(to, &self.origin(part)?))
-            }
+            // hands", "exile all creatures and graveyards": each part
+            // admitted alone, moved in one event.
+            Place::Exile | Place::Hand => Self::union_audit(parts, |part| {
+                let from = self.origin(part)?;
+                if !matches!(from.at, At::Battlefield | At::Graveyard) {
+                    return unaudited("union part neither a permanent nor in a graveyard");
+                }
+                self.accepts(to, &from)
+            }),
             _ => unaudited("verb"),
         }
     }
@@ -319,9 +319,12 @@ impl Walk<'_, '_> {
                 zone: ZoneExpr::Graveyard { of } | ZoneExpr::Hand { of },
                 ..
             } => names(&|player| player == of),
-            SetExpr::Pool { .. } | SetExpr::Revealed { .. } => {
-                (from.owner.as_ref()).is_some_and(|owner| names(&|player| player == owner))
-            }
+            SetExpr::Pool { .. }
+            | SetExpr::Without { .. }
+            | SetExpr::Past {
+                of: Past::Shown { .. },
+                ..
+            } => (from.owner.as_ref()).is_some_and(|owner| names(&|player| player == owner)),
             _ => names(&|_| false),
         };
         if covered {
@@ -351,7 +354,9 @@ impl Walk<'_, '_> {
             return Ok(Tiers::EXECUTES);
         }
         self.lawful(to, place, from, refused)?;
-        if closed(from, place) {
+        // CR 607.2a: a card picked from the linked ones is in exile.
+        let linked = from.named == Named::Pick && self.linked_pool.is_some();
+        if closed(from, place) && !(linked && place == Place::Graveyard) {
             return unaudited(refused);
         }
         if let Some(refusal) = &from.refusal {
@@ -372,15 +377,23 @@ impl Walk<'_, '_> {
     /// How the cards arrive: face down, attacking, or with counters. `None`
     /// is a union, whose parts are read after it.
     fn arrives(&self, to: &Destination, from: Option<&Origin<'_>>) -> Result<(), KirError> {
-        // CR 406.3: only cards the controller alone looked at in a library
-        // are exiled face down, so exactly that player may look at them.
+        // CR 406.3: cards the controller alone looked at in a library are
+        // exiled face down, so exactly that player may look at them; nobody
+        // may look at cards exiled that way from a hand.
         if let Destination::Exile {
             face_down: true,
             counters,
         } = to
         {
             return match from {
-                Some(from) if from.looked && counters.is_empty() => Ok(()),
+                Some(from)
+                    if counters.is_empty()
+                        && (from.looked
+                            || from.at == At::Hand
+                                && matches!(from.named, Named::Filter | Named::Pick)) =>
+                {
+                    Ok(())
+                }
                 _ => unaudited("face-down exile"),
             };
         }
@@ -449,6 +462,12 @@ impl Walk<'_, '_> {
         }
         let exiled = matches!(to, Destination::Exile { .. });
         let entered = matches!(to, Destination::Battlefield { .. });
+        let only = to.counted_entrants();
+        if counters.iter().any(|entry| entry.only.as_ref() != only)
+            || only.is_some_and(|only| !entered || !only.characteristics_only())
+        {
+            return unaudited("entry counters for some entrants");
+        }
         if !from.is_some_and(|from| match from.named {
             Named::Target | Named::Targets | Named::Became => true,
             Named::Spell => exiled,
@@ -488,16 +507,15 @@ impl Walk<'_, '_> {
     ) -> Result<(), KirError> {
         let triggered = self.env.context == Context::Triggered;
         let lawful = match place {
-            // CR 120.1, 400.7: of an event's objects, the damaged permanent.
+            // CR 120.1, 400.7: of an event's objects, those on the battlefield.
             Place::Exile => match from.named {
                 Named::Event => {
                     triggered
-                        && matches!(
-                            from.object,
-                            Some(Ref::EventObject {
-                                role: EventObjectRole::Damaged,
-                            })
-                        )
+                        && matches!(from.object, Some(Ref::EventObject { role })
+                        if *role == EventObjectRole::Damaged
+                            || self.env.event.is_some_and(|event| {
+                                event.supplies_battlefield_object(*role)
+                            }))
                 }
                 Named::Filter if from.at == At::Hand => from.whole,
                 Named::Other | Named::Manifested => false,
@@ -515,10 +533,10 @@ impl Walk<'_, '_> {
                 }
                 self.watches_source() && from.at == At::Battlefield
             }
-            // CR 607.2a, 406.3: an ability exiles cards an enclosing
-            // inspection shows face down, linked to its source.
+            // CR 607.2a, 406.3: an ability exiles cards of a hand or that an
+            // enclosing inspection shows face down, linked to its source.
             Place::ExileLinked => {
-                from.named == Named::Shown
+                (from.named == Named::Shown || from.at == At::Hand)
                     && matches!(self.env.context, Context::Triggered | Context::Activated)
             }
             Place::Hand => match from.named {
@@ -586,7 +604,6 @@ impl Walk<'_, '_> {
                 self.enters_under(to, from)
                     && (from.named != Named::Filter || from.at != At::Battlefield)
             }
-            Place::SearchSplit => false,
         };
         if lawful { Ok(()) } else { unaudited(refused) }
     }
@@ -634,8 +651,9 @@ impl Walk<'_, '_> {
                 true
             }
             Named::Shown | Named::Taken | Named::Earlier => {
-                matches!(from.at, At::Hidden | At::Public)
+                matches!(from.at, At::Hidden | At::Hand | At::Public)
                     && (you
+                        || from.viewer.as_ref() == Some(controller)
                         || matches!(
                             controller,
                             PlayerExpr::OwnerOf {

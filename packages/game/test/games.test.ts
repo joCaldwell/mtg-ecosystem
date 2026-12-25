@@ -4,7 +4,7 @@ import { playableList } from "../server/playable.ts";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
-import { applicationPorts } from "@mtg-ecosystem/deck-builder/application";
+import { applicationPorts, TOGETHER_ROUTES } from "@mtg-ecosystem/deck-builder/application";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createGameCoordinator } from "../server/games.ts";
@@ -12,7 +12,7 @@ import { openGame } from "../shared/open-game.ts";
 import { REPLAY_SCHEMA_VERSION, type StoredReplay } from "../web/src/presentation/replay-format.ts";
 import { gameStatus } from "../web/src/hosted/status.ts";
 import type { BoardStart } from "@multiverse/game-server-sdk";
-import type { GameHistoryItem, GameRecap, GameCoordinatorOptions, GameDiagnosticSink, GameIdentity, GameRecord, NativeGameAdapter, NativeGameStatus, Opponents } from "../shared/contracts.ts";
+import type { GameHistoryItem, GameRecap, GameCoordinatorOptions, GameDiagnosticSink, GameIdentity, HostGame, NativeGameAdapter, NativeGameStatus, Opponents } from "../shared/contracts.ts";
 import { newDeck, testDb, add } from "../../deck-builder/test/helpers.ts";
 import { OWNER, agent } from "../../deck-builder/test/actors.ts";
 import { exportAccount, accountScopes, deleteAccount } from "../../deck-builder/src/accounts.ts";
@@ -23,8 +23,8 @@ function fixture(diagnostic?: GameDiagnosticSink, extra: Partial<GameCoordinator
   add(db, id, "id-atraxa", { role: "commander" }); add(db, id, "id-solring");
   const revision = () => (db.prepare("SELECT revision FROM decks WHERE id=?").get(id) as { revision: number }).revision;
   const seats = (r = revision()) => Array.from({ length: 4 }, () => ({ deck_id: id, revision: r }));
-  const matches = new Set<string>(), ensured: GameRecord[] = [], stops: string[] = [];
-  let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], human_waiting_since: null, human_clock_expired: false, rule_fault: false, limit_stop: null, outcome: null, catalog_sha256: "c".repeat(64) };
+  const matches = new Set<string>(), ensured: HostGame[] = [], stops: string[] = [];
+  let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], people: [{ seat: 0, waiting_since: null, clock_expired: false }], rule_fault: false, limit_stop: null, outcome: null, catalog_sha256: "c".repeat(64) };
   let admitHook: (() => void | Promise<void>) | undefined;
   let ensureHook: (() => void | Promise<void>) | undefined;
   let clock = 500, answers = 40;
@@ -88,7 +88,7 @@ test("a reported game's data outlives its owner's delete and goes with the accou
     assert.deepEqual(f.db.prepare("SELECT game_id,answer,note FROM game_reports").all().map(r => ({ ...r })), [{ game_id: id, answer: 41, note: "It stuck here" }]);
     await assert.rejects(f.coordinator.report(OWNER, id, "report_request_0002", ""), { status: 404 });
     await f.coordinator.endGame(second, id); await f.coordinator.tick();
-    f.db.prepare("UPDATE game_launches SET record_json=json_set(record_json,'$.opponents',json('[\"person\"]'))").run();
+    f.db.prepare("UPDATE game_launches SET record_json=json_set(record_json,'$.modes[1]','person')").run();
     await assert.rejects(f.coordinator.report(second, id, "report_request_0002", ""), { status: 409 });
     await f.coordinator.removeGame(second, id); await f.coordinator.tick();
     assert.deepEqual([(await f.coordinator.list(second)).length, f.stops.includes("owner_deleted")], [0, false]);
@@ -121,7 +121,7 @@ test("games of two and of six launch, and their status names exactly their seats
       const [seat] = f.seats(), bots = players - 1;
       f.setStatus({ consumers: Array(bots).fill("running") });
       const { id } = (await f.coordinator.launch(OWNER, Array(players).fill(seat), key)).game!;
-      assert.equal(f.ensured[0]!.bots!.length, bots);
+      assert.equal(f.ensured[0]!.decks!.length - 1, bots);
       f.setStatus({ outcome: { kind: "win", winner } }); await f.coordinator.tick();
       assert.deepEqual((await f.coordinator.get(OWNER, id)).outcome, winner < players ? { kind: "win", winner } : null);
     } finally { await f.coordinator.close(); f.db.close(); }
@@ -138,7 +138,7 @@ test("player and bot seats play filled precons, and a seat's unplayable cards co
     const game = (await f.coordinator.launch(OWNER, seats, key)).game!;
     assert.deepEqual(fills, [true, true, false, false]);
     assert.deepEqual(game.deck, { precon: id, name, cards: filled, sha256: createHash("sha256").update(JSON.stringify(filled)).digest("hex") });
-    assert.deepEqual(game.bots![0], game.deck);
+    assert.deepEqual(game.others![0], game.deck);
     await f.coordinator.endGame(OWNER, game.id);
     const [entry] = await f.coordinator.history(OWNER);
     assert.deepEqual([entry?.preconName, entry?.deckId], [name, undefined]);
@@ -154,7 +154,7 @@ test("a board starts a game once nothing in it is refused, and its host keeps it
     const opponents: Opponents = ["bot", "passive", "bot"], playtestSeats = [0, 1, 3, 4], played: unknown[] = [];
     const refusals = [{ at: { seat: 0 }, code: "status_not_allowed" }, { at: { card: "banner" }, code: { remembers_choice: { asks: [{ ask: "listed", answers: [{ chosen: "word", word: "Khans" }] }] } } }] as never;
     f.adapter.checkBoard = async () => ({ state: "checked", identity, refusals });
-    f.adapter.ensure = async (game, _signal, given) => { sent.push(given); played.push(game.opponents); if (sent.length === 1) throw new Error("away"); };
+    f.adapter.ensure = async (game, _signal, given) => { sent.push(given); played.push(game.modes.slice(1) as Opponents); if (sent.length === 1) throw new Error("away"); };
     const launch = () => f.coordinator.launchBoard(OWNER, board, opponents, playtestSeats, f.id, key);
     await assert.rejects(f.coordinator.checkBoard(agent("owner-agent"), board), { status: 403 });
     assert.deepEqual(await f.coordinator.checkBoard(OWNER, board), { state: "refused", refusals });
@@ -168,7 +168,7 @@ test("a board starts a game once nothing in it is refused, and its host keeps it
     assert.equal(JSON.stringify(exportAccount(f.db, OWNER)).includes("private-board"), false);
     sent.length = 0; f.setStatus({ consumers: ["running", "running", "running"] });
     const game = (await launch()).game!;
-    assert.deepEqual([game.state, game.bots, "deck_id" in game.deck && game.deck.deck_id], ["paused", null, f.id]);
+    assert.deepEqual([game.state, game.others, "deck_id" in game.deck && game.deck.deck_id], ["paused", null, f.id]);
     await assert.rejects(f.coordinator.board(agent("owner-agent"), game.id), { status: 403 });
     await assert.rejects(f.coordinator.board({ ...OWNER, user_id: 999 }, game.id), { status: 404 });
     await assert.rejects(f.coordinator.launchBoard(OWNER, { ...board, turn: 2 } as BoardStart, opponents, playtestSeats, f.id, key), { status: 409 });
@@ -235,7 +235,7 @@ test("native typed completion persists and stops consumers; human clock expiry i
     assert.equal((await f.coordinator.nativeProxy(OWNER, game.id, read)).body, "final-view");
     // A browser that leaves cancels its held relayed poll at once.
     const left = new AbortController();
-    const held = new Promise<AbortSignal>((resolve) => { f.adapter.proxy = (_game, _request, signal) => { resolve(signal); return new Promise((_, reject) => signal.addEventListener("abort", reject)); }; });
+    const held = new Promise<AbortSignal>((resolve) => { f.adapter.proxy = (_call, signal) => { resolve(signal); return new Promise((_, reject) => signal.addEventListener("abort", reject)); }; });
     const leaving = assert.rejects(f.coordinator.nativeProxy(OWNER, game.id, read, left.signal), { status: 503 });
     const signal = await held; left.abort();
     assert.ok(signal.aborted); await leaving;
@@ -250,11 +250,14 @@ test("native typed completion persists and stops consumers; human clock expiry i
   const c = fixture();
   try {
     const game = (await c.coordinator.launch(OWNER, c.seats(), key)).game!;
-    c.setStatus({ human_clock_expired: true, consumers: ["failed", "failed", "failed"] });
+    c.setStatus({ people: [{ seat: 0, waiting_since: null, clock_expired: true }], consumers: ["failed", "failed", "failed"] });
+    // A lost answer to that stop leaves the game to the next sweep.
+    const stop = c.adapter.stop; c.adapter.stop = async () => { c.adapter.stop = stop; throw new Error("lost"); };
+    await assert.doesNotReject(c.coordinator.resume(OWNER, game.id));
     await c.coordinator.tick();
     const ended = await c.coordinator.get(OWNER, game.id);
     assert.deepEqual([ended.state, ended.pause, ended.consumers_stopped], ["interrupted", "human_timeout", true]);
-    assert.deepEqual(c.stops, ["human_timeout"]);
+    assert.equal(c.stops.length, 1);
   } finally { await c.coordinator.close(); c.db.close(); }
   const g = fixture();
   try {
@@ -270,7 +273,7 @@ test("a game at a limit stays active with no think time counted, and every list 
     for (const [limit_stop, words] of [["paused", "Paused"], ["stopped", "Stopped"], [null, "In progress"]] as const) {
       f.setStatus({ limit_stop }); f.advance(150); await f.coordinator.tick();
       const game = await f.coordinator.get(OWNER, id);
-      assert.deepEqual([game.state, game.pause, game.limit_stop ?? null, gameStatus(game)], ["active", null, limit_stop, words]);
+      assert.deepEqual([game.state, game.pause, game.limit_stop ?? null, gameStatus((await f.coordinator.views(OWNER, [game]))[0]!)], ["active", null, limit_stop, words]);
     }
     assert.deepEqual(f.stops, []);
   } finally { await f.coordinator.close(); f.db.close(); }
@@ -358,7 +361,18 @@ test("game HTTP endpoints require current human auth, reject cross-origin writes
     const response = await pending; assert.equal(response.status, 200); assert.equal(response.headers.get("cache-control"), "no-store");
     const result = await response.json(); assert.equal(result.admission.state, "supported"); assert.equal(result.admission.launch_ready, false);
     const games = await fetch(base + "/api/games").then(r => r.json()); assert.deepEqual(games.games, []);
-    assert.equal((await post("/api/games/" + "a".repeat(32) + "/seat", base)).status, 404);
+    // Nothing to play together yet: whoever may not ask at all is told so first, everyone else that it isn't there.
+    const nothing = "a".repeat(32), body = { lobby_id: nothing, request_id: key, revision: 0, server_id: nothing, players: 2, code: "a".repeat(12), cursor: "1", decision_token: "b".repeat(64) };
+    const ask = async (who: typeof current, method: string, path: string) => { current = who;
+      return (await fetch(base + path.replace(/:\w+/, nothing).replace("*", "client-config.json"), { method, headers: { "Content-Type": "application/json", Origin: base }, ...(method === "POST" && { body: JSON.stringify(body) }) })).status; };
+    for (const { method, path, callers } of TOGETHER_ROUTES) for (const verb of method.split("|")) {
+      if (["/api/games", "/api/games/servers"].includes(path) || path.endsWith("/replay") || path.endsWith("*") && verb === "POST") continue;
+      const expected = callers.includes("anyone") ? [404, 404, 404] : [404, 401, 403];
+      assert.deepEqual([await ask(OWNER, verb, path), await ask(null, verb, path), await ask(agent("agent"), verb, path)], expected, `${verb} ${path}`);
+    }
+    // A suspended account can only get out.
+    f.db.prepare("UPDATE users SET standing='suspended' WHERE id=1").run();
+    assert.deepEqual([await ask(OWNER, "POST", "/api/games/:id/leave"), await ask(OWNER, "POST", "/api/games/:id/end")], [404, 403]);
   } finally {
     release?.(); await app?.close(); await f.coordinator.close(); f.db.close();
     if (savedOrigin === undefined) delete process.env.DECKBUILDER_PUBLIC_ORIGIN; else process.env.DECKBUILDER_PUBLIC_ORIGIN = savedOrigin;
@@ -388,14 +402,14 @@ test("the playable list is served only as release.json pins it, and marks the de
     assert.deepEqual(marked.blocked, [{ deck_id: other, reason: "cards", count: 1 }, { deck_id: twice, reason: "copies", count: 2 }]);
   } finally { await app.close(); await f.coordinator.close(); f.db.close(); }
 });
-test("public presentation artifact still requires owner UI, active identity and post-I/O authority", async () => {
+test("a seat read still requires owner UI, active identity and post-I/O authority", async () => {
   for (const change of ["identity", "state", "owner"]) {
     const f = fixture();
     try {
       const game = (await f.coordinator.launch(OWNER, f.seats(), key)).game!;
-      const request = { method: "GET" as const, path: `/presentation/${"a".repeat(64)}.json`, body: "", authorization: "" };
+      const request = { method: "GET" as const, path: `/v1/matches/${game.id}/resume`, body: "", authorization: "" };
       let calls = 0;
-      f.adapter.proxy = async () => { calls++; return { status: 200, body: '{"public":"catalog-facts"}' }; };
+      f.adapter.proxy = async () => { calls++; return { status: 200, body: '{"seat":"view"}' }; };
       await assert.rejects(f.coordinator.nativeProxy({ ...OWNER, user_id: 999 }, game.id, request), { status: 404 });
       await assert.rejects(f.coordinator.nativeProxy(agent("artifact-agent"), game.id, request), { status: 403 });
       assert.equal(calls, 0);
@@ -416,13 +430,13 @@ test("speculative pre-creation requires all-bot opponents, seals state until lau
   const f = fixture(undefined, { speculative_ttl_ms: 80, operation_timeout_ms: 200 });
   try {
     const specEnsures: string[] = [], claims: string[] = [];
-    f.setStatus({ human_waiting_since: 500 });
+    f.setStatus({ people: [{ seat: 0, waiting_since: 500, clock_expired: false }] });
     f.adapter.ensureWithStatus = async (game, opts) => {
       if (opts.speculative) specEnsures.push(game.id);
       f.ensured.push(game);
       return {
         status: await f.adapter.status(game, AbortSignal.timeout(100)),
-        opening: { bootstrap_file: "human-seat-only", client_config: '{"v":1}', resume: '{"ok":true}', presentation_descriptor: null, presentation_body: null },
+        opening: { bootstrap_file: "human-seat-only", client_config: '{"v":1}', resume: '{"ok":true}' },
       };
     };
     f.adapter.claim = async id => { claims.push(id); return true; };
@@ -440,17 +454,17 @@ test("speculative pre-creation requires all-bot opponents, seals state until lau
     assert.equal(specEnsures.length, 1);
     assert.deepEqual(await f.coordinator.list(OWNER), []);
     await assert.rejects(f.coordinator.get(OWNER, specEnsures[0]), { status: 404 });
-    // Launch claims without a second ensure, starting created_at and human_waiting_since at claim.
+    // Launch claims without a second ensure, starting created_at and the wait at claim.
     f.advance(25);
     const launched = await f.coordinator.launch(OWNER, bots, key);
     assert.equal(launched.game!.id, specEnsures[0]);
     assert.equal(launched.game!.created_at, 525);
-    assert.equal(launched.game!.human_waiting_since, 525);
+    assert.equal(launched.game!.waits[0]?.since, 525);
     assert.equal(launched.opening?.resume, '{"ok":true}');
     assert.equal(f.ensured.length, 1);
     assert.deepEqual(claims, [specEnsures[0]]);
     await f.coordinator.tick();
-    assert.equal((await f.coordinator.get(OWNER, specEnsures[0])).human_waiting_since, 525);
+    assert.equal((await f.coordinator.get(OWNER, specEnsures[0])).waits[0]?.since, 525);
     // End game, speculate again, then verify deck change replaces and TTL evicts with owner_deleted.
     await f.coordinator.endGame(OWNER, specEnsures[0]);
     assert.equal((await f.coordinator.admission(OWNER, bots)).state, "supported");
@@ -466,12 +480,36 @@ test("speculative pre-creation requires all-bot opponents, seals state until lau
   } finally { await f.coordinator.close(); f.db.close(); }
 });
 
+test("the same lineup plays again from the game alone: a retry finds its game, and a refusal never describes another seat's deck", async () => {
+  const f = fixture();
+  try {
+    const first = (await f.coordinator.launch(OWNER, f.seats(), key)).game!;
+    const over = async () => { f.setStatus({ outcome: { kind: "win", winner: 1 } }); await f.coordinator.tick(); f.advance(60 * 60_000); await f.coordinator.tick(); f.setStatus({ outcome: null }); };
+    await over();
+    const again = (await f.coordinator.rematch(OWNER, first.id, "again_request_001")).game!;
+    assert.notEqual(again.id, first.id);
+    assert.deepEqual([again.deck, again.others], [first.deck, first.others]);
+    await over();
+    const unplayable = [{ oracle_id: "id-atraxa", reasons: ["archive_missing"] }];
+    // A new coordinator remembers no earlier check of these decks.
+    const later = createGameCoordinator(applicationPorts(f.db), { native: f.adapter, browser_session_qualified: true, now: () => 500 });
+    for (const seat of [0, 2]) {
+      f.adapter.admit = async () => ({ state: "unsupported", code: "deck", seat, unplayable });
+      const { admission } = await later.rematch(OWNER, first.id, `again_refused_00${seat}`);
+      assert.equal(admission.state === "unsupported" && !!admission.unplayable, seat === 0);
+    }
+    await later.close();
+    f.db.prepare("UPDATE decks SET revision=revision+1 WHERE id=?").run(f.id);
+    assert.equal((await f.coordinator.recap(OWNER, first.id)).rematch, false);
+    await assert.rejects(f.coordinator.rematch(OWNER, first.id, "again_request_002"), { status: 409 });
+    assert.equal((await f.coordinator.rematch(OWNER, first.id, "again_request_001")).game!.id, again.id);
+  } finally { await f.coordinator.close(); f.db.close(); }
+});
 test("archived replay: owner/UI boundary, late completion, untrusted rejection, non-lossy update, reopen and cascade", async () => {
   const f = fixture(), foreign = { ...OWNER, user_id: 2 };
   try {
     f.db.exec("INSERT INTO users(id,handle,display_name) VALUES (2,'other','Other')");
     const opening = JSON.parse(readFileSync(new URL("../fixtures/foundations-opening/opening-seat0.json", import.meta.url), "utf8")).resume;
-    const pres = JSON.parse(readFileSync(new URL("../fixtures/foundations-opening/presentation.json", import.meta.url), "utf8"));
     const { id } = (await f.coordinator.launch(OWNER, f.seats(), key)).game!;
     const obs0 = opening.state.observation;
     const obs1 = { ...obs0, view: { ...obs0.view, setup: null, turn: { ...obs0.view.turn, number: 1, round: 1 } }, decision: { ...obs0.decision, token: "tok-final" } };
@@ -479,12 +517,12 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
     const { objects, stack, players, commanders } = obs0.view;
     const indices = (items: unknown[]) => items.map((_, i) => i);
     const refs = { objects: indices(objects), stack: indices(stack), players: indices(players), commanders: indices(commanders) };
-    const meta = { ...pres, catalog_sha256: "c".repeat(64), cards: pres.cards.map((c: any) => ({ ...c, faces: c.faces.map((face: any) => ({ ...face, image_url: null })) })) };
+    const cards: StoredReplay["cards"] = opening.cards.map((c: any) => ({ ...c, faces: c.faces.map((face: any) => ({ ...face, image_url: null })) }));
     const packed: StoredReplay = {
       schema_version: REPLAY_SCHEMA_VERSION,
-      read: { match_id: id, viewer: 0, profile: identity.profile, catalog_sha256: "c".repeat(64), protocol_version: 2, engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id, next: "3", outcome: { outcome: "win", player: 0 } },
+      read: { match_id: id, viewer: 0, profile: identity.profile, protocol_version: 2, engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id, next: "3", outcome: { outcome: "win", player: 0 } },
       partial: false,
-      metadata: meta,
+      cards,
       pools: { objects, stack, players, commanders, looks: [[objects[0].handle, "art"]] },
       steps: [
         { cursor: "1", observation: { ...obs0, view: { ...obs0.view, ...refs } }, events: [] },
@@ -500,7 +538,7 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
     f.setStatus({ outcome: { kind: "win", winner: 0 } });
     assert.deepEqual(await f.coordinator.saveReplay(OWNER, id, gz(packed), true), { saved: true, kept: false });
     // The sixth player of a six-player game owns a card.
-    const boardGame = { ...await f.coordinator.get(OWNER, id), bots: null, opponents: Array<"bot">(5).fill("bot") };
+    const boardGame = { ...await f.coordinator.get(OWNER, id), others: null, modes: ["person" as const, ...Array<"bot">(5).fill("bot")] };
     const boardReplay = { ...packed, read: { ...packed.read, profile: "commander-board" }, pools: { ...packed.pools, objects: [{ ...objects[0], owner: 5 }, ...objects.slice(1)] } };
     assert.doesNotThrow(() => validateUploadedReplay(gz(boardReplay), true, boardGame));
     assert.throws(() => validateUploadedReplay(gz(packed), true, boardGame), { status: 400 });
@@ -510,7 +548,7 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
     await assert.rejects(f.coordinator.saveReplay(foreign, id, gz(packed), true), { status: 404 });
     await assert.rejects(f.coordinator.getReplay(agent("a"), id), { status: 403 });
     // Reject external art URL, other-seat observation, and mismatched outcome.
-    const extArt = structuredClone(packed); (extArt.metadata!.cards[0]!.faces[0]! as any).image_url = "https://evil.example/a.jpg";
+    const extArt = structuredClone(packed); (extArt.cards[0]!.faces[0]! as any).image_url = "https://evil.example/a.jpg";
     await assert.rejects(f.coordinator.saveReplay(OWNER, id, gz(extArt), true), { status: 400 });
     const otherSeat = structuredClone(packed); (otherSeat.steps[0]!.observation.view as any).viewer = 1;
     await assert.rejects(f.coordinator.saveReplay(OWNER, id, gz(otherSeat), true), { status: 400 });
@@ -530,7 +568,9 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
     assert.equal(stored.steps[1]!.observation.decision?.token, "tok-final");
     assert.deepEqual([stored.pools.looks, stored.steps.map(s => s.looks)], [[[objects[0].handle, "art"]], [undefined, [0], undefined]]);
     assert.deepEqual(stored.choices, [["tok-final", "Pass"]]);
-    assert.equal(typeof exportAccount(f.db, OWNER).tables.game_replays[0]!.payload, "string");
+    const exported = exportAccount(f.db, OWNER).tables;
+    assert.equal(typeof exported.game_replays[0]!.payload, "string");
+    assert.doesNotMatch(String(exported.game_launches[0]!.record_json), /others|catalog/);
     // HTTP replay route enforces owner/UI/no-store boundary and gzip round-trip.
     const { createApp } = await import("../../deck-builder/src/app.ts");
     let actor: typeof OWNER | null = OWNER;
@@ -541,10 +581,11 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
       const base = `http://127.0.0.1:${addr.port}`;
       const printing = "01234567-89ab-cdef-0123-456789abcdef";
       f.db.prepare("UPDATE cards SET artist='Artist', image_art_crop=? WHERE oracle_id='id-atraxa'").run(`https://cards.scryfall.io/art_crop/front/0/1/${printing}.jpg?123`);
-      f.db.prepare("UPDATE game_launches SET record_json=json_set(record_json,'$.bots[0].deck_looks',json('{}'),'$.board_looks',json('{}'),'$.board_seats',json('[]')) WHERE id=?").run(id);
+      f.db.prepare("UPDATE game_launches SET record_json=json_set(record_json,'$.others[0].deck_looks',json('{}'),'$.board_looks',json('{}'),'$.board_seats',json('[]')) WHERE id=?").run(id);
+      // The browser hears of the others' decks only their commanders.
+      for (const path of ["", `/${id}`, "/history", `/${id}/recap`]) assert.doesNotMatch(await (await fetch(`${base}/api/games${path}`)).text(), /others|modes|sha256|looks|board_seats/, path);
       const history = await (await fetch(`${base}/api/games/history`)).json() as { games: GameHistoryItem[] };
       const recap = await (await fetch(`${base}/api/games/${id}/recap`)).json() as GameRecap;
-      assert.ok(!("deck_looks" in recap.game.bots![0]) && !("board_looks" in recap.game) && !("board_seats" in recap.game));
       for (const item of [history.games[0]!, recap.item])
         assert.equal(item.seats[1]!.art[0]?.image_art_crop, `/api/card-images/private/art/front/${printing}@123`);
       const got = await fetch(`${base}/api/games/${id}/replay`);

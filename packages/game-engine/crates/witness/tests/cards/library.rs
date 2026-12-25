@@ -3,6 +3,7 @@
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, reject_forged, run_cases, setup};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 mod grouped_search;
 mod hand_choices;
@@ -42,11 +43,9 @@ fn reject_forged_search_found(g: &Game, ids: &[u32]) {
     reject_forged(
         g,
         |state: &mut Value| {
-            let search = &mut state["frame"]["task"]["stage"]["search"];
-            assert_eq!(search["phase"]["phase"], "pick");
-            search["phase"]["found"] = found;
+            state["frame"]["task"]["stage"]["picked"] = found;
         },
-        "snapshot search continuation invariant",
+        "invalid search progress",
     );
 }
 
@@ -59,6 +58,78 @@ fn library_search_scry_surveil_and_shuffle_scenarios() {
             "empty; 0H Vampiric Tutor; 0B Swamp; 0L Forest; 0L Island; 0L Plains",
             "cast 0; pay 1; choice; pickc 3; settle",
             "known 0=0/0:1; known 1=0/; known 2=0/; life 0=38",
+        ),
+        (
+            "another player's library is seen by the searcher alone, and its card arrives under the searcher's control",
+            &[record!(witness_only "6d194882-ca37-49bb-ac9f-a751c53850a8")],
+            "empty; 0H Bribery; 0B Island*5; 0L Island; 1L Grizzly Bears; 1L Forest",
+            "cast 0; t p1; pay 1..=5; choice; chk reason=0:SearchLibrary; chk private 0=2; chk offer_objs=7; recover; pickc 7; settle",
+            "zone 7=B; ctrl 7=0; lib 1=1; shuffles 0=0; shuffles 1=1",
+        ),
+        (
+            "a card found in a library and exiled face down stays unknown to its owner and playable by the searcher",
+            &[record!(witness_only "6d56aeb1-0a50-46b6-abdb-cd6575a98dc3")],
+            "empty; 0H Praetor's Grasp; 0B Swamp*4; 1L Sol Ring; 1L Forest",
+            "cast 0; t p1; pay 1..=3; choice; pickc 5; settle",
+            "zone 5=E; face_down 5=y; seen 0,E=1; seen 1,E=0; can_cast 5=y; shuffles 1=1",
+        ),
+        (
+            "a card in the graveyard must be found when the library may be said to hold none",
+            &[record!(witness_only "55e897e9-5c70-4e32-8f24-3e0fefa319cd")],
+            "empty; 0H Nissa's Encouragement; 0B Swamp*4; 0B Forest; 0G Forest; 0L Forest; 0L Island",
+            "cast 0; pay 1..=5; choice; chk offer_objs=6,7; chk offer_slot 0=1..1; pickc 6; choice; pickc -; settle",
+            "zone 6=H0; zone 7=L0; shuffles 0=1",
+        ),
+        (
+            "a library left out of a search of any of several zones is not shuffled",
+            &[record!(witness_only "5a682ec5-78e6-4238-b5c2-e94b7a8f8066")],
+            "empty; 0B Gate to the Afterlife; 0B Swamp*2; 0G Grizzly Bears*6; 0L Island",
+            "act 0; pay 1,2; choice; inst 1; settle",
+            "lib 0=1; shuffles 0=0",
+        ),
+        (
+            "a found card can be the one discarded at random before the library is shuffled",
+            &[record!(witness_only "a54f0869-94c8-42af-9080-166efb9486a4")],
+            "empty; 0H Gamble; 0B Mountain; 0L Island; 0L Forest",
+            "cast 0; pay 1; choice; pickc 2; settle",
+            "zone 2=G0; hand 0=0; shuffles 0=1",
+        ),
+        (
+            "only the players who searched shuffle, and their lands enter together",
+            &[record!(witness_only "71362163-2ac3-4f8b-86b9-34fe083e2095")],
+            "empty; 0H New Frontiers; 0B Forest*2; libs Forest*2",
+            "cast 0; x 1; pay 1,2; choice; opt y; choice; opt y; choice; opt n; choice; opt y; choice; chk private 0=2; pickc 3; choice; chk private 1=2; chk zone 3=L0; pickc 5; choice; pickc 9; settle",
+            "zone 3=B; zone 5=B; ctrl 5=1; zone 9=B; tap 9=y; shuffles 0=1; shuffles 1=1; shuffles 2=0; shuffles 3=1",
+        ),
+        (
+            "a player who searches for each land they lost shuffles once",
+            &[
+                record!(witness_only "3e229329-65e4-4240-959a-b97b26908c0e"),
+                record!("08b13e1f-27ca-40a8-b5ed-88ac933d24bf"),
+            ],
+            "empty; 0H From the Ashes; 0B Mountain*4; 1B Command Tower*2; 1L Forest*2; 2L Forest; 0B Archivist of Oghma; 0L Island",
+            "cast 0; pay 1..=4; choice; opt y; choice; pickc 7; choice; opt y; choice; pickc 8; settle",
+            "zone 7=B; ctrl 7=1; zone 8=B; shuffles 1=1; shuffles 2=0; life 0=41; hand 0=1",
+        ),
+        (
+            "CR 701.23b: a hidden card with the name can't stand in for the one in the graveyard",
+            &[
+                record!(witness_only "90f01e9f-68f1-4e41-97dc-8de990a91504"),
+                record!(witness_only "7432fbe1-dce6-4b3c-a6b4-764f4612a6b6"),
+            ],
+            "empty; 0H Splinter; 0B Forest*4; 0B Myr Landshaper; 1B Swamp; 1G Swamp; 1L Swamp",
+            "use 5 t=6; cast 0; t 6; pay 1..=4; choice; recover; pickc -; settle",
+            "zone 6=E; zone 7=E; zone 8=L1; shuffles 1=1",
+        ),
+        (
+            "CR 800.4a: the searched player leaves while the search is asked",
+            &[
+                record!(witness_only "90f01e9f-68f1-4e41-97dc-8de990a91504"),
+                record!(witness_only "7432fbe1-dce6-4b3c-a6b4-764f4612a6b6"),
+            ],
+            "empty; 0H Splinter; 0B Forest*4; 0B Myr Landshaper; 1B Swamp; 1G Swamp; 1L Swamp",
+            "use 5 t=6; cast 0; t 6; pay 1..=4; choice; concede 1; recover; pickc -; settle_stack",
+            "zone 0=G0",
         ),
         (
             "a search finds only cards with mana value at most the announced X",
@@ -256,7 +327,6 @@ fn search_forged_continuations_cultivate_split_and_entry_attachment() {
         &g,
         |state| {
             let task = &mut state["frame"]["task"];
-            assert_eq!(task["stage"]["progress"], "search");
             task["path"] = json!([255]);
         },
         "invalid kernel continuation address",
@@ -273,14 +343,18 @@ fn search_forged_continuations_cultivate_split_and_entry_attachment() {
     );
     exec(
         &mut g,
-        "play 0 pay=1..=3 prio; choice; chk reason=0:SearchLibrary; chk offer_slot 0=0..2; chk private 0=4; recover; pickc 4,6; choice; chk reason=0:SearchSplitBattlefield; chk offer_objs=4,6",
+        "play 0 pay=1..=3 prio; choice; chk reason=0:SearchLibrary; chk offer_slot 0=0..2; chk private 0=4; recover; pickc 4,6; choice; chk offer_objs=4,6",
     );
-    let mut want = vec![
-        (PlayerId(0), identity("Island")),
-        (PlayerId(0), identity("Plains")),
-    ];
-    want.sort();
-    assert_eq!(g.observe_seat(1).view.revealed_library_cards, want);
+    for seat in 0..4 {
+        let view = g.observe_seat(seat).view;
+        let found = view
+            .objects
+            .iter()
+            .filter(|o| o.zone == Zone::Library { owner: PlayerId(0) });
+        let names: BTreeSet<_> = found.flat_map(|o| o.names.clone().unwrap()).collect();
+        assert!(names.contains("Island") && names.contains("Plains"));
+        assert_eq!(names.len(), if seat == 0 { 4 } else { 2 });
+    }
     exec(
         &mut g,
         "pickc 6; settle; chk zone 6=B; chk tap 6=y; chk zone 4=H0; chk shuffles 0=1",

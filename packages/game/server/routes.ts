@@ -1,6 +1,6 @@
-import { ServiceError, type ApplicationRequest } from "@mtg-ecosystem/deck-builder/application";
+import { ServiceError, type ApplicationRequest, type LobbyRequests } from "@mtg-ecosystem/deck-builder/application";
 import type { createGameCoordinator } from "./games.ts";
-import { seatCountOk, type Opponents, type SeatChoice } from "../shared/contracts.ts";
+import { seatCountOk, type GameLaunchResult, type Opponents, type SeatChoice, type StoredGame } from "../shared/contracts.ts";
 import type { BoardStart } from "@multiverse/game-server-sdk";
 import { gunzipSync, gzipSync } from "node:zlib";
 import type { ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
@@ -61,10 +61,20 @@ function seats(value: unknown): SeatChoice[] {
     return { deck_id: num(seat.deck_id, "deck_id", 1), revision: num(seat.expected_revision, "expected_revision"), controller };
   });
 }
+/** Only the lobby's host may ask. They name it and what they saw of it; its people and decks come from the site. */
+function sharedStart(isHost: (lobby: string) => boolean, body: Record<string, unknown>): LobbyRequests["start"] {
+  const { lobby_id, request_id } = body;
+  if (typeof lobby_id !== "string" || !/^[a-f0-9]{32}$/.test(lobby_id) || !isHost(lobby_id)) throw new ServiceError("This table is no longer available.", 404);
+  if (typeof request_id !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(request_id)) throw new ServiceError("Use a stable launch request ID (16–128 letters, numbers, _ or -)");
+  return { lobby_id, revision: num(body.revision, "revision"), request_id };
+}
 /** The offered release's playable list, and the ports its deck marks read. */
 export interface PlayableRoutes { list: () => Promise<PlayableList | null>; ports: ApplicationPorts }
 export async function handleGameRequest(games: ReturnType<typeof createGameCoordinator>, playable: PlayableRoutes, { req, res, url, actor, json, readJson, readRequestBody }: ApplicationRequest): Promise<void> {
-  const nativePath = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})\/native\/(client-config\.json|presentation\/[a-f0-9]{64}\.json|v1\/.*)$/);
+  const view = async (game: StoredGame) => (await games.views(actor, [game]))[0]!;
+  const launched = async <A,>({ admission, game, opening }: GameLaunchResult<A, StoredGame>): Promise<GameLaunchResult<A>> =>
+    ({ admission, ...(game && { game: await view(game) }), ...(opening && { opening }) });
+  const nativePath = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})\/native\/(client-config\.json|v1\/.*)$/);
   if (nativePath) {
     if (req.method !== "GET" && req.method !== "POST") return json(405, { error: "Native operation unavailable" });
     // Preserve exact validated UTF-8 bytes. Never JSON.parse/re-serialize a
@@ -78,7 +88,7 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
     catch { return json(400, { error: "Invalid native body encoding" }); }
     if (req.method === "GET" && body) return json(400, { error: "Unexpected native body" });
     const authorization = req.headers.authorization;
-    const publicGet = req.method === "GET" && (nativePath[2] === "client-config.json" || /^presentation\/[a-f0-9]{64}\.json$/.test(nativePath[2]));
+    const publicGet = req.method === "GET" && nativePath[2] === "client-config.json";
     if (!publicGet && (typeof authorization !== "string" || !/^Bearer [a-f0-9]{64}$/.test(authorization))) return json(401, { error: "Human seat authorization is required" });
     // Reject URL normalization/encoded aliases before passing the reviewed
     // path. The bootstrap cannot choose this app-owned endpoint.
@@ -120,7 +130,7 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
   if (match && req.method === "GET" && match[3] === "recap") return json(200, await games.recap(actor, match[1]));
   if (match && req.method === "POST" && match[3] === "title") return json(200, await games.renameGame(actor, match[1], body.title));
   if (match && req.method === "POST" && match[3] === "rounds") return json(200, await games.recordRounds(actor, match[1], body.rounds));
-  if (match && req.method === "POST" && match[3] === "branch") return json(200, await games.branch(actor, match[1], body.cursor, body.decision_token, body.request_id));
+  if (match && req.method === "POST" && match[3] === "branch") return json(200, await launched(await games.branch(actor, match[1], body.cursor, body.decision_token, body.request_id)));
   const checksBoard = url.pathname === "/api/games/board/check";
   if (req.method === "POST" && (checksBoard || url.pathname === "/api/games/admission")) {
     const gone = new AbortController();
@@ -133,9 +143,19 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
   }
   if (req.method === "POST" && url.pathname === "/api/games" && body.board !== undefined) {
     const modes = opponents(body.opponents);
-    return json(200, await games.launchBoard(actor, board(body.board), modes, boardSeats(body.board_seats, modes.length + 1), num(body.deck_id, "deck_id", 1), body.request_id, server(body.server_id), boardPrintings(body.printings)));
+    return json(200, await launched(await games.launchBoard(actor, board(body.board), modes, boardSeats(body.board_seats, modes.length + 1), num(body.deck_id, "deck_id", 1), body.request_id, server(body.server_id), boardPrintings(body.printings))));
   }
-  if (req.method === "POST" && url.pathname === "/api/games") return json(200, await games.launch(actor, seats(body.seats), body.request_id, server(body.server_id), body.title));
+  // Games with friends don't start yet; nobody is a guest in one either.
+  if (req.method === "POST" && (url.pathname === "/api/games/shared" || /^\/api\/games\/[a-f0-9]{32}\/leave$/.test(url.pathname))) {
+    playable.ports.authorizeHuman(actor);
+    if (url.pathname.endsWith("/shared")) await playable.ports.sql(() => sharedStart(lobby => playable.ports.lobbies.caller(actor, lobby) === "host", body));
+    throw new ServiceError("This game is no longer available.", 404);
+  }
+  if (req.method === "POST" && url.pathname === "/api/games" && body.again !== undefined) {
+    if (typeof body.again !== "string" || !/^[a-f0-9]{32}$/.test(body.again)) throw new ServiceError("This game is no longer available.", 404);
+    return json(200, await launched(await games.rematch(actor, body.again, body.request_id)));
+  }
+  if (req.method === "POST" && url.pathname === "/api/games") return json(200, await launched(await games.launch(actor, seats(body.seats), body.request_id, server(body.server_id), body.title)));
   if (req.method === "GET" && url.pathname === "/api/games/precons") return json(200, { precons: await games.precons((await playable.list())?.ids) });
   // The deck builder's "playable now" marks: the list (revalidated by its
   // SHA-256 ETag, so a new release shows at once) and the owner's decks it admits or holds back.
@@ -152,16 +172,16 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
     res.writeHead(200, { ...cache, "Content-Type": "application/json", "Content-Length": body.length, ...(zipped ? { "Content-Encoding": "gzip" } : {}) });
     res.end(body); return;
   }
-  if (req.method === "GET" && url.pathname === "/api/games") return json(200, { games: await games.list(actor) });
+  if (req.method === "GET" && url.pathname === "/api/games") return json(200, { games: await games.views(actor, await games.list(actor)) });
   // The owner's self-hosted servers: status and games; pause and restart.
   if (req.method === "GET" && url.pathname === "/api/games/servers") return json(200, await games.servers(actor));
   const serverAction = url.pathname.match(/^\/api\/games\/servers\/([a-f0-9]{32})\/(pause|restart)$/);
   if (serverAction && req.method === "POST") return json(200, serverAction[2] === "pause" ? await games.pauseServer(actor, serverAction[1]) : await games.restartServer(actor, serverAction[1]));
-  if (match && req.method === "GET" && !match[2]) return json(200, { game: await games.get(actor, match[1]) });
-  if (match && req.method === "POST" && match[3] === "resume") return json(200, await games.resume(actor, match[1]));
+  if (match && req.method === "GET" && !match[2]) return json(200, { game: await view(await games.get(actor, match[1])) });
+  if (match && req.method === "POST" && match[3] === "resume") return json(200, await launched(await games.resume(actor, match[1])));
   if (match && req.method === "POST" && match[3] === "seat") return json(200, await games.humanSeat(actor, match[1]));
   // The owner ends a game (no result), then removes it once ended.
-  if (match && req.method === "POST" && match[3] === "end") return json(200, { game: await games.endGame(actor, match[1]) });
+  if (match && req.method === "POST" && match[3] === "end") return json(200, { game: await view(await games.endGame(actor, match[1])) });
   if (match && req.method === "POST" && match[3] === "report") return json(200, await games.report(actor, match[1], body.request_id, body.note));
   // The board shows every hand, so asking only whether it can be had leaves it out.
   if (match && req.method === "GET" && match[3]?.startsWith("board")) {

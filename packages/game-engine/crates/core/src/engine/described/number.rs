@@ -315,7 +315,7 @@ impl<'a> Binder<'a> {
                 (None, None) => return Err("a paid number before its cost is paid".into()),
             },
             Ref::Past {
-                of: Past::Kept { id },
+                of: Past::Step { id },
                 role: StepRole::Amount,
                 ..
             } => {
@@ -397,7 +397,7 @@ impl<'a> Binder<'a> {
             }
             (
                 Ref::Past {
-                    of: Past::Kept { id },
+                    of: Past::Step { id },
                     role: StepRole::Objects,
                     side,
                 },

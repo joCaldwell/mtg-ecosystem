@@ -30,6 +30,8 @@ pub(in crate::ingest) struct ArchivedLine {
     #[serde(skip)]
     node_ends: std::collections::BTreeMap<String, usize>,
     #[serde(skip)]
+    stops: std::collections::BTreeMap<usize, String>,
+    #[serde(skip)]
     reminders: Vec<String>,
     #[serde(skip)]
     printed_names: Vec<(std::ops::Range<usize>, String)>,
@@ -79,6 +81,7 @@ impl ArchivedResult {
                     recorded_costs: line.recorded_costs.clone(),
                     node_starts: line.node_starts.clone(),
                     node_ends: line.node_ends.clone(),
+                    stops: line.stops.clone(),
                     reminders: line.reminders.clone(),
                     printed_names: line.printed_names.clone(),
                 })
@@ -304,6 +307,7 @@ fn verify_face(
                 legacy.recorded_costs = nodes.recorded_costs(first, n_start, &lines);
                 legacy.node_starts = nodes.starts(n_start, &lines);
                 legacy.node_ends = nodes.ends(n_start, &lines);
+                legacy.stops = facts::stops(&block.facts, n_start, &lines);
             }
             PrintedBlock::Failed(block)
                 if !legacy.ok

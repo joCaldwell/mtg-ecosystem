@@ -5,7 +5,7 @@ use crate::kir::check::{KirError, Read, Tiers, Walk, kind, scope, unaudited};
 use crate::kir::lasting::{Holder, Holders, Lasts, vehicles};
 use crate::kir::{
     Change, ChangeOp, ColorsValue, Context, CopyException, EventObjectRole, EventPattern,
-    GrantedAbility, PlayerExpr, Ref, RefKind, SetExpr, SubtypeFamily, SubtypesValue, Until,
+    GrantedAbility, Past, PlayerExpr, Ref, RefKind, SetExpr, SubtypeFamily, SubtypesValue, Until,
     ValueKind, ZoneExpr,
 };
 use crate::{Capability, TargetRoute, kir::StackPlace};
@@ -17,10 +17,10 @@ impl Walk<'_, '_> {
     /// values are read by [`Change::admitted`].
     pub(super) fn resolving_change(&mut self, change: &Change) -> Result<(), KirError> {
         match change {
-            Change::PowerToughness { power, toughness } => {
-                self.amount(power)?;
-                self.amount(toughness)
-            }
+            Change::PowerToughness { power, toughness } => self.per_recipient(|walk| {
+                walk.amount(power)?;
+                walk.amount(toughness)
+            }),
             Change::SetPowerToughness { power, toughness } => {
                 for amount in [power, toughness].into_iter().flatten() {
                     self.amount(amount)?;
@@ -207,6 +207,7 @@ impl Walk<'_, '_> {
     fn captured(&self, what: &SetExpr, bound: bool) -> Result<Holders<'_>, KirError> {
         let holder = match what {
             SetExpr::Past {
+                of: Past::Step { .. },
                 reached: Some(ZoneExpr::Exile),
                 ..
             } => Holder::Exiled,
@@ -250,6 +251,7 @@ impl Walk<'_, '_> {
         match what {
             SetExpr::One { .. }
             | SetExpr::Past {
+                of: Past::Step { .. },
                 reached: Some(ZoneExpr::Stack),
                 ..
             } => true,
@@ -358,6 +360,7 @@ impl Walk<'_, '_> {
         if matches!(
             what,
             SetExpr::Past {
+                of: Past::Step { .. },
                 reached: Some(ZoneExpr::Exile),
                 ..
             }
@@ -400,10 +403,18 @@ impl Walk<'_, '_> {
             // sequence acted on, every member a battlefield incarnation.
             // The reference walk proves the step dominates.
             what if self.earlier_permanents(what) => Ok(Tiers::EXECUTES),
+            // CR 603.2c: the permanents of a "one or more" event.
+            SetExpr::Past {
+                of: Past::Event { role },
+                ..
+            } if *role != EventObjectRole::ZoneChangeSuccessor => {
+                self.event_members(*role).map(|()| Tiers::EXECUTES)
+            }
             // CR 400.7h, 400.7a: the spells an earlier resolution cast of
             // this sequence put onto the stack, and the permanents each
             // becomes.
             SetExpr::Past {
+                of: Past::Step { .. },
                 reached: Some(ZoneExpr::Stack),
                 ..
             } => Ok(Tiers::EXECUTES),

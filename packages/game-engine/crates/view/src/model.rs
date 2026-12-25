@@ -580,7 +580,6 @@ pub enum Reason<S: Space> {
         kind: ChooseValueKind,
     },
     /// CR 608.2d: the found land to put onto the battlefield tapped.
-    SearchSplitBattlefield,
     /// CR 701.20e, 608.2d: choose among cards only the chooser looked at.
     ChooseInspected,
     /// CR 700.3a,d: pick the first pile, leaving the rest in the second.
@@ -637,7 +636,6 @@ impl<S: Space> Reason<S> {
             Self::ChooseModes => 31,
             Self::ChosenObjectCost { .. } => 32,
             Self::ResolveObjectChoice => 35,
-            Self::SearchSplitBattlefield => 36,
             Self::ChooseInspected => 37,
             Self::ResolveCardChoice => 38,
             Self::AttackDestination => 39,

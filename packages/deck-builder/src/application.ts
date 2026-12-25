@@ -10,18 +10,50 @@ import { accountInfo } from "./accounts.ts";
 import { databaseGate } from "./auth-database.ts";
 import { withTransaction } from "./db.ts";
 import { ServiceError } from "./errors.ts";
+import { lobbyPort } from "./lobbies.ts";
+import type { LobbyProblem, PublicDeck } from "./together.ts";
 import { listServers, recordServerConnection, recordServerDisconnection, requireOwnedServer, serverExists, type GameServerPrincipal, type GameServerRecord } from "./servers.ts";
 export { ServiceError } from "./errors.ts";
 export type { GameServerPrincipal, GameServerRecord } from "./servers.ts";
 /** Self-hosted servers dial this WebSocket path with their host key. */
 export const SERVER_RELAY_PATH = "/api/servers/relay";
 export type { Actor } from "./actor.ts";
+export * from "./together.ts";
 export interface DeckCapture {
   /** Private binding data. Never part of a public decklist. */
   deck_looks?: Record<string, (string | null)[]>;
   deck_id: number;
   revision: number;
   cards: ReadonlyArray<{ oracle_id: string; role: "card" | "commander" | "companion"; quantity: number }>;
+}
+/** A lobby as everyone in it agreed to it: every seat, the host's (0) first. */
+export interface FrozenLobby {
+  server_id: string;
+  seats: ReadonlyArray<{ seat: number; user_id: number; handle: string; deck: { precon: number } }>;
+}
+/** The lobby's side of a start (docs/deck-builder-contract.md §18.9). Every call
+ * is synchronous and runs inside the coordinator's own `transaction`. The
+ * coordinator checks what only it knows: the server is online, and nobody has
+ * another open game. Whoever sits in the lobby is told that something changed. */
+export interface LobbyPort {
+  /** Who the actor is to a lobby, asked before anything else about a request. */
+  caller(actor: Actor, id: string): "host" | "guest" | null;
+  /** Throws 404 unless the actor hosts this lobby. Otherwise everything the
+   * lobby knows is checked: open, this revision, every seat taken, a deck and
+   * Ready for it, nobody suspended, banned, blocked by another or in another
+   * starting lobby. Then it is `starting` and its link is dead. */
+  freeze(actor: Actor, id: string, revision: number): FrozenLobby | { problem: LobbyProblem };
+  /** With the game's row and people already written: checks again what `freeze`
+   * did at that revision, and throws 409, which undoes them, if anything changed. Then `playing`. */
+  commit(id: string, revision: number, game_id: string): void;
+  /** The start failed: open again at a new revision with a new link, and the
+   * problem on the lobby page. `revision` is the one frozen: a late call for an
+   * earlier start does nothing, nor does one for a lobby not `starting`. */
+  release(id: string, revision: number, problem: LobbyProblem): void;
+  /** A shared game is over, with a result or without. */
+  ended(game_id: string): void;
+  /** Which of these accounts sit in a starting lobby, so a solo game waits too. */
+  busy(user_ids: readonly number[]): number[];
 }
 /** Shared connection and its existing reentrant reservation, never a second DB.
  * Consumers reserve SQL only; outbound I/O must occur after reservation release. */
@@ -71,6 +103,9 @@ export function applicationPorts(db: Database) {
         Array<Parameters<typeof creditedArt>[0] & { color_identity: string }>;
       return new Map(rows.map(row => [row.oracle_id, { colors: row.color_identity, art: creditedArt(row) }]));
     },
+    /** Accounts' handles, the only name one player learns of another. Callers hold `sql`. */
+    handles: (ids: readonly number[]) => new Map((db.prepare("SELECT id, handle FROM users WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(ids)) as { id: number; handle: string }[]).map(row => [row.id, row.handle])),
+    lobbies: lobbyPort(db),
     /** A card's printed name, if the local card table has it. Callers hold `sql`. */
     cardName: (oracleId: string): string | undefined => (db.prepare("SELECT name FROM cards WHERE oracle_id=?").get(oracleId) as { name: string } | undefined)?.name,
     /** Self-hosted server records. Callers hold `sql` around each call. */
@@ -106,13 +141,19 @@ export interface ApplicationUpgrade {
 /** Requests are authenticated and Origin/rate checked by the existing host,
  * then dispatched outside its handler-wide SQL reservation. */
 export interface ApplicationExtension {
-  /** Fields kept in private records and omitted from the extension's browser JSON. */
-  readonly privateFields?: ReadonlySet<string>;
   matches(url: URL): boolean;
   handle(request: ApplicationRequest): Promise<void>;
   upgrade?(request: ApplicationUpgrade): void;
   /** A self-hosted server was removed and its key revoked. */
   revoked?(server_id: string): void;
+  /** What only the game side knows and a lobby shows. Callers hold `sql`. */
+  tables?: {
+    serverStatus(server_id: string): "online" | "offline" | "update_required";
+    /** Undefined for a precon nobody can play. */
+    precon(id: number): PublicDeck | undefined;
+    /** A game as this account's browser is told of it. */
+    game(actor: Actor, id: string): unknown;
+  };
   start(): void;
   close(): Promise<void>;
 }

@@ -131,7 +131,8 @@ fn one_decider(player: &ast::PlayerRef) -> bool {
         | P::They(_)
         | P::Controller(_)
         | P::Owner(_)
-        | P::DefendingPlayer(_) => true,
+        | P::DefendingPlayer(_)
+        | P::AttackingPlayer(_) => true,
         P::TargetOpponent(target) => target.count.is_none(),
         P::TargetPlayer(target) => target.count.is_none(),
         _ => false,
@@ -177,17 +178,41 @@ pub(super) fn trigger_object_mentions(
                     .collect()
             })
             .collect();
+        // CR 603.2c: the object that "attacks or blocks" is one thing, which
+        // each event calls something else.
+        let subjects: Option<Vec<_>> = (branches.iter().zip(&any.events))
+            .map(|(branch, event)| {
+                let (at, role) = branch.first()?;
+                let own = *role != Role::Host
+                    && ["/what", "/with", "/abilitySource"]
+                        .iter()
+                        .any(|field| at.ends_with(field));
+                let mut named = own;
+                event.visit_operands(|operand, node| {
+                    if let ast::AbilityNode::Object(object) = node {
+                        named &= !(at.ends_with(operand) && is_source(object));
+                    }
+                });
+                named.then(|| at.clone())
+            })
+            .collect();
         let common = |role| {
             branches
                 .iter()
                 .all(|branch| branch.iter().any(|(_, candidate)| *candidate == role))
         };
-        return branches
+        let mut named: Vec<_> = branches
             .iter()
             .flatten()
             .filter(|(_, role)| common(*role))
             .cloned()
             .collect();
+        for at in subjects.into_iter().flatten() {
+            if !named.iter().any(|(other, _)| *other == at) {
+                named.push((at, Role::Subject));
+            }
+        }
+        return named;
     }
     let fields: &[(&str, Role)] = match trigger {
         T::Enters(_) => &[("what", Role::Entered)],
@@ -212,11 +237,17 @@ pub(super) fn trigger_object_mentions(
         T::Recipient(t) if super::super::events::card_crews(t) => {
             &[("recipient", Role::AbilitySource)]
         }
-        T::Attacks(attack) if attack.grouping.is_none() => &[("what", Role::Attacked)],
+        T::Attacks(_) => &[("what", Role::Attacked)],
         T::PlayerAttacks(attack)
             if attack.per == ast::TriggerPlayerAttacksPer::Attacker && attack.with.is_some() =>
         {
             &[("with", Role::Attacked)]
+        }
+        T::Activate(event)
+            if !trigger.grouped()
+                && (event.what.ability_source.as_deref()).is_some_and(|of| !is_source(of)) =>
+        {
+            &[("what/abilitySource", Role::AbilitySource)]
         }
         T::IsDealtDamage(_) => &[("what", Role::Damaged)],
         // The source named as either stays the source.
@@ -232,10 +263,21 @@ pub(super) fn trigger_object_mentions(
         // The source named as the subject stays the source.
         T::Transforms(turn) if !is_source(&turn.what) => &[("what", Role::Transformed)],
         T::Blocks(event) if event.blocking.is_some() && event.blocking_grouping.is_none() => {
-            &[("blocking", Role::CombatCounterpart)]
+            if is_source(&event.what) {
+                &[("blocking", Role::CombatCounterpart)]
+            } else {
+                &[
+                    ("what", Role::Subject),
+                    ("blocking", Role::CombatCounterpart),
+                ]
+            }
         }
         T::BecomesBlocked(event) if event.by.is_some() && event.by_grouping.is_none() => {
-            &[("by", Role::CombatCounterpart)]
+            if is_source(&event.what) {
+                &[("by", Role::CombatCounterpart)]
+            } else {
+                &[("what", Role::Subject), ("by", Role::CombatCounterpart)]
+            }
         }
         // The source named as the subject stays the source.
         T::BecomesBlocked(event) if event.grouping.is_none() && !is_source(&event.what) => {
@@ -267,13 +309,8 @@ pub(super) fn trigger_object_mentions(
             &[("on/what", Role::Subject)]
         }
         // CR 400.7e: the card the event put into a public zone.
-        T::PutIntoGraveyard(put) if put.grouping.is_none() && !is_source(&put.what) => {
-            &[("what", Role::ZoneChangeSuccessor)]
-        }
-        T::Discards(discard)
-            if discard.grouping.is_none()
-                && discard.what.as_deref().is_some_and(|what| !is_source(what)) =>
-        {
+        T::PutIntoGraveyard(put) if !is_source(&put.what) => &[("what", Role::ZoneChangeSuccessor)],
+        T::Discards(discard) if !discard.what.as_deref().is_some_and(is_source) => {
             &[("what", Role::ZoneChangeSuccessor)]
         }
         _ => &[],
@@ -447,42 +484,17 @@ pub(super) fn affected_player(
 }
 
 impl Walker<'_> {
-    /// The decider a decision condition's subject at `path` names (see
-    /// [`decider_field`]): the player accounted at the decider's printed
-    /// path, an accounted object's controller or owner evaluated there
-    /// included (CR 608.2h). `None` when `path` is no such subject or the
-    /// decider has no accounted player.
-    pub(super) fn decision_subject(&self, path: &str) -> Option<Candidate> {
+    /// Where the decider a decision condition's subject at `path` names is
+    /// printed (see [`decider_field`]).
+    pub(super) fn decider(&self, path: &str) -> Option<String> {
         let sentence = path.strip_suffix("/condition/who")?;
         let condition = self.paths.condition(&format!("{sentence}/condition"))?;
         let (Some(_), outcome) = super::super::control::decision_read(condition)? else {
             return None;
         };
         let prior = read_sentence(self.paths, sentence)?;
-        let decider = format!("{prior}/{}", decider_field(self.paths, &prior, outcome)?);
-        let of = format!("{decider}/of");
-        self.out.iter().find_map(|entry| match entry {
-            RefEntry::Ref(r) if r.path == decider && r.scope.is_none() => {
-                Some(Candidate::Named((*r.r#ref).clone()))
-            }
-            RefEntry::Derived(d) if d.path == decider && d.scope.is_none() => Some(
-                Candidate::Related(d.derived.relation, (*d.derived.of).clone()),
-            ),
-            RefEntry::Evaluated(e) if e.path == decider && e.scope.is_none() => {
-                let relation = match self.paths.player(&decider)? {
-                    ast::PlayerRef::Controller(_) => PlayerRelation::Controller,
-                    ast::PlayerRef::Owner(_) => PlayerRelation::Owner,
-                    _ => return None,
-                };
-                self.out.iter().find_map(|entry| match entry {
-                    RefEntry::Ref(r) if r.path == of && r.scope.is_none() => {
-                        Some(Candidate::Related(relation, (*r.r#ref).clone()))
-                    }
-                    _ => None,
-                })
-            }
-            _ => None,
-        })
+        let field = decider_field(self.paths, &prior, outcome)?;
+        Some(format!("{prior}/{field}"))
     }
 
     /// CR 608.2c, 609.3: the named players come from the preceding action
@@ -494,7 +506,7 @@ impl Walker<'_> {
         filtered: &ast::PlayerRefFiltered,
         read: crate::rules::card_result::PlayerResultRead,
     ) -> Proof<String> {
-        use crate::rules::card_result::PlayerResultRead::{Drew, Performed, Unable};
+        use crate::rules::card_result::PlayerResultRead::{Drew, Performed, Searched, Unable};
         use ast::{Effect as E, PlayerRef as P};
         let base = filtered.base.as_ref();
         if !matches!(base, P::EachPlayer(_) | P::EachOpponent(_)) {
@@ -503,6 +515,9 @@ impl Walker<'_> {
         let Some((prior, effect)) = self.paths.prior_player_step(path).map_err(no)? else {
             return Err(no("player_result:unproved"));
         };
+        if read == Searched {
+            return Ok(prior);
+        }
         let selects_one = |object: &ast::ObjectRef| {
             matches!(object, ast::ObjectRef::Filter(selection)
                 if matches!(selection.count.as_ref(), ast::Amount::Fixed(n) if n.value == 1)
@@ -622,11 +637,7 @@ impl Walker<'_> {
                 let Some(producer) = self.out.iter().find_map(|entry| match entry {
                     RefEntry::Ref(row) if row.path == mention && row.scope.is_none() => {
                         match row.r#ref.as_ref() {
-                            ResolvedRef::StepResult(result)
-                                if result.role == StepResultRole::Quantity =>
-                            {
-                                Some(result.step.as_str())
-                            }
+                            ResolvedRef::Past(Past::Number(at)) => Some(at.as_str()),
                             _ => None,
                         }
                     }

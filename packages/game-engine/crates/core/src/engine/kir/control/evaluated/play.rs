@@ -211,7 +211,10 @@ fn private_pool_remains(txn: &RulesTxn, task: &Task, play: &PlayProgress) -> Res
             zone: ZoneExpr::Hand { of },
             ..
         } => of.is_you(),
-        SetExpr::Revealed { var, .. } => matches!(
+        SetExpr::Past {
+            of: Past::Shown { var },
+            ..
+        } => matches!(
             task.bindings.get(var),
             Some(Binding::Inspected {
                 shown_to: Shown::Only(_),
@@ -514,7 +517,10 @@ fn validate_plays(
         return Err("snapshot resolution play invariant".into());
     }
     if let Node::Do(Verb::Play {
-        what: SetExpr::Revealed { var, .. },
+        what: SetExpr::Past {
+            of: Past::Shown { var },
+            ..
+        },
         ..
     }) = txn.node_at(task)?.0
         && !matches!(task.bindings.get(var), Some(Binding::Inspected { cards, .. })

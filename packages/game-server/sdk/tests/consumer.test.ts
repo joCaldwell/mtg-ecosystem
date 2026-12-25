@@ -10,8 +10,7 @@ import { CONSUMER_LIMITS, parseBootstrap, runFoundationsConsumer } from '../src/
 
 const catalog = JSON.parse(fs.readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const oracle = name => catalog.definitions.find(card => card.name === name).oracle_id;
-const deck = JSON.parse(fs.readFileSync(new URL('../../../game-engine/tests/fixtures/profiles/commander-foundations-v1.json', import.meta.url), 'utf8')).decks[0];
-const publicManifest = () => ({ protocol_version: 2, match_id: 'abc', engine_build_id: 'b'.repeat(64), server_build_id: 'c'.repeat(64), catalog_sha256: fs.readFileSync(new URL('../../../game-engine/tests/fixtures/catalogs/match.sha256', import.meta.url), 'utf8').trim(), profile: 'commander-foundations-v1', decks: Array.from({ length: 4 }, () => structuredClone(deck)), starting_player: 0 });
+const resume = (viewer = 0) => ({protocol_version:2,match_id:'abc',viewer,engine_build_id:'b'.repeat(64),server_build_id:'c'.repeat(64),profile:'commander-foundations-v1',next:'0',state:{status:'pending'},lifecycle:null,outcome:null});
 const bootstrap = viewer => ({ baseURL: 'http://127.0.0.1:3000', matchId: 'abc', capability: 'c'.repeat(64), viewer });
 const observation = (viewer, decision) => ({ observation_version: 57, decision, view: { viewer, active: 0, turn_owner: 0, turn: { number: 1, round: 1, step: 'precombat_main', lands_played: 0, schedule: { begun: [{ phase: 'beginning', added: false }, { phase: 'precombat_main', added: false }], to_come: [] } }, live_turn_order: [0, 1, 2, 3], commanders: [], priority: 0, players: [], objects: [], stack: [], combat: [] } });
 const slot=(allowed,min=1,max=min)=>({role:{role:'choice'},subject:null,allowed,min,max,repeat:false});
@@ -23,14 +22,13 @@ const page = (cursor, publication, more = false) => ({ protocol_version: 2, entr
 const outcome = () => ({ kind: 'outcome', result: { outcome: 'draw' } });
 const json = value => new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } });
 
-function transport(pages, submit = body => json({ status: 'accepted', command_id: body.command_id }), manifest = publicManifest) {
+function transport(pages, submit = body => json({ status: 'accepted', command_id: body.command_id })) {
   const bodies = [], polls = [];
-  let manifests = 0;
   return {
     bodies, polls,
     fetch: async (address, init) => {
       const url = new URL(address);
-      if (url.pathname.endsWith('/manifest')) return json(manifest(manifests++));
+      if (url.pathname.endsWith('/resume')) return json(resume());
       if (url.pathname.endsWith('/events')) {
         polls.push(url.searchParams.get('after'));
         const next = pages.shift(); assert(next, 'fixture must supply every actual poll');
@@ -100,7 +98,7 @@ test('four real Node processes receive only stdin capabilities and use the actua
     if (seat < 0) { response.writeHead(401).end(); return; }
     const url = new URL(request.url, 'http://127.0.0.1');
     let result;
-    if (url.pathname.endsWith('/manifest')) result = publicManifest();
+    if (url.pathname.endsWith('/resume')) result = resume(seat);
     else if (url.pathname.endsWith('/events')) {
       const after = url.searchParams.get('after');
       if (after === '0') {

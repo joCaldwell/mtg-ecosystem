@@ -6,7 +6,26 @@ pub(super) fn lower(
     cx: &mut StepCx<'_>,
     damage: &ast::EffectDamage,
 ) -> Result<Instruction, Failure> {
-    lower_damage(cx, damage)
+    let mut lowered = lower_damage(cx, damage)?;
+    if damage.unpreventable.is_some() {
+        let Instruction::Kernel { node, .. } = &mut lowered;
+        cant_be_prevented(node)?;
+    }
+    Ok(lowered)
+}
+
+/// CR 615.12: "The damage can't be prevented" is said of all the step deals.
+fn cant_be_prevented(node: &mut kir::Node) -> Result<(), Failure> {
+    match node {
+        kir::Node::Do(Verb::Damage { unpreventable, .. }) => {
+            *unpreventable = true;
+            Ok(())
+        }
+        kir::Node::ForEach { body: node, .. } | kir::Node::Optional { node, .. } => {
+            cant_be_prevented(node)
+        }
+        _ => Err(step("damage", "unpreventable")),
+    }
 }
 
 /// CR 603.12, 608.2h, 614.15: choose the damage amount using the
@@ -97,7 +116,7 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
         source,
         amount,
         to,
-        unpreventable,
+        unpreventable: _,
         excess_to,
         excess_condition,
     } = damage;
@@ -105,7 +124,6 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
         || for_each_beyond.is_some()
         || for_each_vote.is_some()
         || duration.is_some()
-        || unpreventable.is_some()
         || excess_to.is_some()
         || excess_condition.is_some()
         || (decided_by.is_some()
@@ -156,6 +174,20 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
         }
         _ => None,
     };
+    // CR 601.2c, 608.2c: "target spell's controller equal to that spell's
+    // mana value": the amount may read the target its recipient announces.
+    let announced = match to.as_ref() {
+        ast::DamageTarget::Player(to)
+            if !matches!(amount.as_ref(), ast::Amount::Fixed(_))
+                && matches!(
+                    to.r#ref.as_ref(),
+                    ast::PlayerRef::Controller(_) | ast::PlayerRef::Owner(_)
+                ) =>
+        {
+            Some(recipient_player(cx, &to.r#ref)?)
+        }
+        _ => None,
+    };
     // CR 608.2c: "its" in the amount is the object dealing the damage.
     cx.subject = Some(source);
     let amount = if let Some(filter) = for_each {
@@ -166,7 +198,9 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
     cx.subject = None;
     let amount = amount?;
     if let ast::DamageTarget::Object(to) = to.as_ref()
-        && let Some(set) = referent::taken(cx, &to.r#ref)
+        && !is_set(&to.r#ref)
+        && let Some(set) = named::live(cx, &to.r#ref)?
+        && set.kept_id().is_some_and(|id| cx.kept(id).is_none())
     {
         if optional.is_some() {
             return Err(step("damage", "optional_taken_recipient"));
@@ -214,13 +248,13 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
             }]
         }
         ast::DamageTarget::Object(to) => vec![recipient_object(cx, &to.r#ref)?],
-        ast::DamageTarget::Player(to) => vec![match relative {
-            Some(players) => player_recipient(players),
-            None => recipient_player(cx, &to.r#ref)?,
+        ast::DamageTarget::Player(to) => vec![match (relative, announced) {
+            (Some(players), _) => player_recipient(players),
+            (_, Some(announced)) => announced,
+            _ => recipient_player(cx, &to.r#ref)?,
         }],
         // CR 608.2c: the printed "them" is no player node the block account
         // resolves.
-        ast::DamageTarget::Them(_) => return Err(operand("damage_recipient", "them")),
         ast::DamageTarget::Each(to) => {
             use ast::AmountCounterCountOn::{ObjectRef, PlayerRef};
             let parts = to
@@ -238,6 +272,7 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
     let verb = Verb::Damage {
         source,
         hits: vec![kir::DamageHit { to, amount }],
+        unpreventable: false,
     };
     if optional.is_some() {
         Ok(Instruction::Kernel {

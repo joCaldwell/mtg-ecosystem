@@ -172,7 +172,7 @@ q_root = base / "slot-test"
 (q_root / "queue").mkdir(parents=True)
 stale = q_root / "queue" / f"00000000000000000001-{os.getpid()}"
 stale.write_text(f"{os.getpid()}\\n")
-slot, sfd = ec.acquire_slot(q_root, 1)
+slot, sfd = ec.acquire_slot(q_root, 1, min_avail_mib=0)
 assert slot == 0 and not stale.exists()
 os.close(sfd)
 print(len(got_reclaimed))
@@ -197,19 +197,97 @@ test("launcher rejects a mismatched Node pin without executing the command", t =
   assert.equal(result.stdout, "");
 });
 
-test("engine-cargo quiets pass, prints full failure + log, heartbeats slow runs, and honors MTG_VERBOSE", t => {
+test("engine-cargo quiets pass, inlines up to 15 warnings, caps errors at 60 lines, reports slot wait, and enforces RAM guard", t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "engine-cargo-quiet-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const fake = path.join(dir, "fake-cargo");
-  fs.writeFileSync(fake, '#!/usr/bin/env python3\nimport os, sys, time\nif os.environ.get("SLOW"): time.sleep(0.25)\nprint("   Compiling x v0.1.0", file=sys.stderr)\nif os.environ.get("FAIL"): print("test a::ok_one ... ok\\ntest a::bad ... FAILED\\nerror[E0308]: mismatch", file=sys.stderr); sys.exit(101)\nprint("test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out")\n', { mode: 0o755 });
-  const runCargo = (extra: NodeJS.ProcessEnv = {}) => spawnSync("python3", ["-B", path.join(root, "scripts/engine-cargo.py"), "test", "-p", "x"], { encoding: "utf8", env: { ...process.env, MTG_ENGINE_REAL_CARGO: fake, MTG_ENGINE_BUILD_SLOTS: "0", MTG_ENGINE_JOBSERVER: "0", ENGINE_CACHE_SEED: "0", MTG_VERBOSE: "", MTG_ENGINE_RAW_CARGO: "", ...extra } });
+  fs.writeFileSync(fake, `#!/usr/bin/env python3
+import os, sys, time
+if os.environ.get("SLOW"): time.sleep(0.25)
+print("   Compiling x v0.1.0", file=sys.stderr)
+if os.environ.get("WARNS"):
+    for i in range(1, int(os.environ["WARNS"]) + 1):
+        print(f"warning: unused var w{i}\\n --> src/lib.rs:{i}:5", file=sys.stderr)
+    print("warning: \`x\` (lib) generated 18 warnings", file=sys.stderr)
+if os.environ.get("FAIL"):
+    n = int(os.environ.get("FAIL_LINES", "0"))
+    if n:
+        for i in range(1, n + 1):
+            print(f"error[E0308]: mismatch line {i}", file=sys.stderr)
+    else:
+        print("test a::ok_one ... ok\\ntest a::bad ... FAILED\\nerror[E0308]: mismatch", file=sys.stderr)
+    sys.exit(101)
+print("test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out")
+`, { mode: 0o755 });
+  const runCargo = (extra: NodeJS.ProcessEnv = {}, subcmd = "test") => spawnSync("python3", ["-B", path.join(root, "scripts/engine-cargo.py"), subcmd, "-p", "x"], { encoding: "utf8", env: { ...process.env, MTG_ENGINE_REAL_CARGO: fake, MTG_ENGINE_BUILD_SLOTS: "0", MTG_ENGINE_JOBSERVER: "0", ENGINE_CACHE_SEED: "0", MTG_VERBOSE: "", MTG_ENGINE_RAW_CARGO: "", ...extra } });
   assert.match(runCargo().stdout, /^cargo test: ok \(3 passed, /);
+  // Up to 15 warnings inline with file:line, plus overflow count.
+  const warned = runCargo({ WARNS: "18" });
+  assert.equal(warned.status, 0);
+  assert.match(warned.stdout, /18 warnings — full log:/);
+  assert.match(warned.stdout, /warning: unused var w1 \(src\/lib\.rs:1:5\)/);
+  assert.match(warned.stdout, /warning: unused var w15 \(src\/lib\.rs:15:5\)/);
+  assert.doesNotMatch(warned.stdout, /unused var w16/);
+  assert.match(warned.stdout, /\.\.\. \(\+3 more warnings\)/);
+  // Short failure stays complete; >60 error lines are capped with omitted count.
   const bad = runCargo({ FAIL: "1" });
   assert.equal(bad.status, 101);
   assert.match(bad.stderr, /test a::bad \.\.\. FAILED[\s\S]*error\[E0308\]: mismatch[\s\S]*full log: .*mtg-command-logs\//);
   assert.doesNotMatch(bad.stderr, /test a::ok_one \.\.\. ok|Compiling x/);
+  const bigBad = runCargo({ FAIL: "1", FAIL_LINES: "75" }, "build");
+  assert.equal(bigBad.status, 101);
+  assert.match(bigBad.stderr, /mismatch line 60/);
+  assert.doesNotMatch(bigBad.stderr, /mismatch line 61/);
+  assert.match(bigBad.stderr, /\.\.\. \(15 more lines omitted\)/);
   assert.match(runCargo({ SLOW: "1", MTG_HEARTBEAT_SECS: "0.08" }).stderr, /cargo test: running \(\d+s\)\.\.\./);
   assert.match(runCargo({ MTG_VERBOSE: "1" }).stderr, /Compiling x/);
+  // Heavy build holds under memory pressure (one line) and fails cleanly at the limit.
+  const locks = path.join(dir, "locks");
+  const ramEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    MTG_ENGINE_REAL_CARGO: fake,
+    MTG_ENGINE_BUILD_SLOT_DIR: locks,
+    MTG_ENGINE_BUILD_SLOTS: "1",
+    MTG_ENGINE_BUILD_MIN_AVAIL_MIB: "999999999",
+    MTG_ENGINE_BUILD_MEM_WAIT_SECS: "0.15",
+    MTG_ENGINE_JOBSERVER: "0",
+    ENGINE_CACHE_SEED: "0",
+    MTG_VERBOSE: "",
+    MTG_ENGINE_RAW_CARGO: "",
+  };
+  delete ramEnv.MTG_ENGINE_BUILD_SLOT;
+  const oom = spawnSync("python3", ["-B", path.join(root, "scripts/engine-cargo.py"), "build", "-p", "x"], { encoding: "utf8", env: ramEnv });
+  assert.notEqual(oom.status, 0);
+  const holdLines = oom.stderr.split("\n").filter(l => l.includes("holding heavy build until at least"));
+  assert.equal(holdLines.length, 1, oom.stderr);
+  assert.match(oom.stderr, /gave up holding heavy build after/);
+  // Memory wait timer resets once memory recovers.
+  const reset = spawnSync("python3", ["-B", "-c", `
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("ec", sys.argv[1]); ec = importlib.util.module_from_spec(spec); spec.loader.exec_module(ec)
+st = {"start": None, "logged": False}
+assert ec.hold_for_memory(100, 6144, 10.0, st) is True and st["start"] is not None
+assert ec.hold_for_memory(8192, 6144, 10.0, st) is False and st["start"] is None
+`, path.join(root, "scripts/engine-cargo.py")], { encoding: "utf8" });
+  assert.equal(reset.status, 0, reset.stderr);
+  // Slot wait reports waited seconds both on stderr and in quiet summary.
+  const waited = spawnSync("python3", ["-B", "-c", `
+import fcntl, os, subprocess, sys, threading, time
+locks, script = sys.argv[1], sys.argv[2]
+os.makedirs(locks, exist_ok=True)
+fd = os.open(os.path.join(locks, "build-slot-0.lock"), os.O_RDWR | os.O_CREAT, 0o644)
+fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+def release():
+    time.sleep(0.2)
+    os.close(fd)
+t = threading.Thread(target=release); t.start()
+r = subprocess.run(["python3", "-B", script, "build", "-p", "x"], capture_output=True, text=True)
+t.join()
+assert r.returncode == 0, (r.returncode, r.stdout, r.stderr)
+assert "acquired build slot 0 after " in r.stderr, r.stderr
+assert "waited " in r.stderr, r.stderr
+`, locks, path.join(root, "scripts/engine-cargo.py")], { encoding: "utf8", env: { ...ramEnv, MTG_ENGINE_BUILD_MIN_AVAIL_MIB: "1" } });
+  assert.equal(waited.status, 0, waited.stderr);
 });
 
 test("server-release capture cache key ignores non-capture paths and tracks capture inputs", () => {
@@ -367,4 +445,57 @@ test("engine-dev selects unified per-package features without invalid flags", t 
     assert.equal(res.status, 0, `${args.join(" ")}: ${res.stderr}`);
     assert.deepEqual(JSON.parse(res.stdout.trim()), expected, args.join(" "));
   }
+  // Bare `check` scopes to changed crates + direct dependents and prints which scope ran.
+  const repo = path.join(dir, "repo");
+  fs.mkdirSync(path.join(repo, "scripts/engine-bin"), { recursive: true });
+  for (const name of [".node-version", "rust-toolchain.toml", "scripts/engine-dev.sh", "scripts/engine-env.sh", "scripts/engine-cache.py", "scripts/engine-storage.py", "scripts/inputs.py", "scripts/engine-bin/cargo", "scripts/engine-cargo.py"]) {
+    fs.copyFileSync(path.join(root, name), path.join(repo, name));
+    fs.chmodSync(path.join(repo, name), fs.statSync(path.join(root, name)).mode);
+  }
+  fs.writeFileSync(path.join(repo, "Cargo.toml"), `[workspace]\nmembers = ["crates/a", "crates/b", "crates/c"]\n`);
+  for (const [sub, name, dep] of [
+    ["crates/a", "mtg-oracle-ast", ""],
+    ["crates/b", "mtg-compiler", 'mtg-oracle-ast = { path = "../a" }\n'],
+    ["crates/c", "mtg-sim", 'mtg-compiler = { path = "../b" }\n'],
+  ]) {
+    fs.mkdirSync(path.join(repo, sub, "src"), { recursive: true });
+    fs.writeFileSync(path.join(repo, sub, "Cargo.toml"), `[package]\nname = "${name}"\nversion = "0.1.0"\n[dependencies]\n${dep}`);
+    fs.writeFileSync(path.join(repo, sub, "src/lib.rs"), "");
+  }
+  const git = (...args: string[]) => assert.equal(spawnSync("git", args, { cwd: repo, encoding: "utf8" }).status, 0);
+  git("init", "--quiet");
+  git("add", ".");
+  git("-c", "commit.gpgsign=false", "-c", "user.name=Test", "-c", "user.email=t@example.invalid", "commit", "--quiet", "-m", "init");
+  // Clean tree -> falls back to whole workspace and prints scope.
+  const cleanCheck = spawnSync("sh", [path.join(repo, "scripts/engine-dev.sh"), "check"], { encoding: "utf8", env });
+  assert.equal(cleanCheck.status, 0, cleanCheck.stderr);
+  assert.match(cleanCheck.stderr, /check scope: whole workspace/);
+  assert.ok(JSON.parse(cleanCheck.stdout.trim()).includes("--workspace"));
+  // Dirty mtg-oracle-ast -> checks mtg-oracle-ast + direct dependent mtg-compiler (not transitive mtg-sim).
+  fs.writeFileSync(path.join(repo, "crates/a/src/lib.rs"), "// edit\n");
+  const dirtyCheck = spawnSync("sh", [path.join(repo, "scripts/engine-dev.sh"), "check"], { encoding: "utf8", env });
+  assert.equal(dirtyCheck.status, 0, dirtyCheck.stderr);
+  assert.match(dirtyCheck.stderr, /check scope: changed crates \(mtg-oracle-ast\) \+ direct dependents \(mtg-compiler mtg-oracle-ast\)/);
+  assert.deepEqual(JSON.parse(dirtyCheck.stdout.trim()), ["check", "--locked", "--features", "mtg-compiler/frozen-witness", "-p", "mtg-compiler", "-p", "mtg-oracle-ast"]);
+  // Committed branch changes union with uncommitted edits; test edits add --tests.
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  git("add", "crates/a/src/lib.rs");
+  git("-c", "commit.gpgsign=false", "-c", "user.name=Test", "-c", "user.email=t@example.invalid", "commit", "--quiet", "-m", "branch edit");
+  fs.mkdirSync(path.join(repo, "crates/c/tests"), { recursive: true });
+  fs.writeFileSync(path.join(repo, "crates/c/tests/t.rs"), "// test\n");
+  const unionCheck = spawnSync("sh", [path.join(repo, "scripts/engine-dev.sh"), "check"], { encoding: "utf8", env });
+  assert.equal(unionCheck.status, 0, unionCheck.stderr);
+  assert.deepEqual(JSON.parse(unionCheck.stdout.trim()), ["check", "--locked", "--features", "mtg-sim/testkit,mtg-compiler/frozen-witness", "-p", "mtg-compiler", "-p", "mtg-oracle-ast", "-p", "mtg-sim", "--tests"]);
+  // Shared fixtures fall back to the whole workspace.
+  fs.mkdirSync(path.join(repo, "packages/game-engine/tests/fixtures"), { recursive: true });
+  fs.writeFileSync(path.join(repo, "packages/game-engine/tests/fixtures/accepted-archives.json"), "{}\n");
+  const sharedCheck = spawnSync("sh", [path.join(repo, "scripts/engine-dev.sh"), "check"], { encoding: "utf8", env });
+  assert.equal(sharedCheck.status, 0, sharedCheck.stderr);
+  assert.match(sharedCheck.stderr, /check scope: whole workspace \(shared input changed/);
+  assert.ok(JSON.parse(sharedCheck.stdout.trim()).includes("--workspace"));
+  // Explicit --workspace checks whole workspace even when a single crate is dirty.
+  const explicitWs = spawnSync("sh", [path.join(repo, "scripts/engine-dev.sh"), "check", "--workspace"], { encoding: "utf8", env });
+  assert.equal(explicitWs.status, 0, explicitWs.stderr);
+  assert.match(explicitWs.stderr, /check scope: whole workspace \(--workspace\)/);
+  assert.ok(JSON.parse(explicitWs.stdout.trim()).includes("--workspace"));
 });

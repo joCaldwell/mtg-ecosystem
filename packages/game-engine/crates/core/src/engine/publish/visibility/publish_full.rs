@@ -53,7 +53,6 @@ fn sync_viewer_full(
     key: Option<(u64, u8)>,
     reference: bool,
 ) -> Result<Option<(usize, bool)>, String> {
-    let searches = txn.search_library_viewer() == Some(viewer);
     let inspects = txn.inspection_viewer(viewer);
     let looked_prefix = txn
         .active_private_library_prefix()
@@ -66,7 +65,6 @@ fn sync_viewer_full(
     let base_vis_only = !reference
         && !has_tops
         && looked_prefix.is_none()
-        && !searches
         && !inspects
         && frame_clean(&txn.state.rules.frame)
         && stack_clean(&txn.state.rules);
@@ -84,7 +82,6 @@ fn sync_viewer_full(
     } else if reference
         || has_tops
         || looked_prefix.is_some()
-        || searches
         || inspects
         || matches!(
             txn.state.rules.frame,
@@ -116,7 +113,6 @@ fn sync_viewer_full(
     let previous_handles = &txn.state.knowledge.visibility[v as usize].handles;
     let has_extra_order = has_tops
         || looked_prefix.is_some()
-        || searches
         || inspects
         || txn.visible_inspected_cards(viewer).next().is_some();
     let (looked, looked_set, disclosed, disclosed_set) = if has_extra_order {
@@ -143,12 +139,9 @@ fn sync_viewer_full(
         // cards have identities but no disclosed order. A looked-at prefix
         // and a player-chosen order are separate from these groups.
         let unordered = current.iter().copied().filter(|object| {
-            (inspects
-                && matches!(object.zone, Zone::Hand { .. })
+            inspects
+                && matches!(object.zone, Zone::Hand { .. } | Zone::Library { .. })
                 && txn.inspection_visible(viewer, object.id)
-                || searches
-                    && matches!(object.zone, Zone::Library { .. })
-                    && txn.search_library_visible(viewer, object.id))
                 && previous_handles.handle_for(object.id).is_none()
                 && !looked_set.contains(&object.id)
         });

@@ -35,7 +35,7 @@ impl<'a, 'e> Walk<'a, 'e> {
     // CR 109.2, 608.2b: one announced battlefield permanent, its filter
     // checked at both target boundaries.
     pub(super) fn permanent_target(&self, slot: u32) -> Result<bool, KirError> {
-        Ok(self.target(slot)?.permanent().is_some())
+        Ok(self.target(slot)?.on_battlefield())
     }
 
     pub(super) fn unqualified_creature_target(&self, slot: u32) -> Result<bool, KirError> {
@@ -126,7 +126,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                 Ref::Target { slot, member } => {
                     self.names_target(*slot, *member);
                 }
-                Ref::Past { of, .. } => {
+                Ref::Past {
+                    of: of @ (Past::Step { .. } | Past::Cost),
+                    ..
+                } => {
                     self.past_reads.insert(*of);
                 }
                 Ref::EventObject { .. } | Ref::EventPlayer { .. } => {
@@ -179,8 +182,11 @@ impl<'a, 'e> Walk<'a, 'e> {
             Ref::Source => RefKind::Object,
             Ref::Grantor if self.env.granted => RefKind::Object,
             Ref::Grantor => return scope("grantor outside a granted ability"),
+            Ref::Recipient if self.recipient => RefKind::Object,
             // Read only by its enclosing per-recipient change.
             Ref::Recipient => return scope("recipient outside a per-recipient amount"),
+            // Read only by the comparison of its own description.
+            Ref::Described => return scope("the thing described outside its description"),
             // Read only through a per-player slot's filter ([`TargetSite`]).
             Ref::PickPlayer => return scope("pick player outside a per-player target filter"),
             Ref::ActivePlayer => RefKind::Player,
@@ -299,10 +305,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                     && self.env.context == Context::Activated
                     && !self.env.granted
                     && self.env.chosen_counter_removal
-                    && !self.env.single_cost_object;
+                    && !self.env.paid.one();
                 if !removal_amount
                     && (self.env.context == Context::Triggered
-                        || !self.env.single_cost_object
+                        || !self.env.paid.one()
                         || self.env.chosen_counter_removal)
                 {
                     return scope("invocation cost records no single object");
@@ -324,16 +330,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                 RefKind::Player
             }
             Ref::Past {
-                of: Past::Kept { id },
+                of: Past::Step { id },
                 role,
                 ..
             } => {
-                let producer = self.kept_projection(*id, *role)?;
-                // CR 401.2: a generic pool reads the prior objects, never
-                // the public successors a library search supplies.
-                if producer.verb() == Some(EvaluatedVerb::Search) {
-                    return unaudited("search result outside a live battlefield recipient");
-                }
+                self.kept_projection(*id, *role)?;
                 match role {
                     StepRole::Objects => RefKind::Pool,
                     StepRole::Player => RefKind::Player,
@@ -349,24 +350,32 @@ impl<'a, 'e> Walk<'a, 'e> {
             Ref::AttachedPlayer => return scope("enchanted player outside event or static scope"),
             // CR 400.7f, 603.6e, 704.5m: an Aura's host-departure trigger
             // finds the card the Aura became in its owner's graveyard.
-            Ref::SourceSuccessor
-                if self.env.aura
-                    && self.env.context == Context::Triggered
-                    && self.env.event.is_some_and(|event| event.host_departs()) =>
+            Ref::Past {
+                of: Past::Next { of: Next::Source },
+                ..
+            } if self.env.aura
+                && self.env.context == Context::Triggered
+                && self.env.event.is_some_and(|event| event.host_departs()) =>
             {
                 RefKind::Object
             }
             // CR 400.7j: a cost's exile finds the card it exiled.
-            Ref::SourceSuccessor
-                if self.env.exiles_source
-                    && self.env.context == Context::Activated
-                    && self.env.source_zone == crate::FunctioningZone::Battlefield =>
+            Ref::Past {
+                of: Past::Next { of: Next::Source },
+                ..
+            } if self.env.exiles_source
+                && self.env.context == Context::Activated
+                && self.env.source_zone == crate::FunctioningZone::Battlefield =>
             {
                 RefKind::Object
             }
-            Ref::SourceSuccessor => {
+            Ref::Past {
+                of: Past::Next { of: Next::Source },
+                ..
+            } => {
                 return scope("source successor outside a departure that names it");
             }
+            Ref::Past { .. } => return scope("one object of what names a set or a take"),
             Ref::EventObject { role } => {
                 if self.env.event.is_none() || self.env.context != Context::Triggered {
                     return scope("event object outside a triggered ability");
@@ -398,9 +407,18 @@ impl<'a, 'e> Walk<'a, 'e> {
             Ok(found)
         } else if found == RefKind::Pool
             && wanted.contains(&RefKind::Object)
-            && matches!(reference, Ref::BoundVar { id } if self.single_vars.contains(id))
+            && match reference {
+                Ref::BoundVar { id } => self.single_vars.contains(id),
+                Ref::Past {
+                    of: Past::Step { id },
+                    side: side @ Some(_),
+                    ..
+                } => (self.producer(*id)).is_some_and(|step| step.measured(*side)),
+                _ => false,
+            }
         {
-            // CR 608.2d: the one object an enclosing choice picked, if any.
+            // CR 608.2d, 608.2h: the one object an enclosing choice picked or
+            // an earlier step acted on, if any.
             Ok(RefKind::Object)
         } else {
             kind(format!("{operand} is a {found:?}"))
@@ -448,6 +466,16 @@ impl<'a, 'e> Walk<'a, 'e> {
     }
 
     pub(super) fn player(&mut self, player: &PlayerExpr) -> Result<(), KirError> {
+        // CR 115.4, 608.2h: one target of either sort, read both ways.
+        if let Some(slot) = player.target_or_controller_slot() {
+            return self
+                .expect(
+                    &Ref::target(slot),
+                    &[RefKind::Entity],
+                    "player or permanent",
+                )
+                .map(drop);
+        }
         if matches!(player, PlayerExpr::Union { .. } | PlayerExpr::Where { .. }) {
             self.partial_operand(|part| part.player(player))?;
         }
@@ -554,8 +582,19 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// CR 608.2d: only a battlefield selection proves that every
     /// member of a bound pool is a permanent.
     pub(super) fn chosen_permanents(&self, what: &SetExpr) -> bool {
-        matches!(what, SetExpr::Pool { pool: Ref::BoundVar { id } }
-            if self.permanent_choices.iter().any(|(var, ..)| var == id))
+        match what {
+            SetExpr::Pool {
+                pool: Ref::BoundVar { id },
+            } => self.permanent_choices.iter().any(|(var, ..)| var == id),
+            SetExpr::One { object } => self.chosen_permanent(object),
+            _ => false,
+        }
+    }
+
+    /// CR 608.2c-d: the one permanent an enclosing choice or loop is at.
+    pub(super) fn chosen_permanent(&self, object: &Ref) -> bool {
+        matches!(object, Ref::BoundVar { id }
+            if (self.permanent_choices.iter()).any(|(var, _, one)| var == id && *one))
     }
 
     /// CR 608.2c, 608.2h: the battlefield snapshot of the enclosing

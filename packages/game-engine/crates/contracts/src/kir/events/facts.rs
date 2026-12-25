@@ -13,6 +13,8 @@ pub(super) struct PatternFacts<'a> {
     pub(super) player: Option<&'a PlayerExpr>,
     /// The objects its text can name, besides a move's successor.
     objects: [Option<ObjectFact<'a>>; 2],
+    /// The object both events of a union happened to, whatever each calls it.
+    subject: Option<ObjectFact<'a>>,
     /// CR 400.7e, 603.6c: the move names its card's public zone.
     successor: bool,
     players: Players,
@@ -80,6 +82,7 @@ impl<'a> PatternFacts<'a> {
             object: None,
             player: None,
             objects: [None; 2],
+            subject: None,
             successor: false,
             players: Players::default(),
             amount: false,
@@ -131,11 +134,21 @@ impl<'a> PatternFacts<'a> {
     }
 
     fn object_fact(&self, role: EventObjectRole) -> Option<ObjectFact<'a>> {
-        (self.objects.into_iter().flatten()).find(|fact| fact.role == role)
+        (self.objects.into_iter().chain([self.subject]).flatten()).find(|fact| fact.role == role)
     }
 
-    /// CR 603.2c: what an ability observing either event can read.
+    /// The object the event happened to.
+    fn own_object(&self) -> Option<ObjectFact<'a>> {
+        self.subject.or_else(|| {
+            self.objects[0].filter(|fact| fact.pred.is_some() && fact.pred == self.object)
+        })
+    }
+
+    /// CR 603.2c: what an ability observing either event can read. The object
+    /// of "attacks or blocks" is one thing, though each event has its own
+    /// name for it.
     fn or(self, other: &Self, groups: &'static [EventGroupBy]) -> Self {
+        let subject = self.own_object().zip(other.own_object());
         let both = |fact: ObjectFact<'a>| {
             let second = other.object_fact(fact.role)?;
             Some(ObjectFact {
@@ -149,6 +162,11 @@ impl<'a> PatternFacts<'a> {
             object: None,
             player: None,
             objects: self.objects.map(|fact| fact.and_then(both)),
+            subject: subject.map(|(first, second)| ObjectFact {
+                role: EventObjectRole::Subject,
+                pred: None,
+                battlefield: first.battlefield && second.battlefield,
+            }),
             successor: self.successor && other.successor,
             players: Players(self.players.0 & other.players.0),
             amount: self.amount && other.amount,
@@ -171,6 +189,7 @@ impl<'a> PatternFacts<'a> {
             object: None,
             player: None,
             objects: self.objects.map(|fact| fact.and_then(dealer)),
+            subject: None,
             successor: false,
             players: Players::default().with(
                 EventPlayerRole::DamagedPlayer,
@@ -329,11 +348,20 @@ impl EventPattern {
                 gate: false,
                 ..Facts::of("copy", Role::CastSpell, spell)
             },
-            Self::Activates { player, source, .. } => Facts {
-                object: Some(source),
-                gate: false,
-                ..Facts::by("activates", Who::ActivatingPlayer, player)
-            },
+            Self::Activates { player, source, .. } => {
+                let mut facts = Facts {
+                    object: Some(source),
+                    players: controller.with(Who::ActivatingPlayer, true),
+                    gate: false,
+                    ..Facts::by("activates", Who::ActivatingPlayer, player)
+                        .supplying(Role::AbilitySource, source)
+                };
+                // CR 113.6: an ability of a card elsewhere can be activated.
+                if let Some(source) = &mut facts.objects[0] {
+                    source.battlefield = false;
+                }
+                facts
+            }
             Self::ManaSpent { spell } => Facts {
                 players: Players::default(),
                 ..Facts::of("mana_spent", Role::CastSpell, spell)
@@ -475,7 +503,9 @@ impl EventPattern {
                 Facts {
                     object: Some(object),
                     players: Players::default().with(Who::ControllerOfEventObject, of_attacker),
-                    ..Facts::of("blocking_pair", Role::CombatCounterpart, other).in_combat()
+                    ..Facts::of("blocking_pair", Role::Subject, object)
+                        .supplying(Role::CombatCounterpart, other)
+                        .in_combat()
                 }
             }
             Self::IsDealtDamage { object, kind } => Facts {

@@ -16,9 +16,6 @@
       "minLength": 64,
       "pattern": "^[0-9a-f]{64}$"
     },
-    "catalog_sha256": {
-      "type": "string"
-    },
     "engine_build_id": {
       "type": "string"
     },
@@ -58,7 +55,6 @@
     "viewer",
     "capability",
     "engine_build_id",
-    "server_build_id",
-    "catalog_sha256"
+    "server_build_id"
   ]
 }

@@ -82,8 +82,12 @@ impl VerbDesc for Modify {
                         .map(drop),
                     CombatScope::Target {
                         target:
-                            set
-                            @ (SetExpr::Targets { .. } | SetExpr::Pool { .. } | SetExpr::Past { .. }),
+                            set @ (SetExpr::Targets { .. }
+                            | SetExpr::Pool { .. }
+                            | SetExpr::Past {
+                                of: Past::Step { .. },
+                                ..
+                            }),
                     } => walk.set(set),
                     CombatScope::Target { .. } => unaudited("restricted creature set"),
                     // Its filter binds only "you" (`audit_combat_rules`).
@@ -344,12 +348,8 @@ impl Walk<'_, '_> {
             {
                 Ok(())
             }
-            Ref::BoundVar { id }
-                if self.attachment_choices.contains(id)
-                    || (self.permanent_choices.iter()).any(|(var, _, one)| var == id && *one) =>
-            {
-                Ok(())
-            }
+            Ref::BoundVar { id } if self.attachment_choices.contains(id) => Ok(()),
+            _ if self.chosen_permanent(object) => Ok(()),
             _ => unaudited("attachment needs a single battlefield object"),
         }
     }

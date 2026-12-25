@@ -59,7 +59,7 @@ impl PermissionRider {
                                     Fixed {
                                         what:
                                             SetExpr::Past {
-                                                of: Past::Kept { id: 0 },
+                                                of: Past::Step { id: 0 },
                                                 reached: None,
                                                 ..
                                             },

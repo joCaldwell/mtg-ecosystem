@@ -124,6 +124,8 @@ pub(in crate::engine) enum Beat {
         Vec<VisibleAddedMana>,
     ),
     Reveal(Reveal),
+    /// CR 701.23a.
+    Searched(PlayerId, Vec<Zone>),
     /// CR 701.1: who completed the action, and the objects it names.
     KeywordAction(
         PlayerId,
@@ -229,6 +231,27 @@ pub(in crate::engine) fn push_reveal(
         }));
     }
     Ok(())
+}
+
+/// CR 701.23a: that `player` searches these zones is no secret.
+pub(in crate::engine) fn push_search(
+    txn: &mut RulesTxn,
+    player: PlayerId,
+    owners: &[PlayerId],
+    zones: &[mtg_contracts::kir::SearchZone],
+) {
+    use mtg_contracts::kir::SearchZone;
+    let zone = |owner, zone: &SearchZone| match zone {
+        SearchZone::Library => Zone::Library { owner },
+        SearchZone::Hand => Zone::Hand { owner },
+        SearchZone::Graveyard => Zone::Graveyard { owner },
+    };
+    if let Some(events) = &mut txn.table_events {
+        let searched = owners
+            .iter()
+            .flat_map(|&owner| zones.iter().map(move |z| zone(owner, z)));
+        events.push(Beat::Searched(player, searched.collect()));
+    }
 }
 
 /// CR 700.3a,c,d: keep each pile in look order, including an empty pile.
@@ -1239,7 +1262,7 @@ impl Beat {
             },
             Self::Reveal(ref r) => {
                 match r.audience {
-                    kir::Shown::Nobody => return None,
+                    kir::Shown::Nobody | kir::Shown::Own => return None,
                     // CR 701.20e: that a player looks is no secret; what they see is.
                     kir::Shown::Only(viewer) if viewer != seat => {
                         return Some(Event::LookedAt {
@@ -1271,6 +1294,10 @@ impl Beat {
                     looked: matches!(r.audience, kir::Shown::Only(_)),
                 }
             }
+            Self::Searched(player, ref zones) => Event::Searched {
+                player,
+                zones: zones.clone(),
+            },
             // CR 701.17a: in this seat's handle order, never the library's.
             Self::KeywordAction(player, action, ref ids, ref receipt) => {
                 let mut objects: Vec<_> = ids

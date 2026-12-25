@@ -5,40 +5,11 @@ fn own_library(node: &Node, player: &PlayerExpr) -> bool {
     use kir::Verb;
     match node.unnamed() {
         Node::Seq(nodes) => nodes.iter().all(|node| own_library(node, player)),
-        Node::Do(Verb::Search { player: p, .. } | Verb::Shuffle { player: p }) => p == player,
-        _ => false,
-    }
-}
-
-/// Whether `node` moves no object between zones: it is built only from
-/// verbs that change players, counters, status, mana or permissions, and
-/// payments of mana or life. A sacrifice or discard payment (CR 701.21,
-/// 701.9), a subject choice, and any shape not listed here may move one.
-pub(in super::super) fn keeps_objects(node: &Node) -> bool {
-    match node.unnamed() {
-        Node::Do(verb) => matches!(
-            verb,
-            kir::Verb::GainLife { .. }
-                | kir::Verb::LoseLife { .. }
-                | kir::Verb::SetLife { .. }
-                | kir::Verb::ExchangeLife { .. }
-                | kir::Verb::ExchangeControl { .. }
-                | kir::Verb::Tap { .. }
-                | kir::Verb::Untap { .. }
-                | kir::Verb::PutCounters { .. }
-                | kir::Verb::GiveCounters { .. }
-                | kir::Verb::RemoveCounters { .. }
-                | kir::Verb::AddMana { .. }
-                | kir::Verb::GrantPlay { .. }
-                | kir::Verb::SetDesignation { .. }
-                | kir::Verb::SetDayNight { .. }
-        ),
-        Node::Seq(nodes) => nodes.iter().all(keeps_objects),
-        Node::If {
-            then, otherwise, ..
-        } => keeps_objects(then) && otherwise.as_deref().is_none_or(keeps_objects),
-        Node::Optional { node, .. } | Node::Attempt { node, .. } => keeps_objects(node),
-        Node::Pay(pay) => !gives_things(pay),
+        Node::Do(Verb::Shuffle { player: p, .. }) => p == player,
+        Node::Inspect {
+            source: kir::InspectSource::Search { of, .. },
+            ..
+        } => of == player,
         _ => false,
     }
 }
@@ -71,7 +42,6 @@ pub(super) fn may_move(node: &Node) -> bool {
             | V::Play { .. }
             | V::Discard { .. }
             | V::Sacrifice { .. }
-            | V::Search { .. }
             | V::Counter { .. }
             | V::PartitionLibraryTop { .. } => true,
             // CR 702.26b, d: no zone change, but a later read treats a
@@ -160,7 +130,7 @@ pub(super) fn on_decline(id: u32, chosen: Node, fallback: Node) -> Node {
     let declined = Node::If {
         condition: Cond::Not {
             condition: Box::new(Cond::Past {
-                of: kir::Past::Kept { id },
+                of: kir::Past::Step { id },
                 is: kir::StepDecision::Accepted,
             }),
         },
@@ -223,8 +193,11 @@ pub(crate) fn optional(chooser: PlayerExpr, node: Box<Node>) -> Result<Node, Fai
         domain:
             kir::ChoiceDomain::Objects {
                 set:
-                    set @ (SetExpr::Past { .. }
-                    | SetExpr::LinkedExile { .. }
+                    set @ (SetExpr::Past {
+                        of:
+                            kir::Past::Step { .. } | kir::Past::Linked { .. } | kir::Past::Event { .. },
+                        ..
+                    }
                     | SetExpr::Matching {
                         zone: kir::ZoneExpr::Hand { .. } | kir::ZoneExpr::Graveyard { .. },
                         ..
@@ -244,10 +217,50 @@ pub(crate) fn optional(chooser: PlayerExpr, node: Box<Node>) -> Result<Node, Fai
                 set: set.clone(),
                 minimum: kir::Amount::fixed(0),
                 maximum: maximum.clone(),
+                together: None,
             },
             body: body.clone(),
             keep: None,
         });
+    }
+    // "From your hand or graveyard": the pick from either place declines.
+    let picks = |node: &Node| {
+        matches!(
+            node,
+            Node::Choose {
+                domain: kir::ChoiceDomain::Objects {
+                    set: SetExpr::Matching {
+                        zone: kir::ZoneExpr::Hand { .. } | kir::ZoneExpr::Graveyard { .. },
+                        ..
+                    },
+                    ..
+                },
+                ..
+            }
+        )
+    };
+    if let Node::Choose {
+        domain: kir::ChoiceDomain::Instructions { options, .. },
+        ..
+    } = &*node
+        && options.iter().all(picks)
+    {
+        let mut node = *node;
+        if let Node::Choose {
+            domain:
+                kir::ChoiceDomain::Instructions {
+                    options,
+                    may_be_impossible,
+                },
+            ..
+        } = &mut node
+        {
+            *may_be_impossible = true;
+            for option in options {
+                *option = optional(chooser.clone(), Box::new(option.clone()))?;
+            }
+        }
+        return Ok(node);
     }
     // A printed "may" over a condition, alone or as a step, is not
     // offered: the kernel asks an `Optional` over an `If` without

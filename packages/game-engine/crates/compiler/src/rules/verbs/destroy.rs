@@ -14,13 +14,8 @@ pub(super) fn lower(
             return Err(step("destroy", "optional_set"));
         }
         destroy_set(cx, what)?
-    } else if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
-        // CR 301.5f, 303.4m: "destroy enchanted creature".
-        SetExpr::One { object }
-    } else if let Some(pronoun) = referent::pronoun(cx, what)? {
-        pronoun
     } else {
-        printed_set(cx, what, TargetRequirement::Permanent)?
+        named::acts_on(cx, what, TargetRequirement::Permanent)?
     };
     match (optional, regeneration_forbidden) {
         (false, forbidden) => match what {

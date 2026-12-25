@@ -121,6 +121,8 @@ export const emptyDraft: LocalDraft = Object.freeze({ selected: Object.freeze([]
 export interface ObjectLabel {
   readonly handle: string;
   readonly name: string | null;
+  /** What a card turned face down is, to its controller alone. */
+  readonly hidden?: string;
   readonly oracle_id?: never;
 }
 /** A printed card's name from producer metadata, for a decision source the
@@ -129,6 +131,7 @@ export interface PrintedLabel {
   readonly oracle_id: string;
   readonly name: string;
   readonly handle?: never;
+  readonly hidden?: never;
 }
 export type Label = ObjectLabel | PrintedLabel;
 type DecisionSource = NonNullable<DecisionContext['source']>;
@@ -217,7 +220,11 @@ export function candidateOption(
   // CR 702.174a: one row for each opponent a gift can be promised to.
   const promised = c?.candidate === 'cast_option' && c.player != null ? nameOf(seatHandle(c.player)) ?? `Seat ${c.player + 1}` : null;
   const gift = promised && (/^Gift (.+)$/.exec(label?.text ?? '')?.[1] ?? label?.text);
-  const name = promised ? `Promise ${promised}${gift ? ` ${gift}` : ''}` : seat || label?.text || '';
+  // CR 708.7: turning up names the card, and its way only where the card has two.
+  const turnsUp = (i: number) => { const c = request.candidates[i]; return c?.candidate === 'action' && c.action.action === 'turn_face_up' ? c.action.object : null; };
+  const up = turnsUp(index), upName = up && labels.find((l) => l.handle === up)?.hidden;
+  const turned = upName && `Turn up ${upName}${request.candidates.some((_, i) => i !== index && turnsUp(i) === up) ? label?.text.match(/ for \w+$/)?.[0] ?? '' : ''}`;
+  const name = promised ? `Promise ${promised}${gift ? ` ${gift}` : ''}` : turned || seat || label?.text || '';
   const price = label && priceText(label), mana = price ? ` ${price}` : '';
   const terms = label?.terms?.length ? ` · ${label.terms.join(', ')}` : '';
   // CR 601.2b: what picking this object takes off the price.

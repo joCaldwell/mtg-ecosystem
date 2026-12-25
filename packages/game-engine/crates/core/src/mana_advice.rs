@@ -6,7 +6,7 @@ use crate::query::{
     production::{TextLoss, text_loss},
 };
 use mtg_contracts::kir::{
-    Amount, Atom, Lasting, Layer, Open, PickedValue, Pred, Ref, Scope, SetExpr, ZoneExpr,
+    Amount, Atom, Lasting, Layer, Open, Past, PickedValue, Pred, Ref, Scope, SetExpr, ZoneExpr,
 };
 use mtg_contracts::mana_spend::{Fund, Kept, spend, spend_keeping};
 use mtg_contracts::predefined_tokens::PrintedAbilities;
@@ -1316,7 +1316,10 @@ fn view_condition(
                 .map(|p| i64::from(p.hand_count)),
             // CR 607.2a: the face-up exiled rows the view links to the source,
             // without those only exiled until it leaves (CR 610.3).
-            SetExpr::LinkedExile { .. } => {
+            SetExpr::Past {
+                of: Past::Linked { .. },
+                ..
+            } => {
                 let source = &source?.handle;
                 i64::try_from(
                     view.objects

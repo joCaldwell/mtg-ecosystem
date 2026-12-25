@@ -8,8 +8,8 @@ use crate::engine::{
     effects, proposals, tokens,
 };
 use mtg_contracts::kir::{
-    PermissionRider, PlayAction, PlayHolder, PlayPrice, PlayZone, Pred, Scope, SetExpr, StaticRule,
-    TurnUseLimit,
+    Past, PermissionRider, PlayAction, PlayHolder, PlayPrice, PlayZone, Pred, Scope, SetExpr,
+    StaticRule, TurnUseLimit,
 };
 
 pub(super) enum PlayScope<'a> {
@@ -564,7 +564,11 @@ pub(super) fn valid_play_scope(
     }
     let zone = *zone;
     let exact = match what {
-        SetExpr::Past { .. } => zone == PlayZone::Exile && !objects.is_empty(),
+        SetExpr::Pool { .. }
+        | SetExpr::Past {
+            of: Past::Step { .. },
+            ..
+        } => zone == PlayZone::Exile && !objects.is_empty(),
         SetExpr::One { .. } => zone == PlayZone::OwnGraveyard && objects.len() == 1,
         SetExpr::Matching {
             filter: printed, ..

@@ -82,9 +82,7 @@ pub(super) fn taps_for_mana(
             let mut plain = printed.clone();
             let relation = shared_value(printed, &mut plain, |with| {
                 if linked_exile::read(compared_object(with)?) {
-                    Ok(SetExpr::LinkedExile {
-                        filter: kir::Pred::default(),
-                    })
+                    Ok(SetExpr::linked(kir::Pred::default()))
                 } else {
                     Err(fail("characteristicRelations"))
                 }

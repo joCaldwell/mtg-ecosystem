@@ -635,8 +635,28 @@ pub(super) fn filter_property(
     }
 }
 
+/// CR 208.1: "its power" in "toughness greater than its power".
+pub(crate) fn own_stat(property: &ast::PropertyConstraint) -> Option<Amount> {
+    use ast::PropertyConstraintProperty::{Power, Toughness};
+    let ast::Amount::Attribute(own) = &*property.comparison.value else {
+        return None;
+    };
+    let stat = match own.attribute {
+        Power => kir::Stat::Power,
+        Toughness => kir::Stat::Toughness,
+        _ => return None,
+    };
+    crate::references::describes(&own.of).then_some(Amount::StatOf {
+        object: Ref::Described,
+        stat,
+    })
+}
+
 /// CR 208.1, 202.3: a fixed comparison of power, toughness or mana value.
 pub(crate) fn lower_fixed_property(property: &ast::PropertyConstraint) -> Result<Atom, Failure> {
+    if let Some(own) = own_stat(property) {
+        return measured_property(property, own);
+    }
     let (cmp, bound) = fixed_comparison(&property.comparison, "filter", "properties")?;
     property_atom(property, cmp, Amount::fixed(bound))
 }

@@ -7,7 +7,7 @@ use mtg_server::{
     http::{Host, HostedMatch},
     ipc::{WorkerCommand, WorkerReply},
     process::{SpawnConfig, WorkerProcess},
-    protocol::{ExecutionStatus, PublicManifest, SeatResume},
+    protocol::{ExecutionStatus, SeatResume},
     worker::{ClockControl, Worker, WorkerPhase},
 };
 use std::{
@@ -127,9 +127,8 @@ async fn paused_committed_http_resume_during_held_clock_ipc() {
     let (broker, actor) = Broker::start(process);
     let (credentials, capabilities) =
         CredentialHashes::issue("a1", mtg_core::Seating::of(4).unwrap()).unwrap();
-    let manifest = PublicManifest::new("a1".into(), &catalog, &config.into()).unwrap();
     let host = Host::new(vec![
-        HostedMatch::new(credentials, manifest, catalog, broker.clone()).unwrap(),
+        HostedMatch::new(credentials, catalog, broker.clone()).unwrap(),
     ])
     .unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -169,7 +168,8 @@ async fn paused_committed_http_resume_during_held_clock_ipc() {
         let elapsed = started.elapsed().as_millis();
         if !response.starts_with("HTTP/1.1 200 ") { return Err("HTTP Resume not successful".into()); }
         let (_, body) = response.split_once("\r\n\r\n").ok_or("HTTP body missing")?;
-        let actual: SeatResume = serde_json::from_str(body).map_err(|_| "Resume decode")?;
+        let mut actual: SeatResume = serde_json::from_str(body).map_err(|_| "Resume decode")?;
+        if std::mem::take(&mut actual.cards).is_empty() { return Err("Resume without its cards".into()); }
         if actual != oracle { return Err("Resume differs from committed paused oracle".into()); }
         if clock.is_finished() { return Err("Clock unexpectedly resolved before restore".into()); }
         if !signal(&unit, "CONT") { return Err("worker restore failed".into()); }

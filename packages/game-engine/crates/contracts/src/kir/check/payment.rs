@@ -166,7 +166,7 @@ impl Walk<'_, '_> {
             let plain = mana.as_ref().is_some_and(|mana| mana.hybrid.is_empty());
             let fits = match x {
                 CostX::Chosen { .. } => plain && (who.is_you() || pay.any_amount()),
-                CostX::Is(_) => plain || who.is_you(),
+                CostX::Is(_) => plain || mana.is_none() || who.is_you(),
             };
             if !fits {
                 return unaudited("resolution payment X");

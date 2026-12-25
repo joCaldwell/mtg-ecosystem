@@ -1,6 +1,7 @@
 import { ServiceError, type Actor, type ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
 import { playerCount } from "../shared/contracts.ts";
-import type { GameHistoryItem, GameRecap, GameRecord, GameRound, RoundSeat } from "../shared/contracts.ts";
+import { commanderFacts, gameViews } from "./game-view.ts";
+import type { GameHistoryItem, GameRecap, StoredGame, GameRound, RoundSeat } from "../shared/contracts.ts";
 import { REPLAY_SCHEMA_VERSION } from "../web/src/presentation/replay-format.ts";
 import { isNonLossyReplayUpdate, readVerifiedReplay, validateUploadedReplay, type ExistingReplayMeta } from "./replay.ts";
 
@@ -30,25 +31,11 @@ function checked(value: unknown, players: number): GameRound {
   }) };
 }
 
-export function gameHistory(ports: ApplicationPorts, read: (actor: Actor, id: string) => GameRecord, options: { reconcile?: (game: GameRecord) => Promise<GameRecord>; now?: () => number } = {}) {
+export function gameHistory(ports: ApplicationPorts, read: (actor: Actor, id: string) => StoredGame, options: { rematch?: (actor: Actor, game: StoredGame) => boolean; reconcile?: (game: StoredGame) => Promise<StoredGame>; now?: () => number } = {}) {
   const db = ports.database;
   const now = options.now ?? Date.now;
-  function item(game: GameRecord, title: string | null, round: number | null, known = new Map<string, GameHistoryItem["seats"][number]>()): GameHistoryItem {
-    const decks = game.bots ? [game.deck, ...game.bots] : [];
-    const seats = decks.map(deck => {
-      const ids = deck.cards.filter(c => c.role === "commander").map(c => c.oracle_id);
-      const key = ids.join(",");
-      let facts = known.get(key);
-      if (!facts) {
-        const display = ports.commanderDisplay(ids);
-        facts = {
-          commanders: ids.flatMap(id => display.get(id)?.art?.name ?? ports.cardName(id) ?? []),
-          art: ids.flatMap(id => display.get(id)?.art ?? []),
-        };
-        known.set(key, facts);
-      }
-      return "deck_id" in deck ? { ...facts, deckId: deck.deck_id } : facts;
-    });
+  function item(game: StoredGame, title: string | null, round: number | null, facts = commanderFacts(ports)): GameHistoryItem {
+    const seats = game.others ? [game.deck, ...game.others].map(facts) : [];
     const player = "deck_id" in game.deck ? { deckId: game.deck.deck_id } : { preconName: game.deck.name };
     return { id: game.id, title, round, ...player, ended: game.completed_at ?? game.updated_at,
       outcome: game.state === "completed" ? game.outcome : null, seats };
@@ -62,11 +49,11 @@ export function gameHistory(ports: ApplicationPorts, read: (actor: Actor, id: st
   return {
     history: (actor: Actor) => ports.sql(() => {
       ports.authorizeHuman(actor);
-      const known = new Map<string, GameHistoryItem["seats"][number]>();
+      const facts = commanderFacts(ports);
       const rows = db.prepare(`SELECT record_json, title, (SELECT max(round) FROM game_rounds WHERE game_id=g.id) AS round
         FROM game_launches g WHERE user_id=? AND json_extract(record_json,'$.state') IN ('completed','interrupted') AND json_extract(record_json,'$.practice') IS NULL ORDER BY rowid DESC`)
         .iterate(actor.user_id) as Iterable<{ record_json: string; title: string | null; round: number | null }>;
-      return Array.from(rows, r => item(JSON.parse(r.record_json), r.title, r.round, known));
+      return Array.from(rows, r => item(JSON.parse(r.record_json), r.title, r.round, facts));
     }),
     recap: (actor: Actor, id: string) => ports.sql((): GameRecap => {
       const game = read(actor, id);
@@ -79,8 +66,8 @@ export function gameHistory(ports: ApplicationPorts, read: (actor: Actor, id: st
       const replay = replayRow?.schema_version === REPLAY_SCHEMA_VERSION
         ? { rounds: JSON.parse(replayRow.rounds) as number[], partial: replayRow.partial === 1 }
         : undefined;
-      return { game, item: item(game, title, rows.at(-1)?.round ?? null), rounds: rows.map(({ final, round, cursor, seats }) => ({ round, cursor, ...(final && { final: true as const }), seats: JSON.parse(seats) })),
-        cards: game.bots ? game.deck.cards.map(({ oracle_id, quantity, role }) => ({ name: ports.cardName(oracle_id) ?? oracle_id, quantity, role })) : [],
+      return { game: gameViews(ports, actor)(game), rematch: options.rematch?.(actor, game) ?? false, item: item(game, title, rows.at(-1)?.round ?? null), rounds: rows.map(({ final, round, cursor, seats }) => ({ round, cursor, ...(final && { final: true as const }), seats: JSON.parse(seats) })),
+        cards: game.others ? game.deck.cards.map(({ oracle_id, quantity, role }) => ({ name: ports.cardName(oracle_id) ?? oracle_id, quantity, role })) : [],
         ...(replay ? { replay } : {}) };
     }),
     renameGame: (actor: Actor, id: string, title: unknown) => ports.sql(() => {

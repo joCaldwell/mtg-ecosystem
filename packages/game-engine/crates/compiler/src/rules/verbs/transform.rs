@@ -23,7 +23,7 @@ pub(super) fn lower(
                 pool: choose_permanents(cx, choice, PlayerExpr::you(cx.context), true)?,
             }
         }
-        _ => tap::permanents(cx, what)?,
+        _ => named::acts_on(cx, what, TargetRequirement::Permanent)?,
     };
     Ok(cx.act(Verb::ChangeFace { what, to }))
 }

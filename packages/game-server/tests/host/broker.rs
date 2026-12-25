@@ -195,8 +195,7 @@ async fn payment_advice_http_is_seat_bound_read_only_and_survives_restore() {
         auth::CredentialHashes,
         http::{Host, HostedMatch},
         protocol::{
-            PaymentAdvice, PaymentAdviceRequest, PaymentAdviceResponse, PlannedMana,
-            PublicManifest, ResumeState,
+            PaymentAdvice, PaymentAdviceRequest, PaymentAdviceResponse, PlannedMana, ResumeState,
         },
         resume_reader::ResumeReader,
         worker::Worker,
@@ -204,7 +203,6 @@ async fn payment_advice_http_is_seat_bound_read_only_and_survives_restore() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let catalog = crate::support::fixture_catalog();
-    let config = crate::support::pod_config();
     let mut fixture = crate::lifecycle_and_reader::resume_reader::Fixture::new();
     fixture.settle();
     let request_at = |resume: SeatResume| {
@@ -225,13 +223,7 @@ async fn payment_advice_http_is_seat_bound_read_only_and_survives_restore() {
     let broker = idle();
     *broker.reader.lock().unwrap() = Some(fixture.reader());
     let host = Host::new(vec![
-        HostedMatch::new(
-            credentials,
-            PublicManifest::new("a1".into(), &catalog, &config.into()).unwrap(),
-            catalog.clone(),
-            broker.clone(),
-        )
-        .unwrap(),
+        HostedMatch::new(credentials, catalog.clone(), broker.clone()).unwrap(),
     ])
     .unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -259,6 +251,9 @@ async fn payment_advice_http_is_seat_bound_read_only_and_survives_restore() {
         }
     };
     let ask = |seat, path, body| ask_with("POST", seat, path, body);
+    let resume = ask_with("GET", Some(0), "/v1/matches/a1/resume", String::new()).await;
+    let resume: SeatResume = serde_json::from_str(&resume.1).unwrap();
+    assert!(!resume.cards.is_empty());
     let path = "/v1/matches/a1/payment-advice";
     let (status, response) = ask(Some(0), path, serde_json::to_string(&opening).unwrap()).await;
     assert_eq!(status, 200);

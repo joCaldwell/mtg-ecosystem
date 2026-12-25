@@ -1009,11 +1009,14 @@ impl EventPattern {
             })
     }
 
-    /// CR 110.1, 603.2c: each leaf of a real group supplies a battlefield
-    /// appearance in this role.
-    pub(super) fn supplies_battlefield_members(&self, role: EventObjectRole) -> bool {
+    /// CR 110.1, 400.7e, 603.2c: each leaf of a real group supplies a
+    /// battlefield appearance in this role, or the cards its members became.
+    pub fn supplies_members(&self, role: EventObjectRole) -> bool {
         self.alternatives().all(|event| match event {
-            Self::Grouped { pattern, .. } => pattern.supplies_battlefield_object(role),
+            Self::Grouped { pattern, .. } => {
+                pattern.supplies_battlefield_object(role)
+                    || role == EventObjectRole::ZoneChangeSuccessor && pattern.supplies_object(role)
+            }
             Self::AttackDeclaration { .. } => {
                 role == EventObjectRole::Attacked && event.is_whole_declaration()
             }
@@ -1025,17 +1028,24 @@ impl EventPattern {
     /// partitioning or filtering the attackers by controller or destination.
     pub(super) fn is_whole_declaration(&self) -> bool {
         self.alternatives().all(|event| {
-            matches!(event, Self::AttackDeclaration {
+            let Self::AttackDeclaration {
+                player,
                 attackers,
                 defender: None,
                 per_defender: false,
                 ..
-            } if matches!(
-                attackers.0.as_slice(),
-                [] | [Atom::Type {
-                    kind: CardKind::Creature
-                }]
-            ))
+            } = event
+            else {
+                return false;
+            };
+            // CR 508.1a: every attacker is a creature its player controls.
+            attackers.0.iter().all(|atom| match atom {
+                Atom::Type {
+                    kind: CardKind::Creature,
+                } => true,
+                Atom::ControlledBy { player: theirs } => theirs.is_you() || theirs == player,
+                _ => false,
+            })
         })
     }
 

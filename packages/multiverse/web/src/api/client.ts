@@ -1,6 +1,6 @@
 import { guestMode } from "./guest-mode.ts";
 import { guestMethods } from "./guest-client.ts";
-import type { BlockedDeck, BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameBoard, NoBoard, GameLaunchResult, GameRecord, GameServersView, GameServerView, GameServerStatus, HostedHumanSeat, Opponents, PreconSummary, SeatChoice, StoredReplay } from "@multiverse/game/contracts";
+import type { BlockedDeck, BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameBoard, NoBoard, GameLaunchResult, GameView, GameServersView, GameServerView, GameServerStatus, HostedHumanSeat, Opponents, PreconSummary, SeatChoice, StoredReplay } from "@multiverse/game/contracts";
 import type {
   CommandMeta, Allocation, Printing, ChosenPrinting,
   Focus as ServerFocus, FocusReport,
@@ -42,7 +42,7 @@ export type { PlaytestView, PlaytestAction, PlaytestUiPatch, RulesChoices, Playt
 
 
 export type { BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameBoard, NoBoard, Opponents };
-export type { BlockedDeck, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameRecord, GameLaunchResult, GameServersView, GameServerView, GameServerStatus, PreconSummary, SeatChoice, StoredReplay };
+export type { BlockedDeck, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameView, GameLaunchResult, GameServersView, GameServerView, GameServerStatus, PreconSummary, SeatChoice, StoredReplay };
 export type { GameServerRecord, PairingDetails };
 export type { Currency, Store, PriceSource, CardRow };
 
@@ -210,8 +210,9 @@ const accountApi = {
   /** Start an isolated practice game from a recorded seat-0 decision of a finished game. */
   branchGame: (id: string, cursor: string, decision_token: string, request_id: string) =>
     request<GameLaunchResult>("POST", `/api/games/${id}/branch`, { cursor, decision_token, request_id }, AbortSignal.timeout(35_000)),
-  listGames: () => request<{ games: GameRecord[] }>("GET", "/api/games"),
-  getGame: (id: string, signal?: AbortSignal) => request<{ game: GameRecord }>("GET", `/api/games/${id}`, undefined, signal),
+  listGames: () => request<{ games: GameView[] }>("GET", "/api/games"),
+  getGame: (id: string, signal?: AbortSignal) => request<{ game: GameView }>("GET", `/api/games/${id}`, undefined, signal),
+  playAgain: (id: string, request_id: string) => request<GameLaunchResult>("POST", "/api/games", { again: id, request_id }),
   resumeGame: (id: string) => request<GameLaunchResult>("POST", `/api/games/${id}/resume`, {}),
   humanGameSeat: (id: string, signal?: AbortSignal) => request<HostedHumanSeat>("POST", `/api/games/${id}/seat`, {}, signal),
   /** The board of a game begun from a playtest, as it stands, and what it leaves out; the game goes on. */
@@ -220,7 +221,7 @@ const accountApi = {
   gameBoardReady: (id: string) => request<{ not_now: NoBoard | null }>("GET", `/api/games/${id}/board/ready`),
   /** The tokens each of these cards makes. */
   tokensMadeBy: (ids: readonly string[]) => request<{ creators: Record<string, TokenPrinting[]> }>("GET", `/api/token-printings?made_by=${ids.join(",")}`),
-  endGame: (id: string) => request<{ game: GameRecord }>("POST", `/api/games/${id}/end`, {}),
+  endGame: (id: string) => request<{ game: GameView }>("POST", `/api/games/${id}/end`, {}),
   removeGame: (id: string) => request<{ removed: true }>("DELETE", `/api/games/${id}`),
   /** `id` names one report: without a note it opens it, which fixes the moment it is about. */
   reportGame: (game: string, request_id: string, note?: string) => request<{ sent: boolean }>("POST", `/api/games/${game}/report`, { request_id, ...(note === undefined ? {} : { note }) }, AbortSignal.timeout(20_000)),

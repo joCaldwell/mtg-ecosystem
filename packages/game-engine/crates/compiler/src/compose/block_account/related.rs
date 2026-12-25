@@ -28,6 +28,8 @@ pub(super) fn cost_object(abilities: &[ast::Ability]) -> Option<CostObject> {
         ast::Cost::Sacrifice(_)
         | ast::Cost::Reveal(_)
         | ast::Cost::Discard(_)
+        | ast::Cost::TapObjects(_)
+        | ast::Cost::Return(_)
         | ast::Cost::Exile(_) => object_evidence::selected_event(Some(cost), None)?,
         _ => return None,
     };
@@ -44,6 +46,14 @@ pub(super) fn cost_object(abilities: &[ast::Ability]) -> Option<CostObject> {
         },
         event,
     ))
+}
+
+/// What an earlier paragraph's `choice` chose.
+fn linked_choice(choice: &Choice) -> Option<ResolvedRef> {
+    Some(ResolvedRef::Past(Past::Linked {
+        block: choice.block,
+        of: Box::new(Past::Picked(choice.step.clone())),
+    }))
 }
 
 impl Walker<'_> {
@@ -84,7 +94,7 @@ impl Walker<'_> {
                 let reference = match (selected.as_slice(), cost) {
                     ([step], None)
                         if event == ast::ObjectRelationEventResultEvent::Sacrifice
-                            && self.named.iter().any(|(name, at)| {
+                            && self.mentions.iter().any(|(name, at)| {
                                 at == *step
                                     && matches!(
                                         name,
@@ -105,18 +115,20 @@ impl Walker<'_> {
                         {
                             return Err(no("related:sacrificed"));
                         }
-                        step_result(step.as_str(), StepResultRole::Selection)
+                        ResolvedRef::Past(Past::Picked((step.as_str()).into()))
                     }
-                    ([], Some(cost)) => {
-                        ResolvedRef::LinkedResult(Box::new(ResolvedRefLinkedResult {
-                            block: i64::try_from(cost.block).map_err(|_| no("cost:block"))?,
-                            step: cost.step.clone(),
-                            role: StepResultRole::Selection,
-                        }))
-                    }
+                    ([], Some(cost)) => linked_choice(cost).ok_or_else(|| no("cost:block"))?,
                     _ => return Err(no("related:sacrificed")),
                 };
                 self.refer(path.to_owned(), reference);
+            }
+            // CR 601.2h, 608.2h: "the sacrificed creatures" that no
+            // instruction sacrificed are what the cost took.
+            _ if related.number == ast::ObjectRefCopyResultNumber::Plural
+                && let Some(event) = resolution::event_result(related)
+                && let Some(paid) = self.paid(path, event) =>
+            {
+                self.refer(path.to_owned(), paid);
             }
             // CR 608.2c, 701.20a: "the revealed cards" are those the one
             // earlier library reveal showed.
@@ -132,10 +144,20 @@ impl Walker<'_> {
                     _ => None,
                 };
                 let revealed = match picked {
-                    Some(what) => step_result(what, StepResultRole::Selection),
-                    None => step_result(self.library_reveal(path)?, StepResultRole::Objects),
+                    Some(what) => ResolvedRef::Past(Past::Picked(what)),
+                    None => ResolvedRef::Past(Past::Step(self.library_reveal(path)?)),
                 };
                 self.refer(path.to_owned(), revealed);
+            }
+            // CR 608.2c, 701.20a: "the revealed card" is the one card the one
+            // earlier reveal showed.
+            _ if reveal_result(&related.relation)
+                && related.number == ast::ObjectRefCopyResultNumber::Singular
+                && !described(&related.filter)
+                && let [(at, ast::Effect::Reveal(reveal))] = self.reveals(path).as_slice()
+                && let Some(shown) = one_shown(at, &reveal.what) =>
+            {
+                self.refer(path.to_owned(), shown);
             }
             // CR 406.2, 608.2c: "the cards exiled this way", "the milled
             // card" and "the card returned this way" are the objects of the
@@ -144,11 +166,50 @@ impl Walker<'_> {
                 let step = self.earlier_step(path, "ref:related", |effect| {
                     object_evidence::performed(effect) == Some(event)
                 })?;
-                self.refer(path.to_owned(), step_result(&step, StepResultRole::Objects));
+                self.refer(path.to_owned(), ResolvedRef::Past(Past::Step(step)));
             }
             _ => return Err(Decline(format!("ref:{}", printed_ref.unwrap_or("object")))),
         }
         Ok(())
+    }
+
+    /// CR 601.2h, 602.2b, 608.2h: what the cost that performed `event` took,
+    /// when no instruction before `path` performs it.
+    pub(super) fn paid(
+        &self,
+        path: &str,
+        event: ast::ObjectRelationEventResultEvent,
+    ) -> Option<ResolvedRef> {
+        let performed = |effect: &ast::Effect| {
+            object_evidence::performed(effect) == Some(event)
+                || object_evidence::selected_event(None, Some(effect)) == Some(event)
+        };
+        if path.starts_with("/costs/")
+            || (self.paths.nodes()).any(|(at, node)| {
+                matches!(node, ast::AbilityNode::Effect(effect) if performed(effect))
+                    && after(at, path)
+            })
+        {
+            return None;
+        }
+        // CR 701.21a: "sacrifice this creature and any number of others"
+        // took the source too, which no list of what was chosen holds.
+        let takes_source = (self.paths.nodes()).any(|(at, node)| {
+            matches!(node, ast::AbilityNode::Cost(cost)
+                if at.starts_with("/costs/") && object_evidence::cost_moves_source(cost))
+        });
+        if takes_source {
+            return None;
+        }
+        let mut own = (self.selections.iter())
+            .filter(|(at, selected)| *selected == event && at.starts_with("/costs/"));
+        match (own.next(), own.next()) {
+            (Some((at, _)), None) => Some(ResolvedRef::Past(Past::Picked((at.as_str()).into()))),
+            (None, _) => (self.cost_object)
+                .filter(|(_, paid)| self.kind == "spell" && *paid == event)
+                .and_then(|(choice, _)| linked_choice(choice)),
+            _ => None,
+        }
     }
 
     /// Record that a later selection was drawn from `step`'s objects.
@@ -199,6 +260,20 @@ impl Walker<'_> {
     }
 }
 
+/// The one card the reveal at `at` shows.
+fn one_shown(at: &str, what: &ast::ObjectRef) -> Option<ResolvedRef> {
+    let one = |count: &ast::Amount| matches!(count, ast::Amount::Fixed(n) if n.value == 1);
+    match what {
+        ast::ObjectRef::LibraryCards(cards) if one(&cards.count) => {
+            Some(ResolvedRef::Past(Past::Step(at.into())))
+        }
+        ast::ObjectRef::Filter(card) if one(&card.count) => {
+            Some(ResolvedRef::Past(Past::Picked(format!("{at}/what"))))
+        }
+        _ => None,
+    }
+}
+
 fn reveals_library(effect: &ast::Effect) -> bool {
     matches!(effect, ast::Effect::Reveal(reveal)
         if matches!(reveal.what.as_ref(), ast::ObjectRef::LibraryCards(_)))
@@ -221,6 +296,21 @@ pub(super) fn revealed_this_way(filter: &ast::ObjectFilter) -> bool {
 pub(super) fn revealed_cards(object: &ast::ObjectRef) -> bool {
     matches!(object, ast::ObjectRef::Related(related)
         if reveal_result(&related.relation) && !described(&related.filter))
+}
+
+/// "The rest of those cards" says no more than "the rest".
+pub(super) fn rest_of_those(object: &mut ast::ObjectRef) {
+    if let ast::ObjectRef::Rest(rest) = object
+        && rest.of.as_deref().is_some_and(those_cards)
+    {
+        rest.of = None;
+    }
+}
+
+/// "Those cards", said of nothing more.
+fn those_cards(object: &ast::ObjectRef) -> bool {
+    matches!(object, ast::ObjectRef::That(that)
+        if that.plural.is_some() && !described(&that.filter))
 }
 
 /// Whether `filter` says more of its objects than that they are cards of

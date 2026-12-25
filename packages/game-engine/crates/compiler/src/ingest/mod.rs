@@ -64,6 +64,10 @@ pub(crate) struct SourceLine {
     /// Each recorded node's printed end in `text` (CR 603.7, 113.10 clause spans).
     #[serde(skip)]
     pub(crate) node_ends: std::collections::BTreeMap<String, usize>,
+    /// The archive path of the innermost node each full stop or closing quote
+    /// belongs to, by where it ends in `text`.
+    #[serde(skip)]
+    pub(crate) stops: std::collections::BTreeMap<usize, String>,
     /// CR 207.2: the block's removed reminder texts, as printed.
     #[serde(skip)]
     pub(crate) reminders: Vec<String>,

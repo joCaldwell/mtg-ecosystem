@@ -73,10 +73,10 @@ fn a_spell_is_cast_with_what_a_permanent_gives_it() {
             "life 1=37; zone 3=G0",
         ),
         (
-            "an artifact taps for mana beside two sacrifices put in order",
+            "an artifact taps for mana beside two sacrifices",
             &[ANHELO, FLING, STATUARY, PIKER],
             "any; 0H Fling; 0B Anhelo, the Painter; 0B Inspiring Statuary; 0B Goblin Piker; 0B Grizzly Bears; 0B Mountain; 0B Darksteel Relic",
-            "cast 0; add_cost 0; t p1; reserve 6; pay 5; pickc 4; pickc 3; req; recover; chk reason=0:OrderCosts; pick 0; pass 4; pick -; settle",
+            "cast 0; add_cost 0; t p1; reserve 6; pay 5; pickc 4; pickc 3; req; recover; pass 4; pick -; settle",
             "life 1=36; tap 6=y; zone 3=G0; zone 4=G0",
         ),
         (

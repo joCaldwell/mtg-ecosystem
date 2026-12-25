@@ -23,7 +23,7 @@ function object(value: unknown, keys: readonly string[]): value is Record<string
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 }
-const bindingKeys = ['origin', 'match', 'seat', 'engineBuild', 'serverBuild', 'catalog', 'protocol'] as const;
+const bindingKeys = ['origin', 'match', 'seat', 'engineBuild', 'serverBuild', 'protocol'] as const;
 /** Strict local record decoding. Wire decoding is exclusively injected SDK code.
  * Stored records contain only a binding and exact command, never a capability,
  * observation, diagnostic, or redundant unvalidated envelope. */
@@ -40,7 +40,7 @@ export function decodeRecord(value: unknown, codec: CommandCodec): JournalRecord
     const origin = new URL(binding.origin);
     if (!/^https?:\/\/[^/?#@]+$/.test(binding.origin) || origin.username !== '' || origin.password !== '' || !['http:', 'https:'].includes(origin.protocol)
       || !/^[0-9a-f]{1,64}$/.test(binding.match) || !/^[0-5]$/.test(binding.seat)
-      || ![binding.engineBuild, binding.serverBuild, binding.catalog, binding.protocol].every(item => /^[0-9a-f]{64}$/.test(item))) throw new Error();
+      || ![binding.engineBuild, binding.serverBuild, binding.protocol].every(item => /^[0-9a-f]{64}$/.test(item))) throw new Error();
     const prepared = codec.parse(value.exactBody);
     return immutable({ version: 1, binding: { ...binding }, ...prepared });
   } catch { throw new JournalFailure('corrupt'); }
