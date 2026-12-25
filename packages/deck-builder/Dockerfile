@@ -83,7 +83,8 @@ COPY --from=build /app/packages/game/server ./packages/game/server
 COPY --from=build /app/packages/game/shared ./packages/game/shared
 # The saved replay format, which the server shares with the browser.
 COPY --from=build /app/packages/game/web/src/presentation/replay-format.ts ./packages/game/web/src/presentation/replay-format.ts
-# Bot precons (Pool B, MTGJSON; NOTICE beside it), read by game/server/precons.ts.
+# Bot decks (MTGJSON; a NOTICE beside each), read by game/server/bot-decks.ts.
+COPY packages/game/data/bot-decks.json packages/game/data/NOTICE ./packages/game/data/
 COPY packages/game-engine/rl/data/poolb-decks.json packages/game-engine/rl/data/NOTICE* ./packages/game-engine/rl/data/
 # Pure public qualification boundary used by the product even with native off.
 COPY --from=build /app/packages/game/package.json ./packages/game/package.json
