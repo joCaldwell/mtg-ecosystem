@@ -663,7 +663,6 @@ fn validate_battlefield_entry(txn: &RulesTxn) -> Result<(), String> {
                 .take(if live { 1 } else { 2 })
                 .any(|input| input.player == player && input.decision_id == decision_id);
             if player != entry.controller
-                || entry.force_tapped != casting::enters_tapped(txn, permission.as_ref())
                 || source != entry.object
                 || !matches!(resume, Frame::Priority | Frame::Kernel { .. })
                 || !accepted
@@ -674,6 +673,10 @@ fn validate_battlefield_entry(txn: &RulesTxn) -> Result<(), String> {
                 txn.validate_land_play_in_frame(player, source.card, face, resume)
                     .map_err(|error| format!("invalid suspended land play: {error}"))?;
                 let object = txn.current(source)?;
+                let under = permission.as_ref();
+                if entry.force_tapped != casting::enters_tapped(txn, under, player, object, face)? {
+                    return Err("invalid suspended land play entry".into());
+                }
                 let ways = match resume {
                     Frame::Priority => casting::land_ways(txn, player, object, face)?,
                     _ => vec![],

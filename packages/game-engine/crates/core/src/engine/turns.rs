@@ -396,7 +396,8 @@ fn play_land(
         }
         None => return Err("missing or used play permission".into()),
     };
-    let tapped = casting::enters_tapped(txn, permission.as_ref());
+    let tapped =
+        casting::enters_tapped(txn, permission.as_ref(), player, txn.current(object)?, face)?;
     txn.begin_battlefield_entry(
         object,
         BatchCause::LandPlay {

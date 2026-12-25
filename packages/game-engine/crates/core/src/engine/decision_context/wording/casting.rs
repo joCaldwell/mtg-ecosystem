@@ -249,13 +249,15 @@ pub(in crate::engine::decision_context) fn zone_cast_offer(
         };
         shown && !waits
     });
+    let permission_oracle_id =
+        engine_casting::permission_oracle_id(txn, cast.play_permission.as_ref(), None);
     if printed_route || cast.face_down {
         return (price.is_some() || price_open).then_some(ZoneCastOffer {
             keyword: None,
             price,
             price_open,
             terms: vec![],
-            permission_oracle_id: None,
+            permission_oracle_id,
         });
     }
     Some(ZoneCastOffer {
@@ -264,11 +266,7 @@ pub(in crate::engine::decision_context) fn zone_cast_offer(
         price,
         price_open,
         terms: offered_terms(&offer),
-        permission_oracle_id: engine_casting::permission_oracle_id(
-            txn,
-            cast.play_permission.as_ref(),
-            None,
-        ),
+        permission_oracle_id,
     })
 }
 
