@@ -39,12 +39,13 @@ async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>
   };
   const { key, server } = pair();
   const calls: string[] = [], stops: string[] = [];
-  let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], people: [{ seat: 0, waiting_since: null, clock_expired: false }], rule_fault: false, limit_stop: null, outcome: null, catalog_sha256: "c".repeat(64) };
+  let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], people: [{ seat: 0, waiting_since: null, clock_expired: false, out: false }], rule_fault: false, limit_stop: null, outcome: null, catalog_sha256: "c".repeat(64) };
   const local: NativeGameAdapter = {
     identity, lifecycle_qualified: true,
-    async admit(_format, d) { calls.push("admit"); return { state: "supported", identity, decks: d.map(deck => deck.cards) }; },
+    async admit(_format, d) { calls.push("admit"); return { state: "supported", identity, decks: d }; },
     async checkBoard() { return { state: "checked", identity, refusals: [] }; },
     async board(game) { calls.push(`export:${game.id}`); return { before: "pause", started: { turn: 3 }, answer: { state: "ready", export: { board: { turn: 9 }, dropped: [] } } } as never; },
+    async changeSeat({ seat, change }) { calls.push(`seat:${JSON.stringify([seat, change])}`); return { state: "changed", player: change.to, changes: change.changes + 1 }; },
     async lastAnswer(game) { calls.push(`answer:${game.id}`); return 41; },
     async ensure(game, _signal, board) { calls.push(`ensure:${game.id}`); if (board) calls.push(`board:${JSON.stringify([board, game.modes.slice(1)])}`); },
     async status() { return status; },
@@ -218,7 +219,7 @@ test("think time runs on the site's clock, whatever the server's clock says", as
     const id = launched.game.id as string;
     await until(() => f.record(id).state === "active", "active");
     // A server clock an hour ahead is neither invalid status nor a long wait.
-    const waiting = (waiting_since: number | null) => f.setStatus({ people: [{ seat: 0, waiting_since, clock_expired: false }] });
+    const waiting = (waiting_since: number | null) => f.setStatus({ people: [{ seat: 0, waiting_since, clock_expired: false, out: false }] });
     const ahead = Date.now() + 3_600_000, before = Date.now();
     waiting(ahead);
     await until(() => f.record(id).waits[0]?.host_since === ahead, "first wait");

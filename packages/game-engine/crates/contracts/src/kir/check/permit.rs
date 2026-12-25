@@ -163,7 +163,7 @@ fn opens(permit: &Permit, told: impl Fn(&ZoneExpr, &Pred) -> bool) -> bool {
 }
 
 fn then_admitted(then: &Then, stands: Stands<'_>) -> bool {
-    cast_spell_filter_admitted(&then.spell)
+    Acting::Spell.reads(&then.spell)
         && match &then.does {
             Follows::ExiledInstead => true,
             Follows::Enters { tapped, counters } => {
@@ -269,7 +269,7 @@ impl Walk<'_, '_> {
         for cond in bounds.chain(until_bound) {
             self.audit_play_permission_bound(cond)?;
         }
-        if !cast_spell_filter_admitted(&given.spell) {
+        if !Acting::Spell.reads(&given.spell) {
             return unaudited("play permission spell");
         }
         let admitted = match &given.cards {

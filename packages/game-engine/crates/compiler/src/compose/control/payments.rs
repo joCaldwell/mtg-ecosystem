@@ -1,4 +1,5 @@
 use super::*;
+use crate::operands::Printed;
 
 impl Site<'_> {
     pub(super) fn player(&self, path: &str) -> Result<PlayerExpr, Failure> {
@@ -69,15 +70,12 @@ impl Site<'_> {
         let (set, count) = if card {
             let filter = &what.filter;
             let zone = filter.zone.as_deref()?;
-            let owner = crate::compose::costs::your_graveyard(zone).then(|| payer.clone());
+            if !crate::compose::costs::your_graveyard(zone) {
+                return None;
+            }
             let count = kir::Amount::fixed(i64::from(crate::operands::fixed_count(&what.count)?));
-            let counted = crate::operands::lower_count_with(
-                filter,
-                self.context,
-                Some(owner?),
-                crate::operands::lower_card_filter,
-            );
-            (crate::operands::counted(counted.ok()?).ok()?, count)
+            let mut at = Printed::by(payer.clone()).naming(self.vars);
+            (crate::operands::set(filter, &mut at).ok()?, count)
         } else {
             let mut back = back.clone();
             let ast::ObjectRef::Filter(what) = &mut *back.what else {
@@ -227,16 +225,9 @@ pub(in super::super) fn priced_x<'e>(
 /// CR 118.12: "any player may", "unless an opponent pays": the players asked
 /// in turn (CR 101.4). Everyone is asked, even after one of them did it.
 /// Release notes: https://scryfall.com/card/eld/84/clackbridge-troll
-pub(crate) fn any_player(who: &ast::PlayerRef, context: kir::Context) -> Option<PlayerExpr> {
-    use ast::PlayerRef as P;
-    match who {
-        P::APlayer(_) => Some(PlayerExpr::EachPlayer),
-        P::AnOpponent(_) => Some(PlayerExpr::opponents(context)),
-        P::AnyOneOf(any) => match &*any.among {
-            P::EachPlayer(_) => Some(PlayerExpr::EachPlayer),
-            P::EachOpponent(_) => Some(PlayerExpr::opponents(context)),
-            _ => None,
-        },
+pub(crate) fn asked(who: &ast::PlayerRef, context: kir::Context) -> Option<PlayerExpr> {
+    match crate::operands::players(who, &mut Printed::of(context)) {
+        Ok(crate::operands::Who::Some(group)) => Some(group),
         _ => None,
     }
 }
@@ -266,36 +257,13 @@ impl crate::operands::Place for Asked<'_> {
         (self.site.mention_now(&at, false)?)
             .ok_or_else(|| unsupported("compose.control", "payment:object"))
     }
-    fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
-        crate::operands::Printed {
-            context: self.site.context,
-            vars: self.site.vars,
-        }
-        .player(who)
+    fn vars(&self) -> Option<&crate::compose::vars::VarIds<'_>> {
+        Some(self.site.vars)
     }
     fn count(&mut self, of: &ast::ObjectFilter) -> Result<kir::Amount, Failure> {
-        if let Some(revealed) = crate::rules::card_result::revealed_count(of)? {
+        if let Some(revealed) = crate::rules::card_result::revealed_count(of, self)? {
             return Ok(revealed);
         }
-        let mut plain = of.clone();
-        let shared = crate::operands::shared_value(of, &mut plain, |with| {
-            let object = self.object(crate::operands::compared_object(with)?)?;
-            Ok(SetExpr::One { object })
-        })?;
-        let mut count = crate::operands::Printed {
-            context: self.site.context,
-            vars: self.site.vars,
-        }
-        .count(&crate::references::copied(of, plain))?;
-        if let Some(shared) = shared {
-            let kir::Amount::Count {
-                set: SetExpr::Matching { filter, .. },
-            } = &mut count
-            else {
-                return Err(unsupported("compose.control", "payment:count"));
-            };
-            filter.0.push(shared);
-        }
-        Ok(count)
+        crate::operands::count(of, self)
     }
 }

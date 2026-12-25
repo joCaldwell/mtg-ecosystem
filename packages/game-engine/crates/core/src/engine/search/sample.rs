@@ -6,6 +6,7 @@ pub struct SampledGame {
     proposal: Arc<WorldProposal>,
     origin_id: String,
 }
+#[mtg_de::via_value]
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SampleSnapshot {

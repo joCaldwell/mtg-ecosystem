@@ -2,7 +2,7 @@
 //! that later words read.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::compose::control::any_player;
+use crate::compose::control::asked;
 use crate::compose::costs::resolving;
 use crate::references::PrintedX;
 
@@ -76,14 +76,18 @@ pub(super) fn object(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction
 }
 
 fn payer(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
-    match any_player(who, cx.context) {
+    match asked(who, cx.context) {
         Some(group) => Ok(group),
-        None => pilot_player(cx, who),
+        None => cx.doer(who),
     }
 }
 
 fn at<'a, 'b>(cx: &'a mut StepCx<'b>) -> super::amounts::Step<'a, 'b> {
-    super::amounts::Step { cx, subject: None }
+    super::amounts::Step {
+        cx,
+        subject: None,
+        mover: None,
+    }
 }
 
 /// The source itself, or permanents of the payer's choice.
@@ -155,11 +159,11 @@ fn any_mana(
     }
     let from_you = match pay.starting_with.as_deref() {
         None => false,
-        Some(who) if pilot_player(cx, who)?.is_you() => true,
+        Some(who) if cx.doer(who)?.is_you() => true,
         Some(_) => return Err(refused("starting_with")),
     };
     let payment = |payer| kir::Node::Pay(kir::Pay::any_mana(payer));
-    let node = match pilot_player(cx, &pay.who)? {
+    let node = match cx.doer(&pay.who)? {
         you if you.is_you() && !from_you => payment(you),
         players @ PlayerExpr::EachPlayer => {
             let member = cx.vars.bind();

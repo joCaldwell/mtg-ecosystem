@@ -1,4 +1,5 @@
 //! CR 508-510, 611.2c: the words for a resolved effect's combat rules.
+use super::phrases::listed;
 use super::*;
 use crate::engine::combat::{BoundPlayer, LiveRule};
 use mtg_contracts::kir::CombatWanted;
@@ -63,7 +64,7 @@ fn combat_rule_text(
         1 => "1 creature".to_owned(),
         n => format!("{n} creatures"),
     };
-    let described = |filter| noun_phrase(filter, NounBase::Creatures, Some(viewer), controller);
+    let described = |filter| listed(filter, "creature", viewer, controller);
     let does = match act {
         CombatAct::Attack => number("attacks", "attack"),
         CombatAct::Block => number("blocks", "block"),

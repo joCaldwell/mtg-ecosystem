@@ -101,23 +101,11 @@ pub(super) fn mover(
     if shown.who.as_ref() == Some(who) {
         return Ok(actor);
     }
-    let named = pilot_player(cx, who)?;
+    let named = cx.doer(who)?;
     match named == actor || shown.looker.is_none() && named == shown.owner {
         true => Ok(named),
         false => Err(step("move-zone", "mover")),
     }
-}
-
-/// CR 107.3a, 607.2d, 608.2c: the filter of a card picked among inspected
-/// ones. X is the announced one unless the sentence defines it.
-pub(super) fn picked_filter(
-    cx: &mut StepCx<'_>,
-    filter: &ast::ObjectFilter,
-) -> Result<kir::Pred, Failure> {
-    let announced = cx.x.is_none();
-    card_filter(cx, filter, |filter| {
-        crate::operands::lower_picked_card_filter(filter, announced)
-    })
 }
 
 /// CR 608.2c, 608.2g: the shown cards `among` names, for a cast among them:
@@ -156,12 +144,7 @@ pub(super) fn selection(
             let mut plain = (**filter).clone();
             plain.from_among = None;
             let plain = references::copied(&**filter, plain);
-            (
-                pool,
-                picked_filter(cx, &plain)?,
-                count,
-                *up_to == Some(true),
-            )
+            (pool, cx.cards(&plain)?, count, *up_to == Some(true))
         }
         ast::ObjectRef::FromPool(selected) => {
             let Some(pool) = references::shown(&selected.pool) else {
@@ -233,7 +216,7 @@ pub(super) fn every(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option
     }
     let other = filter.other.take().is_some();
     let filter = references::copied(&**printed, filter);
-    let filter = picked_filter(cx, &filter)?;
+    let filter = cx.cards(&filter)?;
     let set = match other {
         true => {
             // CR 608.2c: other than the one the text named: a source is
@@ -279,9 +262,7 @@ fn slots(
                 count,
                 up_to: None,
                 group_constraints: None,
-            } if matches!(&**count, ast::Amount::Fixed(n) if n.value == 1) => {
-                picked_filter(cx, filter)
-            }
+            } if matches!(&**count, ast::Amount::Fixed(n) if n.value == 1) => cx.cards(filter),
             _ => Err(reject("selection")),
         })
         .collect::<Result<_, _>>()?;
@@ -599,7 +580,7 @@ fn inspected_destination(
     if !match to.owner.as_deref() {
         Some(Owner::Your) => own,
         Some(Owner::ItsOwner) => true,
-        Some(Owner::PlayerRef(player)) => pilot_player(cx, player)? == *owner,
+        Some(Owner::PlayerRef(player)) => cx.doer(player)? == *owner,
         Some(Owner::Their | Owner::ThatPlayer) => !own,
         _ => false,
     } {
@@ -697,7 +678,7 @@ pub(super) fn earlier_cards(
         return Err(reject("selection"));
     };
     let to = to(cx, owner.as_ref())?;
-    let set = matching(set, crate::operands::lower_card_filter(&filter)?);
+    let set = matching(set, cx.cards(&filter)?);
     let maximum = super::look::count(count)?;
     let minimum = if *up_to == Some(true) { 0 } else { maximum };
     let var = cx.vars.bind().hold();
@@ -754,7 +735,7 @@ fn event_pick(
         .take_if(|by| matches!(by, ast::EffectMoveZoneController::Owner));
     let to = printed_destination(cx, &plain, &you.clone(), you.clone(), None)?;
     let up_to = pick.up_to.is_some();
-    let domain = super::choose_object::selected(set, Some((&pick.count, up_to)), None)?;
+    let domain = super::choose_object::selected(cx, set, Some((&pick.count, up_to)), None)?;
     let var = cx.vars.bind().hold();
     let chooser = kir::ChoiceBy::decision(you);
     Ok(Some(Instruction::Kernel {

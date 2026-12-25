@@ -53,7 +53,7 @@ fn payment_title(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> Option<Stri
         let spell = entry.source?;
         let card = txn.handle_for(viewer, spell).ok()?;
         if txn.is_face_down(spell) {
-            Action::CastFaceDown { card }
+            Action::CastFaceDown { card, under: None }
         } else {
             Action::Cast { card }
         }

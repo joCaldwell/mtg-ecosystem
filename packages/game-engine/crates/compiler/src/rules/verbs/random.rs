@@ -55,7 +55,7 @@ pub(super) fn die(
         .ok()
         .filter(|sides| *sides >= 2)
         .ok_or_else(|| reject_roll("sides"))?;
-    let player = pilot_player(cx, &roll.who)?;
+    let player = cx.doer(&roll.who)?;
     if !player.is_you() {
         return Err(reject_roll("roller"));
     }
@@ -97,8 +97,7 @@ pub(super) fn table(
                 .vars
                 .named(&format!("{path}/adjustments/0/amount/of"))
                 .ok_or_else(|| reject_roll("adjustment_scope"))?;
-            let set = graveyard_filter(cx, &count.of, None)?
-                .ok_or_else(|| reject_roll("adjustment_zone"))?;
+            let set = cx.set(&count.of, None)?;
             Some((id, set))
         }
         _ => return Err(reject_roll("adjustments")),

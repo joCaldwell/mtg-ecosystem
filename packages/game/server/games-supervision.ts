@@ -1,10 +1,12 @@
 import { ServiceError, type Actor, type ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
 import type { BoardStart } from "@multiverse/game-server-sdk";
-import type { GameCoordinatorOptions, GameDiagnosticEvent, GameOpening, GamePause, StoredGame, GameStopTarget, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
+import type { GameCoordinatorOptions, GameDiagnosticEvent, GameOpening, GamePause, StoredGame, GameStopTarget, NativeGameAdapter, NativeGameStatus, SeatChange, SeatChanged, SeatWait } from "../shared/contracts.ts";
 import { ended, sameIdentity, statusValid, validateOpening, type CallFn } from "./games-admission.ts";
 import type { Presence } from "./presence.ts";
 import { hostGame, hostRef, seatCall } from "./host-game.ts";
 import { collectOpening } from "./relay-protocol.ts";
+import { seatGrant } from "./game-view.ts";
+import { heard, playerOf, playing } from "./seat-players.ts";
 
 export interface SupervisionContext {
   ports: ApplicationPorts;
@@ -84,12 +86,26 @@ export function createGameSupervisor(ctx: SupervisionContext) {
     if (native) try { await pause(native, record, reason); } catch { /* retried */ }
   }
 
-  /** The first seat of a shared game whose person was removed, and the end of every such person's polls. Callers hold `sql`. */
-  function goneSeat(record: StoredGame): number | undefined {
-    if (!record.shared || ended(record)) return undefined;
+  /** The seats of a shared game whose people left for good, and the end of every such person's polls. Callers hold `sql`. */
+  function goneSeats(record: StoredGame): number[] {
+    if (!record.shared || ended(record)) return [];
     const gone = (db.prepare("SELECT seat FROM game_people WHERE game_id=? AND (revoked_at IS NOT NULL OR user_id IS NULL) ORDER BY seat").all(record.id) as { seat: number }[]).map(row => row.seat);
     for (const seat of gone) presence.cut(record.id, seat);
-    return gone[0];
+    return gone;
+  }
+  /** Who left last, if no person plays any more and no bot has taken their seat yet. Callers hold `sql`. */
+  function lastGone(record: StoredGame): number | undefined {
+    const gone = goneSeats(record);
+    return playing(record, gone).length ? undefined : gone.find(seat => !record.out?.includes(seat) && playerOf(record, seat).player !== "bot");
+  }
+
+  /** Asks the host to change a seat's player. It rejects when nobody knows what became of it; the next status tells. */
+  async function changePlayer(native: NativeGameAdapter, record: StoredGame, seat: number, change: Omit<SeatChange, "changes">): Promise<SeatChanged> {
+    const { changes } = playerOf(record, seat);
+    const answer = await call(signal => native.changeSeat({ ...seatCall(record, seat), change: { ...change, changes } }, signal));
+    heard(record, seat, answer);
+    if (answer.state === "changed") record.waits = record.waits.filter(wait => wait.seat !== seat);
+    return answer;
   }
 
   /** The record's server is away or was removed. Absence pauses a live game
@@ -169,29 +185,41 @@ export function createGameSupervisor(ctx: SupervisionContext) {
       if (status.outcome) {
         record.outcome = status.outcome.kind === "draw" ? { kind: "draw" } : { kind: "win", winner: status.outcome.winner };
         record.state = "completed"; record.pause = null; delete record.limit_stop; record.completed_at = now();
-        // Whoever was removed while the host answered lost their seat in a game not over yet.
-        await sql(() => transaction(() => {
-          const gone = goneSeat({ ...record, state: "active" });
-          if (gone !== undefined) { delete record.completed_at; interrupt(record, "person_gone", gone); }
-          writeRecord(record);
-        }));
+        await save(record);
         return record;
       }
-      // The native clock is a person's decision limit; its seats stop on it,
-      // so read it before their exit looks like a consumer failure.
-      const timedOut = async (seat: number) => { record.pause_seat = seat; await pause(native, record, "human_timeout"); return record; };
-      const expired = status.people.find(person => person.clock_expired);
-      if (expired) return await timedOut(expired.seat);
       // A rules error stops the game for good; resuming would only replay it.
       if (status.rule_fault) { await pause(native, record, "rule_fault"); return record; }
-      if (status.consumers.some(v => v !== "running")) { await pause(native, record, "consumer_failed"); return record; }
+      // A status from before the last change says nothing of that seat's clock.
+      for (const { seat, handed } of status.people) if (handed) heard(record, seat, handed);
+      const people = status.people.filter(({ seat, handed }) => (handed?.changes ?? 0) === playerOf(record, seat).changes);
+      const out = status.people.flatMap(({ seat, out }) => out || record.out?.includes(seat) ? [seat] : []);
+      if (out.length) record.out = out;
+      // A self-hosted server's clock is its own, so its new wait starts when the site first sees it.
+      record.waits = people.flatMap(({ seat, waiting_since, hidden }) => waiting_since === null ? [] :
+        [record.waits.find(wait => wait.seat === seat && wait.host_since === waiting_since) ?? { seat, since: record.server ? now() : waiting_since, host_since: waiting_since, ...(hidden && { hidden }) }]);
+      const late = (wait: SeatWait) => asked - Math.max(wait.since, record.resumed_at ?? 0, record.server && changed.get(record.server) || 0) >= thinkTime + (wait.seat ? BEHIND_MS : 0);
+      // A bot plays on for whoever is gone or lets their time run out; without another person the game ends.
+      const gone = await sql(() => goneSeats(record));
+      const leaving = [
+        ...gone.filter(seat => playerOf(record, seat).player !== "bot").map(seat => ({ seat, reason: "person_gone" as const, waiting_since: null })),
+        ...people.filter(({ seat, clock_expired }) => !gone.includes(seat) && (clock_expired || record.waits.some(wait => wait.seat === seat && late(wait))))
+          .map(({ seat, waiting_since }) => ({ seat, reason: "human_timeout" as const, waiting_since })),
+      ];
+      const seats = [...gone, ...leaving.map(({ seat }) => seat)];
+      if (!playing(record, seats).length) {
+        const last = leaving.find(({ seat }) => !record.out?.includes(seat));
+        // The last one may have lost or conceded while others were already played for. With every person out, the bots play to a result.
+        const left = record.modes.flatMap((mode, seat) => mode === "person" && !record.out?.includes(seat) ? [seat] : []);
+        const seat = last?.seat ?? left.find(seat => gone.includes(seat));
+        if (last || left.length) { if (seat !== undefined) record.pause_seat = seat; await pause(native, record, last?.reason ?? "person_gone"); return record; }
+      }
+      // One lost answer leaves the seat to the next sweep, as does a host that is updating.
+      if (browserQualified(record, native)) for (const { seat, waiting_since } of leaving) await changePlayer(native, record, seat, { to: "bot", waiting_since }).catch(() => {});
+      // The native clock stops every seat, so its stop is no consumer failure.
+      if (!leaving.length && status.consumers.some(v => v !== "running")) { await pause(native, record, "consumer_failed"); return record; }
       // At a limit the host stands still and waits: never the site's own pause, which would stop it.
       if (status.limit_stop) record.limit_stop = status.limit_stop; else delete record.limit_stop;
-      // A self-hosted server's clock is its own, so its new wait starts when the site first sees it.
-      record.waits = status.people.flatMap(({ seat, waiting_since }) => waiting_since === null ? [] :
-        [record.waits.find(wait => wait.seat === seat && wait.host_since === waiting_since) ?? { seat, since: record.server ? now() : waiting_since, host_since: waiting_since }]);
-      const late = record.waits.find(wait => asked - Math.max(wait.since, record.resumed_at ?? 0, record.server && changed.get(record.server) || 0) >= thinkTime + (wait.seat ? BEHIND_MS : 0));
-      if (late) return await timedOut(late.seat);
       record.state = "active"; record.pause = null;
       if (!await save(record)) { await call(signal => native.stop(record, "owner_deleted", signal), timeout, { game_id: record.id, stage: "stop", phase: "owner_deleted" }); owned.delete(record.id); return record; }
       if (wantOpening) {
@@ -235,7 +263,8 @@ export function createGameSupervisor(ctx: SupervisionContext) {
           const saved = db.prepare("SELECT record_json FROM game_launches WHERE id=?").get(record.id) as { record_json: string } | undefined;
           return saved ? JSON.parse(saved.record_json) as StoredGame : null;
         })();
-        const gone = row ? goneSeat(row) : undefined;
+        // While it runs, its host is asked first: it may have a result already.
+        const gone = row?.state === "paused" ? lastGone(row) : undefined;
         if (row && gone !== undefined) { interrupt(row, "person_gone", gone); writeRecord(row); }
         if (row && restartActor && !isClosed() && (!row.server || options.servers?.browser_session_qualified(row.server)) && row.state === "paused" && row.pause !== "human_timeout" && row.pause !== "lifetime_exceeded" && row.pause !== "rule_fault") {
           failures.delete(row.id); endAbsence(row); row.state = "provisioning"; row.pause = null; row.consumers_stopped = false;
@@ -254,7 +283,9 @@ export function createGameSupervisor(ctx: SupervisionContext) {
     let openingAdapter: NativeGameAdapter | undefined;
     const game = await run(record, restartActor, (bundled, adapter) => { opening = bundled; openingAdapter = adapter; });
     const verified = await sql(() => read(actor, game.id));
-    const safeOpening = !isClosed() && verified.state === "active" && opening && openingAdapter && adapterFor(verified) === openingAdapter
+    // Whoever has to be given their seat, or left it, gets no opening of it.
+    const sits = playerOf(verified, 0).player === "person" && !await sql(() => seatGrant(ports, actor, game.id).left);
+    const safeOpening = !isClosed() && sits && verified.state === "active" && opening && openingAdapter && adapterFor(verified) === openingAdapter
       && browserQualified(verified, openingAdapter) && sameIdentity(verified.identity, openingAdapter.identity)
       ? validateOpening(openingAdapter, verified, opening) : undefined;
     return { game, ...(safeOpening ? { opening: safeOpening } : {}) };
@@ -304,8 +335,9 @@ export function createGameSupervisor(ctx: SupervisionContext) {
     const rows = await sql(() => db.prepare("SELECT record_json FROM game_launches").all() as { record_json: string }[]);
     const records = rows.map(row => JSON.parse(row.record_json) as StoredGame);
     // Removed people lose their open polls before any host is asked anything.
-    const gone = await sql(() => new Set(records.filter(record => goneSeat(record) !== undefined).map(record => record.id)));
-    presence.prune();
+    const gone = await sql(() => new Set(records.filter(record => lastGone(record) !== undefined).map(record => record.id)));
+    const live = new Set(records.filter(record => !ended(record)).map(record => record.id));
+    presence.prune(game => !live.has(game));
     // A game whose server record is gone ends, paused or not, even when its
     // removal was interrupted or predates this process.
     const servers = new Set(records.flatMap(r => r.server && !ended(r) ? [r.server] : []));
@@ -334,5 +366,5 @@ export function createGameSupervisor(ctx: SupervisionContext) {
     await drainStopJobs();
   }
 
-  return { changed, finalReads, pause, stopEnded, reconcile, run, runOpened, exclusive, drainStopJobs, tick };
+  return { changed, finalReads, goneSeats, lastGone, changePlayer, save, pause, stopEnded, reconcile, run, runOpened, exclusive, drainStopJobs, tick };
 }

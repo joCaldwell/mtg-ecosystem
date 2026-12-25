@@ -197,6 +197,23 @@ pub(crate) fn lowered_again<T>(lower: impl FnOnce() -> T) -> T {
     again
 }
 
+/// CR 107.3i: whether more than one step reads the X of the sentence that
+/// begins with `first`, by its `readers` or, where only the start of it is
+/// lowered again, by those it had at first.
+pub(crate) fn reads_again(first: &ast::Effect, readers: usize) -> bool {
+    let Some(path) = step_path(first).filter(|_| readers > 0) else {
+        return readers > 1;
+    };
+    BLOCK.with(|block| match block.borrow_mut().as_mut() {
+        Some(table) if readers > 1 => {
+            table.rereads.insert(path);
+            true
+        }
+        Some(table) => table.rereads.contains(&path),
+        None => readers > 1,
+    })
+}
+
 /// CR 608.2c: the group `what`, when the account resolved it to "the rest",
 /// is the rest of.
 pub(crate) fn rest_of(what: &ast::ObjectRef) -> Option<String> {

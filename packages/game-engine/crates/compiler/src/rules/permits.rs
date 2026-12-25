@@ -137,8 +137,8 @@ pub(super) fn permits(
         // CR 108.3, 611.2a: "its owner may cast it", each card by its owner.
         ast::PlayerRef::Owner(owner) if owner.of == play.what => PermitHolder::Owner,
         other => PermitHolder::Is(match place {
-            Place::Static(_) => statics::player(other)?,
-            Place::Lasting(cx) | Place::Now(cx) => verbs::pilot_player(cx, other)?,
+            Place::Static(_) => statics::whom(other)?,
+            Place::Lasting(cx) | Place::Now(cx) => cx.doer(other)?,
         }),
     };
     let (when, quality) = bounds(place, play)?;
@@ -373,19 +373,12 @@ fn asked(filter: &ast::ObjectFilter, casts: bool) -> Result<Pred, Failure> {
         if !land.0.contains(&Atom::Type { kind }) {
             return Err(gap("play-permission:members"));
         }
-        spell.0.push(Atom::NotType { kind });
+        spell.0.push(Atom::isnt(Atom::Type { kind }));
         return Ok(Pred(vec![Atom::AnyOf {
             alternatives: vec![land, spell],
         }]));
     }
-    if casts || filter.cls != Some(ast::ObjectFilterCls::Card) {
-        return statics::spells(filter, casts);
-    }
-    let card = ast::ObjectFilter {
-        cls: None,
-        ..filter.clone()
-    };
-    statics::spells(&crate::references::copied(filter, card), false)
+    statics::spells(filter, casts)
 }
 
 /// The zone a sentence says its already named card is played from.
@@ -404,8 +397,7 @@ fn zones_of_named(
 /// CR 607.2a, 404.1: the cards a static ability's words describe: the ones
 /// its pair exiled, or some in the graveyards.
 fn pool(cards: &ast::ObjectRef) -> Option<Result<SetExpr, Failure>> {
-    if let Some(mut rest) = crate::compose::linked_exile::cards(cards) {
-        rest.cls.take_if(|cls| *cls == ast::ObjectFilterCls::Card);
+    if let Some(rest) = crate::compose::linked_exile::cards(cards) {
         return Some(statics::spells(&rest, false).map(SetExpr::linked));
     }
     let ast::ObjectRef::Each(each) = cards else {
@@ -417,22 +409,14 @@ fn pool(cards: &ast::ObjectRef) -> Option<Result<SetExpr, Failure>> {
             && zone.depth.is_none()
             && matches!(zone.owner.as_deref(), None | Some(Owner::Any | Owner::Your))
     })?;
-    let mut rest = each.filter.clone();
-    rest.zone = None;
-    rest.cls.take_if(|cls| *cls == ast::ObjectFilterCls::Card);
-    let moved = rest.zone_change_history.take();
-    let moved = moved
-        .map(|moved| crate::operands::zone_change_history(&moved, Some(zone), "play-permission"));
-    Some(statics::spells(&rest, false).and_then(|mut filter| {
-        filter.0.extend(moved.transpose()?);
-        let zone = match zone.owner.as_deref() {
-            Some(Owner::Your) => ZoneExpr::Graveyard {
-                of: PlayerExpr::static_controller(),
-            },
-            _ => ZoneExpr::Graveyards,
-        };
-        Ok(SetExpr::Matching { zone, filter })
-    }))
+    let of = match zone.owner.as_deref() {
+        Some(Owner::Your) => ZoneExpr::Graveyard {
+            of: PlayerExpr::static_controller(),
+        },
+        _ => ZoneExpr::Graveyards,
+    };
+    let filter = Printed::rule().describe(&each.filter, Thing::Card(Some(zone)));
+    Some(filter.map(|filter| SetExpr::Matching { zone: of, filter }))
 }
 
 /// CR 903.3d, 903.8: "your commander from the command zone"; with two there,

@@ -53,6 +53,7 @@ fn no_operands<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<(), 
     NoOperands::deserialize(deserializer).map(|_| ())
 }
 
+mod acting;
 mod activation;
 mod amount;
 mod answers;
@@ -63,12 +64,15 @@ mod events;
 mod history;
 mod lasting;
 mod nodes;
+pub mod nouns;
 mod numbers;
 mod permit;
 mod places;
 mod pred;
 mod price;
 mod readings;
+mod reads;
+pub use acting::Acting;
 pub(crate) use described::{Compared, Knows, Members, Plain, described, everyone};
 pub(crate) use places::FoundOn;
 mod refs;
@@ -95,6 +99,8 @@ pub use pred::*;
 pub use price::*;
 pub(in crate::kir) use readings::Site;
 pub use readings::{Moment, Needs};
+pub(crate) use reads::Read;
+pub use reads::Unseen;
 pub use refs::*;
 pub use signatures::*;
 pub use statics::*;

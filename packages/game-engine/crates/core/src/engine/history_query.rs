@@ -710,6 +710,8 @@ pub struct HistoryContext<'a> {
     pub spell: Option<&'a Characteristics>,
     pub candidate: Option<ObjectId>,
     pub candidate_controller: Option<PlayerId>,
+    /// CR 608.2h: the candidate as it was, when it is asked about as such.
+    pub candidate_before: Option<&'a ObjectBefore>,
     pub event_player: Option<PlayerId>,
     /// CR 608.2h: the member a player filter is testing.
     pub bound_player: Option<PlayerId>,
@@ -730,6 +732,7 @@ impl HistoryContext<'_> {
             spell: None,
             candidate: None,
             candidate_controller: None,
+            candidate_before: None,
             event_player: None,
             bound_player: None,
             event: None,
@@ -842,6 +845,13 @@ impl RulesTxn {
 
     /// CR 608.2i: what the record says of one object and its controller, asked
     /// by an ability of `source` that `you` control.
+    /// CR 702.33d: whether the spell cast as `spell` paid one of the options
+    /// `asked` about.
+    pub(super) fn cast_paid(&self, spell: StackId, asked: &mtg_contracts::PaidOptions) -> bool {
+        (self.state.rules.history.cast(spell))
+            .is_some_and(|cast| eval::cast_paid(self, cast, asked).unwrap_or(false))
+    }
+
     pub(super) fn history_of(
         &self,
         (object, controller): (ObjectId, PlayerId),
@@ -852,6 +862,24 @@ impl RulesTxn {
         let context = HistoryContext {
             candidate: Some(object),
             candidate_controller: Some(controller),
+            source,
+            ..HistoryContext::for_controller(you)
+        };
+        self.read_history(query, context).ok()
+    }
+
+    /// CR 608.2h: [`Self::history_of`] an object as it was.
+    pub(super) fn history_before(
+        &self,
+        before: &ObjectBefore,
+        query: &HistoryQuery,
+        you: PlayerId,
+        source: Option<ObjectId>,
+    ) -> Option<Quantity> {
+        let context = HistoryContext {
+            candidate: Some(before.object),
+            candidate_controller: Some(before.controller),
+            candidate_before: Some(before),
             source,
             ..HistoryContext::for_controller(you)
         };

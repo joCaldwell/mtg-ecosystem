@@ -53,6 +53,7 @@ pub(in crate::engine) use summary::is_self_pt_only_continuous;
 
 /// One static ability of one functioning object incarnation, or of one
 /// emblem in the command zone (CR 114.4).
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(in crate::engine) struct StaticKey {
     pub source: StaticSource,
@@ -61,6 +62,7 @@ pub(in crate::engine) struct StaticKey {
 
 /// What has a static ability: a battlefield incarnation, or the emblem
 /// its timestamp names (CR 114.4, 613.7a).
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(in crate::engine) enum StaticSource {
     Object(ObjectId),

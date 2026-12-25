@@ -7,6 +7,7 @@ use std::marker::PhantomData;
 pub const BUFFER: usize = 64 * 1024;
 
 /// Raw bytes consumed by both matching decoding passes.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JsonByteProof {

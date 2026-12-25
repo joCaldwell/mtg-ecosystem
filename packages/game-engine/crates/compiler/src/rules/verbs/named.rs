@@ -35,6 +35,14 @@ impl Earlier {
         self.supply.permanents()
     }
 
+    /// What the step did, when it is one of this program.
+    pub(super) fn verb<'c>(&self, cx: &'c StepCx<'_>) -> Option<&'c Verb> {
+        match self.at {
+            At::Own(index) => cx.program.instructions[index].verb(),
+            At::Creator(_) => None,
+        }
+    }
+
     /// The step's name, given now if it has none.
     pub(super) fn name(&self, cx: &mut StepCx<'_>) -> u32 {
         match self.at {
@@ -329,13 +337,7 @@ pub(super) fn linked(
         )
     };
     let other = cards.other.take().is_some();
-    let yours = (cards.own).take_if(|own| *own == ast::ObjectFilterOwn::You);
-    let mut filter = crate::operands::lower_card_filter(&cards)?;
-    let you = PlayerExpr::you(cx.context);
-    filter
-        .0
-        .extend(yours.map(|_| Atom::OwnedBy { player: you }));
-    let set = SetExpr::linked(filter);
+    let set = SetExpr::linked(cx.cards(&cards)?);
     if !other || cx.program.instructions.last().is_some_and(took) {
         return Ok(set);
     }

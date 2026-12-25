@@ -1,12 +1,17 @@
 /** Product coordination DTOs, not replacements for native rules/SDK DTOs. */
 import type { BoardAnswer, BoardExport, BoardRefusal, BoardStart, DropKind, NotNow } from "@multiverse/game-server-sdk";
-import type { CommanderArt } from "@mtg-ecosystem/deck-builder/together";
-import type { HostGame, HostGameRef, SeatCall, SeatMode, SeatRequest, SeatWait } from "./together.ts";
+import type { CommanderArt, DeckChoice, LobbyDeck } from "@mtg-ecosystem/deck-builder/together";
+import type { HostGame, HostGameRef, SeatCall, SeatChange, SeatChanged, SeatMode, SeatPlayer, SeatRequest, SeatWait } from "./together.ts";
 export type { BoardExport, BoardRefusal, BoardStart, DropKind, NotNow };
 export type * from "./together.ts";
 export type GameCards = ReadonlyArray<{ oracle_id: string; role: "card" | "commander" | "companion"; quantity: number }>;
-/** One of the owner's decks at a revision. */
+/** Cards beside a deck, which nobody but its player is ever told of. */
+export type Sideboard = ReadonlyArray<{ oracle_id: string; quantity: number }>;
+/** One of the owner's decks at a revision. The sideboard and its looks are
+ * there until a game begins; no game's record has them. */
 export interface GameDeck {
+  sideboard?: Sideboard;
+  side_looks?: Record<string, (string | null)[]>;
   /** By Oracle ID and copy. */
   deck_looks?: Record<string, (string | null)[]>;
   deck_id: number;
@@ -20,6 +25,7 @@ export interface PreconDeck {
   precon: number;
   name: string;
   cards: GameCards;
+  sideboard?: Sideboard;
   sha256: string;
 }
 export type SeatDeck = GameDeck | PreconDeck;
@@ -50,9 +56,10 @@ export interface PreconSummary {
 export interface BlockedDeck { deck_id: number; reason: "commanders" | "copies" | "companion" | "size" | "legality" | "cards"; count: number }
 /** A seat's deck for admission; `fill`: a precon, whose unplayable cards
  * the host replaces with basic lands (game-server `bulk::fill`). */
-export interface AdmissionDeck { cards: GameCards; fill: boolean }
+export interface AdmissionDeck extends AdmittedDeck { fill: boolean }
+export interface AdmittedDeck { cards: GameCards; sideboard?: Sideboard }
 /** An adapter's answer: supported carries each seat's deck as admitted. */
-export type NativeAdmission = Exclude<GameAdmission, { state: "supported" }> | { state: "supported"; identity: GameIdentity; decks: GameCards[] };
+export type NativeAdmission = Exclude<GameAdmission, { state: "supported" }> | { state: "supported"; identity: GameIdentity; decks: readonly AdmittedDeck[] };
 export interface GameIdentity {
   catalog_sha256: string;
   profile: string;
@@ -76,7 +83,11 @@ export type GameOutcome = { kind: "win"; winner: number } | { kind: "draw" };
 /** `owner_paused`: the owner paused the games on a self-hosted server; like
  * host absence it counts toward neither lifetime nor think time.
  * `owner_ended`: the owner ended the game; it is interrupted with no result.
- * `person_gone`: so did someone leaving it, or an account that may no longer play. */
+ * In a shared game a person who runs out of time, leaves, or may no longer play
+ * (blocked, banned, deleted) ends nothing while another person plays a seat: a bot
+ * takes theirs. With nobody left it is interrupted: `human_timeout` if the last one's
+ * time ran out, else `person_gone`, as when the host's account goes.
+ * A solo game's `human_timeout` is as ever. Every other pause stands still for all. */
 export type GamePause = "consumer_failed" | "rule_fault" | "human_timeout" | "native_unavailable" | "identity_mismatch" | "lifetime_exceeded" | "owner_paused" | "owner_ended" | "person_gone";
 /** Who answers for every seat but 0 of a game started from a board. */
 export type Opponents = OpponentMode[];
@@ -102,7 +113,7 @@ export interface StoredGame {
   id: string;
   /** The format it is played in; for a board, that of the deck it came from. */
   format: string;
-  /** Who plays each seat, 0 first. */
+  /** Who played each seat when it began, 0 first. It never changes: the host's start is bound to it. */
   modes: SeatMode[];
   /** Began with more than one person, and stays so when they leave. */
   shared?: true;
@@ -116,13 +127,20 @@ export interface StoredGame {
   catalog_sha256?: string;
   state: "provisioning" | "active" | "paused" | "completed" | "interrupted";
   pause: GamePause | null;
-  /** Whose time ran out (`human_timeout`), or who is gone (`person_gone`). */
+  /** The last person: whose time ran out (`human_timeout`), or who is gone (`person_gone`). */
   pause_seat?: number;
   outcome: GameOutcome | null;
   created_at: number;
   updated_at: number;
   /** The people who owe a decision. */
   waits: SeatWait[];
+  /** The people who have left the game while others play on. */
+  out?: number[];
+  /** Seats whose player ever changed, as the host last told, like `waits`. Who
+   * is gone for good is `game_people.revoked_at` alone; a sweep gives such a seat to a bot. */
+  handed?: ({ seat: number } & SeatPlayer)[];
+  /** The lobby a shared game came from. */
+  lobby_id?: string;
   /** The game stands still at a limit on its table's size: `paused` when its
    * player can go on, `stopped` when it can't. It stays `active`: its host
    * runs, its seats keep reading, and no think time counts. */
@@ -139,6 +157,10 @@ export interface StoredGame {
   absent_ms?: number;
   /** When the game last resumed after absence; think time restarts here. */
   resumed_at?: number;
+  /** The match it is a game of, which one it is and who said who goes first. */
+  match?: { id: string; number: number; chooser: number };
+  /** Who goes first; absent when its host draws. */
+  starting_player?: number;
   /** Set on an isolated practice game branched from a recorded decision;
    * excluded from history, recap, rounds and problem reports. */
   practice?: ReplayDecisionLocator;
@@ -150,12 +172,30 @@ export interface GameSeatView {
   handle: string | null;
   /** Null as `handle` is. */
   online: boolean | null;
+  /** How long the game has waited for this person's open decision, in ms when
+   * answered: a browser's clock is never compared with the site's. Shared games only;
+   * absent when nothing is theirs to decide. */
+  waited_ms?: number;
+  /** How long their browser has been gone, in ms when answered. Shared games only; absent while it is there. */
+  away_ms?: number;
+  /** The reader may pass for them now (`POST …/pass`): away for two minutes by the
+   * site's clock, still in the game and playing their own seat. It says nothing about
+   * a decision, so it may stand where `waited_ms` doesn't. */
+  can_pass?: true;
+  /** Who plays this person's seat in their place; absent while they do. `bot` is "Bot plays on". */
+  played_by?: Exclude<SeatMode, "person">;
+  /** `SeatPlayer.changes`; absent for 0. Risen between two reads, the seat was handed over meanwhile.
+   * The reader's own: their bearer may be an old one, so the page asks `POST …/seat` again. */
+  changes?: number;
+  /** They can't come back. Never why: leaving, a block and a ban look the same. */
+  gone?: true;
   /** Empty for a game that began from a board. */
   commanders: string[];
   /** What a deck without commanders goes by; null beside commanders and for another person's deck. */
   deck_name: string | null;
   art: CommanderArt[];
-  /** Null until the game has a result. */
+  /** Null until the game has a result, except `lost` for a person who is out of
+   * a game that others play on. */
   outcome: "won" | "lost" | "draw" | null;
 }
 /** A game as one of its players' browsers is told of it (server/game-view.ts):
@@ -166,6 +206,9 @@ export interface GameView extends Pick<StoredGame, "id" | "format" | "state" | "
   viewer: number;
   /** The reader runs the game: its server, title, pause and end are theirs alone. */
   owner: boolean;
+  /** The reader ran the game and left its table: it goes on, on their server, and they may still
+   * end or resume it, but not sit down again. A guest who left gets 404 instead. */
+  left?: true;
   shared: boolean;
   /** For the owner only. */
   title?: string;
@@ -179,7 +222,47 @@ export interface GameView extends Pick<StoredGame, "id" | "format" | "state" | "
   starting: boolean;
   /** A problem report may keep it, and a finished one can be practised from. */
   reportable: boolean;
+  /** The match it is a game of. */
+  match?: MatchSummary;
+  /** For everyone seated in a shared game: the lobby it came from, for a rematch.
+   * It is no right to read that lobby, which decides itself who may. */
+  lobby_id?: string;
 }
+/** Why a match is over: `decided` has a winner, the rest have none.
+ * `replaced`: something else was started; `refused`: a deck is no longer
+ * admitted; a pause is that of the game that ended without a result. */
+export type MatchClosed = "decided" | "replaced" | "refused" | GamePause;
+/** A match of several games. Its score is only what its games say. */
+export interface MatchSummary {
+  id: string;
+  /** Best of this many; drawn games come on top. */
+  length: number;
+  closed: MatchClosed | null;
+  /** Games won, by seat. */
+  wins: number[];
+  games: { id: string; number: number; state: StoredGame["state"]; outcome: GameOutcome | null }[];
+}
+/** `GET /api/games/matches/:id`, and of the open one `/api/games/matches/open`. */
+export interface MatchView extends MatchSummary {
+  format: string;
+  title: string | null;
+  server?: string;
+  seats: Pick<GameSeatView, "commanders" | "deck_name" | "art">[];
+  /** The game its player can start now; null while one runs and once it is over. */
+  next: MatchNext | null;
+}
+export interface PoolCard { oracle_id: string; name: string; mana_cost: string | null; cmc: number; type_line: string; image_normal: string | null; deck: number; sideboard: number }
+export interface MatchNext {
+  number: number;
+  /** The game it follows; null for the first. */
+  after: string | null;
+  /** Its player says whether they go first. */
+  choose: boolean;
+  /** Their own cards and where each copy was last; null before the first game, when none may move. */
+  pool: PoolCard[] | null;
+}
+/** `POST /api/games/matches/:id/games`; `deck` and `sideboard` from the second game on. */
+export interface MatchGameRequest { request_id: string; after: string | null; deck?: Sideboard; sideboard?: Sideboard; first?: boolean }
 /** Raw UTF-8 JSON wire payloads for the first read of a match session.
  * Validated verbatim by the browser SDK before any state is published. */
 export interface GameOpeningReads {
@@ -198,11 +281,15 @@ export interface HumanSeatResult {
 /** A library deck's ID lets a reload use its appearance before the status read returns. */
 export interface HostedHumanSeat extends HumanSeatResult {
   deck_id?: number;
+  /** Who had played the reader's seat until this call gave it back to them. */
+  back_from?: Exclude<SeatMode, "person">;
 }
 export interface GameLaunchResult<Admission = GameAdmission, Game = GameView> {
   admission: Admission;
   game?: Game;
   opening?: GameOpening;
+  /** The match a start made or belongs to while it waits for its player's choice. */
+  match?: MatchView;
 }
 /** Minimal native stop identity survives account deletion until acknowledgment.
  * It contains no account, deck, source, notes or seat credential. */
@@ -213,8 +300,14 @@ export interface NativePerson {
   /** Stable across native recovery for the current decision; a new decision
    * starts a new wait, polling/heartbeats never reset it. */
   waiting_since: number | null;
+  /** Nobody else is told that this decision is open, so nor of its wait. */
+  hidden?: true;
   /** The native host paused because this seat's own clock ran out. */
   clock_expired: boolean;
+  /** They have left the game, which the others may play on. */
+  out: boolean;
+  /** Absent while the person has played it all along. With another player there is no wait and no expired clock. */
+  handed?: SeatPlayer;
 }
 /** `consumers` is every seat no person plays, in seat order: none in a game of people only. No credential is returned by status. */
 export interface NativeGameStatus {
@@ -301,6 +394,12 @@ export interface NativeGameAdapter {
    * `board` starts a board game; the host keeps it, so later calls omit it. */
   ensure(game: HostGame, signal: AbortSignal, board?: BoardStart): Promise<void>;
   status(game: HostGameRef, signal: AbortSignal): Promise<NativeGameStatus>;
+  /** Relay operation `seat`. The site alone asks, with the host's operator
+   * capability; no browser reaches it. Rejects when the outcome is unknown.
+   * Until the seat is the person's again their bearer still reads and commands nothing,
+   * also a command already on its way. Back `to` the person, the old bearer is dead
+   * before this answers, and `humanBootstrap` gives the new one. */
+  changeSeat(call: SeatCall & { change: SeatChange }, signal: AbortSignal): Promise<SeatChanged>;
   /** A board game as it stands now, hidden cards and all, read with the host's
    * own capability; stopped by a rules error (`fault`) or a limit, as its host
    * last kept it. Only the coordinator may ask; never a seat. */
@@ -374,6 +473,8 @@ export interface GameServersView {
   servers: GameServerView[];
 }
 export interface GameCoordinatorOptions {
+  /** `tables.deck` of the site's application, on its own server. Callers hold `sql`. */
+  lobbyDeck?(user_id: number, choice: DeckChoice): LobbyDeck | undefined;
   native?: NativeGameAdapter;
   servers?: GameServerAdapters;
   /** Optional private diagnostics; failures must never affect game operations. */
@@ -383,12 +484,16 @@ export interface GameCoordinatorOptions {
   browser_session_qualified?: boolean;
   operation_timeout_ms?: number;
   human_think_time_ms?: number;
+  /** How long someone must be away before the others may pass for them; two minutes. */
+  away_pass_ms?: number;
   game_lifetime_ms?: number;
   supervision_interval_ms?: number;
   /** Site-side TTL (ms) for an unclaimed speculative match; defaults to 90 s,
    * strictly below the self-hosted bridge's 150 s safety TTL. */
   speculative_ttl_ms?: number;
   now?: () => number;
+  /** Draws one of so many seats. */
+  draw?: (seats: number) => number;
 }
 
 import type { GameRound } from "../web/src/presentation/round-types.ts";
@@ -408,6 +513,8 @@ export interface GameHistoryItem {
   deckId?: number;
   preconName?: string;
   seats: Pick<GameSeatView, "commanders" | "deck_name" | "art">[];
+  /** In the history a match is one item, with its last game's ID and its own outcome. */
+  match?: MatchSummary;
 }
 /** A solo game's; a shared one's is `SharedRecap`. */
 export interface GameRecap {
@@ -418,4 +525,15 @@ export interface GameRecap {
   rounds: GameRound[];
   cards: { name: string; quantity: number; role: GameCards[number]["role"] }[];
   replay?: GameReplaySummary;
+}
+/** What a launch sends. `seats`: the human's deck first, then each bot's.
+ * `server` names one of the owner's servers; omitted, the site's own host.
+ * `length`: the most games of a match, 1 for a single game. */
+export interface LaunchRequest {
+  readonly format: string;
+  readonly seats: SeatChoice[];
+  readonly requestId: string;
+  readonly server?: string | undefined;
+  readonly title?: string | undefined;
+  readonly length: number;
 }

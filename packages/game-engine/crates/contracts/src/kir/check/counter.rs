@@ -100,7 +100,7 @@ fn audit_countered(to: Option<&Destination>, only: Option<&Pred>) -> Result<(), 
         }
         Some(_) => false,
     };
-    if goes && only.is_none_or(cast_spell_filter_admitted) {
+    if goes && only.is_none_or(|is| Acting::Spell.reads(is)) {
         Ok(())
     } else {
         unaudited("countered spell destination")

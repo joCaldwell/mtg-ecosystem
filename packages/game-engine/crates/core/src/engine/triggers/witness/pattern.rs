@@ -197,9 +197,11 @@ pub(super) fn pattern_holds(
             player,
             source,
             from,
+            sort,
         } => {
             matches!(&witness, TriggerEventWitness::AbilityActivated { activation }
                 if player_in(player, Some(activation.player), players)
+                    && activation.is(*sort)
                     && from.is_none_or(|from| history_query::zone_matches(from, Some(activation.from), players.you))
                     && holds(source, Some(&observers.frozen_event_fact(&activation.source)), players, activation.source.object, &identity))
         }

@@ -601,8 +601,11 @@ pub(super) fn verify(
                 _ => None,
             })
         };
-        let announced = if named_player || modal_anaphor || set_other {
+        let announced = if named_player || set_other {
             occurrence()
+        } else if modal_anaphor {
+            // A choice made as it resolves is about what was announced before.
+            occurrence().or_else(|| paths.announced(path, targets))
         } else {
             paths.announced(path, targets).or_else(occurrence)
         };

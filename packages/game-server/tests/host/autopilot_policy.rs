@@ -48,6 +48,14 @@ mod autopilot {
             stops.rules = serde_json::from_value(case["rules"].clone()).unwrap_or_default();
             stops.mutes = serde_json::from_value(case["mutes"].clone()).unwrap_or_default();
             let pass = case["pass"].as_bool().unwrap();
+            if !stops.rules.is_empty() {
+                // Always pass counts among people as it does alone.
+                let mut among = Autopilot::default();
+                among.install(stops.clone(), true);
+                let verdict = among.status(Some(&observation)).unwrap().open.unwrap();
+                let passes = matches!(verdict.verdict, Verdict::Pass { .. });
+                assert_eq!(passes, pass, "{name}, among people");
+            }
             // A cast in hand core marks short (CR 601.2g-h) is nothing to play.
             let opened = observation.decision.as_mut().unwrap();
             opened.mana_hint = (case["short_cast"] == true).then(|| ManaHint::ShortCasts {

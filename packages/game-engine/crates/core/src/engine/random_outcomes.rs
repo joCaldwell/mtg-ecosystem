@@ -15,6 +15,7 @@ use publish::StoredObjectHandle;
 
 /// One resolved random instruction (CR 705: one flip instruction; CR 706:
 /// one roll instruction).
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RandomOutcomeRecord {
@@ -36,6 +37,7 @@ enum RecordedOutcome {
 
 /// A source's last-known public identity as the outcome happened, with the
 /// handle each seat then knew it by.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct CapturedSource {

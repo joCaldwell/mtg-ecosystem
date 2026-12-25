@@ -185,6 +185,7 @@ impl Planner<'_> {
                     || !source.switchable()
                     || (old.taps, old.sacrifices, old.harm, old.scoped)
                         != (source.taps, source.sacrifices, source.harm, source.scoped)
+                    || old.helpers != source.helpers
                     || !(picked == index || !read && self.can_use(source))
                 {
                     continue;

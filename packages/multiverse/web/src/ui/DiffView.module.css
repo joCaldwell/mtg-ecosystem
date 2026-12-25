@@ -45,6 +45,9 @@
   text-decoration-color: var(--cut-line);
 }
 
+/* Inline controls do not inherit the line through removed text. */
+.del button { text-decoration: inherit; text-decoration-color: var(--cut-line); color: inherit; }
+
 .del .sign {
   color: var(--cut);
 }

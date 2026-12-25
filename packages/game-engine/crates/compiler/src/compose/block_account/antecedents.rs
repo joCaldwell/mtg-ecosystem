@@ -600,10 +600,12 @@ impl Walker<'_> {
             (Some(Trigger::DealsDamage(_)), Q::Damage(_)) => true,
             _ => false,
         } && scope == ast::AmountVariantLifeChangeScope::Contextual;
-        let before = (self
-            .earlier_step(path, "amount:quantity:unproved", step)
-            .ok())
-        .filter(|_| body.is_empty());
+        // CR 603.7c: a delayed trigger's own instructions are what it reads.
+        let block = match body {
+            "" => mode_split(path).0,
+            body => body,
+        };
+        let before = (self.step_within(block, path, "amount:quantity:unproved", step)).ok();
         match (triggered, before) {
             (true, None) => Ok(Some(format!("{body}/trigger"))),
             (false, Some(step)) => Ok(Some(step)),
@@ -893,14 +895,24 @@ impl Walker<'_> {
         reason: &str,
         matches: impl Fn(&ast::Effect) -> bool,
     ) -> Proof<String> {
-        let (mode, local) = mode_split(path);
-        let reader = (local.split('/').nth(3) == Some("bindings"))
+        self.step_within(mode_split(path).0, path, reason, matches)
+    }
+
+    /// [`Self::earlier_step`], among the instructions printed at `block`.
+    fn step_within(
+        &self,
+        block: &str,
+        path: &str,
+        reason: &str,
+        matches: impl Fn(&ast::Effect) -> bool,
+    ) -> Proof<String> {
+        let reader = (path[block.len()..].split('/').nth(3) == Some("bindings"))
             .then(|| self.x_reader(path))
             .flatten();
         let path = reader.as_deref().unwrap_or(path);
         let mut copies = vec![];
         for sentence in (0..)
-            .map(|s| format!("{mode}/effects/{s}"))
+            .map(|s| format!("{block}/effects/{s}"))
             .take_while(|sentence| self.paths.sentence(sentence).is_some())
         {
             for step in (0..)
@@ -908,7 +920,7 @@ impl Walker<'_> {
                 .take_while(|step| self.paths.effect(step).is_some())
             {
                 if self.paths.effect(&step).is_some_and(&matches)
-                    && after(&step, path)
+                    && after(&step[block.len()..], &path[block.len()..])
                     && !path.starts_with(&format!("{step}/"))
                 {
                     copies.push(step);

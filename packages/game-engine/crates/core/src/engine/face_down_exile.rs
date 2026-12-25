@@ -5,6 +5,7 @@ use super::*;
 /// CR 406.3, 406.3a: a card exiled face down, stored on that exact exile
 /// object. Only the players in `lookers` may look at it; it has no
 /// characteristics, and leaving exile turns it face up (CR 400.7).
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FaceDownExile {

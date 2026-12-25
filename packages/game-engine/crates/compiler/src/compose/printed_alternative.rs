@@ -200,8 +200,9 @@ pub(super) fn announced(
 ) -> Result<kir::Cond, Failure> {
     let you = kir::PlayerExpr::you(kir::Context::Spell);
     let refuse = |what: &str| reject(&format!("condition:{what}"));
+    let vars = vars::VarIds::default();
     let set = |filter: &ast::ObjectFilter, controller: Option<kir::PlayerExpr>| {
-        condition::public_set(filter, &you, controller, || refuse("set"))
+        condition::public_set(filter, &you, controller, &vars)
     };
     let site = condition::Site {
         you: you.clone(),
@@ -213,7 +214,7 @@ pub(super) fn announced(
         object: None,
         asker: Some(kir::Asker::ANNOUNCED),
         leaf: None,
-        vars: &vars::VarIds::default(),
+        vars: &vars,
         defending: None,
     };
     condition::lower(&site, path, &uncounted(clause))

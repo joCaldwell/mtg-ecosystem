@@ -43,8 +43,8 @@ pub(crate) use queries::{
     zone_owner,
 };
 pub(crate) use shown::{
-    Shown, lowered_again, picked_from, picks, rest_of, revealed_this_way, shown, shown_as,
-    shown_hand, shown_past, shown_rest, shows,
+    Shown, lowered_again, picked_from, picks, reads_again, rest_of, revealed_this_way, shown,
+    shown_as, shown_hand, shown_past, shown_rest, shows,
 };
 pub(crate) use tracking::{
     each_player_performs, enclosed, instruction_enclosing, instruction_of, is_payment, lowered,
@@ -179,6 +179,9 @@ struct Table {
     payments: HashSet<String>,
     /// CR 707.10: the operand of each "copy [spell]" step, by archive path.
     copied: HashSet<String>,
+    /// CR 107.3i: the first step of each sentence whose X several steps read
+    /// ([`reads_again`]).
+    rereads: HashSet<String>,
 }
 
 /// CR 107.3: what a payment prints about its X, or about how often it is

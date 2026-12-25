@@ -98,34 +98,11 @@ impl TargetSite<'_> {
         }
     }
 
-    /// CR 112.1, 113.1c: a spell has the characteristics it is cast with; an
-    /// ability has none, only a controller, targets and a source.
     fn stack(&self, holds: &StackPlace, is: &Pred) -> Result<(), KirError> {
         if !(holds.spells || holds.abilities()) || holds.chosen.is_some_and(|count| count != 1) {
             return unaudited("stack target description");
         }
-        is.0.iter().try_for_each(|atom| {
-            let found = atom.found_on();
-            let here = (!holds.spells || found.spell) && (!holds.abilities() || found.ability);
-            match atom {
-                Atom::AnyOf { alternatives } if !alternatives.iter().any(Pred::is_empty) => {
-                    (alternatives.iter()).try_for_each(|is| self.stack(holds, is))
-                }
-                Atom::ControlledBy { player } if self.names(player) => Ok(()),
-                Atom::Targets { things, .. } => self.targeted(things),
-                // Read of a source that may be gone (CR 113.7a).
-                Atom::From { source } if here && source.characteristics_only() => Ok(()),
-                Atom::Power { value, .. }
-                | Atom::Toughness { value, .. }
-                | Atom::ManaValue { value, .. }
-                    if here && target_bound(value, self.stats()) =>
-                {
-                    Ok(())
-                }
-                atom if here && cast_spell_filter_admitted(&Pred(vec![atom.clone()])) => Ok(()),
-                _ => unaudited("stack target description"),
-            }
-        })
+        described(&OnStack(self, holds), is)
     }
 
     /// CR 115.9b: what another spell or ability targets, read as it is now.
@@ -230,8 +207,40 @@ impl Knows for Aimed<'_> {
         }
         crate::kir::described::candidate_history(query)
     }
-    // Asked of a card by no printed target the game reads.
+}
+
+/// CR 112.1, 113.1c: a spell has the characteristics it is cast with; an
+/// ability has none, only a controller, targets and a source.
+struct OnStack<'s>(&'s TargetSite<'s>, &'s StackPlace);
+
+impl Knows for OnStack<'_> {
+    fn here(&self) -> FoundOn {
+        FoundOn {
+            spell: self.1.spells,
+            ability: self.1.abilities(),
+            ..FoundOn::NOWHERE
+        }
+    }
+    fn player(&self, player: &PlayerExpr) -> bool {
+        self.0.names(player)
+    }
+    fn number(&self, value: &Amount) -> bool {
+        target_bound(value, self.0.stats())
+    }
+    fn targets(&self, things: &[TargetKind]) -> Result<(), KirError> {
+        self.0.targeted(things)
+    }
+    // Read of a source that may be gone (CR 113.7a).
+    fn from(&self, source: &Pred) -> bool {
+        source.characteristics_only()
+    }
     fn closed(&self, atom: &Atom, _part: bool) -> bool {
-        self.1.card && matches!(atom, Atom::Keyword { .. } | Atom::NotKeyword { .. })
+        match atom {
+            Atom::ControlledBy { .. } | Atom::Targets { .. } | Atom::From { .. } => false,
+            Atom::Power { value, .. }
+            | Atom::Toughness { value, .. }
+            | Atom::ManaValue { value, .. } => !self.number(value),
+            atom => !atom.is_characteristic(),
+        }
     }
 }

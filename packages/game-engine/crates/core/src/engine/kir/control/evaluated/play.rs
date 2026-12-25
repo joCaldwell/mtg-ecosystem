@@ -285,7 +285,7 @@ fn play_offers(
             if action == PlayAction::Play
                 && txn.resolution_land_face(play.chooser, (object, face), &frame)?
             {
-                offers.extend(Action::play_land(object, face));
+                offers.extend(Action::play_land(object, face, None));
             } else if txn.offered_cast(task, (object, face))?.is_some() {
                 offers.push(Action::cast(object, face));
             }
@@ -341,8 +341,8 @@ fn step_plays(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             Action::Cast { card } => ((card, CardFace::Front), false),
             Action::CastBackFace { card } => ((card, CardFace::Back), false),
             Action::CastFused { card } => ((card, CardFace::Fused), false),
-            Action::PlayLand { object } => ((object, CardFace::Front), true),
-            Action::PlayLandBackFace { object } => ((object, CardFace::Back), true),
+            Action::PlayLand { object, .. } => ((object, CardFace::Front), true),
+            Action::PlayLandBackFace { object, .. } => ((object, CardFace::Back), true),
             _ => return Err("ineligible resolution play".into()),
         },
         _ => return Err("ineligible resolution play".into()),

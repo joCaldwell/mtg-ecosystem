@@ -43,7 +43,7 @@ export function GameInvite({ code }: { code: string }) {
         {preview.host.art && <DeckArt variant="banner" cards={[preview.host.art]} priority="high" named />}
         <div className={styles.joinBody}>
           <h1>{preview.host.handle} invited you to play</h1>
-          <p className={styles.lead}>Commander, {preview.taken} of {preview.players} seats taken</p>
+          <p className={styles.lead}>Commander, {preview.taken === 1 ? "1 person" : `${preview.taken} people`}{!!preview.bots && `, ${preview.bots} ${preview.bots === 1 ? "bot" : "bots"}`}, {preview.players} seats</p>
           <div className={s.seats}>
             <div><Avatar art={preview.host.art} name={preview.host.handle} /><strong>{preview.host.handle}</strong><small>{preview.host.art?.name}</small></div>
             {preview.state === "open" && <div><span className={s.open}><Icon name="plus" size={24} /></span><strong>You</strong></div>}

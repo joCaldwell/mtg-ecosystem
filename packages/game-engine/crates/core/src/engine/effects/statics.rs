@@ -110,6 +110,9 @@ fn static_player(txn: &RulesTxn, expr: &PlayerExpr, view: PlayerView, player: Pl
         expr if expr.is_opponents_of_you() || expr.is_each_other_than_you() => {
             player != controller && txn.is_live(player)
         }
+        PlayerExpr::Is {
+            who: Ref::AttachedPlayer,
+        } => view.enchanted_player == Some(player),
         _ => *expr == PlayerExpr::static_controller() && player == controller,
     }
 }

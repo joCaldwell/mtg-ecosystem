@@ -30,6 +30,17 @@ const COILS: &str = record!("02a8a4e6-2081-4903-81ad-96e5a949dff8");
 fn qualities_and_relations_are_read_where_things_are_described() {
     run_cases(&[
         (
+            "zero power exceeds the dead creature's negative power (CR 107.1b, 608.2h)",
+            &[
+                record!(witness_only "f687a746-4807-41d5-848d-4053ddef6a76"),
+                record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba"),
+                record!("9588a7fd-bbe5-4a81-9a7e-d8e8f6c0537d"),
+            ],
+            "any; 0B Moorland Rescuer; 0G Ornithopter; 0H Candy Grapple; 0B Sol Ring; 0B Swamp*2",
+            "cast 2; add_cost 0; t 0; pay 4,5; pickc 3; settle",
+            "zone 0=E; zone 1=G0",
+        ),
+        (
             "only a snow land is found",
             &[INTO_THE_NORTH, SNOW_COVERED_FOREST],
             "any; 0H Into the North; 0B Forest*2; 0L Snow-Covered Forest; 0L Forest; libs Island*6",

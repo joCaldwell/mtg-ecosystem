@@ -234,17 +234,26 @@ pub(crate) fn optional(chooser: PlayerExpr, node: Box<Node>) -> Result<Node, Fai
                         ..
                     }
                     | SetExpr::Matching {
-                        zone: kir::ZoneExpr::Hand { .. } | kir::ZoneExpr::Graveyard { .. },
+                        zone:
+                            kir::ZoneExpr::Hand { .. }
+                            | kir::ZoneExpr::Graveyard { .. }
+                            | kir::ZoneExpr::Graveyards,
                         ..
                     }),
+                minimum,
                 maximum,
-                ..
+                together,
             },
         body,
         keep: None,
     } = &*node
         && *player == chooser
     {
+        // CR 118.3, 118.12: declining must not allow partial payment.
+        // Only a single required pick can become a range starting at zero.
+        if *minimum != kir::Amount::fixed(0) && *maximum != kir::Amount::fixed(1) {
+            return reject("optional_pick_count");
+        }
         return Ok(Node::Choose {
             var: *var,
             chooser: kir::ChoiceBy::decision(player.clone()),
@@ -252,7 +261,7 @@ pub(crate) fn optional(chooser: PlayerExpr, node: Box<Node>) -> Result<Node, Fai
                 set: set.clone(),
                 minimum: kir::Amount::fixed(0),
                 maximum: maximum.clone(),
-                together: None,
+                together: together.clone(),
             },
             body: body.clone(),
             keep: None,

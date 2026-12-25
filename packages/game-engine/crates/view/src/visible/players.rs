@@ -1,6 +1,7 @@
 use super::*;
 use mtg_contracts::kir::PlayerCounters;
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleCommanderReturnChoice {
@@ -119,6 +120,7 @@ pub struct VisibleCommander {
 
 /// CR 708.9: a face-down card revealed as its owner left the game, named by
 /// the viewer's handle for that spell or permanent just before it left.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RevealedFaceDown {
@@ -130,6 +132,7 @@ pub struct RevealedFaceDown {
 
 /// A remembered public tuck. Position is one-based; memory gives no object
 /// handle or authority to inspect or target a card in a hidden library.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct KnownLibraryPosition {
@@ -151,6 +154,7 @@ pub enum Zone {
     Stack,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CommanderHistory {
@@ -200,6 +204,7 @@ where
     deserializer.deserialize_map(PlayerQuantities)
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PlayerStatus {
@@ -208,6 +213,7 @@ pub enum PlayerStatus {
 }
 
 /// CR 104.3: why a player lost the game.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PlayerLossReason {

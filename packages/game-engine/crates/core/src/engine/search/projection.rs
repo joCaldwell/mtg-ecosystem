@@ -7,6 +7,7 @@ use crate::engine::history_query::{
 };
 use mtg_contracts::kir::HistoryCombatRole;
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SampledWorldProjection {
@@ -47,6 +48,7 @@ impl SampledWorldProjection {
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct PublicEmblem {
@@ -56,6 +58,7 @@ pub(super) struct PublicEmblem {
 }
 
 /// `emblems::EmblemSource` without the physical card.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum PublicEmblemSource {
@@ -67,6 +70,7 @@ pub(super) enum PublicEmblemSource {
     Ring,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ProjectedHistoryRow {
@@ -77,6 +81,7 @@ pub(super) struct ProjectedHistoryRow {
     fact: ProjectedHistoryFact,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProjectedAppearance {
@@ -104,6 +109,7 @@ pub(super) fn public_destination(zone: Zone) -> bool {
 }
 
 /// CR 107.3m, 601.2b, 707.10: the public choices of the completing spell.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProjectedCompletion {
@@ -410,6 +416,7 @@ impl SampledWorldProjection {
 }
 
 /// CR 613.7a,d,m: only public relative time and the owner's rank at arrival.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct GraveyardGrant {
@@ -417,6 +424,7 @@ pub(super) struct GraveyardGrant {
     pub(super) rank: u8,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct BattlefieldHistory {
@@ -450,6 +458,7 @@ pub(super) struct BattlefieldHistory {
     pub(super) counters: Vec<CounterStack>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct PlayerHistory {

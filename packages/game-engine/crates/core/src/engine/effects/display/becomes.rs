@@ -2,6 +2,7 @@
 //! phrase for what a card becomes.
 use super::*;
 use mtg_contracts::kir::Supertype;
+use mtg_contracts::kir::nouns;
 
 /// The card types an effect sets or adds, as a type line orders them.
 const KIND_ORDER: [CardKind; 4] = [
@@ -133,12 +134,11 @@ fn becomes(changes: &[ResolvedChange], plural: bool) -> Option<(Vec<usize>, Stri
     words.extend(subtypes);
     let last = kinds.len().saturating_sub(1);
     words.extend(kinds.iter().enumerate().map(|(at, &kind)| {
-        let word = if many && at == last {
-            plural_kind(kind)
+        if many && at == last {
+            nouns::plural(nouns::kind_word(kind))
         } else {
-            kind_word(kind)
-        };
-        word.into()
+            nouns::kind_word(kind).to_owned()
+        }
     }));
     let noun = words.join(" ");
     let verb = match (many, plural) {

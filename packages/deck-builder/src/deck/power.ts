@@ -243,7 +243,7 @@ export function gameChangerFacts(db: Database, actor: Actor, deckId: number) {
   // Nullable Scryfall game_changer: missing metadata is unknown, not false.
   // https://scryfall.com/docs/api/cards (game_changer, nullable boolean)
   const rows = db.prepare(`SELECT c.oracle_id, c.name, c.game_changer, dc.quantity FROM deck_cards dc
-    JOIN cards c ON c.oracle_id = dc.oracle_id WHERE dc.deck_id = ? AND dc.maybe = 0 ORDER BY c.name`).all(deckId) as unknown as { oracle_id: string; name: string; game_changer: number | null; quantity: number }[];
+    JOIN cards c ON c.oracle_id = dc.oracle_id WHERE dc.deck_id = ? AND dc.maybe = 0 AND dc.quantity > 0 ORDER BY c.name`).all(deckId) as unknown as { oracle_id: string; name: string; game_changer: number | null; quantity: number }[];
   return {
     count: rows.reduce((sum, r) => sum + (r.game_changer === 1 ? r.quantity : 0), 0),
     unknown_cards: rows.reduce((sum, r) => sum + (r.game_changer == null ? r.quantity : 0), 0),

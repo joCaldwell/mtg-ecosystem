@@ -640,10 +640,11 @@ impl<'a> Walker<'a> {
         ) && matches!((start("to"), start("amount")), (Some(to), Some(amount)) if to < amount);
         // CR 601.2c: "each other creature becomes a copy of target creature":
         // the target was named before the others are found.
-        let copied_target = matches!(
-            self.paths.object(&format!("{}/spec/copyOf", object.path)),
-            Some(ast::ObjectRef::Target(_))
-        );
+        let target = |field: &str| {
+            let at = format!("{}/{field}", object.path);
+            matches!(self.paths.object(&at), Some(ast::ObjectRef::Target(_)))
+        };
+        let copied_target = target("spec/copyOf") && !target("what");
         let rank = |member: &Member<'_>| match member {
             Member::Object(child) => {
                 let child = &tree.objects[*child];
@@ -884,7 +885,12 @@ impl<'a> Walker<'a> {
         }
         // CR 201.5: "other"/"another", after the object's own members so
         // that every reference it prints counts as context.
-        if resolution::other_polarity(self.paths, path) == Some(true) {
+        // CR 102.1: "each other player" leaves "you" out.
+        let but_you = path.strip_suffix("/filter").is_some_and(|who| {
+            matches!(self.paths.player(who), Some(ast::PlayerRef::Filtered(group))
+                if matches!(*group.base, ast::PlayerRef::EachPlayer(_) | ast::PlayerRef::APlayer(_)))
+        });
+        if !but_you && resolution::other_polarity(self.paths, path) == Some(true) {
             self.other(path, &format!("{path}/other"))?;
         }
         // CR 601.2h, 608.2h: "creatures sacrificed this way" that no

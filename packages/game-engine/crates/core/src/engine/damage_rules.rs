@@ -163,7 +163,40 @@ fn damage_fact_matches(
     holder: Option<ObjectId>,
     fact: &ObjectBefore,
 ) -> bool {
-    crate::query::matches_pred(&txn.before_facts(fact, holder), you, filter).is_yes()
+    let dealer = Dealer {
+        facts: txn.before_facts(fact, holder),
+        you,
+        holder,
+    };
+    crate::query::try_matches_pred(&dealer, you.into(), filter).is_ok_and(crate::query::Tri::is_yes)
+}
+
+/// CR 609.7a: a source of damage or its recipient, with what the turn's
+/// history says of it.
+struct Dealer<'a> {
+    facts: object_facts::BeforeFacts<'a>,
+    you: PlayerId,
+    holder: Option<ObjectId>,
+}
+
+impl<'a> crate::query::TryObjectFacts for Dealer<'a> {
+    type Error = std::convert::Infallible;
+    type Facts = object_facts::BeforeFacts<'a>;
+
+    fn facts(&self) -> &object_facts::BeforeFacts<'a> {
+        &self.facts
+    }
+    fn try_history(
+        &self,
+        query: &mtg_contracts::kir::HistoryQuery,
+    ) -> Result<Option<Quantity>, Self::Error> {
+        Ok(crate::query::ObjectFacts::did(
+            &self.facts,
+            query,
+            self.you,
+            self.holder,
+        ))
+    }
 }
 
 fn damage_sources(
@@ -260,13 +293,12 @@ impl Reader<'_> {
         }
     }
 
+    /// CR 609.7a: a source is wherever it is, but a spell is on the stack.
     fn source_in(self, txn: &RulesTxn, scope: &Scope, d: &PreparedDamage) -> Result<bool, String> {
-        Ok(self.reads(
-            txn,
-            scope,
-            d.source.object,
-            &txn.damage_source_appearance(d)?,
-        ))
+        let facts = txn.damage_source_appearance(d)?;
+        let there =
+            scope.zone() != Some(&mtg_contracts::kir::ZoneExpr::Stack) || facts.zone == Zone::Stack;
+        Ok(there && self.reads(txn, scope, d.source.object, &facts))
     }
 
     fn permanent_in(self, txn: &RulesTxn, scope: &Scope, object: ObjectId) -> Result<bool, String> {

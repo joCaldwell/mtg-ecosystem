@@ -359,7 +359,7 @@ function Labels() {
       <Section title="Badge">
         <Demo>
           <Row gap={4}>
-            <Badge>3</Badge><Badge tone="agent">12</Badge><Badge tone="warn">99</Badge>
+            <Badge>3</Badge><Badge tone="agent">12</Badge><Badge tone="warn">99</Badge><Badge tone="brand">1</Badge>
           </Row>
         </Demo>
       </Section>

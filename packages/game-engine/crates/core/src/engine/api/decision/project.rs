@@ -219,6 +219,10 @@ fn viewer_candidate(
     candidate: Candidate<Rules>,
 ) -> Result<Candidate<Viewer>, String> {
     let handle = |o| txn.handle_for(viewer, o);
+    let named = |under: Option<mtg_view::Under<ObjectId>>| {
+        let mapped = under.map(|under| under.try_map(|id| handle(*id)));
+        mapped.transpose()
+    };
     Ok(match candidate {
         Candidate::Object { object } => Candidate::Object {
             object: handle(object)?,
@@ -314,8 +318,9 @@ fn viewer_candidate(
                 Action::Cast { card } => Action::Cast {
                     card: handle(card)?,
                 },
-                Action::PlayLand { object } => Action::PlayLand {
+                Action::PlayLand { object, under } => Action::PlayLand {
                     object: handle(object)?,
+                    under: named(under)?,
                 },
                 Action::CastBackFace { card } => Action::CastBackFace {
                     card: handle(card)?,
@@ -323,13 +328,14 @@ fn viewer_candidate(
                 Action::CastFused { card } => Action::CastFused {
                     card: handle(card)?,
                 },
-                Action::CastGranted { card, face, source } => Action::CastGranted {
+                Action::CastGranted { card, face, under } => Action::CastGranted {
                     card: handle(card)?,
                     face,
-                    source: source.map(handle).transpose()?,
+                    under: named(under)?,
                 },
-                Action::CastFaceDown { card } => Action::CastFaceDown {
+                Action::CastFaceDown { card, under } => Action::CastFaceDown {
                     card: handle(card)?,
+                    under: named(under)?,
                 },
                 Action::TurnFaceUp { object, route } => Action::TurnFaceUp {
                     object: handle(object)?,
@@ -342,8 +348,9 @@ fn viewer_candidate(
                     permanent: handle(permanent)?,
                     half,
                 },
-                Action::PlayLandBackFace { object } => Action::PlayLandBackFace {
+                Action::PlayLandBackFace { object, under } => Action::PlayLandBackFace {
                     object: handle(object)?,
+                    under: named(under)?,
                 },
                 Action::ActivateMana { object } => Action::ActivateMana {
                     object: handle(object)?,

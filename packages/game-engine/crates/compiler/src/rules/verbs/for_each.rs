@@ -192,7 +192,7 @@ pub(super) fn per_player(
         &[ast::Sentence],
     ) -> Result<(), Failure>,
 ) -> Result<Instruction, Failure> {
-    let players = pilot_player(cx, who)?;
+    let players = cx.doer(who)?;
     if !players.is_group() {
         return Err(operand("for_each", "not_a_player_group"));
     }
@@ -300,7 +300,7 @@ fn player_body(
     who: &ast::PlayerRef,
     body: &ast::Effect,
 ) -> Result<Instruction, Failure> {
-    let players = pilot_player(cx, who)?;
+    let players = cx.doer(who)?;
     if !players.is_group() {
         return Err(operand("for_each", "not_a_player_group"));
     }

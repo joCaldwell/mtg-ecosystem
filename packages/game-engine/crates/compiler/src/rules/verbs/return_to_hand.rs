@@ -32,14 +32,13 @@ pub(super) fn lower(
         if from.is_some() || to.as_str() == "your" {
             return Err(step("return-to-hand", "mover"));
         }
-        let player = pilot_player(cx, who)?;
+        let player = cx.doer(who)?;
         // CR 400.3, 608.2f: each player returns all matching cards
         // simultaneously. No member makes a selection.
         if let ast::ObjectRef::All(all) = what.as_ref()
             && referent::each_graveyard(who, what)
         {
-            let what = graveyard_filter(cx, &all.filter, Some(player))?
-                .ok_or_else(|| step("return-to-hand", "mover_zone"))?;
+            let what = cx.set(&all.filter, Some(&player))?;
             return Ok(cx.act(Verb::Move {
                 what,
                 to: Destination::OwnerHand,
@@ -79,7 +78,7 @@ pub(super) fn lower(
                 to: Destination::OwnerHand,
             }));
         }
-        if let Some(set) = graveyard_set(cx, what)? {
+        if let Some(set) = cards_elsewhere(cx, what)? {
             if !matches!(&set, SetExpr::Matching { zone: kir::ZoneExpr::Graveyard { of }, .. } if of.is_you())
             {
                 return Err(operand("set", "graveyard_return_owner"));
@@ -136,16 +135,13 @@ pub(super) fn lower(
         }));
     }
     if is_set(what) {
-        let what = match graveyard_set(cx, what)? {
-            Some(set) => set,
-            None => referent::board_set(cx, what)?,
-        };
+        let what = referent::board_set(cx, what)?;
         return Ok(cx.act(Verb::Move {
             what,
             to: Destination::OwnerHand,
         }));
     }
     let to = Destination::OwnerHand;
-    let what = moving::which(cx, what, TargetRequirement::Object)?;
+    let what = moving::which(cx, what, TargetRequirement::Permanent)?;
     Ok(cx.act(Verb::Move { what, to }))
 }

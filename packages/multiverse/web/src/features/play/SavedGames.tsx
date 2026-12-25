@@ -76,7 +76,7 @@ export function SavedGames({ query, history, records }: {
       const result = gameResult(game), winner = game.outcome?.kind === "win" ? game.outcome.winner : null;
       return <div className={styles.row} key={game.id}>
         <button className={styles.open} onClick={() => setOpen({ game, action: "recap" })}>
-          <strong className={styles.result} data-won={result === "Won" || undefined}>{result}</strong>
+          <strong className={styles.result} data-won={result === "Won" || undefined}>{result}{game.match?.wins.some(Boolean) && <small>{game.match.wins.join("–")}</small>}</strong>
           <span className={styles.copy}><strong title={title}>{title}</strong><small title={meta}>{meta}</small></span>
           <span className={styles.seats}>{game.seats.slice(1).map((seat, i) => {
             const name = seatDeck(seat) || "Unknown deck", won = winner === i + 1;
@@ -85,7 +85,7 @@ export function SavedGames({ query, history, records }: {
               <span className={styles.name}>{shortCommanders(seat.commanders) || name}</span>{won && <span className="visually-hidden">won</span>}
             </span>;
           })}</span>
-          <span className={styles.round}>{!!game.round && `Round ${game.round}`}</span>
+          <span className={styles.round}>{!game.match && !!game.round && `Round ${game.round}`}</span>
           <time dateTime={new Date(game.ended).toISOString()} title={date.format(game.ended)}>{gameDate(game.ended)}</time>
         </button>
         <IconButton label={`Rename ${title}`} onClick={() => setOpen({ game, action: "rename" })}><Icon name="pencil" /></IconButton>
@@ -98,10 +98,10 @@ export function SavedGames({ query, history, records }: {
     </Button></div>}
     {open?.action === "recap" && <Recap gameId={open.game.id} onClose={close} onRename={history.reload} />}
     {open?.action === "rename" && <RenameGame item={open.game} onClose={close} onSave={history.reload} />}
-    {open?.action === "remove" && <ConfirmDialog title="Remove this game?" tone="danger" confirmLabel="Remove game" busy={busy}
+    {open?.action === "remove" && <ConfirmDialog title={open.game.match ? "Remove this match?" : "Remove this game?"} tone="danger" confirmLabel={open.game.match ? "Remove match" : "Remove game"} busy={busy}
       onClose={close} onConfirm={() => void remove(open.game.id)}>
-      This removes the game and recap from your history and the machine that hosted it. If you reported a problem, that machine keeps a copy.
-      {failure && <ErrorLine>Couldn't remove this game. Check your connection and try again.</ErrorLine>}
+      This removes {open.game.match ? "its games and their recaps" : "the game and recap"} from your history and the machine that hosted it. If you reported a problem, that machine keeps a copy.
+      {failure && <ErrorLine>Couldn't remove this {open.game.match ? "match" : "game"}. Check your connection and try again.</ErrorLine>}
     </ConfirmDialog>}
   </section>;
 }

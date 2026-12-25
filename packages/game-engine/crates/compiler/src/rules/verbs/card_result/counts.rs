@@ -2,9 +2,10 @@
 
 use super::super::{
     Amount, Atom, Failure, Instruction, PlayerExpr, Ref, SetExpr, StepCx, Verb, ast, kir, named,
-    operand, pilot_player, references,
+    operand, references,
 };
 use crate::compose::takes::Source;
+use crate::operands::{Printed, Thing, describe};
 
 use super::{Arrival, Did, Steps, action_of, keep, link, producer, this_way};
 
@@ -29,8 +30,7 @@ pub(in super::super) fn last_controlled_count(
                 )
         })
         .ok_or_else(|| operand("result", "last_controller"))?;
-    let mut filter =
-        crate::operands::lower_permanent_filter(&way.filter, &PlayerExpr::you(cx.context))?;
+    let mut filter = cx.permanents(&way.filter, None)?;
     filter.0.push(Atom::ControlledBy { player });
     let (index, id) = link(cx, way.did)?;
     let destination = match way.reached {
@@ -61,7 +61,10 @@ pub(crate) fn acting(filter: &ast::ObjectFilter) -> Option<&ast::PlayerRef> {
 
 /// CR 608.2h, 701.20a: "for each card revealed this way". `None` for a filter
 /// that names no such cards of this block.
-pub(crate) fn revealed_count(filter: &ast::ObjectFilter) -> Result<Option<Amount>, Failure> {
+pub(crate) fn revealed_count(
+    filter: &ast::ObjectFilter,
+    at: &mut dyn crate::operands::Place,
+) -> Result<Option<Amount>, Failure> {
     let Some(ast::ObjectRelation::EventResult(relation)) = filter.relation.as_deref() else {
         return Ok(None);
     };
@@ -79,7 +82,7 @@ pub(crate) fn revealed_count(filter: &ast::ObjectFilter) -> Result<Option<Amount
     };
     let mut plain = filter.clone();
     plain.relation = None;
-    let of = crate::operands::lower_card_filter(&references::copied(filter, plain))?;
+    let of = describe(&references::copied(filter, plain), Thing::Card(None), at)?;
     let set = SetExpr::shown(shown.var, of);
     Ok(Some(Amount::Count { set }))
 }
@@ -97,7 +100,7 @@ pub(crate) fn count_this_way(
 ) -> Result<Option<Amount>, Failure> {
     use ast::ObjectRelationEventResultScope::ThisWay;
 
-    if let Some(revealed) = revealed_count(filter)? {
+    if let Some(revealed) = revealed_count(filter, &mut Printed::of(context).lasting_if(false))? {
         return Ok(Some(revealed));
     }
     let number = |of| Amount::Var {
@@ -114,7 +117,10 @@ pub(crate) fn count_this_way(
         filter.relation = None;
         if relation.scope != ThisWay
             || relation.period.is_some()
-            || !crate::operands::lower_card_filter(&filter)?.is_empty()
+            || !Printed::of(context)
+                .lasting_if(false)
+                .describe(&filter, Thing::Card(None))?
+                .is_empty()
         {
             return Err(operand("this_way", "drawn_card"));
         }
@@ -148,8 +154,9 @@ pub(crate) fn count_this_way(
         else {
             return Err(refused());
         };
-        let you = PlayerExpr::you(context);
-        let printed = crate::operands::lower_permanent_filter(&way.filter, &you)?;
+        let printed = Printed::of(context)
+            .lasting_if(false)
+            .describe(&way.filter, Thing::Permanent)?;
         if way.who.is_some() || !printed.0.iter().all(|atom| from.0.contains(atom)) {
             return Err(refused());
         }
@@ -158,6 +165,23 @@ pub(crate) fn count_this_way(
     let milled =
         at + 1 == nodes.len() && matches!(step.verb, Verb::Mill { player, .. } if targeted(player));
     let set = way.members(nodes[at], of, who, context, milled)?;
+    // CR 608.2i, 731.3: a move records one departure per permanent,
+    // even when several cards arrive. Only use that amount if the entire
+    // pool was on the battlefield and the count has no further restriction.
+    if matches!(
+        way.did,
+        Did::Event(Event::Exile) | Did::Reached(ast::Zone::Exile)
+    ) && way.filter.cls == Some(ast::ObjectFilterCls::Permanent)
+        && matches!(&set, SetExpr::Past { filter, .. } if filter.is_empty())
+    {
+        return match step.out_of() {
+            Some(SetExpr::Matching {
+                zone: kir::ZoneExpr::Battlefield,
+                ..
+            }) => Ok(Some(number(of))),
+            _ => Err(operand("result", "exiled_permanents")),
+        };
+    }
     Ok(Some(Amount::Count { set }))
 }
 
@@ -167,7 +191,7 @@ pub(in super::super) fn linked_count(
     filter: &ast::ObjectFilter,
 ) -> Result<Option<Amount>, Failure> {
     let who = match this_way(filter)?.and_then(|way| way.who) {
-        Some(who) => Some(pilot_player(cx, who)?),
+        Some(who) => Some(cx.doer(who)?),
         None => None,
     };
     let own = cx.program.targets.get(cx.floor.targets..);
@@ -194,11 +218,13 @@ pub(in super::super) fn paid_group(
         },
         _ => return Err(operand("result", "paid_event")),
     };
-    let filter = if permanents {
-        crate::operands::lower_permanent_filter(&printed, &PlayerExpr::you(context))?
-    } else {
-        crate::operands::lower_card_filter(&printed)?
+    let thing = match permanents {
+        true => Thing::Permanent,
+        false => Thing::Card(None),
     };
+    let filter = Printed::of(context)
+        .lasting_if(false)
+        .describe(&printed, thing)?;
     Ok(SetExpr::Past {
         of,
         reached: None,
@@ -216,7 +242,7 @@ pub(in super::super) fn greatest_discarded(
     let ast::PerPlayerCount::EventResult(count) = &*extremum.count else {
         return Err(operand("amount", "per_player_extremum:count"));
     };
-    let players = pilot_player(cx, &extremum.among)?;
+    let players = cx.doer(&extremum.among)?;
     if !players.is_group() {
         return Err(operand("amount", "per_player_extremum:among"));
     }
@@ -311,7 +337,7 @@ pub(in super::super) fn damage(
         let same = match printed.to.as_deref() {
             None => true,
             Some(To::PlayerRef(who)) => {
-                pilot_player(cx, who)?
+                cx.doer(who)?
                     == PlayerExpr::Is {
                         who: Ref::EventPlayer {
                             role: Who::DamagedPlayer,

@@ -177,7 +177,7 @@ pub(super) fn spent_on(txn: &RulesTxn, spell: &Pred, cast: &CastOccurrence, you:
             Some(&mana_value),
             you.into(),
             &identity,
-            &|_| false,
+            &|_| None,
         ),
     })
 }
@@ -289,8 +289,7 @@ impl ObjectFacts for Frozen<'_> {
         you: PlayerId,
         source: Option<ObjectId>,
     ) -> Option<Quantity> {
-        let of = (self.facts.object, self.facts.controller);
-        self.game.history_of(of, query, you, source)
+        self.game.history_before(self.facts, query, you, source)
     }
     fn copiable(&self) -> Option<Cow<'_, Characteristics>> {
         Some(Cow::Borrowed(&self.facts.characteristics))
@@ -326,8 +325,17 @@ impl ObjectFacts for Frozen<'_> {
     fn bears(&self, attachment: &str) -> Tri {
         self.facts.bore(attachment).into()
     }
+    fn modified(&self) -> Tri {
+        self.facts.modified().into()
+    }
     fn transformed(&self) -> Tri {
         self.game.was_transformed(self.facts).into()
+    }
+    fn printed_as(&self, layout: mtg_contracts::FaceLayout) -> crate::query::Tri {
+        (self
+            .game
+            .printed_as(self.facts.object, self.facts.view(), layout))
+        .into()
     }
     fn base(&self) -> Option<Cow<'_, Characteristics>> {
         Some(self.facts.base_characteristics())
@@ -464,10 +472,14 @@ pub(in crate::engine) fn cast_spell_holds(
             live,
             identity,
             &|atom| match atom {
-                Atom::Targets { things, only } => {
-                    cast_targets_hold(txn, things, *only, cast, players, identity)
-                }
-                _ => false,
+                Atom::Targets { things, only } => Some(cast_targets_hold(
+                    txn, things, *only, cast, players, identity,
+                )),
+                Atom::History { query, cmp, value } => query.paid_options().map(|paid| {
+                    let paid = i64::from(txn.cast_paid(cast.stack_id, paid));
+                    condition::compare(&Quantity::from(paid), *cmp, value)
+                }),
+                _ => None,
             },
         )
 }
@@ -523,7 +535,7 @@ pub(in crate::engine) fn cast_facts_hold(
         players,
         live,
         identity,
-        &|_| false,
+        &|_| None,
     )
 }
 
@@ -536,7 +548,7 @@ fn cast_as_holds(
     players: PlayerView,
     live: bool,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
-    told: &impl Fn(&Atom) -> bool,
+    told: &impl Fn(&Atom) -> Option<bool>,
 ) -> bool {
     let mana_value = txn
         .state
@@ -567,11 +579,11 @@ pub(super) fn copy_spell_holds(
         Some(&mana_value),
         players,
         identity,
-        &|_| false,
+        &|_| None,
     )
 }
 
-/// A cast or copied spell's facts, whose events no commander atom filters.
+/// A cast or copied spell's facts. A copy is no commander (CR 903.3).
 pub(super) fn cast_facts<'a>(
     txn: &'a RulesTxn,
     facts: &'a ObjectBefore,
@@ -583,7 +595,9 @@ pub(super) fn cast_facts<'a>(
         game: txn,
         facts,
         token: copy,
-        commander: None,
+        commander: (!copy)
+            .then(|| txn.commander_of(facts.components()))
+            .flatten(),
         live,
     }
 }
@@ -611,7 +625,7 @@ pub(super) fn spell_facts_hold(
     mana_value: Option<&Quantity>,
     players: PlayerView,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
-    told: &impl Fn(&Atom) -> bool,
+    told: &impl Fn(&Atom) -> Option<bool>,
 ) -> bool {
     let object = frozen.facts.object;
     let spell_facts = SpellFrozen {
@@ -620,7 +634,7 @@ pub(super) fn spell_facts_hold(
     };
     all_hold(spell, &|atom| match names(atom, Some(object), identity) {
         Some(answer) => answer,
-        None if told(atom) => Tri::Yes,
+        None if let Some(answer) = told(atom) => answer.into(),
         None => query::try_matches_atom(&spell_facts, players, atom)
             .unwrap_or_else(|never| match never {}),
     })
@@ -677,9 +691,12 @@ pub(super) fn identity_holds(
     subject: ObjectId,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
-    all_hold(pred, &|atom| {
-        names(atom, Some(subject), identity).unwrap_or(Tri::Yes)
+    query::match_pred(pred, &|atom| {
+        Ok::<_, std::convert::Infallible>(
+            names(atom, Some(subject), identity).unwrap_or(Tri::Unknown),
+        )
     })
+    .is_ok_and(|answer| answer != Tri::No)
 }
 
 pub(super) fn attack_defender_holds(

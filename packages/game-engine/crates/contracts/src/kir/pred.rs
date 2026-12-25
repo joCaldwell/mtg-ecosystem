@@ -39,9 +39,6 @@ pub enum Atom {
     Type {
         kind: CardKind,
     },
-    NotType {
-        kind: CardKind,
-    },
     /// Has at least one of the listed card types.
     AnyType {
         kinds: Vec<CardKind>,
@@ -49,14 +46,8 @@ pub enum Atom {
     Subtype {
         subtype: String,
     },
-    NotSubtype {
-        subtype: String,
-    },
     /// CR 205.4b.
     Supertype {
-        supertype: Supertype,
-    },
-    NotSupertype {
         supertype: Supertype,
     },
     /// CR 107.3, 202.1: the object's mana cost contains `{X}`, read from
@@ -68,15 +59,7 @@ pub enum Atom {
     Named {
         name: String,
     },
-    /// CR 201.2, 708.2a: none of the object's names is this Oracle name; an
-    /// object with no name qualifies.
-    NotNamed {
-        name: String,
-    },
     Color {
-        color: Color,
-    },
-    NotColor {
         color: Color,
     },
     /// CR 607.2d: read the source's linked choice in a continuous scope.
@@ -151,12 +134,7 @@ pub enum Atom {
     Unblocked,
     #[serde(deserialize_with = "no_operands")]
     Token,
-    #[serde(deserialize_with = "no_operands")]
-    NotToken,
     Keyword {
-        keyword: KeywordAbility,
-    },
-    NotKeyword {
         keyword: KeywordAbility,
     },
     /// CR 208.4b: with `base`, the value before anything that changes it
@@ -201,6 +179,11 @@ pub enum Atom {
     /// CR 701.27h: "transformed": a double-faced permanent with its back face up.
     #[serde(deserialize_with = "no_operands")]
     BackFaceUp,
+    /// CR 712, 715.2b, 716: how the card it is, or copies, is printed:
+    /// "that has an Adventure", "double-faced".
+    Layout {
+        layout: crate::FaceLayout,
+    },
     /// CR 201.5, 400.7: the referenced object itself. For a move event,
     /// a step's Objects projection denotes any one of those incarnations.
     Is {
@@ -215,6 +198,10 @@ pub enum Atom {
     /// from the other end. "Enchanted" pairs it with `Subtype Aura`.
     AttachedTo {
         host: Ref,
+    },
+    /// CR 301.5, 303.4: attached to a permanent that is all of `to`.
+    Attached {
+        to: Pred,
     },
     /// CR 115.9b-c: a spell or ability that targets one of `things` as it is
     /// now, or, with `only`, that chose no other object or player. A target
@@ -232,6 +219,11 @@ pub enum Atom {
     /// Satisfies at least one alternative.
     AnyOf {
         alternatives: Vec<Pred>,
+    },
+    /// Isn't such an object. It reads no choice and no computed number: one
+    /// that is missing can't be denied ([`Self::Chosen`] has its own word).
+    Not {
+        is: Pred,
     },
 }
 
@@ -290,6 +282,38 @@ impl Atom {
         }
     }
 
+    /// "Isn't": the denial of one term.
+    pub fn isnt(atom: Self) -> Self {
+        Self::Not {
+            is: Pred(vec![atom]),
+        }
+    }
+
+    /// The one term this denies.
+    pub fn denied(&self) -> Option<&Self> {
+        match self {
+            Self::Not { is } => match is.0.as_slice() {
+                [atom] => Some(atom),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The term this asserts, or the one it denies.
+    pub fn stripped(&self) -> &Self {
+        self.denied().unwrap_or(self)
+    }
+
+    /// The descriptions inside this one.
+    pub fn parts(&self) -> &[Pred] {
+        match self {
+            Self::AnyOf { alternatives } => alternatives,
+            Self::Not { is } => std::slice::from_ref(is),
+            _ => &[],
+        }
+    }
+
     /// CR 105.2a: exactly one of the five colors.
     pub fn monocolored() -> Self {
         Atom::AnyOf {
@@ -301,7 +325,7 @@ impl Atom {
                                 if color == only {
                                     Atom::Color { color }
                                 } else {
-                                    Atom::NotColor { color }
+                                    Atom::isnt(Atom::Color { color })
                                 }
                             })
                             .into(),
@@ -392,16 +416,13 @@ impl Atom {
                     Some(alternative.matches_characteristics(c)? || any)
                 })?
             }
+            Self::Not { is } => !is.matches_characteristics(c)?,
             Self::Type { kind } => c.has_type(*kind),
-            Self::NotType { kind } => !c.has_type(*kind),
             Self::AnyType { kinds } => kinds.iter().any(|kind| c.has_type(*kind)),
             Self::Subtype { subtype } => c.has_subtype(subtype),
-            Self::NotSubtype { subtype } => !c.has_subtype(subtype),
             Self::Supertype { supertype } => supertype.of(c),
-            Self::NotSupertype { supertype } => !supertype.of(c),
             Self::ManaCostX {} => c.mana_cost_x > 0,
             Self::Color { color } => c.colors.contains(color),
-            Self::NotColor { color } => !c.colors.contains(color),
             _ => return None,
         })
     }
@@ -411,18 +432,15 @@ impl Atom {
     pub fn is_characteristic(&self) -> bool {
         match self {
             Self::Type { .. }
-            | Self::NotType { .. }
             | Self::AnyType { .. }
             | Self::Subtype { .. }
-            | Self::NotSubtype { .. }
             | Self::Color { .. }
-            | Self::NotColor { .. }
             | Self::Supertype { .. }
-            | Self::NotSupertype { .. }
             | Self::ManaCostX {} => true,
             Self::AnyOf { alternatives } => {
                 !alternatives.is_empty() && alternatives.iter().all(Pred::characteristics_only)
             }
+            Self::Not { is } => is.characteristics_only(),
             _ => false,
         }
     }
@@ -449,45 +467,14 @@ impl Pred {
         )
     }
 
-    /// CR 105.2c: no color.
-    pub fn colorless() -> Self {
-        Self(COLORS.map(|color| Atom::NotColor { color }).into())
+    /// CR 111.1: whether it names no token outright.
+    pub fn asks_nontoken(&self) -> bool {
+        self.0.contains(&Atom::isnt(Atom::Token))
     }
 
-    /// CR 702.16a: the quality as printed and shown in prevention choices.
-    pub fn protection_name(&self) -> Option<String> {
-        if *self == Self::colorless() {
-            return Some("colorless".into());
-        }
-        let mut words = vec![];
-        let mut atoms = self.0.as_slice();
-        if let [Atom::Type { kind }, rest @ ..] = atoms {
-            let noun = match kind {
-                CardKind::Land => "lands",
-                CardKind::Creature => "creatures",
-                CardKind::Instant => "instants",
-                CardKind::Sorcery => "sorceries",
-                CardKind::Enchantment => "enchantments",
-                CardKind::Artifact => "artifacts",
-                CardKind::Planeswalker => "planeswalkers",
-                CardKind::Kindred => "kindreds",
-            };
-            words.push(noun.to_owned());
-            atoms = rest;
-        }
-        for atom in atoms.iter().rev() {
-            words.push(match atom {
-                Atom::Supertype { supertype } => supertype.word().into(),
-                Atom::Subtype { subtype } if words.is_empty() => subtype_plural(subtype)?,
-                Atom::Subtype { subtype } => subtype.clone(),
-                Atom::NotSubtype { subtype } if !words.is_empty() => format!("non-{subtype}"),
-                Atom::AnyOf { .. } if *atom == Atom::multicolored() => "multicolored".into(),
-                Atom::AnyOf { .. } if *atom == Atom::monocolored() => "monocolored".into(),
-                _ => return None,
-            });
-        }
-        words.reverse();
-        (!words.is_empty()).then(|| words.join(" "))
+    /// CR 105.2c: no color.
+    pub fn colorless() -> Self {
+        Self(COLORS.map(|color| Atom::isnt(Atom::Color { color })).into())
     }
 
     /// CR 702.16a,g: fixed characteristic qualities. A lone color has
@@ -509,19 +496,19 @@ impl Pred {
                 && pred.0.iter().all(|atom| match atom {
                     Atom::ManaCostX {} => false,
                     Atom::AnyOf { alternatives } => alternatives.iter().all(fixed),
+                    Atom::Not { is } => fixed(is),
                     _ => true,
                 })
         }
         self.told_characteristics() && fixed(self)
     }
 
-    /// CR 702.11d, 702.16a: the words after "from": a colour's name or
-    /// [`Self::protection_name`].
-    pub fn quality_words(&self) -> Option<String> {
-        match self.0.as_slice() {
-            [Atom::Color { color }] => Some(color.word().to_owned()),
-            _ => self.protection_name(),
-        }
+    /// CR 109.3, 406.3a: whether it asks only who owns a card, which is
+    /// known of one exiled face down.
+    pub fn asks_owner(&self) -> bool {
+        self.0
+            .iter()
+            .all(|atom| matches!(atom, Atom::OwnedBy { .. }))
     }
 
     /// True when the predicate has no atoms and admits every object.
@@ -551,8 +538,8 @@ impl Pred {
                     {
                         Box::new(std::iter::once(value))
                     }
-                    Atom::AnyOf { alternatives } => {
-                        Box::new(alternatives.iter().flat_map(Pred::computed_bounds))
+                    Atom::AnyOf { .. } | Atom::Not { .. } => {
+                        Box::new(atom.parts().iter().flat_map(Pred::computed_bounds))
                     }
                     _ => Box::new(std::iter::empty()),
                 }
@@ -591,6 +578,17 @@ impl Pred {
                         }
                     }
                 }
+                Atom::Not { is } => {
+                    let terms = is.0.len();
+                    match is.measured(read)? {
+                        Resolved::Present(fixed) => *is = fixed,
+                        Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+                    }
+                    // A term not known yet can't be denied.
+                    if is.0.len() < terms {
+                        continue;
+                    }
+                }
                 _ => {}
             }
             atoms.push(atom);
@@ -605,7 +603,7 @@ impl Pred {
             Some(
                 match atom {
                     Atom::Named { name } => names.contains(&name.as_str()),
-                    Atom::NotNamed { name } => !names.contains(&name.as_str()),
+                    Atom::Not { is } => !is.matches_card(names, c)?,
                     Atom::AnyOf { alternatives } if !alternatives.is_empty() => {
                         alternatives.iter().try_fold(false, |any, alternative| {
                             Some(alternative.matches_card(names, c)? || any)
@@ -621,7 +619,7 @@ impl Pred {
     pub fn reads_name(&self) -> bool {
         self.has(&|atom| {
             let what = ValueKind::CardName;
-            matches!(atom, Atom::Named { .. } | Atom::NotNamed { .. })
+            matches!(atom, Atom::Named { .. })
                 || matches!(atom, Atom::Chosen { what: read, .. } if *read == what)
         })
     }
@@ -630,7 +628,8 @@ impl Pred {
     /// value is told.
     pub fn told_card(&self) -> bool {
         (self.0.iter()).all(|atom| match atom {
-            Atom::Chosen { .. } | Atom::Named { .. } | Atom::NotNamed { .. } => true,
+            Atom::Chosen { .. } | Atom::Named { .. } => true,
+            Atom::Not { is } => is.told_card(),
             Atom::AnyOf { alternatives } => {
                 !alternatives.is_empty() && alternatives.iter().all(Self::told_card)
             }
@@ -666,8 +665,8 @@ impl Pred {
 
     /// Whether `is` holds of an atom at any depth.
     pub fn has(&self, is: &impl Fn(&Atom) -> bool) -> bool {
-        self.0.iter().any(|atom| match atom {
-            Atom::AnyOf { alternatives } => alternatives.iter().any(|pred| pred.has(is)),
+        (self.0.iter()).any(|atom| match atom {
+            Atom::AnyOf { .. } | Atom::Not { .. } => atom.parts().iter().any(|part| part.has(is)),
             atom => is(atom),
         })
     }
@@ -828,8 +827,15 @@ impl Pred {
     /// CR 608.2h: a controller read from the resolving frame must remain
     /// at the top level of its own set. AnyOf tests only candidate facts.
     pub fn needs_controller_binding(&self) -> bool {
-        self.0.iter().any(|atom| matches!(atom, Atom::ControlledBy { player }
-            if !player.is_you() && !player.is_opponents_of_you() && *player != PlayerExpr::EachPlayer))
+        self.0.iter().any(|atom| match atom {
+            Atom::ControlledBy { player } => {
+                !player.is_you()
+                    && !player.is_opponents_of_you()
+                    && *player != PlayerExpr::EachPlayer
+            }
+            Atom::Not { is } => is.needs_controller_binding(),
+            _ => false,
+        })
     }
 
     /// "Lands you control" (CR 205.2a, 109.5).
@@ -885,7 +891,8 @@ impl Pred {
     pub fn reads_targets(&self) -> bool {
         self.0.iter().any(|atom| match atom {
             Atom::Targets { .. } => true,
-            Atom::AnyOf { alternatives } => alternatives.iter().any(Self::reads_targets),
+            Atom::AnyOf { .. } | Atom::Not { .. } => atom.parts().iter().any(Self::reads_targets),
+            Atom::Attached { to } => to.reads_targets(),
             _ => false,
         })
     }
@@ -930,15 +937,16 @@ impl Pred {
     }
     /// "Nonland permanent" (CR 110.1, 205.2a).
     pub fn nonland_permanents() -> Self {
-        Self(vec![Atom::NotType {
+        Self(vec![Atom::isnt(Atom::Type {
             kind: CardKind::Land,
-        }])
+        })])
     }
     /// True when some conjunct names the invocation's controller.
     pub fn names_you(&self) -> bool {
         self.0.iter().any(|atom| match atom {
             Atom::ControlledBy { player } | Atom::OwnedBy { player } => player.is_you(),
-            Atom::AnyOf { alternatives } => alternatives.iter().any(Self::names_you),
+            Atom::AnyOf { .. } | Atom::Not { .. } => atom.parts().iter().any(Self::names_you),
+            Atom::Attached { to } => to.names_you(),
             _ => false,
         })
     }

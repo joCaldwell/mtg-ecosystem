@@ -181,6 +181,9 @@ export function DeckHeader({ compact = false, review }: { compact?: boolean; rev
             <button type="button" className={styles.stat} aria-description="Open stats" onClick={() => ui.setTab("stats")}>
               <b className={sizeFits(format, count) ? undefined : styles.warn}>{count}</b> / {format.deck.min} cards
             </button>
+            {(format.sideboard > 0 && filled || computed.side_count > 0) && <button type="button" className={styles.stat} aria-description="Open the checks" onClick={() => ui.setTab("checks")}>
+              <b className={computed.side_count > format.sideboard ? styles.warn : undefined}>{computed.side_count}</b> / {format.sideboard} sideboard
+            </button>}
             {filled && <button type="button" className={styles.stat} aria-description="Open the checks" onClick={() => ui.setTab("checks")}>
               {checks.length === 0 ? <><Icon name="check" size={14} className={styles.clear} /> Checks clear</> : <>
                 {errors > 0 && <><b className={styles.error}>{errors}</b> {errors === 1 ? "problem" : "problems"}</>}

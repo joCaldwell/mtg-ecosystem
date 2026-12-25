@@ -3,7 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::{
     Capability, CardKind, Quantity,
-    kir::{Atom, Pred, Supertype},
+    kir::{Atom, Pred},
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de, ser::SerializeStruct};
@@ -95,6 +95,18 @@ macro_rules! keywords {
         }
 
         impl KeywordAbility {
+    /// CR 113.6k: whether an effect may give it to a card that is neither a
+    /// permanent nor a spell.
+    pub fn given_to_cards(self) -> bool {
+        use KeywordAbility::*;
+        matches!(
+            self,
+            Embalm | Encore | Escape | Eternalize | Flashback | Foretell | Harmonize
+                | JumpStart | Madness | Mayhem | Miracle | Plot | Retrace | Scavenge
+                | Unearth | Warp
+        )
+    }
+
             pub const ALL: &'static [Self] = &[$(Self::$name,)*];
 
             pub const fn name(self) -> &'static str {
@@ -426,9 +438,9 @@ impl Keyword {
                         Atom::Supertype { supertype } => {
                             before.push_str(&format!("{} ", supertype.word()));
                         }
-                        Atom::NotSupertype {
-                            supertype: Supertype::Basic,
-                        } => before.push_str("nonbasic "),
+                        atom if atom.denied() == Some(&Atom::BASIC) => {
+                            before.push_str("nonbasic ");
+                        }
                         Atom::Type {
                             kind: CardKind::Artifact,
                         } => before.push_str("artifact "),
@@ -438,7 +450,7 @@ impl Keyword {
                 }
                 format!("{before}{land}walk")
             }
-            (None, Some(quality)) => format!("{name} {}", quality.quality_words()?),
+            (None, Some(quality)) => format!("{name} {}", crate::kir::nouns::quality(quality)?),
         })
     }
 }

@@ -11,6 +11,7 @@ import type { GameIdentity, GameStopTarget, HostGameRef, SeatCall, SeatMode, Nat
 import { nativeDiagnostics, nativeFailureCause, type NativeDiagnosticCause, type NativeFileDetail } from "./native-diagnostics.ts";
 import { readNativeBootstrap } from "./native-bootstrap.ts";
 import { nativeRequestAllowed } from "./native-routes.ts";
+import { seatChanged } from "./relay-protocol.ts";
 import { nativeStatus, operatorCapability } from "./native-status.ts";
 import { catalogEnvironment, createNativeAdmission } from "./native-admission.ts";
 import { createNativeCatalogService, type NativeCatalogService } from "./native-catalog-service.ts";
@@ -40,7 +41,7 @@ export type NativeLifecycleAdapter = NativeGameAdapter & { close(): Promise<void
 /** Rust `BindingStart`. `looks` is what each copy of a card shows, by Oracle ID for each seat's
  * deck or by the card's board handle: any text of 1-64 bytes, sent back in `Observation.card_looks`. */
 type NativeStart =
-  | { decks: { format: string; decks: { commanders: string[]; cards: { oracle_id: string; count: number }[] }[]; modes: SeatMode[]; looks?: Record<string, (string | null)[]>[] } }
+  | { decks: { format: string; decks: { commanders: string[]; cards: { oracle_id: string; count: number }[] }[]; modes: SeatMode[]; looks?: Record<string, (string | null)[]>[]; starting_player?: number } }
   | { board: { board: BoardStart; looks?: Record<string, string>; modes: SeatMode[] } };
 /** Rust `start::MAX_START_BYTES`: a saved board. */
 const MAX_START_BYTES = 1536 * 1024;
@@ -227,7 +228,7 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
         const epoch = generation(directory);
         const { decks, modes } = game, people = modes.flatMap((mode, seat) => mode === "person" ? [seat] : []);
         if (modes[0] !== "person" || !decks && people.length > 1) throw unavailable();
-        const immutableBinding = JSON.stringify([decks ? [game.format, decks] : [game.deck_sha256, game.board_looks], modes, game.identity, options.humanOrigin]);
+        const immutableBinding = JSON.stringify([decks ? [game.format, decks, game.starting_player] : [game.deck_sha256, game.board_looks], modes, game.identity, options.humanOrigin]);
         cause = "state_unavailable";
         const previous = running.get(game.id);
         if (previous) { if (previous.binding !== immutableBinding || previous.stopping) throw unavailable(); await previous.ready; signal.throwIfAborted(); return; }
@@ -239,12 +240,13 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
         });
         // Rust refuses a start that differs from the saved one, so a match that has one sends it back.
         let start = savedStart(directory);
+        if (start && "decks" in start && start.decks.starting_player !== game.starting_player) throw unavailable();
         if (!start) {
           const native = seatDecks();
           if (!native && !board) throw unavailable();
           if (native && decks) {
             const looks = decks.map(deck => deck.looks ?? {});
-            start = { decks: { format: game.format, decks: native, modes, ...(looks.some(row => Object.keys(row).length) && { looks }) } };
+            start = { decks: { format: game.format, decks: native, modes, ...(looks.some(row => Object.keys(row).length) && { looks }), ...(game.starting_player !== undefined && { starting_player: game.starting_player }) } };
           } else {
             start = { board: { board: board!, modes, ...(game.board_looks && { looks: game.board_looks }) } };
           }
@@ -333,6 +335,16 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
       const response = await fetch(new URL(`/v1/matches/${game.id}/board`, state!.origin), { headers: { Authorization: `Bearer ${capability}` }, redirect: "error", signal });
       if (!response.ok) { await response.body?.cancel().catch(() => {}); throw unavailable(); }
       return { before: null, started: savedBoard(root(game)), answer: await response.json() as BoardAnswer };
+    },
+    async changeSeat({ change, ...game }, signal) {
+      const state = running.get(game.id);
+      if (!state?.origin || state.stopping || !state.live) throw unavailable();
+      const capability = operatorCapability(readNativeBootstrap(game.identity, options.identity, () => state, () => root(game), undefined, "operator"), game.id);
+      const response = await fetch(new URL(`/v1/matches/${game.id}/seat`, state.origin), { method: "POST", redirect: "error", signal,
+        headers: { Authorization: `Bearer ${capability}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ seat: game.seat, to: change.to, changes: change.changes, waiting_since: change.waiting_since }) });
+      if (!response.ok) { await response.body?.cancel().catch(() => {}); throw unavailable(); }
+      return seatChanged(await response.json());
     },
     async lastAnswer(game, signal) {
       signal.throwIfAborted();

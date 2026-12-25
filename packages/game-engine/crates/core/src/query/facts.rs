@@ -6,8 +6,8 @@ use std::convert::Infallible;
 use super::{Attacked, Tri};
 use crate::{ObjectId, PlayerId, Zone};
 use mtg_contracts::kir::{
-    Amount, Cmp, CounterKind, HistoryQuery, ObjectDesignation, PickedValue, Ref, Relation, SetExpr,
-    SharedCharacteristic,
+    Amount, Cmp, CounterKind, HistoryQuery, ObjectDesignation, PickedValue, PlayerDesignation, Ref,
+    Relation, SetExpr, SharedCharacteristic,
 };
 use mtg_contracts::{Characteristics, KeywordAbility, Quantity};
 
@@ -82,6 +82,11 @@ pub trait ObjectFacts {
         self.unsupplied();
         Tri::Unknown
     }
+    /// CR 726.3, 702.131c: whether `player` has it.
+    fn player_has(&self, _player: PlayerId, _designation: PlayerDesignation) -> Tri {
+        self.unsupplied();
+        Tri::Unknown
+    }
     /// CR 102.2–102.3, 800.4a: whether `player` is still in the game.
     fn player_is_live(&self, player: PlayerId) -> Tri {
         if player == self.controller() {
@@ -125,6 +130,12 @@ pub trait ObjectFacts {
     }
     /// CR 701.27h: a double-faced permanent with its back face up.
     fn transformed(&self) -> Tri {
+        self.unsupplied();
+        Tri::Unknown
+    }
+    /// Whether the card it is, or copies, is printed so; a face-down object
+    /// is of no card.
+    fn printed_as(&self, _layout: mtg_contracts::FaceLayout) -> Tri {
         self.unsupplied();
         Tri::Unknown
     }
@@ -181,6 +192,11 @@ pub trait ObjectFacts {
     }
     /// CR 201.5, 301.5, 303.4, 400.7: whether this object is `reference`.
     fn matches_identity(&self, _reference: &Ref) -> Tri {
+        self.unsupplied();
+        Tri::Unknown
+    }
+    /// CR 301.5, 303.4: whether it's attached to a permanent that is `to`.
+    fn on_a(&self, _view: super::PlayerView, _to: &mtg_contracts::kir::Pred) -> Tri {
         self.unsupplied();
         Tri::Unknown
     }

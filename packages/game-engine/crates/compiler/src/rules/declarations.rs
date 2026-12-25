@@ -2,7 +2,7 @@
 //! says of the creatures it affects, for static abilities and resolving
 //! instructions alike.
 use super::*;
-use crate::operands::{lower_declaration_filter, present_fields};
+use crate::operands::{Printed, Thing, ambiguous_nouns, present_fields};
 use kir::{
     CombatAct, CombatObstacle, CombatOther, CombatRule, CombatSays, CombatWanted, DamageAssignment,
     PlayerExpr, Pred, Ref,
@@ -10,10 +10,22 @@ use kir::{
 
 /// Reads the players and permanents a combat sentence names besides the
 /// creatures it affects.
-pub(crate) trait Named {
+pub(crate) trait Declaring {
     fn gap(&self, detail: &str) -> Failure;
-    fn you(&self) -> PlayerExpr;
-    fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure>;
+    /// Where the sentence's words stand.
+    fn place(&mut self) -> Box<dyn crate::operands::Place + '_>;
+    /// CR 508.5: those attacked, or whose blockers are meant.
+    fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+        let mut at = self.place();
+        let you = at.you();
+        let who = (crate::operands::players(who, &mut *at)?.doing())
+            .ok_or_else(|| crate::operands::operand("player", variant(who)))?;
+        Ok(if who == PlayerExpr::opponents_of(you.clone()) {
+            PlayerExpr::each_other_than(you)
+        } else {
+            who
+        })
+    }
     fn creature(&mut self, what: &ast::ObjectRef) -> Result<Ref, Failure>;
     /// CR 107.3a: the X announced for the sentence's own spell or ability.
     fn x(&mut self) -> Result<Amount, Failure>;
@@ -58,7 +70,7 @@ pub(crate) fn combat_condition(
 /// The creatures affected and what `rule`, printed of `what`, says of them.
 /// The caller reads the printed condition.
 pub(crate) fn declared<'a>(
-    named: &mut impl Named,
+    named: &mut impl Declaring,
     what: &'a ast::ObjectRef,
     rule: &'a ast::CombatRule,
 ) -> Result<(&'a ast::ObjectRef, Vec<CombatRule>), Failure> {
@@ -100,7 +112,7 @@ pub(crate) fn declared<'a>(
         C::BlockRequirement(x) => match x.attackers.as_deref() {
             None => CombatRule::must(CombatAct::Block, CombatOther::Any),
             Some(attacker) if class => {
-                let filter = declaration_set(named, what)?;
+                let filter = declared_creatures(named, what)?;
                 let other = if filter == Pred::creature() {
                     CombatOther::Any
                 } else {
@@ -189,13 +201,13 @@ pub(crate) fn declared<'a>(
         }
         C::BlockerFilter(x) => cant_pair(
             CombatAct::BeBlocked,
-            declaration_set(named, &x.blockers)?,
+            declared_creatures(named, &x.blockers)?,
             x.mode == Mode::Only,
         ),
         C::BlockingFilter(x) => match &*x.attackers {
             attackers @ (ast::ObjectRef::Each(_) | ast::ObjectRef::All(_)) => cant_pair(
                 CombatAct::Block,
-                declaration_set(named, attackers)?,
+                declared_creatures(named, attackers)?,
                 x.mode == Mode::Only,
             ),
             attacker if x.mode == Mode::Exclude => CombatRule::Declare {
@@ -241,7 +253,7 @@ pub(super) fn names_itself(what: &ast::ObjectRef) -> bool {
 /// declaration. A printed X is the announced one or has its own binding
 /// (CR 107.3).
 pub(crate) fn declaration_cost(
-    named: &mut impl Named,
+    named: &mut impl Declaring,
     what: &ast::ObjectRef,
     x: &ast::CombatRuleDeclarationCost,
 ) -> Result<Vec<CombatRule>, Failure> {
@@ -296,7 +308,7 @@ pub(crate) fn declaration_cost(
         // "for each creature they control that's attacking you": the count
         // of the affected creatures in that same declaration.
         (Per::Declaration, Some(ast::Amount::Count(count)))
-            if declaration_set(named, what)? == Pred::creature()
+            if declared_creatures(named, what)? == Pred::creature()
                 && counts_declared(named, &count.of, acts, &other)? =>
         {
             None
@@ -348,7 +360,7 @@ pub(crate) fn declaration_cost(
 /// "each creature they control that's attacking you", "each blocking
 /// creature they control".
 fn counts_declared(
-    named: &mut impl Named,
+    named: &mut impl Declaring,
     filter: &ast::ObjectFilter,
     acts: &[CombatAct],
     other: &CombatOther,
@@ -384,7 +396,7 @@ fn counts_declared(
 /// "each opponent can't block with more than N creatures"). "You" names the
 /// controller alone (CR 802.3a); other shapes refuse by name.
 pub(crate) fn declared_by_players(
-    named: &mut impl Named,
+    named: &mut impl Declaring,
     rule: &ast::PlayerCombatRule,
 ) -> Result<CombatRule, Failure> {
     use ast::PlayerCombatRule as R;
@@ -455,7 +467,7 @@ fn declaring(action: ast::CombatRuleDeclaredWithAction) -> CombatAct {
 }
 
 /// A printed number of creatures, at least one.
-fn number(named: &impl Named, amount: &ast::Amount, detail: &str) -> Result<u32, Failure> {
+fn number(named: &impl Declaring, amount: &ast::Amount, detail: &str) -> Result<u32, Failure> {
     match amount {
         ast::Amount::Fixed(n) => u32::try_from(n.value).ok().filter(|n| *n >= 1),
         _ => None,
@@ -466,7 +478,7 @@ fn number(named: &impl Named, amount: &ast::Amount, detail: &str) -> Result<u32,
 /// CR 508.1b: "you" alone, or "you or planeswalkers you control"; player
 /// and planeswalker defenders are distinct.
 pub(crate) fn attack_defenders(
-    named: &mut impl Named,
+    named: &mut impl Declaring,
     defenders: &[ast::CombatDefender],
 ) -> Result<CombatOther, Failure> {
     let other = declaration_defenders(named, defenders, false)?;
@@ -479,7 +491,7 @@ pub(crate) fn attack_defenders(
 /// CR 508.1b: a count of creatures attacking "a planeswalker" uses a
 /// singular destination for the same class the restriction names.
 pub(crate) fn declaration_defenders(
-    named: &mut impl Named,
+    named: &mut impl Declaring,
     defenders: &[ast::CombatDefender],
     counted: bool,
 ) -> Result<CombatOther, Failure> {
@@ -509,9 +521,9 @@ pub(crate) fn declaration_defenders(
                     return Err(named.gap("defender"));
                 }
                 walkers_of = Some(match filter.control {
-                    Some(ast::ObjectFilterControl::You) => named.you(),
+                    Some(ast::ObjectFilterControl::You) => named.place().you(),
                     Some(ast::ObjectFilterControl::Opponent) => {
-                        PlayerExpr::each_other_than(named.you())
+                        PlayerExpr::each_other_than(named.place().you())
                     }
                     _ => return Err(named.gap("defender")),
                 });
@@ -540,20 +552,27 @@ pub(crate) fn cant_pair(act: CombatAct, filter: Pred, except: bool) -> CombatRul
 
 /// The creatures a combat sentence describes ("Walls", "creatures with
 /// flying"), read at each declaration after every layer (CR 613.11).
-pub(crate) fn declaration_set(named: &impl Named, what: &ast::ObjectRef) -> Result<Pred, Failure> {
+pub(crate) fn declared_creatures(
+    named: &mut impl Declaring,
+    what: &ast::ObjectRef,
+) -> Result<Pred, Failure> {
     let filter = match what {
         ast::ObjectRef::Each(x) => &x.filter,
         ast::ObjectRef::All(x) => &x.filter,
         other => return Err(named.gap(&format!("set:{}", variant(other)))),
     };
-    declaration_filter(named, filter)
-}
-
-pub(crate) fn declaration_filter(
-    named: &impl Named,
-    filter: &ast::ObjectFilter,
-) -> Result<Pred, Failure> {
-    lower_declaration_filter(filter).map_err(|e| named.gap(&format!("set:{}", e.reason)))
+    if ambiguous_nouns(filter) {
+        return Err(named.gap("set:ambiguous_nouns"));
+    }
+    let place = named.place();
+    let rule = Printed::rule().lasting_if(place.lasting());
+    let read = match place.vars() {
+        Some(vars) => rule.naming(vars),
+        None => rule,
+    }
+    .describe(filter, Thing::Permanent);
+    drop(place);
+    read.map_err(|e| named.gap(&format!("set:{}", e.reason)))
 }
 
 /// CR 302.6, 609.4, 702.3b, 702.10b: what "can attack as though it had

@@ -12,7 +12,7 @@ pub(super) fn lower(
     cx: &mut StepCx<'_>,
     step_ast: &ast::EffectGetEmblem,
 ) -> Result<Instruction, Failure> {
-    let player = pilot_player(cx, &step_ast.who)?;
+    let player = cx.doer(&step_ast.who)?;
     let (mut triggered, mut statics) = (vec![], vec![]);
     for ability in &step_ast.abilities {
         let ast::GainedAbility::Quoted(quote) = ability else {

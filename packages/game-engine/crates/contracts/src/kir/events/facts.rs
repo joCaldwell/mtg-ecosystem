@@ -300,18 +300,11 @@ impl EventPattern {
                 let attacked = (defender.as_ref())
                     .filter(|test| *per_defender && test.planeswalker_controller.is_none())
                     .and_then(|test| test.player.as_ref());
-                let host = PlayerExpr::Is {
-                    who: Ref::AttachedPlayer,
-                };
                 Facts {
                     object: Some(attackers),
                     amount: including.is_none(),
                     players: Players::of(&[Who::AttackingPlayer])
-                        .with(Who::DefendingPlayer, attacked.is_some())
-                        .with(
-                            Who::AttackingOpponent,
-                            matches!(attacked, Some(AttackPlayerTest::Player { who }) if *who == host),
-                        ),
+                        .with(Who::DefendingPlayer, attacked.is_some()),
                     ..Facts::by("attack_declaration", Who::AttackingPlayer, player).in_combat()
                 }
             }
@@ -461,7 +454,7 @@ impl EventPattern {
                     successor: to.is_some_and(HistoryZone::is_graveyard),
                     // CR 603.2c, 603.10a: one card filter and one observer
                     // view.
-                    groups: if not_from.is_none() && object.0.contains(&Atom::NotToken) {
+                    groups: if not_from.is_none() && object.asks_nontoken() {
                         BY_EVENT
                     } else {
                         NOT_GROUPED

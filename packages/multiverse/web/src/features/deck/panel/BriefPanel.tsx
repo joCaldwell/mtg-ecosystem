@@ -17,11 +17,11 @@ import styles from "./BriefPanel.module.css";
 /** The engine being edited, a new one, or none. */
 type EngineForm = { engine?: Engine } | null;
 
-export function BriefPanel() {
+export function BriefPanel({ edits }: { edits: DocumentEdit[] }) {
   const state = useDeckState();
   const { deckId, apply } = useDeck();
   const inbox = useInbox();
-  const { brief, document_edits: edits } = state;
+  const { brief } = state;
   const readOnly = state.deck.category === "archived";
 
   const [form, setForm] = useState<EngineForm>(null);
@@ -61,7 +61,7 @@ export function BriefPanel() {
 
   return (
     <>
-      {edits.filter(e => e.group_id === e.id).map(edit => <DocumentEditCard key={edit.id} edit={edit}
+      {edits.filter(e => e.group_id != null).map(edit => <DocumentEditCard key={edit.id} edit={edit}
         onRuled={r => { apply(r); inbox.apply(r.inbox); }} />)}
       <BriefField
         readOnly={readOnly}

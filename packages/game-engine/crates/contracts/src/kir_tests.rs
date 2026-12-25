@@ -146,7 +146,7 @@ ex|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set
 ex|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":$BC}}}
 ex|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"matching","zone":{"zone":"graveyards"},"filter":$C}}}}
 ok|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"matching","zone":{"zone":"library","of":$YS},"filter":[]}}}}
-ua|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"matching","zone":{"zone":"exile"},"filter":$C}}}}
+ok|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"matching","zone":{"zone":"exile"},"filter":$C}}}}
 ok|{"do":{"verb":"move","what":$BC,"to":{"to":"exile"}}}
 ex|{"do":{"verb":"destroy","what":$BC,"regeneration_forbidden":true}}
 ok|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"controlled_by","player":$YS}]}}}
@@ -178,11 +178,11 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
         Capability::KernelControlV1,
         Capability::LifeGainV1,
         Capability::LifeLossV1,
-        Capability::ResolutionObjectChoiceV1,
+        Capability::ResolutionCardChoiceV1,
     ]);
-    assert!(
-        req.announced_x && req.capabilities == exp && req.capabilities == node_capabilities(&ctrl)
-    );
+    assert!(req.announced_x);
+    assert_eq!(req.capabilities, exp);
+    assert_eq!(req.capabilities, node_capabilities(&ctrl));
     let ll: Node =
         k(r#"{"do":{"verb":"lose_life","player":$OS,"amount":{"amount":"fixed","value":"1"}}}"#);
     assert_eq!(
@@ -545,14 +545,14 @@ reflexive trigger actor|{"do":{"verb":"mill","player":$OT,"amount":{"amount":"fi
     }
 
     let e = spell(&[]);
-    assert!(!damage_source_pred_valid(&Pred(vec![Atom::ControlledBy {
+    assert!(!Acting::Permanent.reads(&Pred(vec![Atom::ControlledBy {
         player: PlayerExpr::Is {
             who: Ref::AttachedPlayer
         }
     }])));
     for raw in [
         r#"[{"atom":"named","name":"Clever Conjurer"}]"#,
-        r#"[{"atom":"not_named","name":"Clever Conjurer"}]"#,
+        r#"[{"atom":"not","is":[{"atom":"named","name":"Clever Conjurer"}]}]"#,
     ] {
         let f: Pred = k(raw);
         let tpl = r#"{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":$F}}}"#;
@@ -564,7 +564,7 @@ reflexive trigger actor|{"do":{"verb":"mill","player":$OT,"amount":{"amount":"fi
             set: SetExpr::battlefield(f.clone()),
         };
         assert!(size_reads(&c, None, false) && size_reads(&c, None, true));
-        assert!(damage_source_pred_valid(&f) && !cost_characteristic_predicate(&f, true));
+        assert!(Acting::Permanent.reads(&f) && !(Acting::Payment { battlefield: true }).reads(&f));
         assert!(
             site("act")
                 .check(&Cond::Satisfies {

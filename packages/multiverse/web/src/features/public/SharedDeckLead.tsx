@@ -55,6 +55,7 @@ export function SharedDeckLead({ shared, own }: { shared: PublicDeckState; own: 
   const facts = [
     formatOf(deck.format).name,
     `${computed.card_count} card${computed.card_count === 1 ? "" : "s"}`,
+    computed.side_count > 0 && `${computed.side_count} sideboard`,
     bracket != null && `bracket ${bracket}`,
   ].filter(Boolean).join(", ");
   const whole = wholePrice(price.total_cents, price.currency);

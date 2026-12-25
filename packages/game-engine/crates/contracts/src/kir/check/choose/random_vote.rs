@@ -127,12 +127,12 @@ impl Walk<'_, '_> {
         result
     }
 
-    /// CR 608.2d, 400.2: a random pick takes a fixed number of objects, as
+    /// CR 608.2d, 400.2: a random pick takes one number of objects, as
     /// many as possible, from the battlefield, the controller's graveyard or
     /// a player's whole hand. Nobody, that hand's owner included, learns
     /// which cards it took until they are shown or moved (CR 701.9b).
     fn audit_random_pick(
-        &self,
+        &mut self,
         set: &SetExpr,
         minimum: &Amount,
         maximum: &Amount,
@@ -175,12 +175,9 @@ impl Walk<'_, '_> {
             } => return unaudited("random pick from a hidden zone"),
             _ => return unaudited("random pick set"),
         }
-        if minimum != maximum
-            || !minimum
-                .as_fixed()
-                .is_some_and(|count| *count >= Quantity::from(1))
-        {
-            return unaudited("random pick needs a fixed count");
+        self.nonnegative_question_amount(minimum)?;
+        if minimum != maximum || minimum.as_fixed() == Some(&Quantity::zero()) {
+            return unaudited("random pick needs one count");
         }
         Ok(())
     }

@@ -11,6 +11,7 @@ use mtg_contracts::kir::{
 pub(crate) type LiveRule = CombatRule<BoundPlayer, ObjectId>;
 
 /// CR 109.5, 611.2c: the players a live combat rule names.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum BoundPlayer {

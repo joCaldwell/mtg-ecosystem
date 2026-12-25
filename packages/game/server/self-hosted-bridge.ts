@@ -6,7 +6,7 @@ import { gzipSync } from "node:zlib";
 import type { BoardStart } from "@multiverse/game-server-sdk";
 import type { GameStopTarget, HostGame, HostGameRef, NativeGameAdapter, NativeGameProxyRequest, NativeGameStatus, ReplayDecisionLocator, SeatCall } from "../shared/contracts.ts";
 import { seatCall } from "./host-game.ts";
-import { CLOSE, collectOpening, OPERATIONS, parseRelease, RELAY_LIMITS, RELAY_VERSION, type RelayOperation, type ServerRelease } from "./relay-protocol.ts";
+import { CLOSE, collectOpening, OPERATIONS, parseRelease, RELAY_LIMITS, RELAY_VERSION, type RelayOperation, type ServerRelease, validSeatChange } from "./relay-protocol.ts";
 
 export interface BridgeOptions {
   /** wss://… (or ws://127.0.0.1… for a local site) relay URL. */
@@ -261,6 +261,10 @@ async function perform(
     }
     case "status": return adapter.status(game, signal);
     case "board": return packJson(await adapter.board(game, args.fault === true, signal));
+    case "seat": {
+      if (!validSeatChange(args.change)) throw new Error("Invalid seat change");
+      return adapter.changeSeat({ ...seat(), change: args.change }, signal);
+    }
     case "last_answer": return adapter.lastAnswer(game, signal);
     case "stop": {
       if (!STOP_REASONS.has(String(args.reason))) throw new Error("Invalid stop");

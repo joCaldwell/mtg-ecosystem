@@ -1,3 +1,4 @@
+import { seatLines, usedOpeningHand, waitClock, waitedFor } from '../web/src/features/live/company.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision, DecisionContext, Observation } from '@multiverse/game-server-sdk';
@@ -286,7 +287,7 @@ test('the next blocker clicked onto a pile of attackers takes one no one blocks,
     pairChoose(pairing, asked, pairChoose(pairing, asked, { picks, armed: null }, blocker)!, piles(picks)[at]!.card.id)!.picks;
   const one = block(emptyTableDraft(asked), 'b-1', 0), counts = (picks: TableDraft) => piles(picks).map((pile) => [pile.ids.length, pile.card.marks?.[0]?.short]);
   assert.deepEqual([counts(one), counts(block(one, 'b-2', 0)), counts(block(one, 'b-2', 1))],
-    [[[2, undefined], [1, 'Blocked ×1']], [[1, undefined], [1, 'Blocked ×1'], [1, 'Blocked ×1']], [[2, undefined], [1, 'Blocked ×2']]]);
+    [[[2, undefined], [1, 'Blocked']], [[1, undefined], [1, 'Blocked'], [1, 'Blocked']], [[2, undefined], [1, 'Blocked ×2']]]);
   // The right blocker blocked first: its copy still stands to the right, so the lines don't cross.
   // Three alike blockers in one pile count once, and an attacker on its own board is ordered too.
   const lane = (id: string, ids: string[], part = (_: string): string | null => null) => [[{ id, label: '', cards: ids.map((c) => ({ id: c, face: { name: c }, stackKey: id, stackPart: part(c) })) }]];
@@ -590,4 +591,42 @@ test('a source used several times keeps its later uses after core asks which cre
   // One creature sacrificed: one black mana is new, and it pays the black symbol the Altar was picked for.
   assert.deepEqual(spentUses([altar, altar, altar, swamp], rows, [], [{ key: 'B', color: 'B', amount: '1' }] as never, () => true, 'altar'),
     [[{ key: 'B', amount: '1', pays: { use: 'part', part: { color: 'B' } } }], null, null, null]);
+});
+
+test('the log says once each time a person’s seat changes hands, also on a page opened after it', () => {
+  const said = new Set<string>();
+  const tell = (person: object, more: object = {}, known = new Map<number, number>()) => seatLines((key) => said.has(key), { at: 0, people: [{ seat: 1, online: false, ...person }], ...more }, 0, known)
+    .map((line) => { said.add(line.key); return [line.player, line.parts.join('')]; });
+  assert.deepEqual([tell({}), tell({ played_by: 'passive', changes: 1 }), tell({ played_by: 'passive', changes: 1 }), tell({ changes: 2 }), tell({ changes: 2 })],
+    [[], [[1, 'Is away: the table passes for them']], [], [[1, 'Is back']], []]);
+  assert.deepEqual([tell({ played_by: 'bot', changes: 3, gone: true }), tell({ changes: 8 })], [[[1, 'Left the game: a bot plays on']], []]);
+  // Passed for and back between two reads of this page.
+  assert.deepEqual(tell({ changes: 10 }, {}, new Map([[1, 8]])), [[1, 'Was away for a moment and is back']]);
+  const back = { back: { from: 'passive', id: 'a' } };
+  assert.deepEqual([tell({}, back), tell({}, back)], [[[0, 'Came back: the table had passed for you']], []]);
+});
+
+test('between people the table waits for people only, each on a clock that a late fact never sets back', () => {
+  const company = { at: 100_000, people: [{ seat: 1, online: true, waited_ms: 42_000 }, { seat: 2, online: false }] };
+  const base = { viewer: 0, priority: null, setup: null, choosing: null, turn: { step: 'upkeep' }, combat: [], objects: [], effects: [] };
+  const seats = (more: object) => waitedFor({ ...base, ...more } as unknown as Observation['view'], company).map((person) => person.seat);
+  const setup = (chooser: number) => ({ setup: { players: [] }, choosing: { chooser, member: chooser } });
+  assert.deepEqual([seats({ priority: 1 }), seats({ priority: 3 }), seats({ priority: 0 }), seats({ choosing: { chooser: 2, member: 2 } })], [[1], [], [], [2]]);
+  // Opening hands are asked one person at a time.
+  assert.deepEqual([seats(setup(0)), seats(setup(1)), seats(setup(3))], [[], [1], []]);
+  // Nor for someone the table passes for or a bot plays for.
+  assert.deepEqual(waitedFor({ ...base, priority: 1 } as unknown as Observation['view'], { at: 0, people: [{ ...company.people[0]!, played_by: 'passive' }] }), []);
+  const maya = company.people[0]!;
+  // Opened in the middle of a wait, the page takes the site's word; it saw a later decision open itself.
+  const opened = waitClock(undefined, 'a', maya, 100_000, 100_100, true);
+  assert.equal(opened.start, 58_000);
+  // That first word was about the decision before.
+  assert.equal(waitClock(opened, 'a', { ...maya, waited_ms: 12_000 }, 112_000, 112_000, true).start, 100_000);
+  const seen = waitClock(undefined, 'b', maya, 100_000, 99_000, false);
+  assert.deepEqual([seen.start, waitClock(seen, 'b', maya, 105_000, 105_000, false).start], [99_000, 99_000]);
+  assert.equal(waitClock({ ...seen, start: 120_000 }, 'b', maya, 150_000, 150_000, false).start, 108_000);
+  // One used card of an opening hand is the one confirmation.
+  const used = (more: object) => usedOpeningHand({ ...base, ...more } as unknown as Observation['view']);
+  assert.deepEqual([used({}), used({ objects: [{ zone: { zone: 'battlefield' }, controller: 1 }] }), used({ objects: [{ zone: { zone: 'battlefield' }, controller: 0 }] }),
+    used({ effects: [{ kind: 'delayed_trigger', origin: { controller: 0 } }] })], [false, false, true, true]);
 });

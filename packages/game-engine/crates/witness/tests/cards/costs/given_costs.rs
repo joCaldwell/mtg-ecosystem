@@ -204,6 +204,17 @@ fn permissions_with_a_limit_a_price_or_a_consequence() {
             "zone 0=B",
         ),
         (
+            "a land names which of two permissions that differ it is played under",
+            &[
+                PARAGON,
+                PIKER,
+                record!("33c722cf-b4bf-431f-aefd-ee96241a7fbf"),
+            ],
+            "any; 0G Forest; 0G Goblin Piker; 0B Serra Paragon; 0B Crucible of Worlds; 0B Mountain*2",
+            "chk can_land 0=Play Forest from your graveyard=-@Crucible of Worlds; chk can_land 0@2=Play Forest from your graveyard=-@Serra Paragon; land 0@2; req; recover; chk can_cast_grant 1@2=n",
+            "zone 0=B",
+        ),
+        (
             "what the permanent gained outlasts the giver",
             &[PARAGON, PIKER, BREATH],
             "any; 0G Goblin Piker; 0G Forest; 0B Serra Paragon; 0B Mountain*5; 0H Unsummon; 0H Lightning Bolt; 0B Island",

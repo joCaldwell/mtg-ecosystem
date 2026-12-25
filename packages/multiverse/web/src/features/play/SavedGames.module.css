@@ -20,10 +20,12 @@
 .row { border-bottom: 1px solid var(--line); }
 .row > button:not(.open) { color: var(--muted); }
 .open {
-  display: grid; grid-template-columns: 4rem minmax(0, 16rem) minmax(0, 1fr) 5rem 6rem; align-items: center; gap: var(--s-6);
+  display: grid; grid-template-columns: 5rem minmax(0, 16rem) minmax(0, 1fr) 5rem 6rem; align-items: center; gap: var(--s-6);
   flex: 1; min-width: 0; min-height: 60px; padding: var(--s-3); text-align: left; color: var(--text);
 }
 .result[data-won] { color: var(--brand); }
+.result { white-space: nowrap; }
+.result small { margin-left: var(--s-3); color: var(--muted); font-weight: 400; }
 .copy { display: grid; gap: var(--s-1); min-width: 0; }
 .copy > *, .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .copy small, .seats, .round, .open time { color: var(--muted); font-size: var(--text-sm); }
@@ -39,18 +41,18 @@
 
 /* The Play page's column is the size container (PlayPage .setup). */
 @container (max-width: 68rem) {
-  .open { grid-template-columns: 3.25rem minmax(0, 12rem) minmax(0, 1fr) 4.25rem 4rem; gap: var(--s-5); }
+  .open { grid-template-columns: 4.5rem minmax(0, 12rem) minmax(0, 1fr) 4.25rem 4rem; gap: var(--s-5); }
   .seats { gap: var(--s-5); }
 }
 @container (max-width: 52rem) {
-  .open { grid-template-columns: 3.5rem minmax(0, 1fr) auto 4.5rem 4rem; }
+  .open { grid-template-columns: 4.5rem minmax(0, 1fr) auto 4.5rem 4rem; }
   .seats { grid-template-columns: repeat(3, auto); }
   .name { position: absolute; width: 1px; clip-path: inset(50%); }
 }
 @container (max-width: 34rem) {
   .heading h2 { flex-basis: 100%; }
   .heading input { flex: 1; min-width: 8rem; }
-  .open { grid-template-columns: 3rem minmax(0, 1fr) auto; gap: var(--s-3) var(--s-4); padding-inline: 0; }
+  .open { grid-template-columns: 4.5rem minmax(0, 1fr) auto; gap: var(--s-3) var(--s-4); padding-inline: 0; }
   .seats { grid-row: 2; grid-column: 2; justify-content: start; gap: var(--s-4); }
   .seats .thumb { width: 2.25rem; height: 1.75rem; }
   .round { grid-row: 2; grid-column: 3; text-align: right; }

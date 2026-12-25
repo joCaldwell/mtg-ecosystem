@@ -38,7 +38,7 @@ pub(super) fn lower(
     if !matches!(flip.count.as_ref(), ast::Amount::Fixed(one) if one.value == 1) {
         return Err(reject("count"));
     }
-    let player = pilot_player(cx, &flip.who)?;
+    let player = cx.doer(&flip.who)?;
     if !player.is_you() {
         return Err(reject("flipper"));
     }

@@ -195,7 +195,28 @@ pub(super) fn fits(
             Ok((0..found.len())
                 .all(|card| allocate(card, &fills, &mut taken, &mut vec![false; of.len()])))
         }
-        _ => Err("cards found together by an unread rule".into()),
+        Together::Different { by } => {
+            let of = match by {
+                Compared::Power => mtg_contracts::kir::Stat::Power,
+                Compared::ManaValue => mtg_contracts::kir::Stat::ManaValue,
+                _ => return Err("objects picked together by an unread rule".into()),
+            };
+            let mut seen = vec![];
+            for &card in found {
+                let value = txn.total_stat([card], of)?;
+                if seen.contains(&value) {
+                    return Ok(false);
+                }
+                seen.push(value);
+            }
+            Ok(true)
+        }
+        // CR 107.1b: a comparison uses the signed value, even below zero.
+        Together::TotalAtMost { stat, amount } => Ok(matches!(
+            txn.number(task, amount)?,
+            Resolved::Present(limit) if txn.total_stat(found.iter().copied(), *stat)? <= limit
+        )),
+        _ => Err("objects picked together by an unread rule".into()),
     }
 }
 

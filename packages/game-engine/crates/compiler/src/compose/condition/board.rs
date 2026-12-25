@@ -1,14 +1,16 @@
 //! Board, permanent-control, status, object-filter, extremum, and amount-comparison clauses.
 
+use crate::operands::{Printed, Thing};
 use mtg_contracts::kir::{self, Atom, Cmp, Cond, PlayerExpr, Ref};
 
-use super::players::{OneOf, one_of, player, those};
+use super::players::{one_of, player, those};
 use super::{
     Read, Site, compare_amounts, compared, fixed, fixed_compare, is_zone, not, public_set, require,
     source,
 };
 use crate::ast;
 use crate::compose::{Failure, present_fields};
+use crate::operands::Who;
 
 pub(super) fn compare(
     site: &Site<'_>,
@@ -244,10 +246,18 @@ pub(super) fn is_filter(
             }
         }
     }
-    let is = match filter.cls {
-        Some(ast::ObjectFilterCls::Card) => crate::operands::lower_card_filter(filter)?,
-        _ => crate::operands::lower_object_filter(filter, site.you.clone())?,
-    };
+    // CR 608.2c: "that creature" after "if enchanted Equipment is attached to
+    // a creature" is the one it is attached to, which no reference names.
+    if !matches!(**what, ast::ObjectRef::Filter(_))
+        && let Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(host)) =
+            filter.attached_to.as_deref()
+        && crate::operands::one_filter(host).is_some()
+    {
+        return Err((site.reject)("attached_host"));
+    }
+    let is = Printed::by(site.you.clone())
+        .naming(site.vars)
+        .describe(filter, Thing::said(filter))?;
     // CR 607.2d: "if it's controlled by the chosen player".
     if let [Atom::ControlledBy { player }] = is.0.as_slice()
         && player.answer_link().is_some()
@@ -290,8 +300,9 @@ pub(super) fn characteristic_relation(
     };
     let set = |filter: &ast::ObjectFilter| (site.set)(filter, None);
     let sets = match shared.with.as_ref() {
-        ast::CharacteristicOperand::Object(_) => {
-            let with = crate::operands::compared_object(&shared.with)?;
+        ast::CharacteristicOperand::Object(with)
+            if let ast::CharacteristicOperandObjectWhat::ObjectRef(with) = with.what.as_ref() =>
+        {
             let object = named(site, &format!("{at}/with/what"), with, Read::Now)?;
             vec![kir::SetExpr::One { object }]
         }
@@ -399,7 +410,7 @@ pub(super) fn control_one(
             if filter.commander.is_some() {
                 // CR 903.3, 903.3d: the permanent's controller and its
                 // designation as a commander are independent.
-                let designation = crate::operands::lower_event_filter(filter)?;
+                let designation = Printed::event().describe(filter, Thing::Permanent)?;
                 if !matches!(who, ast::PlayerRef::You(_))
                     || designation.0
                         != [Atom::CommanderOf {
@@ -420,9 +431,6 @@ pub(super) fn control_one(
                 });
             }
             those(site, controller(site, path, who)?, &|who| {
-                if let Some(greatest) = crate::operands::greatest_among(filter)? {
-                    return controls_greatest(site, &greatest, who);
-                }
                 Ok(Cond::Exists {
                     set: (site.set)(filter, Some(who))?,
                 })
@@ -460,27 +468,6 @@ pub(super) fn control_one(
     }
 }
 
-/// CR 208.1, 202.3, 603.4: "if you control the [kind] with the greatest
-/// [stat]", among the entire population, the controller's own permanents
-/// included. Ties qualify; a player with none has no such permanent.
-fn controls_greatest(
-    site: &Site<'_>,
-    greatest: &crate::operands::GreatestAmong<'_>,
-    who: PlayerExpr,
-) -> Result<Cond, Failure> {
-    greatest.check_population()?;
-    let population = public_set(&greatest.population(), &site.you, None, || {
-        (site.reject)("control")
-    })?;
-    let mut set = (site.set)(&greatest.rest, Some(who))?;
-    let kir::SetExpr::Matching { filter, .. } = &mut set else {
-        return Err((site.reject)("control"));
-    };
-    let member = site.vars.bind();
-    filter.0.push(greatest.compare(member.id(), population)?);
-    Ok(Cond::Exists { set })
-}
-
 /// CR 208.3, 608.2h: "if its power is greater than each other creature's
 /// power": the object is a creature, and no other member of the printed set
 /// matches or passes its stat. The first part also answers no when the
@@ -501,7 +488,7 @@ pub(super) fn strict_extremum(
     else {
         return Err(reject());
     };
-    let mut others = public_set(among, &site.you, None, reject)?;
+    let mut others = public_set(among, &site.you, None, site.vars)?;
     let kir::SetExpr::Matching { filter, .. } = &mut others else {
         return Err(reject());
     };
@@ -572,10 +559,10 @@ pub(super) fn control_count(
 }
 
 /// Whose permanents: "your opponents control" is of them all together.
-fn controller(site: &Site<'_>, path: &str, who: &ast::PlayerRef) -> Result<OneOf, Failure> {
+fn controller(site: &Site<'_>, path: &str, who: &ast::PlayerRef) -> Result<Who, Failure> {
     let path = format!("{path}/who");
     Ok(match one_of(site, &path, who)? {
-        OneOf::Each(players) => OneOf::Is(players),
+        Who::Each(players) => Who::One(players),
         one => one,
     })
 }
@@ -609,17 +596,25 @@ impl crate::operands::Place for At<'_> {
         let path = crate::references::path(what).unwrap_or_default();
         named(self.0, &path, what, Read::Now)
     }
-    fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+    fn known(&mut self, who: &ast::PlayerRef) -> Result<Option<PlayerExpr>, Failure> {
         let path = crate::references::player_path(who).unwrap_or_default();
-        player(self.0, &path, who)
+        Ok(Some(player(self.0, &path, who)?))
     }
     fn count(&mut self, of: &ast::ObjectFilter) -> Result<kir::Amount, Failure> {
-        Ok(match crate::compose::moves_this_turn(of)? {
-            Some(moves) => moves,
-            None => kir::Amount::Count {
-                set: (self.0.set)(of, None)?,
-            },
-        })
+        if let Some(moves) = crate::compose::moves_this_turn(of)? {
+            return Ok(moves);
+        }
+        let set = match of.controlled_by.as_deref() {
+            None => (self.0.set)(of, None)?,
+            Some(who) => {
+                let who = player(self.0, "", who)?;
+                let mut held = of.clone();
+                held.controlled_by = None;
+                let held = crate::references::copied(of, held);
+                (self.0.set)(&held, Some(who))?
+            }
+        };
+        Ok(kir::Amount::Count { set })
     }
 }
 

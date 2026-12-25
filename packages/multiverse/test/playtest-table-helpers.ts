@@ -3,7 +3,7 @@ import type { PlaytestView, TableCard, TableObject } from "../web/src/api/client
 import type { ModelOptions } from "../web/src/features/playtest/playModel.ts";
 
 export type Frame = PlaytestView["session"]["frame"];
-export const options: ModelOptions = { drawn: [] };
+export const options: ModelOptions = {};
 
 export const cards: Record<string, TableCard> = {
   creature: { oracle_id: "creature", name: "Test Creature", type_line: "Creature — Test", faces: [] },

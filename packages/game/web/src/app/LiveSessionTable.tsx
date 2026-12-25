@@ -1,3 +1,4 @@
+import { seatLines, type Company } from '../features/live/company.ts';
 import { seatName } from '../presentation/seat-names.ts';
 import { nothingToChoose } from '../features/live/live-table-model.ts';
 import { Recording } from '../presentation/replay.ts';
@@ -15,7 +16,8 @@ import { SessionStatus } from '../features/table/SessionStatus.tsx';
 import { galleryDisplay, GameSurface, TableAction, TableActionNote, TableMinWidth } from '@multiverse/game-ui';
 import { LivePlayTable } from '../features/live/LivePlayTable.tsx';
 import { LimitPause } from '../features/live/LimitPause.tsx';
-import { ConcedeDialog } from '../features/live/ConcedeDialog.tsx';
+import { ConcedeDialog, LeaveDialog } from '../features/live/ConcedeDialog.tsx';
+import { PassFor } from '../features/live/WaitingBar.tsx';
 import { usePlayback } from './use-playback.ts';
 import { useCasts } from './use-casts.ts';
 import { useTokenPrintings } from './use-token-printings.ts';
@@ -27,7 +29,7 @@ import { loadRules, loadStops, saveRules, saveStops, type PassRules } from '../s
 import { keepHand, keepLog, keepPasses, takeCards, takeHand, takeLog, takePasses, type HeldPasses } from '../session/effects/kept-table.ts';
 import { loadManaWarning, saveManaWarning, loadCardMarks, loadEffectMarks, loadEffectsPanel, loadMoveSound, loadMats, saveMats, loadRows, loadTextCards, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveMoveSound, saveRows, saveTextCards, loadResolutionSpeed, saveResolutionSpeed, loadGallery, saveGallery } from '../session/effects/table-display.ts';
 import { observeCoins, type CoinFeed } from '../presentation/coin-feed.ts';
-import { ZONE_NAMES } from '../presentation/live-log-drafts.ts';
+import { turnOf, ZONE_NAMES } from '../presentation/live-log-drafts.ts';
 import { liveLogPanel, oracleCard } from '../presentation/live-log-panel.ts';
 import { observeLog, type LiveLog } from '../presentation/live-log.ts';
 import { isType, wonBy } from '../presentation/log-lines.ts';
@@ -60,7 +62,7 @@ const leave = (back: LiveBack | undefined) => back && { label: back.label, href:
 
 /** Shared standalone/product composition. Host owns routing; one session owns
  * all authorization, reads, discovery, journal and command effects. */
-export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, stopped, closed = false, away, images = textOnlyImages, tokenPrintings, requestFetch, account, back: way, startHand, savedRecording, initialReplay }: {
+export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, stopped, closed = false, company, images = textOnlyImages, tokenPrintings, requestFetch, account, back: way, startHand, savedRecording, initialReplay }: {
   readonly session: ReadSession<File>; readonly snapshot: ReadSnapshot;
   readonly headingLevel?: 1 | 2; readonly emptyActions?: ReactNode; readonly diagnostics?: boolean;
   /** The host's word for a game that is not live ("Paused", "Seat 4 wins"):
@@ -68,8 +70,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   readonly stopped?: string | undefined;
   /** The host ended the game for good: a question left open is not asked. */
   readonly closed?: boolean;
-  /** Players whose browser is not at the table. */
-  readonly away?: readonly number[] | undefined;
+  /** The other people of a shared game. */
+  readonly company?: Company | undefined;
   /** Where card images come from: the product's own origin, or text only. */
   readonly images?: CardImages;
   /** Same-origin token printings route; without it tokens stay bare. */
@@ -212,6 +214,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     setConceding(sent.disposition !== 'rejected' ? null : { from: null, refused: sent.rejection === 'stale_revision' ? 'The game moved on first. Try again.'
       : sent.rejection === 'resource_paused' ? 'The game is paused.' : sent.rejection === 'already_finished' ? 'The game is already over.' : 'The host refused it.' });
   }, [sent]);
+  const [leaving, setLeaving] = useState<{ readonly busy: boolean; readonly refused: string | null } | null>(null);
   const [stops, setStops] = useState(() => loadStops(account));
   const [effectsAuto, setEffectsAuto] = useState(() => loadEffectsPanel(account));
   const [effectMarks, setEffectMarks] = useState(() => loadEffectMarks(account));
@@ -294,6 +297,17 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const frame = playback.step;
   // The log follows the step on screen, never ahead of it.
   useEffect(() => { if (!savedRecording && coinScope) setLog((was) => observeLog(was?.scope === coinScope ? was : kept.current?.log ?? null, coinScope, playback.past)); }, [savedRecording, snapshot.trail, frame?.cursor, coinScope]);
+  // Who plays a person's seat is the site's to tell, not the game's own events.
+  const knownChanges = useRef<ReadonlyMap<number, number>>(new Map());
+  useEffect(() => {
+    if (!company || !view || savedRecording || log?.scope !== coinScope) return;
+    const known = knownChanges.current;
+    knownChanges.current = new Map(company.people.map(({ seat, changes = 0 }) => [seat, changes]));
+    setLog((was) => {
+      const lines = was && seatLines((key) => was.entries.some((entry) => entry.key === key), company, view.viewer, known);
+      return lines?.length ? { ...was!, entries: [...was!.entries, ...lines.map((line) => ({ ...line, turn: turnOf(view) }))] } : was;
+    });
+  }, [company, log === null, coinScope]);
   const recorded = useRef<string | null>(null);
   useEffect(() => {
     if (savedRecording || !way?.record || !log || log.scope !== coinScope) return;
@@ -400,7 +414,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const display = {
     stops, onStopsChange: (next) => { setStops(next); saveStops(account, next); },
     // Between people it always asks, as their host does: not asking would tell.
-    manaWarning: manaWarning || away !== undefined, onManaWarningChange: away ? undefined : (on: boolean) => { setManaWarning(on); saveManaWarning(account, on); },
+    manaWarning: manaWarning || company !== undefined, onManaWarningChange: company ? undefined : (on: boolean) => { setManaWarning(on); saveManaWarning(account, on); },
     moveSound, onMoveSoundChange: (on: boolean) => { setMoveSound(on); saveMoveSound(account, on); },
     effectsAuto, onEffectsAutoChange: (on: boolean) => { setEffectsAuto(on); saveEffectsPanel(account, on); },
     effectMarks, onEffectMarksChange: (on: boolean) => { setEffectMarks(on); saveEffectMarks(account, on); },
@@ -440,6 +454,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
       <LivePlayTable key={coinScope} model={shown} view={displayed.view} forecast={displayed.combat_forecast} startHand={startHand} keptHand={keptHand.current?.order} onHandOrder={holdHand} draft={frame ? null : draft} request={frame ? null : request} enabled={!frame && openingEnabled}
         limit={frame || !limit ? null : ((flushStops) => <LimitPause stop={limit} running={snapshot.read?.lifecycle?.status === 'running'} card={cause ? passedSource(cause)?.name ?? null : null}
           owner={!limit.go_on || limit.go_on.player === displayed.view.viewer} waiting={shown.opponents?.find((seat) => seat.id === seatHandle(limit.go_on?.player ?? -1))?.name ?? seatName(limit.go_on?.player ?? 0)}
+          passFor={company?.people.some(({ seat, can_pass }) => can_pass && seat === limit.go_on?.player) && <PassFor seat={limit.go_on!.player} company={company} />}
           back={back} onGoOn={async (to) => { await flushStops(); return session.goOn(to); }} />)}
         status={notes.length ? notes : null} command={snapshot.command} printed={printed} passedSource={passedSource}
         coin={coin} coinSources={coinSources} onCoinDone={dismissCoin}
@@ -447,7 +462,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         held={kept.current?.passes ?? null} onHeldChange={holdPasses}
         rules={rules.rules} onRulesChange={(next) => { setRules({ game, rules: next }); saveRules(account, game, next, ended); }}
         {...display} log={logPanel}
-        checkDraft={session.checkDraft} findNames={findNames} advise={interactive && !limit ? session.paymentAdvice : undefined} pilot={interactive ? pilot : undefined} back={back} over={frame ? null : over} away={away} ended={!frame && ended} winner={frame ? undefined : winner}
+        checkDraft={session.checkDraft} findNames={findNames} advise={interactive && !limit ? session.paymentAdvice : undefined} pilot={interactive ? pilot : undefined} back={back} over={frame ? null : over} company={company} cursor={snapshot.read?.next} ended={!frame && ended} winner={frame ? undefined : winner}
         beats={beats} departed={departed} casts={casts} onCastsSeen={clearCasts}
         // The session, not the shown snapshot: a kept final table has no running seat to release.
         menu={[
@@ -458,9 +473,13 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
             ]),
           ] },
           ...(concedable ? [{ kind: 'action', id: 'concede', label: 'Concede…', onSelect: () => setConceding({ from: null, refused: null }) } as const] : []),
+          ...(way?.leave ? [{ kind: 'action', id: 'leave', label: 'Leave game…', onSelect: () => setLeaving({ busy: false, refused: null }) } as const] : []),
         ]} />
+        {leaving && way?.leave && <LeaveDialog body={way.leave.words} busy={leaving.busy} refused={leaving.refused} onClose={() => setLeaving(null)}
+          onConfirm={() => { setLeaving({ busy: true, refused: null });
+            void way.leave!.go().then((refused) => setLeaving((open) => open && refused !== null ? { busy: false, refused } : null)); }} />}
         {conceding && <ConcedeDialog busy={sent === null} refused={conceding.refused} onClose={() => setConceding(null)}
-          onConcede={() => { const at = session.concedeAt();
+          onConfirm={() => { const at = session.concedeAt();
             if (at === null) { setConceding({ from: null, refused: 'A move is on its way. Try again.' }); return; }
             setConceding({ from: snapshot.command, refused: null }); void session.concede(at); }} />}</div>
     : diagnostics

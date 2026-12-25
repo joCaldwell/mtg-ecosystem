@@ -289,6 +289,10 @@ export interface PlayAttack {
   readonly tone: number;
   /** `short` names a planeswalker it attacks: too narrow for the name, the mark shows the planeswalker symbol. */
   readonly planeswalker?: boolean;
+  /** The seat's number, where `short` has a person's name: a stack attacking several shows it where the names don't fit. */
+  readonly number?: string;
+  /** How many players its controller can attack: a stack attacking them all says "All". */
+  readonly rivals?: number;
 }
 
 /** `kind` is the card's type as it is now (attachedKind); absent, it is
@@ -457,6 +461,9 @@ export interface PlaySeat {
    * the chip carries an Acting tag in its colour at the end of its
    * counters' line, which moves nothing else on the chip. */
   readonly acting?: boolean;
+  /** Who plays or doesn't play this seat, after its hand count: a tag in the
+   * host's words. `away` dims the seat and its board: nobody plays it now. */
+  readonly note?: { readonly label: string; readonly view: ReactNode; readonly away?: boolean };
   /** The player's unspent mana: the chip shows it while there is any. */
   readonly pool?: PlayManaPool;
   /** Cards in this player's hand the viewer sees, such as one revealed

@@ -21,12 +21,14 @@ pub enum CoreInputIdentity {
 /// Classifies the committed root rule step, not the eventual spell/ability
 /// outcome. A RulesStep removal means only "consumed by rules"; departure may
 /// discard an accepted choice before that choice's ordinary processing step.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InputProcessingCause {
     RulesStep,
     DepartureStep,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InputProcessingFact {

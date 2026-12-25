@@ -55,7 +55,7 @@ fn library_prefix(
     };
     let player = match (reveal.who.as_ref(), owner.as_deref()) {
         (ast::PlayerRef::You(_), Some(Owner::Your)) => PlayerExpr::you(cx.context),
-        (ast::PlayerRef::You(_), Some(Owner::PlayerRef(of))) => pilot_player(cx, of)?,
+        (ast::PlayerRef::You(_), Some(Owner::PlayerRef(of))) => cx.doer(of)?,
         (who, Some(Owner::Their)) => {
             use crate::resolution::{Past, RefEntry, ResolvedRef};
             // The possessive names the player evaluated at this reveal's
@@ -66,7 +66,7 @@ fn library_prefix(
                     matches!(owner.entry, RefEntry::Ref(row)
                     if matches!(row.r#ref.as_ref(), ResolvedRef::Past(Past::Picked(at)) if *at == path))
                 });
-            let player = pilot_player(cx, who)?;
+            let player = cx.doer(who)?;
             if !same && !referent::mover_matches(cx, who, &player, &reveal.what)? {
                 return Err(reject("library_owner"));
             }
@@ -91,7 +91,7 @@ pub(super) fn until(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instructi
         return Err(refused("operation"));
     };
     reads_only(step, &["who", "operation", "library", "until"])?;
-    let player = pilot_player(cx, &scan.who)?;
+    let player = cx.doer(&scan.who)?;
     let owner = match scan.library.owner.as_deref() {
         Some(Owner::Your) => player.is_you(),
         Some(Owner::Their) => !player.is_you(),
@@ -112,7 +112,7 @@ pub(super) fn until(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instructi
         return Err(refused("library"));
     }
     let count = look::prefix_count(cx, &scan.until.count)?;
-    let filter = card_filter(cx, &scan.until.matching, lower_card_filter)?;
+    let filter = cx.cards(&scan.until.matching)?;
     if scan.operation == ast::EffectScanLibraryOperation::Exile {
         return Ok(cx.act(Verb::ExileLibraryTop {
             player,
@@ -167,7 +167,7 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
     } else if let Some(shown) = referent::inspection(&revealed.what) {
         // CR 101.4a: what several players found stays hidden until it moves.
         let looker = shown.looker.clone();
-        let revealer = pilot_player(cx, &revealed.who)?;
+        let revealer = cx.doer(&revealed.who)?;
         if looker.is_some_and(|looker| looker != revealer) || revealer.is_group() {
             return Err(reject("revealer"));
         }
@@ -178,7 +178,7 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
     {
         return hand_cards(cx, step, revealed, picked);
     } else if revealers_hand(&revealed.what) {
-        let player = pilot_player(cx, &revealed.who)?;
+        let player = cx.doer(&revealed.who)?;
         let source = kir::InspectSource::Hand {
             player: player.clone(),
         };
@@ -212,7 +212,7 @@ fn hand_cards(
     revealed: &ast::EffectReveal,
     picked: &ast::ObjectRefFilter,
 ) -> Result<Instruction, Failure> {
-    let player = pilot_player(cx, &revealed.who)?;
+    let player = cx.doer(&revealed.who)?;
     if player.is_group() || !referent::mover_matches(cx, &revealed.who, &player, &revealed.what)? {
         return Err(reject("random"));
     }

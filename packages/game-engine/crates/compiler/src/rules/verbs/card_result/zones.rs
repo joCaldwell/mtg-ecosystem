@@ -60,7 +60,7 @@ pub(in super::super) fn exiled_cards(
         if !exiled(&set) || owner.is_none() {
             return Ok(None);
         }
-        let filter = crate::operands::lower_card_filter(&filter)?;
+        let filter = cx.cards(&filter)?;
         return Ok(Some((selection::matching(set, filter), owner)));
     }
     if named::plural(what) != Some(true) {
@@ -222,6 +222,12 @@ pub(in super::super) fn excluded_result(
         return Ok(chosen);
     }
     let found = named::step(cx, result).ok_or_else(|| operand("filter", "other:step_result"))?;
+    // CR 608.2c: "another" after each player sacrificed is other than yours.
+    if let Some(Verb::Sacrifice { player, .. }) = found.verb(cx)
+        && !player.names_one()
+    {
+        return Err(operand("filter", "other:each_players"));
+    }
     Ok(Ref::kept(found.name(cx), kir::StepRole::Objects))
 }
 
@@ -357,15 +363,14 @@ pub(in super::super) fn set_this_way(
         return Ok(Some(set));
     }
     if let Some(way) = this_way(filter)?.filter(|way| way.did == Did::Damage) {
-        let hit =
-            crate::operands::lower_permanent_filter(&way.filter, &PlayerExpr::you(cx.context))?;
+        let hit = cx.permanents(&way.filter, None)?;
         let (_, id) = link(cx, way.did)?;
         return Ok(Some(selection::matching(SetExpr::kept(id), hit)));
     }
     let Some((set, filter, _)) = public_cards(cx, filter)? else {
         return Ok(None);
     };
-    let filter = crate::operands::lower_card_filter(&filter)?;
+    let filter = cx.cards(&filter)?;
     Ok(Some(selection::matching(set, filter)))
 }
 

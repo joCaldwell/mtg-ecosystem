@@ -19,7 +19,6 @@ use vars::VarIds;
 mod abilities;
 mod activation_restrictions;
 mod anchor_words;
-pub(crate) mod attached_player;
 mod block_account;
 mod branched;
 pub(crate) mod cast_options;

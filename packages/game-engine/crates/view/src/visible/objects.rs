@@ -1,6 +1,7 @@
 use super::*;
 
 /// Public, noncopiable facts of a permanent (CR 701.15, 701.37, 707.2).
+#[mtg_de::via_value]
 #[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ObjectDesignations {
@@ -65,6 +66,7 @@ impl ObjectDesignations {
 }
 
 /// CR 122.1: how many counters of one kind a permanent has.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleCounter {
@@ -129,6 +131,7 @@ pub struct VisibleChoice {
 
 /// The printed parts of a double-faced, adventurer or split card. Available
 /// only when the viewer can identify the card (CR 712.4-5).
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleFaces {
@@ -143,6 +146,7 @@ pub struct VisibleFaces {
 
 /// CR 702.143a, 716.3d: the designation an exiled card carries and the
 /// player it lets play the card; public to every seat.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleExilePermission {
@@ -153,6 +157,7 @@ pub struct VisibleExilePermission {
     pub after_turn: Option<u64>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleKeywordChanges {
@@ -240,8 +245,8 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     pub granted_abilities: Vec<VisibleGrantedAbility<H, E>>,
     /// CR 604.1: this battlefield permanent's printed static abilities that
     /// function there, one row per printed line; public like its text. A row
-    /// says the line is printed, not that its condition holds. None for any
-    /// other zone, or a face-down, phased-out or ability-less permanent.
+    /// says the line is printed; its `holds`, whether its condition holds.
+    /// None for any other zone, or a face-down, phased-out or ability-less permanent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub statics: Vec<VisibleStatic>,
     /// CR 707.9a: activated abilities this permanent's copiable values
@@ -497,6 +502,7 @@ pub struct VisibleEmblem {
 /// CR 605.3b, 611.3a: what the whole text of a permanent's copiable values
 /// may change about the mana a payment makes, whether or not that text is
 /// active now.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ManaText {
@@ -532,11 +538,17 @@ pub struct VisibleToken {
 
 /// One printed static line of an object: `index` is the first of the
 /// object's static abilities that line printed (`EffectKey::StaticAbility`).
+/// CR 611.3a: `holds` says whether its "as long as" holds now. Absent for a
+/// line with no condition or more than one, and where the answer could tell
+/// this viewer something hidden from them (CR 400.2, 708.5).
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleStatic {
     pub index: u32,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holds: Option<bool>,
 }
 
 /// CR 707.9a: where a copy-gained ability is defined on its face.
@@ -572,6 +584,7 @@ pub enum LimitedAbilityId {
 }
 
 /// CR 602.5b, 607.2d, 702.177a: an ability or mode with a limit on how often it is used.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleLimitedAbility {

@@ -1,0 +1,4 @@
+.person { white-space: nowrap; }
+/* Its digits keep one width, so the bar holds still while it counts. */
+.digits { font-variant-numeric: tabular-nums; }
+.clock { margin-inline-start: .35em; font-variant-numeric: tabular-nums; }

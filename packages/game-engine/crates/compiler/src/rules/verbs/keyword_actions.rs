@@ -111,7 +111,7 @@ pub(super) fn incubate(
     cx: &mut StepCx<'_>,
     e: &ast::EffectIncubate,
 ) -> Result<Instruction, Failure> {
-    let controller = pilot_player(cx, &e.who)?;
+    let controller = cx.doer(&e.who)?;
     let amount = cx.number(&e.amount)?;
     repeated(cx, "incubate", e.times.as_deref(), |_| {
         kir::Node::Do(Verb::CreateTokens {
@@ -505,9 +505,9 @@ pub(super) fn connive(
                 set: SetExpr::Past {
                     of: kir::Past::Step { id: discarded },
                     reached: None,
-                    filter: Pred(vec![Atom::NotType {
+                    filter: Pred(vec![Atom::isnt(Atom::Type {
                         kind: CardKind::Land,
-                    }]),
+                    })]),
                 },
             },
         )),
@@ -652,7 +652,7 @@ pub(super) fn blight(
     who: &ast::PlayerRef,
     amount: &ast::Amount,
 ) -> Result<Instruction, Failure> {
-    let players = pilot_player(cx, who)?;
+    let players = cx.doer(who)?;
     let amount = cx.number(amount)?;
     let member = cx.vars.bind();
     let chosen = cx.vars.bind();
@@ -721,9 +721,9 @@ pub(super) fn recruit(cx: &mut StepCx<'_>) -> kir::Node {
                 set: SetExpr::Past {
                     of: kir::Past::Step { id: discarded },
                     reached: None,
-                    filter: Pred(vec![Atom::NotType {
+                    filter: Pred(vec![Atom::isnt(Atom::Type {
                         kind: CardKind::Land,
-                    }]),
+                    })]),
                 },
             },
             then: Box::new(one_token(you, soldier)),

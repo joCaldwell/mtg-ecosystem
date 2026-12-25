@@ -1,6 +1,7 @@
 import { ServiceError, type Actor, type ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
 import { playerCount } from "../shared/contracts.ts";
-import { seatFacts, gameViews, type Online } from "./game-view.ts";
+import { matchSummary } from "./match-score.ts";
+import { seatFacts, gameViews, type Table } from "./game-view.ts";
 import type { GameHistoryItem, GameRecap, StoredGame, GameRound, RoundSeat, SharedRecap } from "../shared/contracts.ts";
 import { REPLAY_SCHEMA_VERSION } from "../web/src/presentation/replay-format.ts";
 import { isNonLossyReplayUpdate, readVerifiedReplay, validateUploadedReplay, type ExistingReplayMeta } from "./replay.ts";
@@ -32,16 +33,21 @@ function checked(value: unknown, players: number): GameRound {
 }
 
 type Read = (actor: Actor, id: string) => StoredGame;
-/** `read` is for a game's owner, `solo` refuses every shared game, `seated` is for whoever sits in it. */
-export function gameHistory(ports: ApplicationPorts, { read, solo, seated }: { read: Read; solo: Read; seated: Read }, options: { online: Online; rematch?: (actor: Actor, game: StoredGame) => boolean; reconcile?: (game: StoredGame) => Promise<StoredGame>; now?: () => number }) {
+/** `read` is for a game's owner, `solo` refuses every shared game, `seated` is for whoever sits in it or owns it, `sitting` for no owner who left. */
+export function gameHistory(ports: ApplicationPorts, { read, solo, seated, sitting }: { read: Read; solo: Read; seated: Read; sitting: (actor: Actor, id: string) => unknown }, options: { table: Table; rematch?: (actor: Actor, game: StoredGame) => boolean; reconcile?: (game: StoredGame) => Promise<StoredGame>; now?: () => number }) {
   const db = ports.database;
   const now = options.now ?? Date.now;
   function item(game: StoredGame, title: string | null, round: number | null, facts = seatFacts(ports)): GameHistoryItem {
     const seats = game.others ? [game.deck, ...game.others].map(facts) : [];
     const player = "deck_id" in game.deck ? { deckId: game.deck.deck_id } : { preconName: game.deck.name };
     return { id: game.id, format: game.format, title, round, ...player, ended: game.completed_at ?? game.updated_at,
-      outcome: game.state === "completed" ? game.outcome : null, seats };
+      outcome: game.state === "completed" ? game.outcome : null, seats, ...(game.match && { match: matchSummary(db, game.match.id) }) };
   }
+  /** A match's one line, under its last game. */
+  const whole = (last: GameHistoryItem): GameHistoryItem => {
+    const { closed, wins } = last.match!;
+    return { ...last, outcome: closed === "decided" ? { kind: "win", winner: wins.indexOf(Math.max(...wins)) } : null };
+  };
   /** Only original games may be archived or reopened. */
   function replayGame(actor: Actor, id: string) {
     const game = solo(actor, id);
@@ -53,13 +59,14 @@ export function gameHistory(ports: ApplicationPorts, { read, solo, seated }: { r
       ports.authorizeHuman(actor);
       const facts = seatFacts(ports);
       const rows = db.prepare(`SELECT record_json, title, (SELECT max(round) FROM game_rounds WHERE game_id=g.id) AS round
-        FROM game_launches g WHERE user_id=? AND NOT shared AND json_extract(record_json,'$.state') IN ('completed','interrupted') AND json_extract(record_json,'$.practice') IS NULL ORDER BY rowid DESC`)
+        FROM game_launches g WHERE user_id=? AND NOT shared AND json_extract(record_json,'$.state') IN ('completed','interrupted') AND json_extract(record_json,'$.practice') IS NULL
+        AND (match_id IS NULL OR match_number=(SELECT max(match_number) FROM game_launches WHERE match_id=g.match_id) AND (SELECT closed_reason FROM game_matches WHERE id=g.match_id) IS NOT NULL) ORDER BY rowid DESC`)
         .iterate(actor.user_id) as Iterable<{ record_json: string; title: string | null; round: number | null }>;
-      return Array.from(rows, r => item(JSON.parse(r.record_json), r.title, r.round, facts));
+      return Array.from(rows, r => item(JSON.parse(r.record_json), r.title, r.round, facts)).map(line => line.match ? whole(line) : line);
     }),
     recap: (actor: Actor, id: string) => ports.sql((): GameRecap | SharedRecap => {
       const game = seated(actor, id);
-      const view = gameViews(ports, actor, options.online)(game);
+      const view = gameViews(ports, actor, options.table)(game);
       if (game.shared) return { shared: true, id, seats: view.seats.map(({ seat, handle, commanders, deck_name, outcome }) => ({ seat, handle, commanders, deck_name, outcome })) };
       if (game.practice) throw new ServiceError("Practice games don't have a recap.", 404);
       const { title } = db.prepare("SELECT title FROM game_launches WHERE id=?").get(id) as { title: string | null };
@@ -76,9 +83,13 @@ export function gameHistory(ports: ApplicationPorts, { read, solo, seated }: { r
     }),
     renameGame: (actor: Actor, id: string, title: unknown) => ports.sql(() => {
       const game = read(actor, id);
+      sitting(actor, id);
       if (game.practice) throw new ServiceError("Practice games can't be renamed.", 409);
       const name = gameTitle(title);
-      db.prepare("UPDATE game_launches SET title=? WHERE id=?").run(name, id);
+      ports.transaction(() => {
+        db.prepare("UPDATE game_launches SET title=? WHERE id=? OR match_id=?").run(name, id, game.match?.id ?? null);
+        if (game.match) db.prepare("UPDATE game_matches SET title=? WHERE id=?").run(name, game.match.id);
+      });
       return { title: name };
     }),
     recordRounds: (actor: Actor, id: string, input: unknown) => ports.sql(() => {

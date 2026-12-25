@@ -28,7 +28,7 @@ pub(super) fn lower(
     {
         return Err(step("discard", "qualified"));
     }
-    let player = pilot_player(cx, who)?;
+    let player = cx.doer(who)?;
     // CR 701.9a-b: "that player discards that card": the cards a choice
     // of this block named, discarded by the player whose hand they are in.
     if let ast::CostDiscardWhat::ObjectRef(object) = what.as_ref()
@@ -96,10 +96,7 @@ pub(super) fn lower(
             {
                 let var = crate::references::shown_hand(&player)
                     .ok_or_else(|| step("discard", "whole_hand_filter"))?;
-                let what = Some(SetExpr::shown(
-                    var,
-                    crate::operands::lower_card_filter(&cards.filter)?,
-                ));
+                let what = Some(SetExpr::shown(var, cx.cards(&cards.filter)?));
                 return Ok(cx.act(Verb::Discard {
                     player,
                     amount: None,
@@ -147,7 +144,7 @@ pub(super) fn lower(
                         let count = (&*pick.count, pick.up_to.is_some());
                         (
                             kir::ChoiceBy::decision(player.clone()),
-                            choose_object::selected(set, Some(count), None)?,
+                            choose_object::selected(cx, set, Some(count), None)?,
                         )
                     }
                     _ => return Err(refused()),

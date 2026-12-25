@@ -32,8 +32,6 @@ import { TokenSearch } from "./TokenSearch.tsx";
 import type { PlaytestController } from "./usePlaytest.ts";
 import styles from "./PlaytestTable.module.css";
 
-/** How long a drawn card keeps its arrival mark. */
-const DRAWN_MARK_MS = 3000;
 /** How long a draw's toast offers Undo. */
 const DRAW_UNDO_MS = 3000;
 const TOP: LibraryRow = { id: "top", label: "Top of library", short: "Top", key: "t", ordered: true, first: "Next draw", put: "Keep on top" };
@@ -94,7 +92,6 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const [dialog, setDialog] = useState<Dialogs>(null),
     [rolls, setRolls] = useState<TableRoll[]>([]),
     [alternate, setAlternate] = useState(false),
-    [drawn, setDrawn] = useState<string[]>([]),
     // The side drawer: notes or the log, or closed.
     [drawer, setDrawer] = useState<TableDrawer | null>(null),
     // The number each card to fix wears while the rules panel is open.
@@ -166,7 +163,6 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     setSplitting(null);
     setDeckSeat(null);
     setDialog(null);
-    setDrawn([]);
     setThrowState(null);
   }
   // Whoever's turn it becomes, by Next turn, undo, redo or another tab, their
@@ -185,7 +181,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   // A draw's toast and its Undo offer: the table's, gone when the table goes.
   const offerDeps = useRef<DrawOfferDeps | null>(null);
   offerDeps.current = {
-    act: c.act, toast, dismiss, drawn: setDrawn, duration: DRAW_UNDO_MS,
+    act: c.act, toast, dismiss, duration: DRAW_UNDO_MS,
     message: (next, ids) => {
       const only = next.session.frame.objects[ids[0]!]!;
       return ids.length === 1 ? `Drew ${faceOf(next.session.cards[only.oracle_id], only.face).name}.` : `Drew ${ids.length} cards.`;
@@ -193,7 +189,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   };
   const [offer] = useState(() => drawOffer({
     act: (a) => offerDeps.current!.act(a), toast: (m, o) => offerDeps.current!.toast(m, o), dismiss: (id) => offerDeps.current!.dismiss(id),
-    message: (n, ids) => offerDeps.current!.message(n, ids), drawn: (ids) => offerDeps.current!.drawn(ids), duration: DRAW_UNDO_MS,
+    message: (n, ids) => offerDeps.current!.message(n, ids), duration: DRAW_UNDO_MS,
   }));
   const mounted = useRef(true);
   useEffect(() => {
@@ -230,11 +226,6 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   useEffect(() => { if (c.rollback) toast(`That move didn't save, so the table stepped back. ${c.rollback.error}`, { tone: "error" }); }, [c.rollback, toast]);
   // Any other change to the table retires the draw's Undo offer.
   useEffect(() => { offer.seen(v); }, [v, offer]);
-  useEffect(() => {
-    if (!drawn.length) return;
-    const timer = setTimeout(() => setDrawn([]), DRAWN_MARK_MS);
-    return () => clearTimeout(timer);
-  }, [drawn]);
 
   // Shift shows the other face in the preview.
   useEffect(() => {
@@ -260,11 +251,11 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const boardShown = focusSeat > 0 && side === 0 && opponentsOf(v)[focusSeat - 1]?.defeated_turn === null;
   // The table itself shows under a look or a Gallery, and for another seat's board.
   const tableShown = looking || viewer !== null || boardShown;
-  const options: ModelOptions = { drawn, looking, side, board: boardShown ? focusSeat : side, tableShown };
+  const options: ModelOptions = { looking, side, board: boardShown ? focusSeat : side, tableShown };
   const picking = livePick(v, pickState);
   // A pick ends for good once its source leaves: an undo that brings it back does not resume it.
   useEffect(() => { if (pickState && !picking) setPick(null); }, [pickState, picking]);
-  const built = useMemo(() => buildModel(v, options), [v, drawn, looking, side, options.board, tableShown]); // eslint-disable-line react-hooks/exhaustive-deps
+  const built = useMemo(() => buildModel(v, options), [v, looking, side, options.board, tableShown]); // eslint-disable-line react-hooks/exhaustive-deps
   // A pick's source wears the accent ring while it lasts, and a card the rules
   // panel lists its number, apart from the stack it would join.
   const model = useMemo(() => {
@@ -281,7 +272,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   }, [built, picking, fixes, settings.cardMarks]);
   // The pointed-at Effects line, its alike effects joined, as the table lights it.
   const litLine = useMemo(() => lit ? effectLine(model.effects ?? [], lit) : null, [model, lit]);
-  const card = useMemo(() => cardMaker(v, options), [v, drawn, looking, side, options.board]); // eslint-disable-line react-hooks/exhaustive-deps
+  const card = useMemo(() => cardMaker(v, options), [v, looking, side, options.board]); // eslint-disable-line react-hooks/exhaustive-deps
   const library = ownedIds(v, "library", side);
   // A pile's press opens its Gallery, closes it while it shows, or swaps to it
   // from another pile's; searching the library opens the library's.
@@ -348,7 +339,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const token = tokenSeat !== null && (tokenSeat === 0 || opponentsOf(v)[tokenSeat - 1]?.defeated_turn === null) ? tokenSeat : null;
   // Each card's own tokens, for its menu's Create token.
   const printings = useTokenPrintings(useMemo(() => [...new Set(Object.values(f.objects).flatMap((o) => o.token ? [] : [o.oracle_id]))], [f.objects]));
-  const play = playtestActions(v, act, { browsing: viewer, openGallery, openLibrary, openToken, tokenFor: token, tapAttackers: toggles.tapAttackers, askAttack, chooseDeck,
+  const play = playtestActions(v, act, { settled: c.settled, browsing: viewer, openGallery, openLibrary, openToken, tokenFor: token, tapAttackers: toggles.tapAttackers, askAttack, chooseDeck,
     tokensOf: (oracleId) => printings.get(oracleId), addEffect: (cards, seats) => setEffectFor({ cards, seats }), picking, pick: setPick,
     putBack: (ids) => { setBrowse(null); setScry({ verb: "put", looked: [...ids], placement: { top: [...ids] }, past: [], hidden: false }); },
     addMana: (id: string) => { setCombining(null); setManaFor(id); }, askMerge: (id, into) => { closeMana(); setMerging({ id, into }); } }, boardShown ? focusSeat : side, side);

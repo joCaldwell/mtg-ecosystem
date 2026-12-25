@@ -17,7 +17,7 @@ pub(super) fn whose(
         Some(Owner::Your) => PlayerExpr::you(cx.context),
         Some(Owner::EachPlayer | Owner::AllPlayers) => PlayerExpr::EachPlayer,
         Some(Owner::EachOpponent | Owner::AllOpponents) => PlayerExpr::opponents(cx.context),
-        Some(Owner::PlayerRef(player)) => pilot_player(cx, player)?,
+        Some(Owner::PlayerRef(player)) => cx.doer(player)?,
         Some(Owner::ThatPlayer | Owner::Their) if let Some(player) = resolved => {
             referent::answer(cx, &player)?
         }
@@ -53,7 +53,7 @@ pub(super) fn own_hand(
     }
     let of = match who {
         None => PlayerExpr::you(cx.context),
-        Some(who) => pilot_player(cx, who)?,
+        Some(who) => cx.doer(who)?,
     };
     let same = match (who, &*cards.owner) {
         (None | Some(ast::PlayerRef::You(_)), owner) => matches!(owner, ast::PlayerRef::You(_)),
@@ -88,40 +88,37 @@ pub(super) fn choice(
     }
 }
 
-/// CR 608.2c-d: `player` picks these cards of their own hand or graveyard,
-/// or chance does, and they move together.
+/// CR 608.2c-d, 115.10: `player` picks cards of a hand or graveyard, or
+/// chance does, and they move together. `whose` is the player the printed
+/// "their" proved to be. `None` when `what` names no such pick.
 pub(super) fn picked(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     player: PlayerExpr,
-    cards: ChosenCards,
+    what: &ast::ObjectRef,
+    whose: Option<&PlayerExpr>,
     to: Destination,
-) -> Instruction {
-    let of = player.clone();
-    let count = |n| Amount::fixed(i64::from(n));
+) -> Result<Option<Instruction>, Failure> {
+    let ast::ObjectRef::Filter(selection) = what else {
+        return Ok(None);
+    };
+    let card = selection.filter.cls == Some(ast::ObjectFilterCls::Card);
+    match selection.filter.zone.as_deref().map(|zone| zone.zone) {
+        Some(ast::Zone::Hand | ast::Zone::Graveyard) if card => {}
+        _ => return Ok(None),
+    }
+    let domain = choose_object::group(cx, selection, whose)?;
     let picked = cx.vars.bind();
-    let chooser = if cards.random {
-        kir::ChoiceBy::Random { player }
-    } else {
-        kir::ChoiceBy::decision(player)
+    // CR 608.2d: "at random" is a selection nobody makes.
+    let chooser = match selection.random {
+        Some(_) => kir::ChoiceBy::Random { player },
+        None => kir::ChoiceBy::decision(player),
     };
-    let domain = kir::ChoiceDomain::Objects {
-        set: SetExpr::Matching {
-            zone: match cards.from {
-                ast::Zone::Hand => kir::ZoneExpr::Hand { of },
-                _ => kir::ZoneExpr::Graveyard { of },
-            },
-            filter: cards.filter,
-        },
-        minimum: count(if cards.up_to { 0 } else { cards.count }),
-        maximum: count(cards.count),
-        together: None,
-    };
-    Instruction::Kernel {
+    Ok(Some(Instruction::Kernel {
         node: choice(picked.id(), chooser, domain, |what| {
             kir::Node::Do(Verb::Move { what, to })
         }),
         source_block: cx.source_block,
-    }
+    }))
 }
 
 /// CR 402.3, 608.2d, 701.9b: `player`, or chance, picks the `printed` cards of
@@ -150,44 +147,22 @@ pub(super) fn from_hand(
     plain.zone = None;
     let plain = crate::references::copied(&**filter, plain);
     let random = random || by_chance.is_some();
-    let filter = selection::picked_filter(cx, &plain)?;
-    let hand = |filter| SetExpr::Matching {
-        zone: kir::ZoneExpr::Hand { of: player.clone() },
-        filter,
-    };
+    let filter = cx.cards(&plain)?;
     // CR 701.20a: chance picks cards of a description among revealed ones.
     let revealed = crate::references::shown_hand(&player).filter(|_| random);
-    // CR 107.1c: "any number", or "one or more".
-    let (minimum, maximum) = match count.as_ref() {
-        ast::Amount::Chosen(n) if n.maximum.is_none() => (
-            Amount::fixed(n.minimum),
-            // CR 402.3: their number is public, which they are is not.
-            Amount::Count {
-                set: hand(Pred::default()),
-            },
-        ),
-        count => {
-            let count = cx.number(count)?;
-            let least = match up_to {
-                Some(_) => Amount::fixed(0),
-                None => count.clone(),
-            };
-            (least, count)
-        }
-    };
-    let you = PlayerExpr::you(cx.context);
-    let chooser = match random {
-        true => kir::ChoiceBy::Random { player: you },
-        false => kir::ChoiceBy::decision(player.clone()),
-    };
-    let domain = kir::ChoiceDomain::Objects {
-        set: match revealed {
-            Some(var) => SetExpr::shown(var, filter),
-            None => hand(filter),
+    let set = match revealed {
+        Some(var) => SetExpr::shown(var, filter),
+        None => SetExpr::Matching {
+            zone: kir::ZoneExpr::Hand { of: player.clone() },
+            filter,
         },
-        minimum,
-        maximum,
-        together: None,
+    };
+    let domain = choose_object::how_many(cx, set, count, up_to.is_some())?;
+    let chooser = match random {
+        true => kir::ChoiceBy::Random {
+            player: PlayerExpr::you(cx.context),
+        },
+        false => kir::ChoiceBy::decision(player),
     };
     Ok(Some((chooser, domain)))
 }
@@ -217,15 +192,15 @@ pub(super) fn own_pick(
     if selection.random.is_some() || selection.group_constraints.is_some() {
         return Err(refused());
     }
-    let players = pilot_player(cx, who)?;
+    let players = cx.doer(who)?;
     if !players.is_group() {
         if !referent::mover_matches(cx, who, &players, what)? {
             return Err(operand("own_pick", "mover"));
         }
-        if let Some(cards) = chosen_cards(what, &Owner::Their)? {
-            // CR 110.2a: under the control of the player who puts it there.
-            let to = under(to, players.clone());
-            return Ok(Some(picked(cx, players, cards, to)));
+        // CR 110.2a: under the control of the player who puts it there.
+        let there = under(to.clone(), players.clone());
+        if let Some(pick) = picked(cx, players.clone(), what, Some(&players), there)? {
+            return Ok(Some(pick));
         }
         let what = SetExpr::Pool {
             pool: choose_permanents(cx, selection, players, false)?,
@@ -246,7 +221,7 @@ pub(super) fn own_pick(
         }
         SetExpr::Matching {
             zone: kir::ZoneExpr::Hand { of: subject },
-            filter: crate::operands::zoned_card_filter(&selection.filter)?,
+            filter: cx.zoned(&selection.filter)?,
         }
     } else {
         crate::operands::as_member(member.id(), || {
@@ -255,7 +230,7 @@ pub(super) fn own_pick(
         .0
     };
     let count = (selection.count.as_ref(), selection.up_to == Some(true));
-    let domain = choose_object::selected(set, Some(count), None)?;
+    let domain = choose_object::selected(cx, set, Some(count), None)?;
     let picks = vars.bind();
     let picked = SetExpr::Pool {
         pool: Ref::BoundVar { id: picks.id() },

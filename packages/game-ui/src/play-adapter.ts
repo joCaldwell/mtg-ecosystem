@@ -98,9 +98,14 @@ export interface PlayAdapter {
   activate(id: string, zone: string, gesture: PlayGesture, primary: boolean): boolean;
   menu(target: PlayMenuTarget): readonly PlayMenuItem[];
   canDrag(id: string, zone: string): boolean;
-  /** Carries out a drop. A returned target opens that card menu at the drop
+  /** Carries out a drop, or refuses it. The dropped card then lands where the
+   * table shows it: at once, or once a returned promise settles, for an answer
+   * the table can't show yet. A returned target opens that card menu at the drop
    * point instead, such as when a dropped card could mean several things. */
-  move(ids: readonly string[], place: PlayPlace): PlayMenuTarget | void;
+  move(ids: readonly string[], place: PlayPlace): PlayMenuTarget | Promise<unknown> | void;
+  /** The player orders the battlefield's rows: a drag over one opens a gap
+   * where the cards will lie. Absent, the host orders them and a row only lights. */
+  readonly ordersRows?: boolean;
   /** Battlefield cards take drops (`PlayPlace.card`), such as a blocker
    * dropped on the attacker it blocks; `stack`, a dragged stack drops whole,
    * as attackers on a planeswalker. Off unless the host sets it. */

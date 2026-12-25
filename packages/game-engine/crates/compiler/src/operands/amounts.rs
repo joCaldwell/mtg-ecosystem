@@ -1,3 +1,4 @@
+use super::describe::says_whose;
 use super::*;
 
 /// CR 107.1: a positive fixed number.
@@ -75,8 +76,8 @@ pub(crate) fn fixed_product(factors: Vec<Amount>) -> Result<Amount, Failure> {
 /// whose zone it is where the text names a player the place knows.
 pub(crate) fn counted_zone(
     printed: Option<&ast::ZoneRef>,
-    you: &PlayerExpr,
     owner: Option<PlayerExpr>,
+    at: &dyn Place,
 ) -> Result<kir::ZoneExpr, Failure> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     use kir::ZoneExpr as Z;
@@ -93,13 +94,13 @@ pub(crate) fn counted_zone(
             ast::Zone::Graveyard => PlayerExpr::EachPlayer,
             _ => return Err(operand("amount", "count:zone-owner")),
         },
-        Some(Owner::Your) => you.clone(),
-        Some(Owner::PlayerRef(who)) if matches!(**who, ast::PlayerRef::You(_)) => you.clone(),
+        Some(Owner::Your) => at.you(),
+        Some(Owner::PlayerRef(who)) if matches!(**who, ast::PlayerRef::You(_)) => at.you(),
         Some(Owner::PlayerRef(who)) if matches!(**who, ast::PlayerRef::ChosenPlayer(_)) => {
-            crate::operands::chosen_player(who, *you == PlayerExpr::static_controller())
+            crate::operands::chosen_player(who, at.lasting())
                 .ok_or_else(|| operand("amount", "count:zone-owner"))?
         }
-        Some(Owner::AllOpponents | Owner::EachOpponent) => PlayerExpr::opponents_of(you.clone()),
+        Some(Owner::AllOpponents | Owner::EachOpponent) => PlayerExpr::opponents_of(at.you()),
         Some(Owner::AllPlayers | Owner::EachPlayer | Owner::Any) => PlayerExpr::EachPlayer,
         Some(_) => owner.ok_or_else(|| operand("amount", "count:zone-owner"))?,
     };
@@ -112,106 +113,70 @@ pub(crate) fn counted_zone(
     })
 }
 
-/// CR 400.2, 402.3, 608.2h: count objects matching a public filter, or the
-/// size of a hand. The engine never counts filtered hidden cards.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-pub(crate) fn lower_count_with(
+/// CR 400.2, 402.3, 608.2h: the things `of` describes, where it says they are.
+/// How many cards a hidden zone holds is public; which ones is not.
+pub(crate) fn matching(of: &ast::ObjectFilter, at: &mut dyn Place) -> Result<SetExpr, Failure> {
+    let set = set(of, at)?;
+    let parts = match &set {
+        SetExpr::Union { parts } => parts.as_slice(),
+        one => std::slice::from_ref(one),
+    };
+    let tells = |part: &SetExpr| matches!(part, SetExpr::Matching { zone, filter } if zone.hidden() && !filter.is_empty());
+    if parts.iter().any(tells) {
+        return Err(operand("amount", "count:hidden-cards"));
+    }
+    Ok(set)
+}
+
+/// The things `of` describes that `who` holds: the permanents they control, or
+/// the cards in the zone of theirs that it names.
+pub(crate) fn held(
     of: &ast::ObjectFilter,
-    context: Context,
-    resolved_owner: Option<PlayerExpr>,
-    lower: impl FnOnce(&ast::ObjectFilter) -> Result<Pred, Failure>,
-) -> Result<Amount, Failure> {
-    if let Some(moves) = crate::compose::moves_this_turn(of)? {
-        return Ok(moves);
-    }
-    let mut filter = of.clone();
-    let zone = counted_zone(
-        filter.zone.take().as_deref(),
-        &PlayerExpr::you(context),
-        resolved_owner,
-    )?;
-    if zone != kir::ZoneExpr::Battlefield {
-        if filter.cls == Some(ast::ObjectFilterCls::Card) {
-            filter.cls = None;
+    who: Option<PlayerExpr>,
+    at: Printed<'_>,
+) -> Result<SetExpr, Failure> {
+    let mut set = matching(of, &mut at.whose(who.clone()))?;
+    let Some(player) = who else {
+        return Ok(set);
+    };
+    let parts = match &mut set {
+        SetExpr::Union { parts } => parts.as_mut_slice(),
+        one => std::slice::from_mut(one),
+    };
+    for part in parts {
+        if let SetExpr::Matching { zone, filter } = part
+            && zone.is_battlefield()
+        {
+            if says_whose(of) {
+                return Err(operand("amount", "count:controller"));
+            }
+            filter.0.push(Atom::ControlledBy {
+                player: player.clone(),
+            });
         }
-        if zone.hidden() && !present_fields(&filter).is_empty() {
-            return Err(operand("amount", "count:hidden-cards"));
-        }
     }
-    // The account answers for the printed filter's nodes (CR 608.2c).
-    let filter = crate::references::copied(of, filter);
-    Ok(Amount::Count {
-        set: SetExpr::Matching {
-            zone,
-            filter: lower(&filter)?,
+    Ok(set)
+}
+
+/// "The number of [filter]", or how many times such a thing moved this turn.
+pub(crate) fn count(of: &ast::ObjectFilter, at: &mut dyn Place) -> Result<Amount, Failure> {
+    Ok(match crate::compose::moves_this_turn(of)? {
+        Some(moves) => moves,
+        None => Amount::Count {
+            set: matching(of, at)?,
         },
     })
 }
 
-/// CR 608.2h: "[N] for each [filter]" is N times the number of objects the
-/// filter matches as the step is performed, counted once. A filter term
-/// outside the count tables, or an object reference ("for each creature
-/// destroyed this way"), rejects.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-pub(crate) fn lower_for_each(
-    for_each: &ast::ObjectFilter,
-    per_object: &ast::Amount,
-    context: Context,
-) -> Result<Amount, Failure> {
-    lower_each_filter(for_each, per_object, context)
-}
-
-pub(crate) fn lower_each_filter(
-    printed: &ast::ObjectFilter,
-    per_object: &ast::Amount,
-    context: Context,
-) -> Result<Amount, Failure> {
-    let factor = match per_object {
-        ast::Amount::Fixed(n) if n.value > 0 && u32::try_from(n.value).is_ok() => n.value,
-        _ => return Err(operand("forEach", "per_object_amount")),
-    };
-    // CR 205.3a, 608.2h: a board object with either listed subtype
-    // contributes one member, even when it has both.
-    let mut filter = printed.clone();
-    let any = filter.any_of.take();
-    let filter = crate::references::copied(printed, filter);
-    // CR 109.1: "for each other [permanent]" in a permanent's own ability
-    // excludes its source; the exclusion is proven before lowering.
-    let board = filter
-        .zone
-        .as_deref()
-        .is_none_or(|zone| zone.zone == ast::Zone::Battlefield);
-    let count = match crate::compose::moves_this_turn(printed)? {
-        Some(moves) => moves,
-        None => lower_count_with(&filter, context, None, |filter| {
-            let mut pred = if board {
-                board_filter(filter, context, false)?
-            } else {
-                lower_filter(filter, context)?
-            };
-            if let Some(alternatives) = any {
-                if alternatives.is_empty()
-                    || alternatives
-                        .iter()
-                        .any(|item| only_field(item) != Some("subtypes"))
-                {
-                    return Err(operand("filter", "any_of"));
-                }
-                pred.0.push(Atom::AnyOf {
-                    alternatives: alternatives
-                        .iter()
-                        .map(lower_card_filter)
-                        .collect::<Result<_, _>>()?,
-                });
-            }
-            Ok(pred)
-        })?,
-    };
-    Ok(if factor == 1 {
+/// CR 608.2h: "[N] for each [thing]" is N times the number of them, counted
+/// once as the step is performed.
+pub(crate) fn per_count(factor: &ast::Amount, count: Amount) -> Result<Amount, Failure> {
+    let factor = fixed_positive_amount(factor)?;
+    Ok(if factor == Quantity::from(1) {
         count
     } else {
         Amount::Times {
-            factor: Quantity::from(factor),
+            factor,
             of: Box::new(count),
         }
     })
@@ -227,44 +192,6 @@ pub(crate) fn printed_x(
         [binding] if binding.as_of.is_none() => Ok(Some(&binding.value)),
         [_] => Err(operand("bindings", "as_of")),
         _ => Err(operand("bindings", "several")),
-    }
-}
-
-/// What the place a number is printed at names: the things, players and sets
-/// in it, and the numbers only that place has.
-pub(crate) trait Place {
-    /// CR 109.5: "you".
-    fn you(&self) -> PlayerExpr;
-    /// A name for the member of a set.
-    fn member(&self) -> u32;
-    fn object(&mut self, what: &ast::ObjectRef) -> Result<Ref, Failure>;
-    fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure>;
-    /// "The number of [filter]".
-    fn count(&mut self, of: &ast::ObjectFilter) -> Result<Amount, Failure>;
-    /// A number no other place has, or reads its own way.
-    fn own(&mut self, _amount: &ast::Amount) -> Result<Option<Amount>, Failure> {
-        Ok(None)
-    }
-    /// The set "among [objects]" names.
-    fn among(&mut self, among: &ast::ObjectRef) -> Result<SetExpr, Failure> {
-        let filter = match among {
-            ast::ObjectRef::Each(each) => &each.filter,
-            ast::ObjectRef::All(all) => &all.filter,
-            other => {
-                return Ok(SetExpr::One {
-                    object: self.object(other)?,
-                });
-            }
-        };
-        counted(self.count(filter)?)
-    }
-}
-
-/// The set a count is of.
-pub(crate) fn counted(count: Amount) -> Result<SetExpr, Failure> {
-    match count {
-        Amount::Count { set } => Ok(set),
-        _ => Err(operand("amount", "among")),
     }
 }
 
@@ -308,7 +235,7 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
             }
         }
         A::PartySize(party) => Amount::Party {
-            player: at.player(&party.who)?,
+            player: players::player(&party.who, at)?,
         },
         A::Minus(difference) => Amount::Difference {
             minuend: Box::new(lower_number(at, &difference.a)?),
@@ -331,7 +258,7 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
             lower_counter_amount(count, |on| {
                 Ok(match on {
                     On::ObjectRef(on) => CounterHolder::Object(at.object(on)?),
-                    On::PlayerRef(who) => CounterHolder::Player(at.player(who)?),
+                    On::PlayerRef(who) => CounterHolder::Player(players::player(who, at)?),
                 })
             })?
         }
@@ -369,7 +296,7 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
             }
         }
         A::Devotion(devotion) => Amount::Devotion {
-            player: at.player(&devotion.who)?,
+            player: players::player(&devotion.who, at)?,
             colors: match &*devotion.colors {
                 ast::AmountDevotionColors::Array((a,)) => vec![color(a)],
                 ast::AmountDevotionColors::Array2((a, b)) => vec![color(a), color(b)],
@@ -392,6 +319,12 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
         }
         // CR 607.2a, 208.3, 202.3: the exiled card's, or that of the thing
         // named.
+        // CR 208.1: "its power" in "toughness greater than its power".
+        A::Attribute(attribute) if crate::references::describes(&attribute.of) => Amount::StatOf {
+            object: Ref::Described,
+            stat: (measured_attribute(amount).map(|(_, stat)| stat))
+                .ok_or_else(|| operand("amount", "unsupported object measure"))?,
+        },
         A::Attribute(attribute) => match crate::compose::linked_exile::measured(amount) {
             Some(exiled) => exiled,
             None => {
@@ -410,27 +343,27 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
         // CR 702.140d: the ability's own permanent, merged once per mutation.
         A::MutationCount(count) if at.object(&count.of)? == Ref::Source => Amount::Mutations {},
         // CR 102.2-102.3: "the number of opponents you have".
-        A::OpponentCount(count) => match at.player(&count.who)? {
+        A::OpponentCount(count) => match players::player(&count.who, at)? {
             you if you.is_you() => Amount::CountPlayers {
                 players: PlayerExpr::opponents_of(you),
             },
             _ => return Err(operand("amount", "opponent_count:not_you")),
         },
         A::PlayerCount(count) => Amount::CountPlayers {
-            players: at.player(&count.of)?,
+            players: players::player(&count.of, at)?,
         },
         // CR 103.4.
         A::StartingLifeTotal(total) => Amount::StartingLife {
-            player: at.player(&total.of)?,
+            player: players::player(&total.of, at)?,
         },
         A::LifeTotal(total) => Amount::LifeOf {
-            player: at.player(&total.of)?,
+            player: players::player(&total.of, at)?,
         },
         // CR 102.2-102.3, 608.2h: one player's total, the highest in a group.
         A::LifeTotalExtremum(highest)
             if highest.extremum == ast::AmountAttributeExtremumExtremum::Maximum =>
         {
-            let over = kir::Domain::players(at.player(&highest.among)?);
+            let over = kir::Domain::players(players::player(&highest.among, at)?);
             let var = at.member();
             Amount::Greatest {
                 var,
@@ -446,7 +379,7 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
         A::PerPlayerExtremum(most)
             if !matches!(*most.count, ast::PerPlayerCount::EventResult(_)) =>
         {
-            let over = kir::Domain::players(at.player(&most.among)?);
+            let over = kir::Domain::players(players::player(&most.among, at)?);
             let var = at.member();
             let of = match most.count.as_ref() {
                 ast::PerPlayerCount::Controlled(count) => {
@@ -485,10 +418,8 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
                 of: Ref::EventAmount,
             }
         }
-        A::ChosenNumber(_) => {
-            crate::operands::chosen_number(at.you() == PlayerExpr::static_controller())
-                .ok_or_else(|| operand("amount", "chosen-number"))?
-        }
+        A::ChosenNumber(_) => crate::operands::chosen_number(at.lasting())
+            .ok_or_else(|| operand("amount", "chosen-number"))?,
         // CR 119.3, 601.2h, 608.2i, 903.8: what the committed record says.
         other => match crate::compose::history_amount(other) {
             Ok(Some(query)) => query.amount(),
@@ -496,65 +427,6 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
             Err(reason) => return Err(operand("amount", reason)),
         },
     })
-}
-
-/// A place that knows its ability and what the game shows, and nothing an
-/// earlier instruction did.
-pub(crate) struct Printed<'a> {
-    pub(crate) context: Context,
-    pub(crate) vars: &'a crate::compose::vars::VarIds<'a>,
-}
-
-impl Place for Printed<'_> {
-    fn you(&self) -> PlayerExpr {
-        PlayerExpr::you(self.context)
-    }
-    fn member(&self) -> u32 {
-        self.vars.bind().id()
-    }
-    fn object(&mut self, what: &ast::ObjectRef) -> Result<Ref, Failure> {
-        match what {
-            ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_) => Ok(Ref::Source),
-            _ if crate::references::names_source(what) => Ok(Ref::Source),
-            // CR 602.2b: "the sacrificed creature's power".
-            _ => match crate::references::paid_as(what) {
-                Some(of) => Ok(Ref::Past {
-                    of,
-                    role: kir::StepRole::Objects,
-                    side: Some(kir::Side::Was),
-                }),
-                None => Err(operand("object", variant(what))),
-            },
-        }
-    }
-    fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
-        match who {
-            ast::PlayerRef::You(_) => Ok(self.you()),
-            who => counted_players(who, self.context, self.vars),
-        }
-    }
-    fn count(&mut self, of: &ast::ObjectFilter) -> Result<Amount, Failure> {
-        let context = self.context;
-        // CR 109.1, 201.5: an activated ability's "other" is besides its
-        // source.
-        let board = context == Context::Activated && of.zone.as_deref().is_none_or(battlefield);
-        lower_count_with(of, context, None, |filter| match board {
-            true => super::filters::board_filter(filter, context, false),
-            false => lower_filter(filter, context),
-        })
-    }
-}
-
-/// CR 208.3, 202.3: "this creature's power", toughness or mana value: the
-/// source's own stat, current or last known.
-pub(super) fn source_stat(amount: &ast::Amount) -> Option<Amount> {
-    match measured_attribute(amount)? {
-        (ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_), stat) => Some(Amount::StatOf {
-            object: Ref::Source,
-            stat,
-        }),
-        _ => None,
-    }
 }
 
 /// CR 208.3, 202.3: an object's power, toughness or mana value.

@@ -161,7 +161,6 @@ fn exile_what(
         let to = Destination::exile();
         return Ok(cx.act(Verb::Move { what, to }));
     }
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     // CR 701.20a: "that player exiles it", a card shown.
     if let (Some(_), Some(shown)) = (who, referent::inspection(what)) {
         selection::mover(cx, who, &shown)?;
@@ -172,14 +171,12 @@ fn exile_what(
         if let Some(pick) = moving::own_pick(cx, who, what, Destination::exile())? {
             return Ok(pick);
         }
-        let player = pilot_player(cx, who)?;
+        let player = cx.doer(who)?;
         // CR 101.4, 406.2: all the players' cards are exiled in one event.
-        // Only graveyards: `exiled_by_each` relies on each player owning what
-        // they exile.
-        if !referent::each_graveyard(who, what)
-            && (!(player.is_target() || player.is_event_player())
-                || !referent::mover_matches(cx, who, &player, what)?)
-        {
+        // `exiled_by_each` relies on each player owning what they exile, so
+        // a group exiles nothing they only control.
+        let controlled = matches!(what, ast::ObjectRef::All(set) if set.filter.zone.is_none());
+        if player.is_group() && controlled || !referent::mover_matches(cx, who, &player, what)? {
             return Err(step("exile", "mover"));
         }
         Some(player)
@@ -188,15 +185,15 @@ fn exile_what(
     };
     // CR 608.2d, 607.2a: or a card you choose from your own hand, or chance
     // does from your graveyard.
-    let chosen = crate::operands::chosen_cards(what, &Owner::Your)
-        .ok()
-        .flatten()
-        .filter(|c| (c.from == ast::Zone::Hand || c.random) && mover.is_none());
-    match chosen {
-        Some(cards) => {
+    let movement = match what {
+        ast::ObjectRef::Filter(_) if mover.is_none() => {
             let you = PlayerExpr::you(cx.context);
-            Ok(moving::picked(cx, you, cards, Destination::exile()))
+            moving::picked(cx, you, what, None, Destination::exile())?
         }
+        _ => None,
+    };
+    match movement {
+        Some(picked) => Ok(picked),
         None => exile_object(cx, what, mover),
     }
 }
@@ -251,28 +248,6 @@ fn with_counters(
     Ok(cx.act(Verb::Move { what, to }))
 }
 
-/// CR 402.1: "all cards from [your or a target player's] hand".
-fn whole_hand(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<SetExpr>, Failure> {
-    let ast::ObjectRef::All(set) = what else {
-        return Ok(None);
-    };
-    let Some(zone) = (set.filter.zone.as_deref()).filter(|zone| zone.zone == ast::Zone::Hand)
-    else {
-        return Ok(None);
-    };
-    // "Their" hand is for the mover to prove (`mover_matches`).
-    let of = moving::whose(cx, zone.owner.as_deref(), None)?
-        .filter(|of| of.is_you() || of.is_target())
-        .ok_or_else(|| operand("set", "hand_owner"))?;
-    if crate::operands::present_fields(&set.filter) != ["cls", "zone"] {
-        return Err(operand("set", "hand_filter"));
-    }
-    Ok(Some(SetExpr::Matching {
-        zone: kir::ZoneExpr::Hand { of },
-        filter: Pred::default(),
-    }))
-}
-
 pub(super) fn exile_object(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
@@ -310,8 +285,7 @@ pub(super) fn exile_object(
     }
     if let Some(player) = mover {
         let what = match what {
-            ast::ObjectRef::All(set) => graveyard_filter(cx, &set.filter, Some(player))?
-                .ok_or_else(|| step("exile", "mover_zone"))?,
+            ast::ObjectRef::All(set) => cx.set(&set.filter, Some(&player))?,
             _ => return Err(step("exile", "mover_selection")),
         };
         return Ok(cx.act(Verb::Move {
@@ -324,24 +298,21 @@ pub(super) fn exile_object(
         if *zone != ast::ObjectRefZoneCardsZone::Graveyard {
             return Err(operand("exile_zone", zone.as_str()));
         }
-        let of = pilot_player(cx, owner)?;
+        let of = cx.doer(owner)?;
         return Ok(cx.act(Verb::Move {
             what: moving::whole_graveyard(of),
             to: Destination::exile(),
         }));
     }
     if is_set(what) {
-        let what = match (whole_hand(cx, what)?, graveyard_set(cx, what)?) {
-            (Some(set), _) | (None, Some(set)) => set,
-            (None, None) => referent::board_set(cx, what)?,
-        };
+        let what = referent::board_set(cx, what)?;
         return Ok(cx.act(Verb::Move {
             what,
             to: Destination::exile(),
         }));
     }
     let to = Destination::exile();
-    let what = moving::which(cx, what, TargetRequirement::Object)?;
+    let what = moving::which(cx, what, TargetRequirement::Permanent)?;
     Ok(cx.act(Verb::Move { what, to }))
 }
 
@@ -490,9 +461,9 @@ pub(super) fn discover(
     }
     let value = cx.number(amount)?;
     let found = kir::Pred(vec![
-        kir::Atom::NotType {
+        kir::Atom::isnt(kir::Atom::Type {
             kind: CardKind::Land,
-        },
+        }),
         kir::Atom::ManaValue {
             cmp: kir::Cmp::AtMost,
             value,

@@ -1,13 +1,16 @@
-//! Arena-backed streaming canonical JSON serializer matching
-//! `serde_json::to_value(value).and_then(|v| serde_json::to_string(&v))`
-//! byte-for-byte without allocating intermediate `serde_json::Value` or `BTreeMap` trees.
+//! Shared type-erased JSON serialization sink plus arena-backed canonical and
+//! compact JSON encoders.
+//!
+//! Routing canonical JSON, compact JSON, and byte-length charging through a
+//! single concrete `ErasedSer` (`&mut dyn JsonSink`) means every `#[derive(Serialize)]`
+//! type monomorphizes once instead of once per serializer backend.
 use serde::ser::{self, Serialize};
 use std::cell::RefCell;
 use std::fmt;
 use std::io::Write;
 
 #[derive(Debug)]
-struct SerError(String);
+pub struct SerError(pub String);
 
 impl fmt::Display for SerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -22,6 +25,370 @@ impl ser::Error for SerError {
         Self(msg.to_string())
     }
 }
+
+/// Opaque per-compound stack frame passed between `ErasedSer` and `JsonSink`.
+#[derive(Clone, Copy, Default)]
+pub struct SinkFrame {
+    pub a: usize,
+    pub b: usize,
+    pub c: usize,
+    pub d: usize,
+    pub e: usize,
+    pub order: u32,
+    pub flags: u32,
+}
+
+/// Non-generic JSON serialization sink backing `ErasedSer`.
+pub trait JsonSink {
+    fn serialize_bool(&mut self, v: bool) -> Result<(), SerError>;
+    fn serialize_i64(&mut self, v: i64) -> Result<(), SerError>;
+    fn serialize_i128(&mut self, v: i128) -> Result<(), SerError>;
+    fn serialize_u64(&mut self, v: u64) -> Result<(), SerError>;
+    fn serialize_u128(&mut self, v: u128) -> Result<(), SerError>;
+    fn serialize_f32(&mut self, v: f32) -> Result<(), SerError>;
+    fn serialize_f64(&mut self, v: f64) -> Result<(), SerError>;
+    fn serialize_char(&mut self, v: char) -> Result<(), SerError> {
+        let mut buf = [0u8; 4];
+        self.serialize_str(v.encode_utf8(&mut buf))
+    }
+    fn serialize_str(&mut self, v: &str) -> Result<(), SerError>;
+    fn serialize_bytes(&mut self, v: &[u8]) -> Result<(), SerError>;
+    fn serialize_none(&mut self) -> Result<(), SerError>;
+    fn begin_some(&mut self) -> Result<(), SerError>;
+    fn serialize_unit(&mut self) -> Result<(), SerError>;
+    fn serialize_unit_struct(&mut self, name: &'static str) -> Result<(), SerError>;
+    fn serialize_unit_variant(&mut self, variant: &'static str) -> Result<(), SerError>;
+    fn begin_newtype_struct(&mut self, name: &'static str) -> Result<(), SerError>;
+    fn begin_newtype_variant(&mut self, variant: &'static str) -> Result<(), SerError>;
+    fn end_newtype_variant(&mut self) -> Result<(), SerError>;
+    fn begin_seq(&mut self, tuple_variant: Option<&'static str>) -> Result<SinkFrame, SerError>;
+    fn before_seq_element(&mut self, frame: &mut SinkFrame) -> Result<(), SerError>;
+    fn end_seq(&mut self, frame: SinkFrame) -> Result<(), SerError>;
+    fn begin_map(&mut self) -> Result<SinkFrame, SerError>;
+    fn before_map_key(&mut self, frame: &mut SinkFrame) -> Result<(), SerError>;
+    fn after_map_key(
+        &mut self,
+        frame: &mut SinkFrame,
+        res: Result<(), SerError>,
+    ) -> Result<(), SerError>;
+    fn before_map_value(&mut self, frame: &mut SinkFrame) -> Result<(), SerError>;
+    fn after_map_value(
+        &mut self,
+        frame: &mut SinkFrame,
+        res: Result<(), SerError>,
+    ) -> Result<(), SerError>;
+    fn begin_struct(&mut self, name: &'static str) -> Result<SinkFrame, SerError>;
+    fn begin_struct_variant(&mut self, variant: &'static str) -> Result<SinkFrame, SerError>;
+    fn before_struct_field(
+        &mut self,
+        frame: &mut SinkFrame,
+        key: &'static str,
+    ) -> Result<(), SerError>;
+    fn after_struct_field(
+        &mut self,
+        frame: &mut SinkFrame,
+        res: Result<(), SerError>,
+    ) -> Result<(), SerError>;
+    fn end_map(&mut self, frame: SinkFrame) -> Result<(), SerError>;
+    fn collect_str(&mut self, args: fmt::Arguments<'_>) -> Result<(), SerError>;
+}
+
+/// Single concrete `serde::Serializer` shared across canonical, compact, and
+/// byte-length serializers.
+pub struct ErasedSer<'a>(pub &'a mut dyn JsonSink);
+
+pub struct ErasedSeq<'a> {
+    sink: &'a mut dyn JsonSink,
+    frame: SinkFrame,
+}
+
+pub struct ErasedMap<'a> {
+    sink: &'a mut dyn JsonSink,
+    frame: SinkFrame,
+}
+
+/// Serialize `value` into `sink` through the shared `ErasedSer` monomorphization.
+pub fn serialize_erased<T: Serialize + ?Sized>(
+    value: &T,
+    sink: &mut dyn JsonSink,
+) -> Result<(), SerError> {
+    value.serialize(ErasedSer(sink))
+}
+
+impl<'a> ser::Serializer for ErasedSer<'a> {
+    type Ok = ();
+    type Error = SerError;
+    type SerializeSeq = ErasedSeq<'a>;
+    type SerializeTuple = ErasedSeq<'a>;
+    type SerializeTupleStruct = ErasedSeq<'a>;
+    type SerializeTupleVariant = ErasedSeq<'a>;
+    type SerializeMap = ErasedMap<'a>;
+    type SerializeStruct = ErasedMap<'a>;
+    type SerializeStructVariant = ErasedMap<'a>;
+
+    fn serialize_bool(self, v: bool) -> Result<(), SerError> {
+        self.0.serialize_bool(v)
+    }
+    fn serialize_i8(self, v: i8) -> Result<(), SerError> {
+        self.0.serialize_i64(i64::from(v))
+    }
+    fn serialize_i16(self, v: i16) -> Result<(), SerError> {
+        self.0.serialize_i64(i64::from(v))
+    }
+    fn serialize_i32(self, v: i32) -> Result<(), SerError> {
+        self.0.serialize_i64(i64::from(v))
+    }
+    fn serialize_i64(self, v: i64) -> Result<(), SerError> {
+        self.0.serialize_i64(v)
+    }
+    fn serialize_i128(self, v: i128) -> Result<(), SerError> {
+        self.0.serialize_i128(v)
+    }
+    fn serialize_u8(self, v: u8) -> Result<(), SerError> {
+        self.0.serialize_u64(u64::from(v))
+    }
+    fn serialize_u16(self, v: u16) -> Result<(), SerError> {
+        self.0.serialize_u64(u64::from(v))
+    }
+    fn serialize_u32(self, v: u32) -> Result<(), SerError> {
+        self.0.serialize_u64(u64::from(v))
+    }
+    fn serialize_u64(self, v: u64) -> Result<(), SerError> {
+        self.0.serialize_u64(v)
+    }
+    fn serialize_u128(self, v: u128) -> Result<(), SerError> {
+        self.0.serialize_u128(v)
+    }
+    fn serialize_f32(self, v: f32) -> Result<(), SerError> {
+        self.0.serialize_f32(v)
+    }
+    fn serialize_f64(self, v: f64) -> Result<(), SerError> {
+        self.0.serialize_f64(v)
+    }
+    fn serialize_char(self, v: char) -> Result<(), SerError> {
+        self.0.serialize_char(v)
+    }
+    fn serialize_str(self, v: &str) -> Result<(), SerError> {
+        self.0.serialize_str(v)
+    }
+    fn serialize_bytes(self, v: &[u8]) -> Result<(), SerError> {
+        self.0.serialize_bytes(v)
+    }
+    fn serialize_none(self) -> Result<(), SerError> {
+        self.0.serialize_none()
+    }
+    fn serialize_some<T: ?Sized + Serialize>(self, value: &T) -> Result<(), SerError> {
+        self.0.begin_some()?;
+        value.serialize(self)
+    }
+    fn serialize_unit(self) -> Result<(), SerError> {
+        self.0.serialize_unit()
+    }
+    fn serialize_unit_struct(self, name: &'static str) -> Result<(), SerError> {
+        self.0.serialize_unit_struct(name)
+    }
+    fn serialize_unit_variant(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        variant: &'static str,
+    ) -> Result<(), SerError> {
+        self.0.serialize_unit_variant(variant)
+    }
+    fn serialize_newtype_struct<T: ?Sized + Serialize>(
+        self,
+        name: &'static str,
+        value: &T,
+    ) -> Result<(), SerError> {
+        self.0.begin_newtype_struct(name)?;
+        value.serialize(self)
+    }
+    fn serialize_newtype_variant<T: ?Sized + Serialize>(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        variant: &'static str,
+        value: &T,
+    ) -> Result<(), SerError> {
+        self.0.begin_newtype_variant(variant)?;
+        value.serialize(ErasedSer(self.0))?;
+        self.0.end_newtype_variant()
+    }
+    fn serialize_seq(self, _len: Option<usize>) -> Result<ErasedSeq<'a>, SerError> {
+        let frame = self.0.begin_seq(None)?;
+        Ok(ErasedSeq {
+            sink: self.0,
+            frame,
+        })
+    }
+    fn serialize_tuple(self, _len: usize) -> Result<ErasedSeq<'a>, SerError> {
+        let frame = self.0.begin_seq(None)?;
+        Ok(ErasedSeq {
+            sink: self.0,
+            frame,
+        })
+    }
+    fn serialize_tuple_struct(
+        self,
+        _name: &'static str,
+        _len: usize,
+    ) -> Result<ErasedSeq<'a>, SerError> {
+        let frame = self.0.begin_seq(None)?;
+        Ok(ErasedSeq {
+            sink: self.0,
+            frame,
+        })
+    }
+    fn serialize_tuple_variant(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        variant: &'static str,
+        _len: usize,
+    ) -> Result<ErasedSeq<'a>, SerError> {
+        let frame = self.0.begin_seq(Some(variant))?;
+        Ok(ErasedSeq {
+            sink: self.0,
+            frame,
+        })
+    }
+    fn serialize_map(self, _len: Option<usize>) -> Result<ErasedMap<'a>, SerError> {
+        let frame = self.0.begin_map()?;
+        Ok(ErasedMap {
+            sink: self.0,
+            frame,
+        })
+    }
+    fn serialize_struct(self, name: &'static str, _len: usize) -> Result<ErasedMap<'a>, SerError> {
+        let frame = self.0.begin_struct(name)?;
+        Ok(ErasedMap {
+            sink: self.0,
+            frame,
+        })
+    }
+    fn serialize_struct_variant(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        variant: &'static str,
+        _len: usize,
+    ) -> Result<ErasedMap<'a>, SerError> {
+        let frame = self.0.begin_struct_variant(variant)?;
+        Ok(ErasedMap {
+            sink: self.0,
+            frame,
+        })
+    }
+    fn collect_str<T: ?Sized + fmt::Display>(self, value: &T) -> Result<(), SerError> {
+        self.0.collect_str(format_args!("{value}"))
+    }
+}
+
+impl ser::SerializeSeq for ErasedSeq<'_> {
+    type Ok = ();
+    type Error = SerError;
+
+    fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
+        self.sink.before_seq_element(&mut self.frame)?;
+        value.serialize(ErasedSer(self.sink))
+    }
+    fn end(self) -> Result<(), SerError> {
+        self.sink.end_seq(self.frame)
+    }
+}
+
+impl ser::SerializeTuple for ErasedSeq<'_> {
+    type Ok = ();
+    type Error = SerError;
+
+    fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
+        ser::SerializeSeq::serialize_element(self, value)
+    }
+    fn end(self) -> Result<(), SerError> {
+        ser::SerializeSeq::end(self)
+    }
+}
+
+impl ser::SerializeTupleStruct for ErasedSeq<'_> {
+    type Ok = ();
+    type Error = SerError;
+
+    fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
+        ser::SerializeSeq::serialize_element(self, value)
+    }
+    fn end(self) -> Result<(), SerError> {
+        ser::SerializeSeq::end(self)
+    }
+}
+
+impl ser::SerializeTupleVariant for ErasedSeq<'_> {
+    type Ok = ();
+    type Error = SerError;
+
+    fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
+        ser::SerializeSeq::serialize_element(self, value)
+    }
+    fn end(self) -> Result<(), SerError> {
+        ser::SerializeSeq::end(self)
+    }
+}
+
+impl ser::SerializeMap for ErasedMap<'_> {
+    type Ok = ();
+    type Error = SerError;
+
+    fn serialize_key<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<(), SerError> {
+        self.sink.before_map_key(&mut self.frame)?;
+        let res = key.serialize(ErasedSer(self.sink));
+        self.sink.after_map_key(&mut self.frame, res)
+    }
+    fn serialize_value<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
+        self.sink.before_map_value(&mut self.frame)?;
+        let res = value.serialize(ErasedSer(self.sink));
+        self.sink.after_map_value(&mut self.frame, res)
+    }
+    fn end(self) -> Result<(), SerError> {
+        self.sink.end_map(self.frame)
+    }
+}
+
+impl ser::SerializeStruct for ErasedMap<'_> {
+    type Ok = ();
+    type Error = SerError;
+
+    fn serialize_field<T: ?Sized + Serialize>(
+        &mut self,
+        key: &'static str,
+        value: &T,
+    ) -> Result<(), SerError> {
+        self.sink.before_struct_field(&mut self.frame, key)?;
+        let res = value.serialize(ErasedSer(self.sink));
+        self.sink.after_struct_field(&mut self.frame, res)
+    }
+    fn end(self) -> Result<(), SerError> {
+        self.sink.end_map(self.frame)
+    }
+}
+
+impl ser::SerializeStructVariant for ErasedMap<'_> {
+    type Ok = ();
+    type Error = SerError;
+
+    fn serialize_field<T: ?Sized + Serialize>(
+        &mut self,
+        key: &'static str,
+        value: &T,
+    ) -> Result<(), SerError> {
+        ser::SerializeStruct::serialize_field(self, key, value)
+    }
+    fn end(self) -> Result<(), SerError> {
+        ser::SerializeStruct::end(self)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Arena-backed canonical JSON sink
+// ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
 struct Entry {
@@ -54,7 +421,6 @@ impl Arena {
         self.keys.clear();
         self.entries.clear();
         self.scratch.clear();
-        // Avoid retaining unusually large allocations (e.g. full-catalog canonicalization).
         if self.out.capacity() > 256 * 1024 {
             self.out.shrink_to(16 * 1024);
         }
@@ -91,8 +457,12 @@ fn with_arena<R>(f: impl FnOnce(&mut Arena) -> R) -> R {
 /// Appends canonical compact lexical-key JSON for `value` into `dest`.
 pub fn canonical_into<T: Serialize + ?Sized>(value: &T, dest: &mut Vec<u8>) -> Result<(), String> {
     with_arena(|arena| {
-        value.serialize(CanonicalSer { arena }).map_err(|e| e.0)?;
-        dest.extend_from_slice(&arena.out);
+        let mut sink = CanonicalSink {
+            arena,
+            key_mode: false,
+        };
+        serialize_erased(value, &mut sink).map_err(|e| e.0)?;
+        dest.extend_from_slice(&sink.arena.out);
         Ok::<(), String>(())
     })
 }
@@ -103,8 +473,12 @@ pub fn canonical_write<W: Write, T: Serialize + ?Sized>(
     writer: &mut W,
 ) -> Result<(), String> {
     with_arena(|arena| {
-        value.serialize(CanonicalSer { arena }).map_err(|e| e.0)?;
-        writer.write_all(&arena.out).map_err(|e| e.to_string())
+        let mut sink = CanonicalSink {
+            arena,
+            key_mode: false,
+        };
+        serialize_erased(value, &mut sink).map_err(|e| e.0)?;
+        writer.write_all(&sink.arena.out).map_err(|e| e.to_string())
     })
 }
 
@@ -113,6 +487,35 @@ pub fn canonical_string<T: Serialize + ?Sized>(value: &T) -> Result<String, Stri
     let mut bytes = Vec::with_capacity(256);
     canonical_into(value, &mut bytes)?;
     String::from_utf8(bytes).map_err(|e| e.to_string())
+}
+
+/// Appends compact `serde_json`-identical JSON for `value` into `dest`.
+pub fn compact_json_into<T: Serialize + ?Sized>(
+    value: &T,
+    dest: &mut Vec<u8>,
+) -> Result<(), String> {
+    let mut sink = CompactJsonSink {
+        out: dest,
+        mode: CompactMode::Value,
+    };
+    serialize_erased(value, &mut sink).map_err(|e| e.0)
+}
+
+/// Returns compact `serde_json`-identical JSON bytes for `value`.
+pub fn compact_json_vec<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::with_capacity(128);
+    compact_json_into(value, &mut bytes)?;
+    Ok(bytes)
+}
+
+/// Streams compact `serde_json`-identical JSON for `value` into `writer`.
+pub fn compact_json_write<W: Write + ?Sized, T: Serialize + ?Sized>(
+    value: &T,
+    writer: &mut W,
+) -> Result<(), String> {
+    let mut bytes = Vec::with_capacity(128);
+    compact_json_into(value, &mut bytes)?;
+    writer.write_all(&bytes).map_err(|e| e.to_string())
 }
 
 #[inline]
@@ -152,91 +555,121 @@ fn write_i64(out: &mut Vec<u8>, v: i64) {
     }
 }
 
-struct CanonicalSer<'a> {
-    arena: &'a mut Arena,
+fn key_must_be_string() -> SerError {
+    SerError("key must be a string".into())
 }
 
-impl<'a> ser::Serializer for CanonicalSer<'a> {
-    type Ok = ();
-    type Error = SerError;
-    type SerializeSeq = SeqSer<'a>;
-    type SerializeTuple = SeqSer<'a>;
-    type SerializeTupleStruct = SeqSer<'a>;
-    type SerializeTupleVariant = TupleVariantSer<'a>;
-    type SerializeMap = MapSer<'a>;
-    type SerializeStruct = StructSer<'a>;
-    type SerializeStructVariant = StructVariantSer<'a>;
+const CANON_SEQ_FIRST: u32 = 1;
+const CANON_SEQ_TUPLE_VARIANT: u32 = 2;
 
-    fn serialize_bool(self, v: bool) -> Result<(), SerError> {
+const CANON_MAP_KIND_MASK: u32 = 0x7;
+const CANON_MAP_OBJECT: u32 = 0;
+const CANON_MAP_STRUCT_VARIANT: u32 = 1;
+const CANON_MAP_RAW_VALUE: u32 = 2;
+const CANON_MAP_NUMBER: u32 = 3;
+const CANON_MAP_HAS_KEY: u32 = 1 << 4;
+
+struct CanonicalSink<'a> {
+    arena: &'a mut Arena,
+    key_mode: bool,
+}
+
+impl CanonicalSink<'_> {
+    #[cold]
+    #[inline(never)]
+    fn finish_raw_value(&mut self, start: usize) -> Result<(), SerError> {
+        let raw: String = serde_json::from_slice(&self.arena.out[start..])
+            .map_err(|e| SerError(e.to_string()))?;
+        self.arena.out.truncate(start);
+        let parsed: serde_json::Value =
+            serde_json::from_str(&raw).map_err(|e| SerError(e.to_string()))?;
+        serialize_erased(&parsed, self)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn finish_number(&mut self, start: usize) -> Result<(), SerError> {
+        let end = self.arena.out.len();
+        if end < start + 2 || self.arena.out[start] != b'"' || self.arena.out[end - 1] != b'"' {
+            return Err(SerError("expected raw number string".into()));
+        }
+        if self.arena.out[start + 1..end - 1].contains(&b'\\') {
+            let raw: String = serde_json::from_slice(&self.arena.out[start..end])
+                .map_err(|e| SerError(e.to_string()))?;
+            self.arena.out.truncate(start);
+            self.arena.out.extend_from_slice(raw.as_bytes());
+        } else {
+            self.arena.out.copy_within(start + 1..end - 1, start);
+            self.arena.out.truncate(end - 2);
+        }
+        Ok(())
+    }
+}
+
+impl JsonSink for CanonicalSink<'_> {
+    fn serialize_bool(&mut self, v: bool) -> Result<(), SerError> {
+        if self.key_mode {
+            return Err(key_must_be_string());
+        }
         self.arena
             .out
             .extend_from_slice(if v { b"true" } else { b"false" });
         Ok(())
     }
 
-    fn serialize_i8(self, v: i8) -> Result<(), SerError> {
-        write_i64(&mut self.arena.out, i64::from(v));
+    fn serialize_i64(&mut self, v: i64) -> Result<(), SerError> {
+        if self.key_mode {
+            write_i64(&mut self.arena.keys, v);
+        } else {
+            write_i64(&mut self.arena.out, v);
+        }
         Ok(())
     }
 
-    fn serialize_i16(self, v: i16) -> Result<(), SerError> {
-        write_i64(&mut self.arena.out, i64::from(v));
-        Ok(())
-    }
-
-    fn serialize_i32(self, v: i32) -> Result<(), SerError> {
-        write_i64(&mut self.arena.out, i64::from(v));
-        Ok(())
-    }
-
-    fn serialize_i64(self, v: i64) -> Result<(), SerError> {
-        write_i64(&mut self.arena.out, v);
-        Ok(())
-    }
-
-    fn serialize_i128(self, v: i128) -> Result<(), SerError> {
+    fn serialize_i128(&mut self, v: i128) -> Result<(), SerError> {
+        if self.key_mode {
+            return write!(self.arena.keys, "{v}").map_err(|e| SerError(e.to_string()));
+        }
         if let Ok(u) = u64::try_from(v) {
-            self.serialize_u64(u)
+            write_u64(&mut self.arena.out, u);
+            Ok(())
         } else if let Ok(i) = i64::try_from(v) {
-            self.serialize_i64(i)
+            write_i64(&mut self.arena.out, i);
+            Ok(())
         } else {
             Err(SerError("number out of range".into()))
         }
     }
 
-    fn serialize_u8(self, v: u8) -> Result<(), SerError> {
-        write_u64(&mut self.arena.out, u64::from(v));
+    fn serialize_u64(&mut self, v: u64) -> Result<(), SerError> {
+        if self.key_mode {
+            write_u64(&mut self.arena.keys, v);
+        } else {
+            write_u64(&mut self.arena.out, v);
+        }
         Ok(())
     }
 
-    fn serialize_u16(self, v: u16) -> Result<(), SerError> {
-        write_u64(&mut self.arena.out, u64::from(v));
-        Ok(())
-    }
-
-    fn serialize_u32(self, v: u32) -> Result<(), SerError> {
-        write_u64(&mut self.arena.out, u64::from(v));
-        Ok(())
-    }
-
-    fn serialize_u64(self, v: u64) -> Result<(), SerError> {
-        write_u64(&mut self.arena.out, v);
-        Ok(())
-    }
-
-    fn serialize_u128(self, v: u128) -> Result<(), SerError> {
+    fn serialize_u128(&mut self, v: u128) -> Result<(), SerError> {
+        if self.key_mode {
+            return write!(self.arena.keys, "{v}").map_err(|e| SerError(e.to_string()));
+        }
         if let Ok(u) = u64::try_from(v) {
-            self.serialize_u64(u)
+            write_u64(&mut self.arena.out, u);
+            Ok(())
         } else {
             Err(SerError("number out of range".into()))
         }
     }
 
-    fn serialize_f32(self, v: f32) -> Result<(), SerError> {
+    fn serialize_f32(&mut self, v: f32) -> Result<(), SerError> {
         self.serialize_f64(f64::from(v))
     }
 
-    fn serialize_f64(self, v: f64) -> Result<(), SerError> {
+    fn serialize_f64(&mut self, v: f64) -> Result<(), SerError> {
+        if self.key_mode {
+            return Err(key_must_be_string());
+        }
         if !v.is_finite() {
             self.arena.out.extend_from_slice(b"null");
             Ok(())
@@ -245,16 +678,19 @@ impl<'a> ser::Serializer for CanonicalSer<'a> {
         }
     }
 
-    fn serialize_char(self, v: char) -> Result<(), SerError> {
-        let mut buf = [0u8; 4];
-        write_json_str(&mut self.arena.out, v.encode_utf8(&mut buf))
+    fn serialize_str(&mut self, v: &str) -> Result<(), SerError> {
+        if self.key_mode {
+            self.arena.keys.extend_from_slice(v.as_bytes());
+            Ok(())
+        } else {
+            write_json_str(&mut self.arena.out, v)
+        }
     }
 
-    fn serialize_str(self, v: &str) -> Result<(), SerError> {
-        write_json_str(&mut self.arena.out, v)
-    }
-
-    fn serialize_bytes(self, v: &[u8]) -> Result<(), SerError> {
+    fn serialize_bytes(&mut self, v: &[u8]) -> Result<(), SerError> {
+        if self.key_mode {
+            return Err(key_must_be_string());
+        }
         self.arena.out.push(b'[');
         for (i, &b) in v.iter().enumerate() {
             if i != 0 {
@@ -266,266 +702,282 @@ impl<'a> ser::Serializer for CanonicalSer<'a> {
         Ok(())
     }
 
-    fn serialize_none(self) -> Result<(), SerError> {
+    fn serialize_none(&mut self) -> Result<(), SerError> {
+        if self.key_mode {
+            return Err(key_must_be_string());
+        }
         self.arena.out.extend_from_slice(b"null");
         Ok(())
     }
 
-    fn serialize_some<T: ?Sized + Serialize>(self, value: &T) -> Result<(), SerError> {
-        value.serialize(self)
+    fn begin_some(&mut self) -> Result<(), SerError> {
+        Ok(())
     }
 
-    fn serialize_unit(self) -> Result<(), SerError> {
+    fn serialize_unit(&mut self) -> Result<(), SerError> {
+        if self.key_mode {
+            return Err(key_must_be_string());
+        }
         self.arena.out.extend_from_slice(b"null");
         Ok(())
     }
 
-    fn serialize_unit_struct(self, _name: &'static str) -> Result<(), SerError> {
+    fn serialize_unit_struct(&mut self, _name: &'static str) -> Result<(), SerError> {
+        if self.key_mode {
+            return Err(key_must_be_string());
+        }
         self.arena.out.extend_from_slice(b"null");
         Ok(())
     }
 
-    fn serialize_unit_variant(
-        self,
-        _name: &'static str,
-        _variant_index: u32,
-        variant: &'static str,
-    ) -> Result<(), SerError> {
-        write_json_str(&mut self.arena.out, variant)
+    fn serialize_unit_variant(&mut self, variant: &'static str) -> Result<(), SerError> {
+        if self.key_mode {
+            self.arena.keys.extend_from_slice(variant.as_bytes());
+            Ok(())
+        } else {
+            write_json_str(&mut self.arena.out, variant)
+        }
     }
 
-    fn serialize_newtype_struct<T: ?Sized + Serialize>(
-        self,
-        _name: &'static str,
-        value: &T,
-    ) -> Result<(), SerError> {
-        value.serialize(self)
+    fn begin_newtype_struct(&mut self, _name: &'static str) -> Result<(), SerError> {
+        Ok(())
     }
 
-    fn serialize_newtype_variant<T: ?Sized + Serialize>(
-        self,
-        _name: &'static str,
-        _variant_index: u32,
-        variant: &'static str,
-        value: &T,
-    ) -> Result<(), SerError> {
+    fn begin_newtype_variant(&mut self, variant: &'static str) -> Result<(), SerError> {
+        if self.key_mode {
+            return Err(key_must_be_string());
+        }
         self.arena.out.push(b'{');
         write_json_str(&mut self.arena.out, variant)?;
         self.arena.out.push(b':');
-        value.serialize(CanonicalSer { arena: self.arena })?;
+        Ok(())
+    }
+
+    fn end_newtype_variant(&mut self) -> Result<(), SerError> {
         self.arena.out.push(b'}');
         Ok(())
     }
 
-    fn serialize_seq(self, _len: Option<usize>) -> Result<SeqSer<'a>, SerError> {
-        self.arena.out.push(b'[');
-        Ok(SeqSer {
-            arena: self.arena,
-            first: true,
-        })
-    }
-
-    fn serialize_tuple(self, _len: usize) -> Result<SeqSer<'a>, SerError> {
-        self.arena.out.push(b'[');
-        Ok(SeqSer {
-            arena: self.arena,
-            first: true,
-        })
-    }
-
-    fn serialize_tuple_struct(
-        self,
-        _name: &'static str,
-        _len: usize,
-    ) -> Result<SeqSer<'a>, SerError> {
-        self.arena.out.push(b'[');
-        Ok(SeqSer {
-            arena: self.arena,
-            first: true,
-        })
-    }
-
-    fn serialize_tuple_variant(
-        self,
-        _name: &'static str,
-        _variant_index: u32,
-        variant: &'static str,
-        _len: usize,
-    ) -> Result<TupleVariantSer<'a>, SerError> {
-        self.arena.out.push(b'{');
-        write_json_str(&mut self.arena.out, variant)?;
-        self.arena.out.extend_from_slice(b":[");
-        Ok(TupleVariantSer {
-            arena: self.arena,
-            first: true,
-        })
-    }
-
-    fn serialize_map(self, _len: Option<usize>) -> Result<MapSer<'a>, SerError> {
-        let out_start = self.arena.out.len();
-        let keys_start = self.arena.keys.len();
-        let entries_start = self.arena.entries.len();
-        Ok(MapSer {
-            arena: self.arena,
-            out_start,
-            keys_start,
-            entries_start,
-            pending_key: None,
-            order: 0,
-        })
-    }
-
-    fn serialize_struct(self, name: &'static str, _len: usize) -> Result<StructSer<'a>, SerError> {
-        if name == "$serde_json::private::RawValue" {
-            return Ok(StructSer::RawValue { arena: self.arena });
+    fn begin_seq(&mut self, tuple_variant: Option<&'static str>) -> Result<SinkFrame, SerError> {
+        if self.key_mode {
+            return Err(key_must_be_string());
         }
-        if name == "$serde_json::private::Number" {
-            return Ok(StructSer::Number { arena: self.arena });
+        let mut flags = CANON_SEQ_FIRST;
+        if let Some(variant) = tuple_variant {
+            self.arena.out.push(b'{');
+            write_json_str(&mut self.arena.out, variant)?;
+            self.arena.out.extend_from_slice(b":[");
+            flags |= CANON_SEQ_TUPLE_VARIANT;
+        } else {
+            self.arena.out.push(b'[');
         }
-        let out_start = self.arena.out.len();
-        let keys_start = self.arena.keys.len();
-        let entries_start = self.arena.entries.len();
-        Ok(StructSer::Object(ObjectCollector {
-            arena: self.arena,
-            out_start,
-            keys_start,
-            entries_start,
-            order: 0,
-        }))
-    }
-
-    fn serialize_struct_variant(
-        self,
-        _name: &'static str,
-        _variant_index: u32,
-        variant: &'static str,
-        _len: usize,
-    ) -> Result<StructVariantSer<'a>, SerError> {
-        self.arena.out.push(b'{');
-        write_json_str(&mut self.arena.out, variant)?;
-        self.arena.out.push(b':');
-        let out_start = self.arena.out.len();
-        let keys_start = self.arena.keys.len();
-        let entries_start = self.arena.entries.len();
-        Ok(StructVariantSer {
-            collector: ObjectCollector {
-                arena: self.arena,
-                out_start,
-                keys_start,
-                entries_start,
-                order: 0,
-            },
+        Ok(SinkFrame {
+            flags,
+            ..SinkFrame::default()
         })
     }
-}
 
-struct SeqSer<'a> {
-    arena: &'a mut Arena,
-    first: bool,
-}
-
-impl<'a> ser::SerializeSeq for SeqSer<'a> {
-    type Ok = ();
-    type Error = SerError;
-
-    fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
-        if !self.first {
+    fn before_seq_element(&mut self, frame: &mut SinkFrame) -> Result<(), SerError> {
+        if (frame.flags & CANON_SEQ_FIRST) == 0 {
             self.arena.out.push(b',');
         }
-        self.first = false;
-        value.serialize(CanonicalSer { arena: self.arena })
-    }
-
-    fn end(self) -> Result<(), SerError> {
-        self.arena.out.push(b']');
+        frame.flags &= !CANON_SEQ_FIRST;
         Ok(())
     }
-}
 
-impl<'a> ser::SerializeTuple for SeqSer<'a> {
-    type Ok = ();
-    type Error = SerError;
-
-    fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
-        ser::SerializeSeq::serialize_element(self, value)
-    }
-
-    fn end(self) -> Result<(), SerError> {
-        ser::SerializeSeq::end(self)
-    }
-}
-
-impl<'a> ser::SerializeTupleStruct for SeqSer<'a> {
-    type Ok = ();
-    type Error = SerError;
-
-    fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
-        ser::SerializeSeq::serialize_element(self, value)
-    }
-
-    fn end(self) -> Result<(), SerError> {
-        ser::SerializeSeq::end(self)
-    }
-}
-
-struct TupleVariantSer<'a> {
-    arena: &'a mut Arena,
-    first: bool,
-}
-
-impl<'a> ser::SerializeTupleVariant for TupleVariantSer<'a> {
-    type Ok = ();
-    type Error = SerError;
-
-    fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
-        if !self.first {
-            self.arena.out.push(b',');
+    fn end_seq(&mut self, frame: SinkFrame) -> Result<(), SerError> {
+        if (frame.flags & CANON_SEQ_TUPLE_VARIANT) != 0 {
+            self.arena.out.extend_from_slice(b"]}");
+        } else {
+            self.arena.out.push(b']');
         }
-        self.first = false;
-        value.serialize(CanonicalSer { arena: self.arena })
-    }
-
-    fn end(self) -> Result<(), SerError> {
-        self.arena.out.extend_from_slice(b"]}");
         Ok(())
     }
-}
 
-struct ObjectCollector<'a> {
-    arena: &'a mut Arena,
-    out_start: usize,
-    keys_start: usize,
-    entries_start: usize,
-    order: u32,
-}
+    fn begin_map(&mut self) -> Result<SinkFrame, SerError> {
+        if self.key_mode {
+            return Err(key_must_be_string());
+        }
+        Ok(SinkFrame {
+            a: self.arena.out.len(),
+            b: self.arena.keys.len(),
+            c: self.arena.entries.len(),
+            d: 0,
+            e: 0,
+            order: 0,
+            flags: CANON_MAP_OBJECT,
+        })
+    }
 
-impl<'a> ObjectCollector<'a> {
-    fn push_field<T: ?Sized + Serialize>(&mut self, key: &str, value: &T) -> Result<(), SerError> {
-        let key_start = self.arena.keys.len();
-        self.arena.keys.extend_from_slice(key.as_bytes());
-        let key_end = self.arena.keys.len();
+    fn before_map_key(&mut self, frame: &mut SinkFrame) -> Result<(), SerError> {
+        frame.d = self.arena.keys.len();
+        self.key_mode = true;
+        Ok(())
+    }
+
+    fn after_map_key(
+        &mut self,
+        frame: &mut SinkFrame,
+        res: Result<(), SerError>,
+    ) -> Result<(), SerError> {
+        self.key_mode = false;
+        res?;
+        frame.e = self.arena.keys.len();
+        frame.flags |= CANON_MAP_HAS_KEY;
+        Ok(())
+    }
+
+    fn before_map_value(&mut self, frame: &mut SinkFrame) -> Result<(), SerError> {
+        if (frame.flags & CANON_MAP_HAS_KEY) == 0 {
+            return Err(SerError(
+                "serialize_value called before serialize_key".into(),
+            ));
+        }
+        frame.flags &= !CANON_MAP_HAS_KEY;
         let val_start = self.arena.out.len();
-        value.serialize(CanonicalSer { arena: self.arena })?;
-        let val_end = self.arena.out.len();
-        let order = self.order;
-        self.order = self.order.wrapping_add(1);
+        let order = frame.order;
+        frame.order = frame.order.wrapping_add(1);
         self.arena.entries.push(Entry {
-            key_start,
-            key_end,
+            key_start: frame.d,
+            key_end: frame.e,
             val_start,
-            val_end,
+            val_end: val_start,
             order,
         });
         Ok(())
     }
 
-    fn finish(self) -> Result<(), SerError> {
-        finish_object(
-            self.arena,
-            self.out_start,
-            self.keys_start,
-            self.entries_start,
-        )
+    fn after_map_value(
+        &mut self,
+        _frame: &mut SinkFrame,
+        res: Result<(), SerError>,
+    ) -> Result<(), SerError> {
+        res?;
+        if let Some(entry) = self.arena.entries.last_mut() {
+            entry.val_end = self.arena.out.len();
+        }
+        Ok(())
+    }
+
+    fn begin_struct(&mut self, name: &'static str) -> Result<SinkFrame, SerError> {
+        if self.key_mode {
+            return Err(key_must_be_string());
+        }
+        if name == "$serde_json::private::RawValue" {
+            return Ok(SinkFrame {
+                flags: CANON_MAP_RAW_VALUE,
+                ..SinkFrame::default()
+            });
+        }
+        if name == "$serde_json::private::Number" {
+            return Ok(SinkFrame {
+                flags: CANON_MAP_NUMBER,
+                ..SinkFrame::default()
+            });
+        }
+        Ok(SinkFrame {
+            a: self.arena.out.len(),
+            b: self.arena.keys.len(),
+            c: self.arena.entries.len(),
+            d: 0,
+            e: 0,
+            order: 0,
+            flags: CANON_MAP_OBJECT,
+        })
+    }
+
+    fn begin_struct_variant(&mut self, variant: &'static str) -> Result<SinkFrame, SerError> {
+        if self.key_mode {
+            return Err(key_must_be_string());
+        }
+        self.arena.out.push(b'{');
+        write_json_str(&mut self.arena.out, variant)?;
+        self.arena.out.push(b':');
+        Ok(SinkFrame {
+            a: self.arena.out.len(),
+            b: self.arena.keys.len(),
+            c: self.arena.entries.len(),
+            d: 0,
+            e: 0,
+            order: 0,
+            flags: CANON_MAP_STRUCT_VARIANT,
+        })
+    }
+
+    fn before_struct_field(
+        &mut self,
+        frame: &mut SinkFrame,
+        key: &'static str,
+    ) -> Result<(), SerError> {
+        match frame.flags & CANON_MAP_KIND_MASK {
+            CANON_MAP_RAW_VALUE | CANON_MAP_NUMBER => {
+                frame.d = self.arena.out.len();
+                Ok(())
+            }
+            _ => {
+                let key_start = self.arena.keys.len();
+                self.arena.keys.extend_from_slice(key.as_bytes());
+                let key_end = self.arena.keys.len();
+                let val_start = self.arena.out.len();
+                let order = frame.order;
+                frame.order = frame.order.wrapping_add(1);
+                self.arena.entries.push(Entry {
+                    key_start,
+                    key_end,
+                    val_start,
+                    val_end: val_start,
+                    order,
+                });
+                Ok(())
+            }
+        }
+    }
+
+    fn after_struct_field(
+        &mut self,
+        frame: &mut SinkFrame,
+        res: Result<(), SerError>,
+    ) -> Result<(), SerError> {
+        res?;
+        match frame.flags & CANON_MAP_KIND_MASK {
+            CANON_MAP_RAW_VALUE => self.finish_raw_value(frame.d),
+            CANON_MAP_NUMBER => self.finish_number(frame.d),
+            _ => {
+                if let Some(entry) = self.arena.entries.last_mut() {
+                    entry.val_end = self.arena.out.len();
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn end_map(&mut self, frame: SinkFrame) -> Result<(), SerError> {
+        match frame.flags & CANON_MAP_KIND_MASK {
+            CANON_MAP_RAW_VALUE | CANON_MAP_NUMBER => Ok(()),
+            CANON_MAP_STRUCT_VARIANT => {
+                finish_object(self.arena, frame.a, frame.b, frame.c)?;
+                self.arena.out.push(b'}');
+                Ok(())
+            }
+            _ => finish_object(self.arena, frame.a, frame.b, frame.c),
+        }
+    }
+
+    fn collect_str(&mut self, args: fmt::Arguments<'_>) -> Result<(), SerError> {
+        if self.key_mode {
+            struct BytesFmt<'a>(&'a mut Vec<u8>);
+            impl fmt::Write for BytesFmt<'_> {
+                fn write_str(&mut self, s: &str) -> fmt::Result {
+                    self.0.extend_from_slice(s.as_bytes());
+                    Ok(())
+                }
+            }
+            fmt::write(&mut BytesFmt(&mut self.arena.keys), args)
+                .map_err(|e| SerError(e.to_string()))
+        } else {
+            let s = fmt::format(args);
+            write_json_str(&mut self.arena.out, &s)
+        }
     }
 }
 
@@ -590,298 +1042,331 @@ fn finish_object(
     Ok(())
 }
 
-enum StructSer<'a> {
-    Object(ObjectCollector<'a>),
-    RawValue { arena: &'a mut Arena },
-    Number { arena: &'a mut Arena },
+// ---------------------------------------------------------------------------
+// Compact serde_json-compatible JSON sink
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CompactMode {
+    Value,
+    MapKey,
+    RawStr,
 }
 
-impl<'a> ser::SerializeStruct for StructSer<'a> {
-    type Ok = ();
-    type Error = SerError;
+const COMPACT_FIRST: u32 = 1;
+const COMPACT_CLOSE_2: u32 = 2;
+const COMPACT_RAW_TOKEN: u32 = 4;
 
-    fn serialize_field<T: ?Sized + Serialize>(
-        &mut self,
-        key: &'static str,
-        value: &T,
-    ) -> Result<(), SerError> {
-        match self {
-            Self::Object(collector) => collector.push_field(key, value),
-            Self::RawValue { arena } => {
-                let start = arena.out.len();
-                value.serialize(CanonicalSer { arena })?;
-                let raw: String = serde_json::from_slice(&arena.out[start..])
-                    .map_err(|e| SerError(e.to_string()))?;
-                arena.out.truncate(start);
-                let parsed: serde_json::Value =
-                    serde_json::from_str(&raw).map_err(|e| SerError(e.to_string()))?;
-                parsed.serialize(CanonicalSer { arena })
-            }
-            Self::Number { arena } => {
-                let start = arena.out.len();
-                value.serialize(CanonicalSer { arena })?;
-                let end = arena.out.len();
-                if end < start + 2 || arena.out[start] != b'"' || arena.out[end - 1] != b'"' {
-                    return Err(SerError("expected raw number string".into()));
-                }
-                if arena.out[start + 1..end - 1].contains(&b'\\') {
-                    let raw: String = serde_json::from_slice(&arena.out[start..end])
-                        .map_err(|e| SerError(e.to_string()))?;
-                    arena.out.truncate(start);
-                    arena.out.extend_from_slice(raw.as_bytes());
-                } else {
-                    arena.out.copy_within(start + 1..end - 1, start);
-                    arena.out.truncate(end - 2);
-                }
-                Ok(())
-            }
-        }
-    }
-
-    fn end(self) -> Result<(), SerError> {
-        match self {
-            Self::Object(collector) => collector.finish(),
-            Self::RawValue { .. } | Self::Number { .. } => Ok(()),
-        }
-    }
-}
-
-struct StructVariantSer<'a> {
-    collector: ObjectCollector<'a>,
-}
-
-impl<'a> ser::SerializeStructVariant for StructVariantSer<'a> {
-    type Ok = ();
-    type Error = SerError;
-
-    fn serialize_field<T: ?Sized + Serialize>(
-        &mut self,
-        key: &'static str,
-        value: &T,
-    ) -> Result<(), SerError> {
-        self.collector.push_field(key, value)
-    }
-
-    fn end(self) -> Result<(), SerError> {
-        let arena_ptr_out = self.collector.arena;
-        let out_start = self.collector.out_start;
-        let keys_start = self.collector.keys_start;
-        let entries_start = self.collector.entries_start;
-        finish_object(arena_ptr_out, out_start, keys_start, entries_start)?;
-        arena_ptr_out.out.push(b'}');
-        Ok(())
-    }
-}
-
-struct MapSer<'a> {
-    arena: &'a mut Arena,
-    out_start: usize,
-    keys_start: usize,
-    entries_start: usize,
-    pending_key: Option<(usize, usize)>,
-    order: u32,
-}
-
-impl<'a> ser::SerializeMap for MapSer<'a> {
-    type Ok = ();
-    type Error = SerError;
-
-    fn serialize_key<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<(), SerError> {
-        let key_start = self.arena.keys.len();
-        key.serialize(KeySer {
-            out: &mut self.arena.keys,
-        })?;
-        let key_end = self.arena.keys.len();
-        self.pending_key = Some((key_start, key_end));
-        Ok(())
-    }
-
-    fn serialize_value<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
-        let (key_start, key_end) = self
-            .pending_key
-            .take()
-            .ok_or_else(|| SerError("serialize_value called before serialize_key".into()))?;
-        let val_start = self.arena.out.len();
-        value.serialize(CanonicalSer { arena: self.arena })?;
-        let val_end = self.arena.out.len();
-        let order = self.order;
-        self.order = self.order.wrapping_add(1);
-        self.arena.entries.push(Entry {
-            key_start,
-            key_end,
-            val_start,
-            val_end,
-            order,
-        });
-        Ok(())
-    }
-
-    fn end(self) -> Result<(), SerError> {
-        finish_object(
-            self.arena,
-            self.out_start,
-            self.keys_start,
-            self.entries_start,
-        )
-    }
-}
-
-/// Map key serializer matching `serde_json::value::ser::MapKeySerializer`.
-struct KeySer<'a> {
+struct CompactJsonSink<'a> {
     out: &'a mut Vec<u8>,
+    mode: CompactMode,
 }
 
-fn key_must_be_string() -> SerError {
-    SerError("key must be a string".into())
+impl CompactJsonSink<'_> {
+    fn reject_non_value(&self) -> Result<(), SerError> {
+        match self.mode {
+            CompactMode::Value => Ok(()),
+            CompactMode::MapKey => Err(key_must_be_string()),
+            CompactMode::RawStr => Err(SerError("expected raw string".into())),
+        }
+    }
 }
 
-impl<'a> ser::Serializer for KeySer<'a> {
-    type Ok = ();
-    type Error = SerError;
-    type SerializeSeq = ser::Impossible<(), SerError>;
-    type SerializeTuple = ser::Impossible<(), SerError>;
-    type SerializeTupleStruct = ser::Impossible<(), SerError>;
-    type SerializeTupleVariant = ser::Impossible<(), SerError>;
-    type SerializeMap = ser::Impossible<(), SerError>;
-    type SerializeStruct = ser::Impossible<(), SerError>;
-    type SerializeStructVariant = ser::Impossible<(), SerError>;
+impl JsonSink for CompactJsonSink<'_> {
+    fn serialize_bool(&mut self, v: bool) -> Result<(), SerError> {
+        match self.mode {
+            CompactMode::Value => self
+                .out
+                .extend_from_slice(if v { b"true" } else { b"false" }),
+            CompactMode::MapKey => {
+                self.out
+                    .extend_from_slice(if v { b"\"true\"" } else { b"\"false\"" });
+            }
+            CompactMode::RawStr => return Err(SerError("expected raw string".into())),
+        }
+        Ok(())
+    }
 
-    fn serialize_bool(self, _: bool) -> Result<(), SerError> {
-        Err(key_must_be_string())
-    }
-    fn serialize_i8(self, v: i8) -> Result<(), SerError> {
-        write_i64(self.out, i64::from(v));
+    fn serialize_i64(&mut self, v: i64) -> Result<(), SerError> {
+        match self.mode {
+            CompactMode::Value => write_i64(self.out, v),
+            CompactMode::MapKey => {
+                self.out.push(b'"');
+                write_i64(self.out, v);
+                self.out.push(b'"');
+            }
+            CompactMode::RawStr => return Err(SerError("expected raw string".into())),
+        }
         Ok(())
     }
-    fn serialize_i16(self, v: i16) -> Result<(), SerError> {
-        write_i64(self.out, i64::from(v));
+
+    fn serialize_i128(&mut self, v: i128) -> Result<(), SerError> {
+        match self.mode {
+            CompactMode::Value => write!(self.out, "{v}").map_err(|e| SerError(e.to_string())),
+            CompactMode::MapKey => write!(self.out, "\"{v}\"").map_err(|e| SerError(e.to_string())),
+            CompactMode::RawStr => Err(SerError("expected raw string".into())),
+        }
+    }
+
+    fn serialize_u64(&mut self, v: u64) -> Result<(), SerError> {
+        match self.mode {
+            CompactMode::Value => write_u64(self.out, v),
+            CompactMode::MapKey => {
+                self.out.push(b'"');
+                write_u64(self.out, v);
+                self.out.push(b'"');
+            }
+            CompactMode::RawStr => return Err(SerError("expected raw string".into())),
+        }
         Ok(())
     }
-    fn serialize_i32(self, v: i32) -> Result<(), SerError> {
-        write_i64(self.out, i64::from(v));
+
+    fn serialize_u128(&mut self, v: u128) -> Result<(), SerError> {
+        match self.mode {
+            CompactMode::Value => write!(self.out, "{v}").map_err(|e| SerError(e.to_string())),
+            CompactMode::MapKey => write!(self.out, "\"{v}\"").map_err(|e| SerError(e.to_string())),
+            CompactMode::RawStr => Err(SerError("expected raw string".into())),
+        }
+    }
+
+    fn serialize_f32(&mut self, v: f32) -> Result<(), SerError> {
+        self.reject_non_value()?;
+        serde_json::to_writer(&mut *self.out, &v).map_err(|e| SerError(e.to_string()))
+    }
+
+    fn serialize_f64(&mut self, v: f64) -> Result<(), SerError> {
+        self.reject_non_value()?;
+        serde_json::to_writer(&mut *self.out, &v).map_err(|e| SerError(e.to_string()))
+    }
+
+    fn serialize_str(&mut self, v: &str) -> Result<(), SerError> {
+        if self.mode == CompactMode::RawStr {
+            self.out.extend_from_slice(v.as_bytes());
+            Ok(())
+        } else {
+            write_json_str(self.out, v)
+        }
+    }
+
+    fn serialize_bytes(&mut self, v: &[u8]) -> Result<(), SerError> {
+        self.reject_non_value()?;
+        self.out.push(b'[');
+        for (i, &b) in v.iter().enumerate() {
+            if i != 0 {
+                self.out.push(b',');
+            }
+            write_u64(self.out, u64::from(b));
+        }
+        self.out.push(b']');
         Ok(())
     }
-    fn serialize_i64(self, v: i64) -> Result<(), SerError> {
-        write_i64(self.out, v);
+
+    fn serialize_none(&mut self) -> Result<(), SerError> {
+        self.reject_non_value()?;
+        self.out.extend_from_slice(b"null");
         Ok(())
     }
-    fn serialize_i128(self, v: i128) -> Result<(), SerError> {
-        write!(self.out, "{v}").map_err(|e| SerError(e.to_string()))
-    }
-    fn serialize_u8(self, v: u8) -> Result<(), SerError> {
-        write_u64(self.out, u64::from(v));
+
+    fn begin_some(&mut self) -> Result<(), SerError> {
+        if self.mode == CompactMode::RawStr {
+            return Err(SerError("expected raw string".into()));
+        }
         Ok(())
     }
-    fn serialize_u16(self, v: u16) -> Result<(), SerError> {
-        write_u64(self.out, u64::from(v));
+
+    fn serialize_unit(&mut self) -> Result<(), SerError> {
+        self.reject_non_value()?;
+        self.out.extend_from_slice(b"null");
         Ok(())
     }
-    fn serialize_u32(self, v: u32) -> Result<(), SerError> {
-        write_u64(self.out, u64::from(v));
+
+    fn serialize_unit_struct(&mut self, _name: &'static str) -> Result<(), SerError> {
+        self.reject_non_value()?;
+        self.out.extend_from_slice(b"null");
         Ok(())
     }
-    fn serialize_u64(self, v: u64) -> Result<(), SerError> {
-        write_u64(self.out, v);
+
+    fn serialize_unit_variant(&mut self, variant: &'static str) -> Result<(), SerError> {
+        if self.mode == CompactMode::RawStr {
+            return Err(SerError("expected raw string".into()));
+        }
+        write_json_str(self.out, variant)
+    }
+
+    fn begin_newtype_struct(&mut self, _name: &'static str) -> Result<(), SerError> {
+        if self.mode == CompactMode::RawStr {
+            return Err(SerError("expected raw string".into()));
+        }
         Ok(())
     }
-    fn serialize_u128(self, v: u128) -> Result<(), SerError> {
-        write!(self.out, "{v}").map_err(|e| SerError(e.to_string()))
-    }
-    fn serialize_f32(self, _: f32) -> Result<(), SerError> {
-        Err(key_must_be_string())
-    }
-    fn serialize_f64(self, _: f64) -> Result<(), SerError> {
-        Err(key_must_be_string())
-    }
-    fn serialize_char(self, v: char) -> Result<(), SerError> {
-        let mut buf = [0u8; 4];
-        self.out
-            .extend_from_slice(v.encode_utf8(&mut buf).as_bytes());
+
+    fn begin_newtype_variant(&mut self, variant: &'static str) -> Result<(), SerError> {
+        self.reject_non_value()?;
+        self.out.push(b'{');
+        write_json_str(self.out, variant)?;
+        self.out.push(b':');
         Ok(())
     }
-    fn serialize_str(self, v: &str) -> Result<(), SerError> {
-        self.out.extend_from_slice(v.as_bytes());
+
+    fn end_newtype_variant(&mut self) -> Result<(), SerError> {
+        self.out.push(b'}');
         Ok(())
     }
-    fn serialize_bytes(self, _: &[u8]) -> Result<(), SerError> {
-        Err(key_must_be_string())
+
+    fn begin_seq(&mut self, tuple_variant: Option<&'static str>) -> Result<SinkFrame, SerError> {
+        self.reject_non_value()?;
+        let mut flags = COMPACT_FIRST;
+        if let Some(variant) = tuple_variant {
+            self.out.push(b'{');
+            write_json_str(self.out, variant)?;
+            self.out.extend_from_slice(b":[");
+            flags |= COMPACT_CLOSE_2;
+        } else {
+            self.out.push(b'[');
+        }
+        Ok(SinkFrame {
+            flags,
+            ..SinkFrame::default()
+        })
     }
-    fn serialize_none(self) -> Result<(), SerError> {
-        Err(key_must_be_string())
+
+    fn before_seq_element(&mut self, frame: &mut SinkFrame) -> Result<(), SerError> {
+        if (frame.flags & COMPACT_FIRST) == 0 {
+            self.out.push(b',');
+        }
+        frame.flags &= !COMPACT_FIRST;
+        Ok(())
     }
-    fn serialize_some<T: ?Sized + Serialize>(self, value: &T) -> Result<(), SerError> {
-        value.serialize(self)
+
+    fn end_seq(&mut self, frame: SinkFrame) -> Result<(), SerError> {
+        if (frame.flags & COMPACT_CLOSE_2) != 0 {
+            self.out.extend_from_slice(b"]}");
+        } else {
+            self.out.push(b']');
+        }
+        Ok(())
     }
-    fn serialize_unit(self) -> Result<(), SerError> {
-        Err(key_must_be_string())
+
+    fn begin_map(&mut self) -> Result<SinkFrame, SerError> {
+        self.reject_non_value()?;
+        self.out.push(b'{');
+        Ok(SinkFrame {
+            flags: COMPACT_FIRST,
+            ..SinkFrame::default()
+        })
     }
-    fn serialize_unit_struct(self, _: &'static str) -> Result<(), SerError> {
-        Err(key_must_be_string())
+
+    fn before_map_key(&mut self, frame: &mut SinkFrame) -> Result<(), SerError> {
+        if (frame.flags & COMPACT_FIRST) == 0 {
+            self.out.push(b',');
+        }
+        frame.flags &= !COMPACT_FIRST;
+        self.mode = CompactMode::MapKey;
+        Ok(())
     }
-    fn serialize_unit_variant(
-        self,
-        _: &'static str,
-        _: u32,
-        variant: &'static str,
+
+    fn after_map_key(
+        &mut self,
+        _frame: &mut SinkFrame,
+        res: Result<(), SerError>,
     ) -> Result<(), SerError> {
-        self.out.extend_from_slice(variant.as_bytes());
+        self.mode = CompactMode::Value;
+        res
+    }
+
+    fn before_map_value(&mut self, _frame: &mut SinkFrame) -> Result<(), SerError> {
+        self.out.push(b':');
         Ok(())
     }
-    fn serialize_newtype_struct<T: ?Sized + Serialize>(
-        self,
-        _: &'static str,
-        value: &T,
+
+    fn after_map_value(
+        &mut self,
+        _frame: &mut SinkFrame,
+        res: Result<(), SerError>,
     ) -> Result<(), SerError> {
-        value.serialize(self)
+        res
     }
-    fn serialize_newtype_variant<T: ?Sized + Serialize>(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-        _: &T,
+
+    fn begin_struct(&mut self, name: &'static str) -> Result<SinkFrame, SerError> {
+        self.reject_non_value()?;
+        if name == "$serde_json::private::Number" || name == "$serde_json::private::RawValue" {
+            return Ok(SinkFrame {
+                flags: COMPACT_RAW_TOKEN,
+                ..SinkFrame::default()
+            });
+        }
+        self.out.push(b'{');
+        Ok(SinkFrame {
+            flags: COMPACT_FIRST,
+            ..SinkFrame::default()
+        })
+    }
+
+    fn begin_struct_variant(&mut self, variant: &'static str) -> Result<SinkFrame, SerError> {
+        self.reject_non_value()?;
+        self.out.push(b'{');
+        write_json_str(self.out, variant)?;
+        self.out.extend_from_slice(b":{");
+        Ok(SinkFrame {
+            flags: COMPACT_FIRST | COMPACT_CLOSE_2,
+            ..SinkFrame::default()
+        })
+    }
+
+    fn before_struct_field(
+        &mut self,
+        frame: &mut SinkFrame,
+        key: &'static str,
     ) -> Result<(), SerError> {
-        Err(key_must_be_string())
+        if (frame.flags & COMPACT_RAW_TOKEN) != 0 {
+            self.mode = CompactMode::RawStr;
+            return Ok(());
+        }
+        if (frame.flags & COMPACT_FIRST) == 0 {
+            self.out.push(b',');
+        }
+        frame.flags &= !COMPACT_FIRST;
+        write_json_str(self.out, key)?;
+        self.out.push(b':');
+        Ok(())
     }
-    fn serialize_seq(self, _: Option<usize>) -> Result<Self::SerializeSeq, SerError> {
-        Err(key_must_be_string())
+
+    fn after_struct_field(
+        &mut self,
+        frame: &mut SinkFrame,
+        res: Result<(), SerError>,
+    ) -> Result<(), SerError> {
+        if (frame.flags & COMPACT_RAW_TOKEN) != 0 {
+            self.mode = CompactMode::Value;
+        }
+        res
     }
-    fn serialize_tuple(self, _: usize) -> Result<Self::SerializeTuple, SerError> {
-        Err(key_must_be_string())
+
+    fn end_map(&mut self, frame: SinkFrame) -> Result<(), SerError> {
+        if (frame.flags & COMPACT_RAW_TOKEN) != 0 {
+            return Ok(());
+        }
+        if (frame.flags & COMPACT_CLOSE_2) != 0 {
+            self.out.extend_from_slice(b"}}");
+        } else {
+            self.out.push(b'}');
+        }
+        Ok(())
     }
-    fn serialize_tuple_struct(
-        self,
-        _: &'static str,
-        _: usize,
-    ) -> Result<Self::SerializeTupleStruct, SerError> {
-        Err(key_must_be_string())
-    }
-    fn serialize_tuple_variant(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-        _: usize,
-    ) -> Result<Self::SerializeTupleVariant, SerError> {
-        Err(key_must_be_string())
-    }
-    fn serialize_map(self, _: Option<usize>) -> Result<Self::SerializeMap, SerError> {
-        Err(key_must_be_string())
-    }
-    fn serialize_struct(
-        self,
-        _: &'static str,
-        _: usize,
-    ) -> Result<Self::SerializeStruct, SerError> {
-        Err(key_must_be_string())
-    }
-    fn serialize_struct_variant(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-        _: usize,
-    ) -> Result<Self::SerializeStructVariant, SerError> {
-        Err(key_must_be_string())
+
+    fn collect_str(&mut self, args: fmt::Arguments<'_>) -> Result<(), SerError> {
+        if self.mode == CompactMode::RawStr {
+            struct RawFmt<'a>(&'a mut Vec<u8>);
+            impl fmt::Write for RawFmt<'_> {
+                fn write_str(&mut self, s: &str) -> fmt::Result {
+                    self.0.extend_from_slice(s.as_bytes());
+                    Ok(())
+                }
+            }
+            fmt::write(&mut RawFmt(self.out), args).map_err(|e| SerError(e.to_string()))
+        } else {
+            let s = fmt::format(args);
+            write_json_str(self.out, &s)
+        }
     }
 }

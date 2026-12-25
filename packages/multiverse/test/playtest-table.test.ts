@@ -52,13 +52,13 @@ function queuedTable(start: PlaytestView) {
 }
 
 function offerOn(start: PlaytestView) {
-  const t = queuedTable(start), toasts: { message: string; undo: () => void }[] = [], dismissed: number[] = [], drawn: string[][] = [];
+  const t = queuedTable(start), toasts: { message: string; undo: () => void }[] = [], dismissed: number[] = [];
   const offer = drawOffer({
-    act: t.act, dismiss: (id) => dismissed.push(id), drawn: (ids) => drawn.push(ids), duration: 3000,
+    act: t.act, dismiss: (id) => dismissed.push(id), duration: 3000,
     message: (_next, ids) => `Drew ${ids.length}.`,
     toast: (message, options) => { toasts.push({ message, undo: options.action.onAction }); return toasts.length; },
   });
-  return { ...t, offer, toasts, dismissed, drawn };
+  return { ...t, offer, toasts, dismissed };
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const library = () => table([object("a", "land", { row: "lands" }), object("b", "land", { row: "lands" })], { library: ["a", "b"] });
@@ -306,14 +306,14 @@ test("seats count attackers and track manual life and commander damage edits", (
   assert.equal(two.attackers, 3);
   assert.deepEqual(two.damage.map((b) => [b.key, b.value, b.tone]), [["damage:cmdr", 16, "bad"]]);
   // Each attacker wears its seat's number in that seat's colour.
-  assert.deepEqual(cardMaker(view, options)("bear").attack, { seat: "opponent:2", short: "→ 2", label: "Attacking Opponent 2", tone: 2 });
+  assert.deepEqual(cardMaker(view, options)("bear").attack, { seat: "opponent:2", short: "→ 2", label: "Attacking Opponent 2", tone: 2, rivals: 2 });
   // One attacking a planeswalker names it there.
   assert.equal(cardMaker(view, options)("raider").attack!.short, "→ Test");
-  // No line shows between two boards, so each mark says whom.
+  // A blocker says whom; the blocked one's title does.
   const blocked = table([object("x", "creature", { owner: 1, controller: 1, attacking: 0 }), object("c", "walker", { blocking: ["x"], damage: 2 })],
     { battlefield: ["x", "c"] }, [opponent(1)]);
   assert.deepEqual(["c", "x"].flatMap((id) => cardMaker(blocked, options)(id).marks!.map((m) => [m.short, m.label])),
-    [["Dmg", "Damage marked"], ["Blocks Test Creature", "Blocking Test Creature"], ["Blocked by Test Walker", "Blocked by Test Walker"]]);
+    [["Dmg", "Damage marked"], ["Blocks Test Creature", "Blocking Test Creature"], ["Blocked", "Blocked by Test Walker"]]);
   assert.deepEqual(model.opponents!.map((seat) => seat.tone), [1, 2]);
   // A face-down commander keeps its tally but shows only its public label.
   view.session.frame.objects.cmdr.face_down = true;
@@ -401,7 +401,6 @@ test("a seat playing a deck shows its own side: hand, piles, panel and library a
 test("a draw's Undo undoes the draw, never an edit that landed after it", async () => {
   const plain = offerOn(library());
   await plain.offer.draw({ type: "draw", count: 1 } as PlaytestAction, plain.latest());
-  assert.deepEqual(plain.drawn, [["a"]]);
   plain.toasts[0]!.undo();
   await settle();
   assert.deepEqual(plain.posted.map((a) => a.type), ["draw", "undo"]);

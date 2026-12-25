@@ -1,9 +1,6 @@
 //! Decided object choices (`ChoiceDomain::Objects`) and bound audits.
 use crate::kir::check::{CardPool, KirError, RefKind, Walk, kind, names_object, unaudited};
-use crate::kir::{
-    Amount, Atom, CardPick, Node, Past, PlayerExpr, Ref, SetExpr, ZoneExpr,
-    damage_source_pred_valid,
-};
+use crate::kir::{Acting, Amount, Atom, CardPick, Node, Past, PlayerExpr, Ref, SetExpr, ZoneExpr};
 use crate::{Capability, Compared, Quantity, Together};
 
 impl Walk<'_, '_> {
@@ -199,6 +196,9 @@ impl Walk<'_, '_> {
         if self.scan {
             return Ok(());
         }
+        if matches!(pick.zone, ZoneExpr::Graveyards) {
+            return self.reads(pick.zone, pick.filter);
+        }
         if !pick.of.names_one() {
             return unaudited("card choice from several players' zones");
         }
@@ -239,7 +239,7 @@ impl Walk<'_, '_> {
             self.pred(filter)?;
             if !self.scan
                 && (!chooser.is_you()
-                    || !damage_source_pred_valid(&filter.without_answers())
+                    || !Acting::Permanent.reads(&filter.without_answers())
                     || names_object(&filter.without_answers()))
             {
                 return unaudited("damage source choice");
@@ -326,7 +326,20 @@ impl Walk<'_, '_> {
             _ => false,
         };
         let fixed = minimum.as_fixed().is_some() && maximum.as_fixed().is_some();
-        if !self.scan && !(searched && fits && fixed) {
+        // CR 608.2d: any number up to a limit, one after another, of what
+        // everyone sees: a stop is always lawful.
+        let public = match together {
+            Together::Different { by } => {
+                matches!(by, Compared::Name | Compared::Power | Compared::ManaValue)
+            }
+            Together::TotalAtMost { amount, .. } => {
+                self.question_amount(amount)?;
+                true
+            }
+            _ => false,
+        } && matches!(from, SetExpr::Matching { zone, .. } if !zone.hidden())
+            && minimum.as_fixed() == Some(&Quantity::zero());
+        if !self.scan && !(searched && fits && fixed) && !public {
             return unaudited("what the picked objects have in common");
         }
         Ok(())
@@ -352,35 +365,38 @@ impl Walk<'_, '_> {
         {
             return Ok(());
         }
-        // CR 608.2d, 609.3, 800.4a: one pick of exactly or up to N.
-        // N is counted once, as the pick opens. Core caps both bounds at the available candidates.
-        if matches!(
+        // CR 608.2d, 609.3, 800.4a: one pick of as many as a number read once,
+        // or of up to so many. Core caps both bounds at the candidates left.
+        let zoned = matches!(
+            from.whole(),
+            SetExpr::Matching {
+                zone: ZoneExpr::Battlefield
+                    | ZoneExpr::Hand { .. }
+                    | ZoneExpr::Graveyard { .. }
+                    | ZoneExpr::Graveyards
+                    | ZoneExpr::Command { .. },
+                ..
+            }
+        );
+        let earlier = matches!(
+            from.whole(),
+            SetExpr::Past {
+                of: Past::Shown { .. }
+                    | Past::Step { .. }
+                    | Past::Linked { .. }
+                    | Past::Event { .. },
+                ..
+            }
+        );
+        let shown = matches!(
             from.whole(),
             SetExpr::Past {
                 of: Past::Shown { .. },
                 ..
-            } | SetExpr::Matching {
-                zone: ZoneExpr::Battlefield
-                    | ZoneExpr::Hand { .. }
-                    | ZoneExpr::Graveyard { .. }
-                    | ZoneExpr::Command { .. },
-                ..
-            } | SetExpr::Past {
-                of: Past::Step { .. } | Past::Linked { .. } | Past::Event { .. },
-                ..
             }
-        ) && (minimum == maximum || minimum.as_fixed().is_some_and(|least| *least <= one))
-            && (maximum.as_fixed().is_some()
-                || matches!(
-                    from.whole(),
-                    SetExpr::Matching {
-                        zone: ZoneExpr::Hand { .. },
-                        ..
-                    } | SetExpr::Past {
-                        of: Past::Shown { .. },
-                        ..
-                    }
-                ))
+        );
+        if (zoned || shown || earlier && maximum.as_fixed().is_some())
+            && (minimum == maximum || minimum.as_fixed().is_some_and(|least| *least <= one))
         {
             return Ok(());
         }

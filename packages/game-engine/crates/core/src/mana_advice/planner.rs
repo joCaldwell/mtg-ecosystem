@@ -37,6 +37,9 @@ pub(super) struct Source<'a> {
     /// It makes the same mana after a counter leaves another permanent.
     pub(super) stable_after_counters: bool,
     pub(super) tap_other: Option<mtg_contracts::kir::Things>,
+    /// The view indices of the other permanents that a live option taps, where
+    /// the seat has no choice between them. `plan_quote` picks from `tap_other`.
+    pub(super) helpers: Vec<usize>,
     pub(super) amount: Quantity,
     pub(super) makes: Makes,
     pub(super) choose_bundle: bool,
@@ -234,12 +237,24 @@ impl Planner<'_> {
         if (self.shuns)(source) {
             return false;
         }
+        let free = |index: &usize| !self.used[*index] && !self.tapped[*index];
+        if !source.helpers.iter().all(free) {
+            return false;
+        }
         match source.converts {
             None => !self.used[source.object_index],
             Some(left) => {
                 !self.departed.contains(&source.object_index)
                     && (self.converted.get(&source.conversion())).is_none_or(|used| *used < left)
             }
+        }
+    }
+
+    /// CR 118.3: what `source` taps besides itself pays nothing else.
+    pub(super) fn tap_helpers(&mut self, source: usize) {
+        for &helper in &self.sources[source].helpers {
+            self.tapped[helper] = true;
+            self.used[helper] = true;
         }
     }
 
@@ -680,7 +695,7 @@ impl Planner<'_> {
                         std::cmp::Reverse(useful),
                         deficit.is_none().then(|| pays.clone()),
                     ),
-                    source.tap_other.is_some(),
+                    source.tap_other.is_some() || !source.helpers.is_empty(),
                     // A creature is worth more than a land's color.
                     (
                         !(self.colorless_first
@@ -744,6 +759,7 @@ impl Planner<'_> {
         } else {
             self.used[self.sources[i].object_index] = true;
         }
+        self.tap_helpers(i);
         let paid = self.fund_source_cost(i, required, deficit, nested, work)?;
         let source = &self.sources[i];
         let tap_other = self.tap_helper(source);

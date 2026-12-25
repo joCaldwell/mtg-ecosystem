@@ -84,14 +84,6 @@ impl VarIds<'_> {
         }
     }
 
-    /// Whether this exact lexical member was bound by "choose an opponent".
-    pub(crate) fn chosen_opponent(&self, id: u32) -> bool {
-        self.named
-            .borrow()
-            .iter()
-            .any(|(path, member)| *member == id && self.opponent_at(path) == Some(id))
-    }
-
     /// CR 608.2d: control wraps the instructions after their lexical ids
     /// are released. Keep the assignment for the account's exact choice
     /// path until the block is done. The inspection fold scopes its readers.

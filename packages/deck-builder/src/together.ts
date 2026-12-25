@@ -4,26 +4,66 @@
 /** Card art with its credit, or null where none may be shown. */
 export interface CommanderArt { oracle_id: string; name: string; image_art_crop: string; artist: string }
 
-/** A deck as everyone in the lobby sees it. Only a precon's list is open. */
-export type PublicDeck = {
+/** A deck as everyone in the lobby sees it. Only a precon's list is open: of an
+ * own deck nobody else learns its name, id, revision, printings, size or list. */
+export type PublicDeck = PublicPrecon | { kind: "own"; commanders: string[]; art: CommanderArt[] };
+export interface PublicPrecon {
   kind: "precon";
   precon: number;
   name: string;
   commanders: string[];
   art: CommanderArt[];
   cards: { name: string; quantity: number; role: "card" | "commander" }[];
-};
+}
+/** What a person plays: a precon, or a deck of their own at the revision they
+ * chose. Once that deck is edited it must be chosen again. An imported list is saved
+ * as an own deck first. */
+export type DeckChoice = { precon: number } | { deck_id: number; revision: number };
+
+export type BasicLand = "Plains" | "Island" | "Swamp" | "Mountain" | "Forest" | "Wastes";
+/** Copies of a card the game can't play yet, and the basic land in their place
+ * for this game only. A card whose copies become different lands has a row for each. */
+export interface Replacement { oracle_id: string; name: string; quantity: number; land: BasicLand }
+/** Whether a chosen deck can be played on the lobby's server, for its owner's
+ * eyes only: it names their cards. The site works it out from the list of cards
+ * that server's release plays, so no list leaves the site before the start. */
+export type DeckCheck =
+  /** The site doesn't know yet, as while it still loads that list. */
+  | { state: "checking" }
+  /** Edited or deleted since it was chosen. */
+  | { state: "changed" }
+  | { state: "playable" }
+  /** Playable once its owner agrees to exactly these; `key` stands for the whole set. */
+  | { state: "lands"; replacements: Replacement[]; key: string }
+  /** Not playable, whatever they agree to. `cards`: the ones at fault, where cards are. */
+  | { state: "blocked"; reason: "commanders" | "copies" | "companion" | "size" | "legality" | "cards" | "refused"; cards: { oracle_id: string; name: string }[] };
+/** A person's deck, read for that person and never by the host's right.
+ * `shown` and `works` are for everyone in the lobby; `name` and `check` for its owner alone. */
+export interface LobbyDeck { shown: PublicDeck; works?: boolean; name: string; check: DeckCheck }
+/** The reader's own choice. No other reader's answer holds any of it. */
+export interface OwnSelection {
+  deck: { precon: number; name: string } | { deck_id: number; revision: number; name: string };
+  check: DeckCheck;
+}
+
 export interface LobbySeat {
   seat: number;
-  /** By handle, never the sign-in name; null while the seat is free. */
+  /** By handle, never the sign-in name; null while nobody sits here. */
   person: { handle: string; art: CommanderArt | null; online: boolean } | null;
+  /** A bot sits here: `person` is null, and it is always ready. Without either the seat is free. */
+  bot?: true;
   host: boolean;
   deck: PublicDeck | null;
-  /** They agreed to exactly this revision. */
+  /** False: "can't be played yet", and no more than that to anyone but its owner.
+   * Absent without a deck, and while the check is `checking` or `changed`. `lands` is true. */
+  works?: boolean;
+  /** They agreed to exactly this revision, and to the basic lands their deck needs now. */
   ready: boolean;
 }
 /** What keeps the game from starting; `seat` where one seat is meant.
- * `not_allowed`: that account can't play now, whatever the reason. */
+ * `not_allowed`: that account can't play now, whatever the reason. `deck`: it
+ * can't be played yet. `changed` with a seat: its deck, or the lands it needs, are
+ * no longer what its owner agreed to. Everyone reads these, so none names a card. */
 export type LobbyProblem = {
   kind: "changed" | "not_open" | "empty_seat" | "no_deck" | "not_ready" | "busy" | "not_allowed" | "deck" | "server_offline" | "update_required" | "failed";
   seat?: number;
@@ -39,6 +79,8 @@ export interface LobbyView {
   server: { name: string; online: boolean };
   /** The reader's seat. */
   you: number;
+  /** Absent until they choose a deck. */
+  mine?: OwnSelection;
   /** Every seat, the host's first. */
   seats: LobbySeat[];
   /** Beyond what the seats show: the server, and why the last start failed. */
@@ -49,16 +91,34 @@ export interface LobbyView {
 export interface LobbyPreview {
   host: { handle: string; art: CommanderArt | null };
   players: number;
+  /** People only. */
   taken: number;
+  /** Bots a joining person can replace once no empty seat remains. */
+  bots: number;
+  /** `full`: a person sits in every seat. */
   state: "open" | "full" | "expired";
 }
 
+/** What a bot plays: a precon, or a deck of the host's own at that revision, which
+ * the others see as `kind: "own"`. */
+export type BotDeck = { precon: number } | { deck_id: number; deck_revision: number };
 /** Requests. Every one that names a revision is refused when it is stale. */
 export interface LobbyRequests {
-  create: { server_id: string; players: number; request_id: string };
+  /** Two to six seats, as in `size`. */
+  create: { server_id: string; players: number; bots?: ({ seat: number } & BotDeck)[]; request_id: string };
+  /** Take a free seat first, then the highest numbered bot. The bot returns
+   * when the person leaves. Either change clears everyone's Ready. */
   join: { code: string };
-  deck: { revision: number; precon: number };
-  ready: { revision: number; ready: boolean };
+  /** For one's own seat. `revision` is the lobby's, as everywhere here; an own deck says its own beside it. */
+  deck: { revision: number; precon: number } | { revision: number; deck_id: number; deck_revision: number };
+  /** The host's: a bot with this deck takes a free seat or changes its deck; null takes it away.
+   * Refused for a person's seat. */
+  bot: { revision: number; seat: number } & (BotDeck | { precon: null });
+  /** The host can add bots with new seats. Removing seats never removes people. */
+  size: { revision: number; players: number; bots?: ({ seat: number } & BotDeck)[] };
+  /** `lands`: the `key` of the replacements they were shown, which they agree to.
+   * Refused as stale if their deck needs others by now, or needs some and none are named. */
+  ready: { revision: number; ready: boolean; lands?: string };
   /** The host leaving closes the lobby. */
   leave: { revision: number };
   remove: { revision: number; seat: number };
@@ -84,26 +144,42 @@ const solo = (method: TogetherRoute["method"], path: string): TogetherRoute => (
 
 /** Who may call what. Anyone a row does not name gets 404, as if the thing did
  * not exist. Before that, as everywhere: signed out 401, an agent 403, and a
- * native call without a seat's bearer 401. */
+ * native call without a seat's bearer 401.
+ * Only administrators may create lobbies. */
 export const LOBBY_ROUTES = {
   create: route("POST", "/api/lobbies", ["admin"]),
   preview: route("GET", "/api/public/lobby-links/:code", ["anyone"]),
   join: route("POST", "/api/lobbies/join", ["link"]),
   read: route("GET", "/api/lobbies/:id", ["host", "guest"]),
   deck: route("POST", "/api/lobbies/:id/deck", ["host", "guest"]),
+  bot: route("POST", "/api/lobbies/:id/bot", ["host"]),
+  size: route("POST", "/api/lobbies/:id/size", ["host"]),
   ready: route("POST", "/api/lobbies/:id/ready", ["host", "guest"]),
   leave: route("POST", "/api/lobbies/:id/leave", ["host", "guest"]),
   link: route("POST", "/api/lobbies/:id/link", ["host"]),
   remove: route("POST", "/api/lobbies/:id/remove", ["host"]),
   close: route("POST", "/api/lobbies/:id/close", ["host"]),
 } as const satisfies Record<string, TogetherRoute>;
+/** People in a running shared game:
+ * - `pass`: anybody still playing asks the table to pass for someone away for two minutes
+ *   (`PassRequest`, `PassAnswer` in game/shared/together.ts). It holds until that person is back.
+ * - `seat`: sitting down. It also gives the caller their seat back from the table or, after
+ *   30 minutes without an answer, from the bot. The page calls it again by itself.
+ * - `leave`: for good, running or paused; a bot plays on. It answers with the last view they get:
+ *   a guest's next request gets 404. The host keeps `read`, `list`, `recap`, `resume`, `end` and `remove`,
+ *   as the game stays on their server and counts as their open game, but `seat`, `native` and `pass`
+ *   answer 404. Whoever is already out gets 409.
+ * A block, a ban or a deleted account sets `game_people.revoked_at` as before and now means what
+ * `leave` means. The game ends only when no person plays a seat any more, or its host's account
+ * or server is gone. `recap` after leaving: 404 for a guest. */
 export const GAME_ROUTES = {
   start: route("POST", "/api/games/shared", ["host"]),
   read: route("GET", "/api/games/:id", ["host", "guest"]),
   list: route("GET", "/api/games", ["host", "guest"]),
   seat: route("POST", "/api/games/:id/seat", ["host", "guest"]),
   native: route("GET|POST", "/api/games/:id/native/*", ["host", "guest"]),
-  leave: route("POST", "/api/games/:id/leave", ["guest"]),
+  pass: route("POST", "/api/games/:id/pass", ["host", "guest"]),
+  leave: route("POST", "/api/games/:id/leave", ["host", "guest"]),
   recap: route("GET", "/api/games/:id/recap", ["host", "guest"]),
   resume: route("POST", "/api/games/:id/resume", ["host"]),
   end: route("POST", "/api/games/:id/end", ["host"]),

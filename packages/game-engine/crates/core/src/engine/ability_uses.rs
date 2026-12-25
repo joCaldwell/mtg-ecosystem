@@ -5,6 +5,7 @@ use mtg_contracts::kir::UseMade;
 
 /// CR 113.7a, 400.7: one ability of one object, named as the stack names it;
 /// a mana ability by its place among them on its face (CR 605.3b).
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum UsedAbility {
@@ -14,6 +15,7 @@ pub enum UsedAbility {
 }
 
 /// The uses of one ability this turn. They outlast its source.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AbilityUses {

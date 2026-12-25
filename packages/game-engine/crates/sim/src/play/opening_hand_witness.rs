@@ -342,7 +342,10 @@ fn decline_privacy_and_begun_creature_attack_readiness() {
     t.respond(
         &r,
         r.pick_one(&Candidate::Action {
-            action: Action::PlayLand { object: land },
+            action: Action::PlayLand {
+                object: land,
+                under: None,
+            },
         })
         .unwrap(),
     );

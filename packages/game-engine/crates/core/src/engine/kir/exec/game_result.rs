@@ -22,11 +22,13 @@ impl RulesTxn {
 /// winner, opponents still in it. A player under a "can't lose" or "can't
 /// win" rule is left out (CR 101.2); both read `player_restricted`.
 ///
-/// When the game ends here the instruction isn't finished: the frame is
+/// When the game or its replacement's body ends here the instruction isn't finished: the frame is
 /// `Finished`, and the resolving entry and everything under it stay on the
 /// stack as they were.
 ///
-/// Returns whether the game is over once `denoted` won or lost.
+/// Returns whether nothing is left of the instruction once `denoted` won or
+/// lost: the game is over or, CR 800.4a, the replacement's body it was part of
+/// is, whose controller lost.
 fn game_result(
     txn: &mut RulesTxn,
     denoted: Vec<PlayerId>,
@@ -76,7 +78,9 @@ fn game_result(
                 })
                 .collect();
             let batch = txn.commit_batch(cause, EventGroup::Simultaneous { occurrences })?;
-            return txn.finish_committed_player_losses(&batch);
+            let body = |txn: &RulesTxn| txn.state.rules.interrupted.last().map(|level| level.body);
+            let running = body(txn);
+            return Ok(txn.finish_committed_player_losses(&batch)? || body(txn) != running);
         }
     }
     Ok(false)

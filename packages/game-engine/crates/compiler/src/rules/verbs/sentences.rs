@@ -11,7 +11,10 @@ fn sentence_x<'a>(
     let bindings = sentence.bindings.as_deref().unwrap_or_default();
     match (crate::operands::printed_x(bindings)?, readers) {
         (_, 0) => Ok(None),
-        (Some(printed), readers) => Ok(Some(SentenceX::printed(printed, readers > 1))),
+        (Some(printed), readers) => {
+            let several = references::reads_again(&sentence.steps[0], readers);
+            Ok(Some(SentenceX::printed(printed, several)))
+        }
         (None, _) => Ok(earlier_x(cx, sentence)?.map(SentenceX::is)),
     }
 }
@@ -537,7 +540,7 @@ pub(super) fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruc
     let printed = s.modifiers();
     if printed.optional && !compose::control::asks_itself(s) {
         let decider = match printed.decided_by {
-            Some(who) => pilot_player(cx, who)?,
+            Some(who) => cx.doer(who)?,
             None => PlayerExpr::you(cx.context),
         };
         let bare = crate::references::copied(s, s.take_offer().1);

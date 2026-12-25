@@ -45,21 +45,18 @@ fn countered(
     };
     let only = match only {
         None => None,
-        Some(only) => {
-            let reads = super::targets::target_reads(cx, only, None);
-            match crate::operands::stack_kinds(only, &reads)?.as_slice() {
-                [
-                    kir::TargetKind {
-                        place:
-                            kir::Place::Stack {
-                                holds: kir::StackPlace::SPELLS,
-                            },
-                        is,
-                    },
-                ] => Some(is.clone()),
-                _ => return Err(step("counter", "countered:only")),
-            }
-        }
+        Some(only) => match super::targets::aimed(cx, only, false, None)?.as_slice() {
+            [
+                kir::TargetKind {
+                    place:
+                        kir::Place::Stack {
+                            holds: kir::StackPlace::SPELLS,
+                        },
+                    is,
+                },
+            ] => Some(is.clone()),
+            _ => return Err(step("counter", "countered:only")),
+        },
     };
     Ok((Some(to), only))
 }
@@ -119,7 +116,9 @@ pub(super) fn bind_stack_target(
     if fixed_count(count) != Some(1) {
         return Err(occurrence());
     }
-    let things =
-        crate::operands::stack_kinds(filter, &super::targets::target_reads(cx, filter, None))?;
+    let things = super::targets::aimed(cx, filter, false, None)?;
+    if !(things.iter()).all(|kind| matches!(kind.place, kir::Place::Stack { .. })) {
+        return Err(occurrence());
+    }
     bind_target(cx.program, cx.slots, selection_id, things)
 }

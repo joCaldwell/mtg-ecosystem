@@ -6,7 +6,7 @@ use crate::{
         AutopilotRequest, AutopilotResult, BoardAnswer, CombatDraft, CommandEnvelope,
         CommandExecution, ExecutionStatus, SubmissionResult,
     },
-    worker::{ClockControl, Worker},
+    worker::{ClockControl, Handed, SeatChange, SeatOutcome, Worker},
 };
 use mtg_contracts::{Catalog, strict_read};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -29,12 +29,15 @@ pub const TASKS_MAX: u64 = 32;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WorkerCommand {
+    /// `grant`: which of the seat's bearers sent it (`Handed`).
     Submit {
         seat: u8,
+        grant: u32,
         request: CommandEnvelope,
     },
     CancelQueued {
         seat: u8,
+        grant: u32,
         request: CommandEnvelope,
     },
     Advance,
@@ -52,7 +55,12 @@ pub enum WorkerCommand {
     },
     Autopilot {
         seat: u8,
+        grant: u32,
         request: AutopilotRequest,
+    },
+    /// Hands a person's seat to another player; the operator's only.
+    Seat {
+        change: SeatChange,
     },
     /// The running game as a board, hidden cards and all; the operator's only.
     Board,
@@ -71,6 +79,7 @@ impl WorkerCommand {
             | Self::Execution { seat, .. }
             | Self::Autopilot { seat, .. } => Some(*seat),
             Self::CombatDraft { draft } => Some(draft.seat),
+            Self::Seat { change } => Some(change.seat),
             _ => None,
         };
         if seat.is_some_and(|seat| usize::from(seat) >= mtg_core::PlayerCount::MAX)
@@ -108,6 +117,7 @@ pub struct WorkerReady {
     pub status: ExecutionStatus,
     /// Each seat's committed stream head, as in every committing reply.
     pub heads: Heads,
+    pub handed: Vec<Handed>,
     #[doc(hidden)]
     pub read: crate::store::ReadDescriptor,
 }
@@ -139,6 +149,13 @@ pub enum WorkerReply {
         status: ExecutionStatus,
         heads: Heads,
     },
+    /// `handed`: who plays each person's seat now, whatever became of the change.
+    Seat {
+        outcome: SeatOutcome,
+        handed: Vec<Handed>,
+        status: ExecutionStatus,
+        heads: Heads,
+    },
     /// `page` is the worker's stream page JSON, forwarded to HTTP unparsed.
     Page {
         entries: u32,
@@ -165,6 +182,7 @@ impl WorkerReply {
             Self::Submission { status, .. }
             | Self::Advanced { status, .. }
             | Self::Clocked { status, .. }
+            | Self::Seat { status, .. }
             | Self::Autopilot { status, .. } => Some(status),
             _ => None,
         }
@@ -175,6 +193,7 @@ impl WorkerReply {
             Self::Submission { heads, .. }
             | Self::Advanced { heads, .. }
             | Self::Clocked { heads, .. }
+            | Self::Seat { heads, .. }
             | Self::Autopilot { heads, .. } => Some(*heads),
             _ => None,
         }
@@ -412,9 +431,21 @@ fn own_limits() -> Result<KernelLimits, String> {
     }
     limits_at(group)
 }
-fn handle(worker: &mut Worker, directory: &Path, command: WorkerCommand) -> WorkerReply {
+#[doc(hidden)]
+pub fn handle(worker: &mut Worker, directory: &Path, command: WorkerCommand) -> WorkerReply {
+    let sender = match &command {
+        WorkerCommand::Submit { seat, grant, .. }
+        | WorkerCommand::CancelQueued { seat, grant, .. }
+        | WorkerCommand::Autopilot { seat, grant, .. } => Some((*seat, *grant)),
+        _ => None,
+    };
+    if sender.is_some_and(|(seat, grant)| !worker.commands(seat, grant)) {
+        return WorkerReply::Error {
+            code: WorkerErrorCode::Conflict,
+        };
+    }
     match command {
-        WorkerCommand::Submit { seat, request } => {
+        WorkerCommand::Submit { seat, request, .. } => {
             match worker.submit(seat, request, Instant::now()) {
                 Ok(result) => WorkerReply::Submission {
                     result,
@@ -424,7 +455,7 @@ fn handle(worker: &mut Worker, directory: &Path, command: WorkerCommand) -> Work
                 Err(reason) => failure(directory, &reason),
             }
         }
-        WorkerCommand::CancelQueued { seat, request } => {
+        WorkerCommand::CancelQueued { seat, request, .. } => {
             match worker.cancel_queued(seat, request, Instant::now()) {
                 Ok(result) => WorkerReply::Submission {
                     result,
@@ -490,7 +521,7 @@ fn handle(worker: &mut Worker, directory: &Path, command: WorkerCommand) -> Work
                 Err(reason) => failure(directory, &reason),
             }
         }
-        WorkerCommand::Autopilot { seat, request } => {
+        WorkerCommand::Autopilot { seat, request, .. } => {
             let token = request.pay.as_ref().map(|pay| pay.token.clone());
             let mut paying = false;
             match worker.step(Instant::now(), |worker, _| {
@@ -508,6 +539,25 @@ fn handle(worker: &mut Worker, directory: &Path, command: WorkerCommand) -> Work
                     },
                     status,
                     heads: worker.host_state().viewer_cursors,
+                },
+                Err(reason) => failure(directory, &reason),
+            }
+        }
+        WorkerCommand::Seat { change } => {
+            let mut outcome = SeatOutcome::Stale;
+            let stepped = worker.step(Instant::now(), |worker, now| {
+                outcome = worker.change_seat(&change, now)?;
+                Ok(worker.host_state().phase.execution_status())
+            });
+            match stepped {
+                Ok(status) => WorkerReply::Seat {
+                    outcome,
+                    handed: worker.host_state().handed.clone(),
+                    status,
+                    heads: worker.host_state().viewer_cursors,
+                },
+                Err(reason) if reason == crate::worker::NOT_A_PERSONS => WorkerReply::Error {
+                    code: WorkerErrorCode::InvalidRequest,
                 },
                 Err(reason) => failure(directory, &reason),
             }
@@ -580,10 +630,8 @@ fn serve(
     if automation.seats.seating() != worker.game.seating() {
         return Err("automation names another number of seats".into());
     }
-    if automation.automated().contains(&true) {
-        let seats = crate::practice::Practice::seats(automation, &worker.catalog);
-        worker.set_automation(seats);
-    }
+    let seats = crate::practice::Practice::seats(automation, &worker.catalog);
+    worker.set_automation(seats);
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     write_frame(
@@ -598,6 +646,7 @@ fn serve(
                     limits,
                     status: worker.host_state().phase.execution_status(),
                     heads: worker.host_state().viewer_cursors,
+                    handed: worker.host_state().handed.clone(),
                     read: worker.read_descriptor()?,
                 },
             },

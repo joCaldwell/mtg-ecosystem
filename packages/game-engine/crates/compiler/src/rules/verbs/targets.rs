@@ -1,4 +1,6 @@
 use super::*;
+use mtg_contracts::Together;
+use mtg_contracts::kir::TargetKind;
 
 /// CR 115.10a, 608.2d: only printed targets announce slots. A set
 /// selected during resolution acts as a single operand of the verb.
@@ -76,14 +78,187 @@ fn printed_group(
     requirement: TargetRequirement,
 ) -> Result<u32, Failure> {
     let (printed, _) = crate::operands::target_occurrence(what)?;
-    let number = target_number(cx, what)?;
-    let controller = printed_controller(cx, printed, None)?;
-    let controller = controller.map(|player| picked(cx, player));
-    let reads = TargetReads {
-        number,
-        ..target_reads(cx, printed, controller.as_ref())
+    // CR 120.1a, 120.3h: a battle is a damage recipient of its own kind.
+    // Battle cards are not admitted, so a printed battle alternative is
+    // rejected here rather than dropped from the recipients.
+    let damage = requirement == TargetRequirement::DamageRecipient;
+    if damage && names_battle(printed) {
+        return Err(operand("damage_recipient", "battle"));
+    }
+    let things = aimed_at(cx, what, None)?;
+    let admits = |kind: &TargetKind| match (&kind.place, requirement) {
+        (kir::Place::Players { .. }, _) => damage,
+        // What each verb may do off the battlefield, the contracts say.
+        (_, TargetRequirement::Permanent) => true,
+        (kir::Place::Battlefield, _) => kind.is.only_creatures() || damage && kind.damageable(),
+        _ => false,
     };
-    bind_printed_target(cx.program, cx.slots, what, requirement, &reads)
+    if !things.iter().all(admits) {
+        let detail = requirement.noncreature_rejection().unwrap_or("place");
+        return Err(operand("target", detail));
+    }
+    bind(cx, what, things)
+}
+
+/// The filter or one of its `allOf`/`anyOf` children prints the battle type.
+fn names_battle(filter: &ast::ObjectFilter) -> bool {
+    filter.types.iter().flatten().any(|kind| kind == "battle")
+        || (filter.all_of.iter().chain(&filter.any_of).flatten()).any(names_battle)
+}
+
+/// CR 601.2c: a target's description, read as it is announced and again as it
+/// is checked (CR 608.2b): the step's names, and only a kept choice's answer.
+struct Aiming<'s, 'a> {
+    step: Step<'s, 'a>,
+    /// CR 115.3: "other" names an earlier target, which another rule keeps
+    /// apart ([`TargetSpec::distinct_from`]).
+    distinct: bool,
+    /// Whose graveyard it is, where the caller knows.
+    owner: Option<PlayerExpr>,
+}
+
+impl crate::operands::Place for Aiming<'_, '_> {
+    fn you(&self) -> PlayerExpr {
+        self.step.you()
+    }
+    fn member(&self) -> u32 {
+        self.step.member()
+    }
+    fn object(&mut self, what: &ast::ObjectRef) -> Result<Ref, Failure> {
+        self.step.object(what)
+    }
+    fn that_one(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+        self.step.that_one(who)
+    }
+    fn known(&mut self, who: &ast::PlayerRef) -> Result<Option<PlayerExpr>, Failure> {
+        self.step.known(who)
+    }
+    fn vars(&self) -> Option<&crate::compose::vars::VarIds<'_>> {
+        self.step.vars()
+    }
+    fn count(&mut self, of: &ast::ObjectFilter) -> Result<Amount, Failure> {
+        self.step.count(of)
+    }
+    fn own(&mut self, amount: &ast::Amount) -> Result<Option<Amount>, Failure> {
+        self.step.own(amount)
+    }
+    fn among(&mut self, among: &ast::ObjectRef) -> Result<SetExpr, Failure> {
+        self.step.among(among)
+    }
+    fn other(&mut self, of: &ast::ObjectFilter) -> Result<Option<Ref>, Failure> {
+        match self.distinct {
+            true => Ok(None),
+            false => crate::operands::excluded_object(of),
+        }
+    }
+    fn than(&mut self) -> Option<Ref> {
+        self.step.than()
+    }
+    fn that_player(&mut self, of: &ast::ObjectFilter) -> Result<PlayerExpr, Failure> {
+        let player = self.step.that_player(of)?;
+        Ok(picked(self.step.cx, player))
+    }
+    fn controls(&self, player: PlayerExpr) -> PlayerExpr {
+        picked(self.step.cx, player)
+    }
+    fn related(&mut self, what: &ast::ObjectRef) -> Result<Ref, Failure> {
+        self.step.related(what)
+    }
+    fn shared(&mut self, with: &ast::CharacteristicOperand) -> Result<SetExpr, Failure> {
+        self.step.shared(with)
+    }
+    fn owner(&mut self, of: &ast::ObjectFilter) -> Result<Option<PlayerExpr>, Failure> {
+        use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+        // CR 404.1: "a single graveyard" has one owner, whoever that is.
+        // So has "an opponent's graveyard" ([`crate::operands::share_graveyard`]).
+        match of.zone.as_deref().and_then(|zone| zone.owner.as_deref()) {
+            Some(Owner::AnySingle) => return Ok(Some(PlayerExpr::EachPlayer)),
+            Some(Owner::AnOpponent) => return Ok(Some(PlayerExpr::opponents_of(self.you()))),
+            _ => {}
+        }
+        let owner = match self.owner.clone() {
+            Some(owner) => Some(owner),
+            None => self.step.owner(of)?,
+        };
+        Ok(owner.map(|player| picked(self.step.cx, player)))
+    }
+}
+
+/// CR 115.1, 601.2c: the kinds of thing the target `what` may be.
+pub(super) fn aimed_at(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    owner: Option<PlayerExpr>,
+) -> Result<Vec<TargetKind>, Failure> {
+    let (printed, _) = crate::operands::target_occurrence(what)?;
+    let distinct = crate::operands::distinct_slot(what, cx.slots)?.is_some();
+    aimed(cx, printed, distinct, owner)
+}
+
+/// [`aimed_at`] of a description alone.
+pub(super) fn aimed(
+    cx: &mut StepCx<'_>,
+    printed: &ast::ObjectFilter,
+    distinct: bool,
+    owner: Option<PlayerExpr>,
+) -> Result<Vec<TargetKind>, Failure> {
+    let mut at = Aiming {
+        step: cx.at(None),
+        distinct,
+        owner,
+    };
+    let mut things = crate::operands::things(printed, &mut at)?;
+    for kind in &mut things {
+        // CR 115.4: an untyped "another target" is a damage recipient.
+        if kind.place == kir::Place::Battlefield && untyped(printed) {
+            return Err(operand("things", "untyped"));
+        }
+        // CR 601.2c, 603.3d: the cards of a player the trigger or a
+        // per-player pick names. Another target is a condition on the whole
+        // group ([`Together::Same`]).
+        if let kir::Place::Cards { zone } = &mut kind.place
+            && let kir::ZoneExpr::Graveyard { of } = zone
+            && !of.is_you()
+            && !of.is_opponents_of_you()
+        {
+            let of = std::mem::replace(of, PlayerExpr::EachPlayer);
+            *zone = kir::ZoneExpr::Graveyards;
+            if !of.is_target() {
+                kind.is.0.push(Atom::OwnedBy { player: of });
+            }
+        }
+    }
+    Ok(things)
+}
+
+/// Whether a description says no kind of thing (CR 109.2, 903.3d).
+fn untyped(filter: &ast::ObjectFilter) -> bool {
+    filter.types.iter().flatten().next().is_none()
+        && filter.commander.is_none()
+        && filter.cls.is_none()
+        && filter.subtypes.is_none()
+        && filter.all_of.is_none()
+        && filter.any_of.is_none()
+}
+
+/// CR 601.2c, 608.2b: announces one occurrence, how many it names, what they
+/// satisfy together and which targets they differ from.
+fn bind(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    things: Vec<TargetKind>,
+) -> Result<u32, Failure> {
+    let (_, selection) = crate::operands::target_occurrence(what)?;
+    let number = target_number(cx, what)?;
+    let together = crate::operands::target_together(what, cx.x.is_none())?;
+    let prior = crate::operands::distinct_slot(what, cx.slots)?;
+    let slot =
+        crate::operands::bind_target_group(cx.program, cx.slots, selection, things, &number)?;
+    let target = &mut cx.program.targets[slot as usize];
+    target.together = together;
+    crate::operands::share_graveyard(target, what)?;
+    crate::operands::distinguish(cx.program, slot, prior);
+    Ok(slot)
 }
 
 /// CR 601.2c: "that player" in a per-player pick is the pick's player.
@@ -95,48 +270,6 @@ fn picked(cx: &StepCx<'_>, player: PlayerExpr) -> PlayerExpr {
             who: Ref::PickPlayer,
         },
         other => other,
-    }
-}
-
-/// CR 601.2c, 608.2b: what a target's printed description reads. "That
-/// spell" resolves through the block account, so `printed` is the account's
-/// own node; another object's stat is not read when targets are chosen. A
-/// number the sentence computes is read then, and again as they are checked.
-pub(super) fn target_reads<'a>(
-    cx: &mut StepCx<'_>,
-    printed: &ast::ObjectFilter,
-    controller: Option<&'a PlayerExpr>,
-) -> TargetReads<'a> {
-    let (context, announced) = (cx.context, cx.x.is_none());
-    let than = than(cx);
-    let named = |cx: &StepCx<'_>, amount: &_| match crate::operands::measured_attribute(amount)? {
-        (object @ (ast::ObjectRef::That(_) | ast::ObjectRef::It(_)), stat) => {
-            let role = references::object(object)?.event_object_role()?;
-            (cx.event.supplies_object(role)).then_some(Amount::StatOf {
-                object: Ref::EventObject { role },
-                stat,
-            })
-        }
-        _ => None,
-    };
-    let mut bound = |amount: &ast::Amount| match amount {
-        ast::Amount::X(_) if announced => None,
-        ast::Amount::X(_)
-        | ast::Amount::Count(_)
-        | ast::Amount::LifeTotal(_)
-        | ast::Amount::CounterCount(_) => cx.number(amount).ok(),
-        _ => named(cx, amount),
-    };
-    TargetReads {
-        controller,
-        than,
-        measured: printed
-            .properties
-            .iter()
-            .flatten()
-            .map(|property| bound(&property.comparison.value))
-            .collect(),
-        ..TargetReads::new(context, announced)
     }
 }
 
@@ -172,7 +305,7 @@ pub(super) fn graveyard_group(
         {
             let next = PlayerExpr::target(cx.program.targets.len() as u32 + 1);
             let cards = owned_graveyard_target(cx, what, own_only, Some(next.clone()))?;
-            if pilot_player(cx, player)? != next {
+            if cx.doer(player)? != next {
                 return Err(operand("target", "own_graveyard_filter"));
             }
             return Ok(cards);
@@ -193,15 +326,29 @@ pub(super) fn owned_graveyard_target(
     own_only: bool,
     owner: Option<PlayerExpr>,
 ) -> Result<u32, Failure> {
-    let (printed, ..) = crate::operands::target_occurrence(what)?;
-    let number = target_number(cx, what)?;
-    let owner = owner.map(|player| picked(cx, player));
-    let reads = TargetReads {
-        number,
-        owner: owner.as_ref(),
-        ..target_reads(cx, printed, None)
+    let whose = owner.as_ref().and_then(PlayerExpr::target_slot);
+    let things = aimed_at(cx, what, owner)?;
+    let yours = |kind: &TargetKind| match &kind.place {
+        kir::Place::Cards { zone } => {
+            !own_only || matches!(zone, kir::ZoneExpr::Graveyard { of } if of.is_you())
+        }
+        _ => false,
     };
-    bind_graveyard_target(cx.program, cx.slots, what, own_only, &reads)
+    if !things.iter().all(yours) {
+        return Err(operand("target", "own_graveyard_filter"));
+    }
+    let slot = bind(cx, what, things)?;
+    if let Some(player) = whose {
+        let target = &mut cx.program.targets[slot as usize];
+        if target.together.is_some() {
+            return Err(operand("target", "group_constraints"));
+        }
+        target.together = Some(Together::Same {
+            by: mtg_contracts::Compared::Owner,
+            with: Some(player),
+        });
+    }
+    Ok(slot)
 }
 
 /// The zone a target prints, other than the battlefield a permanent is on.
