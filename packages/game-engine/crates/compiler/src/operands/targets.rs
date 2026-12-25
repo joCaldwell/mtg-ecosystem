@@ -127,8 +127,10 @@ pub(crate) fn share_graveyard(
     what: &ast::ObjectRef,
 ) -> Result<(), Failure> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
-    let (filter, _) = target_occurrence(what)?;
-    let one = target_zone(filter).is_some_and(|zone| {
+    let ast::ObjectRef::Target(printed) = what else {
+        return Ok(());
+    };
+    let one = target_zone(&printed.filter).is_some_and(|zone| {
         let owner = zone.owner.as_deref();
         zone.zone == ast::Zone::Graveyard
             && matches!(owner, Some(Owner::AnySingle | Owner::AnOpponent))

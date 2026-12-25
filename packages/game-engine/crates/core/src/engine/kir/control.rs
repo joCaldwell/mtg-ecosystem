@@ -875,8 +875,7 @@ impl Task {
                 }
             ) =>
             {
-                let secret =
-                    matches!(node, Node::Choose { chooser, .. } if chooser.is_secret());
+                let secret = matches!(node, Node::Choose { chooser, .. } if chooser.is_secret());
                 if !secret && !node.projects_players() {
                     named = kept::answers_shown(answers);
                 }
