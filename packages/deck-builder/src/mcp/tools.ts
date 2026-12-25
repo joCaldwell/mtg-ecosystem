@@ -24,8 +24,8 @@ import { compareDecks, forkDeck } from "../deck/fork.ts";
 import { compareDeckSources, recordOwnership } from "../deck/sourcing.ts";
 import { exportDeck, fillFromList } from "../deck/interop.ts";
 import { cardHistories, listLog, markReviewed, unreviewedCount } from "../deck/log.ts";
-import { type Change, applyChanges, setDeckFormat } from "../deck/membership.ts";
-import { DEFAULT_FORMAT, FORMAT_IDS, formatOf, legalitySql, sizeText, type Legality } from "../formats.ts";
+import { type Change, applyChanges } from "../deck/membership.ts";
+import { DEFAULT_FORMAT, FORMAT_IDS, findFormat, formatOf, legalitySql, sizeText, type Legality } from "../formats.ts";
 import { createProposal, getProposal, listProposals, amendProposal, withdrawProposal } from "../deck/proposals.ts";
 import {
   createDeck,
@@ -787,7 +787,6 @@ export const TOOLS: ToolDef[] = [
     run: ({ db, actor }, a) => {
       const deck = deckId(db, actor, a.deck, true);
       requireDirectCardEdit(db, actor, deck);
-      if (a.format !== undefined) setDeckFormat(db, actor, deck, a.format);
       const adds = (a.add ?? []) as Array<{ card: string; quantity?: number; slot?: string; secondary_slots?: string[] }>;
       const removes = (a.remove ?? []) as Array<{ card: string; quantity?: number; to_maybe?: boolean }>;
       const addCards = resolveCards(db, adds.map((x) => x.card));
@@ -832,8 +831,8 @@ export const TOOLS: ToolDef[] = [
       withTransaction(db, () => {
         const printings = new Map<string, Allocation[]>();
         for (const p of a.printings ?? []) printings.set(resolveCard(db, p.card).oracle_id, p.copies);
-        if (changes.length || printings.size)
-          logId = applyChanges(db, actor, deck, changes, { kind: "edit", printings, summary: a.note?.trim() || undefined });
+        if (changes.length || printings.size || a.format)
+          logId = applyChanges(db, actor, deck, changes, { kind: "edit", printings, format: findFormat(a.format), summary: a.note?.trim() || undefined });
       });
       const did = [
         adds.length ? `added ${adds.length}` : null,

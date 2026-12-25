@@ -47,7 +47,7 @@ import { compareDecks, forkDeck } from "./deck/fork.ts";
 import { applyImport, exportDeck, exportPublicDeck, previewImport, readImportChoices } from "./deck/interop.ts";
 import { ownershipEvidence } from "./deck/sourcing.ts";
 import { cardHistory, hideLogEntry, listLog, unreviewedCount } from "./deck/log.ts";
-import { applyChanges, setDeckFormat, undo } from "./deck/membership.ts";
+import { applyChanges, undo } from "./deck/membership.ts";
 import { knownTokens, tokenPrintings } from "./deck/tokens.ts";
 import { deckBrackets, getPower, setPowerTarget, recordPowerAssessment } from "./deck/power.ts";
 import {
@@ -72,6 +72,7 @@ import {
   setDeckCategory,
   setDeckParent,
   updateSlot,
+  requireFormat,
 } from "./deck/service.ts";
 import { getProfile, getDocumentEdit, listDocumentEdits, ruleDocumentEdit, setProfile } from "./documents.ts";
 import { MCP_PATH, createAgentEndpoint } from "./mcp/http.ts";
@@ -360,7 +361,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   route("PATCH", /^\/api\/decks\/(\d+)$/, (actor, [id], body) => withTransaction(db, () => {
     if (body.name !== undefined) renameDeck(db, actor, num(id), String(body.name));
     if (body.category !== undefined) setDeckCategory(db, actor, num(id), body.category);
-    if (body.format !== undefined) setDeckFormat(db, actor, num(id), String(body.format));
+    if (body.format !== undefined) applyChanges(db, actor, num(id), [], { kind: "edit", format: requireFormat(String(body.format)) });
     if (body.parent_id !== undefined)
       setDeckParent(db, actor, num(id), body.parent_id == null ? null : num(body.parent_id));
     return { state: state(actor, num(id)) };

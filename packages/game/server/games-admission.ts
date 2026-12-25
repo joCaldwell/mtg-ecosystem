@@ -106,6 +106,8 @@ export function createAdmissionChecker(ctx: AdmissionContext) {
   async function check(format: Format, decks: readonly SeatDeck[], server: string | undefined, fill: boolean, useCache = false, caller?: AbortSignal): Promise<{ admission: GameAdmission; decks?: GameCards[] }> {
     const native = adapterFor({ server });
     if (!native) return { admission: unavailable(server ? "server_offline" : "native_unconfigured") };
+    // A server on another build may judge by other rules, or not know the format.
+    if (server && options.servers?.status(server).status === "update_required") return { admission: unavailable("update_required") };
     if (!validIdentity(native.identity)) return { admission: unavailable("identity_mismatch") };
     const request = decks.map(deck => ({ cards: deck.cards, fill: fill && "precon" in deck }));
     const serverKey = server ?? "", cacheKey = admissionKey(format, server, native.identity, request);

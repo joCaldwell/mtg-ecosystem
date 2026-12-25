@@ -102,7 +102,9 @@ pub fn project(pin: Option<&str>, start: &MatchStart) -> Result<Catalog, String>
 /// becomes a basic land of the commanders' colour identity, or of the colours
 /// of the deck's own cards where the format has no commanders, taking the
 /// colours in turn in WUBRG order, or Wastes for none. An illegal card stays
-/// for admission to refuse, as does a deck whose commander cannot be inspected.
+/// for admission to refuse, as does a deck whose commander cannot be inspected
+/// and a card in more copies than the format's number: only a compiled card
+/// tells whether its text allows them (CR 100.2a).
 pub fn fill(artifact: &BulkArtifact, format: FormatId, deck: &mut Decklist) -> Result<(), String> {
     let inspection = inspect_dynamic_deck(artifact, format, &rows(deck));
     let identity = match (&format.commanders, inspection.commander_color_identity) {
@@ -122,7 +124,9 @@ pub fn fill(artifact: &BulkArtifact, format: FormatId, deck: &mut Decklist) -> R
         .card_gaps
         .iter()
         .filter(|gap| {
-            gap.role == DeckRole::Main && gap.issues.iter().all(|issue| only_unplayable(issue.code))
+            gap.role == DeckRole::Main
+                && gap.quantity <= u64::from(format.copies)
+                && gap.issues.iter().all(|issue| only_unplayable(issue.code))
         })
         .map(|gap| gap.oracle_id.as_str())
         .collect::<BTreeSet<_>>();

@@ -7,9 +7,10 @@ import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { backupDatabase, restoreDatabase } from "../src/backups.ts";
 import { openDb, SCHEMA_VERSION, SchemaError } from "../src/db.ts";
-import { setDeckFormat } from "../src/deck/membership.ts";
+import { applyChanges } from "../src/deck/membership.ts";
 import { createDeck, getDeck, listDecks } from "../src/deck/service.ts";
 import { ownershipEvidence } from "../src/deck/sourcing.ts";
+import { formatOf } from "../src/formats.ts";
 import { ingestCards } from "../src/ingest.ts";
 import { acquireProcessLock } from "../src/process-lock.ts";
 import { Database } from "../src/sqlite.ts";
@@ -109,7 +110,7 @@ test("a version 21 file with appended columns upgrades to a new file's exact sha
     // Only Commander's legality was kept, so a deck of another format waits for the next refresh.
     const list = () => getDeck(upgraded, OWNER, 7).computed.problems.map(p => p.code);
     assert.deepEqual(list(), ["size", "commanders", "copies"]);
-    setDeckFormat(upgraded, OWNER, 7, "pioneer");
+    applyChanges(upgraded, OWNER, 7, [], { kind: "edit", format: formatOf("pioneer") });
     assert.deepEqual(list(), ["size", "legality_unknown"]);
     assert.ok(createDeck(upgraded, OWNER, "Next list") > 100);
     upgraded.prepare("DELETE FROM game_launches WHERE id=?").run(record.id);
@@ -121,7 +122,7 @@ test("a version 21 file with appended columns upgrades to a new file's exact sha
     upgraded.exec(`PRAGMA foreign_keys = OFF; UPDATE meta SET value='36' WHERE key='schema_version';
       DROP VIEW game_grants; DROP TRIGGER blocks_part_people; DROP TRIGGER users_banned; DROP TRIGGER game_launches_stays_shared;
       DROP TABLE lobby_seats; DROP TABLE lobby_removed; DROP TABLE game_people; DROP TABLE game_lobbies; ALTER TABLE game_launches DROP COLUMN shared;
-      DROP TRIGGER edit_version_decks; ALTER TABLE decks DROP COLUMN format; ALTER TABLE decks DROP COLUMN cover_oracle_id;
+      DROP TRIGGER edit_version_decks; ALTER TABLE decks DROP COLUMN format; ALTER TABLE decks DROP COLUMN cover_oracle_id; ALTER TABLE log DROP COLUMN format_json;
       CREATE TRIGGER edit_version_decks AFTER UPDATE OF name ON decks BEGIN SELECT 1; END;
       ALTER TABLE cards ADD COLUMN commander_legality TEXT NOT NULL DEFAULT 'legal'; ALTER TABLE cards DROP COLUMN legalities`);
     upgraded.prepare("INSERT INTO game_replays VALUES('m',2,'[]',0,1,'1',0,1,?,0)").run(gzipSync(JSON.stringify(replay)));

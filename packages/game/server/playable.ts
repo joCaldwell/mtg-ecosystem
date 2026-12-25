@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import type { Actor, ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
-import { commandersFit, formatOf, isLegal, sizeFits } from "@mtg-ecosystem/deck-builder/formats";
+import { commandersFit, deckProblems, formatOf, sizeFits } from "@mtg-ecosystem/deck-builder/formats";
 import type { BlockedDeck } from "../shared/contracts.ts";
 
 /** The cards the offered server release plays: `playable.json`, a release
@@ -16,6 +16,8 @@ export interface PlayableList {
 }
 
 const PLAYABLE_URL = /^https:\/\/github\.com\/joCaldwell\/mtg-ecosystem\/releases\/download\/server-([a-f0-9]{12})\/playable\.json$/;
+/** The most cards one player can own in a game: the engine's `OWNED_LIMIT` (capacities.rs). */
+const OWNED_LIMIT = 100;
 const RETRY_MS = 60_000;
 
 /** `release.json`'s playable asset; null when it names none. */
@@ -57,27 +59,24 @@ export function playableList(asset: PlayableAsset | null, fetchBytes: (url: stri
   };
 }
 
-/** The actor's decks that live games admit now, by the list: its
- * format's commanders (admission checks the pair) and size, one copy of each
- * commander, no companion, every card legal and playable; and why each other
- * deck is held back (an empty deck is in neither). Launch admission decides. */
+/** The actor's decks that live games admit now, by the list: legal in their
+ * format (admission checks a pair of commanders), no larger than a game
+ * holds, no companion, every card playable; and why each other deck is held
+ * back (an empty deck is in neither). Launch admission decides. */
 export async function playableDecks(ports: ApplicationPorts, actor: Actor, list: PlayableList): Promise<{ deck_ids: number[]; blocked: BlockedDeck[] }> {
-  const rows = await ports.sql(() => ports.ownedDeckCards(actor));
-  const decks = new Map<number, Record<BlockedDeck["reason"], number> & { format: string }>();
-  for (const row of rows) {
-    const deck = decks.get(row.deck_id) ?? { format: row.format, commanders: 0, copies: 0, companion: 0, size: 0, legality: 0, cards: 0 };
-    if (row.role === "commander") { deck.commanders += 1; deck.copies = Math.max(deck.copies, row.quantity); }
-    if (row.role === "companion") deck.companion += 1;
-    else deck.size += row.quantity;
-    if (!isLegal(row.legality) || row.legality === "restricted" && row.quantity > 1) deck.legality += 1;
-    if (!list.ids.has(row.oracle_id)) deck.cards += 1;
-    decks.set(row.deck_id, deck);
-  }
+  const decks = new Map<number, ReturnType<ApplicationPorts["ownedDeckCards"]>>();
+  for (const card of await ports.sql(() => ports.ownedDeckCards(actor))) decks.set(card.deck_id, [...decks.get(card.deck_id) ?? [], card]);
   const deck_ids: number[] = [], blocked: BlockedDeck[] = [];
-  for (const [deck_id, deck] of [...decks].sort(([a], [b]) => a - b)) {
-    const format = formatOf(deck.format);
-    const reason = !commandersFit(format, deck.commanders) ? "commanders" : deck.copies > 1 ? "copies" : deck.companion ? "companion" : !sizeFits(format, deck.size) ? "size" : deck.legality ? "legality" : deck.cards ? "cards" : null;
-    if (reason) blocked.push({ deck_id, reason, count: deck[reason] }); else deck_ids.push(deck_id);
+  for (const [deck_id, cards] of [...decks].sort(([a], [b]) => a - b)) {
+    const format = formatOf(cards[0]!.format), commanders = cards.filter(card => card.role === "commander");
+    const size = cards.reduce((n, card) => card.role === "companion" ? n : n + card.quantity, 0);
+    const illegal = new Set(deckProblems(format, cards).flatMap(problem => "oracle_id" in problem ? [problem.oracle_id] : []));
+    for (const card of cards) if (card.legality === null) illegal.add(card.oracle_id);
+    const counts: Record<BlockedDeck["reason"], number> = { commanders: commanders.length, copies: Math.max(0, ...commanders.map(card => card.quantity)),
+      companion: cards.filter(card => card.role === "companion").length, size, legality: illegal.size, cards: cards.filter(card => !list.ids.has(card.oracle_id)).length };
+    const reason = !commandersFit(format, counts.commanders) ? "commanders" : counts.copies > 1 ? "copies" : counts.companion ? "companion"
+      : !sizeFits(format, size) || size > OWNED_LIMIT ? "size" : counts.legality ? "legality" : counts.cards ? "cards" : null;
+    if (reason) blocked.push({ deck_id, reason, count: counts[reason] }); else deck_ids.push(deck_id);
   }
   return { deck_ids, blocked };
 }

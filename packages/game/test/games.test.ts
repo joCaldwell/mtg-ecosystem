@@ -404,8 +404,8 @@ test("the playable list is served only as release.json pins it, and marks the de
   const other = newDeck(f.db); add(f.db, other, "id-atraxa", { role: "commander" }); add(f.db, other, "id-counterspell"); add(f.db, other, "id-forest", { quantity: 98 });
   const pair = newDeck(f.db); add(f.db, pair, "id-atraxa", { role: "commander" }); add(f.db, pair, "id-solring", { role: "commander" }); add(f.db, pair, "id-forest", { quantity: 98 });
   const twice = newDeck(f.db); add(f.db, twice, "id-atraxa", { role: "commander", quantity: 2 }); add(f.db, twice, "id-forest", { quantity: 98 });
-  const pioneer = newDeck(f.db); add(f.db, pioneer, "id-forest", { quantity: 59 }); add(f.db, pioneer, "id-solring");
-  f.db.exec(`UPDATE decks SET format='pioneer' WHERE id=${pioneer}; UPDATE cards SET legalities=json_set(legalities,'$.pioneer','legal') WHERE oracle_id='id-forest'`);
+  const pioneer = newDeck(f.db); add(f.db, pioneer, "id-forest", { quantity: 55 }); add(f.db, pioneer, "id-solring", { quantity: 5 });
+  f.db.exec(`UPDATE decks SET format='pioneer' WHERE id=${pioneer}; UPDATE cards SET legalities=json_set(legalities,'$.pioneer','legal') WHERE oracle_id IN ('id-forest', 'id-solring')`);
   const bytes = new TextEncoder().encode(JSON.stringify({ oracle_ids: ["id-atraxa", "id-forest", "id-solring"] }));
   const asset = { url: "https://example.invalid/playable.json", sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length };
   assert.equal(await playableList(asset, async () => bytes.map(b => b === 0x61 ? 0x62 : b))(), null);

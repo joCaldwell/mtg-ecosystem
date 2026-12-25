@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { createApp } from "../src/app.ts";
 import { openDb } from "../src/db.ts";
-import { applyChanges } from "../src/deck/membership.ts";
+import { applyChanges, undo } from "../src/deck/membership.ts";
 import { createDeck, getDeck } from "../src/deck/service.ts";
 import { deckProblems, FORMATS, type CheckedCard } from "../src/formats.ts";
 import { ingestCards, type ScryfallCard } from "../src/ingest.ts";
@@ -71,5 +71,8 @@ test("over MCP a deck is made in a format, its banned card named and a legal one
     const { deck: after, cards } = getDeck(db, OWNER, led);
     assert.deepEqual([after.format, after.color_identity, after.revision > before, cards.map(c => [c.name, c.role, c.quantity])],
       ["modern", "", true, [["Isamaru, Hound of Konda", "card", 1], ["Plains", "card", 59]]]);
+    undo(db, OWNER, (db.prepare("SELECT max(id) id FROM log WHERE deck_id = ?").get(led) as { id: number }).id);
+    const undone = getDeck(db, OWNER, led);
+    assert.deepEqual([undone.deck.format, undone.cards.map(c => [c.name, c.role])], ["commander", [["Isamaru, Hound of Konda", "commander"], ["Plains", "card"]]]);
   } finally { await client.close(); await app.close(); db.close(); }
 });

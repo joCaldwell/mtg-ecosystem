@@ -424,6 +424,8 @@ const LOG_CARDS = `CREATE TABLE log_cards (
   before_json TEXT
 );`;
 
+// The formats around an act that changed a deck's, so undo can restore it.
+const LOG_FORMAT = "format_json TEXT CHECK (json_valid(format_json))";
 const DECK_FORMAT = "format TEXT NOT NULL DEFAULT 'commander'";
 const DECK_COVER = "cover_oracle_id TEXT REFERENCES cards(oracle_id)";
 const CARD_LEGALITIES = "legalities TEXT NOT NULL DEFAULT '{}'";
@@ -644,7 +646,7 @@ CREATE TABLE log (
   -- Spec §8.4: unset until an agent has read this entry.
   reviewed_at   TEXT,
   ts            TEXT NOT NULL DEFAULT (datetime('now'))
-, user_id INTEGER NOT NULL DEFAULT 1 REFERENCES users(id), author_user_id INTEGER NOT NULL DEFAULT 1 REFERENCES users(id), author_via TEXT NOT NULL DEFAULT 'ui' CHECK (author_via IN ('ui','agent')), author_label TEXT NOT NULL DEFAULT 'ui', hidden INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1)), ${LOG_SHORTLISTED});
+, user_id INTEGER NOT NULL DEFAULT 1 REFERENCES users(id), author_user_id INTEGER NOT NULL DEFAULT 1 REFERENCES users(id), author_via TEXT NOT NULL DEFAULT 'ui' CHECK (author_via IN ('ui','agent')), author_label TEXT NOT NULL DEFAULT 'ui', hidden INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1)), ${LOG_SHORTLISTED}, ${LOG_FORMAT});
 
 ${LOG_CARDS}
 
@@ -1229,6 +1231,7 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
 // Commander's is known, so the other keys stay missing (formats.ts).
 function addFormats(db: Database) {
   db.exec(`ALTER TABLE decks ADD COLUMN ${DECK_FORMAT}; ALTER TABLE decks ADD COLUMN ${DECK_COVER};
+    ALTER TABLE log ADD COLUMN ${LOG_FORMAT};
     DROP TRIGGER edit_version_decks; ${EDIT_VERSION_DECKS}
     ALTER TABLE cards ADD COLUMN ${CARD_LEGALITIES};
     UPDATE cards SET legalities = json_object('commander', commander_legality);

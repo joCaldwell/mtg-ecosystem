@@ -270,8 +270,7 @@ export function performLibrary(session: PlaytestSession, action: LibraryAction, 
       for (const { card } of deck.cards) session.cards[card.oracle_id] = card;
       // Seated as a fresh start seats them: the chosen count, board-only.
       session.frame = newGameFrame(f.opening.mode, next.opponents, deck);
-      session.starting_life = deck.life;
-      session.frame.game = { step: f.step + 1, deck_revision: next.deck_revision };
+      session.frame.game = { step: f.step + 1, deck_revision: next.deck_revision, starting_life: deck.life };
       break;
     }
   }

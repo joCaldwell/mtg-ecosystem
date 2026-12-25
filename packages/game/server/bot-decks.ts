@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { commandersFit, sizeFits, type Format } from "@mtg-ecosystem/deck-builder/formats";
+import { commandersFit, isLegal, sizeFits, type Format } from "@mtg-ecosystem/deck-builder/formats";
 import type { ApplicationPorts, PublicDeck } from "@mtg-ecosystem/deck-builder/application";
 import { commanderFacts } from "./game-view.ts";
 import type { GameCards, PreconDeck, PreconSummary } from "../shared/contracts.ts";
@@ -27,8 +27,9 @@ const shaped = (deck: BotDeck, format: Format) => commandersFit(format, deck.ids
  * commander's deck was sold for its format, so only its commanders must be. */
 export function precons(ports: ApplicationPorts, format: Format, playable?: ReadonlySet<string>): PreconSummary[] {
   const decks = [...load().values()].filter(deck => shaped(deck, format));
-  const legal = ports.legalCards(format, [...new Set(decks.flatMap(deck => deck.cards.map(card => card.oracle_id)))]);
-  const fits = decks.filter(({ ids, cards }) => ids.length ? ids.every(id => legal.has(id)) : cards.every(card => legal.has(card.oracle_id)));
+  const statuses = ports.legalities(format, [...new Set(decks.flatMap(deck => deck.cards.map(card => card.oracle_id)))]);
+  const legal = (id: string, quantity = 1) => isLegal(statuses.get(id) ?? null) && (statuses.get(id) !== "restricted" || quantity === 1);
+  const fits = decks.filter(({ ids, cards }) => ids.length ? ids.every(id => legal(id)) : cards.every(card => legal(card.oracle_id, card.quantity)));
   const catalog = ports.commanderDisplay(fits.flatMap(({ ids, cover }) => cover ? [cover] : ids));
   return fits.map(({ id, name, cover, colors, commanders, ids, cards }) => {
     const shown = (cover ? [cover] : ids).map(id => catalog.get(id));
@@ -37,7 +38,7 @@ export function precons(ports: ApplicationPorts, format: Format, playable?: Read
       id, name, commanders,
       commanders_playable: playable ? ids.every(id => playable.has(id)) : null,
       replacements: playable ? cards.reduce((total, { role, oracle_id, quantity }) =>
-        total + (role === "card" && !(playable.has(oracle_id) && legal.has(oracle_id)) ? quantity : 0), 0) : null,
+        total + (role === "card" && !(playable.has(oracle_id) && legal(oracle_id, quantity)) ? quantity : 0), 0) : null,
       color_identity: identity === null ? null : [..."WUBRG"].filter(c => identity.includes(c)).join(""),
       commander_art: shown.flatMap(card => card?.art ? [card.art] : []),
     };

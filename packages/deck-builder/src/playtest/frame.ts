@@ -96,13 +96,13 @@ export interface Frame {
   opening: Opening & { mode: Mode };
   /** The game this frame belongs to, once the session has started another:
    * the step it began at, where its log starts, and the deck revision it was
-   * dealt from, which undo and redo restore. Absent while the session holds
-   * one game. */
+   * dealt from and its starting life, which undo and redo restore. Absent
+   * while the session holds one game. */
   game?: GameStart;
   /** Recorded effects, oldest first. Absent while there are none. */
   effects?: ManualEffect[];
 }
-export interface GameStart { step: number; deck_revision: number }
+export interface GameStart { step: number; deck_revision: number; starting_life: number }
 /** An effect the player records by hand: what it does, tersely, its source
  * card if any, the cards and players it applies to, and whether it lasts the
  * turn: such an effect ends with the turn, or when the player clears the
@@ -322,7 +322,8 @@ export const frameSchema = z.object({
   fired: z.object({ untap: z.boolean(), draw: z.boolean() }),
   lands_played: z.number().int().min(1).optional(),
   opening: openingObject.extend({ mode: z.enum(["commander", "practice"]) }),
-  game: z.object({ step: z.number().int().min(0), deck_revision: z.number().int().min(0) }).optional(),
+  game: z.object({ step: z.number().int().min(0), deck_revision: z.number().int().min(0),
+    starting_life: z.number().int().positive().default(DEFAULT_FORMAT.life) }).optional(),
   effects: z.array(z.object({
     id: z.string().min(1),
     text: z.string().min(1).max(60),

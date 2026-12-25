@@ -52,6 +52,8 @@ export interface LogInput {
   undo_of?: number | null;
   /** Cards the act put on the maybe list (oracle_ids). */
   shortlisted?: string[];
+  /** The deck's formats around the act, when it changed them. */
+  format?: { before: string; after: string };
 }
 
 // Spec §8. An entry waits for an agent to read it when it is something the
@@ -85,8 +87,8 @@ export function writeLog(
   const r = db
     .prepare(
       `INSERT INTO log (deck_id, revision, kind, summary, ruling_reason, proposal_id,
-                        document_edit_id, author, undo_of, user_id, author_user_id, author_via, author_label, shortlisted, reviewed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${
+                        document_edit_id, author, undo_of, user_id, author_user_id, author_via, author_label, shortlisted, format_json, reviewed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${
          awaitsReview(actor, entry.kind, deck?.category ?? null) ? "NULL" : "datetime('now')"
        })`,
     )
@@ -100,7 +102,7 @@ export function writeLog(
       entry.document_edit_id ?? null,
       authorOf(actor),
       entry.undo_of ?? null, actor.user_id, actor.user_id, actor.via, actor.label,
-      JSON.stringify(entry.shortlisted ?? []),
+      JSON.stringify(entry.shortlisted ?? []), entry.format ? JSON.stringify(entry.format) : null,
     );
   const logId = Number(r.lastInsertRowid);
 
