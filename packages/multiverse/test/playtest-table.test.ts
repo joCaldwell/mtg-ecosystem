@@ -432,3 +432,19 @@ test("while picking targets, graveyard and face-up exiled cards are candidates a
     [["graveyard:opponent:2", ["O"], "O", "opponent:2"], ["exile:opponent:2", [], null, "opponent:2"], ["library:opponent:2", null, null, "opponent:2"]]);
   assert.equal(theirs.stack?.cards[0].onStack?.targets?.[0].pile, "graveyard:opponent:2");
 });
+
+test("Merge with… picks a permanent and asks over or under; the pile is one card that names what is under it, a face-down card only to you", () => {
+  const view = table([object("beast", "walker", { covered: ["bear", "down"] }), object("bear", "creature", { role: "commander", cast_count: 1 }), object("down", "twoFaced", { face_down: true }), object("aura", "aura")],
+    { battlefield: ["beast", "aura"] }, [opponent(1)]);
+  const asked: unknown[] = [];
+  const { play } = recorder(view, 0, 0, { picking: { kind: "merge", id: "aura" }, askMerge: (...pair) => asked.push(pair) });
+  assert.deepEqual(["beast", "aura", "bear", "opponent:1"].map((id) => play.adapter.candidate?.(id)?.label ?? null), ["Merge", null, null, null]);
+  play.adapter.choose?.("beast");
+  assert.deepEqual(asked, [["aura", "beast"]]);
+  const pile = cardMaker(view, options)("beast");
+  assert.deepEqual(pile.covered?.map((c) => [c.face.name, c.hiddenFace?.name, c.tag]), [["Test Creature", undefined, "Commander"], ["Face-down card", "Front", undefined]]);
+  const line = (entry: Partial<LogEntry>) => lineText(describe(view.session, { turn: 1, ...entry } as LogEntry));
+  assert.equal(line({ kind: "merge", cards: ["creature"], labels: ["Test Walker"], on: false, count: 1 }), "Merged Test Creature under Test Walker");
+  assert.equal(line({ kind: "merge", cards: ["creature"], labels: ["Face-down 1", "Test Walker"], on: true, count: 1, private: true }), "Merged Face-down 1 over Test Walker");
+  assert.equal(line({ kind: "split", cards: ["walker"], count: 1, value: 3 }), "Split Test Walker into its 3 cards");
+});

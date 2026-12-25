@@ -534,4 +534,3 @@ test('a source used several times keeps its later uses after core asks which cre
   assert.deepEqual(spentUses([altar, altar, altar, swamp], rows, [], [{ key: 'B', color: 'B', amount: '1' }] as never, () => true, 'altar'),
     [[{ key: 'B', amount: '1', pays: { use: 'part', part: { color: 'B' } } }], null, null, null]);
 });
-

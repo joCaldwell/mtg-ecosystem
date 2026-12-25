@@ -65,8 +65,8 @@ function replaceKept(t: ReturnType<typeof table>): string[] {
   return (t.db.prepare("SELECT payload_json FROM playtest_unreadable ORDER BY rowid").all() as { payload_json: string }[])
     .slice(before).map((r) => r.payload_json);
 }
-test("a stored table missing any field, in its current frame or one its history restores, is unreadable and kept on replace", () => {
-  // Every field a stored table must hold, by where it sits.
+test("a stored table missing a required field, in its current frame or one its history restores, is unreadable and kept on replace", () => {
+  // Four representative required fields across object, frame, player and opponent.
   const fields: [string, (stored: any) => object][] = [
     ["owner", (f: any) => Object.values(f.objects)[0] as object],
     ["step", (f: any) => f],
@@ -735,4 +735,15 @@ test("a new game is one undo step under the table's rule, dealt from the saved d
   const saved = savePlaytestUi(t.db, OWNER, t.deck, { session_id: s.id, expected_version: s.version, ui: { draft: { text: "Too slow", oracle_id: null, request_id: s.ui.draft.request_id } } });
   assert.equal(saved.session.ui.draft.deck_revision, before.deck_revision);
 });
-
+test("an attack on a face-down permanent keeps only its public name when it leaves", () => {
+  const t = table([], 1);
+  const [ring, land] = field(t, "id-solring", "id-forest");
+  t.act({ type: "face-down", ids: [ring], face_down: true });
+  t.act({ type: "attack", ids: [land], defender: 0, permanent: ring });
+  assert.equal(shown(t).at(-1)!.name, "Face-down 1");
+  t.act({ type: "move", ids: [ring], zone: "graveyard" });
+  assert.deepEqual(reload(t).frame.objects[land]!.attacking_permanent, { name: "Face-down 1" });
+  store(t, (stored) => stored.past.push({ o: [], k: ["summoning_sick"] }));
+  assert.equal(getPlaytest(t.db, OWNER, t.deck)!.computed.can_undo, false);
+  t.act({ type: "new-game" });
+});

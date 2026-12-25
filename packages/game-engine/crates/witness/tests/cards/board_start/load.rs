@@ -1,10 +1,10 @@
 //! Board-start admission, state initialization, refusal codes and remembered choices.
 
 use super::{
-    BORROWER, CAPTIVE, CLONE, DEMON_BOLT, DREGSCAPE_ZOMBIE, ENSOUL_ARTIFACT, ESSENCE_WARDEN,
+    BORROWER, CAPTIVE, CLONE, DEMON_BOLT, DJINN, DREGSCAPE_ZOMBIE, ENSOUL_ARTIFACT, ESSENCE_WARDEN,
     FLESH_CARVER, GARDENER, HERMIT, HERON, HOSTAGE_TAKER, HUMILITY, ISOCHRON_SCEPTER, MASTER_THIEF,
     MIND_CONTROL, MOGG_WAR_MARSHAL, NATURALIZE, OBLIVION_RING, OUTPOST_SIEGE, OX, PATHWAY,
-    RAPACIOUS_DRAGON, SPIKED_CORRIDOR, SWIFTFOOT_BOOTS, THRIVING_GROVE, VANQUISHERS_BANNER,
+    RAPACIOUS_DRAGON, SPIKED_CORRIDOR, SWIFTFOOT_BOOTS, THRIVING_GROVE, TIGER, VANQUISHERS_BANNER,
     add_token, admit, card, copy_of, dropped, exiled, exported, host, id, loaded_as_sent, on_board,
     player, refused, run, sent, start,
 };
@@ -169,6 +169,26 @@ fn a_back_a_face_down_card_and_an_exiled_card_play_on() {
             format!("chk pt #2=4/6; chk can_cast #0=y; chk can_cast #1={castable}; chk can_face_up #5=y; chk can_face_up_cost #6=y; chk pt #7=2/2; chk can_face_up_cost #7=n; mana #3; req; chk mana 2=B:1,G:5,U:2; face_up #4; finish; settle_stack; chk tok 2=4; to_turn 2; chk can_cast #1=y"),
             |script, (at, name)| script.replace(&format!("#{at}"), &id(&g, &cards, 2, name).to_string()),
         );
+        exec(&mut g, &script);
+        g.checked_recoverable();
+    }
+}
+
+/// CR 702.170d, 702.185b: a plotted and a warped card keep the turn they wait for.
+#[test]
+fn a_card_exiled_to_be_cast_plays_on() {
+    let places = "2E Djinn of Fool's Fall; 2E Red Tiger Mechan; 2B Mountain*4; libs Island*2";
+    let (cards, mut board) = on_board(&[DJINN, TIGER], places);
+    for (this_turn, castable) in [(false, "y"), (true, "n")] {
+        let exile = &mut player(&mut board, 2).exile;
+        exile[0].exiled = Some(BoardExile::Plotted { this_turn });
+        exile[1].exiled = Some(BoardExile::Warped { this_turn });
+        let mut g = start(&cards, &board);
+        assert_eq!(exported(&g).board, board);
+        let [djinn, tiger] =
+            ["Djinn of Fool's Fall", "Red Tiger Mechan"].map(|name| id(&g, &cards, 2, name));
+        let script =
+            format!("req; chk can_cast {djinn}={castable}; chk can_cast {tiger}={castable}");
         exec(&mut g, &script);
         g.checked_recoverable();
     }

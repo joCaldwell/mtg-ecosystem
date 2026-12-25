@@ -284,4 +284,3 @@ test("an opponent's combat lands damage before the next spell", async ({ page })
     { kind: 'departed', handle: 'heal', outcome: { result: 'resolved' }, destination: { zone: 'battlefield' }, successor: 'healed' }]);
   await expect(page.locator('body')).toHaveAttribute('data-shown', /life 37, stack 0; life 37, stack 1; (?:life 37, stack 0; )?life 39, stack 0$/);
 });
-

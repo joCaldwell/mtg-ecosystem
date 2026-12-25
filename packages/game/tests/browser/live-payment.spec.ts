@@ -113,6 +113,13 @@ test('paying from stacked lands, a dual and a Talisman counts off the stack and 
   await expect.poll(() => proof.commands).toEqual([{ answer: 'cancel' }]);
 });
 
+test('a filter land staged by hand asks its hybrid half after its output and stages both', async ({ page }) => {
+  const proof = await host(page, 'board');
+  await page.locator('[data-play-id="' + proof.names[5] + '"]').click();
+  await page.getByRole('group', { name: 'Pays white or black' }).getByRole('button', { name: 'W', exact: true }).click();
+  await expect.poll(() => proof.advised.at(-1)).toMatchObject({ staged: [{ source: proof.names[5], option: 0, output: 1, hybrid: ['W'], pays: { use: 'part', part: { color: 'B' } } }] });
+});
+
 test('by hand, each click pays the symbol chosen or next, reserve mana only when clicked, and Auto fills the rest', async ({ page }) => {
   const proof = await host(page, 'board', { reserve: { B: '1', R: '1' } });
   const black = page.getByRole('button', { name: 'Pay black next' }), generic = (n: number) => page.getByRole('button', { name: `Pay ${n} generic next` });

@@ -9,6 +9,7 @@ use super::{
     TIDAL_WAVE, add_token, card, copy_of, cover, dropped, exiled, exported, host, id, ids,
     loaded_as_sent, on_board, player, refused, run, seen, sent, start, under,
 };
+use crate::mana_production::UTOPIA_SPRAWL;
 use BoardRefusalCode::*;
 use mtg_contracts::kir::PlayerCounterKind;
 use mtg_core::testkit::*;
@@ -648,4 +649,42 @@ fn a_card_that_is_a_copy_plays_on_and_leaves_as_itself() {
     let source = Some(oracle_id(&cards, "Clone"));
     let expected = [dropped(card("0"), source, DropKind::CopiedValues)];
     assert_eq!(out.dropped, expected);
+}
+
+/// CR 614.12a, 708.8: turned face up, a manifested card was never asked.
+#[test]
+fn a_card_that_chose_nothing_exports_and_loads() {
+    let cards = catalog(&[REALMWALKER]);
+    let mut board = sent(
+        Board::from_catalog(cards.clone(), "board")
+            .battlefield(2, "Realmwalker")
+            .libraries("Island", 1),
+    );
+    board.battlefield[0].face_down = Some(BoardFaceDown::Manifest);
+    player(&mut board, 2).mana = [(Color::G, 3.into())].into();
+    let mut g = start(&cards, &board);
+    let walker = id(&g, &cards, 2, "Realmwalker");
+    exec(&mut g, &format!("face_up_cost {walker}; finish; req"));
+    let out = exported(&g);
+    assert_eq!(out.dropped, []);
+    let shown = &out.board.battlefield[0];
+    assert_eq!((shown.face_down, shown.nothing_chosen), (None, true));
+    let loaded = start(&cards, &out.board);
+    check(&loaded, &format!("pt {walker}=2/3"));
+    assert_eq!(exported(&loaded), out);
+
+    // CR 106.5: mana of a color never chosen is no mana.
+    let cards = catalog(&[UTOPIA_SPRAWL]);
+    let mut board = sent(
+        Board::from_catalog(cards.clone(), "board")
+            .battlefield(2, "Forest")
+            .battlefield(2, "Utopia Sprawl")
+            .libraries("Island", 1),
+    );
+    board.battlefield[1].attached_to = host("0");
+    board.battlefield[1].nothing_chosen = true;
+    let mut g = start(&cards, &board);
+    let forest = id(&g, &cards, 2, "Forest");
+    exec(&mut g, &format!("mana {forest}; req; recover"));
+    check(&g, "stack=0; mana 2=G:1");
 }

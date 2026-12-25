@@ -539,6 +539,7 @@ fn payment_advice_pays_what_it_names() {
         record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
     ];
     let adamant = [record!("d4c13349-2faa-46ec-bd8e-80a4e59ef407"), stone[1]];
+    let nethroi = [record!("16da72a3-d980-4dd8-99f2-8191cce00978"), stone[0]];
     let mirrored = [
         stone[1],
         record!("08aaafc7-5fc0-4c28-a361-2a22536ec080"),
@@ -571,8 +572,6 @@ fn payment_advice_pays_what_it_names() {
             "cast 0; x 3; t p1",
             Some((&[1, 2, 3, 4, 5], false)),
         ),
-        // The Swamp must pay for the filter land, not for X itself.
-        // CR 611.3a: what a source always does to itself is no change.
         // Any color pays the generic mana that the Mountain leaves.
         (
             &enchanted[..],
@@ -580,7 +579,6 @@ fn payment_advice_pays_what_it_names() {
             grow,
             Some((&[2, 4], false)),
         ),
-        // Only red pays.
         // The spell counts the colors spent, so each is the seat's to name.
         (
             &enchanted[..],
@@ -588,7 +586,6 @@ fn payment_advice_pays_what_it_names() {
             grow,
             Some((&[2, 4], true)),
         ),
-        // One mana stays, in the color the seat names.
         // No color is {C}.
         (
             &enchanted[..],
@@ -620,14 +617,19 @@ fn payment_advice_pays_what_it_names() {
             Some((&[1, 2, 4], false)),
         ),
         // CR 601.2h, 702.44a: the mana that the spell's own text asks about:
-        // three of one color, {G} and {W}, snow, and each color.
+        // three of one color, and {G} and {W}.
         (
             &adamant[..],
             "0H Henge Walker; 0B Island*3; 0B Mind Stone",
             "cast 0; req",
             Some((&[1, 2, 3], false)),
         ),
-        // CR 106.4: not at the price of losing the mana that floats.
+        (
+            &nethroi[..],
+            "0H Mythos of Nethroi; 0B Swamp*3; 0B Forest; 0B Plains; 1B Steel Golem",
+            "cast 0; t 6; req",
+            Some((&[1, 4, 5], false)),
+        ),
         // CR 605.3a: only the Signet makes the colored mana that saves it.
         (
             &mirrored[..],
@@ -820,6 +822,11 @@ fn payment_advice_pays_what_it_names() {
             &[manabarbs][..],
             "any; life 0=2; 0H Grizzly Bears; 0B Forest*2; 1B Manabarbs",
             "cast 0; mana 1; req",
+        ),
+        (
+            &[manabarbs, doubled[1]][..],
+            "any; life 0=2; 0H Raise the Alarm; 0B Plains*2; 1B Manabarbs",
+            "mana 1; req; cast 0; req",
         ),
         (
             // CR 707.2: a Clone of the merged Vorinclex shows only the Heron

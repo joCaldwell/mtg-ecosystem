@@ -184,7 +184,6 @@ fn mana_hints_match_the_payment_that_follows() {
             "cast 0; pick -; t p1",
             true,
         ),
-        // CR 702.180a: harmonize casts it only from the graveyard.
         // CR 702.119a: emerge takes off the mana value of a creature.
         (
             "0H Elder Deep-Fiend; 0B Thunderbreak Regent; 0B Island*3",

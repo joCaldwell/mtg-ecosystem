@@ -346,14 +346,33 @@ mod policy {
 
 mod worker_autopilot {
     use crate::worker_support::{
-        Temp, board_cards, board_seat, board_start, create, decision, now, permanent, pilot,
-        request, scripted_answer, settle,
+        Temp, board_cards, board_seat, board_start, create, decision, keep, main_pilot, now,
+        permanent, pilot, request, scripted_answer, settle,
     };
     use mtg_core::PlayerId;
     use mtg_server::protocol::{CommandBody, Counter, ExecutionStatus, SubmissionResult};
     use mtg_server::start::MatchStart;
     use mtg_server::worker::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn stale_autopilot_answer_does_not_install_its_yield() {
+        use mtg_server::protocol::{PassYield, YieldUntil};
+        let (_temp, mut worker) = create();
+        settle(&mut worker);
+        let (seat, keep) = keep(&worker, 1);
+        worker.set_autopilot(seat, main_pilot()).unwrap();
+        let mut late = main_pilot();
+        late.answer = worker.open_decision(seat);
+        late.stops.as_mut().unwrap().yields.push(PassYield {
+            at: late.answer.clone(),
+            until: YieldUntil::Next { turn: 1 },
+        });
+        worker.submit(seat, keep, now(&worker)).unwrap();
+        settle(&mut worker);
+        worker.set_autopilot(seat, late).unwrap();
+        assert!(worker.autopilot_status(seat).unwrap().yields.is_empty());
+    }
 
     #[test]
     fn autopilot_passes_and_pays_for_the_human_inside_one_step() {
@@ -472,7 +491,7 @@ mod worker_autopilot {
     #[test]
     fn auto_pay_leaves_the_mana_the_preview_shows() {
         use mtg_contracts::Color::{self, B, R, U};
-        use mtg_core::CostPart::{self, Color as Of};
+        use mtg_core::CostPart::{self, Color as Of, Generic};
         use mtg_core::{Candidate, ObjectHandle};
         use mtg_server::protocol::{
             AutoPay, PaymentAdviceRequest, PaymentAdviceResponse, PlannedMana, ReservePick,
@@ -517,6 +536,14 @@ mod worker_autopilot {
                 None,
                 false,
                 Some(&[B][..]),
+            ),
+            row(
+                SPHERE,
+                &[(MOUNTAIN, true)],
+                &[(0, None)],
+                Some(Some(Generic)),
+                false,
+                Some(&[]),
             ),
             // CR 702.66a: lands alone pay for a delve spell, so it exiles nothing.
             row(CRUISE, &[(ISLAND, false); 8], &[], None, true, Some(&[])),
