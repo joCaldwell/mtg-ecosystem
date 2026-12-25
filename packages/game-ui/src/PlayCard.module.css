@@ -732,23 +732,24 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 /* The player it is attached to: a link glyph before the seat. */
 .attack[data-attached] { display: inline-flex; align-items: center; gap: .2rem; }
 /* A stack split between seats: each in its colour. Names, or how many attack each, show
-   whole where the card has room for their letters, else the seats' numbers. */
+   whole where the card has room for their letters, else the seats' numbers, on two lines if need be. */
 .slot[data-tone='mixed'] { --game-seat: #8f928d; }
-.attack[data-split] { border-color: rgb(255 255 255 / .3); color: var(--game-soft); }
-.aims { display: inline-block; vertical-align: bottom; }
-.aims > span { margin-inline-start: .3em; }
-.aimsLong, .aimsShort { overflow-x: clip; }
-.aimsLong > span + span { margin-inline-start: .6em; }
-.aimsLong { max-inline-size: clamp(0px, (var(--game-mark-room, 100vw) - var(--game-mark-letters) * .54em - var(--game-mark-frame, 2.1em)) * 9999, 100vw); }
-.aimsShort { max-inline-size: clamp(0px, (var(--game-mark-letters) * .54em + var(--game-mark-frame, 2.1em) - var(--game-mark-room, 100vw)) * 9999, 100vw); }
-/* A person's name, cut to the card's visible share. */
+.attack[data-split] { border-color: rgb(255 255 255 / .3); border-radius: .8em; color: var(--game-soft); }
+.attack { --game-aim-room: max(1.4em, var(--game-mark-room, 100vw) - var(--game-mark-frame, 2.1em) - .8em); }
+.aims { display: inline-flex; flex-wrap: wrap; gap: .1em .3em; padding-inline-start: .3em; max-inline-size: var(--game-aim-room); vertical-align: top; }
+.aimsLong, .aimsShort { --game-aim-spare: (var(--game-mark-room, 100vw) - var(--game-mark-letters) * .54em - var(--game-mark-frame, 2.1em)) * 9999; padding: 0; overflow: clip; }
+.aimsLong { flex-wrap: nowrap; column-gap: .6em; max-inline-size: clamp(0px, var(--game-aim-spare), 100vw); max-block-size: clamp(0px, var(--game-aim-spare), 100vh); }
+.aimsShort { max-inline-size: clamp(0px, -1 * var(--game-aim-spare), var(--game-aim-room)); max-block-size: clamp(0px, -1 * var(--game-aim-spare), 100vh); }
+/* A person's name, cut to the letters that fit the card's visible share. */
 .aimPerson {
   display: inline-block;
-  max-inline-size: max(1em, var(--game-mark-room, 100vw) - var(--game-mark-frame, 2.1em) - 1em);
+  max-inline-size: var(--game-aim-room);
+  block-size: 1lh;
   margin-inline-start: .3em;
   overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: bottom;
+  white-space: normal;
+  word-break: break-all;
+  vertical-align: top;
 }
 .aims > [data-tone='0'] { color: var(--game-seat-0); }
 .aims > [data-tone='1'] { color: var(--game-seat-1); }

@@ -15,11 +15,11 @@ function Named({ name, letters }: { name: string; letters: number }) {
   return <span className={styles.badgeNamed} style={{ '--game-mark-letters': letters } as CSSProperties}>{`\u00a0${name}`}</span>;
 }
 
-/** An attack's few words: the arrow with its seat, or with the planeswalker's
+/** An attack's few words: the arrow with its seat ("You" always shows), a person's name cut to the card, or the planeswalker's
  * name where it fits, else the planeswalker symbol (the title has its name). */
 function Aim({ attack }: { attack: PlayAttack }) {
   if (attack.number) return <><PlayArrow /><span className={styles.aimPerson}>{attack.short.replace(/^→ /, '')}</span></>;
-  const short = attack.short, name = /^→ (\D.*)$/u.exec(short)?.[1];
+  const short = attack.short, name = /^→ (?!(?:You|none)$)(\D.*)$/u.exec(short)?.[1];
   if (!name) return <PlayArrowText text={short} />;
   return <><PlayArrow /><Named name={name} letters={short.length} />{attack.planeswalker && <span className={styles.badgeWalker}
     style={{ '--game-mark-letters': short.length } as CSSProperties}>{'\u00a0'}<PlayIcon name="walker" /></span>}</>;
