@@ -64,6 +64,7 @@ pub(in crate::rules) use continuous::as_long_as;
 pub(in crate::rules) use named::plural;
 pub(in crate::rules) use play_card::{chosen_count, offered_cards, offered_target, spell_quality};
 pub(in crate::rules) use referent::answer;
+pub(crate) use referent::dealt_this_way;
 mod play_permission;
 pub(in crate::rules) use play_permission::{lasting_cards, permitted_target};
 pub(crate) mod prevention;

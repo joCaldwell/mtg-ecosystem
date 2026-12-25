@@ -200,7 +200,6 @@ fn nested_continuous_targets(
     txn: &RulesTxn,
     task: &Task,
     what: &SetExpr,
-    changes: &[Change],
 ) -> Result<Vec<ObjectId>, String> {
     let spell = txn.stack_spell_target(txn.kernel_root()?, what)?;
     let mut targets = match what {
@@ -230,11 +229,30 @@ fn nested_continuous_targets(
             }
         })
     });
-    // CR 701.47a: "If it isn't a [subtype], it becomes a [subtype]" (amass's
-    // bound Army): a member that already has every added subtype gets no
-    // effect. A "[type] in addition" setter (CR 205.1b) shares this
-    // shape but is never optional.
-    let additions: Option<Vec<&String>> = changes
+    targets.sort_unstable();
+    targets.dedup();
+    Ok(targets)
+}
+
+/// CR 701.47a: "If it isn't a [subtype], it becomes a [subtype]" (amass's
+/// bound Army): a member that already has every added subtype gets no
+/// effect. A "[type] in addition" setter (CR 205.1b) shares this
+/// shape but is never optional.
+fn affected(txn: &RulesTxn, mut targets: Vec<ObjectId>, changes: &[Change]) -> Vec<ObjectId> {
+    if let Some(subtypes) = added_subtypes(changes) {
+        targets.retain(|target| {
+            txn.characteristics(*target)
+                .is_ok_and(|c| subtypes.iter().any(|subtype| !c.has_subtype(subtype)))
+        });
+    }
+    targets
+}
+
+/// The creature types `changes` add, when they do nothing else.
+pub(in crate::engine::kir::control::evaluated) fn added_subtypes(
+    changes: &[Change],
+) -> Option<Vec<&String>> {
+    changes
         .iter()
         .map(|change| match change {
             Change::Subtypes {
@@ -245,16 +263,7 @@ fn nested_continuous_targets(
             _ => None,
         })
         .collect::<Option<Vec<_>>>()
-        .map(|lists| lists.into_iter().flatten().collect());
-    if let Some(subtypes) = additions {
-        targets.retain(|target| {
-            txn.characteristics(*target)
-                .is_ok_and(|c| subtypes.iter().any(|subtype| !c.has_subtype(subtype)))
-        });
-    }
-    targets.sort_unstable();
-    targets.dedup();
-    Ok(targets)
+        .map(|lists| lists.into_iter().flatten().collect())
 }
 
 fn resolve_nested_change(
@@ -379,7 +388,7 @@ fn nested_continuous_kind(
     else {
         return Err("unexpected nested continuous effect".into());
     };
-    let targets = nested_continuous_targets(txn, task, what, changes)?;
+    let targets = affected(txn, nested_continuous_targets(txn, task, what)?, changes);
     if targets.is_empty() {
         return Ok(None);
     }
@@ -413,15 +422,24 @@ fn nested_continuous(
     verb: &Verb,
     block: u32,
 ) -> Result<(), String> {
-    let Some(kind) = txn.nested_continuous_kind(&task, verb)? else {
-        return txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }]);
-    };
     let Verb::Continuous(Lasting {
-        hold: Fixed { until, .. },
-        ..
+        hold: Fixed { what, until },
+        changes,
     }) = verb
     else {
         return Err("unexpected nested continuous effect".into());
+    };
+    let Some(kind) = txn.nested_continuous_kind(&task, verb)? else {
+        // CR 701.47c: what already is what it would become is still the one
+        // the step was about.
+        let named = nested_continuous_targets(txn, &task, what)?;
+        let already = !named.is_empty() && affected(txn, named.clone(), changes).is_empty();
+        let result = (already.then(|| battlefield_result(txn, &named))).transpose()?;
+        return txn.complete_evaluated(
+            &task,
+            result,
+            [InstructionOutcome::Effect { actual: None }],
+        );
     };
     // CR 608.2c, 611.2c: the step's objects are the set the effect
     // captured ("them"), all on the battlefield as it begins.

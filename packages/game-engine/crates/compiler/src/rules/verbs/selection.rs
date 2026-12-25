@@ -234,6 +234,7 @@ pub(super) fn every(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option
     let printed = match what {
         ast::ObjectRef::All(all) => &all.filter,
         ast::ObjectRef::Each(each) => &each.filter,
+        ast::ObjectRef::Related(related) if referent::describes(related) => &related.filter,
         _ => return Ok(None),
     };
     // "All [X] cards from among them" names the pool in its filter.

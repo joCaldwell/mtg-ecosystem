@@ -856,9 +856,8 @@ impl<'a> Binder<'a> {
                 Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
             },
             set if let Some(shown) = set.shown_cards() => {
-                (txn.revealed_objects(task, shown)?.into_iter())
-                    .map(|card| txn.object_before(card))
-                    .collect::<Result<_, _>>()?
+                let shown = txn.shown_before(task, shown)?.into_iter();
+                shown.map(|(_, facts)| facts).collect()
             }
             _ => return Err("a set no number measures".into()),
         };

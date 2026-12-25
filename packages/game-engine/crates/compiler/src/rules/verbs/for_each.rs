@@ -140,8 +140,16 @@ pub(super) fn lower(
 /// `size` times. Tokens enter in one event, and a draw is one instruction for
 /// that many cards (CR 121.2); anything else is done once after the other.
 fn times(node: kir::Node, size: Amount) -> kir::Node {
+    let node = match node {
+        kir::Node::Seq(mut steps) if steps.len() == 1 => steps.remove(0),
+        node => node,
+    };
     let mut scaled = node.clone();
     let counts: Vec<_> = match &mut scaled {
+        // CR 608.2f, 614.5: one placement of them all, replaced once.
+        kir::Node::Do(Verb::PutCounters { parts }) => {
+            parts.iter_mut().map(|part| &mut part.amount).collect()
+        }
         kir::Node::Do(Verb::CreateTokens { parts, .. }) => {
             parts.iter_mut().map(|part| &mut part.count).collect()
         }
@@ -166,6 +174,15 @@ fn times(node: kir::Node, size: Amount) -> kir::Node {
             subtrahend: Box::new(Amount::fixed(1)),
         }),
     }
+}
+
+/// Whether `node` puts a fixed number of counters on one thing that is not
+/// the member `var`.
+fn puts_the_same(node: &kir::Node, var: u32) -> bool {
+    matches!(node, kir::Node::Do(Verb::PutCounters { parts }) if parts.iter().all(|part| {
+        part.amount.as_fixed().is_some()
+            && matches!(part.on, SetExpr::One { object } if object != Ref::BoundVar { id: var })
+    }))
 }
 
 /// The players of a loop whose body is more than one plain step and names
@@ -283,6 +300,8 @@ pub(super) fn members(
             permit.cards = set;
             kir::Node::Do(Verb::Permit { permit, until })
         }
+        // CR 608.2f: the same counters on the same thing for each of them.
+        body if puts_the_same(&body, var) => times(body, Amount::Count { set }),
         body => kir::Node::ForEach {
             var,
             over: kir::Domain::Objects { set },

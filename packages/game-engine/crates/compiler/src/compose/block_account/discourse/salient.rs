@@ -316,6 +316,15 @@ impl Walker<'_> {
         if anaphor.it && candidates.iter().any(|c| !later(c)) {
             candidates.retain(|c| !later(c));
         }
+        // "This creature deals 2 damage to itself": its own clause's subject.
+        let printed = start(path).and_then(|at| self.text.get(at..));
+        if let Some(step) = path.strip_suffix("/to/ref")
+            && printed.is_some_and(|words| words.starts_with("itself"))
+            && let source = format!("{step}/source")
+            && candidates.iter().any(|c| c.at == source)
+        {
+            candidates.retain(|c| c.at == source);
+        }
         if candidates.iter().any(|c| c.tier != Tier::Fallback) {
             candidates.retain(|c| c.tier != Tier::Fallback);
         }

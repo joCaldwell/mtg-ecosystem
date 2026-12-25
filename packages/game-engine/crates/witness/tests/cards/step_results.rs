@@ -319,6 +319,56 @@ fn a_step_says_what_it_took_what_it_left_and_how_much() {
             "cast 0; t 6; pay 2,3; settle; cast 1; t 6; pay 4; to_choice; t 7; settle",
             "zone 6=G0; ctr 7:+1=3",
         ),
+        (
+            // CR 701.47c
+            "an army that already is a zombie is still the one you amassed",
+            &[record!("3a06f4c1-2af1-495f-914f-1ac4e26f87d4")],
+            "any; 0H Widespread Brutality; 0B Mountain*3; 0B Swamp; 1B Grizzly Bears; libs Island*4",
+            "cast 0; pay 1..=4; settle",
+            "zone 5=G1; pt T0=2/2",
+        ),
+        (
+            "only the revealed cards the text describes",
+            &[record!("7b002cae-ee7d-400d-af9c-445eb10f1f0c")],
+            "any; empty; 0H Fathom Trawl; 0B Island*5; 0L Island; 0L Grizzly Bears; 0L Sol Ring; 0L Lightning Bolt; 0L Forest",
+            "cast 0; pay 1..=5; settle",
+            "hand 0=3; lib_order 0=10,6",
+        ),
+        (
+            "the dragon the damage was dealt to",
+            &[
+                record!("cb2803ee-825b-420e-b404-c7c44f15ec15"),
+                record!("711eea87-0fa3-46e0-a42b-fa5a86455f04"),
+            ],
+            "any; 0H The Black Arrow; 0B Mountain*3; 1B Shivan Dragon; libs Island*4",
+            "cast 0; pay 1..=3; to_choice; t 4; settle",
+            "zone 4=G1; zone 0=B",
+        ),
+        (
+            "a card that has moved was still revealed",
+            &[record!("684e2237-b860-45bf-a053-a02cc7ed1527")],
+            "any; empty; 0H Madcap Experiment; 0B Mountain*4; 0L Grizzly Bears; 0L Sol Ring; 0L Forest; life 0=20",
+            "cast 0; pay 1..=4; settle",
+            "zone 6=B; life 0=18",
+        ),
+        (
+            "damage to itself, not to the token made before",
+            &[record!("5209e1da-aeed-45b3-9640-c2db121d6612")],
+            "any; seed=1; 0B Goblin Kaboomist; libs Island*9",
+            "to_turn 1; to_turn 0; to_main 0; settle",
+            "zone 0=G0; tok 0=1",
+        ),
+        (
+            // CR 614.5
+            "counters for each opponent are one placement",
+            &[
+                record!("a36dda2e-4cb8-4821-9c93-bd637ae7b333"),
+                record!("a1f3da21-af6d-450e-bf0b-985d158418e6"),
+            ],
+            "players=4; any; 0H Skullslither Worm; 0B Hardened Scales; 0B Swamp*4; 3H Grizzly Bears; libs Island*4",
+            "cast 0; pay 2..=5; settle",
+            "ctr 0:+1=5",
+        ),
     ]);
 }
 

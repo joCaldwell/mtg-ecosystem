@@ -25,7 +25,21 @@ impl RulesTxn {
         task: &Task,
         shown: ShownCards<'_>,
     ) -> Result<Vec<ObjectId>, String> {
-        revealed_objects(self, task, shown)
+        let known = revealed_objects(self, task, shown, false)?;
+        Ok(known.into_iter().map(|(id, _)| id).collect())
+    }
+
+    /// CR 608.2c, 701.20a: the cards that were shown, each with its facts,
+    /// wherever an instruction has put them since.
+    #[inline]
+    pub(in crate::engine) fn shown_before(
+        &self,
+        task: &Task,
+        shown: ShownCards<'_>,
+    ) -> Result<Vec<(ObjectId, crate::ObjectBefore)>, String> {
+        (revealed_objects(self, task, shown, true)?.into_iter())
+            .map(|(id, now)| Ok((id, self.object_before(now)?)))
+            .collect()
     }
 
     /// CR 800.4a: the eligible inspected cards that are still in the game.
@@ -262,7 +276,8 @@ fn revealed_objects(
         filter,
         except,
     }: ShownCards<'_>,
-) -> Result<Vec<ObjectId>, String> {
+    moved: bool,
+) -> Result<Vec<(ObjectId, ObjectId)>, String> {
     let objects = |var| match task.bindings.get(&var) {
         Some(Binding::Inspected { cards, .. }) => Ok(cards.as_slice()),
         _ => Err("missing inspected binding"),
@@ -278,18 +293,22 @@ fn revealed_objects(
     for &id in objects(var)? {
         // CR 400.7: a current incarnation is still where it was inspected,
         // a library position, a hand or a graveyard.
-        if excluded.contains(&id)
-            || !txn.current(id).is_ok_and(|obj| {
-                matches!(
-                    obj.zone,
-                    Zone::Library { .. } | Zone::Hand { .. } | Zone::Graveyard { .. }
-                )
-            })
-        {
+        let there = txn.current(id).is_ok_and(|obj| {
+            matches!(
+                obj.zone,
+                Zone::Library { .. } | Zone::Hand { .. } | Zone::Graveyard { .. }
+            )
+        });
+        if excluded.contains(&id) || !there && !moved {
             continue;
         }
-        if filter.is_empty() || is.held_by(txn, &txn.object_before(id)?)? {
-            selected.push(id);
+        let now = match txn.state.rules.objects.get(&id.card) {
+            Some(card) => card.id,
+            // CR 800.4a: its owner left the game with it.
+            None => continue,
+        };
+        if filter.is_empty() || is.held_by(txn, &txn.object_before(now)?)? {
+            selected.push((id, now));
         }
     }
     Ok(selected)

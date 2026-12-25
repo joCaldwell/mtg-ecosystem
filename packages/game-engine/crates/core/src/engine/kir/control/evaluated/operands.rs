@@ -9,6 +9,7 @@ use mtg_contracts::kir::Next;
 
 mod amounts;
 mod continuous;
+pub(super) use continuous::added_subtypes;
 mod players;
 mod step;
 
@@ -685,6 +686,11 @@ fn counted_objects(
             reached,
             filter,
         } => return txn.result_cards(task, *id, filter, reached.as_ref()),
+        // CR 608.2h: how many were shown, not how many are still there.
+        set if let Some(shown) = set.shown_cards() => {
+            let shown = txn.shown_before(task, shown)?.into_iter();
+            shown.map(|(id, _)| id).collect()
+        }
         SetExpr::Union { parts } => {
             let mut objects = vec![];
             for part in parts {

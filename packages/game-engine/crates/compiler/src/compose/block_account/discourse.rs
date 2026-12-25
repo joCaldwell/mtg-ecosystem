@@ -250,7 +250,7 @@ impl Walker<'_> {
         if self.own_stat(anaphor) {
             return Ok((ResolvedRef::Described, None));
         }
-        if let Some((entry, at)) = self.dealt_by(anaphor) {
+        if let Some((entry, at)) = self.dealt_by(anaphor).or_else(|| self.dealt_to(anaphor)) {
             self.live(path, &entry)?;
             super::super::meanings::note(|| self.meaning(anaphor, &entry, Some(&at), vec![]));
             return Ok((entry, Some(at)));

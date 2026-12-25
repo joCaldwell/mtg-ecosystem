@@ -237,16 +237,20 @@ fn found_now(
 pub(super) fn inspection(object: &ast::ObjectRef) -> Option<references::Shown> {
     let names = matches!(
         object,
-        ast::ObjectRef::It(_)
-            | ast::ObjectRef::That(_)
-            | ast::ObjectRef::Them(_)
-            | ast::ObjectRef::Related(_)
-    );
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::Them(_)
+    ) || matches!(object, ast::ObjectRef::Related(related) if !describes(related));
     names.then(|| references::shown(object)).flatten()
 }
 
+/// Whether "the [X] cards revealed this way" says which of the cards.
+pub(super) fn describes(related: &ast::ObjectRefRelated) -> bool {
+    matches!(&*related.relation, ast::ObjectRelation::EventResult(of)
+        if of.scope == ast::ObjectRelationEventResultScope::ThisWay)
+        && !super::card_result::bare_card_filter(&related.filter)
+}
+
 /// `filter` when it describes the objects "dealt damage this way".
-pub(super) fn dealt_this_way(filter: &ast::ObjectFilter) -> Option<&ast::ObjectFilter> {
+pub(crate) fn dealt_this_way(filter: &ast::ObjectFilter) -> Option<&ast::ObjectFilter> {
     matches!(
         filter.damage_history.as_deref(),
         Some(ast::DamageHistoryPredicate::Recipient(hit))

@@ -41,6 +41,8 @@ pub(super) struct Walker<'a> {
     /// CR 608.2c: each accounted node's printed start (`None` when the
     /// printed evidence does not locate it).
     pub(super) starts: &'a BTreeMap<String, Option<usize>>,
+    /// The printed line those starts are places in.
+    pub(super) text: &'a str,
     /// The block's player anaphors, resolved after the walk, in walk order.
     pub(super) player_anaphors: Vec<PlayerAnaphor>,
     /// Rows copied from another path once the anaphors are resolved.
@@ -148,7 +150,7 @@ pub(super) struct XCosts {
 pub(super) fn refs(
     paths: &AbilityPaths<'_>,
     tree: &Tree<'_>,
-    starts: &BTreeMap<String, Option<usize>>,
+    (starts, text): (&BTreeMap<String, Option<usize>>, &str),
     permanent: bool,
     line: Option<&str>,
     x_costs: XCosts,
@@ -292,6 +294,7 @@ pub(super) fn refs(
         printed_block: printed,
         grouped: trigger.is_some_and(ast::Trigger::grouped),
         starts,
+        text,
         player_anaphors: vec![],
         copies: vec![],
         delayed: vec![],
