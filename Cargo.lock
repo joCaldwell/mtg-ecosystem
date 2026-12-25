@@ -771,7 +771,6 @@ dependencies = [
  "serde",
  "serde_core",
  "serde_json",
- "syn 3.0.9",
 ]
 
 [[package]]

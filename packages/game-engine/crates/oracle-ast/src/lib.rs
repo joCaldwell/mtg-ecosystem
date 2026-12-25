@@ -17,19 +17,11 @@ pub use steps::{
     SelfReference, StepList, StepModifiers, TreeEvent, TriggerModifiers,
 };
 
-// Generated layout is the generator's; rustfmt leaves it alone. `build.rs`
-// wraps non-Copy items in `src/generated.rs` with `#[mtg_de::outline]` and
-// outlines union `Serialize` bodies into `$OUT_DIR/generated.rs` so downstream
-// crates (`mtg-compiler`) call one compiled body in this crate instead of
-// copying derived `#[inline]` trait bodies across CGUs, while keeping the
-// pinned `scripts/generate-rust-ast.ts` fingerprint intact.
+// Generated layout is the generator's; rustfmt leaves it alone.
 #[rustfmt::skip]
 mod field_inventory;
 #[rustfmt::skip]
-mod generated {
-    #![allow(clippy::all, dead_code, non_camel_case_types)]
-    include!(concat!(env!("OUT_DIR"), "/generated.rs"));
-}
+mod generated;
 #[rustfmt::skip]
 pub mod printed;
 mod printed_decode;
