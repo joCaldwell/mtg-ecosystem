@@ -594,8 +594,9 @@ export function useLivePayment({
     if (taken.has(id) && !again(id) && !(step && movable(id))) { untake(id); return; }
     const staged = manual.some(p => p.plan.source === id);
     if (!staged && !offered(id).length) return;
-    // Used mana clicked before core has answered about the source it may pay for waits for that.
-    if (staged && editable && (!awaiting.length && !manual.some(p => unpaid(p.plan.source)) || unpaid(id) || !probing && answered)) release(id);
+    // Used mana clicked before core has answered about the source it may pay for waits for that, and so does one that may be used once more.
+    if (staged && readNow === null && !unpaid(id) && offered(id).some(p => !p.ability.taps)) setClicked({ key: identity, id });
+    else if (staged && editable && (!awaiting.length && !manual.some(p => unpaid(p.plan.source)) || unpaid(id) || !probing && answered)) release(id);
     else if (inspect && !staged) openChooser(id, undefined, true);
     else if (answered && !(staged && probing)) release(id);
     else setClicked({ key: identity, id });
