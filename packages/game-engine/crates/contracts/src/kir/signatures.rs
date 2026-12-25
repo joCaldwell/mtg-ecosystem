@@ -1,23 +1,22 @@
 //! Checked slots for the verbs using the resolving evaluator.
 //!
-//! - `slots`: `OperandSlot` and `VerbSignature` constants per verb family, and `producer_signature`.
-//! - `evaluated`: `Evaluated` operands enum, slot classification (`classes`), and `Verb::evaluated`.
-//! - `actions`: distributed player/object action checks, `kept_step`, and reflexive `performed_producer`.
+//! - `slots`: `OperandSlot` and `VerbSignature` constants per verb family.
+//! - `evaluated`: `Evaluated` operands enum, slot classification (`classes`).
+//! - `actions`: distributed player/object action checks and `kept_step`.
 //! - `decisions`: which steps leave a decision.
 use super::*;
 
 mod actions;
 mod decisions;
 mod evaluated;
-mod slots;
+pub(in crate::kir) mod slots;
 
 pub use actions::{
-    PerformedRejection, asks_each_player, distributes_object_actions, distributes_player_actions,
-    group_movement_player, kept_step, performed_movement, performed_producer,
+    asks_each_player, distributes_object_actions, distributes_player_actions,
+    group_movement_player, kept_step,
 };
 pub use decisions::{decided_step, plays, records_decision};
 pub use evaluated::Evaluated;
-pub use slots::producer_signature;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -205,12 +204,6 @@ pub enum QuantityDomain {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ObjectUse {
-    ActOnLiveIncarnation,
-    ReadCurrentOrLastKnown,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Absent {
     SkipMember,
     SkipVerb,
@@ -268,6 +261,4 @@ pub struct VerbSignature {
     pub verb: EvaluatedVerb,
     pub slots: &'static [OperandSlot],
     pub distribution: Distribution,
-    pub object_result_read: ObjectUse,
-    pub projections: &'static [StepRole],
 }

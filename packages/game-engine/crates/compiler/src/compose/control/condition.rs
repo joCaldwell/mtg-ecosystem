@@ -58,7 +58,7 @@ impl<'a> Siblings<'a> {
     fn mover(&self, slot: u32) -> Option<usize> {
         let target = Ref::target(slot);
         let last = (self.nodes.iter()).rposition(|node| kir::moves_object(node, target))?;
-        (kir::step_producer_verb(&self.nodes[last])?.on() == Some(&SetExpr::One { object: target }))
+        (kir::step_of(&self.nodes[last])?.on() == Some(&SetExpr::One { object: target }))
             .then_some(last)
     }
 
@@ -652,8 +652,8 @@ impl Site<'_> {
                 if you && contextual =>
             {
                 let step = siblings.nodes.len().checked_sub(1).ok_or_else(refused)?;
-                let (what, to) = match kir::step_producer_verb(&siblings.nodes[step]) {
-                    Some(kir::Producer {
+                let (what, to) = match kir::step_of(&siblings.nodes[step]) {
+                    Some(kir::Step {
                         verb: kir::Verb::Move { what, to },
                         ..
                     }) => (what, to),
@@ -855,7 +855,7 @@ pub(in super::super) fn compare_fixed(
 fn moved_to_hidden(nodes: &[Node], slot: u32) -> bool {
     nodes.iter().any(|node| {
         matches!(
-            kir::step_producer_verb(node).map(|step| step.verb),
+            kir::step_of(node).map(|step| step.verb),
             Some(
                 kir::Verb::Move {
                     what,

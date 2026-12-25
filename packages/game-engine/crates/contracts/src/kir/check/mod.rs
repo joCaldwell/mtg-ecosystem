@@ -428,11 +428,6 @@ trait VerbDesc: Sync {
         Ok(())
     }
 
-    /// Inside a control body, after the audit.
-    fn nested(&self, _walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
-        nested_default(verb)
-    }
-
     fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>);
 }
 
@@ -456,16 +451,6 @@ fn verb_desc(verb: &Verb) -> &'static dyn VerbDesc {
 /// A verb that [`Verb::family`] gives another family's descriptor.
 fn foreign(verb: &Verb) -> ! {
     unreachable!("{:?} is described by its own family", verb.family())
-}
-
-/// A nested verb with no limit of its own runs where an evaluated
-/// signature does.
-fn nested_default(verb: &Verb) -> Result<(), KirError> {
-    if verb.is_evaluated() {
-        Ok(())
-    } else {
-        unaudited("nested verb requires an evaluated signature")
-    }
 }
 
 fn scope<T>(detail: impl Into<String>) -> Result<T, KirError> {
@@ -581,7 +566,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                     self.out.tiers = self.out.tiers.meet(self.check_verb(desc, verb)?);
                     if in_control {
-                        desc.nested(self, verb)?;
+                        self.may_nest(verb)?;
                     }
                     desc.capabilities(verb, &mut self.out.capabilities);
                 }
@@ -654,7 +639,7 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// attached only after those requirements are proved.
     /// An evaluated verb's slots and quantity, then its family's audit.
     fn check_verb(&self, desc: &dyn VerbDesc, verb: &Verb) -> Result<Tiers, KirError> {
-        let evaluated = verb.evaluated();
+        let evaluated = verb.row().evaluated;
         if let Some((signature, operands)) = evaluated {
             self.check_signature(signature, operands)?;
         }

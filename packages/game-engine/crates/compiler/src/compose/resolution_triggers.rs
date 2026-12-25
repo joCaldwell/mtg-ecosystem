@@ -565,7 +565,7 @@ pub(crate) fn reflexive(
 ) -> Result<Instruction, Failure> {
     let (performed, you) = reflexive_actor(trigger)?;
     let paid_event;
-    let when = match (performed, crate::references::performed_producer(you)) {
+    let when = match (performed, crate::references::reflexive_event(you)) {
         (_, Some((_, at))) => {
             let (of, paid) = performed_step(cx, performed, at)?;
             paid_event = paid;
@@ -667,7 +667,7 @@ fn performed_card(
 
 /// CR 603.12, 608.2c: the producing action lowered to `at`, the block's
 /// last instruction unless the event names its verb, and is the controller's
-/// own admitted action ([`kir::performed_producer`]). "When you discard a
+/// own admitted action ([`kir::you_did`]). "When you discard a
 /// card this way" would trigger for each of several (CR 603.12a), so its
 /// action is one of a single object. A "may" the peel left for that action
 /// wraps only it later (`control::apply`); the checker then proves the
@@ -695,15 +695,9 @@ fn performed_step(
     let paid = matches!(node.unnamed(), kir::Node::Pay(pay) if pay.who.is_you());
     let performed = match paid {
         true => Ok(()),
-        false => kir::performed_producer(node.unnamed()).map(|_| ()),
+        false => kir::you_did(node.unnamed()).map(|_| ()),
     };
-    performed.map_err(|rejection| {
-        reject(match rejection {
-            kir::PerformedRejection::Producer => "producer",
-            kir::PerformedRejection::Verb => "performed_verb",
-            kir::PerformedRejection::Actor => "actor",
-        })
-    })?;
+    performed.map_err(reject)?;
     let id = crate::rules::card_result::keep(cx, from);
     Ok((kir::Past::Step { id }, paid))
 }

@@ -124,6 +124,36 @@ impl Walk<'_, '_> {
         Ok(())
     }
 
+    /// Whether `verb` may stand here, inside another instruction.
+    pub(super) fn may_nest(&self, verb: &Verb) -> Result<(), KirError> {
+        let row = verb.row();
+        if !row.lasts {
+            return Ok(());
+        }
+        // CR 611.2c: one effect for each chosen object, which it saves, so its
+        // origin needs no binding.
+        let chosen = matches!(
+            row.on(),
+            Some(SetExpr::Pool {
+                pool: Ref::BoundVar { .. }
+            })
+        );
+        if chosen && (matches!(verb, Verb::Continuous(_)) || !self.iterated) {
+            return Ok(());
+        }
+        self.nested_durable(verb)?;
+        match row.on() {
+            // CR 115.1d: the direct executor retains announced slot order in
+            // the effect capture. The nested executor normalizes a set.
+            Some(SetExpr::Targets { slots })
+                if matches!(verb, Verb::Continuous(_)) && slots.len() > 1 =>
+            {
+                unaudited("multiple continuous target slots need a direct instruction")
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// CR 104.4b, 608.2c: an uncapped repeat must end. It continues only
     /// on its body's accepted decision whose action acts on what the
     /// body's first step moved off the top of a library, and no step of

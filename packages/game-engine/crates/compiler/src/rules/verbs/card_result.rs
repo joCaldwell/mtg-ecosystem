@@ -138,7 +138,7 @@ impl ResultFamily {
                         | Destination::ExileUntilSourceLeaves,
                     ..
                 },
-            ) => verb.is_evaluated(),
+            ) => verb.row().evaluated.is_some(),
             (Self::Exile, Verb::ExileLibraryTop { .. })
             | (Self::Destroy, Verb::Destroy { .. })
             | (Self::Sacrifice, Verb::Sacrifice { .. })
@@ -163,7 +163,7 @@ impl ResultFamily {
                     to: Destination::OwnerHand | Destination::Battlefield { .. },
                     ..
                 },
-            ) => verb.is_evaluated(),
+            ) => verb.row().evaluated.is_some(),
             _ => false,
         }
     }
@@ -290,7 +290,7 @@ impl ThisWay<'_> {
     ) -> Result<SetExpr, Failure> {
         use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
 
-        let step = kir::step_producer_verb(node).expect("a checked producer");
+        let step = kir::step_of(node).expect("a checked producer");
         let you = PlayerExpr::you(context);
         let acting = match step.verb {
             Verb::Discard { player, .. }
@@ -384,7 +384,7 @@ pub(crate) fn producer<'a>(
         // CR 608.2d: an action that was declined or not reached has no result.
         if count > 0
             && (count != 1
-                || !kir::step_producer_verb(node).is_some_and(|step| is_family(step.verb))
+                || !kir::step_of(node).is_some_and(|step| is_family(step.verb))
                 || producer.replace(index).is_some())
         {
             return Err(operand("result", "ambiguous_event_result"));
@@ -396,9 +396,7 @@ pub(crate) fn producer<'a>(
 /// The one action of the linked instruction at `index`.
 fn produced<'a>(cx: &'a StepCx<'_>, index: usize) -> &'a Verb {
     let Instruction::Kernel { node, .. } = &cx.program.instructions[index];
-    kir::step_producer_verb(node)
-        .expect("a checked producer")
-        .verb
+    kir::step_of(node).expect("a checked producer").verb
 }
 
 /// CR 608.2c: the steps that stand before a word, which it names as it reads

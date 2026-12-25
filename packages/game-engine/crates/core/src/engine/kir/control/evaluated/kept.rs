@@ -63,7 +63,7 @@ fn result_below(named: &Node) -> Option<Vec<u32>> {
     if matches!(named, Node::Pay(_)) || named.projects_number() || named.projects_players() {
         return Some(vec![]);
     }
-    Some(kir::step_producer_verb(named)?.below)
+    Some(kir::step_of(named)?.below)
 }
 
 impl StepResult {
@@ -188,7 +188,7 @@ impl<'p> NamedStep<'p> {
 
     /// The verb that supplies the entry's result, and the address it acts at.
     pub(in crate::engine) fn producer(mut self) -> Option<(&'p Verb, Self)> {
-        let producer = kir::step_producer_verb(self.node)?;
+        let producer = kir::step_of(self.node)?;
         self.path.extend(producer.below);
         Some((producer.verb, self))
     }
@@ -382,7 +382,7 @@ fn kept_verb<'txn>(
         return Ok(None);
     };
     let named = named_step(txn, frame, entry)?;
-    Ok(kir::step_producer_verb(named).map(|producer| producer.verb))
+    Ok(kir::step_of(named).map(|producer| producer.verb))
 }
 
 /// The instruction an entry's step belongs to.

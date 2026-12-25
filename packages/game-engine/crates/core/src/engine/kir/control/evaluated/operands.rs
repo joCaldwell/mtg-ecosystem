@@ -141,7 +141,7 @@ fn complete_evaluated(
 /// CR 603.12, 603.12a: the action of the named step `id`, just before the
 /// trigger, was performed when its result amount is positive: tokens created
 /// (CR 111.1), cards milled (CR 701.17b), counters put, objects moved, and so
-/// on (`kir::performed_producer`). A declined
+/// on (`kir::you_did`). A declined
 /// "may" leaves no result. One instruction is one occurrence, so the trigger
 /// fires once, on the result's first event.
 fn collect_reflexive_step(
@@ -175,7 +175,10 @@ fn collect_reflexive_step(
     // CR 614.6: a keyword action is performed wherever a replacement sent
     // what it moved, so only a move to a zone where the trigger finds its
     // object reads its one movement.
-    let Some(to) = txn.kept_verb(task, id)?.and_then(kir::performed_movement) else {
+    let Some(to) = txn
+        .kept_verb(task, id)?
+        .and_then(|verb| verb.row().arrival().cloned())
+    else {
         let event = (result.events.first().cloned()).ok_or("performed step without an event")?;
         return txn.collect_reflexive_performed(event, None);
     };

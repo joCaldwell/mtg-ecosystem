@@ -806,7 +806,8 @@ fn validate_evaluated_damage(
         return Err("kernel damage task is not dealing damage".into());
     };
     let (node, block) = txn.node_at(task)?;
-    let Some((_, Evaluated::Damage { source, hits })) = node.verb().and_then(Verb::evaluated)
+    let Some((_, Evaluated::Damage { source, hits })) =
+        node.verb().and_then(|verb| verb.row().evaluated)
     else {
         return Err("kernel damage task does not name damage".into());
     };

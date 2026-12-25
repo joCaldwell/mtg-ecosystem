@@ -1,6 +1,6 @@
 //! CR 400.7j, 608.2c, 608.2h: what each verb takes, what it leaves for a
-//! later part of the same effect to read, how much, and whether it may stand
-//! inside another instruction. One row per verb ([`Verb::row`]); the compiler,
+//! later part of the same effect to read, how much, and whether what it makes
+//! outlasts it. Every verb may stand inside another instruction. One row per verb ([`Verb::row`]); the compiler,
 //! the checker and core ask this table and hold no list of verbs of their own.
 use super::signatures::slots::*;
 use super::*;
@@ -63,7 +63,7 @@ impl Doer<'_> {
 
 /// What one verb says of itself. What the loops and variables around it add
 /// is [`Step`]'s.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct StepRow<'a> {
     pub takes: Takes<'a>,
     pub leaves: Leaves<'a>,
@@ -71,6 +71,9 @@ pub struct StepRow<'a> {
     pub who: Doer<'a>,
     /// Whether its record lists the players it acted on, or who acted.
     pub lists_players: bool,
+    /// CR 400.7, 608.2h: whether its objects changed zones, so its record shows
+    /// each as it last was and as it became.
+    pub moves: bool,
     /// The name its record goes by, for a verb that leaves one.
     pub kind: Option<EvaluatedVerb>,
     /// The checked operands, for a verb the resolving evaluator performs.
@@ -78,9 +81,6 @@ pub struct StepRow<'a> {
     /// CR 111.1, 611.2: whether what it makes outlasts it and records the one
     /// address that made it, so no loop may repeat it.
     pub lasts: bool,
-    /// Whether it may stand inside another instruction, or the rule that
-    /// keeps it out.
-    pub nested: Result<(), &'static str>,
 }
 
 impl<'a> StepRow<'a> {
@@ -92,10 +92,10 @@ impl<'a> StepRow<'a> {
             much: &[],
             who,
             lists_players: false,
+            moves: false,
             kind: None,
             evaluated: None,
             lasts: false,
-            nested: Ok(()),
         }
     }
 
@@ -139,6 +139,13 @@ impl<'a> StepRow<'a> {
         }
     }
 
+    fn moves(self) -> Self {
+        Self {
+            moves: true,
+            ..self
+        }
+    }
+
     fn named(self, kind: EvaluatedVerb) -> Self {
         Self {
             kind: Some(kind),
@@ -149,13 +156,6 @@ impl<'a> StepRow<'a> {
     fn lasting(self) -> Self {
         Self {
             lasts: true,
-            ..self
-        }
-    }
-
-    fn alone(self, rule: &'static str) -> Self {
-        Self {
-            nested: Err(rule),
             ..self
         }
     }
@@ -175,6 +175,27 @@ impl<'a> StepRow<'a> {
             Takes::Set(what) => Some(what),
             _ => None,
         }
+    }
+
+    /// CR 400.7, 608.2c: the zone where the one object it was told to move is
+    /// found after it. One a player picked is known only by what the move did.
+    pub fn arrival(&self) -> Option<&ZoneExpr> {
+        match (&self.takes, &self.leaves) {
+            (
+                Takes::Set(SetExpr::One { object }),
+                Leaves::Things {
+                    home: Home::Reached(zone),
+                    ..
+                },
+            ) if self.moves && !matches!(object, Ref::BoundVar { .. }) => Some(zone),
+            _ => None,
+        }
+    }
+
+    /// CR 608.2h: the inspected cards it takes, which stay unknown in a
+    /// hidden zone unless they were shown.
+    pub(crate) fn from_view(&self) -> Option<u32> {
+        self.on()?.shown_cards().map(|shown| shown.var)
     }
 
     /// CR 400.7j, 608.2h: the objects it leaves, where `around` tells which
@@ -272,6 +293,7 @@ impl Verb {
                 },
             )
             .puts(what, Home::Public)
+            .moves()
             .much(THINGS),
             // CR 608.2n: the resolving spell's own departure is no movement of
             // this step (`Self::spell_departure`).
@@ -283,6 +305,7 @@ impl Verb {
                         to => move_result_zone(to).map_or(Home::Hidden, Home::Reached),
                     },
                 )
+                .moves()
                 .much(THINGS),
             Self::Tap { what } | Self::Untap { what } => Row::by(
                 You,
@@ -342,7 +365,7 @@ impl Verb {
                 .puts(on, Home::Stay),
             Self::RemoveCounters { from, .. } => Row::own(You)
                 .named(EvaluatedVerb::RemoveCounters)
-                .takes(from)
+                .puts(from, Home::Stay)
                 .much(COUNTED),
             Self::TransferCounters { from, .. } => StepRow {
                 takes: Takes::One(from),
@@ -398,6 +421,7 @@ impl Verb {
                 Evaluated::PlayerAmount { player, amount },
             )
             .leaves(Home::Public, None, !player.is_group() && is_one(amount))
+            .moves()
             .much(THINGS)
             .lists(),
             Self::ExileLibraryTop {
@@ -415,6 +439,7 @@ impl Verb {
                 None,
                 until.is_none() && !player.is_group() && is_one(amount),
             )
+            .moves()
             .much(THINGS)
             .lists(),
             Self::Discard {
@@ -435,6 +460,7 @@ impl Verb {
                         what: what.as_ref(),
                     },
                 )
+                .moves()
                 .much(THINGS)
                 .lists();
                 let single = !player.is_group()
@@ -464,6 +490,7 @@ impl Verb {
                         what,
                     },
                 )
+                .moves()
                 .much(THINGS)
                 .lists();
                 let (takes, one_of, single) = match count {
@@ -535,6 +562,10 @@ impl Verb {
                 .named(EvaluatedVerb::Continuous)
                 .puts(what, Home::Stay)
                 .lasting(),
+            Self::SetCombatRules {
+                affects: CombatScope::Target { target },
+                ..
+            } => Row::own(You).takes(target).lasting(),
             Self::SetCombatRules { .. }
             | Self::InstallReplacement { .. }
             | Self::InstallRule { .. } => Row::own(You).lasting(),
@@ -542,23 +573,21 @@ impl Verb {
                 takes: Takes::One(what),
                 ..Row::own(You)
             },
-            Self::Fight { .. } | Self::AddPhases { .. } | Self::SetDayNight { .. } => {
-                Row::own(You)
-            }
+            Self::Fight { .. } | Self::AddPhases { .. } | Self::SetDayNight { .. } => Row::own(You),
             Self::CopyStackObject { copier, .. } => Row::own(Players(copier)),
             Self::AddTurns { player, .. }
             | Self::GameResult { player, .. }
             | Self::LoseMana { player }
-            | Self::Skip { player, .. } => Row::own(Players(player)),
-            Self::AddMana { player, .. }
+            | Self::Skip { player, .. }
+            | Self::AddMana { player, .. }
             | Self::SetDesignation { holder: player, .. }
-            | Self::CreateEmblem { player, .. }
-            | Self::ExchangeLife { player, .. } => {
-                Row::own(Players(player)).alone("not opened yet")
-            }
-            Self::RetargetStackObject { .. } | Self::ReturnFromLinkedExile | Self::EndTurn {} => {
-                Row::own(You).alone("not opened yet")
-            }
+            | Self::CreateEmblem { player, .. } => Row::own(Players(player)),
+            Self::ExchangeLife { player, .. } => Row::own(Players(player)).lasting(),
+            Self::RetargetStackObject { what, .. } => StepRow {
+                takes: Takes::One(what),
+                ..Row::own(You)
+            },
+            Self::ReturnFromLinkedExile | Self::EndTurn {} => Row::own(You),
         }
     }
 }
@@ -625,6 +654,8 @@ pub struct Step<'a> {
     /// CR 608.2c: whether the verb is performed for each of several players
     /// or passes. The entry gathers what all of them did.
     pub repeats: bool,
+    /// Whether every choice around it is the resolving controller's.
+    yours: bool,
     /// The sets it is performed for each member of.
     loops: Vec<&'a SetExpr>,
 }
@@ -645,6 +676,7 @@ struct Bound<'a> {
 pub fn step_of(node: &Node) -> Option<Step<'_>> {
     let mut bound = vec![];
     let mut repeats = false;
+    let mut yours = true;
     let mut loops = vec![];
     let mut below = vec![];
     let mut node = node;
@@ -654,10 +686,12 @@ pub fn step_of(node: &Node) -> Option<Step<'_>> {
             Node::Do(verb) => break verb,
             Node::Choose {
                 var,
+                chooser,
                 domain: ChoiceDomain::Objects { set, maximum, .. },
                 body,
                 ..
             } => {
+                yours &= matches!(chooser, ChoiceBy::Decision { player, .. } if player.is_you());
                 bound.push(Bound {
                     var: *var,
                     set: Some(set),
@@ -712,9 +746,15 @@ pub fn step_of(node: &Node) -> Option<Step<'_>> {
                 below.push(0);
                 body.child(0)?
             }
-            Node::Optional { node, .. }
-            | Node::Attempt { node, .. }
-            | Node::If {
+            Node::Optional { chooser, node, .. }
+            | Node::Attempt {
+                actor: chooser,
+                node,
+            } => {
+                yours &= chooser.is_you();
+                node
+            }
+            Node::If {
                 then: node,
                 otherwise: None,
                 ..
@@ -739,6 +779,7 @@ pub fn step_of(node: &Node) -> Option<Step<'_>> {
         below,
         bound,
         repeats,
+        yours,
         loops,
     })
 }
@@ -802,6 +843,25 @@ impl Step<'_> {
         supply.one &= !self.repeats && self.loops.iter().all(|set| holds_one(set, singles));
         Some(supply)
     }
+}
+
+/// CR 603.12, 603.12a: the step "When you do" after `node` names: your own
+/// action, done once, whose record counts how much of it happened. The one
+/// rule for the compiler, the checker and core.
+pub fn you_did(node: &Node) -> Result<Step<'_>, &'static str> {
+    // CR 118.12: a payment is its own event.
+    let step = step_of(node).ok_or("reflexive trigger producer")?;
+    let row = step.verb.row();
+    if step.repeats || !step.loops.is_empty() {
+        return Err("reflexive trigger producer");
+    }
+    if row.much.is_empty() || row.kind.is_none() {
+        return Err("reflexive trigger performed verb");
+    }
+    if !step.yours || !row.who.is_you() {
+        return Err("reflexive trigger actor");
+    }
+    Ok(step)
 }
 
 /// [`Step::supply`] of the step `node`.

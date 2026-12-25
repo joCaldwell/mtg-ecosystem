@@ -110,7 +110,7 @@ pub(crate) fn from_your_library(node: &kir::Node) -> bool {
 
 /// Whether the step `node` put or made its objects where they are.
 fn makes(node: &kir::Node, supply: &kir::Supply) -> bool {
-    let verb = kir::step_producer_verb(node).map(|step| step.verb);
+    let verb = kir::step_of(node).map(|step| step.verb);
     supply.enters() || matches!(verb, Some(Verb::CreateTokens { .. }))
 }
 
@@ -157,7 +157,7 @@ pub(super) fn acted_target(cx: &StepCx<'_>, id: u32) -> Option<u32> {
 /// The one target, source or event object the step named `id` acted on.
 pub(super) fn acted_object(cx: &StepCx<'_>, id: u32) -> Option<Ref> {
     let Instruction::Kernel { node, .. } = cx.kept(id)?;
-    match kir::step_producer_verb(node)?.on()? {
+    match kir::step_of(node)?.on()? {
         SetExpr::One {
             object: object @ (Ref::Target { .. } | Ref::Source | Ref::EventObject { .. }),
         } => Some(*object),
@@ -412,8 +412,7 @@ pub(super) fn mover(cx: &StepCx<'_>, named: Ref, end: usize) -> Result<Option<Ea
     };
     // CR 400.7: its cards are found only where that step alone put them.
     let whole = |Instruction::Kernel { node, .. }: &Instruction| {
-        kir::step_producer_verb(node)
-            .is_some_and(|step| step.on() == Some(&SetExpr::One { object: named }))
+        kir::step_of(node).is_some_and(|step| step.on() == Some(&SetExpr::One { object: named }))
     };
     let gone = || operand("object", "CR 400.7:moved");
     if !whole(&steps[at]) {

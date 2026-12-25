@@ -101,7 +101,7 @@ pub(crate) fn count_this_way(
     let at = producer(steps.nodes(), way.family)?;
     let of = steps.past(at);
     let nodes = steps.nodes();
-    let step = kir::step_producer_verb(nodes[at]).expect("a checked producer");
+    let step = kir::step_of(nodes[at]).expect("a checked producer");
     if way.family == ResultFamily::Tap {
         // CR 701.26a: every permanent it was picked from passed the filter.
         let refused = || operand("result", "tapped_filter");
@@ -292,13 +292,11 @@ pub(in super::super) fn counted(
         });
     }
     // What each of several players did is no one number.
-    let verb = kir::step_producer_verb(node)
+    let verb = kir::step_of(node)
         .filter(|step| !step.repeats)
         .ok_or_else(unproved)?
         .verb;
-    if !kir::producer_signature(verb)
-        .is_some_and(|signature| signature.projections.contains(&kir::StepRole::Amount))
-    {
+    if !verb.row().tells(kir::StepRole::Amount) {
         return Err(unproved());
     }
     let several = match verb {

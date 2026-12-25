@@ -228,59 +228,6 @@ impl VerbDesc for Modify {
         Ok(Tiers::EXECUTES)
     }
 
-    fn nested(&self, walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
-        match verb {
-            Verb::Continuous(Lasting {
-                hold:
-                    Fixed {
-                        what:
-                            SetExpr::Pool {
-                                pool: Ref::BoundVar { .. },
-                            },
-                        ..
-                    },
-                ..
-            }) => Ok(()),
-            // CR 611.2c: one restriction for each chosen object, which it
-            // saves, so its origin needs no binding.
-            Verb::SetCombatRules {
-                affects:
-                    CombatScope::Target {
-                        target:
-                            SetExpr::Pool {
-                                pool: Ref::BoundVar { .. },
-                            },
-                    },
-                ..
-            } if !walk.iterated => Ok(()),
-            // CR 701.3a: an attachment completes as it is performed.
-            Verb::Attach { .. } => Ok(()),
-            Verb::Continuous(_)
-            | Verb::SetCombatRules { .. }
-            | Verb::InstallReplacement { .. }
-            | Verb::InstallRule { .. } => {
-                walk.nested_durable(verb)?;
-                match verb {
-                    // CR 115.1d: the direct executor retains announced slot
-                    // order in the effect capture. The nested executor
-                    // normalizes a set.
-                    Verb::Continuous(Lasting {
-                        hold:
-                            Fixed {
-                                what: SetExpr::Targets { slots },
-                                ..
-                            },
-                        ..
-                    }) if slots.len() > 1 => {
-                        unaudited("multiple continuous target slots need a direct instruction")
-                    }
-                    _ => Ok(()),
-                }
-            }
-            _ => nested_default(verb),
-        }
-    }
-
     fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>) {
         match verb {
             Verb::InstallReplacement { replacement, .. } => {

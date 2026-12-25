@@ -127,7 +127,7 @@ fn validate_token_group(
     let (Node::Do(verb), block) = txn.node_at(task)? else {
         return Err("missing creation verb".into());
     };
-    let (_, operands) = verb.evaluated().ok_or("missing creation operands")?;
+    let (_, operands) = verb.row().evaluated.ok_or("missing creation operands")?;
     let frame = txn.kernel_root()?;
     let payer = txn.entry(frame.stack_id)?.controller;
     let wave = token_creations(txn, task, operands)?.ok_or("absent creation operands")?;

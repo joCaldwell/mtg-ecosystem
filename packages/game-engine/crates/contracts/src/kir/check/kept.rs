@@ -78,11 +78,12 @@ struct KeptStep {
 }
 
 pub(super) struct StepProducer {
-    /// Control results (a number, or the players who said yes) have no
-    /// verb or object projection.
-    pub(super) signature: Option<&'static VerbSignature>,
-    /// What a control result supplies when `signature` is `None`.
-    control_role: StepRole,
+    /// `None` for a control result: a number, or the players who said yes.
+    verb: Option<EvaluatedVerb>,
+    /// What its record answers for.
+    roles: Vec<StepRole>,
+    /// CR 608.2h: whether each object is shown as it was and became.
+    moves: bool,
     /// CR 400.7j: what a later step finds of its objects.
     supply: Option<Supply>,
     /// CR 608.2h: whether the object a hidden zone took was public before.
@@ -98,8 +99,8 @@ pub(super) struct StepProducer {
     /// read of it besides its own result.
     searched: bool,
     /// CR 603.12: whether "When you do" may read this step, and whether
-    /// it then leaves one movement ([`signatures::performed_movement`]).
-    pub(super) performed: Result<bool, signatures::PerformedRejection>,
+    /// it then leaves one movement ([`StepRow::arrival`]).
+    pub(super) performed: Result<bool, &'static str>,
 }
 
 /// Checks the program's next instruction, which may read what the earlier
@@ -149,15 +150,16 @@ impl StepProducer {
     /// What supplies `role` and nothing else, with no verb of its own.
     fn projection(role: StepRole) -> Self {
         Self {
-            signature: None,
-            control_role: role,
+            verb: None,
+            roles: vec![role],
+            moves: false,
             supply: None,
             known_before: false,
             left_battlefield: false,
             acts_on: None,
             settled_players: false,
             searched: false,
-            performed: Err(signatures::PerformedRejection::Producer),
+            performed: Err("reflexive trigger producer"),
         }
     }
 
@@ -174,7 +176,7 @@ impl StepProducer {
         if node.projects_number() {
             return Some(Self::projection(StepRole::Amount));
         }
-        let Some(producer) = step_producer_verb(node) else {
+        let Some(producer) = step_of(node) else {
             return searched.then(|| Self {
                 settled_players: true,
                 searched,
@@ -182,12 +184,15 @@ impl StepProducer {
             });
         };
         let verb = producer.verb;
+        let row = verb.row();
+        let roles = [StepRole::Amount, StepRole::Objects, StepRole::Player];
         Some(Self {
             searched,
-            signature: Some(signatures::producer_signature(verb)?),
-            control_role: StepRole::Amount,
+            verb: Some(row.kind?),
+            roles: roles.into_iter().filter(|role| row.tells(*role)).collect(),
+            moves: row.moves,
             supply: producer.supply(singles),
-            known_before: moved_from_view(verb).is_none_or(shown),
+            known_before: row.on().is_some() && row.from_view().is_none_or(shown),
             left_battlefield: matches!(
                 (verb, producer.out_of()),
                 (
@@ -200,8 +205,7 @@ impl StepProducer {
             ),
             acts_on: verb.acted_set().cloned(),
             settled_players: node.verb().and_then(group_movement_player).is_some(),
-            performed: signatures::performed_producer(node)
-                .map(|verb| signatures::performed_movement(verb).is_some()),
+            performed: you_did(node).map(|step| step.verb.row().arrival().is_some()),
         })
     }
 
@@ -275,12 +279,11 @@ impl StepProducer {
     /// CR 608.2h: whether each of the step's objects keeps characteristics
     /// a reader sees, now or as last known.
     pub(super) fn shows_objects(&self) -> bool {
-        self.signature
-            .is_some_and(|s| s.object_result_read == ObjectUse::ReadCurrentOrLastKnown)
+        self.moves
     }
 
     pub(super) fn verb(&self) -> Option<EvaluatedVerb> {
-        self.signature.map(|signature| signature.verb)
+        self.verb
     }
 }
 
@@ -499,12 +502,7 @@ impl Walk<'_, '_> {
             return scope("a player member reads an earlier step only as its result set");
         }
         if !self.direct_sequence_member
-            || !(role == StepRole::Player && producer.searched)
-                && !producer
-                    .signature
-                    .map_or(role == producer.control_role, |s| {
-                        s.projections.contains(&role)
-                    })
+            || !(role == StepRole::Player && producer.searched) && !producer.roles.contains(&role)
         {
             return scope(format!("name {id} does not supply {role:?} here"));
         }

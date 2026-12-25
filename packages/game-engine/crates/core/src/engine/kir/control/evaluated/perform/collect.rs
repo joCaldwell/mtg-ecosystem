@@ -247,7 +247,7 @@ fn collect_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>
     let (node, _) = txn.node_at(task)?;
     let (_, operands) = node
         .verb()
-        .and_then(Verb::evaluated)
+        .and_then(|verb| verb.row().evaluated)
         .ok_or("missing collection signature")?;
     let options = txn.collection_candidates(task, &operands, player)?;
     let count = (count.to_u32().unwrap_or(u32::MAX) as usize).min(options.len());
@@ -296,7 +296,7 @@ fn step_collect(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     let node = node.clone();
     let (_, operands) = node
         .verb()
-        .and_then(Verb::evaluated)
+        .and_then(|verb| verb.row().evaluated)
         .ok_or("missing collection signature")?;
     let Stage::Step(StepProgress::Collect {
         mut remaining,
@@ -483,7 +483,7 @@ fn validate_collect(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Res
     let (node, _) = txn.node_at(task)?;
     let (_, operands) = node
         .verb()
-        .and_then(Verb::evaluated)
+        .and_then(|verb| verb.row().evaluated)
         .ok_or("missing collection signature")?;
     let player = match operands {
         Evaluated::Sacrifice { player, .. } if *shown == Some(PickFate::Sacrificed) => player,

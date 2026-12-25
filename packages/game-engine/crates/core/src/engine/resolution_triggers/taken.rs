@@ -174,7 +174,7 @@ fn may_be_empty(row: &ResolutionTrigger, trigger: &Node) -> bool {
 }
 
 /// CR 603.12: the movement of the step `of`, when "When you do" is about it.
-fn performed_movement<'a>(
+fn recorded_movement<'a>(
     row: &'a ResolutionTrigger,
     trigger: &Node,
     of: u32,
@@ -262,7 +262,7 @@ fn step_holds(
     if taken.reached() != producer.reached() {
         return Ok(false);
     }
-    if let Some(movement) = performed_movement(row, trigger, of) {
+    if let Some(movement) = recorded_movement(row, trigger, of) {
         return Ok(taken.members().eq([movement.successor]));
     }
     if empty && producer.needs_some() {

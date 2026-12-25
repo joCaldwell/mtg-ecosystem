@@ -345,7 +345,7 @@ fn advance_draws(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         if *at == players.len() {
             let (verb, _) = txn.node_at(&task)?;
             let Some((_, Evaluated::PlayerAmount { player, amount })) =
-                verb.verb().and_then(Verb::evaluated)
+                verb.verb().and_then(|verb| verb.row().evaluated)
             else {
                 return Err("missing admitted draw".into());
             };

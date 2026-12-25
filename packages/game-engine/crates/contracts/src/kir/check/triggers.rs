@@ -289,13 +289,13 @@ impl Walk<'_, '_> {
         }
         // CR 603.12: "When you do" names an earlier action, the
         // controller's own, whose result amount counts it
-        // (`performed_producer`).
+        // ([`you_did`]).
         let Some(producer) = of.kept_id().and_then(|id| self.producer(id)) else {
-            return unaudited(signatures::PerformedRejection::Producer.detail());
+            return unaudited("reflexive trigger producer");
         };
         let (moves, singleton, zone) = match producer.performed {
             Ok(moves) => (moves, producer.one(), producer.reaches().cloned()),
-            Err(rejection) => return unaudited(rejection.detail()),
+            Err(rule) => return unaudited(rule),
         };
         // CR 603.12a: with several, it would trigger for each. A
         // tap keeps what was tapped before, too.

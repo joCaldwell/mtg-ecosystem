@@ -488,13 +488,6 @@ impl VerbDesc for Play {
         Ok(Tiers::EXECUTES)
     }
 
-    fn nested(&self, walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
-        match verb {
-            Verb::AdditionalLandPlays { .. } => walk.nested_durable(verb),
-            _ => nested_default(verb),
-        }
-    }
-
     fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>) {
         match verb {
             Verb::Play { .. } => {

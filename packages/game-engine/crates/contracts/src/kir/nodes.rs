@@ -599,7 +599,7 @@ pub struct Take {
 }
 
 /// CR 603.12, 603.12a: the step saved as `of` was performed: its result
-/// amount is positive ([`super::performed_producer`]), or its price was paid
+/// amount is positive ([`super::you_did`]), or its price was paid
 /// (CR 118.12). A move's destination is its own verb's. With a `filter`,
 /// "When you discard a nonland card this way": its one object was such a card.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

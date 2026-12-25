@@ -107,7 +107,7 @@ fn counters_performable(
 /// the "if you do" reader (CR 118.12), which asks whether the player chose
 /// the step or began paying it.
 fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<bool, String> {
-    let (signature, operands) = verb.evaluated().ok_or("missing verb signature")?;
+    let (signature, operands) = verb.row().evaluated.ok_or("missing verb signature")?;
     if let Evaluated::Move { what, to } = operands {
         return txn.move_performable(task, what, to);
     }
@@ -370,7 +370,7 @@ fn dispatch_player_amount(
 }
 
 fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Result<(), String> {
-    let (signature, operands) = verb.evaluated().ok_or("missing verb signature")?;
+    let (signature, operands) = verb.row().evaluated.ok_or("missing verb signature")?;
     if let Verb::Draw { amount, .. } = verb
         && let Some(members) = txn.player_action_members(&task)?
     {
