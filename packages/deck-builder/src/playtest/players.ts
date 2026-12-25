@@ -257,7 +257,7 @@ export function performPlayer(session: PlaytestSession, action: PlayerAction, lo
       const had = f.opponents.length;
       if (action.count === had) break;
       // Removed seats leave the game from the highest down; added seats join
-      // at 40 life.
+      // at the starting life.
       // Your permanents never leave with a removed seat: take them back first.
       for (let seat = had; seat > action.count; seat--)
         if (f.zones.battlefield.some((id) => f.objects[id]!.owner === 0 && f.objects[id]!.controller === seat))
@@ -274,7 +274,7 @@ export function performPlayer(session: PlaytestSession, action: PlayerAction, lo
         delete f.lands_played;
         log.push(...endTurnEffects(f), ...endGoads(f, 0, unknown));
       }
-      for (let seat = had + 1; seat <= action.count; seat++) f.opponents.push(makeOpponent(seat));
+      for (let seat = had + 1; seat <= action.count; seat++) f.opponents.push(makeOpponent(seat, session.starting_life));
       log.push({ kind: "opponents", value: action.count });
       break;
     }

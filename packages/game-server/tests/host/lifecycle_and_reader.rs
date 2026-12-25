@@ -21,6 +21,7 @@ pub(crate) mod lifecycle {
             catalog_sha256: p.catalog_sha256.clone(),
             deck_sha256: "b".repeat(64),
             start: BindingStart::Decks {
+                format: mtg_contracts::format::FormatId::of_fixed_profiles(),
                 decks: p.decks.clone(),
                 modes: [vec![SeatMode::Person], vec![SeatMode::Bot; 3]].concat(),
                 looks: Default::default(),

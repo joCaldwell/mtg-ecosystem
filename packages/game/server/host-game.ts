@@ -8,6 +8,7 @@ export const hostRef = ({ id, identity, catalog_sha256 }: HostGameRef): HostGame
 export const hostGame = (game: StoredGame): HostGame => ({
   ...hostRef(game),
   ...structuredClone({
+    format: game.format,
     modes: game.modes,
     decks: game.others && [game.deck, ...game.others].map(deck => ({ cards: deck.cards, ...("deck_looks" in deck && deck.deck_looks && { looks: deck.deck_looks }) })),
     deck_sha256: game.deck.sha256,

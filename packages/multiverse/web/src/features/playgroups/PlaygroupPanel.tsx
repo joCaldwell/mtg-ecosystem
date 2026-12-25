@@ -1,3 +1,4 @@
+import { wrongSize } from "@mtg-ecosystem/deck-builder/formats";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { api, ApiError, errorWords, type FeedItem, type Playgroup } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
@@ -119,7 +120,7 @@ function Group({ group, reload }: { group: Playgroup; reload: () => void }) {
           ? <EmptyState icon="decks" title="No playgroup decks yet" />
           : <DeckGrid view="panorama">{group.decks.map(d => <DeckCard key={d.slug} name={d.name} href={href({ page: "shared", slug: d.slug })}
             art={d.commander_art} identity={d.color_identity} commanders={d.commander_art.map(c => c.name).join(" + ") || <Text tone="faint">No commander yet</Text>}>
-            {d.card_count !== 100 && <span data-wide>{d.card_count} of 100</span>}
+            {wrongSize(d.format, d.card_count) && <span data-wide>{wrongSize(d.format, d.card_count)}</span>}
             <span data-end>{d.owner}</span>
           </DeckCard>)}</DeckGrid>)}
       </div>

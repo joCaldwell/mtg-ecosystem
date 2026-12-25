@@ -1,6 +1,7 @@
 import { ServiceError, type ApplicationRequest, type LobbyRequests } from "@mtg-ecosystem/deck-builder/application";
+import { DEFAULT_FORMAT, findFormat, FORMAT_IDS, playersFit, type Format } from "@mtg-ecosystem/deck-builder/formats";
 import type { createGameCoordinator } from "./games.ts";
-import { seatCountOk, type GameLaunchResult, type Opponents, type SeatChoice, type SharedStart, type StoredGame } from "../shared/contracts.ts";
+import { type GameLaunchResult, type Opponents, type SeatChoice, type SharedStart, type StoredGame } from "../shared/contracts.ts";
 import type { BoardStart } from "@multiverse/game-server-sdk";
 import { gunzipSync, gzipSync } from "node:zlib";
 import type { ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
@@ -42,7 +43,7 @@ function board(value: unknown): BoardStart {
 }
 /** One mode for each seat but 0. */
 function opponents(value: unknown): Opponents {
-  if (!Array.isArray(value) || !seatCountOk(value.length + 1) || !value.every(mode => mode === "bot" || mode === "passive")) throw new ServiceError("Choose how each opponent plays.");
+  if (!Array.isArray(value) || !playersFit(DEFAULT_FORMAT, value.length + 1) || !value.every(mode => mode === "bot" || mode === "passive")) throw new ServiceError("Choose how each opponent plays.");
   return value as Opponents;
 }
 /** The playtest's seat for each of a board's players, yours first. */
@@ -51,12 +52,17 @@ function boardSeats(value: unknown, players: number): number[] {
       || !value.every((seat, at) => Number.isSafeInteger(seat) && seat < 100 && (at === 0 || seat > value[at - 1]))) throw new ServiceError("Those are not the board's seats.");
   return value as number[];
 }
+function format(value: unknown): Format {
+  const found = findFormat(value);
+  if (!found) throw new ServiceError(`Choose a format: ${FORMAT_IDS.join(", ")}.`);
+  return found;
+}
 /** Seat 0 is the human's deck; every other seat is an explicit bot seat. */
-function seats(value: unknown): SeatChoice[] {
-  if (!Array.isArray(value) || !seatCountOk(value.length)) throw new ServiceError("Choose a deck for each of two to six players.");
+function seats(value: unknown, game: Format): SeatChoice[] {
+  if (!Array.isArray(value) || !playersFit(game, value.length)) throw new ServiceError(`Choose a deck for each player of a ${game.name} game.`);
   return value.map((seat, index) => {
     const controller = index === 0 ? "human" as const : "bot" as const;
-    if (!seat || typeof seat !== "object") throw new ServiceError("Choose a deck for each of two to six players.");
+    if (!seat || typeof seat !== "object") throw new ServiceError(`Choose a deck for each player of a ${game.name} game.`);
     if ("precon" in seat) return { precon: num(seat.precon, "precon", 1), controller };
     return { deck_id: num(seat.deck_id, "deck_id", 1), revision: num(seat.expected_revision, "expected_revision"), controller };
   });
@@ -135,9 +141,10 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
   if (req.method === "POST" && (checksBoard || url.pathname === "/api/games/admission")) {
     const gone = new AbortController();
     res.once("close", () => { if (!res.writableFinished) gone.abort(); });
+    const game = checksBoard ? DEFAULT_FORMAT : format(body.format);
     const admission = checksBoard
       ? await games.checkBoard(actor, board(body.board), server(body.server_id), gone.signal)
-      : await games.admission(actor, seats(body.seats), server(body.server_id), gone.signal);
+      : await games.admission(actor, game, seats(body.seats, game), server(body.server_id), gone.signal);
     if (!gone.signal.aborted) json(200, { admission });
     return;
   }
@@ -155,8 +162,11 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
     if (typeof body.again !== "string" || !/^[a-f0-9]{32}$/.test(body.again)) throw new ServiceError("This game is no longer available.", 404);
     return json(200, await launched(await games.rematch(actor, body.again, body.request_id)));
   }
-  if (req.method === "POST" && url.pathname === "/api/games") return json(200, await launched(await games.launch(actor, seats(body.seats), body.request_id, server(body.server_id), body.title)));
-  if (req.method === "GET" && url.pathname === "/api/games/precons") return json(200, { precons: await games.precons((await playable.list())?.ids) });
+  if (req.method === "POST" && url.pathname === "/api/games") {
+    const game = format(body.format);
+    return json(200, await launched(await games.launch(actor, game, seats(body.seats, game), body.request_id, server(body.server_id), body.title)));
+  }
+  if (req.method === "GET" && url.pathname === "/api/games/precons") return json(200, { precons: await games.precons(format(url.searchParams.get("format")), (await playable.list())?.ids) });
   // The deck builder's "playable now" marks: the list (revalidated by its
   // SHA-256 ETag, so a new release shows at once) and the owner's decks it admits or holds back.
   if (req.method === "GET" && (url.pathname === "/api/games/playable" || url.pathname === "/api/games/playable/decks")) {

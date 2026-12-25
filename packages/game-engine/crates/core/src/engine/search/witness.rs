@@ -19,6 +19,7 @@ impl SearchWorldWitness {
         let mut root = board.fork();
         let config = MatchConfig {
             profile: "commander-foundations-v1".into(),
+            format: mtg_contracts::format::FormatId::of_fixed_profiles(),
             decks: root.seating().seats(|seat| {
                 let mut cards = BTreeMap::<_, u32>::new();
                 for card in root

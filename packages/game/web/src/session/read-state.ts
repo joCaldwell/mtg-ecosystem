@@ -9,7 +9,7 @@ export class SessionFailure extends Error {
 }
 
 /** These are intentionally tested read/display capabilities, not gameplay coverage. */
-export const READ_PROFILES = ['commander-foundations-v1', 'commander-dynamic', 'commander-board'] as const;
+export const READ_PROFILES = ['commander-foundations-v1', 'dynamic', 'commander-board'] as const;
 
 /** Every card the seat has seen this far: each answer brings the ones it names.
  * The same list when `more` brings none that are new. */

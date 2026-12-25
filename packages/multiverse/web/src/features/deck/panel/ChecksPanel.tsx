@@ -2,6 +2,7 @@
 // never stored, so there is no report to go stale. Everything numeric is the
 // server's (`state.checks`, `state.computed`); this arranges it.
 
+import { formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import { CardRef } from "../../../mtg/index.ts";
 import { Button, Eyebrow, Text } from "../../../ui/index.ts";
 import { cx } from "../../../ui/internal.ts";
@@ -20,7 +21,7 @@ export function ChecksPanel({ checks, headingLevel = 2 }: { checks: Finding[]; h
 
   const offTarget = computed.slot_deltas.filter((d) => d.status === "under" || d.status === "over");
   const hasTargets = computed.slot_deltas.some((d) => d.status !== "untargeted");
-  const passing = passingChecks(checks, computed);
+  const passing = passingChecks(checks, computed, formatOf(state.deck.format));
 
   return (
     <>

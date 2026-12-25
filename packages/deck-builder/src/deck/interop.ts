@@ -86,11 +86,12 @@ import { z } from "zod";
 import { type CardArt, creditedArt } from "../art.ts";
 import type { Database } from "../sqlite.ts";
 import { ServiceError } from "../errors.ts";
+import { formatOf, type Format } from "../formats.ts";
 import { type Actor, requireUi } from "../actor.ts";
 import { type CardRow, CardResolutionError, isNearMiss, type ResolutionFailure, tryResolveCard } from "../cards.ts";
 import { type Change, applyChanges } from "./membership.ts";
 import { commanderPair, isBackground } from "./roles.ts";
-import { type Role, findDeckCard, getDeck } from "./service.ts";
+import { type Role, findDeckCard, getDeck, requireFormat } from "./service.ts";
 import { publicDeckState } from "../state.ts";
 
 // Categories we emit for cards that aren't in a user slot. "Commander" is
@@ -225,7 +226,7 @@ export interface ParseResult {
   // Lines we could not read as a card at all (as opposed to names that simply
   // don't resolve — those come back from the diff, with suggestions).
   unparsed: Array<{ line_no: number; raw: string }>;
-  // Lines under a board that is not part of a Commander deck (Moxfield's
+  // Lines under a board that is not part of the deck (Moxfield's
   // ATTRACTIONS:, STICKERS:), left out and reported.
   ignored: Array<{ line_no: number; name: string; section: string }>;
   /** What the text says about where it came from, for the preview's notes. */
@@ -269,7 +270,7 @@ const COUNT_HEADER = /^([A-Za-z][A-Za-z '\/-]*?)\s*\(\d+\)\s*$/;
 // Tested on the text from the line's last "(", so it is anchored at both ends.
 const PRINTING = /^\(([0-9A-Za-z_]{2,10})\)(?: ([^\s()[\]]+))?$/;
 
-export function parseDeckList(text: string): ParseResult {
+export function parseDeckList(text: string, format: Format): ParseResult {
   const lines = text.split(/\r?\n/);
   // Bounded before any regex runs: the end-anchored patterns below are
   // quadratic on long runs of whitespace, and nothing here may stall the server.
@@ -439,8 +440,8 @@ export function parseDeckList(text: string): ParseResult {
   // two lines in a final block of their own, after a blank line, under no
   // header. Read that way only when the text has the export's shape: no
   // command zone named anywhere (header or [Commander]), no word headers
-  // (Archidekt's way of marking one), and a deck of 90–100 cards counting the
-  // block. diffImport then keeps only cards that can be commanders.
+  // (Archidekt's way of marking one), and a deck at most a tenth short of its
+  // format's size counting the block. diffImport then keeps only cards that can be commanders.
   const filled = blocks.filter(Boolean);
   const last = filled.at(-1);
   const named = explicitCommandZone || entries.some((e) => e.categories.some((c) => /^commanders?$/i.test(c)));
@@ -448,7 +449,8 @@ export function parseDeckList(text: string): ParseResult {
     .filter((e) => !e.categories.some((c) => OUTSIDE_CATEGORIES.has(c.toLowerCase())) || last?.entries.includes(e))
     .reduce((n, e) => n + e.quantity, 0);
   let guessed = false;
-  if (!named && !wordHeaders && last && filled.length > 1 && !last.labelled && last.entries.length <= 2 && deckCopies >= 90 && deckCopies <= 100) {
+  const size = format.deck.min;
+  if (format.commanders && !named && !wordHeaders && last && filled.length > 1 && !last.labelled && last.entries.length <= 2 && deckCopies >= 0.9 * size && deckCopies <= size) {
     guessed = true;
     for (const entry of last.entries) {
       entry.categories = entry.categories.filter((c) => !OUTSIDE_CATEGORIES.has(c.toLowerCase()));
@@ -464,7 +466,7 @@ export function parseDeckList(text: string): ParseResult {
         "If one of them is the companion, set it as the companion by hand after importing.",
     );
   if (ignored.length)
-    notes.push(`${ignored.length} line${ignored.length === 1 ? " is" : "s are"} on a board that is not part of a Commander deck (attractions, stickers or contraptions) and ${ignored.length === 1 ? "is" : "are"} left out.`);
+    notes.push(`${ignored.length} line${ignored.length === 1 ? " is" : "s are"} on a board that is not part of a ${format.name} deck (attractions, stickers or contraptions) and ${ignored.length === 1 ? "is" : "are"} left out.`);
   return { entries, unparsed, ignored, notes };
 }
 
@@ -585,21 +587,22 @@ export function diffImport(db: Database, actor: Actor, deckId: number, text: str
 /** The import screen's live result (§12), for a deck or for a new one: nothing
  * is written. It proposes a near name and a lone possible commander, which
  * the owner sees, can change, and sends back as choices to apply. */
-export function previewImport(db: Database, actor: Actor, deckId: number | null, text: string, choices: ImportChoices = {}): ImportDiff {
+export function previewImport(db: Database, actor: Actor, deckId: number | null, text: string, choices: ImportChoices = {}, format?: string): ImportDiff {
   requireUi(actor, "preview an import");
   if (deckId !== null) requireDeck(db, actor, deckId);
-  const deck = deckId === null ? { deck: { revision: 0 }, slots: [], cards: [] } : getDeck(db, actor, deckId);
+  const deck = deckId === null ? { deck: { revision: 0, format: requireFormat(format).id }, slots: [], cards: [] } : getDeck(db, actor, deckId);
   return diffAgainst(db, deck, text, choices, true);
 }
 
 function diffAgainst(
   db: Database,
-  { deck, slots, cards }: Pick<ReturnType<typeof getDeck>, "slots" | "cards"> & { deck: { revision: number } },
+  { deck, slots, cards }: Pick<ReturnType<typeof getDeck>, "slots" | "cards"> & { deck: { revision: number; format: string } },
   text: string,
   choices: ImportChoices,
   propose: boolean,
 ): ImportDiff {
-  const { entries, unparsed, ignored, notes } = parseDeckList(text);
+  const format = formatOf(deck.format), seats = format.commanders?.max ?? 0;
+  const { entries, unparsed, ignored, notes } = parseDeckList(text, format);
 
   const slotByName = new Map(slots.map((s) => [s.name.toLowerCase(), s]));
   // The maybe list is not the deck: a pasted card that is only shortlisted
@@ -695,12 +698,12 @@ function diffAgainst(
   // land its commander in the command zone — that's what sets the deck's color
   // identity — but never past the 2/1 caps, which would throw mid-import.
   let commanderRoom =
-    2 - main.filter((c) => c.role === "commander" && pasted.has(c.oracle_id)).length;
+    seats - main.filter((c) => c.role === "commander" && pasted.has(c.oracle_id)).length;
   let companionRoom =
-    1 - main.filter((c) => c.role === "companion" && pasted.has(c.oracle_id)).length;
+    Number(seats > 0) - main.filter((c) => c.role === "companion" && pasted.has(c.oracle_id)).length;
   // A chosen commander the list no longer holds is dropped; when none is left
   // the list is read as if nothing had been chosen.
-  const kept = choices.commanders?.filter((id) => pasted.has(id));
+  const kept = seats ? choices.commanders?.filter((id) => pasted.has(id)) : undefined;
   const zone = kept && (kept.length || !choices.commanders!.length) ? new Set(kept) : null;
   const claimRole = (oracleId: string, categories: string[]): Role => {
     const lowered = categories.map((c) => c.toLowerCase());
@@ -759,7 +762,7 @@ function diffAgainst(
   ]);
   const listed = [...pasted.values()];
   // A companion is not the commander, even when nothing else could be.
-  const leaders = listed.filter((p) => p.card.is_commander && roleOf.get(p.card.oracle_id) !== "companion"
+  const leaders = listed.filter((p) => seats && p.card.is_commander && roleOf.get(p.card.oracle_id) !== "companion"
     && !p.categories.some((c) => c.toLowerCase() === "companion"));
   let commanders = listed.filter((p) => roleOf.get(p.card.oracle_id) === "commander");
   if (propose && !zone && !commanders.length && leaders.length === 1) {
@@ -779,7 +782,7 @@ function diffAgainst(
   const first = commanders[0]?.card;
   const artist = db.prepare("SELECT artist FROM cards WHERE oracle_id = ?");
   const commanderOptions = listed
-    .filter((p) => canLeadADeck(p.card) || commanders.includes(p))
+    .filter((p) => seats && canLeadADeck(p.card) || commanders.includes(p))
     .map(({ card }): CommanderOption => ({
       ...creditedArt({ ...card, ...(artist.get(card.oracle_id) as { artist: string | null }) }),
       oracle_id: card.oracle_id,

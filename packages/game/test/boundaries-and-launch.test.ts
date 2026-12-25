@@ -15,7 +15,7 @@ test("deck source has no game/SDK/generated imports; game server uses public dec
     assert.doesNotMatch(readFileSync(file, "utf8"), /(?:from\s*|import\s*\()\s*["'][^"']*(?:@multiverse\/game|game-server|\/generated\/)/, file);
   }
   for (const file of sources(join(repo, "packages/game/server"))) {
-    assert.doesNotMatch(readFileSync(file, "utf8"), /["'][^"']*(?:deck-builder\/src|deck-builder\/(?!application["']))/, file);
+    assert.doesNotMatch(readFileSync(file, "utf8"), /["'][^"']*(?:deck-builder\/src|deck-builder\/(?!(?:application|formats)["']))/, file);
   }
 });
 

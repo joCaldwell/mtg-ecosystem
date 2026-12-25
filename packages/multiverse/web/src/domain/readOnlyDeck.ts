@@ -32,7 +32,7 @@ export function fromPublic(shared: PublicDeckState): ReadOnlyDeckModel {
   return {
     viewer: true,
     list: {
-      deck: { id: 0, category: shared.deck.category },
+      deck: { id: 0, category: shared.deck.category, format: shared.deck.format },
       cards: shared.cards, slots: shared.slots, tags: shared.tags, computed: shared.computed,
       proposals: [], log: [],
     },

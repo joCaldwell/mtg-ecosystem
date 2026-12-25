@@ -1,3 +1,4 @@
+import { DEFAULT_FORMAT } from "@mtg-ecosystem/deck-builder/formats";
 import type { Change, GuestAction, GuestSnapshot } from "@mtg-ecosystem/deck-builder/contracts";
 import type { AccountApi, DeckState, DeckSummary, ImportChoices, ImportDiff, PublicDeckState, TableCard } from "./client.ts";
 import { ApiError, localError, request } from "./transport.ts";
@@ -106,7 +107,7 @@ function send<T>(deck: GuestSnapshot, action: GuestAction, signal?: AbortSignal)
 /** The deck's main cards as the table shows them. */
 export const tableCards = async (deck: GuestDeck) => (await send<{ cards: TableDeck }>(deck, { kind: "table" })).cards;
 function blank(name: string): GuestSnapshot {
-  return { name, category: "theorycrafted", tags: [], slots: [], brief: { thesis: "", constraints_md: "" }, cards: [] };
+  return { name, category: "theorycrafted", format: DEFAULT_FORMAT.id, tags: [], slots: [], brief: { thesis: "", constraints_md: "" }, cards: [] };
 }
 
 function display(state: DeckState, deck: GuestDeck) {
@@ -115,7 +116,7 @@ function display(state: DeckState, deck: GuestDeck) {
     log: deck.decisions.slice(0, 40).map((d, i) => ({
       ...d, id: deck.decisions.length - i, deck_id: id, deck_name: deck.name, read_only: true, decision_reason: "",
       proposal_id: null, document_edit_id: null, author: "owner", author_via: "ui" as const, author_user_id: 0,
-      author_label: "ui", undo_of: null, undone_by: null, reviewed_at: null, hidden: 0, shortlisted: 0,
+      author_label: "ui", undo_of: null, undone_by: null, reviewed_at: null, hidden: 0, shortlisted: 0, reformatted: 0,
     })),
   };
 }
@@ -210,7 +211,7 @@ export function guestMethods(account: AccountApi): Pick<AccountApi, Methods> {
       const decks = await listGuestDecks();
       roster = new Map(decks.map(deck => [key(deck), deck]));
       return decks.map((d): DeckSummary => ({
-        ...d.info, id: key(d), name: d.name, category: d.category, revision: d.revision, edit_version: d.revision,
+        ...d.info, id: key(d), name: d.name, category: d.category, format: d.format, revision: d.revision, edit_version: d.revision,
         parent_id: null, parent_name: null, visibility: "private", slug: null, pending_items: 0, pending_document_edits: 0,
       })).sort((a, b) => b.edited_at.localeCompare(a.edited_at));
     },

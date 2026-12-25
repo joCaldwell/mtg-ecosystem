@@ -1,3 +1,4 @@
+import { DEFAULT_FORMAT } from "@mtg-ecosystem/deck-builder/formats";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -41,7 +42,7 @@ async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>
   let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], people: [{ seat: 0, waiting_since: null, clock_expired: false }], rule_fault: false, limit_stop: null, outcome: null, catalog_sha256: "c".repeat(64) };
   const local: NativeGameAdapter = {
     identity, lifecycle_qualified: true,
-    async admit(d) { calls.push("admit"); return { state: "supported", identity, decks: d.map(deck => deck.cards) }; },
+    async admit(_format, d) { calls.push("admit"); return { state: "supported", identity, decks: d.map(deck => deck.cards) }; },
     async checkBoard() { return { state: "checked", identity, refusals: [] }; },
     async board(game) { calls.push(`export:${game.id}`); return { before: "pause", started: { turn: 3 }, answer: { state: "ready", export: { board: { turn: 9 }, dropped: [] } } } as never; },
     async lastAnswer(game) { calls.push(`answer:${game.id}`); return 41; },
@@ -118,10 +119,10 @@ test("a board is checked and started on the owner's server over the relay", asyn
 test("an owner's game runs on their server over the relay, pauses while it is away and resumes the same match", async () => {
   const f = await fixture();
   try {
-    const launch = () => f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "self_hosted_launch_01", server_id: f.server.id }) });
+    const launch = () => f.api("/api/games", { method: "POST", body: JSON.stringify({ format: DEFAULT_FORMAT.id, seats: f.seats(), request_id: "self_hosted_launch_01", server_id: f.server.id }) });
     // Away servers admit nothing; a foreign or malformed server is 404.
     assert.equal((await launch().then(r => r.json())).admission.reason, "server_offline");
-    assert.equal((await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "self_hosted_launch_02", server_id: "f".repeat(32) }) })).status, 404);
+    assert.equal((await f.api("/api/games", { method: "POST", body: JSON.stringify({ format: DEFAULT_FORMAT.id, seats: f.seats(), request_id: "self_hosted_launch_02", server_id: "f".repeat(32) }) })).status, 404);
     const bridge = f.connect();
     await until(async () => (await launch().then(r => r.json())).game?.state === "active", "launch");
     const game = (await f.api("/api/games").then(r => r.json())).games[0] as StoredGame;
@@ -164,7 +165,7 @@ test("replies to the site's own requests never spend the relay's frame budget", 
   const f = await fixture({ frames_per_second: 5 });
   try {
     const bridge = f.connect();
-    await until(async () => (await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "self_hosted_rate_01", server_id: f.server.id }) }).then(r => r.json())).game?.state === "active", "launch");
+    await until(async () => (await f.api("/api/games", { method: "POST", body: JSON.stringify({ format: DEFAULT_FORMAT.id, seats: f.seats(), request_id: "self_hosted_rate_01", server_id: f.server.id }) }).then(r => r.json())).game?.state === "active", "launch");
     const game = (await f.api("/api/games").then(r => r.json())).games[0] as StoredGame;
     // Thirty reads in flight answer far faster than five frames a second,
     // and so do the late answers to thirty reads the browser gave up on.
@@ -213,7 +214,7 @@ test("think time runs on the site's clock, whatever the server's clock says", as
   try {
     f.connect();
     await f.online(f.server.id);
-    const launched = await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "self_hosted_clock_01", server_id: f.server.id }) }).then(r => r.json());
+    const launched = await f.api("/api/games", { method: "POST", body: JSON.stringify({ format: DEFAULT_FORMAT.id, seats: f.seats(), request_id: "self_hosted_clock_01", server_id: f.server.id }) }).then(r => r.json());
     const id = launched.game.id as string;
     await until(() => f.record(id).state === "active", "active");
     // A server clock an hour ahead is neither invalid status nor a long wait.
@@ -255,7 +256,7 @@ test("the Servers view shows status and games; pause, restart and remove act on 
     assert.deepEqual(await f.api(`/api/games/servers/${f.server.id}/restart`, { method: "POST", body: "{}" }).then(r => r.json()), { restarted: false });
     f.connect();
     await f.online(f.server.id);
-    const launched = await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "self_hosted_view_01", server_id: f.server.id }) }).then(r => r.json());
+    const launched = await f.api("/api/games", { method: "POST", body: JSON.stringify({ format: DEFAULT_FORMAT.id, seats: f.seats(), request_id: "self_hosted_view_01", server_id: f.server.id }) }).then(r => r.json());
     const id = launched.game.id as string;
     await until(() => f.record(id).state === "active", "active");
     servers = (await view()).servers;
@@ -299,7 +300,7 @@ test("the owner ends a game with no result and removes it, an away server catchi
   const f = await fixture();
   try {
     const launch = async (request: string) => {
-      const id = (await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: request, server_id: f.server.id }) }).then(r => r.json())).game.id as string;
+      const id = (await f.api("/api/games", { method: "POST", body: JSON.stringify({ format: DEFAULT_FORMAT.id, seats: f.seats(), request_id: request, server_id: f.server.id }) }).then(r => r.json())).game.id as string;
       await until(() => f.record(id).state === "active", "active"); return id;
     };
     const end = (id: string) => f.api(`/api/games/${id}/end`, { method: "POST", body: "{}" });
@@ -433,9 +434,9 @@ test("site caches admission by exact deck content and server identity, expires o
     let bridge = f.connect(f.key, adapter);
     await f.online(f.server.id);
     // Automatic background admission populates cache; launch reuses it (no second relay: admit) and bundles opening.
-    assert.equal((await f.api("/api/games/admission", { method: "POST", body: JSON.stringify({ seats: f.seats(), server_id: f.server.id }) }).then(r => r.json())).admission.state, "supported");
+    assert.equal((await f.api("/api/games/admission", { method: "POST", body: JSON.stringify({ format: DEFAULT_FORMAT.id, seats: f.seats(), server_id: f.server.id }) }).then(r => r.json())).admission.state, "supported");
     assert.equal(f.calls.filter(c => c === "admit").length, 1);
-    const launched = await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "cache_open_launch_01", server_id: f.server.id }) }).then(r => r.json());
+    const launched = await f.api("/api/games", { method: "POST", body: JSON.stringify({ format: DEFAULT_FORMAT.id, seats: f.seats(), request_id: "cache_open_launch_01", server_id: f.server.id }) }).then(r => r.json());
     assert.equal(f.calls.filter(c => c === "admit").length, 1);
     assert.equal(launched.opening?.resume, '{"stub":"resume"}');
     const seat = await f.api(`/api/games/${launched.game.id}/seat`, { method: "POST", body: "{}" }).then(r => r.json());
@@ -445,7 +446,7 @@ test("site caches admission by exact deck content and server identity, expires o
     await bridge.stop();
     bridge = f.connect(f.key, adapter);
     await f.online(f.server.id);
-    await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "cache_open_launch_02", server_id: f.server.id }) });
+    await f.api("/api/games", { method: "POST", body: JSON.stringify({ format: DEFAULT_FORMAT.id, seats: f.seats(), request_id: "cache_open_launch_02", server_id: f.server.id }) });
     assert.equal(f.calls.filter(c => c === "admit").length, 2);
   } finally { await f.close(); }
 });
@@ -468,20 +469,20 @@ test("speculative relay ensure claims in one round trip, evicts on host TTL, and
     };
     const bridge = f.connect(f.key, adapter, { speculative_ttl_ms: 80 });
     await f.online(f.server.id);
-    assert.equal((await f.api("/api/games/admission", { method: "POST", body: JSON.stringify({ seats: f.seats(), server_id: f.server.id }) }).then(r => r.json())).admission.state, "supported");
+    assert.equal((await f.api("/api/games/admission", { method: "POST", body: JSON.stringify({ format: DEFAULT_FORMAT.id, seats: f.seats(), server_id: f.server.id }) }).then(r => r.json())).admission.state, "supported");
     await until(() => f.calls.some(c => c.startsWith("ensure:")), "speculative ensure");
     assert.deepEqual((await f.api("/api/games").then(r => r.json())).games, []);
     const specEnsureCount = f.calls.filter(c => c.startsWith("ensure:")).length;
-    const claimed = await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "spec_claim_launch_01", server_id: f.server.id }) }).then(r => r.json());
+    const claimed = await f.api("/api/games", { method: "POST", body: JSON.stringify({ format: DEFAULT_FORMAT.id, seats: f.seats(), request_id: "spec_claim_launch_01", server_id: f.server.id }) }).then(r => r.json());
     assert.equal(claimed.game.state, "active");
     assert.equal(claimed.opening?.resume, '{"stub":"spec-resume"}');
     assert.equal(f.calls.filter(c => c.startsWith("ensure:")).length, specEnsureCount);
     assert.equal((await f.api(`/api/games/${claimed.game.id}/end`, { method: "POST", body: "{}" })).status, 200);
     // Simulate a rare race where the host TTL evicts before claim arrives: claim returns false and game interrupts cleanly without re-dealing.
     const stopsBefore = f.stops.filter(s => s === "owner_deleted").length;
-    assert.equal((await f.api("/api/games/admission", { method: "POST", body: JSON.stringify({ seats: f.seats(), server_id: f.server.id }) }).then(r => r.json())).admission.state, "supported");
+    assert.equal((await f.api("/api/games/admission", { method: "POST", body: JSON.stringify({ format: DEFAULT_FORMAT.id, seats: f.seats(), server_id: f.server.id }) }).then(r => r.json())).admission.state, "supported");
     await until(() => f.stops.filter(s => s === "owner_deleted").length > stopsBefore, "host speculative ttl");
-    const missed = await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "spec_claim_launch_02", server_id: f.server.id }) }).then(r => r.json());
+    const missed = await f.api("/api/games", { method: "POST", body: JSON.stringify({ format: DEFAULT_FORMAT.id, seats: f.seats(), request_id: "spec_claim_launch_02", server_id: f.server.id }) }).then(r => r.json());
     await until(() => f.record(missed.game.id).state === "interrupted" && f.record(missed.game.id).consumers_stopped, "interrupted and stopped after failed claim");
     assert.equal(f.record(missed.game.id).pause, "native_unavailable");
     assert.equal(f.record(missed.game.id).outcome, null);

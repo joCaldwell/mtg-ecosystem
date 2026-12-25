@@ -13,6 +13,7 @@ use crate::{
     },
     worker::ClockControl,
 };
+use mtg_contracts::format::FormatId;
 use mtg_core::{BoardStart, Decklist, MatchConfig, PlayerId, Seats, match_profile, validate_pod};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -50,6 +51,7 @@ pub struct Binding {
 #[serde(rename_all = "snake_case")]
 pub enum BindingStart {
     Decks {
+        format: FormatId,
         decks: Seats<Decklist>,
         modes: Vec<SeatMode>,
         #[serde(default, skip_serializing_if = "no_looks")]
@@ -269,8 +271,13 @@ pub fn check(binding: &Binding) -> Result<MatchStart, String> {
         return Err("lifecycle catalog differs".into());
     }
     binding.start.seats()?;
-    let (decks, looks) = match &binding.start {
-        BindingStart::Decks { decks, looks, .. } => (decks, looks.clone()),
+    let (format, decks, looks) = match &binding.start {
+        BindingStart::Decks {
+            format,
+            decks,
+            looks,
+            ..
+        } => (*format, decks, looks.clone()),
         BindingStart::Board {
             board,
             looks,
@@ -288,13 +295,14 @@ pub fn check(binding: &Binding) -> Result<MatchStart, String> {
             .iter()
             .map(|c| &c.oracle_id)
             .collect::<std::collections::BTreeSet<_>>();
-        if deck.cards.len() > 100 || unique.len() != deck.cards.len() {
+        if deck.cards.len() > mtg_core::OWNED_LIMIT || unique.len() != deck.cards.len() {
             return Err("invalid lifecycle deck rows".into());
         }
     }
     if dynamic {
         let mut config = MatchConfig {
             profile: binding.profile.clone(),
+            format,
             decks: decks.clone(),
             starting_player: PlayerId(0),
             seed,
@@ -310,6 +318,7 @@ pub fn check(binding: &Binding) -> Result<MatchStart, String> {
     p.require_feature(p.catalog(), mtg_core::Feature::Hosting)
         .map_err(err)?;
     let mut config = MatchConfig::for_profile(&binding.profile, seed, PlayerId(0)).map_err(err)?;
+    config.format = format;
     config.decks = decks.clone();
     config.starting_player = drawn_starter(&config);
     validate_pod(p.catalog(), &config).map_err(|_| "unsupported lifecycle deck")?;

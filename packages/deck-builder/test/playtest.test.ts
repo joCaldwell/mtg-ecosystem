@@ -699,6 +699,7 @@ test("a new game is one undo step under the table's rule, dealt from the saved d
   const before = t.view.session;
   // The saved deck changes after the game began.
   add(t.db, t.deck, "id-ball");
+  t.db.prepare("UPDATE decks SET format = 'modern' WHERE id = ?").run(t.deck);
   t.act({ type: "new-game" });
   let s = t.view.session;
   assert.equal(s.id, before.id);
@@ -707,11 +708,11 @@ test("a new game is one undo step under the table's rule, dealt from the saved d
   assert.equal(s.frame.turn, 0);
   assert.equal(s.frame.zones.hand.length, 7);
   assert.deepEqual(s.frame.stats, { drawn: 0, lands: 0, spells: 0, since_turn: null });
-  assert.deepEqual(s.frame.opponents.map((o) => [o.life, o.deck]), [[40, null], [40, null]]);
+  assert.deepEqual(s.frame.opponents.map((o) => [o.life, o.deck]), [[20, null], [20, null]]);
   assert.ok(Object.values(s.frame.objects).some((o) => o.oracle_id === "id-ball"));
   const revision = s.deck_revision;
   assert.ok(revision > before.deck_revision);
-  assert.deepEqual(s.frame.game, { step: before.frame.step + 1, deck_revision: revision });
+  assert.deepEqual(s.frame.game, { step: before.frame.step + 1, deck_revision: revision, starting_life: 20 });
   // No log entry, so clients older than it still read the log.
   assert.deepEqual(s.log, before.log);
   assert.ok(t.view.computed.can_undo);
@@ -719,8 +720,8 @@ test("a new game is one undo step under the table's rule, dealt from the saved d
   // redo deals the new one again.
   t.act({ type: "undo" });
   s = t.view.session;
-  assert.deepEqual(s.frame, { ...before.frame, game: { step: 0, deck_revision: before.deck_revision } });
-  assert.equal(s.deck_revision, before.deck_revision);
+  assert.deepEqual(s.frame, { ...before.frame, game: { step: 0, deck_revision: before.deck_revision, starting_life: 40 } });
+  assert.deepEqual([s.deck_revision, s.starting_life], [before.deck_revision, 40]);
   assert.ok(s.cards["id-ball"]);
   t.act({ type: "redo" });
   assert.equal(t.view.session.frame.opening.stage, "choosing");

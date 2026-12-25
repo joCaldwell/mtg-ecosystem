@@ -1,3 +1,4 @@
+import { wrongSize } from "@mtg-ecosystem/deck-builder/formats";
 import { FolderGroups, useDeckDrag } from "../../app/FolderGroups.tsx";
 import { useFolders } from "../../app/Folders.tsx";
 import { DeckFilters, useRosterFilters } from "./DeckFilters.tsx";
@@ -60,7 +61,7 @@ export function RosterFacts({ deck, playable }: { deck: DeckSummary; playable: b
   return <>
     {layout.grouping !== "lifecycle" && <span data-wide>{DECK_CATEGORY_LABELS[deck.category]}</span>}
     {playable && <Text tone="add" size="sm" title="Live games admit every card in this deck">Playable now</Text>}
-    {deck.card_count !== 100 && <Text tone="warn" size="sm">{deck.card_count} of 100</Text>}
+    {wrongSize(deck.format, deck.card_count) && <Text tone="warn" size="sm">{wrongSize(deck.format, deck.card_count)}</Text>}
     {deck.visibility !== "private" && <span data-end role="img" aria-label={VISIBILITY_LABEL[deck.visibility]} title={VISIBILITY_LABEL[deck.visibility]}><Icon name={VISIBILITY_ICON[deck.visibility]} size={14} /></span>}
   </>;
 }

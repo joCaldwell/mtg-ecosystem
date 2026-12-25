@@ -1,3 +1,4 @@
+import { DEFAULT_FORMAT } from "@mtg-ecosystem/deck-builder/formats";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
@@ -260,7 +261,7 @@ test("GameLaunch removes manual check, debounces and fences stale admission, and
     assert.equal(elements(render("srv-b", 2)).find(n => n.type === "Button")!.props.disabled, true);
     r.nextPoll();
     const card = { oracle_id: "o1", name: "Dimir Doppelganger", reasons: ["unsupported_commander_type"] };
-    calls[1]!.d.resolve({ admission: { state: "unsupported", code: "deck", seat: 0, unplayable: [card] } }); await flush();
+    calls[1]!.d.resolve({ admission: { state: "unsupported", format: DEFAULT_FORMAT.id, code: "deck", seat: 0, unplayable: [card] } }); await flush();
     const refused = render("srv-b", 2);
     assert.equal(elements(refused).find(n => n.type === "Button")!.props.disabled, true);
     assert.equal(elements(refused).some(n => n.type === "ErrorLine"), false);

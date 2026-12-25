@@ -1,0 +1,31 @@
+{
+  "cards": {
+    "Plains": "bc71ebf6-2056-41f7-be35-b2e5c34afa99",
+    "Island": "b2c6aa39-2d2a-459c-a555-fb48ba993373",
+    "Mountain": "a3fb7228-e76b-4e96-a40e-20b5fed75685",
+    "Forest": "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6",
+    "Lightning Bolt": "4457ed35-7c10-48c8-9776-456485fdf070",
+    "Treasure Cruise": "5b6bdf5a-2742-4851-92cd-a857a3852836",
+    "Llanowar Elves": "68954295-54e3-4303-a6bc-fc4547a4e3a3",
+    "Isamaru, Hound of Konda": "cfb756dd-6fe1-430a-8f04-8b10cac62a86",
+    "Grizzly Bears": "14c8f55d-d177-4c25-a931-ebeb9e6062a0"
+  },
+  "unplayable": [
+    {"oracle_id": "104ea189-14cd-420f-afdc-57b0f827ab8e", "name": "Relentless Rats", "type_line": "Creature — Rat", "oracle_text": "This creature gets +1/+1 for each other creature on the battlefield named Relentless Rats.\nA deck can have any number of cards named Relentless Rats.", "color_identity": ["B"], "legalities": {"commander": "legal", "standard": "not_legal", "pioneer": "not_legal", "modern": "legal", "pauper": "legal", "legacy": "legal", "vintage": "legal"}}
+  ],
+  "decks": [
+    {"name": "good Pioneer", "format": "pioneer", "cards": {"Forest": 56, "Llanowar Elves": 4}, "commander": null, "problems": []},
+    {"name": "good Commander", "format": "commander", "cards": {"Isamaru, Hound of Konda": 1, "Plains": 99}, "commander": "Isamaru, Hound of Konda", "problems": []},
+    {"name": "good Vintage with one restricted card", "format": "vintage", "cards": {"Island": 59, "Treasure Cruise": 1}, "commander": null, "problems": []},
+    {"name": "more than 60 cards", "format": "pioneer", "cards": {"Forest": 80}, "commander": null, "problems": []},
+    {"name": "59 cards", "format": "pioneer", "cards": {"Forest": 59}, "commander": null, "problems": [["size", null]]},
+    {"name": "five copies", "format": "modern", "cards": {"Mountain": 55, "Lightning Bolt": 5}, "commander": null, "problems": [["copies", "Lightning Bolt"]]},
+    {"name": "banned", "format": "modern", "cards": {"Island": 59, "Treasure Cruise": 1}, "commander": null, "problems": [["banned", "Treasure Cruise"]]},
+    {"name": "restricted twice", "format": "vintage", "cards": {"Island": 58, "Treasure Cruise": 2}, "commander": null, "problems": [["restricted", "Treasure Cruise"]]},
+    {"name": "not legal", "format": "pioneer", "cards": {"Mountain": 59, "Lightning Bolt": 1}, "commander": null, "problems": [["not_legal", "Lightning Bolt"]]},
+    {"name": "a commander where there is none", "format": "modern", "cards": {"Isamaru, Hound of Konda": 1, "Plains": 59}, "commander": "Isamaru, Hound of Konda", "problems": [["commanders", null]]},
+    {"name": "no commander where there is one", "format": "commander", "cards": {"Plains": 100}, "commander": null, "problems": [["commanders", null]]},
+    {"name": "two copies in Commander", "format": "commander", "cards": {"Isamaru, Hound of Konda": 1, "Plains": 97, "Grizzly Bears": 2}, "commander": "Isamaru, Hound of Konda", "problems": [["color_identity", "Grizzly Bears"], ["copies", "Grizzly Bears"]]},
+    {"name": "any number, but not playable yet", "format": "modern", "cards": {"Mountain": 40, "Relentless Rats": 20}, "commander": null, "problems": []}
+  ]
+}

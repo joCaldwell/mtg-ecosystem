@@ -1,4 +1,5 @@
 import { searchName } from "./card-names.ts";
+import { DEFAULT_FORMAT } from "./formats.ts";
 import type { Actor } from "./actor.ts";
 import { Database } from "./sqlite.ts";
 import { mkdirSync } from "node:fs";
@@ -12,7 +13,7 @@ export const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DATA_DIR = resolve(process.env.DECKBUILDER_DATA ?? join(PKG_ROOT, "data"));
 export const DEFAULT_DB_PATH = resolve(process.env.DECKBUILDER_DB ?? join(DATA_DIR, "deck-builder.db"));
 
-export const SCHEMA_VERSION = 38;
+export const SCHEMA_VERSION = 39;
 
 // Step 38, from 37: playing together. A row of lobby_seats is a taken seat and
 // a row of game_people a person's seat in a shared game. starting_revision is
@@ -423,6 +424,13 @@ const LOG_CARDS = `CREATE TABLE log_cards (
   before_json TEXT
 );`;
 
+// The formats around an act that changed a deck's, so undo can restore it.
+const LOG_FORMAT = "format_json TEXT CHECK (json_valid(format_json))";
+const DECK_FORMAT = "format TEXT NOT NULL DEFAULT 'commander'";
+const DECK_COVER = "cover_oracle_id TEXT REFERENCES cards(oracle_id)";
+const CARD_LEGALITIES = "legalities TEXT NOT NULL DEFAULT '{}'";
+const EDIT_VERSION_DECKS = `CREATE TRIGGER edit_version_decks AFTER UPDATE OF name,category,parent_id,visibility,publish_decisions,format,cover_oracle_id ON decks
+      BEGIN UPDATE decks SET edit_version=edit_version+1 WHERE id=NEW.id; END;`;
 const SCHEMA = `
 -- Explicit physical evidence survives deck membership, forks and deletion.
 -- NULL quantities mean unknown, never a count derived from deck appearances.
@@ -458,7 +466,6 @@ CREATE TABLE cards (
   ci_mask          INTEGER NOT NULL,
   colors_count     INTEGER NOT NULL,
   ci_count         INTEGER NOT NULL,
-  commander_legality TEXT NOT NULL,
   is_commander     INTEGER NOT NULL,
   game_changer     INTEGER CHECK (game_changer IN (0, 1)),
   layout           TEXT NOT NULL,
@@ -471,7 +478,7 @@ CREATE TABLE cards (
   search_text      TEXT NOT NULL,
   -- oracle text including reminder text; what fo: searches
   full_search_text TEXT NOT NULL
-, artist TEXT, search_name TEXT NOT NULL DEFAULT '');
+, artist TEXT, search_name TEXT NOT NULL DEFAULT '', ${CARD_LEGALITIES});
 
 -- Exact-resolution table (contract §4.3): full name plus each face name,
 -- normalized. Never used for fuzzy matching.
@@ -639,7 +646,7 @@ CREATE TABLE log (
   -- Spec §8.4: unset until an agent has read this entry.
   reviewed_at   TEXT,
   ts            TEXT NOT NULL DEFAULT (datetime('now'))
-, user_id INTEGER NOT NULL DEFAULT 1 REFERENCES users(id), author_user_id INTEGER NOT NULL DEFAULT 1 REFERENCES users(id), author_via TEXT NOT NULL DEFAULT 'ui' CHECK (author_via IN ('ui','agent')), author_label TEXT NOT NULL DEFAULT 'ui', hidden INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1)), ${LOG_SHORTLISTED});
+, user_id INTEGER NOT NULL DEFAULT 1 REFERENCES users(id), author_user_id INTEGER NOT NULL DEFAULT 1 REFERENCES users(id), author_via TEXT NOT NULL DEFAULT 'ui' CHECK (author_via IN ('ui','agent')), author_label TEXT NOT NULL DEFAULT 'ui', hidden INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1)), ${LOG_SHORTLISTED}, ${LOG_FORMAT});
 
 ${LOG_CARDS}
 
@@ -785,7 +792,7 @@ CREATE TABLE "decks" (
     category TEXT NOT NULL DEFAULT 'theorycrafted' CHECK (category IN ('paper','theorycrafted','archived')),
     parent_id INTEGER REFERENCES decks(id) ON DELETE SET NULL,
     ci_mask INTEGER, color_identity TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')), visibility TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('private','playgroups','unlisted','public')), slug TEXT, publish_decisions INTEGER NOT NULL DEFAULT 0 CHECK (publish_decisions IN (0, 1)), accept_suggestions INTEGER NOT NULL DEFAULT 0 CHECK (accept_suggestions IN (0, 1)), parent_owner_handle TEXT, parent_slug TEXT, parent_name TEXT, edit_version INTEGER NOT NULL DEFAULT 0, UNIQUE(user_id, name)
+    created_at TEXT NOT NULL DEFAULT (datetime('now')), visibility TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('private','playgroups','unlisted','public')), slug TEXT, publish_decisions INTEGER NOT NULL DEFAULT 0 CHECK (publish_decisions IN (0, 1)), accept_suggestions INTEGER NOT NULL DEFAULT 0 CHECK (accept_suggestions IN (0, 1)), parent_owner_handle TEXT, parent_slug TEXT, parent_name TEXT, edit_version INTEGER NOT NULL DEFAULT 0, ${DECK_FORMAT}, ${DECK_COVER}, UNIQUE(user_id, name)
   );
 
 CREATE TABLE token_catalog (
@@ -1033,8 +1040,7 @@ CREATE TRIGGER edit_version_engine_pieces_update AFTER UPDATE ON engine_pieces
 CREATE TRIGGER edit_version_engine_pieces_delete AFTER DELETE ON engine_pieces
         BEGIN UPDATE decks SET edit_version=edit_version+1 WHERE id=(SELECT deck_id FROM engines WHERE id=OLD.engine_id); END;
 
-CREATE TRIGGER edit_version_decks AFTER UPDATE OF name,category,parent_id,visibility,publish_decisions ON decks
-      BEGIN UPDATE decks SET edit_version=edit_version+1 WHERE id=NEW.id; END;
+${EDIT_VERSION_DECKS}
 
 CREATE TRIGGER game_launches_immutable BEFORE UPDATE ON game_launches
       WHEN OLD.id IS NOT NEW.id OR OLD.user_id IS NOT NEW.user_id
@@ -1209,6 +1215,7 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
       }
       if (version !== null && Number(version) < 37) keepSeenReplayCards(db);
       if (version !== null && Number(version) < 38) { seatModes(db); db.exec(TOGETHER); }
+      if (version !== null && Number(version) < 39) addFormats(db);
       if (version !== String(SCHEMA_VERSION))
         db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
           .run(String(SCHEMA_VERSION));
@@ -1217,6 +1224,19 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
     db.exec("PRAGMA foreign_keys = ON");
   } catch (error) { db.close(); throw error; }
   return db;
+}
+
+// Step 39, from 38: a deck's and a game's format, a deck's cover, and each card's status in every
+// format as Scryfall's own object. Until the next full card refresh only
+// Commander's is known, so the other keys stay missing (formats.ts).
+function addFormats(db: Database) {
+  db.exec(`ALTER TABLE decks ADD COLUMN ${DECK_FORMAT}; ALTER TABLE decks ADD COLUMN ${DECK_COVER};
+    ALTER TABLE log ADD COLUMN ${LOG_FORMAT};
+    DROP TRIGGER edit_version_decks; ${EDIT_VERSION_DECKS}
+    ALTER TABLE cards ADD COLUMN ${CARD_LEGALITIES};
+    UPDATE cards SET legalities = json_object('commander', commander_legality);
+    UPDATE game_launches SET record_json = json_set(record_json, '$.format', '${DEFAULT_FORMAT.id}');
+    ALTER TABLE cards DROP COLUMN commander_legality;`);
 }
 
 // Step 35, from 34: each card's name as people type it (card-names.ts), which
