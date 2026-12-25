@@ -2,7 +2,7 @@
 // own spell or entry: kicker payments (CR 702.33, 400.7d) and devoured
 // permanents (CR 702.82b). Only an already identified object can be asked.
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-import type { Amount, CounterSpec, ObjectRef, ObjectRelation } from "../ast.ts";
+import type { CounterSpec, ObjectRef, ObjectRelation } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 
 type RefParser = (c: Cursor) => ObjectRef | null;
@@ -11,18 +11,6 @@ function parseIdentified(c: Cursor, parseObjectRef: RefParser): ObjectRef | null
   return c.attempt(c => {
     const what = parseObjectRef(c);
     return what && (what.ref === "it" || what.ref === "self" || what.ref === "this") ? what : null;
-  });
-}
-
-/** After "for each" or "the number of": "time(s) it was kicked". */
-export function parseKickCount(c: Cursor, parseObjectRef: RefParser): Amount | null {
-  return c.attempt((c): Amount | null => {
-    if (c.word("time", "times") === null) return null;
-    const of = parseIdentified(c, parseObjectRef);
-    if (!of) return null;
-    // CR 702.140d: "time(s) this creature has mutated".
-    if (c.words("has", "mutated")) return { amount: "mutation-count", of };
-    return c.words("was", "kicked") ? { amount: "kicker-count", of } : null;
   });
 }
 

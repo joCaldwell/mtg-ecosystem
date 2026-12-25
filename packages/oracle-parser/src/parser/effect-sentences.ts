@@ -1,6 +1,6 @@
 // Single-sentence parsing, conditional split guards, step coordination, riders, and durations.
 
-import type { Amount, Condition, Duration, Effect, PlayerRef, Sentence } from "../ast.ts";
+import type { Condition, Duration, Effect, PlayerRef, Sentence } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseDelayedSuffix } from "./delayed.ts";
 import { parsePreventionSentence } from "./prevention.ts";
@@ -15,22 +15,16 @@ import { parseClashOutcomeCondition } from "./keyword-actions.ts";
 import { parseBeheldCondition } from "./behold.ts";
 import { parseVoteResultCondition, parseVoteRiderChoice } from "./votes.ts";
 import { parseExileReturnReplacement, parsePermanentRepresentatives } from "./compound-results.ts";
-import { parseHappenedUnit } from "./happened.ts";
-import { CONDITION_GRAMMAR } from "./ref-conditions.ts";
 import { parseOtherPlayerMay, performedBy } from "./player-actors.ts";
 import { parseAnyOnePlayerMay } from "./any-player.ts";
-import { parseManaSpentUnit } from "./mana-spent-units.ts";
 import { parseOtherPlayerCausative } from "./causatives.ts";
 import { looksBackAtCombat } from "./happened.ts";
-import { parseAggregateCount } from "./aggregates.ts";
-import { parseUnitQuantity } from "./quantities.ts";
-import { parseOpponentUnit } from "./player-counts.ts";
-import { parseCounterUnit, scaleByUnit } from "./counter-quantities.ts";
-import { parseKickCount } from "./history-units.ts";
+import { parseUnit } from "./units.ts";
+import { scaleByUnit } from "./unit-scaling.ts";
 import { foldUnpreventableClause } from "./damage-riders.ts";
 import { parseElidedCounterRemoval } from "./counter-alternatives.ts";
 import { defineChosenDifference, withConditionDifference } from "./condition-differences.ts";
-import { parseAmount, parseCondition, parseCounterSpec, parseDuration, parsePooledEachFilter, parseObjectRef, parsePlayerRef, isPluralPlayerRef, parsePossessivePlayer } from "./refs.ts";
+import { parseAmount, parseCondition, parseDuration, parsePooledEachFilter, parseObjectRef, parsePlayerRef, isPluralPlayerRef } from "./refs.ts";
 import { type EffectContext, parseAnnouncementTime } from "./effect-core.ts";
 import { parseCounterGroup } from "./effect-zones.ts";
 import { containsEffect, foldRegenerationRider, parseSentences, parseStep } from "./effects.ts";
@@ -130,30 +124,22 @@ export function parseSentence(c: Cursor, ctx: EffectContext): Sentence | null {
       const choice = parseVoteRiderChoice(c);
       return choice && c.punct(",") ? choice : null;
     });
-    // "For each flip you won, create …": a leading quantity unit scales the
-    // instruction's quantity within one event, as the trailing rider does.
-    const leadingUnit = leadingVote ? null : c.attempt(c => {
-      if (!c.words("for", "each")) return null;
-      const unit = parseUnitQuantity(c, { parseObjectRef, parsePlayerRef, parsePossessivePlayer, isPluralPlayerRef });
-      return unit && c.punct(",") ? unit : null;
+    // "For each flip you won, create …", "For each spell you've cast this turn,
+    // create …": a leading unit scales the instruction's quantity within one
+    // event, as the trailing rider does (CR 608.2i). Players and distinct
+    // values are iterated instead: the instruction may speak of each one.
+    const leadingScale = leadingVote ? null : c.attempt(c => {
+      const unit = c.words("for", "each") ? parseUnit(c) : null;
+      return unit && ["event-quantity", "happened", "party-size"].includes(unit.amount) && c.punct(",") ? unit : null;
     });
-    // "For each spell you've cast this turn, create …": a count of completed
-    // actions scales one token creation (CR 608.2i).
-    const leadingHistory = leadingVote || leadingUnit ? null : c.attempt(c => {
-      if (!c.words("for", "each")) return null;
-      const unit = parseHappenedUnit(c, CONDITION_GRAMMAR, false);
-      return unit && c.punct(",") ? unit : null;
-    });
-    const leadingScale = leadingUnit ?? leadingHistory;
     const stepsStart = c.pos;
     const steps = withConditionDifference(sentence.condition, () => parseSteps(c, ctx, leadingDuration ?? undefined), true)
       ?? (leadingDuration || leadingVote || leadingScale ? null : parseStartingWith(c, () => withConditionDifference(sentence.condition, () => parseSteps(c, ctx), true)));
     if (!steps) return null;
     if (steps.length === 1 && !sentence.condition) defineChosenDifference(steps[0]);
     if (leadingScale) {
-      if (leadingHistory && (steps.length !== 1 || steps[0].effect !== "create-token")) return c.fail("one token creation scaled by the leading count");
-      if (!steps.every(step => canScaleQuantity(step) && !step.forEach && !step.forEachVote && !step.optional)) return c.fail("a quantity scaled by the leading unit");
-      steps.forEach(step => scaleQuantity(step, leadingScale));
+      if (leadingScale.amount === "happened" && (steps.length !== 1 || steps[0].effect !== "create-token")) return c.fail("one token creation scaled by the leading count");
+      if (steps.some(step => step.forEach || step.forEachVote || step.optional) || !scaleByUnit(steps, leadingScale)) return c.fail("a quantity scaled by the leading unit");
       if (steps.length === 1) c.fold(steps[0], leadingRiderStart, stepsStart);
       else for (const step of steps) c.hull(step);
     }
@@ -633,29 +619,10 @@ function parseStepAlternatives(c: Cursor, ctx: EffectContext, first: Effect[], l
   return [{ effect: "choice", who: actor(options[0]) ? c.alias(who) : who, options }];
 }
 
-/** An aggregate scales a quantity within the same event. It must never turn
- * one damage/token/life instruction into a sequence of smaller events. Mana
- * whose type depends on an iterated color needs a value iterator, not this
- * scalar production (CR 608.2c/h). */
-function canScaleQuantity(e: Effect): boolean {
-  return ["draw", "mill", "gain-life", "lose-life", "damage", "create-token", "get-counters", "put-counters", "pump"].includes(e.effect);
-}
-function scaleQuantity(e: Effect, multiplier: Amount): void {
-  const product = (amount: Amount): Amount => ({ amount: "product", factors: [amount, multiplier] });
-  switch (e.effect) {
-    case "draw": case "mill": case "gain-life": case "lose-life": case "damage": e.amount = product(e.amount); break;
-    case "create-token": case "get-counters": case "put-counters": e.count = product(e.count); break;
-    case "pump":
-      e.power = { ...e.power, amount: product(e.power.amount) };
-      e.toughness = { ...e.toughness, amount: product(e.toughness.amount) };
-      break;
-  }
-}
 /** A per-vote repeat scales an amount where one event can carry it (the
  * "for each" convention above) and otherwise repeats the instruction. */
 function applyVoteRider(effects: Effect[], choice: string): void {
-  if (effects.every(canScaleQuantity)) effects.forEach(effect => scaleQuantity(effect, { amount: "vote-count", choice }));
-  else effects.forEach(effect => { effect.forEachVote = { choice }; });
+  if (!scaleByUnit(effects, { amount: "vote-count", choice })) effects.forEach(effect => { effect.forEachVote = { choice }; });
 }
 function attachRiders(c: Cursor, effects: Effect[]): void {
   const e = effects[effects.length - 1];
@@ -675,70 +642,12 @@ function attachRiders(c: Cursor, effects: Effect[]): void {
         continue;
       }
     }
-    if (!scaled && !e.forEach && !e.forEachVote && effects.length === 1 && e.effect === "copy-stack-object") {
-      // CR 707.10, 903.8: "copy it for each time you've cast your commander
-      // …": that many copies, put onto the stack together.
-      // "Copy it for each kind of counter among permanents you control": as
-      // many copies as the aggregate counts.
-      const unit = c.attempt(c => c.words("for", "each") ? parseAggregateCount(c, { parseObjectRef }, { singular: true }) : null);
-      if (unit) {
-        e.count = { amount: "product", factors: [e.count, unit] };
-        scaled = true;
-        fold();
-        continue;
-      }
-    }
-    if (!scaled && !e.forEach && !e.forEachVote && effects.length === 1 && !canScaleQuantity(e)) {
-      // "Sacrifice a permanent for each 1 life you lost": a unit of life
-      // scales the one instruction's quantity, as counters do below.
-      const unit = c.attempt(c => {
-        const life = c.words("for", "each") ? parseUnitQuantity(c, { parseObjectRef, parsePlayerRef, parsePossessivePlayer, isPluralPlayerRef })
-          ?? parseOpponentUnit(c, { parsePlayerRef, isPluralPlayerRef }) : null;
-        return life && scaleByUnit(e, life) ? life : null;
-      });
-      if (unit) {
-        scaled = true;
-        fold();
-        continue;
-      }
-    }
     if (!scaled && !e.forEach && !e.forEachVote) {
-      // CR 122.1: counters are not objects; they scale the quantity instead.
-      const counted = c.attempt(c => {
-        const unit = c.words("for", "each") ? parseCounterUnit(c, { parseCounterSpec, parseObjectRef, parsePlayerRef, isPluralPlayerRef })
-          ?? parseKickCount(c, parseObjectRef) ?? parseManaSpentUnit(c)
-          // "Add {C} for each card you've drawn this turn": a completed-action count.
-          ?? (effects.length === 1 && e.effect === "add-mana" ? parseHappenedUnit(c, CONDITION_GRAMMAR, false) : null) : null;
-        if (!unit) return null;
-        if (effects.every(canScaleQuantity)) { effects.forEach(effect => scaleQuantity(effect, unit)); return true; }
-        return effects.length === 1 && scaleByUnit(e, unit) ? true : null;
+      const unit = c.attempt(c => {
+        const unit = c.words("for", "each") ? parseUnit(c) : null;
+        return unit && scaleByUnit(effects, unit) ? unit : null;
       });
-      if (counted) {
-        scaled = true;
-        fold();
-        continue;
-      }
-    }
-    if (!scaled && !e.forEach && effects.every(canScaleQuantity)) {
-      const aggregate = c.attempt(c => c.words("for", "each")
-        ? parseAggregateCount(c, { parseObjectRef }, { singular: true })
-          ?? parseUnitQuantity(c, { parseObjectRef, parsePlayerRef, parsePossessivePlayer, isPluralPlayerRef })
-          ?? parseOpponentUnit(c, { parsePlayerRef, isPluralPlayerRef }) : null);
-      if (aggregate) {
-        effects.forEach(effect => scaleQuantity(effect, aggregate));
-        scaled = true;
-        fold();
-        continue;
-      }
-    }
-    if (!scaled && !e.forEach && effects.length === 1 && e.effect === "add-mana") {
-      // "Add one mana of that color for each different power among …": a
-      // distinct-value count scales the one production, as counters do.
-      const aggregate = c.attempt(c => {
-        const unit = c.words("for", "each") ? parseAggregateCount(c, { parseObjectRef }, { singular: true }) : null;
-        return unit?.amount === "distinct-count" && scaleByUnit(e, unit) ? true : null;
-      });
-      if (aggregate) {
+      if (unit) {
         scaled = true;
         fold();
         continue;

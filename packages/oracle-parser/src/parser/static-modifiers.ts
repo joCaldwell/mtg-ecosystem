@@ -1,6 +1,6 @@
 // Static subjects, multipliers, continuous modifier groups, and state-predicate/unless guards.
 
-import type { Amount, Condition, ObjectRef, StaticModifier } from "../ast.ts";
+import type { Condition, ObjectRef, StaticModifier } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseAbilityRemoval, parseBasePt, parseCantAction, parseGainedAbilities, parsePtModifier } from "./effects.ts";
 import { parseCombatEffect } from "./combat.ts";
@@ -9,10 +9,8 @@ import { hasFreshProtectionChoice } from "./protection.ts";
 import { parseCharacteristicModifiers, parseStaticBasePt } from "./characteristics.ts";
 import { parseAbilityProhibition, parseCounterProhibition } from "./ability-grants.ts";
 import { looksBackAtCombat } from "./happened.ts";
-import { parseAggregateCount } from "./aggregates.ts";
-import { parseOpponentUnit } from "./player-counts.ts";
-import { parsePartySize } from "./quantities.ts";
-import { parseCondition, parseDuration, isPluralPlayerRef, parseCounterSpec, parsePooledEachFilter, parseObjectRef, parsePlayerRef } from "./refs.ts";
+import { parseUnit } from "./units.ts";
+import { parseCondition, parseDuration, parsePooledEachFilter, parseObjectRef } from "./refs.ts";
 
 export function parseStaticSubject(c: Cursor): ObjectRef | null {
   return c.attempt((c): ObjectRef | null => {
@@ -23,28 +21,6 @@ export function parseStaticSubject(c: Cursor): ObjectRef | null {
     if (generic && what?.ref === "filter" && what.count?.amount === "fixed" && what.count.value === 1)
       return { ref: "each", filter: what.filter };
     return what;
-  });
-}
-
-function parseStaticMultiplier(c: Cursor): Amount | null {
-  return parseAggregateCount(c, { parseObjectRef }, { singular: true }) ?? parseOpponentUnit(c, { parsePlayerRef, isPluralPlayerRef })
-    ?? parsePartySize(c, "singular") ?? c.attempt((c): Amount | null => {
-    const counter = c.isWord("counter", "counters") ? "any" : parseCounterSpec(c);
-    if (!counter || c.word("counter", "counters") === null) return null;
-    if (c.word("on") !== null) {
-      const on = parsePlayerRef(c) ?? parseObjectRef(c);
-      if (on && "ref" in on && ["each", "all", "filter", "zone-cards"].includes(on.ref)) return null;
-      if (on && "player" in on && isPluralPlayerRef(on)) return null;
-      return on ? { amount: "counter-count", counter, on } : null;
-    }
-    // Collective possession is the explicit `total` over those players.
-    if (c.words("your", "opponents", "have")) return { amount: "counter-count", counter, on: { player: "each-opponent" }, total: true };
-    const on = parsePlayerRef(c);
-    // A sum across players or objects requires an explicit aggregate. The
-    // currently singular counter-count node is not such an aggregate.
-    if (!on || !["you", "enchanted-player", "controller", "owner", "that-player"].includes(on.player)
-      || c.word("have", "has") === null) return null;
-    return { amount: "counter-count", counter, on };
   });
 }
 
@@ -153,7 +129,7 @@ function parseStaticModifierQualifiers(c: Cursor, what: ObjectRef, modifier: Sta
   let beforeCondition = c.pos;
   for (;;) {
     if (!modifier.forEach && !modifier.multiplier && c.words("for", "each")) {
-      const multiplier = modifier.modifier === "pt" ? parseStaticMultiplier(c) : null;
+      const multiplier = modifier.modifier === "pt" ? parseUnit(c) : null;
       if (multiplier) {
         modifier.multiplier = multiplier;
         modifier.valueScope = "each-affected-object";

@@ -14,7 +14,7 @@ import { parseDiceRoll } from "./dice.ts";
 import { parseDivisionTargets } from "./quantity-ops.ts";
 import { disjointPools } from "./pooled-counts.ts";
 import { parseDistributiveDamage } from "./quantified-selections.ts";
-import { parseKickCount } from "./history-units.ts";
+import { parseUnit } from "./units.ts";
 import { withinEmblem } from "./emblem-scope.ts";
 import { deferredHalf, parseHalfOwnLife, parseThirdOwnLife, resolveRoundingHere } from "./half-amounts.ts";
 import { splitsSharedScope } from "./shared-scope.ts";
@@ -183,7 +183,7 @@ function parseKickedAdditionalTargets(c: Cursor): ObjectRef | null {
     }
     const forAt = c.pos;
     if (!c.words("for", "each")) return null;
-    const kicks = parseKickCount(c, parseObjectRef);
+    const kicks = parseUnit(c);
     if (kicks?.amount !== "kicker-count" || kicks.of.ref !== "this") return null;
     const one = first.count ?? c.implicit({ amount: "fixed", value: 1 } as Amount, "implied-singular-target");
     const count: Amount = c.hull({ amount: "plus", a: one, b: kicks }, forAt, c.pos);

@@ -8,7 +8,7 @@ import { parseColorSetPredicate } from "./color-predicates.ts";
 import { parseObjectRelationPredicate } from "./ref-filter-heads.ts";
 import { parseFilterExpression } from "./ref-filters.ts";
 import { parseKeywordName } from "./keywords.ts";
-import { parseAggregateCount } from "./aggregates.ts";
+import { parseUnit } from "./units.ts";
 import { handOf } from "./comparatives.ts";
 import { type ConditionGrammar, negated, one, parseComparison, zero } from "./conditions.ts";
 import { parseHistoricalObject } from "./happened.ts";
@@ -396,8 +396,9 @@ export function parseAggregateCondition(c: Cursor, g: ConditionGrammar): Conditi
     if (c.words("there", "are") || c.words("there", "is") || c.word("there's") !== null) {
       const comparison = parseComparison(c, g);
       if (!comparison) return null;
-      const value = parseAggregateCount(c, g);
-      return value ? { condition: "compare", value, comparison } : null;
+      const value = parseUnit(c, { plural: true });
+      // One holder's counters are that object's own test.
+      return value && value.amount !== "counter-count" ? { condition: "compare", value, comparison } : null;
     }
     const among = g.parseObjectRef(c);
     if (!among || c.word("have", "has") === null) return null;

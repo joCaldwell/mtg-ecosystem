@@ -8,9 +8,7 @@ import { isPluralPlayerRef, parseAmount, parseCondition, parseCount, parseCounte
 import { parseStaticUntapSuppression } from "./untap.ts";
 import { bindOtherExclusion } from "./other-exclusion.ts";
 import { parseEligibleCardRef } from "./permissions.ts";
-import { parseAggregateCount } from "./aggregates.ts";
-import { parseOpponentUnit } from "./player-counts.ts";
-import { parsePartySize } from "./quantities.ts";
+import { parseUnit } from "./units.ts";
 
 type EntryDetails = Pick<Extract<Effect, { effect: "move-zone" }>, "tapped" | "controller" | "from" | "entry">;
 type EntryCounter = NonNullable<BattlefieldEntryModifiers["counters"]>[number];
@@ -187,29 +185,11 @@ export function parseEntryChoice(c: Cursor): StaticEffect | null {
 
 function multiplier(c: Cursor, subject: ObjectRef): Amount | null {
   return c.attempt(c => {
-    const aggregate = c.attempt(c => c.word("each") !== null
-      ? parseAggregateCount(c, { parseObjectRef }, { singular: true }) : null);
-    const kicks = aggregate ? null : c.attempt((c): Amount | null => {
-      if (!c.words("each", "time")) return null;
-      const of = c.word("it", "he", "she") !== null ? subject : parseObjectRef(c);
-      return of && c.words("was", "kicked") ? { amount: "kicker-count", of } : null;
-    });
-    const counterCount = aggregate || kicks ? null : c.attempt((c): Amount | null => {
-      if (c.word("each") === null || c.isWord("different", "kind", "type", "color")) return null;
-      const counter = c.isWord("counter", "counters") ? "any" : parseCounterSpec(c);
-      if (!counter || c.word("counter", "counters") === null) return null;
-      // "for each counter removed this way": the counters an instruction of
-      // the same replacement removed (CR 614.12, 608.2c).
-      if (c.words("removed", "this", "way")) return { amount: "event-quantity", event: "counter-removal", counter, scope: "this-way" };
-      if (c.word("on", "among") === null) return null;
-      const on = parseObjectRef(c);
-      return on ? { amount: "counter-count", counter, on } : null;
-    });
-    const players = aggregate || kicks || counterCount ? null : c.attempt(c => c.word("each") !== null
-      ? parseOpponentUnit(c, { parsePlayerRef, isPluralPlayerRef }) ?? parsePartySize(c, "singular") : null);
-    let result: Amount;
-    if (aggregate || kicks || counterCount || players) result = (aggregate ?? kicks ?? counterCount ?? players)!;
-    else {
+    const unit = c.attempt(c => c.word("each") !== null ? parseUnit(c) : null);
+    // "Each time it was kicked": the entering permanent, not a later "it".
+    if (unit?.amount === "kicker-count" && unit.of.ref === "it") unit.of = subject;
+    let result = unit;
+    if (!result) {
       const ref = parseEligibleCardRef(c, { distributive: true });
       if (ref?.ref !== "each") return null;
       const filter = bindOtherExclusion(ref.filter, subject);

@@ -132,7 +132,7 @@ function subjectThings(subject: Subject, bare: "at-least" | "refuse"): Pick<Happ
 
 /** "A Food" is any; "no", a bound and "exactly" are kept. A bare number does
  * not say whether more qualify. */
-function parseQuantity(c: Cursor, g: HappenedGrammar): { comparison?: Comparison; bare?: true } | null {
+function parseHowMany(c: Cursor, g: HappenedGrammar): { comparison?: Comparison; bare?: true } | null {
   return c.attempt(c => {
     if (c.word("a", "an") !== null) return {};
     const exact = c.isWord("no", "exactly");
@@ -405,7 +405,7 @@ function parseCast(c: Cursor, clause: Clause, act: HappenedAct): Part | null {
       return parseOwnCast(c, clause, { act, who, what: { match: "object", what } });
     }
     const both = !clause.negate && c.word("both") !== null;
-    const quantity = parseQuantity(c, g) ?? {};
+    const quantity = parseHowMany(c, g) ?? {};
     const spells = parseCastSpells(c, g);
     const notFrom = spells && !spells.from ? parseExcludedOrigin(c, g.parseZoneRef) : null;
     if (both && !c.isWord("and")) return null;
@@ -486,7 +486,7 @@ function parseDone(c: Cursor, { g, subject, voice }: Clause, act: HappenedAct): 
   if (act === "scry" || act === "surveil") return part;
   if (act === "commit-crime") return c.words("a", "crime") ? part : null;
   if (act === "play-land") return c.words("a", "land") ? part : null;
-  const quantity = parseQuantity(c, g);
+  const quantity = parseHowMany(c, g);
   if (!quantity || quantity.bare) return null;
   if (quantity.comparison) part.comparison = quantity.comparison;
   // Only cards are drawn; a narrower description would be a different count.
@@ -502,7 +502,7 @@ function parseGroup(c: Cursor, g: HappenedGrammar): Extract<Subject, { is: "grou
   return c.attempt(c => {
     const start = c.pos;
     const another = c.word("another") !== null;
-    const quantity = another ? {} : parseQuantity(c, g);
+    const quantity = another ? {} : parseHowMany(c, g);
     const filter = quantity && g.parseFilter(c);
     if (!filter || another && filter.other) return null;
     if (another) {

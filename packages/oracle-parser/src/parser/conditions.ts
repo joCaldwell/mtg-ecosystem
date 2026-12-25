@@ -51,24 +51,9 @@ export const one: Amount = { amount: "fixed", value: 1 };
 export const zero: Amount = { amount: "fixed", value: 0 };
 export const negated = (condition: Condition, negate: boolean): Condition => negate ? { condition: "not", of: condition } : condition;
 
+/** A comparison before a counted noun, where "no" is zero of them. */
 export function parseComparison(c: Cursor, g: ConditionGrammar): Comparison | null {
-  return c.attempt(c => {
-    if (c.word("no") !== null) return { op: "eq", value: zero };
-    const bound = c.words("at", "least") ? "ge" : c.words("at", "most") ? "le" : null;
-    if (bound) {
-      const value = g.parseAmount(c);
-      return value && { op: bound, value };
-    }
-    if (c.words("more", "than")) {
-      const value = g.parseAmount(c);
-      return value && { op: "gt", value };
-    }
-    if (c.words("fewer", "than")) {
-      const value = g.parseAmount(c);
-      return value && { op: "lt", value };
-    }
-    return g.parseComparison(c);
-  });
+  return c.word("no") !== null ? { op: "eq", value: zero } : g.parseComparison(c);
 }
 
 function parseAtom(c: Cursor, g: ConditionGrammar): Condition | null {
