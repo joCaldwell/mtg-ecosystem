@@ -665,7 +665,7 @@ pub(crate) fn activation(costs: &[ast::Cost]) -> Result<Cost, Failure> {
                 let on = if crate::references::names_source(&put.on) {
                     kir::On::The(kir::Ref::Source)
                 } else {
-                    kir::On::One(counter_cost_filter(cost, &put.on)?)
+                    kir::On::One(holder_paying(cost, &put.on)?)
                 };
                 CostTerm::Counters {
                     put: true,
@@ -743,7 +743,7 @@ pub(crate) fn printed_life(cost: &Cost) -> Result<(), Failure> {
 }
 
 /// CR 601.2h: choose one matching permanent controlled by the payer.
-fn counter_cost_filter(cost: &ast::Cost, subject: &ast::ObjectRef) -> Result<kir::Pred, Failure> {
+fn holder_paying(cost: &ast::Cost, subject: &ast::ObjectRef) -> Result<kir::Pred, Failure> {
     if crate::references::names_source(subject) {
         return Ok(kir::Pred(vec![Atom::Is {
             object: kir::Ref::Source,
@@ -755,16 +755,12 @@ fn counter_cost_filter(cost: &ast::Cost, subject: &ast::ObjectRef) -> Result<kir
     if filter.control != Some(ast::ObjectFilterControl::You) {
         return Err(unread(cost));
     }
-    let mut filter = filter.clone();
-    filter.control = None;
-    let another = filter.other.take() == Some(true);
-    let mut filter = Printed::cost().describe(&filter, Thing::Permanent)?;
-    if another {
-        filter.0.push(Atom::IsNot {
-            object: kir::Ref::Source,
-        });
-    }
-    Ok(filter)
+    let mut chosen = Printed::cost().describe(filter, Thing::Permanent)?;
+    // CR 118.3: a cost is paid with the payer's own.
+    chosen
+        .0
+        .retain(|atom| !matches!(atom, Atom::ControlledBy { .. }));
+    Ok(chosen)
 }
 
 /// CR 118.3, 601.2h, 602.2b: "Remove [N] [kind] counter(s) from a [quality]
@@ -779,7 +775,7 @@ fn chosen_counter_removal(cost: &ast::Cost, remove: &ast::CostRemoveCounters) ->
     if remove.distributed.is_some() || crate::references::names_source(&remove.from) && !any {
         return None;
     }
-    let filter = counter_cost_filter(cost, &remove.from).ok()?;
+    let filter = holder_paying(cost, &remove.from).ok()?;
     let ast::CostRemoveCountersCount::Amount(count) = &*remove.count else {
         return None;
     };

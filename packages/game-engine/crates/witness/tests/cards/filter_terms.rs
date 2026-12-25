@@ -17,6 +17,53 @@ const WAKKA: &str = record!("fbd37284-35ff-4409-b6d5-f813c06c4931");
 const BATTLEGROWTH: &str = record!("650bf82e-7f83-470c-bf4a-34281bfe9341");
 const SMALLPOX: &str = record!("7bd22c98-0782-447f-a5fa-4281585a3eab");
 
+/// CR 303.4, 400.7, 608.2h: what isn't so, what something is attached to, what
+/// a card has printed, and which object is another.
+#[test]
+fn descriptions_say_what_a_thing_is_not_and_stands_by() {
+    const PACIFISM: &str = record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
+    run_cases(&[
+        (
+            "creatures that aren't enchanted are destroyed",
+            &[
+                record!(witness_only "a6fd90dc-0ec3-4dce-a77a-4d04f5e254bf"),
+                PACIFISM,
+            ],
+            "any; 0H Winds of Rath; 0H Pacifism; 1B Grizzly Bears*2; 0B Plains*7",
+            "play 1 t=2 pay=4,5; cast 0; pay 6..=10; settle",
+            "zone 1=B; zone 2=B; zone 3=G1",
+        ),
+        (
+            "only an Aura on a creature is an Aura attached to a creature",
+            &[
+                record!(witness_only "f57901c2-80c6-49d6-8de3-c96aaeb72bbf"),
+                record!("706ae742-1807-44b7-a4fa-f2e26f61519a"),
+                PACIFISM,
+            ],
+            "any; 0B Devout Harpist; 0H Wild Growth; 0H Pacifism; 1B Grizzly Bears; 0B Forest; 0B Plains*2",
+            "play 1 t=4 pay=4; play 2 t=3 pay=5,6; act 0; chk offer_objs=2; t 2; settle",
+            "zone 1=B; zone 2=G0",
+        ),
+        (
+            "a creature card with infect",
+            &[record!(witness_only "8f59e4d9-67ba-4dc6-ae3e-183e63673318")],
+            "any; 0H Corpse Cur; 0G Corpse Cur; 0G Grizzly Bears; 0B Island*4",
+            "cast 0; pay 3..=6; to_choice; chk offer_objs=1; t 1; to_choice; flag accept; settle",
+            "zone 1=H0; zone 2=G0",
+        ),
+        (
+            "CR 400.7: Massacre Girl returned is a creature other than the one that left",
+            &[
+                record!(witness_only "63e6cb7d-cc27-4200-85fc-ff6472318c1a"),
+                record!("6879f5ce-7a1b-4606-bad1-885779b0d456"),
+            ],
+            "any; 0H Massacre Girl; 0H Cloudshift; 1B Colossal Dreadmaw; 0B Swamp*5; 0B Plains",
+            "cast 0; pay 3..=7; pass 4; cast 1; t 0; pay 8; settle",
+            "pt 0=3/3; pt 2=4/4",
+        ),
+    ]);
+}
+
 /// CR 107.1b, 208.3, 603.4, 608.2h: a power, toughness, mana value, counter or hand count bounds
 /// a set, a condition or an amount as it stands when that instruction applies.
 #[test]

@@ -104,15 +104,6 @@ fn moved_by(
     })
 }
 
-/// CR 107.3a, 607.2d, 608.2c: the filter of a card picked among inspected
-/// ones. X is the announced one unless the sentence defines it.
-pub(super) fn picked_filter(
-    cx: &mut StepCx<'_>,
-    filter: &ast::ObjectFilter,
-) -> Result<kir::Pred, Failure> {
-    cx.cards(filter)
-}
-
 /// CR 608.2c, 608.2g: the inspected cards `among` names, in a library or a
 /// hand, for a cast among them: `None` when it names no inspection. A cast
 /// card leaves the pool for the stack, so "the rest" of a library's cards
@@ -166,12 +157,7 @@ fn selection(
             let mut plain = (**filter).clone();
             plain.from_among = None;
             let plain = crate::references::copied(&**filter, plain);
-            (
-                pool,
-                picked_filter(cx, &plain)?,
-                count,
-                *up_to == Some(true),
-            )
+            (pool, cx.cards(&plain)?, count, *up_to == Some(true))
         }
         ast::ObjectRef::FromPool(selected) => {
             let Some(pool) = prefix_pool(&selected.pool) else {
@@ -227,7 +213,7 @@ fn revealed_group(
         filter.relation = None;
     }
     let filter = crate::references::copied(&*all.filter, filter);
-    Ok(Some((pool, picked_filter(cx, &filter)?)))
+    Ok(Some((pool, cx.cards(&filter)?)))
 }
 
 /// CR 107.1c, 608.2c-d: "a creature card and/or a land card from among
@@ -257,9 +243,7 @@ fn slots(
                 count,
                 up_to: None,
                 group_constraints: None,
-            } if matches!(&**count, ast::Amount::Fixed(n) if n.value == 1) => {
-                picked_filter(cx, filter)
-            }
+            } if matches!(&**count, ast::Amount::Fixed(n) if n.value == 1) => cx.cards(filter),
             _ => Err(reject("selection")),
         })
         .collect::<Result<_, _>>()?;

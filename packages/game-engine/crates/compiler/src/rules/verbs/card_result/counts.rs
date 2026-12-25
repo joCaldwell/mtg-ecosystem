@@ -83,7 +83,8 @@ pub(crate) fn count_this_way(
         if relation.scope != ThisWay
             || relation.who.is_some()
             || relation.period.is_some()
-            || !Printed::of(context).lasting_if(false)
+            || !Printed::of(context)
+                .lasting_if(false)
                 .describe(&filter, Thing::Card(None))?
                 .is_empty()
         {
@@ -114,7 +115,9 @@ pub(crate) fn count_this_way(
         else {
             return Err(refused());
         };
-        let printed = Printed::of(context).lasting_if(false).describe(&way.filter, Thing::Permanent)?;
+        let printed = Printed::of(context)
+            .lasting_if(false)
+            .describe(&way.filter, Thing::Permanent)?;
         if way.who.is_some() || !printed.0.iter().all(|atom| from.0.contains(atom)) {
             return Err(refused());
         }
@@ -164,7 +167,9 @@ pub(in super::super) fn paid_group(
         true => Thing::Permanent,
         false => Thing::Card(None),
     };
-    let filter = Printed::of(context).lasting_if(false).describe(&printed, thing)?;
+    let filter = Printed::of(context)
+        .lasting_if(false)
+        .describe(&printed, thing)?;
     Ok(SetExpr::Past {
         of: kir::Past::Cost,
         reached: None,

@@ -266,8 +266,8 @@ fn exiles_spell_cards(block: &ast::Ability) -> bool {
         if let ast::Effect::Exile(exile) = effect {
             any = true;
             all &= match &*exile.what {
-                ast::ObjectRef::Filter(chosen) => spell_card_filter(&chosen.filter),
-                ast::ObjectRef::Target(target) => spell_card_filter(&target.filter),
+                ast::ObjectRef::Filter(chosen) => names_spells(&chosen.filter),
+                ast::ObjectRef::Target(target) => names_spells(&target.filter),
                 _ => false,
             };
         }
@@ -278,7 +278,7 @@ fn exiles_spell_cards(block: &ast::Ability) -> bool {
 /// A card filter that admits only instant and sorcery cards: a type list
 /// (all of which a card has) naming one, a conjunct that does, or
 /// alternatives that each do.
-fn spell_card_filter(filter: &ast::ObjectFilter) -> bool {
+fn names_spells(filter: &ast::ObjectFilter) -> bool {
     filter.types.as_deref().is_some_and(|types| {
         types
             .iter()
@@ -286,11 +286,11 @@ fn spell_card_filter(filter: &ast::ObjectFilter) -> bool {
     }) || filter
         .all_of
         .as_deref()
-        .is_some_and(|all| all.iter().any(spell_card_filter))
+        .is_some_and(|all| all.iter().any(names_spells))
         || filter
             .any_of
             .as_deref()
-            .is_some_and(|any| !any.is_empty() && any.iter().all(spell_card_filter))
+            .is_some_and(|any| !any.is_empty() && any.iter().all(names_spells))
 }
 
 /// CR 607.2a, 607.3: in a reader block, "the exiled card" or "(all) cards
@@ -418,7 +418,7 @@ pub(crate) fn borrowed(
     if !READER.with(Cell::get) {
         return Ok(None);
     }
-    let Some(filter) = borrowed_filter(grant, subject) else {
+    let Some(filter) = borrowed_cards(grant, subject) else {
         return Ok(None);
     };
     let atoms = filter
@@ -432,7 +432,7 @@ pub(crate) fn borrowed(
 
 /// The linked cards whose activated abilities a static gives `subject`. "it"
 /// is the static's own source when that source is its subject (CR 608.2c).
-fn borrowed_filter<'a>(
+fn borrowed_cards<'a>(
     grant: &'a ast::GainedAbilityAbilitiesOf,
     subject: &ast::ObjectRef,
 ) -> Option<&'a ast::ObjectFilter> {
@@ -453,7 +453,7 @@ fn borrowed_filter<'a>(
 }
 
 /// The operand paths of the sets a static `block` reads through
-/// [`borrowed_filter`].
+/// [`borrowed_cards`].
 fn borrowed_operands(block: &ast::Ability) -> Vec<String> {
     let ast::Ability::Static(ability) = block else {
         return vec![];
@@ -468,7 +468,7 @@ fn borrowed_operands(block: &ast::Ability) -> Vec<String> {
         };
         for (a, grant) in gained.abilities.iter().enumerate() {
             if let ast::GainedAbility::AbilitiesOf(grant) = grant
-                && borrowed_filter(grant, &modify.what).is_some()
+                && borrowed_cards(grant, &modify.what).is_some()
             {
                 paths.push(format!("/effect/modifiers/{m}/abilities/{a}/of"));
             }

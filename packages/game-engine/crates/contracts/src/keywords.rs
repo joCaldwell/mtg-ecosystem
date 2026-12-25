@@ -102,7 +102,7 @@ macro_rules! keywords {
         matches!(
             self,
             Cycling | Embalm | Encore | Escape | Eternalize | Flashback | Foretell | Harmonize
-                | JumpStart | Madness | Mayhem | Miracle | Plot | Retrace | Scavenge | Suspend
+                | JumpStart | Madness | Mayhem | Miracle | Plot | Retrace | Scavenge
                 | Unearth | Warp
         )
     }
