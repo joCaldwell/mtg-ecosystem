@@ -228,7 +228,6 @@ fn recorded_exile(
         }
         found.extend_from_slice(&receipt.successors);
     }
-    found.sort();
     Ok(found)
 }
 
@@ -285,9 +284,12 @@ fn step_holds(
             created_members_match(txn, &origin, &created)
         }
         Producer::Exiled { source_block, .. } => {
-            let mut exiled: Vec<_> = taken.members().collect();
-            exiled.sort();
-            !recorded || exiled == recorded_exile(txn, creator, cursor, row, source_block)?
+            // The ledger tells of the permanents; replay proves the cards that
+            // came from a hand, a library or a graveyard.
+            let exiled: Vec<_> = taken.members().collect();
+            !recorded
+                || (recorded_exile(txn, creator, cursor, row, source_block)?.iter())
+                    .all(|permanent| exiled.contains(permanent))
         }
         Producer::Entered => !recorded || recorded_entries(txn, row, taken),
     })

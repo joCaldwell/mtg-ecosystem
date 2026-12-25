@@ -366,38 +366,10 @@ impl Walk<'_, '_> {
         let home = match &supply.home {
             Home::Stay if node.controller_creation().is_some() => Home::Stay,
             Home::Reached(ZoneExpr::Battlefield) => Home::Stay,
-            Home::Reached(ZoneExpr::Exile)
-                if step_producer_verb(node).is_some_and(|step| {
-                    step.out_of().is_some_and(|on| self.all_permanents(on))
-                }) =>
-            {
-                Home::Public
-            }
+            Home::Reached(ZoneExpr::Exile) => Home::Public,
             _ => return None,
         };
         Some((supply.one, home))
-    }
-
-    /// Whether every member of `what` is on the battlefield.
-    fn all_permanents(&self, what: &SetExpr) -> bool {
-        let target = |slot: u32| self.permanent_target(slot) == Ok(true);
-        match what {
-            SetExpr::One {
-                object: Ref::Source,
-            } => {
-                self.env.context != Context::Spell
-                    && self.env.source_zone == FunctioningZone::Battlefield
-            }
-            SetExpr::One {
-                object: Ref::Target { slot, .. },
-            } => target(*slot),
-            SetExpr::One {
-                object: Ref::EventObject { role },
-            } => (self.env.event).is_some_and(|event| event.supplies_battlefield_object(*role)),
-            SetExpr::Targets { slots } => slots.iter().all(|&slot| target(slot)),
-            SetExpr::Matching { zone, .. } => *zone == ZoneExpr::Battlefield,
-            what => self.chosen_permanents(what) || self.earlier_permanents(what),
-        }
     }
 
     /// CR 400.7j, 608.2c: "it", "those permanents": the live permanents an
@@ -428,13 +400,7 @@ impl Walk<'_, '_> {
     /// cards an earlier step left in exile or in a graveyard, still there.
     pub(super) fn earlier_cards(&self, what: &SetExpr) -> bool {
         // CR 607.2a: nor are those the source's linked abilities exiled.
-        if matches!(
-            what,
-            SetExpr::Past {
-                of: Past::Linked { .. },
-                ..
-            }
-        ) {
+        if what.reads_links() || what.event_cards() {
             return true;
         }
         let SetExpr::Past { of, reached, .. } = what else {

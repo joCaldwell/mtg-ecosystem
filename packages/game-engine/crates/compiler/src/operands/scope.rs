@@ -28,6 +28,7 @@ pub(crate) struct EventRoles {
     objects: u32,
     battlefield_objects: u32,
     source_objects: u32,
+    members: u32,
     /// CR 400.3: every permanent the event sees die is a card you own.
     your_dead: bool,
     source_card: bool,
@@ -45,8 +46,12 @@ impl EventRoles {
         let mut objects = 0;
         let mut battlefield_objects = 0;
         let mut source_objects = 0;
+        let mut members = 0;
         for role in kir::EventObjectRole::ALL {
             let bit = 1 << role as u32;
+            if pattern.supplies_members(role) {
+                members |= bit;
+            }
             if pattern.supplies_battlefield_object(role) {
                 battlefield_objects |= bit;
             }
@@ -65,6 +70,7 @@ impl EventRoles {
             objects,
             battlefield_objects,
             source_objects,
+            members,
             your_dead: pattern.alternatives().all(|leaf| {
                 leaf.object_role_predicate(kir::EventObjectRole::Died)
                     .is_some_and(|object| {
@@ -102,6 +108,10 @@ impl EventRoles {
         ]
         .into_iter()
         .find(|&role| self.supplies_object(role))
+    }
+
+    pub(crate) fn supplies_members(self, role: kir::EventObjectRole) -> bool {
+        self.members & (1 << role as u32) != 0
     }
 
     pub(crate) fn supplies_battlefield_object(self, role: kir::EventObjectRole) -> bool {

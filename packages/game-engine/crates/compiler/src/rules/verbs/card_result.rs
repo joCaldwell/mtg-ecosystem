@@ -134,7 +134,8 @@ impl ResultFamily {
                     to:
                         Destination::Exile {
                             face_down: false, ..
-                        },
+                        }
+                        | Destination::ExileUntilSourceLeaves,
                     ..
                 },
             ) => verb.is_evaluated(),

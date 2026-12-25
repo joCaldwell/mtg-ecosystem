@@ -815,13 +815,16 @@ impl TriggerEventWitness {
         let mut seen = BTreeSet::new();
         let mut objects = Vec::new();
         for member in members {
-            let evidence = member
-                .witness
-                .object_evidence(role)
-                .filter(|evidence| evidence.zone == Zone::Battlefield)
-                .ok_or("missing battlefield event member")?;
-            if txn.is_battlefield_object(evidence.id) && seen.insert(evidence.id) {
-                objects.push(evidence.id);
+            let evidence = (member.witness.object_evidence(role)).ok_or("missing event member")?;
+            // CR 731.3c: a merged permanent's cards all moved.
+            let others = member.witness.other_successors(role);
+            for id in std::iter::once(evidence.id).chain(others) {
+                let there = txn.current(id).is_ok_and(|object| {
+                    object.zone == evidence.zone && object.phased_out.is_none()
+                });
+                if there && seen.insert(id) {
+                    objects.push(id);
+                }
             }
         }
         Ok(objects)

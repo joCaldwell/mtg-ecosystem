@@ -352,15 +352,7 @@ fn supply(verb: &Verb, singles: Singles<'_>) -> Option<Supply> {
         // checker keeps to exile.
         // The linked ability exiled the one card its text names (CR 607.2a).
         Verb::CopyCard { what, count } => Supply {
-            one: (one(what)
-                || matches!(
-                    what,
-                    SetExpr::Past {
-                        of: Past::Linked { .. },
-                        ..
-                    }
-                ))
-                && fixed_one(count),
+            one: (one(what) || what.reads_links()) && fixed_one(count),
             home: Home::Reached(ZoneExpr::Exile),
         },
         // CR 400.7h, 608.2g: the spell one resolution cast put on the stack.

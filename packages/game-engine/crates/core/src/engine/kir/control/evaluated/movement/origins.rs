@@ -187,7 +187,8 @@ fn move_origin(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<MoveOrigin
             of: Past::Step { .. },
             ..
         }
-    ) {
+    ) || what.event_cards()
+    {
         return Ok(MoveOrigin::Result);
     }
     if let Some(origin) = picked_from(txn, task, what)? {
@@ -222,14 +223,12 @@ fn picked_from(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<Option<Mov
                     zone: ZoneExpr::Command { .. },
                     ..
                 } => Some(MoveOrigin::Command),
-                SetExpr::Past {
-                    of: Past::Linked { .. },
-                    ..
-                } => Some(MoveOrigin::Exile),
+                set if set.reads_links() => Some(MoveOrigin::Exile),
                 SetExpr::Past {
                     of: Past::Step { .. },
                     ..
                 } => Some(MoveOrigin::Result),
+                set if set.event_cards() => Some(MoveOrigin::Result),
                 _ => None,
             });
         }
@@ -575,10 +574,7 @@ fn survivors(
         SetExpr::One {
             object: Ref::BoundVar { .. },
         } => txn.taken_members()?,
-        SetExpr::Past {
-            of: Past::Linked { .. },
-            ..
-        } => linked_members(txn)?,
+        set if set.reads_links() => linked_members(txn)?,
         _ => vec![],
     };
     let live = objects
@@ -596,11 +592,8 @@ fn survivors(
                 }
                 SetExpr::One {
                     object: Ref::BoundVar { .. },
-                }
-                | SetExpr::Past {
-                    of: Past::Linked { .. },
-                    ..
                 } => captured.contains(o),
+                set if set.reads_links() => captured.contains(o),
                 SetExpr::One {
                     object:
                         Ref::EventObject {

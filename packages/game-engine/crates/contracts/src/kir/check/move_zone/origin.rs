@@ -166,7 +166,12 @@ impl Walk<'_, '_> {
             }
             SetExpr::Matching { zone, filter } => self.origin_of_filter(zone, filter)?,
             SetExpr::Past {
-                of: Past::Step { .. } | Past::Linked { .. },
+                of:
+                    Past::Step { .. }
+                    | Past::Linked { .. }
+                    | Past::Event {
+                        role: EventObjectRole::ZoneChangeSuccessor,
+                    },
                 ..
             } => {
                 let at = if self.earlier_permanents(what) {

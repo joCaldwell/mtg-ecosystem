@@ -1026,6 +1026,17 @@ impl SetExpr {
         }
     }
 
+    /// CR 607.2a: the cards exiled with the source, or all but some of them.
+    pub fn reads_links(&self) -> bool {
+        matches!(
+            self.whole(),
+            Self::Past {
+                of: Past::Linked { .. },
+                ..
+            }
+        )
+    }
+
     /// The set a remainder is taken from, or the set itself.
     pub fn whole(&self) -> &SetExpr {
         match self {
@@ -1075,6 +1086,19 @@ impl SetExpr {
     /// CR 603.2c: the members of the event in `role`.
     pub fn event(role: EventObjectRole) -> Self {
         Self::past(Past::Event { role })
+    }
+
+    /// CR 400.7e, 603.2c: the cards the members of a grouped event became.
+    pub fn event_cards(&self) -> bool {
+        matches!(
+            self,
+            Self::Past {
+                of: Past::Event {
+                    role: EventObjectRole::ZoneChangeSuccessor
+                },
+                ..
+            }
+        )
     }
 
     /// The live objects of the saved entry `id`, wherever public they are.

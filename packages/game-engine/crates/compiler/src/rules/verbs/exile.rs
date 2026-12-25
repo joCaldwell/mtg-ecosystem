@@ -1,13 +1,14 @@
 //! "Exile" (CR 406.2, 400.3, 400.7).
 use super::*;
 
-/// CR 610.3b–d: one target leaves until the same source incarnation leaves.
+/// CR 610.3b–d: what is exiled until the source leaves the battlefield. The
+/// rules check as it happens that the source is still there.
 pub(super) fn lower_until(
     cx: &mut StepCx<'_>,
     exile: &ast::EffectExileUntil,
 ) -> Result<Instruction, Failure> {
     let ast::EffectExileUntil {
-        optional: None,
+        optional,
         decided_by: None,
         starting_with: None,
         for_each: None,
@@ -16,7 +17,7 @@ pub(super) fn lower_until(
         duration: None,
         what,
         from: None,
-        who: None,
+        who,
         until,
         r#return: _, // The archived return type fixes previous zone and owner.
     } = exile
@@ -26,18 +27,59 @@ pub(super) fn lower_until(
     let ast::EffectExileUntilUntil::LeavesBattlefield(leave) = until.as_ref() else {
         return Err(step("exile-until", "linked_return_on_designation"));
     };
-    if !cx.event_is_source || !crate::references::names_source(&leave.what) {
+    if !crate::references::names_source(&leave.what) {
         return Err(step("exile-until", "departing_source_incarnation"));
     }
-    let [target @ ast::ObjectRef::Target(_)] = what.as_slice() else {
+    let [what] = what.as_slice() else {
         return Err(step("exile-until", "single_battlefield_target"));
     };
-    let slot = printed_target(cx, target, TargetRequirement::Permanent)?;
-    Ok(Instruction::move_target(
-        slot,
-        Destination::ExileUntilSourceLeaves,
-        cx.source_block,
-    ))
+    let mut exiled = exile_what(cx, what, who.as_deref(), optional.is_some())?;
+    let Instruction::Kernel { node, .. } = &mut exiled;
+    redirect(node, &Destination::ExileUntilSourceLeaves)?;
+    Ok(exiled)
+}
+
+/// Sends every card `node` exiles to `to` instead of plainly to exile.
+fn redirect(node: &mut kir::Node, to: &Destination) -> Result<(), Failure> {
+    match node {
+        kir::Node::Do(Verb::Move { to: exile, .. }) if *exile == Destination::exile() => {
+            exile.clone_from(to);
+            Ok(())
+        }
+        kir::Node::Do(_) => Err(step("exile", "exiled_state")),
+        node => node.try_children_mut(kir::Edges::RESOLUTION, &mut |child| redirect(child, to)),
+    }
+}
+
+/// CR 406.3: `exiled` with its cards face down. Cards from the top of a
+/// library are bound without being shown to anyone.
+fn turned_down(cx: &mut StepCx<'_>, mut exiled: Instruction) -> Result<Instruction, Failure> {
+    let Instruction::Kernel { node, .. } = &mut exiled;
+    if let kir::Node::Do(Verb::ExileLibraryTop {
+        player,
+        amount,
+        until: None,
+        ..
+    }) = node
+    {
+        let var = cx.vars.bind().hold();
+        *node = kir::Node::Inspect {
+            var,
+            viewer: player.clone(),
+            source: kir::InspectSource::LibraryTop {
+                player: player.clone(),
+                count: amount.clone(),
+                until: None,
+            },
+            visibility: kir::InspectVisibility::Unshown,
+            body: Box::new(kir::Node::Do(Verb::Move {
+                what: SetExpr::shown(var, Pred::default()),
+                to: Destination::exile(),
+            })),
+        };
+    }
+    redirect(node, &face_down_exile())?;
+    Ok(exiled)
 }
 
 /// Every member of an "all"/"each" set, one announced permanent or
@@ -78,24 +120,49 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
             && from.is_none()
             && counters.is_none()
             && optional.is_none();
-        return match inspected_library(what).filter(|_| plain) {
-            Some(what) => Ok(cx.act(Verb::Move {
-                what,
-                to: face_down_exile(),
-            })),
-            None => Err(step("exile", "exiled_state")),
-        };
+        if let Some(what) = inspected_library(what).filter(|_| plain) {
+            let to = face_down_exile();
+            return Ok(cx.act(Verb::Move { what, to }));
+        }
+        if decided_by.is_some() || from.is_some() || counters.is_some() {
+            return Err(step("exile", "exiled_state"));
+        }
+        let exiled = exile_what(cx, what, who.as_deref(), optional.is_some())?;
+        return turned_down(cx, exiled);
     }
     if decided_by.is_some() || (who.is_some() && (optional.is_some() || counters.is_some())) {
         return Err(step("exile", "mover"));
     }
-    if from.is_some() {
-        return Err(step("exile", "from"));
+    // CR 400.7e: "from your graveyard" is where the event's cards now are.
+    if let Some(from) = from {
+        let there = library::zone_is(
+            from,
+            ast::Zone::Graveyard,
+            Some(&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your),
+            None,
+        );
+        let set = named::live(cx, what)?.filter(|set| there && set.event_cards());
+        let (Some(what), None, None, None) = (set, who, counters, optional) else {
+            return Err(step("exile", "from"));
+        };
+        let to = Destination::exile();
+        return Ok(cx.act(Verb::Move { what, to }));
     }
     if let Some(counters) = counters {
         return with_counters(cx, what, optional.is_some(), counters);
     }
-    if let (None, None, Some((what, _))) = (who, optional, crate::operands::chosen_cards_of(what)) {
+    exile_what(cx, what, who.as_deref(), optional.is_some())
+}
+
+/// Exiles `what`; `who` does it when the text names one.
+fn exile_what(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    who: Option<&ast::PlayerRef>,
+    optional: bool,
+) -> Result<Instruction, Failure> {
+    let cards = crate::operands::chosen_cards_of(what);
+    if let (None, false, Some((what, _))) = (who, optional, cards) {
         let to = Destination::exile();
         return Ok(cx.act(Verb::Move { what, to }));
     }
@@ -128,10 +195,10 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
         Some(cards) => moving::picked(cx, PlayerExpr::you(cx.context), cards, Destination::exile()),
         None => exile_object(cx, what, mover)?,
     };
-    Ok(match optional {
-        None => movement,
-        Some(_) => optional_step(cx, movement)?,
-    })
+    match optional {
+        false => Ok(movement),
+        true => optional_step(cx, movement),
+    }
 }
 
 /// CR 406.3: where cards you looked at go when they are exiled face down.

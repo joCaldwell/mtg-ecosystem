@@ -163,9 +163,8 @@ pub fn distributes_object_actions(var: u32, body: &Node) -> bool {
         Node::Do(Verb::CreateTokens {
             controller,
             parts,
-            tapped: false,
-            attacking: None,
             counters,
+            ..
         }) => {
             controller.is_you()
                 && counters.is_empty()

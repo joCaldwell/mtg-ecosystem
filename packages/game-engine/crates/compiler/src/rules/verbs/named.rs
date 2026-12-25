@@ -18,6 +18,8 @@ pub(super) struct Earlier {
     /// Whether the step copied the source's linked cards, which may be one or
     /// several (CR 607.3).
     linked: bool,
+    /// Whether they are cards from the top of your library.
+    pub(super) yours: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -59,33 +61,51 @@ pub(super) fn step(cx: &StepCx<'_>, result: &Past) -> Option<Earlier> {
     let find = |step: &&str| references::instruction_of(step);
     let Some(index) = steps.iter().find_map(find) else {
         let taken = |step: &&str| cx.vars.takes.step(step);
-        let (index, supply, made) = steps.iter().find_map(taken)?;
+        let (index, left) = steps.iter().find_map(taken)?;
         return Some(Earlier {
             at: At::Creator(index),
-            supply,
-            made,
-            linked: false,
+            supply: left.supply,
+            made: left.made,
+            linked: left.linked,
+            yours: left.yours,
         });
     };
     let index = own(cx, index)?;
     let supply = supply(&cx.program.instructions, index)?;
     let Instruction::Kernel { node, .. } = &cx.program.instructions[index];
-    let linked = matches!(
-        node.verb(),
-        Some(Verb::CopyCard {
-            what: SetExpr::Past {
-                of: kir::Past::Linked { .. },
-                ..
-            },
-            ..
-        })
-    );
     Some(Earlier {
-        linked,
+        linked: copies_linked(node),
+        yours: from_your_library(node),
         at: At::Own(index),
         made: makes(node, &supply),
         supply,
     })
+}
+
+/// CR 607.3: whether the step `node` copies "the exiled card", which may be
+/// several, and then so are its copies.
+pub(crate) fn copies_linked(node: &kir::Node) -> bool {
+    match node.unnamed() {
+        kir::Node::Do(Verb::CopyCard { what, .. })
+        | kir::Node::ForEach {
+            over: kir::Domain::Objects { set: what },
+            ..
+        } => what.reads_links(),
+        _ => false,
+    }
+}
+
+/// CR 400.3: whether the step `node` took its cards from the top of your
+/// library, so "your hand" is their owner's.
+pub(crate) fn from_your_library(node: &kir::Node) -> bool {
+    match node.unnamed() {
+        kir::Node::Do(Verb::ExileLibraryTop { player, .. })
+        | kir::Node::Inspect {
+            source: kir::InspectSource::LibraryTop { player, .. },
+            ..
+        } => player.is_you(),
+        _ => false,
+    }
 }
 
 /// Whether the step `node` put or made its objects where they are.
@@ -236,15 +256,15 @@ pub(super) fn earlier(
 }
 
 fn agreed(found: Earlier, plural: bool) -> Result<Earlier, Failure> {
-    if found.supply.one == plural && !(plural && found.linked) {
+    if found.supply.one == plural && !found.linked {
         return Err(operand("result", "movement_cardinality"));
     }
     Ok(found)
 }
 
-/// CR 607.2a: the cards exiled with the source that match `cards`. Once this
-/// ability has moved one of them, every one still in exile is another; what
-/// it exiled itself would have to be left out, which no reader does.
+/// CR 607.2a: the cards exiled with the source that match `cards`. "Other"
+/// ones are not those this ability exiled just now. Once it has moved one of
+/// them, every one still in exile is another.
 pub(super) fn linked(
     cx: &mut StepCx<'_>,
     mut cards: ast::ObjectFilter,
@@ -264,10 +284,24 @@ pub(super) fn linked(
             }
         )
     };
-    if cards.other.take().is_some() && !cx.program.instructions.last().is_some_and(took) {
-        return Err(operand("filter", "linked_exile_other"));
+    let other = cards.other.take().is_some();
+    let set = SetExpr::linked(crate::operands::lower_card_filter(&cards)?);
+    if !other || cx.program.instructions.last().is_some_and(took) {
+        return Ok(set);
     }
-    Ok(SetExpr::linked(crate::operands::lower_card_filter(&cards)?))
+    let mut own = vec![];
+    for index in cx.floor.instructions..cx.program.instructions.len() {
+        let exiled = supply(&cx.program.instructions, index)
+            .filter(|supply| supply.home == kir::Home::Reached(kir::ZoneExpr::Exile));
+        if let Some(exiled) = exiled {
+            let id = card_result::keep(cx, index);
+            own.extend(exiled.live(id));
+        }
+    }
+    match own.is_empty() {
+        true => Err(operand("filter", "linked_exile_other")),
+        false => Ok(set.without(own)),
+    }
 }
 
 /// What the reader of a word does with it.
@@ -385,6 +419,7 @@ pub(super) fn mover(cx: &StepCx<'_>, named: Ref, end: usize) -> Result<Option<Ea
         made: supply.enters(),
         supply,
         linked: false,
+        yours: false,
     }))
 }
 

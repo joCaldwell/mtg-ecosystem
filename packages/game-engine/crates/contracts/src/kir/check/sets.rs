@@ -183,6 +183,24 @@ impl Walk<'_, '_> {
                 }
                 Ok(())
             }
+            // CR 607.2a: the cards exiled with the source but for the ones
+            // this ability exiled.
+            SetExpr::Without { from, less }
+                if from.reads_links()
+                    && less.iter().all(|set| {
+                        matches!(
+                            set,
+                            SetExpr::Past {
+                                of: Past::Step { .. },
+                                reached: Some(ZoneExpr::Exile),
+                                ..
+                            }
+                        )
+                    }) =>
+            {
+                self.set(from)?;
+                less.iter().try_for_each(|set| self.set(set))
+            }
             // CR 608.2c: the shown cards but the pick among them.
             SetExpr::Without { from, less } => {
                 if from.shown_cards().is_none()
@@ -330,11 +348,11 @@ impl Walk<'_, '_> {
         if self
             .env
             .event
-            .is_some_and(|event| event.supplies_battlefield_members(role))
+            .is_some_and(|event| event.supplies_members(role))
         {
             Ok(())
         } else {
-            scope("event has no grouped battlefield members in this role")
+            scope("event has no grouped members in this role")
         }
     }
 

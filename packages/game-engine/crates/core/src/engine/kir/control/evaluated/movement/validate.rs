@@ -212,13 +212,7 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
         SetExpr::Past { of, .. } => taken_past(txn, *of)?,
         _ => None,
     };
-    let linked = if matches!(
-        what,
-        SetExpr::Past {
-            of: Past::Linked { .. },
-            ..
-        }
-    ) {
+    let linked = if what.reads_links() {
         linked_members(txn)?
     } else {
         vec![]
@@ -268,10 +262,7 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
         }),
         what if let Some(shown) = what.shown_cards() => matches!(task.bindings.get(&shown.var),
                 Some(Binding::Inspected { cards, .. }) if cards.contains(object)),
-        SetExpr::Past {
-            of: Past::Linked { .. },
-            ..
-        } => linked.contains(object),
+        what if what.reads_links() => linked.contains(object),
         // CR 400.7e: the card the event object became, and only it.
         SetExpr::One {
             object:

@@ -188,6 +188,11 @@ pub(in super::super) fn recipient_result(
             None => super::referent::together(cx, &entry.r#ref).map(Some),
         };
     }
+    if let RefEntry::Ref(entry) = &resolved.entry
+        && let ResolvedRef::Past(crate::resolution::vocabulary::Past::Event { .. }) = &*entry.r#ref
+    {
+        return super::referent::together(cx, &entry.r#ref).map(Some);
+    }
     named::recipients(cx, what)
 }
 

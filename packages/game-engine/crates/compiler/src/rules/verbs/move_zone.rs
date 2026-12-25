@@ -358,6 +358,16 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
     if controller.is_some() {
         return Err(step("move-zone", "mover"));
     }
+    // CR 607.2a: "the cards exiled with it into their owner's hand".
+    if mover.is_none()
+        && library::zone_is(to, ast::Zone::Hand, Some(&Owner::ItsOwner), None)
+        && let Some(what) = named::live(cx, what)?.filter(SetExpr::reads_links)
+    {
+        return Ok(cx.act(Verb::Move {
+            what,
+            to: Destination::OwnerHand,
+        }));
+    }
     if mover.is_none()
         && library::zone_is(to, ast::Zone::Hand, Some(&Owner::Your), None)
         && let Some(what) = your_cards(cx, what)?
@@ -441,6 +451,10 @@ fn your_cards(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<SetEx
         let filter = crate::operands::lower_card_filter(&filter)?;
         return Ok(Some(selection::matching(set, filter)));
     }
+    // CR 406.2: so is a card an earlier step exiled from your library.
+    if named::earlier(cx, what)?.is_some_and(|found| found.yours) {
+        return named::live(cx, what);
+    }
     let one = match named::live(cx, what)? {
         Some(SetExpr::One {
             object: Ref::Target { slot, .. },
@@ -451,7 +465,7 @@ fn your_cards(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<SetEx
 }
 
 /// A place of the moved card's owner, by the words "its owner's".
-fn owners_place(
+pub(super) fn owners_place(
     to: &ast::ZoneRef,
     order: Option<ast::EffectMoveZoneOrder>,
 ) -> Result<Destination, Failure> {

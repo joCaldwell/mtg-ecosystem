@@ -165,6 +165,7 @@ impl Walk<'_, '_> {
         if looked {
             self.looked.push(var);
         }
+        self.linked_pool = from.reads_links().then_some(var);
         // A single attachment choice only binds an operand of
         // this action. Its host can read the enclosing token step.
         let result = if binding_attachment {
@@ -173,6 +174,7 @@ impl Walk<'_, '_> {
             // CR 608.2d: one choice performs its body once.
             self.nested_with(body, true, false)
         };
+        self.linked_pool = None;
         self.inspected_zones.truncate(zones);
         if looked {
             self.looked.pop();
@@ -243,7 +245,7 @@ impl Walk<'_, '_> {
                 return unaudited("damage source choice");
             }
         } else if let SetExpr::Past {
-            of: Past::Step { .. } | Past::Linked { .. },
+            of: Past::Step { .. } | Past::Linked { .. } | Past::Event { .. },
             ..
         } = from
         {
@@ -311,7 +313,7 @@ impl Walk<'_, '_> {
                     | ZoneExpr::Command { .. },
                 ..
             } | SetExpr::Past {
-                of: Past::Step { .. } | Past::Linked { .. },
+                of: Past::Step { .. } | Past::Linked { .. } | Past::Event { .. },
                 ..
             }
         ) && let (Some(min), Some(_)) = (minimum.as_fixed(), maximum.as_fixed())

@@ -236,7 +236,7 @@ pub(super) fn trigger_object_mentions(
         T::Recipient(t) if super::super::events::card_crews(t) => {
             &[("recipient", Role::AbilitySource)]
         }
-        T::Attacks(attack) if attack.grouping.is_none() => &[("what", Role::Attacked)],
+        T::Attacks(_) => &[("what", Role::Attacked)],
         T::PlayerAttacks(attack)
             if attack.per == ast::TriggerPlayerAttacksPer::Attacker && attack.with.is_some() =>
         {
@@ -308,13 +308,8 @@ pub(super) fn trigger_object_mentions(
             &[("on/what", Role::Subject)]
         }
         // CR 400.7e: the card the event put into a public zone.
-        T::PutIntoGraveyard(put) if put.grouping.is_none() && !is_source(&put.what) => {
-            &[("what", Role::ZoneChangeSuccessor)]
-        }
-        T::Discards(discard)
-            if discard.grouping.is_none()
-                && discard.what.as_deref().is_some_and(|what| !is_source(what)) =>
-        {
+        T::PutIntoGraveyard(put) if !is_source(&put.what) => &[("what", Role::ZoneChangeSuccessor)],
+        T::Discards(discard) if !discard.what.as_deref().is_some_and(is_source) => {
             &[("what", Role::ZoneChangeSuccessor)]
         }
         _ => &[],

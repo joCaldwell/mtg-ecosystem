@@ -453,9 +453,7 @@ pub(super) fn live(
             Ref::EventObject { role }
         }
         ResolvedRef::Past(Past::Event { role }) => {
-            let role = crate::resolution::object_role(role)
-                .ok_or_else(|| operand("object", "event_members:unbound"))?;
-            return Ok(Some(Referent::Group(SetExpr::event(role))));
+            return members(cx, role).map(|set| Some(Referent::Group(set)));
         }
         ResolvedRef::Together(_) => return together(cx, of).map(|set| Some(Referent::Group(set))),
         ResolvedRef::Past(result) if result.own() => {
@@ -509,6 +507,7 @@ pub(super) fn together(cx: &mut StepCx<'_>, of: &ResolvedRef) -> Result<SetExpr,
                 None => SetExpr::group(slot),
             }
         }
+        ResolvedRef::Past(Past::Event { role }) => members(cx, role)?,
         ResolvedRef::Past(result) => {
             let found = named::step(cx, result).ok_or_else(|| operand("object", "step_result"))?;
             named::acted(cx, &found)?
@@ -516,6 +515,21 @@ pub(super) fn together(cx: &mut StepCx<'_>, of: &ResolvedRef) -> Result<SetExpr,
         _ => return Err(operand("object", "referent")),
     };
     Ok(set)
+}
+
+/// CR 603.2c: the members of a "one or more" event. CR 400.7e: those that left
+/// are found as the cards they became.
+fn members(cx: &StepCx<'_>, role: &str) -> Result<SetExpr, Failure> {
+    let became = kir::EventObjectRole::ZoneChangeSuccessor;
+    let role = crate::resolution::object_role(role)
+        .ok_or_else(|| operand("object", "event_members:unbound"))?;
+    Ok(SetExpr::event(
+        if role.departed() && cx.event.supplies_members(became) {
+            became
+        } else {
+            role
+        },
+    ))
 }
 
 /// `parts` as one set: announced ones are read together (CR 608.2b).

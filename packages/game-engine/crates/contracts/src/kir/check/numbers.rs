@@ -130,14 +130,15 @@ impl Counting<'_, '_, '_> {
                 }
                 self.walk.reads(zone, filter)
             }
-            // CR 607.2a, 607.3: the linked exiled cards.
+            // CR 607.2a, 607.3: the linked exiled cards, which stay what they
+            // are while an effect that measures them begins.
             (
                 SetExpr::Past {
                     of: Past::Linked { .. },
                     ..
                 },
                 OfThings::Total(_),
-            ) => self.open(step),
+            ) => self.open(step || self.sized()),
             // CR 701.20a, 701.30d: cards every player sees.
             (
                 SetExpr::Past {

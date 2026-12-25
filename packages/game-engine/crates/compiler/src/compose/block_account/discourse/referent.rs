@@ -463,36 +463,25 @@ impl Walker<'_> {
         true
     }
 
-    /// CR 510.1a, 608.2c: the definite plural restates the creature group
-    /// a direct action names. Combat proves the source's creature type,
-    /// also when the trigger only describes the source by subtype.
-    fn proves_event_member_noun(&self, anaphor: &Anaphor<'_>, at: &str) -> bool {
-        let Some(ast::ObjectRef::That(that)) = self.paths.object(anaphor.path) else {
-            return false;
-        };
-        let Some((step, "on")) = anaphor.path.rsplit_once('/') else {
-            return false;
-        };
-        // Only the direct counter action consumes this set. Amounts and
-        // other actions need their own checked group read.
-        if that.plural.is_none()
-            || anaphor.types != ["creature"]
-            || crate::operands::present_fields(&that.filter) != ["types"]
-            || !matches!(self.paths.effect(step), Some(ast::Effect::PutCounters(_)))
-        {
-            return false;
+    /// CR 603.2c: whether plural words name every object of the grouped event
+    /// mentioned at `at`; a type they print must be one the event proves.
+    fn proves_event_members(&self, anaphor: &Anaphor<'_>, at: &str) -> bool {
+        if anaphor.one || anaphor.types.is_empty() {
+            return !anaphor.one;
         }
-        at.strip_suffix("/what")
+        let combat = at
+            .strip_suffix("/what")
             .and_then(|path| self.paths.trigger(path))
             .is_some_and(|trigger| {
-                matches!(trigger, ast::Trigger::DealsDamage(event)
-                if event.combat == Some(true))
-            })
-            || self
-                .paths
-                .filter(&format!("{at}/filter"))
-                .and_then(|filter| crate::operands::lower_event_filter(filter).ok())
-                .is_some_and(|pred| pred.only_creatures())
+                matches!(trigger, ast::Trigger::DealsDamage(event) if event.combat == Some(true))
+            });
+        anaphor.types == ["creature"]
+            && (combat
+                || self
+                    .paths
+                    .filter(&format!("{at}/filter"))
+                    .and_then(|filter| crate::operands::lower_event_filter(filter).ok())
+                    .is_some_and(|pred| pred.only_creatures()))
     }
 
     /// Whether "that creature", printed in the instruction that acts on the
@@ -598,7 +587,7 @@ impl Walker<'_> {
                 };
                 // CR 603.2c: a grouped mention names multiple objects.
                 if grouped {
-                    let entry = if self.proves_event_member_noun(anaphor, at) {
+                    let entry = if self.proves_event_members(anaphor, at) {
                         Ok(event_members(*role))
                     } else {
                         Err("ref:unrepresented")

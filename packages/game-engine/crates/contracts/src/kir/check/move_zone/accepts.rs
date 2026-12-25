@@ -213,11 +213,15 @@ fn closed(from: &Origin<'_>, place: Place) -> bool {
 }
 
 impl Walk<'_, '_> {
-    /// CR 607.2a: a triggered or activated ability's face-up linked exile
-    /// moves the same cards as its plain exile; the link only records them.
+    /// CR 607.2a, 610.3: a triggered or activated ability's face-up linked
+    /// exile, or one until its source leaves, moves the same cards as its
+    /// plain exile; the link only records them.
     pub(in super::super) fn links(&self, to: &Destination) -> bool {
-        *to == Destination::ExileLinkedToSource { face_down: false }
-            && matches!(self.env.context, Context::Triggered | Context::Activated)
+        matches!(
+            to,
+            Destination::ExileLinkedToSource { face_down: false }
+                | Destination::ExileUntilSourceLeaves
+        ) && matches!(self.env.context, Context::Triggered | Context::Activated)
     }
 
     fn place(&self, to: &Destination) -> Place {
@@ -353,7 +357,9 @@ impl Walk<'_, '_> {
             return Ok(Tiers::EXECUTES);
         }
         self.lawful(to, place, from, refused)?;
-        if closed(from, place) {
+        // CR 607.2a: a card picked from the linked ones is in exile.
+        let linked = from.named == Named::Pick && self.linked_pool.is_some();
+        if closed(from, place) && !(linked && place == Place::Graveyard) {
             return unaudited(refused);
         }
         if let Some(refusal) = &from.refusal {
@@ -374,15 +380,23 @@ impl Walk<'_, '_> {
     /// How the cards arrive: face down, attacking, or with counters. `None`
     /// is a union, whose parts are read after it.
     fn arrives(&self, to: &Destination, from: Option<&Origin<'_>>) -> Result<(), KirError> {
-        // CR 406.3: only cards the controller alone looked at in a library
-        // are exiled face down, so exactly that player may look at them.
+        // CR 406.3: cards the controller alone looked at in a library are
+        // exiled face down, so exactly that player may look at them; nobody
+        // may look at cards exiled that way from a hand.
         if let Destination::Exile {
             face_down: true,
             counters,
         } = to
         {
             return match from {
-                Some(from) if from.looked && counters.is_empty() => Ok(()),
+                Some(from)
+                    if counters.is_empty()
+                        && (from.looked
+                            || from.at == At::Hand
+                                && matches!(from.named, Named::Filter | Named::Pick)) =>
+                {
+                    Ok(())
+                }
                 _ => unaudited("face-down exile"),
             };
         }
@@ -488,16 +502,15 @@ impl Walk<'_, '_> {
     ) -> Result<(), KirError> {
         let triggered = self.env.context == Context::Triggered;
         let lawful = match place {
-            // CR 120.1, 400.7: of an event's objects, the damaged permanent.
+            // CR 120.1, 400.7: of an event's objects, those on the battlefield.
             Place::Exile => match from.named {
                 Named::Event => {
                     triggered
-                        && matches!(
-                            from.object,
-                            Some(Ref::EventObject {
-                                role: EventObjectRole::Damaged,
-                            })
-                        )
+                        && matches!(from.object, Some(Ref::EventObject { role })
+                        if *role == EventObjectRole::Damaged
+                            || self.env.event.is_some_and(|event| {
+                                event.supplies_battlefield_object(*role)
+                            }))
                 }
                 Named::Filter if from.at == At::Hand => from.whole,
                 Named::Other | Named::Manifested => false,
@@ -515,10 +528,10 @@ impl Walk<'_, '_> {
                 }
                 self.watches_source() && from.at == At::Battlefield
             }
-            // CR 607.2a, 406.3: an ability exiles cards an enclosing
-            // inspection shows face down, linked to its source.
+            // CR 607.2a, 406.3: an ability exiles cards of a hand or that an
+            // enclosing inspection shows face down, linked to its source.
             Place::ExileLinked => {
-                from.named == Named::Shown
+                (from.named == Named::Shown || from.at == At::Hand)
                     && matches!(self.env.context, Context::Triggered | Context::Activated)
             }
             Place::Hand => match from.named {

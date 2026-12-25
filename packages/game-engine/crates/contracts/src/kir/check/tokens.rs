@@ -341,6 +341,10 @@ impl Walk<'_, '_> {
     /// answer.
     pub(super) fn copied_original(&self, original: &Ref) -> Result<CopyOriginal, KirError> {
         let proof = match original {
+            // CR 607.2a: a card exiled with the source.
+            Ref::BoundVar { id } if self.linked_pool == Some(*id) => {
+                copy_original(OriginalDomain::Reference)
+            }
             Ref::BoundVar { id } => self
                 .permanent_choices
                 .iter()

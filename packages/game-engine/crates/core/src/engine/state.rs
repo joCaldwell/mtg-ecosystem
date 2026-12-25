@@ -580,9 +580,9 @@ state_layout! {
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         commander_returns: BTreeSet<ObjectId>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        linked_exile: Vec<linked_returns::ExileLink>,
+        linked_exile: Vec<linked_returns::LinkRow>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        linked_returns: Vec<Vec<linked_returns::ExileLink>>,
+        linked_returns: Vec<Vec<linked_returns::LinkRow>>,
         pending_concessions: Vec<PlayerId>,
         /// Invocations a frame is still resolving after their entry left the
         /// stack (CR 608.2m). Keyed by identity; empty between resolutions.

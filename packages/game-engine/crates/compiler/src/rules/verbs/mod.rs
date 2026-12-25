@@ -56,7 +56,7 @@ mod move_zone;
 mod moving;
 pub(crate) mod named;
 mod pay;
-pub(crate) use named::supply as step_supply;
+pub(crate) use named::{copies_linked, from_your_library, supply as step_supply};
 mod phasing;
 mod piles;
 mod play_card;
@@ -169,6 +169,11 @@ impl<'a> StepCx<'a> {
 
     pub(crate) fn act(&self, verb: Verb) -> Instruction {
         Instruction::act(verb, self.source_block)
+    }
+
+    pub(crate) fn act_node(&self, node: kir::Node) -> Instruction {
+        let source_block = self.source_block;
+        Instruction::Kernel { node, source_block }
     }
 
     /// The first name free in the program ([`crate::compose::names`]).

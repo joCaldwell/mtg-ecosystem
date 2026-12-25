@@ -545,19 +545,13 @@ fn evaluated_objects(
             return txn.evaluated_set(task, set);
         }
         SetExpr::DamageSources { .. } => txn.control_objects(task, set)?,
-        SetExpr::Pool { .. } => txn.control_objects(task, set)?,
+        SetExpr::Pool { .. }
+        | SetExpr::Past {
+            of: Past::Event { .. },
+            ..
+        } => txn.control_objects(task, set)?,
         // CR 608.2b: an unchosen or illegal member is simply not acted on.
         SetExpr::Targets { slots } => txn.legal_kernel_object_targets(txn.kernel_root()?, slots)?,
-        SetExpr::Past {
-            of: Past::Event { role },
-            ..
-        } => {
-            let entry = txn.entry(txn.kernel_root()?.stack_id)?;
-            let StackKind::Triggered { witness, .. } = &entry.kind else {
-                return Err("event members outside a triggered ability".into());
-            };
-            witness.live_event_members(txn, *role)?
-        }
         // CR 400.7, 702.26b: those still on the battlefield, and creatures.
         SetExpr::TappedFor { .. } => {
             let mut members = txn.tapped_for()?;

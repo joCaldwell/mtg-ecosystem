@@ -7,7 +7,7 @@ use mtg_contracts::kir::{
 };
 
 use super::super::{Binding, Task};
-use crate::engine::{Binder, ObjectId, PlayerId, RulesTxn, TargetUse, Zone};
+use crate::engine::{Binder, ObjectId, PlayerId, RulesTxn, StackKind, TargetUse, Zone};
 
 impl RulesTxn {
     #[inline]
@@ -197,6 +197,15 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
         } => (frame.legal_object(entry, TargetUse::of(slot, member)))
             .into_iter()
             .collect(),
+        SetExpr::Past {
+            of: Past::Event { role },
+            ..
+        } => {
+            let StackKind::Triggered { witness, .. } = &entry.kind else {
+                return Err("event members outside a triggered ability".into());
+            };
+            witness.live_event_members(txn, *role)?
+        }
         // CR 608.2b: the announced targets that are still legal.
         SetExpr::Targets { slots } => txn.legal_kernel_object_targets(frame, slots)?,
         SetExpr::One {

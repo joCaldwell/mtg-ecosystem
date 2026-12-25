@@ -782,12 +782,56 @@ pub(super) fn matching(set: SetExpr, filter: kir::Pred) -> SetExpr {
     }
 }
 
+/// CR 400.7e, 603.2c, 608.2d: "put one of them onto the battlefield", of the
+/// cards the members of a "one or more" event became.
+fn event_pick(
+    cx: &mut StepCx<'_>,
+    movement: &ast::EffectMoveZone,
+    pick: &ast::ObjectRefFromPool,
+) -> Result<Option<Instruction>, Failure> {
+    let Some(set) = super::named::live(cx, &pick.pool)?.filter(SetExpr::event_cards) else {
+        return Ok(None);
+    };
+    if pick.random.is_some() || pick.group_constraints.is_some() || movement.who.is_some() {
+        return Err(reject("selection"));
+    }
+    let you = PlayerExpr::you(cx.context);
+    let mut plain = movement.clone();
+    let owner = plain
+        .controller
+        .take_if(|by| matches!(by, ast::EffectMoveZoneController::Owner));
+    let to = printed_destination(cx, &plain, &you.clone(), you.clone(), None)?;
+    let up_to = pick.up_to.is_some();
+    let domain = super::choose_object::selected(set, Some((&pick.count, up_to)), None)?;
+    let var = cx.vars.bind().hold();
+    let what = SetExpr::Pool {
+        pool: Ref::BoundVar { id: var },
+    };
+    let body = match owner {
+        Some(_) => super::move_zone::owner_return(cx, what, to),
+        None => kir::Node::Do(Verb::Move { what, to }),
+    };
+    Ok(Some(Instruction::Kernel {
+        node: kir::Node::Choose {
+            var,
+            chooser: kir::ChoiceBy::decision(you),
+            domain,
+            body: Box::new(body),
+            keep: None,
+        },
+        source_block: cx.source_block,
+    }))
+}
+
 /// [`earlier_cards`] for a zone move: onto the battlefield under your
 /// control (CR 110.2a), or into your hand.
 pub(super) fn earlier_move(
     cx: &mut StepCx<'_>,
     movement: &ast::EffectMoveZone,
 ) -> Result<Option<Instruction>, Failure> {
+    if let ast::ObjectRef::FromPool(pick) = movement.what.as_ref() {
+        return event_pick(cx, movement, pick);
+    }
     earlier_cards(cx, &movement.what, |cx, yours| {
         let ast::EffectMoveZone {
             // CR 608.2d: move_zone or the peeled sentence folds a printed "may".
@@ -808,6 +852,10 @@ pub(super) fn earlier_move(
         else {
             return Err(step("move-zone", "milled_modifier"));
         };
+        // CR 400.3: "into its owner's graveyard".
+        if !yours && matches!(to.zone, ast::Zone::Graveyard) {
+            return super::move_zone::owners_place(to, None);
+        }
         let hand = matches!(to.zone, ast::Zone::Hand);
         if hand && !yours {
             return Err(step("move-zone", "milled_player"));

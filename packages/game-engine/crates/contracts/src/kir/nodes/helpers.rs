@@ -576,6 +576,8 @@ impl Node {
             {
                 &[0]
             }
+            // CR 608.2d: a copy of the one object chosen.
+            Self::Choose { body, .. } if matches!(**body, Self::Do(_)) => &[0],
             _ => return None,
         };
         match self.performed_once_at(path)?.verb()? {

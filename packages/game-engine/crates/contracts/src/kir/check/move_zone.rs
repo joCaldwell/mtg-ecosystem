@@ -209,18 +209,9 @@ impl Walk<'_, '_> {
                 }
                 self.entry_changes(changes)
             }
-            Destination::Exile {
-                counters,
-                face_down,
-            } => {
-                // CR 406.3: `admits` takes the one set that goes there.
-                if *face_down && !self.scan && self.looked.is_empty() {
-                    return unaudited("face-down exile");
-                }
-                counters
-                    .iter()
-                    .try_for_each(|entry| self.amount(&entry.amount))
-            }
+            Destination::Exile { counters, .. } => counters
+                .iter()
+                .try_for_each(|entry| self.amount(&entry.amount)),
             Destination::Library { at, order } => {
                 // CR 401.4: only cards put together on the bottom are ever
                 // printed in a random order.
@@ -268,11 +259,8 @@ impl Walk<'_, '_> {
                     zone: ZoneExpr::Graveyards,
                     filter,
                 } => self.reads(&ZoneExpr::Graveyards, filter)?,
+                set if set.reads_links() => {}
                 SetExpr::Past {
-                    of: Past::Linked { .. },
-                    ..
-                }
-                | SetExpr::Past {
                     of: Past::Step { .. },
                     reached: Some(ZoneExpr::Exile),
                     ..

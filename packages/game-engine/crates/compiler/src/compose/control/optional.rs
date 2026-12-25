@@ -191,7 +191,8 @@ pub(crate) fn optional(chooser: PlayerExpr, node: Box<Node>) -> Result<Node, Fai
             kir::ChoiceDomain::Objects {
                 set:
                     set @ (SetExpr::Past {
-                        of: kir::Past::Step { .. } | kir::Past::Linked { .. },
+                        of:
+                            kir::Past::Step { .. } | kir::Past::Linked { .. } | kir::Past::Event { .. },
                         ..
                     }
                     | SetExpr::Matching {

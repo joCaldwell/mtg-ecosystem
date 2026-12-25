@@ -184,13 +184,7 @@ impl Walk<'_, '_> {
         let graveyard = matches!(set, SetExpr::Matching { zone: ZoneExpr::Graveyard { of }, .. } if of.is_you());
         // CR 607.2a, 608.2f: the linked exiled cards are bound only for
         // their owners to create tokens.
-        let linked = matches!(
-            set,
-            SetExpr::Past {
-                of: Past::Linked { .. },
-                ..
-            }
-        );
+        let linked = set.reads_links();
         if linked && !matches!(body, Node::Do(verb) if verb.creates_for_owners_of(var)) {
             return unaudited("linked exile bound for another step than its owners' creation");
         }
@@ -554,7 +548,9 @@ impl Walk<'_, '_> {
                 if board {
                     self.permanent_choices.push((var, set.clone(), true));
                 }
+                self.linked_pool = set.reads_links().then_some(var);
                 let result = self.nested(body, false);
+                self.linked_pool = None;
                 if board {
                     self.permanent_choices.pop();
                 }
@@ -566,7 +562,9 @@ impl Walk<'_, '_> {
                 if board {
                     self.permanent_choices.push((var, set.clone(), true));
                 }
+                self.linked_pool = set.reads_links().then_some(var);
                 let result = self.nested(body, true);
+                self.linked_pool = None;
                 if board {
                     self.permanent_choices.pop();
                 }

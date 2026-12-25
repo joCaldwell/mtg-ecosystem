@@ -50,7 +50,7 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
     for link in &loaded.links {
         let source = battlefield_object(txn, link.source)?.id;
         let exiled = object_mut(txn, link.exiled)?.id;
-        txn.link_exile_return(source, exiled, None, link.linked_ability);
+        txn.link_exile_return(source, exiled, None, link.until_leaves);
     }
     let held = board.battlefield.iter().map(|permanent| {
         Ok(Held {

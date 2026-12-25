@@ -11,7 +11,7 @@ use mtg_contracts::{Instruction, kir};
 use crate::Context;
 use crate::operands::EventRoles;
 use crate::references;
-use crate::rules::{StepCx, step_supply};
+use crate::rules::{StepCx, copies_linked, from_your_library, step_supply};
 
 /// Where an entry comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,14 +25,25 @@ pub(crate) enum Source {
     Successor,
 }
 
+/// What a step of the creator leaves.
+#[derive(Clone, Debug)]
+pub(crate) struct Left {
+    pub(crate) supply: kir::Supply,
+    /// Whether the step put or made it there.
+    pub(crate) made: bool,
+    /// Whether the step copied linked cards.
+    pub(crate) linked: bool,
+    /// Whether it came from your library.
+    pub(crate) yours: bool,
+}
+
 /// What an ability offers the trigger it creates.
 #[derive(Debug)]
 pub(crate) struct Creator {
     /// The instruction each step of the block lowered to.
     steps: HashMap<String, usize>,
-    /// What each instruction leaves, where the trigger's text finds it, and
-    /// whether the step put or made it there.
-    supplies: Vec<Option<(kir::Supply, bool)>>,
+    /// What each instruction leaves, where the trigger's text finds it.
+    supplies: Vec<Option<Left>>,
     event: EventRoles,
     /// The slot of each announced selection, and whether it is a permanent.
     targets: BTreeMap<String, (u32, bool)>,
@@ -67,10 +78,7 @@ impl Creator {
 
 /// CR 400.7j, 603.7c: what of `supply` the created trigger can take: tokens
 /// its controller made, permanents the step put there, or exiled cards.
-fn left(
-    Instruction::Kernel { node, .. }: &Instruction,
-    supply: kir::Supply,
-) -> Option<(kir::Supply, bool)> {
+fn left(Instruction::Kernel { node, .. }: &Instruction, supply: kir::Supply) -> Option<Left> {
     use kir::{Home, ZoneExpr};
     let (home, made) = match supply.home {
         Home::Stay if node.unnamed().controller_creation().is_some() => (Home::Stay, true),
@@ -79,7 +87,12 @@ fn left(
         _ => return None,
     };
     let one = supply.one;
-    Some((kir::Supply { one, home }, made))
+    Some(Left {
+        supply: kir::Supply { one, home },
+        made,
+        linked: copies_linked(node),
+        yours: from_your_library(node),
+    })
 }
 
 /// The entries one created trigger takes.
@@ -115,12 +128,11 @@ impl Takes {
     }
 
     /// The creator's instruction for the archive path `step`, what it left,
-    /// and whether it put or made that there.
-    pub(crate) fn step(&self, step: &str) -> Option<(usize, kir::Supply, bool)> {
+    /// whether it put or made that there, and whether that copies linked cards.
+    pub(crate) fn step(&self, step: &str) -> Option<(usize, Left)> {
         let creator = self.creator.as_ref()?;
         let index = *creator.steps.get(step)?;
-        let (supply, made) = creator.supplies.get(index)?.clone()?;
-        Some((index, supply, made))
+        Some((index, creator.supplies.get(index)?.clone()?))
     }
 
     /// CR 400.7f, 603.7c: the card its creator's own Aura became. `None` for

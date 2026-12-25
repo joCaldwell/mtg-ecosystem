@@ -218,6 +218,25 @@ impl Walk<'_, '_> {
         if !actor || !library || fixed_count(count).is_none() {
             return unaudited("unshown inspection subject");
         }
+        // CR 406.3: or cards exiled from there face down.
+        if let Node::Do(Verb::Move {
+            what,
+            to:
+                Destination::Exile {
+                    counters,
+                    face_down: true,
+                },
+        }) = body
+            && counters.is_empty()
+            && *what == SetExpr::shown(var, Pred::default())
+        {
+            return Ok(());
+        }
+        if matches!(body, Node::Do(Verb::Move { what, to: Destination::ExileLinkedToSource { face_down: true } })
+            if *what == SetExpr::shown(var, Pred::default()))
+        {
+            return Ok(());
+        }
         let Node::ForEach {
             var: member,
             over:

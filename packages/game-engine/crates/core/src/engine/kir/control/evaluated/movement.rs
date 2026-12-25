@@ -116,15 +116,7 @@ fn move_members(
         return txn.evaluated_objects(task, what);
     }
     // CR 607.2a: the linked cards, read by the source incarnation.
-    if what.shown_cards().is_some()
-        || matches!(
-            what,
-            SetExpr::Past {
-                of: Past::Linked { .. },
-                ..
-            }
-        )
-    {
+    if what.shown_cards().is_some() || what.reads_links() || what.event_cards() {
         return txn.evaluated_objects(task, what);
     }
     if let Some(member) = manifest_member(txn, task, what)? {
@@ -609,7 +601,7 @@ fn record_move_outcomes(
                     source,
                     successor,
                     Some(actual.id.occurrence.clone()),
-                    matches!(to, Destination::ExileLinkedToSource { .. }),
+                    *to == Destination::ExileUntilSourceLeaves,
                 );
             }
         }

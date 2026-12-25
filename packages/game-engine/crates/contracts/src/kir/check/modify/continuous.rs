@@ -403,6 +403,13 @@ impl Walk<'_, '_> {
             // sequence acted on, every member a battlefield incarnation.
             // The reference walk proves the step dominates.
             what if self.earlier_permanents(what) => Ok(Tiers::EXECUTES),
+            // CR 603.2c: the permanents of a "one or more" event.
+            SetExpr::Past {
+                of: Past::Event { role },
+                ..
+            } if *role != EventObjectRole::ZoneChangeSuccessor => {
+                self.event_members(*role).map(|()| Tiers::EXECUTES)
+            }
             // CR 400.7h, 400.7a: the spells an earlier resolution cast of
             // this sequence put onto the stack, and the permanents each
             // becomes.

@@ -36,7 +36,7 @@ pub struct LoadedBoard {
 struct LoadedLink {
     source: CardId,
     exiled: CardId,
-    linked_ability: bool,
+    until_leaves: bool,
 }
 
 impl LoadedBoard {
@@ -57,14 +57,14 @@ impl LoadedBoard {
         &self,
         source: ObjectId,
         exiled: ObjectId,
-        linked_ability: bool,
+        until_leaves: bool,
     ) -> bool {
         source.incarnation == 0
             && exiled.incarnation == 0
             && self.links.contains(&LoadedLink {
                 source: source.card,
                 exiled: exiled.card,
-                linked_ability,
+                until_leaves,
             })
     }
 }
@@ -433,12 +433,12 @@ fn prepare(
             continue;
         };
         let kind = inspect::exile_memory(permanent, &held_by(&catalog)).kind();
-        let linked_ability = kind.ok_or("board permanent remembers no exiled card")?;
+        let until_leaves = kind.ok_or("board permanent remembers no exiled card")?;
         for exiled in exiled {
             loaded.links.push(LoadedLink {
                 source: loaded.row(&permanent.handle)?,
                 exiled: loaded.card(exiled)?,
-                linked_ability,
+                until_leaves,
             });
         }
     }

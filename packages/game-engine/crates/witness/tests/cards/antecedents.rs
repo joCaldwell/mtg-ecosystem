@@ -520,3 +520,60 @@ fn conditions_about_a_thing_named_before() {
         ),
     ]);
 }
+
+#[test]
+fn cards_an_object_exiled_and_what_one_or_more_did() {
+    const STEED: &str = record!(witness_only "22c643b1-62dd-477c-8944-97b3becdfdbe");
+    const CONVERTER: &str = record!(witness_only "981298e6-ddee-49c0-9377-f47f019b4138");
+    run_cases(&[
+        (
+            "CR 607.3: a copied ability exiled a second card, and both are \"the exiled card\"",
+            &[
+                STEED,
+                record!("cf751552-156f-4f81-ac94-9814dce099f9"),
+                record!("6879f5ce-7a1b-4606-bad1-885779b0d456"),
+            ],
+            "any; 0H Phantom Steed; 0B Island*6; 0B Strionic Resonator; 0B Grizzly Bears; 0B Llanowar Elves; libs Forest*8",
+            "cast 0; pay 1..=4; pass 4; t 8; act 7; t s0; pay 5,6; to_choice; pickc 9; settle; chk zone 8=E; chk zone 9=E; to_turn 1; to_turn 0; to BeginCombat; atk 0->1; to_choice; pick 1; to_choice; pick 1; settle",
+            "tok 0:Grizzly Bears=1; tok 0:Llanowar Elves=1",
+        ),
+        (
+            "CR 400.7: a Steed that left and came back reads only what it exiled since",
+            &[STEED, record!("6879f5ce-7a1b-4606-bad1-885779b0d456")],
+            "any; 0H Phantom Steed; 0B Island*4; 0B Grizzly Bears; 0B Llanowar Elves; 0H Cloudshift; 0B Plains; libs Forest*8",
+            "cast 0; pay 1..=4; pass 4; t 5; settle; chk zone 5=E; cast 7; t 0; pay 8; pass 4; t 6; settle; chk zone 5=B; chk zone 6=E; to_turn 1; to_turn 0; to BeginCombat; atk 0->1; to_choice; pick 1; settle",
+            "tok 0:Grizzly Bears=0; tok 0:Llanowar Elves=1",
+        ),
+        (
+            "CR 400.7e: one of the three milled cards has left the graveyard",
+            &[
+                record!(witness_only "df8e0d1b-b47c-4807-9c9b-84dcec835254"),
+                record!("1ff25f67-36a7-4cfa-a2b1-2135b5b6fb67"),
+            ],
+            "any; 0B Colossal Grave-Reaver; 1B Scavenging Ooze; 1B Forest; 0L Grizzly Bears*2; 0L Llanowar Elves; libs Forest*8",
+            "to BeginCombat; atk 0->1; pass 4; pass 1; act 1; t 3; pay 2; to_choice; pickc 5; settle",
+            "zone 3=E; zone 4=G0; zone 5=B; ctrl 5=0",
+        ),
+        (
+            "a mirror that stopped being a copy no longer has the card it exiled as one",
+            &[CONVERTER, record!("6a84eda1-7e72-4b5a-849f-b6e177565aeb")],
+            "any; 0B Mirage Mirror; 1B Currency Converter; 0B Island*6; 0H Grizzly Bears; libs Forest*8",
+            "act 0; t 1; pay 2,3; settle; act 0.0; pay 4,5; to_choice; pickc 8; to_choice; opt y; settle; chk exile=1; to_turn 1; to_turn 0; to PrecombatMain; act 0; t 1; pay 2,3; settle; act 0.1; settle",
+            "exile=1; tok 0=0",
+        ),
+        (
+            "CR 400.3: necropotence's card goes to the hand it came from",
+            &[record!(witness_only "94a844d2-0574-45a7-b347-e0e329767c42")],
+            "any; 0B Necropotence; 0H Grizzly Bears; libs Forest*8",
+            "act 0; settle; chk exile=1; chk hand 0=1; to_turn 1",
+            "exile=0; hand 0=2; life 0=39",
+        ),
+        (
+            "\"they\" are all the attackers",
+            &[record!(witness_only "2f959c67-2b0b-4ba8-a8aa-90c25a3806ec")],
+            "any; 0B Angelic Guardian; 0B Grizzly Bears*2; libs Forest*8",
+            "to BeginCombat; atk 0->1,1->2; settle",
+            "has_kw 0=indestructible; has_kw 1=indestructible; no_kw 2=indestructible",
+        ),
+    ]);
+}
