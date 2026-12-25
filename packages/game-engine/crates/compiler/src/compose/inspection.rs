@@ -158,12 +158,12 @@ fn fill(node: &mut Node, readers: Vec<Node>) {
 
 /// The position, among `siblings`, of the last one that reads any of
 /// `vars`, or the cards an unfolded choice among them binds (CR 608.2c:
-/// "that card" reads the choice, which reads the inspection). The readers of
-/// a step in `taken` need not be with it.
+/// "that card" reads the choice, which reads the inspection). `steps`: and
+/// the last one that reads what those did.
 fn last_reader<'n>(
     siblings: impl IntoIterator<Item = &'n Node> + Clone,
     vars: &BTreeSet<u32>,
-    taken: &BTreeSet<kir::Past>,
+    steps: bool,
 ) -> Result<Option<usize>, Failure> {
     let mut vars = vars.clone();
     let mut last = None;
@@ -179,8 +179,8 @@ fn last_reader<'n>(
             None => return reject("unscanned_reader"),
         }
     }
-    let Some(mut last) = last else {
-        return Ok(None);
+    let Some(mut last) = last.filter(|_| steps) else {
+        return Ok(last);
     };
     // CR 608.2c: a later sibling that reads what one of these did ("exile
     // it. You may play that card") belongs to them.
@@ -198,54 +198,61 @@ fn last_reader<'n>(
             last = last.max(index);
         }
         if index <= last {
-            let step = (node.kept()).map(|id| kir::Past::Step { id });
-            named.extend(step.filter(|step| !taken.contains(step)));
+            named.extend((node.kept()).map(|id| kir::Past::Step { id }));
         }
     }
     Ok(Some(last))
 }
 
-/// CR 603.7c, 603.12: the steps the triggers `siblings` create are about. Such
-/// a trigger is an instruction of its own, and so is the step it reads.
-fn taken<'n>(siblings: impl IntoIterator<Item = &'n Node>) -> BTreeSet<kir::Past> {
-    let created = |node: &&Node| {
+/// CR 608.2c, 603.7c, 603.12: when what `binder` leads to is one action, a
+/// search and its move are one step. Then the search itself has the name of
+/// that action, and what reads only the action follows it: a shuffle happens
+/// though nothing is found, and a trigger is created by an instruction of its
+/// own. The number of `siblings` that go inside; `None` for any other binder.
+fn whole_step<'n>(
+    binder: &Node,
+    siblings: impl IntoIterator<Item = &'n Node> + Clone,
+) -> Result<Option<usize>, Failure> {
+    let created = |node: &Node| {
         matches!(
             node.unnamed(),
             Node::Delayed { .. } | Node::Reflexive { .. }
         )
     };
-    let steps = siblings.into_iter().filter(created).map(kir::past_reads);
-    steps.flatten().flatten().collect()
+    if binder.kept().is_some() || !binder.searches() && !siblings.clone().into_iter().any(created) {
+        return Ok(None);
+    }
+    let Some(last) = last_reader(siblings.clone(), &shown_vars(binder)?, false)? else {
+        return Ok(None);
+    };
+    let inside: Vec<_> = siblings.into_iter().take(last + 1).cloned().collect();
+    let mut names = inside.iter().filter_map(Node::kept);
+    let alone = names.next().is_some() && names.next().is_none();
+    let unread = inside.iter().all(|node| {
+        kir::past_reads(node).is_some_and(|reads| {
+            !(inside.iter().filter_map(Node::kept))
+                .any(|id| reads.contains(&kir::Past::Step { id }))
+        })
+    });
+    let mut whole = binder.clone();
+    fill(&mut whole, inside);
+    Ok((alone && unread && kir::step_of(&whole).is_some()).then_some(last + 1))
 }
 
-/// Gives `binder` the name of its one action when that is one of `taken`.
-fn name_whole(binder: &mut Node, taken: &BTreeSet<kir::Past>) -> Result<(), Failure> {
-    fn unname(node: &mut Node, wanted: &BTreeSet<kir::Past>) -> Option<u32> {
-        if let Node::Keep { id, node: step } = node
-            && wanted.contains(&kir::Past::Step { id: *id })
-        {
-            let id = *id;
-            let step = std::mem::replace(&mut **step, Node::Seq(vec![]));
-            *node = step;
-            return Some(id);
-        }
-        let mut found = None;
-        let _ = node.try_children_mut(kir::Edges::BODIES, &mut |child| {
-            found = found.or_else(|| unname(child, wanted));
-            Ok::<_, std::convert::Infallible>(())
-        });
-        found
+/// Takes the name of the one named step inside `node`.
+fn unname(node: &mut Node) -> Option<u32> {
+    if let Node::Keep { id, node: step } = node {
+        let id = *id;
+        let step = std::mem::replace(&mut **step, Node::Seq(vec![]));
+        *node = step;
+        return Some(id);
     }
-    let whole = kir::step_of(binder).is_some() && binder.kept().is_none();
-    let Some(id) = unname(binder, taken) else {
-        return Ok(());
-    };
-    if !whole {
-        return reject("created_trigger_step");
-    }
-    let step = std::mem::replace(binder, Node::Seq(vec![]));
-    *binder = step.keep(id);
-    Ok(())
+    let mut found = None;
+    let Ok(()) = node.try_children_mut(kir::Edges::RESOLUTION, &mut |child| {
+        found = found.or_else(|| unname(child));
+        Ok::<_, std::convert::Infallible>(())
+    });
+    found
 }
 
 /// Fold every inspection of the block's instructions (`instructions[base..]`)
@@ -265,8 +272,11 @@ pub(crate) fn fold(instructions: &mut Vec<Instruction>, base: usize) -> Result<(
                      }| *b == source_block,
                 )
                 .map(|Instruction::Kernel { node, .. }| node);
-            let taken = taken(later.clone());
-            let last = last_reader(later, &vars, &taken)?;
+            let whole = whole_step(node, later.clone())?;
+            let last = match whole {
+                Some(readers) => Some(readers - 1),
+                None => last_reader(later, &vars, true)?,
+            };
             if let Some(last) = last {
                 let readers: Vec<Node> = instructions
                     .drain(at + 1..=at + 1 + last)
@@ -274,7 +284,12 @@ pub(crate) fn fold(instructions: &mut Vec<Instruction>, base: usize) -> Result<(
                     .collect();
                 let Instruction::Kernel { node, .. } = &mut instructions[at];
                 read_inside(node, readers);
-                name_whole(node, &taken)?;
+                if whole.is_some()
+                    && let Some(id) = unname(node)
+                {
+                    let step = std::mem::replace(node, Node::Seq(vec![]));
+                    *node = step.keep(id);
+                }
             }
         }
         let Instruction::Kernel { node, .. } = &mut instructions[at];
@@ -314,11 +329,7 @@ pub(super) fn fold_members(members: &mut Vec<Node>) -> Result<(), Failure> {
     let mut at = 0;
     while at < members.len() {
         if unfolded_binder(&members[at])
-            && let Some(last) = last_reader(
-                &members[at + 1..],
-                &shown_vars(&members[at])?,
-                &BTreeSet::new(),
-            )?
+            && let Some(last) = last_reader(&members[at + 1..], &shown_vars(&members[at])?, true)?
         {
             let end = at + 2 + last;
             let readers: Vec<Node> = members.drain(at + 1..end).collect();

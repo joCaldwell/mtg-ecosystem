@@ -52,10 +52,16 @@ struct Selection {
 }
 
 /// CR 608.2c-d: the shown cards of `filter` that the picks among them left
-/// where they were: those but the pick that can still be there, or but the
-/// last one.
+/// where they were ([`but`]).
 fn left(pool: &Shown, filter: kir::Pred) -> Result<SetExpr, Failure> {
-    let picks = references::picked_from(pool.var);
+    let mut picks = references::picked_from(pool.var);
+    picks.retain(|pick| pick.chosen);
+    but(pool, filter, &picks)
+}
+
+/// The cards of `filter` in `pool` but the one of `picks` that can still be
+/// there, or but the last.
+fn but(pool: &Shown, filter: kir::Pred, picks: &[Shown]) -> Result<SetExpr, Failure> {
     let staying: Vec<_> = picks.iter().filter(|pick| !pick.gone).collect();
     let except = match staying.as_slice() {
         [] => picks.last(),
@@ -260,6 +266,7 @@ fn choose(
     let set = left(&selection.pool, selection.filter)?;
     let var = cx.vars.bind().hold();
     let pick = Shown {
+        chosen: true,
         gone: to.is_some_and(leaves_library),
         ..selection.pool.pick(var)
     };
@@ -595,7 +602,8 @@ fn rest(what: &ast::ObjectRef) -> Result<Option<(SetExpr, Shown)>, Failure> {
     let Some(pool) = references::shown_rest(what) else {
         return Ok(None);
     };
-    Ok(Some((left(&pool, Pred::default())?, pool)))
+    let picks = references::picked_from(pool.var);
+    Ok(Some((but(&pool, Pred::default(), &picks)?, pool)))
 }
 
 /// CR 701.24a, 701.24d: "shuffle the rest into your library". The rest never

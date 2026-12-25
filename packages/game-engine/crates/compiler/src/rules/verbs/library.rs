@@ -189,7 +189,10 @@ fn choose_zones(cx: &StepCx<'_>, player: PlayerExpr, all: kir::Node) -> kir::Nod
     let fewer = [&[Library][..], &[Graveyard], &[Library, Graveyard]];
     let mut options: Vec<_> = fewer.into_iter().filter_map(without).collect();
     options.insert(0, all.clone());
-    choices::either(cx, player, options)
+    let choice = choices::either(cx, player, options);
+    // What reads the found cards goes inside, so its names are others.
+    cx.vars.bind().hold();
+    choice
 }
 
 fn library_of(zone: &ast::ZoneRef, player: &ast::PlayerRef) -> bool {

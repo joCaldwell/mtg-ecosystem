@@ -25,6 +25,8 @@ pub(crate) struct Shown {
     pub(crate) count: Option<u32>,
     /// The cards they were picked from.
     pub(crate) from: Option<u32>,
+    /// Whether a player chose them, not only where a reveal stopped.
+    pub(crate) chosen: bool,
     /// Whether the step that picked them is sure to take them away.
     pub(crate) gone: bool,
 }
@@ -40,6 +42,7 @@ impl Shown {
             hand: false,
             count: None,
             from: None,
+            chosen: false,
             gone: false,
         }
     }
