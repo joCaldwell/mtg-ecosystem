@@ -4,6 +4,8 @@ import { usePreferences } from "../../../app/Preferences.tsx";
 import { Loading } from "../../../ui/index.ts";
 import { useDeckState } from "../DeckStore.tsx";
 import { useDeckUi } from "../DeckUi.tsx";
+import type { deckEdits } from "../../../domain/inbox.ts";
+import { EditCount } from "../../../app/Inbox.tsx";
 import { PANEL_VIEWS, panelViewLabel } from "../panelViews.ts";
 import { BriefPanel } from "./BriefPanel.tsx";
 import { CardPanel } from "./CardPanel.tsx";
@@ -24,7 +26,7 @@ function visibleOrigin(origin: HTMLElement | null, panel: HTMLElement | null) {
     (!sheet || sheet.contains(origin)) ? origin : null;
 }
 
-export function DeckPanel() {
+export function DeckPanel({ edits }: { edits: ReturnType<typeof deckEdits> }) {
   const ui = useDeckUi();
   const state = useDeckState();
   // Tabs appear once they have something to say (DESIGN.md, Deck panel): checks,
@@ -33,10 +35,11 @@ export function DeckPanel() {
   const { hasAgent, hasMemories } = usePreferences();
   const filled = state.cards.some(card => card.role !== "commander");
   // Brackets are a commander deck's (formats.json), so the tab goes with its format.
-  const led = !!formatOf(state.deck.format).commanders;
-  useEffect(() => { if (!led && ui.tab === "power") ui.setTab("brief"); }, [led, ui.tab]);
+  const power = !!formatOf(state.deck.format).commanders || edits.power.length > 0;
+  useEffect(() => { if (!power && ui.tab === "power") ui.setTab("brief"); }, [power, ui.tab]);
   const shown = PANEL_VIEWS.filter(({ id }) => {
-    if (id === "power" && !led || state.deck.id < 0 && (id === "power" || id === "memories")) return false;
+    if (id === "power" && !power || state.deck.id < 0 && (id === "power" || id === "memories")) return false;
+    if (id === "power" && edits.power.length) return true;
     if (id === ui.tab) return true;
     if (id === "checks" || id === "power" || id === "history") return filled;
     return id !== "memories" || hasAgent || hasMemories;
@@ -105,14 +108,14 @@ export function DeckPanel() {
     {showTabs && <div className={styles.navigation}>
       <nav ref={navigation} className={styles.links} aria-label="Deck panel views">
         {shown.map(item => <button key={item.id} type="button" ref={node => { if (node) links.current.set(item.id, node); else links.current.delete(item.id); }} aria-current={ui.tab === item.id ? "true" : undefined} onClick={() => ui.setTab(item.id)}>
-          {item.label}
+          {item.label}{(item.id === "brief" || item.id === "power") && <EditCount count={edits[item.id].length} />}
         </button>)}
       </nav>
     </div>}
     <div ref={body} className={styles.body} role="region" aria-label={panelViewLabel(ui.tab)} tabIndex={0} hidden={!showTabs} inert={!showTabs} data-panel-body={showTabs || undefined} onScroll={event => { if (showTabs) deckScroll.current = event.currentTarget.scrollTop; }}>
-      {(briefVisited || ui.tab === "brief") && <div className={styles.retained} hidden={ui.tab !== "brief"} inert={ui.tab !== "brief"}><BriefPanel /></div>}
+      {(briefVisited || ui.tab === "brief") && <div className={styles.retained} hidden={ui.tab !== "brief"} inert={ui.tab !== "brief"}><BriefPanel edits={edits.brief} /></div>}
       {ui.tab !== "brief" && <Suspense fallback={<Loading />}>
-        {ui.tab === "power" ? <PowerPanel />
+        {ui.tab === "power" ? <PowerPanel edits={edits.power} />
           : ui.tab === "stats" ? <StatsPanel />
           : ui.tab === "checks" ? <ChecksPanel checks={state.checks} />
           : ui.tab === "memories" ? <MemoriesPanel />
