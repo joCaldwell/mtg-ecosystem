@@ -3,7 +3,7 @@ import test from "node:test";
 import { commanderShort, spokenMana } from "../src/play-model.ts";
 import { guardAdapter, readOnlyAdapter, viewerModel } from "../src/play-adapter.ts";
 import { effectBoard } from "../src/play-effect-model.ts";
-import { attachmentTree, candidateCount, candidateSplit, fitLane, groupCards, pileCandidates, tappedParts } from "../src/play-groups.ts";
+import { attachmentTree, candidateCount, candidateSplit, fitLane, groupCards, pileCandidates, rowStacks, stackMove, tappedParts } from "../src/play-groups.ts";
 
 const card = (id, attachments = []) => ({ id, face: { name: id }, attachments });
 
@@ -60,6 +60,23 @@ const hostAdapter = (calls) => ({
   move: (ids, place) => calls.push(["move", ids, place.seat]), setLife: (v, seat) => calls.push(["life", seat]),
   adjustPlayer: () => {}, toggleDesignation: () => {}, counterKinds: () => [],
   adjustCounter: (ids) => calls.push(["counter", ids]), addToSeat: () => {},
+});
+
+test("dragging any copy of a stack within its row moves the whole stack to the gap, and beside its own place moves nothing", () => {
+  const card = (id, name, extra = {}) => ({ id, face: { name }, tapped: false, stackKey: name, ...extra });
+  // Two Islands lie apart in the row's order, one is tapped, one is set apart from the rest.
+  const row = [card("x", "Forest"), card("i1", "Island", { tapped: true }), card("y", "Swamp"), card("i2", "Island"), card("i3", "Island", { stackPart: "blocked" })];
+  const shown = (cards) => rowStacks(groupCards(cards)).map((stack) => stack.join("+"));
+  assert.deepEqual(shown(row), ["x", "i1+i2+i3", "y"]);
+  const drop = (id, before) => {
+    const moving = stackMove(rowStacks(groupCards(row)), [id], before);
+    if (!moving) return null;
+    const rest = row.filter((c) => !moving.includes(c.id)), at = before === null ? rest.length : rest.findIndex((c) => c.id === before);
+    return shown([...rest.slice(0, at), ...row.filter((c) => moving.includes(c.id)), ...rest.slice(at)]);
+  };
+  for (const id of ["i1", "i2", "i3"]) {
+    assert.deepEqual([drop(id, null), drop(id, "x"), drop(id, "y")], [["x", "y", "i1+i2+i3"], ["i1+i2+i3", "x", "y"], null], id);
+  }
 });
 
 test("a seat the viewer may not act for shows read-only: public faces, no drag, drop, menu or edit", () => {
