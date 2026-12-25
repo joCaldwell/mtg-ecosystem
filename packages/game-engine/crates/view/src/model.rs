@@ -491,8 +491,15 @@ pub enum Reason<S: Space> {
     OptionalResolution {
         previous: Vec<(PlayerId, Quantity)>,
     },
-    /// The destination of an attack. The shape identifies the legal players and permanents.
-    AttackDestination,
+    /// CR 508.4: what an entering creature attacks. The shape identifies the
+    /// legal players and permanents.
+    AttackDestination {
+        /// Which of the several tokens one effect creates asks.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<TokenOf>,
+        /// What those entering with it attack, in the order they were asked.
+        previous: Vec<S::Entity>,
+    },
     OrderTriggers,
     OrderCosts,
     OpeningHand {
@@ -595,6 +602,14 @@ pub enum Reason<S: Space> {
     },
 }
 
+/// One of the tokens a single effect creates, counted from one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TokenOf {
+    pub number: u32,
+    pub of: u32,
+}
+
 impl<S: Space> Reason<S> {
     /// Stable discriminant for a decision in the viewer's stored knowledge.
     pub fn code(&self) -> u8 {
@@ -638,7 +653,7 @@ impl<S: Space> Reason<S> {
             Self::ResolveObjectChoice => 35,
             Self::ChooseInspected => 37,
             Self::ResolveCardChoice => 38,
-            Self::AttackDestination => 39,
+            Self::AttackDestination { .. } => 39,
             Self::ChooseValue { .. } => 41,
             Self::OptionalResolution { .. } => 42,
             Self::ResolveEntityChoice => 43,

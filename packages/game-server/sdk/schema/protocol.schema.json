@@ -8037,7 +8037,7 @@
       "description": "What the seat can still pick some mana for.",
       "properties": {
         "click": {
-          "description": "The parts of `pays` for which one click picks it. A side effect, mana\nchosen on activation or a tie needs the menu, but where any mana pays,\na tie that nothing visible can tell apart goes to a color not\notherwise owed.",
+          "description": "The parts of `pays` for which one click picks it, as nothing its source\ndoes instead is better for the rest of the payment. Mana chosen on\nactivation or a tie needs the menu, but where any mana pays, a tie that\nnothing visible can tell apart goes to a color not otherwise owed. It\nmay cost something, as its option says, where all the source makes costs\nthe same.",
           "items": {
             "$ref": "#/$defs/CostPart"
           },
@@ -8218,6 +8218,23 @@
         "observation_version",
         "view",
         "decision"
+      ],
+      "type": "object"
+    },
+    "OpenHybrid": {
+      "additionalProperties": false,
+      "description": "A hybrid symbol, and the way it is announced to be paid.",
+      "properties": {
+        "half": {
+          "$ref": "#/$defs/HybridPayment"
+        },
+        "symbol": {
+          "$ref": "#/$defs/ColorHybridSymbol"
+        }
+      },
+      "required": [
+        "symbol",
+        "half"
       ],
       "type": "object"
     },
@@ -8530,6 +8547,27 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 601.2b: announce the hybrid symbols anew, one way for each of the\nstep's `hybrid`; none changes to or from life. Everything else announced stays. The cost is set\nagain, and a staged tap payment that can pay none of it is dropped.",
+          "properties": {
+            "halves": {
+              "items": {
+                "$ref": "#/$defs/HybridPayment"
+              },
+              "type": "array"
+            },
+            "step": {
+              "const": "announce",
+              "type": "string"
+            }
+          },
+          "required": [
+            "step",
+            "halves"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "step": {
               "const": "finish",
@@ -8641,6 +8679,27 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 601.2b: announce the hybrid symbols anew, one way for each of the\nstep's `hybrid`; none changes to or from life. Everything else announced stays. The cost is set\nagain, and a staged tap payment that can pay none of it is dropped.",
+          "properties": {
+            "halves": {
+              "items": {
+                "$ref": "#/$defs/HybridPayment"
+              },
+              "type": "array"
+            },
+            "step": {
+              "const": "announce",
+              "type": "string"
+            }
+          },
+          "required": [
+            "step",
+            "halves"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "step": {
               "const": "finish",
@@ -8687,6 +8746,13 @@
           "properties": {
             "equivalent": {
               "type": "boolean"
+            },
+            "hybrid": {
+              "description": "CR 107.4e, 601.2b, 602.2b: the hybrid symbols of the spell or\nability being paid for, in the order of its announcement, while\n`PayAnswer::Announce` may still change how they are paid: until\na mana ability is activated for it.",
+              "items": {
+                "$ref": "#/$defs/OpenHybrid"
+              },
+              "type": "array"
             },
             "sources": {
               "items": {
@@ -10565,15 +10631,34 @@
         },
         {
           "additionalProperties": false,
-          "description": "The destination of an attack. The shape identifies the legal players and permanents.",
+          "description": "CR 508.4: what an entering creature attacks. The shape identifies the\nlegal players and permanents.",
           "properties": {
+            "previous": {
+              "description": "What those entering with it attack, in the order they were asked.",
+              "items": {
+                "$ref": "#/$defs/PlayerTargetEntity"
+              },
+              "type": "array"
+            },
             "reason": {
               "const": "attack_destination",
               "type": "string"
+            },
+            "token": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TokenOf"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Which of the several tokens one effect creates asks."
             }
           },
           "required": [
-            "reason"
+            "reason",
+            "previous"
           ],
           "type": "object"
         },
@@ -12863,6 +12948,29 @@
       },
       "required": [
         "candidate"
+      ],
+      "type": "object"
+    },
+    "TokenOf": {
+      "additionalProperties": false,
+      "description": "One of the tokens a single effect creates, counted from one.",
+      "properties": {
+        "number": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "of": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "number",
+        "of"
       ],
       "type": "object"
     },
@@ -17862,7 +17970,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "What players chose in secret, shown to everyone at once.",
+          "description": "CR 608.2d: the values and players chosen as an effect resolved, by who\nchose; one entry for each when one player chose several. `secretly`:\nchosen in secret, and shown to everyone now. A choice made as a\npermanent enters is on the permanent instead.",
           "properties": {
             "choices": {
               "items": {
@@ -17871,12 +17979,16 @@
               "type": "array"
             },
             "kind": {
-              "const": "choices_revealed",
+              "const": "choices_made",
               "type": "string"
+            },
+            "secretly": {
+              "type": "boolean"
             }
           },
           "required": [
             "kind",
+            "secretly",
             "choices"
           ],
           "type": "object"

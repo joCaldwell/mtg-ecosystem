@@ -481,6 +481,21 @@ export function withTapped(model: PlayTableModel, ids: ReadonlySet<string>, held
   return { ...model, battlefield: model.battlefield.map((row) => row.map((lane) => ({ ...lane, cards: lane.cards.map(card) }))) };
 }
 
+/** The viewer's cards that a source used for the payment gives up or taps, marked with the word for it. A stack
+ * with free copies left says how many go, for its face is one of those. */
+export function withGivenUp(model: PlayTableModel, given: ReadonlyMap<string, { readonly word: string; readonly label: string }>): PlayTableModel {
+  if (!given.size) return model;
+  const { opponents: _, ...own } = model, going = new Map<string, number>();
+  const stack = (c: PlayCard) => JSON.stringify([c.stackKey, given.get(c.id)?.label]);
+  own.battlefield.flat(2).flatMap(({ cards }) => cards).forEach((c) => { if (c.stackKey && given.has(c.id)) going.set(stack(c), (going.get(stack(c)) ?? 0) + 1); });
+  const uses = [...new Map([...given.values()].map((use) => [use.label, use])).values()];
+  return { ...model, ...mapCards(own, (c) => {
+    const use = given.get(c.id), marks = use ? [{ key: 'given', short: use.word, label: use.label, choice: true }]
+      : c.stackKey ? uses.flatMap(({ word, label }, i) => { const n = going.get(JSON.stringify([c.stackKey, label])); return n ? [{ key: `given:${i}`, short: `${word} ×${n}`, label: `${n} ${label.charAt(0).toLowerCase()}${label.slice(1)}`, choice: true }] : []; }) : [];
+    return marks.length ? { ...c, marks: [...marks, ...c.marks ?? []] } : c;
+  }) };
+}
+
 /** Handles a click on the visible table reaches: cards that take a choice
  * and every seat. Pile tops only show; their choices are prompt buttons. */
 export function clickable(model: PlayTableModel): Set<string> {
