@@ -4,7 +4,7 @@ Kind: Contract.
 
 ## Hosted profiles
 
-`commander-foundations-v1` uses its reviewed pool. `commander-dynamic` requires legal decks with every card executable. The profile pins the bulk manifest digest under install-root `catalog/` or `MULTIVERSE_CATALOG_DIR`. Validate the whole deck or board projection at registration. Match and worker pin that projection’s digest.
+`commander-foundations-v1` uses its reviewed pool. `dynamic` requires legal decks with every card executable. The profile pins the bulk manifest digest under install-root `catalog/` or `MULTIVERSE_CATALOG_DIR`. Validate the whole deck or board projection at registration. Match and worker pin that projection’s digest.
 
 Limits pause play without deciding outcomes. At table capacity all seats receive `stop`. Only the owner may use `go_on` when offered to retry with more room. Keep the game active without think time while `status.json` reports `limit_stop`.
 

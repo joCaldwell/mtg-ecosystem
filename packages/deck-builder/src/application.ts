@@ -2,6 +2,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import type { Allocation } from "./printings.ts";
+import { formatOf, legalityIn, legalitySql, type Format, type Legality } from "./formats.ts";
 import { creditedArt } from "./art.ts";
 import type { Database } from "./sqlite.ts";
 import type { Actor } from "./actor.ts";
@@ -24,6 +25,7 @@ export interface DeckCapture {
   deck_looks?: Record<string, (string | null)[]>;
   deck_id: number;
   revision: number;
+  format: string;
   cards: ReadonlyArray<{ oracle_id: string; role: "card" | "commander" | "companion"; quantity: number }>;
 }
 /** A lobby as everyone in it agreed to it: every seat, the host's (0) first. */
@@ -88,13 +90,22 @@ export function applicationPorts(db: Database) {
         }
         return card;
       });
-      return { deck_id: deckId, revision, cards, ...(Object.keys(looks).length && { deck_looks: looks }) };
+      return { deck_id: deckId, revision, format: deck.format, cards, ...(Object.keys(looks).length && { deck_looks: looks }) };
     },
     cardLook,
-    /** Every list card (no maybes) of the actor's own decks. Callers hold `sql`. */
-    ownedDeckCards(actor: Actor): Array<{ deck_id: number; oracle_id: string; role: DeckCapture["cards"][number]["role"]; quantity: number }> {
+    /** Every list card (no maybes) of the actor's own decks, and its status in
+     * its deck's format. Callers hold `sql`. */
+    ownedDeckCards(actor: Actor): Array<{ deck_id: number; format: string; oracle_id: string; role: DeckCapture["cards"][number]["role"]; quantity: number; legality: Legality | null }> {
       authorizeHuman(actor);
-      return db.prepare("SELECT dc.deck_id, dc.oracle_id, dc.role, dc.quantity FROM deck_cards dc JOIN decks d ON d.id = dc.deck_id WHERE d.user_id = ? AND dc.maybe = 0").all(actor.user_id) as never;
+      const rows = db.prepare(`SELECT dc.deck_id, d.format, dc.oracle_id, dc.role, dc.quantity, c.legalities FROM deck_cards dc
+        JOIN decks d ON d.id = dc.deck_id JOIN cards c ON c.oracle_id = dc.oracle_id WHERE d.user_id = ? AND dc.maybe = 0`).all(actor.user_id) as never as Array<{ format: string; legalities: string }>;
+      return rows.map(({ legalities, ...row }) => ({ ...row, legality: legalityIn(formatOf(row.format), legalities) })) as never;
+    },
+    /** Which of these cards the format allows, if only as one copy. Callers hold `sql`. */
+    legalCards(format: Format, ids: string[]): Set<string> {
+      const rows = db.prepare(`SELECT oracle_id FROM cards WHERE ${legalitySql(format)} IN ('legal', 'restricted')
+        AND oracle_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids)) as { oracle_id: string }[];
+      return new Set(rows.map((row) => row.oracle_id));
     },
     /** Shared catalog facts for a set of commanders. Callers hold sql. */
     commanderDisplay(ids: string[]) {

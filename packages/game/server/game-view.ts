@@ -33,7 +33,7 @@ function gameView(game: StoredGame, grant: SeatGrant, people: Person[], facts: R
   const decks = game.others && [game.deck, ...game.others], deck = decks ? decks[grant.seat] : game.deck;
   if (!deck) throw new ServiceError("This game is no longer available.", 404);
   return {
-    id: game.id, viewer: grant.seat, owner: grant.owner, shared: game.shared === true,
+    id: game.id, format: game.format, viewer: grant.seat, owner: grant.owner, shared: game.shared === true,
     ...(grant.owner && title && { title }),
     ...(grant.owner && server && { server }),
     deck: "precon" in deck ? { precon: deck.precon, name: deck.name } : { deck_id: deck.deck_id, revision: deck.revision },

@@ -1,4 +1,4 @@
-import { DEFAULT_FORMAT, wrongSize } from "@mtg-ecosystem/deck-builder/formats";
+import { DEFAULT_FORMAT, formatOf, wrongSize } from "@mtg-ecosystem/deck-builder/formats";
 import { useMemo, useState } from "react";
 import type { BlockedDeck, DeckSummary, PreconSummary } from "../../api/client.ts";
 import type { Query } from "../../api/useQuery.ts";
@@ -18,6 +18,7 @@ function whyBlocked({ reason, count }: Pick<BlockedDeck, "reason" | "count">, fo
     case "copies": return `${count} copies of a commander`;
     case "companion": return "Companion not playable yet";
     case "size": return `${wrongSize(format, count)} cards`;
+    case "legality": return `${count} card${count === 1 ? "" : "s"} not legal in ${formatOf(format).name}`;
     case "cards": return `${count} card${count === 1 ? "" : "s"} not playable yet`;
   }
 }

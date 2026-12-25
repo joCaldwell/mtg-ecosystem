@@ -35,7 +35,7 @@ const repo = fileURLToPath(new URL('../', import.meta.url));
 const REPOSITORY = 'joCaldwell/mtg-ecosystem';
 const ASSET = 'multiverse-server-linux-x64.tar.gz';
 const NODE = { version: '26.11.1', input: 'node-v26.11.1-linux-x64.tar.gz', url: 'https://nodejs.org/dist/v26.11.1/node-v26.11.1-linux-x64.tar.gz' };
-const PROFILE = 'commander-dynamic';
+const PROFILE = 'dynamic';
 const PLAYABLE = 'playable.json';
 // Fixed paths keep esbuild output and Cargo fingerprints stable across builds.
 const BUILD_ROOT = process.env.MULTIVERSE_SERVER_BUILD_ROOT || '/var/tmp/multiverse-server-build';

@@ -36,6 +36,9 @@ export function formatOf(id: string): Format {
 export const isLegal = (legality: Legality | null): boolean => legality === "legal" || legality === "restricted";
 /** Whether a deck of `count` cards has a legal size. */
 export const sizeFits = ({ deck }: Format, count: number): boolean => count >= deck.min && count <= (deck.max ?? Infinity);
+/** Whether a deck may have this many commanders. */
+export const commandersFit = ({ commanders }: Format, count: number): boolean => commanders ? count >= 1 && count <= commanders.max : count === 0;
+export const playersFit = ({ players }: Format, count: number): boolean => count >= players.min && count <= players.max;
 /** "100", or "60+" for a format without a maximum. */
 export const sizeText = ({ deck }: Format): string => deck.min === deck.max ? String(deck.min) : `${deck.min}+`;
 /** "59 of 60" for a deck too small or too large, else nothing. */
@@ -92,7 +95,7 @@ export function deckProblems(format: Format, cards: readonly CheckedCard[]): Dec
   const count = main.reduce((n, card) => n + card.quantity, 0);
   if (!sizeFits(format, count)) problems.push({ code: "size", count, min: format.deck.min, max: format.deck.max ?? null });
   const commanders = cards.filter((card) => card.role === "commander"), max = format.commanders?.max ?? 0;
-  if (commanders.length > max || (max && !commanders.length)) problems.push({ code: "commanders", count: commanders.length, max });
+  if (!commandersFit(format, commanders.length)) problems.push({ code: "commanders", count: commanders.length, max });
   if (cards.some((card) => card.legality === null)) problems.push({ code: "legality_unknown" });
   const identity = new Set(commanders.flatMap((card) => [...card.color_identity]));
   // Copies count by English name (CR 201.3b).

@@ -37,7 +37,7 @@ export function gameHistory(ports: ApplicationPorts, read: (actor: Actor, id: st
   function item(game: StoredGame, title: string | null, round: number | null, facts = commanderFacts(ports)): GameHistoryItem {
     const seats = game.others ? [game.deck, ...game.others].map(facts) : [];
     const player = "deck_id" in game.deck ? { deckId: game.deck.deck_id } : { preconName: game.deck.name };
-    return { id: game.id, title, round, ...player, ended: game.completed_at ?? game.updated_at,
+    return { id: game.id, format: game.format, title, round, ...player, ended: game.completed_at ?? game.updated_at,
       outcome: game.state === "completed" ? game.outcome : null, seats };
   }
   /** Only original games may be archived or reopened. */

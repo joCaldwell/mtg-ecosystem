@@ -1,4 +1,5 @@
 import { searchName } from "./card-names.ts";
+import { DEFAULT_FORMAT } from "./formats.ts";
 import type { Actor } from "./actor.ts";
 import { Database } from "./sqlite.ts";
 import { mkdirSync } from "node:fs";
@@ -1223,7 +1224,7 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
   return db;
 }
 
-// Step 39, from 38: a deck's format and cover, and each card's status in every
+// Step 39, from 38: a deck's and a game's format, a deck's cover, and each card's status in every
 // format as Scryfall's own object. Until the next full card refresh only
 // Commander's is known, so the other keys stay missing (formats.ts).
 function addFormats(db: Database) {
@@ -1231,6 +1232,7 @@ function addFormats(db: Database) {
     DROP TRIGGER edit_version_decks; ${EDIT_VERSION_DECKS}
     ALTER TABLE cards ADD COLUMN ${CARD_LEGALITIES};
     UPDATE cards SET legalities = json_object('commander', commander_legality);
+    UPDATE game_launches SET record_json = json_set(record_json, '$.format', '${DEFAULT_FORMAT.id}');
     ALTER TABLE cards DROP COLUMN commander_legality;`);
 }
 

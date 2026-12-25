@@ -3,7 +3,7 @@ import type { ApplicationFactory } from "@mtg-ecosystem/deck-builder/application
 import type { GameCoordinatorOptions } from "../shared/contracts.ts";
 import { createGameCoordinator } from "./games.ts";
 import { savedGameView } from "./game-view.ts";
-import { openPrecon } from "./precons.ts";
+import { openPrecon } from "./bot-decks.ts";
 import { handleGameRequest } from "./routes.ts";
 import { createServerRelay, type ServerRelayOptions } from "./server-relay.ts";
 import { parseRelease, type ServerRelease } from "./relay-protocol.ts";

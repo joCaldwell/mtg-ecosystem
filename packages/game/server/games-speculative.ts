@@ -1,5 +1,5 @@
 import type { Actor, ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
-import { seatCountOk } from "../shared/contracts.ts";
+import { playersFit, type Format } from "@mtg-ecosystem/deck-builder/formats";
 import type { GameAdmission, GameCards, GameIdentity, GameOpening, StoredGame, GameStopTarget, NativeGameAdapter, NativeGameStatus, SeatChoice, SeatDeck } from "../shared/contracts.ts";
 import { hash, playedDecks, sameIdentity, statusValid, validateOpening, type CallFn } from "./games-admission.ts";
 import { hostGame, hostRef, seatCall } from "./host-game.ts";
@@ -24,7 +24,7 @@ export interface SpeculativeEntry {
 }
 
 export const deckKeyOf = (decks: readonly SeatDeck[]) => hash(decks.map(d => "precon" in d ? ["precon", d.precon, d.sha256] : ["deck", d.deck_id, d.revision, d.sha256]));
-export const seatsInputHash = (seats: readonly SeatChoice[], server: string | undefined) => server ? hash([seats, server]) : hash([seats]);
+export const seatsInputHash = (format: Format, seats: readonly SeatChoice[], server: string | undefined) => hash([format.id, seats, server ?? null]);
 
 export interface SpeculativeContext {
   db: ApplicationPorts["database"];
@@ -37,7 +37,7 @@ export interface SpeculativeContext {
   adapterFor: (game: { server?: string }) => NativeGameAdapter | undefined;
   browserQualified: (game: { server?: string }, adapter: NativeGameAdapter) => boolean;
   call: CallFn;
-  newRecord: (deck: SeatDeck, others: SeatDeck[], identity: GameIdentity, server: string | undefined, at?: number) => StoredGame;
+  newRecord: (format: string, deck: SeatDeck, others: SeatDeck[], identity: GameIdentity, server: string | undefined, at?: number) => StoredGame;
   insertLaunch: (actor: Actor, requestId: string, inputHash: string, record: StoredGame) => void;
   writeRecord: (record: StoredGame) => boolean;
   save: (record: StoredGame) => Promise<boolean>;
@@ -80,6 +80,7 @@ export function createSpeculativeManager(ctx: SpeculativeContext) {
 
   function startSpeculation(
     actor: Actor,
+    format: Format,
     seats: readonly SeatChoice[],
     server: string | undefined,
     latest: SeatDeck[],
@@ -88,7 +89,7 @@ export function createSpeculativeManager(ctx: SpeculativeContext) {
   ): void {
     // Fairness gate (fail-closed): speculate only when every opponent seat is
     // explicitly marked as a bot. Any missing or non-bot seat turns it off.
-    if (!seatCountOk(seats.length) || seats.slice(1).some(seat => seat.controller !== "bot")) {
+    if (!playersFit(format, seats.length) || seats.slice(1).some(seat => seat.controller !== "bot")) {
       void evictOwnerSpeculative(actor.user_id);
       return;
     }
@@ -98,7 +99,7 @@ export function createSpeculativeManager(ctx: SpeculativeContext) {
       void evictOwnerSpeculative(actor.user_id);
       return;
     }
-    const inputHash = seatsInputHash(seats, server);
+    const inputHash = seatsInputHash(format, seats, server);
     const deckKey = deckKeyOf(latest);
     const existing = speculativeByOwner.get(actor.user_id);
     if (existing && existing.state !== "dead" && existing.inputHash === inputHash && existing.deckKey === deckKey
@@ -114,7 +115,7 @@ export function createSpeculativeManager(ctx: SpeculativeContext) {
     }
     const [player, ...others] = playedDecks(latest, played);
     const created = now();
-    const record = newRecord(player, others, identity, server, created);
+    const record = newRecord(format.id, player, others, identity, server, created);
     const controller = new AbortController();
     const expiresAt = created + speculativeTtl;
     const entry: SpeculativeEntry = {
@@ -238,7 +239,7 @@ export function createSpeculativeManager(ctx: SpeculativeContext) {
     const claimTime = now();
     const status = claimedSpec.status!;
     const record: StoredGame = {
-      id: claimedSpec.record.id,
+      id: claimedSpec.record.id, format: claimedSpec.record.format,
       deck: claimedSpec.record.deck,
       others: claimedSpec.record.others,
       modes: claimedSpec.record.modes,
