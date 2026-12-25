@@ -3,6 +3,7 @@ import { api } from "../../api/client.ts";
 import { lobbies, type LobbyProblem, type LobbySeat, type LobbyView, type PublicDeck } from "../../api/lobbies.ts";
 import { ApiError, errorWords } from "../../api/transport.ts";
 import { useQuery } from "../../api/useQuery.ts";
+import { usePlaySetup } from "../../app/PlaySetup.tsx";
 import { useSession } from "../../app/Session.tsx";
 import { href, navigate } from "../../app/routes.ts";
 import { enterLobbyGame, preloadLiveGameModule } from "../../app/game-host.ts";
@@ -43,7 +44,7 @@ export function InviteFriends({ server, precon, disabled }: { server: string; pr
   </Button>;
 }
 
-function InviteDialog({ lobby, busy, replace, close }: { lobby: LobbyView; busy: boolean; replace(): void; close(): void }) {
+function InviteDialog({ lobby, busy, notice, replace, close }: { lobby: LobbyView; busy: boolean; notice?: string; replace(): void; close(): void }) {
   const url = lobby.code && lobby.code_expires_at! > Date.now()
     ? new URL(href({ page: "join", game: true, code: lobby.code }), location.origin).href : null;
   const { toast } = useToast();
@@ -54,6 +55,7 @@ function InviteDialog({ lobby, busy, replace, close }: { lobby: LobbyView; busy:
   }
   return <Dialog title="Invite friends" width="md" onClose={close}>
     <Stack gap={4}>
+      {notice && <span role="status">{notice}</span>}
       {url && <div className={s.link}>
         <TextField readOnly value={url} aria-label="Invite link" onFocus={e => e.currentTarget.select()} />
         <Button variant="primary" onClick={copy}>Copy link</Button>
@@ -147,6 +149,7 @@ export function FriendsLobby({ id }: { id: string }) {
       navigate({ page: "play", lobby: id }, { replace: true });
     }
   }, [returning, lobby?.state, id]);
+  const { player } = usePlaySetup();
   const precons = useQuery(api.listPrecons, [], { resources: [] });
   const [view, setView] = useLocalStorage("play.view", v => v === "list" ? "list" : "gallery", String);
   const [dialog, show] = useState<"invite" | "pick" | "leave" | { list: number } | { remove: number; revision: number } | null>(() => location.hash === "#invite" ? "invite" : null);
@@ -184,7 +187,10 @@ export function FriendsLobby({ id }: { id: string }) {
   const allReady = lobby.seats.every(p => p.person && p.deck && p.ready);
   const starting = lobby.state === "starting";
   const locked = busy || starting || !!query.error;
-  const status = starting ? "Starting game…" : !friend.person ? "1 seat open" : !me.deck ? "Choose your deck" :
+  const skipped = me.host && !me.deck && precons.data?.precons.find(p => `precon:${p.id}` === player && p.commanders_playable === false);
+  const notice = skipped ? `${skipped.name}’s commander isn’t playable yet. Choose another precon.`
+    : me.host && !me.deck && player.startsWith("deck:") ? "Games with friends use precons for now. Choose one for your seat." : undefined;
+  const status = starting ? "Starting game…" : notice ? notice : !friend.person ? "1 seat open" : !me.deck ? "Choose your deck" :
     !friend.deck ? `Waiting for ${friend.person.handle} to choose a deck` : !me.ready ? "Check both decks before marking yourself ready." :
     !friend.ready ? `Waiting for ${friend.person.handle} to be ready` : me.host ? "Both players are ready." : `Waiting for ${host} to start`;
   const list = dialog && typeof dialog === "object" && "list" in dialog && openDeck(lobby.seats[dialog.list]);
@@ -243,7 +249,7 @@ export function FriendsLobby({ id }: { id: string }) {
         </div>
       </div>
     </div>
-    {dialog === "invite" && me.host && !starting && <InviteDialog lobby={lobby} busy={busy} close={close}
+    {dialog === "invite" && me.host && !starting && <InviteDialog lobby={lobby} busy={busy} notice={notice} close={close}
       replace={() => act(() => lobbies.update(id, "link", {}), false)} />}
     {dialog === "pick" && !starting && <Suspense fallback={<Loading />}><Picker index={0} current={`precon:${openDeck(me)?.precon ?? ""}`}
       precons={precons} decks={[]} records={[]} blocked={undefined} excluded={[]} onClose={close}
