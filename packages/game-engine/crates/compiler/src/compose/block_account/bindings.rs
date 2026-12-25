@@ -135,8 +135,9 @@ impl Walker<'_> {
                 (Some(id), false, None) => bound_var(id),
                 (None, true, None) => announced_x(),
                 (None, false, Some(step)) => ResolvedRef::Past(Past::Number(step.clone())),
+                // CR 107.3f, 608.2h: what the payment came to.
                 (None, false, None) if self.payment_reader(path) => {
-                    bound_var(self.priced_x.as_deref().unwrap_or_default())
+                    ResolvedRef::Past(Past::Number(self.priced_x.clone().unwrap_or_default()))
                 }
                 _ => return Err(no("binding:x-unannounced")),
             };

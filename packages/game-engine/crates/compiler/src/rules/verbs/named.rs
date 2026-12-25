@@ -252,14 +252,14 @@ pub(super) fn earlier(
     let Some(found) = step(cx, &result) else {
         return Ok(None);
     };
-    performed(cx, object, &found)?;
+    names_action(cx, object, &found)?;
     agreed(found, plural).map(Some)
 }
 
 /// CR 608.2c: "the sacrificed creature" is what a sacrifice acted on: the
 /// account finds the step in the text, and the verb it lowered to must be the
 /// one the word names.
-fn performed(cx: &StepCx<'_>, object: &ast::ObjectRef, found: &Earlier) -> Result<(), Failure> {
+fn names_action(cx: &StepCx<'_>, object: &ast::ObjectRef, found: &Earlier) -> Result<(), Failure> {
     use ast::ObjectRelationEventResultEvent as Event;
     let (ast::ObjectRef::Related(related), At::Own(index)) = (object, found.at) else {
         return Ok(());
@@ -495,7 +495,7 @@ pub(super) fn measured(
         return Ok(None);
     };
     if let Some(found) = step(cx, &result) {
-        performed(cx, object, &found)?;
+        names_action(cx, object, &found)?;
     }
     facts(cx, &result, names_card(object))
 }

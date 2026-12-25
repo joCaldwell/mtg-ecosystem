@@ -178,17 +178,16 @@ fn peel_capped<'e>(
         let next = printed.peek().map(|(_, next)| *next);
         // CR 107.3: the "If you do" sentence reads the payment's X.
         let mut defined = false;
+        // CR 107.3c: "unless they pay {X}, where X is ..." asks before the
+        // sentence's own steps are taken.
+        let mut asked = None;
         if let Some((step, x)) = pays_x(sentence, next) {
             let x = match &cap {
                 Some((at, x)) if *at == (index, step) => x.clone(),
                 _ => x,
             };
             defined = matches!(x, PrintedX::Is(_));
-            crate::references::payment_binds_x(
-                format!("{root}/effects/{}", index + 1),
-                format!("{root}/effects/{index}/steps/{step}"),
-                x,
-            );
+            crate::references::payment_binds_x(format!("{root}/effects/{index}/steps/{step}"), x);
         }
         let object = next.and_then(|next| object_payment(sentence, next));
         if object.is_some() {
@@ -409,16 +408,18 @@ fn peel_capped<'e>(
             let path = format!("{root}/effects/{index}/condition");
             let kind = match condition {
                 ast::Condition::Pays(condition) => {
-                    if bindings.as_ref().is_some_and(|bound| !bound.is_empty())
-                        && reads_x(&condition.cost)
-                    {
-                        crate::references::payment_reads_x(format!("{root}/effects/{index}"));
+                    if reads_x(&condition.cost) {
+                        asked =
+                            crate::operands::printed_x(bindings.as_deref().unwrap_or_default())?;
+                        defined |= asked.is_some()
+                            && !sentence_steps.iter().any(crate::step_shape::reads_x);
                     }
                     Kind::Asks {
                         path,
                         condition,
                         unless,
                         otherwise: otherwise.is_some(),
+                        x: asked,
                     }
                 }
                 ast::Condition::HasDamageDealt(condition) => {

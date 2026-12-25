@@ -375,6 +375,11 @@ impl Walker<'_> {
                         ResolvedRef::BoundVar(var) if Some(&var.id) == self.priced_x.as_ref() => {
                             *row.r#ref = announced_x()
                         }
+                        ResolvedRef::Past(Past::Number(payment))
+                            if Some(payment) == self.priced_x.as_ref() =>
+                        {
+                            *row.r#ref = announced_x()
+                        }
                         ResolvedRef::Target(_) if self.paths.selection_id(&row.path).is_some() => {}
                         r if own(r) => {}
                         _ => return Err(no("scope:nested-ability")),

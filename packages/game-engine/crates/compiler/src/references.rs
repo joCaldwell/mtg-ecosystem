@@ -42,13 +42,12 @@ pub(crate) use queries::{
     unread_exclusion, zone_owner,
 };
 pub(crate) use tracking::{
-    PrefixPick, defer_x_to_payment, each_player_performs, enclosed, hand_inspection, inspected,
-    inspected_owner, inspected_prefix, inspection, instruction_enclosing, instruction_of,
-    is_payment, is_prefix, keep_x, kept_x, library_cards, looked_by, looker, lowered,
-    lowered_again, lowered_at, lowered_steps, name_event_spell, objects_step, own_program, payment,
-    payment_binds_x, payment_reads_x, performed_reflexive, picked_from_prefix, prefix_count,
-    prefix_picks, printed_x, reflexive_event, remainder, selected, selection_of, shifted,
-    shown_hand, slot_of_selection, step_path, target_player, unless_x,
+    PrefixPick, each_player_performs, enclosed, hand_inspection, inspected, inspected_owner,
+    inspected_prefix, inspection, instruction_enclosing, instruction_of, is_payment, is_prefix,
+    library_cards, looked_by, looker, lowered, lowered_again, lowered_at, lowered_steps,
+    name_event_spell, objects_step, own_program, payment, payment_binds_x, performed_reflexive,
+    picked_from_prefix, prefix_count, prefix_picks, printed_x, reflexive_event, remainder,
+    selected, selection_of, shifted, shown_hand, slot_of_selection, step_path, target_player,
 };
 
 /// The account's entry for one node.
@@ -165,17 +164,13 @@ struct Table {
     /// action of the one-step sentence before it, and that action's step
     /// path ([`performed_reflexive`]).
     performed: HashMap<String, String>,
-    /// CR 107.3, 118.12a: each sentence (an archive path) whose "unless
-    /// [player] pays {X}" reads the sentence's bound X, and that X once its
-    /// steps have lowered it ([`payment_reads_x`]).
-    unless_x: HashMap<String, Option<mtg_contracts::kir::Amount>>,
     /// CR 608.2c: each printed "other" that excludes an object besides the
     /// source, by the path of the noun it qualifies, and whether a lowerer
     /// has read what that is ([`unread_exclusion`]).
     exclusions: RefCell<HashMap<String, bool>>,
-    /// CR 107.3: each "If you do" sentence (an archive path) that reads the
-    /// X of its optional payment ([`payment_binds_x`]).
-    kept_x: HashMap<String, KeptX>,
+    /// CR 107.3: what fixes the X of each optional payment (an archive path)
+    /// the next sentence reads ([`payment_binds_x`]).
+    payment_x: HashMap<String, PrintedX<HeldAmount>>,
     /// CR 118.10: each cost that takes chosen objects, by its path in the
     /// archive, in printed order ([`paid_at`]).
     chosen_costs: Vec<String>,
@@ -199,14 +194,6 @@ pub(crate) enum PrintedX<A> {
 
 /// A printed maximum or definition the table owns for as long as it lives.
 type HeldAmount = Rc<Copied<ast::Amount>>;
-
-struct KeptX {
-    /// The payment's step path.
-    payment: String,
-    printed: PrintedX<HeldAmount>,
-    /// The payment's name, once it has lowered.
-    id: Option<u32>,
-}
 
 impl Table {
     /// CR 601.2h, 602.2b: the payment `resolved` names: an object, or the

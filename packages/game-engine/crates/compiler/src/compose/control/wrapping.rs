@@ -143,12 +143,13 @@ impl Site<'_> {
                 condition,
                 unless,
                 otherwise,
+                x,
             } => {
                 if *otherwise {
                     return reject("payment_otherwise");
                 }
                 let paid = !unless;
-                let x = (path.strip_suffix("/condition")).and_then(crate::references::unless_x);
+                let x = x.map(|x| self.asked_x(path, x)).transpose()?;
                 // CR 107.3a: else {X} is the one announced for the spell or
                 // ability.
                 let x = x.or_else(|| {

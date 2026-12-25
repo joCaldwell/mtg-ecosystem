@@ -1,32 +1,51 @@
 use super::*;
 
-/// The X the steps of `sentence` read: the number it says X is, or the one its
-/// optional payment keeps (CR 107.3). None when no step reads it.
+/// The X the steps of `sentence` read: the number it says X is, or the one the
+/// account says an earlier step left (CR 107.3f, 608.2h). None when no step
+/// reads it, or it was announced.
 fn sentence_x<'a>(
+    cx: &mut StepCx<'_>,
     sentence: &'a ast::Sentence,
     readers: usize,
 ) -> Result<Option<SentenceX<'a>>, Failure> {
     let bindings = sentence.bindings.as_deref().unwrap_or_default();
     match (crate::operands::printed_x(bindings)?, readers) {
-        (Some(_), 0) => Ok(None),
+        (_, 0) => Ok(None),
         (Some(printed), readers) => Ok(Some(SentenceX::printed(printed, readers > 1))),
-        (None, 0) => Ok(None),
+        (None, _) => Ok(earlier_x(cx, sentence)?.map(SentenceX::is)),
+    }
+}
+
+/// The number of the earlier step the account says is the X of `sentence`.
+fn earlier_x(cx: &mut StepCx<'_>, sentence: &ast::Sentence) -> Result<Option<Amount>, Failure> {
+    use crate::resolution::{Past, RefEntry, ResolvedRef};
+    let mut from = None;
+    for step in &sentence.steps {
         // CR 603.12: "When you do" is an ability of its own, which has that X
         // as a spell has its announced one.
-        (None, _)
-            if matches!(
-                sentence.steps.as_slice(),
-                [ast::Effect::CreateReflexiveTrigger(_)]
-            ) =>
-        {
-            Ok(None)
+        if matches!(step, ast::Effect::CreateReflexiveTrigger(_)) {
+            continue;
         }
-        (None, _) => Ok(crate::references::kept_x(sentence).map(|id| {
-            SentenceX::is(Amount::Var {
-                of: Ref::kept(id, kir::StepRole::Amount),
-            })
-        })),
+        step.visit_operands(|_, node| {
+            if let ast::AbilityNode::Amount(x @ ast::Amount::X(_)) = node
+                && let Some(crate::references::Resolved {
+                    entry: RefEntry::Ref(row),
+                }) = crate::references::amount(x)
+                && let ResolvedRef::Past(Past::Number(step)) = *row.r#ref
+            {
+                from = Some(step);
+            }
+        });
     }
+    let own = (sentence.steps.iter())
+        .any(|step| from.is_some() && crate::references::step_path(step) == from);
+    let Some(from) = from.filter(|_| !own) else {
+        return Ok(None);
+    };
+    let index = named::instruction(cx, &from).ok_or_else(|| operand("amount", "x_scope"))?;
+    Ok(Some(Amount::Var {
+        of: Ref::kept(card_result::keep(cx, index), kir::StepRole::Amount),
+    }))
 }
 
 /// CR 701.47a: creation, choice, counters and the additive type change
@@ -217,7 +236,12 @@ fn lower_sentence_steps<'a>(
     vars: &VarIds,
 ) -> Result<(), Failure> {
     let x_readers: Vec<bool> = sentence.steps.iter().map(reads_x).collect();
-    let bound = sentence_x(sentence, x_readers.iter().filter(|reads| **reads).count())?;
+    let readers = x_readers.iter().filter(|reads| **reads).count();
+    let bound = sentence_x(
+        &mut StepCx::new(program, slots, scope, context, source_block, vars),
+        sentence,
+        readers,
+    )?;
     let reads = |range| {
         bound.is_some()
             && x_readers
@@ -237,7 +261,6 @@ fn lower_sentence_steps<'a>(
         };
         // CR 608.2h: an X a loop's passes read is read before the first.
         start = (members.as_ref()).map_or(program.instructions.len(), |(_, _, first)| *first);
-        let from_step;
         let mut cx = StepCx::new(program, slots, scope, context, source_block, vars);
         if reads(at..at + 1) {
             cx.x = bound.as_ref();
@@ -489,10 +512,6 @@ fn lower_sentence_steps<'a>(
         // CR 614.15: an alternative lowers as though its original never
         // happened, since only one of them does; the original's own
         // instruction then precedes it again.
-        if cx.x.is_none() && reads_x(s) && !matches!(s, ast::Effect::Variant104(_)) {
-            from_step = tap::result_x(&mut cx, s)?.map(SentenceX::is);
-            cx.x = from_step.as_ref();
-        }
         let original = set_aside_original(&mut cx, s);
         let instruction = lower_step(&mut cx, s);
         cx.program.instructions.extend(original);
@@ -533,16 +552,8 @@ fn lower_sentence_steps<'a>(
         }
         at += 1;
     }
-    // CR 118.12a: an X no step reads is the one of its "unless pays {X}".
-    if !x_readers.contains(&true)
-        && let bindings = sentence.bindings.as_deref().unwrap_or_default()
-        && let Some(printed) = crate::operands::printed_x(bindings)?
-    {
-        let mut cx = StepCx::new(program, slots, scope, context, source_block, vars);
-        let x = cx.unbound(printed)?;
-        if !crate::references::defer_x_to_payment(sentence, &x) {
-            return Err(unsupported("bindings", "unused X"));
-        }
+    if readers == 0 && !sentence.bindings.as_deref().unwrap_or_default().is_empty() {
+        return Err(unsupported("bindings", "unused X"));
     }
     Ok(())
 }

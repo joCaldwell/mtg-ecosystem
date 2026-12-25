@@ -418,7 +418,7 @@ pub(crate) fn producer<'a>(
 }
 
 /// The one action of the linked instruction at `index`.
-fn produced<'a>(cx: &'a StepCx<'_>, index: usize) -> &'a Verb {
+fn action_of<'a>(cx: &'a StepCx<'_>, index: usize) -> &'a Verb {
     let Instruction::Kernel { node, .. } = &cx.program.instructions[index];
     kir::step_of(node).expect("a checked producer").verb
 }

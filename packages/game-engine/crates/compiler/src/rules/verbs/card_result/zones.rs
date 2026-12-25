@@ -4,7 +4,7 @@ use super::super::{
     Failure, Instruction, PlayerExpr, Ref, SetExpr, StepCx, Verb, ast, exile, kir, named, operand,
     present_fields, selection,
 };
-use super::{Arrival, Did, bare_card_filter, keep, link, produced, producer, reached, this_way};
+use super::{Arrival, Did, action_of, bare_card_filter, keep, link, producer, reached, this_way};
 
 use ast::ObjectRelationEventResultEvent as Event;
 
@@ -324,7 +324,7 @@ pub(in super::super) fn public_cards(
         *at = Some(zone);
     }
     let yours = in_yours
-        || match produced(cx, index) {
+        || match action_of(cx, index) {
             Verb::Mill { player, .. }
             | Verb::Discard { player, .. }
             | Verb::ExileLibraryTop { player, .. } => player.is_you(),
@@ -389,7 +389,7 @@ fn given_counters(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<S
     }
     let kind = crate::operands::object_counter_kind(&counter.r#type)?;
     let (index, id) = link(cx, Did::Counters { put: true })?;
-    let Verb::PutCounters { parts } = produced(cx, index) else {
+    let Verb::PutCounters { parts } = action_of(cx, index) else {
         return Err(refused());
     };
     let creatures = |set: &SetExpr| match set {

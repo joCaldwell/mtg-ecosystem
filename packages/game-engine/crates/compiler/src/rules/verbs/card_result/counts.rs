@@ -6,7 +6,7 @@ use super::super::{
 };
 use crate::compose::takes::Source;
 
-use super::{Arrival, Did, Steps, keep, link, produced, producer, this_way};
+use super::{Arrival, Did, Steps, action_of, keep, link, producer, this_way};
 
 use ast::ObjectRelationEventResultEvent as Event;
 
@@ -36,7 +36,7 @@ pub(in super::super) fn last_controlled_count(
     let destination = match way.reached {
         None => None,
         Some(Arrival::Graveyard(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any))
-            if Did::Event(Event::Destroy).by(produced(cx, index)) =>
+            if Did::Event(Event::Destroy).by(action_of(cx, index)) =>
         {
             Some(kir::ZoneExpr::Graveyards)
         }

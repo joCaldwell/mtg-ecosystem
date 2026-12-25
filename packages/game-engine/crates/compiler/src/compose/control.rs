@@ -117,6 +117,8 @@ enum Kind<'e> {
         condition: &'e ast::ConditionPays,
         unless: bool,
         otherwise: bool,
+        /// What the sentence says the {X} of the cost is.
+        x: Option<&'e ast::Amount>,
     },
     /// CR 608.2d: "unless [a player] has [it] deal N damage to them", or "if a
     /// player does".

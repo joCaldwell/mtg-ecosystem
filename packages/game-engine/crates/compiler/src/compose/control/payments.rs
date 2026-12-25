@@ -18,6 +18,11 @@ impl Site<'_> {
         crate::compose::costs::resolving(&mut at, &condition.cost, for_each, x.map(kir::CostX::Is))
     }
 
+    /// CR 107.3c: the X of such a price, where the sentence says what it is.
+    pub(super) fn asked_x(&self, path: &str, x: &ast::Amount) -> Result<kir::Amount, Failure> {
+        crate::operands::lower_number(&mut Asked { site: self, path }, x)
+    }
+
     /// CR 118.12a: "[B] unless [player] [does A]" is "[player] may [do A].
     /// If they don't, [B]". `A` when it is no cost: one permanent returned,
     /// whoever controls it, a card returned from a graveyard, or the

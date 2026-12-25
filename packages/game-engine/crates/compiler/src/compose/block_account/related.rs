@@ -174,10 +174,10 @@ impl Walker<'_> {
         path: &str,
         event: ast::ObjectRelationEventResultEvent,
     ) -> Option<ResolvedRef> {
-        let performed = |effect: &ast::Effect| steps::effect(effect).done == Some(event);
         if path.starts_with("/costs/")
             || (self.paths.nodes()).any(|(at, node)| {
-                matches!(node, ast::AbilityNode::Effect(effect) if performed(effect))
+                matches!(node, ast::AbilityNode::Effect(effect)
+                    if steps::effect(effect).done == Some(event))
                     && after(at, path)
             })
         {
