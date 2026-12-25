@@ -412,9 +412,11 @@ fn dispatch_reason(
         | Discard
         | ResolveDiscard
         | OrderTriggers => turn::describe(txn, d, rules, ctx, n, name),
-        OptionalAttackCosts | Attackers | Blockers | AttackDestination { .. } | CombatDamage { .. } => {
-            declaration::describe_combat(txn, d, ctx, name)
-        }
+        OptionalAttackCosts
+        | Attackers
+        | Blockers
+        | AttackDestination { .. }
+        | CombatDamage { .. } => declaration::describe_combat(txn, d, ctx, name),
         OrderLibraryTop
         | OrderLibraryBottom
         | LibraryPartition { .. }

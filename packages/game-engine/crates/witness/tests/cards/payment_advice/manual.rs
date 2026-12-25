@@ -391,6 +391,10 @@ fn a_costly_source_says_whether_its_color_matters() {
             .filter(|uses| matches!(&uses.mana, mtg_core::UsableMana::Step { source, .. } if *source == petal))
             .collect();
         assert!(of.iter().any(|uses| generic(&uses.pays)), "{spell}");
-        assert_eq!(!of.iter().any(|uses| generic(&uses.click)), matters, "{spell}");
+        assert_eq!(
+            !of.iter().any(|uses| generic(&uses.click)),
+            matters,
+            "{spell}"
+        );
     }
 }

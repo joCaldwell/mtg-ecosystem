@@ -121,8 +121,7 @@ impl<S: Space> Shape<S> {
                 },
             ) if !halves.is_empty()
                 && halves.len() == hybrid.len()
-                && (hybrid.iter().zip(halves))
-                    .all(|(open, half)| open.admits(*half)) =>
+                && (hybrid.iter().zip(halves)).all(|(open, half)| open.admits(*half)) =>
             {
                 Ok(())
             }

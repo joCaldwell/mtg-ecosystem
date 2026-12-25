@@ -7,8 +7,8 @@ use crate::engine::{
     PlayerTargetEntity, Reason, RulesTxn, Shape, SlotLabel, Viewer,
     combat::{Asked, BoundPlayer, RuleSource},
 };
-use mtg_view::TokenOf;
 use mtg_contracts::kir::{CombatAct, CombatOther, CombatRule, CombatSays, Declaration};
+use mtg_view::TokenOf;
 use mtg_view::{Closing, Declare, DeclareRow, Requirement, Unmet};
 use std::borrow::Cow;
 
@@ -76,10 +76,7 @@ pub(super) fn describe_combat(
             if !details.is_empty() {
                 ctx.detail = Some(details.join(". "));
             }
-            (
-                "Entering attacker",
-                prompt,
-            )
+            ("Entering attacker", prompt)
         }
         CombatDamage { source, .. } => {
             commit = Some("Assign");

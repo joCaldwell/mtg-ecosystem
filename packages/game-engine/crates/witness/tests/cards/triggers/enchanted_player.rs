@@ -89,6 +89,8 @@ fn a_bot_curses_an_opponent() {
     let answer = Strategy::new(&prepared.catalog, Policy::Develop)
         .choose_with_game(&g.observe_seat(0), &g)
         .unwrap();
-    let own = Candidate::Player { player: PlayerId(0) };
+    let own = Candidate::Player {
+        player: PlayerId(0),
+    };
     assert_ne!(answer, d.pick_one(&own).unwrap());
 }

@@ -107,11 +107,12 @@ impl SeatPolicy for Scripted {
             (Reason::Blockers, Shape::Declare(problem)) => Ok(block(&table, d, problem)),
             // Targets and resolution choices: opponents first. An optional
             // target is still taken.
-            (Reason::Targets { .. } | Reason::AttackDestination { .. }, Shape::Pick { slots, rules }) => {
-                Ok(greedy(slots, rules, |i, _| {
-                    (hostile_first(table.v(), d, &slots[i].allowed), 1)
-                }))
-            }
+            (
+                Reason::Targets { .. } | Reason::AttackDestination { .. },
+                Shape::Pick { slots, rules },
+            ) => Ok(greedy(slots, rules, |i, _| {
+                (hostile_first(table.v(), d, &slots[i].allowed), 1)
+            })),
             (
                 Reason::ResolveEntityChoice | Reason::ResolveObjectChoice,
                 Shape::Pick { slots, rules },

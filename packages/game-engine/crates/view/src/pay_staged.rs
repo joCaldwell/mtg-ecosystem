@@ -2391,12 +2391,11 @@ impl<'a> Staging<'a> {
         if self.slot(part) != CostPart::Generic
             || !self.made.alike.contains(&candidate)
             || amount > room
-            || !(tied.iter())
-                .all(|at| {
-                    plain(&choices[*at].1)
-                        && made(at).len() == made(first).len()
-                        && costs(at) == costs(first)
-                })
+            || !(tied.iter()).all(|at| {
+                plain(&choices[*at].1)
+                    && made(at).len() == made(first).len()
+                    && costs(at) == costs(first)
+            })
         {
             return None;
         }
