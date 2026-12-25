@@ -4,6 +4,7 @@
 use super::*;
 
 /// One entry a created trigger took from its creator, under its own name.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::engine) struct Taken {

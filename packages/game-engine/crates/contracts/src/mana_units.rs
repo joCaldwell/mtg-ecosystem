@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// CR 106.3: what a mana's source was as the mana was made, where a card asks.
+#[mtg_de::via_value(crate)]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -119,6 +120,7 @@ impl TryFrom<Vec<SourceMark>> for SourceMarks {
 
 /// CR 106.1b, 106.3: a question about a unit of mana: is it of one of these
 /// types, and did a source of this kind make it.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManaTest {
@@ -244,6 +246,7 @@ impl TryFrom<Vec<Color>> for ManaTypes {
 }
 
 /// CR 500.5, 500.5a, 514.2: when unspent mana is lost, soonest first.
+#[mtg_de::via_value(crate)]
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -266,6 +269,7 @@ impl ManaUntil {
 
 /// Everything two units of mana can differ in. Mana with a rule comes last,
 /// by rule and then color.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManaKind {
@@ -315,6 +319,7 @@ impl ManaKind {
     }
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManaUnit {

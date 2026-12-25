@@ -5,6 +5,7 @@
 use super::*;
 use mtg_contracts::kir::LibraryPartitionDestination;
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::engine::kir::control) struct CapturedPartition {

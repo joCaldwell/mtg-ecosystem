@@ -8,12 +8,14 @@ use mtg_view::VisibleAnswer;
 use schemars::JsonSchema;
 
 /// The client's own id for a card or permanent; a refusal repeats it.
+#[mtg_de::via_value]
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
 #[serde(transparent)]
 pub struct BoardHandle(pub String);
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BoardStart {
@@ -36,6 +38,7 @@ pub struct BoardStart {
     pub unexplained: Vec<UnexplainedFact>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BoardPlayer {
@@ -59,6 +62,7 @@ pub struct BoardPlayer {
     pub unexplained: Vec<UnexplainedFact>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BoardCommander {
@@ -71,6 +75,7 @@ pub struct BoardCommander {
 }
 
 /// A card outside the battlefield, owned by the seat that lists it.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BoardCard {
@@ -81,6 +86,7 @@ pub struct BoardCard {
     pub unexplained: Vec<UnexplainedFact>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum BoardExile {
@@ -105,6 +111,7 @@ pub enum BoardExile {
     FaceDown,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BoardPermanent {
@@ -157,6 +164,7 @@ pub struct BoardPermanent {
 }
 
 /// A card or token a permanent's topmost one covers.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BoardComponent {
@@ -167,6 +175,7 @@ pub struct BoardComponent {
     pub face_down: Option<BoardFaceDown>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum BoardPermanentKind {
@@ -181,6 +190,7 @@ pub enum BoardPermanentKind {
     },
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum BoardCopyOf {
@@ -189,6 +199,7 @@ pub enum BoardCopyOf {
 }
 
 /// A token's own facts, never who made it.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BoardToken {
@@ -209,6 +220,7 @@ pub struct BoardToken {
     pub makers: Vec<String>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BoardHost {
@@ -216,6 +228,7 @@ pub enum BoardHost {
     Player(PlayerId),
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BoardFaceDown {
@@ -227,6 +240,7 @@ pub enum BoardFaceDown {
 }
 
 /// Something the sender's table shows that has no field here.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum UnexplainedFact {
@@ -244,6 +258,7 @@ pub enum UnexplainedFact {
     Dungeon,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BoardRefusal {
@@ -251,6 +266,7 @@ pub struct BoardRefusal {
     pub code: BoardRefusalCode,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BoardSubject {
@@ -260,6 +276,7 @@ pub enum BoardSubject {
 }
 
 /// The answers one choice made as a permanent entered can have.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "ask", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BoardAsk {
@@ -275,6 +292,7 @@ pub enum BoardAsk {
     },
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum BoardRefusalCode {
@@ -343,6 +361,7 @@ pub enum BoardRefusalCode {
 }
 
 /// A running game as a board to start from, and all that board can't hold.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BoardExport {
@@ -353,6 +372,7 @@ pub struct BoardExport {
     pub dropped: Vec<BoardDrop>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BoardDrop {
@@ -362,6 +382,7 @@ pub struct BoardDrop {
     pub kind: DropKind,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DropKind {
@@ -399,6 +420,7 @@ pub enum DropKind {
 }
 
 /// Why a game can't be turned into a board now.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum NotNow {

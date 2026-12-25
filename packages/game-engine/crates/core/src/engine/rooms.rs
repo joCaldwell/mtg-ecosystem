@@ -9,6 +9,7 @@ use mtg_contracts::kir::{ObjectDesignation, SplitHalf};
 /// CR 709.5: which of its four battlefield values a Room has, chosen by its
 /// own unlocked designations. A key with a state names those values
 /// (CR 113.7a).
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LockState {

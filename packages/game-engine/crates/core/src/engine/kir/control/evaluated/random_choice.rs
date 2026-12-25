@@ -9,6 +9,7 @@ use crate::engine::seat_sample::SeatSampleProgress;
 use mtg_contracts::kir::{ChoiceBy, ChoiceDomain, ValueDomain};
 
 /// What a suspended random choice draws from.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(in crate::engine::kir::control) enum RandomPool {

@@ -5,17 +5,20 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 /// Data is discovered and embedded at build time; core performs no filesystem I/O.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CommanderPolicy {
     pub color_identity: ColorIdentityPolicy,
     pub banned_list: String,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ColorIdentityPolicy {
     CommanderSubset,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CompletionLayout {
@@ -46,6 +49,7 @@ testkit_fields! {
         pub(crate) bans: Vec<BanRecord>,
     }
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeckEntry {
@@ -62,6 +66,7 @@ pub struct Decklist {
     pub cards: Vec<DeckEntry>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Feature {
@@ -108,6 +113,7 @@ impl From<String> for ProfileError {
         Self::InvalidProfile { detail }
     }
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, Deserialize)]
 pub struct BanRecord {
     pub name: String,
@@ -116,10 +122,12 @@ pub struct BanRecord {
     pub record_sha256: String,
     pub source_sha256: String,
 }
+#[mtg_de::via_value]
 #[derive(Deserialize)]
 struct OffensivePolicy {
     records: Vec<BanRecord>,
 }
+#[mtg_de::via_value]
 #[derive(Deserialize)]
 struct BannedList {
     retrieved_date: String,
@@ -140,6 +148,7 @@ pub(crate) fn parse_commander_bans(banned_raw: &str) -> Result<Vec<BanRecord>, P
         .collect();
     let mut ids = BTreeSet::new();
     for ban in &bans {
+        #[mtg_de::via_value]
         #[derive(Deserialize)]
         struct Record {
             source: Box<serde_json::value::RawValue>,

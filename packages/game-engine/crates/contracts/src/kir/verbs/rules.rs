@@ -1,6 +1,7 @@
 use super::*;
 
 /// CR 603.7b: how long a created trigger waits, and how often it triggers.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Waits {
@@ -14,6 +15,7 @@ pub struct Waits {
 }
 
 /// CR 603.7b: whether the next time its event occurs uses the trigger up.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum WaitTimes {
@@ -41,6 +43,7 @@ impl Waits {
 
 /// CR 603.7b: the turn a [`Waits`] names. It ends with that turn, or
 /// when that turn turns out not to happen (CR 500.7, 614.10a).
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum NamedTurn {
@@ -56,6 +59,7 @@ pub enum NamedTurn {
 /// static ability states it (`StaticRule::Replacement`) or a resolving
 /// instruction makes it (`Verb::InstallReplacement`). A static's condition
 /// (CR 614.4) and an installed effect's duration (CR 611.2a) stay with them.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Replacement {

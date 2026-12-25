@@ -152,6 +152,7 @@ enum CreatorProgram {
     OpeningHand,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Firing {
@@ -160,6 +161,7 @@ struct Firing {
     witness: TriggerEventWitness,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 enum Origin {
@@ -169,6 +171,7 @@ enum Origin {
     Emblem(Box<StackKind>),
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResolutionTrigger {

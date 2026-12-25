@@ -180,6 +180,7 @@ pub enum CopiedValues<C = CardId> {
 
 /// CR 611.2a, 514.2, 613.7: an entry copy that ends in the next cleanup
 /// step; `then` is the copy in effect after it ends, if any.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CopyEnd {

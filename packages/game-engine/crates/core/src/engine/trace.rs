@@ -3,6 +3,7 @@
 //! records, Stream drains them, Compact verifies them and Off discards them.
 use super::*;
 
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TraceMode {
@@ -11,6 +12,7 @@ pub enum TraceMode {
     Stream,
     Detailed,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TraceVerification {
@@ -24,6 +26,7 @@ pub enum EvidenceRecord {
     Event { event: Box<Event> },
     Batch { batch: Box<CommittedBatch> },
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TraceRecord {
@@ -34,6 +37,7 @@ pub struct TraceRecord {
     pub record: EvidenceRecord,
 }
 /// Trusted native evidence. Never send to a player or use for rules evaluation.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TraceEvidence {

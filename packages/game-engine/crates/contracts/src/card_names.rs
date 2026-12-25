@@ -7,6 +7,7 @@ use serde_json::Value;
 
 /// One printed face. Each half, back, flip and adventure name is its own row
 /// with that face's characteristics (CR 201.4b-f).
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CardNameRow {

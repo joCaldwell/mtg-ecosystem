@@ -350,6 +350,7 @@ fn is_face_down(txn: &RulesTxn, id: ObjectId) -> bool {
 
 /// CR 116.2b: a special action that costs mana. It uses no stack; the
 /// player receives priority afterwards (CR 117.3c).
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SpecialActionKind {
@@ -364,6 +365,7 @@ pub enum SpecialActionKind {
 }
 
 /// CR 116.2: a special action its player is paying for.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SpecialAction {

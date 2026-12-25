@@ -93,6 +93,7 @@ fn write_definitions(
 /// and each face's AST, front first. The catalog keeps their pins
 /// (`source_sha256`, `ast_sha256`) and the manifest pins the file.
 /// Fields are in canonical (sorted) order.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProvenanceText {
@@ -105,6 +106,7 @@ pub struct ProvenanceText {
 /// empty `source_json` and `abilities_json`; this file holds that text, pinned
 /// by each definition's `source_sha256` and `ast_sha256` and by the manifest.
 /// Only tools that read source text load it.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BulkProvenance {
@@ -252,6 +254,7 @@ impl ValidatedCatalog {
     }
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BulkStatus {
@@ -516,6 +519,7 @@ pub struct BulkIndexRow {
     pub reason_code: Option<String>,
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BulkIndex {

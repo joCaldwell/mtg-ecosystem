@@ -85,6 +85,7 @@ pub enum Shape<S: Space = Viewer> {
 }
 
 /// One name of the card `candidate`.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NameSuggestion {
@@ -93,6 +94,7 @@ pub struct NameSuggestion {
 }
 
 /// The symbols a spell owes and which mana may pay them.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AnyMana {
@@ -187,6 +189,7 @@ impl<S: Space> Shape<S> {
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Slot {
@@ -229,6 +232,7 @@ pub struct Declare {
     pub default: Option<Vec<Vec<u32>>>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeclareRow {
@@ -242,6 +246,7 @@ pub struct DeclareRow {
     pub others: u32,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeclarePair {
@@ -253,6 +258,7 @@ pub struct DeclarePair {
 }
 
 /// The price of a row's `charge` were its creature declared alone.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeclarePrice {
@@ -264,6 +270,7 @@ pub struct DeclarePrice {
     pub hybrid: Vec<mtg_contracts::ColorHybridSymbol>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeclareEnd {
@@ -279,6 +286,7 @@ pub struct DeclareEnd {
 }
 
 /// Obeyed when exactly `count` creatures are declared at the candidate.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeclareExactly {
@@ -287,6 +295,7 @@ pub struct DeclareExactly {
 }
 
 /// Counts the creatures declared at some candidates, each creature once.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeclareLimit {
@@ -334,6 +343,7 @@ pub enum JointRule {
     },
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Bucket {
@@ -342,6 +352,7 @@ pub struct Bucket {
     pub max: Quantity,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Gate {
@@ -351,6 +362,7 @@ pub struct Gate {
 }
 
 /// All buckets of a source are contiguous in the answer, in group order.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CombatDistribution {
@@ -361,6 +373,7 @@ pub struct CombatDistribution {
 
 /// A positive player allocation requires lethal damage on this blocker
 /// from the combined assignments of all attacking creatures.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CombatLethal {
@@ -372,6 +385,7 @@ pub struct CombatLethal {
 
 /// The mana a payment may spend, each entry a kind that can matter to it, in
 /// canonical order: without a rule first (CR 106.6).
+#[mtg_de::via_value]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(transparent)]
 pub struct ManaPool(pub Vec<VisibleMana>);
@@ -505,6 +519,7 @@ pub enum PayStep {
 }
 
 /// A hybrid symbol, and the way it is announced to be paid.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OpenHybrid {
@@ -536,6 +551,7 @@ pub enum CreaturePayer {
 /// A permanent that may tap to pay one of the listed ways (CR 701.67a,
 /// 702.51a, 702.126a), or a card in the payer's graveyard that delve may exile
 /// for generic mana (CR 702.66a).
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TapPayer {
@@ -561,6 +577,7 @@ pub struct TapPick {
 /// waterbend cost; CR 702.66a delve: a graveyard card, exiled for generic)
 /// and the symbol it pays. Only a convoke tap convokes the
 /// spell (CR 702.51c).
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TapPay {
@@ -570,6 +587,7 @@ pub struct TapPay {
 
 /// A part of a mana cost: a symbol of one color, the generic mana, or mana that
 /// only some mana pays ([`mtg_contracts::ManaPart`]).
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CostPart {
@@ -592,6 +610,7 @@ impl CostPart {
 /// One offered source: its candidate (`Action::ActivateMana`) and the mana
 /// abilities `PayAnswer::Activate.option` may name. Option order is the
 /// source's ability pick order, deterministic for a source in one state.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ManaSource {
@@ -602,6 +621,7 @@ pub struct ManaSource {
 }
 
 /// One mana ability of a source, as it would act now (CR 605.3).
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ManaOption {
@@ -657,6 +677,7 @@ pub struct ManaOption {
 }
 
 /// The pick `PayAnswer::Activate.takes` makes for a mana ability's cost.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ManaTakes {
@@ -672,6 +693,7 @@ pub struct ManaTakes {
 /// CR 601.2h: all mana abilities of a payment together, their own sources
 /// counted, may use up at most `most` of the candidates `among`; its other
 /// costs need the rest. The same for every option of a decision.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TakeLimit {
@@ -692,6 +714,7 @@ impl ManaTakes {
 
 /// What the steps of a mana ability after its mana mean to the player who
 /// activates it, the best first.
+#[mtg_de::via_value]
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]

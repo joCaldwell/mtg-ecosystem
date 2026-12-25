@@ -4,6 +4,7 @@
 use super::*;
 
 /// An update is issued by one completed instruction of one spell or ability.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TargetUpdateId {
@@ -39,6 +40,7 @@ pub struct TargetUpdate {
 /// CR 113.7a, 707.10: an ability a target update changed: its kind as it
 /// was on the stack, the face its program is read from, and the original's
 /// controller when it is a copy.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StackAbility {

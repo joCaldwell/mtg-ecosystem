@@ -1,6 +1,7 @@
 use super::*;
 
 /// CR 111.1, 111.4: one quantity and its own token characteristics.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TokenPart {

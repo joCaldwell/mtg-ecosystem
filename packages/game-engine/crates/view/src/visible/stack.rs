@@ -173,6 +173,7 @@ impl<H, O, E> VisibleTriggered<H, O, E> {
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisiblePendingTrigger {
@@ -274,6 +275,7 @@ pub enum PlayerTargetEntity {
 }
 
 /// CR 601.2h, 701.67a, 702.51a, 702.126a: how one object paid a cost.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum PaidAction {
@@ -441,6 +443,7 @@ enum PlainJson {
 }
 
 /// CR 601.2b: one option the spell was announced with.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeclaredOption {
