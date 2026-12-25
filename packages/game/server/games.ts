@@ -169,7 +169,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   const speculative = createSpeculativeManager({ db, transaction, sql, now, timeout, speculativeTtl, isClosed, adapterFor, browserQualified, call, newRecord, insertLaunch, writeRecord, save, owned, inflight });
   const supervisor = createGameSupervisor({ ports, options, sql, now, timeout, thinkTime, lifetime, isClosed, adapterFor, browserQualified, call, diagnostic, read, writeRecord, save, owned, inflight, presence });
   const shared = createSharedGames({ ports, options, sql, isClosed, adapterFor, browserQualified, owns, seated, occupied, launched, newRecord, insertLaunch, writeRecord, resume, dropPrepared: user => void speculative.evictOwnerSpeculative(user), admissions, supervisor });
-  options.servers?.onServerChange(server => { admissions.evictServer(server); speculative.evictServerSpeculative(server); });
+  options.servers?.onServerChange(server => { admissions.evictServer(server); speculative.evictServerSpeculative(server); supervisor.changed.set(server, now()); });
 
   async function admission(actor: Actor, seats: readonly SeatChoice[], server?: string, signal?: AbortSignal): Promise<GameAdmission> {
     const decks = await sql(() => transaction(() => { owns(actor, server); return seatDecks(actor, seats); }));
@@ -497,6 +497,9 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   async function endGame(actor: Actor, id: string): Promise<StoredGame> {
     void speculative.evictOwnerSpeculative(actor.user_id);
     return supervisor.exclusive(id, await sql(() => read(actor, id)), async () => {
+      // Between people, a result the host has already told them stands.
+      const latest = await sql(() => read(actor, id));
+      if (latest.shared && latest.state === "active") await supervisor.reconcile(latest);
       const record = await sql(() => transaction(() => {
         const current = read(actor, id);
         if (ended(current)) throw new ServiceError("This game has already ended.", 409);

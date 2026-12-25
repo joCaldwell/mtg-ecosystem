@@ -58,10 +58,10 @@ function gameView(game: StoredGame, grant: SeatGrant, people: Person[], facts: R
   };
 }
 
-/** An account's right to a seat. Callers hold `sql`. */
+/** An account's right to a seat; a ban ends it even where the game is over. Callers hold `sql`. */
 export function seatGrant(ports: ApplicationPorts, actor: Actor, id: string): SeatGrant {
   ports.authorizeHuman(actor);
-  const row = ports.database.prepare("SELECT game_id,user_id,seat,owner FROM game_grants WHERE game_id=? AND user_id=?").get(id, actor.user_id) as { game_id: string; user_id: number; seat: number; owner: number } | undefined;
+  const row = ports.database.prepare("SELECT g.game_id,g.user_id,g.seat,g.owner FROM game_grants g JOIN users u ON u.id=g.user_id WHERE g.game_id=? AND g.user_id=? AND u.standing!='banned'").get(id, actor.user_id) as { game_id: string; user_id: number; seat: number; owner: number } | undefined;
   if (!row) throw new ServiceError("This game is no longer available.", 404);
   return { ...row, owner: row.owner === 1 };
 }

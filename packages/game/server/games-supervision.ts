@@ -48,6 +48,9 @@ export function createGameSupervisor(ctx: SupervisionContext) {
   const FINAL_READS_MS = 30_000;
   const finalReads = (game: StoredGame) => game.state === "completed" && !game.consumers_stopped && now() - (game.completed_at ?? 0) < FINAL_READS_MS;
 
+  /** When each server last came or went: an absence between two sweeps is no time to think either. */
+  const changed = new Map<string, number>();
+
   /** Fold a finished host absence into the record before it runs again. */
   function endAbsence(record: StoredGame) {
     if (record.absent_since == null) return;
@@ -161,7 +164,13 @@ export function createGameSupervisor(ctx: SupervisionContext) {
       if (status.outcome) {
         record.outcome = status.outcome.kind === "draw" ? { kind: "draw" } : { kind: "win", winner: status.outcome.winner };
         record.state = "completed"; record.pause = null; delete record.limit_stop; record.completed_at = now();
-        await save(record); return record;
+        // Whoever was removed while the host answered lost their seat in a game not over yet.
+        await sql(() => transaction(() => {
+          const gone = goneSeat({ ...record, state: "active" });
+          if (gone !== undefined) { delete record.completed_at; interrupt(record, "person_gone", gone); }
+          writeRecord(record);
+        }));
+        return record;
       }
       // The native clock is a person's decision limit; its seats stop on it,
       // so read it before their exit looks like a consumer failure.
@@ -176,7 +185,7 @@ export function createGameSupervisor(ctx: SupervisionContext) {
       // A self-hosted server's clock is its own, so its new wait starts when the site first sees it.
       record.waits = status.people.flatMap(({ seat, waiting_since }) => waiting_since === null ? [] :
         [record.waits.find(wait => wait.seat === seat && wait.host_since === waiting_since) ?? { seat, since: record.server ? now() : waiting_since, host_since: waiting_since }]);
-      const late = record.waits.find(wait => now() - Math.max(wait.since, record.resumed_at ?? 0) >= thinkTime);
+      const late = record.waits.find(wait => now() - Math.max(wait.since, record.resumed_at ?? 0, record.server && changed.get(record.server) || 0) >= thinkTime);
       if (late) return await timedOut(late.seat);
       record.state = "active"; record.pause = null;
       if (!await save(record)) { await call(signal => native.stop(record, "owner_deleted", signal), timeout, { game_id: record.id, stage: "stop", phase: "owner_deleted" }); owned.delete(record.id); return record; }
@@ -319,5 +328,5 @@ export function createGameSupervisor(ctx: SupervisionContext) {
     await drainStopJobs();
   }
 
-  return { finalReads, pause, stopEnded, run, runOpened, exclusive, drainStopJobs, tick };
+  return { changed, finalReads, pause, stopEnded, reconcile, run, runOpened, exclusive, drainStopJobs, tick };
 }

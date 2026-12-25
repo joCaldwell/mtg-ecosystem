@@ -167,6 +167,26 @@ test("a person removed during a held poll gets 404 at the next sweep, and the ga
     f.advance(30_000);
     assert.equal(await seen(), false);
   } finally { await f.close(); }
+  // A result the host has told: a removal during that very sweep comes first; the host's End does not undo it; a ban ends even its last reads.
+  for (const removed of [true, false]) {
+    const f = fixture();
+    try {
+      const { id } = await f.playing(), games = f.coordinator, status = f.adapter.status;
+      f.set({ outcome: { kind: "win", winner: 1 } });
+      if (removed) {
+        f.adapter.status = async (...call) => { f.db.prepare("UPDATE game_people SET revoked_at=1 WHERE seat=1").run(); return status(...call); };
+        await games.tick();
+        const over = await games.get(OWNER, id);
+        assert.deepEqual([over.state, over.pause, over.pause_seat, over.outcome], ["interrupted", "person_gone", 1, null]);
+        continue;
+      }
+      await assert.rejects(games.endGame(OWNER, id), { status: 409 });
+      assert.deepEqual((await games.get(OWNER, id)).outcome, { kind: "win", winner: 1 });
+      assert.equal((await games.nativeProxy(f.guest, id, poll(id, 1))).status, 200);
+      f.db.prepare("UPDATE users SET standing='banned' WHERE id=?").run(f.guest.user_id);
+      await assert.rejects(games.nativeProxy(f.guest, id, poll(id, 1)), { status: 404 });
+    } finally { await f.close(); }
+  }
 });
 
 test("either person's clock ends the game with their seat, and a guest leaves only a game that stands still", async () => {
