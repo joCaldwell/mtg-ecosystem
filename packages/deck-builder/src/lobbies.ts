@@ -3,7 +3,7 @@
 import { randomBytes } from "node:crypto";
 import { requireActor, requireUi, type Actor } from "./actor.ts";
 import type { ApplicationExtension, FrozenLobby, LobbyPort } from "./application.ts";
-import { withTransaction } from "./db.ts";
+import { afterCommit, withTransaction } from "./db.ts";
 import { ServiceError } from "./errors.ts";
 import { LINK_CODE, newLinkCode } from "./playgroups.ts";
 import { avatar } from "./profile-art.ts";
@@ -61,8 +61,9 @@ function caller(db: Database, actor: Actor, id: string) {
   return !seat ? null : seat.seat === 0 ? "host" : "guest";
 }
 function tell(db: Database, id: string, notify: Notify, departed?: number) {
-  for (const person of people(db, id)) notify(person.user_id);
-  if (departed !== undefined) notify(departed);
+  const users = people(db, id).map(p => p.user_id);
+  if (departed !== undefined) users.push(departed);
+  afterCommit(db, () => { for (const user of users) notify(user); });
 }
 function close(db: Database, id: string) {
   db.prepare(`UPDATE game_lobbies SET state='closed', code=NULL, code_expires_at=NULL, starting_revision=NULL,

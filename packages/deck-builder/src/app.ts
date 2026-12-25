@@ -232,9 +232,8 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   const notify = (userId: number, change: Change) => {
     for (const res of listeners.get(userId) ?? []) res.write(`data: ${JSON.stringify(change)}\n\n`);
   };
-  // A coordinator call can still roll back. Send only an invalidation, outside its transaction.
   const lobbyPresence = new Map<string, number>();
-  const lobbyChanged = (user: number) => queueMicrotask(() => notify(user, { kind: "lobbies", resources: ["lobbies"] }));
+  const lobbyChanged = (user: number) => notify(user, { kind: "lobbies", resources: ["lobbies"] });
   const application = opts.application?.({ ...applicationPorts(db), lobbies: lobbyPort(db, lobbyChanged) });
   const notifyAll = (change: Change) => { for (const id of listeners.keys()) notify(id, change); };
   const agents = createAgentEndpoint(db, { mode, version: APP_VERSION, onChange: notify, verifyOAuth: auth?.verifyAccessToken, rateLimit, withDatabase: work => withDatabase(work) });

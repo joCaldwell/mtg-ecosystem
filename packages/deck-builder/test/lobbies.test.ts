@@ -1,23 +1,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createInvite } from "../src/accounts.ts";
-import { type LobbyPort } from "../src/application.ts";
+import { withTransaction } from "../src/db.ts";
+import { lobbyPort } from "../src/lobbies.ts";
 import type { LobbyView } from "../src/together.ts";
 import { OWNER } from "./actors.ts";
 import { enroll, env, fixture } from "./hosted-fixture.ts";
 
 test("an invite seats one guest, and a start holds both people only for the lineup they accepted", async () => {
-  let port!: LobbyPort;
-  const f = await fixture(undefined, ports => {
-    port = ports.lobbies;
-    return { matches: () => false, async handle() {}, start() {}, async close() {},
-      tables: { serverStatus: () => "online", game: () => undefined,
-        precon: precon => ({ kind: "precon", precon, name: "Deck", commanders: [], art: [], cards: [] }) } };
-  });
+  const f = await fixture(undefined, () => ({
+    matches: () => false, async handle() {}, start() {}, async close() {},
+    tables: { serverStatus: () => "online", game: () => undefined,
+      precon: precon => ({ kind: "precon", precon, name: "Deck", commanders: [], art: [], cards: [] }) },
+  }));
+  const notified: number[] = [], port = lobbyPort(f.db, user => notified.push(user));
   try {
     enroll(f.db, "owner", env.DECKBUILDER_CLAIM_CODE, "Private name");
-    const guest = enroll(f.db, "guest", createInvite(f.db, OWNER).code).user_id;
-    const otherId = enroll(f.db, "other", createInvite(f.db, OWNER).code).user_id;
+    const [guest, otherId] = ["guest", "other"].map(name => enroll(f.db, name, createInvite(f.db, OWNER).code).user_id);
     const [host, one, two] = await Promise.all(["owner", "guest", "other"].map(f.session));
     const server_id = "b".repeat(32);
     f.db.prepare("INSERT INTO game_servers(id,user_id,name,key_hash,platform,version) VALUES(?,1,'Home','k','linux','1')").run(server_id);
@@ -41,8 +40,7 @@ test("an invite seats one guest, and a start holds both people only for the line
     assert.equal((await member(winner)).code, undefined);
     assert.equal((await ask(other, "/"+id)).status, 404);
     assert.equal((await ask(winner, "/"+id+"/link", {})).status, 404);
-    const join = await member(host);
-    await member(host, "/remove", { seat: 1, revision: join.revision });
+    await member(host, "/remove", { seat: 1, revision: (await member(host)).revision });
     const fresh = (await member(host, "/link", {})).code!;
     assert.equal((await preview(code)).status, 404);
     assert.equal((await ask(winner, "/join", { code: fresh })).status, 404);
@@ -67,8 +65,14 @@ test("an invite seats one guest, and a start holds both people only for the line
     assert.equal((await member(host)).state, "starting");
     f.db.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json) VALUES('match',1,'req','hash',?)")
       .run(JSON.stringify({ shared: true, modes: ["person", "person"] }));
-    port.commit(id, retry.revision, "match");
+    notified.length = 0;
+    const commit = () => withTransaction(f.db, () => port.commit(id, retry.revision, "match"));
+    assert.throws(() => withTransaction(f.db, () => { commit(); throw new Error("rollback"); }));
+    await Promise.resolve();
+    assert.deepEqual(notified, []);
+    commit();
     assert.equal((await member(other)).game_id, "match");
+    assert.deepEqual(notified, [OWNER.user_id, other === one ? guest : otherId]);
     port.ended("match");
     const reopened = await member(host);
     assert.ok(reopened.seats.every(s => !s.ready));
