@@ -236,7 +236,7 @@ test("sideboarding counts both piles, says what is wrong with each and keeps a c
 });
 
 test("copies in two piles save one write at a time, keep the card's limit and lose no step, move or other person's change", async () => {
-  const sent: Array<Partial<Copies> & { expected_revision: number }> = [], answers: ((ok: boolean) => void)[] = [];
+  const sent: Array<Partial<Copies> & { expected: Copies }> = [], answers: ((ok: boolean) => void)[] = [];
   const edit = (quantity: number, side: number) => {
     let held = { quantity, side, revision: 1 };
     const copies = new CopyEdit(held, 4);
@@ -256,18 +256,18 @@ test("copies in two piles save one write at a time, keep the card's limit and lo
   a.move(-1); a.move(-1); a.set("quantity", 2);
   const settled = a.flush();
   await answer(); await answer(); await settled;
-  assert.deepEqual([sent.splice(0), shown(a)], [[{ quantity: 1, side: 1, expected_revision: 1 }, { quantity: 2, side: 2, expected_revision: 2 }], [2, 2]]);
+  assert.deepEqual([sent.splice(0), shown(a)], [[{ quantity: 1, side: 1, expected: { quantity: 2, side: 0 } }, { quantity: 2, side: 2, expected: { quantity: 1, side: 1 } }], [2, 2]]);
   // The limit counts what the other pile was just given, and a refused number moves nothing.
   const b = edit(2, 1);
   assert.deepEqual([b.set("quantity", 3), b.set("side", 2), shown(b)], [true, false, [3, 1]]);
   b.move(1);
   await answer();
-  assert.deepEqual([sent.splice(0), b.set("side", 1), b.set("quantity", 0)], [[{ quantity: 4, side: 0, expected_revision: 1 }], false, false]);
+  assert.deepEqual([sent.splice(0), b.set("side", 1), b.set("quantity", 0)], [[{ quantity: 4, side: 0, expected: { quantity: 2, side: 1 } }], false, false]);
   // A failed write shows what is saved, and what waited behind it is not sent.
   const c = edit(2, 0);
   c.move(-1); c.set("side", 2);
   await answer(false);
-  assert.deepEqual([sent.splice(0), shown(c), c.idle], [[{ quantity: 1, side: 1, expected_revision: 1 }], [2, 0], true]);
+  assert.deepEqual([sent.splice(0), shown(c), c.idle], [[{ quantity: 1, side: 1, expected: { quantity: 2, side: 0 } }], [2, 0], true]);
   // Someone else changes the other pile: it is not written over, and a slower, older answer doesn't hide it.
   const d = edit(1, 1);
   d.set("quantity", 2);
@@ -275,7 +275,7 @@ test("copies in two piles save one write at a time, keep the card's limit and lo
   void d.flush();
   d.sync({ quantity: 2, side: 0, revision: 9 });
   await answer();
-  assert.deepEqual([sent.splice(0), shown(d)], [[{ quantity: 2, expected_revision: 2 }], [2, 0]]);
+  assert.deepEqual([sent.splice(0), shown(d)], [[{ quantity: 2, expected: { quantity: 1, side: 1 } }], [2, 0]]);
   // Nor is a count sent that their change left no room for.
   const e = edit(2, 1);
   e.set("quantity", 3);
@@ -284,17 +284,26 @@ test("copies in two piles save one write at a time, keep the card's limit and lo
   assert.deepEqual([sent.splice(0), shown(e)], [[], [2, 2]]);
   // A move right after a write with nothing to do is still sent.
   void d.flush(); d.move(-1);
-  assert.deepEqual(sent.splice(0), [{ quantity: 1, side: 1, expected_revision: 9 }]);
+  assert.deepEqual(sent.splice(0), [{ quantity: 1, side: 1, expected: { quantity: 2, side: 0 } }]);
   await answer(false);
-  // Queued moves do not inherit a newer revision from a concurrent tab's sync.
+  // Repeated syncs from multiple controls never advance a pending write's expected counts (1a).
+  const dup = edit(1, 0);
+  dup.set("quantity", 2);
+  dup.sync({ quantity: 3, side: 0, revision: 2 });
+  dup.sync({ quantity: 3, side: 0, revision: 2 });
+  const settledDup = dup.flush();
+  await answer(false);
+  await settledDup;
+  assert.deepEqual([sent.splice(0), shown(dup)], [[{ quantity: 2, expected: { quantity: 1, side: 0 } }], [3, 0]]);
+  // Queued moves carry their computed counts: an unrelated card edit still succeeds (1b), while a concurrent copy add fails safely.
   const g = edit(2, 0);
   g.move(-1); g.move(-1);
   g.sync({ quantity: 2, side: 1, revision: 3 });
   const settledG = g.flush();
-  await answer(); // first move resolves at revision 2 (< synced 3)
-  await answer(false); // second move must send expected_revision 2 (rejected by server at rev 3)
+  await answer(); // first move resolves at 1/1
+  await answer(false); // second move sends expected 1/1 (rejected by server at 2/1)
   await settledG;
-  assert.deepEqual([sent.splice(0), shown(g)], [[{ quantity: 1, side: 1, expected_revision: 1 }, { quantity: 0, side: 2, expected_revision: 2 }], [2, 1]]);
+  assert.deepEqual([sent.splice(0), shown(g)], [[{ quantity: 1, side: 1, expected: { quantity: 2, side: 0 } }, { quantity: 0, side: 2, expected: { quantity: 1, side: 1 } }], [2, 1]]);
   // Switching format updates the limit even while an open panel is subscribed.
   const f = new CopyEdit({ quantity: 1, side: 0, revision: 1 }, 1);
   let told = 0;
@@ -346,11 +355,11 @@ test("proposal review counts only main-deck moves, and Recap offers Rematch afte
   assert.ok(buttons(render(exports.Recap({ gameId: "g1", onClose: () => {} }))).some(b => b.includes("Rematch")));
 });
 
-test("guest card edits enforce expected_revision so a stale Undo cannot delete a promoted card", async () => {
+test("guest card edits forward expected card counts so the server enforces the same guard", async () => {
   const code = ts.transpileModule(readFileSync(new URL("../web/src/api/guest-client.ts", import.meta.url), "utf8"),
     { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   class ApiError extends Error { status: number; constructor(status: number, msg: string) { super(msg); this.status = status; } }
-  const sent: string[] = [];
+  const actions: any[] = [];
   let stored: any = null;
   const exports: Record<string, any> = {};
   vm.runInNewContext(code, {
@@ -362,7 +371,7 @@ test("guest card edits enforce expected_revision so a stale Undo cannot delete a
       if (id.endsWith("transport.ts")) return {
         ApiError, localError: (e: unknown) => e,
         request: async (_m: string, _p: string, body: any) => {
-          sent.push(body.action.kind);
+          actions.push(body.action);
           return { state: { deck: {}, log: [] }, snapshot: body.deck, summary: { created_at: "", edited_at: "", commanders: [], commander_art: [], card_count: 1, color_identity: "" } };
         },
       };
@@ -378,10 +387,10 @@ test("guest card edits enforce expected_revision so a stale Undo cannot delete a
   const guest = exports.guestMethods({});
   const { state: created } = await guest.createDeck("Mine", "modern");
   const id = created.deck.id;
-  const { state: shortlisted } = await guest.addCard(id, "id-forest", { maybe: true });
-  await guest.updateCard(id, "id-forest", { maybe: false });
-  assert.equal(stored.revision, 3);
-  await assert.rejects(guest.removeCard(id, "id-forest", shortlisted.deck.revision), { status: 409 });
-  await assert.rejects(guest.updateCard(id, "id-forest", { quantity: 1, expected_revision: shortlisted.deck.revision }), { status: 409 });
-  assert.deepEqual(sent, ["read", "add", "patch"]);
+  await guest.removeCard(id, "id-forest", { quantity: 0, side: 0, maybe: true });
+  await guest.updateCard(id, "id-forest", { quantity: 2, expected: { quantity: 1, side: 0 } });
+  assert.deepEqual(JSON.parse(JSON.stringify(actions.slice(1))), [
+    { kind: "remove", oid: "id-forest", expected: { quantity: 0, side: 0, maybe: true } },
+    { kind: "patch", oid: "id-forest", patch: { quantity: 2, expected: { quantity: 1, side: 0 } } },
+  ]);
 });

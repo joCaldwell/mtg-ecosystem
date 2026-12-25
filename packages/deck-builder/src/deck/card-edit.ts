@@ -4,10 +4,16 @@ import type { Actor } from "../actor.ts";
 import { requireCardById } from "../cards.ts";
 import { ServiceError } from "../errors.ts";
 import { type Change, applyChanges, setCopies } from "./membership.ts";
-import { findDeckCard, organizeCard, requireRevision, shortlistCard, unshortlistCard, type Role } from "./service.ts";
+import { findDeckCard, organizeCard, shortlistCard, unshortlistCard, type Role } from "./service.ts";
+
+export interface ExpectedCard {
+  quantity: number;
+  side: number;
+  maybe?: boolean;
+}
 
 interface CardEdit {
-  expected_revision?: number;
+  expected?: ExpectedCard;
   printings?: Allocation[];
   side_printings?: Allocation[];
   slot_id?: number | null;
@@ -19,6 +25,21 @@ interface CardEdit {
   /** Copies in the sideboard. Changing both counts moves copies between them. */
   side?: number;
   role?: Role;
+}
+
+function checkExpected(db: Database, actor: Actor, deckId: number, oid: string, expected?: ExpectedCard): void {
+  if (expected === undefined) return;
+  if (!expected || typeof expected !== "object" || Array.isArray(expected)
+    || !Number.isSafeInteger(expected.quantity) || expected.quantity < 0
+    || !Number.isSafeInteger(expected.side) || expected.side < 0
+    || (expected.maybe !== undefined && typeof expected.maybe !== "boolean"))
+    throw new ServiceError("expected must give nonnegative integer quantity and side counts");
+  const row = findDeckCard(db, actor, deckId, oid);
+  const actual = row && !row.maybe
+    ? { quantity: row.quantity, side: row.side, maybe: false }
+    : { quantity: 0, side: 0, maybe: !!row?.maybe };
+  if (actual.quantity !== expected.quantity || actual.side !== expected.side || actual.maybe !== (expected.maybe ?? false))
+    throw new ServiceError(`${requireCardById(db, oid).name} changed since you opened it. Reload and try again.`, 409);
 }
 
 export function addCard(db: Database, actor: Actor, deckId: number, oracleId: string, body: CardEdit) {
@@ -38,7 +59,7 @@ export function addCard(db: Database, actor: Actor, deckId: number, oracleId: st
 }
 
 export function patchCard(db: Database, actor: Actor, deckId: number, oid: string, body: CardEdit) {
-  requireRevision(db, actor, deckId, body.expected_revision);
+  checkExpected(db, actor, deckId, oid, body.expected);
   if (body.maybe !== undefined) {
     const row = findDeckCard(db, actor, deckId, oid);
     if (!row) throw new ServiceError(`${requireCardById(db, oid).name} is not in this deck`, 404);
@@ -56,8 +77,8 @@ export function patchCard(db: Database, actor: Actor, deckId: number, oid: strin
     organizeCard(db, actor, deckId, oid, { slotId: body.slot_id, secondarySlotIds: body.secondary_slot_ids, tagIds: body.tag_ids });
 }
 
-export function removeCard(db: Database, actor: Actor, deckId: number, oid: string, expectedRevision?: number) {
-  requireRevision(db, actor, deckId, expectedRevision);
+export function removeCard(db: Database, actor: Actor, deckId: number, oid: string, expected?: ExpectedCard) {
+  checkExpected(db, actor, deckId, oid, expected);
   const row = findDeckCard(db, actor, deckId, oid);
   if (row?.maybe) unshortlistCard(db, actor, deckId, oid);
   else {

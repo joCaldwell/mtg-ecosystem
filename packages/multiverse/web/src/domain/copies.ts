@@ -2,8 +2,8 @@ export interface Copies { quantity: number; side: number }
 export type CopyPile = keyof Copies;
 /** Counts as the server told them at a revision of the deck. */
 export interface SavedCopies extends Copies { revision: number }
-/** Saves the counts that changed at the revision they were based on, and answers with the card's own, or null when that failed. */
-export type SaveCopies = (change: Partial<Copies> & { expected_revision: number }) => Promise<SavedCopies | null>;
+/** Saves the counts that changed along with the counts they were computed from, and answers with the card's own, or null when that failed. */
+export type SaveCopies = (change: Partial<Copies> & { expected: Copies }) => Promise<SavedCopies | null>;
 
 // A write is one entry in the decisions log and one undo, so a run of clicks
 // waits this long and saves as one.
@@ -19,8 +19,8 @@ export class CopyEdit {
   #saved: SavedCopies;
   #wanted: Partial<Copies> = {};
   #sent: Partial<Copies> = {};
-  /** Revision the current `#wanted` counts were computed from, or null when idle. */
-  #basedOn: number | null = null;
+  /** Counts the current `#wanted` edit was computed from, or null when idle. */
+  #base: Copies | null = null;
   #timer: ReturnType<typeof setTimeout> | null = null;
   #busy = false;
   #writing: Promise<void> = Promise.resolve();
@@ -29,7 +29,7 @@ export class CopyEdit {
   constructor(saved: SavedCopies, limit: number | null) { this.#saved = saved; this.#limit = limit; }
 
   get limit(): number | null { return this.#limit; }
-  get revision(): number { return this.#saved.revision; }
+  get saved(): Copies { return { quantity: this.#saved.quantity, side: this.#saved.side }; }
   shown(pile: CopyPile): number { return this.#wanted[pile] ?? this.#saved[pile]; }
   get idle(): boolean { return !PILES.some(pile => pile in this.#wanted) && !this.#busy && !this.#listeners.size; }
   subscribe(listener: () => void): () => void {
@@ -39,10 +39,8 @@ export class CopyEdit {
   /** The deck as the server tells it. An answer older than one already heard changes nothing. */
   sync(saved: SavedCopies, limit: number | null = this.#limit): void {
     if (saved.revision < this.#saved.revision) return;
-    const touchedChanged = PILES.some(pile => pile in this.#wanted && saved[pile] !== this.#saved[pile]);
     this.#saved = saved;
     this.#limit = limit;
-    if (!this.#busy && !touchedChanged && this.#basedOn !== null) this.#basedOn = saved.revision;
     this.#tell();
   }
 
@@ -69,7 +67,7 @@ export class CopyEdit {
   cancel(): void {
     this.#hold();
     this.#wanted = { ...this.#sent };
-    if (!PILES.some(pile => pile in this.#wanted)) this.#basedOn = null;
+    if (!PILES.some(pile => pile in this.#wanted)) this.#base = null;
     this.#tell();
   }
   /** Saves what is wanted now; settles once nothing is left to save. */
@@ -80,7 +78,7 @@ export class CopyEdit {
   }
 
   #want(copies: Partial<Copies>): void {
-    if (this.#basedOn === null) this.#basedOn = this.#saved.revision;
+    if (!this.#base) this.#base = { quantity: this.#saved.quantity, side: this.#saved.side };
     this.#wanted = { ...this.#wanted, ...copies };
     this.#hold();
     this.#timer = setTimeout(() => void this.flush(), SETTLE_MS);
@@ -94,16 +92,15 @@ export class CopyEdit {
       // Someone else's change to the other pile may have left no room for this one.
       const total = this.shown("quantity") + this.shown("side");
       if (!total || this.#limit !== null && total > this.#limit && total > this.#saved.quantity + this.#saved.side) this.#wanted = {};
-      if (!PILES.some(pile => pile in this.#wanted)) { this.#basedOn = null; break; }
+      if (!PILES.some(pile => pile in this.#wanted)) { this.#base = null; break; }
       const sent = this.#sent = { ...this.#wanted };
-      const expected = this.#basedOn ?? this.#saved.revision;
-      const saved = await this.save!({ ...sent, expected_revision: expected }).catch(() => null);
+      const expected = this.#base ?? { quantity: this.#saved.quantity, side: this.#saved.side };
+      const saved = await this.save!({ ...sent, expected }).catch(() => null);
       this.#sent = {};
-      if (!saved) { this.#hold(); this.#wanted = {}; this.#basedOn = null; break; }
+      if (!saved) { this.#hold(); this.#wanted = {}; this.#base = null; break; }
       for (const pile of PILES) if (this.#wanted[pile] === sent[pile]) delete this.#wanted[pile];
-      // Queued counts were computed on top of `sent`, so they advance only to `saved.revision`,
-      // never to a newer concurrent revision that arrived via `sync`.
-      this.#basedOn = PILES.some(pile => pile in this.#wanted) ? saved.revision : null;
+      // Queued counts were computed on top of `sent`, so their expected counts advance only to `saved`.
+      this.#base = PILES.some(pile => pile in this.#wanted) ? { quantity: saved.quantity, side: saved.side } : null;
       this.sync(saved);
     }
     // In the same step as the last look, so nothing wanted can come between and wait unseen.

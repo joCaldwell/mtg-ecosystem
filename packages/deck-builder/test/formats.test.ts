@@ -194,17 +194,22 @@ test("one card with a copy in the deck and three beside it keeps its tag and loo
   applyImport(db, OWNER, copy, list);
   assert.deepEqual(held(copy), [1, 3, 0, "1x1", "1x1,2x1"]);
   assert.deepEqual(applyImport(db, OWNER, copy, "59 Forest\n1 Lightning Bolt").diff.cuts, [], "a list without a sideboard leaves it alone");
-  // Real companion declarations in non-commander formats are left out with a note, while a slot named "Companion" round-trips.
+  // Anything under a Companion heading in a non-commander format is left out with a note, while a [Companion] slot tag round-trips into a fresh deck.
   const compDeck = createDeck(db, OWNER, "Companion", { format: "modern" });
-  const compImport = applyImport(db, OWNER, compDeck, "Companion\n1 Kaheera, the Orphanguard\n\nDeck\n60 Forest");
-  assert.deepEqual([getDeck(db, OWNER, compDeck).computed.card_count, compImport.diff.ignored.map(i => i.name)], [60, ["Kaheera, the Orphanguard"]]);
+  const compImport = applyImport(db, OWNER, compDeck, "Companion\n1 Llanowar Elves\n\nDeck\n60 Forest");
+  assert.deepEqual([getDeck(db, OWNER, compDeck).computed.card_count, compImport.diff.ignored.map(i => i.name)], [60, ["Llanowar Elves"]]);
   assert.match(compImport.diff.notes.join("\n"), /Companions aren't supported in Modern/);
-  const compSlot = createSlot(db, OWNER, compDeck, "Companion");
-  organizeCard(db, OWNER, compDeck, forest, { slotId: compSlot });
-  const exportedSlot = exportDeck(db, OWNER, compDeck).text;
-  assert.match(exportedSlot, /60 Forest \[Companion\]/);
-  const reimported = applyImport(db, OWNER, compDeck, exportedSlot);
-  assert.deepEqual([getDeck(db, OWNER, compDeck).computed.card_count, reimported.diff.ignored], [60, []]);
+  const kaheeraHeading = applyImport(db, OWNER, compDeck, "Companion\n1 Kaheera, the Orphanguard\n\nDeck\n60 Forest");
+  assert.deepEqual([getDeck(db, OWNER, compDeck).computed.card_count, kaheeraHeading.diff.ignored.map(i => i.name)], [60, ["Kaheera, the Orphanguard"]]);
+  const slotDeck = createDeck(db, OWNER, "Slotted", { format: "modern" });
+  const compSlot = createSlot(db, OWNER, slotDeck, "Companion");
+  applyChanges(db, OWNER, slotDeck, [{ action: "add", oracle_id: forest, quantity: 59, slot_id: compSlot }, { action: "add", oracle_id: "id-kaheera", quantity: 1, slot_id: compSlot }], { kind: "edit" });
+  const exportedSlot = exportDeck(db, OWNER, slotDeck).text;
+  assert.doesNotMatch(exportedSlot, /^Companion$/m);
+  assert.match(exportedSlot, /1 Kaheera, the Orphanguard \[Companion\]/);
+  const freshDeck = createDeck(db, OWNER, "Fresh", { format: "modern" });
+  const reimported = applyImport(db, OWNER, freshDeck, exportedSlot);
+  assert.deepEqual([getDeck(db, OWNER, freshDeck).computed.card_count, reimported.diff.ignored], [60, []]);
   const captured = applicationPorts(db).captureOwnedDeck(OWNER, deck, getDeck(db, OWNER, deck).deck.revision);
   assert.ok(!("state" in captured));
   assert.deepEqual([captured.cards.length, captured.sideboard, captured.side_looks?.[bolt]?.length], [2, [{ oracle_id: bolt, quantity: 3 }], 2]);

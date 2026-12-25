@@ -208,7 +208,7 @@ export function AddBar() {
         ? `Added ${card.name} as the commander.`
         : `Added ${card.name}${into ? ` to ${into.name}` : ""}. The deck is at ${result.state.computed.card_count} cards.`;
     const undo = how.maybe
-      ? () => api.removeCard(deckId, card.oracle_id, result.state.deck.revision)
+      ? () => api.removeCard(deckId, card.oracle_id, { quantity: 0, side: 0, maybe: true })
       : entry && deckId > 0 ? () => api.undo(deckId, entry.id) : undefined;
     toast(message, {
       art: creditedArt(result.state.cards.filter((c) => c.oracle_id === card.oracle_id))[0],

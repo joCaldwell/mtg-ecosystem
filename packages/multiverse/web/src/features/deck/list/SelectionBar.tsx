@@ -40,17 +40,15 @@ export function SelectionBar() {
 
   /** Send `request` for each selected card in turn; resolves to how many
    * succeeded. A failure stops the batch and keeps the selection for another go. */
-  async function each(request: (oracleId: string, revision: number) => () => Promise<Envelope>, skip?: (oracleId: string) => boolean) {
+  async function each(request: (oracleId: string) => () => Promise<Envelope>, skip?: (oracleId: string) => boolean) {
     if (writing.current) return null;
     writing.current = true;
     setBusy(true);
-    let done = 0, revision = state.deck.revision;
+    let done = 0;
     try {
       for (const c of cards) {
         if (skip?.(c.oracle_id)) continue;
-        const result = await run(request(c.oracle_id, revision), words => `Stopped after ${done} of ${cards.length} cards. ${words}`);
-        if (!result) return null;
-        if (result.state) revision = result.state.deck.revision;
+        if (!(await run(request(c.oracle_id), words => `Stopped after ${done} of ${cards.length} cards. ${words}`))) return null;
         done++;
       }
       if (selected.current === ui.selected) clearSelection();
@@ -69,7 +67,10 @@ export function SelectionBar() {
   async function maybeAll() {
     // The maybe list holds a card, not copies, so one that is also in the sideboard stays.
     const split = cards.filter(c => c.quantity && c.side).length;
-    const n = await each((id, revision) => () => api.updateCard(deckId, id, { maybe: true, expected_revision: revision }), id => cards.some(c => c.oracle_id === id && c.quantity && c.side));
+    const n = await each(id => {
+      const c = cards.find(card => card.oracle_id === id)!;
+      return () => api.updateCard(deckId, id, { maybe: true, expected: { quantity: c.quantity, side: c.side } });
+    }, id => cards.some(c => c.oracle_id === id && c.quantity && c.side));
     if (n != null) toast([n > 0 && `Moved ${plural(n)} to the maybe list.`, split > 0 && `${plural(split)} also in the sideboard stayed.`].filter(Boolean).join(" "));
   }
 
@@ -87,9 +88,12 @@ export function SelectionBar() {
 
   async function cutAll() {
     setConfirmCut(false);
-    const n = await each((id, revision) => () => cards.find((c) => c.oracle_id === id)?.side
+    const n = await each(id => {
+      const c = cards.find(card => card.oracle_id === id)!;
+      const expected = c.maybe ? { quantity: 0, side: 0, maybe: true } : { quantity: c.quantity, side: c.side };
       // The rows selected are the deck's: copies in the sideboard stay.
-      ? api.updateCard(deckId, id, { quantity: 0, expected_revision: revision }) : api.removeCard(deckId, id, revision));
+      return () => c.side ? api.updateCard(deckId, id, { quantity: 0, expected }) : api.removeCard(deckId, id, expected);
+    });
     if (n != null) toast(`Cut ${plural(n)}. Each one is in History and can be undone.`);
   }
 

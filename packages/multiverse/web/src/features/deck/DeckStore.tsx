@@ -86,7 +86,7 @@ function DeckSession({ deckId, children }: { deckId: number; children: ReactNode
       return result;
     } catch (e: unknown) {
       const conflict = e instanceof ApiError && e.status === 409;
-      if (lifetime.current === generation && conflict && deckId > 0) retry();
+      if (lifetime.current === generation && conflict) retry();
       if (lifetime.current === generation && !pendingSave(deckId))
         toast(stopped ? stopped(errorWords(e)) : `That change didn't save. ${errorWords(e)}`,
           { tone: "error", ...(stopped || conflict ? {} : { action: { label: "Try again", onAction: () => void run(fn) } }) });
