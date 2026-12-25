@@ -33,7 +33,7 @@ test("a mid-game table reaches the rules engine whole: what it recorded, what th
   assert.partialDeepStrictEqual(board, { active: 0, turn: 16, round: 6, step: "postcombat_main", lands_played: 1, unexplained: ["note"] });
   assert.deepEqual(Object.keys(on), ["big", "aura", "odd", "gold", "copy", "hidden", "bot", "boss"], "in timestamp order");
   assert.partialDeepStrictEqual(on, {
-    big: { damage: "2", counters: [["+1/+1", "1"]], ring_bearer: true, unexplained: ["power_toughness_set"], ready: true }, aura: { attached_to: { permanent: "big" } },
+    big: { damage: "2", counters: [["+1/+1", "1"]], marks: [{ name: "ring_bearer" }], unexplained: ["power_toughness_set"], ready: true }, aura: { attached_to: { permanent: "big" } },
     boss: { owner: 0, controller: 2, tapped: true, entered_this_turn: true, ready: false }, bot: { owner: 1, controller: 1 }, hidden: { face_down: "unknown" },
     gold: { kind: { token: { name: "Treasure", types: ["artifact"], subtypes: ["Treasure"], makers: treasure.makers.slice(0, 16) } } }, copy: { kind: { copy: { of: { card: { oracle_id: "creature" } }, card: null } }, counters: [["+1/+1", "1"]] },
   });
@@ -106,14 +106,14 @@ test("a game's board goes back into the playtest: one just begun there and back 
   at("heron").back_face = true;
   copyOf("big", { token: { ...token, colors: [] } });
   copyOf("aura", { card: { oracle_id: "room" } });
-  at("aura").unlocked = ["left"];
+  at("aura").marks = [{ name: "unlocked", half: "left" }];
   at("bot").merged[0].kind = { copy: { of: { card: { oracle_id: "walker" } }, card: "aura" } };
   const copies = keep(played, [], view.session, [0, 1]), again = start({ ...view.session, cards: { ...view.session.cards, ...Object.fromEntries(copies.action.made.map((card) => [card.oracle_id, card])) }, frame: { ...f, ...copies.action.frame } as never });
   assert.deepEqual(["heron", "big", "aura", "odd"].map((id) => copies.action.frame.objects[id]!.copied), ["twoFaced", "treasure", "room", "walker"]);
   assert.deepEqual(copies.rows, []);
   for (const handle of ["heron", "aura", "bot"]) {
-    const { kind, back_face, remembered, unlocked, merged } = again.battlefield.find((p: { handle: string }) => p.handle === handle), was = at(handle);
-    assert.deepEqual({ kind, back_face, remembered, unlocked, merged }, { kind: was.kind, back_face: was.back_face, remembered: was.remembered, unlocked: was.unlocked, merged: was.merged });
+    const { kind, back_face, remembered, marks, merged } = again.battlefield.find((p: { handle: string }) => p.handle === handle), was = at(handle);
+    assert.deepEqual({ kind, back_face, remembered, marks, merged }, { kind: was.kind, back_face: was.back_face, remembered: was.remembered, marks: was.marks, merged: was.merged });
   }
   assert.deepEqual(view, before);
 });
@@ -138,7 +138,7 @@ test("a merged pile goes to the rules engine whole, its cards are asked about un
   assert.deepEqual([row("boss", "remembers_x").title, labels("boss", "remembers_x")], ["Test Walker", ["Split pile", "Leave it out of this game"]]);
   const two = table([object("top", "creature", { covered: ["hall"] }), object("hall", "room"), object("heron", "creature", { covered: ["boss"] }), object("boss", "walker", { role: "commander" })], { battlefield: ["top", "heron"] });
   const legend = fixRow(two, NO_CHOICES, { at: { card: "top" }, code: { same_legend: { with: ["heron"] } } } as never);
-  assert.deepEqual([boardStart(two.session, {}, NO_CHOICES).battlefield[0]!.unlocked, legend.fixes.map((x) => x.label)], [["left", "right"], ["The card", "The commander"]]);
+  assert.deepEqual([boardStart(two.session, {}, NO_CHOICES).battlefield[0]!.marks.map((mark) => mark.half), legend.fixes.map((x) => x.label)], [["left", "right"], ["The card", "The commander"]]);
   two.session.frame.objects.heron = object("heron", "creature", { copied: "walker" });
   assert.deepEqual(fixRow(two, NO_CHOICES, { at: { card: "top" }, code: { same_legend: { with: ["heron"] } } } as never).fixes.map((x) => x.label), ["The card", "The copy (Test Creature)"]);
   const copies = table([object("a", "walker", { token: true }), object("b", "walker", { token: true, face_down: true })], { battlefield: ["a", "b"] });
