@@ -769,7 +769,7 @@ fn payment_advice_pays_what_it_names() {
     // CR 107.4e: the last counter would take the Mine along, so {R/W} is {W}.
     let mine = &[record!("0c828f10-4775-492f-9224-1e2814ad2cad")];
     let mut g = setup(mine, "any; 0H Gemstone Mine; 0B Plains; libs Forest*8");
-    let twice = "land 0; mana 0; col B; to_main 1; to_main 0; mana 0; col B; to_main 1; to_main 0";
+    let twice = "land 0; req; mana 0; col B; req; to_main 0; mana 0; col B; req; to_main 0";
     exec(&mut g, twice);
     let view = read(&mut g, 0);
     let colors = [Color::R, Color::W].map(HybridPayment::Mana).to_vec();
