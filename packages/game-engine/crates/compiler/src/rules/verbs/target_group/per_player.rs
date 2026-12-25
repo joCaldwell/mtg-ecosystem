@@ -6,7 +6,7 @@ use super::field;
 use crate::ast;
 use mtg_contracts::{
     Instruction, TargetNumber,
-    kir::{self, Amount, PlayerExpr, Ref, SetExpr, Verb},
+    kir::{self, Amount, PlayerExpr, SetExpr, Verb},
 };
 
 /// "[from] that player's graveyard".

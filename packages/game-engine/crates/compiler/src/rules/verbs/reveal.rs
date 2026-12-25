@@ -20,7 +20,7 @@
 use super::*;
 use crate::references::Shown;
 use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
-use kir::{Node, SetExpr};
+use kir::Node;
 
 fn reject(detail: &str) -> Failure {
     step("reveal", detail)
@@ -111,7 +111,7 @@ pub(super) fn until(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instructi
     {
         return Err(refused("library"));
     }
-    let count = kir::Amount::fixed(i64::from(look::count(&scan.until.count)?));
+    let count = look::prefix_count(cx, &scan.until.count)?;
     let filter = card_filter(cx, &scan.until.matching, lower_card_filter)?;
     if scan.operation == ast::EffectScanLibraryOperation::Exile {
         return Ok(cx.act(Verb::ExileLibraryTop {

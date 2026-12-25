@@ -70,7 +70,7 @@ impl Walk<'_, '_> {
                 } else {
                     self.inspected_player(player)?;
                 }
-                self.shows_cards(count, until.is_some())?;
+                self.shows_cards(count)?;
                 // CR 701.20a: only a reveal runs "until" a match.
                 if until.is_some() && visibility != InspectVisibility::Public {
                     return unaudited("private inspection until");
@@ -203,13 +203,13 @@ impl Walk<'_, '_> {
 
     /// CR 107.3a, 608.2h: how many cards an inspection shows: a fixed
     /// positive number, the announced X, or a number the game state supplies
-    /// as it begins. A reveal "until" stops at a fixed number of matches.
-    fn shows_cards(&mut self, count: &Amount, until: bool) -> Result<(), KirError> {
+    /// as it begins. A reveal "until" stops at that many matches.
+    fn shows_cards(&mut self, count: &Amount) -> Result<(), KirError> {
         self.amount(count)?;
         if fixed_count(count).is_some() {
             return Ok(());
         }
-        if until || count.as_fixed().is_some() {
+        if count.as_fixed().is_some() {
             return unaudited("inspected library count");
         }
         if self.scan || count.is_announced_x() {
@@ -253,7 +253,7 @@ impl Walk<'_, '_> {
             }
         {
             self.inspected_player(player)?;
-            return self.shows_cards(count, false);
+            return self.shows_cards(count);
         }
         let actor = self.scan
             || viewer.is_you()

@@ -372,9 +372,12 @@ impl Walk<'_, '_> {
         ) && (minimum == maximum || minimum.as_fixed().is_some_and(|least| *least <= one))
             && (maximum.as_fixed().is_some()
                 || matches!(
-                    from,
+                    from.whole(),
                     SetExpr::Matching {
                         zone: ZoneExpr::Hand { .. },
+                        ..
+                    } | SetExpr::Past {
+                        of: Past::Shown { .. },
                         ..
                     }
                 ))

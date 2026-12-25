@@ -47,8 +47,8 @@ fn reject(detail: &str) -> Failure {
 pub(super) struct Selection {
     pub(super) pool: Shown,
     filter: kir::Pred,
-    minimum: u32,
-    maximum: u32,
+    minimum: kir::Amount,
+    maximum: kir::Amount,
 }
 
 /// CR 608.2c-d: the shown cards of `filter` that the picks among them left
@@ -184,14 +184,18 @@ pub(super) fn selection(
     // CR 107.1c, 608.2d: "any number" of them is up to every card shown.
     let any = super::counters::any_number(amount);
     let maximum = if any {
-        (pool.count).ok_or_else(|| reject("any_number_computed_count"))?
+        pool.total()
     } else {
-        super::look::count(amount)?
+        super::look::prefix_count(cx, amount)?
     };
+    let none = any || up_to || optional;
     Ok(Some(Selection {
         pool,
         filter,
-        minimum: if any || up_to || optional { 0 } else { maximum },
+        minimum: match none {
+            true => kir::Amount::fixed(0),
+            false => maximum.clone(),
+        },
         maximum,
     }))
 }
@@ -303,8 +307,8 @@ pub(super) fn choose(
         chooser: kir::ChoiceBy::decision(actor(cx, &selection.pool)),
         domain: kir::ChoiceDomain::Objects {
             set,
-            minimum: kir::Amount::fixed(i64::from(selection.minimum)),
-            maximum: kir::Amount::fixed(i64::from(selection.maximum)),
+            minimum: selection.minimum,
+            maximum: selection.maximum,
             together: None,
         },
         body: Box::new(kir::Node::Seq(vec![])),
@@ -359,13 +363,12 @@ fn lower_at(
                 let to = destination(cx, movement, &pool)?;
                 // A card that may stay behind is not one of the rest, so
                 // they are chosen, every one of them.
-                if !leaves_library(&to)
-                    && let Some(all) = pool.count
-                {
+                if !leaves_library(&to) {
+                    let all = pool.total();
                     let every = Selection {
                         pool,
                         filter,
-                        minimum: all,
+                        minimum: all.clone(),
                         maximum: all,
                     };
                     return choose_and_move(cx, what, every, to).map(Some);
@@ -385,8 +388,8 @@ fn lower_at(
                     let selection = Selection {
                         pool: pool.clone(),
                         filter,
-                        minimum: 0,
-                        maximum: 1,
+                        minimum: kir::Amount::fixed(0),
+                        maximum: kir::Amount::fixed(1),
                     };
                     instructions.extend(choose_and_move(cx, what, selection, to.clone())?);
                 }
@@ -395,6 +398,8 @@ fn lower_at(
             let Some(selection) = selection(cx, what, may)? else {
                 return Ok(None);
             };
+            // CR 608.2c: "that creature" is the one this move put there.
+            references::lowered(s, at + 1);
             reads_besides_offer(s, &reads)?;
             let to = destination(cx, movement, &selection.pool)?;
             choose_and_move(cx, what, selection, to).map(Some)
@@ -515,12 +520,12 @@ fn picked(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<Picked>, 
     if every(cx, what)?.is_some() {
         return Ok(Some(Picked::Exactly));
     }
-    Ok(
-        selection(cx, what, false)?.map(|selection| match selection.minimum {
-            0 => Picked::UpTo,
-            _ => Picked::Exactly,
-        }),
-    )
+    Ok(selection(cx, what, false)?.map(|selection| {
+        match selection.minimum == kir::Amount::fixed(0) {
+            true => Picked::UpTo,
+            false => Picked::Exactly,
+        }
+    }))
 }
 
 /// Where a move puts `shown` cards: onto the battlefield under the mover's

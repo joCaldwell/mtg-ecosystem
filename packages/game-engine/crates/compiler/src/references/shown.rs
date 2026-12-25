@@ -21,7 +21,7 @@ pub(crate) struct Shown {
     pub(crate) who: Option<ast::PlayerRef>,
     /// CR 402.3: whether they are a whole hand.
     pub(crate) hand: bool,
-    /// How many there are, when that number is fixed.
+    /// How many there are at most, when that number is fixed.
     pub(crate) count: Option<u32>,
     /// The cards they were picked from.
     pub(crate) from: Option<u32>,
@@ -66,6 +66,14 @@ impl Shown {
     pub(crate) fn counted(self, count: &Amount) -> Self {
         let count = count.as_fixed().and_then(mtg_contracts::Quantity::to_u32);
         Self { count, ..self }
+    }
+
+    /// CR 107.1c: at most how many "any number" of them are.
+    pub(crate) fn total(&self) -> Amount {
+        match self.count {
+            Some(count) => Amount::fixed(i64::from(count)),
+            None => Amount::Count { set: self.set() },
+        }
     }
 
     /// Every one of them, where it was shown. What a group picked is each
