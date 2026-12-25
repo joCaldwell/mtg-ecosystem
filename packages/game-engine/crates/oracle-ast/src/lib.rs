@@ -130,23 +130,25 @@ fn tag(object: &serde_json::Map<String, Value>, key: &str) -> Option<String> {
     object.get(key).map(Value::to_string)
 }
 
-/// Encode one dispatched union member with the literal tags its dispatch
-/// removed (`tags` holds each tag's JSON text).
-fn tagged<T: Serialize, S: Serializer>(
-    member: &T,
-    tags: &[(&str, &str)],
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    use serde::ser::Error as _;
-    let mut value = serde_json::to_value(member).map_err(S::Error::custom)?;
+/// Insert literal tags removed by union dispatch into a serialized object
+/// value (`tags` holds each tag's JSON text). Non-generic and non-inline so it
+/// compiles once instead of once per union variant.
+#[inline(never)]
+fn insert_tags(mut value: Value, tags: &[(&str, &str)]) -> Result<Value, String> {
     let object = value
         .as_object_mut()
-        .ok_or_else(|| S::Error::custom("tagged member is not an object"))?;
+        .ok_or_else(|| "tagged member is not an object".to_owned())?;
     for (key, json) in tags {
-        let tag = serde_json::from_str(json).map_err(S::Error::custom)?;
+        let tag = serde_json::from_str(json).map_err(|e| e.to_string())?;
         object.insert((*key).to_owned(), tag);
     }
-    value.serialize(serializer)
+    Ok(value)
+}
+
+/// Encode one dispatched union member as a `Value` with its dispatch tags.
+fn tagged_value<T: Serialize>(member: &T, tags: &[(&str, &str)]) -> Result<Value, String> {
+    let value = serde_json::to_value(member).map_err(|e| e.to_string())?;
+    insert_tags(value, tags)
 }
 
 /// A field whose only legal value is the integer `N`.

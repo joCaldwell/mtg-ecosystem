@@ -25,6 +25,21 @@ pub fn via_value(attr: TokenStream, item: TokenStream) -> TokenStream {
     }
 }
 
+/// Replace derived `#[inline]` `PartialEq`, `Clone`, and `Debug` (and, with
+/// `#[mtg_de::outline(serialize)]`, braced-struct `Serialize`) on concrete
+/// non-`Copy` types with `#[inline(never)]` impls compiled once in the
+/// defining crate. Small `Copy` types are left untouched so they stay inline.
+#[proc_macro_attribute]
+pub fn outline(attr: TokenStream, item: TokenStream) -> TokenStream {
+    match expand_outline(attr, item) {
+        Ok(ts) => ts,
+        Err(msg) => {
+            let escaped = format!("{msg:?}");
+            format!("compile_error!({escaped});").parse().unwrap()
+        }
+    }
+}
+
 fn parse_sv_path(attr: TokenStream) -> String {
     let s = attr.to_string();
     let trimmed = s.trim();
@@ -161,11 +176,16 @@ fn has_derive(outer_attrs: &[Attr], name: &str) -> bool {
     false
 }
 
-fn strip_from_derive(
-    attr: &Attr,
-    strip_peq: bool,
-    strip_clone: bool,
-) -> Option<Option<TokenStream>> {
+#[derive(Default, Clone, Copy)]
+struct StripDerives {
+    deserialize: bool,
+    partial_eq: bool,
+    clone: bool,
+    debug: bool,
+    serialize: bool,
+}
+
+fn strip_from_derive(attr: &Attr, strip: StripDerives) -> Option<Option<TokenStream>> {
     let inner: Vec<TokenTree> = attr.inner.clone().into_iter().collect();
     if inner.len() != 2 {
         return None;
@@ -187,9 +207,11 @@ fn strip_from_derive(
             .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join("");
-        if is_derive_path(&joined, "Deserialize")
-            || (strip_peq && is_derive_path(&joined, "PartialEq"))
-            || (strip_clone && is_derive_path(&joined, "Clone"))
+        if (strip.deserialize && is_derive_path(&joined, "Deserialize"))
+            || (strip.partial_eq && is_derive_path(&joined, "PartialEq"))
+            || (strip.clone && is_derive_path(&joined, "Clone"))
+            || (strip.debug && is_derive_path(&joined, "Debug"))
+            || (strip.serialize && is_derive_path(&joined, "Serialize"))
         {
             continue;
         }
@@ -244,6 +266,9 @@ struct SerdeMeta {
     deny_unknown_fields: bool,
     bound_empty: bool,
     deserialize_bound: Option<String>,
+    skip_serializing: bool,
+    skip_serializing_if: Option<String>,
+    serialize_with: Option<String>,
     unsupported: Option<String>,
 }
 
@@ -328,11 +353,20 @@ fn parse_serde_meta(attrs: &[Attr]) -> SerdeMeta {
                     "untagged" => meta.untagged = true,
                     "transparent" => meta.transparent = true,
                     "default" => meta.has_default = true,
-                    "skip_serializing" => {}
+                    "skip_serializing" => meta.skip_serializing = true,
                     _ => meta.note_unsupported(key),
                 }
             } else if item.len() == 3 && item[1].to_string() == "=" {
                 if matches!(key.as_str(), "skip_serializing_if" | "serialize_with") {
+                    if let Ok(val) = unquote_plain_string_literal(&item[2]) {
+                        if key == "skip_serializing_if" {
+                            meta.skip_serializing_if = Some(val);
+                        } else {
+                            meta.serialize_with = Some(val);
+                        }
+                    } else {
+                        meta.note_unsupported(key);
+                    }
                     continue;
                 }
                 match unquote_plain_string_literal(&item[2]) {
@@ -618,8 +652,15 @@ fn expand(item: TokenStream, sv_path: &str) -> Result<TokenStream, String> {
     let outline_clone = can_outline_traits && has_derive(&outer_attrs, "Clone");
 
     let mut orig_out = TokenStream::new();
+    let strip = StripDerives {
+        deserialize: true,
+        partial_eq: outline_peq,
+        clone: outline_clone,
+        debug: false,
+        serialize: false,
+    };
     for attr in &outer_attrs {
-        if let Some(rewritten) = strip_from_derive(attr, outline_peq, outline_clone) {
+        if let Some(rewritten) = strip_from_derive(attr, strip) {
             if let Some(ts) = rewritten {
                 orig_out.extend(ts);
             }
@@ -673,8 +714,93 @@ fn expand(item: TokenStream, sv_path: &str) -> Result<TokenStream, String> {
 
     orig_out.extend(generated);
     if outline_peq || outline_clone {
-        let outlined =
-            emit_outline_traits(&kind, &name, &tokens[pos..], outline_peq, outline_clone)?;
+        let outlined = emit_outline_traits(
+            &kind,
+            &name,
+            &serde_meta,
+            &tokens[pos..],
+            OutlineFlags {
+                partial_eq: outline_peq,
+                clone: outline_clone,
+                debug: false,
+                serialize: false,
+            },
+        )?;
+        orig_out.extend(outlined);
+    }
+    Ok(orig_out)
+}
+
+fn expand_outline(attr: TokenStream, item: TokenStream) -> Result<TokenStream, String> {
+    let attr_str = attr.to_string();
+    let want_serialize = match attr_str.trim() {
+        "" => false,
+        "serialize" => true,
+        other => return Err(format!("outline: unsupported argument `{other}`")),
+    };
+    let tokens = flatten_invisible(item);
+    let mut pos = 0;
+    let outer_attrs = parse_attrs(&tokens, &mut pos);
+    let serde_meta = parse_serde_meta(&outer_attrs);
+
+    let item_start = pos;
+    skip_visibility(&tokens, &mut pos);
+    let kind = tokens
+        .get(pos)
+        .map(ToString::to_string)
+        .ok_or("outline: unexpected end of item")?;
+    pos += 1;
+    let name = match tokens.get(pos) {
+        Some(TokenTree::Ident(id)) => id.clone(),
+        _ => return Err("outline: expected item name".into()),
+    };
+    pos += 1;
+
+    let mut generics = parse_generics(&tokens, &mut pos)?;
+    generics.where_clause = parse_where_clause(&tokens, &mut pos);
+
+    let can_outline = generics.type_args.is_empty()
+        && !has_derive(&outer_attrs, "Copy")
+        && !tokens_have_cfg(&tokens[pos..]);
+    let flags = OutlineFlags {
+        partial_eq: can_outline && has_derive(&outer_attrs, "PartialEq"),
+        clone: can_outline && has_derive(&outer_attrs, "Clone"),
+        debug: can_outline && has_derive(&outer_attrs, "Debug"),
+        serialize: want_serialize
+            && can_outline
+            && kind == "struct"
+            && has_derive(&outer_attrs, "Serialize"),
+    };
+
+    let strip = StripDerives {
+        deserialize: false,
+        partial_eq: flags.partial_eq,
+        clone: flags.clone,
+        debug: flags.debug,
+        serialize: flags.serialize,
+    };
+    let keep_serde = has_derive(&outer_attrs, "Deserialize")
+        || has_derive(&outer_attrs, "JsonSchema")
+        || (has_derive(&outer_attrs, "Serialize") && !flags.serialize);
+
+    let mut orig_out = TokenStream::new();
+    for attr in &outer_attrs {
+        if let Some(rewritten) = strip_from_derive(attr, strip) {
+            if let Some(ts) = rewritten {
+                orig_out.extend(ts);
+            }
+        } else if keep_serde || attr.name != "serde" {
+            orig_out.extend(attr.tokens.clone());
+        }
+    }
+    if keep_serde {
+        orig_out.extend(tokens[item_start..].iter().cloned());
+    } else {
+        orig_out.extend(strip_serde_attrs_deep(&tokens[item_start..]));
+    }
+
+    if flags.any() {
+        let outlined = emit_outline_traits(&kind, &name, &serde_meta, &tokens[pos..], flags)?;
         orig_out.extend(outlined);
     }
     Ok(orig_out)
@@ -1902,19 +2028,35 @@ fn expand_remote_enum(
     wrap_impl(name, &empty_g, sv_path, &body_code)
 }
 
+#[derive(Clone, Copy)]
+struct OutlineFlags {
+    partial_eq: bool,
+    clone: bool,
+    debug: bool,
+    serialize: bool,
+}
+
+impl OutlineFlags {
+    fn any(self) -> bool {
+        self.partial_eq || self.clone || self.debug || self.serialize
+    }
+}
+
 fn emit_outline_traits(
     kind: &str,
     name: &Ident,
+    container_meta: &SerdeMeta,
     rest: &[TokenTree],
-    emit_peq: bool,
-    emit_clone: bool,
+    flags: OutlineFlags,
 ) -> Result<TokenStream, String> {
     let mut code = String::new();
+    let name_str = name.to_string();
+    let name_disp = name_str.trim_start_matches("r#");
     match kind {
         "struct" => match rest.first() {
             Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Brace => {
                 let fields = parse_struct_fields(g.stream())?;
-                if emit_peq {
+                if flags.partial_eq {
                     let expr = if fields.is_empty() {
                         "true".to_owned()
                     } else {
@@ -1934,7 +2076,7 @@ fn emit_outline_traits(
                         }}\n"
                     ));
                 }
-                if emit_clone {
+                if flags.clone {
                     let inits = fields
                         .iter()
                         .map(|f| {
@@ -1952,10 +2094,127 @@ fn emit_outline_traits(
                         }}\n"
                     ));
                 }
+                if flags.debug {
+                    let body = if fields.is_empty() {
+                        format!("f.debug_struct({name_disp:?}).finish()")
+                    } else {
+                        let calls = fields
+                            .iter()
+                            .map(|f| {
+                                let label = f.name.trim_start_matches("r#");
+                                format!("__s.field({label:?}, &self.{});", f.name)
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n        ");
+                        format!(
+                            "let mut __s = f.debug_struct({name_disp:?});\n        \
+                            {calls}\n        \
+                            __s.finish()"
+                        )
+                    };
+                    code.push_str(&format!(
+                        "#[automatically_derived]\n\
+                        impl ::core::fmt::Debug for {name} {{\n\
+                            #[inline(never)]\n\
+                            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {{\n\
+                                {body}\n\
+                            }}\n\
+                        }}\n"
+                    ));
+                }
+                if flags.serialize {
+                    if let Some(attr) = &container_meta.unsupported {
+                        return Err(format!(
+                            "outline(serialize)({name}): unsupported container serde attribute `{attr}`"
+                        ));
+                    }
+                    if container_meta.tag.is_some()
+                        || container_meta.content.is_some()
+                        || container_meta.untagged
+                        || container_meta.transparent
+                        || container_meta.rename.is_some()
+                        || container_meta.rename_all.is_some()
+                        || container_meta.serialize_with.is_some()
+                    {
+                        return Err(format!(
+                            "outline(serialize)({name}): unsupported container serde serialize attribute"
+                        ));
+                    }
+                    let mut stmts = String::new();
+                    for f in &fields {
+                        if let Some(attr) = &f.meta.unsupported {
+                            return Err(format!(
+                                "outline(serialize)({name}.{}): unsupported serde attribute `{attr}`",
+                                f.name
+                            ));
+                        }
+                        if f.meta.serialize_with.is_some() || f.meta.skip_serializing {
+                            return Err(format!(
+                                "outline(serialize)({name}.{}): unsupported serialize_with/skip_serializing",
+                                f.name
+                            ));
+                        }
+                        let key = f
+                            .meta
+                            .rename
+                            .as_deref()
+                            .unwrap_or_else(|| f.name.trim_start_matches("r#"));
+                        match f.meta.skip_serializing_if.as_deref() {
+                            None => {
+                                stmts.push_str(&format!(
+                                    "__map.insert(::std::string::String::from({key:?}), ::serde_json::to_value(&self.{})?);\n",
+                                    f.name
+                                ));
+                            }
+                            Some("Option::is_none") => {
+                                stmts.push_str(&format!(
+                                    "if let ::core::option::Option::Some(__v) = &self.{} {{\n\
+                                        __map.insert(::std::string::String::from({key:?}), ::serde_json::to_value(__v)?);\n\
+                                    }}\n",
+                                    f.name
+                                ));
+                            }
+                            Some(other) => {
+                                return Err(format!(
+                                    "outline(serialize)({name}.{}): unsupported skip_serializing_if `{other}`",
+                                    f.name
+                                ));
+                            }
+                        }
+                    }
+                    let map_binding = if fields.is_empty() {
+                        "let __map = ::serde_json::Map::new();"
+                    } else {
+                        "let mut __map = ::serde_json::Map::new();"
+                    };
+                    code.push_str(&format!(
+                        "impl {name} {{\n\
+                            #[inline(never)]\n\
+                            fn __mtg_outline_to_value(&self) -> ::core::result::Result<::serde_json::Value, ::serde_json::Error> {{\n\
+                                {map_binding}\n\
+                                {stmts}\
+                                ::core::result::Result::Ok(::serde_json::Value::Object(__map))\n\
+                            }}\n\
+                        }}\n\
+                        #[automatically_derived]\n\
+                        impl ::serde::Serialize for {name} {{\n\
+                            fn serialize<__S: ::serde::Serializer>(&self, serializer: __S) -> ::core::result::Result<__S::Ok, __S::Error> {{\n\
+                                self.__mtg_outline_to_value()\n\
+                                    .map_err(::serde::ser::Error::custom)?\n\
+                                    .serialize(serializer)\n\
+                            }}\n\
+                        }}\n"
+                    ));
+                }
             }
             Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis => {
                 let fields = parse_tuple_fields(g.stream())?;
-                if emit_peq {
+                if flags.serialize {
+                    return Err(format!(
+                        "outline(serialize)({name}): only braced structs are supported"
+                    ));
+                }
+                if flags.partial_eq {
                     let expr = if fields.is_empty() {
                         "true".to_owned()
                     } else {
@@ -1974,7 +2233,7 @@ fn emit_outline_traits(
                         }}\n"
                     ));
                 }
-                if emit_clone {
+                if flags.clone {
                     let inits = (0..fields.len())
                         .map(|i| format!("::core::clone::Clone::clone(&self.{i})"))
                         .collect::<Vec<_>>()
@@ -1989,9 +2248,38 @@ fn emit_outline_traits(
                         }}\n"
                     ));
                 }
+                if flags.debug {
+                    let body = if fields.is_empty() {
+                        format!("f.debug_tuple({name_disp:?}).finish()")
+                    } else {
+                        let calls = (0..fields.len())
+                            .map(|i| format!("__s.field(&self.{i});"))
+                            .collect::<Vec<_>>()
+                            .join("\n        ");
+                        format!(
+                            "let mut __s = f.debug_tuple({name_disp:?});\n        \
+                            {calls}\n        \
+                            __s.finish()"
+                        )
+                    };
+                    code.push_str(&format!(
+                        "#[automatically_derived]\n\
+                        impl ::core::fmt::Debug for {name} {{\n\
+                            #[inline(never)]\n\
+                            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {{\n\
+                                {body}\n\
+                            }}\n\
+                        }}\n"
+                    ));
+                }
             }
             _ => {
-                if emit_peq {
+                if flags.serialize {
+                    return Err(format!(
+                        "outline(serialize)({name}): only braced structs are supported"
+                    ));
+                }
+                if flags.partial_eq {
                     code.push_str(&format!(
                         "#[automatically_derived]\n\
                         impl ::core::cmp::PartialEq for {name} {{\n\
@@ -2000,12 +2288,23 @@ fn emit_outline_traits(
                         }}\n"
                     ));
                 }
-                if emit_clone {
+                if flags.clone {
                     code.push_str(&format!(
                         "#[automatically_derived]\n\
                         impl ::core::clone::Clone for {name} {{\n\
                             #[inline(never)]\n\
                             fn clone(&self) -> Self {{ Self }}\n\
+                        }}\n"
+                    ));
+                }
+                if flags.debug {
+                    code.push_str(&format!(
+                        "#[automatically_derived]\n\
+                        impl ::core::fmt::Debug for {name} {{\n\
+                            #[inline(never)]\n\
+                            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {{\n\
+                                f.write_str({name_disp:?})\n\
+                            }}\n\
                         }}\n"
                     ));
                 }
@@ -2016,7 +2315,7 @@ fn emit_outline_traits(
                 return Err(format!("via_value({name}): expected enum body"));
             };
             let variants = parse_variants(name, g.stream())?;
-            if emit_peq {
+            if flags.partial_eq {
                 let mut arms = String::new();
                 for v in &variants {
                     let vn = &v.name;
@@ -2072,6 +2371,8 @@ fn emit_outline_traits(
                 }
                 let body = if arms.is_empty() {
                     "::core::mem::discriminant(self) == ::core::mem::discriminant(other)".to_owned()
+                } else if variants.len() == 1 {
+                    format!("match (self, other) {{\n{arms}\n}}")
                 } else {
                     format!(
                         "if ::core::mem::discriminant(self) != ::core::mem::discriminant(other) {{\n\
@@ -2093,7 +2394,7 @@ fn emit_outline_traits(
                     }}\n"
                 ));
             }
-            if emit_clone {
+            if flags.clone {
                 let mut arms = String::new();
                 for v in &variants {
                     let vn = &v.name;
@@ -2142,6 +2443,73 @@ fn emit_outline_traits(
                     impl ::core::clone::Clone for {name} {{\n\
                         #[inline(never)]\n\
                         fn clone(&self) -> Self {{\n\
+                            match self {{\n\
+                                {arms}\n\
+                            }}\n\
+                        }}\n\
+                    }}\n"
+                ));
+            }
+            if flags.debug {
+                let mut arms = String::new();
+                for v in &variants {
+                    let vn = &v.name;
+                    let vn_str = vn.to_string();
+                    let vn_disp = vn_str.trim_start_matches("r#");
+                    match &v.body {
+                        VariantBody::Unit => {
+                            arms.push_str(&format!("Self::{vn} => f.write_str({vn_disp:?}),\n"));
+                        }
+                        VariantBody::Struct { fields } if fields.is_empty() => {
+                            arms.push_str(&format!(
+                                "Self::{vn} {{}} => f.debug_struct({vn_disp:?}).finish(),\n"
+                            ));
+                        }
+                        VariantBody::Struct { fields } => {
+                            let pat = fields
+                                .iter()
+                                .map(|f| {
+                                    format!("{}: __f_{}", f.name, f.name.trim_start_matches("r#"))
+                                })
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            let calls = fields
+                                .iter()
+                                .map(|f| {
+                                    let label = f.name.trim_start_matches("r#");
+                                    format!("__s.field({label:?}, __f_{label});")
+                                })
+                                .collect::<Vec<_>>()
+                                .join(" ");
+                            arms.push_str(&format!(
+                                "Self::{vn} {{ {pat} }} => {{ let mut __s = f.debug_struct({vn_disp:?}); {calls} __s.finish() }}\n"
+                            ));
+                        }
+                        VariantBody::Tuple(fields) if fields.is_empty() => {
+                            arms.push_str(&format!(
+                                "Self::{vn}() => f.debug_tuple({vn_disp:?}).finish(),\n"
+                            ));
+                        }
+                        VariantBody::Tuple(fields) => {
+                            let pat = (0..fields.len())
+                                .map(|i| format!("__f{i}"))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            let calls = (0..fields.len())
+                                .map(|i| format!("__s.field(__f{i});"))
+                                .collect::<Vec<_>>()
+                                .join(" ");
+                            arms.push_str(&format!(
+                                "Self::{vn}({pat}) => {{ let mut __s = f.debug_tuple({vn_disp:?}); {calls} __s.finish() }}\n"
+                            ));
+                        }
+                    }
+                }
+                code.push_str(&format!(
+                    "#[automatically_derived]\n\
+                    impl ::core::fmt::Debug for {name} {{\n\
+                        #[inline(never)]\n\
+                        fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {{\n\
                             match self {{\n\
                                 {arms}\n\
                             }}\n\

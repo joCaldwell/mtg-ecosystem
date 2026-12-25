@@ -1,10 +1,10 @@
 [
   {
     "cut": "r7",
-    "manifest_file": "archive-manifest-r7-candidate-ad82c38aa91d9a41dd667efa975136e89c23d0c3088adfdab79f1c0dcf026ac9.json",
-    "manifest_sha256": "ad82c38aa91d9a41dd667efa975136e89c23d0c3088adfdab79f1c0dcf026ac9",
-    "file_sha256": "b74488e294127da2a8b7113676f6a65813bac85635a84cfbd6b9d647df3d5214",
-    "parser_revision": "7168d6ae191c1ff373a137500a06a25c0fb6848d",
+    "manifest_file": "archive-manifest-r7-candidate-2120c0f2c26d0fa543a06990171bbb6747ae1285b97e8fedd5a3617858d48628.json",
+    "manifest_sha256": "2120c0f2c26d0fa543a06990171bbb6747ae1285b97e8fedd5a3617858d48628",
+    "file_sha256": "e99a8562709ea1a487ce5f1e14dc9f78020fb8f9f76a61303b4645b1277c8896",
+    "parser_revision": "a66ce7ecebf4f1f85a9ae6ef2402d0656b18dc2d",
     "parser_source_sha256": "75d1a7ac136f21cfa9787fbc8e900cd5eea39c2b73918c113a1a1f21b44b0c58",
     "corpus_sha256": "6d478a565f622ff23d8373e31914fe5bcc141b521d5a2f4d23fcdfee90aa20f4",
     "r6": {
@@ -14,15 +14,15 @@
       "canonical_records_sha256": "b1782c85d8e00f4ca518671fc6767d5618db6f3e8468dfbf9bae37ea7cb7f1c3",
       "printed_schema_sha256": "372726596d541248b2b2caf0bfe2797b8b98ab19d513ec4a251044e0585dcf35",
       "printed_vocabulary_sha256": "9cb5c98e08b292d267afa16e657a2f5f58aa4ca9af7ff31d05c31ab78b379d3e",
-      "printed_generator_sha256": "d3d6583e1d32a4083faab5117b037c7c14a953d90d0714ecf69c6611b04feada",
+      "printed_generator_sha256": "8a5a04a09fd0e19eb645b66d34c649965425b27623aee11c199182b71a2bf2a5",
       "printed_records_sha256": "b4bdad2282d50309e8739a003816147e5e3549f15bbfa5d44a2f7fceb5db2783",
       "name_catalog_sha256": "0230b777080c7f7b07ce063bd939888cf54e8782b76972540d1e51e0a70cd173",
       "name_catalog_names": 40753
     },
     "baseline": {
       "cut": "r7",
-      "manifestSha256": "9981d2f39c94502827655a2778a6678f93d73046446416dc2519682692e4c2d3",
-      "fileSha256": "f81ce808ca8e09e90fb8bb1bfb68067b32f84547ff46c44cb4ce6b5414ae5e1e"
+      "manifestSha256": "ad82c38aa91d9a41dd667efa975136e89c23d0c3088adfdab79f1c0dcf026ac9",
+      "fileSha256": "b74488e294127da2a8b7113676f6a65813bac85635a84cfbd6b9d647df3d5214"
     }
   }
 ]

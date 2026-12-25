@@ -47,7 +47,7 @@ function inventory(name: "Effect" | "Trigger", discriminant: string): string {
     if (!member) throw new Error(`${name}: unrecognized variant ${line}`);
     return { variant: member[1], payload: member[2] };
   });
-  const encoder = body(`impl Serialize for ${name}`);
+  const encoder = body(`impl ${name}`);
   const encoded = [...encoder.matchAll(/^            \w+::(\w+)\(member\) => (.+),$/gm)];
   if (encoded.length !== members.length) throw new Error(`${name}: unexpected encoder shape`);
   const encodings = new Map(encoded.map(([, variant, expression]) => [variant, expression]));
@@ -57,8 +57,8 @@ function inventory(name: "Effect" | "Trigger", discriminant: string): string {
   for (const { variant, payload } of members) {
     const expression = encodings.get(variant);
     const inserted = new Map<string, string>();
-    if (expression !== "member.serialize(serializer)") {
-      const literalTags = expression?.match(/^tagged\(member, &\[(.+)\], serializer\)$/)?.[1];
+    if (expression !== "serde_json::to_value(member).map_err(|e| e.to_string())") {
+      const literalTags = expression?.match(/^tagged_value\(member, &\[(.+)\]\)$/)?.[1];
       if (!literalTags) throw new Error(`${name}::${variant}: unrecognized encoder`);
       const tuples = [...literalTags.matchAll(/\(("(?:[^"\\]|\\.)*"), ("(?:[^"\\]|\\.)*")\)/g)];
       if (tuples.map(([tuple]) => tuple).join(", ") !== literalTags)

@@ -289,6 +289,10 @@ export interface PlayAttack {
   readonly tone: number;
   /** `short` names a planeswalker it attacks: too narrow for the name, the mark shows the planeswalker symbol. */
   readonly planeswalker?: boolean;
+  /** The seat's number, where `short` has a person's name: a stack attacking several shows it where the names don't fit. */
+  readonly number?: string;
+  /** How many players its controller can attack: a stack attacking them all says "All". */
+  readonly rivals?: number;
 }
 
 /** `kind` is the card's type as it is now (attachedKind); absent, it is

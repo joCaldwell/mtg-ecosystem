@@ -61,7 +61,8 @@ export function candidateSplit(adapter: Pick<PlayAdapter, 'candidate' | 'amount'
     const pile = adapter.pile?.(card.id);
     if (pile) return JSON.stringify([pile, card.attack?.label]);
     const candidate = offer(card.id);
-    return candidate && (candidate.price || !candidate.quiet && !candidate.grouped) ? JSON.stringify(candidate) : '';
+    // Attackers of different seats come apart to be picked: which one matters.
+    return candidate && (candidate.price || !candidate.quiet && !candidate.grouped) ? JSON.stringify([candidate, card.attack?.label]) : '';
   }, { apart: (card: PlayCard) => !!adapter.pile?.(card.id) });
 }
 
