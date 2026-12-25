@@ -19,7 +19,7 @@ import { parsePairedCondition } from "./soulbond.ts";
 import { parseMostCommonColorCondition } from "./color-majority.ts";
 import { parseAttributeComparison } from "./attribute-comparisons.ts";
 import { parseGraveyardPosition } from "./graveyard-position.ts";
-import { parseAggregateCondition, parseControllerState, parseCopularZoneCount, parseCountWithCounters, parseDeclaredAttackers, parseHandCount, parseHasKeyword, parseKicked, parseManaSpent, parseOwnedInExile, parsePersonalZoneCount, parsePlayerCounters, parseQualifiedCount, parseSingleTargetCondition, parseZoneSize, parseZoneState } from "./condition-state.ts";
+import { parseAggregateCondition, parseControllerState, parseGroupState, parseCountWithCounters, parseDeclaredAttackers, parseHandCount, parseHasKeyword, parseKicked, parseManaSpent, parseOwnedInExile, parsePersonalZoneCount, parsePlayerCounters, parseQualifiedCount, parseSingleTargetCondition, parseZoneSize, parseZoneState } from "./condition-state.ts";
 import { parseSearchHistory } from "./condition-history.ts";
 import { parseHappenedCondition } from "./happened.ts";
 
@@ -90,8 +90,23 @@ function parseAtom(c: Cursor, g: ConditionGrammar): Condition | null {
   const aggregate = parseAggregateCondition(c, g) ?? parsePlayerCounters(c, g);
   if (aggregate) return aggregate;
   return parseCountWithCounters(c, g) ?? (g.declaredAttackers ? parseDeclaredAttackers(c, g) : null) ?? parseSingleTargetCondition(c)
-    ?? parsePutActionOutcome(c, g) ?? parseEventOutcome(c, g) ?? parseAttributeComparison(c, g) ?? parseGraveyardPosition(c, g) ?? parseCharacteristicRelationCondition(c, g) ?? parseSearchHistory(c, g) ?? parseZoneState(c, g) ?? parseControllerState(c, g) ?? parseKicked(c, g) ?? parseHandCount(c, g) ?? parsePersonalZoneCount(c, g) ?? parseOwnedInExile(c, g) ?? parseZoneSize(c, g) ?? parseCopularZoneCount(c, g) ?? parseQualifiedCount(c, g)
+    ?? parsePutActionOutcome(c, g) ?? parseEventOutcome(c, g) ?? parseAttributeComparison(c, g) ?? parseGraveyardPosition(c, g) ?? parseCharacteristicRelationCondition(c, g) ?? parseSearchHistory(c, g) ?? parseZoneState(c, g) ?? parseControllerState(c, g) ?? parseKicked(c, g) ?? parseHandCount(c, g) ?? parsePersonalZoneCount(c, g) ?? parseOwnedInExile(c, g) ?? parseZoneSize(c, g) ?? parseGroupState(c, g) ?? parseQualifiedCount(c, g)
     ?? parseHasKeyword(c, g) ?? parseManaSpent(c, g) ?? parseHappenedCondition(c, g) ?? g.parseAtomic(c);
+}
+
+/** "You control no permanents and have no cards in hand": one player the text
+ * identifies is the subject of both. "An opponent" would leave open whether
+ * the same one is meant. */
+function parseSharedSubject(c: Cursor, g: ConditionGrammar, start: number): Condition | null {
+  if (!c.isWord("control", "controls", "have", "has")) return null;
+  const subject = new Cursor(c.tokens.slice(start, c.pos));
+  const who = g.parsePlayerRef(subject);
+  if (!who || !["you", "that-player", "defending-player"].includes(who.player)) return null;
+  const clause = new Cursor([...c.tokens.slice(start, start + subject.pos), ...c.tokens.slice(c.pos)]);
+  const condition = parseAtom(clause, g);
+  if (!condition) return null;
+  c.pos += clause.pos - subject.pos;
+  return condition;
 }
 
 /** Repeated complete clauses can form an unambiguous boolean expression.
@@ -99,6 +114,7 @@ function parseAtom(c: Cursor, g: ConditionGrammar): Condition | null {
  * without an explicit grouping syntax fail instead of inventing precedence. */
 export function parseConditionExpression(c: Cursor, g: ConditionGrammar): Condition | null {
   return c.attempt(c => {
+    const start = c.pos;
     const first = parseAtom(c, g);
     if (!first) return null;
     const conditions = [first];
@@ -108,7 +124,7 @@ export function parseConditionExpression(c: Cursor, g: ConditionGrammar): Condit
         const join = c.word("and", "or");
         if (join !== "and" && join !== "or") return null;
         c.word("if");
-        const condition = parseAtom(c, g);
+        const condition = parseAtom(c, g) ?? parseSharedSubject(c, g, start);
         return condition && { join, condition };
       });
       if (!next) break;

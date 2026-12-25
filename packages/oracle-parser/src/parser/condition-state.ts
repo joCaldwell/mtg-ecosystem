@@ -3,6 +3,10 @@
 import type { CombatDefender, Comparison, Condition, Cost, ObjectFilter, ObjectRef, ZoneRef } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { isManaSymbol } from "../symbols.ts";
+import { STATUS_WORDS } from "../vocab.ts";
+import { parseColorSetPredicate } from "./color-predicates.ts";
+import { parseObjectRelationPredicate } from "./ref-filter-heads.ts";
+import { parseFilterExpression } from "./ref-filters.ts";
 import { parseKeywordName } from "./keywords.ts";
 import { parseAggregateCount } from "./aggregates.ts";
 import { handOf } from "./comparatives.ts";
@@ -153,26 +157,64 @@ function hasZone(filter: ObjectFilter): boolean {
   return !!filter.zone || !!filter.allOf?.some(hasZone) || !!filter.anyOf?.some(hasZone);
 }
 
-/** "Twenty or more creature cards are in your graveyard" explicitly counts
- * the current zone contents. The copula cannot be discarded as filler in
- * historical clauses such as "were put into" or "have left". */
-export function parseCopularZoneCount(c: Cursor, g: ConditionGrammar): Condition | null {
-  return c.attempt(c => {
-    // "An artifact card is in your graveyard" is existential, not exactly one.
-    const existential = c.word("a", "an") !== null;
-    const comparison = existential ? { op: "ge" as const, value: one } : parseComparison(c, g);
-    const of = comparison && g.parseFilter(c);
-    if (!of || !comparison || hasZone(of) || c.word("are", "is") === null) return null;
-    // "Four or more creatures are attacking": the current number of
-    // attacking creatures (CR 506.4), as "there are … attacking creatures".
-    // Existential "a creature is attacking" keeps its status condition.
-    if (!existential && !of.status && c.word("attacking") !== null && !c.isWord("you", "a", "an", "that", "this", "planeswalkers", "battles", "it", "them"))
-      return { condition: "count", of: { ...of, status: ["attacking"] }, comparison };
-    if (c.words("on", "the", "battlefield")) return { condition: "count", of: { ...of, zone: { zone: "battlefield" } }, comparison };
-    if (c.word("in") === null) return null;
+/** What "is" says of a thing: where it is, its status, what it is attached to
+ * or fighting, its exact power and toughness, or an adjective or kind. */
+export function parseStatePredicate(c: Cursor, g: Pick<ConditionGrammar, "parseZoneRef">): ObjectFilter | null {
+  return parseLocation(c, g) ?? parseObjectRelationPredicate(c) ?? parseExactStats(c)
+    ?? c.attempt((c): ObjectFilter | null => {
+      const word = c.words("face", "down") ? "face-down" : c.words("face", "up") ? "face-up" : c.anyWord()?.value;
+      return word && STATUS_WORDS.has(word) ? { status: [word] } : null;
+    })
+    ?? c.attempt((c): ObjectFilter | null => {
+      c.word("a", "an");
+      return parseColorSetPredicate(c) ?? parseFilterExpression(c, true);
+    });
+}
+
+function parseLocation(c: Cursor, g: Pick<ConditionGrammar, "parseZoneRef">): ObjectFilter | null {
+  return c.attempt((c): ObjectFilter | null => {
+    if (c.word("exiled") !== null) return c.isWord("with", "by", "this") ? null : { zone: { zone: "exile" } };
+    if (c.word("in", "on") === null) return null;
     const zone = g.parseZoneRef(c);
-    if (!zone || zone.position || (["hand", "library", "graveyard"].includes(zone.zone) && zone.owner === undefined)) return null;
-    return { condition: "count", of: { ...of, zone }, comparison };
+    return zone && !zone.position && !(["hand", "library", "graveyard"].includes(zone.zone) && zone.owner === undefined) ? { zone } : null;
+  });
+}
+
+/** CR 208.1: "1/1" is exactly that power and toughness. */
+export function parseExactStats(c: Cursor): ObjectFilter | null {
+  return c.attempt((c): ObjectFilter | null => {
+    const power = c.number();
+    if (power === null || !c.punct("/")) return null;
+    const toughness = c.number();
+    const exactly = (value: number): Comparison => ({ op: "eq", value: { amount: "fixed", value } });
+    return toughness === null ? null : { properties: [{ property: "power", comparison: exactly(power) }, { property: "toughness", comparison: exactly(toughness) }] };
+  });
+}
+
+/** "Twenty or more creature cards are in your graveyard", "another creature
+ * is on the battlefield", "two or more creatures are blocking it": how many
+ * things of a kind are so now. "All nonland permanents you control are white"
+ * is that none of them isn't, and holds of none at all. The copula cannot be
+ * discarded as filler in historical clauses such as "were put into". */
+export function parseGroupState(c: Cursor, g: ConditionGrammar): Condition | null {
+  return c.attempt(c => {
+    const all = c.word("all") !== null;
+    const groups: { of: ObjectFilter; comparison: Comparison; existential: boolean }[] = [];
+    do {
+      // "An artifact card is in your graveyard" is existential, not exactly one.
+      const existential = !all && (c.word("a", "an") !== null || c.isWord("another"));
+      const comparison = all ? { op: "eq" as const, value: zero } : existential ? { op: "ge" as const, value: one } : parseComparison(c, g);
+      const of = comparison && g.parseFilter(c);
+      if (!of || !comparison || hasZone(of)) return null;
+      groups.push({ of, comparison, existential });
+    } while (!all && groups.length === 1 && groups[0].existential && c.word("and") !== null && c.isWord("a", "an"));
+    if (c.word("are", "is") === null) return null;
+    // Existential "a creature is attacking" keeps its status condition.
+    if (groups[0].existential && !c.isWord("in", "on")) return null;
+    const state = parseStatePredicate(c, g);
+    if (!state || groups.some(({ of }) => Object.keys(state).some(key => key in of))) return null;
+    const conditions = groups.map(({ of, comparison }): Condition => ({ condition: "count", of: all ? { ...of, noneOf: [state] } : { ...of, ...state }, comparison }));
+    return conditions.length === 1 ? conditions[0] : { condition: "all-of", conditions };
   });
 }
 

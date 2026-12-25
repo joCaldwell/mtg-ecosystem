@@ -89,6 +89,9 @@ test("turn-history player qualifiers, library-origin graveyard pools, per-turn c
     ["At the beginning of your end step, if three or more creatures attacked this turn, draw a card.", a => assert.match(json(a), /"act":"attack","measure":"attackers","comparison":\{"op":"ge"/)],
     ["Untap each creature you control that didn't attack or enter this turn.", a => assert.equal(json(a).match(/"comparison":\{"op":"eq"/g)?.length, 2)],
     ["You gain life equal to the noncombat damage dealt to your opponents this turn.", a => assert.match(json(a), /"who":\{"player":"each-opponent"\}.*"damage":"noncombat","measure":"amount"/)],
+    ["Whenever a creature you control enters, if that creature is 1/1, put two +1/+1 counters on it.", a => assert.match(json(a), /"property":"power","comparison":{"op":"eq".*"property":"toughness","comparison":{"op":"eq"/)],
+    ["At the beginning of your upkeep, if you control no permanents other than this enchantment and have no cards in hand, you win the game.", a => assert.equal(json(a).match(/"who":{"player":"you"},"of":/g)?.length, 2)],
+    ["At the beginning of your upkeep, if all nonland permanents you control are white, you gain 1 life.", a => assert.match(json(a), /"noneOf":\[{"colors":\["white"\]}\]},"comparison":{"op":"eq"/)],
     ["Destroy each creature that didn't enter this turn.", a => assert.match(json(a), /"act":"enter","what":{"match":"candidate"},"during":"this-turn","comparison":{"op":"eq"/)],
     ["Draw a card for each opponent who was dealt combat damage by this creature or a Dragon this turn.", a => assert.match(json(a), /"any-of","things":\[{"match":"object","what":{"ref":"this","noun":"creature"}},{"match":"filter","filter":{"subtypes":\["Dragon"\]}/)],
     ["At the beginning of your end step, if a counter was put on this creature this turn, draw a card.", a => assert.match(json(a), /"act":"put-counters","counter":"any","other":{"role":"holder","thing":{"match":"object"/)],
@@ -98,6 +101,8 @@ test("turn-history player qualifiers, library-origin graveyard pools, per-turn c
   runRejects([
     ["Draw a card for each creature you had enter this turn."],
     ["At the beginning of your end step, if a source you controlled dealt 5 or more damage this turn, draw a card."],
+    ["At the beginning of your upkeep, if an opponent controls no creatures and has no cards in hand, you win the game."],
+    ["At the beginning of your upkeep, if all nonland permanents you control are, you gain 1 life."],
     ["Destroy each creature that didn't enter the battlefield under your control this turn."],
     ["Untap each creature you control that didn't attack and enter this turn."],
     ["You gain life equal to the damage dealt to your opponents this turn by artifacts."],

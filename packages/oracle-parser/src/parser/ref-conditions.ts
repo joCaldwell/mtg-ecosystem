@@ -5,6 +5,7 @@ import { STATUS_WORDS } from "../vocab.ts";
 import { isManaSymbol } from "../symbols.ts";
 import { Cursor } from "./cursor.ts";
 import { parseConditionExpression, type ConditionGrammar } from "./conditions.ts";
+import { parseStatePredicate } from "./condition-state.ts";
 import { parseAttachmentCondition } from "./attachment-conditions.ts";
 import { parsePaidCosts } from "./paid-costs.ts";
 import { parseChosenNameQualifier } from "./choices.ts";
@@ -304,6 +305,8 @@ function parseStatusFilterAndRemainsCondition(c: Cursor): Condition | null {
         if (verb === "was" || verb === "wasn't") time = "previous";
         negate = verb === "isn't" || verb === "wasn't" || c.word("not") !== null;
       }
+      // "Still" only restates that it was so before.
+      if (!negate) c.word("still");
       const wrap = (of: Condition): Condition => negate ? { condition: "not", of } : of;
       // "A creature is attacking you": at least one matching creature attacks that
       // player or permanent (CR 508.1b); the status node carries no defender.
@@ -352,7 +355,7 @@ function parseStatusFilterAndRemainsCondition(c: Cursor): Condition | null {
         return chained && wrap(chained);
       }
       // A predicate may be adjective-only: "isn't legendary", "it's red".
-      const filter = parseColorSetPredicate(c) ?? parseFilter(c) ?? parseFilterExpression(c, true);
+      const filter = parseColorSetPredicate(c) ?? parseFilter(c) ?? (what.ref === "filter" ? parseFilterExpression(c, true) : parseStatePredicate(c, { parseZoneRef }));
       if (!filter) return null;
       const chained = moreStatuses({ condition: "is-filter", what, filter, ...(time ? { time } : {}) });
       return chained && wrap(chained);
