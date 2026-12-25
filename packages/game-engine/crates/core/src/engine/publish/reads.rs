@@ -2,6 +2,7 @@
 //! Resolution reads the event binding or payment, never these aliases.
 use super::*;
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::engine) struct ObjectRead {
@@ -9,6 +10,7 @@ pub(in crate::engine) struct ObjectRead {
     handles: Seats<Option<StoredObjectHandle>>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::engine) struct AmountRead {
@@ -80,6 +82,7 @@ impl AmountRead {
 
 /// CR 601.2h, 603.3b: what a stack entry bound before it resolves, a
 /// payment's or its trigger event's, never both.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(in crate::engine) enum StackBound {
@@ -115,6 +118,7 @@ impl StackBound {
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::engine) struct PaymentReads {

@@ -1,6 +1,7 @@
 use super::*;
 use mtg_contracts::kir::{SkipDuring, SkipTimes, TurnPart};
 
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
@@ -32,6 +33,7 @@ impl Phase {
 }
 
 /// CR 500.8: a phase of the current turn; `added` when an effect created it.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TurnPhase {
@@ -42,6 +44,7 @@ pub struct TurnPhase {
 /// CR 500.1, 500.8: the phases of the current turn that have begun, the
 /// current one last, and all those still to come, the next first. An added
 /// phase goes to the front of `to_come`; an empty one ends the turn.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PhaseSchedule {
@@ -79,6 +82,7 @@ impl PhaseSchedule {
 }
 
 // Steps in their chronological order within one phase.
+#[mtg_de::via_value]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -168,6 +172,7 @@ pub struct VisibleTurn {
 }
 
 /// The parts of the game an effect tells a player to go past (CR 614.10).
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Skip {
@@ -178,6 +183,7 @@ pub struct Skip {
 }
 
 /// A turn that hasn't begun.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ComingTurn {
@@ -186,6 +192,7 @@ pub struct ComingTurn {
     pub extra: bool,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum VisibleSetupPhase {
@@ -196,6 +203,7 @@ pub enum VisibleSetupPhase {
     OpeningActions,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleSetupPlayer {

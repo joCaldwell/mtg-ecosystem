@@ -5,6 +5,7 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::sync::LazyLock;
 
+#[mtg_de::via_value(crate)]
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Format {
@@ -26,6 +27,7 @@ pub struct Format {
     pub matches: Vec<u32>,
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeckSize {
@@ -39,12 +41,14 @@ impl DeckSize {
     }
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CommanderRule {
     pub max: usize,
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlayerCount {
@@ -118,6 +122,7 @@ impl schemars::JsonSchema for FormatId {
 
 /// A card's standing in one format, as Scryfall states it:
 /// https://scryfall.com/docs/api/cards ("legalities").
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Legality {

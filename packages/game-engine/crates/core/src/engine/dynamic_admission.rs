@@ -29,6 +29,7 @@ pub(super) fn dynamic_policy_digest(format: FormatId) -> Result<String, String> 
     digest(&(ADMISSION_DOMAIN, &*format, HEADLESS_TIER))
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeckRole {
@@ -39,6 +40,7 @@ pub enum DeckRole {
     Sideboard,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DynamicDeckEntry {
@@ -47,6 +49,7 @@ pub struct DynamicDeckEntry {
     pub role: DeckRole,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DynamicMatchConfig {
@@ -79,6 +82,7 @@ impl DynamicMatchConfig {
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeckGapCode {
@@ -92,6 +96,7 @@ pub enum DeckGapCode {
     UnsupportedCompanion,
 }
 
+#[mtg_de::via_value]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -117,6 +122,7 @@ pub enum CardGapCode {
     CopyCapacityUnreviewed,
 }
 
+#[mtg_de::via_value]
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -524,6 +530,7 @@ fn copy_capacity_unreviewed(capability: Capability) -> bool {
     matches!(capability, Capability::ControlledCreatureSpellCopyV1)
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DynamicAdmissionIdentity {

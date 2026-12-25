@@ -18,6 +18,7 @@ pub use world::*;
 pub const SEARCH_RECONSTRUCTION: &str = "foundations-fresh-precombat-v1";
 pub const SEARCH_INFORMATION: &str = "foundations-open-decklists-v1";
 pub const SEARCH_SAMPLER: &str = "foundations-uniform-v2";
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RememberedCard {
@@ -63,12 +64,14 @@ pub enum OwnKnowledgeAction {
     /// CR 701.24a: the library was shuffled after setup.
     Shuffled,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KnownHandMemory {
     pub player: PlayerId,
     pub oracle_id: String,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PublicSearchProfile {
@@ -82,12 +85,14 @@ pub struct PublicSearchProfile {
     pub decks: Seats<Decklist>,
     pub starting_player: PlayerId,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CapturedSearchContext {
     pub observation: Observation,
     pub permitted_history: PermittedHistory,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SearchCaptureData {

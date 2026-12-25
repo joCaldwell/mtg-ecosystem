@@ -669,7 +669,7 @@ fn write_object_changes<W: Write>(
                 if i != 0 {
                     writer.write_all(b",").map_err(|e| e.to_string())?;
                 }
-                serde_json::to_writer(&mut *writer, h).map_err(|e| e.to_string())?;
+                mtg_contracts::compact_json_write(h, &mut *writer)?;
             }
             writer.write_all(b"]").map_err(|e| e.to_string())?;
         }
@@ -682,7 +682,7 @@ fn write_object_changes<W: Write>(
                 if i != 0 {
                     writer.write_all(b",").map_err(|e| e.to_string())?;
                 }
-                serde_json::to_writer(&mut *writer, &o.handle).map_err(|e| e.to_string())?;
+                mtg_contracts::compact_json_write(&o.handle, &mut *writer)?;
             }
             writer.write_all(b"]").map_err(|e| e.to_string())?;
         }

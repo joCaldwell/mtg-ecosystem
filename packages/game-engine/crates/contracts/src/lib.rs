@@ -48,7 +48,10 @@ pub use abilities::{
 pub use activated_artifact_draw::activated_artifact_draw_ability;
 pub use archives::*;
 pub use build_input::engine_build_input;
-pub use canonical::{canonical_into, canonical_write};
+pub use canonical::{
+    JsonSink, SerError, SinkFrame, canonical_into, canonical_write, compact_json_into,
+    compact_json_vec, compact_json_write, serialize_erased,
+};
 pub use capability::Capability;
 pub use card_layout::{
     CardFace, ClauseAt, ExileDesignation, FaceDownCast, FaceDownKind, FaceLayout, HandExileAction,
