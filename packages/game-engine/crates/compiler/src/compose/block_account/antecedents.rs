@@ -242,11 +242,7 @@ pub(super) fn trigger_object_mentions(
             &[("recipient", Role::AbilitySource)]
         }
         T::Attacks(_) => &[("what", Role::Attacked)],
-        T::PlayerAttacks(attack)
-            if attack.per == ast::TriggerPlayerAttacksPer::Attacker && attack.with.is_some() =>
-        {
-            &[("with", Role::Attacked)]
-        }
+        T::PlayerAttacks(attack) if attack.with.is_some() => &[("with", Role::Attacked)],
         T::Activate(event)
             if !trigger.grouped()
                 && (event.what.ability_source.as_deref()).is_some_and(|of| !is_source(of)) =>
@@ -935,8 +931,8 @@ impl Walker<'_> {
 
     /// CR 608.2g, 614.1a: in "If that spell would be put into a graveyard,
     /// exile it instead." right after a sentence that casts a card while
-    /// resolving, or one for each player, "that spell" is the spell that
-    /// cast made.
+    /// resolving, or one for each player, or that lets you cast one later,
+    /// "that spell" is the spell that cast makes.
     pub(super) fn cast_spell(&self, path: &str) -> Option<String> {
         let step = path.strip_suffix("/replacement/event/what")?;
         let ast::Effect::CreateReplacement(replacement) = self.paths.effect(step)? else {
@@ -950,7 +946,7 @@ impl Walker<'_> {
             .take_while(|step| self.paths.effect(step).is_some())
             .last()?;
         let casts = match self.paths.effect(&last)? {
-            ast::Effect::PlayCard(_) => true,
+            ast::Effect::PlayCard(_) | ast::Effect::GrantPlayPermission(_) => true,
             ast::Effect::ForEach(each) => matches!(each.effects.as_slice(), [sentence]
                 if matches!(sentence.steps.as_slice(), [ast::Effect::PlayCard(_)])),
             _ => false,

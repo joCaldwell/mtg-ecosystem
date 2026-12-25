@@ -201,10 +201,13 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
             of: Past::Event { role },
             ..
         } => {
-            let StackKind::Triggered { witness, .. } = &entry.kind else {
+            let StackKind::Triggered {
+                witness, binding, ..
+            } = &entry.kind
+            else {
                 return Err("event members outside a triggered ability".into());
             };
-            witness.live_event_members(txn, *role)?
+            witness.live_event_members(binding, txn, *role)?
         }
         // CR 608.2b: the announced targets that are still legal.
         SetExpr::Targets { slots } => txn.legal_kernel_object_targets(frame, slots)?,

@@ -1028,9 +1028,7 @@ impl EventPattern {
                 pattern.supplies_battlefield_object(role)
                     || role == EventObjectRole::ZoneChangeSuccessor && pattern.supplies_object(role)
             }
-            Self::AttackDeclaration { .. } => {
-                role == EventObjectRole::Attacked && event.is_whole_declaration()
-            }
+            Self::AttackDeclaration { .. } => role == EventObjectRole::Attacked,
             _ => false,
         })
     }

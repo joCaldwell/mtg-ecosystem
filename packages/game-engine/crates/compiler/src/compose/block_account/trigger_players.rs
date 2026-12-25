@@ -95,10 +95,10 @@ pub(super) fn trigger_player_mentions(
         {
             Some(("who", Role::AttackingPlayer))
         }
-        // CR 508.1b, 508.5: the player is the direct destination of the
-        // attack. A planeswalker's controller is not that destination.
+        // CR 508.1b, 508.5: the player attacked, or whose planeswalker is
+        // ("one of your opponents or a planeswalker they control").
         Trigger::Attacks(attack)
-            if matches!(attack.whom.as_deref(), Some([ast::AmountCounterCountOn::PlayerRef(who)])
+            if matches!(attack.whom.as_deref(), Some([ast::AmountCounterCountOn::PlayerRef(who), ..])
                 if named(who) && events::attack_player(who).is_some()) =>
         {
             Some(("whom/0", Role::DefendingPlayer))

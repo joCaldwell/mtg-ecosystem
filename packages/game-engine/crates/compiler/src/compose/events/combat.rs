@@ -36,10 +36,16 @@ pub(in super::super) fn attack_player(whom: &ast::PlayerRef) -> Option<kir::Atta
 
 fn attack_planeswalker(
     what: &ast::ObjectRef,
+    player: Option<&kir::AttackPlayerTest>,
     trigger: &str,
     field: &str,
 ) -> Result<PlayerExpr, Failure> {
-    attacked_planeswalker(what, &PlayerExpr::you(Context::Triggered), |suffix| {
+    let player = match player {
+        Some(kir::AttackPlayerTest::Player { who }) => Some(who),
+        _ => None,
+    };
+    let you = PlayerExpr::you(Context::Triggered);
+    attacked_planeswalker(what, &you, player, |suffix| {
         trigger_field(trigger, &format!("{field}{suffix}"))
     })
 }
@@ -59,8 +65,12 @@ fn creature_attack_defender(
                 result.player = Some(attack_player(who).ok_or_else(reject)?);
             }
             Destination::ObjectRef(what) if result.planeswalker_controller.is_none() => {
-                result.planeswalker_controller =
-                    Some(attack_planeswalker(what, "attacks", "whom")?);
+                result.planeswalker_controller = Some(attack_planeswalker(
+                    what,
+                    result.player.as_ref(),
+                    "attacks",
+                    "whom",
+                )?);
             }
             _ => return Err(reject()),
         }
@@ -126,7 +136,7 @@ pub(super) fn attack_declaration(
     let planeswalker = attack
         .whom_permanents
         .as_deref()
-        .map(|what| attack_planeswalker(what, trigger, "whomPermanents"))
+        .map(|what| attack_planeswalker(what, direct.as_ref(), trigger, "whomPermanents"))
         .transpose()?;
     let defender =
         (direct.is_some() || planeswalker.is_some()).then_some(kir::AttackDefenderTest {

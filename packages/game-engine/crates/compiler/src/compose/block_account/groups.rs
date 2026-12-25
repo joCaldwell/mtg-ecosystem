@@ -206,22 +206,6 @@ impl Walker<'_> {
                     found.push(mention.reference.clone());
                 }
             }
-            if acts_on(a.path)
-                && let Some(ast::Trigger::PlayerAttacks(attack)) = self.trigger
-                && attack.per == ast::TriggerPlayerAttacksPer::Declaration
-                && attack.whom.is_none()
-                && attack.whom_permanents.is_none()
-                && attack.whom_grouping.is_none()
-                && let Some(with) = attack.with.as_deref()
-                && crate::operands::present_fields(with) == ["types"]
-                && with
-                    .types
-                    .as_deref()
-                    .is_some_and(|types| types == ["creature"])
-                && agrees(noun, with)
-            {
-                found.push(event_members(EventObjectRole::Attacked));
-            }
         } else if matches!(
             self.paths.node(a.path),
             Some(ast::AbilityNode::AbilityRecipient(_))

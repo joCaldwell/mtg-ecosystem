@@ -769,21 +769,22 @@ fn collect_pass(
                     }
                     // CR 603.2c, 608.2h: "that many" attackers are those the
                     // matching declaration counts.
-                    if pattern.supplies_amount(EventAmountRole::Occurrence)
-                        && let Some(count) =
-                            attack_count(pattern, &matched_witness, players, |attacker, pred| {
-                                holds(
-                                    pred,
-                                    Some(&observers.frozen_event_fact(attacker)),
-                                    players,
-                                    attacker.object,
-                                    &identity,
-                                )
-                            })
+                    if let Some(counted) =
+                        counted_attackers(pattern, &matched_witness, players, |attacker, pred| {
+                            holds(
+                                pred,
+                                Some(&observers.frozen_event_fact(attacker)),
+                                players,
+                                attacker.object,
+                                &identity,
+                            )
+                        })
                     {
-                        binding
-                            .amounts
-                            .insert(EventAmountRole::Occurrence, Quantity::from(count as i64));
+                        if pattern.supplies_amount(EventAmountRole::Occurrence) {
+                            let count = Quantity::from(counted.len() as i64);
+                            binding.amounts.insert(EventAmountRole::Occurrence, count);
+                        }
+                        binding.attackers = counted;
                     }
                     let condition = choices::match_condition(definition)?;
                     let match_condition = condition

@@ -480,7 +480,12 @@ impl Walker<'_> {
             .and_then(|path| self.paths.trigger(path))
             .is_some_and(|trigger| {
                 matches!(trigger, ast::Trigger::DealsDamage(event) if event.combat == Some(true))
-            });
+                    || matches!(
+                        trigger,
+                        ast::Trigger::Attacks(_) | ast::Trigger::AttacksAndIsntBlocked(_)
+                    )
+            })
+            || at == "/trigger/with";
         anaphor.types == ["creature"]
             && (combat
                 || self

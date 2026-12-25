@@ -274,7 +274,12 @@ impl Walker<'_> {
             Some(_) => return Err(no("ref:unrepresented")),
             None => (self.trigger, self.mentions.as_slice()),
         };
-        let grouped = trigger.is_some_and(ast::Trigger::grouped);
+        // CR 508.3d: a declaration names all of its attackers.
+        let grouped = trigger.is_some_and(|trigger| {
+            trigger.grouped()
+                || matches!(trigger, ast::Trigger::PlayerAttacks(attack)
+                    if attack.per == ast::TriggerPlayerAttacksPer::Declaration)
+        });
         let mut agreement = Agreement::default();
         let mut candidates: Vec<Referent> = vec![];
         // An elided subject names what it named where it was printed, never

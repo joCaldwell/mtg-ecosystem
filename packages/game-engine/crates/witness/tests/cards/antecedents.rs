@@ -3,6 +3,13 @@
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, run, run_cases, setup};
 
+const MIRRORWEAVE: &str = record!("026b7221-0caf-4c8b-8c1b-e7de836797b7");
+const VRESTIN: &str = record!("1db6a042-303e-4b76-bb6c-63df846fd6c9");
+const VOHAR: &str = record!("4380df08-7be4-48ca-9783-d644fd2ea27d");
+const SELF_DESTRUCT: &str = record!("98bf6311-bc9b-4bf8-ac83-c041973b86d0");
+const RETHINK: &str = record!("ede61683-fa78-4103-8248-e0e64162ed49");
+const BOLT: &str = record!("4457ed35-7c10-48c8-9776-456485fdf070");
+const PIKER: &str = record!("50608184-90d3-43d2-a221-deb186c78323");
 const RAPPORT: &str = record!("7121b877-d262-4627-acd8-a159f8a779b1");
 const KIRIN: &str = record!("31d572b8-2c5e-4819-b2a6-e7ef90872d9e");
 const PLAGUE: &str = record!("91cac048-90ca-41bc-9177-56c78453c4a2");
@@ -623,6 +630,47 @@ fn cards_an_object_exiled_and_what_one_or_more_did() {
             "any; 0B Angelic Guardian; 0B Grizzly Bears*2; libs Forest*8",
             "to BeginCombat; atk 0->1,1->2; settle",
             "has_kw 0=indestructible; has_kw 1=indestructible; no_kw 2=indestructible",
+        ),
+    ]);
+}
+
+#[test]
+fn a_word_means_what_its_own_sentence_is_about() {
+    run_cases(&[
+        (
+            "CR 202.3, 118.12a: its controller pays X, the mana value of the spell itself",
+            &[RETHINK],
+            "any; 0H Grizzly Bears; 1H Rethink; 0B Forest*4; 1B Island*3",
+            "cast 0; pay 2,3; pass 1; cast 1; t s0; pay 6,7,8; to_choice; opt y; pay 4,5; settle",
+            "zone 0=B; zone 1=G1",
+        ),
+        (
+            "CR 608.2h: one X for both, read from the creature targeted",
+            &[SELF_DESTRUCT],
+            "any; 0H Self-Destruct; 0B Grizzly Bears; 0B Mountain*2",
+            "play 0 t=1,p1 pay=2,3 prio; settle",
+            "life 1=38; zone 1=G0",
+        ),
+        (
+            "CR 508.3d: only the attackers the words describe",
+            &[VRESTIN],
+            "any; 0H Vrestin, Menoptra Leader; 0B Grizzly Bears; 0B Forest*3; 0B Plains; libs Forest*20",
+            "cast 0; x 1; pay 2,3,4,5; settle; to_turn 1; to_turn 0; atk T0->1,1->1; settle_stack; restore; blk -; to Main2",
+            "ctr T0:+1=1; ctr 0:+1=1; ctr 1:+1=0; life 1=36",
+        ),
+        (
+            "CR 614.1a: that spell is the one the permission was for",
+            &[VOHAR, BOLT],
+            "any; 0B Vohar, Vodalian Desecrator; 0G Lightning Bolt; 0B Mountain*3",
+            "act 0.1; t 1; pay 2,3; settle; cast 1; t p1; pay 4; settle",
+            "life 1=37; zone 1=E",
+        ),
+        (
+            "CR 707.2: each creature but the one targeted becomes a copy of it",
+            &[MIRRORWEAVE, PIKER],
+            "any; 0H Mirrorweave; 0B Grizzly Bears; 1B Goblin Piker; 0B Plains*4",
+            "cast 0; hyb W,W; t 2; pay 3,4,5,6; settle",
+            "pt 1=2/1; pt 2=2/1",
         ),
     ]);
 }

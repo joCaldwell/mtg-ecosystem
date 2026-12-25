@@ -796,21 +796,14 @@ impl TriggerEventWitness {
     /// when several of them name one object.
     pub(in crate::engine) fn live_event_members(
         &self,
+        binding: &super::EventBinding,
         txn: &RulesTxn,
         role: EventObjectRole,
     ) -> Result<Vec<ObjectId>, String> {
         // CR 508.1m, 611.2c: leaving combat alone does not take an
         // attacker out of the declaration the trigger observed.
-        if role == EventObjectRole::Attacked
-            && let Self::AttackDeclared {
-                attackers,
-                per_defender: false,
-                ..
-            } = self
-        {
-            return Ok(attackers
-                .iter()
-                .map(|row| row.attacker.object)
+        if role == EventObjectRole::Attacked && matches!(self, Self::AttackDeclared { .. }) {
+            return Ok((binding.attackers.iter().copied())
                 .filter(|id| txn.is_battlefield_object(*id))
                 .collect());
         }

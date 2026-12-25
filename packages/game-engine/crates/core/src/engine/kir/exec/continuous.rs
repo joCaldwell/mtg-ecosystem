@@ -268,10 +268,13 @@ fn continuous_kind(
             of: Past::Event { role },
             ..
         } => {
-            let StackKind::Triggered { witness, .. } = &entry.kind else {
+            let StackKind::Triggered {
+                witness, binding, ..
+            } = &entry.kind
+            else {
                 return Err("event members outside a triggered ability".into());
             };
-            witness.live_event_members(txn, *role)?
+            witness.live_event_members(binding, txn, *role)?
         }
         _ => return Err("unexpected continuous effect operand".into()),
     };

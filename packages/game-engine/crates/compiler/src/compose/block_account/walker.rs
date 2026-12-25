@@ -638,6 +638,12 @@ impl<'a> Walker<'a> {
             self.paths.effect(&object.path),
             Some(ast::Effect::Damage(_))
         ) && matches!((start("to"), start("amount")), (Some(to), Some(amount)) if to < amount);
+        // CR 601.2c: "each other creature becomes a copy of target creature":
+        // the target was named before the others are found.
+        let copied_target = matches!(
+            self.paths.object(&format!("{}/spec/copyOf", object.path)),
+            Some(ast::ObjectRef::Target(_))
+        );
         let rank = |member: &Member<'_>| match member {
             Member::Object(child) => {
                 let child = &tree.objects[*child];
@@ -647,6 +653,7 @@ impl<'a> Walker<'a> {
                     // CR 608.2c: the group a selection is made "from among"
                     // exists before the selection drawn from it.
                     Some("fromAmong") => 0,
+                    Some("spec") if copied_target => 0,
                     Some("count") if counters => 2,
                     Some("forEach" | "by") => 2,
                     Some("amount") if amount_last => 2,

@@ -796,16 +796,16 @@ pub(super) fn attack_declaration_holds<'a>(
     players: PlayerView,
     facts: impl Fn(&'a ObjectBefore, &Pred) -> bool,
 ) -> bool {
-    attack_count(pattern, witness, players, facts).is_some()
+    counted_attackers(pattern, witness, players, facts).is_some()
 }
 
-/// How many attackers of a declaration that `pattern` holds for it counts.
-pub(super) fn attack_count<'a>(
+/// The attackers `pattern` counts of a declaration that it holds for.
+pub(super) fn counted_attackers<'a>(
     pattern: &EventPattern,
     witness: &'a TriggerEventWitness,
     players: PlayerView,
     facts: impl Fn(&'a ObjectBefore, &Pred) -> bool,
-) -> Option<usize> {
+) -> Option<Vec<ObjectId>> {
     let EventPattern::AttackDeclaration {
         player,
         attackers: pred,
@@ -836,19 +836,21 @@ pub(super) fn attack_count<'a>(
     {
         return None;
     }
-    let matches = attackers
+    let counted: Vec<_> = attackers
         .iter()
         .filter(|row| {
             attack_defender_holds(defender.as_ref(), row.defender, players)
                 && facts(&row.attacker, pred)
         })
-        .count();
+        .map(|row| row.attacker.object)
+        .collect();
+    let matches = counted.len();
     let holds = match cmp {
         mtg_contracts::kir::Cmp::AtLeast => matches >= *count as usize,
         mtg_contracts::kir::Cmp::Exactly => matches == *count as usize,
         mtg_contracts::kir::Cmp::AtMost => false,
     };
-    holds.then_some(matches)
+    holds.then_some(counted)
 }
 
 /// Whether `step` begins as the turn enters `turn`. CR 505.1b: the second
