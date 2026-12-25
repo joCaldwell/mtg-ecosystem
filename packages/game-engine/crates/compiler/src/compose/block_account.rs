@@ -350,9 +350,6 @@ fn face_account(
         if let Err(decline) = printed_symbols(&fields, &tree, line, &spans) {
             return Ok(Err(decline));
         }
-        if let Err(reason) = super::printed::action_operands(typed, &line.text, &spans) {
-            return Ok(Err(no(&reason)));
-        }
         if let ast::Ability::Keywords(block) = typed
             && !printed_keywords::proved(block, line)?
         {

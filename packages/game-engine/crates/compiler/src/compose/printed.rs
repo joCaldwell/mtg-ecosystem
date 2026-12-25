@@ -37,9 +37,6 @@ use super::*;
 use ast::{PrintedCarrier, PrintedClause};
 use resolution::AbilityPaths;
 
-mod action_operands;
-pub(super) use action_operands::action_operands;
-
 fn disagrees() -> Failure {
     unsupported(
         "compose.effects",
