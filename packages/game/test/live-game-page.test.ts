@@ -283,7 +283,7 @@ test("LiveGameStarting renders immediate table shell, preserves requestId on unc
   const host = {
     account: "42", backHref: "/play", ApiError: r.ApiError,
     api: { getGame() { const d = deferred(); r.reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); r.grants.push(d); return d.promise; }, listGames: async () => ({ games: [] }) },
-    beginLaunch(_format: string, _s: unknown, reqId: string) { retries.push({ reqId }); return true; },
+    beginLaunch({ requestId: reqId }: { requestId: string }) { retries.push({ reqId }); return true; },
     navigateGame(id: string, _opening: unknown, game: unknown) { navs.push({ id, hasGame: Boolean(game) }); },
     takeLaunch: () => ({ game: r.status("active").game, opening: { bootstrap_file: "{}", client_config: "{}", resume: "{}" } }),
     ui: { ...Object.fromEntries(["Button", "ButtonLink", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])), useErrorToast: () => () => {} },
