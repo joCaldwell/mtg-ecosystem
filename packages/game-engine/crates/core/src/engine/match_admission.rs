@@ -376,12 +376,20 @@ fn validate_pod_decks(
     for (seat, deck) in config.decks.iter().enumerate() {
         let player = PlayerId(seat as u8);
         let designated = &deck.commanders;
-        // A reviewed profile's decks have one commander each.
-        if matches!(rules, PodRules::Profile(_)) && designated.len() != 1 {
-            return Err(MatchAdmissionError::CommanderCount {
-                player,
-                count: designated.len() as u32,
-            });
+        // A reviewed profile's decks have one commander each, from its pool.
+        if let PodRules::Profile(profile) = rules {
+            let [id] = designated.as_slice() else {
+                return Err(MatchAdmissionError::CommanderCount {
+                    player,
+                    count: designated.len() as u32,
+                });
+            };
+            if !profile.commanders.contains(id) {
+                return Err(MatchAdmissionError::UnsupportedCommander {
+                    player,
+                    oracle_id: id.clone(),
+                });
+            }
         }
         let mut counts = BTreeMap::<&str, u64>::new();
         for row in &deck.cards {
@@ -424,15 +432,6 @@ fn validate_pod_decks(
         let mut identity = BTreeSet::new();
         let mut cards = Vec::with_capacity(designated.len());
         for id in designated {
-            if let PodRules::Profile(profile) = rules
-                && !profile.commanders.contains(id)
-            {
-                // A commander outside the profile is unsupported here, not illegal.
-                return Err(MatchAdmissionError::UnsupportedCommander {
-                    player,
-                    oracle_id: id.clone(),
-                });
-            }
             let d = definitions.get(id.as_str()).ok_or_else(|| {
                 MatchAdmissionError::UnsupportedCommander {
                     player,
