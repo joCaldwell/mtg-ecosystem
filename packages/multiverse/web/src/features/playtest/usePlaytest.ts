@@ -47,6 +47,7 @@ export function usePlaytest(deckId: number) {
   return {
     ...state,
     act: sync.act,
+    settled: sync.settled,
     editUi: sync.editUi,
     start: sync.start,
     reload: () => sync.reload(),

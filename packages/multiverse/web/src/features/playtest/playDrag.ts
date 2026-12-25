@@ -134,21 +134,18 @@ export function createPlayDrag(ctx: PlayContext, toggles: DragToggles) {
     if (zone === "battlefield") {
       // Onto a board, yours or the shown seat's, every card goes in one
       // undoable step, so the server applies all of it or refuses all of it
-      // with its reason: another player's permanent comes under this
-      // board's player's control; any other card is put there (played or
-      // cast only onto your own) and, onto another player's board, comes
-      // under their control too.
+      // with its reason: each is put where it was dropped (played or cast
+      // only from your hand onto your own) and comes under this board's
+      // player's control.
       const board = place.seat === undefined ? side : seatOf(place.seat) ?? side;
-      const taken = moving.filter((id) => onBattlefield(id) && f.objects[id].controller !== board);
-      const placed = moving.filter((id) => !taken.includes(id));
-      const index = indexBefore(zone, place.before, placed);
-      const moves = index === "same" ? [] : routes(placed, (id) => {
+      const index = indexBefore(zone, place.before, moving);
+      const moves = index === "same" ? [] : routes(moving, (id) => {
         const intent = board === side ? dragIntent(id, zone) : undefined;
         return { zone, ...(row ? { row } : {}), ...(index !== undefined ? { index } : {}), ...(intent ? { intent } : {}) };
       });
       // A card enters under its owner's control; onto another board it changes hands.
-      const controlled = [...taken, ...placed.filter((id) => !onBattlefield(id) && f.objects[id].owner !== board)];
-      batch([...moves, ...(controlled.length ? [{ type: "control" as const, ids: inTableOrder(controlled), seat: board }] : [])]);
+      const controlled = moving.filter((id) => (onBattlefield(id) ? f.objects[id].controller : f.objects[id].owner) !== board);
+      batch([...moves, ...(controlled.length ? [{ type: "control" as const, ids: controlled, seat: board }] : [])]);
       return;
     }
     const index = indexBefore(zone, place.before, moving);
