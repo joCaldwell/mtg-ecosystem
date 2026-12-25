@@ -436,6 +436,14 @@ export class PlaytestSync {
     return ok ? (applied as PlaytestView | null) : null;
   };
 
+  /** Resolves once the shown table has the last change made so far, or it is refused; undefined when it already does. */
+  settled = (): Promise<void> | undefined => {
+    const last = this.changes.at(-1), waits = () => !!last && !last.shown && this.changes.includes(last);
+    return waits() ? new Promise((resolve) => {
+      const stop = this.subscribe(() => { if (!waits()) { stop(); resolve(); } });
+    }) : undefined;
+  };
+
   saveObservation = async () => {
     const s = this.server?.session;
     if (!s) return false;

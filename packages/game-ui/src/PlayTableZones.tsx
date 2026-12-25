@@ -2,7 +2,7 @@ import { TableSleeve } from './TableLook.tsx';
 import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { usePlay, type PlayContextValue } from './play-context.ts';
 import { dragQuiet, useDrop } from './play-drag.tsx';
-import { candidateSplit, decodeHandles, fitLane, groupCards, pileCandidates, tappedParts, type PlayStackSplit } from './play-groups.ts';
+import { candidateSplit, decodeHandles, fitLane, groupCards, pileCandidates, rowStacks, tappedParts, type PlayStackSplit } from './play-groups.ts';
 import type { PlayLane, PlayPile, PlaySeat, PlayZone } from './play-model.ts';
 import { FaceDownMark, PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { seenFaceDown } from './play-badges.ts';
@@ -128,9 +128,9 @@ export function LaneView({ lane, zone = 'battlefield', gap = FIT.slotGap, attack
   /** The row overlaps as far as it may and still wraps (play-fit wraps). */
   wrap?: boolean | undefined;
 }) {
-  const drop = useDrop({ zone, lane: lane.id, ...(seat ? { seat } : {}) }, true);
   const { adapter } = usePlay();
   const split = candidateSplit(adapter), groups = groupCards(lane.cards, split);
+  const drop = useDrop({ zone, lane: lane.id, ...(seat ? { seat } : {}) }, !!adapter.ordersRows, false, true, undefined, adapter.ordersRows ? rowStacks(groups) : undefined);
   // Tapping part of a stack splits its slot (and untapping merges it),
   // replacing the focused card's node: focus follows the card to its new slot.
   const focused = useRef<string | null>(null);
