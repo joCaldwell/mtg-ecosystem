@@ -95,6 +95,10 @@ fn at<'a, 'b>(cx: &'a mut StepCx<'b>) -> super::amounts::Step<'a, 'b> {
 
 /// The source itself, or permanents of the payer's choice.
 fn sacrifice(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<kir::Price, Failure> {
+    use ast::ObjectRef as O;
+    if matches!(what, O::It(_) | O::That(_) | O::This(_) | O::SelfObject(_)) {
+        return source(cx, kir::Act::Sacrifice, what);
+    }
     let what = Box::new(what.clone());
     let cost = ast::Cost::Sacrifice(Box::new(ast::CostSacrifice { what }));
     resolving(&mut at(cx), &[cost], None, None)
