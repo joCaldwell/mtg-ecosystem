@@ -323,7 +323,7 @@ function parseMove(c: Cursor, clause: Clause, act: HappenedAct): Part | null {
  * put or that were put on something (CR 122.6). */
 function parsePut(c: Cursor, clause: Clause, act: HappenedAct): Part | null {
   const { g, subject, head } = clause;
-  if (clause.voice === "active") return subject.is === "player" ? parseCountersPut(c, clause, { who: subject.who }) : null;
+  if (clause.voice === "active") return subject.is === "player" ? parsePlacement(c, clause, { who: subject.who }) : null;
   const things = subjectThings(subject, "at-least");
   if (!things) return null;
   // "There" is the zone this same noun phrase places the card in.
@@ -346,7 +346,7 @@ function parseCounters(c: Cursor, g: HappenedGrammar): Pick<Happened, "counter" 
   });
 }
 
-function parseCountersPut(c: Cursor, clause: Clause, by: Pick<Happened, "who">, put = parseCounters(c, clause.g)): Part | null {
+function parsePlacement(c: Cursor, clause: Clause, by: Pick<Happened, "who">, put = parseCounters(c, clause.g)): Part | null {
   if (!put || c.word("on") === null) return null;
   const what = clause.g.parseObjectRef(c);
   const thing = what && what.ref !== "them" && !("plural" in what && what.plural) ? thingOf(what) : null;
@@ -642,7 +642,7 @@ export function parseHappenedCondition(c: Cursor, g: ConditionGrammar): Conditio
         if (c.words("you", "controlled")) group.under = { player: "you" };
         return parsePredicate(c, g, group);
       });
-    return clauses ? conditionOf(c, clauses, start) : parseCastOrdinal(c, g) ?? parseFirstEvent(c, g);
+    return clauses ? conditionOf(c, clauses, start) : parseNth(c, g);
   });
 }
 
@@ -656,7 +656,7 @@ function parseFronted(c: Cursor, g: ConditionGrammar): Clauses | null {
   const clause: Clause = { g, subject: { is: "group", filter: {} }, voice: "passive", negate: false, auxiliary: true };
   let part: Part | null;
   if (counters) {
-    part = c.word("put") !== null ? parseCountersPut(c, clause, {}, counters) : null;
+    part = c.word("put") !== null ? parsePlacement(c, clause, {}, counters) : null;
     const during = part && parsePeriod(c, TURNS);
     if (!during) return null;
     part!.during = during;
@@ -683,59 +683,48 @@ function parseEitherEntered(c: Cursor, g: ConditionGrammar, what: ObjectRef): Cl
 
 const ORDINALS = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
 
-/** "It's the second creature spell you cast this turn": the spell (or the
- * permanent it became, CR 400.7d) is that one among the matching spells its
- * caster cast. Spells are counted as cast (601.2i); copies are not (707.10). */
-function parseCastOrdinal(c: Cursor, g: ConditionGrammar): Condition | null {
+/** "It's the second creature spell you cast this turn", "it's the first time
+ * counters have been put on that creature this turn": which one of the events
+ * of that kind this was. Spells are counted as cast (CR 601.2i); copies are
+ * not (707.10). */
+function parseNth(c: Cursor, g: ConditionGrammar): Condition | null {
   return c.attempt((c): Condition | null => {
     const start = c.pos;
-    let what: ObjectRef | null = c.word("it's") !== null ? c.mark({ ref: "it" }, start) : null;
-    if (!what) {
-      what = g.parseObjectRef(c);
-      if (!what || !["it", "self", "this"].includes(what.ref) || c.word("was", "is") === null) return null;
+    const its = c.word("it's") !== null;
+    if (its && c.words("the", "first", "time")) {
+      const event = parseEvent(c, g);
+      const during = event && parsePeriod(c, ["this-turn"]);
+      return event && during ? asCondition(c, c.mark({ act: "occur", event, during }, start)) : null;
     }
-    if (c.word("the") === null) return null;
+    const what: ObjectRef | null = its ? c.mark({ ref: "it" }, start) : g.parseObjectRef(c);
+    if (!what || !["it", "self", "this"].includes(what.ref) || !its && c.word("was", "is") === null || c.word("the") === null) return null;
     const nth = ORDINALS.indexOf(c.word(...ORDINALS) ?? "") + 1;
-    if (nth === 0) return null;
-    // The described kind ends where its caster begins.
-    let end = c.pos;
-    while (end < c.tokens.length && !(c.tokens[end].kind === "word" && ["you", "you've"].includes((c.tokens[end] as { value: string }).value))) end++;
-    const bounded = new Cursor(c.tokens.slice(c.pos, end));
-    const among = g.parseFilter(bounded);
-    if (!among || !bounded.done() || among.cls !== "spell" || Object.keys(among).some(key => !["cls", "types", "nonTypes", "subtypes", "colors"].includes(key))) return null;
-    c.pos = end;
-    if (!(c.words("you", "cast") || c.words("you've", "cast"))) return null;
-    const who = c.mark({ player: "you" }, end, end + 1);
-    const during = parsePeriod(c, ["this-turn"]);
-    return during && asCondition(c, c.mark({ act: "cast", who, what: { match: "object", what }, ordinal: { nth, among }, during }, start));
+    const unit = nth ? parseHappenedUnit(c, g, false) : null;
+    if (unit?.amount !== "happened") return null;
+    const { act, who, what: among, during, ...rest } = unit.of;
+    if (act !== "cast" || !who || who === "candidate" || who.player !== "you" || among?.match !== "filter" || during !== "this-turn" || Object.keys(rest).length) return null;
+    return asCondition(c, c.mark({ act, who, what: { match: "object", what }, ordinal: { nth, among: among.filter }, during }, start));
   });
 }
 
-/** "It's the first time counters have been put on that creature this turn"
- * (CR 603.4): the event is described with the trigger vocabulary, and its
- * object is the printed reference. */
-function parseFirstEvent(c: Cursor, g: ConditionGrammar): Condition | null {
-  return c.attempt((c): Condition | null => {
-    const start = c.pos;
-    if (!c.words("it's", "the", "first", "time")) return null;
-    const single = (c: Cursor): ObjectRef | null => {
-      const what = g.parseObjectRef(c);
-      return what && (what.ref === "it" || what.ref === "that" && !what.plural) ? what : null;
-    };
-    const event = c.attempt((c): Trigger | null => {
-      // CR 122.6: counters put on the object, including as it enters.
-      const counter = c.isWord("counters") ? "any" as const : g.parseCounterSpec(c);
-      if (!counter || !c.words("counters", "have", "been", "put", "on")) return null;
-      const what = single(c);
-      return what && { trigger: "counter-change", direction: "put", counter, on: { recipient: "object", what },
-        match: { counters: "one-or-more", recipients: "each" } };
-    }) ?? c.attempt((c): Trigger | null => {
-      // CR 701.26a: becoming tapped, for any reason.
-      const what = single(c);
-      return what && c.words("has", "become", "tapped") ? { trigger: "becomes-tapped", what } : null;
-    });
-    const during = event && parsePeriod(c, ["this-turn"]);
-    return event && during ? asCondition(c, c.mark({ act: "occur", event, during }, start)) : null;
+/** CR 603.4: an event told in the perfect tense, as the trigger it matches;
+ * its object is the printed reference. */
+function parseEvent(c: Cursor, g: ConditionGrammar): Trigger | null {
+  const single = (c: Cursor): ObjectRef | null => {
+    const what = g.parseObjectRef(c);
+    return what && (what.ref === "it" || what.ref === "that" && !what.plural) ? what : null;
+  };
+  return c.attempt((c): Trigger | null => {
+    // CR 122.6: counters put on the object, including as it enters.
+    const counter = c.isWord("counters") ? "any" as const : g.parseCounterSpec(c);
+    if (!counter || !c.words("counters", "have", "been", "put", "on")) return null;
+    const what = single(c);
+    return what && { trigger: "counter-change", direction: "put", counter, on: { recipient: "object", what },
+      match: { counters: "one-or-more", recipients: "each" } };
+  }) ?? c.attempt((c): Trigger | null => {
+    // CR 701.26a: becoming tapped, for any reason.
+    const what = single(c);
+    return what && c.words("has", "become", "tapped") ? { trigger: "becomes-tapped", what } : null;
   });
 }
 
@@ -859,10 +848,15 @@ export function parseHappenedUnit(c: Cursor, g: HappenedGrammar, plural: boolean
       return during && asAmount(c, { act: "attack", ...(actor?.who ? { who: actor.who } : {}), measure: "attackers", during }, start);
     });
     if (attackers) return attackers;
-    const what = g.parseFilter(c);
-    if (!what || what.zone || what.control || what.controlledBy) return null;
-    const actor = parseActor(c, g);
-    const verb = parseVerb(c, actor?.form ?? "participle");
+    const described = g.parseFilter(c);
+    if (!described || described.zone || described.control || described.controlledBy) return null;
+    // "Spell you cast" may already be read as a description of one spell.
+    const { cast, ...spell } = described;
+    if (cast && Object.keys(cast).join() !== "by") return null;
+    if (cast) c.foldOrigin(spell, described);
+    const what = cast ? spell : described;
+    const actor = cast ? { who: cast.by, form: "past" as const } : parseActor(c, g);
+    const verb = cast ? VERBS.find(({ act }) => act === "cast") : parseVerb(c, actor?.form ?? "participle");
     if (!verb || !(verb.act === "cast" ? what.cls === "spell" : actsOn(verb.act, what))) return null;
     // Only cards are drawn; a narrower description would be a different count.
     if (verb.act === "draw" && Object.keys(what).length !== 1) return null;
