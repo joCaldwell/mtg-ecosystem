@@ -1,20 +1,30 @@
-//! Kernel verb step helpers for designations, counter removal, and distributed results.
+//! Kernel verb step helpers for marks, counter removal, and distributed results.
 
 use mtg_contracts::kir::{CounterKind, SetExpr, Verb};
 
 use super::super::{Task, evaluated};
 use crate::engine::{
-    EventGroup, InstructionOutcome, PlayerId, Quantity, RulesTxn, counter_placement,
+    EventGroup, InstructionOutcome, PlayerId, Quantity, RulesTxn, counter_placement, marks,
 };
 
-pub(super) fn step_designation(txn: &mut RulesTxn, task: Task, verb: &Verb) -> Result<(), String> {
-    // CR 608.2c: "those creatures" are all it acted on, also one the
-    // designation changes nothing about.
-    let acted_on = match verb {
-        Verb::DesignateObjects { on, .. } => txn.control_objects(&task, on)?,
-        _ => vec![],
+pub(super) fn step_mark(
+    txn: &mut RulesTxn,
+    task: Task,
+    verb: &Verb,
+    block: u32,
+) -> Result<(), String> {
+    // CR 608.2c: "those creatures" are all it acted on, also one that was
+    // this already.
+    let (mut occurrences, acted_on) = marks::proposed(txn, &task, verb)?;
+    let group = match occurrences.len() {
+        0 => None,
+        1 => occurrences
+            .pop()
+            .map(|proposed| EventGroup::Occurrence { proposed }),
+        _ => Some(EventGroup::Simultaneous { occurrences }),
     };
-    if let Some((cause, group)) = txn.designation_batch()? {
+    if let Some(group) = group {
+        let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
         txn.commit_batch(cause, group)?;
     }
     evaluated::record_acted_on(txn, &task, acted_on)?;

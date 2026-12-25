@@ -15,8 +15,8 @@ pub use changes::{
 };
 pub use continuous::{CombatScope, Until};
 pub use counters::{
-    CounterKind, CounterPart, CounterSelection, EntryCounter, PlayerCounterKind,
-    PlayerCounters, SplitHalf, plain_counter_name,
+    CounterKind, CounterPart, CounterSelection, EntryCounter, PlayerCounterKind, PlayerCounters,
+    SplitHalf, plain_counter_name,
 };
 pub use movement::{
     AttackEntry, ClearedStatus, Destination, EntryFace, FaceDownEntry, FaceDownListing, FaceTurn,

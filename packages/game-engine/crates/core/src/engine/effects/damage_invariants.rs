@@ -99,20 +99,19 @@ fn validate_fact_identity(txn: &RulesTxn, fact: &ObjectBefore) -> Result<(), Str
     {
         return Err("invalid captured attack destination".into());
     }
-    if !fact.designations.valid(fact.zone, seats)
-        || !fact.effective_designations.valid(fact.zone, seats)
-        || fact.designations.monstrous != fact.effective_designations.monstrous
-        || fact.designations.prepared != fact.effective_designations.prepared
-        || fact.designations.unlocked != fact.effective_designations.unlocked
-        || (fact.designations.ring_bearer && fact.phased_out.is_none())
-            != fact.effective_designations.ring_bearer
-        || !fact
-            .designations
-            .goaders
-            .iter()
-            .all(|p| fact.effective_designations.goaders.contains(p))
+    let valid = |marks: &Marks| {
+        (fact.zone == Zone::Battlefield || marks.is_empty())
+            && marks.valid(false, |p| usize::from(p.0) < seats)
+    };
+    let bearer = |mark: &Mark| mark.name == MarkName::RingBearer;
+    if !valid(&fact.marks)
+        || !valid(&fact.effective_marks)
+        || !(fact.marks.iter()).all(|mark| {
+            fact.effective_marks.contains(mark) || bearer(mark) && fact.phased_out.is_some()
+        })
+        || !(fact.effective_marks.iter()).all(|mark| fact.marks.contains(mark) || mark.by.is_some())
     {
-        return Err("captured object designations".into());
+        return Err("captured marks".into());
     }
     RulesTxn::validate_fact_counters(fact)?;
     txn.validate_characteristic_identity(fact.view(), fact.zone, &fact.characteristics)
@@ -232,8 +231,8 @@ fn frozen_damage_source_matches(
     current: ObjectBefore,
 ) -> bool {
     ObjectBefore {
-        designations: frozen.designations.clone(),
-        effective_designations: frozen.effective_designations.clone(),
+        marks: frozen.marks.clone(),
+        effective_marks: frozen.effective_marks.clone(),
         transforms: frozen.transforms,
         face_down: frozen.face_down,
         characteristics: frozen.characteristics.clone(),

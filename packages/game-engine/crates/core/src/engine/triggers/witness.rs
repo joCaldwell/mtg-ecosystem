@@ -92,6 +92,7 @@ impl TriggerEventWitness {
             | Self::AbilityActivated { .. }
             | Self::TokenEntered { .. }
             | Self::BecameStatus { .. }
+            | Self::MarkGained { .. }
             | Self::PermanentLeftGame { .. }
             | Self::ResolutionPaid { .. }
             | Self::ResolutionPerformed { .. }
@@ -314,6 +315,7 @@ fn collect_pass(
         summary.unresolved || summary.grant_ability || !observers.state.rules.effects.is_empty();
     let use_intrinsic_cache = !may_have_granted_triggers
         && !status_change
+        && !matches!(&witness, TriggerEventWitness::MarkGained { .. })
         && cast_source.is_none()
         && !matches!(&witness, TriggerEventWitness::StaticApplied { .. });
     let candidate_cards: &[CardId] = if !held {

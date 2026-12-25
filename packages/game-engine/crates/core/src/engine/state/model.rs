@@ -70,6 +70,8 @@ impl StepCounts {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Player {
+    #[serde(default, skip_serializing_if = "Marks::is_empty")]
+    pub marks: Marks,
     #[serde(default, skip_serializing_if = "tokens::quantity_is_zero")]
     pub temptations: Quantity,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -109,6 +111,16 @@ impl Player {
         let previous = self.life.clone();
         self.life.subtract(amount);
         (previous, self.life.clone())
+    }
+}
+
+impl RulesTxn {
+    pub(in crate::engine) fn player(&self, player: PlayerId) -> &Player {
+        &self.state.rules.players[usize::from(player.0)]
+    }
+
+    pub(in crate::engine) fn player_mut(&mut self, player: PlayerId) -> &mut Player {
+        &mut self.rules_mut().players[usize::from(player.0)]
     }
 }
 
@@ -215,11 +227,8 @@ pub struct Object {
     pub controller: PlayerId,
     pub default_controller: PlayerId,
     pub zone: Zone,
-    #[serde(
-        default,
-        skip_serializing_if = "mtg_view::ObjectDesignations::is_empty"
-    )]
-    pub designations: mtg_view::ObjectDesignations,
+    #[serde(default, skip_serializing_if = "Marks::is_empty")]
+    pub marks: Marks,
     pub tapped: bool,
 }
 impl StackInstance {
@@ -403,10 +412,6 @@ impl Object {
             return Err("insufficient counters to pay the cost".into());
         }
         Ok(self.remove_counters(kind, amount))
-    }
-    /// CR 701.54e: the effective designation does not depend on creature type.
-    pub(in crate::engine) fn ring_bearer(&self) -> bool {
-        self.present_on_battlefield() && self.designations.ring_bearer
     }
     pub fn present_on_battlefield(&self) -> bool {
         self.zone == Zone::Battlefield && self.phased_out.is_none()

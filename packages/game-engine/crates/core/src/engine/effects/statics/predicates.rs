@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 
 use mtg_contracts::kir::{
-    Amount, Atom, Cmp, Layer, Needs, PlayerDesignation, Pred, Ref, Relation, Resolved, Scope,
+    Amount, Atom, Layer, MarkForm, MarkIs, MarkName, Needs, Pred, Ref, Relation, Resolved, Scope,
 };
 use mtg_contracts::{Characteristics, KeywordAbility, KeywordList, Quantity};
 
@@ -12,8 +12,7 @@ use crate::engine::events::{BaseStats, ObjectBefore};
 use crate::engine::layers::types::Layer4;
 use crate::engine::object_facts::{self, unsupplied};
 use crate::engine::{
-    AttachmentHost, Binder, CardId, ExilePermission, Kept, Object, ObjectId, PlayerId, RulesTxn,
-    Zone, history_query,
+    AttachmentHost, Binder, CardId, Kept, Object, ObjectId, PlayerId, RulesTxn, Zone, history_query,
 };
 
 use super::enters_apart;
@@ -414,9 +413,6 @@ impl crate::query::ObjectFacts for StaticObject<'_> {
     fn phased_out(&self) -> bool {
         self.target.phased_out.is_some()
     }
-    fn level_matches(&self, cmp: Cmp, level: u8) -> crate::query::Tri {
-        self.target.designations.level_matches(cmp, level).into()
-    }
     fn face_down(&self) -> crate::query::Tri {
         self.target.face_down.is_some().into()
     }
@@ -453,8 +449,8 @@ impl crate::query::ObjectFacts for StaticObject<'_> {
     fn player_is_live(&self, player: PlayerId) -> crate::query::Tri {
         self.txn.is_live(player).into()
     }
-    fn player_has(&self, player: PlayerId, it: PlayerDesignation) -> crate::query::Tri {
-        self.txn.holds_designation(player, it).into()
+    fn player_has(&self, player: PlayerId, name: MarkName) -> crate::query::Tri {
+        self.txn.holds_mark(player, name).into()
     }
     fn attacked(&self) -> Option<Option<crate::query::Attacked>> {
         match self.facts.before {
@@ -552,18 +548,13 @@ impl crate::query::TryObjectFacts for StaticObject<'_> {
         // CR 201.2, 613.1a: names are copiable values, settled in layer 1.
         self.txn.object_names(self.target).map(Some)
     }
-    fn try_designated(
-        &self,
-        designation: mtg_contracts::kir::ObjectDesignation,
-    ) -> Result<crate::query::Tri, String> {
-        use mtg_contracts::kir::ObjectDesignation::*;
-        Ok(match designation {
-            Monstrous | Prepared | Unlocked { .. } => self.target.designations.has(designation),
-            RingBearer => self.target.ring_bearer(),
-            Goaded => self.txn.object_designations(self.target)?.has(designation),
-            Exiled { designation } => {
-                ExilePermission::has(self.target.exile_permission, designation)
-            }
+    fn try_marked(&self, name: MarkName, is: Option<&MarkIs>) -> Result<crate::query::Tri, String> {
+        // Only a static ability's mark needs the others' abilities.
+        let own = self.target.marks.passes(name, is);
+        Ok(match name.form() {
+            MarkForm::Giver => own || self.txn.effective_marks(self.target)?.passes(name, is),
+            _ if self.target.present_on_battlefield() => own,
+            _ => self.txn.effective_marks(self.target)?.passes(name, is),
         }
         .into())
     }

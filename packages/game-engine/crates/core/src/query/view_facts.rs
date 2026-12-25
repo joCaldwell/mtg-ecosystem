@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use super::facts::{ObjectFacts, present};
 use super::{Attacked, Tri};
 use crate::{PermittedView, PlayerId, PlayerStatus, VisibleObject, Zone};
-use mtg_contracts::kir::{Cmp, CounterKind, ObjectDesignation};
+use mtg_contracts::kir::{CounterKind, MarkIs, MarkName};
 use mtg_contracts::{CardKind, Characteristics, KeywordAbility, Quantity};
 
 /// A visible object alone. Facts that need the surrounding view are unknown;
@@ -37,11 +37,8 @@ impl ObjectFacts for VisibleObject {
     fn phased_out(&self) -> bool {
         self.phased_out
     }
-    fn level_matches(&self, cmp: Cmp, level: u8) -> Tri {
-        self.designations.level_matches(cmp, level).into()
-    }
-    fn designated(&self, designation: ObjectDesignation) -> Tri {
-        self.designations.has(designation).into()
+    fn marked(&self, name: MarkName, is: Option<&MarkIs>) -> Tri {
+        self.marks.passes(name, is).into()
     }
     fn face_down(&self) -> Tri {
         self.face_down.into()
@@ -134,11 +131,8 @@ impl InView<'_> {
 }
 
 impl ObjectFacts for InView<'_> {
-    fn level_matches(&self, cmp: Cmp, level: u8) -> Tri {
-        self.object.level_matches(cmp, level)
-    }
-    fn designated(&self, designation: ObjectDesignation) -> Tri {
-        self.object.designated(designation)
+    fn marked(&self, name: MarkName, is: Option<&MarkIs>) -> Tri {
+        self.object.marked(name, is)
     }
     fn counters(&self, kind: Option<&CounterKind>) -> Option<Quantity> {
         self.object.counters(kind)

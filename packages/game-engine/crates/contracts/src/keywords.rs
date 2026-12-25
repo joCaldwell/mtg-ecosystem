@@ -139,6 +139,9 @@ macro_rules! keywords {
 keywords! {
     /// CR 702.131b: static ascend on a permanent.
     Ascend "ascend" whole(Permanent, PlayerDesignationV1);
+    /// CR 702.195a: any time you control three artifacts, Sagas and legendary
+    /// permanents.
+    Storied "storied" whole(Permanent, PlayerDesignationV1);
     /// CR 702.145: day and night turn these permanents over.
     Daybound "daybound" printed(Permanent, DayNightV1);
     Nightbound "nightbound" printed(Permanent, DayNightV1);

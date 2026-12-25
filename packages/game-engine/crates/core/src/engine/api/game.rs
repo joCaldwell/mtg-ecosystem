@@ -194,7 +194,7 @@ impl RulesTxn {
                         },
                         loyalty_used_turn: None,
                         counters: vec![],
-                        designations: Default::default(),
+                        marks: Default::default(),
                         transforms: 0,
                         exile_permission: None,
                         face_down: None,
@@ -241,6 +241,7 @@ impl RulesTxn {
                 room: capacities::ROOMS[0],
                 players: (seating.all())
                     .map(|player| Player {
+                        marks: Marks::default(),
                         temptations: Quantity::zero(),
                         counters: BTreeMap::new(),
                         steps: StepCounts::default(),
@@ -319,10 +320,8 @@ impl RulesTxn {
                     simultaneous_losses: false,
                     losing_players: vec![],
                     cards: Arc::new(cards),
-                    monarch: None,
                     day_night: None,
                     previous_turn_owner: None,
-                    citys_blessing: BTreeSet::new(),
                     cast_uses: seating.seats(|_| vec![]),
                     commanders: Shared::new(CommanderLedger::new()),
                     commander_returns: BTreeSet::new(),
@@ -379,7 +378,7 @@ impl RulesTxn {
             board::load(&mut game, &loaded)?;
             day_night::follow(&mut game)?;
         }
-        game.grant_ascend()?;
+        marks::grant_automatic(&mut game)?;
         game.refresh_visibility()?;
         Ok(game)
     }

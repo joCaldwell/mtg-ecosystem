@@ -165,11 +165,10 @@ fn a_skipped_next_turn_may_be_an_extra_one_and_ends_no_goad() {
          1B Fog Bank; libs Island*9",
     );
     let goaded = |g: &Game| {
-        !g.current(g.obj(12))
+        g.current(g.obj(12))
             .unwrap()
-            .designations
-            .goaders
-            .is_empty()
+            .marks
+            .has(MarkName::Goaded)
     };
     let skip = VisibleScheduleChange::Skip {
         what: TurnPart::Turn,

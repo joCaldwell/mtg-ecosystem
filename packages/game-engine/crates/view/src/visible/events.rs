@@ -392,12 +392,18 @@ pub enum VisibleTableEvent {
         object: ObjectHandle,
         to: PlayerTargetEntity,
     },
-    /// CR 709.5e, 701.15a, 701.37a: the player who gave the designation
-    /// can differ from the permanent's controller.
-    ObjectDesignated {
+    /// CR 701.15a, 701.37a, 709.5e, 726.1: what a permanent or a player
+    /// became. `player` did it, who can be neither its controller nor its
+    /// holder.
+    Marked {
+        player: PlayerId,
+        holder: PlayerTargetEntity,
+        mark: Mark,
+    },
+    /// CR 702.170c: a card in exile became plotted.
+    Plotted {
         player: PlayerId,
         object: ObjectHandle,
-        designation: VisibleObjectDesignation,
     },
     CountersChanged {
         holder: PlayerTargetEntity,

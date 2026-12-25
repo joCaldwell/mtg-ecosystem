@@ -514,8 +514,7 @@ fn collect_event_facts(
             collected.objects.insert(*object);
         }
         ProposedEvent::Untap { object }
-        | ProposedEvent::SetClassLevel { object, .. }
-        | ProposedEvent::DesignateObject { object, .. }
+        | ProposedEvent::MarkExiled { object, .. }
         | ProposedEvent::ChangeFace { object, .. }
         | ProposedEvent::Tap { object }
         | ProposedEvent::RevealChoice { object, .. }
@@ -547,6 +546,14 @@ fn collect_event_facts(
             collected.players.insert(*player);
         }
         ProposedEvent::SetDayNight { .. } => {}
+        ProposedEvent::Mark { holder, .. } => match holder {
+            AttachmentHost::Object(object) => {
+                collected.objects.insert(*object);
+            }
+            AttachmentHost::Player { player } => {
+                collected.players.insert(*player);
+            }
+        },
         ProposedEvent::ClearMana { player, .. } => {
             collected.players.insert(*player);
         }

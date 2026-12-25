@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::engine::history_query::{HistoryFact, HistoryId};
 use crate::engine::{
     AttachmentHost, BatchCause, DamageKind, DamageRecipient, Frame, MoveOutcome, ObjectBefore,
-    ObjectId, OccurrenceResult, OwnKnowledgeAction, ProposedEvent, RulesTxn, TurnStep, Zone,
+    ObjectId, OccurrenceResult, OwnKnowledgeAction, ProposedEvent, RulesTxn, TurnStep, Zone, marks,
     publish,
 };
 
@@ -388,7 +388,7 @@ fn publish_actuals(
     if reconcile || durations {
         txn.reconcile_controllers()?;
     }
-    txn.grant_ascend()?;
+    marks::grant_automatic(txn)?;
     if reserve_per_seat {
         publish::visibility::reserve_battlefield_arrivals(txn, &battlefield)?;
     }

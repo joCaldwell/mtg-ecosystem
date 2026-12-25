@@ -1,6 +1,7 @@
 //! The same ordered decision in rules identity space and in one seat's
 //! permitted identity space. Only the latter is exported to the host schema.
 use super::*;
+use mtg_contracts::kir::SplitHalf;
 use mtg_contracts::{Color, ManaCost, Quantity};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -338,7 +339,7 @@ pub enum Action<S: Space> {
     /// CR 709.5e, 116.2m: unlock a locked half of this Room.
     UnlockDoor {
         permanent: S::Object,
-        half: DoorHalf,
+        half: SplitHalf,
     },
     ActivateMana {
         object: S::Object,

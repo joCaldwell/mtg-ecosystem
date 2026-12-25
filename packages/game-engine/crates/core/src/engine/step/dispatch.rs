@@ -52,10 +52,10 @@ fn step(txn: &mut RulesTxn) -> Result<(), RuleError> {
         let frame = txn.working_frame();
         txn.step_frame(frame)?;
     }
-    // Direct changes (e.g. designation changes) can restore an ability
+    // Direct changes (e.g. marks) can restore an ability
     // without a batch to publish. CR 702.131b.
     if txn.step_first_batch == Some(txn.state.rules.next_batch_id) {
-        txn.grant_ascend()?;
+        marks::grant_automatic(txn)?;
     }
     if day_night::follow(txn)? {
         txn.stabilize()?;

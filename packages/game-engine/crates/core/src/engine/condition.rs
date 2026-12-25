@@ -259,7 +259,7 @@ impl Walk<'_, '_, '_> {
             Cond::Exists { .. }
             | Cond::Satisfies { .. }
             | Cond::Among { .. }
-            | Cond::Designated { .. }
+            | Cond::Marked { .. }
             | Cond::Past { .. }
             | Cond::DayNight { .. }
             | Cond::ChoseWord { .. }

@@ -81,6 +81,7 @@ mod steps;
 pub(crate) mod tiers;
 mod verbs;
 
+pub use crate::marks::{Mark, MarkEnd, MarkForm, MarkIs, MarkName, Marks};
 pub use amount::*;
 pub use answers::*;
 pub use check::*;
@@ -88,7 +89,6 @@ pub use condition::{Answer, Asker, Fact, check_trigger_gate};
 pub(crate) use condition::{asked, denied};
 pub use events::*;
 pub use history::*;
-pub use crate::marks::{Mark, MarkEnd, MarkForm, MarkIs, MarkName, Marks};
 pub use lasting::{CombatHold, Fixed, Lasting, Lasts, Open};
 pub use nodes::*;
 pub(crate) use numbers::{Announcing, numbered};

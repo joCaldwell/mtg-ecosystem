@@ -1,6 +1,6 @@
 //! CR 120.4b, 120.8–9, 510.2, 603.2c/g, 903.3d: committed damage groups and commander event roles.
 use mtg_contracts::kir::{
-    Atom, Context, CounterKind, EventObjectRole, EventPattern, PlayerDesignation, PlayerExpr, Pred,
+    Atom, Context, CounterKind, EventObjectRole, EventPattern, PlayerExpr, Pred,
     Ref, SetExpr, Verb,
 };
 use mtg_core::testkit::triggers::GroupMember;
@@ -202,9 +202,10 @@ fn commander_designation_on_attack_and_reanimate_entry_events() {
             from: None,
             created: false,
         },
-        Verb::SetDesignation {
-            designation: PlayerDesignation::Monarch,
-            holder: PlayerExpr::you(Context::Triggered),
+        Verb::Mark {
+            on: kir::MarkHolder::Player(PlayerExpr::you(Context::Triggered)),
+            name: MarkName::Monarch,
+            change: kir::MarkChange::Give,
         },
     );
     let mut g = Board::from_catalog(
@@ -235,7 +236,7 @@ fn commander_designation_on_attack_and_reanimate_entry_events() {
     assert_eq!(
         (
             g.current(g.obj(0)).unwrap().controller,
-            g.state.rules.monarch
+            mtg_witness::player_with(&g, MarkName::Monarch)
         ),
         (PlayerId(0), Some(PlayerId(1)))
     );

@@ -50,15 +50,18 @@ pub enum ProposedEvent {
         object: ObjectId,
         link: u32,
     },
-    /// CR 717.2a: a change in the level of the bar’s source.
-    SetClassLevel {
-        object: ObjectId,
-        level: u8,
+    /// CR 701.37b, 709.5c, 717.2a, 726.1: a permanent or a player gains a
+    /// mark it doesn't have; `by` is the player who did it.
+    Mark {
+        holder: AttachmentHost,
+        mark: Mark,
+        by: PlayerId,
     },
-    DesignateObject {
+    /// CR 702.170c, 702.185a: a card in exile.
+    MarkExiled {
         object: ObjectId,
-        designation: mtg_contracts::kir::ObjectDesignation,
-        controller: PlayerId,
+        designation: ExileDesignation,
+        by: PlayerId,
     },
     CompleteAction {
         completion: Box<CompletedAction>,
@@ -477,11 +480,6 @@ impl InstructionOutcome {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Event {
-    DesignationChanged {
-        designation: mtg_contracts::kir::PlayerDesignation,
-        previous: Option<PlayerId>,
-        next: Option<PlayerId>,
-    },
     XAnnounced {
         stack_id: StackId,
         player: PlayerId,

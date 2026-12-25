@@ -135,6 +135,22 @@ pub(super) fn pattern_holds(
                     && holds(pred, Some(&observers.frozen_event_fact(turned)), players,
                         turned.object, &identity))
         }
+        EventPattern::MarkGained {
+            subject,
+            name,
+            is,
+            by: giver,
+        } => {
+            matches!(&witness, TriggerEventWitness::MarkGained { object, player, mark, by }
+            if mark.gained(*name, is.as_ref())
+                && giver.as_ref().is_none_or(|giver| player_in(giver, Some(*by), players))
+                && match (subject, object.as_deref()) {
+                    (kir::ActionSubject::Player(who), None) => player_in(who, *player, players),
+                    (kir::ActionSubject::Object(pred), Some(object)) => holds(pred,
+                        Some(&observers.frozen_event_fact(object)), players, object.object, &identity),
+                    _ => false,
+                })
+        }
         // CR 702.83a: "attacks alone"; CR 702.149a: with a greater-power
         // attacker.
         EventPattern::Attacks { .. }

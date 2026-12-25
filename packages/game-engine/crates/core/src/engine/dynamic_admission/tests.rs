@@ -474,7 +474,7 @@ fn a_board_is_inspected_against_the_compiled_archive() {
     let board = |top: &str| -> BoardStart {
         let seat = serde_json::json!({
             "life": Quantity::from(40), "starting_life": Quantity::from(40),
-            "counters": {}, "mana": {}, "citys_blessing": false,
+            "counters": {}, "mana": {}, "marks": none,
             "ring_temptations": zero, "commanders": none, "hand": none,
             "library": [], "graveyard": none, "exile": none, "command": none, "unexplained": none,
         });
@@ -487,7 +487,7 @@ fn a_board_is_inspected_against_the_compiled_archive() {
         }
         serde_json::from_value(serde_json::json!({
             "seats": seats, "active": 0, "turn": 1, "round": 1, "step": TurnStep::PrecombatMain,
-            "lands_played": 0, "monarch": null, "battlefield": none, "unexplained": none,
+            "lands_played": 0, "battlefield": none, "unexplained": none,
         }))
         .unwrap()
     };

@@ -55,7 +55,32 @@ pub enum MarkEnd {
     ControlChange,
 }
 
+/// Who else loses a mark when a holder gains it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkShare {
+    /// Any number have it at once.
+    Many,
+    /// CR 726.3: one in the game.
+    One,
+    /// CR 701.54a: one for each controller.
+    OnePerController,
+}
+
 impl MarkName {
+    pub fn share(self) -> MarkShare {
+        match self {
+            Self::Monarch => MarkShare::One,
+            Self::RingBearer => MarkShare::OnePerController,
+            Self::Monstrous
+            | Self::Prepared
+            | Self::Goaded
+            | Self::Exerted
+            | Self::Level
+            | Self::Unlocked
+            | Self::CitysBlessing
+            | Self::EnduringStory => MarkShare::Many,
+        }
+    }
     pub fn of_player(self) -> bool {
         matches!(
             self,
@@ -169,7 +194,11 @@ impl<P> Mark<P> {
     }
     /// Whether it carries what its name asks for, and nothing else.
     pub fn formed(&self) -> bool {
-        let carried = (self.number.is_some(), self.half.is_some(), self.by.is_some());
+        let carried = (
+            self.number.is_some(),
+            self.half.is_some(),
+            self.by.is_some(),
+        );
         carried
             == match self.name.form() {
                 MarkForm::Flag => (false, false, false),
@@ -217,9 +246,15 @@ impl<P: Copy + Ord> FromIterator<Mark<P>> for Marks<P> {
     }
 }
 
-impl<P: Copy + Ord> Marks<P> {
+impl<P> Marks<P> {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+}
+
+impl<P: Copy + Ord> Marks<P> {
+    pub fn len(&self) -> usize {
+        self.0.len()
     }
     pub fn iter(&self) -> impl Iterator<Item = &Mark<P>> {
         self.0.iter()
@@ -261,6 +296,7 @@ impl<P: Copy + Ord> Marks<P> {
         self.0.insert(at, mark);
         true
     }
+    /// Whether it had it.
     pub fn take(&mut self, name: MarkName) -> bool {
         self.retain(|mark| mark.name != name)
     }
@@ -272,10 +308,11 @@ impl<P: Copy + Ord> Marks<P> {
     }
     /// Whether a holder in play could have exactly these.
     pub fn valid(&self, of_player: bool, seated: impl Fn(P) -> bool) -> bool {
-        self.0.windows(2).all(|two| {
-            two[0] < two[1] && (two[0].name != two[1].name || two[0].number.is_none())
-        }) && (self.0.iter()).all(|mark| {
-            mark.formed() && mark.name.of_player() == of_player && mark.by.is_none_or(&seated)
-        })
+        self.0
+            .windows(2)
+            .all(|two| two[0] < two[1] && (two[0].name != two[1].name || two[0].number.is_none()))
+            && (self.0.iter()).all(|mark| {
+                mark.formed() && mark.name.of_player() == of_player && mark.by.is_none_or(&seated)
+            })
     }
 }

@@ -491,7 +491,7 @@ fn payment_advice_pays_what_it_names() {
             PaymentAnchor::Stack { stack } => (view.view.stack.iter())
                 .any(|row| row.handle.as_ref() == Some(&stack) && row.cast_complete),
             PaymentAnchor::Object { object } => (view.view.objects.iter())
-                .any(|o| o.handle == object && o.designations.unlocked.contains(&DoorHalf::Right)),
+                .any(|o| o.handle == object && o.marks.halves().any(|half| half == SplitHalf::Right)),
             PaymentAnchor::Declaration => false,
         };
         assert!(done, "{board}");

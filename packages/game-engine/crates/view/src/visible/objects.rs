@@ -1,69 +1,8 @@
 use super::*;
 
-/// Public, noncopiable facts of a permanent (CR 701.15, 701.37, 707.2).
-#[mtg_de::via_value]
-#[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ObjectDesignations {
-    /// CR 717.2b,d: absent is level one, never a copiable value.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub class_level: Option<u8>,
-    pub monstrous: bool,
-    /// CR 723.3a: the permanent has the prepared designation.
-    pub prepared: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub ring_bearer: bool,
-    pub goaders: Vec<PlayerId>,
-    /// CR 701.43a: the players who exerted it, sorted. It won't untap during
-    /// the next untap step of each.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub exerted: Vec<PlayerId>,
-    /// CR 709.5c: the Room's unlocked doors, sorted.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub unlocked: Vec<DoorHalf>,
-}
-
-impl ObjectDesignations {
-    pub fn is_empty(&self) -> bool {
-        self.class_level.is_none()
-            && !self.monstrous
-            && !self.prepared
-            && !self.ring_bearer
-            && self.goaders.is_empty()
-            && self.exerted.is_empty()
-            && self.unlocked.is_empty()
-    }
-    pub fn level_matches(&self, cmp: mtg_contracts::kir::Cmp, level: u8) -> bool {
-        use mtg_contracts::kir::Cmp;
-        let current = self.class_level.unwrap_or(1);
-        match cmp {
-            Cmp::Exactly => current == level,
-            Cmp::AtLeast => current >= level,
-            Cmp::AtMost => current <= level,
-        }
-    }
-    pub fn has(&self, designation: mtg_contracts::kir::ObjectDesignation) -> bool {
-        use mtg_contracts::kir::ObjectDesignation::*;
-        match designation {
-            Monstrous => self.monstrous,
-            Prepared => self.prepared,
-            RingBearer => self.ring_bearer,
-            Goaded => !self.goaders.is_empty(),
-            Unlocked { half } => self.unlocked.contains(&DoorHalf::from(half)),
-            // A permanent is not in exile.
-            Exiled { .. } => false,
-        }
-    }
-    pub fn valid(&self, zone: Zone, seats: usize) -> bool {
-        (zone == Zone::Battlefield || self.is_empty())
-            && !matches!(self.class_level, Some(0 | 1))
-            && [&self.goaders, &self.exerted].into_iter().all(|players| {
-                players.windows(2).all(|p| p[0] < p[1])
-                    && players.iter().all(|p| (p.0 as usize) < seats)
-            })
-            && self.unlocked.windows(2).all(|h| h[0] < h[1])
-    }
-}
+/// What a permanent or a player has become.
+pub type Mark = mtg_contracts::marks::Mark<PlayerId>;
+pub type Marks = mtg_contracts::marks::Marks<PlayerId>;
 
 /// CR 122.1: how many counters of one kind a permanent has.
 #[mtg_de::via_value]
@@ -328,8 +267,9 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     pub owner: PlayerId,
     pub controller: PlayerId,
     pub zone: Zone,
-    #[serde(default, skip_serializing_if = "ObjectDesignations::is_empty")]
-    pub designations: ObjectDesignations,
+    /// CR 701.15, 701.37, 707.2: what it has become, which is no copiable value.
+    #[serde(default, skip_serializing_if = "Marks::is_empty")]
+    pub marks: Marks,
     pub tapped: bool,
 }
 
@@ -421,7 +361,7 @@ impl<H, E> VisibleObject<H, E> {
             owner: self.owner,
             controller: self.controller,
             zone: self.zone,
-            designations: self.designations,
+            marks: self.marks,
             tapped: self.tapped,
         }
     }
@@ -478,7 +418,7 @@ impl<H, E> VisibleObject<H, E> {
             owner: self.owner,
             controller: self.controller,
             zone: self.zone,
-            designations: self.designations.clone(),
+            marks: self.marks.clone(),
             tapped: self.tapped,
         }
     }

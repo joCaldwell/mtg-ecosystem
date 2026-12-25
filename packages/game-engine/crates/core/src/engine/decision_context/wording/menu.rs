@@ -7,8 +7,8 @@ use mtg_contracts::kir::{
     Amount, Atom, CardPick, Change, ChoiceDomain, ClearedStatus, Cmp, ColorsValue, CombatAct,
     CombatObstacle, CombatOther, CombatRule, CombatSays, Cond, CostChange, CounterKind, DayNight,
     Domain, EventChange, Fixed, InspectSource, InspectVisibility, InstallableRule, KeywordAction,
-    Lasting, LibraryPartitionDestination, ManaChange, Node, ObjectDesignation, PlayAction,
-    PlayerCounterKind, PlayerDesignation, PlayerExpr, PlayerResult, Ref, ReplacedEvent, SearchZone,
+    Lasting, LibraryPartitionDestination, ManaChange, MarkChange, MarkHolder, MarkName, Node,
+    PlayAction, PlayerCounterKind, PlayerExpr, PlayerResult, Ref, ReplacedEvent, SearchZone,
     SetExpr, SpellRuleGift, SubtypeFamily, SubtypesValue, TokenPart, TokenSpec, TurnPart,
     ValueDomain, Verb, ZoneExpr,
 };
@@ -580,7 +580,11 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             mtg_contracts::kir::FaceTurn::Up => objects("Turn face up", what),
             mtg_contracts::kir::FaceTurn::Down(_) => objects("Turn face down", what),
         },
-        Verb::SetClassLevel { level } => format!("Level {level}"),
+        Verb::Mark {
+            name: MarkName::Level,
+            change: MarkChange::Set(level),
+            ..
+        } => format!("Level {level}"),
         Verb::Shuffle { .. } => "Shuffle".into(),
         Verb::PartitionLibraryTop {
             player,
@@ -596,19 +600,24 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
                 None => action.into(),
             }
         }
-        Verb::SetDesignation {
-            designation: PlayerDesignation::Monarch,
-            holder,
-        } if holder.is_you() => "Become the monarch".into(),
-        Verb::DesignateObjects { on, designation } => match (designation, on) {
-            (ObjectDesignation::Goaded, _) => objects("Goad", on),
+        Verb::Mark {
+            on: MarkHolder::Player(player),
+            name: MarkName::Monarch,
+            ..
+        } if player.is_you() => "Become the monarch".into(),
+        Verb::Mark {
+            on: MarkHolder::Objects(on),
+            name,
+            ..
+        } => match (name, on) {
+            (MarkName::Goaded, _) => objects("Goad", on),
             (
-                ObjectDesignation::Prepared,
+                MarkName::Prepared,
                 SetExpr::One {
                     object: Ref::Source,
                 },
             ) => "Become prepared".into(),
-            (ObjectDesignation::Prepared, _) => objects("Prepare", on),
+            (MarkName::Prepared, _) => objects("Prepare", on),
             _ => return None,
         },
         Verb::InstallRule { rule, .. } => match rule {
@@ -631,7 +640,8 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             _ => return None,
         },
         // No short words are true of these yet.
-        Verb::SetDesignation { .. }
+        Verb::Mark { .. }
+        | Verb::MarkExiled { .. }
         | Verb::GameResult { .. }
         | Verb::PartitionLibraryTop { .. } => return None,
     })

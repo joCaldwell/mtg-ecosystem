@@ -263,8 +263,7 @@ fn receipt<'a>(
             transforms: object.transforms,
             face_down: object.face_down,
             copy: txn.effective_copy(object),
-            lock: (object.zone == Zone::Battlefield)
-                .then(|| rooms::LockState::of(&object.designations)),
+            lock: (object.zone == Zone::Battlefield).then(|| rooms::LockState::of(&object.marks)),
         })?;
         if values.card.is_none() {
             return Ok(&[]);

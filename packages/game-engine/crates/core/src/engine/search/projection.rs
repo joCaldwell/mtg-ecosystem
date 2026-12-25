@@ -21,10 +21,6 @@ pub struct SampledWorldProjection {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) last_turns: BTreeMap<PlayerId, u64>,
     pub(super) timestamp_count: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) monarch: Option<PlayerId>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub(super) citys_blessing: BTreeSet<PlayerId>,
 }
 
 #[cfg(feature = "testkit")]
@@ -441,11 +437,8 @@ pub(super) struct BattlefieldHistory {
     pub(super) reconfigured: bool,
     pub(super) attachment_timestamp: Option<u64>,
     pub(super) battlefield_entry_timestamp: Option<u64>,
-    #[serde(
-        default,
-        skip_serializing_if = "mtg_view::ObjectDesignations::is_empty"
-    )]
-    pub(super) designations: mtg_view::ObjectDesignations,
+    #[serde(default, skip_serializing_if = "Marks::is_empty")]
+    pub(super) marks: Marks,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) completion_costs: Option<Box<CompletionCosts>>,
     pub(super) battlefield_entry_turn: Option<u64>,
@@ -734,7 +727,7 @@ fn project_sampled_world(
                 reconfigured: object.reconfigured,
                 attachment_timestamp: object.attachment_timestamp,
                 battlefield_entry_timestamp: object.battlefield_entry_timestamp,
-                designations: object.designations.clone(),
+                marks: object.marks.clone(),
                 completion_costs: object.completion_costs.clone(),
                 battlefield_entry_turn: object.battlefield_entry_turn,
                 keyword_timestamp: object.keyword_timestamp,
@@ -931,16 +924,5 @@ fn project_sampled_world(
         history,
         last_turns: rules.history.last_turns.clone(),
         timestamp_count: ranks.len() as u64,
-        citys_blessing: view
-            .players
-            .iter()
-            .filter(|p| p.citys_blessing)
-            .map(|p| p.player)
-            .collect(),
-        monarch: view
-            .players
-            .iter()
-            .find(|player| player.monarch)
-            .map(|player| player.player),
     })
 }

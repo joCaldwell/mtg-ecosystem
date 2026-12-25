@@ -65,9 +65,9 @@ fn rooms() {
     let seats = g.capture_table_events(|g| exec(g, "unlock_right 0; pay 2..=6"));
     for (seat, events) in seats.iter().enumerate() {
         let room = g.handle_for(PlayerId(seat as u8), g.obj(0)).unwrap();
-        assert!(events.iter().any(|e| matches!(e, VisibleTableEvent::ObjectDesignated {
-            player: PlayerId(0), object, designation: VisibleObjectDesignation::Unlocked { half: DoorHalf::Right }
-        } if *object == room)));
+        assert!(events.iter().any(|e| matches!(e, VisibleTableEvent::Marked {
+            player: PlayerId(0), holder: PlayerTargetEntity::Object { object }, mark
+        } if *object == room && *mark == Mark::unlocked(SplitHalf::Right))));
     }
     exec(&mut g, "chk stack=0; recover; to End; settle");
     check(&g, "life 1=19; life 2=19; life 3=19; zone 0=B");

@@ -35,7 +35,7 @@ pub(super) struct ObjectCore {
     pub(super) limited_abilities: Vec<mtg_view::VisibleLimitedAbility>,
     pub(super) characteristics: mtg_view::VisibleCharacteristics,
     pub(super) names: Vec<String>,
-    pub(super) designations: mtg_view::ObjectDesignations,
+    pub(super) marks: Marks,
 }
 
 impl RulesTxn {
@@ -659,7 +659,7 @@ fn object_core(
         characteristics: txn
             .characteristics_with_sources(object.id, static_sources)?
             .into(),
-        designations: txn.object_designations_with_sources(object, static_sources)?,
+        marks: marks::effective(txn, object, static_sources)?,
     })
 }
 

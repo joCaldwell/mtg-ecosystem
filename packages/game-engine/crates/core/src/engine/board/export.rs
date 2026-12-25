@@ -57,19 +57,17 @@ fn renumber(
         round: _,
         step: _,
         lands_played: _,
-        monarch,
         day_night: _,
         battlefield,
         unexplained: _,
     } = board;
     here(active)?;
-    monarch.iter_mut().try_for_each(here)?;
     for BoardPlayer {
         life: _,
         starting_life: _,
         counters: _,
         mana: _,
-        citys_blessing: _,
+        marks: _,
         ring_temptations: _,
         commanders,
         hand,
@@ -97,7 +95,12 @@ fn renumber(
     for permanent in battlefield {
         here(&mut permanent.owner)?;
         here(&mut permanent.controller)?;
-        permanent.goaded_by.iter_mut().try_for_each(here)?;
+        let marks = permanent.marks.iter().map(|mark| {
+            let mut mark = *mark;
+            mark.by.iter_mut().try_for_each(here)?;
+            Ok(mark)
+        });
+        permanent.marks = marks.collect::<Result<_, String>>()?;
         if let Some(BoardHost::Player(player)) = &mut permanent.attached_to {
             here(player)?;
         }
@@ -261,12 +264,10 @@ impl Export<'_> {
             emblems,
             effects,
             pending_effects,
-            monarch,
             day_night,
             // The next turn that begins sets it before anything reads it.
             previous_turn_owner: _,
             // By `player`.
-            citys_blessing: _,
             libraries: _,
             graveyards: _,
             commanders: _,
@@ -383,7 +384,6 @@ impl Export<'_> {
             round: *round,
             step: *step,
             lands_played: *lands_played,
-            monarch: *monarch,
             day_night: *day_night,
             battlefield,
             unexplained: vec![],
@@ -393,6 +393,7 @@ impl Export<'_> {
     fn player(&mut self, seat: PlayerId, facts: &Player) -> Result<BoardPlayer, String> {
         let txn = self.txn;
         let Player {
+            marks,
             temptations,
             counters,
             life,
@@ -451,7 +452,7 @@ impl Export<'_> {
             starting_life: txn.prepared.config.initial_life(seat),
             counters: counters.clone(),
             mana,
-            citys_blessing: rules.citys_blessing.contains(&seat),
+            marks: marks.clone(),
             ring_temptations: temptations.clone(),
             commanders,
             hand: self.cards(owned(Zone::Hand { owner: seat }))?,
@@ -509,7 +510,7 @@ impl Export<'_> {
             controller,
             // By `held`.
             default_controller: _,
-            designations,
+            marks,
             tapped,
             // By `counters`.
             plus_one_counters: _,
@@ -544,16 +545,6 @@ impl Export<'_> {
             exile_permission: _,
             zone: _,
         } = object;
-        let mtg_view::ObjectDesignations {
-            class_level,
-            monstrous,
-            prepared,
-            ring_bearer,
-            goaders,
-            exerted,
-            unlocked,
-        } = designations;
-
         let top = object.top();
         let row = self.handles.get(&top.card).ok_or("no permanent handle")?;
         let at = At::Card(row.clone());
@@ -579,7 +570,7 @@ impl Export<'_> {
                 transforms: if first { *transforms } else { 0 },
                 face_down: None,
                 copy: copied,
-                lock: Some(rooms::LockState::of(designations)),
+                lock: Some(rooms::LockState::of(marks)),
             })?;
             let kind = self.kind(part, copied, &values)?;
             if inexact.is_none() {
@@ -639,16 +630,25 @@ impl Export<'_> {
         // A copy's row can say only what its named card allows.
         let is_copy = |part: &BoardComponent| matches!(part.kind, BoardPermanentKind::Copy { .. });
         let copies = face_down.is_none() && parts.iter().any(is_copy);
-        let allowed = inspect::allowed(&shown, *class_level);
-        let prepared = *prepared && (phased_out.is_some() || self.has_prepare_copy(*id));
-        let withheld = |has: bool, allowed: bool| has && copies && !allowed;
-        let no_level = withheld(class_level.is_some(), allowed.class_level);
-        let no_doors = withheld(!unlocked.is_empty(), allowed.unlocked);
-        let not_prepared = withheld(prepared, allowed.prepared);
-        let not_monstrous = withheld(*monstrous, allowed.monstrous);
+        let mut inexact_mark = false;
+        let kept_marks: Marks = (marks.iter().copied())
+            .filter(|mark| {
+                if mark.name == MarkName::Prepared
+                    && phased_out.is_none()
+                    && !self.has_prepare_copy(*id)
+                {
+                    return false;
+                }
+                let withheld = copies && !inspect::allowed(&shown, mark);
+                inexact_mark |= withheld;
+                // CR 800.4m: one a departed player gave lasts until their
+                // turn would have begun.
+                !withheld && mark.by.is_none_or(|giver| txn.is_live(giver))
+            })
+            .collect();
         // CR 702.103b: a bestowed Aura can be a copy of what never attaches.
-        let not_attached = withheld(attached_to.is_some(), shown[0].face.attaches());
-        if no_level || no_doors || not_prepared || not_monstrous || not_attached {
+        let not_attached = attached_to.is_some() && copies && !shown[0].face.attaches();
+        if inexact_mark || not_attached {
             inexact = inexact.or(Some(None));
         }
         if let Some(source) = inexact {
@@ -675,8 +675,10 @@ impl Export<'_> {
         if *entry_haste {
             self.drop_fact(at.clone(), own_id.clone(), DropKind::LastingEffect);
         }
-        // CR 800.4m: it lasts until that player's turn would have begun.
-        if !exerted.is_empty() || goaders.iter().any(|goader| !txn.is_live(*goader)) {
+        if marks
+            .iter()
+            .any(|mark| mark.by.is_some_and(|giver| !txn.is_live(giver)))
+        {
             self.drop_fact(at, None, DropKind::TemporaryEffect);
         }
         let attached_to = match attached_to {
@@ -710,22 +712,11 @@ impl Export<'_> {
             damage: marked_damage.clone(),
             counters: counters(object),
             attached_to,
-            class_level: class_level.filter(|_| !no_level),
-            unlocked: (unlocked.iter())
-                .filter(|_| !no_doors)
-                .map(|&half| half.into())
-                .collect(),
-            prepared: prepared && !not_prepared,
-            monstrous: Some(*monstrous && !not_monstrous),
-            goaded_by: goaders
-                .iter()
-                .copied()
-                .filter(|goader| txn.is_live(*goader))
-                .collect(),
+            marks: kept_marks,
+            unknown_marks: vec![],
             back_face,
             face_down,
             phased_out: phased_out.is_some(),
-            ring_bearer: *ring_bearer,
             remembered,
             nothing_chosen: !entered.is_empty() && choices.is_empty(),
             // One that is running is dropped by its own kind.

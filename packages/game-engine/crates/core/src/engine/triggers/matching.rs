@@ -9,6 +9,7 @@ use crate::engine::{condition, history_query};
 use crate::query::{self, Attacked, ObjectFacts, PlayerView, Tri, player_in};
 use mtg_contracts::KeywordList;
 use mtg_contracts::kir::{self, Atom, EventObjectRole, EventPattern, Place, Pred, Ref, TargetKind};
+use mtg_contracts::marks::{MarkIs, MarkName};
 use mtg_view::Candidate;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -249,14 +250,8 @@ impl ObjectFacts for Frozen<'_> {
     fn phased_out(&self) -> bool {
         false
     }
-    fn level_matches(&self, cmp: mtg_contracts::kir::Cmp, level: u8) -> Tri {
-        self.facts
-            .effective_designations
-            .level_matches(cmp, level)
-            .into()
-    }
-    fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri {
-        self.facts.effective_designations.has(designation).into()
+    fn marked(&self, name: MarkName, is: Option<&MarkIs>) -> Tri {
+        self.facts.effective_marks.passes(name, is).into()
     }
     fn face_down(&self) -> Tri {
         self.facts.face_down.is_some().into()

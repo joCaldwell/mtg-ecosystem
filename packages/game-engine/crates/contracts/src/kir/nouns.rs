@@ -3,9 +3,9 @@
 //! and the caller keeps its plain noun.
 
 use super::{
-    Amount, Atom, AttackPlayerTest, Cmp, ControllerRole, CounterKind, EventPlayerRole,
-    MarkName, Place, PlayerExpr, Pred, Ref, SetExpr, SharedCharacteristic, TargetKind,
-    ValueKind, ZoneExpr, subtype_plural,
+    Amount, Atom, AttackPlayerTest, Cmp, ControllerRole, CounterKind, EventPlayerRole, MarkName,
+    Place, PlayerExpr, Pred, Ref, SetExpr, SharedCharacteristic, TargetKind, ValueKind, ZoneExpr,
+    subtype_plural,
 };
 use crate::{CardKind, KeywordAbility, TargetSpec};
 
@@ -54,9 +54,7 @@ pub fn asked(player: &PlayerExpr) -> Option<Whose> {
                     role: EventPlayerRole::DefendingPlayer,
                 },
         } => Some(Whose::one("defending player")),
-        _ if player.marked() == Some(MarkName::Monarch) => {
-            Some(Whose::one("the monarch"))
-        }
+        _ if player.marked() == Some(MarkName::Monarch) => Some(Whose::one("the monarch")),
         _ => None,
     }
 }

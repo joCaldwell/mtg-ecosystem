@@ -30,9 +30,12 @@ fn level_gate<'a>(effect: &'a StaticEffect, preceding: &[String]) -> Option<&'a 
     } = first
         && matches!(
             atoms.as_slice(),
-            [Atom::ClassLevel {
-                cmp: Cmp::AtLeast,
-                ..
+            [Atom::Marked {
+                name: MarkName::Level,
+                is: Some(MarkIs::Number {
+                    cmp: Cmp::AtLeast,
+                    ..
+                }),
             }]
         )
     {

@@ -157,7 +157,7 @@ pub(super) fn compute_dirty_cards(
 // finished state, player live status, linked exile, and for board-dependent
 // statics (conditions, dynamic amounts, layer-2 control, or P/T-filtered
 // statics paired with CDAs/self-dynamic P/T) also stack, turn, active,
-// monarch, life, combat, and dirty cards. A blessing change also
+// life, combat, and dirty cards. A change of a player's marks also
 // invalidates self-only bonuses on otherwise clean permanents.
 // Reusing a viewer row without re-checking handles also requires unchanged
 // viewer knowledge, the same issued handle, no cached foreign handles
@@ -216,13 +216,14 @@ pub(super) fn compute_board_clean(
         Shared::same(&rules.stack, &old.rules.stack)
             && rules.turn.number == old.rules.turn.number
             && rules.active == old.rules.active
-            && rules.monarch == old.rules.monarch
             && rules.day_night == old.rules.day_night
             && rules
                 .players
                 .iter()
                 .zip(old.rules.players.iter())
-                .all(|(new, old)| new.life == old.life && new.counters == old.counters)
+                .all(|(new, old)| {
+                    new.life == old.life && new.counters == old.counters && new.marks == old.marks
+                })
             && rules.combat == old.rules.combat
             && rules.blocking_creatures == old.rules.blocking_creatures
             && dirty.is_some_and(BTreeSet::is_empty)
@@ -261,7 +262,7 @@ pub(super) fn compute_board_clean(
             })
     };
     same_definitions
-        && rules.citys_blessing == old.rules.citys_blessing
+        && same_marks(rules, &old.rules)
         && rules.emblems == old.rules.emblems
         && !global_effects_changed
         && matches!(rules.frame, Frame::Finished { .. })
@@ -356,8 +357,7 @@ pub(super) fn compute_player_clean(
     let Some(old) = previous else {
         return none;
     };
-    let players_base_clean = rules.monarch == old.rules.monarch
-        && rules.citys_blessing == old.rules.citys_blessing
+    let players_base_clean = same_marks(rules, &old.rules)
         && rules.turn.step == old.rules.turn.step
         && Shared::same(&rules.effects, &old.rules.effects)
         && !summary.unresolved
@@ -387,4 +387,10 @@ pub(super) fn compute_player_clean(
                     .as_ref()
                     .and_then(|m| m.library_shuffles.get(seat))
     })
+}
+
+fn same_marks(rules: &RulesTables, old: &RulesTables) -> bool {
+    (rules.players.iter())
+        .zip(old.players.iter())
+        .all(|(new, old)| new.marks == old.marks)
 }

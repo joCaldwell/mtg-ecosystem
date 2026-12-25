@@ -1543,10 +1543,10 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         .objects
         .get_mut(&CardId(0))
         .unwrap()
-        .designations;
-    marks.class_level = Some(2);
-    marks.monstrous = true;
-    marks.goaders.push(PlayerId(1));
+        .marks;
+    marks.give(Mark::number(MarkName::Level, 2));
+    marks.give(Mark::flag(MarkName::Monstrous));
+    marks.give(Mark::by(MarkName::Goaded, PlayerId(1)));
     let d = pass_to(&mut g, Reason::Attackers);
     g.reply(&d, d.attack(vec![(g.obj(0), PlayerId(2))]));
     out.push(g.snapshot().unwrap());
@@ -1907,8 +1907,8 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         json!(B.get().definitions[0].oracle_id);
     ex["state"]["stack"][0]["cast"]["permission"]["static"]["selection"] =
         json!({"chosen": "creature_type", "kind": "Bear"});
-    ex["state"]["citys_blessing"] = json!([0, 1]);
-    (ex["state"]["monarch"], ex["state"]["stack"][0]["copy_of"]) = (json!(0), json!(0));
+    ex["state"]["players"][0]["marks"] = json!([{"name": "citys_blessing"}, {"name": "monarch"}]);
+    ex["state"]["stack"][0]["copy_of"] = json!(0);
     let ce = |p, v: &str| json!({"passed": p, "observed": [{"read": "value", "value": v}]});
     ex["state"]["frames"][0]["frame"]["condition_check"] = ce(true, "2");
     ex["state"]["stack"][0]["mode_condition"] = ce(true, "1");

@@ -3,9 +3,7 @@ use crate::KeywordAbility;
 use crate::kir::{CounterKind, KirError, Pred};
 
 use super::check::{ObjectReads, check_event_object, event_players};
-use super::{
-    ActionSubject, EventGroupBy, EventPattern, KeywordAction, MarkIs, TargetingKind,
-};
+use super::{ActionSubject, EventGroupBy, EventPattern, KeywordAction, MarkIs, TargetingKind};
 
 pub(super) fn check_shape(
     pattern: &EventPattern,

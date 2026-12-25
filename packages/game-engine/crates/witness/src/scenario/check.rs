@@ -110,7 +110,7 @@ fn check_state(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
         }
         "monarch" => {
             let want = (rhs != "-").then(|| PlayerId(parse_u8(rhs)));
-            assert_eq!(g.state.rules.monarch, want, "{raw}");
+            assert_eq!(player_with(g, MarkName::Monarch), want, "{raw}");
         }
         "live" => assert_eq!(g.is_live(PlayerId(parse_u8(arg))), parse_bool(rhs), "{raw}"),
         "step" => assert_eq!(g.state.rules.turn.step, parse_step(rhs), "{raw}"),
@@ -184,10 +184,11 @@ fn check_characteristics(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -
                     .collect();
                 assert_eq!(got, values(rhs).collect::<Vec<_>>(), "{raw}");
             } else if key == "prepared" {
-                assert_eq!(row.designations.prepared, parse_bool(rhs), "{raw}");
+                assert_eq!(row.marks.has(MarkName::Prepared), parse_bool(rhs), "{raw}");
             } else if key == "level" {
                 let expected = (rhs != "-").then(|| parse_u8(rhs));
-                assert_eq!(row.designations.class_level, expected, "{raw}");
+                let level = (row.marks.iter()).find_map(|mark| mark.number);
+                assert_eq!(level.map(|level| level as u8), expected, "{raw}");
             } else if key == "qualities" {
                 let changes = row.keyword_changes.as_ref();
                 let lost = changes.map_or(&[][..], |c| &c.lost_qualities);
@@ -729,4 +730,11 @@ pub(super) fn check_one(g: &Game, raw: &str) {
         return;
     }
     panic!("unknown expectation {raw:?}");
+}
+
+/// The first player who has `name`.
+pub fn player_with(g: &Game, name: MarkName) -> Option<PlayerId> {
+    let has = |row: &Player| row.marks.has(name);
+    let seat = g.state.rules.players.iter().position(has)?;
+    Some(PlayerId(seat as u8))
 }

@@ -10,8 +10,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 
 use mtg_contracts::kir::{
-    ChoiceDomain, Domain, InspectSource, InspectVisibility, Node, PlayerExpr, SetExpr, ValueDomain,
-    Verb, ZoneExpr, past_reads,
+    ChoiceDomain, Domain, InspectSource, InspectVisibility, MarkHolder, Node, PlayerExpr, SetExpr,
+    ValueDomain, Verb, ZoneExpr, past_reads,
 };
 
 use super::super::{Binding, Task, attach};
@@ -246,7 +246,11 @@ fn act(txn: &RulesTxn, task: &Task, node: &Node, verb: &Verb) -> Result<bool, St
             .is_empty(),
         Verb::Attach { .. } => attach::possible(txn, task, node)?,
         // CR 701.15a: goading needs a creature still there.
-        Verb::DesignateObjects { on, .. } => !txn.control_objects(task, on)?.is_empty(),
+        Verb::Mark {
+            on: MarkHolder::Objects(on),
+            ..
+        }
+        | Verb::MarkExiled { on, .. } => !txn.control_objects(task, on)?.is_empty(),
         Verb::TransferCounters { .. } => task.transfer_possible(txn, verb)?,
         Verb::RemovePlayerCounters {
             player,
@@ -265,7 +269,10 @@ fn act(txn: &RulesTxn, task: &Task, node: &Node, verb: &Verb) -> Result<bool, St
         }
         Verb::GiveCounters { player, .. }
         | Verb::AddMana { player, .. }
-        | Verb::SetDesignation { holder: player, .. }
+        | Verb::Mark {
+            on: MarkHolder::Player(player),
+            ..
+        }
         | Verb::GameResult { player, .. }
         | Verb::CreateEmblem { player, .. }
         | Verb::AddTurns { player, .. }
@@ -275,7 +282,6 @@ fn act(txn: &RulesTxn, task: &Task, node: &Node, verb: &Verb) -> Result<bool, St
         | Verb::AddPhases { .. }
         | Verb::EndTurn {}
         | Verb::SetDayNight { .. }
-        | Verb::SetClassLevel { .. }
         | Verb::InstallReplacement { .. }
         | Verb::InstallRule { .. } => true,
         Verb::Draw { .. }

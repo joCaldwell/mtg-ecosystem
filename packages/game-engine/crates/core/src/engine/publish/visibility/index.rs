@@ -99,7 +99,7 @@ fn has_other_core_static(txn: &RulesTxn, object: &Object) -> bool {
                         !matches!(affects, mtg_contracts::kir::Scope::Source)
                             && rules.iter().any(|rule| rule.banned().is_some())
                     }
-                    mtg_contracts::kir::StaticRule::Designate { affects, .. } => {
+                    mtg_contracts::kir::StaticRule::Mark { affects, .. } => {
                         !matches!(affects, mtg_contracts::kir::Scope::Source)
                     }
                     mtg_contracts::kir::StaticRule::ActivationProhibition(ban) => {
@@ -150,7 +150,7 @@ pub(super) fn static_source_unchanged_for_others(old: &Object, now: &Object) -> 
         bestowed: old_bestowed,
         reconfigured: old_reconfigured,
         entry_haste: old_entry_haste,
-        designations: old_designations,
+        marks: old_marks,
         // Purely self-local state that cannot alter static effects on other
         // objects when no board-dependent static is active:
         control_upkeeps: _,
@@ -188,7 +188,7 @@ pub(super) fn static_source_unchanged_for_others(old: &Object, now: &Object) -> 
         && *old_bestowed == now.bestowed
         && *old_reconfigured == now.reconfigured
         && *old_entry_haste == now.entry_haste
-        && *old_designations == now.designations
+        && *old_marks == now.marks
 }
 fn has_cda_static(txn: &RulesTxn, object: &Object) -> bool {
     let def = if object.present_on_battlefield() {

@@ -245,7 +245,7 @@ impl TableEvents {
     }
 
     /// CR 110.2, 800.4a, 800.4c: changes core made outside any
-    /// batch (a departure's refresh, a reversal's restore, a designation
+    /// batch (a departure's refresh, a reversal's restore, a mark
     /// granted between batches) settle as their own reconciliation batch,
     /// before the next batch and at projection.
     pub(super) fn settle_controls(&mut self) {

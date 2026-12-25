@@ -485,16 +485,11 @@ pub struct ObjectBefore {
     pub controller: PlayerId,
     pub default_controller: PlayerId,
     pub zone: Zone,
-    #[serde(
-        default,
-        skip_serializing_if = "mtg_view::ObjectDesignations::is_empty"
-    )]
-    pub designations: mtg_view::ObjectDesignations,
-    #[serde(
-        default,
-        skip_serializing_if = "mtg_view::ObjectDesignations::is_empty"
-    )]
-    pub effective_designations: mtg_view::ObjectDesignations,
+    #[serde(default, skip_serializing_if = "Marks::is_empty")]
+    pub marks: Marks,
+    /// Also those a static ability gives.
+    #[serde(default, skip_serializing_if = "Marks::is_empty")]
+    pub effective_marks: Marks,
     pub tapped: bool,
     pub marked_damage: Quantity,
     pub attack_ready: bool,
@@ -513,8 +508,7 @@ impl ObjectBefore {
             transforms: self.transforms,
             face_down: self.face_down,
             copy: self.copy.as_ref(),
-            lock: (self.zone == Zone::Battlefield)
-                .then(|| rooms::LockState::of(&self.designations)),
+            lock: (self.zone == Zone::Battlefield).then(|| rooms::LockState::of(&self.marks)),
         }
     }
     /// CR 208.4b: these facts with base power and toughness.
@@ -563,8 +557,8 @@ impl ObjectBefore {
             bearing: _,
             base: _,
             attacked: _,
-            designations,
-            effective_designations: _,
+            marks,
+            effective_marks: _,
             choices,
             completion_costs,
             transforms,
@@ -604,7 +598,7 @@ impl ObjectBefore {
             characteristics: _,
         } = self.clone();
         Object {
-            designations,
+            marks,
             choices,
             completion_costs,
             exiled_face_down,
@@ -890,9 +884,6 @@ pub(in crate::engine) enum BatchAuthority<'a> {
     CounterStackObject,
     ResolveManaProduction,
     ActivateMana(Option<&'a ManaActivationReceipt>),
-    DesignateObjects,
-    /// CR 709.5e: the unlock special action designates the door it paid for.
-    Unlock,
     TransferCounters,
     PlaceCounters,
     PlaceMainPhaseLore,
@@ -1187,8 +1178,7 @@ fn access(
         ProposedEvent::Untap { object }
         | ProposedEvent::Tap { object }
         | ProposedEvent::RevealChoice { object, .. }
-        | ProposedEvent::SetClassLevel { object, .. }
-        | ProposedEvent::DesignateObject { object, .. }
+        | ProposedEvent::MarkExiled { object, .. }
         | ProposedEvent::ChangeFace { object, .. } => {
             let keys = BTreeSet::from([FactKey::Object(object.card)]);
             (keys.clone(), keys)
@@ -1218,6 +1208,14 @@ fn access(
             BTreeSet::from([FactKey::Object(source.card), FactKey::Mana(*player)]),
             BTreeSet::from([FactKey::Mana(*player)]),
         ),
+        ProposedEvent::Mark { holder, .. } => {
+            let keys = BTreeSet::from([match holder {
+                AttachmentHost::Object(object) => FactKey::Object(object.card),
+                // CR 726.3: another player can lose it.
+                AttachmentHost::Player { .. } => FactKey::Turn,
+            }]);
+            (keys.clone(), keys)
+        }
         ProposedEvent::SetDayNight { .. } => {
             let keys = BTreeSet::from([FactKey::Turn]);
             (keys.clone(), keys)

@@ -190,7 +190,7 @@ pub(super) fn priority_action(g: &Game, cmd: &str, arg: &str) -> Action<Rules> {
         // CR 709.5e: `unlock_left`/`unlock_right` open that door.
         "unlock_left" | "unlock_right" => Action::UnlockDoor {
             permanent: object,
-            half: [DoorHalf::Left, DoorHalf::Right][usize::from(cmd == "unlock_right")],
+            half: [SplitHalf::Left, SplitHalf::Right][usize::from(cmd == "unlock_right")],
         },
         _ => panic!("unknown priority action {cmd}"),
     }

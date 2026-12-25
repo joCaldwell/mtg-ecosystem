@@ -114,9 +114,12 @@ fn apply_occurrence_leaf(
         }
     }
     let actual = match proposed {
-        ProposedEvent::SetClassLevel { .. } | ProposedEvent::DesignateObject { .. } => {
-            designations::apply_designation(_txn, proposed, authority)?
-        }
+        ProposedEvent::Mark { holder, mark, by } => marks::apply(_txn, *holder, *mark, *by)?,
+        ProposedEvent::MarkExiled {
+            object,
+            designation,
+            ..
+        } => marks::apply_exiled(_txn, *object, *designation)?,
         ProposedEvent::CompleteAction { completion }
             if matches!(**completion, CompletedAction::Paid { .. }) =>
         {
