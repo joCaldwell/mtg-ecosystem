@@ -105,10 +105,7 @@ impl Walker<'_> {
                 );
             } else {
                 let producer = self.quantity_antecedent(path)?;
-                self.refer(
-                    path.to_owned(),
-                    ResolvedRef::Past(Past::Number(producer.into())),
-                );
+                self.refer(path.to_owned(), ResolvedRef::Past(Past::Number(producer)));
             }
         }
         // CR 107.3f, 603.2: the most the payer may choose for X, "the amount

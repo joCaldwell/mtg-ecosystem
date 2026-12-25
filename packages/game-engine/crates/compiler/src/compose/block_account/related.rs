@@ -144,8 +144,8 @@ impl Walker<'_> {
                     _ => None,
                 };
                 let revealed = match picked {
-                    Some(what) => ResolvedRef::Past(Past::Picked(what.into())),
-                    None => ResolvedRef::Past(Past::Step((self.library_reveal(path)?).into())),
+                    Some(what) => ResolvedRef::Past(Past::Picked(what)),
+                    None => ResolvedRef::Past(Past::Step(self.library_reveal(path)?)),
                 };
                 self.refer(path.to_owned(), revealed);
             }
@@ -166,7 +166,7 @@ impl Walker<'_> {
                 let step = self.earlier_step(path, "ref:related", |effect| {
                     object_evidence::performed(effect) == Some(event)
                 })?;
-                self.refer(path.to_owned(), ResolvedRef::Past(Past::Step(step.into())));
+                self.refer(path.to_owned(), ResolvedRef::Past(Past::Step(step)));
             }
             _ => return Err(Decline(format!("ref:{}", printed_ref.unwrap_or("object")))),
         }

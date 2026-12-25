@@ -735,7 +735,7 @@ impl Walker<'_> {
                 .iter()
                 .all(|part| whole(part).as_ref() == Some(&first))
         {
-            return Some(ResolvedRef::Past(Past::Step(first.into())));
+            return Some(ResolvedRef::Past(Past::Step(first)));
         }
         (parts.len() > 1).then(|| ResolvedRef::Together(Box::new(ResolvedRefTogether { parts })))
     }

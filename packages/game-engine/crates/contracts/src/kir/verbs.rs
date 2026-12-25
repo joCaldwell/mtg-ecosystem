@@ -536,10 +536,10 @@ impl Verb {
 
     fn linked_exile_face_down(&self) -> Option<bool> {
         match self {
-            Self::Move { to, .. } => match to {
-                Destination::ExileLinkedToSource { face_down } => Some(*face_down),
-                _ => None,
-            },
+            Self::Move {
+                to: Destination::ExileLinkedToSource { face_down },
+                ..
+            } => Some(*face_down),
             Self::ExileLibraryTop { linked: true, .. } => Some(false),
             _ => None,
         }
