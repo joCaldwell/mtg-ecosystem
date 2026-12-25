@@ -424,6 +424,14 @@ impl<'a> Binder<'a> {
         {
             return Ok(Resolved::Present(vec![player]));
         }
+        // CR 608.2h: "its controller" of each thing the step acts on.
+        if let PlayerExpr::ControllerOf {
+            object: Ref::Recipient,
+        } = player
+            && let Some(recipient) = self.recipient()
+        {
+            return Ok(Resolved::Present(vec![txn.current(recipient)?.controller]));
+        }
         if let Some(frame) = self.frame {
             return control::denoted_players_in_frame(txn, frame, self.task, player);
         }

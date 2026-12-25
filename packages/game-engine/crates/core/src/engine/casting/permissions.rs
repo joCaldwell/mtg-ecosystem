@@ -564,7 +564,8 @@ pub(super) fn valid_play_scope(
     }
     let zone = *zone;
     let exact = match what {
-        SetExpr::Past {
+        SetExpr::Pool { .. }
+        | SetExpr::Past {
             of: Past::Step { .. },
             ..
         } => zone == PlayZone::Exile && !objects.is_empty(),

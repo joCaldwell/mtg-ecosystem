@@ -1010,14 +1010,16 @@ fn access(
         }
         ProposedEvent::CeaseToken { object } | ProposedEvent::CeaseCopy { object } => {
             // A token put on a library (Time Ebb) ceases from that library.
-            let mut keys = BTreeSet::from([FactKey::Object(object.card)]);
+            // Several leave in any order, but not while cards are placed.
+            let writes = BTreeSet::from([FactKey::Object(object.card)]);
+            let mut reads = writes.clone();
             if matches!(
                 game.current(*object).map(|o| o.zone),
                 Ok(Zone::Library { .. })
             ) {
-                keys.insert(FactKey::Libraries);
+                reads.insert(FactKey::Libraries);
             }
-            (keys.clone(), keys)
+            (reads, writes)
         }
         ProposedEvent::PlaceInLibrary {
             owner: player,
@@ -1421,9 +1423,12 @@ fn collect<'a>(
                 _ => None,
             };
             let library_run = matches!(cause, BatchCause::Instruction { .. })
-                && occurrences
-                    .iter()
-                    .all(|e| place(e).is_some() && place(e) == place(&occurrences[0]));
+                && occurrences.iter().any(|e| place(e).is_some())
+                && occurrences.iter().all(|e| match place(e) {
+                    // CR 903.9b: a commander among them goes elsewhere.
+                    None => matches!(e, ProposedEvent::Move { .. }),
+                    at => at == occurrences.iter().find_map(place),
+                });
             if !independent_footprints(occurrences.iter().map(|event| {
                 let (mut reads, mut writes) = access(event, game, entries);
                 // CR 111.1: batch validation proves every part in order.

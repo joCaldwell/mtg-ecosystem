@@ -119,7 +119,9 @@ impl Walk<'_, '_> {
             // Its text reads its own event, never the creator's.
             return self.scan_takes(take);
         }
-        if in_control {
+        // A created trigger's record names a printed ability, not another
+        // created one.
+        if in_control || self.nested_trigger {
             return unaudited("nested delayed trigger");
         }
         let taken = self.taken_entries(take, None)?;
@@ -273,7 +275,7 @@ impl Walk<'_, '_> {
             }
             return Ok(());
         }
-        if in_control {
+        if in_control || self.nested_trigger {
             return unaudited("reflexive trigger control scope");
         }
         let ReflexiveWhen { of, filter } = when;
