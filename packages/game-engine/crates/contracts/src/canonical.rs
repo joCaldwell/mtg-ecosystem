@@ -259,11 +259,7 @@ impl<'a> ser::Serializer for ErasedSer<'a> {
             frame,
         })
     }
-    fn serialize_struct(
-        self,
-        name: &'static str,
-        _len: usize,
-    ) -> Result<ErasedMap<'a>, SerError> {
+    fn serialize_struct(self, name: &'static str, _len: usize) -> Result<ErasedMap<'a>, SerError> {
         let frame = self.0.begin_struct(name)?;
         Ok(ErasedMap {
             sink: self.0,
@@ -482,9 +478,7 @@ pub fn canonical_write<W: Write, T: Serialize + ?Sized>(
             key_mode: false,
         };
         serialize_erased(value, &mut sink).map_err(|e| e.0)?;
-        writer
-            .write_all(&sink.arena.out)
-            .map_err(|e| e.to_string())
+        writer.write_all(&sink.arena.out).map_err(|e| e.to_string())
     })
 }
 
@@ -835,7 +829,9 @@ impl JsonSink for CanonicalSink<'_> {
 
     fn before_map_value(&mut self, frame: &mut SinkFrame) -> Result<(), SerError> {
         if (frame.flags & CANON_MAP_HAS_KEY) == 0 {
-            return Err(SerError("serialize_value called before serialize_key".into()));
+            return Err(SerError(
+                "serialize_value called before serialize_key".into(),
+            ));
         }
         frame.flags &= !CANON_MAP_HAS_KEY;
         let val_start = self.arena.out.len();
@@ -1079,7 +1075,9 @@ impl CompactJsonSink<'_> {
 impl JsonSink for CompactJsonSink<'_> {
     fn serialize_bool(&mut self, v: bool) -> Result<(), SerError> {
         match self.mode {
-            CompactMode::Value => self.out.extend_from_slice(if v { b"true" } else { b"false" }),
+            CompactMode::Value => self
+                .out
+                .extend_from_slice(if v { b"true" } else { b"false" }),
             CompactMode::MapKey => {
                 self.out
                     .extend_from_slice(if v { b"\"true\"" } else { b"\"false\"" });
@@ -1105,9 +1103,7 @@ impl JsonSink for CompactJsonSink<'_> {
     fn serialize_i128(&mut self, v: i128) -> Result<(), SerError> {
         match self.mode {
             CompactMode::Value => write!(self.out, "{v}").map_err(|e| SerError(e.to_string())),
-            CompactMode::MapKey => {
-                write!(self.out, "\"{v}\"").map_err(|e| SerError(e.to_string()))
-            }
+            CompactMode::MapKey => write!(self.out, "\"{v}\"").map_err(|e| SerError(e.to_string())),
             CompactMode::RawStr => Err(SerError("expected raw string".into())),
         }
     }
@@ -1128,9 +1124,7 @@ impl JsonSink for CompactJsonSink<'_> {
     fn serialize_u128(&mut self, v: u128) -> Result<(), SerError> {
         match self.mode {
             CompactMode::Value => write!(self.out, "{v}").map_err(|e| SerError(e.to_string())),
-            CompactMode::MapKey => {
-                write!(self.out, "\"{v}\"").map_err(|e| SerError(e.to_string()))
-            }
+            CompactMode::MapKey => write!(self.out, "\"{v}\"").map_err(|e| SerError(e.to_string())),
             CompactMode::RawStr => Err(SerError("expected raw string".into())),
         }
     }

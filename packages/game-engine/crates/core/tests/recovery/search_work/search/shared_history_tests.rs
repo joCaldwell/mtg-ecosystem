@@ -403,9 +403,7 @@ fn payload_charge_and_compact_json_match_serde_json() {
             Variants::Unit,
             Variants::Newtype(-9),
             Variants::Tuple(7, true),
-            Variants::Struct {
-                s: "ok".to_owned(),
-            },
+            Variants::Struct { s: "ok".to_owned() },
         ],
         flat: Flat {
             extra: BTreeMap::from([("x".to_owned(), 1), ("y".to_owned(), -2)]),

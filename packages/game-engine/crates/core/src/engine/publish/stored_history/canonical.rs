@@ -676,8 +676,7 @@ pub(super) fn write_turn<W: Write>(out: &mut W, turn: &VisibleTurn) -> Result<()
         write_canonical_field(out, skips)?;
     }
     out.write_all(b",\"step\":").map_err(|e| e.to_string())?;
-    out.write_all(step_json(*step))
-        .map_err(|e| e.to_string())?;
+    out.write_all(step_json(*step)).map_err(|e| e.to_string())?;
     if !without.is_empty() {
         out.write_all(b",\"without\":").map_err(|e| e.to_string())?;
         write_canonical_field(out, without)?;
