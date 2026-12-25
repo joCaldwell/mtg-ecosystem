@@ -2,8 +2,9 @@ import type { GameView } from "../../../shared/contracts.ts";
 
 /** The words for a game standing still at a limit, while its record stays active. */
 const AT_LIMIT = { paused: "Paused", stopped: "Stopped" };
-/** Display names by seat: people by handle, bots as Bot 1..N (matching the lobby). */
-export function seatNames(game: Pick<GameView, "seats" | "from_board">): (string | null)[] {
+/** Display names by seat: people by handle, bots as Bot 1..N (matching the lobby).
+ * Playtest-started (`from_board`) games have no lobby bots and keep Seat N. */
+export function seatNames(game: { readonly seats: readonly { readonly seat: number; readonly handle: string | null }[]; readonly from_board?: boolean }): (string | null)[] {
   if (game.from_board) return [];
   let bot = 0;
   return game.seats.map(({ seat, handle }) => handle ?? (seat ? `Bot ${++bot}` : null));
