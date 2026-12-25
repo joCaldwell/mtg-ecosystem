@@ -378,6 +378,37 @@ fn later_words_name_what_an_earlier_step_did() {
             "cast 0; pay 4..=8; pickc 1; settle",
             "zone 0=L0; lib 0=5; zone 2=E; zone 3=E; gy 0=0; gy 1=0",
         ),
+        (
+            "CR 608.2b: \"those creatures\" are the targets still legal",
+            &[record!(witness_only "d96763a0-6a6e-4520-899a-468b4bb307c8")],
+            "any; 0H Mass Mutiny; 0B Mountain*5; 1B Grizzly Bears; 2B! Grizzly Bears; 0H Unsummon; 0B Island; libs Forest*4",
+            "cast 0; t 6 | 7 | -; pay 1..=5; play 8 t=6 pay=9; settle",
+            "zone 6=H1; ctrl 7=0; has_kw 7=Haste; tap 7=n",
+        ),
+        (
+            "\"that creature\" is the other one of a block",
+            &[record!(witness_only "867c5592-50d5-420c-ac71-50014bc390eb")],
+            "any; 0B Barrow-Blade; 0B Colossal Dreadmaw; 0B Forest; 1B Colossal Dreadmaw; libs Forest*4",
+            "use 0 t=1 pay=2; settle; atk 1->1; blk 3->1; settle_stack",
+            "no_kw 3=Trample; has_kw 1=Trample",
+        ),
+        (
+            "\"that creature\" is the only one, for as long as it is",
+            &[record!(witness_only "3bc51b45-1f96-4277-8b80-bb0a528c6ac2")],
+            "any; 0B Homicidal Seclusion; 0B Grizzly Bears; 0H Llanowar Elves; 0B Forest; 1B Grizzly Bears; libs Forest*4",
+            "chk pt 1=5/3; chk has_kw 1=Lifelink; chk pt 4=2/2; play 2 pay=3; settle",
+            "pt 1=2/2; no_kw 1=Lifelink; pt 2=1/1",
+        ),
+        (
+            "CR 608.2h: a creature an earlier paragraph destroyed still had a controller",
+            &[
+                record!(witness_only "9c51893f-9118-4d95-b88a-e264f4cbd7a8"),
+                record!("7121b877-d262-4627-acd8-a159f8a779b1"),
+            ],
+            "any; 0H Predator's Rapport; 0B Grizzly Bears; 0B Forest*3; 0H Foolish Fate; 0B Swamp*3; 1B Grizzly Bears; libs Forest*4",
+            "play 0 t=1 pay=2,3,4; play 5 t=9 pay=6,7,8; settle",
+            "zone 9=G1; life 1=37; life 0=44",
+        ),
     ]);
 }
 

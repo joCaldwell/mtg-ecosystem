@@ -5,7 +5,7 @@ use super::{Candidate, Participant, PlayerAnaphor, Pronoun, Reach, within};
 use crate::ast;
 use crate::compose::block_account::{
     Past, Proof, RefEntry, ResolvedRef, Walker, admission, antecedents::prior_sentence, bound_var,
-    entry_path, event_mention, kernel_player_ref, mode_split, no, target_ref,
+    entry_path, event_mention, kernel_player_ref, no,
 };
 use crate::resolution::{self, PlayerRelation};
 
@@ -62,7 +62,6 @@ impl Walker<'_> {
         if let Some(subject) = self.clause_subject(anaphor)? {
             return Ok(subject);
         }
-        let (option, _) = mode_split(path);
         let mut candidates: Vec<&Result<Candidate, &'static str>> = vec![];
         let mut unplaced = false;
         let mut members: Vec<&Result<Candidate, &'static str>> = vec![];
@@ -77,8 +76,7 @@ impl Walker<'_> {
             let at = *at;
             // CR 700.2: another mode's players are not this mode's; a
             // description does not name the player it describes.
-            let (at_option, _) = mode_split(at);
-            if (!at_option.is_empty() && at_option != option) || within(at, path) {
+            if self.untaken(at, path, true) || within(at, path) {
                 continue;
             }
             // CR 608.2c: a group's member exists only within the

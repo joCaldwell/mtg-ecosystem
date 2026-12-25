@@ -6,6 +6,9 @@ use super::*;
 pub(super) struct SpellMention<'a> {
     filter: &'a ast::ObjectFilter,
     reference: ResolvedRef,
+    /// A later instruction may have moved it: its last known information is
+    /// all that is left to read (CR 608.2h).
+    moved: bool,
 }
 
 /// An unconditional top-level instruction, outside any choice or branch.
@@ -23,18 +26,19 @@ fn unconditional(spell: &ast::AbilitySpell, step: &str) -> bool {
 /// one nonmodal spell and before an intervening move (CR 400.7, 700.2).
 pub(super) fn spell_mentions(abilities: &[ast::Ability], block: usize) -> Vec<SpellMention<'_>> {
     let mut mentions = vec![];
+    let mut moved = false;
     for (index, ability) in abilities.iter().enumerate() {
         let ast::Ability::Spell(spell) = ability else {
             return vec![];
         };
-        let mut blocked = false;
+        let mut modal = false;
         ability.visit_steps(|_, step| {
-            blocked |= matches!(step, ast::Effect::Modal(_))
-                || index < block
-                    && (object_evidence::blocks_prior_object(step)
-                        || matches!(step, ast::Effect::Destroy(_) | ast::Effect::MoveZone(_)));
+            modal |= matches!(step, ast::Effect::Modal(_));
+            moved |= index < block
+                && (object_evidence::blocks_prior_object(step)
+                    || matches!(step, ast::Effect::Destroy(_) | ast::Effect::MoveZone(_)));
         });
-        if blocked {
+        if modal {
             return vec![];
         }
         if index >= block {
@@ -83,9 +87,18 @@ pub(super) fn spell_mentions(abilities: &[ast::Ability], block: usize) -> Vec<Sp
                 .iter()
                 .any(|m: &SpellMention| m.reference == reference)
             {
-                mentions.push(SpellMention { filter, reference });
+                mentions.push(SpellMention {
+                    filter,
+                    reference,
+                    moved: false,
+                });
             }
         });
+    }
+    if moved {
+        mentions
+            .retain(|m| matches!(&m.reference, ResolvedRef::SpellTarget(target) if !target.plural));
+        mentions.iter_mut().for_each(|m| m.moved = true);
     }
     mentions
 }
@@ -169,6 +182,7 @@ impl Walker<'_> {
             };
             for mention in self.earlier {
                 if matches!(&mention.reference, ResolvedRef::SpellTarget(t) if !t.plural)
+                    && !(mention.moved && acts_on(a.path))
                     && (control.is_none() || control == mention.filter.control.as_ref())
                     && permanent(a.cls) == permanent(mention.filter.cls)
                     && a.types.iter().all(|t| {

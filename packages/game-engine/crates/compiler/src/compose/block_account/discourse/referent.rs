@@ -14,6 +14,21 @@ use crate::compose::block_account::{
 };
 
 impl Walker<'_> {
+    /// CR 700.2, 706.3a: whether `at` stands in a mode or a die result that
+    /// `path` is not in. The alternatives of a choice made on resolution are
+    /// one sentence (CR 608.2d), so what one of them only `names` is named
+    /// for the others and for what follows ("tap or untap target creature").
+    pub(super) fn untaken(&self, at: &str, path: &str, names: bool) -> bool {
+        let (mut option, _) = instruction_scope(at);
+        while names
+            && let Some((step, _)) = option.rsplit_once("/options/")
+            && matches!(self.paths.effect(step), Some(ast::Effect::Choice(_)))
+        {
+            option = instruction_scope(step).0;
+        }
+        !option.is_empty() && !within(option, instruction_scope(path).0)
+    }
+
     /// Stage 1: whether `at`'s mention is visible from the anaphor.
     pub(super) fn visible(&self, anaphor: &Anaphor<'_>, named: &Named, at: &str) -> Proof<bool> {
         let path = anaphor.path;
@@ -26,9 +41,11 @@ impl Walker<'_> {
             return Ok(false);
         }
         // CR 700.2, 706.3a: only the chosen mode or row supplies objects.
-        let (option, _) = instruction_scope(path);
-        let (at_option, _) = instruction_scope(at);
-        if !at_option.is_empty() && at_option != option {
+        if self.untaken(
+            at,
+            path,
+            !matches!(named, Named::Selection | Named::Produced { .. }),
+        ) {
             return Ok(false);
         }
         if matches!(named, Named::Selection | Named::Produced { .. })

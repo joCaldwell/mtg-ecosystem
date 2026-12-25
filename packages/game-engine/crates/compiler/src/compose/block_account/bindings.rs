@@ -385,7 +385,12 @@ impl Walker<'_> {
             let (moved, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.mentions)
                 .into_iter()
                 .partition(|(named, at)| {
-                    !matches!(named, Named::Player(_)) && at.starts_with(&inside)
+                    // "Cards equal to the mana value of target permanent"
+                    // moves the cards, not the permanent it measures.
+                    !matches!(named, Named::Player(_))
+                        && at.starts_with(&inside)
+                        && !(matches!(named, Named::Target(_))
+                            && at[inside.len()..].starts_with("amount/"))
                 });
             self.mentions = kept;
             // CR 608.2c: the group a loop runs over is still there after it.

@@ -298,6 +298,21 @@ pub(super) fn revealed_cards(object: &ast::ObjectRef) -> bool {
         if reveal_result(&related.relation) && !described(&related.filter))
 }
 
+/// "The rest of those cards" says no more than "the rest".
+pub(super) fn rest_of_those(object: &mut ast::ObjectRef) {
+    if let ast::ObjectRef::Rest(rest) = object
+        && rest.of.as_deref().is_some_and(those_cards)
+    {
+        rest.of = None;
+    }
+}
+
+/// "Those cards", said of nothing more.
+fn those_cards(object: &ast::ObjectRef) -> bool {
+    matches!(object, ast::ObjectRef::That(that)
+        if that.plural.is_some() && !described(&that.filter))
+}
+
 /// Whether `filter` says more of its objects than that they are cards of
 /// one relation.
 pub(super) fn described(filter: &ast::ObjectFilter) -> bool {
