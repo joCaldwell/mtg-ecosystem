@@ -87,6 +87,19 @@ impl RulesTxn {
         result_cards(self, task, step, filter, destination)
     }
 
+    /// CR 603.12a: the objects of the step `id` that are `filter`.
+    pub(in crate::engine) fn done_objects(
+        &self,
+        task: &Task,
+        id: u32,
+        filter: &Pred,
+    ) -> Result<Vec<ObjectId>, String> {
+        Ok(match result_cards(self, task, id, filter, None)? {
+            Resolved::Present(found) => found,
+            Resolved::Absent(_) => vec![],
+        })
+    }
+
     /// CR 608.2h: the facts of each object [`Self::result_cards`] finds: a
     /// permanent as it last was, a card as it is, or as it was seen.
     #[inline]

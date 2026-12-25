@@ -534,6 +534,7 @@ impl TriggeredAbility {
                 from: kir::Past::Event {
                     role: kir::EventObjectRole::Attacked,
                 },
+                is: kir::Pred::default(),
             }],
         };
         Self {

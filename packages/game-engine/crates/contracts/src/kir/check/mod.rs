@@ -52,7 +52,7 @@ pub use mana::{immediate_mana_payment_supported, immediate_mana_program, mana_ab
 use numbers::Read;
 use queries::scan_env;
 pub use queries::{
-    amount_reads_past, bound_reads, counts_its_uses, member_amount, moves_object,
+    amount_past, amount_reads_past, bound_reads, counts_its_uses, member_amount, moves_object,
     node_capabilities, past_reads, reads_past, references_moved_object, requires_target,
     target_slots, target_uses, uses_links, visit_verbs,
 };

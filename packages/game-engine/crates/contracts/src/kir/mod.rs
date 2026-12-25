@@ -87,7 +87,7 @@ pub use events::*;
 pub use history::*;
 pub use lasting::{CombatHold, Fixed, Lasting, Lasts, Open};
 pub use nodes::*;
-pub(crate) use numbers::numbered;
+pub(crate) use numbers::{Announcing, numbered};
 pub use numbers::{Ask, Held, Math, OfPlayer, OfThing, OfThings, Row};
 pub use permit::*;
 pub use places::{Place, StackPlace, TargetKind};

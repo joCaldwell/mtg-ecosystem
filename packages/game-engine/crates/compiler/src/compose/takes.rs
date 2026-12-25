@@ -42,8 +42,8 @@ pub(crate) struct Left {
 pub(crate) struct Creator {
     /// The instruction each step of the block lowered to.
     steps: HashMap<String, usize>,
-    /// What each instruction leaves, where the trigger's text finds it.
-    supplies: Vec<Option<Left>>,
+    /// Each instruction the trigger's text can name.
+    done: Vec<Option<(kir::Node, Option<Left>)>>,
     event: EventRoles,
     /// The slot of each announced selection, and whether it is a permanent.
     targets: BTreeMap<String, (u32, bool)>,
@@ -52,11 +52,12 @@ pub(crate) struct Creator {
 impl Creator {
     pub(crate) fn of(cx: &StepCx<'_>) -> Self {
         let instructions = &cx.program.instructions;
-        let supplies = (0..instructions.len()).map(|index| {
-            let instruction = &instructions[index];
-            (index >= cx.floor.instructions && instruction.source_block() == cx.source_block)
-                .then(|| left(instruction, step_supply(instructions, index)?))
-                .flatten()
+        let done = (0..instructions.len()).map(|index| {
+            let Instruction::Kernel { node, source_block } = &instructions[index];
+            (index >= cx.floor.instructions && *source_block == cx.source_block).then(|| {
+                let supply = step_supply(instructions, index);
+                (node.clone(), supply.map(|supply| left(node, supply)))
+            })
         });
         let targets = (cx.slots.iter())
             .filter(|(_, slot)| **slot as usize >= cx.floor.targets)
@@ -66,7 +67,7 @@ impl Creator {
             });
         Self {
             steps: references::lowered_steps(),
-            supplies: supplies.collect(),
+            done: done.collect(),
             event: match cx.context {
                 Context::Triggered => cx.event,
                 _ => EventRoles::default(),
@@ -76,23 +77,23 @@ impl Creator {
     }
 }
 
-/// CR 400.7j, 603.7c: what of `supply` the created trigger can take: tokens
-/// its controller made, permanents the step put there, or exiled cards.
-fn left(Instruction::Kernel { node, .. }: &Instruction, supply: kir::Supply) -> Option<Left> {
+/// CR 400.7j, 603.7c: what of `supply` the created trigger takes. The entry
+/// itself knows the zone the step put its objects in.
+fn left(node: &kir::Node, supply: kir::Supply) -> Left {
     use kir::{Home, ZoneExpr};
     let (home, made) = match supply.home {
-        Home::Stay if node.unnamed().controller_creation().is_some() => (Home::Stay, true),
+        Home::Stay => (Home::Stay, node.unnamed().controller_creation().is_some()),
         Home::Reached(ZoneExpr::Battlefield) => (Home::Stay, true),
         Home::Reached(ZoneExpr::Exile) => (Home::Public, false),
-        _ => return None,
+        home => (home, false),
     };
     let one = supply.one;
-    Some(Left {
+    Left {
         supply: kir::Supply { one, home },
         made,
         linked: copies_linked(node),
         yours: from_your_library(node),
-    })
+    }
 }
 
 /// The entries one created trigger takes.
@@ -132,7 +133,14 @@ impl Takes {
     pub(crate) fn step(&self, step: &str) -> Option<(usize, Left)> {
         let creator = self.creator.as_ref()?;
         let index = *creator.steps.get(step)?;
-        Some((index, creator.supplies.get(index)?.clone()?))
+        Some((index, creator.done.get(index)?.as_ref()?.1.clone()?))
+    }
+
+    /// The creator's instruction for the archive path `step`.
+    pub(crate) fn done(&self, step: &str) -> Option<(usize, &kir::Node)> {
+        let creator = self.creator.as_ref()?;
+        let index = *creator.steps.get(step)?;
+        Some((index, &creator.done.get(index)?.as_ref()?.0))
     }
 
     /// CR 400.7f, 603.7c: the card its creator's own Aura became. `None` for

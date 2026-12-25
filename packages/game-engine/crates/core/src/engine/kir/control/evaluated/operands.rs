@@ -161,7 +161,7 @@ fn collect_reflexive_step(
         let event = (result.events.first().cloned()).ok_or("a payment without its event")?;
         let gone = (result.objects.first()).and_then(|object| object.last_known.clone());
         let x = result.amount.clone();
-        return txn.collect_reflexive_paid(event, gone, x);
+        return txn.collect_reflexive_paid(task, event, gone, x);
     }
     if (result.amount.as_ref()).is_none_or(|amount| *amount <= Quantity::zero()) {
         return Ok(());
@@ -180,7 +180,7 @@ fn collect_reflexive_step(
         .and_then(|verb| verb.row().arrival().cloned())
     else {
         let event = (result.events.first().cloned()).ok_or("performed step without an event")?;
-        return txn.collect_reflexive_performed(event, None);
+        return txn.collect_reflexive_performed(task, event, None);
     };
     let to = result_zone(&to)?;
     let ([event], [member]) = (result.events.as_slice(), result.objects.as_slice()) else {
@@ -199,7 +199,7 @@ fn collect_reflexive_step(
         })
         .cloned()
         .ok_or("missing actual for reflexive move")?;
-    txn.collect_reflexive_performed(event, Some(actual))
+    txn.collect_reflexive_performed(task, event, Some(actual))
 }
 
 /// The one zone a step's objects reach, where it is fixed.

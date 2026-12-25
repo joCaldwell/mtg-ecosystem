@@ -180,6 +180,8 @@ pub(crate) fn target_number(
                 None => return Err(refused()),
             }
         }
+        // CR 603.3d: "up to that many target creatures".
+        ast::Amount::ThatMuch(_) => TargetNumber::computed(x.ok_or_else(refused)?, up_to),
         ast::Amount::X(_) => TargetNumber::computed(x.unwrap_or_else(Amount::announced_x), up_to),
         count => {
             let count = fixed(count).ok_or_else(refused)?;

@@ -174,10 +174,16 @@ pub fn reads_past(node: &Node) -> bool {
 /// CR 608.2c: whether an amount reads an entry an earlier step saved. One
 /// the scan could not inspect counts as reading.
 pub fn amount_reads_past(amount: &Amount) -> bool {
+    amount_past(amount).is_none_or(|reads| reads.iter().any(|of| of.kept_id().is_some()))
+}
+
+/// The past records an amount reads; `None` for one the scan could not
+/// inspect.
+pub fn amount_past(amount: &Amount) -> Option<BTreeSet<Past>> {
     let env = scan_env();
     let mut walk = Walk::scan(&env, None);
-    Walk::amount(&mut walk, amount).is_err()
-        || (walk.past_reads.iter()).any(|of| of.kept_id().is_some())
+    Walk::amount(&mut walk, amount).ok()?;
+    Some(walk.past_reads)
 }
 
 /// CR 601.2c, 603.3d: whether a set or a query reads only what is known as

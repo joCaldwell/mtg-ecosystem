@@ -511,13 +511,7 @@ impl Walker<'_> {
     /// What the clause `path` belongs to asks was done "this way": its own
     /// sentence's "if", or the "when" of the reflexive trigger it is in.
     fn asked_event(&self, path: &str) -> Option<ast::ObjectRelationEventResultEvent> {
-        let reflexive = path.rmatch_indices("/effects/").find_map(|(end, _)| {
-            matches!(
-                self.paths.effect(&path[..end]),
-                Some(ast::Effect::CreateReflexiveTrigger(_))
-            )
-            .then(|| format!("{}/event", &path[..end]))
-        });
+        let reflexive = (self.paths.reflexive_body(path)).map(|at| format!("{at}/event"));
         let asks = reflexive.unwrap_or_else(|| format!("{}/condition", sentence_of(path)));
         self.paths.nodes().find_map(|(at, node)| {
             let ast::AbilityNode::Filter(filter) = node else {

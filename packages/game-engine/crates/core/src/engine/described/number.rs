@@ -319,10 +319,15 @@ impl<'a> Binder<'a> {
                 role: role @ (StepRole::Amount | StepRole::Excess),
                 ..
             } => {
-                let task = self.task.ok_or("a step's number outside its steps")?;
-                let held = match role {
-                    StepRole::Excess => txn.kept_excess(task, *id)?,
-                    _ => txn.kept_amount(task, *id)?,
+                let held = match (self.task, self.entry, role) {
+                    (Some(task), _, StepRole::Excess) => txn.kept_excess(task, *id)?,
+                    (Some(task), _, _) => txn.kept_amount(task, *id)?,
+                    // CR 601.2c, 603.7c: as a created trigger's targets are
+                    // announced.
+                    (None, Some(entry), role) => {
+                        (txn.taken_by(entry, *id)?).and_then(|taken| taken.number(txn, *role))
+                    }
+                    (None, None, _) => return Err("a step's number outside its steps".into()),
                 };
                 match held {
                     Some(amount) => amount,

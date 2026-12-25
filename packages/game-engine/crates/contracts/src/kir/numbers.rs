@@ -269,11 +269,19 @@ impl Ask<'_> {
 
 /// CR 601.2c, 603.3d: what is known as targets are announced, before any
 /// target, step result or vote exists.
-struct Announcing<'a> {
-    context: Context,
+pub(crate) struct Announcing<'a> {
+    pub context: Context,
     /// The repeatable costs a payment count can read: a trigger's source's, or
     /// the spell's own, announced before its targets (CR 601.2b).
-    own: &'a [CastOption],
+    pub own: &'a [CastOption],
+    /// CR 603.7c: the numbers a created trigger took.
+    pub taken: Option<&'a dyn Fn(&Ref) -> bool>,
+}
+
+impl Announcing<'_> {
+    pub fn knows(&self, amount: &Amount) -> bool {
+        numbered(self, amount).is_ok()
+    }
 }
 
 impl Knows for Announcing<'_> {
@@ -337,9 +345,8 @@ impl Knows for Announcing<'_> {
                 self.context != Context::Activated && counts_repeatable(self.own, options)
             }
             Ask::Held(Held::Number(Ref::EventAmount)) => triggered,
-            Ask::Held(
-                Held::Number(_) | Held::Votes | Held::Uses(_) | Held::Share | Held::Targets,
-            ) => false,
+            Ask::Held(Held::Number(of)) => self.taken.is_some_and(|taken| taken(of)),
+            Ask::Held(Held::Votes | Held::Uses(_) | Held::Share | Held::Targets) => false,
         };
         match known {
             true => Ok(()),
@@ -361,7 +368,13 @@ impl Knows for Announcing<'_> {
 impl Amount {
     /// CR 601.2c, 603.3d: whether this is known as targets are announced.
     pub fn known_at_announcement(&self, context: Context, own: &[CastOption]) -> bool {
-        numbered(&Announcing { context, own }, self).is_ok()
+        let taken = None;
+        let site = Announcing {
+            context,
+            own,
+            taken,
+        };
+        site.knows(self)
     }
 }
 

@@ -627,6 +627,11 @@ impl Walker<'_> {
             Some((at, _)) => (at, true),
             None => ("", self.kind == "triggered" && self.trigger.is_some()),
         };
+        if let Some(at) = self.paths.reflexive_body(path)
+            && step_of(&path[at.len()..]).is_some_and(first_instruction)
+        {
+            return (self.reflexive_step(at)).ok_or_else(|| no("amount:quantity:unproved"));
+        }
         let later_in_option = matches!(self.paths.faced_option(path), Some((_, 1..)));
         if triggered
             && !later_in_option
@@ -761,6 +766,22 @@ impl Walker<'_> {
             return Err(no("amount:quantity:unproved"));
         }
         Ok(prior)
+    }
+
+    /// CR 603.12: the step whose doing is the event of the reflexive trigger
+    /// at `at`.
+    fn reflexive_step(&self, at: &str) -> Option<String> {
+        let (own, _) = at.rsplit_once("/steps/")?;
+        let (list, index) = own.rsplit_once('/')?;
+        let sentences =
+            (0..=index.parse().ok()?).map(|s| self.paths.sentence(&format!("{list}/{s}")));
+        let sentences: Vec<_> = sentences.collect::<Option<_>>()?;
+        let (reader, before) = sentences.split_last()?;
+        let governed = before
+            .last()
+            .is_some_and(|before| before.condition.is_some());
+        let (sentence, step) = super::super::control::reflexive_producer(reader, before, governed)?;
+        Some(format!("{list}/{sentence}/steps/{step}"))
     }
 
     /// CR 118.12, 608.2c: whether `reader` stands under "if you do" of the

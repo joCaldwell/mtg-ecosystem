@@ -4,6 +4,8 @@ use super::super::{
     Amount, Atom, Failure, Instruction, PlayerExpr, Ref, SetExpr, StepCx, Verb, ast, kir, named,
     operand, pilot_player, references,
 };
+use crate::compose::takes::Source;
+
 use super::{Arrival, Did, Steps, keep, link, produced, producer, this_way};
 
 use ast::ObjectRelationEventResultEvent as Event;
@@ -398,35 +400,46 @@ fn named_number(
         });
     }
 
+    let own = references::instruction_of(producer);
+    let creators = match own {
+        None => cx.vars.takes.done(producer),
+        Some(_) => None,
+    };
+    // CR 603.7c: a number of the ability that created this one.
+    if let Some((index, node)) = creators {
+        let role = tells(node, measure)?;
+        let id = cx.vars.takes.take(Source::Step(index));
+        return Ok(Amount::Var {
+            of: Ref::kept(id, role),
+        });
+    }
     // CR 608.2c-d: "that many" of a number chosen, while what follows the
     // choice is lowered inside it.
-    if references::instruction_of(producer).is_none() {
+    if own.is_none() {
         return crate::operands::chosen_number(false).ok_or_else(unproved);
     }
     let from = named::instruction(cx, producer).ok_or_else(unproved)?;
     let Instruction::Kernel { node, .. } = &cx.program.instructions[from];
+    let role = tells(node, measure)?;
+    Ok(Amount::Var {
+        of: Ref::kept(keep(cx, from), role),
+    })
+}
+
+/// The number of the step `node` that a word reads: `measure`, or for "that
+/// many" the one its record holds.
+fn tells(node: &kir::Node, measure: Option<kir::StepRole>) -> Result<kir::StepRole, Failure> {
+    let unproved = || operand("amount", "quantity_unproved");
     if node.pays_any() {
-        return Ok(Amount::Var {
-            of: Ref::kept(keep(cx, from), kir::StepRole::Amount),
-        });
+        return Ok(kir::StepRole::Amount);
     }
-    if let Some(role) = measure {
-        let verb = kir::step_of(node).ok_or_else(unproved)?.verb;
-        if !verb.row().tells(role) {
-            return Err(unproved());
-        }
-        let of = Ref::kept(keep(cx, from), role);
-        return Ok(Amount::Var { of });
-    }
+    let step = kir::step_of(node).ok_or_else(unproved)?;
+    let role = measure.unwrap_or(kir::StepRole::Amount);
     // What each of several players did is no one number.
-    let verb = kir::step_of(node)
-        .filter(|step| !step.repeats)
-        .ok_or_else(unproved)?
-        .verb;
-    if !verb.row().tells(kir::StepRole::Amount) {
+    if measure.is_none() && step.repeats || !step.verb.row().tells(role) {
         return Err(unproved());
     }
-    let several = match verb {
+    let several = match step.verb {
         Verb::Discard { player, .. }
         | Verb::Sacrifice { player, .. }
         | Verb::Draw { player, .. }
@@ -443,13 +456,10 @@ fn named_number(
         } => of.is_group(),
         _ => false,
     };
-    if several {
+    if several && measure.is_none() {
         return Err(operand("amount", "quantity_per_member"));
     }
-    let id = keep(cx, from);
-    Ok(Amount::Var {
-        of: Ref::kept(id, kir::StepRole::Amount),
-    })
+    Ok(role)
 }
 
 /// CR 608.2e: a step reading a group discard's per-player actual and

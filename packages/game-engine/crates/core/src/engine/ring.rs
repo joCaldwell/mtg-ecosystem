@@ -153,6 +153,7 @@ fn build() -> (Vec<TriggeredAbility>, Vec<StaticAbility>) {
                     from: Past::Event {
                         role: EventObjectRole::CombatCounterpart,
                     },
+                    is: Pred::default(),
                 }],
             }],
         ),

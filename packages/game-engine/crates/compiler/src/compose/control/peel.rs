@@ -361,14 +361,8 @@ fn peel_capped<'e>(
             .iter()
             .any(|step| matches!(step, ast::Effect::CreateReflexiveTrigger(_)))
         {
-            let producer = match reflexive_reader(sentence) {
-                Some(Performed::Before) => index
-                    .checked_sub(1)
-                    .filter(|before| sole_action(&effects[*before], governed.is_some()))
-                    .map(|before| (before, 0)),
-                Some(Performed::ThisWay(verb)) => action_this_way(&effects[..index], verb),
-                None => None,
-            };
+            let before: Vec<_> = effects[..index].iter().collect();
+            let producer = reflexive_producer(sentence, &before, governed.is_some());
             let Some((before, step)) = producer else {
                 return Err(unsupported(
                     "effects.steps",
@@ -814,10 +808,27 @@ fn reflexive_reader(sentence: &ast::Sentence) -> Option<Performed> {
     }
 }
 
+/// The sentence and step among `before` whose doing is the event of `reader`,
+/// "When you do, ..." or "When you [verb] ... this way, ..." (CR 603.12);
+/// `governed` when one condition governs `reader` and the sentence before it.
+pub(in crate::compose) fn reflexive_producer(
+    reader: &ast::Sentence,
+    before: &[&ast::Sentence],
+    governed: bool,
+) -> Option<(usize, usize)> {
+    match reflexive_reader(reader)? {
+        Performed::Before => {
+            let at = before.len().checked_sub(1)?;
+            sole_action(before[at], governed).then_some((at, 0))
+        }
+        Performed::ThisWay(verb) => action_this_way(before, verb),
+    }
+}
+
 /// The sentence and step of the one action in `effects` that is `verb`, in
 /// a sentence without a condition (CR 608.2c).
 fn action_this_way(
-    effects: &[ast::Sentence],
+    effects: &[&ast::Sentence],
     verb: ast::ObjectRelationEventResultEvent,
 ) -> Option<(usize, usize)> {
     use ast::ObjectRelationEventResultEvent as Event;

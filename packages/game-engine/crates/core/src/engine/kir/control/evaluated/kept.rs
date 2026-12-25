@@ -390,7 +390,15 @@ fn kept_verb<'txn>(
     let entry = (frame.kept_step(&task.iterations, id))
         .or_else(|| frame.passes(&task.iterations, id).next());
     let Some(entry) = entry else {
-        return Ok(None);
+        // CR 603.7c: a step of the trigger's creator.
+        let key = match txn.entry(frame.stack_id)?.kind {
+            StackKind::Triggered { ability, .. } => ability.followup(),
+            _ => None,
+        };
+        return match key.filter(|_| matches!(txn.taken_entry(frame, id), Ok(Some(_)))) {
+            Some(key) => txn.taken_verb(key, id),
+            None => Ok(None),
+        };
     };
     let named = named_step(txn, frame, entry)?;
     Ok(kir::step_of(named).map(|producer| producer.verb))

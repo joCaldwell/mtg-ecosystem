@@ -38,6 +38,7 @@ pub(super) fn target_number(
     };
     let x = match count {
         ast::Amount::X(_) => cx.bound_x(),
+        ast::Amount::ThatMuch(_) => Some(cx.number(count)?),
         _ => None,
     };
     crate::operands::target_number(count, up_to, x)
