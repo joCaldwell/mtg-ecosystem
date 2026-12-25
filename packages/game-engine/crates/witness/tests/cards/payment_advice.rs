@@ -391,6 +391,23 @@ fn payment_advice_pays_what_it_names() {
             "chk life 0=39; pickc 2",
         ),
         (
+            // CR 702.153a: nor any power.
+            &[
+                record!("1167fe30-32b8-4381-8067-a05cd345977b"),
+                record!("40b36bc6-c185-4bda-99e7-0118953c2c97"),
+            ][..],
+            "any; 0H A Little Chat; 0B Yavimaya Coast; 0B Forest; 0B Grizzly Bears",
+            "cast 0; add_cost casualty",
+            "chk life 0=39; pickc 3",
+        ),
+        (
+            // CR 603.4, 605.4a: the tapped Gremlin adds to every land's mana.
+            &[record!("bd7accec-ca8a-49c7-9ae4-fe97d99b4a34")][..],
+            "any; 0H Grizzly Bears; 0B Barbflare Gremlin; 0B Forest*2",
+            "atk 1->1; to PostcombatMain; cast 0",
+            "chk tap 3=n",
+        ),
+        (
             &[record!("1e414a4f-6e76-4cbe-9c69-d52852cd5bc0"), brass][..],
             "any; 0B Heartfire Immolator; 0B City of Brass; 1B Grizzly Bears",
             "act 0; t 2",
@@ -1642,6 +1659,8 @@ fn mana_hints_match_the_payment_that_follows() {
         record!("de75e5dd-8a52-406c-b55c-96d686885500"),
         GLORIOUS_ANTHEM,
         record!("2fda4fe7-8b0c-489c-a000-6d358e614e34"),
+        record!("dc974eb4-72b9-4213-887b-8ee684b93420"),
+        record!("db623754-e078-4030-ba07-818803c348a8"),
         COUNTED_SIZES[0],
         COUNTED_SIZES[1],
         COUNTED_SIZES[2],
@@ -1689,6 +1708,12 @@ fn mana_hints_match_the_payment_that_follows() {
         ("0B Time Bomb", "", "act 0", true),
         // CR 601.2h, 602.2b: each Signet waits for the other's {1}.
         ("0H Think Twice; 0B Izzet Signet*2", "", "cast 0", true),
+        (
+            "0H Grizzly Bears; 0B Flooded Grove; 0B Twilight Mire",
+            "",
+            "cast 0",
+            true,
+        ),
         ("0B Time Bomb; 0B Plains", "", "act 0", false),
         (
             "0H Mulldrifter; 0B Island*3",
@@ -2017,8 +2042,13 @@ fn mana_hints_count_triggers_and_sources_that_stay() {
         record!(witness_only "526cd570-046e-402a-986c-f6ece68eec47"),
         record!("bd3eeaba-964b-49ea-bb11-5875a78b8a4c"),
         record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
+        record!("33de01e9-ce5a-42d4-afcb-343cd54a6d80"),
     ];
     for (board, stages) in [
+        (
+            "0H Coiling Oracle; 0H Grizzly Bears; 0B Forest*2; 0B Caves of Koilos; 0B Rubinia Soulsinger; 1B Grizzly Bears",
+            &[("use 5 t=6", [true, false])][..],
+        ),
         (
             "0H Coiling Oracle; 0H Grizzly Bears; 0B Forest*2; 0B Llanowar Elves; 0B Rubinia Soulsinger; \
              1B Rubinia Soulsinger; 1B Grizzly Bears; libs Forest*6",
@@ -2521,56 +2551,5 @@ fn picks_for_a_mana_cost_travel_with_the_payment() {
         }
         assert_recoverable((&g).into());
         exec(&mut g, &format!("pay; chk zone {}=G0", steps[1].1));
-    }
-}
-#[test]
-fn zz_probe() {
-    let cards: Vec<&str> = vec![
-        record!("1167fe30-32b8-4381-8067-a05cd345977b"),
-        record!("40b36bc6-c185-4bda-99e7-0118953c2c97"),
-        record!("dc974eb4-72b9-4213-887b-8ee684b93420"),
-        record!("db623754-e078-4030-ba07-818803c348a8"),
-        record!(witness_only "61b85077-64aa-4bcc-890d-2d88da9543c0"),
-        record!("42bf259d-4bb9-49c3-b4ec-223dca62f4d6"),
-        record!("b1ee0503-be92-4a06-89cd-5dfa937930d3"),
-        record!("bd7accec-ca8a-49c7-9ae4-fe97d99b4a34"),
-        record!("08c7db90-c0cf-4482-b7ee-bb033e5996d2"),
-        record!("33de01e9-ce5a-42d4-afcb-343cd54a6d80"),
-        record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
-        record!("5b2364d7-a811-4595-a1b4-224c70555ffa"),
-        record!("8d02b297-97c4-4379-9862-0a462400f66f"),
-    ];
-    for (board, steps, seat0) in [
-        ("0H A Little Chat; 0B Yavimaya Coast; 0B Island; 0B Grizzly Bears*2", "cast 0; add_cost casualty; req", ""),
-        ("0H A Little Chat; 0B Island*2; 0B Grizzly Bears*2", "cast 0; add_cost casualty; req", ""),
-        ("0H Colossal Dreadmaw; 0B Flooded Grove; 0B Twilight Mire; 0B Island; 0B Swamp; 0B Forest", "", "short"),
-        ("0H Colossal Dreadmaw; 0B Flooded Grove; 0B Twilight Mire; 0B Wooded Bastion; 0B Fetid Heath; 0B Island", "", "short"),
-        ("0H Grizzly Bears; 0B Flooded Grove; 0B Twilight Mire", "", "short"),
-        ("0H Grizzly Bears; 0B Flooded Grove; 0B Twilight Mire; 0B Wooded Bastion; 0B Fetid Heath", "", "short"),
-        ("0H Grizzly Bears; 0B Flooded Grove; 0B Twilight Mire; 0B Swamp", "", "ok"),
-        ("0H Colossal Dreadmaw; 0B Overabundance; 0B Barbflare Gremlin!; 0B Forest*3", "cast 0; req", ""),
-        ("0H Colossal Dreadmaw; 0B Barbflare Gremlin!; 0B Forest*3", "cast 0; req", "ok?"),
-        ("0H Grizzly Bears; 0B Barbflare Gremlin!; 0B Forest*1", "cast 0; req", "ok?"),
-        ("0H Grizzly Bears; 0B Overabundance; 0B Forest*1", "cast 0; req", "ok?"),
-        ("0H Coiling Oracle; 0H Grizzly Bears; 0B Yavimaya Coast; 0B Island", "", "short?"),
-    ] {
-        eprintln!("== {board}");
-        let r = std::panic::catch_unwind(|| {
-            let mut g = setup(&cards, &format!("any; {board}"));
-            exec(&mut g, "");
-            let v = read(&mut g, 0);
-            eprintln!("  hint {:?}", v.decision.as_ref().unwrap().mana_hint);
-            if !steps.is_empty() {
-                exec(&mut g, steps);
-                let v = read(&mut g, 0);
-                let d = v.decision.as_ref().unwrap();
-                eprintln!("  reason {:?} hint {:?} {seat0}", d.reason, d.mana_hint);
-                match advice(&g, &v) {
-                    Some(PaymentAdvice::Plan { activations, .. }) => eprintln!("  plan {}", activations.len()),
-                    other => eprintln!("  advice {:?}", other.is_some()),
-                }
-            }
-        });
-        if r.is_err() { eprintln!("  PANIC"); }
     }
 }
