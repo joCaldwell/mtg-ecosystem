@@ -1,4 +1,5 @@
 use super::*;
+use super::describe::says_whose;
 
 /// CR 107.1: a positive fixed number.
 pub(crate) fn fixed_positive_amount(amount: &ast::Amount) -> Result<Quantity, Failure> {
@@ -125,6 +126,36 @@ pub(crate) fn matching(of: &ast::ObjectFilter, at: &mut dyn Place) -> Result<Set
     };
     if parts.iter().any(tells) {
         return Err(operand("amount", "count:hidden-cards"));
+    }
+    Ok(set)
+}
+
+/// The things `of` describes that `who` holds: the permanents they control, or
+/// the cards in the zone of theirs that it names.
+pub(crate) fn held(
+    of: &ast::ObjectFilter,
+    who: Option<PlayerExpr>,
+    at: Printed<'_>,
+) -> Result<SetExpr, Failure> {
+    let mut set = matching(of, &mut at.whose(who.clone()))?;
+    let Some(player) = who else {
+        return Ok(set);
+    };
+    let parts = match &mut set {
+        SetExpr::Union { parts } => parts.as_mut_slice(),
+        one => std::slice::from_mut(one),
+    };
+    for part in parts {
+        if let SetExpr::Matching { zone, filter } = part
+            && zone.is_battlefield()
+        {
+            if says_whose(of) {
+                return Err(operand("amount", "count:controller"));
+            }
+            filter.0.push(Atom::ControlledBy {
+                player: player.clone(),
+            });
+        }
     }
     Ok(set)
 }

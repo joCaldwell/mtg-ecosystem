@@ -25,7 +25,7 @@ mod things;
 mod tokens;
 
 use amounts::attribute_stat;
-pub(crate) use amounts::{
+pub(crate) use amounts::{held, 
     CounterHolder, count, counted_zone, fixed_positive_amount, fixed_product, lower_counter_amount,
     lower_number, matching, measured_attribute, object_counter_kind, per_count, printed_x,
     signed_fixed,
@@ -52,7 +52,7 @@ pub(crate) use scope::{
     names_chosen, next_link, open_choice, open_kept, open_value, picked_rest, read_die_result,
     read_vote_count, reads_chosen, the_chosen_player,
 };
-pub(crate) use subjects::{Subject, attached_host, is_other_creature, lower_attack_subject};
+pub(crate) use subjects::{Subject, attached_host, lower_attack_subject};
 pub(crate) use targets::{
     ChosenCards, TargetRequirement, battlefield, bind_any_target, bind_target, bind_target_group,
     chosen_cards, distinct_slot, distinguish, share_graveyard, target_number, target_occurrence,

@@ -84,7 +84,7 @@ fn grants(
     nth: Option<u32>,
     gifts: Vec<SpellRuleGift>,
 ) -> Result<Vec<StaticAbility>, Failure> {
-    if !kir::cast_spell_filter_admitted(&spells) {
+    if !kir::Acting::Spell.reads(&spells) {
         return Err(gap("spell-grant:spell-filter"));
     }
     if (nth.is_some() || !(gifts.iter()).all(|gift| matches!(gift, SpellRuleGift::Trigger { .. })))

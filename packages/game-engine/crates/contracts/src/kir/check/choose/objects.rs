@@ -2,7 +2,7 @@
 use crate::kir::check::{CardPool, KirError, RefKind, Walk, kind, names_object, unaudited};
 use crate::kir::{
     Amount, Atom, CardPick, Node, Past, PlayerExpr, Ref, SetExpr, ZoneExpr,
-    damage_source_pred_valid,
+    Acting,
 };
 use crate::{Capability, Compared, Quantity, Together};
 
@@ -239,7 +239,7 @@ impl Walk<'_, '_> {
             self.pred(filter)?;
             if !self.scan
                 && (!chooser.is_you()
-                    || !damage_source_pred_valid(&filter.without_answers())
+                    || !Acting::Permanent.reads(&filter.without_answers())
                     || names_object(&filter.without_answers()))
             {
                 return unaudited("damage source choice");

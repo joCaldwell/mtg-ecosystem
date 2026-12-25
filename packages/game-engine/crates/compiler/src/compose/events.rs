@@ -648,17 +648,6 @@ pub(super) fn in_zone(pattern: &EventPattern, zone: FunctioningZone) -> Option<E
         .reduce(event_alternative)
 }
 
-/// One filtered object of exactly `kind`, controlled as `control`, with
-/// no "other", nontoken, excluded-subtype or property term.
-fn plain(what: &Subject<'_>, kind: &str, control: ast::ObjectFilterControl) -> bool {
-    matches!(*what, Subject::Filter(f, 1) if strings(&f.types) == [kind]
-        && f.control == Some(control)
-        && f.other != Some(true)
-        && f.non_token != Some(true)
-        && strings(&f.non_subtypes).is_empty()
-        && f.properties.is_none())
-}
-
 /// The host whose controller `who` is.
 pub(super) fn host_of(who: &ast::PlayerRef) -> Option<&ast::ObjectRefVariant29> {
     match who {

@@ -112,6 +112,10 @@ pub(crate) trait Knows {
     fn targets(&self, _things: &[TargetKind]) -> Result<(), KirError> {
         unread("targets")
     }
+    /// CR 113.7: what the source of an ability is.
+    fn from(&self, _source: &Pred) -> bool {
+        false
+    }
     /// CR 607.2d: whether "none of these" may stand here, for a choice that
     /// was never made.
     fn unanswered(&self) -> bool {
@@ -207,10 +211,9 @@ fn terms(site: &impl Knows, is: &Pred, part: bool) -> Result<(), KirError> {
                 cmp: Cmp::Exactly | Cmp::AtLeast,
                 level: 1..,
             } => site.level(),
-            // Told of an ability on the stack.
+            Atom::From { source } => site.from(source),
             Atom::ClassLevel { .. }
             | Atom::Attached { .. }
-            | Atom::From { .. }
             | Atom::Targets { .. }
             | Atom::History { .. } => false,
             _ => true,

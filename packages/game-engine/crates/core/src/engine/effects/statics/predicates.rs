@@ -71,6 +71,20 @@ impl<'a> Facts<'a> {
         }
     }
 
+    /// CR 601.2f, 601.3e: a spell with these values, and the keywords its
+    /// definition gives it, as it is proposed or on the stack.
+    pub(in crate::engine) fn spell(
+        object: &'a Object,
+        characteristics: &'a Characteristics,
+        definition: &mtg_contracts::Definition,
+    ) -> Self {
+        let printed = definition.keywords.iter().map(|k| k.name);
+        Self {
+            keywords: Some(Cow::Owned(printed.collect())),
+            ..Self::draft(object, characteristics, Layer::PowerToughnessModify)
+        }
+    }
+
     /// CR 603.10a, 608.2h: an object as it was just before an event, or as
     /// it last existed.
     pub(in crate::engine) fn was(before: &'a ObjectBefore) -> Self {

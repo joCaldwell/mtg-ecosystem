@@ -539,6 +539,7 @@ fn cast_short(
         let proposed = Object {
             id: source,
             controller: player,
+            face_down: FaceDown::cast(txn, card.card, cast.face_down).ok()?,
             ..object.clone()
         };
         let cut = reach.cast_cut(&proposed, &spell, def)?;

@@ -126,10 +126,8 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<Things, Failure> {
         }
         _ => return Err(gap()),
     };
-    if !kir::cost_characteristic_predicate(
-        &filter,
-        battlefield || from == CostCardZone::Battlefield,
-    ) {
+    let battlefield = battlefield || from == CostCardZone::Battlefield;
+    if !(kir::Acting::Payment { battlefield }).reads(&filter) {
         return Err(gap());
     }
     let mut things = Things::new(act, filter, 1).number(count).another(another);

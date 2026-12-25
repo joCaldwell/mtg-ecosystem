@@ -107,7 +107,7 @@ impl Site<'_> {
             // CR 607.2a: the cards exiled with the source.
             owner => match crate::compose::linked_exile::counted(filter)? {
                 Some(exiled) if owner.is_none() => Ok(exiled),
-                _ => crate::operands::matching(filter, &mut self.place().whose(owner)),
+                _ => crate::operands::held(filter, owner, self.place()),
             },
         };
         let resolved = |at: &str| self.named_player(at);

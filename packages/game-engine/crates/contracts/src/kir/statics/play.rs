@@ -49,7 +49,7 @@ impl PermissionRider {
                 counter,
                 count,
                 spell,
-            } => *count > 0 && counter.admitted() && cast_spell_filter_admitted(spell),
+            } => *count > 0 && counter.admitted() && Acting::Spell.reads(spell),
             Self::Gains { program } => {
                 let [
                     crate::Instruction::Kernel {

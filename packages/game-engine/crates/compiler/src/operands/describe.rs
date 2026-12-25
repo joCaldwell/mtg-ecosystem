@@ -646,7 +646,8 @@ fn aim(
     let object = match to {
         ast::DamageHistoryPredicateSourceTo::PlayerRef(player) => {
             return match &**player {
-                PlayerRef::You(_) | PlayerRef::AnOpponent(_) | PlayerRef::APlayer(_) => {
+                PlayerRef::APlayer(_) => Ok(vec![kir::TargetKind::player(PlayerExpr::EachPlayer)]),
+                PlayerRef::You(_) | PlayerRef::AnOpponent(_) => {
                     Ok(vec![kir::TargetKind::player(at.player(player)?)])
                 }
                 _ => Err(refused("targets")),

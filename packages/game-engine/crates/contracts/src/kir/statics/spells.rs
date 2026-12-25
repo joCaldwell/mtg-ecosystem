@@ -127,7 +127,7 @@ pub struct PlayerRestriction {
 ///
 /// (D) `spells` reads the spell's characteristics as it became cast, and
 /// its mana value with the announced X (CR 202.3e), so it admits only
-/// [`cast_spell_filter_admitted`] atoms.
+/// [`Acting::Spell`] atoms.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SpellAbilityGrant {
@@ -141,20 +141,6 @@ pub struct SpellAbilityGrant {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nth: Option<u32>,
     pub gives: SpellRuleGift,
-}
-
-/// Whether a spell filter reads only what a spell's reader reads: the
-/// atoms of [`Pred::matches_characteristics`] and a fixed, non-negative
-/// mana value, in any alternative. A granted cast trigger and a stack target share it.
-pub fn cast_spell_filter_admitted(spells: &Pred) -> bool {
-    spells.0.iter().all(|atom| match atom {
-        Atom::ManaValue { value, .. } => value.as_fixed().is_some_and(|value| !value.is_negative()),
-        Atom::AnyOf { alternatives } => {
-            !alternatives.is_empty() && alternatives.iter().all(cast_spell_filter_admitted)
-        }
-        Atom::Not { is } => !is.is_empty() && cast_spell_filter_admitted(is),
-        atom => atom.is_characteristic(),
-    })
 }
 
 impl SpellAbilityGrant {
@@ -175,7 +161,7 @@ impl SpellAbilityGrant {
     /// installed arm share it; each checks its own caster.
     pub fn grant_admitted(&self) -> bool {
         let steady = self.spells.0.iter().all(Atom::is_characteristic);
-        cast_spell_filter_admitted(&self.spells)
+        Acting::Spell.reads(&self.spells)
             && cast_zone_admitted(self.from)
             && self.nth.is_none_or(|nth| (1..=4).contains(&nth) && steady)
             && match &self.gives {
@@ -354,7 +340,7 @@ pub enum TapKeyword {
 
 impl SpellRule {
     pub fn admitted(&self) -> bool {
-        cast_spell_filter_admitted(&self.spells)
+        Acting::Spell.reads(&self.spells)
             && cast_zone_admitted(self.from)
             && !reads_mana_value(&self.spells)
             && match &self.gives {
@@ -707,12 +693,12 @@ fn chosen_scope(scope: &Scope) -> bool {
             member: None,
             zone: ZoneExpr::Battlefield,
             filter,
-        } => declaration_pred_valid(filter),
+        } => Acting::Permanent.reads(filter),
         Scope::Matching {
             member: None,
             zone: ZoneExpr::Stack | ZoneExpr::Graveyards,
             filter,
-        } => cast_spell_filter_admitted(filter),
+        } => Acting::Spell.reads(filter),
         Scope::Matching { .. } => false,
     }
 }
@@ -747,14 +733,8 @@ pub(super) fn validate_spell_or_player_rule(
 ) -> bool {
     let kind = definition.characteristics.kind;
     let on_stack = kind != CardKind::Land && functioning_zone == crate::FunctioningZone::Stack;
-    // CR 601.2f: a spell's keywords are not read; its other
-    // values are the spell's as it is proposed or on the stack.
-    let spell_scope = |s: &Scope| {
-        s.attachment().is_none()
-            && action_scope_valid(s, definition)
-            && s.filter()
-                .is_none_or(|p| !p.has(&|atom| matches!(atom, Atom::Keyword { .. })))
-    };
+    let spell_scope =
+        |s: &Scope| s.attachment().is_none() && scope_read(s, definition, Acting::Proposal);
     match rule {
         StaticRule::CantBeCountered { affects } => {
             spell_scope(affects)

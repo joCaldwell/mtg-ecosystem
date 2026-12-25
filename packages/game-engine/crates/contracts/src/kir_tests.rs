@@ -555,7 +555,7 @@ reflexive trigger actor|{"do":{"verb":"mill","player":$OT,"amount":{"amount":"fi
     }
 
     let e = spell(&[]);
-    assert!(!damage_source_pred_valid(&Pred(vec![Atom::ControlledBy {
+    assert!(!Acting::Permanent.reads(&Pred(vec![Atom::ControlledBy {
         player: PlayerExpr::Is {
             who: Ref::AttachedPlayer
         }
@@ -574,7 +574,7 @@ reflexive trigger actor|{"do":{"verb":"mill","player":$OT,"amount":{"amount":"fi
             set: SetExpr::battlefield(f.clone()),
         };
         assert!(size_reads(&c, None, false) && size_reads(&c, None, true));
-        assert!(damage_source_pred_valid(&f) && !cost_characteristic_predicate(&f, true));
+        assert!(Acting::Permanent.reads(&f) && !(Acting::Payment { battlefield: true }).reads(&f));
         assert!(
             site("act")
                 .check(&Cond::Satisfies {

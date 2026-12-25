@@ -87,12 +87,3 @@ impl<'a> Subject<'a> {
         }
     }
 }
-
-pub(crate) fn is_other_creature(subject: &Subject<'_>) -> bool {
-    matches!(subject, Subject::Filter(filter, 1) if filter.properties.is_none()
-        && filter.other == Some(true)
-        && strings(&filter.types) == ["creature"]
-        && filter.control.is_none()
-        && filter.non_token != Some(true)
-        && strings(&filter.non_subtypes).is_empty())
-}

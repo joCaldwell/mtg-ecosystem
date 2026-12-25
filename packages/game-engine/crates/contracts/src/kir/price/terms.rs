@@ -4,7 +4,7 @@
 use super::{Act, Cost, CostCardZone, CostN, CostTerm, CostX, ManaPrice, On, Part, Things};
 use crate::kir::{
     Amount, Ask, Atom, CounterKind, FoundOn, Held, KirError, Knows, Math, OfPlayer,
-    PlayerCounterKind, Pred, Ref, Stat, cost_characteristic_predicate, numbered,
+    PlayerCounterKind, Pred, Ref, Stat, Acting, numbered,
 };
 use crate::{ColorHybridSymbol, FunctioningZone, HybridPayment, ManaCost, Quantity, SpendOnly};
 use crate::{Together, x_part};
@@ -594,7 +594,7 @@ impl Things {
                 return !self.random
                     && parts.iter().all(|part| {
                         part.zone == CostCardZone::Battlefield
-                            && cost_characteristic_predicate(&part.filter, true)
+                            && Acting::Payment { battlefield: true }.reads(&part.filter)
                     });
             }
             [permanent, card] if self.act == Act::Behold && self.together.is_none() => {
@@ -602,7 +602,7 @@ impl Things {
                     let permanent = zone == CostCardZone::Battlefield;
                     part.zone == zone
                         && !part.another
-                        && cost_characteristic_predicate(&part.filter, permanent)
+                        && Acting::Payment { battlefield: permanent }.reads(&part.filter)
                 };
                 return !self.random
                     && fits(permanent, CostCardZone::Battlefield)
@@ -626,7 +626,7 @@ impl Things {
         }
         match &self.together {
             None => {
-                cost_characteristic_predicate(&part.filter, part.zone == CostCardZone::Battlefield)
+                Acting::Payment { battlefield: part.zone == CostCardZone::Battlefield }.reads(&part.filter)
             }
             Some(_) => {
                 matches!(self.n, CostN::Any)

@@ -36,7 +36,6 @@ pub(super) fn public_set(
     you: &PlayerExpr,
     controller: Option<PlayerExpr>,
     vars: &VarIds,
-    reject: impl Fn() -> Failure,
 ) -> Result<kir::SetExpr, Failure> {
     // CR 607.2a: the cards exiled with the condition's own source.
     if controller.is_none()
@@ -44,19 +43,8 @@ pub(super) fn public_set(
     {
         return Ok(set);
     }
-    let mut at = Printed::by(you.clone())
-        .naming(vars)
-        .whose(controller.clone());
-    let mut set = crate::operands::matching(filter, &mut at)?;
-    if let (kir::SetExpr::Matching { zone, filter: is }, Some(player)) = (&mut set, controller)
-        && zone.is_battlefield()
-    {
-        if filter.control.is_some() {
-            return Err(reject());
-        }
-        is.0.push(Atom::ControlledBy { player });
-    }
-    Ok(set)
+    let at = Printed::by(you.clone()).naming(vars);
+    crate::operands::held(filter, controller, at)
 }
 
 /// CR 608.2c, 608.2h: the object a printed mention at a path names, where

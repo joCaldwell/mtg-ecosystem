@@ -52,37 +52,10 @@ pub enum TokenAugmentCount {
     ThatMany,
 }
 
-/// CR 400.6, 614.1a: a zone replacement reads the proposed mover's
-/// current-zone type and card/token status. No choice or member is read.
-pub(in crate::kir) fn move_subject(filter: &Pred) -> bool {
-    filter.0.iter().all(|atom| match atom {
-        Atom::Type { .. } | Atom::Token => true,
-        Atom::AnyOf { alternatives } => {
-            !alternatives.is_empty() && alternatives.iter().all(move_subject)
-        }
-        Atom::Not { is } => !is.is_empty() && move_subject(is),
-        _ => false,
-    })
-}
-
 /// CR 111.1, 614.12: whether a replaced entry of one that wasn't cast names
 /// only cards; a token's entry is its creation.
 pub(in crate::kir) fn uncast_entrant(filter: &Pred) -> bool {
-    filter.asks_nontoken() && move_subject(filter)
-}
-
-/// CR 111.3-111.4: a proposed token is read by its recipe's types only.
-fn created_kind(atom: &Atom) -> bool {
-    match atom {
-        Atom::Type { .. } | Atom::Subtype { .. } => true,
-        Atom::AnyOf { alternatives } => {
-            !alternatives.is_empty()
-                && alternatives
-                    .iter()
-                    .all(|kind| !kind.0.is_empty() && kind.0.iter().all(created_kind))
-        }
-        _ => false,
-    }
+    filter.asks_nontoken() && Acting::Mover.reads(filter)
 }
 
 /// The replacements a static ability may state.
@@ -223,7 +196,7 @@ pub(in crate::kir) fn counted_change(
         }
         (ReplacedEvent::CreateTokens { tokens, .. }, EventChange::Tokens { change }) => {
             validate_token_change(change)?;
-            tokens.iter().all(created_kind)
+            Acting::Recipe.reads(&Pred(tokens.clone()))
         }
         (event, EventChange::Amount { change }) => {
             change.validate().is_ok()
@@ -329,7 +302,7 @@ fn move_functions(
                     Some(ZoneExpr::Battlefield) => {
                         object.attachment().is_none() && action_scope_valid(object, definition)
                     }
-                    None => move_subject(filter),
+                    None => Acting::Mover.reads(filter),
                     Some(_) => false,
                 }
         }

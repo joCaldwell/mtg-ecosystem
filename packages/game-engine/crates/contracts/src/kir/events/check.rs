@@ -74,6 +74,12 @@ pub(super) struct ObjectReads<'a> {
     /// CR 506.4, 603.10a: the event froze its part in a combat already
     /// declared.
     pub(super) fought: bool,
+    /// CR 701.9a, 109.1: a card in a public zone, with its printed
+    /// characteristics and mana value alone; "another" names the source.
+    pub(super) printed: bool,
+    /// CR 111.1, 404.1: of one that moved, also whose it is and whether it
+    /// was a token.
+    pub(super) moved: bool,
     /// CR 903.3: the commander designation of the physical permanent.
     pub(super) commander: bool,
     /// CR 607.2d: what the source's choosing abilities answer with.
@@ -144,6 +150,14 @@ impl Knows for ObjectReads<'_> {
         things.iter().try_for_each(cast_target)
     }
     fn closed(&self, atom: &Atom, part: bool) -> bool {
+        let shown = match atom {
+            Atom::Token | Atom::OwnedBy { .. } => self.moved,
+            Atom::ManaValue { .. } | Atom::IsNot { object: Ref::Source } => true,
+            atom => atom.is_characteristic(),
+        };
+        if self.printed && !shown {
+            return true;
+        }
         match atom {
             Atom::OwnedBy { player } => {
                 let you = *player == PlayerExpr::you(Context::Triggered);
@@ -507,6 +521,16 @@ fn check_primary_object(
                         | EventPattern::DealsDamage { .. }
                         | EventPattern::IsDealtDamage { .. }
                 ),
+                // Only "when you discard this card" and a source's own move
+                // are of the source itself (CR 702.29c).
+                printed: match pattern {
+                    EventPattern::Discards { .. } => *object != Pred::source(),
+                    EventPattern::Moves { .. } | EventPattern::Mills { .. } => {
+                        !pattern.puts_source_card()
+                    }
+                    _ => false,
+                },
+                moved: matches!(pattern, EventPattern::Moves { .. }),
                 commander,
                 links,
                 graveyard_owner: matches!(
@@ -562,7 +586,6 @@ fn check_primary_object(
         }) {
             return Err(KirError::Unaudited("event status atom".into()));
         }
-        check_zones::check_card_atoms(pattern, object)?;
         check_actions::check_tap_and_status(pattern, object, attachment)?;
     }
     Ok(())

@@ -146,11 +146,7 @@ pub(super) fn play_permission_matches(
         txn.static_predicate(
             filter,
             effects::Holder::permission(player, *source, Kept::all(kept)),
-            &effects::Facts::draft(
-                &spell,
-                &characteristics,
-                mtg_contracts::kir::Layer::PowerToughnessModify,
-            ),
+            &effects::Facts::spell(&spell, &characteristics, definition),
         )
     };
     Ok(match permission.scope {

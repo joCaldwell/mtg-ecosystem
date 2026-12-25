@@ -3,11 +3,10 @@
 use crate::operands::{Printed, Thing};
 use mtg_contracts::kir;
 
-use super::{group_if_needed, only, plain, player_match, single, subject, tiers, unbound};
+use super::{group_if_needed, only, player_match, single, subject, tiers, unbound};
 use crate::ast;
 use crate::compose::{
-    Atom, Card, CardKind, Context, EventPattern, Failure, PlayerExpr, Pred, Ref, Subject,
-    attached_host, is_other_creature, rules, strings, unsupported,
+    Atom, Card, Context, EventPattern, Failure, PlayerExpr, Pred, rules, unsupported,
 };
 use crate::operands::one_filter as one;
 use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as GraveyardOwner;
@@ -27,19 +26,7 @@ pub(super) fn enters(
             true,
         ));
     }
-    let what = Subject::of(&enters.what);
-    let attached = match what {
-        Some(what) if plain(&what, "land", ast::ObjectFilterControl::You) => {
-            Some(EventPattern::controlled_land_enters())
-        }
-        _ => None,
-    };
-    let typed = match &what {
-        Some(Subject::Source) => Ok(EventPattern::self_enters()),
-        Some(what) if is_other_creature(what) => Ok(EventPattern::other_creature_enters()),
-        _ => Err(unbound()),
-    };
-    tiers(trigger, attached, typed, || single(card, trigger))
+    tiers(trigger, None, Err(unbound()), || single(card, trigger))
 }
 
 pub(super) fn dies(
@@ -53,27 +40,7 @@ pub(super) fn dies(
         let each = dies(card, &ast::Trigger::Dies(Box::new(each.clone())), &each)?;
         return Ok(group_if_needed(each, true));
     }
-    let what = Subject::of(&died.what);
-    let typed = match &what {
-        Some(what) if plain(what, "creature", ast::ObjectFilterControl::Opponent) => {
-            Ok(EventPattern::opponent_creature_dies())
-        }
-        // CR 201.5: "other" excludes this exact source incarnation.
-        Some(what) if let Some((mut object, other)) = creature_death(what) => {
-            if other {
-                object.0.push(Atom::IsNot {
-                    object: Ref::Source,
-                });
-            }
-            Ok(EventPattern::Dies { object })
-        }
-        Some(Subject::Source) => Ok(EventPattern::self_dies()),
-        Some(Subject::Host(host)) => {
-            attached_host(card, host).map(|object| EventPattern::Dies { object })
-        }
-        _ => Err(unbound()),
-    };
-    tiers(trigger, None, typed, || single(card, trigger))
+    tiers(trigger, None, Err(unbound()), || single(card, trigger))
 }
 
 /// CR 603.6c: "from anywhere" uses the destination even when the
@@ -410,37 +377,6 @@ pub(super) fn mills(
             card: Printed::event().describe(filter, Thing::Card(None))?,
         }))
     })
-}
-
-/// CR 700.4, 603.10a: a filtered creature death a typed row admits: a
-/// creature you control, optionally another, nontoken or non-Spirit one.
-fn creature_death(what: &Subject<'_>) -> Option<(Pred, bool)> {
-    match *what {
-        Subject::Filter(f, 1)
-            if f.properties.is_none()
-                && strings(&f.types) == ["creature"]
-                && f.control == Some(ast::ObjectFilterControl::You)
-                && strings(&f.non_subtypes).iter().all(|s| s == "Spirit")
-                && strings(&f.non_subtypes).len() <= 1 =>
-        {
-            let mut atoms = vec![Atom::Type {
-                kind: CardKind::Creature,
-            }];
-            atoms.extend(
-                strings(&f.non_subtypes)
-                    .iter()
-                    .map(|s| Atom::not(Atom::Subtype { subtype: s.clone() })),
-            );
-            atoms.push(Atom::ControlledBy {
-                player: PlayerExpr::you(Context::Triggered),
-            });
-            if f.non_token == Some(true) {
-                atoms.push(Atom::not(Atom::Token));
-            }
-            Some((Pred(atoms), f.other == Some(true)))
-        }
-        _ => None,
-    }
 }
 
 /// CR 400.3: "your graveyard" or "an opponent's graveyard" is the card's

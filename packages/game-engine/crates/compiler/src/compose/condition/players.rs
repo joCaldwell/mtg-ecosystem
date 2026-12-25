@@ -385,9 +385,7 @@ pub(crate) fn who(
         other => return Err(reject(&format!("base:{}", variant(other)))),
     };
     let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| {
-        super::public_set(filter, &you, controller, vars, || {
-            reject("controls:controller")
-        })
+        super::public_set(filter, &you, controller, vars)
     };
     let site = plain_site(you.clone(), &set, &reject, vars);
     let member = vars.bind();

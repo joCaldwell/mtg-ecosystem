@@ -88,6 +88,47 @@ fn descriptions_say_what_a_thing_is_not_and_stands_by() {
             "play 1 t=p1 pay=2; settle; chk life 1=34; to BeginCombat; atk 0->1; to PostcombatMain",
             "life 1=30",
         ),
+        (
+            "CR 603.10a: an attacking creature died, and one at home did not",
+            &[
+                record!(witness_only "8a09d4a2-4796-4a15-ab75-a3a0b717f62d"),
+                record!("4457ed35-7c10-48c8-9776-456485fdf070"),
+            ],
+            "any; 0B Ares, God of War; 0B Grizzly Bears*2; 1B Colossal Dreadmaw; 0H Lightning Bolt; 0B Mountain; libs Forest*8",
+            "to BeginCombat; atk 0->1,1->1; blk 3->1; to PostcombatMain; play 4 t=2 pay=5; settle",
+            "zone 1=H0; zone 2=G0",
+        ),
+        (
+            "a creature that the source damaged this turn is exiled as it dies",
+            &[
+                record!(witness_only "f7f8a186-313e-4a29-bf4e-b6a200dfd1ed"),
+                record!("4457ed35-7c10-48c8-9776-456485fdf070"),
+            ],
+            "any; 0B Kumano's Pupils; 1B Grizzly Bears*2; 0H Lightning Bolt; 0B Mountain; libs Forest*8",
+            "to BeginCombat; atk 0->1; blk 1->0; to PostcombatMain; play 3 t=2 pay=4; settle",
+            "zone 1=E; zone 2=G1",
+        ),
+        (
+            "CR 601.2f: a spell with flying costs less, and so does one cast face down",
+            &[
+                record!(witness_only "f424b5e9-8f02-4491-a7d8-c7e088611c6a"),
+                record!(witness_only "7776c114-c02a-4694-9b9d-00fbfad2d2a2"),
+                record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894"),
+            ],
+            "any; 0B Warden of Evos Isle; 0B Dream Chisel; 0H Warden of Evos Isle; 0H Thelonite Hermit; 0B Island*4",
+            "cast 2; pay 4,5; settle; cast_down 3; pay 6,7; settle",
+            "zone 2=B; zone 3=B; face_down 3=y",
+        ),
+        (
+            "a creature that would die goes on top of its owner's library",
+            &[
+                record!(witness_only "d04a836b-7e42-424d-9600-42a40d0dfccd"),
+                record!("4457ed35-7c10-48c8-9776-456485fdf070"),
+            ],
+            "any; 1B Gravebane Zombie; 0H Lightning Bolt; 0B Mountain; libs Forest*8",
+            "play 1 t=0 pay=2; settle",
+            "zone 0=L1",
+        ),
     ]);
 }
 

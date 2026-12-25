@@ -478,7 +478,7 @@ pub(super) fn strict_extremum(
     else {
         return Err(reject());
     };
-    let mut others = public_set(among, &site.you, None, site.vars, reject)?;
+    let mut others = public_set(among, &site.you, None, site.vars)?;
     let kir::SetExpr::Matching { filter, .. } = &mut others else {
         return Err(reject());
     };

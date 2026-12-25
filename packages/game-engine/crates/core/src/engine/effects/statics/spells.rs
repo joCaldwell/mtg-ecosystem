@@ -1,7 +1,7 @@
 //! Spell and activation static rules: cost changes, uncounterable, split-second, and flash permissions.
 use mtg_contracts::KeywordAbility;
 use mtg_contracts::kir::{
-    CastOrigin, Layer, Priced, PricedAction, StaticEffect, StaticRule, ZoneExpr,
+    CastOrigin, Priced, PricedAction, StaticEffect, StaticRule, ZoneExpr,
 };
 use mtg_contracts::{CardFace, Characteristics, Definition, FunctioningZone, Quantity};
 
@@ -198,7 +198,7 @@ fn has_uncounterable_static(
         txn.color_layer(target)?.into_owned(),
     )?;
     let x = txn.spell_x_on_stack(target);
-    let spell = Facts::draft(&object, &characteristics, Layer::PowerToughnessModify);
+    let spell = Facts::spell(&object, &characteristics, definition);
     for (source, rule) in txn.spell_static_rules(&object, definition, |r| {
         matches!(r, StaticRule::CantBeCountered { .. })
     })? {
@@ -242,7 +242,7 @@ fn static_cost_changes(
         txn.proposal_characteristics(&object, &definition.characteristics)?
             .into_owned(),
     )?;
-    let spell = Facts::draft(&object, &characteristics, Layer::PowerToughnessModify);
+    let spell = Facts::spell(&object, &characteristics, definition);
     let mut changes = Vec::new();
     let mut open = costs::OpenCut::None;
     for (source, rule) in txn.spell_static_rules(&object, definition, |r| {
@@ -452,7 +452,7 @@ fn has_flash_permission(
         txn.proposal_characteristics(&object, &definition.characteristics)?
             .into_owned(),
     )?;
-    let spell = Facts::draft(&object, &characteristics, Layer::PowerToughnessModify);
+    let spell = Facts::spell(&object, &characteristics, definition);
     for (source, rule) in txn.spell_static_rules(&object, definition, |r| {
         matches!(r, StaticRule::CastAsThoughFlash { .. })
     })? {

@@ -9,7 +9,7 @@ use costs::OpenCut;
 use effects::{Facts, ReadAt};
 use mtg_contracts::CostTerm;
 use mtg_contracts::kir::{
-    Amount, Atom, Change, Cond, CostChange, DistinctCharacteristic, HistoryEvent, Lasting, Layer,
+    Amount, Atom, Change, Cond, CostChange, DistinctCharacteristic, HistoryEvent, Lasting,
     ManaChange, Node, Pred, Priced, Scope, SetExpr, Stat, StaticEffect, StaticRule, Until, Verb,
     ZoneExpr,
 };
@@ -478,7 +478,7 @@ impl<'t> Reach<'t> {
         let sized = (definition.static_abilities.iter())
             .any(|ability| matches!(ability.effect, StaticEffect::DefinePowerToughness { .. }));
         let mut cut = OpenCut::None;
-        let cast = Facts::draft(spell, values, Layer::PowerToughnessModify);
+        let cast = Facts::spell(spell, values, definition);
         for (holder, effect) in self.statics()?.into_iter().chain(own) {
             let StaticEffect::Rule {
                 rule:

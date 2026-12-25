@@ -41,7 +41,7 @@ mod union;
 use amount::public_event_object;
 pub(crate) use counters::counter_capabilities;
 pub(in crate::kir) use filter::names_object;
-pub use filter::{cost_characteristic_predicate, excludes_source};
+pub use filter::excludes_source;
 use kept::StepProducer;
 pub use kept::{Names, check_next};
 pub(crate) use mana::{

@@ -1,6 +1,6 @@
 //! CR 602.2b, 605.3: the terms an activation can pay.
 use super::{Act, CostCardZone, CostN, CostNumber, CostTerm, On, Terms, split_source};
-use crate::kir::{PlayerCounterKind, Ref, cost_characteristic_predicate};
+use crate::kir::{Acting, PlayerCounterKind, Ref};
 use crate::{FunctioningZone, Quantity};
 
 /// A finite activation has at most one term for each payment slot.
@@ -130,7 +130,7 @@ pub(super) fn valid_terms<A: CostNumber>(
                 2,
                 battlefield
                     && !immediate
-                    && cost_characteristic_predicate(&split_source(filter).1, true)
+                    && Acting::Payment { battlefield: true }.reads(&split_source(filter).1)
                     && match kind {
                         Some(kind) => kind.admitted() && positive(n),
                         None => !put && n.fixed() == Some(&Quantity::from(1)),

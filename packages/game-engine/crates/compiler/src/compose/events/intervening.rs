@@ -100,7 +100,7 @@ pub(in super::super) fn intervening(
     let you = PlayerExpr::you(Context::Triggered);
     let vars = VarIds::default();
     let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| {
-        condition::public_set(filter, &you, controller, &vars, || reject("counted_set"))
+        condition::public_set(filter, &you, controller, &vars)
     };
     let event_role = condition::event_role;
     let roles = crate::operands::EventRoles::of(pattern);

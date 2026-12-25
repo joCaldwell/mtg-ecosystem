@@ -55,9 +55,7 @@ fn asked(
         you: PlayerExpr::static_controller(),
         resolved: None,
         event_pattern: None,
-        set: &|of, controller| {
-            crate::operands::matching(of, &mut Printed::rule().whose(controller))
-        },
+        set: &|of, controller| crate::operands::held(of, controller, Printed::rule()),
         amount: Some(&|_, value| number(value).map(Some)),
         reject: &|what| gap(&format!("{kind}:{what}")),
         object: Some(&|_, what, read| standing(what, read)),

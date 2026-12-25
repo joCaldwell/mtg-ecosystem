@@ -195,7 +195,7 @@ pub(super) fn announced(
     let refuse = |what: &str| reject(&format!("condition:{what}"));
     let vars = vars::VarIds::default();
     let set = |filter: &ast::ObjectFilter, controller: Option<kir::PlayerExpr>| {
-        condition::public_set(filter, &you, controller, &vars, || refuse("set"))
+        condition::public_set(filter, &you, controller, &vars)
     };
     let site = condition::Site {
         you: you.clone(),

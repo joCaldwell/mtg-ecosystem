@@ -28,12 +28,11 @@ use continuous::{validate_continuous, validate_define_power_toughness};
 use damage::damage_event_valid;
 pub use damage::{
     DamageDealer, DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount,
-    damage_source_pred_valid,
 };
 use entry::validate_entry;
-pub use entry::{EntryCopyCounter, entry_counter_kind, entry_tap_filter};
+pub use entry::{EntryCopyCounter, entry_counter_kind};
 pub(super) use entry::{answers_linked, words_linked};
-pub(super) use entry::{entry_pred, granted_entry_supported};
+pub(super) use entry::granted_entry_supported;
 pub(super) use grants::borrowed_abilities_supported;
 use grants::graveyard_grant;
 pub use grants::{
@@ -46,10 +45,9 @@ pub use play::PermissionRider;
 use play::play_permission_admitted;
 use replacement::validate_replacement;
 pub use replacement::{ReplacementOrigin, TokenAugmentCount, TokenChange};
-pub(in crate::kir) use replacement::{counted_change, move_subject, uncast_entrant};
-pub(crate) use scopes::declaration_pred_valid;
+pub(in crate::kir) use replacement::{counted_change, uncast_entrant};
 pub(super) use scopes::enchants_player;
-use scopes::{action_scope_valid, declaration_scope_valid, host_bound, scope_answered, scope_told};
+use scopes::{action_scope_valid, declaration_scope_valid, host_bound, scope_answered, scope_read, scope_told};
 use spells::all_hands;
 pub(crate) use spells::counts_all_counter_kinds;
 use spells::validate_spell_or_player_rule;
@@ -57,7 +55,7 @@ pub use spells::{
     ActivationBan, ActivationProhibition, Allowance, CastOrigin, CostChange, HandSizeChange,
     LookAudience, ManaChange, PlayerAction, PlayerRestriction, Priced, PricedAction,
     SpellAbilityGrant, SpellOptionGift, SpellRule, SpellRuleGift, TapKeyword,
-    cast_spell_filter_admitted, cast_trigger_admitted, program_grants_ability,
+    cast_trigger_admitted, program_grants_ability,
 };
 
 #[mtg_de::via_value(crate)]

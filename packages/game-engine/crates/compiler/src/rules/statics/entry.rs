@@ -462,7 +462,7 @@ fn entry_scope(what: &ast::ObjectRef, reason: &str) -> Result<Scope, Failure> {
             member: None,
             zone: ZoneExpr::Battlefield,
         }) = scope(what, false)
-        && kir::entry_tap_filter(&filter)
+        && kir::Acting::Entrant.reads(&filter)
     {
         return Ok(Scope::matching(filter));
     }

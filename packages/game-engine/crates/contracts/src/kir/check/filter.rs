@@ -163,42 +163,6 @@ impl Knows for Reading<'_, '_, '_> {
     }
 }
 
-/// Characteristics available to both live and preserved chosen-cost readers.
-/// Battlefield costs can also read token identity; discard and exile take cards.
-pub fn cost_characteristic_predicate(filter: &Pred, battlefield: bool) -> bool {
-    filter.0.iter().all(|atom| match atom {
-        atom if atom.unreadable_attack() => false,
-        Atom::AnyType { kinds } => !kinds.is_empty(),
-        Atom::Subtype { subtype } => !subtype.is_empty(),
-        Atom::AnyOf { alternatives } => {
-            alternatives.len() >= 2
-                && alternatives.iter().all(|alternative| {
-                    !alternative.is_empty()
-                        && cost_characteristic_predicate(alternative, battlefield)
-                })
-        }
-        Atom::Not { is } => !is.is_empty() && cost_characteristic_predicate(is, battlefield),
-        Atom::Token => battlefield,
-        // CR 110.5: a permanent's tapped status, read live as the cost is
-        // paid and kept in its last known information.
-        Atom::Tapped | Atom::Untapped | Atom::FaceUp | Atom::FaceDown => battlefield,
-        // CR 113.3: a permanent's abilities, read live and kept likewise.
-        Atom::Keyword { .. } if battlefield => true,
-        // CR 607.2d: read from the permanent whose ability it is.
-        atom if atom.reads_kept() => battlefield,
-        // CR 702.78a: read as the colors the spell has once it is proposed.
-        atom if atom.shares_source_color() => battlefield,
-        // CR 506.4, 509.1h: a permanent's combat status, read live as the
-        // cost is paid (CR 702.49a). The paid record reads no defender test.
-        Atom::Attacking { defender: None } | Atom::Unblocked => battlefield,
-        Atom::Attacking { defender: Some(_) } => false,
-        // No cost reads a name; a chosen-cost reader would need the hidden
-        // card's names, so the card audit's admission does not carry over.
-        Atom::Named { .. } => false,
-        atom => described(&Plain::CARD, &Pred(vec![atom.clone()])).is_ok(),
-    })
-}
-
 /// True when a target predicate excludes the targeting source ("another").
 pub fn excludes_source(filter: &Pred) -> bool {
     filter.0.contains(&Atom::IsNot {
@@ -213,7 +177,9 @@ pub fn excludes_source(filter: &Pred) -> bool {
 pub(in crate::kir) fn names_object(filter: &Pred) -> bool {
     filter.0.iter().any(|atom| match atom {
         atom if atom.reads_kept() => true,
-        Atom::Is { .. }
+        // "dealt damage by this creature"
+        Atom::History { .. }
+        | Atom::Is { .. }
         | Atom::IsNot { .. }
         | Atom::Power {
             value:

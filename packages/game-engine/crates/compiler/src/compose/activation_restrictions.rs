@@ -166,7 +166,7 @@ pub(super) fn condition(
     let you = PlayerExpr::you(kir::Context::Activated);
     let vars = crate::compose::vars::VarIds::default();
     let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| {
-        condition::public_set(filter, &you, controller, &vars, reject)
+        condition::public_set(filter, &you, controller, &vars)
     };
     let site = condition::Site {
         you: you.clone(),
