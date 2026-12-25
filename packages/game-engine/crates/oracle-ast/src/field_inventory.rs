@@ -812,18 +812,6 @@ impl Effect {
                 member.starting.is_some().then_some("starting"),
                 member.starting_with.is_some().then_some("startingWith"),
             ], read),
-            Self::SecretChoiceDamage(member) => first_unread(&[
-                Some("choices"),
-                member.decided_by.is_some().then_some("decidedBy"),
-                member.duration.is_some().then_some("duration"),
-                member.for_each.is_some().then_some("forEach"),
-                member.for_each_beyond.is_some().then_some("forEachBeyond"),
-                member.for_each_vote.is_some().then_some("forEachVote"),
-                member.optional.is_some().then_some("optional"),
-                Some("outcomes"),
-                member.starting_with.is_some().then_some("startingWith"),
-                Some("who"),
-            ], read),
             Self::CreateRole(member) => first_unread(&[
                 Some("attachedTo"),
                 Some("count"),
@@ -881,7 +869,7 @@ impl Effect {
                 member.starting_with.is_some().then_some("startingWith"),
                 Some("subtype"),
             ], read),
-            Self::Variant76(member) => first_unread(&[
+            Self::Variant75(member) => first_unread(&[
                 Some("amount"),
                 member.decided_by.is_some().then_some("decidedBy"),
                 member.duration.is_some().then_some("duration"),
@@ -1158,7 +1146,7 @@ impl Effect {
                 member.starting_with.is_some().then_some("startingWith"),
                 Some("who"),
             ], read),
-            Self::Variant99(member) => first_unread(&[
+            Self::Variant98(member) => first_unread(&[
                 Some("amount"),
                 member.decided_by.is_some().then_some("decidedBy"),
                 member.duration.is_some().then_some("duration"),
@@ -1210,7 +1198,7 @@ impl Effect {
                 member.starting_with.is_some().then_some("startingWith"),
                 Some("who"),
             ], read),
-            Self::Variant104(member) => first_unread(&[
+            Self::Variant103(member) => first_unread(&[
                 member.decided_by.is_some().then_some("decidedBy"),
                 member.duration.is_some().then_some("duration"),
                 member.for_each.is_some().then_some("forEach"),
@@ -1220,7 +1208,7 @@ impl Effect {
                 member.starting_with.is_some().then_some("startingWith"),
                 Some("who"),
             ], read),
-            Self::Variant105(member) => first_unread(&[
+            Self::Variant104(member) => first_unread(&[
                 member.decided_by.is_some().then_some("decidedBy"),
                 member.duration.is_some().then_some("duration"),
                 member.for_each.is_some().then_some("forEach"),
@@ -1288,7 +1276,7 @@ impl Effect {
                 member.starting_with.is_some().then_some("startingWith"),
                 Some("who"),
             ], read),
-            Self::Variant111(member) => first_unread(&[
+            Self::Variant110(member) => first_unread(&[
                 Some("amount"),
                 member.decided_by.is_some().then_some("decidedBy"),
                 member.duration.is_some().then_some("duration"),
@@ -1881,6 +1869,7 @@ impl Effect {
                 member.for_each_vote.is_some().then_some("forEachVote"),
                 member.optional.is_some().then_some("optional"),
                 Some("options"),
+                member.secret.is_some().then_some("secret"),
                 member.starting_with.is_some().then_some("startingWith"),
                 Some("who"),
             ], read),

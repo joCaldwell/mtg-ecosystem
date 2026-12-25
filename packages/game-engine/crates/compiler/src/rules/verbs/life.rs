@@ -6,9 +6,9 @@ use super::*;
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
-    life: &ast::EffectVariant99,
+    life: &ast::EffectVariant98,
 ) -> Result<Instruction, Failure> {
-    let ast::EffectVariant99 {
+    let ast::EffectVariant98 {
         optional,
         decided_by,
         starting_with,

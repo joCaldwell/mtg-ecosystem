@@ -826,10 +826,6 @@ export type SkippableTime =
   | { kind: "phase"; phase: "main" | "combat" }
   | { kind: "step"; step: "untap" | "upkeep" | "draw" };
 
-type ChoiceDamage = { source: { ref: "self" }; amount: { amount: "fixed"; value: number } };
-type UnanimousChoiceDamage = ChoiceDamage & { when: "unanimous"; choice: string; recipients: "all-choosers" };
-type MixedChoiceDamage = ChoiceDamage & { when: "otherwise"; recipients: { chose: string } };
-
 export type Effect = EffectBase &
   (
     /** Create a replacement for upcoming occurrences (CR614.10). A skipped
@@ -1105,10 +1101,6 @@ export type Effect = EffectBase &
     /** CR 701.38a: every player votes, starting with `starting` when stated.
      * `secret`: votes are cast secretly and then revealed. */
     | { effect: "vote"; starting?: PlayerRef; secret?: true; choices: VoteChoices }
-    /** CR 101.1, 101.4, 608.2d–f, 701.38c: each opponent privately picks
-     * one option. Reveal together, then resolve the first matching outcome. */
-    | { effect: "secret-choice-damage"; who: { player: "each-opponent" }; choices: [string, string];
-        outcomes: [UnanimousChoiceDamage, UnanimousChoiceDamage, MixedChoiceDamage] }
     /** CR 111.10j-r: a Role token (Aura) created attached to `attachedTo`
      * (CR 303.7a); the role's abilities are those defined by the CR. */
     | { effect: "create-role"; role: RoleName; count: Amount; attachedTo: ObjectRef; who?: PlayerRef }
@@ -1456,7 +1448,8 @@ export type Effect = EffectBase &
     /** "Each player chooses war or peace": `who` (each of them, for a group)
      * picks one of two printed option words that have no rules meaning of
      * their own; later text tests who chose which (CR 608.2d, 607.2d). */
-    | { effect: "choose-option"; who: PlayerRef; options: [string, string] }
+    /** `secret` (CR 101.4): chosen privately, then revealed together. */
+    | { effect: "choose-option"; who: PlayerRef; options: [string, string]; secret?: true }
     /** "Choose left or right": `who` picks a seat direction that later
      * "chosen direction" references read (CR 101.4). */
     | { effect: "choose-direction"; who: PlayerRef }
@@ -2931,6 +2924,8 @@ export type Condition =
   | { condition: "vote-result"; choice: string; result: "more" | "more-or-tied" | "most" | "most-or-tied" }
   /** CR 701.30d: the contextual preceding clash was won by `who`. */
   | { condition: "clash-result"; who: PlayerRef; result: "won" }
+  /** `who`'s answer to the preceding choice of a word was `option`. */
+  | { condition: "chose-option"; who: PlayerRef; option: string }
   /** CR 701.4b: whether an object with the quality was beheld when the action was taken. */
   | { condition: "beheld"; quality: ObjectFilter }
   /** CR 702.179e: a player has max speed if their speed is 4. */

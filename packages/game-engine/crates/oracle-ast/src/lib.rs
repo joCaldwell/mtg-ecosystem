@@ -167,12 +167,6 @@ impl<const N: i64> Serialize for Int<N> {
     }
 }
 
-/// "Each opponent secretly chooses ...", by what it is and not by its one
-/// card's outcomes.
-pub use generated::Effect::SecretChoiceDamage as SecretChoice;
-/// The source a secret choice's outcomes name.
-pub use steps::SelfReference::UnanimousChoiceDamageSource as SecretChoiceSource;
-
 /// A field whose only legal value is `true` (an optional flag that is either
 /// printed or absent).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

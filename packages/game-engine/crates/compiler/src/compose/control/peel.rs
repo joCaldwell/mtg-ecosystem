@@ -158,7 +158,7 @@ fn peel_capped<'e>(
     let mut printed = effects.iter().enumerate().peekable();
     // CR 701.38a: after a vote, every sentence reads its tally and lowers
     // inside it (`rules::verbs::vote`), keeping its own condition.
-    let mut voted = false;
+    let mut enclosed = false;
     // CR 608.2c: the wrap of the printed "if" that may govern the sentence
     // after it, and the first sentence it governs.
     let mut governor: Option<(usize, usize)> = None;
@@ -226,7 +226,7 @@ fn peel_capped<'e>(
                     otherwise,
                     "steps",
                 ),
-                (Some(_), _) if voted => {
+                (Some(_), _) if enclosed => {
                     return reject("cost_program_shape");
                 }
                 (Some(true), _) => (&None, &None, &None, sentence_steps, &None, "steps"),
@@ -242,7 +242,10 @@ fn peel_capped<'e>(
         let peeled_wraps = wraps.len();
         // CR 608.2c-d: a test of the thing the sentence before it chose lowers
         // inside that choice (`rules::verbs::choices`), as printed.
-        if !voted && governed.is_none() && index > 0 && tests_chosen(&effects[index - 1], sentence)
+        if !enclosed
+            && governed.is_none()
+            && index > 0
+            && tests_chosen(&effects[index - 1], sentence)
         {
             let other = sentence.otherwise.as_deref();
             let printed_of = other.map_or(&[][..], |other| &other.steps);
@@ -295,7 +298,7 @@ fn peel_capped<'e>(
             if other.on == ast::SentenceOtherwiseOn::ConditionTrue {
                 return reject("otherwise:condition-true");
             }
-            if voted
+            if enclosed
                 || condition.is_none()
                 || *condition_kind != Some(ast::SentenceConditionKind::If)
                 || steps.is_empty()
@@ -381,13 +384,11 @@ fn peel_capped<'e>(
                 format!("{root}/effects/{before}/steps/{step}"),
             );
         }
-        if voted {
+        if enclosed {
             if wraps.len() != peeled_wraps {
                 return reject("vote:reader_control");
             }
-            if condition.is_some()
-                && !matches!(condition.as_deref(), Some(ast::Condition::VoteResult(_)))
-            {
+            if condition.as_deref().is_some_and(|c| !reads_choice(c)) {
                 return reject("vote:reader_condition");
             }
             let (steps, printed): (Vec<_>, Vec<_>) = steps.into_iter().unzip();
@@ -404,7 +405,7 @@ fn peel_capped<'e>(
             sentences.push(core);
             continue;
         }
-        voted = condition.is_none() && matches!(sentence_steps.last(), Some(ast::Effect::Vote(_)));
+        enclosed = condition.is_none() && sentence_steps.last().is_some_and(encloses);
         if let Some((wrap, first)) = governed {
             wraps[wrap].last = core_index;
             wraps[wrap].end = steps.len();
@@ -543,6 +544,26 @@ fn governs(
         Ok(true)
     } else {
         reject("afterConditional")
+    }
+}
+
+pub(in super::super) fn reads_choice(condition: &ast::Condition) -> bool {
+    use ast::Condition as C;
+    match condition {
+        C::VoteResult(_) | C::ChoseOption(_) => true,
+        C::Conditions(group) => group.conditions.iter().all(reads_choice),
+        C::Not(not) => reads_choice(&not.of),
+        _ => false,
+    }
+}
+
+/// CR 701.38a, 101.4: a choice whose later sentences its lowering encloses,
+/// their conditions with them.
+pub(in super::super) fn encloses(step: &ast::Effect) -> bool {
+    match step {
+        ast::Effect::Vote(_) => true,
+        ast::Effect::ChooseOption(choice) => choice.secret.is_some(),
+        _ => false,
     }
 }
 
