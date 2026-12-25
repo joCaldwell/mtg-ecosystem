@@ -230,7 +230,7 @@ fn lower_sentence_steps<'a>(
     let mut start = program.instructions.len();
     while at <= sentence.steps.len() {
         if let Some(x) = &bound {
-            x.place(program, start, source_block);
+            x.place(program, start, source_block, vars);
         }
         let Some(s) = sentence.steps.get(at) else {
             break;

@@ -277,7 +277,14 @@ fn named_in(
     action: PlayAction,
     limited: bool,
 ) -> Result<Vec<Named>, Failure> {
-    let from = play.from.as_deref();
+    let (united, places);
+    let (what, from) = match in_any_zone(what) {
+        Some((cards, zones)) if play.from.is_none() => {
+            (united, places) = (cards, zones);
+            (&united, Some(&places))
+        }
+        _ => (what, play.from.as_deref()),
+    };
     if let Some(from) = from
         && play.from_among.is_none()
     {
@@ -523,6 +530,23 @@ pub(super) fn zones(
     }
 }
 
+/// CR 109.2a: "an artifact spell from your hand or graveyard": the cards, and
+/// the zones each of the filter's alternatives only names.
+fn in_any_zone(what: &ast::ObjectRef) -> Option<(ast::ObjectRef, ast::CardPlayInstructionFrom)> {
+    let mut cards = what.clone();
+    let ast::ObjectRef::Filter(chosen) = &mut cards else {
+        return None;
+    };
+    let any_of = (chosen.filter.any_of.take()?.into_iter())
+        .map(|part| match crate::operands::present_fields(&part)[..] {
+            ["zone"] => part.zone.map(|zone| *zone),
+            _ => None,
+        })
+        .collect::<Option<_>>()?;
+    let zones = ast::CardPlayInstructionFromAnyOf { any_of };
+    Some((cards, ast::CardPlayInstructionFrom::AnyOf(Box::new(zones))))
+}
+
 /// CR 601.3e, 611.2c, 611.3a: "[a] [cards] from [zones]": whatever is there
 /// at the offer, asked as the spell it would be cast as.
 fn in_zones(
@@ -553,13 +577,19 @@ fn in_zones(
             (asked(filter, casts)?, None)
         }
     };
-    Ok(zones
+    let mut cards: Vec<_> = (zones.into_iter())
+        .map(|zone| SetExpr::Matching {
+            zone,
+            filter: Pred::default(),
+        })
+        .collect();
+    if matches!(place, Place::Now(_)) && cards.len() > 1 {
+        cards = vec![SetExpr::Union { parts: cards }];
+    }
+    Ok(cards
         .into_iter()
-        .map(|zone| Named {
-            cards: SetExpr::Matching {
-                zone,
-                filter: Pred::default(),
-            },
+        .map(|cards| Named {
+            cards,
             spell: spell.clone(),
             uses: uses.clone(),
         })
@@ -627,16 +657,23 @@ fn price(
         }
         _ => return Err(place.refuse("alternative_cost")),
     };
+    let mut cost = instead_of_mana(costs)?;
+    cost.mana.get_or_insert_with(|| ManaCost::default().into());
+    Ok(Some(PlayPrice::instead(cost)))
+}
+
+/// CR 118.9, 601.2f-h: what is paid in place of a spell's mana cost, which
+/// can be measured by the spell.
+pub(super) fn instead_of_mana(costs: &[ast::Cost]) -> Result<kir::Cost, Failure> {
     let (value, stated): (Vec<_>, Vec<_>) = (costs.iter().cloned()).partition(pays_life_of_spell);
-    let mut cost = match stated.is_empty() {
+    let mut cost = match stated.is_empty() && !value.is_empty() {
         true => kir::Cost::default(),
         false => crate::compose::costs::activation(&stated)?,
     };
     crate::compose::costs::printed_life(&cost)?;
-    cost.mana.get_or_insert_with(|| ManaCost::default().into());
     cost.terms
         .extend(value.iter().map(|_| PlayPrice::life_of_spell()));
-    Ok(Some(PlayPrice::instead(cost)))
+    Ok(cost)
 }
 
 /// CR 118.9, 202.3: "pay life equal to its mana value", of the spell cast.

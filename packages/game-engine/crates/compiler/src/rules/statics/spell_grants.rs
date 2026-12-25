@@ -179,8 +179,7 @@ fn bound(
 
 /// CR 118.9, 601.2f-h: the cost paid in place of a mana cost.
 pub(in crate::rules) fn in_place(costs: &[ast::Cost]) -> Result<kir::Cost, Failure> {
-    let paid = crate::compose::costs::activation(costs)?;
-    crate::compose::costs::printed_life(&paid)?;
+    let paid = crate::rules::permits::instead_of_mana(costs)?;
     let source = |term: &kir::CostTerm| matches!(term, kir::CostTerm::The { .. });
     if paid.announces_mana() || paid.terms.iter().any(source) {
         return Err(gap("alternative-cost:cost"));

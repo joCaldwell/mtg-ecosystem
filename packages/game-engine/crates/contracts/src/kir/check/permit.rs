@@ -342,7 +342,30 @@ impl Walk<'_, '_> {
     /// commander, or the source's linked exile; each is read as it is
     /// offered.
     fn resolving_cards(&self, given: &Permit) -> Result<(), KirError> {
-        let admitted = match &given.cards {
+        if !self.offers(given, &given.cards)? {
+            return unaudited("resolution cast subject");
+        }
+        // CR 701.57a, 702.85a: the pool already asks the quality the exiled
+        // card was found by.
+        if matches!(&given.cards, SetExpr::Past { of: Past::Step { .. }, filter, .. } if *filter == given.spell)
+        {
+            return Ok(());
+        }
+        // CR 107.3a, 601.3e, 608.2h: the spell each would be, asked with
+        // numbers read once as the instruction is performed.
+        let asked = given.spell.measured(&mut |bound| {
+            self.counts(Read::Step, bound)?;
+            Ok(Some(Resolved::Present(Quantity::zero())))
+        })?;
+        match asked {
+            Resolved::Present(asked) => self.reads_cards(&asked),
+            Resolved::Absent(_) => unaudited("resolution cast quality"),
+        }
+    }
+
+    /// Whether `cards` can be offered as an instruction resolves.
+    fn offers(&self, given: &Permit, cards: &SetExpr) -> Result<bool, KirError> {
+        Ok(match cards {
             SetExpr::Past {
                 of: Past::Step { id },
                 reached: None,
@@ -391,28 +414,17 @@ impl Walk<'_, '_> {
             SetExpr::Past { .. }
             | SetExpr::Without { .. }
             | SetExpr::DamageSources { .. }
-            | SetExpr::TappedFor { .. }
-            | SetExpr::Union { .. } => false,
-        };
-        if !admitted {
-            return unaudited("resolution cast subject");
-        }
-        // CR 701.57a, 702.85a: the pool already asks the quality the exiled
-        // card was found by.
-        if matches!(&given.cards, SetExpr::Past { of: Past::Step { .. }, filter, .. } if *filter == given.spell)
-        {
-            return Ok(());
-        }
-        // CR 107.3a, 601.3e, 608.2h: the spell each would be, asked with
-        // numbers read once as the instruction is performed.
-        let asked = given.spell.measured(&mut |bound| {
-            self.counts(Read::Step, bound)?;
-            Ok(Some(Resolved::Present(Quantity::zero())))
-        })?;
-        match asked {
-            Resolved::Present(asked) => self.reads_cards(&asked),
-            Resolved::Absent(_) => unaudited("resolution cast quality"),
-        }
+            | SetExpr::TappedFor { .. } => false,
+            // "From your hand or graveyard."
+            SetExpr::Union { parts } => {
+                for part in parts {
+                    if !matches!(part, SetExpr::Matching { .. }) || !self.offers(given, part)? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
+        })
     }
 }
 

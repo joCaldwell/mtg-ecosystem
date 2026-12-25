@@ -207,7 +207,7 @@ fn validate_number(
     if !result.events.is_empty() || !result.objects.is_empty() || !result.players.is_empty() {
         return Err("numeric projection contains unrelated results".into());
     }
-    if matches!(node.unnamed(), Node::Read { .. }) {
+    if node.reads_number() {
         return match result.amount {
             Some(_) => Ok(()),
             None => Err("a read number without a number".into()),

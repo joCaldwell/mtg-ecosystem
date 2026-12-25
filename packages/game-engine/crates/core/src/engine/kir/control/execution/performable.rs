@@ -40,10 +40,7 @@ fn follows(before: &[Node], step: &Node) -> bool {
     !before.is_empty()
         && past_reads(step).is_none_or(|reads| {
             (reads.iter().filter_map(|of| of.kept_id())).any(|id| {
-                (before
-                    .iter()
-                    .filter(|node| !matches!(node.unnamed(), Node::Read { .. })))
-                .any(|node| node.kept() == Some(id))
+                (before.iter()).any(|node| node.kept() == Some(id) && !node.reads_number())
             })
         })
 }

@@ -310,8 +310,12 @@ fn alternative_term(term: &CostTerm<Quantity>) -> bool {
 /// CR 118.9, 601.2f-h: what else a price pays that another card, or a
 /// permission, gives a cast.
 pub(in crate::kir) fn given_terms(terms: &kir::Terms) -> bool {
+    let (value, rest): (Vec<_>, Vec<_>) =
+        (terms.iter().cloned()).partition(|term| *term == kir::PlayPrice::life_of_spell());
+    let terms = kir::Terms::from(rest);
     let fixed = terms.fixed();
-    fixed.len() == terms.len()
+    value.len() <= 1
+        && fixed.len() == terms.len()
         && fixed.iter().all(alternative_term)
         && fixed.iter().filter(|term| term.things().is_some()).count() <= 1
 }

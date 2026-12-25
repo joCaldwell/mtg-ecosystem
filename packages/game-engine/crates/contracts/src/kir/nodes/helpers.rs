@@ -494,8 +494,30 @@ impl Node {
         self.called_choice()
             || self.repeated_flipper().is_some()
             || self.pays_any()
-            || matches!(self.unnamed(), Self::Read { .. })
+            || self.reads_number()
             || matches!(self.unnamed(), Self::Pay(pay) if pay.has_number())
+    }
+
+    /// CR 608.2h: it only reads a number, whatever that depends on.
+    pub fn reads_number(&self) -> bool {
+        self.number_read().is_some()
+    }
+
+    /// Where below it the number it only reads is read.
+    pub fn number_read(&self) -> Option<Vec<u32>> {
+        match self.unnamed() {
+            Self::Read { .. } => Some(vec![]),
+            Self::If {
+                then,
+                otherwise: None,
+                ..
+            } => {
+                let mut below = then.number_read()?;
+                below.insert(0, 0);
+                Some(below)
+            }
+            _ => None,
+        }
     }
 
     /// CR 107.3f, 608.2c: "may pay any amount of mana", or each player's in

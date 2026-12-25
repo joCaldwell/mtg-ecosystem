@@ -488,7 +488,8 @@ impl Walker<'_> {
     }
 
     /// Whether "that creature", printed in the instruction that acts on the
-    /// group at `at`, restates one target of an earlier instruction.
+    /// group at `at`, restates the one an earlier instruction targeted or
+    /// chose.
     fn after_target(&self, anaphor: &Anaphor<'_>, at: &str) -> bool {
         let path = anaphor.path;
         !at.ends_with("/each")
@@ -496,17 +497,20 @@ impl Walker<'_> {
             && !anaphor.it
             && instruction(at).is_some()
             && instruction(at) == instruction(path)
-            && self.mentions.iter().any(|(named, target)| {
+            && self.mentions.iter().any(|(named, at)| {
                 let named = match named {
                     Named::Produced { moved, .. } => moved.first().map(|(named, _)| named),
                     named => Some(named),
                 };
-                matches!(named, Some(Named::Target(_)))
-                    && instruction(target) != instruction(path)
-                    && mode_split(target).0 == mode_split(path).0
-                    && self.before(target, path) == Some(true)
-                    && self.one_object(target)
-                    && self.restates(path, target) != Some(false)
+                // What a choice left stands at the choice itself.
+                let chosen = matches!(self.paths.effect(at), Some(ast::Effect::ChooseObject(_)))
+                    .then(|| format!("{at}/what"));
+                (matches!(named, Some(Named::Target(_))) || chosen.is_some())
+                    && instruction(at) != instruction(path)
+                    && mode_split(at).0 == mode_split(path).0
+                    && self.before(at, path) == Some(true)
+                    && self.one_object(chosen.as_deref().unwrap_or(at))
+                    && self.restates(path, chosen.as_deref().unwrap_or(at)) != Some(false)
             })
     }
 

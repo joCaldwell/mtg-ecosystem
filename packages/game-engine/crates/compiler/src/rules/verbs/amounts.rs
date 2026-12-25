@@ -305,8 +305,9 @@ pub(crate) struct SentenceX<'a> {
     several: bool,
     /// What a reader reads.
     value: std::cell::RefCell<Option<Amount>>,
-    /// The name and the number of a reading not yet placed before its step.
-    unplaced: std::cell::RefCell<Option<(u32, Amount)>>,
+    /// The name ([`Names::ahead`](crate::compose::names::Names::ahead)) and the
+    /// number of a reading not yet placed before its step.
+    unplaced: std::cell::RefCell<Option<((u32, u32), Amount)>>,
 }
 
 impl<'a> SentenceX<'a> {
@@ -329,10 +330,17 @@ impl<'a> SentenceX<'a> {
     }
 
     /// Puts the reading the step lowered from `start` on asked for before it.
-    pub(super) fn place(&self, program: &mut SpellProgram, start: usize, source_block: u32) {
-        let Some((id, amount)) = self.unplaced.take() else {
+    pub(super) fn place(
+        &self,
+        program: &mut SpellProgram,
+        start: usize,
+        source_block: u32,
+        vars: &VarIds,
+    ) {
+        let Some(((id, floor), amount)) = self.unplaced.take() else {
             return;
         };
+        vars.names.placed(floor);
         let node = kir::Node::Read { amount }.keep(id);
         program
             .instructions
@@ -357,9 +365,8 @@ impl StepCx<'_> {
         let value = match x.several {
             true => {
                 let before = crate::compose::names::nodes(&self.program.instructions);
-                self.vars.names.reserve(before);
-                let id = self.vars.names.next();
-                x.unplaced.replace(Some((id, amount)));
+                let (id, floor) = self.vars.names.ahead(before);
+                x.unplaced.replace(Some(((id, floor), amount)));
                 Amount::Var {
                     of: Ref::kept(id, kir::StepRole::Amount),
                 }
