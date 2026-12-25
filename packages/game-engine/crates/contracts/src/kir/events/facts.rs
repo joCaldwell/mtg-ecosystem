@@ -324,7 +324,7 @@ impl EventPattern {
             Self::AttacksWithGreaterPower { attacker } => {
                 Facts::of("attacks_with_greater_power", Role::Attacked, attacker).in_combat()
             }
-            Self::AttacksUnblocked { attacker } => Facts {
+            Self::AttacksUnblocked { attacker, .. } => Facts {
                 players: controller.with(Who::DefendingPlayer, true),
                 ..Facts::of("attacks_unblocked", Role::Attacked, attacker).in_combat()
             },

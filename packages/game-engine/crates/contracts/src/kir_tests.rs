@@ -318,6 +318,7 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","hold":{"what":$
     );
     let atk = EventPattern::AttacksUnblocked {
         attacker: Pred::source(),
+        defender: None,
     };
     let combat = Env {
         event: Some(&atk),

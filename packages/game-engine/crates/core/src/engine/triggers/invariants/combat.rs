@@ -116,8 +116,9 @@ pub(super) fn validate_attacker_unblocked(
     source: Referents<'_>,
     players: PlayerView,
     pattern: &EventPattern,
+    witness: &TriggerEventWitness,
     attacker: &ObjectBefore,
-    defender: PlayerId,
+    defender: AttackDestination,
     controller_at_match: PlayerId,
 ) -> Result<bool, String> {
     let controller = players.you;
@@ -126,10 +127,9 @@ pub(super) fn validate_attacker_unblocked(
     Ok(controller_at_match == controller
         && attacker.zone == Zone::Battlefield
         && attacker.characteristics.has_type(CardKind::Creature)
-        && txn.seating().has(defender)
+        && valid_attack_destination(txn, defender, attacker)
         && txn.seating().has(attacker.controller)
         && txn.seating().has(attacker.default_controller)
-        && defender != attacker.controller
         && source.controlled(attacker, controller)
         && txn
             .state
@@ -137,8 +137,7 @@ pub(super) fn validate_attacker_unblocked(
             .cards
             .get(&attacker.object.card)
             .is_some_and(|card| card.owner == attacker.owner)
-        && matches!(pattern, EventPattern::AttacksUnblocked { attacker: pred }
-            if holds(pred, Some(&branch_frozen(txn, attacker)), players, attacker.object, &branch_identity(source, attacker.object))))
+        && combatant_matched(txn, source, players, pattern, witness))
 }
 
 pub(super) fn validate_blocking_pair(

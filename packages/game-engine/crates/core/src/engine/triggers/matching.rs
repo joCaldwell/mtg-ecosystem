@@ -746,6 +746,15 @@ pub(super) fn combatant_holds<'a>(
                 && facts(attacker, pred)
         }
         (
+            EventPattern::AttacksUnblocked {
+                attacker: pred,
+                defender: test,
+            },
+            W::AttackerUnblocked {
+                attacker, defender, ..
+            },
+        ) => attack_defender_holds(test.as_ref(), *defender, players) && facts(attacker, pred),
+        (
             EventPattern::AttacksWithGreaterPower { attacker: pred },
             W::CreatureAttacked {
                 attacker,
@@ -805,6 +814,7 @@ pub(super) fn attack_count<'a>(
         count,
         defender,
         per_defender,
+        unblocked,
     } = pattern
     else {
         return None;
@@ -813,12 +823,12 @@ pub(super) fn attack_count<'a>(
         player: active,
         attackers,
         per_defender: grouped,
-        ..
+        unblocked: were,
     } = witness
     else {
         return None;
     };
-    if per_defender != grouped || !player_in(player, Some(*active), players) {
+    if per_defender != grouped || unblocked != were || !player_in(player, Some(*active), players) {
         return None;
     }
     if let Some(required) = including

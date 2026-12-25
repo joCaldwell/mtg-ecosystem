@@ -14,6 +14,7 @@ const TOWER: &str = record!("1861e642-21d5-4232-89f3-b5557f2946c1");
 const CATHEDRAL: &str = record!("5ff647e4-730a-498f-8f2c-5bd64d5a9780");
 const SHARPSHOOTER: &str = record!("40d6e1ff-995b-42fc-8146-8d5e5f1adcd9");
 const LICH: &str = record!("7264d3b3-fd46-4ea3-a85d-f0b068c331ad");
+const JEWEL: &str = record!("98492d7d-3b9e-4ae1-ac45-1b508d6d2670");
 
 fn declare(g: &mut Game, attacks: &[(ObjectId, Candidate<Rules>)]) {
     let d = g.pass_until(|_, d| d.reason == Reason::Attackers);
@@ -56,6 +57,37 @@ fn attack_destinations_and_defending_seat_bindings() {
         &mut g,
         "settle; chk life 0=40; chk life 1=40; chk life 2=39",
     );
+
+    // CR 509.1h, 603.2c: attacks on you that aren't blocked are one event; one
+    // on your planeswalker is none of them, and one on another player isn't yours.
+    for (at_you, ctrl, hand) in [(true, 0, 3), (false, 1, 0)] {
+        let mut g = setup(
+            &[JEWEL, JACE],
+            "step=BeginCombat; 1B Coveted Jewel; 1B Jace Beleren; 0B Grizzly Bears*4; 1B Grizzly Bears; libs Island*9",
+        );
+        let [jace, b0, b1, b2, b3] = [1, 2, 3, 4, 5].map(|i| g.obj(i));
+        let open = if at_you { to(1) } else { to(2) };
+        declare(
+            &mut g,
+            &[
+                (b0, to(1)),
+                (b1, Candidate::Object { object: jace }),
+                (b2, open.clone()),
+                (b3, open),
+            ],
+        );
+        exec(
+            &mut g,
+            "pass 1; mana 0; col R; chk tap 0=y; blk 6->2; restore; to Main2",
+        );
+        exec(
+            &mut g,
+            &format!(
+                "chk ctrl 0={ctrl}; chk hand 0={hand}; chk tap 0={}",
+                if at_you { "n" } else { "y" }
+            ),
+        );
+    }
 
     // Curses on seat 1: Disturbance once, Predation twice (player), neither for Jace.
     let mut g = setup(

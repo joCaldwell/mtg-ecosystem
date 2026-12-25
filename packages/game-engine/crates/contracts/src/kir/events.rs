@@ -348,6 +348,10 @@ pub enum EventPattern {
         defender: Option<AttackDefenderTest>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         per_defender: bool,
+        /// CR 509.1h: only those no blocker was declared for count, once the
+        /// attacked player has declared blockers.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unblocked: bool,
     },
     /// CR 506.5, 508.3a: a creature is the only creature declared as an
     /// attacker in its declaration. Matched like [`Self::Attacks`]. With a
@@ -362,7 +366,11 @@ pub enum EventPattern {
     /// before the declaration.
     AttacksWithGreaterPower { attacker: Pred },
     /// CR 509.1h, 509.3g: no blockers were declared for this attacker.
-    AttacksUnblocked { attacker: Pred },
+    AttacksUnblocked {
+        attacker: Pred,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        defender: Option<AttackDefenderTest>,
+    },
     /// CR 601.2i: a player casts a spell. The spell is matched on its frozen
     /// characteristics on the stack and on its targets as it becomes cast.
     Cast {
@@ -690,7 +698,9 @@ impl EventPattern {
                 attacker: object, ..
             }
             | Self::AttacksWithGreaterPower { attacker: object }
-            | Self::AttacksUnblocked { attacker: object }
+            | Self::AttacksUnblocked {
+                attacker: object, ..
+            }
             | Self::Copy { spell: object, .. }
             | Self::ManaSpent { spell: object }
             | Self::LandPlayed { land: object, .. }
@@ -823,7 +833,9 @@ impl EventPattern {
                     || activator.as_ref().is_some_and(named)
                     || payment.as_ref().is_some_and(|p| filter(&p.source))
             }
-            Attacks { attacker, defender } | AttacksAlone { attacker, defender } => {
+            Attacks { attacker, defender }
+            | AttacksAlone { attacker, defender }
+            | AttacksUnblocked { attacker, defender } => {
                 filter(attacker) || defender.as_ref().is_some_and(destination)
             }
             AttackDeclaration {
@@ -910,7 +922,6 @@ impl EventPattern {
             | Dies { object }
             | BecomesStatus { object, .. }
             | AttacksWithGreaterPower { attacker: object }
-            | AttacksUnblocked { attacker: object }
             | ManaSpent { spell: object }
             | KeywordAction {
                 subject: ActionSubject::Object(object),
@@ -1033,6 +1044,7 @@ impl EventPattern {
                 attackers,
                 defender: None,
                 per_defender: false,
+                unblocked: false,
                 ..
             } = event
             else {
@@ -1053,6 +1065,7 @@ impl EventPattern {
         match self {
             Self::Attacks { defender, .. }
             | Self::AttacksAlone { defender, .. }
+            | Self::AttacksUnblocked { defender, .. }
             | Self::AttackDeclaration { defender, .. } => defender.as_ref(),
             _ => None,
         }

@@ -78,10 +78,13 @@ pub enum TriggerEventWitness {
         attackers: Vec<DeclaredAttacker>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         per_defender: bool,
+        /// CR 509.1h: those left unblocked by the attacked player's blocks.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unblocked: bool,
     },
     AttackerUnblocked {
         attacker: Box<ObjectBefore>,
-        defender: PlayerId,
+        defender: AttackDestination,
         controller_at_match: PlayerId,
     },
     BecameTarget {
@@ -924,13 +927,11 @@ impl TriggerEventWitness {
                     AttackDefenderKey::Planeswalker(_) => None,
                 }
             }
-            (Self::CreatureAttacked { defender, .. }, Role::DefendingPlayer) => {
-                Some(defender.defending_player())
-            }
             (
-                Self::AttackerUnblocked { defender, .. } | Self::BecameBlocked { defender, .. },
+                Self::CreatureAttacked { defender, .. } | Self::AttackerUnblocked { defender, .. },
                 Role::DefendingPlayer,
-            ) => Some(*defender),
+            ) => Some(defender.defending_player()),
+            (Self::BecameBlocked { defender, .. }, Role::DefendingPlayer) => Some(*defender),
             (
                 Self::AttackDeclared { player, .. },
                 Role::AttackingPlayer | Role::AttackingOpponent,
@@ -997,10 +998,10 @@ impl TriggerEventWitness {
             | Self::LandPlayed { player, .. }
             | Self::Sacrificed { player, .. } => Some(*player),
             // CR 508.5: the defending player for this attack occurrence.
-            Self::CreatureAttacked { defender, .. } => Some(defender.defending_player()),
-            Self::AttackerUnblocked { defender, .. } | Self::BecameBlocked { defender, .. } => {
-                Some(*defender)
+            Self::CreatureAttacked { defender, .. } | Self::AttackerUnblocked { defender, .. } => {
+                Some(defender.defending_player())
             }
+            Self::BecameBlocked { defender, .. } => Some(*defender),
             Self::AttackDeclared { player, .. } => Some(*player),
             Self::SpellCast { cast } => Some(cast.caster),
             Self::SpellCopied { copy } => Some(copy.copier),

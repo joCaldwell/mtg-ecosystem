@@ -140,6 +140,7 @@ pub(super) fn pattern_holds(
         EventPattern::Attacks { .. }
         | EventPattern::AttacksAlone { .. }
         | EventPattern::AttacksWithGreaterPower { .. }
+        | EventPattern::AttacksUnblocked { .. }
         | EventPattern::Blocks { .. }
         | EventPattern::BecomesBlocked { .. } => {
             combatant_holds(pattern, witness, players, |facts, pred| {
@@ -201,10 +202,6 @@ pub(super) fn pattern_holds(
                 if player_in(player, Some(activation.player), players)
                     && from.is_none_or(|from| history_query::zone_matches(from, Some(activation.from), players.you))
                     && holds(source, Some(&observers.frozen_event_fact(&activation.source)), players, activation.source.object, &identity))
-        }
-        EventPattern::AttacksUnblocked { attacker: pred } => {
-            matches!(&witness, TriggerEventWitness::AttackerUnblocked { attacker, .. }
-                if holds(pred, Some(&observers.frozen_event_fact(attacker)), players, attacker.object, &identity))
         }
         EventPattern::Draws { player, .. } => {
             matches!(&witness, TriggerEventWitness::CardDrawn { player: drawing, .. }

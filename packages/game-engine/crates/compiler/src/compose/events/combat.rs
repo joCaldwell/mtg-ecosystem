@@ -81,6 +81,7 @@ pub(super) fn attacked(attack: &ast::TriggerIsAttacked) -> Result<EventPattern, 
             planeswalker_controller: None,
         }),
         per_defender: true,
+        unblocked: false,
     })
 }
 
@@ -174,6 +175,7 @@ pub(super) fn attack_declaration(
         cmp,
         count,
         per_defender: defender.is_some() && attack.whom_grouping.is_none(),
+        unblocked: false,
         defender,
     })
 }
@@ -214,6 +216,7 @@ pub(super) fn attacks(
             cmp: kir::Cmp::AtLeast,
             count,
             per_defender: attack.whom.is_some(),
+            unblocked: false,
             defender: attack
                 .whom
                 .as_deref()
@@ -260,19 +263,38 @@ pub(super) fn attacks_unblocked(
     attack: &ast::TriggerAttacksAndIsntBlocked,
 ) -> Result<EventPattern, Failure> {
     let name = trigger.tag();
+    let defender = (attack.whom.as_deref())
+        .map(creature_attack_defender)
+        .transpose()?;
+    // CR 603.2c, 802.4: one event for each player or planeswalker attacked.
+    if attack.grouping.is_some() {
+        typed_fields(trigger)?;
+        return Ok(EventPattern::AttackDeclaration {
+            player: PlayerExpr::EachPlayer,
+            attackers: lower_event_filter(grouped_attackers(&attack.what)?)?,
+            including: None,
+            cmp: kir::Cmp::AtLeast,
+            count: 1,
+            per_defender: defender.is_some(),
+            defender,
+            unblocked: true,
+        });
+    }
     let typed = Subject::of(&attack.what, Shape::Attacker)
         .ok_or_else(|| trigger_field(name, "what"))
         .and_then(|what| {
             Ok(EventPattern::AttacksUnblocked {
                 attacker: lower_attack_subject(card, &what)?,
+                defender: defender.clone(),
             })
         });
     tiers(trigger, None, typed, || {
-        if !only(trigger, &["what"]) {
+        if !only(trigger, &["what", "whom"]) {
             return Ok(None);
         }
         Ok(Some(EventPattern::AttacksUnblocked {
             attacker: subject(card, &attack.what)?,
+            defender,
         }))
     })
 }

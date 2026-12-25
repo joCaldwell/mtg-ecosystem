@@ -145,9 +145,15 @@ pub(super) fn trigger_player_mentions(
                     filter.controlled_by.as_deref(),
                     Some(PlayerRef::EnchantedPlayer(_))
                 )
-        })
-        && !trigger.grouped())
-    .then_some(("what", Role::ControllerOfEventObject));
+        }))
+    .then_some(())
+    .and_then(|()| match trigger {
+        // CR 508.1a: one player declared all of them.
+        Trigger::Attacks(_) | Trigger::AttacksAndIsntBlocked(_) if trigger.grouped() => {
+            Some(("what", Role::AttackingPlayer))
+        }
+        _ => (!trigger.grouped()).then_some(("what", Role::ControllerOfEventObject)),
+    });
     participant
         .into_iter()
         .chain(attacked)
