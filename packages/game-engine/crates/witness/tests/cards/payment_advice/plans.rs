@@ -5,8 +5,8 @@ use super::{
     answer, assert_no_advice, mana_run, part, read, staged, step,
 };
 use PayAnswer::{Finish, Spend};
-use mtg_core::ManaUse;
 use mtg_contracts::HybridPayment;
+use mtg_core::ManaUse;
 use mtg_core::mana_advice::{PaymentAdvice, advice_around, hybrid_plan, surely_made};
 use mtg_core::testkit::*;
 use mtg_witness::{exec, record, setup};
@@ -572,13 +572,6 @@ fn payment_advice_pays_what_it_names() {
     let truths = &[record!("58a2d15f-1b4b-4303-b524-8cc0d1b3e7d2")][..];
     let dead = &[record!("03259490-a789-4f96-8c5b-b410425bdd02")][..];
     for (cards, board, steps, tapped) in [
-        // CR 605.3a: with {C}{C} floating, the land leaves one {B} to convert.
-        (
-            &initiate[..],
-            "0H Fertile Ground; 0H Vampire Nighthawk; 0B Forest; 0B Sol Ring; 0B Bog Initiate",
-            "cast 0; t 2; pay 2,3; settle; to_main 1; to_main 0; mana 3; cast 1",
-            Some((&[2, 4][..], false)),
-        ),
         // CR 106.1a: a split names each of its mana, for generic and colored.
         (
             &reflected[..],
@@ -728,6 +721,19 @@ fn payment_advice_pays_what_it_names() {
             "{board}"
         );
     }
+    // CR 605.3a: with {C}{C} floating, one conversion pays beside the land. The
+    // second, which the plan drops, doesn't count against it.
+    let board = "any; 0H Fertile Ground; 0H Vampire Nighthawk; 0B Forest; 0B Sol Ring; 0B Bog Initiate; libs Forest*6";
+    let mut g = setup(&initiate, board);
+    let steps = "cast 0; t 2; pay 2,3; settle; to_main 1; to_main 0; mana 3; cast 1";
+    exec(&mut g, steps);
+    let view = read(&mut g, 0);
+    let Some(PaymentAdvice::Plan { activations, .. }) = advice(&g, &view) else {
+        panic!("expected plan")
+    };
+    let sources = activations.into_iter().map(|row| row.source);
+    let kept = [4, 2].map(|n| g.handle_for(PlayerId(0), g.obj(n)).unwrap());
+    assert!(sources.eq(kept));
     // Picked by hand for generic mana, the land that asks makes the red too.
     // With {C} paid by hand, whatever that land asks for pays generic.
     let flare_board = "0H Fertile Ground; 0H Mana Flare; 0B Forest*2";
@@ -756,6 +762,7 @@ fn payment_advice_pays_what_it_names() {
         let made = surely_made(&g.prepared.catalog, &view);
         let (d, picks) = (view.decision.as_ref().unwrap(), [pick]);
         let staging = mtg_core::Staging::new(d, &picks, &[], None, &made).unwrap();
+        assert!(staging.picked());
         let Some(PaymentAdvice::Plan { activations, .. }) =
             advice_around(&g.prepared.catalog, &view, &staging)
         else {

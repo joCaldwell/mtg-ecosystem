@@ -9,7 +9,8 @@ mod chosen_sacrifice;
 mod made;
 mod options;
 pub(in crate::engine) use crate::query::mana_steps::{
-    holds_once_paid, life_gained, step_effects, step_effects_if, steps_move_source, steps_place_counters,
+    holds_once_paid, life_gained, step_effects, step_effects_if, steps_move_source,
+    steps_place_counters,
 };
 pub(super) use children::ManaChildren;
 use chosen_sacrifice::ChosenSacrifice;

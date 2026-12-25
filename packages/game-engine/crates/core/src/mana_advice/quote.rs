@@ -16,7 +16,8 @@ use mtg_contracts::{
     StaticEffect, basic_land_color,
 };
 use mtg_view::{
-    ManaAbilityIdentity, ManaEffect, ObjectHandle, PermittedView, VisibleEffectKind, VisibleObject, Zone,
+    ManaAbilityIdentity, ManaEffect, ObjectHandle, PermittedView, VisibleEffectKind, VisibleObject,
+    Zone,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
