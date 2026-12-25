@@ -485,16 +485,14 @@ pub struct ObjectBefore {
     pub controller: PlayerId,
     pub default_controller: PlayerId,
     pub zone: Zone,
-    #[serde(
-        default,
-        skip_serializing_if = "mtg_view::ObjectDesignations::is_empty"
-    )]
-    pub designations: mtg_view::ObjectDesignations,
-    #[serde(
-        default,
-        skip_serializing_if = "mtg_view::ObjectDesignations::is_empty"
-    )]
-    pub effective_designations: mtg_view::ObjectDesignations,
+    /// `Object::suspected_at` as last known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suspected_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Marks::is_empty")]
+    pub marks: Marks,
+    /// Also those a static ability gives.
+    #[serde(default, skip_serializing_if = "Marks::is_empty")]
+    pub effective_marks: Marks,
     pub tapped: bool,
     pub marked_damage: Quantity,
     pub attack_ready: bool,
@@ -513,8 +511,7 @@ impl ObjectBefore {
             transforms: self.transforms,
             face_down: self.face_down,
             copy: self.copy.as_ref(),
-            lock: (self.zone == Zone::Battlefield)
-                .then(|| rooms::LockState::of(&self.designations)),
+            lock: (self.zone == Zone::Battlefield).then(|| rooms::LockState::of(&self.marks)),
         }
     }
     /// CR 208.4b: these facts with base power and toughness.
@@ -537,6 +534,13 @@ impl ObjectBefore {
                 attached.controller == self.controller
                     && attached.characteristics.has_subtype("Aura")
             })
+    }
+    pub(super) fn counter_kinds(&self) -> Vec<mtg_contracts::kir::CounterKind> {
+        use mtg_contracts::kir::CounterKind;
+        [CounterKind::PlusOnePlusOne, CounterKind::Loyalty]
+            .into_iter()
+            .chain(self.counters.iter().map(|stack| stack.kind.clone()))
+            .collect()
     }
     pub(super) fn counter_balance(
         &self,
@@ -563,8 +567,9 @@ impl ObjectBefore {
             bearing: _,
             base: _,
             attacked: _,
-            designations,
-            effective_designations: _,
+            marks,
+            effective_marks: _,
+            suspected_at,
             choices,
             completion_costs,
             transforms,
@@ -604,7 +609,8 @@ impl ObjectBefore {
             characteristics: _,
         } = self.clone();
         Object {
-            designations,
+            marks,
+            suspected_at,
             choices,
             completion_costs,
             exiled_face_down,
@@ -890,9 +896,6 @@ pub(in crate::engine) enum BatchAuthority<'a> {
     CounterStackObject,
     ResolveManaProduction,
     ActivateMana(Option<&'a ManaActivationReceipt>),
-    DesignateObjects,
-    /// CR 709.5e: the unlock special action designates the door it paid for.
-    Unlock,
     TransferCounters,
     PlaceCounters,
     PlaceMainPhaseLore,
@@ -988,7 +991,7 @@ fn access(
             (read, write)
         }
 
-        ProposedEvent::CreateTokens { spec, .. } => {
+        ProposedEvent::CreateTokens { spec, attached, .. } => {
             let mut reads = BTreeSet::from([FactKey::TokenAllocation]);
             // CR 707.2, 608.2h: a present original's row; a departed one
             // is read from its stack entry's kept facts, not a card row.
@@ -997,6 +1000,7 @@ fn access(
             {
                 reads.insert(FactKey::Object(original.card));
             }
+            reads.extend(attached.map(|host| FactKey::Object(host.card)));
             (reads, BTreeSet::from([FactKey::TokenAllocation]))
         }
         ProposedEvent::GivePlayerCounters { player, .. }
@@ -1187,8 +1191,7 @@ fn access(
         ProposedEvent::Untap { object }
         | ProposedEvent::Tap { object }
         | ProposedEvent::RevealChoice { object, .. }
-        | ProposedEvent::SetClassLevel { object, .. }
-        | ProposedEvent::DesignateObject { object, .. }
+        | ProposedEvent::MarkExiled { object, .. }
         | ProposedEvent::ChangeFace { object, .. } => {
             let keys = BTreeSet::from([FactKey::Object(object.card)]);
             (keys.clone(), keys)
@@ -1218,6 +1221,14 @@ fn access(
             BTreeSet::from([FactKey::Object(source.card), FactKey::Mana(*player)]),
             BTreeSet::from([FactKey::Mana(*player)]),
         ),
+        ProposedEvent::Mark { holder, .. } | ProposedEvent::Unmark { holder, .. } => {
+            let keys = BTreeSet::from([match holder {
+                AttachmentHost::Object(object) => FactKey::Object(object.card),
+                // CR 726.3: another player can lose it.
+                AttachmentHost::Player { .. } => FactKey::Turn,
+            }]);
+            (keys.clone(), keys)
+        }
         ProposedEvent::SetDayNight { .. } => {
             let keys = BTreeSet::from([FactKey::Turn]);
             (keys.clone(), keys)

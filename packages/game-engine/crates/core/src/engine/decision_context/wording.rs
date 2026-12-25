@@ -20,7 +20,7 @@ use crate::engine::{
 };
 use mtg_contracts::kir::nouns::{self, capital as title};
 use mtg_contracts::kir::{CounterKind, Declaration, Destination, Node};
-use mtg_view::{ChooseValueKind, keyword_name};
+use mtg_view::ChooseValueKind;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
@@ -99,13 +99,11 @@ fn both(first: Option<String>, then: Option<String>) -> Option<String> {
     }
 }
 
+/// The kind in a sentence, a pair of numbers with its minus signs set.
 pub(in crate::engine) fn counter_name(counter: &CounterKind) -> String {
-    match counter {
-        CounterKind::Named { name } => name.clone(),
-        CounterKind::Keyword { keyword } => keyword_name(*keyword),
-        CounterKind::PlusOnePlusOne => "+1/+1".into(),
-        CounterKind::MinusOneMinusOne => "−1/−1".into(),
-        _ => format!("{counter:?}").to_lowercase(),
+    match counter.adds() {
+        Some(_) => counter.name().replace('-', "−"),
+        None => counter.name(),
     }
 }
 

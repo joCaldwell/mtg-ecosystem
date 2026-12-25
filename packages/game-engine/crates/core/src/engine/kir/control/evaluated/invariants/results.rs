@@ -546,7 +546,7 @@ fn validate_result(
         }
         (_, amount) => *amount == Some(named),
     };
-    if matches!(verb, EvaluatedVerb::TapStatus | EvaluatedVerb::Designate)
+    if matches!(verb, EvaluatedVerb::TapStatus | EvaluatedVerb::Mark)
         && (!counted
             || !result
                 .objects

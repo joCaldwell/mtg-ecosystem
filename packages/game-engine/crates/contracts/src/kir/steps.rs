@@ -362,8 +362,14 @@ impl Verb {
                 },
             )
             .takes(on),
-            Self::DesignateObjects { on, .. } => Row::own(You)
-                .named(EvaluatedVerb::Designate)
+            Self::Mark { on, .. } => match on {
+                MarkHolder::Objects(on) => Row::own(You)
+                    .named(EvaluatedVerb::Mark)
+                    .puts(on, Home::Stay),
+                MarkHolder::Player(player) => Row::own(Players(player)),
+            },
+            Self::MarkExiled { on, .. } => Row::own(You)
+                .named(EvaluatedVerb::Mark)
                 .puts(on, Home::Stay),
             Self::RemoveCounters { from, .. } => Row::own(You)
                 .named(EvaluatedVerb::RemoveCounters)
@@ -376,13 +382,13 @@ impl Verb {
             Self::GiveCounters { player, .. } | Self::RemovePlayerCounters { player, .. } => {
                 Row::own(Players(player))
             }
-            Self::SetClassLevel { .. } => Row::own(You),
             Self::CreateTokens {
                 controller,
                 parts,
                 tapped,
                 attacking,
                 counters,
+                attached,
             } => {
                 let row = Row::by(
                     Players(controller),
@@ -393,6 +399,7 @@ impl Verb {
                         tapped: *tapped,
                         attacking: attacking.as_ref(),
                         counters,
+                        attached: attached.as_ref(),
                     },
                 )
                 // CR 111.1: a singular word needs exactly one printed token.
@@ -579,7 +586,6 @@ impl Verb {
             | Self::LoseMana { player }
             | Self::Skip { player, .. }
             | Self::AddMana { player, .. }
-            | Self::SetDesignation { holder: player, .. }
             | Self::CreateEmblem { player, .. } => Row::own(Players(player)),
             Self::ExchangeLife { player, .. } => Row::own(Players(player)).lasting(),
             Self::RetargetStackObject { what, .. } => StepRow {

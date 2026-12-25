@@ -400,10 +400,10 @@ impl SpecialAction {
                 object,
                 destination: Zone::Exile,
             },
-            SpecialActionKind::Unlock { half } => ProposedEvent::DesignateObject {
-                object,
-                designation: mtg_contracts::kir::ObjectDesignation::Unlocked { half },
-                controller: player,
+            SpecialActionKind::Unlock { half } => ProposedEvent::Mark {
+                holder: AttachmentHost::Object(object),
+                mark: Mark::unlocked(half),
+                by: player,
             },
         };
         let cause = BatchCause::SpecialAction {

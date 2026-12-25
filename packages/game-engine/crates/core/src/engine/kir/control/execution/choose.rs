@@ -522,7 +522,7 @@ fn bind_pick(
     if free && selected.is_empty() {
         return txn.return_kernel(task.resume);
     }
-    // CR 701.54d: save the selection even when the designation already holds.
+    // CR 701.54d: save the selection even when it is the bearer already.
     if choosing_for_action(txn, &task)?
         && let Frame::Kernel { task: parent } = txn.saved_frame_mut(task.resume)?
         && let Stage::FinishPlayerAction { chosen, .. } = &mut parent.stage

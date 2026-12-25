@@ -49,6 +49,7 @@ pub enum Evaluated<'a> {
         tapped: bool,
         attacking: Option<&'a AttackEntry>,
         counters: &'a [EntryCounter],
+        attached: Option<&'a SetExpr>,
     },
     Move {
         what: &'a SetExpr,
@@ -113,7 +114,7 @@ impl<'a> Evaluated<'a> {
     /// and therefore have no single amount here.
     pub fn amount(&self) -> Option<&'a Amount> {
         match *self {
-            Self::ExistingCounters { amount, .. } if amount.reads_held_kind() => None,
+            Self::ExistingCounters { amount, .. } if amount.kinds_held_by().is_some() => None,
             Self::PlayerAmount { amount, .. }
             | Self::ExistingCounters { amount, .. }
             | Self::CopyCard { count: amount, .. }

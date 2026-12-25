@@ -97,6 +97,22 @@ pub(super) fn devour(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
         Some(filter) => Printed::cost().describe(filter, Thing::Permanent)?,
     };
     let cost = kir::Things::new(kir::Act::Sacrifice, filter, 1).number(CostN::Any);
+    given_for_counters(i, cost)
+}
+
+/// CR 702.38a: "As this object enters, reveal any number of cards from your
+/// hand that share a creature type with it. This permanent enters with N
+/// +1/+1 counters on it for each card revealed this way."
+pub(super) fn amplify(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    let shares = Pred(vec![kir::Atom::SharesValue {
+        characteristic: kir::SharedCharacteristic::CreatureType,
+        set: kir::SetExpr::source(),
+    }]);
+    let cost = kir::Things::new(kir::Act::Reveal, shares, 1).number(CostN::Any);
+    given_for_counters(i, cost)
+}
+
+fn given_for_counters(i: &Instance<'_>, cost: kir::Things) -> Result<Vec<Piece>, Failure> {
     Ok(vec![Piece::Static(StaticAbility {
         functioning_zone: FunctioningZone::Battlefield,
         effect: kir::StaticEffect::GiveToEnter {
@@ -109,6 +125,90 @@ pub(super) fn devour(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             }),
         },
     })])
+}
+
+/// CR 702.72a: "When this permanent enters, sacrifice it unless you exile
+/// another [object] you control" and "When this permanent leaves the
+/// battlefield, return the exiled card to the battlefield under its owner's
+/// control", linked (CR 607.2k).
+pub(super) fn champion(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    use kir::{Destination, Node, SetExpr, Verb};
+    let filter = (i.keyword.filter.as_deref()).ok_or_else(|| i.refuse("filter"))?;
+    let mut another = Printed::cost().describe(filter, Thing::Permanent)?;
+    let you = PlayerExpr::you(Context::Triggered);
+    another.0.extend([
+        kir::Atom::ControlledBy {
+            player: you.clone(),
+        },
+        kir::Atom::IsNot {
+            object: kir::Ref::Source,
+        },
+    ]);
+    let exile = Node::Choose {
+        var: 0,
+        chooser: kir::ChoiceBy::decision(you),
+        domain: kir::ChoiceDomain::Objects {
+            set: SetExpr::battlefield(another),
+            minimum: Amount::fixed(0),
+            maximum: Amount::fixed(1),
+            together: None,
+        },
+        body: Box::new(Node::Do(Verb::Move {
+            what: SetExpr::Pool {
+                pool: kir::Ref::BoundVar { id: 0 },
+            },
+            to: Destination::ExileLinkedToSource { face_down: false },
+        })),
+        keep: None,
+    };
+    let sacrifice = Node::If {
+        condition: kir::Cond::Not {
+            condition: Box::new(kir::Cond::Past {
+                of: kir::Past::Step { id: 0 },
+                is: kir::StepDecision::Accepted,
+            }),
+        },
+        then: Box::new(Node::Do(kir::Verb::sacrifice_this())),
+        otherwise: None,
+    };
+    let program = |nodes: Vec<Node>| {
+        SpellProgram::instructions(SpellTiming::Instant)
+            .with_instructions(nodes.into_iter().map(|node| kernel(node, i.block)))
+    };
+    let enters = program(vec![exile.keep(0), sacrifice]);
+    let leaves = program(vec![Node::Do(Verb::ReturnFromLinkedExile)]);
+    let left = EventPattern::LeavesBattlefield {
+        object: Pred::source(),
+        without_dying: false,
+        to: None,
+    };
+    Ok(vec![
+        Piece::Triggered(trigger_on(EventPattern::self_enters(), enters)),
+        Piece::Triggered(trigger_on(left, leaves)),
+    ])
+}
+
+/// CR 702.165a: "When this creature enters, put N +1/+1 counters on target
+/// creature." What a card prints below it, that creature also gains
+/// ([`Backup`]); a gained backup gives nothing (CR 702.165c).
+pub(super) fn backup(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    let creature = kir::TargetKind::permanent(Pred::creatures());
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    program
+        .targets
+        .push(TargetSpec::new(0, "backup-creature", vec![creature]));
+    let put = kir::Verb::put_counters(
+        kir::SetExpr::target(0),
+        kir::CounterKind::PlusOnePlusOne,
+        Amount::fixed(i64::from(i.n()?)),
+    );
+    program
+        .instructions
+        .push(kernel(kir::Node::Do(put), i.block));
+    Ok(vec![Piece::Triggered(trigger_on(
+        EventPattern::self_enters(),
+        program,
+    ))])
 }
 
 /// CR 702.104b: the word of an opponent who pays tribute.
@@ -278,6 +378,7 @@ pub(super) fn token_equipment(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 tapped: false,
                 attacking: None,
                 counters: vec![],
+                attached: None,
             })
             .keep(0),
             crate::rules::attach_to_result(kir::Ref::Source, host, kir::SetExpr::kept(0)),
@@ -443,6 +544,7 @@ fn fabricate(n: u32, block: u32) -> Result<TriggeredAbility, Failure> {
         tapped: false,
         attacking: None,
         counters: vec![],
+        attached: None,
     });
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     program.instructions.push(kernel(
@@ -616,7 +718,7 @@ pub(super) fn entry_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                                 role: kir::EventObjectRole::Entered,
                             },
                         },
-                        counter: kir::CounterSelection::Named(kir::CounterKind::PlusOnePlusOne),
+                        counter: kir::CounterPick::Named(kir::CounterKind::PlusOnePlusOne),
                         amount: Amount::fixed(1),
                     })),
                 )?,

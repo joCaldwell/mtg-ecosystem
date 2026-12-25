@@ -239,7 +239,7 @@ fn counters_placed(
         aggregate: HistoryAggregate::Exists {},
         ..HistoryQuery::count(
             HistoryWindow::Turn,
-            HistoryEvent::CountersPlaced {
+            HistoryEvent::CountersChanged {
                 holder,
                 counter: None,
             },

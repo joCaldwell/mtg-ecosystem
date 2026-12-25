@@ -140,12 +140,7 @@ fn begin_turn(txn: &mut RulesTxn, ended: PlayerId, began: &[PlayerId]) {
 fn expire_at_step_start(txn: &mut RulesTxn, began: &[PlayerId]) -> Vec<EffectId> {
     // CR 701.15a, 800.4m: each goad ends at its own player's next turn, even
     // while the creature is phased out.
-    if !began.is_empty() {
-        txn.rules_mut().objects.mutate_where(
-            |o| o.designations.goaders.iter().any(|p| began.contains(p)),
-            |o| o.designations.goaders.retain(|p| !began.contains(p)),
-        );
-    }
+    marks::expire(txn, MarkEnd::GiversTurn, began);
     // CR 611.2a, 800.4m: an effect "during a player's next turn" ends with
     // that turn. A waiting one starts with it, or never does if the player
     // left before it.

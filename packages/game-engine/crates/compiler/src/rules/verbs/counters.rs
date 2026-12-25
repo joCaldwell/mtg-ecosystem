@@ -33,6 +33,40 @@ pub(super) fn double(
     }))
 }
 
+/// CR 122.8: "put its counters on [permanent]", "put those counters on
+/// [permanent]": as many of each kind as the object last had.
+pub(super) fn put_of(
+    cx: &mut StepCx<'_>,
+    e: &ast::EffectPutCountersOf,
+) -> Result<Instruction, Failure> {
+    use ast::EffectPutCountersOfCounters as Of;
+    let held = match e.counters.as_ref() {
+        Of::Variant0(its) => referent::resolve(cx, &its.of)?,
+        // The ones the trigger's event says the object had.
+        Of::ThoseCounters(_) if cx.program.instructions.is_empty() => {
+            match kir::EventObjectRole::ALL
+                .into_iter()
+                .find(|role| role.departed() && cx.event.supplies_object(*role))
+            {
+                Some(role) => Ref::EventObject { role },
+                None => return Err(step("put-counters-of", "those_counters")),
+            }
+        }
+        Of::ThoseCounters(_) => return Err(step("put-counters-of", "those_counters")),
+        Of::SameNumberAndKind(_) => return Err(step("put-counters-of", "event_counters")),
+        Of::Select(_) => return Err(step("put-counters-of", "chosen_kind")),
+    };
+    let on = named::acts_on(cx, &e.on, TargetRequirement::Permanent)?;
+    Ok(cx.act(Verb::AddExistingCounters {
+        on,
+        players: None,
+        amount: Amount::CountersOn {
+            object: held,
+            counter: None,
+        },
+    }))
+}
+
 /// What each member of a printed group chooses to put counters on.
 pub(crate) fn member_placement(put: &ast::EffectPutCounters) -> Option<&ast::ObjectRefFilter> {
     let ast::ObjectRef::Filter(selection) = put.on.as_ref() else {
@@ -199,54 +233,80 @@ pub(super) fn player(
     }))
 }
 
-/// CR 122.1, 609.3: remove a fixed number of counters from an announced
-/// permanent, or of any kind from the exact source of an activated or
-/// triggered ability that the account names (CR 113.7, 608.2c). Any other
-/// recipient is refused.
+/// CR 122.1, 609.3: remove counters of a kind, or of whatever kinds, from
+/// each object named. A total across kinds is divided as it resolves (CR
+/// 608.2d): one counter by naming its kind.
 pub(super) fn remove(
     cx: &mut StepCx<'_>,
-    from: &ast::ObjectRef,
-    counter: &ast::ObjectFilterCounterConstraintsItemCounter,
-    count: &ast::CostRemoveCountersCount,
+    e: &ast::EffectRemoveCounters,
 ) -> Result<Instruction, Failure> {
-    let reject = || step("remove-counters", "counter_kind_or_amount");
-    if matches!(count, ast::CostRemoveCountersCount::All) {
-        // CR 122.1, 608.2h: "remove all [kind] counters from" an object or
-        // a battlefield set; "any" is every kind.
-        let counter = match counter {
-            ast::ObjectFilterCounterConstraintsItemCounter::Any => None,
-            ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(spec) => {
-                Some(object_counter_kind(&spec.r#type).map_err(|_| reject())?)
-            }
-        };
-        let from = named::acts_on(cx, from, TargetRequirement::Permanent)?;
+    use ast::ObjectFilterCounterConstraintsItemCounter as Kind;
+    use kir::{CounterPick, Divided};
+    let up_to = e.up_to.is_some();
+    let from = named::acts_on(cx, &e.from, TargetRequirement::Permanent)?;
+    let kind = match &*e.counter {
+        Kind::Any => None,
+        Kind::CounterSpec(spec) => Some(object_counter_kind(&spec.r#type)?),
+    };
+    let ast::CostRemoveCountersCount::Amount(count) = &*e.count else {
+        if e.for_each.is_some() {
+            return Err(step("remove-counters", "forEach"));
+        }
         return Ok(cx.act(Verb::RemoveCounters {
             from,
-            counter,
+            counter: kind.map_or(CounterPick::Each, CounterPick::Named),
             amount: None,
         }));
+    };
+    let amount = match &e.for_each {
+        Some(filter) => pilot_each_filter(cx, filter, count, None)?,
+        None => cx.number(count)?,
+    };
+    if let (Some(kind), false) = (&kind, up_to) {
+        return Ok(cx.act(Verb::RemoveCounters {
+            from,
+            counter: CounterPick::Named(kind.clone()),
+            amount: Some(amount),
+        }));
     }
-    let ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(counter) = counter else {
-        return Err(reject());
+    let SetExpr::One { object } = from else {
+        return Err(step("remove-counters", "several_kinds"));
     };
-    let ast::CostRemoveCountersCount::Amount(count) = count else {
-        return Err(reject());
+    if amount == Amount::fixed(1) && !up_to {
+        let var = cx.vars.bind().id();
+        return Ok(Instruction::Kernel {
+            source_block: cx.source_block,
+            node: kind_chosen(cx, var, |of| Verb::RemoveCounters {
+                from,
+                counter: CounterPick::Chosen { of },
+                amount: Some(amount),
+            }),
+        });
+    }
+    let kinds = Divided::Kinds {
+        of: object,
+        only: kind,
     };
-    let amount = fixed_positive_amount(count)?;
-    let counter = object_counter_kind(&counter.r#type).map_err(|_| reject())?;
-    let from = if cx.context != Context::Spell && crate::references::names_source(from) {
-        kir::Ref::Source
-    } else if matches!(from, ast::ObjectRef::Target(_)) {
-        let slot = printed_target(cx, from, TargetRequirement::Permanent)?;
-        kir::Ref::Target { slot, member: None }
-    } else {
-        return Err(reject());
-    };
-    Ok(cx.act(Verb::RemoveCounters {
-        from: SetExpr::One { object: from },
-        counter: Some(counter),
-        amount: Some(amount),
+    Ok(division(cx, kinds, amount, up_to, |_, var| {
+        Verb::RemoveCounters {
+            from,
+            counter: CounterPick::Each,
+            amount: Some(Amount::Share { var }),
+        }
     }))
+}
+
+/// CR 608.2d: `verb` with one kind of counter named as it is performed.
+fn kind_chosen(cx: &StepCx<'_>, var: u32, verb: impl FnOnce(Ref) -> Verb) -> kir::Node {
+    kir::Node::Choose {
+        var,
+        chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
+        domain: kir::ChoiceDomain::Value {
+            kind: kir::ValueDomain::CounterKind,
+        },
+        body: Box::new(kir::Node::Do(verb(Ref::answer(var)))),
+        keep: None,
+    }
 }
 
 /// CR 122.5: a named kind transfers directly. An unspecified kind is
@@ -256,7 +316,7 @@ pub(super) fn transfer(
     e: &ast::EffectMoveCounters,
 ) -> Result<Instruction, Failure> {
     use ast::ObjectFilterCounterConstraintsItemCounter as Kind;
-    use kir::{CounterSelection, Node};
+    use kir::CounterPick;
     let ast::CostRemoveCountersCount::Amount(count) = &*e.count else {
         return Err(step("move-counters", "count"));
     };
@@ -280,28 +340,18 @@ pub(super) fn transfer(
             from,
             to: SetExpr::One { object: to },
             amount: Amount::Fixed { value: amount },
-            counter: CounterSelection::Named(object_counter_kind(&spec.r#type)?),
+            counter: CounterPick::Named(object_counter_kind(&spec.r#type)?),
         })),
         Kind::Any => {
             let var = cx.vars.bind().id();
             Ok(Instruction::Kernel {
                 source_block: cx.source_block,
-                node: Node::Choose {
-                    var,
-                    chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
-                    domain: kir::ChoiceDomain::Value {
-                        kind: kir::ValueDomain::CounterKind,
-                    },
-                    body: Box::new(Node::Do(Verb::TransferCounters {
-                        from,
-                        to: SetExpr::One { object: to },
-                        amount: Amount::Fixed { value: amount },
-                        counter: CounterSelection::Chosen {
-                            of: Ref::answer(var),
-                        },
-                    })),
-                    keep: None,
-                },
+                node: kind_chosen(cx, var, |of| Verb::TransferCounters {
+                    from,
+                    to: SetExpr::One { object: to },
+                    amount: Amount::Fixed { value: amount },
+                    counter: CounterPick::Chosen { of },
+                }),
             })
         }
     }
@@ -317,7 +367,7 @@ pub(super) fn any_number(count: &ast::Amount) -> bool {
 /// read as `Amount::Share` of the division's variable.
 fn division(
     cx: &mut StepCx<'_>,
-    among: SetExpr,
+    among: kir::Divided,
     total: Amount,
     up_to: bool,
     body: impl FnOnce(SetExpr, u32) -> Verb,
@@ -364,9 +414,13 @@ pub(super) fn distribute(
     let counter = object_counter_kind(&d.counter.r#type)?;
     let total = cx.number(&d.count)?;
     let among = SetExpr::battlefield(cx.permanents(&among.filter, None)?);
-    Ok(division(cx, among, total, false, |on, var| {
-        Verb::put_counters(on, counter, Amount::Share { var })
-    }))
+    Ok(division(
+        cx,
+        kir::Divided::Objects(among),
+        total,
+        false,
+        |on, var| Verb::put_counters(on, counter, Amount::Share { var }),
+    ))
 }
 
 /// CR 122.5, 608.2d: "move any number of [kind] counters from this onto
@@ -393,12 +447,16 @@ fn divided_transfer(
         counter: Some(counter.clone()),
     };
     let among = SetExpr::battlefield(cx.permanents(&to.filter, None)?);
-    Ok(division(cx, among, total, true, |to, var| {
-        Verb::TransferCounters {
+    Ok(division(
+        cx,
+        kir::Divided::Objects(among),
+        total,
+        true,
+        |to, var| Verb::TransferCounters {
             from: Ref::Source,
             to,
-            counter: kir::CounterSelection::Named(counter),
+            counter: kir::CounterPick::Named(counter),
             amount: Amount::Share { var },
-        }
-    }))
+        },
+    ))
 }

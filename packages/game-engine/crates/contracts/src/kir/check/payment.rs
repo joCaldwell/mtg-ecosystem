@@ -251,7 +251,7 @@ impl Walk<'_, '_> {
             CostTerm::Counters {
                 put: false,
                 on: On::The(Ref::Source),
-                kind: Some(_),
+                kind: CounterPick::Named(_),
                 n,
             } if !must && who.is_you() && n.fixed().is_some_and(Quantity::is_positive) => {
                 match self.env.source_zone {

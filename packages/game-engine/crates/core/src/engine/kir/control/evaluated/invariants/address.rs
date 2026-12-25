@@ -533,12 +533,9 @@ fn validate_scope_values(
             // CR 608.2d: distinct members, each given at least one.
             Some(Binding::Shares(shares)) => {
                 kind == kir::RefKind::Pool
-                    && shares
-                        .iter()
-                        .map(|(object, _)| object)
-                        .collect::<BTreeSet<_>>()
-                        .len()
-                        == shares.len()
+                    && (shares.iter().enumerate()).all(|(i, (member, _))| {
+                        shares[..i].iter().all(|(other, _)| other != member)
+                    })
                     && shares.iter().all(|(_, share)| *share >= Quantity::from(1))
             }
             None => false,

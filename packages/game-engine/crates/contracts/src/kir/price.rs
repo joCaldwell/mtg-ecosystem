@@ -1,7 +1,7 @@
 //! CR 118: what something costs, one form for every place that asks for a
 //! payment.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use super::{Amount, Cond, CounterKind, PlayerCounterKind, PlayerExpr, Pred, Ref, StepRole};
+use super::{Amount, Cond, CounterPick, PlayerCounterKind, PlayerExpr, Pred, Ref, StepRole};
 use crate::{ColorHybridSymbol, ManaCost, SpendOnly, Together};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -217,12 +217,11 @@ pub enum CostTerm<A = Amount> {
         n: CostN<A>,
     },
     /// CR 118.11, 122.1, 122.6: counters put on or removed from one
-    /// permanent. No kind: the payer picks it.
+    /// permanent. Of any kind: the payer picks it.
     Counters {
         put: bool,
         on: On,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        kind: Option<CounterKind>,
+        kind: CounterPick,
         n: CostN<A>,
     },
     /// CR 400.7: this object alone, where its ability functions.

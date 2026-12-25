@@ -249,6 +249,6 @@ fn hidden_creator_keeps_the_public_grant() {
     assert!(
         v.objects
             .iter()
-            .any(|object| object.designations.ring_bearer)
+            .any(|object| object.marks.has(MarkName::RingBearer))
     );
 }

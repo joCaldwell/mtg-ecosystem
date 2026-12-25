@@ -73,7 +73,7 @@ pub(crate) fn holds_once_paid(
                 kind: removed,
                 n,
             } => {
-                if removed.as_ref()? == kind {
+                if removed.named()? == kind {
                     left.subtract(n.fixed()?);
                 }
             }

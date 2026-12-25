@@ -223,8 +223,7 @@ impl Atom {
                 card: false,
                 ..FoundOn::ALL
             },
-            Self::ClassLevel { .. }
-            | Self::Designated { .. }
+            Self::Marked { .. }
             | Self::Tapped
             | Self::Untapped
             | Self::Attacking { .. }

@@ -83,7 +83,7 @@ pub(super) fn parse(line: &str, adventure: bool, room: bool) -> Result<ParsedTyp
     for subtype in tail.split_whitespace() {
         if unsupported_rules_subtype(subtype)
             && !adventure
-            && !matches!(subtype, "Saga" | "Class")
+            && !matches!(subtype, "Saga" | "Class" | "Case" | "Spacecraft")
             && !(room && subtype == "Room")
         {
             return Err(unsupported(

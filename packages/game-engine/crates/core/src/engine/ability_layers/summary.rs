@@ -188,8 +188,8 @@ fn record_static_effect(s: &mut state::StaticSummary, effect: &StaticEffect) {
                     mark_core_rule(s, affects, condition.is_some());
                 }
             }
-            StaticRule::Designate { affects, .. } => {
-                s.designates = true;
+            StaticRule::Mark { affects, .. } => {
+                s.marks = true;
                 mark_core_rule(s, affects, condition.is_some());
             }
             StaticRule::ActivationProhibition(ban) => {

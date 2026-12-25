@@ -6,9 +6,10 @@ use mtg_contracts::kir::{
 use mtg_contracts::{CardKind, Characteristics, KeywordAbility, Quantity};
 
 use crate::engine::{
-    CardId, EffectKey, ObjectId, PlayerId, ResolvedEffectKind, RulesTxn, UntapLimit, Zone,
+    CardId, EffectKey, Mark, ObjectId, PlayerId, ResolvedEffectKind, RulesTxn, UntapLimit, Zone,
     history_query,
 };
+use mtg_contracts::marks::MarkName;
 
 use super::live_battlefield_rules;
 
@@ -234,7 +235,7 @@ fn untap_step_set(txn: &RulesTxn) -> Result<Option<UntapStepSet>, String> {
     // permanent here is the active player's.
     'base: for object in tapped().filter(|o| o.controller == active) {
         // CR 701.43a: "your next untap step" is the exerting player's.
-        if skipped(object.id) || object.designations.exerted.contains(&active) {
+        if skipped(object.id) || (object.marks).contains(&Mark::by(MarkName::Exerted, active)) {
             continue;
         }
         for (source, rule) in &rules {

@@ -342,9 +342,13 @@ fn collect_event_facts(
             collected.objects.extend(looked.iter().copied());
         }
         ProposedEvent::CreateTokens {
-            controller, spec, ..
+            controller,
+            spec,
+            attached,
+            ..
         } => {
             collected.players.insert(*controller);
+            collected.objects.extend(attached);
             // CR 608.2m, 707.2: a copy reads a present original's
             // incarnation. A departed source is read from its kept facts
             // (CR 608.2h) and is no longer an object this event affects.
@@ -514,8 +518,7 @@ fn collect_event_facts(
             collected.objects.insert(*object);
         }
         ProposedEvent::Untap { object }
-        | ProposedEvent::SetClassLevel { object, .. }
-        | ProposedEvent::DesignateObject { object, .. }
+        | ProposedEvent::MarkExiled { object, .. }
         | ProposedEvent::ChangeFace { object, .. }
         | ProposedEvent::Tap { object }
         | ProposedEvent::RevealChoice { object, .. }
@@ -547,6 +550,14 @@ fn collect_event_facts(
             collected.players.insert(*player);
         }
         ProposedEvent::SetDayNight { .. } => {}
+        ProposedEvent::Mark { holder, .. } | ProposedEvent::Unmark { holder, .. } => match holder {
+            AttachmentHost::Object(object) => {
+                collected.objects.insert(*object);
+            }
+            AttachmentHost::Player { player } => {
+                collected.players.insert(*player);
+            }
+        },
         ProposedEvent::ClearMana { player, .. } => {
             collected.players.insert(*player);
         }

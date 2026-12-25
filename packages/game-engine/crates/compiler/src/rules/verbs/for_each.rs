@@ -52,11 +52,14 @@ pub(super) fn lower(
     if !member_free(body) {
         let path =
             crate::references::path(object).ok_or_else(|| step("for_each", "member_reference"))?;
-        // CR 608.2f, 707.2: one token copy of each member, all entering in
-        // one token event; any other member mention keeps its refusal.
-        if let ast::Effect::CreateToken(e) = body
-            && matches!(e.token.as_ref(), ast::TokenSpec::CopyOf(_))
-        {
+        // CR 608.2f, 707.2: one token copy of each member, or one Role
+        // attached to each, all entering in one token event; any other member mention keeps its refusal.
+        let each_own = match body {
+            ast::Effect::CreateToken(e) => matches!(*e.token, ast::TokenSpec::CopyOf(_)),
+            ast::Effect::CreateRole(_) => true,
+            _ => false,
+        };
+        if each_own {
             let set = super::referent::board_set(cx, object)?;
             let member = cx.vars.bind_named(&path);
             let var = member.id();
@@ -232,7 +235,8 @@ pub(super) fn by_member(e: &ast::EffectForEach) -> Option<&ast::ObjectRef> {
         return None;
     };
     let at_once = matches!(e.effects.as_slice(), [ast::Sentence { condition: None, steps, .. }]
-        if matches!(steps.as_slice(), [ast::Effect::CreateToken(_) | ast::Effect::Draw(_)]));
+        if matches!(steps.as_slice(),
+            [ast::Effect::CreateToken(_) | ast::Effect::CreateRole(_) | ast::Effect::Draw(_)]));
     (matches!(**each, ast::ObjectRef::Each(_)) && !at_once).then_some(each)
 }
 

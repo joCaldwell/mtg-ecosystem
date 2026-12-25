@@ -326,8 +326,12 @@ fn static_changes_bound<'a>(
         return Ok(Vec::new());
     };
     // CR 611.3a: off the battlefield only a static whose scope names the
-    // object's zone reaches it (`Scope::zone`).
-    if !target.present_on_battlefield() && !txn.global_types()?.zoned {
+    // object's zone reaches it (`Scope::zone`), or one of its own that
+    // functions in its graveyard (CR 702.178b), which has a timestamp there.
+    if !target.present_on_battlefield()
+        && target.keyword_timestamp.is_none()
+        && !txn.global_types()?.zoned
+    {
         return Ok(Vec::new());
     }
     let setters = txn.land_type_setters(sources);
@@ -353,7 +357,9 @@ fn static_changes_bound<'a>(
             || !affects
                 .zone()
                 .is_none_or(|zone| crate::engine::layers::types::zone_reaches(zone, target))
-            || affects.zone().is_none() && !target.present_on_battlefield()
+            || affects.zone().is_none()
+                && !target.present_on_battlefield()
+                && source.id != target.id
         {
             continue;
         }

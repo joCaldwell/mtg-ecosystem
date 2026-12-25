@@ -40,14 +40,18 @@ pub(super) fn pattern_holds(
         EventPattern::ManaSpent { .. } => false,
         // CR 614.6: only a replacement's own body reads it.
         EventPattern::Spared { .. } => false,
-        EventPattern::CounterThreshold { .. } | EventPattern::CountersPlaced { .. } => {
+        EventPattern::CountersChanged { .. } => {
             // CR 603.2c: "one or more counters" of any kind is one
             // occurrence per recipient. Only an earlier matching placement
             // in this same occurrence can have satisfied the pattern.
             matches!(&witness, TriggerEventWitness::CounterChanged { member, change, holder, .. }
                 if counter_pattern_holds(pattern, change, &observers.frozen_event_fact(holder),
                     players, &identity)
-                    && !(matches!(pattern, EventPattern::CountersPlaced { counter: None, .. })
+                    && !(matches!(pattern, EventPattern::CountersChanged {
+                            counter: mtg_contracts::kir::CounterPick::Any,
+                            occurs: mtg_contracts::kir::CounterOccurrence::Together,
+                            ..
+                        })
                         && before.is_some_and(|context| context.members.iter()
                             .take_while(|other| other.id != *member)
                             .filter_map(Actual::counters)
@@ -134,6 +138,22 @@ pub(super) fn pattern_holds(
                 if expected == status
                     && holds(pred, Some(&observers.frozen_event_fact(turned)), players,
                         turned.object, &identity))
+        }
+        EventPattern::MarkGained {
+            subject,
+            name,
+            is,
+            by: giver,
+        } => {
+            matches!(&witness, TriggerEventWitness::MarkGained { object, player, mark, by }
+            if mark.gained(*name, is.as_ref())
+                && giver.as_ref().is_none_or(|giver| player_in(giver, Some(*by), players))
+                && match (subject, object.as_deref()) {
+                    (kir::ActionSubject::Player(who), None) => player_in(who, *player, players),
+                    (kir::ActionSubject::Object(pred), Some(object)) => holds(pred,
+                        Some(&observers.frozen_event_fact(object)), players, object.object, &identity),
+                    _ => false,
+                })
         }
         // CR 702.83a: "attacks alone"; CR 702.149a: with a greater-power
         // attacker.
@@ -274,12 +294,15 @@ pub(super) fn pattern_holds(
                 || witness.reaches_exile()
                 || matches!(
                     witness,
-                    TriggerEventWitness::DamageDealt { .. } | TriggerEventWitness::Discarded { .. }
+                    TriggerEventWitness::DamageDealt { .. }
+                        | TriggerEventWitness::Discarded { .. }
+                        | TriggerEventWitness::CounterChanged { .. }
                 ))
                 && before.is_some() =>
         {
             matched_member = observers.grouped_match(
                 before.expect("committed event scope"),
+                witness,
                 pattern,
                 *by,
                 players,

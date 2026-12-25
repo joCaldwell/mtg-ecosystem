@@ -3,9 +3,9 @@
 //! and the caller keeps its plain noun.
 
 use super::{
-    Amount, Atom, AttackPlayerTest, Cmp, ControllerRole, CounterKind, EventPlayerRole,
-    ObjectDesignation, Place, PlayerExpr, Pred, Ref, SetExpr, SharedCharacteristic, TargetKind,
-    ValueKind, ZoneExpr, subtype_plural,
+    Amount, Atom, AttackPlayerTest, Cmp, ControllerRole, EventPlayerRole, MarkName, Place,
+    PlayerExpr, Pred, Ref, SetExpr, SharedCharacteristic, TargetKind, ValueKind, ZoneExpr,
+    subtype_plural,
 };
 use crate::{CardKind, KeywordAbility, TargetSpec};
 
@@ -54,9 +54,7 @@ pub fn asked(player: &PlayerExpr) -> Option<Whose> {
                     role: EventPlayerRole::DefendingPlayer,
                 },
         } => Some(Whose::one("defending player")),
-        _ if player.designated() == Some(super::PlayerDesignation::Monarch) => {
-            Some(Whose::one("the monarch"))
-        }
+        _ if player.marked() == Some(MarkName::Monarch) => Some(Whose::one("the monarch")),
         _ => None,
     }
 }
@@ -201,22 +199,6 @@ pub fn kind_word(kind: CardKind) -> &'static str {
 
 fn keyword(keyword: KeywordAbility) -> String {
     keyword.name().replace('_', " ")
-}
-
-fn counter_word(counter: &CounterKind) -> Option<String> {
-    Some(match counter {
-        CounterKind::PlusOnePlusOne => "+1/+1".into(),
-        CounterKind::MinusOneMinusOne => "-1/-1".into(),
-        CounterKind::Keyword { keyword: k } => keyword(*k),
-        CounterKind::Named { name } => name.clone(),
-        CounterKind::Stun => "stun".into(),
-        CounterKind::Lore => "lore".into(),
-        CounterKind::Level => "level".into(),
-        CounterKind::Time => "time".into(),
-        CounterKind::Shield => "shield".into(),
-        CounterKind::Finality => "finality".into(),
-        CounterKind::Loyalty => "loyalty".into(),
-    })
 }
 
 /// A small count in words.
@@ -436,10 +418,13 @@ fn state(atom: &Atom) -> Option<&'static str> {
         Atom::Equipped => "equipped",
         Atom::Modified => "modified",
         Atom::BackFaceUp => "transformed",
-        Atom::Designated { designation } => match designation {
-            ObjectDesignation::Prepared => "prepared",
-            ObjectDesignation::Monstrous => "monstrous",
-            ObjectDesignation::Goaded => "goaded",
+        Atom::Marked { name, is: None } => match name {
+            MarkName::Prepared => "prepared",
+            MarkName::Monstrous => "monstrous",
+            MarkName::Goaded => "goaded",
+            MarkName::Renowned => "renowned",
+            MarkName::Suspected => "suspected",
+            MarkName::Saddled => "saddled",
             _ => return None,
         },
         _ => return None,
@@ -709,7 +694,7 @@ impl<'a> Parts<'a> {
                 value,
             } => {
                 let kind = match counter {
-                    Some(counter) => format!("{} counter", counter_word(counter)?),
+                    Some(counter) => format!("{} counter", counter.name()),
                     None => "counter".into(),
                 };
                 let on = match (cmp, value.to_u32()?) {

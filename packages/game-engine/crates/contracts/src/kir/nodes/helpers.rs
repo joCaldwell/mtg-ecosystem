@@ -1,9 +1,8 @@
 //! Helper methods and pattern queries on control nodes and choice types.
 use crate::kir::{
-    Amount, Atom, Cmp, CounterKind, CounterPart, DamageTo, Destination, Domain, Edges,
-    LibraryPlace, Past, Pay, PlayerExpr, Pred, Ref, RefKind, SetExpr, StepRole, TargetUse,
-    TokenPart, Verb, ZoneExpr, distributes_object_actions, distributes_player_actions,
-    target_slots, target_uses,
+    Amount, Atom, Cmp, CounterPart, DamageTo, Destination, Domain, Edges, LibraryPlace, Past, Pay,
+    PlayerExpr, Pred, Ref, RefKind, SetExpr, StepRole, TargetUse, TokenPart, Verb, ZoneExpr,
+    distributes_object_actions, distributes_player_actions, target_slots, target_uses,
 };
 use crate::{CardKind, Color, Quantity, SpellProgram};
 
@@ -237,9 +236,7 @@ impl PickedValue {
     /// Whether the answer is in `domain`.
     pub fn within(&self, domain: &ValueDomain) -> bool {
         match (self, domain) {
-            (Self::CounterKind { counter }, ValueDomain::CounterKind) => {
-                counter.admitted() || *counter == CounterKind::Loyalty
-            }
+            (Self::CounterKind { counter }, ValueDomain::CounterKind) => counter.valid(),
             (Self::CreatureType { kind }, ValueDomain::CreatureType { among, except }) => {
                 (among.is_empty() || among.contains(kind)) && !except.contains(kind)
             }
@@ -1069,8 +1066,8 @@ impl Node {
             }) if on == objects && who == players)
     }
 
-    /// CR 608.2d: the attaching, unattaching or turning over that is all this
-    /// choice does with the permanents picked.
+    /// CR 608.2d: the attaching, unattaching, turning over or taking of
+    /// counters that is all this choice does with the permanents picked.
     pub fn done_to_pick(&self) -> Option<&Node> {
         let Self::Choose { var, body, .. } = self.unnamed() else {
             return None;
@@ -1082,7 +1079,8 @@ impl Node {
                 | Verb::ClearStatus {
                     what,
                     status: super::super::ClearedStatus::Attachment,
-                },
+                }
+                | Verb::RemoveCounters { from: what, .. },
             ) if matches!(what, SetExpr::Pool { pool: Ref::BoundVar { id } } if id == var) => {
                 Some(body)
             }

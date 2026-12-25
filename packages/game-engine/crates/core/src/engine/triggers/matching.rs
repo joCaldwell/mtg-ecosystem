@@ -9,6 +9,7 @@ use crate::engine::{condition, history_query};
 use crate::query::{self, Attacked, ObjectFacts, PlayerView, Tri, player_in};
 use mtg_contracts::KeywordList;
 use mtg_contracts::kir::{self, Atom, EventObjectRole, EventPattern, Place, Pred, Ref, TargetKind};
+use mtg_contracts::marks::{MarkIs, MarkName};
 use mtg_view::Candidate;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -249,14 +250,8 @@ impl ObjectFacts for Frozen<'_> {
     fn phased_out(&self) -> bool {
         false
     }
-    fn level_matches(&self, cmp: mtg_contracts::kir::Cmp, level: u8) -> Tri {
-        self.facts
-            .effective_designations
-            .level_matches(cmp, level)
-            .into()
-    }
-    fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri {
-        self.facts.effective_designations.has(designation).into()
+    fn marked(&self, name: MarkName, is: Option<&MarkIs>) -> Tri {
+        self.facts.effective_marks.passes(name, is).into()
     }
     fn face_down(&self) -> Tri {
         self.facts.face_down.is_some().into()
@@ -653,35 +648,34 @@ pub(super) fn counter_pattern_holds(
     // card. A threshold on the source observes its own incarnation.
     if facts.facts.zone != Zone::Battlefield
         && !matches!(pattern,
-        EventPattern::CounterThreshold { object, .. } if *object == Pred::source())
+        EventPattern::CountersChanged {
+            object,
+            occurs: mtg_contracts::kir::CounterOccurrence::Reaching(_),
+            ..
+        } if *object == Pred::source())
     {
         return false;
     }
-    let (pred, counter) = match pattern {
-        EventPattern::CounterThreshold {
-            object,
-            counter,
-            threshold,
-            increasing,
-        } if change.crosses(*threshold, *increasing) => (object, Some(counter)),
-        EventPattern::CountersPlaced {
-            object,
-            counter,
-            placer,
-            ..
-        } if change.current > change.previous
-            && change.placed_by.iter().copied().any(|player| {
-                placer
-                    .as_ref()
-                    .is_none_or(|who| player_in(who, Some(player), players))
-            }) =>
-        {
-            (object, counter.as_ref())
-        }
-        _ => return false,
+    let EventPattern::CountersChanged {
+        object,
+        counter,
+        removed,
+        by,
+        occurs,
+    } = pattern
+    else {
+        return false;
     };
-    counter.is_none_or(|kind| change.counter == *kind)
-        && holds(pred, Some(facts), players, facts.facts.object, identity)
+    let changed = match occurs {
+        mtg_contracts::kir::CounterOccurrence::Reaching(count) => change.crosses(*count, !removed),
+        _ => change.current != change.previous && (change.current < change.previous) == *removed,
+    };
+    changed
+        && by.as_ref().is_none_or(|who| {
+            (change.placed_by.iter()).any(|player| player_in(who, Some(*player), players))
+        })
+        && counter.named().is_none_or(|kind| change.counter == *kind)
+        && holds(object, Some(facts), players, facts.facts.object, identity)
 }
 
 /// The identity atoms alone: what a snapshot can recheck for an event that

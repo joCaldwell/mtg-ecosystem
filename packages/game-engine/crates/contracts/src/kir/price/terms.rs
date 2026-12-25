@@ -3,8 +3,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{Act, Cost, CostCardZone, CostN, CostTerm, CostX, ManaPrice, On, Part, Things};
 use crate::kir::{
-    Acting, Amount, Ask, Atom, CounterKind, FoundOn, Held, KirError, Knows, Math, OfPlayer,
-    PlayerCounterKind, Pred, Ref, Stat, numbered,
+    Acting, Amount, Ask, Atom, CounterKind, CounterPick, FoundOn, Held, KirError, Knows, Math,
+    OfPlayer, PlayerCounterKind, Pred, Ref, Stat, numbered,
 };
 use crate::{ColorHybridSymbol, FunctioningZone, HybridPayment, ManaCost, Quantity, SpendOnly};
 use crate::{Together, x_part};
@@ -745,7 +745,7 @@ impl<A> Terms<A> {
             CostTerm::Counters {
                 put: false,
                 on: On::The(Ref::Source),
-                kind: Some(kind),
+                kind: CounterPick::Named(kind),
                 n,
             } => Some((kind, n)),
             _ => None,

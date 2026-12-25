@@ -266,24 +266,35 @@ export function keyworded(lines: Lines, before: View, view: View, was: ReadonlyM
   }
 }
 
-/** Each designation core publishes, at its event: a goad (CR 701.15a), a
- * monstrosity (CR 701.37a), an exiled card that became plotted (CR 702.170c) or
- * a Room's door by its printed half (CR 709.5e).
- * Core sends none for a Ring-bearer or a prepared permanent: their tempt and
- * prepare-copy lines name them. */
-export function designated(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+/** What permanents and players became, at core's events: a goad (CR 701.15a), a
+ * monstrosity (CR 701.37a), a Room's door by its printed half (CR 709.5e), renown, suspicion and a saddle, the
+ * monarch (CR 726.1), and a card in exile that became plotted (CR 702.170c).
+ * A Ring-bearer, an exerted or a prepared permanent and a Class level are named by the
+ * tempt, exert, prepare-copy and ability lines. */
+export function marked(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
   for (const [i, e] of events.entries()) {
-    const object = e.kind === 'object_designated' ? now.get(e.object) ?? was.get(e.object) : undefined;
-    if (e.kind !== 'object_designated' || !object) continue;
     lines.at = i;
-    const { designation: d } = e;
-    if (d === 'goaded') lines.group(e.player, DESIGNATED.goaded, object);
-    else if (d === 'monstrous') lines.group(e.player, DESIGNATED.monstrous, object, { subject: true });
-    else if (typeof d === 'object' && 'exiled' in d) lines.group(e.player, DESIGNATED.plotted, object, { subject: true });
-    else if (typeof d === 'object') lines.add(e.player, ['Unlocked ', { object, half: d.unlocked.half }]);
+    if (e.kind === 'plotted') {
+      const object = now.get(e.object) ?? was.get(e.object);
+      if (object) lines.group(e.player, DESIGNATED.plotted, object, { subject: true });
+    }
+    if (e.kind !== 'marked') continue;
+    const { holder, mark } = e;
+    if (holder.entity === 'player') {
+      if (mark.name === 'speed') lines.add(holder.player, [`Speed is now ${mark.number}`]);
+      else if (PLAYER_LINES[mark.name]) lines.add(holder.player, [PLAYER_LINES[mark.name]!]);
+      continue;
+    }
+    const object = now.get(holder.object) ?? was.get(holder.object);
+    if (!object) continue;
+    if (e.lost && mark.name === 'suspected') lines.group(e.player, ' is no longer suspected', object, { subject: true });
+    else if (mark.name === 'goaded') lines.group(e.player, DESIGNATED.goaded, object);
+    else if (mark.name === 'monstrous' || mark.name === 'solved' || mark.name === 'renowned' || mark.name === 'suspected' || mark.name === 'saddled') lines.group(e.player, DESIGNATED[mark.name], object, { subject: true });
+    else if (mark.name === 'unlocked') lines.add(e.player, [e.lost ? 'Locked ' : 'Unlocked ', { object, half: mark.half! }]);
   }
   lines.at = undefined;
 }
+const PLAYER_LINES: Readonly<Record<string, string>> = { monarch: 'Became the monarch', citys_blessing: "Got the city's blessing", enduring_story: 'Got an enduring story' };
 
 /** Cards separated into piles and the pile chosen (CR 700.3), at core's
  * events: each pile by name to a seat shown it, else by its size. */
@@ -385,7 +396,7 @@ export function combat(lines: Lines, before: View, view: View, was: ReadonlyMap<
   lines.at = undefined;
 }
 
-/** Life, counters, the monarch, the city's blessing, emblems, shuffles, leaving the game and what that revealed, by player. */
+/** Life, counters, emblems, shuffles, leaving the game and what that revealed, by player. */
 export function players(lines: Lines, before: View, view: View, events: readonly VisibleTableEvent[]): void {
   shuffles(lines, before, view, events);
   for (const player of view.players) {
@@ -420,9 +431,6 @@ export function players(lines: Lines, before: View, view: View, events: readonly
       if (delta) lines.add(id, [`${delta > 0 ? 'Got' : 'Lost'} ${plural(Math.abs(delta), `${name} counter`)}`], { on: [seatHandle(id)], did: { what: 'counters', n: delta, counter: name } });
     }
     lines.at = undefined;
-    if (player.monarch && !prior.monarch) lines.add(id, ['Became the monarch']);
-    // Core sends no event for it; a player keeps it for the rest of the game (CR 702.131a-b).
-    if (player.citys_blessing && !prior.citys_blessing) lines.add(id, ["Got the city's blessing"]);
     // A player's emblems come in creation order and go only when they leave the game (CR 800.4a).
     const emblems = ({ emblems = [] }: View) => emblems.filter((e) => e.owner === id);
     for (const { creator, name } of emblems(view).slice(emblems(before).length)) {

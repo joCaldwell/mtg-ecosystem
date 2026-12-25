@@ -6,8 +6,8 @@ use std::convert::Infallible;
 use super::{Attacked, Tri};
 use crate::{ObjectId, PlayerId, Zone};
 use mtg_contracts::kir::{
-    Amount, Cmp, CounterKind, HistoryQuery, ObjectDesignation, PickedValue, PlayerDesignation, Ref,
-    Relation, SetExpr, SharedCharacteristic,
+    Amount, CounterKind, HistoryQuery, MarkIs, MarkName, PickedValue, Ref, Relation, SetExpr,
+    SharedCharacteristic,
 };
 use mtg_contracts::{Characteristics, KeywordAbility, Quantity};
 
@@ -34,11 +34,8 @@ pub trait ObjectFacts {
     fn phased_out(&self) -> bool {
         false
     }
-    fn level_matches(&self, _cmp: Cmp, _level: u8) -> Tri {
-        self.unsupplied();
-        Tri::Unknown
-    }
-    fn designated(&self, _designation: ObjectDesignation) -> Tri {
+    /// CR 701.37b, 709.5c, 717.2d: whether it is that.
+    fn marked(&self, _name: MarkName, _is: Option<&MarkIs>) -> Tri {
         self.unsupplied();
         Tri::Unknown
     }
@@ -83,7 +80,7 @@ pub trait ObjectFacts {
         Tri::Unknown
     }
     /// CR 726.3, 702.131c: whether `player` has it.
-    fn player_has(&self, _player: PlayerId, _designation: PlayerDesignation) -> Tri {
+    fn player_has(&self, _player: PlayerId, _name: MarkName) -> Tri {
         self.unsupplied();
         Tri::Unknown
     }
@@ -221,8 +218,8 @@ pub(crate) trait TryObjectFacts {
     fn try_names(&self) -> Result<Option<Vec<&str>>, Self::Error> {
         Ok(self.facts().names())
     }
-    fn try_designated(&self, designation: ObjectDesignation) -> Result<Tri, Self::Error> {
-        Ok(self.facts().designated(designation))
+    fn try_marked(&self, name: MarkName, is: Option<&MarkIs>) -> Result<Tri, Self::Error> {
+        Ok(self.facts().marked(name, is))
     }
     fn try_modified(&self) -> Result<Tri, Self::Error> {
         Ok(self.facts().modified())

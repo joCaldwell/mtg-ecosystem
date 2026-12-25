@@ -155,7 +155,7 @@ pub(super) fn check_trigger_occurrence(
                 && (change.current <= change.previous
                     || change.placed_by.iter().copied().any(|player| {
                         txn.history_member_matches(member, player, |fact| {
-                            matches!(fact, HistoryFact::CountersPlaced {
+                            matches!(fact, HistoryFact::CountersChanged {
                                 change: recorded, holder: Some(facts), ..
                             } if recorded == change && facts == holder
                                 && ordinal.is_none_or(|unit| Quantity::from(i64::from(unit)) < recorded.delta()))

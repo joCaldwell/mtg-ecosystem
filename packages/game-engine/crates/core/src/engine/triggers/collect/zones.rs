@@ -3,7 +3,7 @@ use super::observed;
 use crate::engine::events::ActionDone;
 use crate::engine::triggers::TriggerEventWitness;
 use crate::engine::{
-    Actual, AttachmentHost, BatchCause, Facet, FacetKind, Frame, Object, ObjectId,
+    Actual, AttachmentHost, BatchCause, Facet, FacetKind, Frame, Mark, Object, ObjectId,
     OccurrenceResult, RulesTxn, Zone, ZoneAction,
 };
 use mtg_contracts::kir::EventPattern;
@@ -54,12 +54,11 @@ pub(super) fn collect_movements_and_unlocks(
             && change.destination == Zone::Battlefield
             && let Ok(entrant) = txn.current(change.successor)
         {
-            for &half in &entrant.designations.unlocked {
-                witnesses.extend(txn.status_witness(
-                    mtg_contracts::kir::ObjectStatus::Designated(
-                        mtg_contracts::kir::ObjectDesignation::Unlocked { half: half.into() },
-                    ),
-                    change.successor,
+            for half in entrant.marks.halves() {
+                witnesses.extend(txn.mark_witness(
+                    AttachmentHost::Object(change.successor),
+                    Mark::unlocked(half),
+                    entrant.controller,
                 )?);
             }
         }

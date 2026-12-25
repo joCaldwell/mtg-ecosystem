@@ -10,13 +10,14 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 
 use mtg_contracts::kir::{
-    ChoiceDomain, Domain, InspectSource, InspectVisibility, Node, PlayerExpr, SetExpr, ValueDomain,
-    Verb, ZoneExpr, past_reads,
+    Amount, ChoiceDomain, Domain, InspectSource, InspectVisibility, MarkChange, MarkHolder, Node,
+    PlayerExpr, SetExpr, ValueDomain, Verb, ZoneExpr, past_reads,
 };
 
 use super::super::{Binding, Task, attach};
+use super::choose::pickable;
 use crate::engine::kir::exec::exchange_life;
-use crate::engine::{EventGroup, ProposedEvent, Quantity, RulesTxn, counter_placement};
+use crate::engine::{EventGroup, ProposedEvent, Quantity, RulesTxn, counter_placement, marks};
 
 impl RulesTxn {
     pub(in crate::engine::kir::control) fn performable(
@@ -124,7 +125,7 @@ fn choice(
             let Some(set) = in_view(set) else {
                 return Ok(true);
             };
-            let pool = txn.control_objects(task, set)?;
+            let pool = pickable(txn, task, node, set)?;
             let least = (minimum.as_fixed().cloned()).unwrap_or_else(|| Quantity::from(1));
             if pool.is_empty() || Quantity::from(pool.len() as i64) < least {
                 return Ok(false);
@@ -152,7 +153,7 @@ fn choice(
         // can happen with one of them.
         ChoiceDomain::Value {
             kind: ValueDomain::CounterKind,
-        } => performable(txn, &task.child(0), body),
+        } => Ok(!task.movable_kinds(txn)?.is_empty()),
         ChoiceDomain::Value { .. } | ChoiceDomain::Words { .. } => Ok(true),
         ChoiceDomain::Instructions { .. } => Ok(!txn.possible_options(task, domain)?.is_empty()),
         ChoiceDomain::Division { .. } => txn.division_possible(task, node),
@@ -160,6 +161,15 @@ fn choice(
             Ok(!txn.control_objects(task, set)?.is_empty())
         }
     }
+}
+
+/// Whether counters come off one object, which then needs all of them.
+fn takes_from_one(txn: &RulesTxn, task: &Task, from: &SetExpr) -> Result<bool, String> {
+    Ok(match from {
+        SetExpr::One { .. } => true,
+        SetExpr::Pool { .. } => txn.control_objects(task, from)?.len() == 1,
+        _ => false,
+    })
 }
 
 fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String> {
@@ -236,26 +246,23 @@ fn act(txn: &RulesTxn, task: &Task, node: &Node, verb: &Verb) -> Result<bool, St
         Verb::RetargetStackObject { what, .. } => {
             txn.copy_operand_present(txn.kernel_root()?, *what)?
         }
-        // CR 122.1: a counted removal needs that many counters on one object.
+        // CR 122.1: a fixed removal from one object needs that many counters.
         Verb::RemoveCounters {
             from,
             counter,
             amount,
         } => {
-            let removed = counter_placement::counter_removal(
-                txn,
-                task,
-                from,
-                counter.as_ref(),
-                amount.as_ref(),
-            )?;
-            match (removed, amount) {
+            let removed =
+                counter_placement::counter_removal(txn, task, from, counter, amount.as_ref())?;
+            match (removed, amount.as_ref().and_then(Amount::as_fixed)) {
                 (
                     Some(EventGroup::Occurrence {
                         proposed: ProposedEvent::RemoveCounters { counters, .. },
                     }),
                     Some(amount),
-                ) => counters.iter().all(|taken| taken.amount == *amount),
+                ) if takes_from_one(txn, task, from)? => {
+                    counters.iter().all(|taken| taken.amount == *amount)
+                }
                 (removed, _) => removed.is_some(),
             }
         }
@@ -265,8 +272,17 @@ fn act(txn: &RulesTxn, task: &Task, node: &Node, verb: &Verb) -> Result<bool, St
             .combat_rule_kinds(txn.kernel_root()?, Some(task), affects, rules)?
             .is_empty(),
         Verb::Attach { .. } => attach::possible(txn, task, node)?,
+        // CR 709.5f-g: a half that is locked, or one that isn't.
+        Verb::Mark {
+            change: MarkChange::Unlock(_) | MarkChange::Lock(_),
+            ..
+        } => !marks::proposed(txn, task, verb)?.0.is_empty(),
         // CR 701.15a: goading needs a creature still there.
-        Verb::DesignateObjects { on, .. } => !txn.control_objects(task, on)?.is_empty(),
+        Verb::Mark {
+            on: MarkHolder::Objects(on),
+            ..
+        }
+        | Verb::MarkExiled { on, .. } => !txn.control_objects(task, on)?.is_empty(),
         Verb::TransferCounters { .. } => task.transfer_possible(txn, verb)?,
         Verb::RemovePlayerCounters {
             player,
@@ -285,7 +301,10 @@ fn act(txn: &RulesTxn, task: &Task, node: &Node, verb: &Verb) -> Result<bool, St
         }
         Verb::GiveCounters { player, .. }
         | Verb::AddMana { player, .. }
-        | Verb::SetDesignation { holder: player, .. }
+        | Verb::Mark {
+            on: MarkHolder::Player(player),
+            ..
+        }
         | Verb::GameResult { player, .. }
         | Verb::CreateEmblem { player, .. }
         | Verb::AddTurns { player, .. }
@@ -295,7 +314,6 @@ fn act(txn: &RulesTxn, task: &Task, node: &Node, verb: &Verb) -> Result<bool, St
         | Verb::AddPhases { .. }
         | Verb::EndTurn {}
         | Verb::SetDayNight { .. }
-        | Verb::SetClassLevel { .. }
         | Verb::InstallReplacement { .. }
         | Verb::InstallRule { .. } => true,
         Verb::Draw { .. }

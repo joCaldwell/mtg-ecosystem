@@ -37,6 +37,11 @@ pub enum CounterKind {
     Loyalty,
     #[serde(deserialize_with = "no_operands")]
     MinusOneMinusOne,
+    /// CR 122.1a: any other printed pair.
+    PowerToughness {
+        power: i32,
+        toughness: i32,
+    },
     /// CR 122.1b: the permanent has this keyword.
     Keyword {
         keyword: crate::KeywordAbility,
@@ -115,35 +120,32 @@ pub fn plain_counter_name(name: &str) -> bool {
         && !RULES_COUNTER_NAMES.contains(&name)
 }
 
-/// CR 122.5: the kind printed on a transfer or chosen at resolution.
+/// CR 122.1: which kinds of counter an instruction, a cost or a watch means.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum CounterSelection {
+pub enum CounterPick {
     Named(CounterKind),
-    Chosen { of: Ref },
+    /// CR 608.2d: the kind an enclosing choice named.
+    Chosen {
+        of: Ref,
+    },
+    /// Whatever kinds make up the number together.
+    Any,
+    /// Every kind there, each on its own.
+    Each,
 }
 
-/// CR 701.15b, 701.37b, 702.170c: public facts of one incarnation, never abilities.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum ObjectDesignation {
-    /// CR 723.3a: a marker on a permanent with a prepare spell.
-    Prepared,
-    Monstrous,
-    Goaded,
-    /// CR 701.54a: held only while control lasts.
-    RingBearer,
-    /// CR 709.5c: an unlocked door of a Room.
-    Unlocked {
-        half: SplitHalf,
-    },
-    /// CR 702.170c, 702.185b: an exiled card gets this designation, and with
-    /// it the permission it stands for.
-    Exiled {
-        designation: crate::ExileDesignation,
-    },
+impl CounterPick {
+    pub fn named(&self) -> Option<&CounterKind> {
+        match self {
+            Self::Named(kind) => Some(kind),
+            _ => None,
+        }
+    }
+
+    pub fn valid(&self) -> bool {
+        self.named().is_none_or(CounterKind::valid)
+    }
 }
 
 /// CR 709.5: one half of a split card (a Room's door).
@@ -157,12 +159,18 @@ pub enum SplitHalf {
 }
 
 impl CounterKind {
-    /// CR 122.1: the permanent counter printed as `name`, when its rules
-    /// execute. Loyalty has its own readers.
+    /// CR 122.1: the permanent counter printed as `name`, the inverse of
+    /// [`Self::name`]; `None` for one whose rules don't execute.
     pub fn printed(name: &str) -> Option<Self> {
+        if let Some((power, toughness)) = name.split_once('/') {
+            let signed = |n: &str| {
+                let n = n.strip_prefix('+').or(n.starts_with('-').then_some(n))?;
+                n.parse().ok()
+            };
+            return Self::power_toughness(signed(power)?, signed(toughness)?);
+        }
         let kind = match name {
-            "+1/+1" => Self::PlusOnePlusOne,
-            "-1/-1" => Self::MinusOneMinusOne,
+            "loyalty" => Self::Loyalty,
             "stun" => Self::Stun,
             "lore" => Self::Lore,
             "level" => Self::Level,
@@ -175,25 +183,63 @@ impl CounterKind {
                 None => Self::Named { name: name.into() },
             },
         };
-        kind.admitted().then_some(kind)
+        kind.valid().then_some(kind)
     }
-    /// CR 122.1: a kind whose complete rules the engine executes. The
-    /// kernel check and every validated state admit exactly these.
-    pub fn admitted(&self) -> bool {
+    /// CR 122.1a: the one kind that adds this much; none adds nothing.
+    pub fn power_toughness(power: i32, toughness: i32) -> Option<Self> {
+        match (power, toughness) {
+            (0, 0) => None,
+            (1, 1) => Some(Self::PlusOnePlusOne),
+            (-1, -1) => Some(Self::MinusOneMinusOne),
+            _ => Some(Self::PowerToughness { power, toughness }),
+        }
+    }
+    /// CR 122.1a, 613.4c: what each of these counters adds in layer 7c.
+    pub fn adds(&self) -> Option<(i32, i32)> {
         match self {
-            Self::PlusOnePlusOne
-            | Self::MinusOneMinusOne
-            | Self::Stun
-            | Self::Lore
-            | Self::Level
-            | Self::Time
-            | Self::Shield
-            | Self::Finality => true,
+            Self::PlusOnePlusOne => Some((1, 1)),
+            Self::MinusOneMinusOne => Some((-1, -1)),
+            Self::PowerToughness { power, toughness } => Some((*power, *toughness)),
+            _ => None,
+        }
+    }
+    /// The words before "counter".
+    pub fn name(&self) -> String {
+        // CR 107.3k, 122.1a: a zero has the sign its pair is printed with.
+        if let Some((power, toughness)) = self.adds() {
+            let minus = power < 0 || toughness < 0;
+            let signed = |n: i32| match n {
+                0 if minus => "-0".into(),
+                n => format!("{n:+}"),
+            };
+            return format!("{}/{}", signed(power), signed(toughness));
+        }
+        match self {
+            Self::Keyword { keyword } => keyword.name().replace('_', " "),
+            Self::Named { name } => name.clone(),
+            Self::Loyalty => "loyalty".into(),
+            Self::Stun => "stun".into(),
+            Self::Lore => "lore".into(),
+            Self::Level => "level".into(),
+            Self::Time => "time".into(),
+            Self::Shield => "shield".into(),
+            Self::Finality => "finality".into(),
+            Self::PlusOnePlusOne | Self::MinusOneMinusOne | Self::PowerToughness { .. } => {
+                unreachable!("named by what it adds")
+            }
+        }
+    }
+    /// Whether the operands are a kind's own: no reserved name, no keyword
+    /// without a counter, and no second way to write another kind. Every
+    /// program and restored state holds only these.
+    pub fn valid(&self) -> bool {
+        match self {
             Self::Keyword { keyword } => keyword.facts().counter,
-            // CR 306.5b: intrinsic loyalty and additional loyalty on
-            // entering planeswalkers (entry_counter_kind) are entry-only.
-            Self::Loyalty => false,
+            Self::PowerToughness { power, toughness } => {
+                Self::power_toughness(*power, *toughness).as_ref() == Some(self)
+            }
             Self::Named { name } => plain_counter_name(name),
+            _ => true,
         }
     }
 }

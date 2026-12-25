@@ -47,7 +47,7 @@ fn target_bound(value: &Amount, reads: BoundReads<'_>) -> bool {
         Amount::CountersOn {
             object: Ref::Source,
             counter,
-        } => reads.table && counter.as_ref().is_none_or(CounterKind::admitted),
+        } => reads.table && counter.as_ref().is_none_or(CounterKind::valid),
         value if value.is_announced_x() => true,
         // CR 603.3d, 608.2h: what the event did is settled before any target.
         Amount::Var {

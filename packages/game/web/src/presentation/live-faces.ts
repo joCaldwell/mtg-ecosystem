@@ -144,11 +144,11 @@ function roomHalves(object: VisibleObject, printed: Printings): PrintedFace[] | 
 }
 
 /** A Room's doors, left then right, when core reports either locked: locked
- * is every half not in `designations.unlocked` (CR 709.5c); the names and
+ * is every half with no `unlocked` mark (CR 709.5c); the names and
  * unlock costs are the printed halves'. */
 export function roomDoors(object: VisibleObject, printed: Printings): readonly [PlayDoor, PlayDoor] | undefined {
   const halves = roomHalves(object, printed);
-  const unlocked = object.designations?.unlocked ?? [];
+  const unlocked = (object.marks ?? []).flatMap(({ name, half }) => name === 'unlocked' && half ? [half] : []);
   if (!halves || unlocked.length === 2) return undefined;
   const door = (half: 0 | 1): PlayDoor => ({ name: halves[half]!.name, locked: !unlocked.includes(half ? 'right' : 'left'),
     ...(halves[half]!.mana_cost ? { cost: halves[half]!.mana_cost! } : {}) });

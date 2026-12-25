@@ -277,19 +277,13 @@ impl EventBinding {
         // Each represented placer contributed at least one counter. Exact
         // shares are re-derived from the applications in accepted-input replay.
         pattern.alternatives().any(|event| match event {
-            EventPattern::CountersPlaced {
-                counter, placer, ..
-            } if counter.as_ref().is_none_or(|kind| *kind == change.counter) => {
-                let matched = change
-                    .placed_by
-                    .iter()
-                    .copied()
-                    .filter(|&player| {
-                        placer
-                            .as_ref()
-                            .is_none_or(|who| player_in(who, Some(player), controller))
-                    })
-                    .count();
+            EventPattern::CountersChanged { counter, by, .. }
+                if counter.named().is_none_or(|kind| *kind == change.counter) =>
+            {
+                let named = |player: &PlayerId| {
+                    (by.as_ref()).is_none_or(|who| player_in(who, Some(*player), controller))
+                };
+                let matched = change.placed_by.iter().filter(|p| named(p)).count();
                 let unmatched = change.placed_by.len() - matched;
                 if unmatched == 0 {
                     return *actual == total;
@@ -297,9 +291,6 @@ impl EventBinding {
                 let mut maximum = total.clone();
                 maximum.subtract(&Quantity::from(unmatched as i64));
                 matched > 0 && *actual >= Quantity::from(matched as i64) && *actual <= maximum
-            }
-            EventPattern::CounterThreshold { counter, .. } if *counter == change.counter => {
-                *actual == total
             }
             _ => false,
         })

@@ -138,12 +138,13 @@ impl ValidatedPod {
 }
 /// CR 903.3: a commander is a legendary creature card, Vehicle card, or
 /// Spacecraft card with a power/toughness box.
-pub(super) fn commander_eligible(c: &Characteristics) -> bool {
+pub(super) fn commander_eligible(card: &Definition) -> bool {
+    let c = &card.characteristics;
     let subtype = |name: &str| c.subtypes.iter().any(|s| s == name);
     c.legendary
         && (c.kind == CardKind::Creature
             || subtype("Vehicle")
-            || subtype("Spacecraft") && c.power.is_some() && c.toughness.is_some())
+            || subtype("Spacecraft") && card.has_station_box())
 }
 
 /// What a deck breaks of its format's construction rules, whatever its cards do.
@@ -452,7 +453,7 @@ fn validate_pod_decks(
             cards.push(*d);
         }
         let eligible = match rules {
-            PodRules::Profile(_) => commander_eligible(&cards[0].characteristics),
+            PodRules::Profile(_) => commander_eligible(cards[0]),
             PodRules::Dynamic => {
                 cards.is_empty() || super::dynamic_admission::designation_admitted(&cards)
             }

@@ -1,5 +1,5 @@
 //! Static membership, devotion and pre-entry readers (`static_members`).
-use mtg_contracts::kir::{Atom, Cond, Layer, PlayerExpr, Pred, Ref, SetExpr, ZoneExpr};
+use mtg_contracts::kir::{Atom, Cond, PlayerExpr, Pred, Ref, SetExpr, ZoneExpr};
 use mtg_contracts::{Color, Quantity};
 
 use crate::engine::described::Named;
@@ -231,7 +231,7 @@ fn entry_candidates(
         .battlefield_static_sources(None)
         .filter(|target| target.id.card != entrant.id.card)
     {
-        let at = ReadAt::Below(Layer::Color);
+        let at = ReadAt::Now;
         if txn.described_at(filter, Holder::of(txn, entrant), target, at, None)? {
             candidates.push(target.id);
         }

@@ -8,6 +8,7 @@ pub mod catalog;
 mod funding;
 #[doc(hidden)]
 pub use funding::intrinsic_supply;
+use mtg_contracts::marks::MarkName;
 use mtg_contracts::{Catalog, Color, Quantity};
 use mtg_view::*;
 use std::collections::HashMap;
@@ -326,8 +327,9 @@ pub fn encode(
         // CR 701.15, 701.37: bit zero marks monstrous, bits 1..4
         // are the goaders in the observer's relative seat order.
         // CR 701.54a: bit 5 marks the effective bearer.
-        n[23] = i32::from(o.designations.monstrous) | (i32::from(o.designations.ring_bearer) << 5);
-        for &player in &o.designations.goaders {
+        n[23] = i32::from(o.marks.has(MarkName::Monstrous))
+            | (i32::from(o.marks.has(MarkName::RingBearer)) << 5);
+        for player in o.marks.givers(MarkName::Goaded) {
             n[23] |= 1 << (1 + relative(player));
         }
         // CR 122.1: -1/-1 counters, then every other kind together.
