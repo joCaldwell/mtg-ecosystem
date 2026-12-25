@@ -106,8 +106,6 @@ export interface ApplicationUpgrade {
 /** Requests are authenticated and Origin/rate checked by the existing host,
  * then dispatched outside its handler-wide SQL reservation. */
 export interface ApplicationExtension {
-  /** Fields kept in private records and omitted from the extension's browser JSON. */
-  readonly privateFields?: ReadonlySet<string>;
   matches(url: URL): boolean;
   handle(request: ApplicationRequest): Promise<void>;
   upgrade?(request: ApplicationUpgrade): void;

@@ -414,13 +414,13 @@ fn assemble_resume_with_json(
         viewer: PlayerId(seat),
         engine_build_id: identity.engine_build_id.clone(),
         server_build_id: identity.server_build_id.clone(),
-        catalog_sha256: identity.catalog_sha256.clone(),
         profile: profile.to_owned(),
         next: publications.next,
         state: publications.state,
         lifecycle: publications.lifecycle,
         stop: publications.stop,
         outcome: publications.outcome,
+        cards: Vec::new(),
     };
     let json = checked_resume(&resume)?;
     Ok((resume, json))

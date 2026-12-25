@@ -14,7 +14,7 @@ function failure(error: unknown): JournalFailure {
 }
 /** No database opens until the session has acquired its seat lock and checked
  * current authorization/manifest. Transactions, not Web Locks alone, enforce one
- * slot per origin/match/seat across build/catalog/schema changes. */
+ * slot per origin/match/seat across build/schema changes. */
 export class IndexedDBCommandJournal implements CommandJournal<CommandEnvelope> {
   readonly #codec: CommandCodec;
   readonly #factory: IDBFactory | undefined;

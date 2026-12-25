@@ -1,5 +1,6 @@
 import { ServiceError, type Actor, type ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
 import { playerCount } from "../shared/contracts.ts";
+import { gameView } from "./game-view.ts";
 import type { GameHistoryItem, GameRecap, GameRecord, GameRound, RoundSeat } from "../shared/contracts.ts";
 import { REPLAY_SCHEMA_VERSION } from "../web/src/presentation/replay-format.ts";
 import { isNonLossyReplayUpdate, readVerifiedReplay, validateUploadedReplay, type ExistingReplayMeta } from "./replay.ts";
@@ -30,7 +31,7 @@ function checked(value: unknown, players: number): GameRound {
   }) };
 }
 
-export function gameHistory(ports: ApplicationPorts, read: (actor: Actor, id: string) => GameRecord, options: { reconcile?: (game: GameRecord) => Promise<GameRecord>; now?: () => number } = {}) {
+export function gameHistory(ports: ApplicationPorts, read: (actor: Actor, id: string) => GameRecord, options: { rematch?: (actor: Actor, game: GameRecord) => boolean; reconcile?: (game: GameRecord) => Promise<GameRecord>; now?: () => number } = {}) {
   const db = ports.database;
   const now = options.now ?? Date.now;
   function item(game: GameRecord, title: string | null, round: number | null, known = new Map<string, GameHistoryItem["seats"][number]>()): GameHistoryItem {
@@ -47,7 +48,7 @@ export function gameHistory(ports: ApplicationPorts, read: (actor: Actor, id: st
         };
         known.set(key, facts);
       }
-      return "deck_id" in deck ? { ...facts, deckId: deck.deck_id } : facts;
+      return facts;
     });
     const player = "deck_id" in game.deck ? { deckId: game.deck.deck_id } : { preconName: game.deck.name };
     return { id: game.id, title, round, ...player, ended: game.completed_at ?? game.updated_at,
@@ -79,7 +80,7 @@ export function gameHistory(ports: ApplicationPorts, read: (actor: Actor, id: st
       const replay = replayRow?.schema_version === REPLAY_SCHEMA_VERSION
         ? { rounds: JSON.parse(replayRow.rounds) as number[], partial: replayRow.partial === 1 }
         : undefined;
-      return { game, item: item(game, title, rows.at(-1)?.round ?? null), rounds: rows.map(({ final, round, cursor, seats }) => ({ round, cursor, ...(final && { final: true as const }), seats: JSON.parse(seats) })),
+      return { game: gameView(game), rematch: options.rematch?.(actor, game) ?? false, item: item(game, title, rows.at(-1)?.round ?? null), rounds: rows.map(({ final, round, cursor, seats }) => ({ round, cursor, ...(final && { final: true as const }), seats: JSON.parse(seats) })),
         cards: game.bots ? game.deck.cards.map(({ oracle_id, quantity, role }) => ({ name: ports.cardName(oracle_id) ?? oracle_id, quantity, role })) : [],
         ...(replay ? { replay } : {}) };
     }),

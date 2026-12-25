@@ -4,7 +4,7 @@ export type { BoardExport, BoardRefusal, BoardStart, DropKind, NotNow };
 export type GameCards = ReadonlyArray<{ oracle_id: string; role: "card" | "commander" | "companion"; quantity: number }>;
 /** One of the owner's decks at a revision. */
 export interface GameDeck {
-  /** Private launch data by Oracle ID and copy, excluded from browser game records. */
+  /** By Oracle ID and copy. */
   deck_looks?: Record<string, (string | null)[]>;
   deck_id: number;
   revision: number;
@@ -80,10 +80,11 @@ export interface ReplayDecisionLocator {
   readonly cursor: string;
   readonly decision_token: string;
 }
+/** The site's private record of a game, every seat's deck included. A browser gets `GameView`. */
 export interface GameRecord {
-  /** Private launch data by handle for a game started from a playtest. */
+  /** By handle, for a game started from a playtest. */
   board_looks?: Record<string, string>;
-  /** Private too: the playtest's seat for each of the game's, which has none for whoever was already out. */
+  /** The playtest's seat for each of the game's, which has none for whoever was already out. */
   board_seats?: number[];
   /** Editable display name supplied by the site on owner reads. */
   title?: string | null;
@@ -128,13 +129,24 @@ export interface GameRecord {
    * excluded from history, recap, rounds and problem reports. */
   practice?: ReplayDecisionLocator;
 }
+/** A game as its player's browser is told of it (server/game-view.ts): nothing
+ * of another seat's deck, and no hash that a deck could be checked against. */
+export interface GameView extends Pick<GameRecord, "id" | "title" | "state" | "pause" | "outcome" | "created_at" | "updated_at" | "limit_stop" | "completed_at" | "consumers_stopped" | "server" | "absent_since" | "practice"> {
+  /** The player's own deck; for a board, the deck whose playtest it came from. */
+  deck: { deck_id: number; revision: number } | { precon: number; name: string };
+  /** How many players the game began with. */
+  players: number;
+  from_board: boolean;
+  /** Its server is still making room for it; it opens by itself. */
+  starting: boolean;
+  /** A problem report may keep it, and a finished one can be practised from. */
+  reportable: boolean;
+}
 /** Raw UTF-8 JSON wire payloads for the first read of a match session.
  * Validated verbatim by the browser SDK before any state is published. */
 export interface GameOpeningReads {
   client_config: string;
   resume: string;
-  presentation_descriptor: string | null;
-  presentation_body: string | null;
 }
 /** One-shot seat grant + initial wire reads returned by launch or resume.
  * `bootstrap_file` is a credential: hold in memory only and discard on consume. */
@@ -149,9 +161,9 @@ export interface HumanSeatResult {
 export interface HostedHumanSeat extends HumanSeatResult {
   deck_id?: number;
 }
-export interface GameLaunchResult<Admission = GameAdmission> {
+export interface GameLaunchResult<Admission = GameAdmission, Game = GameView> {
   admission: Admission;
-  game?: GameRecord;
+  game?: Game;
   opening?: GameOpening;
 }
 /** Minimal native stop identity survives account deletion until acknowledgment.
@@ -160,7 +172,7 @@ export type GameStopTarget = Pick<GameRecord, "id" | "identity" | "server">;
 /** `consumers` is every seat but 0, which the native worker plays. No credential is returned by status. */
 export interface NativeGameStatus {
   identity: GameIdentity;
-  /** The match's own catalog (seat file, manifest and resume). */
+  /** The match's own catalog ; no seat is told it. */
   catalog_sha256: string;
   consumers: readonly ("running" | "failed" | "stopped")[];
   /** Stable across native recovery for the current human decision; a new
@@ -215,7 +227,7 @@ export type GameDiagnosticEvent =
   | (GameStatusTiming & { source: "adapter"; game_id: string; stage: "ensure" | "status" | "stop" | "ensure_cleanup" | "child";
       cause: "aborted" | "identity_failure" | "state_unavailable" | "child_already_exited" | "private_file" | "status_decode"
         | "http_failure" | "schema_failure" | "transport_failure" | "adapter_failure" | "startup_protocol" | "startup_failure"
-        | "presentation_failure" | "token_mismatch" | "token_mismatch_exhausted"
+        | "token_mismatch" | "token_mismatch_exhausted"
         | "cleanup_started" | "cleanup_succeeded" | "cleanup_failed" | "child_exit" | "child_exit_during_stop" | "child_error" | "status_timing";
       attempt?: 1 | 2 | 3 | 4;
       /** Optional closed private-file observations; absence retains older sinks. */
@@ -269,14 +281,14 @@ export interface NativeGameAdapter {
   /** `owner_deleted`: the record is gone; also delete the game's stored data. */
   stop(game: GameStopTarget, reason: GamePause | "completed" | "shutdown" | "owner_deleted", signal: AbortSignal): Promise<void>;
   /** Return ONLY generated SeatBootstrap file bytes for human seat 0, <=4096
-   * bytes, bound to exact match/build/catalog and configured same-origin proxy.
+   * bytes, bound to exact match/build and configured same-origin proxy.
    * Caller must validate with the generated SDK before delivery. Never return
    * operator/bot capabilities, arbitrary JSON or a ClientConfig as seat auth. */
   humanBootstrap(game: GameRecord, signal: AbortSignal): Promise<string>;
   /** Fetch the human seat bootstrap and its initial wire reads in one host round trip. */
   humanOpening?(game: GameRecord, signal: AbortSignal): Promise<HumanSeatResult>;
   /** Use the generated native SDK parser, then verify viewer=0, match_id=game.id,
-   * exact engine/server/catalog pins and configured proxy origin. Must return
+   * exact engine/server pins and configured proxy origin. Must return
    * false for extra credentials or an unqualified delivery path. */
   validateHumanBootstrap(bytes: string, game: GameRecord): boolean;
 }
@@ -309,7 +321,7 @@ export interface GameServerView {
   /** When an update is required, the version the site offers (`release.json`). */
   needed_version: string | null;
   /** The owner's games on this server, ended ones until the owner removes them. */
-  games: GameRecord[];
+  games: GameView[];
 }
 export interface GameServersView {
   /** The site runs games on its own host too. */
@@ -349,11 +361,13 @@ export interface GameHistoryItem {
   round: number | null;
   deckId?: number;
   preconName?: string;
-  seats: { deckId?: number; commanders: string[]; art: PreconSummary["commander_art"] }[];
+  seats: { commanders: string[]; art: PreconSummary["commander_art"] }[];
 }
 export interface GameRecap {
   item: GameHistoryItem;
-  game: GameRecord;
+  game: GameView;
+  /** Every deck of the game is still as it was played, so the same lineup can play again. */
+  rematch: boolean;
   rounds: GameRound[];
   cards: { name: string; quantity: number; role: GameCards[number]["role"] }[];
   replay?: GameReplaySummary;

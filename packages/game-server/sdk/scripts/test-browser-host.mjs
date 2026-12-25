@@ -33,7 +33,7 @@ const build = JSON.parse(buildBytes);
 for (const file of build.files) assert.equal(sha(fs.readFileSync(path.join(sdk, 'dist', file.path))), file.sha256, 'Build artifact mismatch');
 const csp = "default-src 'none'; script-src 'self'; connect-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'";
 const files = new Map([['/', ['browser/live.html', 'text/html']], ['/live.mjs', ['browser/live.mjs', 'text/javascript']], ['/browser.js', ['dist/browser.js', 'text/javascript']]]);
-const permittedPaths = new Set(seats.flatMap(seat => ['get_resume', 'get_manifest', 'poll_events'].map(name => ROUTES[name].path.replace('{match_id}', seat.match))));
+const permittedPaths = new Set(seats.flatMap(seat => ['get_resume', 'poll_events'].map(name => ROUTES[name].path.replace('{match_id}', seat.match))));
 const proxyStatuses = [];
 let origin;
 const server = createServer(async (req, res) => {
@@ -89,11 +89,11 @@ try {
       }
     } finally { await browser.close(); }
   }
-  assert.equal(proxyStatuses.length, seats.length * 2 * 4, 'Four explicit reads per seat/browser; no retries');
+  assert.equal(proxyStatuses.length, seats.length * 2 * 3, 'Three explicit reads per seat/browser; no retries');
   assert(proxyStatuses.every(status => status === 200));
   const sources = ['browser/live.html', 'browser/live.mjs', 'scripts/test-browser-host.mjs', 'package-lock.json'].map(file => ({ path: file, sha256: sha(fs.readFileSync(path.join(sdk, file))) }));
   const report = { format_version: 1, status: 'real-browser-host-read-proof-passed',
-    scope: 'authenticated manifest/resume/stream reads only; no gameplay submissions, crash recovery, semantic queries or natural game',
+    scope: 'authenticated resume/stream reads only; no gameplay submissions, crash recovery, semantic queries or natural game',
     native_commit: nativeCommit, native_binary_sha256: binaryHash, native_info_sha256: sha(nativeInfoBytes),
     engine_build_id: nativeInfo.engine_build_id, server_build_id: nativeInfo.server_build_id,
     schema_sha256: build.schema_sha256, build_sha256: sha(buildBytes), node: process.version, playwright: '1.65.0',

@@ -2,8 +2,7 @@ import { facesOf } from './live-faces.ts';
 import { ownOriginImages, textOnlyImages, type Printings } from './live-printings.ts';
 import { REPLAY_SCHEMA_VERSION, MAX_REPLAY_WEIGHT, MAX_REPLAY_POOL, MAX_CHOICE_SUMMARY_CHARS, replayStepWeight, type StoredReplay as PackedReplay, type StoredReplayStep, type ReplayPools, POOLED_KEYS } from './replay-format.ts';
 export type { StoredReplay as PackedReplay } from './replay-format.ts';
-import type { Answer, Observation, SeatResume } from '@multiverse/game-server-sdk';
-import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
+import type { Answer, Observation, PrintedCard, SeatResume } from '@multiverse/game-server-sdk';
 import { observeLog, type LiveLog, type LogStep } from './live-log.ts';
 
 /** The recap can navigate the recording but never receives private views. */
@@ -218,7 +217,7 @@ export class Recording {
 
   /** Pack this recording into a viewer-only, object-pooled payload for server storage.
    * Rewrites card art to own-origin paths and preserves original cursors and decision tokens. */
-  pack(read: SeatResume, metadata: PresentationArtifact | null, startIndex = 0): PackedReplay | null {
+  pack(read: SeatResume, cards: readonly PrintedCard[], startIndex = 0): PackedReplay | null {
     if (!read.outcome) return null;
     const slice = startIndex > 0 ? this.steps.slice(startIndex) : this.steps;
     if (slice.length < 2) return null;
@@ -250,26 +249,6 @@ export class Recording {
       if (seenTokens.has(token)) choices.push([token, summary?.trim().slice(0, MAX_CHOICE_SUMMARY_CHARS) || null]);
     }
     const ownImage = ownOriginImages('/api/card-images');
-    const cleanMeta: PresentationArtifact | null = metadata && metadata.catalog_sha256 === read.catalog_sha256
-      ? {
-          presentation_version: metadata.presentation_version,
-          catalog_sha256: metadata.catalog_sha256,
-          cards: metadata.cards.map(card => ({
-            oracle_id: card.oracle_id,
-            printing_id: card.printing_id,
-            source_sha256: card.source_sha256,
-            ability_mapping: card.ability_mapping,
-            faces: card.faces.map(face => ({
-              face_index: face.face_index,
-              name: face.name,
-              oracle_text: face.oracle_text,
-              mana_cost: face.mana_cost,
-              type_line: face.type_line,
-              image_url: face.image_url ? ownImage(face.image_url, 'hand') : null,
-            })) as typeof card.faces,
-          })),
-        }
-      : null;
     if (BigInt(read.next) < BigInt(slice.at(-1)!.cursor)) return null;
     return {
       schema_version: REPLAY_SCHEMA_VERSION,
@@ -277,7 +256,6 @@ export class Recording {
         match_id: read.match_id,
         viewer: read.viewer,
         profile: read.profile,
-        catalog_sha256: read.catalog_sha256,
         protocol_version: read.protocol_version,
         engine_build_id: read.engine_build_id,
         server_build_id: read.server_build_id,
@@ -285,7 +263,7 @@ export class Recording {
         outcome: read.outcome,
       },
       partial: this.trimmed || startIndex > 0,
-      metadata: cleanMeta,
+      cards: cards.map((card) => ({ ...card, faces: card.faces.map((face) => ({ ...face, image_url: face.image_url && ownImage(face.image_url, 'hand') })) as typeof card.faces })),
       pools,
       steps,
       choices,
@@ -368,16 +346,15 @@ function rows<T>(pool: readonly T[], indices: readonly number[]): T[] | null {
 }
 
 /** Validate and unpack an archived replay payload into a read-only Recording
- * and final committed SeatResume + PresentationArtifact. Returns null if incompatible. */
-export function unpackReplay(raw: unknown): { readonly recording: Recording; readonly read: SeatResume; readonly metadata: PresentationArtifact | null } | null {
+ * and final committed SeatResume with the cards seen. Returns null if incompatible. */
+export function unpackReplay(raw: unknown): { readonly recording: Recording; readonly read: SeatResume; readonly cards: readonly PrintedCard[] } | null {
   if (!raw || typeof raw !== 'object') return null;
   const data = raw as Partial<PackedReplay>;
   if (data.schema_version !== REPLAY_SCHEMA_VERSION || !data.read || !data.read.outcome
     || !data.pools || !Array.isArray(data.steps) || data.steps.length < 2 || !Array.isArray(data.choices)) return null;
   const { read, pools } = data;
   if (POOLED_KEYS.some(key => !Array.isArray(pools[key]))) return null;
-  if (typeof read.match_id !== 'string' || !read.match_id || typeof read.viewer !== 'number' || typeof read.catalog_sha256 !== 'string') return null;
-  if (data.metadata !== null && (!data.metadata || data.metadata.catalog_sha256 !== read.catalog_sha256 || !Array.isArray(data.metadata.cards))) return null;
+  if (typeof read.match_id !== 'string' || !read.match_id || typeof read.viewer !== 'number' || !Array.isArray(data.cards)) return null;
   let prev = -1n;
   const steps: LogStep[] = [];
   for (const packed of data.steps) {
@@ -408,7 +385,6 @@ export function unpackReplay(raw: unknown): { readonly recording: Recording; rea
     viewer: read.viewer,
     engine_build_id: read.engine_build_id,
     server_build_id: read.server_build_id,
-    catalog_sha256: read.catalog_sha256,
     profile: read.profile,
     next: read.next,
     state: { status: 'available', observation: lastStep.observation },
@@ -418,6 +394,6 @@ export function unpackReplay(raw: unknown): { readonly recording: Recording; rea
   return {
     recording: Recording.restore(steps, choices, Boolean(data.partial)),
     read: finalRead,
-    metadata: data.metadata ?? null,
+    cards: data.cards,
   };
 }

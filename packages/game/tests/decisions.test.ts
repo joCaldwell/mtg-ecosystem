@@ -24,7 +24,7 @@ const labels = Object.freeze([{ handle: 'copy-a', name: 'Same label' }, { handle
 
 test('decision binding and live intent fence origin, match, seat, token, incarnation and revision', () => {
   const draft: LiveDecisionDraft = {
-    context: { binding: { origin: 'http://127.0.0.1:18741', match: 'a1', seat: '0', engineBuild: 'engine', serverBuild: 'server', catalog: 'catalog', protocol: 'schema' }, incarnation: 7, revision: '9007199254740993', token: 'decision' },
+    context: { binding: { origin: 'http://127.0.0.1:18741', match: 'a1', seat: '0', engineBuild: 'engine', serverBuild: 'server', protocol: 'schema' }, incarnation: 7, revision: '9007199254740993', token: 'decision' },
     request: { reason: { reason: 'discard' }, token: 'decision', player: 0, candidates: [{ candidate: 'object', object: 'a' }], shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0], min: 1, max: 1, repeat: false }], rules: [] } },
   };
   const binding = liveDecisionBinding(draft);

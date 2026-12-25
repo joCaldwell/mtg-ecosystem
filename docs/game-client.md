@@ -10,12 +10,13 @@ Browser client contract for authorized game sessions, command journaling, live t
 
 - Observed characteristics win over static metadata; no heuristics or turn-time external fetches.
 - Card images load only through the own-origin image route.
+- The browser knows a card's printed facts only from the `cards` of its own reads. It keeps them for the session, beside the kept log over a reload, and in the replay.
 - No service worker, no private cache, no URL secrets, no telemetry of private observations.
 - Archived replays (`game_replays`) live only on the product server behind owner/UI-only `no-store` routes with bounded sizes and own-origin art paths (never browser-cached); they are read-only recordings and never confer a seat or rules outcome.
 
 ## Authorization, reads and ownership
 
-- Bootstrap identity must match the host's pinned build and catalog identity.
+- Bootstrap identity must match the host's pinned builds. The match's catalog digest is host-private: it names every deck.
 - Seat capabilities live in memory only (discarded on unmount or reload).
 - Acquire the exclusive Web Lock before every session network or journal operation.
 - Cap `Retry-After` cooldowns at ≤60 s.
@@ -44,16 +45,12 @@ Browser client contract for authorized game sessions, command journaling, live t
 Provision from repo root with actual filenames/digests, a fresh `0700` private registry parent and `0600` seat files. Append asset paths from [pool-symbols.json](../packages/game-server/tools/pool-symbols.json) to `export-client.ts`.
 
 ```sh
-sh scripts/engine-env.sh node packages/game-server/tools/client-artifacts.ts \
-  packages/game-engine/tests/fixtures/expected-match-ir.json \
-  /absolute/protocol.schema.json /absolute/new-presentation
 sh scripts/engine-env.sh node packages/game-server/tools/export-client.ts \
   /absolute/client/dist /absolute/new-public-bundle \
   index.html assets/EXACT.js assets/EXACT.css
 /absolute/provision_client /absolute/NEW_REGISTRY /absolute/NEW_PRIVATE_EXPORT_DIR http://127.0.0.1:18741
 /absolute/mtg-server serve-client /absolute/NEW_REGISTRY 127.0.0.1:18741 \
-  /absolute/new-public-bundle BUNDLE_SHA256 \
-  /absolute/new-presentation ARTIFACT_MANIFEST_SHA256
+  /absolute/new-public-bundle BUNDLE_SHA256
 ```
 
 ## Qualification

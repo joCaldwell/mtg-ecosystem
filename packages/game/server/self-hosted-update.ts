@@ -35,7 +35,7 @@ const SEGMENT = /^[A-Za-z0-9@_-][A-Za-z0-9@._-]*$/;
 const safePath = (path: unknown): path is string => typeof path === "string" && path.length <= 255 && path.split("/").every(part => SEGMENT.test(part) && part !== "." && part !== "..");
 
 /** One digest over the launcher, Node runtime, bundled server, automated seat
- * worker and presentation producer: sha256sum-style lines in path order. */
+ * and worker: sha256sum-style lines in path order. */
 export function payloadDigest(files: readonly PackagedFile[]): string {
   const lines = files.filter(file => file.path !== ENGINE_FILE).map(file => `${file.sha256}  ${file.path}\n`).sort();
   return sha256(Buffer.from(lines.join("")));

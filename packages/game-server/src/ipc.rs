@@ -504,6 +504,7 @@ fn handle(worker: &mut Worker, directory: &Path, command: WorkerCommand) -> Work
                         protocol_version: crate::protocol::PROTOCOL_VERSION,
                         paying: paying && worker.open_decision(seat) != token,
                         status: worker.autopilot_status(seat),
+                        cards: Vec::new(),
                     },
                     status,
                     heads: worker.host_state().viewer_cursors,

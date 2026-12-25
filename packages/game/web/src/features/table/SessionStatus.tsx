@@ -10,7 +10,6 @@ export function SessionStatus({ snapshot, onStop, diagnostics = false }: { snaps
       {snapshot.connection !== 'ready' && <p>{connectionDetail(snapshot)}</p>}
       {diagnostics && snapshot.read?.lifecycle && <p>Host status: <strong>{snapshot.read.lifecycle.status.replaceAll('_', ' ')}</strong></p>}
       {outcome && <p>Rules outcome: <strong>{outcome.outcome === 'draw' ? 'Draw' : `Seat ${outcome.player + 1} wins`}</strong></p>}
-      {snapshot.metadataMissing && <p>Printed card details unavailable.</p>}
     </div>
     {snapshot.connection !== 'idle' && <button type="button" className={styles.release} onClick={onStop}>Release seat and clear view</button>}
   </section>;
