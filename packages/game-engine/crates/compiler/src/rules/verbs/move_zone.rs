@@ -87,15 +87,13 @@ pub(super) fn lower(
             return Err(step("move-zone", "entry.faceDown.destination"));
         }
         let ast::BattlefieldEntryModifiersFaceDown { characteristics } = face.as_ref();
-        let Some(listing) = characteristics.as_deref() else {
-            return Err(step("move-zone", "entry.faceDown.characteristics"));
-        };
         let mut to = Destination::battlefield(PlayerExpr::you(cx.context));
         if let Destination::Battlefield { face, .. } = &mut to {
-            *face = kir::EntryFace::FaceDown(lower_listing(listing)?);
+            *face = kir::EntryFace::FaceDown(face_down(characteristics.as_deref())?);
         }
-        return successor_move(cx, movement, to)?
-            .ok_or_else(|| step("move-zone", "entry.faceDown.successor"));
+        if let Some(moved) = successor_move(cx, movement, to)? {
+            return Ok(moved);
+        }
     }
     let what = what.as_ref();
     let you = PlayerExpr::you(cx.context);
@@ -681,7 +679,15 @@ fn successor_move(
     })))
 }
 
-fn lower_listing(listing: &ast::FaceDownCharacteristics) -> Result<kir::FaceDownEntry, Failure> {
+/// CR 708.2a: face down with the values the effect lists, if any.
+pub(super) fn face_down(
+    listing: Option<&ast::FaceDownCharacteristics>,
+) -> Result<kir::FaceDownEntry, Failure> {
+    let listing = listing.map(lower_listing).transpose()?;
+    Ok(kir::FaceDownEntry::plain(listing.map(Box::new)))
+}
+
+fn lower_listing(listing: &ast::FaceDownCharacteristics) -> Result<kir::FaceDownListing, Failure> {
     let ast::FaceDownCharacteristics {
         types,
         subtypes,
@@ -696,21 +702,16 @@ fn lower_listing(listing: &ast::FaceDownCharacteristics) -> Result<kir::FaceDown
             })
             .transpose()
     };
-    Ok(kir::FaceDownEntry {
-        ward: false,
-        listing: Some(Box::new(kir::FaceDownListing {
-            types: types
-                .iter()
-                .map(|kind| {
-                    crate::operands::card_kind(kind, "entry.faceDown.characteristics.types")
-                })
-                .collect::<Result<_, _>>()?,
-            subtypes: subtypes.clone(),
-            power: stat(power.as_deref(), "entry.faceDown.characteristics.power")?,
-            toughness: stat(
-                toughness.as_deref(),
-                "entry.faceDown.characteristics.toughness",
-            )?,
-        })),
+    Ok(kir::FaceDownListing {
+        types: types
+            .iter()
+            .map(|kind| crate::operands::card_kind(kind, "entry.faceDown.characteristics.types"))
+            .collect::<Result<_, _>>()?,
+        subtypes: subtypes.clone(),
+        power: stat(power.as_deref(), "entry.faceDown.characteristics.power")?,
+        toughness: stat(
+            toughness.as_deref(),
+            "entry.faceDown.characteristics.toughness",
+        )?,
     })
 }

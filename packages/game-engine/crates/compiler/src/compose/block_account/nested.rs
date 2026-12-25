@@ -142,11 +142,37 @@ impl Walker<'_> {
         };
         let mut mentions = source_rows().filter_map(mentioned);
         // `Some(true)`: every mention names the grantor. With no mention, an
-        // implied source is the object that has the ability (CR 113.7);
-        // mixed mentions leave a pronoun unbound.
+        // implied source is the object that has the ability (CR 113.7).
         let pronoun = match mentions.next() {
             None => Some(false),
             Some(first) => mentions.all(|kind| kind == first).then_some(first),
+        };
+        // CR 608.2c: where the quotation mentions both, a pronoun is what its
+        // own step mentions ("this creature deals damage equal to its
+        // power"). Anything less plain leaves it unbound.
+        let step = |at: &str| {
+            let mut parts = at.split('/').skip(1);
+            let mut prefix = String::new();
+            for name in ["effects", "steps"] {
+                if parts.next()? != name {
+                    return None;
+                }
+                prefix.push_str(&format!("/{name}/{}", parts.next()?));
+            }
+            Some(prefix + "/")
+        };
+        let spoken: Vec<(String, bool)> = source_rows()
+            .filter_map(|at| Some((at.to_owned(), mentioned(at)?)))
+            .collect();
+        let pronoun = |at: &str| {
+            pronoun.or_else(|| {
+                let step = step(at)?;
+                let mut kinds = (spoken.iter())
+                    .filter(|(at, _)| at.starts_with(&step))
+                    .map(|(_, kind)| *kind);
+                let first = kinds.next()?;
+                kinds.all(|kind| kind == first).then_some(first)
+            })
         };
         for mut entry in rows {
             // Its references and scopes are paths in the granting block.
@@ -156,7 +182,7 @@ impl Walker<'_> {
                     match &*row.r#ref {
                         ResolvedRef::Source(_) => match mentioned(&row.path)
                             .or_else(|| holder(&row.path))
-                            .or(pronoun)
+                            .or_else(|| pronoun(&row.path))
                         {
                             Some(true) => None,
                             Some(false) => Some(grant),
@@ -175,7 +201,8 @@ impl Walker<'_> {
                 }
                 RefEntry::Derived(row) => {
                     // A relation of the grantor has no scope to evaluate in.
-                    if matches!(&*row.derived.of, ResolvedRef::Source(_)) && pronoun != Some(false)
+                    if matches!(&*row.derived.of, ResolvedRef::Source(_))
+                        && pronoun(&row.path) != Some(false)
                     {
                         return Err(no("scope:quoted-antecedent"));
                     }

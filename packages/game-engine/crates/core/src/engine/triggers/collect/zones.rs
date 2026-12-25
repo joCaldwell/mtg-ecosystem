@@ -1,9 +1,10 @@
 //! Zone-change, entry, Room-unlock, sacrifice, discard, mill, and land-play witness collection.
 use super::observed;
+use crate::engine::events::ActionDone;
 use crate::engine::triggers::TriggerEventWitness;
 use crate::engine::{
-    Actual, AttachmentHost, BatchCause, Facet, FacetKind, Object, ObjectId, OccurrenceResult,
-    RulesTxn, Zone, ZoneAction,
+    Actual, AttachmentHost, BatchCause, Facet, FacetKind, Frame, Object, ObjectId,
+    OccurrenceResult, RulesTxn, Zone, ZoneAction,
 };
 use mtg_contracts::kir::EventPattern;
 
@@ -66,8 +67,38 @@ pub(super) fn collect_movements_and_unlocks(
     Ok(())
 }
 
+/// CR 702.110b: the permanent whose keyword action the instruction is part
+/// of, as it was just before the event; none once it has left.
+fn performing(
+    txn: &RulesTxn,
+    before: &RulesTxn,
+    cause: &BatchCause,
+) -> Result<Option<Box<ActionDone>>, String> {
+    let BatchCause::Instruction { stack_id, .. } = cause else {
+        return Ok(None);
+    };
+    let binding = txn.state.rules.frames.iter().rev().find_map(|frame| {
+        let Frame::Kernel { task } = frame else {
+            return None;
+        };
+        (task.pending_action()).filter(|binding| binding.origin.stack == *stack_id)
+    });
+    let Some(binding) = binding else {
+        return Ok(None);
+    };
+    let performer = binding.participant.object;
+    if !(before.current(performer)).is_ok_and(Object::present_on_battlefield) {
+        return Ok(None);
+    }
+    Ok(Some(Box::new(ActionDone {
+        action: binding.action,
+        by: before.object_before(performer)?,
+    })))
+}
+
 pub(super) fn collect_zone_actions_and_land_plays(
     txn: &RulesTxn,
+    before: &RulesTxn,
     members: &[Actual],
     witnesses: &mut Vec<TriggerEventWitness>,
 ) -> Result<(), String> {
@@ -80,6 +111,7 @@ pub(super) fn collect_zone_actions_and_land_plays(
                 witnesses.push(TriggerEventWitness::Sacrificed {
                     player: *player,
                     object: Box::new(prior.clone()),
+                    during: performing(txn, before, &member.cause)?,
                     controller_at_match: *player,
                 });
             }

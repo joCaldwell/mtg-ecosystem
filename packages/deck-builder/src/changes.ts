@@ -1,9 +1,10 @@
 // Additive invalidation vocabulary shared by both front doors and the UI.
-export const RESOURCES = ["decks", "deck", "inbox", "memories", "profile", "activity", "preferences", "settings", "agents", "focus", "stats", "cards", "playtest", "jobs", "servers", "playgroups", "comments"] as const;
+export const RESOURCES = ["decks", "deck", "inbox", "memories", "profile", "activity", "preferences", "settings", "agents", "focus", "stats", "cards", "playtest", "jobs", "servers", "lobbies", "playgroups", "comments"] as const;
 export type Resource = typeof RESOURCES[number];
 export interface Change { kind: string; deck_id?: number; deck_ids?: number[]; resources?: Resource[]; global_resources?: Resource[] }
 
 export function commandResources(operation: string): Resource[] {
+  if (/\/api\/lobbies/.test(operation)) return ["lobbies"];
   if (/focus/.test(operation)) return ["focus"];
   if (/\/api\/servers/.test(operation)) return ["servers"];
   if (/\/api\/playgroups/.test(operation)) return ["playgroups", "inbox"];

@@ -1,3 +1,4 @@
+import { isLegal } from "@mtg-ecosystem/deck-builder/formats";
 import type { CardData, DeckState } from "../api/client.ts";
 import type { CardMark } from "./marks.ts";
 import { pendingOf } from "./grouping.ts";
@@ -11,7 +12,7 @@ export interface AnnotatedResult {
   /** The most recent "reject" log entry containing the card; reason is the owner's decision_reason. */
   lastRejection: { revision: number; reason: string } | null;
   memories: number;
-  /** Legal in Commander. The card data also holds digital-only rebalanced cards, which are not. */
+  /** Legal in the deck's format. The card data also holds digital-only rebalanced cards, which are not. */
   legal: boolean;
   /** Off the list of cards live games play now; false while the list is unknown. */
   unplayable: boolean;
@@ -46,7 +47,7 @@ export function annotateResults(
       proposed: proposed.get(card.oracle_id) ?? null,
       lastRejection: rejection.get(card.oracle_id) ?? null,
       memories: marks.get(card.oracle_id)?.memories ?? 0,
-      legal: card.commander_legality === "legal",
+      legal: isLegal(card.legality),
       unplayable: !!playable && !playable.has(card.oracle_id),
     };
   });

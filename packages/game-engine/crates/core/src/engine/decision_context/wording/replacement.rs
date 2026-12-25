@@ -211,7 +211,7 @@ pub(in crate::engine::decision_context) fn arranged_card(
     };
     let id = *cards.get(usize::from(index))?;
     let permanent = txn.current(request.object()?).ok()?;
-    if permanent.face_down_component() == Some(id) && !txn.component_visible(viewer, permanent) {
+    if permanent.hides(id) && !txn.component_visible(viewer, permanent) {
         return Some("The face-down card".into());
     }
     Some(txn.physical_definition(id.card).ok()?.name.clone())
@@ -286,6 +286,16 @@ pub(super) fn entering(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> Optio
     }
     let handle = txn.handle_for(viewer, id).ok()?;
     Some(object_candidate_text(txn, viewer, &handle, false))
+}
+
+/// CR 508.4: the name of the token being created that asks what it attacks.
+pub(super) fn entering_token(frame: &Frame) -> Option<&str> {
+    match request(frame)? {
+        ReplacementChoice::EntryQuestion {
+            question: kir::EntryQuestion::Attack { token, .. },
+        } => token.as_ref()?.name.as_deref(),
+        _ => None,
+    }
 }
 
 /// CR 614.12a: what is given for the entry the question is about.

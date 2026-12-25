@@ -31,7 +31,8 @@ export function forkDeck(db: Database, actor: Actor, source: DeckSource, name: s
     // Forking one's own deck by its link is the ordinary fork.
     const foreign = parent.user_id !== actor.user_id;
     return withTransaction(db, () => {
-      const forkId = createDeck(db, actor, name, foreign ? {} : { parentId: deckId });
+      const forkId = createDeck(db, actor, name, { format: parent.format, ...(foreign ? {} : { parentId: deckId }) });
+      db.prepare("UPDATE decks SET cover_oracle_id = ? WHERE id = ?").run(parent.cover_oracle_id, forkId);
       if (foreign) {
         const handle = (db.prepare("SELECT handle FROM users WHERE id = ?").get(parent.user_id) as { handle: string }).handle;
         // Lineage by snapshot only: the other user's numeric id is theirs (§18.3)

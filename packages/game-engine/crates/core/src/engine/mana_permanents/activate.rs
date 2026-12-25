@@ -473,7 +473,7 @@ fn validate_permanent_mana_costs(
         || o.controller != player
         || !txn.is_live(player)
         || txn
-            .check_activation_source_terms(player, source, &a.cost().terms)
+            .check_activation_source_terms(player, source, None, &a.cost().terms)
             .is_err()
         || txn.mana_uses_left(source, slot, a) == Some(0)
         || (a.window.as_ref()).is_some_and(|window| !play_window::open(txn, player, window))

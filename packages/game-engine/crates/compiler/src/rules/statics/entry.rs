@@ -98,6 +98,58 @@ pub(super) fn as_enters(x: &ast::StaticEffectAsEnters) -> Result<Vec<StaticAbili
     Ok(std::iter::once(chosen).chain(counters).collect())
 }
 
+/// CR 614.1e, 708.11: "as [this permanent] is turned face up, put [N]
+/// counters on it", and as it enters when that is printed too.
+pub(super) fn as_turned_up(
+    x: &ast::StaticEffectAsTurnedFaceUp,
+) -> Result<Vec<StaticAbility>, Failure> {
+    let refused = || gap("as-turned-face-up");
+    let [
+        ast::Sentence {
+            condition: None,
+            condition_kind: None,
+            condition_position: None,
+            steps,
+            otherwise: None,
+            bindings,
+            after_conditional: None,
+        },
+    ] = &x.effects[..]
+    else {
+        return Err(refused());
+    };
+    let [step @ ast::Effect::PutCounters(put)] = &steps[..] else {
+        return Err(refused());
+    };
+    if !crate::references::names_source(&x.what)
+        || !matches!(&*put.on, ast::ObjectRef::It(_))
+        || step
+            .first_unread_field(&["counter", "count", "on"])
+            .is_some()
+    {
+        return Err(refused());
+    }
+    let amount = match bindings.as_deref().unwrap_or_default() {
+        [] => number(&put.count)?,
+        [binding] if matches!(&*put.count, ast::Amount::X(_)) => number(&binding.value)?,
+        _ => return Err(refused()),
+    };
+    let kind = object_counter_kind(&put.counter.r#type).map_err(|_| refused())?;
+    let own = |effect| ability(FunctioningZone::Battlefield, effect);
+    let mut abilities = vec![];
+    if x.also_enters.is_some() {
+        abilities.push(own(StaticEffect::EntersWithCounters {
+            affects: Scope::Source,
+            kind: kind.clone(),
+            amount: amount.clone(),
+            condition: None,
+            otherwise: None,
+        }));
+    }
+    abilities.push(own(StaticEffect::TurnsUpWithCounters { kind, amount }));
+    Ok(abilities)
+}
+
 /// CR 607.2d, 614.1c: what each of `abilities` whose answer the permanent
 /// keeps chooses from, in print order.
 pub(crate) fn kept_domains(abilities: &[ast::Ability]) -> Vec<kir::ChoiceDomain> {

@@ -1,14 +1,15 @@
-//! "Transform" (CR 701.27).
+//! "Transform" (CR 701.27) and "turn face up" or "face down" (CR 708).
 use super::*;
 
-/// CR 701.27a: turn the named, targeted or chosen permanents over.
+/// CR 701.27a, 708.2, 708.8: turn the named, targeted or chosen permanents over.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
-    who: &ast::PlayerRef,
+    who: Option<&ast::PlayerRef>,
+    to: kir::FaceTurn,
 ) -> Result<Instruction, Failure> {
-    if !matches!(who, ast::PlayerRef::You(_)) {
+    if !matches!(who, None | Some(ast::PlayerRef::You(_))) {
         return Err(step("transform", "player"));
     }
     let what = match what {
@@ -19,5 +20,5 @@ pub(super) fn lower(
         }
         _ => named::acts_on(cx, what, TargetRequirement::Permanent)?,
     };
-    Ok(cx.act(Verb::ChangeFace { what }))
+    Ok(cx.act(Verb::ChangeFace { what, to }))
 }

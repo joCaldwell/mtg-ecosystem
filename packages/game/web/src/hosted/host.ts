@@ -28,6 +28,8 @@ export interface GameBrowserHost {
   startRequestBudget?: () => () => void;
   /** Same-origin card image route (deck-builder `/api/card-images`). */
   cardImages?: string;
+  /** Load the pictures of the viewer's own deck, so a drawn card has its picture; returns how to stop. */
+  warmDeck?(deckId: number): () => void;
   /** Same-origin token printings route (deck-builder `/api/token-printings`). */
   tokenPrintings?: string;
   /** The signed-in product account, keying browser-local game preferences. */
@@ -52,6 +54,8 @@ export interface GameBrowserHost {
     humanGameSeat(id: string, signal: AbortSignal): Promise<HostedHumanSeat>;
     /** The owner ends the game with no result. */
     endGame(id: string): Promise<{ game: GameView }>;
+    /** Another player leaves a paused game, which ends it with no result. */
+    leaveGame(id: string): Promise<{ game: GameView }>;
     /** The owner removes an ended game, its host's copy included. */
     removeGame(id: string): Promise<{ removed: true }>;
     /** Opens the report `requestId` names, or with a note, sends it. */

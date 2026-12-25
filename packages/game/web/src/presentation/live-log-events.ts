@@ -222,7 +222,7 @@ export function turned(lines: Lines, was: ReadonlyMap<string, VisibleObject>, no
     // Transformed once since the view before, that view shows the face it had.
     const from = was.get(e.object), seen = now.get(e.object), name = seen?.names?.[0], up = seen?.token ? name?.replace(/ Token$/, '') : name;
     const both = e.change === 'transformed' && from && !from.face_down && up && from.names?.[0] !== name && events.filter((x) => x.kind === 'face_changed' && x.object === e.object).length === 1;
-    const words = [e.change !== 'transformed' ? ' was turned face up' : both ? ` transformed into ${up}` : ' transformed'], card = both ? from : object;
+    const words = [e.change === 'turned_face_up' ? ' was turned face up' : e.change === 'turned_face_down' ? ' was turned face down' : both ? ` transformed into ${up}` : ' transformed'], card = both ? from : object;
     lines.add(object.controller, [{ object: card }, ...words], { did: { what: 'turned', cards: [card], words } });
   }
 }
@@ -322,8 +322,8 @@ export function chosen(lines: Lines, view: View, was: ReadonlyMap<string, Visibl
   for (const object of view.objects) {
     if (JSON.stringify(was.get(object.handle)?.choices) === JSON.stringify(object.choices)) continue;
     lines.at = eventAt(events, (e) => ((e.kind === 'moved' || e.kind === 'departed') && e.successor === object.handle) || (e.kind === 'token_created' && e.object === object.handle));
-    // A secret answer shown now has a line of its own.
-    if (was.get(object.handle)?.choices?.length && events.some((e) => e.kind === 'choices_revealed')) continue;
+    // One made or shown while something resolved has a line of its own.
+    if (lines.at === undefined && events.some((e) => e.kind === 'choices_made')) continue;
     for (const { by, value } of object.choices ?? []) {
       const said = value.chosen === 'hidden' ? 'Chose in secret for ' : `Chose ${answerWords(value, (player) => seatWords(view, player))} for `;
       lines.add(by ?? object.controller, [said, { object }]);
@@ -331,12 +331,14 @@ export function chosen(lines: Lines, view: View, was: ReadonlyMap<string, Visibl
   }
 }
 
-/** What players had chosen in secret, as everyone is shown it. */
-export function unsealed(lines: Lines, view: View, events: readonly VisibleTableEvent[]): void {
+/** What players chose as something resolved (CR 608.2d), and what they had chosen in secret, as everyone is shown it. */
+export function choices(lines: Lines, view: View, events: readonly VisibleTableEvent[]): void {
   for (const [i, e] of events.entries()) {
-    if (e.kind !== 'choices_revealed') continue;
+    if (e.kind !== 'choices_made') continue;
     lines.at = i;
-    for (const { player, answer } of e.choices) lines.add(player, [`Revealed their choice: ${answerWords(answer, (seat) => seatWords(view, seat))}`]);
+    const said = new Map<number, string[]>();
+    for (const { player, answer } of e.choices) said.set(player, [...said.get(player) ?? [], answerWords(answer, (seat) => seatWords(view, seat))]);
+    for (const [player, words] of said) lines.add(player, [`${e.secretly ? 'Revealed their choice:' : 'Chose'} ${words.join(' and ')}`]);
   }
   lines.at = undefined;
 }

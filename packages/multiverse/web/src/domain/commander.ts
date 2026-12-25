@@ -1,7 +1,9 @@
-/** A card that can legally lead a Commander deck, from its exact Scryfall
+import { isLegal, type Legality } from "@mtg-ecosystem/deck-builder/formats";
+
+/** A card that can legally lead a deck of a format with commanders, from its exact Scryfall
  *  data: a commander by type or text (CR 903.3) that is legal in the format. */
-export function canLeadDeck(card: { is_commander: number | boolean; commander_legality: string }): boolean {
-  return !!card.is_commander && card.commander_legality === "legal";
+export function canLeadDeck(card: { is_commander: number | boolean; legality: Legality | null }): boolean {
+  return !!card.is_commander && isLegal(card.legality);
 }
 
 // EDHREC uses the front face, e.g. https://edhrec.com/commanders/rune-tail-kitsune-ascendant

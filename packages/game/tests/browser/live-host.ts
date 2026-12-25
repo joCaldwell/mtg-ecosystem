@@ -24,6 +24,8 @@ export type HostMode = 'name' | 'discard' | 'payment' | 'produce' | 'board' | 'l
 
 export interface HostOptions {
   signets?: boolean;
+  /** The last source gives up the tapped card or the dual. */
+  altar?: boolean;
   looked?: number;
   late?: boolean;
   floating?: boolean;
@@ -94,6 +96,10 @@ export async function host(page: Page, mode: HostMode, options: HostOptions = {}
     request.candidates.push({ candidate: 'object', object: 'walker' });
     request.shape.rows[0]!.allowed.push(4);
   }
+  if (options.altar && request.shape.shape === 'pay' && request.shape.step.step === 'produce') {
+    const from = [0, 5].map(i => request.candidates.push({ candidate: 'object', object: hand[i]!.handle }) - 1);
+    request.shape.step.sources.at(-1)!.options = [{ outputs: [['B']], reversible: false, effects: [{ effect: 'sacrifice', source: false }], takes: { count: 1, from } }];
+  }
   if (mode === 'divide') for (const object of hand.slice(0, 2)) object.zone = { zone: 'battlefield' } as never;
   if (mode === 'name') Object.assign(hand[1]!, { zone: { zone: 'battlefield' }, controller: 1 });
   if (mode === 'replace') for (const object of hand.slice(1, 3)) Object.assign(object, { zone: { zone: 'battlefield' }, controller: 1 });
@@ -132,7 +138,7 @@ export async function host(page: Page, mode: HostMode, options: HostOptions = {}
   const taps = mode === 'produce' && !options.tappers ? [{ candidate: 2, pay: { via: 'convoke', symbol: 'generic' } }] : [];
   const plan = { kind: 'plan', anchor: { anchor: 'stack', stack: 'synthetic-stack' }, taps, activations: [{ source: hand[1]!.handle, option: 0, output: 0 }, { source: hand[0]!.handle, option: 0, output: 0, color: 'C' }] };
   const advice: Record<string, object> = mode === 'produce' ? { [token]: plan } : mode === 'board' ? {
-    [token]: { ...plan, activations: [5, 1, 2].map((i, index) => ({ source: hand[i]!.handle, option: 0, output: index || options.signets ? 0 : 1 })) },
+    [token]: { ...plan, activations: [5, 1, 2].map((i, index) => ({ source: hand[i]!.handle, option: 0, output: index || options.signets || options.altar ? 0 : 1 })) },
   } : {};
 
   type Part = 'generic' | { color: string };
@@ -181,7 +187,7 @@ export async function host(page: Page, mode: HostMode, options: HostOptions = {}
       paid, fill, taps, ...((fill.length || taps.length) && { projected: count([...staged, ...fill], picks, taps) }), fill_reserve: [],
       recommended: free.flatMap(({ source, options: [only, ...rest] }) => !rest.length && only?.outputs.length === 1 && !only.effects ? [{ source, option: 0, output: 0 }] : []),
       uses: [...free.flatMap(({ source, options }) => options.flatMap(({ outputs, effects }, option) => outputs.map((colors, output) => ({ mana: { from: 'step', source, option, output }, pays: pays(colors[0]!), funds: !!paid.funding,
-        click: effects ? [] : pays(colors[0]!).filter(part => part !== 'generic' || options.length + outputs.length === 2) })))),
+        click: effects && options.length > 1 ? [] : pays(colors[0]!).filter(part => part !== 'generic' || options.length + outputs.length === 2) })))),
         ...paid.left.flatMap(m => m && 'from' in m.from && m.from.from === 'pool' ? [{ mana: m.from, pays: pays(m.color!), funds: false, click: pays(m.color!) }] : [])],
     };
   };

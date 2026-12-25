@@ -12,6 +12,8 @@ export interface GameWayBack {
 }
 export interface GameSessionProps {
   readonly gameId: string;
+  /** The seat the site says is this player's; a seat file for another is refused. */
+  readonly viewer: number;
   readonly bootstrapFile: File;
   /** Optional one-shot wire reads bundled with launch or seat delivery. */
   readonly opening?: { readonly client_config: string; readonly resume: string };
@@ -21,6 +23,8 @@ export interface GameSessionProps {
   readonly stopped?: string | undefined;
   /** The game will not run again: the session stops reading it once it no longer answers. */
   readonly over?: boolean;
+  /** Players whose browser is not at the table. */
+  readonly away?: readonly number[] | undefined;
   /** Host transport for the app-selected same-origin game proxy. */
   readonly requestFetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   /** Same-origin card image route, such as `/api/card-images`; every zone,
@@ -39,15 +43,15 @@ export interface GameSessionProps {
 export declare function GameSession(props: GameSessionProps): ReactElement;
 /** A finished game's final table as this tab kept it; opaque to hosts. */
 export interface FinalGame { readonly read: unknown; readonly cards: unknown }
-/** `gameId`'s final table if this tab kept one (a session that reads an
+/** `gameId`'s final table if this tab kept one for this account (a session that reads an
  * outcome keeps it); read it once, as the page opens. */
-export declare function loadFinalGame(gameId: string): FinalGame | null;
+export declare function loadFinalGame(gameId: string, account: string | undefined): FinalGame | null;
 /** Drops the kept final table of `gameId`, as the tab leaves that game. */
 export declare function forgetFinalGame(gameId: string): void;
 /** Keeps `gameId`'s final table for this tab; full or unavailable storage keeps none. */
-export declare function keepFinal(gameId: string, final: FinalGame): void;
+export declare function keepFinal(gameId: string, account: string | undefined, final: FinalGame): void;
 /** A kept final table or archived replay, read-only: input is off and the bar names the winner. */
-export declare function FinalGameTable(props: Omit<GameSessionProps, 'gameId' | 'bootstrapFile' | 'opening' | 'headingLevel'> & { readonly final: FinalGame; readonly recording?: unknown; readonly initialReplay?: number | string | undefined }): ReactElement;
+export declare function FinalGameTable(props: Omit<GameSessionProps, 'gameId' | 'viewer' | 'away' | 'bootstrapFile' | 'opening' | 'headingLevel'> & { readonly final: FinalGame; readonly recording?: unknown; readonly initialReplay?: number | string | undefined }): ReactElement;
 /** Fixed-layout top bar and felt surface shown immediately while starting or opening a game. */
 export declare function LiveTableShell(props: {
   readonly account?: string | undefined;

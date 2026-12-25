@@ -530,6 +530,7 @@ impl Export<'_> {
             completion_costs: _,
             // `attached_to` tells it (CR 702.103f).
             bestowed: _,
+            reconfigured: _,
             // By `component_face_down` and `components`.
             face_down: _,
             merged: _,
@@ -617,7 +618,7 @@ impl Export<'_> {
                 let at = At::Card(handle.clone());
                 self.drop_fact(at, part_id, DropKind::RememberedPayment);
             }
-            if let Some(FaceDown::Listed(_)) = face_down {
+            if let Some(FaceDown::Turned | FaceDown::Listed(_)) = face_down {
                 self.drop_fact(At::Card(handle.clone()), None, DropKind::FaceDownKind);
             }
             let owner = txn.state.rules.cards.get(&part.card);
@@ -631,7 +632,7 @@ impl Export<'_> {
                     FaceDown::Disguised => BoardFaceDown::Disguise,
                     FaceDown::Cloaked => BoardFaceDown::Cloak,
                     FaceDown::Manifested => BoardFaceDown::Manifest,
-                    FaceDown::Listed(_) => BoardFaceDown::Unknown,
+                    FaceDown::Turned | FaceDown::Listed(_) => BoardFaceDown::Unknown,
                 }),
             });
         }
@@ -982,6 +983,7 @@ impl Export<'_> {
             if txn.lost_host(object) {
                 object.attached_to = None;
                 object.bestowed = false;
+                object.reconfigured = false;
             }
         }
         load::load_held(&mut loaded, &held)?;

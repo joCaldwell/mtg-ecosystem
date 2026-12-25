@@ -2,6 +2,7 @@ import { ServiceError, type Actor, type ApplicationPorts } from "@mtg-ecosystem/
 import type { BoardStart } from "@multiverse/game-server-sdk";
 import type { GameCoordinatorOptions, GameDiagnosticEvent, GameOpening, GamePause, StoredGame, GameStopTarget, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
 import { ended, sameIdentity, statusValid, validateOpening, type CallFn } from "./games-admission.ts";
+import type { Presence } from "./presence.ts";
 import { hostGame, hostRef, seatCall } from "./host-game.ts";
 import { collectOpening } from "./relay-protocol.ts";
 
@@ -23,10 +24,18 @@ export interface SupervisionContext {
   save: (record: StoredGame) => Promise<boolean>;
   owned: Map<string, StoredGame>;
   inflight: Map<string, Promise<StoredGame>>;
+  presence: Presence;
+}
+
+/** Ends a game without a result; `seat` is whoever is gone. */
+export function interrupt(record: StoredGame, pause: GamePause, seat?: number): void {
+  delete record.limit_stop;
+  record.state = "interrupted"; record.pause = pause; record.outcome = null; record.absent_since = null;
+  if (seat !== undefined) record.pause_seat = seat;
 }
 
 export function createGameSupervisor(ctx: SupervisionContext) {
-  const { ports, options, sql, now, timeout, thinkTime, lifetime, isClosed, adapterFor, browserQualified, call, diagnostic, read, writeRecord, save, owned, inflight } = ctx;
+  const { ports, options, sql, now, timeout, thinkTime, lifetime, isClosed, adapterFor, browserQualified, call, diagnostic, read, writeRecord, save, owned, inflight, presence } = ctx;
   const { database: db, transaction } = ports;
   // Consecutive failed ensure/status calls per game on a host that stayed
   // connected. A live game rides out a few; a longer outage pauses it as
@@ -34,10 +43,16 @@ export function createGameSupervisor(ctx: SupervisionContext) {
   // it a fault that waits for Resume.
   const failures = new Map<string, number>();
   const TOLERATED = 3, RETRIED = 12;
+  // Only seat 0's wait is as new as its read; another person's may be from before
+  // their last answer. Their host's own clock is exact and comes first.
+  const BEHIND_MS = 5_000;
   // A finished game's host keeps serving reads this long, so the human seat's
   // open long poll (≤20 s) and its retries still bring the final view and outcome.
   const FINAL_READS_MS = 30_000;
   const finalReads = (game: StoredGame) => game.state === "completed" && !game.consumers_stopped && now() - (game.completed_at ?? 0) < FINAL_READS_MS;
+
+  /** When each server last came or went: an absence between two sweeps is no time to think either. */
+  const changed = new Map<string, number>();
 
   /** Fold a finished host absence into the record before it runs again. */
   function endAbsence(record: StoredGame) {
@@ -59,6 +74,22 @@ export function createGameSupervisor(ctx: SupervisionContext) {
     record.consumers_stopped = true;
     await save(record);
     owned.delete(record.id);
+  }
+
+  /** Stops what is left of a game just ended. A failed or deferred stop stays owned; supervision retries it. */
+  async function stopEnded(record: StoredGame, reason: GamePause): Promise<void> {
+    if (record.consumers_stopped) return;
+    owned.set(record.id, record);
+    const native = adapterFor(record);
+    if (native) try { await pause(native, record, reason); } catch { /* retried */ }
+  }
+
+  /** The first seat of a shared game whose person was removed, and the end of every such person's polls. Callers hold `sql`. */
+  function goneSeat(record: StoredGame): number | undefined {
+    if (!record.shared || ended(record)) return undefined;
+    const gone = (db.prepare("SELECT seat FROM game_people WHERE game_id=? AND (revoked_at IS NOT NULL OR user_id IS NULL) ORDER BY seat").all(record.id) as { seat: number }[]).map(row => row.seat);
+    for (const seat of gone) presence.cut(record.id, seat);
+    return gone[0];
   }
 
   /** The record's server is away or was removed. Absence pauses a live game
@@ -109,6 +140,8 @@ export function createGameSupervisor(ctx: SupervisionContext) {
       supervising = true;
       const wantOpening = Boolean(onOpening) && browserQualified(record, native);
       let status: NativeGameStatus;
+      // An answer slow to arrive tells of waits as they were when it was asked for.
+      const asked = now();
       let bundledOpening: GameOpening | undefined;
       const board = record.others ? undefined : await sql(() => {
         const row = db.prepare("SELECT board_json FROM game_boards WHERE game_id=?").get(record.id) as { board_json: string } | undefined;
@@ -136,7 +169,13 @@ export function createGameSupervisor(ctx: SupervisionContext) {
       if (status.outcome) {
         record.outcome = status.outcome.kind === "draw" ? { kind: "draw" } : { kind: "win", winner: status.outcome.winner };
         record.state = "completed"; record.pause = null; delete record.limit_stop; record.completed_at = now();
-        await save(record); return record;
+        // Whoever was removed while the host answered lost their seat in a game not over yet.
+        await sql(() => transaction(() => {
+          const gone = goneSeat({ ...record, state: "active" });
+          if (gone !== undefined) { delete record.completed_at; interrupt(record, "person_gone", gone); }
+          writeRecord(record);
+        }));
+        return record;
       }
       // The native clock is a person's decision limit; its seats stop on it,
       // so read it before their exit looks like a consumer failure.
@@ -151,7 +190,7 @@ export function createGameSupervisor(ctx: SupervisionContext) {
       // A self-hosted server's clock is its own, so its new wait starts when the site first sees it.
       record.waits = status.people.flatMap(({ seat, waiting_since }) => waiting_since === null ? [] :
         [record.waits.find(wait => wait.seat === seat && wait.host_since === waiting_since) ?? { seat, since: record.server ? now() : waiting_since, host_since: waiting_since }]);
-      const late = record.waits.find(wait => now() - Math.max(wait.since, record.resumed_at ?? 0) >= thinkTime);
+      const late = record.waits.find(wait => asked - Math.max(wait.since, record.resumed_at ?? 0, record.server && changed.get(record.server) || 0) >= thinkTime + (wait.seat ? BEHIND_MS : 0));
       if (late) return await timedOut(late.seat);
       record.state = "active"; record.pause = null;
       if (!await save(record)) { await call(signal => native.stop(record, "owner_deleted", signal), timeout, { game_id: record.id, stage: "stop", phase: "owner_deleted" }); owned.delete(record.id); return record; }
@@ -196,6 +235,8 @@ export function createGameSupervisor(ctx: SupervisionContext) {
           const saved = db.prepare("SELECT record_json FROM game_launches WHERE id=?").get(record.id) as { record_json: string } | undefined;
           return saved ? JSON.parse(saved.record_json) as StoredGame : null;
         })();
+        const gone = row ? goneSeat(row) : undefined;
+        if (row && gone !== undefined) { interrupt(row, "person_gone", gone); writeRecord(row); }
         if (row && restartActor && !isClosed() && (!row.server || options.servers?.browser_session_qualified(row.server)) && row.state === "paused" && row.pause !== "human_timeout" && row.pause !== "lifetime_exceeded" && row.pause !== "rule_fault") {
           failures.delete(row.id); endAbsence(row); row.state = "provisioning"; row.pause = null; row.consumers_stopped = false;
           if (!writeRecord(row)) throw new ServiceError("This game is no longer available.", 404);
@@ -262,6 +303,9 @@ export function createGameSupervisor(ctx: SupervisionContext) {
     if (isClosed() || !options.native?.lifecycle_qualified && !options.servers) return;
     const rows = await sql(() => db.prepare("SELECT record_json FROM game_launches").all() as { record_json: string }[]);
     const records = rows.map(row => JSON.parse(row.record_json) as StoredGame);
+    // Removed people lose their open polls before any host is asked anything.
+    const gone = await sql(() => new Set(records.filter(record => goneSeat(record) !== undefined).map(record => record.id)));
+    presence.prune();
     // A game whose server record is gone ends, paused or not, even when its
     // removal was interrupted or predates this process.
     const servers = new Set(records.flatMap(r => r.server && !ended(r) ? [r.server] : []));
@@ -271,7 +315,7 @@ export function createGameSupervisor(ctx: SupervisionContext) {
     // never answers cannot stall supervision of the site's or anyone else's.
     const queues = new Map<string, StoredGame[]>();
     // A game paused for absence comes back when its host answers again.
-    for (const record of records) if ((!["completed", "paused", "interrupted"].includes(record.state)) || record.pause === "native_unavailable" && record.absent_since != null || !record.consumers_stopped || owned.has(record.id) || record.server && removed.has(record.server) && !ended(record)) {
+    for (const record of records) if ((!["completed", "paused", "interrupted"].includes(record.state)) || record.pause === "native_unavailable" && record.absent_since != null || !record.consumers_stopped || gone.has(record.id) || owned.has(record.id) || record.server && removed.has(record.server) && !ended(record)) {
       const key = record.server ?? "", queue = queues.get(key);
       if (queue) queue.push(record); else queues.set(key, [record]);
     }
@@ -290,5 +334,5 @@ export function createGameSupervisor(ctx: SupervisionContext) {
     await drainStopJobs();
   }
 
-  return { finalReads, pause, run, runOpened, exclusive, drainStopJobs, tick };
+  return { changed, finalReads, pause, stopEnded, reconcile, run, runOpened, exclusive, drainStopJobs, tick };
 }

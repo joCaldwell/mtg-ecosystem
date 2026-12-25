@@ -170,7 +170,7 @@ async function perform(
   args: Record<string, unknown>,
   signal: AbortSignal,
 ): Promise<unknown> {
-  if (op === "admit") return adapter.admit(args.decks as Parameters<NativeGameAdapter["admit"]>[0], signal);
+  if (op === "admit") return adapter.admit(String(args.format), args.decks as Parameters<NativeGameAdapter["admit"]>[1], signal);
   const board = args.board as BoardStart | undefined;
   if (op === "check_board") {
     if (!board) throw new Error("Invalid board");

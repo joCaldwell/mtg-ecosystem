@@ -5,6 +5,8 @@ use mtg_witness::{check, exec, record, run_cases, setup};
 const SKULLCLAMP: &str = record!("65986c1b-8e51-4604-b685-d82fa7d1263a");
 const PACIFISM: &str = record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
 const BOOTS: &str = record!("c8b143ad-43ec-4e0d-a440-e348daa31391");
+const BALAN: &str = record!(witness_only "d12cfd46-73c2-4206-9a10-0d2e7d6ac87e");
+const RABBIT: &str = record!(witness_only "c739e180-2f14-41ed-8e7e-50b7df985f35");
 const DRACH_NYEN: &str = record!("aaf4a72b-9606-4d8c-a286-fbce4aa08f97");
 const GREAVES: &str = record!("ca204b66-8d0c-431a-8d34-282f7c2d17da");
 
@@ -196,6 +198,87 @@ fn attach_on_resolution_skullclamp_and_protection() {
             "any; 0H Mantle of the Ancients; 0G Skullclamp; 0G Pacifism; 0G Wild Growth; 0B Grizzly Bears; 0B Plains*5; libs Island*4",
             "play 0 t=4 pay=5..=9 prio; choice; t 1,2,3; recover; settle_stack",
             "attach 1=4; attach 2=4; zone 3=G0; pt 4=6/4",
+        ),
+        (
+            "all of a player's Equipment moves at once, from wherever it is",
+            &[BALAN, SKULLCLAMP, BOOTS, GREAVES],
+            "any; 0B Balan, Wandering Knight; 0B Skullclamp; 0B Swiftfoot Boots; 1B Lightning Greaves; 0B Grizzly Bears; 0B Plains*2; 0B Forest; libs Forest*4",
+            "use 1 t=4 pay=7; use 0 pay=5,6",
+            "attach 1=0; attach 2=0; attach 3=-; has_kw 0=double strike",
+        ),
+        (
+            "any number of Equipment is picked as the ability resolves",
+            &[
+                record!(witness_only "2f24637d-8d8e-49de-b229-4cdb97595ed7"),
+                SKULLCLAMP,
+                BOOTS,
+            ],
+            "any; 0B Beatrix, Loyal General; 0B Skullclamp; 0B Swiftfoot Boots; 0B Grizzly Bears; 0B Skullclamp; 0B Forest; libs Forest*4",
+            "use 4 t=3 pay=5; settle; to_choice; t 3; choice; chk offer_objs=1,2; recover; pickc 2; settle_stack",
+            "attach 1=-; attach 2=3; attach 4=3",
+        ),
+        (
+            "nothing is asked any more once the creature to attach Equipment to has left",
+            &[
+                record!(witness_only "c5b85aa7-6a76-4fe2-a63e-4f376b6c9af7"),
+                SKULLCLAMP,
+            ],
+            "any; 0H Battlefield Improvisation; 0B Skullclamp; 0B Plains*2; 1B Grizzly Bears; libs Forest*4",
+            "to_main 1; atk 4->0; pass 3; play 0 t=4 pay=2,3 prio; choice; chk offer_objs=1; concede 1; req; chk reason=2:Priority; recover",
+            "attach 1=-",
+        ),
+        (
+            "a found Equipment is attached before the shuffle",
+            &[
+                record!(witness_only "b3d99ea0-d61f-4394-8913-b4057c38ff3e"),
+                SKULLCLAMP,
+            ],
+            "any; 0B Stonehewer Giant; 0L Skullclamp; 0B Grizzly Bears; 0B Plains*2; libs Forest*4",
+            "use 0 pay=3,4 prio; choice; pickc 1; choice; chk shuffles 0=0; recover; pickc 2; settle_stack",
+            "zone 1=B; attach 1=2; shuffles 0=1",
+        ),
+        (
+            "only what is attached to the target comes off",
+            &[
+                record!(witness_only "44d54814-2eeb-4df8-b8d3-789f0bcb307a"),
+                SKULLCLAMP,
+                BOOTS,
+                GREAVES,
+            ],
+            "any; 0H Disarm; 0B Skullclamp; 0B Swiftfoot Boots; 0B Lightning Greaves; 0B Grizzly Bears*2; 0B Island; 0B Forest*2; libs Forest*4",
+            "use 1 t=4 pay=7; use 2 t=4 pay=8; use 3 t=5; play 0 t=4 pay=6",
+            "attach 1=-; attach 2=-; attach 3=5",
+        ),
+        (
+            "a granted ability unattaches the Equipment that granted it",
+            &[
+                record!(witness_only "d5f72164-441e-4e04-8b2b-0d6ab618d22e"),
+                BOOTS,
+            ],
+            "any; 0B Leonin Bola; 0B Swiftfoot Boots; 0B Llanowar Elves; 1B Grizzly Bears; 0B Forest*2; libs Forest*4",
+            "use 0 t=2 pay=4; use 1 t=2 pay=5; act_grant 2; t 3; pass; chk stack=1; chk attach 0=-; chk tap 3=n; recover; settle_stack",
+            "attach 0=-; attach 1=2; tap 2=y; tap 3=y",
+        ),
+        (
+            "a reconfigured Equipment is no creature until it comes off",
+            &[RABBIT],
+            "any; 0B Rabbit Battery; 0B Grizzly Bears; 0B Mountain*2; libs Forest*4",
+            "req; chk can_act 0.1=n; use 0.0 t=1 pay=2; chk attach 0=1; chk no_pt 0=y; chk pt 1=3/3; chk can_act 0.1=y; recover; use 0.1 pay=3",
+            "attach 0=-; pt 0=1/1; pt 1=2/2",
+        ),
+        (
+            "a reconfigured Equipment is a creature again once its host dies",
+            &[RABBIT, MURDER],
+            "any; 0B Rabbit Battery; 0B Grizzly Bears; 0H Murder; 0B Mountain; 0B Swamp*3; libs Forest*4",
+            "use 0.0 t=1 pay=3; play 2 t=1 pay=4,5,6",
+            "zone 0=B; attach 0=-; pt 0=1/1",
+        ),
+        (
+            "a later effect that makes it a creature takes it off",
+            &[RABBIT, record!("51092634-308e-4779-aa51-182715dbc734")],
+            "any; 0B Rabbit Battery; 0B Grizzly Bears; 0H March of the Machines; 0B Mountain; 0B Island*4; libs Forest*4",
+            "use 0.0 t=1 pay=3; play 2 pay=4,5,6,7 check; settle",
+            "zone 0=B; attach 0=-; pt 0=1/1",
         ),
     ]);
 }

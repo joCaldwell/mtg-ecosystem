@@ -125,6 +125,7 @@ const CLIPPY_INERT_SCRIPTS = new Set([
   "scripts/check-docs.py",
   "scripts/check-printed-regressions.py",
   "scripts/check-seats.py",
+  "scripts/check-formats.py",
   "scripts/check-test-budget.py",
   "scripts/engine-decks.py",
   "scripts/engine-doctor.ts",

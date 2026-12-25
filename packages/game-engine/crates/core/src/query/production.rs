@@ -290,6 +290,7 @@ pub(crate) fn static_interference(
         | StaticEffect::PayLifeOrEnterTapped { .. }
         | StaticEffect::RevealOrEnterTapped { .. }
         | StaticEffect::GiveToEnter { .. }
+        | StaticEffect::TurnsUpWithCounters { .. }
         | StaticEffect::EntersWithCounters { .. } => false,
         StaticEffect::DefinePowerToughness { power, toughness } => {
             own && reads_pt && !power.iter().chain(toughness).all(steady_amount)

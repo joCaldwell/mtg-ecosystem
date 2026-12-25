@@ -318,7 +318,7 @@ pub(super) fn arrival(
         blocking: None,
         attached_to,
         face: face @ (None | Some(ast::BattlefieldEntryModifiersFace::Transformed)),
-        face_down: None,
+        face_down,
     } = modifiers
     else {
         return Err(step("move-zone", "entry_modifier"));
@@ -344,9 +344,13 @@ pub(super) fn arrival(
         tapped,
         counters: move_zone::fixed_entry_counters(counters.as_deref().unwrap_or_default())?,
         attacking,
-        face: match face {
-            Some(_) => kir::EntryFace::Transformed,
-            None => kir::EntryFace::Front,
+        face: match (face, face_down.as_deref()) {
+            (Some(_), None) => kir::EntryFace::Transformed,
+            (None, None) => kir::EntryFace::Front,
+            (None, Some(down)) => {
+                kir::EntryFace::FaceDown(move_zone::face_down(down.characteristics.as_deref())?)
+            }
+            (Some(_), Some(_)) => return Err(step("move-zone", "entry_modifier")),
         },
         attached: match attached_to.as_deref() {
             Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(host)) => {

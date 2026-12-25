@@ -2,6 +2,7 @@
 // Public decks and their comments on Public decks, nothing else. Playgroups
 // and online status never show here (§19.1). Readable signed out.
 
+import { wrongSize } from "@mtg-ecosystem/deck-builder/formats";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { api, ApiError, errorWords } from "../../api/reader.ts";
 import type { PublicProfile } from "../../api/client.ts";
@@ -113,7 +114,7 @@ function Profile({ profile }: { profile: PublicProfile }) {
             art={d.commander_art} identity={d.color_identity}
             commanders={d.commanders.join(" + ") || <Text tone="faint">No commander yet</Text>}
             lineage={d.parent && <>Fork of {d.parent.slug ? <a href={href({ page: "shared", slug: d.parent.slug })}>{d.parent.owner_handle}/{d.parent.name}</a> : `${d.parent.owner_handle}/${d.parent.name}`}</>}>
-            {d.card_count !== 100 && <span data-wide>{d.card_count} of 100</span>}
+            {wrongSize(d.format, d.card_count) && <span data-wide>{wrongSize(d.format, d.card_count)}</span>}
           </DeckCard>)}
         </DeckGrid>
       )) : !profile.comments?.length ? <EmptyState icon="log" title="No comments on public decks" /> : (

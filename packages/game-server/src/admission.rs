@@ -1,7 +1,7 @@
 //! Read-only, exact-build admission bridge for the product coordinator.
 //! This command creates no registry, seed, seat, credential or consumer.
 use crate::start::{MAX_BOARD_REQUEST_BYTES, MAX_REQUEST_BYTES, bounded};
-use mtg_contracts::bulk_catalog::BulkArtifact;
+use mtg_contracts::{bulk_catalog::BulkArtifact, format::FormatId};
 use mtg_core::{
     BoardRefusal, BoardStart, DeckEntry, DeckInspection, Decklist, Feature, HOSTED_DYNAMIC_PROFILE,
     MatchConfig, PlayerId, inspect_board, inspect_dynamic_deck, match_profile, validate_pod,
@@ -18,10 +18,12 @@ pub struct AdmissionRequest {
     pub engine_build_id: String,
     pub server_build_id: String,
     pub catalog_sha256: String,
+    /// The rules the decks are built and played by.
+    pub format: FormatId,
     /// The pod's decks, seat 0 (the human's) first.
     pub decks: mtg_core::Seats<SeatDeck>,
 }
-/// `fill`: a bot's precon, whose unplayable cards become basic lands
+/// `fill`: a bot's deck, whose unplayable cards become basic lands
 /// (`bulk::fill`); the dynamic profile only.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -98,7 +100,8 @@ fn seat_rejected(detail: &'static str) -> SeatAnswer {
         inspection: None,
     }
 }
-/// Unique rows, and one or two distinct commanders each among them.
+/// Unique rows, no more than a player's cards, and distinct commanders among
+/// them. How many of each is the format's to say.
 fn unique_rows(deck: &Decklist) -> bool {
     let unique = deck
         .cards
@@ -109,9 +112,8 @@ fn unique_rows(deck: &Decklist) -> bool {
         .commanders
         .iter()
         .collect::<std::collections::BTreeSet<_>>();
-    deck.cards.len() <= 100
+    deck.cards.len() <= mtg_core::OWNED_LIMIT
         && unique.len() == deck.cards.len()
-        && (1..=2).contains(&deck.commanders.len())
         && commanders.len() == deck.commanders.len()
         && commanders.is_subset(&unique)
 }
@@ -137,6 +139,9 @@ pub fn admit_with_artifact(
     }
     if request.profile == HOSTED_DYNAMIC_PROFILE {
         return admit_dynamic(request, preloaded);
+    }
+    if request.format != FormatId::of_fixed_profiles() {
+        return rejected("profile", "profile has no decks of this format");
     }
     let Some(profile) = match_profile(&request.profile) else {
         return rejected("profile", "unknown profile");
@@ -290,8 +295,8 @@ pub(crate) fn answer(
         _ => Err("invalid admission request".into()),
     }
 }
-/// Any Commander deck whose every card executes, checked against the bulk
-/// catalog shipped with this server; a rejection lists every failing card.
+/// Any deck of the request's format whose every card executes, checked against
+/// the bulk catalog shipped with this server; a rejection lists every failing card.
 fn admit_dynamic(request: AdmissionRequest, preloaded: Option<&BulkArtifact>) -> AdmissionResponse {
     let identity = [
         &*request.engine_build_id,
@@ -303,6 +308,10 @@ fn admit_dynamic(request: AdmissionRequest, preloaded: Option<&BulkArtifact>) ->
         Err(rejection) => return *rejection,
     };
     let artifact = &*loaded;
+    let format = request.format;
+    if !format.players.seats(request.decks.len()) {
+        return rejected("format", "the format is not for this many players");
+    }
     let mut seats = Vec::new();
     for seat in &request.decks {
         let mut deck = Decklist {
@@ -315,15 +324,10 @@ fn admit_dynamic(request: AdmissionRequest, preloaded: Option<&BulkArtifact>) ->
             ));
             continue;
         }
-        if seat.fill && crate::bulk::fill(artifact, &mut deck).is_err() {
-            return rejected(
-                "unavailable",
-                "Commander ban policy or basic lands unavailable",
-            );
+        if seat.fill && crate::bulk::fill(artifact, format, &mut deck).is_err() {
+            return rejected("unavailable", "basic lands unavailable");
         }
-        let Ok(inspection) = inspect_dynamic_deck(artifact, &crate::bulk::rows(&deck)) else {
-            return rejected("unavailable", "Commander ban policy is invalid");
-        };
+        let inspection = inspect_dynamic_deck(artifact, format, &crate::bulk::rows(&deck));
         seats.push(if inspection.admissible() {
             deck.cards.sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
             SeatAnswer::Admitted { deck }
@@ -336,7 +340,7 @@ fn admit_dynamic(request: AdmissionRequest, preloaded: Option<&BulkArtifact>) ->
     }
     answered(request, seats)
 }
-/// The Oracle IDs a deck may hold under the dynamic profile, for the site.
+/// The Oracle IDs whose cards execute, for the site. It knows which are legal where.
 pub fn playable() -> Result<(), Box<dyn std::error::Error>> {
     let directory = crate::bulk::directory()?;
     let catalog_sha256 = crate::bulk::manifest_sha256(&directory)?;
@@ -346,7 +350,7 @@ pub fn playable() -> Result<(), Box<dyn std::error::Error>> {
         serde_json::json!({
             "profile": HOSTED_DYNAMIC_PROFILE,
             "catalog_sha256": catalog_sha256,
-            "oracle_ids": mtg_core::playable_oracle_ids(&artifact)?,
+            "oracle_ids": mtg_core::playable_oracle_ids(&artifact),
         })
     );
     Ok(())

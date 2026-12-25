@@ -450,6 +450,7 @@ fn public_candidate_order(
                     mut tap_payers,
                     mut tapped,
                     waterbend,
+                    hybrid,
                     equivalent,
                 },
         } => {
@@ -484,6 +485,7 @@ fn public_candidate_order(
                     tap_payers,
                     tapped,
                     waterbend,
+                    hybrid,
                     equivalent,
                 },
             }
@@ -1014,6 +1016,10 @@ fn payment_decision(
                 tap_payers,
                 tapped,
                 waterbend,
+                hybrid: match &txn.state.rules.frame {
+                    Frame::Mana { cast } => txn.open_hybrid(cast)?,
+                    _ => vec![],
+                },
             },
             candidates,
         )

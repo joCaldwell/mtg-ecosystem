@@ -1,3 +1,4 @@
+import { seatName } from './seat-names.ts';
 import type { PlayCard, PlayCast, PlayCasts } from '@multiverse/game-ui';
 import { seatTones, type View } from './live-printings.ts';
 import type { LogStep } from './live-log.ts';
@@ -91,7 +92,7 @@ export function castsAt({ end, ...feed }: CastFeed, at: string | null, row: Cast
   const by = (cursor: string, to: string | null) => to === null || BigInt(cursor) <= BigInt(to);
   if (end !== null && by(end, at)) feed = { ...feed, casts: feed.casts.filter((c) => by(end, c.step.cursor)) };
   const inRow = (cursor: string) => row !== null && BigInt(cursor) >= BigInt(row.from);
-  const tones = seatTones(view), seat = (player: number) => ({ name: `Seat ${player + 1}`, tone: tones.get(player) ?? 1 });
+  const tones = seatTones(view), seat = (player: number) => ({ name: seatName(player), tone: tones.get(player) ?? 1 });
   const cardOf = ({ id, step }: Cast | Trigger) => cardsAt(step)?.find((card) => card.id === id);
   const nameOf = (card: PlayCard) => card.onStack?.name ?? card.face.name;
   const happened = feed.triggers.filter((t) => by(t.step.cursor, at));

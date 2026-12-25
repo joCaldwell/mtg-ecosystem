@@ -34,6 +34,7 @@ export interface PublicProfile {
     slug: string;
     name: string;
     category: DeckCategory;
+    format: string;
     color_identity: string;
     commanders: string[];
     commander_art: CardArt[];
@@ -57,10 +58,10 @@ export function publicProfile(db: Database, viewer: Actor | null, handle: string
   if (!user || (!insider && profileWithheld(db, user.id))) throw new ServiceError("There is no one with that handle", 404);
   const listed = insider ? "1" : `NOT ${withheldSql("d", "u")}`;
   const decks = db.prepare(
-    `SELECT d.id, d.slug, d.name, d.category, d.color_identity, d.parent_owner_handle, d.parent_slug, d.parent_name,
+    `SELECT d.id, d.slug, d.name, d.category, d.format, d.color_identity, d.parent_owner_handle, d.parent_slug, d.parent_name,
             (SELECT TOTAL(quantity) FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.role != 'companion' AND dc.maybe = 0) AS card_count
      FROM decks d JOIN users u ON u.id = d.user_id WHERE d.user_id = ? AND ${PUBLIC_DECK("d", "u")} AND ${listed} ORDER BY d.name`,
-  ).all(user.id) as unknown as Array<{ id: number; slug: string; name: string; category: DeckCategory; color_identity: string; card_count: number; parent_owner_handle: string | null; parent_slug: string | null; parent_name: string | null }>;
+  ).all(user.id) as unknown as Array<{ id: number; slug: string; name: string; category: DeckCategory; format: string; color_identity: string; card_count: number; parent_owner_handle: string | null; parent_slug: string | null; parent_name: string | null }>;
   const commanders = db.prepare(
     `SELECT c.oracle_id, c.name, c.image_art_crop, c.artist FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id
      WHERE dc.deck_id = ? AND dc.role = 'commander' AND dc.maybe = 0 ORDER BY c.name`,
@@ -75,7 +76,7 @@ export function publicProfile(db: Database, viewer: Actor | null, handle: string
     decks: decks.map(d => {
       const cards = art(d.id);
       return {
-        slug: d.slug, name: d.name, category: d.category, color_identity: d.color_identity, card_count: d.card_count,
+        slug: d.slug, name: d.name, category: d.category, format: d.format, color_identity: d.color_identity, card_count: d.card_count,
         commanders: cards.map(c => c.name),
         commander_art: cards.map(creditedArt).filter((c): c is CardArt => c !== null),
         parent: publicParent(db, d.parent_slug && d.parent_owner_handle ? { owner_handle: d.parent_owner_handle, slug: d.parent_slug, name: d.parent_name ?? "" } : null),

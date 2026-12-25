@@ -281,7 +281,7 @@ pub(super) fn project_or_reuse_stored_object(
         && *statics == core.statics
         && *restrictions == core.restrictions
         && *activation_bans == core.activation_bans
-        && *token == core.token
+        && *token == object_core::shown_token(object, core.token.clone(), identified)
         && *mana_text == core.mana_text
         && *designations == core.designations
         && characteristics.as_ref() == Some(&core.characteristics)
@@ -586,7 +586,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         statics,
         restrictions,
         activation_bans,
-        token,
+        token: object_core::shown_token(object, token, identified),
         mana_text,
         // CR 708.2a: the printed card a copy shows goes with identity, like
         // `oracle_id` and `faces`.

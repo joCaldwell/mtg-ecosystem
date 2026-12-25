@@ -1,3 +1,4 @@
+import { formatOf, sizeFits, sizeText } from "@mtg-ecosystem/deck-builder/formats";
 import { PriceLink } from "./printing/Choices.tsx";
 import { GuestStatus } from "./GuestSave.tsx";
 import { useFolders } from "../../app/Folders.tsx";
@@ -53,7 +54,7 @@ export function DeckHeader({ compact = false, review }: { compact?: boolean; rev
     setDraft(null);
   }
 
-  const count = computed.card_count;
+  const count = computed.card_count, format = formatOf(deck.format);
   // A deck holding only its commander has nothing to assess or check yet.
   const filled = state.cards.some((c) => c.role !== "commander");
   const errors = checks.filter((c) => c.severity === "error").length;
@@ -172,7 +173,7 @@ export function DeckHeader({ compact = false, review }: { compact?: boolean; rev
           {/* The figures open the tabs that explain them. */}
           <div className={styles.count} role="group" aria-label="Deck counts">
             <button type="button" className={styles.stat} aria-description="Open stats" onClick={() => ui.setTab("stats")}>
-              <b className={count === 100 ? undefined : styles.warn}>{count}</b> / 100 cards
+              <b className={sizeFits(format, count) ? undefined : styles.warn}>{count}</b> / {sizeText(format)} cards
             </button>
             {filled && <button type="button" className={styles.stat} aria-description="Open the checks" onClick={() => ui.setTab("checks")}>
               {checks.length === 0 ? <><Icon name="check" size={14} className={styles.clear} /> Checks clear</> : <>
