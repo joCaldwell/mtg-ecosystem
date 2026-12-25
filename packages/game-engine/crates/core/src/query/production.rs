@@ -602,7 +602,11 @@ fn atom_stable(atom: &Atom, counters_move: bool) -> bool {
 /// which phase, so conditions on them keep their answer. So does whether, or how many, permanents
 /// match a filter that no tap changes while none of them may leave. Any other
 /// condition may read what a mana ability or its cost changes.
-fn cond_stable(cond: &Cond, counters_move: bool, may_leave: &impl Fn(&Pred) -> bool) -> bool {
+pub(crate) fn cond_stable(
+    cond: &Cond,
+    counters_move: bool,
+    may_leave: &impl Fn(&Pred) -> bool,
+) -> bool {
     let stable = |cond: &Cond| cond_stable(cond, counters_move, may_leave);
     match cond {
         Cond::Among { player, players } => {

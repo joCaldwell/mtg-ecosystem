@@ -4,15 +4,15 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::query::production::{
-    BoardReads, Holder, admits_noncreature, damage_moves_counters, moves_no_counter, own_change,
-    set_reads_pt, static_interference, tap_stable,
+    BoardReads, Holder, admits_noncreature, cond_stable, damage_moves_counters, moves_no_counter,
+    own_change, set_reads_pt, static_interference, tap_stable,
 };
 use crate::query::{CharacteristicsFacts, Tri, matches_atom, player_in};
 use mana::{BoardProduction, EffectEnd, board_interference, effect_end, leaving_frees_mana};
 use mtg_contracts::kir::{
-    Amount, Ask, Atom, Change, EventPattern, Lasting, Math, OfPlayer, OfThing, OfThings,
-    PlayerAction, PlayerRestriction, ProducedType, Ref, Row, SetExpr, StaticEffect, StaticRule,
-    ZoneExpr,
+    Amount, Ask, Atom, Change, Cmp, Cond, EventPattern, Lasting, Math, OfPlayer, OfThing, OfThings,
+    PlayerAction, PlayerExpr, PlayerRestriction, Pred, ProducedType, Ref, Row, SetExpr,
+    StaticEffect, StaticRule, ZoneExpr,
 };
 use mtg_contracts::{CostTerm, ManaColors, ManaOutput, ManaSplit};
 use payments::ManaUse;
@@ -320,7 +320,8 @@ fn rule_index(rules: &mut Vec<ManaUnitRule>, rule: ManaUnitRule) -> usize {
 
 /// The most each set of colours and all sources together could add. A
 /// source counts its best tapping ability plus its best that only
-/// sacrifices it, whatever condition, rider or extra cost those have, plus
+/// sacrifices it, whatever rider or extra cost those have and unless a
+/// condition keeps them unusable all payment ([`only_ends`]), plus
 /// every use of each ability that does neither ([`uses_staying`]). A tap
 /// also counts the mana triggers it could set off ([`triggered_bound`]). A
 /// flexible ability counts toward every set with a colour it could make.
@@ -467,6 +468,11 @@ fn source_ceiling_groups(
             || ability.timing.is_some()
             || (ability.window.as_ref()).is_some_and(|w| !play_window::open(txn, player, w))
             || (txn.mana_uses_left(id, slot, &ability)).is_some_and(|left| left == 0)
+            || (ability.condition.as_ref()).is_some_and(|condition| {
+                only_ends(condition, whole.reads)
+                    && txn.evaluate_condition(&Binder::sourced(player, Some(id)), condition)
+                        == Ok(false)
+            })
         {
             continue;
         }
@@ -963,6 +969,20 @@ fn only_falls(amount: &Amount, board: BoardReads) -> bool {
             object: Ref::Source,
             fact: OfThing::Counters(_),
         } => !board.counters_move,
+        Ask::Player {
+            who: PlayerExpr::Where {
+                players, condition, ..
+            },
+            fact: OfPlayer::Number,
+        } => players.is_opponents_of_you() && only_ends(condition, board),
+        // One of the opponents counted above. A payer's mana abilities give
+        // them no counters ([`ManaSteps`]), unless damage goes elsewhere.
+        Ask::Player {
+            who: PlayerExpr::Is {
+                who: Ref::BoundVar { .. },
+            },
+            fact: OfPlayer::Counters,
+        } => !board.counters_move,
         // CR 700.5: no payment adds a permanent with a mana cost.
         Ask::Player {
             fact: OfPlayer::Devotion(_),
@@ -982,6 +1002,31 @@ fn only_falls(amount: &Amount, board: BoardReads) -> bool {
         Row::Math(Math::Difference | Math::Among(_)) => false,
         Row::Math(Math::Times(_) | Math::Fraction | Math::Sum(_) | Math::GreaterOf(_)) => {
             amount.parts().all(|part| only_falls(part, board))
+        }
+    }
+}
+
+/// CR 602.5, 605.3a: whether a payment can only end `condition`: false as it
+/// starts, it stays false.
+fn only_ends(condition: &Cond, board: BoardReads) -> bool {
+    match condition {
+        Cond::All { conditions } => conditions.iter().all(|c| only_ends(c, board)),
+        Cond::Exists {
+            set:
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    filter,
+                },
+        } => shrinks_only(filter, board),
+        Cond::Compare {
+            left,
+            cmp: Cmp::AtLeast,
+            right: Amount::Fixed { .. },
+        } => only_falls(left, board),
+        // CR 400.7: it is a new object each time it enters.
+        condition => {
+            *condition == Cond::source_entered()
+                || cond_stable(condition, board.counters_move, &|_: &Pred| true)
         }
     }
 }
