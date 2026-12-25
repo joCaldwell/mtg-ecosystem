@@ -137,8 +137,13 @@ impl Paying {
         }
     }
 
+    /// CR 118.3c, 608.2c: its payer can't decline a required price once the
+    /// mana for it is in their pool; they may always leave mana unmade.
     fn must(&self, txn: &RulesTxn) -> Result<bool, String> {
-        Ok(self.step(txn)?.is_some_and(|step| step.must))
+        if !self.step(txn)?.is_some_and(|step| step.must) {
+            return Ok(false);
+        }
+        Ok(self.cost.mana.is_none() || self.spending.is_some() || self.funded(txn)?)
     }
 
     fn asks_amount(&self, txn: &RulesTxn) -> Result<bool, String> {
@@ -866,6 +871,14 @@ pub(in crate::engine) fn abandon(
 ) -> Result<(), String> {
     if undo && txn.is_live(payment.payer) {
         txn.undo_mana_receipts(payment.payer, &payment.receipts)?;
+    }
+    // CR 118.3c: the pool it goes back to may already hold what is due.
+    if undo && payment.cost.mana.is_some() && txn.is_live(payment.payer) {
+        let mut again = payment.clone();
+        (again.receipts, again.spending) = (vec![], None);
+        if again.must(txn)? {
+            return advance(txn, again);
+        }
     }
     if declined {
         answered(txn, payment, false)?;

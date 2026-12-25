@@ -85,12 +85,7 @@ fn target_together(what: &ast::ObjectRef, announced: bool) -> Result<Option<Toge
         return Ok(None);
     };
     let refused = || operand("target", "group_constraints");
-    let zone = target_zone(&target.filter);
-    let one_graveyard = zone.is_some_and(|zone| {
-        zone.owner.as_deref()
-            == Some(&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::AnySingle)
-    });
-    let printed = match target.group_constraints.as_deref() {
+    Ok(match target.group_constraints.as_deref() {
         None => None,
         Some([ast::GroupConstraint::SameController(_)]) => Some(Together::Same {
             by: Compared::Controller,
@@ -121,15 +116,35 @@ fn target_together(what: &ast::ObjectRef, announced: bool) -> Result<Option<Toge
             })
         }
         Some(_) => return Err(refused()),
-    };
-    match (printed, one_graveyard) {
-        (printed, false) => Ok(printed),
-        (None, true) => Ok(Some(Together::Same {
-            by: Compared::Owner,
-            with: None,
-        })),
-        (Some(_), true) => Err(refused()),
+    })
+}
+
+/// CR 400.1, 404.1, 601.2c: several cards from "a single graveyard" or "an
+/// opponent's graveyard" have one owner, whoever that is. Read once the number
+/// of `target`, the occurrence `what`, is known.
+pub(crate) fn share_graveyard(
+    target: &mut TargetSpec,
+    what: &ast::ObjectRef,
+) -> Result<(), Failure> {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    let (filter, _) = target_occurrence(what)?;
+    let one = target_zone(filter).is_some_and(|zone| {
+        let owner = zone.owner.as_deref();
+        zone.zone == ast::Zone::Graveyard
+            && matches!(owner, Some(Owner::AnySingle | Owner::AnOpponent))
+    });
+    if !one || !target.number.is_several() {
+        return Ok(());
     }
+    let shared = Some(Together::Same {
+        by: Compared::Owner,
+        with: None,
+    });
+    if target.together.is_some() && target.together != shared {
+        return Err(operand("target", "group_constraints"));
+    }
+    target.together = shared;
+    Ok(())
 }
 
 /// CR 107.3, 115.6, 601.2c: the number of targets a printed count announces.
@@ -624,6 +639,7 @@ pub(crate) fn bind_graveyard_target(
     let slot = bind_target_group(program, slots, selection, things, &reads.number)?;
     let target = &mut program.targets[slot as usize];
     target.together = target_together(what, reads.announced)?;
+    share_graveyard(target, what)?;
     if let Some(player) = reads.owner.and_then(PlayerExpr::target_slot) {
         if target.together.is_some() {
             return Err(operand("target", "group_constraints"));

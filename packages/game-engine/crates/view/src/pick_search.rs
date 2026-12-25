@@ -201,6 +201,13 @@ pub fn pick_feasible(
         }
     }
     let Some(s) = slots.get(i) else { return true };
+    let shared = |r: &JointRule| match r {
+        JointRule::Keys { slots, .. } if slots.contains(&(i as u32)) => r.shared_by(&s.allowed),
+        _ => s.allowed.len(),
+    };
+    if !s.repeat && rules.iter().any(|r| shared(r) < s.min as usize) {
+        return false;
+    }
     if picks[i].len() >= s.min as usize && pick_feasible(slots, rules, picks, i + 1) {
         return true;
     }

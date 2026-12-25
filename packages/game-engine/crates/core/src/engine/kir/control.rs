@@ -99,6 +99,8 @@ pub(in crate::engine) struct PublicChoice {
     /// None when the instruction acts on what was picked.
     pub fate: Option<mtg_contracts::PickFate>,
     pub answers: Vec<(PlayerId, bool)>,
+    /// The values named so far; none of a secret choice.
+    pub named: Vec<RevealedChoice>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -851,6 +853,7 @@ impl Task {
         })
     }
     pub(in crate::engine) fn public_choice(&self, node: &Node) -> Option<PublicChoice> {
+        let mut named = vec![];
         let (asked, picks, fate, answers) = match &self.stage {
             Stage::Step(StepProgress::Collect {
                 remaining,
@@ -872,6 +875,11 @@ impl Task {
                 }
             ) =>
             {
+                let secret =
+                    matches!(node, Node::Choose { chooser, .. } if chooser.is_secret());
+                if !secret && !node.projects_players() {
+                    named = kept::answers_shown(answers);
+                }
                 let things = |answer: &ChoiceAnswer| {
                     let member = answer.for_;
                     (answer
@@ -919,6 +927,7 @@ impl Task {
             picks,
             fate,
             answers,
+            named,
         })
     }
 

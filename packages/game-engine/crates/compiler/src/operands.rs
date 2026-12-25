@@ -66,7 +66,7 @@ use target_filter::{described, history_terms, one_of, target_properties};
 pub(crate) use target_filter::{lower_target_filter, zone_change_history};
 pub(crate) use targets::{
     ChosenCards, TargetReads, TargetRequirement, battlefield, bind_any_target,
-    bind_graveyard_target, bind_printed_target, bind_target, chosen_cards, target_number,
+    bind_graveyard_target, bind_printed_target, bind_target, chosen_cards, share_graveyard, target_number,
     target_occurrence, target_zone, zoned_card_filter,
 };
 pub(crate) use tokens::lower_token_recipe;

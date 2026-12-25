@@ -734,6 +734,15 @@ fn has_required_targets(
             rows.extend((0..least).map(|_| (slot, legal.clone())));
             continue;
         }
+        if spec.together.is_some() && least > 1 {
+            let legal = txn.legal_targets(by, spec, None)?;
+            let all = (0..legal.len() as u32).collect::<Vec<_>>();
+            let rule = txn.together_rule(by, spec, vec![0], &legal, &all)?;
+            if !rule.is_none_or(|rule| rule.shared_by(&all) >= least as usize) {
+                return Ok(false);
+            }
+            continue;
+        }
         let mut missing = least;
         txn.visit_targets(by, spec, None, &mut |_| {
             missing -= 1;

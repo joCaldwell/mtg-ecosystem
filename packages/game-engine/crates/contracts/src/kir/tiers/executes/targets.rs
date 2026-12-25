@@ -130,8 +130,9 @@ fn validate_number(target: &TargetSpec) -> Result<(), String> {
     Ok(())
 }
 
-/// CR 601.2c, 608.2b: a condition on the whole of a group of objects that may
-/// be left empty, so its choices never run out. A total is summed over every
+/// CR 601.2c, 608.2b: a condition on the whole of a group of objects. A group
+/// that must be filled shares one quality and no pick with another group, so
+/// counting its candidates says whether it can be. A total is summed over every
 /// pick of the announcement, so its group is the only one.
 fn validate_together(p: &SpellProgram, target: &TargetSpec) -> Result<(), String> {
     let Some(together) = &target.together else {
@@ -139,7 +140,14 @@ fn validate_together(p: &SpellProgram, target: &TargetSpec) -> Result<(), String
     };
     let battlefield = target.permanent().is_some();
     let graveyard = target.graveyard().is_some();
-    if !target.number.is_optional() || target.number.each.is_some() || !(battlefield || graveyard) {
+    let countable = matches!(together, Together::Same { with: None, .. })
+        && target.number.fixed().is_some()
+        && target.distinct_from.is_empty()
+        && !(p.targets.iter()).any(|other| other.distinct_from.contains(&target.slot));
+    if !(target.number.is_optional() || countable)
+        || target.number.each.is_some()
+        || !(battlefield || graveyard)
+    {
         return cell("target", "together:group");
     }
     let valid = match together {

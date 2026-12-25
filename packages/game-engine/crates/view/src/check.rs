@@ -414,6 +414,22 @@ fn distinct<'a>(mut indices: impl Iterator<Item = &'a u32>) -> bool {
 }
 
 impl JointRule {
+    /// The most of `allowed` that could be picked together while a shared key
+    /// is asked for (CR 601.2c); all of them under any other rule.
+    pub fn shared_by(&self, allowed: &[u32]) -> usize {
+        let Self::Keys {
+            keys, same: true, ..
+        } = self
+        else {
+            return allowed.len();
+        };
+        let mut counts = BTreeMap::new();
+        for pick in allowed {
+            *counts.entry(keys.get(*pick as usize)).or_insert(0) += 1;
+        }
+        counts.into_values().max().unwrap_or(0)
+    }
+
     /// Whether these picks, one list per slot, satisfy the rule.
     pub fn holds(&self, picks: &[Vec<u32>]) -> bool {
         match self {
