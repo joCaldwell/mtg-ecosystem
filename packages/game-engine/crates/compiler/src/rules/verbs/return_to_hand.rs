@@ -35,7 +35,7 @@ pub(super) fn lower(
         if optional.is_some() || from.is_some() || to.as_str() == "your" {
             return Err(step("return-to-hand", "mover"));
         }
-        let player = pilot_player(cx, who)?;
+        let player = cx.doer(who)?;
         // CR 400.3, 608.2f: each player returns all matching cards
         // simultaneously. No member makes a selection.
         if let ast::ObjectRef::All(all) = what.as_ref()

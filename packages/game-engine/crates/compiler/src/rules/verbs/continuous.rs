@@ -251,7 +251,7 @@ fn gain_controller(
             _ => return Err(step("gain-control", "qualified_player")),
         },
         ast::PlayerRef::TargetPlayer(_) => {
-            lower_player_ref(cx.program, cx.slots, who.clone(), cx.context)?
+            cx.doer(who)?
         }
         ast::PlayerRef::EachPlayer(_) => return Ok(None),
         // CR 608.2h: a player named through the event, an earlier word or
@@ -261,7 +261,7 @@ fn gain_controller(
         | ast::PlayerRef::ThatPlayer(_)
         | ast::PlayerRef::They(_)
         | ast::PlayerRef::AttackingPlayer(_)
-        | ast::PlayerRef::DefendingPlayer(_) => pilot_player(cx, who)?,
+        | ast::PlayerRef::DefendingPlayer(_) => cx.doer(who)?,
         other => {
             return Err(step(
                 "gain-control",
@@ -786,7 +786,7 @@ pub(super) fn lose_abilities(
         ast::AbilityRemoval::Choice(choice) if matches!(&*choice.count, ast::Amount::Fixed(one) if one.value == 1) =>
         {
             let announced = cx.program.targets.len();
-            let chooser = pilot_player(cx, &choice.who)?;
+            let chooser = cx.doer(&choice.who)?;
             return choices::choose_one(cx, chooser, announced, &choice.options, |cx, keyword| {
                 let keywords = vec![bare_keyword_ability(keyword)?];
                 setter(

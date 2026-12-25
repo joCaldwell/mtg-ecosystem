@@ -9,7 +9,7 @@ use mtg_contracts::kir::{
 
 use super::casts::spent_amount;
 use super::moves::zone_change;
-use super::{Check, counted_action, fixed_comparison};
+use super::{Check, counted_action, fixed_comparison, one_player};
 use crate::ast;
 use crate::compose::{Failure, Pred, present_fields};
 
@@ -217,16 +217,6 @@ fn damage_kind(damage: Option<ast::PlayerFilterDamageHistoryDamage>) -> DamageKi
     }
 }
 
-/// CR 120.3: the players damage was dealt to.
-fn damaged_player(player: &ast::PlayerRef) -> Option<HistoryPlayer> {
-    Some(match player {
-        ast::PlayerRef::You(_) => HistoryPlayer::Controller,
-        ast::PlayerRef::AnOpponent(_) => HistoryPlayer::Opponents,
-        ast::PlayerRef::APlayer(_) => HistoryPlayer::Any,
-        _ => return None,
-    })
-}
-
 /// CR 400.7, 608.2i: that the thing described was dealt damage, or dealt it.
 pub(crate) fn dealt_or_received(history: &ast::DamageHistoryPredicate) -> Option<Atom> {
     use ast::DamageHistoryPredicate::{Recipient, Source};
@@ -277,7 +267,7 @@ pub(crate) fn dealt_or_received(history: &ast::DamageHistoryPredicate) -> Option
                 term(window, event, HistoryPlayer::Any)
             };
             match dealt.to.as_deref() {
-                Some(PlayerRef(player)) => to_player(damaged_player(player)?),
+                Some(PlayerRef(player)) => to_player(one_player(player)?),
                 Some(ObjectRef(object)) => to_object(one_damage_source(object)?),
                 None => Atom::AnyOf {
                     alternatives: vec![
@@ -321,7 +311,7 @@ pub(crate) fn object_damage(
             ("to", &**to, event)
         }
         (Some(source), PlayerRef(to)) if one_damage_source(source).is_none() && !excess => {
-            player = damaged_player(to)?;
+            player = one_player(to)?;
             let event = HistoryEvent::Damage {
                 source: Pred::default(),
                 kind,
@@ -572,7 +562,7 @@ pub(super) fn damage(clause: &ast::ConditionDamageHistory) -> Option<Check> {
     let Some(ast::DamageHistoryPredicateSourceTo::PlayerRef(player)) = to.as_deref() else {
         return None;
     };
-    let player = damaged_player(player)?;
+    let player = one_player(player)?;
     let source = match source.as_deref() {
         None => Pred::default(),
         Some(source) => one_damage_source(source)?,

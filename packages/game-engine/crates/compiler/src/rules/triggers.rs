@@ -144,13 +144,8 @@ fn event_caster(who: &ast::PlayerRef, context: Context) -> Result<PlayerExpr, Fa
     if selector(who) == Some(true) {
         return Err(unsupported("trigger.who", "unsupported caster qualifier"));
     }
-    match who {
-        ast::PlayerRef::You(_) => Ok(PlayerExpr::you(context)),
-        ast::PlayerRef::APlayer(_) => Ok(PlayerExpr::EachPlayer),
-        ast::PlayerRef::AnOpponent(_) => Ok(PlayerExpr::opponents(context)),
-        other => crate::operands::chosen_player(other, true)
-            .ok_or_else(|| unsupported("trigger.who", "unsupported caster relation")),
-    }
+    (crate::operands::players(who, &mut Printed::of(context))?.any())
+        .ok_or_else(|| unsupported("trigger.who", "unsupported caster relation"))
 }
 
 /// CR 201.5, 700.7, 603.2: the trigger's event roles, and whether its event

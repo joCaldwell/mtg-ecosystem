@@ -26,7 +26,7 @@ pub(super) fn player_rule(
     let until = continuous::until(cx, Some(duration), None)
         .ok_or_else(|| operand("duration", variant(duration)))?;
     let mut players = |who: &ast::PlayerRef| {
-        let player = pilot_player(cx, who)?;
+        let player = cx.doer(who)?;
         if reads_game_state(&player) {
             return Err(step("player-rule", "conditional_players"));
         }
@@ -208,7 +208,7 @@ pub(super) fn prohibit(
         ast::GameProhibition::Variant0(x) => {
             let (who, action) = cast_prohibition(x)
                 .map_err(|code| step("prohibit", code.trim_start_matches("prohibit:")))?;
-            let player = pilot_player(cx, who)?;
+            let player = cx.doer(who)?;
             if reads_game_state(&player) {
                 return Err(step("prohibit", "conditional_players"));
             }
@@ -220,7 +220,7 @@ pub(super) fn prohibit(
         ast::GameProhibition::Activate(x) if x.who.is_some() => {
             let (who, action) = activate_prohibition(x)
                 .map_err(|code| step("prohibit", code.trim_start_matches("prohibit:")))?;
-            let player = pilot_player(cx, who)?;
+            let player = cx.doer(who)?;
             if reads_game_state(&player) {
                 return Err(step("prohibit", "conditional_players"));
             }
@@ -274,7 +274,7 @@ fn covered(
     };
     let mut at = Printed::rule();
     let spells = describe(&each.filter, Thing::Spell, &mut at)?;
-    let caster = pilot_player(cx, caster.ok_or_else(|| step(name, "caster"))?)?;
+    let caster = cx.doer(caster.ok_or_else(|| step(name, "caster"))?)?;
     if reads_game_state(&caster) {
         return Err(step(name, "conditional_players"));
     }

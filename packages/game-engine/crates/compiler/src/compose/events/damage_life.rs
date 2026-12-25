@@ -3,7 +3,7 @@
 use crate::operands::Printed;
 use mtg_contracts::kir;
 
-use super::{only, player_match, subject, tiers, unbound};
+use super::{only, subject, tiers, unbound};
 use crate::ast;
 use crate::compose::{Card, Context, EventPattern, Failure, PlayerExpr, trigger_field};
 use crate::operands::one_filter as one;
@@ -46,7 +46,7 @@ pub(super) fn deals_damage(
         }
         Some(ast::TriggerDealsDamageTo::Any) => PlayerExpr::EachPlayer,
         Some(ast::TriggerDealsDamageTo::PlayerRef(player)) => {
-            player_match(player).ok_or_else(|| trigger_field(name, "to"))?
+            crate::operands::event_player(player).ok_or_else(|| trigger_field(name, "to"))?
         }
         Some(ast::TriggerDealsDamageTo::ObjectRef(_)) if by.is_some() => {
             return Err(trigger_field(name, "grouped_permanent_recipient"));
@@ -123,7 +123,7 @@ pub(super) fn player_dealt_damage(
     let recipient = match &*damaged.who {
         ast::PlayerRef::EachOpponent(_) if grouped => PlayerExpr::opponents(Context::Triggered),
         ast::PlayerRef::EachPlayer(_) if grouped => PlayerExpr::EachPlayer,
-        who => player_match(who).ok_or_else(|| trigger_field(name, "who"))?,
+        who => crate::operands::event_player(who).ok_or_else(|| trigger_field(name, "who"))?,
     };
     Ok(EventPattern::Grouped {
         pattern: Box::new(EventPattern::DealsDamage {
@@ -177,7 +177,7 @@ pub(super) fn damage_to_player_prevented(
             return Ok(None);
         }
         Ok(
-            player_match(&prevented.who).map(|player| EventPattern::DamagePrevented {
+            crate::operands::event_player(&prevented.who).map(|player| EventPattern::DamagePrevented {
                 source: None,
                 recipient: Some(player),
                 permanent_recipient: None,
@@ -196,6 +196,6 @@ pub(super) fn life_changes(
         if !only(trigger, &["who"]) {
             return Ok(None);
         }
-        Ok(player_match(who).map(event))
+        Ok(crate::operands::event_player(who).map(event))
     })
 }

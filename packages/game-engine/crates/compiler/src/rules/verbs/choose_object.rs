@@ -295,7 +295,7 @@ pub(super) fn keep(
             },
         )));
     };
-    let players = pilot_player(cx, members)?;
+    let players = cx.doer(members)?;
     let you_choose = matches!(choice.who.as_ref(), P::You(_));
     if you_choose && !matches!(members, P::EachPlayer(_) | P::EachOpponent(_)) {
         return Err(reject("chooser"));
@@ -363,7 +363,7 @@ fn one_of(
     }
     let chooser = match printed.members {
         None => PlayerExpr::you(cx.context),
-        Some(who) => pilot_player(cx, who)?,
+        Some(who) => cx.doer(who)?,
     };
     if chooser.is_group() {
         return Err(reject("chooser"));

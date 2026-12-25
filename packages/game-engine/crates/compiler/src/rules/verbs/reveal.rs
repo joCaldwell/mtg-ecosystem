@@ -56,7 +56,7 @@ fn library_prefix(
     };
     let player = match (reveal.who.as_ref(), owner.as_deref()) {
         (ast::PlayerRef::You(_), Some(Owner::Your)) => PlayerExpr::you(cx.context),
-        (ast::PlayerRef::You(_), Some(Owner::PlayerRef(of))) => pilot_player(cx, of)?,
+        (ast::PlayerRef::You(_), Some(Owner::PlayerRef(of))) => cx.doer(of)?,
         (who, Some(Owner::Their)) => {
             use crate::resolution::{Past, RefEntry, ResolvedRef};
             // The possessive names the player evaluated at this reveal's
@@ -67,7 +67,7 @@ fn library_prefix(
                     matches!(owner.entry, RefEntry::Ref(row)
                     if matches!(row.r#ref.as_ref(), ResolvedRef::Past(Past::Picked(at)) if *at == path))
                 });
-            let player = pilot_player(cx, who)?;
+            let player = cx.doer(who)?;
             if !same && !referent::mover_matches(cx, who, &player, &reveal.what)? {
                 return Err(reject("library_owner"));
             }
@@ -558,7 +558,7 @@ pub(crate) fn until_put(
         let player = match reveal.who {
             Revealer::You => you.clone(),
             Revealer::Opponents => kir::PlayerExpr::opponents(cx.context),
-            Revealer::Player(who) => pilot_player(cx, who)?,
+            Revealer::Player(who) => cx.doer(who)?,
         };
         let place = |pile| match pile {
             Pile::Hand => Destination::OwnerHand,
@@ -651,7 +651,7 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
     {
         return random_hand_cards(cx, step, revealed, picked);
     } else if revealers_hand(&revealed.what) {
-        let player = pilot_player(cx, &revealed.who)?;
+        let player = cx.doer(&revealed.who)?;
         let source = kir::InspectSource::Hand {
             player: player.clone(),
         };
@@ -695,7 +695,7 @@ fn random_hand_cards(
     else {
         return Err(reject("random"));
     };
-    let player = pilot_player(cx, &revealed.who)?;
+    let player = cx.doer(&revealed.who)?;
     let whole = crate::operands::present_fields(filter) == ["cls", "zone"]
         && filter.cls == Some(ast::ObjectFilterCls::Card)
         && (filter.zone.as_deref()).is_some_and(|zone| zone.zone == ast::Zone::Hand);

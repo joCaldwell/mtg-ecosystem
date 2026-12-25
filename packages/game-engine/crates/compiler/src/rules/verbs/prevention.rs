@@ -2,7 +2,7 @@
 //! created by a resolving spell or ability, lasting this turn.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::rules::statics::Stated;
+use crate::rules::statics::Replacing;
 use kir::{DamageEvent, DamageKindFilter, ReplacementUses, Scope};
 
 /// The archived damage kind of a prevention or damage event.

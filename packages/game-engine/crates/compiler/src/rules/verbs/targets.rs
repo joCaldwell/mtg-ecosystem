@@ -126,8 +126,14 @@ impl crate::operands::Place for Aiming<'_, '_> {
     fn object(&mut self, what: &ast::ObjectRef) -> Result<Ref, Failure> {
         self.step.object(what)
     }
-    fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
-        self.step.player(who)
+    fn that_one(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+        self.step.that_one(who)
+    }
+    fn known(&mut self, who: &ast::PlayerRef) -> Result<Option<PlayerExpr>, Failure> {
+        self.step.known(who)
+    }
+    fn vars(&self) -> Option<&crate::compose::vars::VarIds<'_>> {
+        self.step.vars()
     }
     fn count(&mut self, of: &ast::ObjectFilter) -> Result<Amount, Failure> {
         self.step.count(of)
@@ -151,9 +157,8 @@ impl crate::operands::Place for Aiming<'_, '_> {
         let player = self.step.that_player(of)?;
         Ok(picked(self.step.cx, player))
     }
-    fn controller(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
-        let player = self.step.controller(who)?;
-        Ok(picked(self.step.cx, player))
+    fn controls(&self, player: PlayerExpr) -> PlayerExpr {
+        picked(self.step.cx, player)
     }
     fn related(&mut self, what: &ast::ObjectRef) -> Result<Ref, Failure> {
         self.step.related(what)
@@ -299,7 +304,7 @@ pub(super) fn graveyard_group(
         {
             let next = PlayerExpr::target(cx.program.targets.len() as u32 + 1);
             let cards = owned_graveyard_target(cx, what, own_only, Some(next.clone()))?;
-            if pilot_player(cx, player)? != next {
+            if cx.doer(player)? != next {
                 return Err(operand("target", "own_graveyard_filter"));
             }
             return Ok(cards);

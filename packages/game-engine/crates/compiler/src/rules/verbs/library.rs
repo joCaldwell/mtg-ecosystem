@@ -490,7 +490,7 @@ pub(super) fn shuffle(
     {
         return Err(step("shuffle", "library"));
     }
-    let player = pilot_player(cx, who)?;
+    let player = cx.doer(who)?;
     Ok(cx.act(Verb::shuffle(player)))
 }
 
@@ -609,7 +609,7 @@ fn shuffle_part(
         (ast::PlayerRef::TargetPlayer(_), ast::ObjectRef::Target(target))
             if into(Owner::Their) && crate::operands::target_zone(&target.filter).is_some() =>
         {
-            let player = pilot_player(cx, who)?;
+            let player = cx.doer(who)?;
             let slot = graveyard_group(cx, what, false)?;
             if cx.program.targets[slot as usize].owned_by() != Some(player) {
                 return Err(reject());
@@ -693,7 +693,7 @@ fn shuffle_part(
                     PlayerExpr::you(cx.context)
                 }
                 ast::PlayerRef::TargetPlayer(_) if into(Owner::Their) => {
-                    let player = pilot_player(cx, who)?;
+                    let player = cx.doer(who)?;
                     if referent::player(cx, &cards.owner)? != Some(player.clone()) {
                         return Err(reject());
                     }
@@ -779,10 +779,10 @@ fn searcher(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Fai
         ast::PlayerRef::TargetPlayer(_)
         | ast::PlayerRef::TargetOpponent(_)
         | ast::PlayerRef::EachPlayer(_)
-        | ast::PlayerRef::EachOpponent(_) => pilot_player(cx, who),
+        | ast::PlayerRef::EachOpponent(_) => cx.doer(who),
         // CR 608.2d: "each friend searches their library".
         ast::PlayerRef::Filtered(each) if each.filter.friend_or_foe.is_some() => {
-            pilot_player(cx, who)
+            cx.doer(who)
         }
         other => Err(operand("player", variant(other))),
     }

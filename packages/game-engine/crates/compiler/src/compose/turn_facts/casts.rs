@@ -7,7 +7,7 @@ use mtg_contracts::kir::{
 };
 use mtg_contracts::{CardKind, CastKeyword, Color, ManaTest, PaidOptions, SourceMark, SpendOnly};
 
-use super::{Check, actor, fixed_comparison};
+use super::{Check, one_player, fixed_comparison};
 use crate::compose::{Pred, cast_options, condition, present_fields};
 use crate::resolution::{RefEntry, ResolvedRef, object_role_label};
 use crate::{Failure, ast, unsupported};
@@ -85,7 +85,7 @@ pub(super) fn cast(clause: &ast::ConditionCastCount) -> Option<Check> {
         }
         Who::AllPlayersCombined => (HistoryPlayer::Any, false),
         Who::PlayerRef(who)
-            if let Some(player @ (HistoryPlayer::Any | HistoryPlayer::Opponents)) = actor(who) =>
+            if let Some(player @ (HistoryPlayer::Any | HistoryPlayer::Opponents)) = one_player(who) =>
         {
             (player, true)
         }

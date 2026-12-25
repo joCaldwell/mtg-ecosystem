@@ -64,10 +64,7 @@ pub(crate) fn attacked_player(
         _ => return Err(reject("defenders")),
     };
     let who = match &*defender.who {
-        ast::PlayerRef::You(_) => you.clone(),
-        ast::PlayerRef::AnOpponent(_) => PlayerExpr::opponents_of(you.clone()),
-        ast::PlayerRef::APlayer(_) => PlayerExpr::EachPlayer,
-        other => chosen_player(other, true).ok_or_else(|| reject("player"))?,
+        who => (players(who, &mut Printed::by(you.clone()))?.any()).ok_or_else(|| reject("player"))?,
     };
     let test = kir::AttackDefenderTest {
         player: Some(kir::AttackPlayerTest::Player { who }),

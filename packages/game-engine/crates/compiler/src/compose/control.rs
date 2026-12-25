@@ -120,7 +120,7 @@ use instead::{Instead, instead, names_only_the_originals, names_result_of, refer
 use optional::{may_move, on_decline};
 pub(crate) use optional::{optional, optional_or, with_decider};
 pub(super) use payments::priced_x;
-pub(crate) use payments::{any_player, printed_price};
+pub(crate) use payments::{asked, printed_price};
 use payments::{printed_x, reads_x};
 use peel::Repeat;
 use peel::pays_x;

@@ -3,13 +3,6 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-fn player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
-    if matches!(who, ast::PlayerRef::ThatPlayer(_) | ast::PlayerRef::They(_)) {
-        return referent::player(cx, who)?.ok_or_else(|| operand("player", "unresolved"));
-    }
-    lower_player_ref(cx.program, cx.slots, who.clone(), cx.context)
-}
-
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
     effect: &ast::EffectCopyStackObject,
@@ -23,9 +16,9 @@ pub(super) fn lower(
     } else {
         counter::stack_reference(cx, &effect.what)?
     };
-    let copier = player(cx, &effect.who)?;
+    let copier = cx.doer(&effect.who)?;
     let may_retarget = match &effect.retarget {
-        Some(retarget) if retarget.optional.is_some() && player(cx, &retarget.who)? == copier => {
+        Some(retarget) if retarget.optional.is_some() && cx.doer(&retarget.who)? == copier => {
             true
         }
         None => false,
@@ -40,7 +33,7 @@ pub(super) fn lower(
     });
     let node = match (&effect.optional, &effect.decided_by) {
         (None, None) => node,
-        (Some(_), Some(chooser)) if player(cx, chooser)? == copier => kir::Node::Optional {
+        (Some(_), Some(chooser)) if cx.doer(chooser)? == copier => kir::Node::Optional {
             chooser: copier,
             up_to: false,
             node: Box::new(node),

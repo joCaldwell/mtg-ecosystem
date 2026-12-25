@@ -62,7 +62,7 @@ use prohibitions::{
 };
 use protection::granted_protection;
 use replacement::*;
-pub(super) use replacement::{Stated, stated_replacement};
+pub(super) use replacement::{Replacing, stated_replacement};
 use scope::{
     and, graveyard_zone, on_host, matching, player, reached,
     qualified_condition, same_host, scope, 

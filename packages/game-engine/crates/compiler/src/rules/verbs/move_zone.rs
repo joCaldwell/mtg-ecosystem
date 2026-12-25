@@ -141,7 +141,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         }
         // CR 903.3d: a player moves the commanders they control.
         let mover = match who.as_deref() {
-            Some(who) => pilot_player(cx, who)?,
+            Some(who) => cx.doer(who)?,
             None => return Err(step("move-zone", "mover")),
         };
         let set = referent::board_set(cx, what)?;
@@ -354,7 +354,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             return Ok(picked);
         }
     }
-    let mover = (who.as_deref().map(|who| pilot_player(cx, who))).transpose()?;
+    let mover = (who.as_deref().map(|who| cx.doer(who))).transpose()?;
     if controller.is_some() {
         return Err(step("move-zone", "mover"));
     }

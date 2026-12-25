@@ -3,7 +3,7 @@
 use crate::operands::{Printed, Thing};
 use mtg_contracts::kir;
 
-use super::{host_of, only, player_match, subject, tiers, unbound};
+use super::{host_of, only, subject, tiers, unbound};
 use crate::ast;
 use crate::compose::{
     Atom, BeginningStep, Card, Context, EventPattern, Failure, PlayerExpr, Pred, Subject,
@@ -83,7 +83,7 @@ pub(super) fn taps_for_mana(
         }
     };
     let activator = match tapped.who.as_deref() {
-        Some(who) => player_match(who).ok_or_else(|| fail("who"))?,
+        Some(who) => crate::operands::event_player(who).ok_or_else(|| fail("who"))?,
         None => PlayerExpr::EachPlayer,
     };
     Ok(EventPattern::BecomesTapped {
@@ -116,7 +116,7 @@ pub(super) fn adds_mana(
     let source = one(&added.ability_source).ok_or_else(|| fail("abilitySource"))?;
     Ok(EventPattern::BecomesTapped {
         object: Printed::event().describe(source, Thing::Permanent)?,
-        activator: Some(player_match(&added.who).ok_or_else(|| fail("who"))?),
+        activator: Some(crate::operands::event_player(&added.who).ok_or_else(|| fail("who"))?),
         produced: Some(chosen_mana().ok_or_else(|| fail("quantity"))?),
         any_ability: true,
         payment: None,
@@ -240,7 +240,7 @@ pub(super) fn phase_begins(
                     ast::PlayerRef::EnchantedPlayer(_) | ast::PlayerRef::ChosenPlayer(_)
                 ) =>
             {
-                player_match(who).ok_or_else(|| trigger_field(name, "whose"))?
+                crate::operands::event_player(who).ok_or_else(|| trigger_field(name, "whose"))?
             }
             // CR 303.4b: "the upkeep of enchanted creature's controller".
             ast::TriggerVariant37Whose::PlayerRef(ref who) if let Some(host) = host_of(who) => {
@@ -482,7 +482,7 @@ pub(super) fn player_becomes_target(
     if let Some(field) = trigger.first_unread_field(&["who", "of"]) {
         return Err(trigger_field(name, field));
     }
-    let player = player_match(&targeted.who).ok_or_else(|| trigger_field(name, "who"))?;
+    let player = crate::operands::event_player(&targeted.who).ok_or_else(|| trigger_field(name, "who"))?;
     let (by, kind, spell) = targeting(&targeted.of)?.ok_or_else(|| trigger_field(name, "of"))?;
     Ok(EventPattern::BecomesTarget {
         player: Some(player),
@@ -520,7 +520,7 @@ pub(super) fn expends(
         return Err(trigger_field(name, field));
     }
     Ok(EventPattern::Expends {
-        player: player_match(&expends.who).ok_or_else(|| trigger_field(name, "who"))?,
+        player: crate::operands::event_player(&expends.who).ok_or_else(|| trigger_field(name, "who"))?,
         amount: u32::try_from(expends.amount).map_err(|_| trigger_field(name, "amount"))?,
     })
 }
@@ -537,7 +537,7 @@ pub(super) fn activates(
         if let Some(field) = trigger.first_unread_field(&["who", "what"]) {
             return activate_reject(field);
         }
-        let Some(player) = player_match(&activated.who) else {
+        let Some(player) = crate::operands::event_player(&activated.who) else {
             return activate_reject("who");
         };
         let what = &activated.what;
@@ -620,7 +620,7 @@ pub(super) fn sacrifices(
         if !only(trigger, &["who", "what"]) {
             return Ok(None);
         }
-        let Some(player) = player_match(&sacrificed.who) else {
+        let Some(player) = crate::operands::event_player(&sacrificed.who) else {
             return Ok(None);
         };
         let object = match sacrificed.what.as_ref() {
@@ -750,7 +750,7 @@ pub(super) fn acts(
     if let Some(field) = trigger.first_unread_field(read) {
         return Err(trigger_field(name, field));
     }
-    let player = player_match(who).ok_or_else(|| trigger_field(name, "who"))?;
+    let player = crate::operands::event_player(who).ok_or_else(|| trigger_field(name, "who"))?;
     // CR 701.54a: each player's own Ring tempts them.
     if action == kir::KeywordAction::Tempt && !player.is_you() {
         return Err(trigger_field(name, "who"));

@@ -3,7 +3,7 @@
 use crate::operands::{Printed, Thing};
 use mtg_contracts::kir;
 
-use super::{only, player_match, subject, tiers, typed_fields, unbound};
+use super::{only, subject, tiers, typed_fields, unbound};
 use crate::ast;
 use crate::compose::{
     Atom, Card, CardKind, Context, EventPattern, Failure, PlayerExpr, Pred, Ref, Subject,
@@ -28,10 +28,10 @@ pub(in super::super) fn attack_player(whom: &ast::PlayerRef) -> Option<kir::Atta
                 {
                     Some(Test::MostLife)
                 }
-                _ => player_match(whom).map(players),
+                _ => crate::operands::event_player(whom).map(players),
             }
         }
-        _ => player_match(whom).map(players),
+        _ => crate::operands::event_player(whom).map(players),
     }
 }
 
@@ -111,7 +111,7 @@ pub(super) fn attack_declaration(
 ) -> Result<EventPattern, Failure> {
     let trigger = "player-attacks";
     let reject = |field| trigger_field(trigger, field);
-    let player = player_match(&attack.who).ok_or_else(|| reject("who"))?;
+    let player = crate::operands::event_player(&attack.who).ok_or_else(|| reject("who"))?;
     let mut attackers = attack
         .with
         .as_deref()

@@ -111,7 +111,7 @@ pub(super) fn incubate(
     cx: &mut StepCx<'_>,
     e: &ast::EffectIncubate,
 ) -> Result<Instruction, Failure> {
-    let controller = pilot_player(cx, &e.who)?;
+    let controller = cx.doer(&e.who)?;
     let amount = cx.number(&e.amount)?;
     repeated(cx, "incubate", e.times.as_deref(), |_| {
         kir::Node::Do(Verb::CreateTokens {
@@ -654,7 +654,7 @@ pub(super) fn blight(
     who: &ast::PlayerRef,
     amount: &ast::Amount,
 ) -> Result<Instruction, Failure> {
-    let players = pilot_player(cx, who)?;
+    let players = cx.doer(who)?;
     let amount = cx.number(amount)?;
     let member = cx.vars.bind();
     let chosen = cx.vars.bind();

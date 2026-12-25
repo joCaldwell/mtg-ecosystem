@@ -3,7 +3,8 @@
 use crate::operands::{Printed, Thing};
 use mtg_contracts::kir::{self, Atom, Cmp, Cond, PlayerExpr, Ref};
 
-use super::players::{OneOf, one_of, player, those};
+use super::players::{one_of, player, those};
+use crate::operands::Who;
 use super::{
     Read, Site, compare_amounts, compared, fixed, fixed_compare, is_zone, not, public_set, require,
     source,
@@ -549,10 +550,10 @@ pub(super) fn control_count(
 }
 
 /// Whose permanents: "your opponents control" is of them all together.
-fn controller(site: &Site<'_>, path: &str, who: &ast::PlayerRef) -> Result<OneOf, Failure> {
+fn controller(site: &Site<'_>, path: &str, who: &ast::PlayerRef) -> Result<Who, Failure> {
     let path = format!("{path}/who");
     Ok(match one_of(site, &path, who)? {
-        OneOf::Each(players) => OneOf::Is(players),
+        Who::Each(players) => Who::One(players),
         one => one,
     })
 }
@@ -586,17 +587,25 @@ impl crate::operands::Place for At<'_> {
         let path = crate::references::path(what).unwrap_or_default();
         named(self.0, &path, what, Read::Now)
     }
-    fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+    fn known(&mut self, who: &ast::PlayerRef) -> Result<Option<PlayerExpr>, Failure> {
         let path = crate::references::player_path(who).unwrap_or_default();
-        player(self.0, &path, who)
+        Ok(Some(player(self.0, &path, who)?))
     }
     fn count(&mut self, of: &ast::ObjectFilter) -> Result<kir::Amount, Failure> {
-        Ok(match crate::compose::moves_this_turn(of)? {
-            Some(moves) => moves,
-            None => kir::Amount::Count {
-                set: (self.0.set)(of, None)?,
-            },
-        })
+        if let Some(moves) = crate::compose::moves_this_turn(of)? {
+            return Ok(moves);
+        }
+        let set = match of.controlled_by.as_deref() {
+            None => (self.0.set)(of, None)?,
+            Some(who) => {
+                let who = player(self.0, "", who)?;
+                let mut held = of.clone();
+                held.controlled_by = None;
+                let held = crate::references::copied(of, held);
+                (self.0.set)(&held, Some(who))?
+            }
+        };
+        Ok(kir::Amount::Count { set })
     }
 }
 

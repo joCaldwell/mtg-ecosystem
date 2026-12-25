@@ -171,7 +171,7 @@ fn exile_what(
         if let Some(pick) = moving::own_pick(cx, who, what, Destination::exile())? {
             return Ok(pick);
         }
-        let player = pilot_player(cx, who)?;
+        let player = cx.doer(who)?;
         // CR 101.4, 406.2: all the players' cards are exiled in one event.
         // Only graveyards: `exiled_by_each` relies on each player owning what
         // they exile.
@@ -309,7 +309,7 @@ pub(super) fn exile_object(
         if *zone != ast::ObjectRefZoneCardsZone::Graveyard {
             return Err(operand("exile_zone", zone.as_str()));
         }
-        let of = pilot_player(cx, owner)?;
+        let of = cx.doer(owner)?;
         return Ok(cx.act(Verb::Move {
             what: moving::whole_graveyard(of),
             to: Destination::exile(),
@@ -503,7 +503,7 @@ pub(super) fn printed_until(
     ) {
         return Err(reject("player"));
     }
-    let player = pilot_player(cx, &scan.who)?;
+    let player = cx.doer(&scan.who)?;
     if matches!(*scan.who, ast::PlayerRef::ThatPlayer(_))
         && player != PlayerExpr::event(kir::EventPlayerRole::DamagedPlayer)
     {
@@ -512,7 +512,7 @@ pub(super) fn printed_until(
     let putter = match who {
         None => true,
         Some(who @ (ast::PlayerRef::ThatPlayer(_) | ast::PlayerRef::You(_))) => {
-            pilot_player(cx, who)? == player
+            cx.doer(who)? == player
         }
         _ => false,
     };

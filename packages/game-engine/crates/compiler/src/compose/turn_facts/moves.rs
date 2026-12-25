@@ -5,7 +5,7 @@ use mtg_contracts::kir::{
     self, HistoryEvent, HistoryPlayer, HistoryQuery, HistoryWindow, HistoryZone,
 };
 
-use super::{Check, actor, count_occurrences};
+use super::{Check, one_player, count_occurrences};
 use crate::ast;
 use crate::compose::Failure;
 
@@ -44,7 +44,7 @@ pub(super) fn zone_change(
     let player = match (controller_at_move, member) {
         (None, None) => HistoryPlayer::Any,
         (None, Some(member)) => member,
-        (Some(who), None) => actor(who).ok_or_else(|| reject("controller_at_move"))?,
+        (Some(who), None) => one_player(who).ok_or_else(|| reject("controller_at_move"))?,
         (Some(_), Some(_)) => return Err(reject("controller_at_move")),
     };
     let route =

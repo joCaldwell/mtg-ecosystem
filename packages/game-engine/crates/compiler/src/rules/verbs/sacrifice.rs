@@ -32,7 +32,7 @@ pub(super) fn lower(
         return Err(step("sacrifice", "chooser_or_distribution"));
     }
     check_optional_chooser("sacrifice", optional.is_some(), who, decided_by.as_deref())?;
-    let player = pilot_player(cx, who)?;
+    let player = cx.doer(who)?;
     if let ast::ObjectRef::Rest(rest) = what.as_ref()
         && let Some(instruction) = kept_rest(cx, who, &player, rest, what, optional.is_some())?
     {
@@ -244,7 +244,7 @@ fn member_sacrifice(
     let member = PlayerExpr::Is {
         who: Ref::BoundVar { id: var },
     };
-    let player = pilot_player(cx, who)?;
+    let player = cx.doer(who)?;
     if player != member {
         return Err(operand("sacrifice_filter", "member"));
     }

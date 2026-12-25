@@ -33,6 +33,6 @@ pub(super) fn lower(
         ast::EffectVariant103Effect::WinGame => PlayerResult::Wins,
         ast::EffectVariant103Effect::LoseGame => PlayerResult::Loses,
     };
-    let player = pilot_player(cx, who)?;
+    let player = cx.doer(who)?;
     Ok(cx.act(Verb::GameResult { player, result }))
 }

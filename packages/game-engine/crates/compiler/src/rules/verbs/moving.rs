@@ -17,7 +17,7 @@ pub(super) fn whose(
         Some(Owner::Your) => PlayerExpr::you(cx.context),
         Some(Owner::EachPlayer | Owner::AllPlayers) => PlayerExpr::EachPlayer,
         Some(Owner::EachOpponent | Owner::AllOpponents) => PlayerExpr::opponents(cx.context),
-        Some(Owner::PlayerRef(player)) => pilot_player(cx, player)?,
+        Some(Owner::PlayerRef(player)) => cx.doer(player)?,
         Some(Owner::ThatPlayer | Owner::Their) if let Some(player) = resolved => {
             referent::answer(cx, &player)?
         }
@@ -107,7 +107,7 @@ pub(super) fn own_pick(
     if selection.random.is_some() || selection.group_constraints.is_some() {
         return Err(refused());
     }
-    let players = pilot_player(cx, who)?;
+    let players = cx.doer(who)?;
     if !players.is_group() {
         if !referent::mover_matches(cx, who, &players, what)? {
             return Err(operand("own_pick", "mover"));

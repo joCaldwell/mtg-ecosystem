@@ -55,7 +55,7 @@ pub(super) fn board_for_each(
 fn zone_of(cx: &mut StepCx<'_>, of: &ast::ObjectFilter) -> Result<Option<PlayerExpr>, Failure> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     match of.zone.as_deref().and_then(|zone| zone.owner.as_deref()) {
-        Some(Owner::PlayerRef(who)) => pilot_player(cx, who).map(Some),
+        Some(Owner::PlayerRef(who)) => cx.doer(who).map(Some),
         Some(Owner::Their | Owner::ThatPlayer) => referent::zone_owner(cx, of),
         _ => Ok(None),
     }
@@ -165,8 +165,26 @@ impl crate::operands::Place for Step<'_, '_> {
     fn object(&mut self, what: &ast::ObjectRef) -> Result<Ref, Failure> {
         measured_object(self.cx, what)
     }
-    fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
-        pilot_player(self.cx, who)
+    fn that_one(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+        self.cx.that_player(who)
+    }
+    fn known(&mut self, who: &ast::PlayerRef) -> Result<Option<PlayerExpr>, Failure> {
+        match (who, self.subject) {
+            (ast::PlayerRef::They(_), Some(subject)) => Ok(Some(subject.clone())),
+            _ => self.cx.known_player(who),
+        }
+    }
+    fn another(&self, of: &crate::operands::Who) -> PlayerExpr {
+        use kir::EventPlayerRole::DamagedPlayer;
+        let opponents = PlayerExpr::opponents_of(self.you());
+        match *of == crate::operands::Who::Each(opponents) && self.cx.event.supplies(DamagedPlayer)
+        {
+            true => PlayerExpr::event(DamagedPlayer),
+            false => self.you(),
+        }
+    }
+    fn vars(&self) -> Option<&crate::compose::vars::VarIds<'_>> {
+        Some(self.cx.vars)
     }
     fn count(&mut self, of: &ast::ObjectFilter) -> Result<Amount, Failure> {
         pilot_count(self.cx, of, self.subject)
@@ -193,12 +211,6 @@ impl crate::operands::Place for Step<'_, '_> {
     }
     fn that_player(&mut self, of: &ast::ObjectFilter) -> Result<PlayerExpr, Failure> {
         referent::filter_controller(self.cx, of)
-    }
-    fn controller(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
-        match (who, self.subject) {
-            (ast::PlayerRef::They(_), Some(subject)) => Ok(subject.clone()),
-            _ => pilot_player(self.cx, who),
-        }
     }
     fn related(&mut self, what: &ast::ObjectRef) -> Result<Ref, Failure> {
         match what {
@@ -319,7 +331,7 @@ impl crate::operands::Place for Step<'_, '_> {
                     if card_result::player_result_read(filtered).is_some()) =>
             {
                 Amount::CountPlayers {
-                    players: crate::operands::counted_players(&count.of, cx.context, cx.vars)?,
+                    players: crate::operands::player(&count.of, &mut cx.at(None))?,
                 }
             }
             _ => return Ok(None),
@@ -394,7 +406,7 @@ pub(super) fn sentence_x(
             )
             && referent::zone_owner_names(&count.of, who)
         {
-            pilot_player(cx, who)?;
+            cx.doer(who)?;
         }
     }
     let targets = cx.program.targets.len();

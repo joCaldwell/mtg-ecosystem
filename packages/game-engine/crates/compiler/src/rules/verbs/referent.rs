@@ -609,7 +609,7 @@ pub(super) fn answer(cx: &mut StepCx<'_>, resolved: &Resolved) -> Result<PlayerE
         RefEntry::Ref(entry) => match &*entry.r#ref {
             ResolvedRef::Target(target) => match references::target_player(target.slot) {
                 Some(who) if !cx.vars.takes.created() && !references::in_quoted() => {
-                    super::pilot_player(cx, &who)
+                    cx.doer(&who)
                 }
                 _ => Ok(PlayerExpr::target(slot(cx, target.slot)?)),
             },

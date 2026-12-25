@@ -100,7 +100,7 @@ fn moved_by(
     Ok(match who {
         None => true,
         Some(ast::PlayerRef::You(_)) => actor.is_you(),
-        Some(who) => pilot_player(cx, who)? == *actor,
+        Some(who) => cx.doer(who)? == *actor,
     })
 }
 

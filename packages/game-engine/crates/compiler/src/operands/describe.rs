@@ -428,7 +428,7 @@ pub(super) fn terms(
     }
     if let Some(who) = owned_by {
         is.push(Atom::OwnedBy {
-            player: at.player(who)?,
+            player: players::player(who, at)?,
         });
     }
     is.extend(aimed(filter, at)?);
@@ -522,7 +522,10 @@ pub(crate) fn printed_controller(
             (Some(You), None) => at.you(),
             (Some(Opponent | NotYou), None) => PlayerExpr::opponents_of(at.you()),
             (Some(ThatPlayer), None) => at.that_player(filter)?,
-            (None, Some(who)) => at.controller(who)?,
+            (None, Some(who)) => {
+                let who = players::player(who, at)?;
+                at.controls(who)
+            }
             (Some(_), Some(_)) => return Err(refused("controlled_by")),
         },
     ))
@@ -648,7 +651,7 @@ fn aim(
             return match &**player {
                 PlayerRef::APlayer(_) => Ok(vec![kir::TargetKind::player(PlayerExpr::EachPlayer)]),
                 PlayerRef::You(_) | PlayerRef::AnOpponent(_) => {
-                    Ok(vec![kir::TargetKind::player(at.player(player)?)])
+                    Ok(vec![kir::TargetKind::player(players::player(player, at)?)])
                 }
                 _ => Err(refused("targets")),
             };

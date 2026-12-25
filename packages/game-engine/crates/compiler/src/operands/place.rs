@@ -9,7 +9,24 @@ pub(crate) trait Place {
     /// A name for the member of a set.
     fn member(&self) -> u32;
     fn object(&mut self, what: &ast::ObjectRef) -> Result<Ref, Failure>;
-    fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure>;
+    /// CR 608.2c: the one player a reference names, where a word alone
+    /// doesn't say ([`players`]).
+    fn that_one(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+        Err(operand("player", format!("base:{}", variant(who))))
+    }
+    /// The player this place already knows `who` to be, before its words are
+    /// read: a member of an instruction's group, or whom a result names.
+    fn known(&mut self, _who: &ast::PlayerRef) -> Result<Option<PlayerExpr>, Failure> {
+        Ok(None)
+    }
+    /// CR 102.1: whom "other" sets apart from the group `of`.
+    fn another(&self, _of: &Who) -> PlayerExpr {
+        self.you()
+    }
+    /// The names of its ability's members, where one can be told apart.
+    fn vars(&self) -> Option<&crate::compose::vars::VarIds<'_>> {
+        None
+    }
     /// "The number of [filter]".
     fn count(&mut self, of: &ast::ObjectFilter) -> Result<Amount, Failure>;
     /// A number no other place has, or reads its own way.
@@ -60,9 +77,9 @@ pub(crate) trait Place {
     fn that_player(&mut self, _of: &ast::ObjectFilter) -> Result<PlayerExpr, Failure> {
         Err(operand("describe", "control:that_player"))
     }
-    /// Whom "[player] controls" names.
-    fn controller(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
-        self.player(who)
+    /// Who controls a described thing, where `player` is whom the words name.
+    fn controls(&self, player: PlayerExpr) -> PlayerExpr {
+        player
     }
     /// The other permanent of "attached to it", "blocking it".
     fn related(&mut self, what: &ast::ObjectRef) -> Result<Ref, Failure> {
@@ -219,22 +236,8 @@ impl Place for Printed<'_> {
             _ => standing_object(what),
         }
     }
-    fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
-        Ok(match who {
-            ast::PlayerRef::You(_) => self.you(),
-            ast::PlayerRef::EachOpponent(_) | ast::PlayerRef::AnOpponent(_) => {
-                PlayerExpr::opponents_of(self.you())
-            }
-            ast::PlayerRef::EachPlayer(_) | ast::PlayerRef::APlayer(_) => PlayerExpr::EachPlayer,
-            ast::PlayerRef::EnchantedPlayer(_) => PlayerExpr::Is {
-                who: Ref::AttachedPlayer,
-            },
-            ast::PlayerRef::Filtered(filtered) if let Some(vars) = self.vars => {
-                crate::compose::condition::who(filtered, self.you(), vars, None)?
-            }
-            who => chosen_player(who, self.lasting())
-                .ok_or_else(|| operand("player", format!("base:{}", variant(who))))?,
-        })
+    fn vars(&self) -> Option<&crate::compose::vars::VarIds<'_>> {
+        self.vars
     }
     fn count(&mut self, of: &ast::ObjectFilter) -> Result<Amount, Failure> {
         count(of, self)

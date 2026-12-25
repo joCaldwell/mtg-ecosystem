@@ -55,7 +55,7 @@ pub(super) fn die(
         .ok()
         .filter(|sides| *sides >= 2)
         .ok_or_else(|| reject_roll("sides"))?;
-    let player = pilot_player(cx, &roll.who)?;
+    let player = cx.doer(&roll.who)?;
     if !player.is_you() {
         return Err(reject_roll("roller"));
     }

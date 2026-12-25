@@ -99,7 +99,7 @@ pub(super) fn member_choice(
     }
     let counter = object_counter_kind(&counter.r#type)?;
     let amount = cx.number(count)?;
-    let players = pilot_player(cx, who)?;
+    let players = cx.doer(who)?;
     let path =
         crate::references::player_path(who).ok_or_else(|| step("put-counters", "qualified"))?;
     let member = cx.vars.bind_named(&path);
@@ -190,7 +190,7 @@ pub(super) fn player(
 ) -> Result<Instruction, Failure> {
     let counter = kir::PlayerCounterKind::named(&effect.counter.r#type)
         .ok_or_else(|| step("get-counters", "counter_kind"))?;
-    let player = pilot_player(cx, &effect.who)?;
+    let player = cx.doer(&effect.who)?;
     let amount = match &effect.for_each {
         Some(filter) => pilot_each_filter(cx, filter, &effect.count, Some(&player))?,
         None => cx.number_of(&effect.count, Some(&player))?,

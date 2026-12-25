@@ -311,16 +311,9 @@ fn printed_cost(costs: &[ast::Cost], x: Option<kir::CostX>) -> Result<kir::Cost,
 /// CR 118.12: "any player may", "unless an opponent pays": the players asked
 /// in turn (CR 101.4). Everyone is asked, even after one of them did it.
 /// Release notes: https://scryfall.com/card/eld/84/clackbridge-troll
-pub(crate) fn any_player(who: &ast::PlayerRef, context: kir::Context) -> Option<PlayerExpr> {
-    use ast::PlayerRef as P;
-    match who {
-        P::APlayer(_) => Some(PlayerExpr::EachPlayer),
-        P::AnOpponent(_) => Some(PlayerExpr::opponents(context)),
-        P::AnyOneOf(any) => match &*any.among {
-            P::EachPlayer(_) => Some(PlayerExpr::EachPlayer),
-            P::EachOpponent(_) => Some(PlayerExpr::opponents(context)),
-            _ => None,
-        },
+pub(crate) fn asked(who: &ast::PlayerRef, context: kir::Context) -> Option<PlayerExpr> {
+    match crate::operands::players(who, &mut Printed::of(context)) {
+        Ok(crate::operands::Who::Some(group)) => Some(group),
         _ => None,
     }
 }

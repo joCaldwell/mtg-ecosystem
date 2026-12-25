@@ -186,15 +186,9 @@ pub(super) fn reached(what: &ast::ObjectRef) -> Result<Vec<Scope>, Failure> {
 }
 
 
+/// CR 109.5: whom a static ability says something of.
 pub(super) fn player(who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
-    match who {
-        ast::PlayerRef::You(_) => Ok(PlayerExpr::static_controller()),
-        ast::PlayerRef::EachOpponent(_) => {
-            Ok(PlayerExpr::opponents_of(PlayerExpr::static_controller()))
-        }
-        ast::PlayerRef::EachPlayer(_) => Ok(PlayerExpr::EachPlayer),
-        other => crate::operands::chosen_player(other, true).ok_or_else(|| gap("player")),
-    }
+    (crate::operands::players(who, &mut Printed::rule())?.doing()).ok_or_else(|| gap("player"))
 }
 
 pub(super) fn and(first: Option<Cond>, last: Option<Cond>) -> Option<Cond> {

@@ -131,7 +131,7 @@ fn named_by(
     if matches!(who, ast::PlayerRef::AnOpponent(_)) {
         return decide(cx, who, None, body);
     }
-    let player = pilot_player(cx, who)?;
+    let player = cx.doer(who)?;
     body(cx, player)
 }
 

@@ -3,7 +3,7 @@
 //! ([`stated_replacement`]); a move that ends in exile is read here.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::rules::statics::{Stated, stated_replacement, uncast_entry, with_body};
+use crate::rules::statics::{Replacing, stated_replacement, uncast_entry, with_body};
 use kir::{EventRecipients, Replacement, ReplacementUses, Scope, ZoneExpr};
 
 /// The subjects proved for an exile-on-move replacement (CR 614.1a).
@@ -270,7 +270,7 @@ fn lower_move(
 
 /// CR 611.2c: an instruction's effect names its players and objects as it is
 /// created.
-impl Stated for StepCx<'_> {
+impl Replacing for StepCx<'_> {
     fn uses(
         &self,
         occurrence: ast::EffectCreateDelayedTriggerOccurrence,
@@ -278,15 +278,8 @@ impl Stated for StepCx<'_> {
         Some(prevention::each_or_next(occurrence))
     }
 
-    fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
-        Ok(match who {
-            ast::PlayerRef::You(_) => PlayerExpr::you(self.context),
-            ast::PlayerRef::APlayer(_) => PlayerExpr::EachPlayer,
-            ast::PlayerRef::AnOpponent(_) | ast::PlayerRef::EachOpponent(_) => {
-                PlayerExpr::opponents(self.context)
-            }
-            who => pilot_player(self, who)?,
-        })
+    fn people(&mut self) -> Box<dyn crate::operands::Place + '_> {
+        Box::new(self.at(None))
     }
 
     fn one(&mut self, what: &ast::ObjectRef) -> Result<Scope, Failure> {

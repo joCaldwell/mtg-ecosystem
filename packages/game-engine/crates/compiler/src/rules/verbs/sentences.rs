@@ -285,7 +285,7 @@ fn lower_sentence_steps<'a>(
         if let Some((range, subjects)) = &member_sequence
             && at == *range.start()
         {
-            let players = pilot_player(&mut cx, subjects[0])?;
+            let players = cx.doer(subjects[0])?;
             let member = vars.bind();
             for who in subjects {
                 let path = crate::references::player_path(who)

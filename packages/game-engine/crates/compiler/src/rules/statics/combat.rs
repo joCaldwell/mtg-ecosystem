@@ -10,31 +10,13 @@ struct Static {
     resolving: bool,
 }
 
-impl Named for Static {
+impl Declaring for Static {
     fn gap(&self, detail: &str) -> Failure {
         gap(&format!("combat-rule:{detail}"))
     }
 
-    fn you(&self) -> PlayerExpr {
-        PlayerExpr::static_controller()
-    }
-
-    fn lasting(&self) -> bool {
-        true
-    }
-
-    fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
-        player(who)
-            .ok()
-            .map(|who| {
-                if who == PlayerExpr::opponents_of(self.you()) {
-                    PlayerExpr::each_other_than(self.you())
-                } else {
-                    who
-                }
-            })
-            .filter(|who| *who.all_but().0 == self.you())
-            .ok_or_else(|| self.gap("defender"))
+    fn place(&mut self) -> Box<dyn crate::operands::Place + '_> {
+        Box::new(Printed::rule())
     }
 
     fn creature(&mut self, what: &ast::ObjectRef) -> Result<kir::Ref, Failure> {
@@ -282,7 +264,7 @@ pub(super) fn combat_rule(
                 && x.mode == Exclude
                 && let Some((filter, condition @ Some(_))) = power_bound(what) =>
         {
-            let affects = Scope::matching(declared_creatures(&Static::default(), &x.attackers)?);
+            let affects = Scope::matching(declared_creatures(&mut Static::default(), &x.attackers)?);
             Ok(only_blocked_by(affects, filter, condition))
         }
         value => {

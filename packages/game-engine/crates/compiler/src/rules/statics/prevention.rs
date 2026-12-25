@@ -7,7 +7,7 @@ pub(super) fn damage_event(
     by: Option<&ast::ObjectRef>,
     to: Option<&[ast::AmountCounterCountOn]>,
     involving: Option<&ast::ObjectRef>,
-    mut stated: impl Stated,
+    mut stated: impl Replacing,
 ) -> Result<kir::DamageEvent, Failure> {
     Ok(kir::DamageEvent {
         by: by.map(|by| stated.source(by)).transpose()?,

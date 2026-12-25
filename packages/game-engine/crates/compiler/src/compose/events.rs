@@ -140,7 +140,7 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
         }
         T::Draws(draw) => {
             reads(&["who"])?;
-            player_match(&draw.who).ok_or_else(|| trigger_field(name, "who"))?;
+            crate::operands::event_player(&draw.who).ok_or_else(|| trigger_field(name, "who"))?;
         }
         T::Variant37(_) => reads(&["phase", "whose"])?,
         T::PutIntoGraveyard(put) => {
@@ -507,7 +507,7 @@ pub(super) fn pattern(
         T::Copy(copy) => tiers(trigger, None, copy_trigger(copy), none),
         T::Plays(plays) => tiers(trigger, None, plays_trigger(plays), none),
         T::Draws(draw) => {
-            let typed = player_match(&draw.who)
+            let typed = crate::operands::event_player(&draw.who)
                 .map(|player| EventPattern::Draws { player })
                 .ok_or_else(|| trigger_field(name, "who"));
             tiers(trigger, None, typed, none)
@@ -657,31 +657,6 @@ pub(super) fn host_of(who: &ast::PlayerRef) -> Option<&ast::ObjectRefVariant29> 
         },
         _ => None,
     }
-}
-
-/// The event actor or recipient (CR 109.5, 102.3, 303.4m).
-fn player_match(who: &ast::PlayerRef) -> Option<PlayerExpr> {
-    match who {
-        ast::PlayerRef::EnchantedPlayer(_) => Some(PlayerExpr::Is {
-            who: kir::Ref::AttachedPlayer,
-        }),
-        ast::PlayerRef::You(_) => Some(PlayerExpr::you(Context::Triggered)),
-        ast::PlayerRef::AnOpponent(_) => Some(PlayerExpr::opponents(Context::Triggered)),
-        ast::PlayerRef::APlayer(_) => Some(PlayerExpr::EachPlayer),
-        // CR 102.2–3: each other player is an opponent in this game's
-        // free-for-all seating.
-        who if another_player(who) => Some(PlayerExpr::opponents(Context::Triggered)),
-        other => crate::operands::chosen_player(other, true),
-    }
-}
-
-/// "Another player": any player but you.
-pub(super) fn another_player(who: &ast::PlayerRef) -> bool {
-    matches!(who, ast::PlayerRef::Filtered(who)
-        if who.random.is_none()
-            && matches!(*who.base, ast::PlayerRef::APlayer(_))
-            && crate::operands::player_filter_fields(&who.filter) == ["otherThan"]
-            && matches!(who.filter.other_than.as_deref(), Some(ast::PlayerRef::You(_))))
 }
 
 /// CR 603.2c: “one or more” observes one simultaneous publication.

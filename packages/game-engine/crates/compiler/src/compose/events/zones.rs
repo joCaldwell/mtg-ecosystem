@@ -3,7 +3,7 @@
 use crate::operands::{Printed, Thing};
 use mtg_contracts::kir;
 
-use super::{group_if_needed, only, player_match, single, subject, tiers, unbound};
+use super::{group_if_needed, only, single, subject, tiers, unbound};
 use crate::ast;
 use crate::compose::{
     Atom, Card, Context, EventPattern, Failure, PlayerExpr, Pred, rules, unsupported,
@@ -366,7 +366,7 @@ pub(super) fn mills(
         if mill.grouping.is_none() {
             return reject("per_card");
         }
-        let Some(player) = mill.who.as_deref().and_then(player_match) else {
+        let Some(player) = mill.who.as_deref().and_then(crate::operands::event_player) else {
             return reject("player");
         };
         let Some(filter) = one(&mill.what).filter(card) else {
@@ -438,7 +438,7 @@ fn discard_event(
     if let Some(field) = unread {
         return reject(field);
     }
-    let Some(player) = player_match(who) else {
+    let Some(player) = crate::operands::event_player(who) else {
         return reject("player");
     };
     let card = match what {

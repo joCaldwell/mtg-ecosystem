@@ -2,7 +2,7 @@
 
 use super::super::{
     Amount, Atom, Failure, Instruction, PlayerExpr, Ref, SetExpr, StepCx, Verb, ast, kir, named,
-    operand, pilot_player, references,
+    operand, references,
 };
 use super::{Arrival, ResultFamily, Steps, keep, link, produced, producer, this_way};
 use crate::operands::{Printed, Thing};
@@ -135,7 +135,7 @@ pub(in super::super) fn linked_count(
     filter: &ast::ObjectFilter,
 ) -> Result<Option<Amount>, Failure> {
     let who = match this_way(filter)?.and_then(|way| way.who) {
-        Some(who) => Some(pilot_player(cx, who)?),
+        Some(who) => Some(cx.doer(who)?),
         None => None,
     };
     let own = cx.program.targets.get(cx.floor.targets..);
@@ -187,7 +187,7 @@ pub(in super::super) fn greatest_discarded(
     let ast::PerPlayerCount::EventResult(count) = &*extremum.count else {
         return Err(operand("amount", "per_player_extremum:count"));
     };
-    let players = pilot_player(cx, &extremum.among)?;
+    let players = cx.doer(&extremum.among)?;
     if !players.is_group() {
         return Err(operand("amount", "per_player_extremum:among"));
     }

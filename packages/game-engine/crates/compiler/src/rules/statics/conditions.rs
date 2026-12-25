@@ -56,7 +56,7 @@ fn asked(
         resolved: None,
         event_pattern: None,
         set: &|of, controller| crate::operands::held(of, controller, Printed::rule()),
-        amount: Some(&|_, value| number(value).map(Some)),
+        amount: Some(&|_, value| Ok(number(value).ok())),
         reject: &|what| gap(&format!("{kind}:{what}")),
         object: Some(&|_, what, read| standing(what, read)),
         asker,

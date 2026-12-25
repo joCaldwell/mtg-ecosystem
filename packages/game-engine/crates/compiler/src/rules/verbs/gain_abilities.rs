@@ -62,7 +62,7 @@ pub(super) fn lower(
             return Err(operand("granted_ability", "keyword_choice:count"));
         }
         let announced = cx.program.targets.len();
-        let chooser = pilot_player(cx, &choice.who)?;
+        let chooser = cx.doer(&choice.who)?;
         return choices::choose_one(cx, chooser, announced, &choice.options, |cx, keyword| {
             let mut abilities = abilities.to_vec();
             abilities[at] = ast::GainedAbility::Keyword(Box::new(ast::GainedAbilityKeyword {

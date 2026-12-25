@@ -101,11 +101,16 @@ fn turn_window(during: ast::ConditionLifeChangeDuring) -> HistoryWindow {
     }
 }
 
-fn actor(who: &ast::PlayerRef) -> Option<HistoryPlayer> {
-    match who {
-        ast::PlayerRef::You(_) => Some(HistoryPlayer::Controller),
-        ast::PlayerRef::AnOpponent(_) => Some(HistoryPlayer::Opponents),
-        ast::PlayerRef::APlayer(_) => Some(HistoryPlayer::Any),
+/// CR 109.5, 608.2i: whom a look back asks about: "you", "an opponent", "a
+/// player".
+fn one_player(who: &ast::PlayerRef) -> Option<HistoryPlayer> {
+    use crate::operands::Who;
+    match crate::operands::players(who, &mut crate::operands::Printed::rule()).ok()? {
+        Who::One(you) if you.is_you() => Some(HistoryPlayer::Controller),
+        Who::Some(PlayerExpr::EachPlayer) => Some(HistoryPlayer::Any),
+        Who::Some(PlayerExpr::OpponentsOf { player }) if player.is_you() => {
+            Some(HistoryPlayer::Opponents)
+        }
         _ => None,
     }
 }
@@ -122,7 +127,7 @@ fn life(
         during,
         comparison,
     } = clause;
-    let player = actor(who).ok_or_else(|| reject("life_change:who"))?;
+    let player = one_player(who).ok_or_else(|| reject("life_change:who"))?;
     let query = HistoryQuery::life(
         turn_window(*during),
         player,
@@ -151,7 +156,7 @@ fn action(
         comparison,
         during,
     } = clause;
-    let player = actor(who).ok_or_else(|| reject("player_action_history:who"))?;
+    let player = one_player(who).ok_or_else(|| reject("player_action_history:who"))?;
     let event = match action.as_ref() {
         Action::PutCounters(put) => {
             return counters_placed(put, player, comparison, *during, reject);

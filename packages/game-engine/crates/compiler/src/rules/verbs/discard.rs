@@ -28,7 +28,7 @@ pub(super) fn lower(
     {
         return Err(step("discard", "qualified"));
     }
-    let player = pilot_player(cx, who)?;
+    let player = cx.doer(who)?;
     // CR 701.9a-b: "that player discards that card": the cards a choice
     // of this block named, discarded by the player whose hand they are in.
     if let ast::CostDiscardWhat::ObjectRef(object) = what.as_ref()

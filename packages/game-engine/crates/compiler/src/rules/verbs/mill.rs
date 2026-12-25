@@ -24,7 +24,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, mill: &ast::EffectMill) -> Result<Instr
         return Err(step("mill", "qualified"));
     }
     check_optional_chooser("mill", optional.is_some(), who, decided_by.as_deref())?;
-    let player = pilot_player(cx, who)?;
+    let player = cx.doer(who)?;
     let amount = match for_each {
         Some(filter) => pilot_each_filter(cx, filter, amount, Some(&player))?,
         None => cx.number(amount)?,

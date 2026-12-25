@@ -237,7 +237,7 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
             }
         }
         A::PartySize(party) => Amount::Party {
-            player: at.player(&party.who)?,
+            player: players::player(&party.who, at)?,
         },
         A::Minus(difference) => Amount::Difference {
             minuend: Box::new(lower_number(at, &difference.a)?),
@@ -260,7 +260,7 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
             lower_counter_amount(count, |on| {
                 Ok(match on {
                     On::ObjectRef(on) => CounterHolder::Object(at.object(on)?),
-                    On::PlayerRef(who) => CounterHolder::Player(at.player(who)?),
+                    On::PlayerRef(who) => CounterHolder::Player(players::player(who, at)?),
                 })
             })?
         }
@@ -298,7 +298,7 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
             }
         }
         A::Devotion(devotion) => Amount::Devotion {
-            player: at.player(&devotion.who)?,
+            player: players::player(&devotion.who, at)?,
             colors: match &*devotion.colors {
                 ast::AmountDevotionColors::Array((a,)) => vec![color(a)],
                 ast::AmountDevotionColors::Array2((a, b)) => vec![color(a), color(b)],
@@ -345,27 +345,27 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
         // CR 702.140d: the ability's own permanent, merged once per mutation.
         A::MutationCount(count) if at.object(&count.of)? == Ref::Source => Amount::Mutations {},
         // CR 102.2-102.3: "the number of opponents you have".
-        A::OpponentCount(count) => match at.player(&count.who)? {
+        A::OpponentCount(count) => match players::player(&count.who, at)? {
             you if you.is_you() => Amount::CountPlayers {
                 players: PlayerExpr::opponents_of(you),
             },
             _ => return Err(operand("amount", "opponent_count:not_you")),
         },
         A::PlayerCount(count) => Amount::CountPlayers {
-            players: at.player(&count.of)?,
+            players: players::player(&count.of, at)?,
         },
         // CR 103.4.
         A::StartingLifeTotal(total) => Amount::StartingLife {
-            player: at.player(&total.of)?,
+            player: players::player(&total.of, at)?,
         },
         A::LifeTotal(total) => Amount::LifeOf {
-            player: at.player(&total.of)?,
+            player: players::player(&total.of, at)?,
         },
         // CR 102.2-102.3, 608.2h: one player's total, the highest in a group.
         A::LifeTotalExtremum(highest)
             if highest.extremum == ast::AmountAttributeExtremumExtremum::Maximum =>
         {
-            let over = kir::Domain::players(at.player(&highest.among)?);
+            let over = kir::Domain::players(players::player(&highest.among, at)?);
             let var = at.member();
             Amount::Greatest {
                 var,
@@ -381,7 +381,7 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
         A::PerPlayerExtremum(most)
             if !matches!(*most.count, ast::PerPlayerCount::EventResult(_)) =>
         {
-            let over = kir::Domain::players(at.player(&most.among)?);
+            let over = kir::Domain::players(players::player(&most.among, at)?);
             let var = at.member();
             let of = match most.count.as_ref() {
                 ast::PerPlayerCount::Controlled(count) => {
