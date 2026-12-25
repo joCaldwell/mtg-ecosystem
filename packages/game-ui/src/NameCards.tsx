@@ -78,6 +78,8 @@ export function NameCards({ rule, only, quick, captions, search, picked, onPick,
       if (e.key !== 'Enter' || e.repeat || e.isComposing || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || !confirm.current) return;
       const on = (e.target as Element).closest<HTMLElement>(KEEPS_ENTER);
       if (on && !(root.current?.contains(on) && (on.matches('input') || on.dataset.candidate === 'picked'))) return;
+      // A menu opened by mouse takes no focus: its Enter is not this question's.
+      if (owner!.querySelector('dialog[open], [popover]:popover-open:not([data-play-peek], [data-play-landing])')) return;
       e.preventDefault();
       e.stopPropagation();
       confirm.current();
