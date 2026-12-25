@@ -168,8 +168,28 @@ fn attacking_tokens_ninjutsu_and_quoted_statics() {
     run(
         &[HERO_OF_BLADEHOLD, BEASTMASTER_ASCENSION],
         "0B Hero of Bladehold; 0B Beastmaster Ascension",
-        "atk 0->1; to_choice; chk title 0=Hero of Bladehold; pickp 1; pickp 1; to_choice; opt y; to PostcombatMain",
+        "atk 0->1; to_choice; chk title 0=Hero of Bladehold; pickp 1; req; chk prompt 0=Choose what Soldier (2 of 2) attacks; chk detail 0=Already attacking: Seat 2; pickp 1; to_choice; opt y; to PostcombatMain",
         "tok 0:Soldier Token=2; ctr 1:quest=1; life 1=33",
+    );
+    // CR 508.4a: once a chosen player leaves, that token and those after it ask again.
+    let mut g = setup(
+        &[
+            HERO_OF_BLADEHOLD,
+            record!("01546b7d-a233-4176-8843-d732074dc5b6"),
+        ],
+        "0B Hero of Bladehold; 0B Doubling Season",
+    );
+    exec(
+        &mut g,
+        "atk 0->3; to_choice; pickp 1; pickp 2; req; concede 1",
+    );
+    let d = g.req();
+    assert!(
+        matches!(
+            &d.reason,
+            Reason::AttackDestination { token: Some(token), previous } if token.number == 1 && previous.is_empty()
+        ),
+        "{d:?}"
     );
 
     let mut g = run(

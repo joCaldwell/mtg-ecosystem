@@ -181,15 +181,40 @@ pub(in crate::engine) fn answer_shown(picked: &Picked) -> Option<VisibleAnswer> 
     })
 }
 
-/// What each of `answers` names, as every player is shown it.
+/// What `picked` names, one by one.
+fn each_shown(picked: &Picked) -> Vec<VisibleAnswer> {
+    match picked {
+        Picked::Players(players) => (players.iter())
+            .map(|&player| VisibleAnswer::Player { player })
+            .collect(),
+        Picked::Value(PickedValue::Colors { colors }) => (colors.iter())
+            .map(|&color| VisibleAnswer::Color { color })
+            .collect(),
+        picked => answer_shown(picked).into_iter().collect(),
+    }
+}
+
+/// What each of `answers` names, by the player it is about.
 pub(in crate::engine) fn answers_shown(answers: &[ChoiceAnswer]) -> Vec<RevealedChoice> {
-    let shown = |answer: &ChoiceAnswer| {
-        Some(RevealedChoice {
-            player: answer.for_,
-            answer: answer_shown(&answer.picked)?,
-        })
+    named_by(answers, |answer| answer.for_)
+}
+
+/// What each of `answers` names, by the player who chose it: another one may
+/// choose for a player who left (CR 800.4g).
+pub(in crate::engine) fn choices_shown(answers: &[ChoiceAnswer]) -> Vec<RevealedChoice> {
+    named_by(answers, |answer| answer.by.unwrap_or(answer.for_))
+}
+
+fn named_by(
+    answers: &[ChoiceAnswer],
+    player: impl Fn(&ChoiceAnswer) -> PlayerId,
+) -> Vec<RevealedChoice> {
+    let row = |answer| {
+        let player = player(answer);
+        let shown = each_shown(&answer.picked).into_iter();
+        shown.map(move |answer| RevealedChoice { player, answer })
     };
-    answers.iter().filter_map(shown).collect()
+    answers.iter().flat_map(row).collect()
 }
 
 /// Whether a permanent's abilities are those of a card it is a copy of. What
@@ -350,7 +375,7 @@ impl RulesTxn {
             .ok_or("no secret choice to reveal")?;
         row.hidden = false;
         let answer = row.answer.clone();
-        publish::table_events::choices_revealed(self, &[answer]);
+        publish::table_events::choices_made(self, true, &[answer]);
         Ok(())
     }
 

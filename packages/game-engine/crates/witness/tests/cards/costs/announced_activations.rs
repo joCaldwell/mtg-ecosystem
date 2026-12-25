@@ -64,20 +64,14 @@ fn hybrid_x_and_phyrexian_activated_announcements() {
         &mut g,
         "chk can_act 0={W/U}{W/U}{W/U}{W/U}, {T}, sacrifice this: Draw cards=-; act 0; req; chk cost=0",
     );
-    let locket = [
-        Mana(Color::W),
-        Mana(Color::W),
-        Mana(Color::U),
-        Mana(Color::U),
-    ];
     announce(&mut g, 5, &[Mana(Color::W); 4]);
     // Back from the activation's payment unlocks its cost (CR 602.2b).
     let d = g.req();
     g.reply(&d, Answer::Back);
-    announce(&mut g, 5, &locket);
+    announce(&mut g, 5, &[Mana(Color::W); 4]);
     exec(
         &mut g,
-        "req; chk reason=Pay; chk cost=0+W,W,U,U; restore; pay 1..=4; settle; chk zone 0=G0; chk hand 0=2",
+        "req; announce W,W,U,U; req; chk reason=Pay; chk cost=0+W,W,U,U; restore; pay 1..=4; settle; chk zone 0=G0; chk hand 0=2",
     );
 
     // Kessig Wolf Run: X announced before target, adds generic + pumps power & grants trample.

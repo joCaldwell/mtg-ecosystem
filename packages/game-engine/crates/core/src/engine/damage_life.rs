@@ -148,6 +148,7 @@ impl RulesTxn {
         after_entity_targets(self, cast)
     }
 
+    /// CR 601.2c-d, 603.2: goes on from the top entry's stored targets.
     #[inline]
     pub(super) fn continue_activation_after_targets(
         &mut self,
