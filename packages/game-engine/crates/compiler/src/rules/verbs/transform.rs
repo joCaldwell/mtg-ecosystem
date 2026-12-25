@@ -19,7 +19,7 @@ pub(super) fn lower(
     let what = match what {
         ast::ObjectRef::Filter(choice) if matches!(&*choice.count, ast::Amount::Chosen(n) if n.minimum == 0 && n.maximum.is_none()) => {
             SetExpr::Pool {
-                pool: choose_permanents(cx, choice, PlayerExpr::you(cx.context), true)?,
+                pool: choose_permanents(cx, choice, PlayerExpr::you(cx.context), false)?,
             }
         }
         _ => named::acts_on(cx, what, TargetRequirement::Permanent)?,

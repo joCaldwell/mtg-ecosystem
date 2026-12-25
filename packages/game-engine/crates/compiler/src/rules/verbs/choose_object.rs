@@ -283,7 +283,7 @@ pub(super) fn keep(
             return Err(reject("pool"));
         }
         let set = public_pool(cx, filter)?.ok_or_else(|| reject("pool"))?;
-        let domain = selected(set.clone(), count, choice.per_permanent_type.as_deref())?;
+        let domain = selected(cx, set.clone(), count, choice.per_permanent_type.as_deref())?;
         return Ok(Some((
             kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
             domain,
@@ -307,7 +307,7 @@ pub(super) fn keep(
     {
         return Ok(Some((
             kir::ChoiceBy::decision(players),
-            selected(set.clone(), count, None)?,
+            selected(cx, set.clone(), count, None)?,
             crate::operands::ChosenObjects {
                 rest: Some(set),
                 single: true,
@@ -321,7 +321,7 @@ pub(super) fn keep(
         who: Ref::BoundVar { id: member.id() },
     };
     let (set, rest) = member_pool(cx, filter, members, &players, &subject)?;
-    let domain = selected(set, count, choice.per_permanent_type.as_deref())?;
+    let domain = selected(cx, set, count, choice.per_permanent_type.as_deref())?;
     Ok(Some((
         kir::ChoiceBy::Each {
             member: member.hold(),
@@ -372,7 +372,7 @@ fn one_of(
     let up_to = may || pick.up_to.is_some();
     Ok((
         kir::ChoiceBy::decision(chooser),
-        selected(set.clone(), Some((&pick.count, up_to)), None)?,
+        selected(cx, set.clone(), Some((&pick.count, up_to)), None)?,
         crate::operands::ChosenObjects {
             rest: Some(set),
             single: printed.single(),
@@ -458,6 +458,7 @@ pub(super) fn member_pool(
 
 /// The printed quantity of a choice among `set`, or one per listed type.
 pub(super) fn selected(
+    cx: &mut StepCx<'_>,
     set: SetExpr,
     count: Option<(&ast::Amount, bool)>,
     per_type: Option<&ast::EffectChooseObjectPerPermanentType>,
@@ -480,28 +481,72 @@ pub(super) fn selected(
             },
         });
     };
-    let count = match count {
-        ast::Amount::Fixed(count) => count,
-        // CR 107.1c: "any number", zero included.
-        ast::Amount::Chosen(any) if any.minimum == 0 && any.maximum.is_none() => {
-            return Ok(kir::ChoiceDomain::Objects {
-                minimum: kir::Amount::fixed(0),
-                maximum: kir::Amount::Count { set: set.clone() },
-                set,
-                together: None,
-            });
-        }
-        _ => return Err(reject("count")),
+    how_many(cx, set, count, up_to)
+}
+
+/// CR 107.1c, 107.3, 608.2c-d: as many members of `set` as a printed count
+/// takes, or fewer when `up_to`.
+fn how_many(
+    cx: &mut StepCx<'_>,
+    set: SetExpr,
+    count: &ast::Amount,
+    up_to: bool,
+) -> Result<kir::ChoiceDomain, Failure> {
+    let (least, most) = match count {
+        ast::Amount::Chosen(any) if !up_to => (
+            Some(Amount::fixed(any.minimum)),
+            match any.maximum.as_deref() {
+                // CR 402.3: how many cards a hand holds is public, how many of
+                // them the filter describes is not.
+                None => Amount::Count {
+                    set: match &set {
+                        SetExpr::Matching { zone, .. } if zone.hidden() => SetExpr::Matching {
+                            zone: zone.clone(),
+                            filter: Pred::default(),
+                        },
+                        set => set.clone(),
+                    },
+                },
+                Some(most) => cx.number(most)?,
+            },
+        ),
+        ast::Amount::Fixed(count) if count.value >= 1 => (None, Amount::fixed(count.value)),
+        ast::Amount::Fixed(_) | ast::Amount::Chosen(_) => return Err(reject("count")),
+        count => (None, cx.number(count)?),
     };
-    if count.value < 1 {
-        return Err(reject("count"));
-    }
+    let least = match up_to {
+        true => Amount::fixed(0),
+        false => least.unwrap_or_else(|| most.clone()),
+    };
     Ok(kir::ChoiceDomain::Objects {
         set,
-        minimum: kir::Amount::fixed(if up_to { 0 } else { count.value }),
-        maximum: kir::Amount::fixed(count.value),
+        minimum: least,
+        maximum: most,
         together: None,
     })
+}
+
+/// CR 608.2c-d, 115.10: a group nobody announced, picked as the instruction
+/// resolves: which objects, how many, and what they have in common.
+pub(super) fn group(
+    cx: &mut StepCx<'_>,
+    selection: &ast::ObjectRefFilter,
+    whose: Option<&PlayerExpr>,
+) -> Result<kir::ChoiceDomain, Failure> {
+    let ast::ObjectRefFilter {
+        filter,
+        count,
+        up_to,
+        group_constraints,
+        random: _,
+    } = selection;
+    let set = cx.set(filter, whose)?;
+    let mut domain = how_many(cx, set, count, *up_to == Some(true))?;
+    if let kir::ChoiceDomain::Objects { together, .. } = &mut domain {
+        *together =
+            crate::operands::together(group_constraints.as_deref(), &mut |most| cx.number(most))?;
+    }
+    Ok(domain)
 }
 
 /// CR 608.2d: you, or an opponent you choose as the effect is applied, for

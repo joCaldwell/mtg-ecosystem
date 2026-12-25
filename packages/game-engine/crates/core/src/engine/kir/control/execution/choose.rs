@@ -223,7 +223,9 @@ pub(super) fn step_object_pick_answer(
         if choosing_for_action(txn, &task)? {
             return txn.return_kernel(task.resume);
         }
-        return bind_pick(txn, task, *var, chooser, vec![]);
+        // Nothing more fits with those picked so far.
+        let picked = (task.found_so_far()).map_or(vec![], |(picked, _)| picked.to_vec());
+        return bind_pick(txn, task, *var, chooser, picked);
     }
     let objects = pending.ok_or("missing public object choice")?.objects()?;
     if !(min..=max).contains(&objects.len())

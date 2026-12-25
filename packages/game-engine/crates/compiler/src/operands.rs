@@ -54,8 +54,8 @@ pub(crate) use scope::{
 };
 pub(crate) use subjects::{Subject, attached_host, lower_attack_subject};
 pub(crate) use targets::{
-    ChosenCards, TargetRequirement, battlefield, bind_any_target, bind_target, bind_target_group,
-    chosen_cards, distinct_slot, distinguish, share_graveyard, target_number, target_occurrence,
+    TargetRequirement, battlefield, bind_any_target, bind_target, bind_target_group,
+    distinct_slot, distinguish, share_graveyard, target_number, target_occurrence, together,
     target_together, target_zone,
 };
 pub(crate) use things::{described, recipients, scopes, set, sources, things};

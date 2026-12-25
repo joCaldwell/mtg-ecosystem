@@ -263,6 +263,19 @@ impl Amount {
         list.iter().chain(one).chain(other)
     }
 
+    /// CR 107.1c: "any number of" what `from` is: all there are. Of a hidden
+    /// zone it counts every card, which is public (CR 402.3).
+    pub fn counts_all_of(&self, from: &SetExpr) -> bool {
+        let Self::Count { set } = self else {
+            return false;
+        };
+        set == from
+            || matches!((set, from), (
+                SetExpr::Matching { zone, filter },
+                SetExpr::Matching { zone: of, .. },
+            ) if zone == of && zone.hidden() && filter.is_empty())
+    }
+
     pub fn fixed(value: impl Into<Quantity>) -> Self {
         Self::Fixed {
             value: value.into(),

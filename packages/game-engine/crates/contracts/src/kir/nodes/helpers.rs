@@ -864,7 +864,7 @@ impl Node {
                     set: SetExpr::Matching { zone, filter },
                     minimum,
                     maximum,
-                    together: None,
+                    together: _,
                 },
             body,
             ..
@@ -872,9 +872,10 @@ impl Node {
         else {
             return None;
         };
-        let (ZoneExpr::Hand { of } | ZoneExpr::Graveyard { of } | ZoneExpr::Command { of }) = zone
-        else {
-            return None;
+        let of = match zone {
+            ZoneExpr::Hand { of } | ZoneExpr::Graveyard { of } | ZoneExpr::Command { of } => of,
+            ZoneExpr::Graveyards => &PlayerExpr::EachPlayer,
+            _ => return None,
         };
         let to = match body.verb() {
             Some(Verb::Move {

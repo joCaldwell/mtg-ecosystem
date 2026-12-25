@@ -199,6 +199,9 @@ impl Walk<'_, '_> {
         if self.scan {
             return Ok(());
         }
+        if matches!(pick.zone, ZoneExpr::Graveyards) {
+            return self.reads(pick.zone, pick.filter);
+        }
         if !pick.of.names_one() {
             return unaudited("card choice from several players' zones");
         }
@@ -326,7 +329,18 @@ impl Walk<'_, '_> {
             _ => false,
         };
         let fixed = minimum.as_fixed().is_some() && maximum.as_fixed().is_some();
-        if !self.scan && !(searched && fits && fixed) {
+        // CR 608.2d: any number up to a limit, one after another, of what
+        // everyone sees: a stop is always lawful.
+        let public = match together {
+            Together::Different { by } => *by != Compared::LandType,
+            Together::TotalAtMost { amount, .. } => {
+                self.question_amount(amount)?;
+                true
+            }
+            _ => false,
+        } && matches!(from, SetExpr::Matching { zone, .. } if !zone.hidden())
+            && minimum.as_fixed() == Some(&Quantity::zero());
+        if !self.scan && !(searched && fits && fixed) && !public {
             return unaudited("what the picked objects have in common");
         }
         Ok(())
@@ -351,25 +365,32 @@ impl Walk<'_, '_> {
         {
             return Ok(());
         }
-        // CR 608.2d, 609.3, 800.4a: one pick of exactly or up to N.
-        // Core caps both bounds at the available candidates.
-        if matches!(
+        // CR 608.2d, 609.3, 800.4a: one pick of as many as a number read once,
+        // or of up to so many. Core caps both bounds at the candidates left.
+        let zoned = matches!(
             from.whole(),
-            SetExpr::Past {
-                of: Past::Shown { .. },
-                ..
-            } | SetExpr::Matching {
+            SetExpr::Matching {
                 zone: ZoneExpr::Battlefield
                     | ZoneExpr::Hand { .. }
                     | ZoneExpr::Graveyard { .. }
+                    | ZoneExpr::Graveyards
                     | ZoneExpr::Command { .. },
                 ..
-            } | SetExpr::Past {
-                of: Past::Step { .. } | Past::Linked { .. } | Past::Event { .. },
+            }
+        );
+        let earlier = matches!(
+            from.whole(),
+            SetExpr::Past {
+                of: Past::Shown { .. }
+                    | Past::Step { .. }
+                    | Past::Linked { .. }
+                    | Past::Event { .. },
                 ..
             }
-        ) && let (Some(min), Some(_)) = (minimum.as_fixed(), maximum.as_fixed())
-            && (*min == Quantity::zero() || minimum == maximum)
+        );
+        let fixed = minimum.as_fixed().is_some() && maximum.as_fixed().is_some();
+        if (zoned || earlier && fixed)
+            && (minimum.as_fixed() == Some(&Quantity::zero()) || minimum == maximum)
         {
             return Ok(());
         }

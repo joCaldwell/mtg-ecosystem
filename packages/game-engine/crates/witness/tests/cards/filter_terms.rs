@@ -341,6 +341,24 @@ fn filter_terms_chosen_type_bounds_modified_and_shared_characteristics() {
             "ctr 0:+1=0; ctr 1:+1=1",
         ),
         (
+            "Ghalta puts any number of creature cards from hand onto the battlefield",
+            &[record!(witness_only "b8f16311-be5a-4648-b024-849a61dff0bc")],
+            "any; 0H Ghalta, Stampede Tyrant; 0H Grizzly Bears*3; 0H Sol Ring; 0B Forest*8; libs Forest*8",
+            "play 0 pay=5..=12 prio; to_choice; chk no_offer=4; pickc 1,3; settle; restore",
+            "zone 1=B; zone 2=H0; zone 3=B; zone 4=H0",
+        ),
+        (
+            "Technomancer returns cards while their total mana value is 6 or less",
+            &[
+                record!(witness_only "3f97541e-34f3-4f7f-8ac2-7167b2ec9b33"),
+                record!("57fe5c94-ee93-45c6-bf7e-89d177d0fe70"),
+                record!("f90fe86c-5cca-483b-93c2-6e856fa01c88"),
+            ],
+            "any; 0H Technomancer; 0G Metrognome; 0G Darksteel Myr*2; 0G Grizzly Bears; 0B Swamp*7; libs Forest*8",
+            "play 0 pay=5..=11 prio; to_choice; chk no_offer=4; pickc 2,3; settle; restore",
+            "zone 1=G0; zone 2=B; zone 3=B; zone 4=G0; gy 0=5",
+        ),
+        (
             "linked name matches the frozen mana producer",
             &[record!("e48f9fc7-72cf-4c3a-b3b3-d237edc01310")],
             "0H Extraplanar Lens; 0B Island*4; 1B Island; 1B Mountain; libs Island*6",

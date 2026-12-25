@@ -77,11 +77,8 @@ fn invocation_paid(txn: &RulesTxn) -> Result<bool, String> {
 
 /// CR 608.2d: a pick takes this many, or every object when fewer remain.
 fn pick_count(txn: &RulesTxn, task: &Task, maximum: &Amount) -> Result<Quantity, String> {
-    let count = txn.amount(task, maximum)?;
-    if count < Quantity::from(1) {
-        return Err("random pick count".into());
-    }
-    Ok(count)
+    // CR 107.1b: less than none is none.
+    Ok(txn.amount(task, maximum)?.max(Quantity::zero()))
 }
 
 fn begin_random_choice(txn: &mut RulesTxn, task: Task) -> Result<(), String> {

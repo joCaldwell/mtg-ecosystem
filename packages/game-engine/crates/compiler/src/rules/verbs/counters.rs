@@ -108,7 +108,7 @@ pub(super) fn member_choice(
     };
     let (set, rest) = choose_object::member_pool(cx, &selection.filter, who, &players, &subject)?;
     let up_to = may || selection.up_to == Some(true);
-    let domain = choose_object::selected(set, Some((&selection.count, up_to)), None)?;
+    let domain = choose_object::selected(cx, set, Some((&selection.count, up_to)), None)?;
     Ok(Some((
         kir::ChoiceBy::each(member.hold(), players.clone()),
         domain,

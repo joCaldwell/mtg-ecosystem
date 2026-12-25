@@ -2,46 +2,30 @@
 use super::*;
 
 /// CR 608.2c-d, 609.3: keep the binding in scope through this step.
-/// A fixed pick keeps its printed minimum; `any_number` admits "any number
-/// of" (CR 107.1c). The control peel owns "you may".
+/// A fixed pick keeps its printed minimum; `free` when the pick itself says
+/// how many X is (CR 107.3f). The control peel owns "you may".
 pub(super) fn choose_permanents(
     cx: &mut StepCx<'_>,
     selection: &ast::ObjectRefFilter,
     chooser: PlayerExpr,
-    any_number: bool,
+    free: bool,
 ) -> Result<Ref, Failure> {
-    let ast::ObjectRefFilter {
-        filter,
-        count,
-        up_to,
-        group_constraints: None,
-        random: None,
-    } = selection
-    else {
+    if selection.random.is_some() || selection.filter.zone.is_some() {
         return Err(operand("permanent_choice", "qualified"));
-    };
+    }
     if cx.choice.is_some() {
         return Err(operand("permanent_choice", "multiple"));
     }
-    let fixed = crate::operands::fixed_count(count)
-        .filter(|n| *n > 0)
-        .map(i64::from);
-    if fixed.is_none() && !(any_number && up_to.is_none()) {
-        return Err(operand("permanent_choice", "count"));
-    }
-    let set = SetExpr::battlefield(cx.permanents(filter, None)?);
-    let domain = kir::ChoiceDomain::Objects {
-        minimum: Amount::fixed(if *up_to == Some(true) {
-            0
-        } else {
-            fixed.unwrap_or(0)
-        }),
-        maximum: match fixed {
-            Some(n) => Amount::fixed(n),
-            None => Amount::Count { set: set.clone() },
-        },
-        set,
-        together: None,
+    let domain = if free {
+        let set = SetExpr::battlefield(cx.permanents(&selection.filter, None)?);
+        kir::ChoiceDomain::Objects {
+            minimum: Amount::fixed(0),
+            maximum: Amount::Count { set: set.clone() },
+            set,
+            together: None,
+        }
+    } else {
+        choose_object::group(cx, selection, None)?
     };
     let id = cx.vars.bind().hold();
     cx.choice = Some((id, chooser, domain));

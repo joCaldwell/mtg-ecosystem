@@ -166,7 +166,6 @@ fn exile_what(
         let to = Destination::exile();
         return Ok(cx.act(Verb::Move { what, to }));
     }
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     let mover = if let Some(who) = who {
         if let Some(pick) = moving::own_pick(cx, who, what, Destination::exile())? {
             return Ok(pick);
@@ -185,12 +184,14 @@ fn exile_what(
     };
     // CR 608.2d, 607.2a: or a card you choose from your own hand, or chance
     // does from your graveyard.
-    let chosen = crate::operands::chosen_cards(what, &Owner::Your, &mut cx.at(None))
-        .ok()
-        .flatten()
-        .filter(|c| (c.from == ast::Zone::Hand || c.random) && mover.is_none());
-    let movement = match chosen {
-        Some(cards) => moving::picked(cx, PlayerExpr::you(cx.context), cards, Destination::exile()),
+    let own = matches!(what, ast::ObjectRef::Filter(_)) && mover.is_none();
+    let you = PlayerExpr::you(cx.context);
+    let movement = match own {
+        true => moving::picked(cx, you, what, None, Destination::exile())?,
+        false => None,
+    };
+    let movement = match movement {
+        Some(picked) => picked,
         None => exile_object(cx, what, mover)?,
     };
     match optional {

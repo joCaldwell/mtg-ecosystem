@@ -664,23 +664,7 @@ pub(super) fn chosen(
             source_block: cx.source_block,
         }));
     }
-    let Some(cards) = chosen_cards(what, &Owner::Your, &mut cx.at(None))? else {
-        return Ok(None);
-    };
-    let ChosenCards { from, up_to, .. } = cards;
-    if to.orders() {
-        if up_to && cards.count > 1 {
-            return Err(operand("chosen_cards", "library_order"));
-        }
-    } else if from == ast::Zone::Hand && !matches!(to, Destination::Battlefield { .. }) {
-        return Err(operand("chosen_cards", "hand_destination"));
-    }
-    Ok(Some(moving::picked(
-        cx,
-        PlayerExpr::you(cx.context),
-        cards,
-        to,
-    )))
+    moving::picked(cx, PlayerExpr::you(cx.context), what, None, to)
 }
 
 /// CR 122.6: a stated number of counters each. `additional` reads the same:

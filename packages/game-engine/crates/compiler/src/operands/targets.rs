@@ -81,13 +81,25 @@ pub(crate) fn target_together(
     what: &ast::ObjectRef,
     announced: bool,
 ) -> Result<Option<Together>, Failure> {
-    use ast::GroupConstraintPairwiseDifferentProperty as Property;
-    use ast::ObjectFilterImplicitComparisonAttribute as Attribute;
     let ast::ObjectRef::Target(target) = what else {
         return Ok(None);
     };
-    let refused = || operand("target", "group_constraints");
-    Ok(match target.group_constraints.as_deref() {
+    together(target.group_constraints.as_deref(), &mut |most| match most {
+        ast::Amount::Fixed(most) => Ok(Amount::fixed(most.value)),
+        ast::Amount::X(_) if announced => Ok(Amount::announced_x()),
+        _ => Err(operand("target", "group_constraints")),
+    })
+}
+
+/// CR 601.2c, 608.2d: what several objects picked at once have in common.
+/// `number` reads the most their total may be.
+pub(crate) fn together(
+    constraints: Option<&[ast::GroupConstraint]>,
+    number: &mut dyn FnMut(&ast::Amount) -> Result<Amount, Failure>,
+) -> Result<Option<Together>, Failure> {
+    use ast::GroupConstraintPairwiseDifferentProperty as Property;
+    use ast::ObjectFilterImplicitComparisonAttribute as Attribute;
+    Ok(match constraints {
         None => None,
         Some([ast::GroupConstraint::SameController(_)]) => Some(Together::Same {
             by: Compared::Controller,
@@ -110,14 +122,10 @@ pub(crate) fn target_together(
                     Attribute::Toughness => kir::Stat::Toughness,
                     Attribute::ManaValue => kir::Stat::ManaValue,
                 },
-                amount: match &*sum.comparison.value {
-                    ast::Amount::Fixed(most) => Amount::fixed(most.value),
-                    ast::Amount::X(_) if announced => Amount::announced_x(),
-                    _ => return Err(refused()),
-                },
+                amount: number(&sum.comparison.value)?,
             })
         }
-        Some(_) => return Err(refused()),
+        Some(_) => return Err(operand("target", "group_constraints")),
     })
 }
 
@@ -292,74 +300,4 @@ pub(crate) fn bind_any_target(
     let slot = bind_target(program, slots, selection, TargetKind::any_target())?;
     distinguish(program, slot, prior);
     Ok(slot)
-}
-
-/// Cards of one of your zones chosen or selected at resolution.
-#[derive(Debug, PartialEq)]
-pub(crate) struct ChosenCards {
-    /// Your hand or graveyard.
-    pub from: ast::Zone,
-    /// The printed characteristics.
-    pub filter: Pred,
-    pub count: u32,
-    /// "Up to": fewer may be chosen.
-    pub up_to: bool,
-    /// "At random": nobody chooses.
-    pub random: bool,
-}
-
-/// CR 608.2c-d, 400.1: choose from the proved player's hand or graveyard
-/// as the instruction resolves. These cards are never targeted
-/// (CR 115.10). `None` when `what` names no filtered card of either zone.
-pub(crate) fn chosen_cards(
-    what: &ast::ObjectRef,
-    owner: &ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner,
-    at: &mut dyn Place,
-) -> Result<Option<ChosenCards>, Failure> {
-    let ast::ObjectRef::Filter(chosen) = what else {
-        return Ok(None);
-    };
-    let Some(zone) = chosen.filter.zone.as_deref() else {
-        return Ok(None);
-    };
-    let from = match zone.zone {
-        from @ (ast::Zone::Hand | ast::Zone::Graveyard) => from,
-        _ => return Ok(None),
-    };
-    let reject = |detail: &str| operand("chosen_cards", detail);
-    if zone.position.is_some()
-        || zone.depth.is_some()
-        || zone.owner.as_deref() != Some(owner)
-        || chosen.filter.cls != Some(ast::ObjectFilterCls::Card)
-    {
-        return Err(reject("zone"));
-    }
-    // CR 608.2d: "at random" from your graveyard is a selection nobody
-    // makes, of exactly as many cards as it can.
-    let random = chosen.random.is_some();
-    if random && (from != ast::Zone::Graveyard || chosen.up_to.is_some()) {
-        return Err(reject("random"));
-    }
-    if chosen.group_constraints.is_some() {
-        return Err(reject("group_constraints"));
-    }
-    let count = match &*chosen.count {
-        ast::Amount::Fixed(n) => u32::try_from(n.value)
-            .ok()
-            .filter(|&n| n > 0 && (from == ast::Zone::Hand || n <= 7)),
-        _ => None,
-    }
-    .ok_or_else(|| reject("count"))?;
-    let up_to = match chosen.up_to {
-        None => false,
-        Some(true) => true,
-        Some(false) => return Err(reject("up_to")),
-    };
-    Ok(Some(ChosenCards {
-        from,
-        filter: describe(&chosen.filter, Thing::Card(Some(zone)), at)?,
-        count,
-        up_to,
-        random,
-    }))
 }

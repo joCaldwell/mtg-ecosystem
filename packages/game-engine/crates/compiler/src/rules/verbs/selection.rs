@@ -788,7 +788,7 @@ fn event_pick(
         .take_if(|by| matches!(by, ast::EffectMoveZoneController::Owner));
     let to = printed_destination(cx, &plain, &you.clone(), you.clone(), None)?;
     let up_to = pick.up_to.is_some();
-    let domain = super::choose_object::selected(set, Some((&pick.count, up_to)), None)?;
+    let domain = super::choose_object::selected(cx, set, Some((&pick.count, up_to)), None)?;
     let var = cx.vars.bind().hold();
     let what = SetExpr::Pool {
         pool: Ref::BoundVar { id: var },

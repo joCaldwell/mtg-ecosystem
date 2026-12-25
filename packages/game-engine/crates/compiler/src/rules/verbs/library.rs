@@ -513,10 +513,10 @@ pub(super) fn shuffle_into(
             if let Some(shuffled) = selection::shuffle_rest(cx, one)? {
                 return Ok(shuffled);
             }
-            if let Some(cards) = chosen_cards(one, &Owner::Your, &mut cx.at(None))? {
-                let you = PlayerExpr::you(cx.context);
-                let to = Destination::shuffled_into(you.clone());
-                return Ok(moving::picked(cx, you, cards, to));
+            let you = PlayerExpr::you(cx.context);
+            let to = Destination::shuffled_into(you.clone());
+            if let Some(picked) = moving::picked(cx, you, one, None, to)? {
+                return Ok(picked);
             }
         }
         // CR 608.2c, 701.20a: a card you were shown, shuffled by its owner.
