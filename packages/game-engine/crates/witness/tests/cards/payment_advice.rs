@@ -58,6 +58,7 @@ fn step(source: ObjectHandle, option: u32, output: Option<u32>) -> PlannedMana {
         output,
         hybrid: vec![],
         pays: None,
+        takes: vec![],
     }
 }
 
@@ -118,6 +119,12 @@ fn activate(
             source: source_index(d, &step.source).unwrap(),
             option: Some(step.option),
             output: step.output,
+            takes: (step.takes.iter())
+                .map(|object| {
+                    let object = object.clone();
+                    d.index(&Candidate::Object { object }).unwrap()
+                })
+                .collect(),
         },
     };
     let mut view = view.clone();
@@ -382,6 +389,23 @@ fn payment_advice_pays_what_it_names() {
             "any; 0H Bone Splinters; 0B Caves of Koilos; 0B Grizzly Bears; 1B Grizzly Bears",
             "cast 0; t 3",
             "chk life 0=39; pickc 2",
+        ),
+        (
+            // CR 702.153a: nor any power.
+            &[
+                record!("1167fe30-32b8-4381-8067-a05cd345977b"),
+                record!("40b36bc6-c185-4bda-99e7-0118953c2c97"),
+            ][..],
+            "any; 0H A Little Chat; 0B Yavimaya Coast; 0B Forest; 0B Grizzly Bears",
+            "cast 0; add_cost casualty",
+            "chk life 0=39; pickc 3",
+        ),
+        (
+            // CR 603.4, 605.4a: the tapped Gremlin adds to every land's mana.
+            &[record!("bd7accec-ca8a-49c7-9ae4-fe97d99b4a34")][..],
+            "any; 0H Grizzly Bears; 0B Barbflare Gremlin; 0B Forest*2",
+            "atk 1->1; to PostcombatMain; cast 0",
+            "chk tap 3=n",
         ),
         (
             &[record!("1e414a4f-6e76-4cbe-9c69-d52852cd5bc0"), brass][..],
@@ -1635,6 +1659,8 @@ fn mana_hints_match_the_payment_that_follows() {
         record!("de75e5dd-8a52-406c-b55c-96d686885500"),
         GLORIOUS_ANTHEM,
         record!("2fda4fe7-8b0c-489c-a000-6d358e614e34"),
+        record!("dc974eb4-72b9-4213-887b-8ee684b93420"),
+        record!("db623754-e078-4030-ba07-818803c348a8"),
         COUNTED_SIZES[0],
         COUNTED_SIZES[1],
         COUNTED_SIZES[2],
@@ -1682,6 +1708,12 @@ fn mana_hints_match_the_payment_that_follows() {
         ("0B Time Bomb", "", "act 0", true),
         // CR 601.2h, 602.2b: each Signet waits for the other's {1}.
         ("0H Think Twice; 0B Izzet Signet*2", "", "cast 0", true),
+        (
+            "0H Grizzly Bears; 0B Flooded Grove; 0B Twilight Mire",
+            "",
+            "cast 0",
+            true,
+        ),
         ("0B Time Bomb; 0B Plains", "", "act 0", false),
         (
             "0H Mulldrifter; 0B Island*3",
@@ -2010,8 +2042,13 @@ fn mana_hints_count_triggers_and_sources_that_stay() {
         record!(witness_only "526cd570-046e-402a-986c-f6ece68eec47"),
         record!("bd3eeaba-964b-49ea-bb11-5875a78b8a4c"),
         record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
+        record!("33de01e9-ce5a-42d4-afcb-343cd54a6d80"),
     ];
     for (board, stages) in [
+        (
+            "0H Coiling Oracle; 0H Grizzly Bears; 0B Forest*2; 0B Caves of Koilos; 0B Rubinia Soulsinger; 1B Grizzly Bears",
+            &[("use 5 t=6", [true, false])][..],
+        ),
         (
             "0H Coiling Oracle; 0H Grizzly Bears; 0B Forest*2; 0B Llanowar Elves; 0B Rubinia Soulsinger; \
              1B Rubinia Soulsinger; 1B Grizzly Bears; libs Forest*6",
@@ -2110,6 +2147,7 @@ fn pay_by_hand(
             output: Some(*output),
             hybrid: vec![],
             pays: pays.clone(),
+            takes: vec![],
         })
         .collect();
     let staging = mtg_core::Staging::new(&first, &plan, &[], Some(reserve), &made).unwrap();
@@ -2472,4 +2510,95 @@ fn delve_is_planned_after_mana_and_picked_like_a_tap() {
     assert_eq!(plan(1, ""), Some((1, 7, true)));
     assert_eq!(plan(8, "; reserve 1"), Some((7, 1, true)));
     assert_eq!(plan(8, "; mana 8"), Some((7, 0, false)));
+}
+/// CR 118.3, 601.2h, 605.3a: what a mana ability's cost takes is picked with
+/// the payment, each object once, though one tapped before may still leave.
+#[test]
+fn picks_for_a_mana_cost_travel_with_the_payment() {
+    let cards = [
+        record!("8d02b297-97c4-4379-9862-0a462400f66f"),
+        record!("bdeb440d-a714-40e8-9038-f651e6ae45fb"),
+        record!("a97e760a-99c8-47ea-a875-451aca913ee7"),
+        GLORIOUS_ANTHEM,
+    ];
+    let green = Some(4);
+    let effort = "cast 0; mode 0,1; t 4 | 5; req";
+    let elves = "0H Grizzly Bears; 0B Phyrexian Altar; 0B Llanowar Elves*2";
+    let drum = "0H Grizzly Bears; 0B Phyrexian Altar; 0B Springleaf Drum; 0B Llanowar Elves";
+    for (board, cast, steps, legal) in [
+        (elves, "cast 0; req", &[(1, 2), (1, 3)][..], true),
+        (elves, "cast 0; req", &[(1, 2), (1, 2)], false),
+        (drum, "cast 0; req", &[(2, 3), (1, 3)], true),
+        (drum, "cast 0; req", &[(1, 3), (2, 3)], false),
+        // CR 702.120a: escalate still has to tap one of them, whichever way
+        // the other is used up.
+        (
+            "0H Collective Effort; 0B Phyrexian Altar; 0B Llanowar Elves*2; 1B Colossal Dreadmaw; 1B Glorious Anthem",
+            effort,
+            &[(2, 2), (1, 3)],
+            false,
+        ),
+        (
+            "0H Collective Effort; 0B Phyrexian Altar; 0B Llanowar Elves*2; 1B Colossal Dreadmaw; 1B Glorious Anthem",
+            effort,
+            &[(1, 2), (1, 3)],
+            false,
+        ),
+    ] {
+        let mut g = setup(&cards, &format!("any; {board}"));
+        exec(&mut g, cast);
+        let mut view = read(&mut g, 0);
+        let of = |g: &Game, n| g.handle_for(PlayerId(0), g.obj(n)).unwrap();
+        let plan: Vec<_> = (steps.iter())
+            .map(|(source, taken)| PlannedMana {
+                // A source that takes itself just taps.
+                takes: (source != taken)
+                    .then(|| of(&g, *taken))
+                    .into_iter()
+                    .collect(),
+                ..step(of(&g, *source), 0, green)
+            })
+            .collect();
+        let made = surely_made(&g.prepared.catalog, &view);
+        let first = view.decision.clone().unwrap();
+        let staging = mtg_core::Staging::new(&first, &plan, &[], None, &made);
+        assert_eq!(staging.is_some(), legal, "{board} {steps:?}");
+        let Some(staging) = staging else { continue };
+        assert!(staging.judge(&[], &[]).unwrap().paid.covered);
+        let mut run = mtg_core::ManaRun::new(&staging);
+        for step in &plan {
+            run.reached(None);
+            (view, _) = activate(&mut g, &view, step, &mut run);
+            let reason = &view.decision.as_ref().unwrap().reason;
+            assert!(
+                matches!(reason, Reason::Mana { source: None }),
+                "{reason:?}"
+            );
+        }
+        assert_recoverable((&g).into());
+        exec(&mut g, &format!("pay; chk zone {}=G0", steps[1].1));
+    }
+    // The tapped Elves pay nothing more, so the Altar may still take them.
+    let mut g = setup(
+        &cards,
+        "any; 0H Collective Effort; 0B Phyrexian Altar; 0B Springleaf Drum; 0B Llanowar Elves*2; 1B Colossal Dreadmaw; 1B Glorious Anthem",
+    );
+    exec(&mut g, "cast 0; mode 0,1; t 5 | 6; req");
+    let view = read(&mut g, 0);
+    let of = |n| g.handle_for(PlayerId(0), g.obj(n)).unwrap();
+    let made = surely_made(&g.prepared.catalog, &view);
+    let first = view.decision.clone().unwrap();
+    let offered = |plan: &[PlannedMana], n| {
+        let staging = mtg_core::Staging::new(&first, plan, &[], None, &made).unwrap();
+        let uses = staging.judge(&[], &[]).unwrap().uses;
+        (uses.iter()).any(|uses| matches!(&uses.mana, mtg_core::UsableMana::Step { source, .. } if *source == of(n)))
+    };
+    let drum = PlannedMana {
+        takes: vec![of(3)],
+        ..step(of(2), 0, green)
+    };
+    assert!(offered(&[drum], 1));
+    // Nor may the Drum tap the last one that escalate can.
+    assert!(offered(&[], 2));
+    assert!(!offered(&[step(of(3), 0, Some(0))], 2));
 }
