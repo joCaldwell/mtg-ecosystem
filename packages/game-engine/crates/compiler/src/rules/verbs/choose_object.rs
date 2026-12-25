@@ -539,6 +539,18 @@ pub(super) fn group(
         group_constraints,
         random: _,
     } = selection;
+    // CR 404.1, 608.2c: one pick from a combined pool cannot enforce
+    // a separate quantity from each player's zone.
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    if matches!(
+        filter
+            .zone
+            .as_deref()
+            .and_then(|zone| zone.owner.as_deref()),
+        Some(Owner::EachPlayer | Owner::EachOpponent)
+    ) {
+        return Err(reject("per_zone_count"));
+    }
     let set = cx.set(filter, whose)?;
     let mut domain = how_many(cx, set, count, *up_to == Some(true))?;
     if let kir::ChoiceDomain::Objects { together, .. } = &mut domain {

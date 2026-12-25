@@ -356,11 +356,6 @@ impl ThisWay<'_> {
         filter
             .0
             .extend(by.map(|player| Atom::ControlledBy { player }));
-        // CR 731.3: an unfiltered exile result counts the cards that
-        // arrived, which need not equal the number of permanents that left.
-        if self.family == ResultFamily::Exile && permanents && filter.is_empty() {
-            return Err(operand("result", "exiled_permanents"));
-        }
         // CR 111.1: a token put into a hand is not a card.
         if matches!(self.reached, Some(Arrival::YourHand))
             && self.filter.cls == Some(ast::ObjectFilterCls::Card)

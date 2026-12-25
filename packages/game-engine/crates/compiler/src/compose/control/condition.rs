@@ -470,6 +470,17 @@ impl Site<'_> {
                     supply.home == kir::Home::Reached(kir::ZoneExpr::Exile)
                 };
                 let step = self.earlier(&format!("{path}/what"), siblings)?;
+                // CR 400.7j, 701.20a: when a conditional move is skipped,
+                // the revealed card is still there. Its successor alone
+                // cannot answer a later question about that card.
+                if let (Some((at, _)), Some(previous)) = (&step, siblings)
+                    && let Node::If { then, .. } = previous.nodes[*at].unnamed()
+                    && matches!(then.verb(), Some(kir::Verb::Move {
+                        what: SetExpr::Past { of: Past::Shown { .. }, .. }, ..
+                    }))
+                {
+                    return reject("condition:conditional_card_move");
+                }
                 let (Some((step, _)), Some(siblings)) = (step.filter(exiled), siblings) else {
                     return Ok(None);
                 };
