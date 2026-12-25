@@ -8,6 +8,7 @@ import { addDie, decodePool, DIE_SIDES, POOL_LIMIT, poolDice, poolNotation, pool
 import { waitingCount } from "../web/src/domain/inbox.ts";
 import { DEFAULT_FORMAT, formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import { botSeats, savedBots } from "../web/src/domain/lineup.ts";
+import { move, pilesOf } from "../web/src/domain/sideboarding.ts";
 import { parseRange, rollInRange } from "../web/src/domain/random.ts";
 import { acceptsDeckState } from "../web/src/features/deck/stateOrdering.ts";
 import { createDeckImageCache, selectDeckPrefetchUrls, type PrefetchImageHandle } from "../web/src/app/deck-image-cache.ts";
@@ -212,4 +213,15 @@ test("the saved lineup keeps its number of players, and changing the number keep
   for (const broken of [null, [], [...bots, bots[0]]]) assert.equal(saved(broken).length, 3);
   // A one-on-one format seats one bot, whatever was saved.
   for (const seats of [bots, null, []]) assert.equal(savedBots(seats, formatOf("pioneer")).length, 1);
+});
+
+test("sideboarding counts both piles, says what is wrong with each and keeps a card whose last copy left", () => {
+  const card = (oracle_id: string, deck: number, sideboard: number) => ({ oracle_id, name: oracle_id, deck, sideboard, mana_cost: null, cmc: 1, type_line: "Instant", image_normal: null });
+  const pool = [card("a", 59, 0), card("b", 1, 14), card("c", 0, 1)], format = formatOf("pioneer");
+  const seen = (moves: Parameters<typeof move>[0]) => { const { deck, sideboard } = pilesOf(pool, moves, format); return [deck.count, deck.problem, sideboard.count, sideboard.problem]; };
+  const out = move({}, "b", "sideboard");
+  assert.deepEqual(seen({}), [60, null, 15, null]);
+  assert.deepEqual(seen(out), [59, "add 1", 16, "remove 1"]);
+  assert.deepEqual(pilesOf(pool, out, format).deck.cards.map(({ card, count }) => [card.oracle_id, count]), [["a", 59], ["b", 0]]);
+  assert.deepEqual(seen(move(out, "c", "deck")), [60, null, 15, null]);
 });

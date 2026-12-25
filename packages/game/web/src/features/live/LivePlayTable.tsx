@@ -1,4 +1,3 @@
-import { matchGame } from '../../../../shared/match.ts';
 import { allByName, byName, seatName as tableName } from '../../presentation/seat-names.ts';
 import type { Vote } from '../../presentation/reveal-feed.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -595,7 +594,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const match = back?.match, matchWon = ended && beat.resultReady && winner !== undefined;
   const wins = match?.wins.map((n, seat) => matchWon && seat === winner ? n + 1 : n);
   const decided = !!match && !!wins && Math.max(...wins) > match.length / 2;
-  const score = match && wins && { number: match.number, wins, title: `${matchGame(match.length, match.number)}. ${wins.map((n, seat) => `${seatName(seat)} ${n}`).join(', ')}` };
+  const score = match && wins && { number: match.number, wins, title: `${match.title}. ${wins.map((n, seat) => `${seatName(seat)} ${n}`).join(', ')}` };
 
   return <div ref={scope} className={styles.live}>
     <LiveBar turn={barView.turn.number} round={barView.setup || barView.players.length < 2 ? null : barView.turn.round} dayNight={barView.turn.day_night} step={barView.turn.step} own={barView.turn_owner === barView.viewer} setup={!!barView.setup}
@@ -618,7 +617,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
       menu={menu} menuAt={menuAt} readOnly={Boolean(replay)} />
     <div className={styles.field}>
       <PlayTable model={table} adapter={adapter} settings={settings} label={replay ? "Replay table" : "Live table"} prompt={replay ?? (ended && beat.resultReady && back?.recap ?
-        <TableDecisionBar label="Game result" layoutKey="result" name={[match && matchGame(match.length, match.number), view.setup ? null : match ? `round ${view.turn.round}` : `Round ${view.turn.round}`].filter(Boolean).join(', ') || null} prompt={<strong>{decided ? `${seatName(winner!)} ${winner === view.viewer ? 'win' : 'wins'} the match` : over}</strong>} note={match && wins ? `Match ${wins.join('–')}` : fell && (fell.took ? <span>{fell.took.map((part, i) => typeof part === 'string' ? part : <PlayReference key={i} card={part.handle ? cardAt(part.handle) : null}>{part.name}</PlayReference>)}</span> : `You: ${fell.n ? `${fell.n} ` : ''}${fell.text}`)}
+        <TableDecisionBar label="Game result" layoutKey="result" name={[match && match.title, view.setup ? null : match ? `round ${view.turn.round}` : `Round ${view.turn.round}`].filter(Boolean).join(', ') || null} prompt={<strong>{decided ? `${seatName(winner!)} ${winner === view.viewer ? 'win' : 'wins'} the match` : over}</strong>} note={match && wins ? `Match ${wins.join('–')}` : fell && (fell.took ? <span>{fell.took.map((part, i) => typeof part === 'string' ? part : <PlayReference key={i} card={part.handle ? cardAt(part.handle) : null}>{part.name}</PlayReference>)}</span> : `You: ${fell.n ? `${fell.n} ` : ''}${fell.text}`)}
           commits={<><TableAction onClick={back.go}>Back to Play</TableAction>{match?.sideboard && !decided ? <TableAction tone="go" onClick={match.sideboard}>Sideboard</TableAction>
             : <TableAction tone="go" onClick={() => back.recap?.(winner)}>View recap</TableAction>}</>} />
         : ended && beat.resultReady && back?.practice && back.replayBack ?

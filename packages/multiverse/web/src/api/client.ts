@@ -1,7 +1,6 @@
 import { guestMode } from "./guest-mode.ts";
 import { guestMethods } from "./guest-client.ts";
-import type { BlockedDeck, BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameBoard, NoBoard, GameLaunchResult, GameView, MatchGameRequest, MatchSummary, MatchView, PoolCard, GameServersView, GameServerView, GameServerStatus, HostedHumanSeat, Opponents, PreconPicture, PreconSummary, SeatChoice, StoredReplay } from "@multiverse/game/contracts";
-import type { LaunchRequest } from "@multiverse/game/browser-host";
+import type { BlockedDeck, BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameBoard, NoBoard, GameLaunchResult, GameView, LaunchRequest, MatchGameRequest, MatchSummary, MatchView, PoolCard, GameServersView, GameServerView, GameServerStatus, HostedHumanSeat, Opponents, PreconPicture, PreconSummary, SeatChoice, StoredReplay } from "@multiverse/game/contracts";
 import type {
   CommandMeta, Allocation, Printing, ChosenPrinting,
   Focus as ServerFocus, FocusReport,
@@ -43,7 +42,7 @@ export type { PlaytestView, PlaytestAction, PlaytestUiPatch, RulesChoices, Playt
 
 
 export type { BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameBoard, NoBoard, Opponents };
-export type { BlockedDeck, MatchSummary, MatchView, PoolCard, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameView, GameLaunchResult, GameServersView, GameServerView, GameServerStatus, PreconSummary, SeatChoice, StoredReplay };
+export type { BlockedDeck, MatchSummary, MatchView, PoolCard, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameView, GameLaunchResult, LaunchRequest, GameServersView, GameServerView, GameServerStatus, PreconSummary, SeatChoice, StoredReplay };
 export type { GameServerRecord, PairingDetails };
 export type { Currency, Store, PriceSource, CardRow };
 

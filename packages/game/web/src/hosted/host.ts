@@ -1,5 +1,5 @@
 import type { ComponentType, ReactNode } from "react";
-import type { GameAdmission, GameLaunchResult, GameOpening, GameView, HostedHumanSeat, MatchView, SeatChoice } from "../../../shared/contracts.ts";
+import type { GameAdmission, GameLaunchResult, GameOpening, GameView, HostedHumanSeat, LaunchRequest, MatchView, SeatChoice } from "../../../shared/contracts.ts";
 import type { PackedReplay, ReplayLink } from "../app/session.ts";
 export type { GameOpening, PackedReplay, ReplayLink };
 /** One-shot in-memory launch/resume handoff: fresh game record + opening reads. */
@@ -9,17 +9,6 @@ export interface StashedLaunch {
   /** The viewer's hand by card name, as they arranged it in the playtest the
    * game starts from; core's view gives a hand no order of its own. */
   readonly hand?: readonly string[] | undefined;
-}
-/** What a launch sends. `seats`: the human's deck first, then each bot's.
- * `server` names one of the owner's servers; omitted, the site's own host.
- * `length`: the most games of a match, 1 for a single game. */
-export interface LaunchRequest {
-  readonly format: string;
-  readonly seats: SeatChoice[];
-  readonly requestId: string;
-  readonly server?: string | undefined;
-  readonly title?: string | undefined;
-  readonly length: number;
 }
 /** An in-flight game launch shown inside the immediate table shell before the
  * server has minted a game id. Memory only; never stored in URL or storage. */

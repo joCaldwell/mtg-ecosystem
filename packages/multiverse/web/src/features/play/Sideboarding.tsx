@@ -23,11 +23,11 @@ function Cards({ pile, view, list, disabled, onMove }: { pile: Pile; view: PileV
     <h3 className={styles.head}>{NAMES[pile]} <span role="status" data-wrong={view.problem ? "" : undefined}>{view.count} / {view.of}{view.problem && `, ${view.problem}`}</span></h3>
     <div className={list ? styles.rows : styles.tiles}>{view.cards.map(({ card, count, change }) => {
       const changed = change !== 0 && <span className={styles.change} data-in={change > 0 || undefined}>{change > 0 ? `+${change}` : `−${-change}`}</span>;
-      return <button key={card.oracle_id} type="button" className={list ? styles.row : styles.tile} disabled={disabled}
-        aria-label={`${card.name}, ${count} in the ${pile}. Move one to the ${to}`} onClick={() => onMove(card.oracle_id, to)}
+      return <button key={card.oracle_id} type="button" className={list ? styles.row : styles.tile} disabled={disabled} aria-disabled={!count || undefined}
+        aria-label={`${card.name}, ${count} in the ${pile}. Move one to the ${to}`} onClick={() => { if (count) onMove(card.oracle_id, to); }}
         {...(list ? hover({ ...card, oracle_text: "", power: null, toughness: null, loyalty: null }) : {})}>
         {list ? <><span className={styles.n}>{count}</span><span className={styles.name}>{card.name}</span>{changed}<span className={styles.cost}><ManaCost cost={card.mana_cost} /></span></>
-          : <><CardImage name={card.name} card={{ ...card, oracle_text: "", power: null, toughness: null, loyalty: null }} />{changed}{count > 1 && <span className={styles.count}>×{count}</span>}</>}
+          : <><CardImage name={card.name} card={{ ...card, oracle_text: "", power: null, toughness: null, loyalty: null }} />{changed}{count !== 1 && <span className={styles.count}>×{count}</span>}</>}
       </button>;
     })}</div>
   </section>;
@@ -75,7 +75,7 @@ function Next({ match, back, beforeStart, onClose, reload }: {
   const title = matchGame(match.length, number), { wins } = matchScore(match);
   async function start() {
     setBusy(true); setError("");
-    const pile = (which: Pile) => piles![which].cards.map(({ card, count }) => ({ oracle_id: card.oracle_id, quantity: count }));
+    const pile = (which: Pile) => piles![which].cards.flatMap(({ card, count }) => count ? [{ oracle_id: card.oracle_id, quantity: count }] : []);
     const choice = { after, ...(piles && { deck: pile("deck"), sideboard: pile("sideboard") }), ...(choose && { first }) };
     // Without an answer the same start is sent again under its id, so it can't begin two games.
     const body = JSON.stringify(choice);

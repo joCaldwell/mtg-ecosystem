@@ -4,7 +4,7 @@ import type { GameOpeningReads, GameView } from "../../../shared/contracts.ts";
 import type { GameBrowserHost, ReplayLink, StartingLaunch, StashedLaunch } from "./host.ts";
 import { type ComponentType, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { opened, openGame, REPORT_NOTE_MAX } from "../../../shared/open-game.ts";
-import { matchScore } from "../../../shared/match.ts";
+import { matchGame, matchScore } from "../../../shared/match.ts";
 import { admissionMessage, refusalMessage, resumeMessage } from "./admission.ts";
 import { savedStatus, stoppedLabel } from "./status.ts";
 import styles from "./LiveGamePage.module.css";
@@ -329,7 +329,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   const played = game?.match, place = played?.games.findIndex(({ id }) => id === gameId) ?? -1;
   const { onSideboard } = host;
   const match = played && place >= 0 ? {
-    number: played.games[place]!.number, length: played.length, wins: matchScore({ ...played, games: played.games.slice(0, place) }).wins,
+    title: matchGame(played.length, played.games[place]!.number), number: played.games[place]!.number, length: played.length, wins: matchScore({ ...played, games: played.games.slice(0, place) }).wins,
     ...(!played.closed && place === played.games.length - 1 && onSideboard ? { sideboard: () => onSideboard(played.id) } : {}),
   } : undefined;
   const canBranch = !!api.branchGame && game?.state === "completed" && game.reportable && !denied;

@@ -28,7 +28,7 @@ export interface LiveBack {
   readonly saveReplay?: (pack: (startIndex?: number) => import('../../presentation/replay.ts').PackedReplay | null) => Promise<boolean>;
   /** The match this is a game of: the score by seat before it, and the way on
    * to the next game, there until the match is known to be over. */
-  readonly match?: { readonly number: number; readonly length: number; readonly wins: readonly number[]; readonly sideboard?: () => void } | undefined;
+  readonly match?: { readonly title: string; readonly number: number; readonly length: number; readonly wins: readonly number[]; readonly sideboard?: () => void } | undefined;
   readonly label: string;
   readonly href?: string | undefined;
   readonly go: () => void;

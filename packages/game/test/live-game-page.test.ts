@@ -7,6 +7,7 @@ import ts from "typescript";
 
 import * as admission from "../web/src/hosted/admission.ts";
 import * as statusWords from "../web/src/hosted/status.ts";
+import { matchGame, matchScore } from "../shared/match.ts";
 import { opened, openGame, REPORT_NOTE_MAX } from "../shared/open-game.ts";
 
 // Execute the actual component/effect with deterministic hooks and deferred API
@@ -96,6 +97,7 @@ function rig(boot = true, final: unknown = null, host: Record<string, unknown> =
       if (name === "./admission.ts") return admission;
       if (name === "./status.ts") return statusWords;
       if (name === "@mtg-ecosystem/deck-builder/formats") return { formatOf: () => ({ life: 40 }) };
+      if (name === "../../../shared/match.ts") return { matchGame, matchScore };
       if (name === "../../../shared/open-game.ts") return { opened, openGame, REPORT_NOTE_MAX };
       if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
       if (name === "../app/session.ts") return { GameSession: "GameSession", LiveTableShell: "LiveTableShell", nameSeats: () => {}, setTable: () => {}, ReportForm: "ReportForm", useReport: () => ({ form: null }), FinalGameTable: "FinalGameTable",

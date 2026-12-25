@@ -11,6 +11,7 @@
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(7rem, 28%), 1fr)); gap: var(--s-5); }
 .tile { position: relative; border-radius: 4.75% / 3.5%; transition: transform var(--base); }
 .tile:hover { transform: translateY(-4px); }
+.tile[aria-disabled], .row[aria-disabled] { opacity: .45; cursor: default; }
 .count, .change { font-size: var(--text-sm); font-weight: 600; border-radius: var(--r-md); padding: 1px var(--s-3); }
 .count { position: absolute; left: var(--s-3); bottom: var(--s-3); background: var(--sel); color: var(--on-ink); }
 .change { background: var(--cut); color: var(--fill-ink); }

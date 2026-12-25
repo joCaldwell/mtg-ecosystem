@@ -76,7 +76,7 @@ export function SavedGames({ query, history, records }: {
       const result = gameResult(game), winner = game.outcome?.kind === "win" ? game.outcome.winner : null;
       return <div className={styles.row} key={game.id}>
         <button className={styles.open} onClick={() => setOpen({ game, action: "recap" })}>
-          <strong className={styles.result} data-won={result === "Won" || undefined}>{result}{game.match && <small>{game.match.wins.join("–")}</small>}</strong>
+          <strong className={styles.result} data-won={result === "Won" || undefined}>{result}{game.match?.wins.some(Boolean) && <small>{game.match.wins.join("–")}</small>}</strong>
           <span className={styles.copy}><strong title={title}>{title}</strong><small title={meta}>{meta}</small></span>
           <span className={styles.seats}>{game.seats.slice(1).map((seat, i) => {
             const name = seatDeck(seat) || "Unknown deck", won = winner === i + 1;

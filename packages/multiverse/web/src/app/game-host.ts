@@ -1,6 +1,6 @@
-import type { GameBrowserHost, GameOpening, LaunchRequest, ReplayLink, StartingLaunch, StashedLaunch } from "@multiverse/game/browser-host";
+import type { GameBrowserHost, GameOpening, ReplayLink, StartingLaunch, StashedLaunch } from "@multiverse/game/browser-host";
 import { lazy, useCallback, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
-import { api, ApiError, type GameLaunchResult, type GameView } from "../api/client.ts";
+import { api, ApiError, type GameLaunchResult, type GameView, type LaunchRequest } from "../api/client.ts";
 import type { LobbyView } from "../api/lobbies.ts";
 import { useQuery } from "../api/useQuery.ts";
 import { PHONE_QUERY } from "./breakpoints.ts";

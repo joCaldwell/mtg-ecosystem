@@ -491,3 +491,14 @@ export interface GameRecap {
   cards: { name: string; quantity: number; role: GameCards[number]["role"] }[];
   replay?: GameReplaySummary;
 }
+/** What a launch sends. `seats`: the human's deck first, then each bot's.
+ * `server` names one of the owner's servers; omitted, the site's own host.
+ * `length`: the most games of a match, 1 for a single game. */
+export interface LaunchRequest {
+  readonly format: string;
+  readonly seats: SeatChoice[];
+  readonly requestId: string;
+  readonly server?: string | undefined;
+  readonly title?: string | undefined;
+  readonly length: number;
+}
