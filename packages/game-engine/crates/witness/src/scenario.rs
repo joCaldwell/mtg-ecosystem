@@ -16,7 +16,7 @@
 //!   Answers:  `x <N>`, `num <N>`, `t <p0|c|s0|->,...`, `pay [c1,c2,...]`, `reserve <c,..|->`, `finish`,
 //!             `finish_undo`, `cancel`, `back`, `opt <y|n>`, `flag <accept|decline|keep|mulligan|cmd|dest>`,
 //!             `hyb <W|U|B|R|G|life|2>,...`, `col <W|U|B|R|G>`, `cols <W,U,...>` (split: one unit each),
-//!             `div <t>,...|=` (one unit per listed target; `=` takes the offered defaults),
+//!             `div <t>,...|=` (one unit per listed target, or `ctr:<kind>`; `=` takes the offered defaults),
 //!             `pick <i1,i2|->`, `pickc <c1,c2|->`, `pickp <s1,...>`, `ctype <Type>`, `mode <i1,...>`,
 //!             `order <i1,...>`, `orderc <c1,...>`, `inst <i>`, `add_cost <i|->`
 //!   Stepping: `pass [N]`, `choice`, `to <Step>`, `to_main <s>`, `to_turn <s>`, `to_choice`, `to_pending`, `to_player_kw <s>`,

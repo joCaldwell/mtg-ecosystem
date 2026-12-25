@@ -236,7 +236,7 @@ pub(super) fn remove(
         }));
     }
     let SetExpr::One { object } = from else {
-        return Err(step("remove-counters", "counter_kind_or_amount"));
+        return Err(step("remove-counters", "several_kinds"));
     };
     if amount == Amount::fixed(1) && !up_to {
         let var = cx.vars.bind().id();

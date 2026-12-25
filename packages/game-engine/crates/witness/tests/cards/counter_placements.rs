@@ -138,3 +138,29 @@ fn saga_main_phase_lore_uses_active_player_and_keeps_chapter_crossings() {
     assert_recoverable_pending(&g);
     exec(&mut g, "settle");
 }
+
+#[test]
+fn counters_of_several_kinds_are_put_and_removed() {
+    const GLISSA: &str = record!(witness_only "8859a692-d107-4de2-9110-4681fc2761c7");
+    const ARMORER: &str = record!(witness_only "5bbd27b1-0afd-4d98-a73c-c348c8f08625");
+    const DREADMAW: &str = record!("08c7db90-c0cf-4482-b7ee-bb033e5996d2");
+    run_cases(&[
+        (
+            "CR 122.1a, 609.3: signed pairs add up, and the player shares a removal among the kinds",
+            &[GLISSA, ARMORER, DREADMAW],
+            "any; 0B Glissa Sunslayer; 0B Dwarven Armorer*3; 0B Colossal Dreadmaw; 0B Mountain*3; 0H Mountain*3; libs Forest*8",
+            "act 1; t 4; pay 5; pickc 8; to_choice; inst 0; settle; act 2; t 4; pay 6; pickc 9; to_choice; inst 1; settle; act 3; t 4; pay 7; pickc 10; to_choice; inst 1; settle; chk pt 4=8/7; to BeginCombat; atk 0->1; to_choice; mode 2; t 4; to_choice; num 2; restore; div ctr:+1/+0,ctr:+0/+1; settle; recover",
+            "ctr 4:+1/+0=1; ctr 4:+0/+1=0; pt 4=7/6",
+        ),
+        (
+            "CR 122.1e, 606.3: a planeswalker's own trigger adds loyalty, and any permanent can lose it",
+            &[
+                GLISSA,
+                record!(witness_only "0d60c095-4c6c-4618-8ef3-508f3d454efa"),
+            ],
+            "any; 0B Glissa Sunslayer; 0H Ajani Resolute; 0B Plains*2; libs Forest*8",
+            "play 1 pay=2..=3; settle; act 1; settle; chk ctr 1:loyalty=3; to BeginCombat; atk 0->1; to_choice; mode 2; t 1; to_choice; num 2; settle",
+            "ctr 1:loyalty=1; life 0=41; zone 1=B",
+        ),
+    ]);
+}

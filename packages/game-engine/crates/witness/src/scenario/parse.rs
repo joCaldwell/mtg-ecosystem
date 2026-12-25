@@ -236,6 +236,10 @@ pub(super) fn parse_target_candidates(g: &Game, s: &str) -> Vec<Candidate<Rules>
                 Candidate::Stack {
                     stack: g.state.rules.stack[parse_u32(si) as usize].id,
                 }
+            } else if let Some(kind) = tok.strip_prefix("ctr:") {
+                Candidate::CounterKind {
+                    counter: parse_counter(kind),
+                }
             } else {
                 Candidate::Object {
                     object: resolve_obj(g, tok),

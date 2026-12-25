@@ -326,9 +326,10 @@ $.state.frame.activation.ability.price[].terms[] {counters}
 $.state.frame.activation.ability.price[].terms[] {player}
 $.state.frame.activation.ability.price[].terms[] {things}
 $.state.frame.activation.ability.price[].terms[].counters {kind,n,on,put}
-$.state.frame.activation.ability.price[].terms[].counters.kind {counter,name}
-$.state.frame.activation.ability.price[].terms[].counters.kind.counter: string
-$.state.frame.activation.ability.price[].terms[].counters.kind.name: string
+$.state.frame.activation.ability.price[].terms[].counters.kind {named}
+$.state.frame.activation.ability.price[].terms[].counters.kind.named {counter,name}
+$.state.frame.activation.ability.price[].terms[].counters.kind.named.counter: string
+$.state.frame.activation.ability.price[].terms[].counters.kind.named.name: string
 $.state.frame.activation.ability.price[].terms[].counters.n: string
 $.state.frame.activation.ability.price[].terms[].counters.on {the}
 $.state.frame.activation.ability.price[].terms[].counters.on.the {ref}
