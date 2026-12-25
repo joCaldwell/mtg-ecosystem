@@ -60,7 +60,8 @@ pub(crate) use queries::{
     target_free_condition,
 };
 pub use reads::{
-    CostRead, EventReads, cost_reads, event_players, event_reads, reads_event_subject,
+    CostRead, EventReads, acts_without_source, cost_reads, event_players, event_reads,
+    reads_event_subject,
 };
 use scope::{AbsentRead, event_supplies};
 pub(super) use target::TargetSite;

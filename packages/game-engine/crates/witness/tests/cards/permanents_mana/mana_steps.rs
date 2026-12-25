@@ -94,7 +94,7 @@ fn mana_abilities_pay_and_do_more_than_tap_and_add() {
             "CR 602.5: an ability activated only as an instant is no help in the middle of a cast",
             &[DIAMOND],
             "any; 0B Lion's Eye Diamond; 0B Mountain; 0H Lightning Bolt*2",
-            "cast 2; t p1; chk can_mana 0=n; cancel; mana 0; pick 0; col R; req",
+            "cast 2; t p1; chk can_mana 0=n; cancel; mana 0; col R; req",
             "mana 0=R:3; zone 0=G0; hand 0=0",
         ),
         (
