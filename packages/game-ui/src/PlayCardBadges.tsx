@@ -226,7 +226,7 @@ function useCardBadgesFit(
       const wide = (column ? parseFloat(style.maxInlineSize) : row.clientWidth) + .5, chip = parseFloat(style.fontSize) * 2.6 + gap;
       // The aim stays out; only a split aim too wide for the badges beside the chip folds like the rest.
       const aim = (item: HTMLElement) => item.hasAttribute('data-aim') && (!item.hasAttribute('data-split') || item.offsetWidth <= (column ? wide : wide - chip));
-      const kept = items.filter((item) => aim(item) || item.hasAttribute('data-merged') || (column && item.hasAttribute('data-identity')) || (!edge && item.hasAttribute('data-choice')) || item.dataset.tone === 'loyalty');
+      const kept = items.filter((item) => aim(item) || item.hasAttribute('data-merged') || item.hasAttribute('data-identity') || (!edge && item.hasAttribute('data-choice')) || item.dataset.tone === 'loyalty');
       const rest = items.filter((item) => !kept.includes(item));
       let over: HTMLElement[], tall = false, tops = false;
       if (column) {

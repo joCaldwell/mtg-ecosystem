@@ -1,3 +1,4 @@
+import { allByName } from '../../presentation/seat-names.ts';
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { PlayImg, PlayManaText, spokenMana } from '@multiverse/game-ui';
 import {
@@ -134,10 +135,12 @@ export function StopsDialog({ stops, onChange, rules, current, onClose }: {
       <ul className={styles.rules}>
         {[...said, ...open.map((rule) => ({ rule, keep: null }))].map(({ rule, keep }) => {
           const image = rule.key.origin === 'rule' ? null : rules.image(rule.key.oracle);
+          // Only the displayed words change. A standing answer matches core's exact question.
+          const { prompt, yes, no } = allByName(rule);
           return <li key={`${keep}:${JSON.stringify([rule.key, rule.prompt, rule.yes, rule.no])}`} className={styles.rule}>
             <span className={styles.art}><PlayImg src={image} alt="" referrerPolicy="no-referrer" decoding="async" /></span>
-            <span className={styles.name}>{rule.name} <span className={styles.quiet}>· <PlayManaText text={rule.prompt} /></span></span>
-            <Segments label={`Always answer ${rule.name}, ${spokenMana(rule.prompt)}`} value={'accept' in rule ? String(rule.accept) : ''} options={[{ value: 'true', label: rule.yes }, { value: 'false', label: rule.no }]}
+            <span className={styles.name}>{rule.name} <span className={styles.quiet}>· <PlayManaText text={prompt} /></span></span>
+            <Segments label={`Always answer ${rule.name}, ${spokenMana(prompt)}`} value={'accept' in rule ? String(rule.accept) : ''} options={[{ value: 'true', label: yes }, { value: 'false', label: no }]}
               onChange={(v) => keep ? change(rule as AnswerRule, keep, { ...rule, accept: v === 'true' }) : rules.onChange({ every: rules.every, mutes: rules.mutes, game: putRule(rules.game, { ...rule, accept: v === 'true' }) })} />
             {keep && <>
               <Segments label={`Keep the answer to ${rule.name} for`} value={keep} options={[{ value: 'game', label: 'This game' }, { value: 'every', label: 'Every game' }]}

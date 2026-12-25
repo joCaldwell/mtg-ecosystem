@@ -386,7 +386,7 @@ export interface PlayPlayer {
   /** What the viewer is still to skip, as `PlaySeat.skips`. */
   readonly skips?: readonly string[];
   /** What combat damage will do to the viewer, as `PlaySeat.forecast`. */
-  readonly forecast?: PlayForecast | null;
+  readonly forecast?: PlayForecast;
   /** The seat colour, 0–5, when the viewer plays another seat's side. */
   readonly tone?: number;
   /** Set once the viewer has left the game: their chip becomes a pill, as `PlaySeat.out`. */
@@ -444,10 +444,8 @@ export interface PlaySeat {
   readonly hint?: string;
   /** How many creatures attack this player now. */
   readonly attackers?: number;
-  /** What combat damage will do to this player, at the end of the chip. Null
-   * says one may come: while the seat is offered, its room is kept, so the
-   * offer holds still as it does. */
-  readonly forecast?: PlayForecast | null;
+  /** What combat damage will do to this player, at the end of the chip. */
+  readonly forecast?: PlayForecast;
   /** The seat's colour, 0–5 (0 is the player the viewer plays first): its attackers carry it. */
   readonly tone?: number;
   /** Set once the player has left the game: the seat shrinks to a pill
