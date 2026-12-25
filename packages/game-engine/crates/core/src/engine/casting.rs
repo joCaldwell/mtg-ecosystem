@@ -40,7 +40,7 @@ pub struct ExilePermission {
 /// Identity of the permission used for a cast (CR 601.2a).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum PlayPermissionId {
+pub enum PlayPermissionId {
     Resolved(EffectId),
     /// CAP-73 1b: the source and the values key its permission was read
     /// under when the cast was proposed (CR 601.2a, 611.3a). The key is a

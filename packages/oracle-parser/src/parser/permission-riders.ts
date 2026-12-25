@@ -154,7 +154,9 @@ function parseUseTrigger(c: Cursor, permissions: CardPlayInstruction[], choice: 
   return c.attempt((c): CardPlayInstruction[] | null => {
     if (!sentenceParser) return null;
     const lead = c.word("when", "whenever");
-    if (!lead || c.word("you") === null) return null;
+    // "That player may play … When they do": the player the permission is for.
+    const theirs = choice && permissions.every(p => p.who.player === "active-player");
+    if (!lead || c.word(theirs ? "they" : "you") === null) return null;
     // A shared choice authorizes exactly one action. "When you do"
     // refers to whichever action was taken (CR 603.7a, 603.7g).
     const usedChoice = choice && lead === "when" && c.word("do") !== null;
@@ -178,9 +180,9 @@ function parseUseTrigger(c: Cursor, permissions: CardPlayInstruction[], choice: 
     const effects = sentenceParser(body);
     if (!effects || effects.length !== 1 || !body.done()) return c.fail("one complete instruction for a permission-use trigger");
     c.pos = c.tokens.length;
-    if (usedChoice && !permissions.every(p => p.who.player === "you")) return null;
+    if (usedChoice && !theirs && !permissions.every(p => p.who.player === "you")) return null;
     // A play permission also covers casting; a cast permission plays no land.
-    const usable = (permission: CardPlayInstruction): boolean => permission.who.player === "you"
+    const usable = (permission: CardPlayInstruction): boolean => (theirs || permission.who.player === "you")
       && (usedChoice || permission.action === "play" || event === "cast");
     if (!permissions.some(usable)) return c.fail("permission the trigger can refer to");
     return permissions.map(permission => {

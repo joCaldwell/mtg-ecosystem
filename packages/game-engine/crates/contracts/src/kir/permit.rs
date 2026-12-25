@@ -74,6 +74,10 @@ pub struct Uses {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total: Option<Amount>,
     pub per: UsesPer,
+    /// CR 205.2b: "for each nonland card type, … a spell of that type":
+    /// `most` for each. A spell of several types takes one of them.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub each_type: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -170,6 +174,15 @@ impl Permit {
         }
     }
 
+    /// CR 608.2h: whose graveyard "that player's graveyard" is; a lasting
+    /// effect settles it as it begins.
+    pub fn names_zone_owner(&self) -> Option<&PlayerExpr> {
+        match self.live_zone()? {
+            ZoneExpr::Graveyard { of } if of.names_one() && !of.is_you() => Some(of),
+            _ => None,
+        }
+    }
+
     /// CR 611.2c: whether a lasting one reads its cards at each offer.
     /// Flashback changes the cards themselves, so it names them once.
     pub fn stays_live(&self) -> bool {
@@ -196,6 +209,7 @@ impl Uses {
             most: Some(Amount::fixed(1)),
             total: None,
             per: UsesPer::Whole,
+            each_type: false,
         }
     }
 
@@ -204,6 +218,7 @@ impl Uses {
             most: Some(Amount::fixed(i64::from(most))),
             total: None,
             per: UsesPer::Turn { yours },
+            each_type: false,
         }
     }
 
@@ -218,7 +233,15 @@ impl Uses {
             return None;
         };
         let most = self.most.as_ref()?.as_fixed()?.to_u32()?;
-        (self.total.is_none() && most > 0).then_some((most, yours))
+        (self.total.is_none() && !self.each_type && most > 0).then_some((most, yours))
+    }
+
+    /// A printed number of plays for as long as the permission lasts, of each
+    /// type if it says so.
+    pub fn whole_limit(&self) -> Option<u32> {
+        let most = self.most.as_ref()?.as_fixed()?.to_u32()?;
+        (!self.each_turn() && self.total.is_none() && most > 0 && (!self.each_type || most == 1))
+            .then_some(most)
     }
 }
 

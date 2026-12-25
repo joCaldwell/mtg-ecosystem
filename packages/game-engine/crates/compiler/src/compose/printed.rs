@@ -428,13 +428,6 @@ fn own_turn_cast_limit(ability: &ast::Ability) -> Option<&'static str> {
             "/effect/permission/useLimit"
         }),
         _ if grouped => None,
-        ast::StaticEffect::PlayPermissionChoice(x) => {
-            use ast::StaticEffectPlayPermissionChoiceUseLimit::Variant;
-            use ast::StaticEffectPlayPermissionChoiceUseLimitVariant::Turn;
-            matches!(&*x.use_limit, Variant(limit)
-                if matches!(&**limit, Turn(x) if your_turn(x.maximum, x.during)))
-            .then_some("/effect/useLimit")
-        }
         ast::StaticEffect::AlternativeCost(x) => (x.use_limit.as_deref())
             .is_some_and(|x| your_turn(x.maximum, x.during))
             .then_some("/effect/useLimit"),
@@ -691,19 +684,6 @@ impl Carriers {
                     clauses.push((rider, PrintedClause::Condition));
                 }
             }
-            // CR 601.3: "you may play [a land] or cast [a spell]" prints one
-            // "may" and one "if you do" for both actions.
-            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::PlayPermissionChoice(x)) = node
-            {
-                let first = format!("{path}/permissions/0");
-                clauses.retain(|(at, _)| {
-                    !contains_path(&format!("{path}/permissions"), at) || contains_path(&first, at)
-                });
-                if x.permissions.iter().any(|member| member.riders.is_some()) {
-                    clauses.push((format!("{first}/riders"), PrintedClause::Condition));
-                }
-                clauses.push((first, PrintedClause::May));
-            }
             // "You may cast it, and mana of any type can be spent to cast that
             // spell", while the step resolves.
             if let ast::AbilityNode::Effect(ast::Effect::PlayCard(play)) = node
@@ -815,6 +795,13 @@ impl Carriers {
                 ast::AbilityNode::Object(ast::ObjectRef::Filter(chosen))
                     if chosen.up_to.is_none()
                         && matches!(&*chosen.count, ast::Amount::Chosen(count)
+                            if count.minimum == 0 && count.maximum.is_none()) =>
+                {
+                    unbounded_choices.insert(format!("{path}/count"));
+                }
+                ast::AbilityNode::Object(ast::ObjectRef::FromPool(some))
+                    if some.up_to.is_none()
+                        && matches!(&*some.count, ast::Amount::Chosen(count)
                             if count.minimum == 0 && count.maximum.is_none()) =>
                 {
                     unbounded_choices.insert(format!("{path}/count"));

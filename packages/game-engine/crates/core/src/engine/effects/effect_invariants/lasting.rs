@@ -272,7 +272,7 @@ pub(super) fn validate_durations(txn: &RulesTxn) -> Result<(), String> {
         let ended = effect.duration.until == Until::DuringNextTurn
             && (effect.next_turn_of() != Some(rules.turn_owner)
                 || effect.duration.turn >= rules.turn.number);
-        if ended || holds(effect)? == Some(false) {
+        if ended || (!effect.over() && holds(effect)? == Some(false)) {
             return Err("ended duration invariant".into());
         }
     }

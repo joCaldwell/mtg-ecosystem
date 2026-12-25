@@ -1,6 +1,6 @@
 //! Look and cast/play static permissions (CR 116.2a, 401.5, 702.34a).
 use super::*;
-use crate::rules::permits::{Place, either, exile_after, permits, zones};
+use crate::rules::permits::{Place, exile_after, permits, zones};
 
 /// CR 401.5: a continuing private look at exactly the controller's top card.
 /// CR 406.3, 607.2a: "You may look at cards exiled with this [permanent]".
@@ -76,14 +76,6 @@ pub(super) fn play_rules(
             Ok(rule(functioning, StaticRule::Permit(permit), guard.clone()))
         })
         .collect()
-}
-
-/// CR 601.3, 116.2a: "you may play a land or cast [a spell]" with one limit.
-pub(super) fn either_rules(
-    choice: &ast::StaticEffectPlayPermissionChoice,
-    site: &StaticSite<'_>,
-) -> Result<Vec<StaticAbility>, Failure> {
-    either(&mut Place::Static(site), choice).map(|permits| on_battlefield(permits, None))
 }
 
 fn on_battlefield(permits: Vec<kir::Permit>, guard: Option<Cond>) -> Vec<StaticAbility> {

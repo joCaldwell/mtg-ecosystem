@@ -836,18 +836,17 @@ fn face_up_route<'t>(
     let play_permission = match action.grant {
         // CR 601.2b, 609.4b: the ordinary cast pays the printed cost where a
         // permission allows it (`granted_cast_choices` offers the others),
-        // under the one whose mana spending is widest; the first of equals.
+        // under one without a use limit, then the one whose mana spending is
+        // widest; the first of equals.
         Grant::Ordinary if object.zone == Zone::Exile => {
             casting::cast_permissions(txn, player, object, face)?
                 .into_iter()
                 .rev()
-                .filter_map(|route| (!route.limited).then_some(route.id))
-                .max_by_key(|id| {
-                    (
-                        txn.permission_cost(id).is_none(),
-                        txn.permission_spend(Some(id)),
-                    )
+                .max_by_key(|Route { id, limited }| {
+                    let spend = txn.permission_spend(Some(id));
+                    (txn.permission_cost(id).is_none(), !limited, spend)
                 })
+                .map(|route| route.id)
         }
         Grant::Ordinary => None,
         Grant::Unnamed => named(None)?,

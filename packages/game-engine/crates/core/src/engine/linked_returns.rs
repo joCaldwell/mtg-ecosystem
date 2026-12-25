@@ -170,6 +170,19 @@ fn linked_card_present(txn: &RulesTxn, exiled: ObjectId) -> bool {
 }
 fn link_exiled_batch(txn: &mut RulesTxn, batch: &CommittedBatch) -> Result<(), String> {
     let source = txn.entry(txn.kernel_root()?.stack_id)?.source_id()?;
+    let exiles = (batch
+        .occurrences
+        .iter()
+        .flat_map(|row| row.actual.movement.iter()))
+    .any(|movement| movement.destination == Zone::Exile);
+    let ends = |effect: &ResolvedEffect| {
+        exiles
+            && effect.duration.until == mtg_contracts::kir::Until::NextLinkedExile
+            && effect.origin.source == source
+    };
+    if txn.state.rules.effects.iter().any(ends) {
+        effects::damage::end_effects(txn.rules_mut(), ends);
+    }
     for occurrence in &batch.occurrences {
         for movement in occurrence.actual.movement.iter() {
             if movement.destination == Zone::Exile {

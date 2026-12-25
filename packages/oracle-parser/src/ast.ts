@@ -2216,12 +2216,6 @@ export type StaticEffect =
   /** CR 120.6, 514.2: marked damage remains through cleanup on this permanent. */
   | { static: "retain-damage-during-cleanup"; what: ObjectRef }
   | { static: "play-permission"; permission: CardPlayInstruction }
-  /** "Once during each of your turns, you may play a land or cast a spell
-   * from among …": each use of this permission is exactly one of the listed
-   * actions, and `useLimit` counts the uses of all of them together. The
-   * listed permissions carry no limit of their own. */
-  | { static: "play-permission-choice"; permissions: CardPlayInstruction[];
-      useLimit: NonNullable<CardPlayInstruction["useLimit"]> | { maximum: 1; period: "turn"; during: "active-player" } }
   | { static: "look-permission"; permission: LookPermission }
   /** CR 113.6e, 601.3: restricts when this particular object can begin to be
    * cast. It functions in every zone the card could be cast from and on the
@@ -2521,13 +2515,15 @@ export interface CostModification {
 export interface CardPlayInstruction {
   who: PlayerRef;
   action: "cast" | "play";
+  /** "Play a land or cast a creature spell" with one use for both is one
+   * `play` of a card that is any of the filter's alternatives. */
   what: ObjectRef;
   from?: ZoneRef | { anyOf: ZoneRef[] };
   /** Candidate cards drawn from an existing or related set, not a zone. */
   fromAmong?: ObjectRef;
   alternativeCost?: { cost: "without-mana-cost" } | { cost: "pay"; costs: Cost[] };
   /** CR 608.2c/g, 609.3: perform the cast during resolution if it is legal. */
-  requiredIfAble?: true;
+  must?: true;
   additionalCosts?: Cost[];
   /** Granted to the spell as it is cast using this permission, including
    * during cost determination (CR 601.2f, 702.41). This is not an instruction
@@ -2555,10 +2551,9 @@ export interface CardPlayInstruction {
    * A generic counted filter in a lasting permission is selected when the
    * permission is used, not when created; the cap covers the entire grant. */
   useLimit?: { maximum: number; period: "turn"; during: "your" | "any" }
-    | { maximum: Amount; period: "permission" }
-    /** At casting, assign each cast to one eligible type of the proposed
-     * spell; each nonland type has its own slot (CR 601.2, 611.2a). */
-    | { maximum: 1; period: "permission"; per: "nonland-card-type" };
+    /** `perType`: "for each nonland card type, … a spell of that type": so
+     * many for each type (CR 601.2, 611.2a). */
+    | { maximum: Amount; period: "permission"; perType?: "nonland" };
   /** Alters acceptable payment only; does not change mana actually spent. */
   manaPayment?: "any-color" | "any-type";
   riders?: PlayRider[];

@@ -419,7 +419,6 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::PaymentRestriction(_)
             | S::PlayRevealed(_)
             | S::PlayPermission(_)
-            | S::PlayPermissionChoice(_)
             | S::PlayerAbilities(_)
             | S::SkipTime(_)
             | S::PlayerCombatRule(_)
@@ -604,6 +603,7 @@ fn admitted_duration(duration: &ast::Duration) -> bool {
             | D::EndOfYourNextTurn(_)
             | D::YourNextUpkeep(_)
             | D::DuringNextTurnOf(_)
+            | D::UntilNextLinkedExile(_)
     )
 }
 

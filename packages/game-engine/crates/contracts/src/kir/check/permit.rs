@@ -57,7 +57,11 @@ pub(in crate::kir) fn permit(permit: &Permit, stands: Stands<'_>) -> Result<(), 
         // CR 608.2g: an instruction is over before the turn is.
         Stands::Resolving => !uses.each_turn() && *uses == Uses::once(),
         Stands::Static { .. } => uses.turn_limit().is_some(),
-        Stands::Lasting(_) => false,
+        // CR 611.2a: a use counts for as long as the permission lasts.
+        Stands::Lasting(_) => {
+            uses.whole_limit().is_some()
+                && matches!(&permit.who, PermitHolder::Is(player) if player.names_one())
+        }
     });
     if !used {
         return unaudited("play permission uses");
@@ -268,6 +272,9 @@ impl Walk<'_, '_> {
                 self.reads(&ZoneExpr::Graveyards, filter)?;
                 of.is_you()
             }
+            SetExpr::Matching { filter, .. } if given.names_zone_owner().is_some() => {
+                filter.is_empty()
+            }
             SetExpr::Matching { .. }
             | SetExpr::Past {
                 of: Past::Linked { .. },
@@ -302,7 +309,15 @@ impl Walk<'_, '_> {
             } => true,
             cards => cards.exiled_by_step(),
         };
-        match admitted && !matches!(until, Until::EndOfCombat | Until::DuringNextTurn) {
+        // CR 611.2a: "during that player's next turn" is one player's.
+        let lasts = match until {
+            Until::EndOfCombat => false,
+            Until::DuringNextTurn => {
+                matches!(&given.who, PermitHolder::Is(player) if player.names_one())
+            }
+            _ => true,
+        };
+        match admitted && lasts {
             true => Ok(()),
             false => unaudited("play permission subject or duration"),
         }

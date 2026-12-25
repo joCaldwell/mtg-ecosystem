@@ -27,8 +27,8 @@ pub(super) enum Place<'a, 'c> {
 pub(super) struct Named {
     cards: SetExpr,
     spell: Pred,
-    /// One of them, not each.
-    one: bool,
+    /// How many of them, if not each.
+    uses: Option<Uses>,
 }
 
 impl Named {
@@ -36,13 +36,13 @@ impl Named {
         Self {
             cards,
             spell: Pred::default(),
-            one: false,
+            uses: None,
         }
     }
 
     fn one(cards: SetExpr) -> Self {
         Self {
-            one: true,
+            uses: Some(Uses::once()),
             ..Self::all(cards)
         }
     }
@@ -75,18 +75,14 @@ pub(super) fn permits(
         Some(ast::CardPlayInstructionUseLimit::Turn(limit)) => {
             Some(statics::turn_limit(limit.maximum, limit.during)?)
         }
-        Some(_) => return Err(place.refuse("turn-use-ledger")),
+        // CR 611.2a: "you may cast a creature spell this turn", once for as
+        // long as the permission lasts.
+        Some(ast::CardPlayInstructionUseLimit::Permission(limit)) => Some(Uses {
+            each_type: limit.per_type.is_some(),
+            ..whole(crate::operands::fixed_count(&limit.maximum))
+                .ok_or_else(|| place.refuse("use_limit"))?
+        }),
     };
-    used(place, play, limit, true)
-}
-
-/// [`permits`] with this limit on their uses, and what `follows` a play.
-fn used(
-    place: &mut Place<'_, '_>,
-    play: &ast::CardPlayInstruction,
-    limit: Option<Uses>,
-    follows: bool,
-) -> Result<Vec<Permit>, Failure> {
     let ast::CardPlayInstruction {
         who,
         action,
@@ -94,7 +90,7 @@ fn used(
         from: _,
         from_among: _,
         alternative_cost,
-        required_if_able,
+        must,
         additional_costs,
         spell_abilities,
         timing,
@@ -108,7 +104,7 @@ fn used(
         riders,
     } = play;
     for (field, present) in [
-        ("required_if_able", required_if_able.is_some()),
+        ("must", must.is_some()),
         ("spell_abilities", spell_abilities.is_some()),
         ("timing", timing.is_some()),
         ("occurrence", occurrence.is_some()),
@@ -152,10 +148,10 @@ fn used(
             let Named {
                 cards,
                 mut spell,
-                one,
+                uses,
             } = named;
             spell.0.extend(quality.0.iter().cloned());
-            let then = (riders.iter().flatten().filter(|_| follows))
+            let then = (riders.iter().flatten())
                 .map(|rider| rider_then(place, rider, &spell))
                 .collect::<Result<_, _>>()?;
             Ok(Permit {
@@ -167,11 +163,21 @@ fn used(
                 by,
                 price: price.clone(),
                 spend,
-                uses: limit.clone().or_else(|| one.then(Uses::once)),
+                uses: limit.clone().or(uses),
                 then,
             })
         })
         .collect()
+}
+
+/// So many plays for as long as the permission lasts.
+fn whole(most: Option<u32>) -> Option<Uses> {
+    Some(Uses {
+        most: Some(kir::Amount::fixed(i64::from(
+            most.filter(|most| *most > 0)?,
+        ))),
+        ..Uses::once()
+    })
 }
 
 /// CR 118.9a: the keyword whose cost a sentence says to cast the card for.
@@ -239,7 +245,39 @@ fn named(
     action: PlayAction,
     limited: bool,
 ) -> Result<Vec<Named>, Failure> {
-    let (what, from) = (&*play.what, play.from.as_deref());
+    // CR 608.2c-d: "up to two of those cards", "one of them": which ones is
+    // chosen by playing them.
+    if let ast::ObjectRef::FromPool(some) = &*play.what
+        && !limited
+        && some.group_constraints.is_none()
+        && some.random.is_none()
+    {
+        let uses = match (&*some.count, crate::operands::fixed_count(&some.count)) {
+            (ast::Amount::Chosen(any), _) if any.minimum == 0 && any.maximum.is_none() => None,
+            (_, Some(1)) => Some(Uses::once()),
+            (_, most) if some.up_to.is_some() => {
+                Some(whole(most).ok_or_else(|| place.refuse("from_pool"))?)
+            }
+            _ => return Err(place.refuse("from_pool")),
+        };
+        let mut all = named_in(place, play, &some.pool, action, limited)?;
+        for one in &mut all {
+            one.uses.clone_from(&uses);
+        }
+        return Ok(all);
+    }
+    named_in(place, play, &play.what, action, limited)
+}
+
+/// The cards `what` names, `from` where the sentence says.
+fn named_in(
+    place: &mut Place<'_, '_>,
+    play: &ast::CardPlayInstruction,
+    what: &ast::ObjectRef,
+    action: PlayAction,
+    limited: bool,
+) -> Result<Vec<Named>, Failure> {
+    let from = play.from.as_deref();
     if let Some(from) = from
         && play.from_among.is_none()
     {
@@ -273,7 +311,7 @@ fn named(
                 Some(_) => {
                     let filter = statics::one_or_each(what, limited)
                         .ok_or_else(|| place.refuse("limited-scope"))?;
-                    statics::spells(filter, casts)?
+                    asked(filter, casts)?
                 }
                 None => Pred::default(),
             };
@@ -290,9 +328,9 @@ fn named(
         }
         Place::Lasting(cx) => {
             // CR 601.3e: "noncreature spells from among those cards".
-            let spell = match (among, what) {
+            let spell = match (among, statics::one_or_each(what, limited)) {
                 (None, _) => Pred::default(),
-                (Some(_), ast::ObjectRef::Each(each)) => statics::spells(&each.filter, casts)?,
+                (Some(_), Some(filter)) => asked(filter, casts)?,
                 _ => return Err(place.refuse("from_among")),
             };
             let cards = verbs::lasting_cards(cx, among.unwrap_or(what), from.as_ref())?;
@@ -307,11 +345,40 @@ fn named(
                 vec![Named {
                     cards,
                     spell,
-                    one: !any_number,
+                    uses: (!any_number).then(Uses::once),
                 }]
             })
         }
     }
+}
+
+/// CR 601.3e: what "a creature spell", or "a card with a counter on it" to
+/// play, asks. CR 116.2a, 300.2a: "a land or [a spell]" is a card played as a
+/// land, or cast as a spell that is no land.
+fn asked(filter: &ast::ObjectFilter, casts: bool) -> Result<Pred, Failure> {
+    if let (false, Some([land, spell])) = (casts, filter.any_of.as_deref())
+        && spell.cls == Some(ast::ObjectFilterCls::Spell)
+        && crate::operands::present_fields(filter) == ["anyOf"]
+    {
+        let land = statics::spells(land, false)?;
+        let mut spell = statics::spells(spell, true)?;
+        let kind = CardKind::Land;
+        if !land.0.contains(&Atom::Type { kind }) {
+            return Err(gap("play-permission:members"));
+        }
+        spell.0.push(Atom::NotType { kind });
+        return Ok(Pred(vec![Atom::AnyOf {
+            alternatives: vec![land, spell],
+        }]));
+    }
+    if casts || filter.cls != Some(ast::ObjectFilterCls::Card) {
+        return statics::spells(filter, casts);
+    }
+    let card = ast::ObjectFilter {
+        cls: None,
+        ..filter.clone()
+    };
+    statics::spells(&crate::references::copied(filter, card), false)
 }
 
 /// The zone a sentence says its already named card is played from.
@@ -341,7 +408,7 @@ fn pool(cards: &ast::ObjectRef) -> Option<Result<SetExpr, Failure>> {
         zone.zone == ast::Zone::Graveyard
             && zone.position.is_none()
             && zone.depth.is_none()
-            && matches!(zone.owner.as_deref(), None | Some(Owner::Any))
+            && matches!(zone.owner.as_deref(), None | Some(Owner::Any | Owner::Your))
     })?;
     let mut rest = each.filter.clone();
     rest.zone = None;
@@ -351,10 +418,13 @@ fn pool(cards: &ast::ObjectRef) -> Option<Result<SetExpr, Failure>> {
         .map(|moved| crate::operands::zone_change_history(&moved, Some(zone), "play-permission"));
     Some(statics::spells(&rest, false).and_then(|mut filter| {
         filter.0.extend(moved.transpose()?);
-        Ok(SetExpr::Matching {
-            zone: ZoneExpr::Graveyards,
-            filter,
-        })
+        let zone = match zone.owner.as_deref() {
+            Some(Owner::Your) => ZoneExpr::Graveyard {
+                of: PlayerExpr::static_controller(),
+            },
+            _ => ZoneExpr::Graveyards,
+        };
+        Ok(SetExpr::Matching { zone, filter })
     }))
 }
 
@@ -464,24 +534,23 @@ fn in_zones(
 ) -> Result<Vec<Named>, Failure> {
     let zones = zones(place, from)?;
     let casts = action == PlayAction::Cast;
-    let (spell, one) = match place {
+    let (spell, uses) = match place {
         Place::Now(cx) => {
             let ast::ObjectRef::Filter(chosen) = what else {
                 return Err(place.refuse(&format!("subject:{}", variant(what))));
             };
-            let one = !verbs::chosen_count(chosen)?;
-            (verbs::spell_quality(cx, &chosen.filter)?, one)
+            let uses = (!verbs::chosen_count(chosen)?).then(Uses::once);
+            (verbs::spell_quality(cx, &chosen.filter)?, uses)
         }
         Place::Static(_) => {
             let filter =
                 statics::one_or_each(what, limited).ok_or_else(|| place.refuse("limited-scope"))?;
-            (statics::spells(filter, casts)?, false)
+            (asked(filter, casts)?, None)
         }
         Place::Lasting(_) => {
-            let ast::ObjectRef::Each(each) = what else {
-                return Err(place.refuse(&format!("subject:{}", variant(what))));
-            };
-            (statics::spells(&each.filter, casts)?, false)
+            let filter = statics::one_or_each(what, limited)
+                .ok_or_else(|| place.refuse(&format!("subject:{}", variant(what))))?;
+            (asked(filter, casts)?, None)
         }
     };
     Ok(zones
@@ -492,7 +561,7 @@ fn in_zones(
                 filter: Pred::default(),
             },
             spell: spell.clone(),
-            one,
+            uses: uses.clone(),
         })
         .collect())
 }
@@ -672,64 +741,4 @@ pub(super) fn exile_after(permit: Option<&mut Permit>) -> bool {
         }
         _ => false,
     }
-}
-
-/// CR 601.3, 116.2a: "you may play a land or cast [a spell] from your
-/// graveyard" with one limit is one permit with one use for both: a card
-/// played as a land, or cast as a spell that is no land (CR 300.2a).
-pub(super) fn either(
-    place: &mut Place<'_, '_>,
-    choice: &ast::StaticEffectPlayPermissionChoice,
-) -> Result<Vec<Permit>, Failure> {
-    use ast::StaticEffectPlayPermissionChoiceUseLimit::Variant;
-    use ast::StaticEffectPlayPermissionChoiceUseLimitVariant::Turn;
-    let Variant(limit) = &*choice.use_limit else {
-        return Err(place.refuse("use-limit"));
-    };
-    let Turn(limit) = &**limit else {
-        return Err(place.refuse("use-limit"));
-    };
-    let [land, spell] = choice.permissions.as_slice() else {
-        return Err(place.refuse("members"));
-    };
-    if [land, spell]
-        .iter()
-        .any(|one| one.use_limit.is_some() || one.condition.is_some())
-    {
-        return Err(place.refuse("qualifier"));
-    }
-    let limit = statics::turn_limit(limit.maximum, limit.during)?;
-    // The sentence prints what follows once, for both (CR 601.3).
-    if land.riders != spell.riders {
-        return Err(place.refuse("members"));
-    }
-    let lands = used(place, land, Some(limit.clone()), true)?;
-    let spells = used(place, spell, Some(limit), false)?;
-    let kind = CardKind::Land;
-    if lands.len() != spells.len() {
-        return Err(place.refuse("members"));
-    }
-    lands
-        .into_iter()
-        .zip(spells)
-        .map(|(land, mut spell)| {
-            let mut played = std::mem::take(&mut spell.spell);
-            let same = Permit {
-                spell: land.spell.clone(),
-                action: PlayAction::Play,
-                then: land.then.clone(),
-                ..spell
-            } == land;
-            if !same || !land.spell.0.contains(&Atom::Type { kind }) {
-                return Err(place.refuse("members"));
-            }
-            played.0.push(Atom::NotType { kind });
-            Ok(Permit {
-                spell: Pred(vec![Atom::AnyOf {
-                    alternatives: vec![land.spell.clone(), played],
-                }]),
-                ..land
-            })
-        })
-        .collect()
 }

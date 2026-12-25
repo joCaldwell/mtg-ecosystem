@@ -1,12 +1,13 @@
 //! CR 601.2i: how often each player has used a static ability that lets them
-//! cast a limited number of spells each turn: a play permission, or an
-//! alternative cost it gives. A use is counted as the cast completes, or as
-//! the land played with it enters (CR 305.1).
+//! cast a limited number of spells each turn (a play permission, or an
+//! alternative cost it gives), and how often a lasting permission was used.
+//! A use is counted as the cast completes, or as the land played with it
+//! enters (CR 305.1).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use casting::PlayPermissionId;
 use copiable_identity::ValuesKey;
-use mtg_contracts::kir::{SpellRuleGift, StaticEffect, StaticRule};
+use mtg_contracts::kir::{SpellRuleGift, StaticEffect, StaticRule, Uses};
 
 /// A static ability, named as the face `key` lists it (CR 113.7a), so a count
 /// of its uses outlives its permanent.
@@ -88,6 +89,75 @@ impl StaticPlace {
     }
 }
 
+/// The plays a lasting permission says how many it allows of, and those made.
+fn counted(txn: &RulesTxn, id: EffectId) -> Option<(&Uses, &[Vec<CardKind>])> {
+    let effect = (txn.state.rules.effects.iter()).find(|effect| effect.id == id)?;
+    match &effect.kind {
+        ResolvedEffectKind::Permit { permit, used, .. } => Some((permit.uses.as_ref()?, used)),
+        _ => None,
+    }
+}
+
+/// Whether every play this lasting permission allows is made.
+pub(super) fn used_whole(effect: &ResolvedEffect) -> bool {
+    matches!(&effect.kind, ResolvedEffectKind::Permit { permit, used, .. }
+    if (permit.uses.as_ref()).filter(|uses| !uses.each_type).is_some_and(|uses| {
+        (uses.whole_limit()).is_some_and(|most| used.len() >= most as usize)
+    }))
+}
+
+/// Whether a permission with `uses` allows all of `plays`. CR 205.2b: with a
+/// use for each type, each spell takes one of its own; which one is settled
+/// only as far as later ones need.
+pub(super) fn allows(uses: &Uses, plays: &[Vec<CardKind>]) -> bool {
+    fn apart(spells: &[Vec<CardKind>], taken: &mut Vec<CardKind>) -> bool {
+        let Some((spell, rest)) = spells.split_first() else {
+            return true;
+        };
+        spell.iter().any(|kind| {
+            if taken.contains(kind) {
+                return false;
+            }
+            taken.push(*kind);
+            let rest = apart(rest, taken);
+            taken.pop();
+            rest
+        })
+    }
+    match (uses.each_type, uses.whole_limit()) {
+        (true, _) => apart(plays, &mut vec![]),
+        (false, most) => most.is_some_and(|most| plays.len() <= most as usize),
+    }
+}
+
+/// Whether `player` may use this limited permission for one more play now, of
+/// a card with these types if it has a use for each.
+pub(super) fn open(
+    txn: &RulesTxn,
+    player: PlayerId,
+    id: &PlayPermissionId,
+    types: Vec<CardKind>,
+) -> bool {
+    match id {
+        PlayPermissionId::Resolved(id) => counted(txn, *id).is_none_or(|(uses, used)| {
+            let mut plays = used.to_vec();
+            plays.push(types);
+            allows(uses, &plays)
+        }),
+        id => StaticPlace::of_permission(id).is_none_or(|ability| ability.open(txn, player)),
+    }
+}
+
+/// Whether a use of this limited permission is on record.
+pub(super) fn used(txn: &RulesTxn, player: PlayerId, id: &PlayPermissionId) -> bool {
+    match id {
+        PlayPermissionId::Resolved(id) => {
+            counted(txn, *id).is_none_or(|(_, used)| !used.is_empty())
+        }
+        id => StaticPlace::of_permission(id).is_none_or(|ability| ability.used_by(txn, player)),
+    }
+}
+
 fn uses(txn: &RulesTxn, player: PlayerId, ability: &StaticPlace) -> u32 {
     (txn.state.rules.cast_uses[player.0 as usize].iter())
         .find(|used| used.limited == *ability)
@@ -102,32 +172,61 @@ pub(super) fn used_up(txn: &RulesTxn, permanent: &Object) -> bool {
     })
 }
 
-/// Every limited ability this cast uses: its permission's, and that of the
+/// Counts the uses a completed cast makes: of its permission, and of the
 /// alternative cost a permanent gave it.
-fn spent_by(entry: &StackInstance) -> Vec<StaticPlace> {
-    let permission = entry.permission();
-    let given = (entry.declaration.chosen().iter()).filter_map(|row| match &row.option {
-        cast::OptionRef::Granted(given) => given.limited(),
-        _ => None,
-    });
-    (permission.and_then(StaticPlace::of_permission).into_iter())
-        .chain(given)
-        .collect()
-}
-
 pub(super) fn spend(txn: &mut RulesTxn, entry: &StackInstance) -> Result<(), String> {
-    for ability in spent_by(entry) {
-        spend_one(txn, entry.controller, ability)?;
+    if let Some(id) = entry.permission() {
+        spend_permission(txn, entry.controller, id, entry.source_id()?)?;
+    }
+    for row in entry.declaration.chosen() {
+        if let cast::OptionRef::Granted(given) = &row.option
+            && let Some(ability) = given.limited()
+        {
+            spend_one(txn, entry.controller, ability)?;
+        }
     }
     Ok(())
 }
 
-/// Counts one use of `ability`, if it states a limit.
-pub(super) fn spend_one(
+/// Counts one play under the permission `id`, if it states a limit.
+pub(super) fn spend_permission(
     txn: &mut RulesTxn,
     player: PlayerId,
-    ability: StaticPlace,
+    id: &PlayPermissionId,
+    played: ObjectId,
 ) -> Result<(), String> {
+    if let Some(ability) = StaticPlace::of_permission(id) {
+        return spend_one(txn, player, ability);
+    }
+    let PlayPermissionId::Resolved(effect) = *id else {
+        return Ok(());
+    };
+    let types = match counted(txn, effect) {
+        None => return Ok(()),
+        Some((uses, _)) if uses.each_type => nonland_types(&*txn.color_layer(played)?),
+        Some(_) => vec![],
+    };
+    if !open(txn, player, id, types.clone()) {
+        return Err("cast permission use limit reached".into());
+    }
+    for row in &mut txn.rules_mut().effects {
+        if row.id == effect
+            && let ResolvedEffectKind::Permit { used, .. } = &mut row.kind
+        {
+            used.push(types.clone());
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn nonland_types(spell: &Characteristics) -> Vec<CardKind> {
+    CardKind::nonland()
+        .filter(|kind| spell.has_type(*kind))
+        .collect()
+}
+
+/// Counts one use of `ability`, if it states a limit.
+fn spend_one(txn: &mut RulesTxn, player: PlayerId, ability: StaticPlace) -> Result<(), String> {
     if ability.limit(txn).is_none() {
         return Ok(());
     }

@@ -1490,7 +1490,10 @@ fn plain_duration(until: &Until, turn: u64, player: PlayerId) -> Option<VisibleD
             player,
             step: beginning_step_label(*step),
         },
-        Until::AsLongAs { .. } | Until::DuringNextTurn | Until::Indefinite => return None,
+        Until::AsLongAs { .. }
+        | Until::DuringNextTurn
+        | Until::NextLinkedExile
+        | Until::Indefinite => return None,
     })
 }
 
@@ -1617,6 +1620,10 @@ where
             Until::DuringNextTurn => match effect.next_turn_of() {
                 Some(player) => VisibleDuration::DuringNextTurnOf { player, pending },
                 None => VisibleDuration::Indefinite {},
+            },
+            Until::NextLinkedExile => VisibleDuration::AsLongAs {
+                condition: Some(format!("no other card is exiled with {source_name}")),
+                pending,
             },
             _ => VisibleDuration::Indefinite {},
         })
@@ -2245,6 +2252,9 @@ where
             permit,
             players: named,
             objects,
+            of: _,
+            used: _,
+            over: _,
         } => {
             let (action, cost) = (&permit.action, &permit.price);
             mark = EffectMark::new(EffectMarkIcon::Play, EffectMarkTone::Accent);

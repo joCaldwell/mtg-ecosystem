@@ -52,8 +52,7 @@ pub(crate) use move_replacement::{entry_gift, move_subject, uncast_entry};
 pub(super) use numbers::number;
 use numbers::{counted_beside, counted_set};
 use permissions::{
-    either_rules, exile_cast_spells, granted_graveyard_flashback, library_top_look,
-    look_permission, play_rules,
+    exile_cast_spells, granted_graveyard_flashback, library_top_look, look_permission, play_rules,
 };
 use prevention::*;
 pub(super) use prevention::{read_apart, source_filter};
@@ -497,7 +496,6 @@ pub(crate) fn lower_static(
         S::PlayPermission(x) => {
             return play_rules(&x.permission, site);
         }
-        S::PlayPermissionChoice(x) => return either_rules(x, site),
         S::LookPermission(x) => look_permission(&x.permission)?,
         S::CastRestriction(_) => return Err(gap("cast-restriction")),
         S::TargetChoiceRequirement(_) => return Err(gap("target-choice-requirement")),

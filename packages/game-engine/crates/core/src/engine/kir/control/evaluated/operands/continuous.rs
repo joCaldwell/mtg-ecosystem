@@ -156,7 +156,15 @@ fn grant_play(
         },
     };
     players.sort_unstable();
-    let nobody = players.is_empty() && permit.who != PermitHolder::Owner;
+    let of = match permit.names_zone_owner() {
+        Some(of) => match txn.evaluated_players(&task, of)? {
+            Resolved::Present(players) => players.first().copied(),
+            Resolved::Absent(_) => None,
+        },
+        None => None,
+    };
+    let nobody = (players.is_empty() && permit.who != PermitHolder::Owner)
+        || (of.is_none() && permit.names_zone_owner().is_some());
     // CR 111.7: a token that left the battlefield ceases to exist, so no
     // permission ever names one.
     objects.retain(|object| !txn.state.rules.tokens.contains_key(&object.card));
@@ -172,6 +180,9 @@ fn grant_play(
             permit: permit.clone(),
             players,
             objects,
+            of,
+            used: vec![],
+            over: false,
         },
         until,
         block,

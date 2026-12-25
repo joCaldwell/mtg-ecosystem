@@ -304,8 +304,17 @@ impl ResolvedEffect {
                 affects: CombatScope::Matching { of, .. },
                 ..
             } => *of,
+            ResolvedEffectKind::Permit { players, .. } => match players.as_slice() {
+                [player] => Some(*player),
+                _ => None,
+            },
             _ => None,
         }
+    }
+
+    /// CR 601.2e: see [`ResolvedEffectKind::Permit`].
+    pub(in crate::engine) fn over(&self) -> bool {
+        matches!(self.kind, ResolvedEffectKind::Permit { over: true, .. })
     }
 
     pub(super) fn additional_land_plays(&self, player: PlayerId, turn: u64) -> Option<&Quantity> {
@@ -656,6 +665,19 @@ pub enum ResolvedEffectKind {
         players: Vec<PlayerId>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         objects: Vec<ObjectId>,
+        /// CR 608.2h: whose zone "that player's graveyard" was as it began.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        of: Option<PlayerId>,
+        /// CR 601.2i, 305.1: the plays made under it, if it says how many it
+        /// allows, each with the types of its spell if that is how many for
+        /// each type.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        used: Vec<Vec<CardKind>>,
+        /// CR 601.2e: its duration has ended. It opens nothing any more, but
+        /// a spell cast under it may still be on the stack, so the record
+        /// stays until the turn's cleanup.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        over: bool,
     },
 }
 /// What a spell rule gives each spell it applies to (`kir::SpellRuleGift`).

@@ -746,7 +746,6 @@ impl StaticEffect {
             Self::TriggerSuppression(_) => "trigger-suppression",
             Self::RetainDamageDuringCleanup(_) => "retain-damage-during-cleanup",
             Self::PlayPermission(_) => "play-permission",
-            Self::PlayPermissionChoice(_) => "play-permission-choice",
             Self::LookPermission(_) => "look-permission",
             Self::CastRestriction(_) => "cast-restriction",
             Self::TargetChoiceRequirement(_) => "target-choice-requirement",
@@ -900,9 +899,9 @@ spelling! { ConditionDamageHistoryDuring: Self::ThisTurn => Some("this-turn"), S
 spelling! { ConditionDamageHistoryQuantity: Self::PositiveEvent => Some("positive-event"), Self::Total => Some("total") }
 spelling! { ConditionDayNightState: Self::Day => Some("day"), Self::Night => Some("night"), Self::Neither => Some("neither") }
 spelling! { ConditionDeclaredAttackersRead: Self::Declared => Some("declared"), Self::Current => Some("current") }
-spelling! { ConditionDiceResultQuantifier: Self::Any => Some("any"), Self::Single => Some("single") }
+spelling! { ConditionDiceResultQuantifier: Self::Single => Some("single"), Self::Any => Some("any") }
 spelling! { ConditionLifeChangeDuring: Self::ThisTurn => Some("this-turn"), Self::LastTurn => Some("last-turn") }
-spelling! { ConditionManaSpentToCastMana: Self::Any => Some("any"), Self::White => Some("white"), Self::Blue => Some("blue"), Self::Black => Some("black"), Self::Red => Some("red"), Self::Green => Some("green"), Self::Colored => Some("colored"), Self::Colorless => Some("colorless"), Self::Snow => Some("snow"), Self::SameColor => Some("same-color") }
+spelling! { ConditionManaSpentToCastMana: Self::White => Some("white"), Self::Blue => Some("blue"), Self::Black => Some("black"), Self::Red => Some("red"), Self::Green => Some("green"), Self::Any => Some("any"), Self::Colored => Some("colored"), Self::Colorless => Some("colorless"), Self::Snow => Some("snow"), Self::SameColor => Some("same-color") }
 spelling! { ConditionMostCommonColorTies: Self::Included => Some("included"), Self::Excluded => Some("excluded") }
 spelling! { ConditionPlayerComparisonOp: Self::Gt => Some("gt"), Self::Lt => Some("lt") }
 spelling! { ConditionStrictAttributeExtremumAttribute: Self::Power => Some("power"), Self::Toughness => Some("toughness") }
@@ -1047,7 +1046,7 @@ spelling! { LitManaAbilities: Self::ManaAbilities => Some("mana-abilities") }
 spelling! { LitMaximum: Self::Maximum => Some("maximum") }
 spelling! { LitNatural: Self::Natural => Some("natural") }
 spelling! { LitNext: Self::Next => Some("next") }
-spelling! { LitNonlandCardType: Self::NonlandCardType => Some("nonland-card-type") }
+spelling! { LitNonland: Self::Nonland => Some("nonland") }
 spelling! { LitNumeric: Self::Numeric => Some("numeric") }
 spelling! { LitObjectIncarnations: Self::ObjectIncarnations => Some("object-incarnations") }
 spelling! { LitOmit: Self::Omit => Some("omit") }
@@ -1069,7 +1068,6 @@ spelling! { LitPayCost: Self::PayCost => Some("pay-cost") }
 spelling! { LitPerMemberOccurrence: Self::PerMemberOccurrence => Some("per-member-occurrence") }
 spelling! { LitPermanentSpell: Self::PermanentSpell => Some("permanent-spell") }
 spelling! { LitPermanentTypes: Self::PermanentTypes => Some("permanent-types") }
-spelling! { LitPermission: Self::Permission => Some("permission") }
 spelling! { LitPhase: Self::Phase => Some("phase") }
 spelling! { LitPile: Self::Pile => Some("pile") }
 spelling! { LitPlayer: Self::Player => Some("player") }
@@ -1170,7 +1168,7 @@ spelling! { PlayerHistoryActionVariant0Action: Self::Sacrifice => Some("sacrific
 spelling! { PlayerHistoryActionVariant2Action: Self::Draw => Some("draw"), Self::PlayLand => Some("play-land"), Self::CommitCrime => Some("commit-crime"), Self::Scry => Some("scry"), Self::Surveil => Some("surveil") }
 spelling! { PlayerRefInDirectionSeat: Self::NextPlayer => Some("next-player"), Self::NearestOpponent => Some("nearest-opponent") }
 spelling! { PlayerRefReplacementEventPlayerRole: Self::Recipient => Some("recipient"), Self::Actor => Some("actor") }
-spelling! { PlayerRuleKeepUnspentManaMana: Self::Any => Some("any"), Self::White => Some("white"), Self::Blue => Some("blue"), Self::Black => Some("black"), Self::Red => Some("red"), Self::Green => Some("green") }
+spelling! { PlayerRuleKeepUnspentManaMana: Self::White => Some("white"), Self::Blue => Some("blue"), Self::Black => Some("black"), Self::Red => Some("red"), Self::Green => Some("green"), Self::Any => Some("any") }
 spelling! { PlayerRuleVariant1Rule: Self::CantGainLife => Some("cant-gain-life"), Self::CantLoseLife => Some("cant-lose-life") }
 spelling! { PlayerRuleVariant2Rule: Self::CantDrawCards => Some("cant-draw-cards"), Self::CantSearchLibraries => Some("cant-search-libraries"), Self::CantCycleCards => Some("cant-cycle-cards") }
 spelling! { PlayerRuleVariant4Rule: Self::CantWinGame => Some("cant-win-game"), Self::CantLoseGame => Some("cant-lose-game") }
@@ -1756,7 +1754,7 @@ rewrite! { EffectPayCost, |this, path, f| { at(path, "decidedBy", |path| this.de
 rewrite! { CardPlayInstructionFromZoneRef, |this, path, f| { at(path, "owner", |path| this.owner.rewrite(path, f))?; Ok(()) } }
 rewrite! { CardPlayInstructionFromAnyOf, |this, path, f| { at(path, "anyOf", |path| this.any_of.rewrite(path, f))?; Ok(()) } }
 rewrite! { CardPlayInstructionAlternativeCostPay, |this, path, f| { at(path, "costs", |path| this.costs.rewrite(path, f))?; Ok(()) } }
-rewrite! { CardPlayInstructionUseLimitVariant1, |this, path, f| { at(path, "maximum", |path| this.maximum.rewrite(path, f))?; Ok(()) } }
+rewrite! { CardPlayInstructionUseLimitPermission, |this, path, f| { at(path, "maximum", |path| this.maximum.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayRiderEntry, |this, path, f| { at(path, "appliesTo", |path| this.applies_to.rewrite(path, f))?; at(path, "counters", |path| this.counters.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayRiderCostChange, |this, path, f| { at(path, "caster", |path| this.caster.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayRiderGainAbilities, |this, path, f| { at(path, "appliesTo", |path| this.applies_to.rewrite(path, f))?; at(path, "abilities", |path| this.abilities.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; Ok(()) } }
@@ -2034,8 +2032,6 @@ rewrite! { StaticEffectAdditionalTriggers, |this, path, f| { at(path, "abilities
 rewrite! { StaticEffectTriggerSuppression, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite(path, f))?; at(path, "cause", |path| this.cause.rewrite(path, f))?; Ok(()) } }
 rewrite! { StaticEffectRetainDamageDuringCleanup, |this, path, f| { at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
 rewrite! { StaticEffectPlayPermission, |this, path, f| { at(path, "permission", |path| this.permission.rewrite(path, f))?; Ok(()) } }
-rewrite! { StaticEffectPlayPermissionChoiceUseLimitVariantVariant1, |this, path, f| { at(path, "maximum", |path| this.maximum.rewrite(path, f))?; Ok(()) } }
-rewrite! { StaticEffectPlayPermissionChoice, |this, path, f| { at(path, "permissions", |path| this.permissions.rewrite(path, f))?; at(path, "useLimit", |path| this.use_limit.rewrite(path, f))?; Ok(()) } }
 rewrite! { StaticEffectLookPermission, |this, path, f| { at(path, "permission", |path| this.permission.rewrite(path, f))?; Ok(()) } }
 rewrite! { StaticEffectCastRestriction, |this, path, f| { at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "condition", |path| this.condition.rewrite(path, f))?; Ok(()) } }
 rewrite! { StaticEffectTargetChoiceRequirement, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "mustChoose", |path| this.must_choose.rewrite(path, f))?; at(path, "minimum", |path| this.minimum.rewrite(path, f))?; Ok(()) } }
@@ -2209,7 +2205,7 @@ rewrite! { EffectRepeatProcessTimes, |this, path, f| match this { EffectRepeatPr
 rewrite! { EffectPayCostTimes, |this, path, f| match this { EffectPayCostTimes::UpTo(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { CardPlayInstructionFrom, |this, path, f| match this { CardPlayInstructionFrom::ZoneRef(member) => member.rewrite(path, f), CardPlayInstructionFrom::AnyOf(member) => member.rewrite(path, f), } }
 rewrite! { CardPlayInstructionAlternativeCost, |this, path, f| match this { CardPlayInstructionAlternativeCost::Pay(member) => member.rewrite(path, f), _ => Ok(()), } }
-rewrite! { CardPlayInstructionUseLimit, |this, path, f| match this { CardPlayInstructionUseLimit::Variant1(member) => member.rewrite(path, f), _ => Ok(()), } }
+rewrite! { CardPlayInstructionUseLimit, |this, path, f| match this { CardPlayInstructionUseLimit::Permission(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { PlayRider, |this, path, f| match this { PlayRider::Entry(member) => member.rewrite(path, f), PlayRider::CostChange(member) => member.rewrite(path, f), PlayRider::GainAbilities(member) => member.rewrite(path, f), PlayRider::UseTrigger(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { EffectGrantPlayPermissionDuration, |this, path, f| match this { EffectGrantPlayPermissionDuration::AsLongAs(member) => member.rewrite(path, f), EffectGrantPlayPermissionDuration::UntilCast(member) => member.rewrite(path, f), EffectGrantPlayPermissionDuration::UntilNextLinkedExile(member) => member.rewrite(path, f), EffectGrantPlayPermissionDuration::DuringNextTurnOf(member) => member.rewrite(path, f), EffectGrantPlayPermissionDuration::DuringNextCombatOf(member) => member.rewrite(path, f), EffectGrantPlayPermissionDuration::UntilLeavesBattlefield(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { LandPlayAllowanceAdditional, |this, path, f| match this { LandPlayAllowanceAdditional::Amount(member) => member.rewrite(path, f), _ => Ok(()), } }
@@ -2249,12 +2245,10 @@ rewrite! { PlayerCombatRule, |this, path, f| match this { PlayerCombatRule::Atta
 rewrite! { Effect, |this, path, f| match this { Effect::SkipTime(member) => member.rewrite(path, f), Effect::AddTurns(member) => member.rewrite(path, f), Effect::AddSteps(member) => member.rewrite(path, f), Effect::AddPhases(member) => member.rewrite(path, f), Effect::Variant4(member) => member.rewrite(path, f), Effect::ForEach(member) => member.rewrite(path, f), Effect::RollDice(member) => member.rewrite(path, f), Effect::RollAgain(member) => member.rewrite(path, f), Effect::FlipCoin(member) => member.rewrite(path, f), Effect::ChooseRandom(member) => member.rewrite(path, f), Effect::Draw(member) => member.rewrite(path, f), Effect::GetCounters(member) => member.rewrite(path, f), Effect::LoseCounters(member) => member.rewrite(path, f), Effect::GetEmblem(member) => member.rewrite(path, f), Effect::DeclareTarget(member) => member.rewrite(path, f), Effect::ChooseObject(member) => member.rewrite(path, f), Effect::ChooseFriendOrFoe(member) => member.rewrite(path, f), Effect::Color(member) => member.rewrite(path, f), Effect::CardType(member) => member.rewrite(path, f), Effect::CreatureType(member) => member.rewrite(path, f), Effect::Variant20(member) => member.rewrite(path, f), Effect::Number(member) => member.rewrite(path, f), Effect::Parity(member) => member.rewrite(path, f), Effect::CardName(member) => member.rewrite(path, f), Effect::Type(member) => member.rewrite(path, f), Effect::Variant25(member) => member.rewrite(path, f), Effect::Flip(member) => member.rewrite(path, f), Effect::Variant27(member) => member.rewrite(path, f), Effect::ManifestDread(member) => member.rewrite(path, f), Effect::TurnFace(member) => member.rewrite(path, f), Effect::Detain(member) => member.rewrite(path, f), Effect::Variant31(member) => member.rewrite(path, f), Effect::Variant32(member) => member.rewrite(path, f), Effect::BecomeStatus(member) => member.rewrite(path, f), Effect::SetDayNight(member) => member.rewrite(path, f), Effect::Attach(member) => member.rewrite(path, f), Effect::Unattach(member) => member.rewrite(path, f), Effect::Variant37(member) => member.rewrite(path, f), Effect::CreateDelayedTrigger(member) => member.rewrite(path, f), Effect::CreateReflexiveTrigger(member) => member.rewrite(path, f), Effect::CreateReplacement(member) => member.rewrite(path, f), Effect::SelfReplacement(member) => member.rewrite(path, f), Effect::OptionalGroup(member) => member.rewrite(path, f), Effect::RepeatProcess(member) => member.rewrite(path, f), Effect::Choice(member) => member.rewrite(path, f), Effect::VillainousChoice(member) => member.rewrite(path, f), Effect::Simultaneous(member) => member.rewrite(path, f), Effect::PayCost(member) => member.rewrite(path, f), Effect::PlayCard(member) => member.rewrite(path, f), Effect::GrantPlayPermission(member) => member.rewrite(path, f), Effect::GrantLookPermission(member) => member.rewrite(path, f), Effect::AdditionalLandPlays(member) => member.rewrite(path, f), Effect::Variant52(member) => member.rewrite(path, f), Effect::Variant53(member) => member.rewrite(path, f), Effect::TimeTravel(member) => member.rewrite(path, f), Effect::AssembleContraption(member) => member.rewrite(path, f), Effect::ChaosEnsues(member) => member.rewrite(path, f), Effect::Behold(member) => member.rewrite(path, f), Effect::CollectEvidence(member) => member.rewrite(path, f), Effect::Venture(member) => member.rewrite(path, f), Effect::Incubate(member) => member.rewrite(path, f), Effect::Earthbend(member) => member.rewrite(path, f), Effect::Airbend(member) => member.rewrite(path, f), Effect::Goad(member) => member.rewrite(path, f), Effect::UnlockDoor(member) => member.rewrite(path, f), Effect::LockOrUnlockDoor(member) => member.rewrite(path, f), Effect::Endure(member) => member.rewrite(path, f), Effect::EmpowerJace(member) => member.rewrite(path, f), Effect::Clash(member) => member.rewrite(path, f), Effect::Vote(member) => member.rewrite(path, f), Effect::CreateRole(member) => member.rewrite(path, f), Effect::Recruit(member) => member.rewrite(path, f), Effect::Blight(member) => member.rewrite(path, f), Effect::Discover(member) => member.rewrite(path, f), Effect::Amass(member) => member.rewrite(path, f), Effect::Variant75(member) => member.rewrite(path, f), Effect::Explore(member) => member.rewrite(path, f), Effect::Connive(member) => member.rewrite(path, f), Effect::Damage(member) => member.rewrite(path, f), Effect::Destroy(member) => member.rewrite(path, f), Effect::Exile(member) => member.rewrite(path, f), Effect::ShufflePile(member) => member.rewrite(path, f), Effect::SeparatePiles(member) => member.rewrite(path, f), Effect::ChoosePile(member) => member.rewrite(path, f), Effect::ExileUntil(member) => member.rewrite(path, f), Effect::Counter(member) => member.rewrite(path, f), Effect::MoveZone(member) => member.rewrite(path, f), Effect::ReturnToHand(member) => member.rewrite(path, f), Effect::CreateToken(member) => member.rewrite(path, f), Effect::Pump(member) => member.rewrite(path, f), Effect::MultiplyPt(member) => member.rewrite(path, f), Effect::SwitchPt(member) => member.rewrite(path, f), Effect::SetPt(member) => member.rewrite(path, f), Effect::LoseAbilities(member) => member.rewrite(path, f), Effect::CantHaveAbilities(member) => member.rewrite(path, f), Effect::GainAbilities(member) => member.rewrite(path, f), Effect::GrantCastKeyword(member) => member.rewrite(path, f), Effect::PlayerGainAbilities(member) => member.rewrite(path, f), Effect::Variant98(member) => member.rewrite(path, f), Effect::LoseUnspentMana(member) => member.rewrite(path, f), Effect::SetLifeTotal(member) => member.rewrite(path, f), Effect::DoubleLifeTotal(member) => member.rewrite(path, f), Effect::DoubleManaPool(member) => member.rewrite(path, f), Effect::Variant103(member) => member.rewrite(path, f), Effect::Variant104(member) => member.rewrite(path, f), Effect::RemoveFromCombat(member) => member.rewrite(path, f), Effect::UntapStepSuppression(member) => member.rewrite(path, f), Effect::Sacrifice(member) => member.rewrite(path, f), Effect::Discard(member) => member.rewrite(path, f), Effect::Mill(member) => member.rewrite(path, f), Effect::Variant110(member) => member.rewrite(path, f), Effect::Fateseal(member) => member.rewrite(path, f), Effect::PutCounters(member) => member.rewrite(path, f), Effect::PutSticker(member) => member.rewrite(path, f), Effect::RemoveCounters(member) => member.rewrite(path, f), Effect::DoubleCounters(member) => member.rewrite(path, f), Effect::PutCountersOf(member) => member.rewrite(path, f), Effect::MoveCounters(member) => member.rewrite(path, f), Effect::DistributeCounters(member) => member.rewrite(path, f), Effect::AddMana(member) => member.rewrite(path, f), Effect::Search(member) => member.rewrite(path, f), Effect::Shuffle(member) => member.rewrite(path, f), Effect::ShuffleIntoLibrary(member) => member.rewrite(path, f), Effect::GainControl(member) => member.rewrite(path, f), Effect::ExchangeControl(member) => member.rewrite(path, f), Effect::ExchangeLifeTotals(member) => member.rewrite(path, f), Effect::ExchangeValues(member) => member.rewrite(path, f), Effect::ExchangeZones(member) => member.rewrite(path, f), Effect::Reveal(member) => member.rewrite(path, f), Effect::ScanLibrary(member) => member.rewrite(path, f), Effect::LookAt(member) => member.rewrite(path, f), Effect::LookTopMayRevealForMana(member) => member.rewrite(path, f), Effect::Fight(member) => member.rewrite(path, f), Effect::FightEachOther(member) => member.rewrite(path, f), Effect::Modal(member) => member.rewrite(path, f), Effect::CopyStackObject(member) => member.rewrite(path, f), Effect::CopyCard(member) => member.rewrite(path, f), Effect::ChooseNewTargets(member) => member.rewrite(path, f), Effect::ChangeTargets(member) => member.rewrite(path, f), Effect::ChangeText(member) => member.rewrite(path, f), Effect::Regenerate(member) => member.rewrite(path, f), Effect::PreventDamage(member) => member.rewrite(path, f), Effect::RedirectDamage(member) => member.rewrite(path, f), Effect::Prohibit(member) => member.rewrite(path, f), Effect::CastLimit(member) => member.rewrite(path, f), Effect::TargetingAsThough(member) => member.rewrite(path, f), Effect::LoyaltyActivationLimit(member) => member.rewrite(path, f), Effect::EndEffectAction(member) => member.rewrite(path, f), Effect::PlayerRule(member) => member.rewrite(path, f), Effect::ControlPlayer(member) => member.rewrite(path, f), Effect::LegendRuleExemption(member) => member.rewrite(path, f), Effect::CostModification(member) => member.rewrite(path, f), Effect::ModifySpellsCast(member) => member.rewrite(path, f), Effect::Become(member) => member.rewrite(path, f), Effect::ModifyCharacteristics(member) => member.rewrite(path, f), Effect::Cant(member) => member.rewrite(path, f), Effect::BecomeBlocked(member) => member.rewrite(path, f), Effect::CombatRule(member) => member.rewrite(path, f), Effect::PlayerCombatRule(member) => member.rewrite(path, f), Effect::ChooseOption(member) => member.rewrite(path, f), Effect::ChooseDirection(member) => member.rewrite(path, f), } }
 rewrite! { PaymentRestrictionMana, |this, path, f| match this { PaymentRestrictionMana::ProducedBy(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { StaticEffectEntryCopyModel, |this, path, f| match this { StaticEffectEntryCopyModel::Choose(member) => member.rewrite(path, f), StaticEffectEntryCopyModel::Reference(member) => member.rewrite(path, f), } }
-rewrite! { StaticEffectPlayPermissionChoiceUseLimitVariant, |this, path, f| match this { StaticEffectPlayPermissionChoiceUseLimitVariant::Variant1(member) => member.rewrite(path, f), _ => Ok(()), } }
-rewrite! { StaticEffectPlayPermissionChoiceUseLimit, |this, path, f| match this { StaticEffectPlayPermissionChoiceUseLimit::Variant(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { StaticEffectCastRestrictionWhat, |this, path, f| match this { StaticEffectCastRestrictionWhat::SelfObject(_) => f(path, SelfReference::StaticEffectCastRestrictionWhat(this)), _ => Ok(()), } }
 rewrite! { ValueChoice, |this, path, f| match this { ValueChoice::Color(member) => member.rewrite(path, f), ValueChoice::CardName(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { StaticModifier, |this, path, f| match this { StaticModifier::CombatRule(member) => member.rewrite(path, f), StaticModifier::Cant(member) => member.rewrite(path, f), StaticModifier::Goaded(member) => member.rewrite(path, f), StaticModifier::Pt(member) => member.rewrite(path, f), StaticModifier::BasePt(member) => member.rewrite(path, f), StaticModifier::Colors(member) => member.rewrite(path, f), StaticModifier::Types(member) => member.rewrite(path, f), StaticModifier::LoseAbilities(member) => member.rewrite(path, f), StaticModifier::CantHaveAbilities(member) => member.rewrite(path, f), StaticModifier::CantHaveCounters(member) => member.rewrite(path, f), StaticModifier::Abilities(member) => member.rewrite(path, f), } }
-rewrite! { StaticEffect, |this, path, f| match this { StaticEffect::LandwalkForBasicLandTypes(member) => member.rewrite(path, f), StaticEffect::KeywordActivationLimit(member) => member.rewrite(path, f), StaticEffect::Group(member) => member.rewrite(path, f), StaticEffect::EntryCopy(member) => member.rewrite(path, f), StaticEffect::SkipTime(member) => member.rewrite(path, f), StaticEffect::LevelBand(member) => member.rewrite(path, f), StaticEffect::StationBand(member) => member.rewrite(path, f), StaticEffect::Replacement(member) => member.rewrite(path, f), StaticEffect::CostModification(member) => member.rewrite(path, f), StaticEffect::SpellAdditionalCost(member) => member.rewrite(path, f), StaticEffect::AsEnters(member) => member.rewrite(path, f), StaticEffect::AsTurnedFaceUp(member) => member.rewrite(path, f), StaticEffect::AsTransforms(member) => member.rewrite(path, f), StaticEffect::EntryChoice(member) => member.rewrite(path, f), StaticEffect::PreventDamage(member) => member.rewrite(path, f), StaticEffect::RedirectDamage(member) => member.rewrite(path, f), StaticEffect::Prohibit(member) => member.rewrite(path, f), StaticEffect::CastLimit(member) => member.rewrite(path, f), StaticEffect::PlayerRule(member) => member.rewrite(path, f), StaticEffect::LegendRuleExemption(member) => member.rewrite(path, f), StaticEffect::AdditionalTriggers(member) => member.rewrite(path, f), StaticEffect::TriggerSuppression(member) => member.rewrite(path, f), StaticEffect::RetainDamageDuringCleanup(member) => member.rewrite(path, f), StaticEffect::PlayPermission(member) => member.rewrite(path, f), StaticEffect::PlayPermissionChoice(member) => member.rewrite(path, f), StaticEffect::LookPermission(member) => member.rewrite(path, f), StaticEffect::CastRestriction(member) => member.rewrite(path, f), StaticEffect::TargetChoiceRequirement(member) => member.rewrite(path, f), StaticEffect::AdditionalLandPlays(member) => member.rewrite(path, f), StaticEffect::ActivationAsThoughHaste(member) => member.rewrite(path, f), StaticEffect::LoyaltyActivationLimit(member) => member.rewrite(path, f), StaticEffect::ActivationTiming(member) => member.rewrite(path, f), StaticEffect::TargetingAsThough(member) => member.rewrite(path, f), StaticEffect::ManaSpending(member) => member.rewrite(path, f), StaticEffect::PlayRevealed(member) => member.rewrite(path, f), StaticEffect::RevealFirstDraw(member) => member.rewrite(path, f), StaticEffect::CommanderEligibility(member) => member.rewrite(path, f), StaticEffect::CommanderPregameChoice(member) => member.rewrite(path, f), StaticEffect::BeginOnBattlefield(member) => member.rewrite(path, f), StaticEffect::Reveal(member) => member.rewrite(path, f), StaticEffect::PregameDeckReveal(member) => member.rewrite(path, f), StaticEffect::OptionalUntap(member) => member.rewrite(path, f), StaticEffect::UntapDuringStep(member) => member.rewrite(path, f), StaticEffect::UntapStepLimit(member) => member.rewrite(path, f), StaticEffect::CastSpellAbilities(member) => member.rewrite(path, f), StaticEffect::CastTiming(member) => member.rewrite(path, f), StaticEffect::AlternativeCost(member) => member.rewrite(path, f), StaticEffect::DamageAsThough(member) => member.rewrite(path, f), StaticEffect::AlternativeActivationCost(member) => member.rewrite(path, f), StaticEffect::PaymentRestriction(member) => member.rewrite(path, f), StaticEffect::VariableConstraints(member) => member.rewrite(path, f), StaticEffect::PlayerAbilities(member) => member.rewrite(path, f), StaticEffect::Control(member) => member.rewrite(path, f), StaticEffect::Modify(member) => member.rewrite(path, f), StaticEffect::LinkedCreatureCharacteristics(member) => member.rewrite(path, f), StaticEffect::CdaPt(member) => member.rewrite(path, f), StaticEffect::Conditional(member) => member.rewrite(path, f), StaticEffect::CdaColors(member) => member.rewrite(path, f), StaticEffect::CdaTypes(member) => member.rewrite(path, f), StaticEffect::EntersTapped(member) => member.rewrite(path, f), StaticEffect::EntersUntapped(member) => member.rewrite(path, f), StaticEffect::EntersPrepared(member) => member.rewrite(path, f), StaticEffect::EntersUnderControl(member) => member.rewrite(path, f), StaticEffect::EntersWithAbilities(member) => member.rewrite(path, f), StaticEffect::UntapStepSuppression(member) => member.rewrite(path, f), StaticEffect::EntersWithCounters(member) => member.rewrite(path, f), StaticEffect::EntersWithCounterChoice(member) => member.rewrite(path, f), StaticEffect::AttachmentLimit(member) => member.rewrite(path, f), StaticEffect::Cant(member) => member.rewrite(path, f), StaticEffect::CombatRule(member) => member.rewrite(path, f), StaticEffect::PlayerCombatRule(member) => member.rewrite(path, f), StaticEffect::CrewContribution(member) => member.rewrite(path, f), _ => Ok(()), } }
+rewrite! { StaticEffect, |this, path, f| match this { StaticEffect::LandwalkForBasicLandTypes(member) => member.rewrite(path, f), StaticEffect::KeywordActivationLimit(member) => member.rewrite(path, f), StaticEffect::Group(member) => member.rewrite(path, f), StaticEffect::EntryCopy(member) => member.rewrite(path, f), StaticEffect::SkipTime(member) => member.rewrite(path, f), StaticEffect::LevelBand(member) => member.rewrite(path, f), StaticEffect::StationBand(member) => member.rewrite(path, f), StaticEffect::Replacement(member) => member.rewrite(path, f), StaticEffect::CostModification(member) => member.rewrite(path, f), StaticEffect::SpellAdditionalCost(member) => member.rewrite(path, f), StaticEffect::AsEnters(member) => member.rewrite(path, f), StaticEffect::AsTurnedFaceUp(member) => member.rewrite(path, f), StaticEffect::AsTransforms(member) => member.rewrite(path, f), StaticEffect::EntryChoice(member) => member.rewrite(path, f), StaticEffect::PreventDamage(member) => member.rewrite(path, f), StaticEffect::RedirectDamage(member) => member.rewrite(path, f), StaticEffect::Prohibit(member) => member.rewrite(path, f), StaticEffect::CastLimit(member) => member.rewrite(path, f), StaticEffect::PlayerRule(member) => member.rewrite(path, f), StaticEffect::LegendRuleExemption(member) => member.rewrite(path, f), StaticEffect::AdditionalTriggers(member) => member.rewrite(path, f), StaticEffect::TriggerSuppression(member) => member.rewrite(path, f), StaticEffect::RetainDamageDuringCleanup(member) => member.rewrite(path, f), StaticEffect::PlayPermission(member) => member.rewrite(path, f), StaticEffect::LookPermission(member) => member.rewrite(path, f), StaticEffect::CastRestriction(member) => member.rewrite(path, f), StaticEffect::TargetChoiceRequirement(member) => member.rewrite(path, f), StaticEffect::AdditionalLandPlays(member) => member.rewrite(path, f), StaticEffect::ActivationAsThoughHaste(member) => member.rewrite(path, f), StaticEffect::LoyaltyActivationLimit(member) => member.rewrite(path, f), StaticEffect::ActivationTiming(member) => member.rewrite(path, f), StaticEffect::TargetingAsThough(member) => member.rewrite(path, f), StaticEffect::ManaSpending(member) => member.rewrite(path, f), StaticEffect::PlayRevealed(member) => member.rewrite(path, f), StaticEffect::RevealFirstDraw(member) => member.rewrite(path, f), StaticEffect::CommanderEligibility(member) => member.rewrite(path, f), StaticEffect::CommanderPregameChoice(member) => member.rewrite(path, f), StaticEffect::BeginOnBattlefield(member) => member.rewrite(path, f), StaticEffect::Reveal(member) => member.rewrite(path, f), StaticEffect::PregameDeckReveal(member) => member.rewrite(path, f), StaticEffect::OptionalUntap(member) => member.rewrite(path, f), StaticEffect::UntapDuringStep(member) => member.rewrite(path, f), StaticEffect::UntapStepLimit(member) => member.rewrite(path, f), StaticEffect::CastSpellAbilities(member) => member.rewrite(path, f), StaticEffect::CastTiming(member) => member.rewrite(path, f), StaticEffect::AlternativeCost(member) => member.rewrite(path, f), StaticEffect::DamageAsThough(member) => member.rewrite(path, f), StaticEffect::AlternativeActivationCost(member) => member.rewrite(path, f), StaticEffect::PaymentRestriction(member) => member.rewrite(path, f), StaticEffect::VariableConstraints(member) => member.rewrite(path, f), StaticEffect::PlayerAbilities(member) => member.rewrite(path, f), StaticEffect::Control(member) => member.rewrite(path, f), StaticEffect::Modify(member) => member.rewrite(path, f), StaticEffect::LinkedCreatureCharacteristics(member) => member.rewrite(path, f), StaticEffect::CdaPt(member) => member.rewrite(path, f), StaticEffect::Conditional(member) => member.rewrite(path, f), StaticEffect::CdaColors(member) => member.rewrite(path, f), StaticEffect::CdaTypes(member) => member.rewrite(path, f), StaticEffect::EntersTapped(member) => member.rewrite(path, f), StaticEffect::EntersUntapped(member) => member.rewrite(path, f), StaticEffect::EntersPrepared(member) => member.rewrite(path, f), StaticEffect::EntersUnderControl(member) => member.rewrite(path, f), StaticEffect::EntersWithAbilities(member) => member.rewrite(path, f), StaticEffect::UntapStepSuppression(member) => member.rewrite(path, f), StaticEffect::EntersWithCounters(member) => member.rewrite(path, f), StaticEffect::EntersWithCounterChoice(member) => member.rewrite(path, f), StaticEffect::AttachmentLimit(member) => member.rewrite(path, f), StaticEffect::Cant(member) => member.rewrite(path, f), StaticEffect::CombatRule(member) => member.rewrite(path, f), StaticEffect::PlayerCombatRule(member) => member.rewrite(path, f), StaticEffect::CrewContribution(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { AbilityStickerSticker, |this, path, f| match this { AbilityStickerSticker::Ability(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { AbilityCaseSolvedAbility, |this, path, f| match this { AbilityCaseSolvedAbility::Activated(member) => member.rewrite(path, f), AbilityCaseSolvedAbility::Loyalty(member) => member.rewrite(path, f), AbilityCaseSolvedAbility::Triggered(member) => member.rewrite(path, f), AbilityCaseSolvedAbility::Static(member) => member.rewrite(path, f), AbilityCaseSolvedAbility::Keywords(member) => member.rewrite(path, f), } }
 rewrite! { AbilityAnchorWordsOptionsItemAbility, |this, path, f| match this { AbilityAnchorWordsOptionsItemAbility::Activated(member) => member.rewrite(path, f), AbilityAnchorWordsOptionsItemAbility::Triggered(member) => member.rewrite(path, f), AbilityAnchorWordsOptionsItemAbility::Static(member) => member.rewrite(path, f), } }
@@ -2370,7 +2364,6 @@ rewrite_lists! { StaticEffectAsTurnedFaceUp, |this, path, f| { let list = &mut t
 rewrite_lists! { StaticEffectAsTransforms, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
 rewrite_lists! { StaticEffectPreventDamage, |this, path, f| { at(path, "prevention", |path| this.prevention.rewrite_lists(path, f)); } }
 rewrite_lists! { StaticEffectPlayPermission, |this, path, f| { at(path, "permission", |path| this.permission.rewrite_lists(path, f)); } }
-rewrite_lists! { StaticEffectPlayPermissionChoice, |this, path, f| { at(path, "permissions", |path| this.permissions.rewrite_lists(path, f)); } }
 rewrite_lists! { StaticEffectCommanderPregameChoice, |this, path, f| { at(path, "linked", |path| this.linked.rewrite_lists(path, f)); } }
 rewrite_lists! { StaticEffectReveal, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
 rewrite_lists! { StaticEffectPregameDeckReveal, |this, path, f| { at(path, "effects", |path| this.effects.rewrite_lists(path, f)); } }
@@ -2421,7 +2414,7 @@ rewrite_lists! { EffectModifySpellsCastModifiersItem, |this, path, f| if let Eff
 rewrite_lists! { ResolvingCharacteristicModifier, |this, path, f| match this { ResolvingCharacteristicModifier::Abilities(member) => member.rewrite_lists(path, f), ResolvingCharacteristicModifier::LoseAbilities(member) => member.rewrite_lists(path, f), _ => {} } }
 rewrite_lists! { Effect, |this, path, f| match this { Effect::ForEach(member) => member.rewrite_lists(path, f), Effect::RollDice(member) => member.rewrite_lists(path, f), Effect::FlipCoin(member) => member.rewrite_lists(path, f), Effect::GetEmblem(member) => member.rewrite_lists(path, f), Effect::CreateDelayedTrigger(member) => member.rewrite_lists(path, f), Effect::CreateReflexiveTrigger(member) => member.rewrite_lists(path, f), Effect::CreateReplacement(member) => member.rewrite_lists(path, f), Effect::SelfReplacement(member) => member.rewrite_lists(path, f), Effect::OptionalGroup(member) => member.rewrite_lists(path, f), Effect::Choice(member) => member.rewrite_lists(path, f), Effect::VillainousChoice(member) => member.rewrite_lists(path, f), Effect::Simultaneous(member) => member.rewrite_lists(path, f), Effect::PlayCard(member) => member.rewrite_lists(path, f), Effect::GrantPlayPermission(member) => member.rewrite_lists(path, f), Effect::CreateToken(member) => member.rewrite_lists(path, f), Effect::LoseAbilities(member) => member.rewrite_lists(path, f), Effect::GainAbilities(member) => member.rewrite_lists(path, f), Effect::PlayerGainAbilities(member) => member.rewrite_lists(path, f), Effect::AddMana(member) => member.rewrite_lists(path, f), Effect::Modal(member) => member.rewrite_lists(path, f), Effect::CopyStackObject(member) => member.rewrite_lists(path, f), Effect::PreventDamage(member) => member.rewrite_lists(path, f), Effect::ModifySpellsCast(member) => member.rewrite_lists(path, f), Effect::Become(member) => member.rewrite_lists(path, f), Effect::ModifyCharacteristics(member) => member.rewrite_lists(path, f), _ => {} } }
 rewrite_lists! { StaticModifier, |this, path, f| match this { StaticModifier::LoseAbilities(member) => member.rewrite_lists(path, f), StaticModifier::Abilities(member) => member.rewrite_lists(path, f), _ => {} } }
-rewrite_lists! { StaticEffect, |this, path, f| match this { StaticEffect::Group(member) => member.rewrite_lists(path, f), StaticEffect::EntryCopy(member) => member.rewrite_lists(path, f), StaticEffect::LevelBand(member) => member.rewrite_lists(path, f), StaticEffect::StationBand(member) => member.rewrite_lists(path, f), StaticEffect::Replacement(member) => member.rewrite_lists(path, f), StaticEffect::AsEnters(member) => member.rewrite_lists(path, f), StaticEffect::AsTurnedFaceUp(member) => member.rewrite_lists(path, f), StaticEffect::AsTransforms(member) => member.rewrite_lists(path, f), StaticEffect::PreventDamage(member) => member.rewrite_lists(path, f), StaticEffect::PlayPermission(member) => member.rewrite_lists(path, f), StaticEffect::PlayPermissionChoice(member) => member.rewrite_lists(path, f), StaticEffect::CommanderPregameChoice(member) => member.rewrite_lists(path, f), StaticEffect::Reveal(member) => member.rewrite_lists(path, f), StaticEffect::PregameDeckReveal(member) => member.rewrite_lists(path, f), StaticEffect::CastSpellAbilities(member) => member.rewrite_lists(path, f), StaticEffect::PlayerAbilities(member) => member.rewrite_lists(path, f), StaticEffect::Modify(member) => member.rewrite_lists(path, f), StaticEffect::Conditional(member) => member.rewrite_lists(path, f), StaticEffect::EntersWithAbilities(member) => member.rewrite_lists(path, f), _ => {} } }
+rewrite_lists! { StaticEffect, |this, path, f| match this { StaticEffect::Group(member) => member.rewrite_lists(path, f), StaticEffect::EntryCopy(member) => member.rewrite_lists(path, f), StaticEffect::LevelBand(member) => member.rewrite_lists(path, f), StaticEffect::StationBand(member) => member.rewrite_lists(path, f), StaticEffect::Replacement(member) => member.rewrite_lists(path, f), StaticEffect::AsEnters(member) => member.rewrite_lists(path, f), StaticEffect::AsTurnedFaceUp(member) => member.rewrite_lists(path, f), StaticEffect::AsTransforms(member) => member.rewrite_lists(path, f), StaticEffect::PreventDamage(member) => member.rewrite_lists(path, f), StaticEffect::PlayPermission(member) => member.rewrite_lists(path, f), StaticEffect::CommanderPregameChoice(member) => member.rewrite_lists(path, f), StaticEffect::Reveal(member) => member.rewrite_lists(path, f), StaticEffect::PregameDeckReveal(member) => member.rewrite_lists(path, f), StaticEffect::CastSpellAbilities(member) => member.rewrite_lists(path, f), StaticEffect::PlayerAbilities(member) => member.rewrite_lists(path, f), StaticEffect::Modify(member) => member.rewrite_lists(path, f), StaticEffect::Conditional(member) => member.rewrite_lists(path, f), StaticEffect::EntersWithAbilities(member) => member.rewrite_lists(path, f), _ => {} } }
 rewrite_lists! { AbilityStickerSticker, |this, path, f| if let AbilityStickerSticker::Ability(member) = this { member.rewrite_lists(path, f) } }
 rewrite_lists! { AbilityCaseSolvedAbility, |this, path, f| match this { AbilityCaseSolvedAbility::Activated(member) => member.rewrite_lists(path, f), AbilityCaseSolvedAbility::Loyalty(member) => member.rewrite_lists(path, f), AbilityCaseSolvedAbility::Triggered(member) => member.rewrite_lists(path, f), AbilityCaseSolvedAbility::Static(member) => member.rewrite_lists(path, f), _ => {} } }
 rewrite_lists! { AbilityAnchorWordsOptionsItemAbility, |this, path, f| match this { AbilityAnchorWordsOptionsItemAbility::Activated(member) => member.rewrite_lists(path, f), AbilityAnchorWordsOptionsItemAbility::Triggered(member) => member.rewrite_lists(path, f), AbilityAnchorWordsOptionsItemAbility::Static(member) => member.rewrite_lists(path, f), } }
@@ -8559,20 +8552,11 @@ impl Visit for CardPlayInstructionUseLimitTurn {
     }
 }
 
-impl Visit for CardPlayInstructionUseLimitVariant1 {
+impl Visit for CardPlayInstructionUseLimitPermission {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         at(path, "maximum", |path| self.maximum.visit(path, walk));
-        if let Some(value) = self.period.spelling() { at(path, "period", |path| walk.scalar(path, value)); }
-    }
-}
-
-impl Visit for CardPlayInstructionUseLimitPer {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if !walk.operands { return; }
-        if walk.printed.is_some() { at(path, "maximum", |path| self.maximum.visit(path, walk)); }
-        if let Some(value) = self.period.spelling() { at(path, "period", |path| walk.scalar(path, value)); }
-        if let Some(value) = self.per.spelling() { at(path, "per", |path| walk.scalar(path, value)); }
+        if let Some(value) = self.per_type.spelling() { at(path, "perType", |path| walk.scalar(path, value)); }
     }
 }
 
@@ -12251,46 +12235,6 @@ impl Visit for StaticEffectPlayPermission {
     }
 }
 
-impl Visit for StaticEffectPlayPermissionChoiceUseLimitVariantTurn {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if !walk.operands { return; }
-        if walk.printed.is_some() { at(path, "maximum", |path| self.maximum.visit(path, walk)); }
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-    }
-}
-
-impl Visit for StaticEffectPlayPermissionChoiceUseLimitVariantVariant1 {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        at(path, "maximum", |path| self.maximum.visit(path, walk));
-        if let Some(value) = self.period.spelling() { at(path, "period", |path| walk.scalar(path, value)); }
-    }
-}
-
-impl Visit for StaticEffectPlayPermissionChoiceUseLimitVariantPer {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if !walk.operands { return; }
-        if walk.printed.is_some() { at(path, "maximum", |path| self.maximum.visit(path, walk)); }
-        if let Some(value) = self.period.spelling() { at(path, "period", |path| walk.scalar(path, value)); }
-        if let Some(value) = self.per.spelling() { at(path, "per", |path| walk.scalar(path, value)); }
-    }
-}
-
-impl Visit for StaticEffectPlayPermissionChoiceUseLimitActivePlayer {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if !walk.operands { return; }
-        if walk.printed.is_some() { at(path, "maximum", |path| self.maximum.visit(path, walk)); }
-        if let Some(value) = self.period.spelling() { at(path, "period", |path| walk.scalar(path, value)); }
-    }
-}
-
-impl Visit for StaticEffectPlayPermissionChoice {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        at(path, "permissions", |path| self.permissions.visit(path, walk));
-        at(path, "useLimit", |path| self.use_limit.visit(path, walk));
-    }
-}
-
 impl Visit for StaticEffectLookPermission {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
@@ -15136,11 +15080,13 @@ impl Visit for CardPlayInstructionAlternativeCost {
 impl Visit for CardPlayInstructionUseLimit {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
-        if let Self::Turn(_) = self { at(path, "period", |path| walk.scalar(path, "turn")); }
+        match self {
+            Self::Turn(_) => { at(path, "period", |path| walk.scalar(path, "turn")); }
+            Self::Permission(_) => { at(path, "period", |path| walk.scalar(path, "permission")); }
+        }
         match self {
             Self::Turn(member) => member.visit(path, walk),
-            Self::Variant1(member) => member.visit(path, walk),
-            Self::Per(member) => member.visit(path, walk),
+            Self::Permission(member) => member.visit(path, walk),
         }
     }
 }
@@ -16132,29 +16078,6 @@ impl Visit for StaticEffectEntryCopyModel {
     }
 }
 
-impl Visit for StaticEffectPlayPermissionChoiceUseLimitVariant {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Self::Turn(_) = self { at(path, "period", |path| walk.scalar(path, "turn")); }
-        match self {
-            Self::Turn(member) => member.visit(path, walk),
-            Self::Variant1(member) => member.visit(path, walk),
-            Self::Per(member) => member.visit(path, walk),
-        }
-    }
-}
-
-impl Visit for StaticEffectPlayPermissionChoiceUseLimit {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Self::ActivePlayer(_) = self { at(path, "during", |path| walk.scalar(path, "active-player")); }
-        match self {
-            Self::Variant(member) => member.visit(path, walk),
-            Self::ActivePlayer(member) => member.visit(path, walk),
-        }
-    }
-}
-
 impl Visit for StaticEffectCastRestrictionWhat {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
@@ -16286,7 +16209,6 @@ impl Visit for StaticEffect {
             Self::TriggerSuppression(_) => { at(path, "static", |path| walk.scalar(path, "trigger-suppression")); }
             Self::RetainDamageDuringCleanup(_) => { at(path, "static", |path| walk.scalar(path, "retain-damage-during-cleanup")); }
             Self::PlayPermission(_) => { at(path, "static", |path| walk.scalar(path, "play-permission")); }
-            Self::PlayPermissionChoice(_) => { at(path, "static", |path| walk.scalar(path, "play-permission-choice")); }
             Self::LookPermission(_) => { at(path, "static", |path| walk.scalar(path, "look-permission")); }
             Self::CastRestriction(_) => { at(path, "static", |path| walk.scalar(path, "cast-restriction")); }
             Self::TargetChoiceRequirement(_) => { at(path, "static", |path| walk.scalar(path, "target-choice-requirement")); }
@@ -16362,7 +16284,6 @@ impl Visit for StaticEffect {
             Self::TriggerSuppression(member) => member.visit(path, walk),
             Self::RetainDamageDuringCleanup(member) => member.visit(path, walk),
             Self::PlayPermission(member) => member.visit(path, walk),
-            Self::PlayPermissionChoice(member) => member.visit(path, walk),
             Self::LookPermission(member) => member.visit(path, walk),
             Self::CastRestriction(member) => member.visit(path, walk),
             Self::TargetChoiceRequirement(member) => member.visit(path, walk),

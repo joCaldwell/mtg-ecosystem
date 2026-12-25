@@ -220,9 +220,19 @@ fn validate_effect_node_match(
                 permit,
                 players,
                 objects,
+                of,
+                used,
+                over: _,
             },
         ) => {
             *until == e.duration.until
+                && of.is_some() == permit.names_zone_owner().is_some()
+                && of.is_none_or(|of| txn.seating().has(of))
+                && (used.is_empty()
+                    || (permit.uses.as_ref()).is_some_and(|uses| {
+                        cast_uses::allows(uses, used)
+                            && used.iter().all(|types| types.is_empty() != uses.each_type)
+                    }))
                 && txn.valid_lasting_permit(
                     printed,
                     e.origin.controller,

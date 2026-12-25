@@ -218,6 +218,16 @@ fn until(
         },
         D::RestOfGame(_) => Ok(kir::Until::Indefinite),
         D::YourNextTurn(_) => Ok(kir::Until::ControllerNextTurn),
+        // CR 611.2a: the player who may play them is the one whose turn it is.
+        D::DuringNextTurnOf(turn) if pilot_player(cx, &turn.who)?.is_you() => {
+            Ok(kir::Until::DuringNextTurn)
+        }
+        D::UntilNextLinkedExile(next)
+            if crate::references::names_source(&next.source)
+                && pilot_player(cx, &next.who)?.is_you() =>
+        {
+            Ok(kir::Until::NextLinkedExile)
+        }
         other => Err(operand("play_permission_duration", variant(other))),
     }
 }

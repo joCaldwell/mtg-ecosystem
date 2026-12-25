@@ -5,8 +5,8 @@
 
 use super::{ExilePermission, GrantRoute, PlayPermissionId, SpellAnnouncement};
 use crate::engine::{
-    CardFace, CardId, CastKeyword, CastZone, Definition, ExileDesignation, FaceLayout,
-    FunctioningZone, Kept, LockedTerm, Object, ObjectId, PlayerId, ResolvedEffect,
+    CardFace, CardId, CastKeyword, CastZone, Characteristics, Definition, ExileDesignation,
+    FaceLayout, FunctioningZone, Kept, LockedTerm, Object, ObjectId, PlayerId, ResolvedEffect,
     ResolvedEffectKind, RulesTxn, StackInstance, StaticEffect, Zone, attachments, cast_uses,
     described::Binder, effects, proposals, tokens,
 };
@@ -29,6 +29,8 @@ pub(super) struct Leave<'a> {
     source: Option<ObjectId>,
     /// CR 611.2c: who a lasting effect's words named as it began.
     players: Option<&'a [PlayerId]>,
+    /// CR 608.2h: whose zone it opens, if its words named one player's.
+    of: Option<PlayerId>,
     /// CR 702.143a: the permission applies only after this turn.
     after_turn: Option<u64>,
     /// CR 702.170d: only during its player's main phase while the stack is
@@ -59,6 +61,7 @@ impl<'a> Leave<'a> {
             you,
             source: None,
             players: None,
+            of: None,
             after_turn: None,
             main_phase: false,
         }
@@ -86,6 +89,9 @@ impl<'a> Leave<'a> {
             permit,
             players,
             objects,
+            of,
+            used: _,
+            over: _,
         } = &effect.kind
         else {
             return None;
@@ -93,6 +99,7 @@ impl<'a> Leave<'a> {
         Some(Self {
             source: Some(effect.origin.source),
             players: Some(players),
+            of: *of,
             named: (!permit.stays_live()).then_some(objects.as_slice()),
             ..Self::named(
                 PlayPermissionId::Resolved(effect.id),
@@ -144,9 +151,10 @@ impl<'a> Leave<'a> {
                     (ZoneExpr::Graveyards, Zone::Graveyard { .. })
                     | (ZoneExpr::Exile, Zone::Exile) => true,
                     (ZoneExpr::Graveyard { of }, Zone::Graveyard { owner })
-                    | (ZoneExpr::Library { of }, Zone::Library { owner }) => {
-                        self.names(txn, of, owner)
-                    }
+                    | (ZoneExpr::Library { of }, Zone::Library { owner }) => match self.of {
+                        Some(player) => player == owner,
+                        None => self.names(txn, of, owner),
+                    },
                     _ => false,
                 };
                 there.then_some(filter)
@@ -239,6 +247,25 @@ impl<'a> Leave<'a> {
             })
     }
 
+    /// CR 601.2i, 205.2b: whether its limit, if any, allows this play too.
+    fn open(
+        &self,
+        txn: &RulesTxn,
+        player: PlayerId,
+        object: &Object,
+        face: CardFace,
+    ) -> Result<bool, String> {
+        let types = match &self.permit.uses {
+            None => return Ok(true),
+            Some(uses) if uses.each_type => {
+                let (_, spell) = cast_values(txn, player, object, face)?;
+                cast_uses::nonland_types(&spell)
+            }
+            Some(_) => vec![],
+        };
+        Ok(cast_uses::open(txn, player, &self.id, types))
+    }
+
     fn quality(
         &self,
         txn: &RulesTxn,
@@ -252,16 +279,7 @@ impl<'a> Leave<'a> {
         if (txn.card_definition(object.id.card)?.face(face)).is_none() {
             return Ok(false);
         }
-        let object = Object {
-            id: ObjectId { face, ..object.id },
-            controller: player,
-            ..object.clone()
-        };
-        // CR 702.37c: a card cast face down is asked about as the face-down one.
-        let definition = txn.proposal_definition(object.id, object.face_down.is_some())?;
-        let base = txn.proposal_characteristics(&object, &definition.characteristics)?;
-        let (spell, characteristics) =
-            txn.spell_values(&object, player, definition, base.into_owned())?;
+        let (spell, characteristics) = cast_values(txn, player, object, face)?;
         txn.static_predicate(
             &self.permit.spell,
             self.holder(),
@@ -272,6 +290,24 @@ impl<'a> Leave<'a> {
             ),
         )
     }
+}
+
+/// CR 601.3e, 712.8c: the spell `object` would be, cast by `player` as `face`.
+fn cast_values(
+    txn: &RulesTxn,
+    player: PlayerId,
+    object: &Object,
+    face: CardFace,
+) -> Result<(Object, Characteristics), String> {
+    let object = Object {
+        id: ObjectId { face, ..object.id },
+        controller: player,
+        ..object.clone()
+    };
+    // CR 702.37c: a card cast face down is asked about as the face-down one.
+    let definition = txn.proposal_definition(object.id, object.face_down.is_some())?;
+    let base = txn.proposal_characteristics(&object, &definition.characteristics)?;
+    txn.spell_values(&object, player, definition, base.into_owned())
 }
 
 /// CR 118.9, 702.62a: what casting a card for its suspend cost pays.
@@ -325,8 +361,7 @@ pub(super) fn routes(
     let mut add = |leave: Leave| -> Result<(), String> {
         if (!leave.main_phase || txn.main_phase_action(player))
             && leave.admits(txn, player, object, face, land)?
-            && cast_uses::StaticPlace::of_permission(&leave.id)
-                .is_none_or(|ability| ability.open(txn, player))
+            && leave.open(txn, player, object, face)?
         {
             let route = Route {
                 limited: leave.permit.uses.is_some(),
@@ -344,7 +379,7 @@ pub(super) fn routes(
     {
         add(Leave::exiled(object, grant))?;
     }
-    for effect in &txn.state.rules.effects {
+    for effect in txn.state.rules.effects.iter().filter(|row| !row.over()) {
         if let Some(leave) = Leave::resolved(effect)
             && (leave.permit.when.as_ref()).map_or(Ok(true), |when| {
                 txn.evaluate_condition(&Binder::lasting(effect), when)
@@ -443,13 +478,13 @@ pub(in crate::engine) fn land_permission(
     player: PlayerId,
     object: &Object,
     face: CardFace,
-) -> Result<Option<cast_uses::StaticPlace>, String> {
+) -> Result<Option<PlayPermissionId>, String> {
     if object.zone == (Zone::Hand { owner: player }) {
         return Ok(None);
     }
     Ok(taken_land_permission(txn, player, object, face)?
         .filter(|route| route.limited || gives(txn, &route.id))
-        .and_then(|route| cast_uses::StaticPlace::of_permission(&route.id)))
+        .map(|route| route.id))
 }
 
 fn gives(txn: &RulesTxn, id: &PlayPermissionId) -> bool {
@@ -717,12 +752,10 @@ pub(super) fn valid_stack_play_permission(
     let admits = |leave: Leave<'_>| -> Result<bool, String> {
         Ok(
             leave.admits(txn, entry.controller, &prior, source.face, false)?
-                && cast_uses::StaticPlace::of_permission(&id)
-                    .filter(|_| leave.permit.uses.is_some())
-                    .is_none_or(|ability| match txn.stack_entry_complete(entry) {
-                        true => ability.used_by(txn, entry.controller),
-                        false => ability.open(txn, entry.controller),
-                    }),
+                && match (&leave.permit.uses, txn.stack_entry_complete(entry)) {
+                    (Some(_), true) => cast_uses::used(txn, entry.controller, &id),
+                    (_, _) => leave.open(txn, entry.controller, &prior, source.face)?,
+                },
         )
     };
     let own;
@@ -744,7 +777,8 @@ pub(super) fn valid_stack_play_permission(
             .rules
             .effects
             .iter()
-            .find(|effect| effect.id == id)
+            // CR 601.2e: once the total cost is locked, it may have ended.
+            .find(|row| row.id == id && (!row.over() || entry.payment.lock.is_some()))
             .and_then(Leave::resolved),
         PlayPermissionId::Static { source, kept, .. } => {
             // CR 601.2e-g: check the choice against the same incarnation
