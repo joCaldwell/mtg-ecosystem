@@ -279,23 +279,52 @@ fn an_order_and_a_look_reach_only_the_seat_that_may_know_them() {
     cards.sort();
     assert_eq!(others, [(); 3].map(|()| placed(cards.clone(), false)));
     // Two creatures go on top of their owner's library in view of all, and
-    // Portent's caster arranges them: the owner is told the names, not the order.
-    let mut g = setup(
-        &[
-            record!("e744dbb6-2d56-462a-8d49-d79c73944048"),
-            record!("30cc8f7b-3c28-40f5-8f8f-157e8212280b"),
-        ],
-        "any; empty; 0H Portent; 0H Time Ebb*2; 0B Island*7; 1B Grizzly Bears; 1B Colossal Dreadmaw",
-    );
-    exec(&mut g, "play 1 t=10 pay=3..=5; play 2 t=11 pay=6..=8");
-    let seats = g.capture_table_events(|g| {
-        exec(g, "play 0 t=p1 pay=9 prio; choice; orderc 10,11; choice");
+    // Portent's caster arranges them: that owner gets the order only as caster.
+    for (caster_owns, board, target) in [
+        (false, "1B Grizzly Bears; 1B Colossal Dreadmaw", "p1"),
+        (true, "0B Grizzly Bears; 0B Colossal Dreadmaw", "p0"),
+    ] {
+        let mut g = setup(
+            &[
+                record!("e744dbb6-2d56-462a-8d49-d79c73944048"),
+                record!("30cc8f7b-3c28-40f5-8f8f-157e8212280b"),
+            ],
+            &format!("any; empty; 0H Portent; 0H Time Ebb*2; 0B Island*7; {board}"),
+        );
+        exec(&mut g, "play 1 t=10 pay=3..=5; play 2 t=11 pay=6..=8");
+        let script = format!("play 0 t={target} pay=9 prio; choice; orderc 10,11; choice");
+        let seats = g.capture_table_events(|g| exec(g, &script));
+        let ordered = seats[usize::from(!caster_owns)]
+            .iter()
+            .find_map(|e| match e {
+                E::LibraryPlaced { cards, ordered, .. } => Some((cards.len(), *ordered)),
+                _ => None,
+            });
+        assert_eq!(ordered, Some((2, caster_owns)));
+    }
+    // Cards picked from a private look are revealed without the order they lay in.
+    let revealed = [
+        "Grizzly Bears; 0L Colossal Dreadmaw",
+        "Colossal Dreadmaw; 0L Grizzly Bears",
+    ];
+    let revealed = revealed.map(|library| {
+        let mut g = setup(
+            &[record!("ea91be73-40f5-461a-bb39-d60216829a53")],
+            &format!("any; empty; 0H Lead the Stampede; 0B Forest*3; 0L {library}"),
+        );
+        let script = "cast 0; pay 1..=3; choice; pickc 4,5; settle";
+        let seats = g.capture_table_events(|g| exec(g, script));
+        let shown = |e: &E| match e {
+            E::Revealed {
+                looked: false,
+                cards,
+                ..
+            } => Some(cards.clone()),
+            _ => None,
+        };
+        seats[1].iter().find_map(shown).expect("a reveal")
     });
-    let ordered = seats[1].iter().find_map(|e| match e {
-        E::LibraryPlaced { cards, ordered, .. } => Some((cards.len(), *ordered)),
-        _ => None,
-    });
-    assert_eq!(ordered, Some((2, false)));
+    assert_eq!(revealed[0], revealed[1]);
     // Extortion's controller looks at a hand.
     let seats = told(
         record!("8841fdb9-0565-4ef5-814c-293c14242741"),
