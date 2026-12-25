@@ -12,7 +12,109 @@ export const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DATA_DIR = resolve(process.env.DECKBUILDER_DATA ?? join(PKG_ROOT, "data"));
 export const DEFAULT_DB_PATH = resolve(process.env.DECKBUILDER_DB ?? join(DATA_DIR, "deck-builder.db"));
 
-export const SCHEMA_VERSION = 37;
+export const SCHEMA_VERSION = 38;
+
+// Step 38, from 37: playing together. A row of lobby_seats is a taken seat and
+// a row of game_people a person's seat in a shared game. starting_revision is
+// the revision a start froze and names that start; revision may rise under it. What a block, a ban
+// or a deleted account does to either stands here and nowhere else.
+/** A shared game that can still be played, as `g`. */
+const UNFINISHED = "json_extract(g.record_json,'$.state') NOT IN ('completed','interrupted')";
+const NOW_MS = "CAST(1000 * unixepoch('subsec') AS INTEGER)";
+/** Of two people at one table the guest goes when the other is its host; of two guests, the one who blocked. */
+const PARTED = (host: string) => `CASE ${host} WHEN NEW.user_id THEN NEW.blocked_id ELSE NEW.user_id END`;
+const TOGETHER = `ALTER TABLE game_launches ADD COLUMN shared INTEGER GENERATED ALWAYS AS (coalesce(json_extract(record_json,'$.shared'),0)) VIRTUAL;
+CREATE TRIGGER game_launches_stays_shared BEFORE UPDATE ON game_launches WHEN OLD.shared IS NOT NEW.shared
+  BEGIN SELECT RAISE(ABORT, 'A game stays shared'); END;
+CREATE TABLE game_lobbies (
+  id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  server_id TEXT NOT NULL REFERENCES game_servers(id) ON DELETE CASCADE,
+  players INTEGER NOT NULL CHECK (players BETWEEN 2 AND 6),
+  state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','starting','playing','closed')),
+  code TEXT UNIQUE,
+  code_expires_at INTEGER,
+  revision INTEGER NOT NULL DEFAULT 0,
+  starting_revision INTEGER,
+  request_id TEXT NOT NULL,
+  game_id TEXT REFERENCES game_launches(id) ON DELETE SET NULL,
+  problem TEXT CHECK (problem IS NULL OR json_valid(problem)),
+  used_at INTEGER NOT NULL,
+  UNIQUE (user_id, request_id),
+  CHECK (code IS NULL OR state = 'open'),
+  CHECK ((starting_revision IS NULL) = (state <> 'starting')),
+  CHECK ((code IS NULL) = (code_expires_at IS NULL))
+);
+CREATE TABLE lobby_seats (
+  lobby_id TEXT NOT NULL REFERENCES game_lobbies(id) ON DELETE CASCADE,
+  seat INTEGER NOT NULL CHECK (seat BETWEEN 0 AND 5),
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  precon INTEGER,
+  ready_for INTEGER,
+  PRIMARY KEY (lobby_id, seat),
+  UNIQUE (lobby_id, user_id),
+  CHECK (ready_for IS NULL OR precon IS NOT NULL)
+) WITHOUT ROWID;
+CREATE INDEX idx_lobby_seats_user ON lobby_seats(user_id);
+CREATE TABLE lobby_removed (
+  lobby_id TEXT NOT NULL REFERENCES game_lobbies(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (lobby_id, user_id)
+) WITHOUT ROWID;
+CREATE TABLE game_people (
+  game_id TEXT NOT NULL REFERENCES game_launches(id) ON DELETE CASCADE,
+  seat INTEGER NOT NULL CHECK (seat BETWEEN 0 AND 5),
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  handle TEXT NOT NULL,
+  revoked_at INTEGER,
+  PRIMARY KEY (game_id, seat),
+  UNIQUE (game_id, user_id)
+) WITHOUT ROWID;
+CREATE INDEX idx_game_people_user ON game_people(user_id);
+CREATE VIEW game_grants AS
+  SELECT id AS game_id, user_id, 0 AS seat, 1 AS owner FROM game_launches WHERE NOT shared
+  UNION ALL SELECT p.game_id, p.user_id, p.seat, p.seat = 0 FROM game_people p JOIN game_launches g ON g.id = p.game_id AND g.shared
+    WHERE p.user_id IS NOT NULL AND p.revoked_at IS NULL AND (p.seat = 0) = (p.user_id = g.user_id)
+      AND json_extract(g.record_json, '$.modes[' || p.seat || ']') = 'person';
+CREATE TRIGGER lobby_seat_taken AFTER INSERT ON lobby_seats
+  BEGIN UPDATE game_lobbies SET revision = revision + 1 WHERE id = NEW.lobby_id; END;
+CREATE TRIGGER lobby_seat_left AFTER DELETE ON lobby_seats
+  BEGIN UPDATE game_lobbies SET revision = revision + 1 WHERE id = OLD.lobby_id; END;
+CREATE TRIGGER lobby_seat_changed AFTER UPDATE ON lobby_seats
+  WHEN OLD.seat IS NOT NEW.seat OR OLD.user_id IS NOT NEW.user_id OR OLD.precon IS NOT NEW.precon
+  BEGIN UPDATE game_lobbies SET revision = revision + 1 WHERE id = NEW.lobby_id; END;
+CREATE TRIGGER lobby_seat_stays BEFORE UPDATE OF lobby_id ON lobby_seats WHEN OLD.lobby_id IS NOT NEW.lobby_id
+  BEGIN SELECT RAISE(ABORT, 'Leave one lobby and join the other'); END;
+CREATE TRIGGER lobby_changed AFTER UPDATE ON game_lobbies
+  WHEN OLD.server_id IS NOT NEW.server_id OR OLD.players IS NOT NEW.players OR OLD.state = 'starting' AND NEW.state = 'open'
+  BEGIN UPDATE game_lobbies SET revision = revision + 1 WHERE id = NEW.id; END;
+CREATE TRIGGER blocks_part_people AFTER INSERT ON blocks BEGIN
+  DELETE FROM lobby_seats WHERE (lobby_id, user_id) IN (SELECT l.id, ${PARTED("l.user_id")} FROM game_lobbies l
+    JOIN lobby_seats a ON a.lobby_id = l.id AND a.user_id = NEW.user_id JOIN lobby_seats b ON b.lobby_id = l.id AND b.user_id = NEW.blocked_id);
+  UPDATE game_people SET revoked_at = ${NOW_MS} WHERE revoked_at IS NULL AND (game_id, user_id) IN (SELECT g.id, ${PARTED("g.user_id")} FROM game_launches g
+    JOIN game_people a ON a.game_id = g.id AND a.user_id = NEW.user_id JOIN game_people b ON b.game_id = g.id AND b.user_id = NEW.blocked_id
+    WHERE ${UNFINISHED});
+END;
+CREATE TRIGGER users_banned AFTER UPDATE OF standing ON users WHEN NEW.standing = 'banned' BEGIN
+  DELETE FROM game_lobbies WHERE user_id = NEW.id;
+  DELETE FROM lobby_seats WHERE user_id = NEW.id;
+  UPDATE game_people SET revoked_at = ${NOW_MS} WHERE user_id = NEW.id AND revoked_at IS NULL
+    AND game_id IN (SELECT g.id FROM game_launches g WHERE ${UNFINISHED});
+END;
+CREATE TRIGGER game_people_deleted AFTER UPDATE OF user_id ON game_people WHEN NEW.user_id IS NULL BEGIN
+  UPDATE game_people SET handle = 'deleted_account', revoked_at = coalesce(revoked_at,
+      (SELECT ${NOW_MS} FROM game_launches g WHERE g.id = NEW.game_id AND ${UNFINISHED}))
+    WHERE game_id = NEW.game_id AND seat = NEW.seat;
+END;`;
+/** Step 38 for the saved games: one mode per seat, one wait per person. */
+function seatModes(db: Database) {
+  const set = db.prepare("UPDATE game_launches SET record_json = ? WHERE id = ?");
+  for (const { id, record_json } of db.prepare("SELECT id, record_json FROM game_launches").all() as { id: string; record_json: string }[]) {
+    const { bots, opponents, human_waiting_since: since, host_waiting_since: host, ...rest } = JSON.parse(record_json) as { bots?: unknown[] | null; opponents?: string[]; human_waiting_since?: number | null; host_waiting_since?: number | null };
+    set.run(JSON.stringify({ ...rest, others: bots ?? null, modes: ["person", ...bots ? bots.map(() => "bot") : opponents ?? []],
+      waits: since == null ? [] : [{ seat: 0, since, host_since: host ?? since }] }), id);
+  }
+}
 
 // Step 37, from 36: a saved replay held every card of every deck in its match.
 // It keeps only the cards its own steps name, which its player had seen. One
@@ -952,6 +1054,7 @@ ${PLAYGROUPS}
 ${COMMENTS}
 ${PERFORMANCE_INDEXES}
 ${GAME_REPLAYS}
+${TOGETHER}
 `;
 
 /** Thrown when the file on disk is not a supported schema version. */
@@ -1105,6 +1208,7 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
           db.exec("ALTER TABLE deck_cards ADD COLUMN printings TEXT NOT NULL DEFAULT '[]'");
       }
       if (version !== null && Number(version) < 37) keepSeenReplayCards(db);
+      if (version !== null && Number(version) < 38) { seatModes(db); db.exec(TOGETHER); }
       if (version !== String(SCHEMA_VERSION))
         db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
           .run(String(SCHEMA_VERSION));
