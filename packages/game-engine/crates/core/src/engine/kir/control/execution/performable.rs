@@ -10,7 +10,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 
 use mtg_contracts::kir::{
-    ChoiceDomain, Domain, InspectSource, InspectVisibility, MarkChange, MarkHolder, Node,
+    Amount, ChoiceDomain, Domain, InspectSource, InspectVisibility, MarkChange, MarkHolder, Node,
     PlayerExpr, SetExpr, ValueDomain, Verb, ZoneExpr, past_reads,
 };
 
@@ -134,7 +134,7 @@ fn choice(
         // can happen with one of them.
         ChoiceDomain::Value {
             kind: ValueDomain::CounterKind,
-        } => performable(txn, &task.child(0), body),
+        } => Ok(!task.movable_kinds(txn)?.is_empty()),
         ChoiceDomain::Value { .. } | ChoiceDomain::Words { .. } => Ok(true),
         ChoiceDomain::Instructions { .. } => Ok(!txn.possible_options(task, domain)?.is_empty()),
         ChoiceDomain::Division { .. } => txn.division_possible(task, node),
@@ -216,26 +216,23 @@ fn act(txn: &RulesTxn, task: &Task, node: &Node, verb: &Verb) -> Result<bool, St
         Verb::RetargetStackObject { what, .. } => {
             txn.copy_operand_present(txn.kernel_root()?, *what)?
         }
-        // CR 122.1: a counted removal needs that many counters on one object.
+        // CR 122.1: a fixed removal from one object needs that many counters.
         Verb::RemoveCounters {
             from,
             counter,
             amount,
         } => {
-            let removed = counter_placement::counter_removal(
-                txn,
-                task,
-                from,
-                counter.as_ref(),
-                amount.as_ref(),
-            )?;
-            match (removed, amount) {
+            let removed =
+                counter_placement::counter_removal(txn, task, from, counter, amount.as_ref())?;
+            match (removed, amount.as_ref().and_then(Amount::as_fixed)) {
                 (
                     Some(EventGroup::Occurrence {
                         proposed: ProposedEvent::RemoveCounters { counters, .. },
                     }),
                     Some(amount),
-                ) => counters.iter().all(|taken| taken.amount == *amount),
+                ) if matches!(from, SetExpr::One { .. }) => {
+                    counters.iter().all(|taken| taken.amount == *amount)
+                }
                 (removed, _) => removed.is_some(),
             }
         }

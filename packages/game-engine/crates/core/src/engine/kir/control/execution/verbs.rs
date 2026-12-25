@@ -1,6 +1,6 @@
 //! Kernel verb step helpers for marks, counter removal, and distributed results.
 
-use mtg_contracts::kir::{CounterKind, SetExpr, Verb};
+use mtg_contracts::kir::{Amount, CounterPick, SetExpr, Verb};
 
 use super::super::{Task, evaluated};
 use crate::engine::{
@@ -37,8 +37,8 @@ pub(super) fn step_remove_counters(
     txn: &mut RulesTxn,
     task: Task,
     from: &SetExpr,
-    counter: Option<&CounterKind>,
-    amount: Option<&Quantity>,
+    counter: &CounterPick,
+    amount: Option<&Amount>,
     block: u32,
 ) -> Result<(), String> {
     let cause = txn.instruction_cause(txn.kernel_root()?, block)?;

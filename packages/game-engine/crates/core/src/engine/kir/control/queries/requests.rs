@@ -354,7 +354,7 @@ fn still_offered(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
         (Stage::Ask(AskKind::Optional { .. }), Node::Optional { node, .. }) => {
             txn.performable(&task.child(0), node)
         }
-        (Stage::Ask(AskKind::Divide { candidates, .. }), _) => Ok(txn.division_offered(candidates)),
+        (Stage::Ask(AskKind::Divide { .. }), _) => txn.division_offered(task),
         // CR 701.20e, 800.4a: asked while any inspected card remains, even
         // when none qualifies.
         (

@@ -207,9 +207,9 @@ pub(in crate::kir) fn counted_change(
                     ReplacedEvent::GainLife { .. } => !matches!(change, Q::Subtract { .. }),
                     ReplacedEvent::LoseLife { .. } | ReplacedEvent::Mill { .. } => true,
                     // Counter kinds are object counters (CR 122.1).
-                    ReplacedEvent::PutCounters { counter, .. } => counter
-                        .as_ref()
-                        .is_none_or(CounterKind::valid),
+                    ReplacedEvent::PutCounters { counter, .. } => {
+                        counter.as_ref().is_none_or(CounterKind::valid)
+                    }
                     _ => false,
                 }
         }

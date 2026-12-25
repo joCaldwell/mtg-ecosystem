@@ -616,7 +616,7 @@ pub(super) fn entry_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                                 role: kir::EventObjectRole::Entered,
                             },
                         },
-                        counter: kir::CounterSelection::Named(kir::CounterKind::PlusOnePlusOne),
+                        counter: kir::CounterPick::Named(kir::CounterKind::PlusOnePlusOne),
                         amount: Amount::fixed(1),
                     })),
                 )?,

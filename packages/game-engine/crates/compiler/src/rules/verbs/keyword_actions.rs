@@ -243,8 +243,8 @@ pub(super) fn time_travel(cx: &mut StepCx<'_>) -> kir::Node {
                         )),
                         Node::Do(Verb::RemoveCounters {
                             from: SetExpr::One { object },
-                            counter: Some(CounterKind::Time),
-                            amount: Some(1.into()),
+                            counter: kir::CounterPick::Named(CounterKind::Time),
+                            amount: Some(Amount::fixed(1)),
                         }),
                     ],
                 },

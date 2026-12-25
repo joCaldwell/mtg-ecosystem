@@ -40,7 +40,7 @@ impl VerbDesc for Counters {
                 }
                 walk.expect(from, &[RefKind::Object], "counter transfer origin")?;
                 walk.set(to)?;
-                if let CounterSelection::Chosen { of } = counter {
+                if let CounterPick::Chosen { of } = counter {
                     walk.expect(
                         of,
                         &[RefKind::Value(ValueKind::CounterKind)],
@@ -55,14 +55,24 @@ impl VerbDesc for Counters {
                 amount,
             } => {
                 match (counter, amount) {
-                    (_, Some(amount)) if *amount <= Quantity::zero() => {
+                    (CounterPick::Any, _) => return kind("a total across kinds is divided"),
+                    (_, Some(Amount::Fixed { value })) if *value <= Quantity::zero() => {
                         return kind("counter removal amount must be positive");
                     }
-                    (None, Some(_)) => return kind("a counted removal names its kind"),
-                    _ => {}
+                    (CounterPick::Each, Some(Amount::Share { var }))
+                        if walk.division == Some(*var) => {}
+                    (_, Some(Amount::Share { .. })) => {
+                        return scope("divided share outside its division's removal");
+                    }
+                    (_, Some(amount)) => walk.amount(amount)?,
+                    (_, None) => {}
                 }
-                if amount.is_some() && !matches!(from, SetExpr::One { .. }) {
-                    return kind("a counted removal has one recipient");
+                if let CounterPick::Chosen { of } = counter {
+                    walk.expect(
+                        of,
+                        &[RefKind::Value(ValueKind::CounterKind)],
+                        "counter removal choice",
+                    )?;
                 }
                 walk.set(from)?;
                 match from {
@@ -354,15 +364,17 @@ impl VerbDesc for Counters {
                 Ref::Target { slot: other, .. } => walk.permanent_target(*other)?,
                 _ => false,
             } && match counter {
-                CounterSelection::Named(kind) => kind.valid(),
-                CounterSelection::Chosen { of } => {
+                CounterPick::Named(kind) => kind.valid(),
+                CounterPick::Chosen { of } => {
                     (walk.value_choice).is_some_and(|(var, _)| of.answer_var() == Some(var))
                 }
+                CounterPick::Any | CounterPick::Each => false,
             } =>
             {
                 Ok(Tiers::EXECUTES)
             }
             (Verb::TransferCounters { .. }, _) => unaudited("counter transfer operands"),
+            // CR 122.1, 609.3: from wherever counters can be put.
             (
                 Verb::RemoveCounters {
                     from,
@@ -370,68 +382,27 @@ impl VerbDesc for Counters {
                     amount,
                 },
                 None,
-            ) if counter.as_ref().is_none_or(CounterKind::valid) && amount.is_none() => {
-                match from {
-                    // CR 122.1, 608.2h: all counters (of a kind) from the exact
-                    // source, a legal target, a bound object or a battlefield set.
-                    SetExpr::One {
-                        object: Ref::Source,
-                    } if walk.env.context != Context::Spell
-                        && matches!(walk.env.source_zone, FunctioningZone::Battlefield) =>
-                    {
-                        Ok(Tiers::EXECUTES)
-                    }
-                    SetExpr::One {
-                        object: Ref::Target { slot, .. },
-                    } if walk.permanent_target(*slot)? => Ok(Tiers::EXECUTES),
-                    SetExpr::One {
-                        object: Ref::BoundVar { .. },
-                    } => Ok(Tiers::EXECUTES),
-                    SetExpr::Matching {
-                        zone: ZoneExpr::Battlefield,
-                        ..
-                    } => Ok(Tiers::EXECUTES),
-                    _ => unaudited("counter removal recipient or amount"),
+            ) => {
+                if !counter.valid() {
+                    return unaudited("counter kind");
                 }
+                // CR 113.6, 113.7, 702.62a: the source where its ability
+                // functions, which can be exile.
+                let own = *from == SetExpr::source()
+                    && walk.env.context != Context::Spell
+                    && matches!(
+                        walk.env.source_zone,
+                        FunctioningZone::Battlefield | FunctioningZone::Exile
+                    );
+                if !own {
+                    walk.audit_counter_holder(from)?;
+                }
+                match amount {
+                    None | Some(Amount::Share { .. }) => {}
+                    Some(amount) => walk.counts(Read::Step, amount)?,
+                }
+                Ok(Tiers::EXECUTES)
             }
-            (
-                Verb::RemoveCounters {
-                    from,
-                    counter: Some(counter),
-                    amount: Some(amount),
-                },
-                None,
-            ) => match from {
-                SetExpr::One { object: from } => match from {
-                    // CR 113.6, 113.7: the source of an activated or triggered
-                    // ability that functions on the battlefield, or of one that
-                    // functions in exile (CR 702.62a).
-                    Ref::Source
-                        if walk.env.context != Context::Spell
-                            && matches!(
-                                walk.env.source_zone,
-                                FunctioningZone::Battlefield | FunctioningZone::Exile
-                            )
-                            && counter.valid()
-                            && *amount > Quantity::zero() =>
-                    {
-                        Ok(Tiers::EXECUTES)
-                    }
-                    Ref::Target { slot, .. }
-                        if counter.valid()
-                            && *amount > Quantity::zero()
-                            && walk.permanent_target(*slot)? =>
-                    {
-                        Ok(Tiers::EXECUTES)
-                    }
-                    Ref::BoundVar { .. } if counter.valid() && *amount > Quantity::zero() => {
-                        Ok(Tiers::EXECUTES)
-                    }
-                    _ => unaudited("counter removal recipient or amount"),
-                },
-                _ => unaudited("counter removal recipient or amount"),
-            },
-            (Verb::RemoveCounters { .. }, _) => unaudited("counter removal recipient or amount"),
             _ => foreign(verb),
         }
     }
@@ -452,12 +423,12 @@ impl VerbDesc for Counters {
             }
             Verb::Mark { .. } | Verb::MarkExiled { .. } => {}
             Verb::TransferCounters { counter, .. } => {
-                if let CounterSelection::Named(kind) = counter {
+                if let CounterPick::Named(kind) = counter {
                     counter_capabilities(kind, out);
                 }
             }
             Verb::RemoveCounters { counter, .. } => {
-                if let Some(counter) = counter {
+                if let Some(counter) = counter.named() {
                     counter_capabilities(counter, out)
                 }
             }
@@ -499,6 +470,25 @@ impl Walk<'_, '_> {
         if !counter.valid() {
             return unaudited("verb");
         }
+        self.audit_counter_holder(on)?;
+        let fixed = amount.as_fixed().is_some_and(|n| *n >= Quantity::from(1));
+        if *counter == CounterKind::PlusOnePlusOne && fixed {
+            if *on == SetExpr::source() {
+                return Ok(Tiers::HOSTING);
+            }
+            if let SetExpr::One {
+                object: Ref::Target { slot, .. },
+            } = on
+                && self.creature_target(*slot)?
+            {
+                return Ok(Tiers::HOSTING);
+            }
+        }
+        Ok(Tiers::EXECUTES)
+    }
+
+    /// CR 122.1: what counters can be put on or removed from.
+    fn audit_counter_holder(&self, on: &SetExpr) -> Result<(), KirError> {
         match on {
             SetExpr::One { object } => match object {
                 Ref::Source
@@ -528,20 +518,7 @@ impl Walk<'_, '_> {
             SetExpr::Targets { .. } => self.audit_counter_targets(on)?,
             _ => return unaudited("counter recipient"),
         }
-        let fixed = amount.as_fixed().is_some_and(|n| *n >= Quantity::from(1));
-        if *counter == CounterKind::PlusOnePlusOne && fixed {
-            if *on == SetExpr::source() {
-                return Ok(Tiers::HOSTING);
-            }
-            if let SetExpr::One {
-                object: Ref::Target { slot, .. },
-            } = on
-                && self.creature_target(*slot)?
-            {
-                return Ok(Tiers::HOSTING);
-            }
-        }
-        Ok(Tiers::EXECUTES)
+        Ok(())
     }
 
     /// CR 608.2b, 608.2f: one placement on the legal permanent targets.

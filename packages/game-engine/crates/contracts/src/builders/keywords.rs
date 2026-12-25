@@ -2,8 +2,8 @@
 use crate::kir::Context;
 use crate::{
     ActivatedAbility, BeginningStep, CardKind, CastOptionKey, FunctioningZone, Instruction,
-    KeywordAbility, PaidOptions, Quantity, SpellProgram, SpellTiming, StaticAbility,
-    TriggerCondition, TriggeredAbility, kir,
+    KeywordAbility, PaidOptions, SpellProgram, SpellTiming, StaticAbility, TriggerCondition,
+    TriggeredAbility, kir,
 };
 
 /// CR 118.12a: `node` unless `pay` is paid, as a keyword's own ability.
@@ -244,8 +244,8 @@ impl TriggeredAbility {
             condition: has_counter(fade.clone()),
             then: Box::new(kir::Node::Do(kir::Verb::RemoveCounters {
                 from: kir::SetExpr::source(),
-                counter: Some(fade),
-                amount: Some(Quantity::from(1)),
+                counter: kir::CounterPick::Named(fade),
+                amount: Some(kir::Amount::fixed(1)),
             })),
             otherwise: Some(Box::new(kir::Node::Do(sacrifice_this()))),
         };
@@ -305,8 +305,8 @@ impl TriggeredAbility {
         program.instructions.push(Instruction::act(
             kir::Verb::RemoveCounters {
                 from: kir::SetExpr::source(),
-                counter: Some(kir::CounterKind::Time),
-                amount: Some(Quantity::from(1)),
+                counter: kir::CounterPick::Named(kir::CounterKind::Time),
+                amount: Some(kir::Amount::fixed(1)),
             },
             block,
         ));

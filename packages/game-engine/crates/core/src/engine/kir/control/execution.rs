@@ -298,7 +298,7 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             counter,
             amount,
         }) => {
-            verbs::step_remove_counters(txn, task, from, counter.as_ref(), amount.as_ref(), block)?;
+            verbs::step_remove_counters(txn, task, from, counter, amount.as_ref(), block)?;
         }
         // CR 608.2c, 611.2c: subsequent effects of a distributed creation
         // each read only that member's actual result, in action order.

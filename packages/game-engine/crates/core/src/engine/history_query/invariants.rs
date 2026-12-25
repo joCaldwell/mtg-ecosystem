@@ -510,8 +510,7 @@ fn validate_counters_placed_fact<'a>(
     let valid_kind = match route {
         CounterPlacementRoute::MainPhaseLore => change.counter == CounterKind::Lore,
         CounterPlacementRoute::Cost => {
-            matches!(change.holder, CounterHolder::Object { .. })
-                && change.counter.valid()
+            matches!(change.holder, CounterHolder::Object { .. }) && change.counter.valid()
         }
         CounterPlacementRoute::Entry
         | CounterPlacementRoute::TurnUp

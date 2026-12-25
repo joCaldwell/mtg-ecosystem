@@ -422,7 +422,7 @@ pub(super) fn action_words(step: &Node) -> Option<(String, &'static str, &'stati
 /// The same, with no filter's words.
 fn plain_words(step: &Node) -> Option<Selection> {
     use Verb::*;
-    // Choosing which kind to move is part of the same transfer.
+    // Choosing the kind is part of the same move or removal.
     let step = match step {
         Node::Choose {
             domain:
@@ -431,7 +431,13 @@ fn plain_words(step: &Node) -> Option<Selection> {
                 },
             body,
             ..
-        } if matches!(body.verb(), Some(TransferCounters { .. })) => body.as_ref(),
+        } if matches!(
+            body.verb(),
+            Some(TransferCounters { .. } | RemoveCounters { .. })
+        ) =>
+        {
+            body.as_ref()
+        }
         _ => step,
     };
     let move_words = |to: &Destination| {

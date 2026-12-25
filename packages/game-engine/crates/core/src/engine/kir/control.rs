@@ -136,7 +136,7 @@ enum Binding {
     Number(Quantity),
     /// CR 608.2d: a resolution division's chosen members, in offer order,
     /// each with its share of at least one.
-    Shares(Vec<(ObjectId, Quantity)>),
+    Shares(Vec<(Candidate<Rules>, Quantity)>),
 }
 
 /// CR 705.2: how a flipped coin came up and, for a called flip, the call
@@ -226,20 +226,26 @@ pub(in crate::engine) fn bound_number(task: &Task, id: u32) -> Result<Quantity, 
     }
 }
 
-/// CR 608.2d: the share the division bound to `id` gave `object`.
+/// CR 608.2d: the share the division bound to `id` gave `member`.
 pub(in crate::engine) fn bound_share(
     task: &Task,
     id: u32,
-    object: ObjectId,
+    member: &Candidate<Rules>,
 ) -> Result<Quantity, String> {
+    shared(task, id, member)?.ok_or_else(|| "recipient has no divided share".into())
+}
+
+/// The same, where a member can have been left out.
+pub(in crate::engine) fn shared(
+    task: &Task,
+    id: u32,
+    member: &Candidate<Rules>,
+) -> Result<Option<Quantity>, String> {
     let Some(Binding::Shares(shares)) = task.bindings.get(&id) else {
         return Err("amount variable has no division binding".into());
     };
-    shares
-        .iter()
-        .find(|(member, _)| *member == object)
-        .map(|(_, share)| share.clone())
-        .ok_or_else(|| "recipient has no divided share".into())
+    let share = shares.iter().find(|(shared, _)| shared == member);
+    Ok(share.map(|(_, share)| share.clone()))
 }
 
 /// CR 608.2h: the one member a player filter bound to `id`.
@@ -349,7 +355,7 @@ enum AskKind {
     /// first names the total, from 0 to `total`.
     Divide {
         chooser: PlayerId,
-        candidates: Vec<ObjectId>,
+        candidates: Vec<Candidate<Rules>>,
         total: Quantity,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         up_to: bool,

@@ -749,8 +749,8 @@ fn dispatch_combat_and_counters(
             counters::transfer(cx, e)
         }
         E::RemoveCounters(e) => {
-            reads_only(s, &["from", "counter", "count"])?;
-            counters::remove(cx, &e.from, &e.counter, &e.count)
+            reads_only(s, &["from", "counter", "count", "forEach", "upTo"])?;
+            counters::remove(cx, e)
         }
         E::Pump(e) => {
             reads_only(s, &["what", "power", "toughness", "duration", "forEach"])?;

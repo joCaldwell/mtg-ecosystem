@@ -251,10 +251,7 @@ pub(super) fn prevention_followup(
                 ) {
                     return more();
                 }
-                phrases.push(format!(
-                    "Put that many {} counters on it",
-                    p.counter.name()
-                ));
+                phrases.push(format!("Put that many {} counters on it", p.counter.name()));
             }
             _ => return more(),
         }

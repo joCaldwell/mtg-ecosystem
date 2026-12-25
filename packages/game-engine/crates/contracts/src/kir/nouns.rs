@@ -3,8 +3,8 @@
 //! and the caller keeps its plain noun.
 
 use super::{
-    Amount, Atom, AttackPlayerTest, Cmp, ControllerRole, EventPlayerRole, MarkName,
-    Place, PlayerExpr, Pred, Ref, SetExpr, SharedCharacteristic, TargetKind, ValueKind, ZoneExpr,
+    Amount, Atom, AttackPlayerTest, Cmp, ControllerRole, EventPlayerRole, MarkName, Place,
+    PlayerExpr, Pred, Ref, SetExpr, SharedCharacteristic, TargetKind, ValueKind, ZoneExpr,
     subtype_plural,
 };
 use crate::{CardKind, KeywordAbility, TargetSpec};

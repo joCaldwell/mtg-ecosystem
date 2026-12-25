@@ -143,7 +143,9 @@ impl<'a> Binder<'a> {
             Amount::Share { var } => control::bound_share(
                 self.task.ok_or("a share outside its division")?,
                 *var,
-                self.recipient().ok_or("a share outside its recipient")?,
+                &Candidate::Object {
+                    object: self.recipient().ok_or("a share outside its recipient")?,
+                },
             )?,
             Amount::StatOf { object, stat } => return self.stat(txn, object, *stat),
             Amount::CountersOn { object, counter } => {

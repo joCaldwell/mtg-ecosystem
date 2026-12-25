@@ -569,7 +569,7 @@ pub(in super::super) fn counters_removed(
     match cx.program.instructions[index].verb() {
         Some(Verb::RemoveCounters {
             from: SetExpr::One { .. },
-            counter: Some(taken),
+            counter: kir::CounterPick::Named(taken),
             ..
         }) if *taken == kind && removed.scope == ast::AmountVariantLifeChangeScope::ThisWay => {
             Ok(Amount::Var {

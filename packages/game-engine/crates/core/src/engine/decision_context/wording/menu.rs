@@ -5,12 +5,12 @@ use super::{PROMPT_LIMIT, choices, colour, counter_name, nouns, offers, title};
 use crate::engine::{CreatureRestriction, Quantity, TargetSpec};
 use mtg_contracts::kir::{
     Amount, Atom, CardPick, Change, ChoiceDomain, ClearedStatus, Cmp, ColorsValue, CombatAct,
-    CombatObstacle, CombatOther, CombatRule, CombatSays, Cond, CostChange, CounterKind, DayNight,
-    Domain, EventChange, Fixed, InspectSource, InspectVisibility, InstallableRule, KeywordAction,
-    Lasting, LibraryPartitionDestination, ManaChange, MarkChange, MarkHolder, MarkName, Node,
-    PlayAction, PlayerCounterKind, PlayerExpr, PlayerResult, Ref, ReplacedEvent, SearchZone,
-    SetExpr, SpellRuleGift, SubtypeFamily, SubtypesValue, TokenPart, TokenSpec, TurnPart,
-    ValueDomain, Verb, ZoneExpr,
+    CombatObstacle, CombatOther, CombatRule, CombatSays, Cond, CostChange, CounterKind,
+    CounterPick, DayNight, Domain, EventChange, Fixed, InspectSource, InspectVisibility,
+    InstallableRule, KeywordAction, Lasting, LibraryPartitionDestination, ManaChange, MarkChange,
+    MarkHolder, MarkName, Node, PlayAction, PlayerCounterKind, PlayerExpr, PlayerResult, Ref,
+    ReplacedEvent, SearchZone, SetExpr, SpellRuleGift, SubtypeFamily, SubtypesValue, TokenPart,
+    TokenSpec, TurnPart, ValueDomain, Verb, ZoneExpr,
 };
 use mtg_view::{keyword_name, keyword_text};
 
@@ -859,13 +859,13 @@ pub(super) fn counted_words(verb: &Verb, targets: &[TargetSpec]) -> Option<Strin
             Some(format!("Put {}", and_list(&kinds)))
         }
         Verb::RemoveCounters {
-            counter: Some(kind),
+            counter: CounterPick::Named(kind),
             amount,
             ..
         } => {
             let kind = counter_name(kind);
             Some(match amount {
-                Some(n) => format!("Remove {}", counters(&kind, n.to_u32()?)),
+                Some(n) => format!("Remove {}", counters(&kind, number(n)?)),
                 None => format!("Remove all {kind} counters"),
             })
         }

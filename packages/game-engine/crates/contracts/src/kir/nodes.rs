@@ -250,7 +250,7 @@ pub enum ChoiceDomain {
     /// member receiving at least one. The chosen members are bound as one
     /// set, each with its share, read through [`super::Amount::Share`].
     Division {
-        among: SetExpr,
+        among: Divided,
         total: Amount,
         #[serde(default, skip_serializing_if = "is_false")]
         up_to: bool,
@@ -262,12 +262,28 @@ pub enum ChoiceDomain {
     Words { words: Vec<String> },
 }
 
+/// What a resolution division gives shares to.
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Divided {
+    Objects(SetExpr),
+    /// CR 122.1: the kinds of counter on this permanent, or the `only` one,
+    /// each getting no more than there are.
+    Kinds {
+        of: Ref,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        only: Option<CounterKind>,
+    },
+}
+
 /// The kinds of value a resolution choice names.
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ValueDomain {
-    /// CR 122.5: existing kinds that the enclosed transfer can move.
+    /// CR 122.5: existing kinds that the enclosed transfer can move, or
+    /// the enclosed removal can take.
     CounterKind,
     /// CR 205.3m: one creature type: any, or one of the types the card lists,
     /// and none of `except` ("other than Wall").

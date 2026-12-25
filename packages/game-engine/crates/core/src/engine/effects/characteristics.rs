@@ -621,7 +621,10 @@ fn modify_power_toughness(
     // CR 122.1a / 613.4c: counters and additive effects share layer 7c.
     if let Some(o) = txn.current_opt(object) {
         let counted = o.counters.iter().map(|stack| (&stack.kind, &stack.count));
-        let plus = (&mtg_contracts::kir::CounterKind::PlusOnePlusOne, &o.plus_one_counters);
+        let plus = (
+            &mtg_contracts::kir::CounterKind::PlusOnePlusOne,
+            &o.plus_one_counters,
+        );
         for (kind, count) in counted.chain([plus]) {
             let Some((power, toughness)) = kind.adds().filter(|_| !count.is_zero()) else {
                 continue;

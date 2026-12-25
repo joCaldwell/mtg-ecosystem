@@ -120,12 +120,32 @@ pub fn plain_counter_name(name: &str) -> bool {
         && !RULES_COUNTER_NAMES.contains(&name)
 }
 
-/// CR 122.5: the kind printed on a transfer or chosen at resolution.
+/// CR 122.1: which kinds of counter an instruction, a cost or a watch means.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum CounterSelection {
+pub enum CounterPick {
     Named(CounterKind),
-    Chosen { of: Ref },
+    /// CR 608.2d: the kind an enclosing choice named.
+    Chosen {
+        of: Ref,
+    },
+    /// Whatever kinds make up the number together.
+    Any,
+    /// Every kind there, each on its own.
+    Each,
+}
+
+impl CounterPick {
+    pub fn named(&self) -> Option<&CounterKind> {
+        match self {
+            Self::Named(kind) => Some(kind),
+            _ => None,
+        }
+    }
+
+    pub fn valid(&self) -> bool {
+        self.named().is_none_or(CounterKind::valid)
+    }
 }
 
 /// CR 709.5: one half of a split card (a Room's door).
