@@ -15,10 +15,14 @@ function Named({ name, letters }: { name: string; letters: number }) {
   return <span className={styles.badgeNamed} style={{ '--game-mark-letters': letters } as CSSProperties}>{`\u00a0${name}`}</span>;
 }
 
-/** An attack's few words: the arrow with its seat ("You" always shows), a person's name cut to the card, or the planeswalker's
- * name where it fits, else the planeswalker symbol (the title has its name). */
+/** An attack's few words: the arrow with its seat ("You" always shows), a person's name cut to the card
+ * or their number where three letters don't fit, or the planeswalker's name where it fits, else the planeswalker symbol (the title has its name). */
 function Aim({ attack }: { attack: PlayAttack }) {
-  if (attack.number) return <><PlayArrow /><span className={styles.aimPerson}>{attack.short.replace(/^→ /, '')}</span></>;
+  if (attack.number) {
+    const person = attack.short.replace(/^→ /, ''), letters = { '--game-mark-letters': Math.min(person.length, 3) + 2 } as CSSProperties;
+    return <><PlayArrow /><span className={`${styles.aims} ${styles.aimsLong}`} style={letters}><span className={styles.aimPerson}>{person}</span></span>
+      <span className={`${styles.aims} ${styles.aimsShort}`} style={letters}><span>{attack.number}</span></span></>;
+  }
   const short = attack.short, name = /^→ (?!(?:You|none)$)(\D.*)$/u.exec(short)?.[1];
   if (!name) return <PlayArrowText text={short} />;
   return <><PlayArrow /><Named name={name} letters={short.length} />{attack.planeswalker && <span className={styles.badgeWalker}

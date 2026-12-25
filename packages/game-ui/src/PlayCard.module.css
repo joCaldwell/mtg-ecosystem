@@ -736,16 +736,18 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 .slot[data-tone='mixed'] { --game-seat: #8f928d; }
 .attack[data-split] { border-color: rgb(255 255 255 / .3); border-radius: .8em; color: var(--game-soft); }
 .attack { --game-aim-room: max(1.4em, var(--game-mark-room, 100vw) - var(--game-mark-frame, 2.1em) - .8em); }
-.aims { display: inline-flex; flex-wrap: wrap; gap: .1em .3em; padding-inline-start: .3em; max-inline-size: var(--game-aim-room); vertical-align: top; }
-.aimsLong, .aimsShort { --game-aim-spare: (var(--game-mark-room, 100vw) - var(--game-mark-letters) * .54em - var(--game-mark-frame, 2.1em)) * 9999; padding: 0; overflow: clip; }
-.aimsLong { flex-wrap: nowrap; column-gap: .6em; max-inline-size: clamp(0px, var(--game-aim-spare), 100vw); max-block-size: clamp(0px, var(--game-aim-spare), 100vh); }
-.aimsShort { max-inline-size: clamp(0px, -1 * var(--game-aim-spare), var(--game-aim-room)); max-block-size: clamp(0px, -1 * var(--game-aim-spare), 100vh); }
+.aims { display: inline-flex; flex-wrap: wrap; row-gap: .1em; max-inline-size: calc(var(--game-aim-room) + .3em); vertical-align: top; }
+.aimsLong, .aimsShort { --game-aim-spare: (var(--game-mark-room, 100vw) - var(--game-mark-letters) * .54em - var(--game-mark-frame, 2.1em)) * 9999; overflow: clip; }
+.aims > * { padding-inline-start: .3em; }
+.aimsLong > * + * { padding-inline-start: .6em; }
+.aimsLong { flex-wrap: nowrap; max-inline-size: clamp(0px, var(--game-aim-spare), 100vw); max-block-size: clamp(0px, var(--game-aim-spare), 100vh); }
+.aimsShort { max-inline-size: clamp(0px, -1 * var(--game-aim-spare), var(--game-aim-room) + .3em); max-block-size: clamp(0px, -1 * var(--game-aim-spare), 100vh); }
 /* A person's name, cut to the letters that fit the card's visible share. */
 .aimPerson {
   display: inline-block;
-  max-inline-size: var(--game-aim-room);
+  box-sizing: border-box;
+  max-inline-size: calc(var(--game-aim-room) + .3em);
   block-size: 1lh;
-  margin-inline-start: .3em;
   overflow: hidden;
   white-space: normal;
   word-break: break-all;
