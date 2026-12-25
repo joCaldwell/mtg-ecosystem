@@ -40,8 +40,9 @@ export interface FrozenPerson {
    * alone is still filled by the host without asking, until every lobby asks. */
   replacements?: readonly Replacement[];
 }
-/** Nobody is asked about a bot's deck: the host fills it as it needs. */
-export interface FrozenBot { seat: number; bot: true; deck: { precon: number } }
+/** Nobody is asked about a bot's deck: the host's server fills it as it needs.
+ * An own deck is the lobby host's, whoever asks. */
+export interface FrozenBot { seat: number; bot: true; deck: DeckChoice }
 /** A lobby as everyone in it agreed to it: two to six seats, the host's (0) first,
  * none free. Any but the host's may be a bot's. */
 export interface FrozenLobby {
