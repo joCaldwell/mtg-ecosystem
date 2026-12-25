@@ -264,7 +264,7 @@ pub(super) fn counter_term_recipient<A: CostNumber>(
                 ..
             } => txn
                 .current(object)
-                .is_ok_and(|row| row.counters_of(kind.as_ref().or(bound)) >= n.least()),
+                .is_ok_and(|row| row.counters_of(kind.named().or(bound)) >= n.least()),
             _ => true,
         }
 }

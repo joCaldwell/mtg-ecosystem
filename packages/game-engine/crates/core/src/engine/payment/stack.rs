@@ -136,7 +136,13 @@ fn stack_activation_payment(
     }
     let counter_term = (terms.iter()).find(|term| term.counters_on_one().is_some());
     if binding.counter.is_some()
-        != matches!(counter_term, Some(CostTerm::Counters { kind: None, .. }))
+        != matches!(
+            counter_term,
+            Some(CostTerm::Counters {
+                kind: mtg_contracts::kir::CounterPick::Any,
+                ..
+            })
+        )
     {
         return Err("activation payment counter kind invariant".into());
     }

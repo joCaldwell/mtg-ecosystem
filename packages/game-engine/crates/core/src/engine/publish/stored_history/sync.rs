@@ -19,8 +19,7 @@ fn sync_visible_player_in_place(
 ) {
     let VisiblePlayer {
         temptations,
-        monarch,
-        citys_blessing,
+        marks,
         exile,
         graveyard,
         library_shuffles,
@@ -36,8 +35,9 @@ fn sync_visible_player_in_place(
         cant_lose_life,
         keywords,
     } = new;
-    target.monarch = *monarch;
-    target.citys_blessing = *citys_blessing;
+    if old.marks != *marks {
+        target.marks.clone_from(marks);
+    }
     target.library_shuffles = *library_shuffles;
     target.player = *player;
     target.status = *status;
@@ -124,7 +124,7 @@ fn sync_visible_object_in_place(
         owner,
         controller,
         zone,
-        designations,
+        marks,
         tapped,
     } = new;
     target.face_down = *face_down;
@@ -228,8 +228,8 @@ fn sync_visible_object_in_place(
     if old.copied_oracle_id != *copied_oracle_id {
         target.copied_oracle_id.clone_from(copied_oracle_id);
     }
-    if old.designations != *designations {
-        target.designations.clone_from(designations);
+    if old.marks != *marks {
+        target.marks.clone_from(marks);
     }
 }
 

@@ -31,45 +31,6 @@ pub struct VisibleComponent {
     pub face_down: bool,
 }
 
-/// CR 709.5: one half of a split card (a Room's door).
-#[mtg_de::via_value]
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum DoorHalf {
-    Left,
-    Right,
-}
-
-impl From<mtg_contracts::kir::SplitHalf> for DoorHalf {
-    fn from(half: mtg_contracts::kir::SplitHalf) -> Self {
-        match half {
-            mtg_contracts::kir::SplitHalf::Left => Self::Left,
-            mtg_contracts::kir::SplitHalf::Right => Self::Right,
-        }
-    }
-}
-
-impl From<DoorHalf> for mtg_contracts::kir::SplitHalf {
-    fn from(half: DoorHalf) -> Self {
-        match half {
-            DoorHalf::Left => Self::Left,
-            DoorHalf::Right => Self::Right,
-        }
-    }
-}
-
 /// Public text from a current ability, independent of any printed card or action key.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(transparent)]
@@ -1001,67 +962,9 @@ impl VisibleKeyword {
     }
 }
 
-/// Display name for a `CounterKind` (matches `counter-name.ts` exactly).
-pub fn counter_kind_label(counter: &mtg_contracts::kir::CounterKind) -> String {
-    use mtg_contracts::kir::CounterKind as C;
-    match counter {
-        C::PlusOnePlusOne => "+1/+1".into(),
-        C::MinusOneMinusOne => "-1/-1".into(),
-        C::Keyword { keyword } => keyword_name(*keyword),
-        C::Named { name } => name.clone(),
-        other => serde_tag_string(other),
-    }
-}
-
 /// Display name for a `PlayerCounterKind`.
 pub fn player_counter_label(counter: mtg_contracts::kir::PlayerCounterKind) -> String {
     counter.name().into()
-}
-
-/// CR 701.15b, 701.37b, 709.5c: public designation event payload owned by the view crate.
-#[mtg_de::via_value]
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum VisibleObjectDesignation {
-    Prepared,
-    Monstrous,
-    Goaded,
-    RingBearer,
-    Unlocked {
-        half: DoorHalf,
-    },
-    /// CR 702.170c: an exiled card.
-    Exiled {
-        designation: VisibleExileDesignation,
-    },
-}
-
-impl From<mtg_contracts::kir::ObjectDesignation> for VisibleObjectDesignation {
-    fn from(d: mtg_contracts::kir::ObjectDesignation) -> Self {
-        use mtg_contracts::kir::ObjectDesignation as D;
-        match d {
-            D::Prepared => Self::Prepared,
-            D::Monstrous => Self::Monstrous,
-            D::Goaded => Self::Goaded,
-            D::RingBearer => Self::RingBearer,
-            D::Unlocked { half } => Self::Unlocked { half: half.into() },
-            D::Exiled { designation } => Self::Exiled {
-                designation: designation.into(),
-            },
-        }
-    }
 }
 
 /// CR 508.1d, 509.1b: combat restriction key owned by the view crate.

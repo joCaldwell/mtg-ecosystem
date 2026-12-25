@@ -4,9 +4,10 @@
 //! before the entry it pays for.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::query::CharacteristicsFacts;
 use battlefield_entry::{CopyAdditions, EntryCopy, EntryModifiers};
 use mtg_contracts::StaticAbility;
-use mtg_contracts::kir::CounterKind;
+use mtg_contracts::kir::{CounterKind, SharedCharacteristic};
 
 /// An entry whose gift has been given, until the entry itself applies.
 #[derive(Clone)]
@@ -99,27 +100,53 @@ pub(in crate::engine) fn settle(
         return Ok(settled);
     };
     let player = entrant.controller;
-    if !txn.is_live(player)
-        || txn
-            .prospective_entry(entrant, token)?
-            .printed_abilities_lost
-    {
+    if !txn.is_live(player) {
+        return Ok(settled);
+    }
+    let entering = txn.prospective_entry(entrant, token)?;
+    if entering.printed_abilities_lost {
         return Ok(settled);
     }
     let required = match cost.picked_count() {
         true => 0,
         false => cost.locked_count()? as usize,
     };
-    let mut objects = txn.eligible_cost_objects(player, entrant.id, cost, false)?;
+    let mut objects = match cost.act {
+        // CR 702.38a: read of the entrant as it would be.
+        Act::Reveal => {
+            let kind = SharedCharacteristic::CreatureType;
+            let entrant = std::iter::once(&entering.characteristics);
+            let types = triggers::SharedValues::of_characteristics(kind, entrant);
+            let mut found = vec![];
+            for card in txn.state.rules.objects.values() {
+                if card.zone == (Zone::Hand { owner: player })
+                    && types.shared_by(&CharacteristicsFacts(&txn.characteristics(card.id)?))
+                {
+                    found.push(card.id);
+                }
+            }
+            found
+        }
+        _ => txn.eligible_cost_objects(player, entrant.id, cost, false)?,
+    };
     objects.retain(|id| {
         id.card != object.card
             && !leaving.contains(id)
-            && !txn.settled_entries.iter().any(|e| e.given.contains(id))
+            // A revealed card stays where it is, for the next one too.
+            && (matches!(cost.act, Act::Reveal)
+                || !txn.settled_entries.iter().any(|e| e.given.contains(id)))
     });
     objects.sort();
     // CR 609.3: a player who must give more than there is gives all of it.
-    // CR 400.2: a "may" is asked even with nothing to give.
-    settled.given = if !optional && objects.len() <= required {
+    // CR 400.2: a "may" is asked even with nothing to give, and so is what a
+    // hidden hand could have shown.
+    let hidden = matches!(cost.act, Act::Reveal)
+        && (txn.state.rules.objects.values()).any(|card| {
+            card.zone == (Zone::Hand { owner: player })
+                && card.id.card != object.card
+                && !leaving.contains(&card.id)
+        });
+    settled.given = if !optional && !hidden && objects.len() <= required {
         objects
     } else {
         let question = kir::EntryQuestion::Give {
@@ -144,7 +171,7 @@ pub(in crate::engine) fn settle(
     settled.gift = settled
         .given
         .iter()
-        .map(|&id| payment::object_cost_event(txn, player, id, cost.act, None))
+        .map(|&id| payment::object_cost_event(txn, player, id, cost.act, Some(object)))
         .collect::<Result<_, _>>()?;
     Ok(settled)
 }

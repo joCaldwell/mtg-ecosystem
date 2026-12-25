@@ -22,7 +22,8 @@ mod mana;
 mod queries;
 mod transfer;
 use mtg_contracts::kir::{
-    ChoiceBy, ChoiceDomain, Cond, Domain, Past, PickedValue, Resolved, StepDecision, ValueDomain,
+    ChoiceBy, ChoiceDomain, Cond, Domain, MarkChange, MarkHolder, Past, PickedValue, Resolved,
+    StepDecision, ValueDomain,
 };
 mod evaluated;
 pub(in crate::engine) use answers::{Asked, ChoiceAnswer, Picked};
@@ -135,7 +136,7 @@ enum Binding {
     Number(Quantity),
     /// CR 608.2d: a resolution division's chosen members, in offer order,
     /// each with its share of at least one.
-    Shares(Vec<(ObjectId, Quantity)>),
+    Shares(Vec<(Candidate<Rules>, Quantity)>),
 }
 
 /// CR 705.2: how a flipped coin came up and, for a called flip, the call
@@ -225,20 +226,26 @@ pub(in crate::engine) fn bound_number(task: &Task, id: u32) -> Result<Quantity, 
     }
 }
 
-/// CR 608.2d: the share the division bound to `id` gave `object`.
+/// CR 608.2d: the share the division bound to `id` gave `member`.
 pub(in crate::engine) fn bound_share(
     task: &Task,
     id: u32,
-    object: ObjectId,
+    member: &Candidate<Rules>,
 ) -> Result<Quantity, String> {
+    shared(task, id, member)?.ok_or_else(|| "recipient has no divided share".into())
+}
+
+/// The same, where a member can have been left out.
+pub(in crate::engine) fn shared(
+    task: &Task,
+    id: u32,
+    member: &Candidate<Rules>,
+) -> Result<Option<Quantity>, String> {
     let Some(Binding::Shares(shares)) = task.bindings.get(&id) else {
         return Err("amount variable has no division binding".into());
     };
-    shares
-        .iter()
-        .find(|(member, _)| *member == object)
-        .map(|(_, share)| share.clone())
-        .ok_or_else(|| "recipient has no divided share".into())
+    let share = shares.iter().find(|(shared, _)| shared == member);
+    Ok(share.map(|(_, share)| share.clone()))
 }
 
 /// CR 608.2h: the one member a player filter bound to `id`.
@@ -348,7 +355,7 @@ enum AskKind {
     /// first names the total, from 0 to `total`.
     Divide {
         chooser: PlayerId,
-        candidates: Vec<ObjectId>,
+        candidates: Vec<Candidate<Rules>>,
         total: Quantity,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         up_to: bool,
@@ -617,7 +624,7 @@ impl Task {
             .filter_map(|record| match (&record.id, &record.fact) {
                 (
                     history_query::HistoryId::Actual(id),
-                    history_query::HistoryFact::CountersPlaced {
+                    history_query::HistoryFact::CountersChanged {
                         action: Some(parent),
                         ..
                     },
@@ -1146,10 +1153,15 @@ impl Task {
 impl RulesTxn {
     /// CR 608.2d: a player chooses among the options it is possible to
     /// perform; each option is a checked verb, judged by
-    /// the same feasibility as an optional instruction.
+    /// the same feasibility as an optional instruction, as `by` knows.
     #[inline]
-    fn possible_options(&self, task: &Task, domain: &ChoiceDomain) -> Result<Vec<u8>, String> {
-        possible_options(self, task, domain)
+    fn possible_options(
+        &self,
+        task: &Task,
+        domain: &ChoiceDomain,
+        by: Option<PlayerId>,
+    ) -> Result<Vec<u8>, String> {
+        possible_options(self, task, domain, by)
     }
 
     #[inline]
@@ -1192,7 +1204,12 @@ impl RulesTxn {
     }
 }
 
-fn possible_options(txn: &RulesTxn, task: &Task, domain: &ChoiceDomain) -> Result<Vec<u8>, String> {
+fn possible_options(
+    txn: &RulesTxn,
+    task: &Task,
+    domain: &ChoiceDomain,
+    by: Option<PlayerId>,
+) -> Result<Vec<u8>, String> {
     let ChoiceDomain::Instructions {
         options,
         may_be_impossible,
@@ -1202,7 +1219,13 @@ fn possible_options(txn: &RulesTxn, task: &Task, domain: &ChoiceDomain) -> Resul
     };
     let mut possible = Vec::new();
     for (index, option) in options.iter().enumerate() {
-        if *may_be_impossible || txn.performable(&task.child(index as u32 + 1), option)? {
+        let child = task.child(index as u32 + 1);
+        let possible_now = match by {
+            _ if *may_be_impossible => true,
+            Some(by) => txn.performable_by(&child, option, by)?,
+            None => txn.performable(&child, option)?,
+        };
+        if possible_now {
             possible.push(u8::try_from(index).map_err(|_| "too many options")?);
         }
     }
@@ -1255,6 +1278,21 @@ fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
         if let Some(text) = crate::engine::effects::display::option_text(viewer, &changes) {
             return Some(text);
         }
+    }
+    // CR 709.5j: a door is told by the name of its half.
+    if let Some(Verb::Mark {
+        on: MarkHolder::Objects(on),
+        change: change @ (MarkChange::Unlock(half) | MarkChange::Lock(half)),
+        ..
+    }) = option
+        && let Some(room) = txn.control_objects(task, on).ok()?.first()
+    {
+        let verb = match change {
+            MarkChange::Lock(_) => "Lock",
+            _ => "Unlock",
+        };
+        let door = &rooms::door(txn, *room, *half).ok()?.name;
+        return Some(format!("{verb} {door}"));
     }
     if let Some(Verb::Move {
         to: mtg_contracts::kir::Destination::Library { at, .. },

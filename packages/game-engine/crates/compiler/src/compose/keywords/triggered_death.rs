@@ -46,6 +46,43 @@ pub(super) fn echo(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     ))])
 }
 
+/// CR 702.59a: "When a creature is put into your graveyard from the
+/// battlefield, you may pay [cost]. If you do, return this card from your
+/// graveyard to your hand. Otherwise, exile this card."
+pub(super) fn recover(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    use kir::{Destination, Node, SetExpr, Verb};
+    let you = PlayerExpr::you(Context::Triggered);
+    let to = |to| {
+        let what = SetExpr::source();
+        Box::new(Node::Do(Verb::Move { what, to }))
+    };
+    let pay = Node::Pay(kir::Pay::may(you.clone(), i.payment()?)).keep(0);
+    let then = Node::If {
+        condition: kir::Cond::Past {
+            of: kir::Past::Step { id: 0 },
+            is: kir::StepDecision::Accepted,
+        },
+        then: to(Destination::OwnerHand),
+        otherwise: Some(to(Destination::Exile {
+            counters: vec![],
+            face_down: false,
+        })),
+    };
+    let program = SpellProgram::instructions(SpellTiming::Instant)
+        .with_instructions([pay, then].map(|node| kernel(node, i.block)));
+    let mut object = Pred::creatures();
+    // This card, dying with it, was no graveyard card (CR 603.10a).
+    object.0.extend([
+        Atom::OwnedBy { player: you },
+        Atom::IsNot {
+            object: kir::Ref::Source,
+        },
+    ]);
+    let mut trigger = trigger_on(EventPattern::Dies { object }, program);
+    trigger.functioning_zone = FunctioningZone::Graveyard;
+    Ok(vec![Piece::Triggered(trigger)])
+}
+
 pub(super) fn death_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     use kir::{Atom, Node, Pred, Ref, SetExpr, Verb};
     let block = i.block;
@@ -79,6 +116,7 @@ pub(super) fn death_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                     tapped: false,
                     attacking: None,
                     counters: vec![],
+                    attached: None,
                 }),
                 block,
             ));

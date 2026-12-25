@@ -7,7 +7,7 @@ use super::*;
 use crate::query::Tri;
 use effects::ReadAt;
 use mtg_contracts::kir::{
-    AbsentReason, Amount, Atom, EventObjectRole, Layer, PickedValue, Place, PlayerExpr, Pred, Ref,
+    AbsentReason, Amount, Atom, EventObjectRole, PickedValue, Place, PlayerExpr, Pred, Ref,
     Relation, Resolved, StackPlace, Stat, TargetKind, ZoneExpr,
 };
 use targets::Targeting;
@@ -147,7 +147,7 @@ impl<'a> Binder<'a> {
     pub(super) fn entering(entrant: &'a Object) -> Self {
         Self {
             entering: true,
-            ..Self::holding(entrant, ReadAt::Below(Layer::Color))
+            ..Self::holding(entrant, ReadAt::Now)
         }
     }
 

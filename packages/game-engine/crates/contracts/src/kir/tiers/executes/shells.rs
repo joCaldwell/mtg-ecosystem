@@ -249,8 +249,8 @@ fn unlocked_doors(d: &Definition) -> BTreeSet<kir::SplitHalf> {
         .filter_map(|ability| ability.condition.event())
         .flat_map(kir::EventPattern::alternatives)
         .filter_map(|pattern| match pattern {
-            kir::EventPattern::BecomesStatus {
-                status: kir::ObjectStatus::Designated(kir::ObjectDesignation::Unlocked { half }),
+            kir::EventPattern::MarkGained {
+                is: Some(kir::MarkIs::Half(half)),
                 ..
             } => Some(*half),
             _ => None,
@@ -508,9 +508,10 @@ pub(super) fn check_characteristics(d: &Definition) -> Result<(), String> {
             // admits it only as an adventurer's back part.
             (unsupported_rules_subtype(s)
                 && s != "Saga"
-                && !(s == "Class"
+                && !(s == "Spacecraft" && c.kind == CardKind::Artifact)
+                && !(matches!(s.as_str(), "Class" | "Case")
                     && c.kind == CardKind::Enchantment
-                    && c.subtypes == ["Class"]
+                    && c.subtypes.len() == 1
                     && d.layout == FaceLayout::Single
                     && d.back_face.is_none())
                 && !(s == "Adventure"

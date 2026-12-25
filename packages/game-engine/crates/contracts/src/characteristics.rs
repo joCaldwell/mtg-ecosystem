@@ -516,7 +516,6 @@ const UNSUPPORTED_RULES_SUBTYPES: &[&str] = &[
     "Room",
     "Contraption",
     "Fortification",
-    "Role",
     "Adventure",
     "Omen",
 ];

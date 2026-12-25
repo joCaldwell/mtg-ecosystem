@@ -23,12 +23,15 @@ fn a_board_kept_after_a_player_left_has_only_the_others() {
                   2H Tectonic Hazard; 2C Isamaru, Hound of Konda; libs Island*3";
     let (cards, mut board) = on_board(&[TECTONIC_HAZARD], places);
     player(&mut board, 1).life = 1.into();
-    board.monarch = Some(PlayerId(2));
+    player(&mut board, 2)
+        .marks
+        .give(Mark::flag(MarkName::Monarch));
     let [dreadmaw, bears, ..] = &mut board.battlefield[..] else {
         panic!()
     };
-    dreadmaw.goaded_by = vec![PlayerId(0), PlayerId(1)];
-    bears.goaded_by = vec![PlayerId(2)];
+    let goad = |by| Mark::by(MarkName::Goaded, by);
+    dreadmaw.marks = [PlayerId(0), PlayerId(1)].map(goad).into_iter().collect();
+    bears.marks = [PlayerId(2)].map(goad).into_iter().collect();
     let damage = [(PlayerId(0), 4.into()), (PlayerId(1), 3.into())];
     player(&mut board, 2).commanders[0].damage = damage.into();
     let mut g = start(&cards, &board);
@@ -38,13 +41,18 @@ fn a_board_kept_after_a_player_left_has_only_the_others() {
     assert_eq!(out.seats, [PlayerId(0), PlayerId(2)]);
     let mut kept = out.board;
     assert_eq!((kept.seats.len(), kept.active), (2, PlayerId(1)));
-    assert_eq!((kept.round, kept.monarch), (2, Some(PlayerId(1))));
+    assert_eq!(kept.round, 2);
+    let crown = |row: &BoardPlayer| row.marks.has(MarkName::Monarch);
+    assert_eq!(
+        kept.seats.iter().map(crown).collect::<Vec<_>>(),
+        [false, true]
+    );
     let [dreadmaw, bears, mountain] = &kept.battlefield[..] else {
         panic!("Sol Ring left with its owner");
     };
     let sides = [dreadmaw, bears, mountain].map(|p| (p.owner.0, p.controller.0));
     assert_eq!(sides, [(0, 1), (0, 0), (1, 1)]);
-    let goads = [dreadmaw, bears].map(|p| p.goaded_by.clone());
+    let goads = [dreadmaw, bears].map(|p| p.marks.givers(MarkName::Goaded).collect::<Vec<_>>());
     assert_eq!(goads, [[PlayerId(0)], [PlayerId(1)]]);
     let taken = player(&mut kept, 1).commanders[0].damage.clone();
     assert_eq!(taken, [(PlayerId(0), 4.into())].into());
@@ -74,7 +82,9 @@ fn a_loaded_board_exports_as_it_was_sent() {
                   2C Isamaru, Hound of Konda; 0G Realmwalker; 0G Forest; libs Mountain*3";
     let (cards, mut board) = on_board(&raws, places);
     board.lands_played = 1;
-    board.monarch = Some(PlayerId(3));
+    player(&mut board, 3)
+        .marks
+        .give(Mark::flag(MarkName::Monarch));
     let maker = oracle_id(&cards, "Spiked Corridor");
     let dies = "When this token dies, it deals 1 damage to any target.";
     add_token(&mut board, ("Devil", Color::R), Some(1), dies, &[maker]);
@@ -93,8 +103,9 @@ fn a_loaded_board_exports_as_it_was_sent() {
         panic!()
     };
     bears.counters = vec![("+1/+1".into(), 2.into()), ("trample".into(), 1.into())];
-    (bears.damage, bears.ring_bearer) = (1.into(), true);
-    dreadmaw.goaded_by = vec![PlayerId(3)];
+    bears.damage = 1.into();
+    bears.marks.give(Mark::flag(MarkName::RingBearer));
+    dreadmaw.marks.give(Mark::by(MarkName::Goaded, PlayerId(3)));
     boots.attached_to = host("0");
     (dreadmaw.ready, dreadmaw.entered_this_turn) = (false, true);
     aura.attached_to = host("2");
@@ -112,7 +123,7 @@ fn a_loaded_board_exports_as_it_was_sent() {
     let other = player(&mut board, 3);
     other.life = 7.into();
     other.counters = PlayerCounterKind::ALL.map(|kind| (kind, 3.into())).into();
-    other.citys_blessing = true;
+    other.marks.give(Mark::flag(MarkName::CitysBlessing));
     let by = Some(PlayerId(2));
     other.exile[0].exiled = Some(BoardExile::OnAdventure { by });
 
@@ -224,18 +235,20 @@ fn piles_load_by_their_top_and_only_as_a_game_makes_them() {
 
     let mut prepared = built("Blazing Firesinger");
     cover(&mut prepared, 0);
-    prepared.battlefield[0].prepared = true;
+    prepared.battlefield[0]
+        .marks
+        .give(Mark::flag(MarkName::Prepared));
     let g = loaded_as_sent(&cards, &prepared);
     let singer = id(&g, &cards, 2, "Blazing Firesinger");
     check(
         &g,
-        &format!("prepared {singer}=y; zone T0=E; can_cast T0=y"),
+        &format!("bears {singer}=prepared; zone T0=E; can_cast T0=y"),
     );
     let mut copied = prepared.clone();
     let singer = oracle_id(&cards, "Blazing Firesinger");
     copied.battlefield[0].merged[0].kind = copy_of(singer, None);
     let g = loaded_as_sent(&cards, &copied);
-    check(&g, "tok 2=1; prepared T0=y; can_cast T1=y");
+    check(&g, "tok 2=1; bears T0=prepared; can_cast T1=y");
 
     let covered = prepared.battlefield[0].merged[0].handle.0.clone();
     let mut owners = prepared.clone();
@@ -536,7 +549,9 @@ fn a_token_copy_has_all_of_its_cards_text() {
     }
     board.battlefield[0].exiled_with = exiled(&["4"]);
     board.battlefield[1].counters = vec![("ice".into(), 1.into())];
-    board.battlefield[2].prepared = true;
+    board.battlefield[2]
+        .marks
+        .give(Mark::flag(MarkName::Prepared));
     board.battlefield[3].back_face = true;
     let mut g = loaded_as_sent(&cards, &board);
     let other = oracle_id(&cards, "Naturalize");
@@ -545,7 +560,7 @@ fn a_token_copy_has_all_of_its_cards_text() {
     };
     reject_forged(&g, forge, "snapshot board token");
     let script = "chk pt T3=4/6; recover; cast [Naturalize]; t T0; finish; settle_stack; chk zone T0=gone; chk zone [Grizzly Bears]=B; \
-                  act T1; finish; settle; chk zone T1=gone; chk tok 2:Marit Lage=1; cast T4; finish; recover; settle_stack; chk prepared T2=n";
+                  act T1; finish; settle; chk zone T1=gone; chk tok 2:Marit Lage=1; cast T4; finish; recover; settle_stack; chk bears T2=-";
     run(&mut g, &cards, script);
 }
 

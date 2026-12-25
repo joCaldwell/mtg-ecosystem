@@ -89,13 +89,11 @@ pub enum Atom {
         characteristic: SharedCharacteristic,
         set: SetExpr,
     },
-    /// CR 717.2a,d: the permanent’s current level.
-    ClassLevel {
-        cmp: Cmp,
-        level: u8,
-    },
-    Designated {
-        designation: ObjectDesignation,
+    /// CR 109.3, 717.2d: what the permanent has become.
+    Marked {
+        name: MarkName,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        is: Option<MarkIs>,
     },
     #[serde(deserialize_with = "no_operands")]
     Tapped,
@@ -229,7 +227,7 @@ pub enum Atom {
 
 /// CR 122.1: a nonnegative threshold for a supported kind or for all counters.
 pub(super) fn counter_test_valid(kind: Option<&CounterKind>, value: &Quantity) -> bool {
-    !value.is_negative() && kind.is_none_or(CounterKind::admitted)
+    !value.is_negative() && kind.is_none_or(CounterKind::valid)
 }
 
 /// How a permanent stands to one other permanent.
@@ -369,6 +367,19 @@ impl Atom {
             self,
             Atom::SharesValue {
                 characteristic: SharedCharacteristic::Color,
+                set: SetExpr::One {
+                    object: Ref::Source
+                }
+            }
+        )
+    }
+
+    /// CR 702.38a: "that shares a creature type with it", of the source.
+    pub fn shares_source_type(&self) -> bool {
+        matches!(
+            self,
+            Atom::SharesValue {
+                characteristic: SharedCharacteristic::CreatureType,
                 set: SetExpr::One {
                     object: Ref::Source
                 }

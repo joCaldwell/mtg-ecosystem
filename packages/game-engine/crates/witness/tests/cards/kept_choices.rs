@@ -2,6 +2,7 @@
 //! CR 101.4, 105.4, 400.7, 607.2d, 608.2c-d, 614.12, 614.12c, 702.16, 702.155, 707.2, 800.4a, 800.4i.
 use mtg_witness::{record, run_cases};
 
+const CRYPT_LURKER: &str = record!("f0cbf361-d7dc-4556-a654-71c08785095a");
 const LAST_ONE_STANDING: &str = record!("b01465ea-cab9-4a59-81a6-8db4648b89f4");
 const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
 const ADAPTIVE_AUTOMATON: &str = record!("53c730c6-2f8c-4af8-b400-b9d573a71e60");
@@ -205,6 +206,20 @@ fn a_chosen_thing_is_acted_on() {
 #[test]
 fn a_player_picks_what_happens() {
     run_cases(&[
+        (
+            "an option the chooser's own hand can't fill isn't offered",
+            &[CRYPT_LURKER],
+            "any; 0H Crypt Lurker; 0B Swamp*4; 0H Swamp; libs Island*8",
+            "cast 0; pay 1..=4; choice; opt y; choice; chk offer_count=1; inst 0; settle",
+            "zone 0=G0; hand 0=2",
+        ),
+        (
+            "agreeing when neither option can be done buys nothing",
+            &[CRYPT_LURKER, SWORDS],
+            "any; 0H Crypt Lurker; 0B Swamp*4; 0H Swamp; 0H Swords to Plowshares; 0B Plains; libs Island*8",
+            "cast 0; pay 1..=4; to_pending; cast 6; t 0; pay 7; choice; opt y; settle",
+            "zone 0=E; hand 0=1",
+        ),
         (
             "each opponent faces the villainous choice in turn, and may pick what they can't do",
             &[DALEK_EMPEROR],

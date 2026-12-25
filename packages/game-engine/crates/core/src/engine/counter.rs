@@ -203,7 +203,7 @@ fn validate_counter_outcome(
                 || origin.instruction != cursor
                 || !recipients
                 || bound(from) != Some(receipt.transfer.from)
-                || matches!(counter,mtg_contracts::kir::CounterSelection::Named(kind) if credits.iter().any(|credit| credit.counter != *kind))
+                || matches!(counter,mtg_contracts::kir::CounterPick::Named(kind) if credits.iter().any(|credit| credit.counter != *kind))
             {
                 return Err("invalid retained transfer".into());
             }

@@ -3,7 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::engine::*;
 use mtg_contracts::card_names::CardNameFilter;
-use mtg_contracts::kir::{PlayerCounters, SplitHalf};
+use mtg_contracts::kir::PlayerCounters;
 use mtg_view::VisibleAnswer;
 use schemars::JsonSchema;
 
@@ -28,7 +28,6 @@ pub struct BoardStart {
     pub step: TurnStep,
     /// By the active player, this turn.
     pub lands_played: u32,
-    pub monarch: Option<PlayerId>,
     /// CR 732.1: neither when absent.
     pub day_night: Option<mtg_contracts::kir::DayNight>,
     /// Oldest first (CR 613.7).
@@ -47,7 +46,7 @@ pub struct BoardPlayer {
     /// CR 122.1.
     pub counters: PlayerCounters,
     pub mana: BTreeMap<Color, Quantity>,
-    pub citys_blessing: bool,
+    pub marks: Marks,
     pub ring_temptations: Quantity,
     /// At most two; a seat may have none.
     pub commanders: Vec<BoardCommander>,
@@ -128,17 +127,14 @@ pub struct BoardPermanent {
     /// Every counter on it, loyalty included.
     pub counters: Vec<(String, Quantity)>,
     pub attached_to: Option<BoardHost>,
-    pub class_level: Option<u8>,
-    pub unlocked: Vec<SplitHalf>,
-    pub prepared: bool,
-    /// `None`: the sender does not know.
-    pub monstrous: Option<bool>,
-    pub goaded_by: Vec<PlayerId>,
+    pub marks: Marks,
+    /// Those the sender does not know it has.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unknown_marks: Vec<MarkName>,
     pub back_face: bool,
     pub face_down: Option<BoardFaceDown>,
     /// CR 702.26g: what is attached to it phases out with it, marked or not.
     pub phased_out: bool,
-    pub ring_bearer: bool,
     /// CR 614.12a: what was chosen as it entered: one answer to each choice,
     /// in print order, from those [`BoardRefusalCode::RemembersChoice`] asks for.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

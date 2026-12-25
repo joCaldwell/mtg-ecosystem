@@ -526,9 +526,9 @@ fn reaching(
                 plain!(m);
                 rules.push(rule(
                     FunctioningZone::Battlefield,
-                    StaticRule::Designate {
+                    StaticRule::Mark {
                         affects: affects.clone(),
-                        designation: kir::ObjectDesignation::Goaded,
+                        name: kir::MarkName::Goaded,
                     },
                     condition.clone(),
                 ));

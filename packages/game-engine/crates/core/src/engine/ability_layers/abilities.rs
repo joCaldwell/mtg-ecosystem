@@ -436,6 +436,23 @@ fn collect_resolved_ability_rows<'a>(
     Ok(())
 }
 
+/// CR 701.60c: a suspected creature can't block, unless it lost the ability
+/// that says so.
+pub(in crate::engine) fn suspected_cant_block(
+    txn: &RulesTxn,
+    object: ObjectId,
+) -> Result<bool, String> {
+    if txn.current(object)?.suspected_at.is_none() {
+        return Ok(false);
+    }
+    let rows = txn.ability_rows(object, None)?.0;
+    let last = rows.iter().rev().find_map(|row| match row {
+        AbilityRow::CantBlock => Some(true),
+        AbilityRow::RemoveAll => Some(false),
+        _ => None,
+    });
+    Ok(last == Some(true))
+}
 pub(super) fn ability_rows<'a>(
     txn: &'a RulesTxn,
     object: ObjectId,
@@ -454,6 +471,12 @@ pub(super) fn ability_rows<'a>(
                 (stack.timestamp, 1, 0, None, false),
                 AbilityRow::GrantName(*keyword),
             ));
+        }
+    }
+    if let Some(time) = current.and_then(|o| o.suspected_at) {
+        let menace = AbilityRow::GrantName(KeywordAbility::Menace);
+        for row in [menace, AbilityRow::CantBlock] {
+            rows.push(((time, 1, 0, None, false), row));
         }
     }
     // CR 611.2c, 702.109a: haste a spell grants on completion applies for

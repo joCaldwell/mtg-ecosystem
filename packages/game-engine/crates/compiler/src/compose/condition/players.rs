@@ -214,20 +214,32 @@ pub(super) fn designation(
 ) -> Result<Cond, Failure> {
     let reject = |what: &str| (site.reject)(what);
     let ast::ConditionDesignation { who, designation } = held;
-    let designation = match designation {
-        ast::PlayerDesignation::Monarch => kir::PlayerDesignation::Monarch,
-        ast::PlayerDesignation::CitySBlessing => kir::PlayerDesignation::CitysBlessing,
-        other @ (ast::PlayerDesignation::Initiative | ast::PlayerDesignation::EnduringStory) => {
+    let name = match designation {
+        ast::PlayerDesignation::Monarch => kir::MarkName::Monarch,
+        ast::PlayerDesignation::CitySBlessing => kir::MarkName::CitysBlessing,
+        ast::PlayerDesignation::EnduringStory => kir::MarkName::EnduringStory,
+        other @ ast::PlayerDesignation::Initiative => {
             return Err(reject(&format!("designation:{}", other.as_str())));
         }
     };
     let of = one_of(site, &format!("{path}/who"), who)?;
     those(site, of, &|players| {
-        Ok(Cond::Designated {
-            designation,
+        Ok(Cond::Marked {
+            name,
+            is: None,
             players,
         })
     })
+}
+
+/// CR 702.179e: a player with max speed has speed 4.
+pub(super) fn max_speed(
+    site: &Site<'_>,
+    path: &str,
+    max: &ast::ConditionMaxSpeed,
+) -> Result<Cond, Failure> {
+    let of = one_of(site, &format!("{path}/who"), &max.who)?;
+    those(site, of, &|players| Ok(Cond::max_speed(players)))
 }
 
 /// The players a condition names, each as its site knows it.

@@ -50,15 +50,24 @@ pub enum ProposedEvent {
         object: ObjectId,
         link: u32,
     },
-    /// CR 717.2a: a change in the level of the bar’s source.
-    SetClassLevel {
-        object: ObjectId,
-        level: u8,
+    /// CR 701.37b, 709.5c, 717.2a, 726.1: a permanent or a player gains a
+    /// mark it doesn't have; `by` is the player who did it.
+    Mark {
+        holder: AttachmentHost,
+        mark: Mark,
+        by: PlayerId,
     },
-    DesignateObject {
+    /// CR 701.60a, 709.5g: a permanent loses a mark it has.
+    Unmark {
+        holder: AttachmentHost,
+        mark: Mark,
+        by: PlayerId,
+    },
+    /// CR 702.170c, 702.185a: a card in exile.
+    MarkExiled {
         object: ObjectId,
-        designation: mtg_contracts::kir::ObjectDesignation,
-        controller: PlayerId,
+        designation: ExileDesignation,
+        by: PlayerId,
     },
     CompleteAction {
         completion: Box<CompletedAction>,
@@ -154,6 +163,9 @@ pub enum ProposedEvent {
         /// CR 122.6, 614.1c: each token enters with these counters.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         counters: Vec<CounterAmount>,
+        /// CR 303.4i: the one permanent an Aura token is created attached to.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attached: Option<ObjectId>,
     },
     RemovePlayerCounters {
         player: PlayerId,
@@ -477,11 +489,6 @@ impl InstructionOutcome {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Event {
-    DesignationChanged {
-        designation: mtg_contracts::kir::PlayerDesignation,
-        previous: Option<PlayerId>,
-        next: Option<PlayerId>,
-    },
     XAnnounced {
         stack_id: StackId,
         player: PlayerId,

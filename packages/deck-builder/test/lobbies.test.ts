@@ -52,11 +52,12 @@ test("an invite seats one guest, and a start holds both people only for the line
     const fresh = (await member(host, "/link", {})).code!;
     assert.equal((await preview(code)).status, 404);
     assert.equal((await ask(winner, "/join", { code: fresh })).status, 404);
-    const next = await (await ask(other, "/join", { code: fresh })).json();
-    const deck = await member(other, "/deck", { revision: next.lobby.revision, precon: 98 });
+    assert.ok((await ask(other, "/join", { code: fresh })).ok);
+    const deck = await member(other, "/deck", { precon: 98 });
     await member(other, "/ready", { revision: deck.revision, ready: true });
-    const agreed = await member(host, "/deck", { revision: deck.revision, precon: 98 });
+    const agreed = await member(host, "/deck", { precon: 98 });
     assert.equal(agreed.seats[1].ready, false);
+    assert.equal((await member(other)).readyResetBy, 0);
     assert.equal((await ask(other, "/"+id+"/ready", { revision: deck.revision, ready: true })).status, 409);
     const ready = async (revision: number) => {
       for (const who of [host, other]) await member(who, "/ready", { revision, ready: true });
@@ -89,7 +90,7 @@ test("an invite seats one guest, and a start holds both people only for the line
     port.ended("match");
     const reopened = await member(host);
     assert.ok(reopened.seats.every(s => !s.ready));
-    const own = await member(other, "/deck", { revision: reopened.revision, deck_id: other === one ? guest : otherId, deck_revision: 1 });
+    const own = await member(other, "/deck", { deck_id: other === one ? guest : otherId, deck_revision: 1 });
     assert.ok(own.mine?.check.state === "lands");
     const consent = { revision: own.revision, ready: true };
     assert.equal((await ask(other, "/"+id+"/ready", consent)).status, 409);
@@ -106,7 +107,7 @@ test("an invite seats one guest, and a start holds both people only for the line
     assert.ok("problem" in port.freeze(OWNER, id, own.revision));
     const refreshed = await member(other);
     assert.ok(refreshed.seats.every(s => !s.ready));
-    const back = await member(other, "/deck", { revision: refreshed.revision, precon: 98 });
+    const back = await member(other, "/deck", { precon: 98 });
     const mixed = await member(host, "/size", { revision: back.revision, players: 4, bots: [{ seat: 2, precon: 7 }, { seat: 3, precon: 8 }] });
     assert.equal((await ask(other, "/"+id+"/bot", { revision: mixed.revision, seat: 2, precon: 9 })).status, 404);
     const edited = await member(host, "/bot", { revision: mixed.revision, seat: 2, precon: 9 });

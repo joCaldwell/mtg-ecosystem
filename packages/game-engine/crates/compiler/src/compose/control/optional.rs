@@ -51,7 +51,6 @@ pub(super) fn may_move(node: &Node) -> bool {
             | V::LoseMana { .. }
             | V::Skip { .. }
             | V::ClearStatus { .. }
-            | V::SetDesignation { .. }
             | V::SetDayNight { .. }
             | V::GainLife { .. }
             | V::LoseLife { .. }
@@ -66,8 +65,8 @@ pub(super) fn may_move(node: &Node) -> bool {
             | V::RemovePlayerCounters { .. }
             | V::PutCounters { .. }
             | V::AddExistingCounters { .. }
-            | V::SetClassLevel { .. }
-            | V::DesignateObjects { .. }
+            | V::Mark { .. }
+            | V::MarkExiled { .. }
             | V::TransferCounters { .. }
             | V::RemoveCounters { .. }
             | V::LetLook { .. }

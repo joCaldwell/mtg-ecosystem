@@ -26,7 +26,10 @@ pub use crate::engine::triggers::collect::BlockingChanges;
 pub use crate::engine::triggers::{AttackDestination, DeclaredAttacker};
 pub use crate::engine::*;
 pub use crate::{build_id, formats, query};
-pub use mtg_contracts::kir::{Amount, Context, EventPlayerRole, PlayerExpr, Ref, SetExpr, Verb};
+pub use mtg_contracts::kir::{
+    Amount, Context, EventPlayerRole, PlayerExpr, Ref, SetExpr, SplitHalf, Verb,
+};
+pub use mtg_contracts::marks::MarkName;
 pub use mtg_contracts::*;
 
 mod board;

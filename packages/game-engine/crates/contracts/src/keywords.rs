@@ -138,7 +138,12 @@ macro_rules! keywords {
 
 keywords! {
     /// CR 702.131b: static ascend on a permanent.
-    Ascend "ascend" whole(Permanent, PlayerDesignationV1);
+    Ascend "ascend" printed(Permanent, PlayerDesignationV1);
+    /// CR 702.195a: any time you control three artifacts, Sagas and legendary
+    /// permanents.
+    Storied "storied" printed(Permanent, PlayerDesignationV1);
+    /// CR 702.179a: a player who controls one and has no speed gets speed 1.
+    StartYourEngines "start your engines!" printed(Permanent, PlayerDesignationV1);
     /// CR 702.145: day and night turn these permanents over.
     Daybound "daybound" printed(Permanent, DayNightV1);
     Nightbound "nightbound" printed(Permanent, DayNightV1);
@@ -200,14 +205,18 @@ keywords! {
 
     Afflict "afflict" made();
     Afterlife "afterlife" made();
+    Amplify "amplify" made();
     Annihilator "annihilator" made();
+    Backup "backup" made();
     BattleCry "battle cry" made();
     Bloodthirst "bloodthirst" made();
     /// Boast, exhaust and power-up label one activated ability.
     Boast "boast" card();
     Bushido "bushido" made();
+    Champion "champion" made();
     Craft "craft" made();
     Crew "crew" made();
+    Station "station" made();
     /// CR 702.29f: typecycling abilities are cycling abilities.
     Cycling "cycling" made();
     Dethrone "dethrone" made();
@@ -241,9 +250,10 @@ keywords! {
     Rampage "rampage" made();
     Ravenous "ravenous" made();
     Reconfigure "reconfigure" made();
+    Recover "recover" made();
     Reinforce "reinforce" made();
+    Renown "renown" made();
     Riot "riot" made();
-    /// Named beside crew by what helps pay; no saddle ability is made.
     Saddle "saddle" made();
     Scavenge "scavenge" made();
     Soulshift "soulshift" made();

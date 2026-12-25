@@ -86,6 +86,7 @@ impl Instruction {
                 tapped: false,
                 attacking: None,
                 counters: vec![],
+                attached: None,
             },
             source_block,
         )

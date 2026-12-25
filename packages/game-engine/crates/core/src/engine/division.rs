@@ -91,9 +91,19 @@ fn division_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
 }
 
 impl RulesTxn {
-    /// CR 601.2d, 608.2d: `player` divides `total` among `candidates`,
-    /// each receiving at least `minimum`: one for an announced target, zero
-    /// for a resolution candidate left unchosen.
+    /// CR 608.2d: `player` divides `total` among candidates that can each
+    /// have so many, and may be left unchosen.
+    pub(super) fn divide_within(
+        &self,
+        player: PlayerId,
+        rooms: Vec<(Candidate<Rules>, Quantity)>,
+        total: Quantity,
+    ) -> Decision<Rules> {
+        divide(self, player, rooms, total, &Quantity::zero())
+    }
+
+    /// CR 601.2d: `player` divides `total` among `candidates`, each
+    /// receiving at least `minimum`.
     #[inline]
     pub(super) fn divide_among(
         &self,
@@ -117,19 +127,25 @@ fn divide_among(
     for _ in 1..candidates.len() {
         most.subtract(&minimum);
     }
-    let buckets = (0..candidates.len() as u32)
-        .map(|candidate| Bucket {
-            candidate,
-            min: minimum.clone(),
-            max: most.clone(),
-        })
-        .collect();
-    txn.decision(
-        player,
-        Reason::Divide,
-        candidates,
-        Shape::distribution(total, buckets, vec![], &[]),
-    )
+    let rooms = candidates.into_iter().map(|member| (member, most.clone()));
+    divide(txn, player, rooms.collect(), total, &minimum)
+}
+
+fn divide(
+    txn: &RulesTxn,
+    player: PlayerId,
+    rooms: Vec<(Candidate<Rules>, Quantity)>,
+    total: Quantity,
+    minimum: &Quantity,
+) -> Decision<Rules> {
+    let (candidates, rooms): (Vec<_>, Vec<_>) = rooms.into_iter().unzip();
+    let buckets = (0..).zip(rooms).map(|(candidate, max)| Bucket {
+        candidate,
+        min: minimum.clone(),
+        max,
+    });
+    let shape = Shape::distribution(total, buckets.collect(), vec![], &[]);
+    txn.decision(player, Reason::Divide, candidates, shape)
 }
 
 /// CR 601.2d, 608.2d: save the announced share of each bound target.

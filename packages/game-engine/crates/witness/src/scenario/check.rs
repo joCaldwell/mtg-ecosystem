@@ -108,9 +108,19 @@ fn check_state(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
             let count = g.tokens(parse_u8(seat), name).len();
             assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
         }
+        "marks" => {
+            let marks = g.state.rules.players[usize::from(parse_u8(arg))]
+                .marks
+                .iter();
+            let shown = marks.map(|mark| {
+                let name = json!(mark.name).as_str().unwrap().to_owned();
+                (mark.number).map_or(name.clone(), |number| format!("{name}:{number}"))
+            });
+            assert!(shown.eq(values(rhs)), "{raw}");
+        }
         "monarch" => {
             let want = (rhs != "-").then(|| PlayerId(parse_u8(rhs)));
-            assert_eq!(g.state.rules.monarch, want, "{raw}");
+            assert_eq!(player_with(g, MarkName::Monarch), want, "{raw}");
         }
         "live" => assert_eq!(g.is_live(PlayerId(parse_u8(arg))), parse_bool(rhs), "{raw}"),
         "step" => assert_eq!(g.state.rules.turn.step, parse_step(rhs), "{raw}"),
@@ -159,7 +169,7 @@ fn check_characteristics(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -
             let can = g.can_block(obj().id, attacker);
             assert_eq!(can, !rhs.starts_with('!'), "{raw}");
         }
-        "kw_changes" | "qualities" | "level" | "prepared" | "statics" | "limited" | "kept" => {
+        "kw_changes" | "qualities" | "level" | "bears" | "statics" | "limited" | "kept" => {
             let (arg, seat) = arg.split_once('@').unwrap_or((arg, "0"));
             let view = g.observe_seat(parse_u8(seat)).view;
             let handle = g.handle_for(view.viewer, resolve_obj(g, arg)).unwrap();
@@ -189,11 +199,19 @@ fn check_characteristics(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -
                     .map(|a| if a.used { "used" } else { "ready" })
                     .collect();
                 assert_eq!(got, values(rhs).collect::<Vec<_>>(), "{raw}");
-            } else if key == "prepared" {
-                assert_eq!(row.designations.prepared, parse_bool(rhs), "{raw}");
+            } else if key == "bears" {
+                let named = json!(row.marks.iter().map(|m| m.name).collect::<Vec<_>>());
+                let shown = named
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|n| n.as_str().unwrap());
+                assert!(shown.eq(values(rhs)), "{raw}: {named}");
             } else if key == "level" {
                 let expected = (rhs != "-").then(|| parse_u8(rhs));
-                assert_eq!(row.designations.class_level, expected, "{raw}");
+                let level = (row.marks.iter()).find(|mark| mark.name == MarkName::Level);
+                let level = level.and_then(|mark| mark.number);
+                assert_eq!(level.map(|level| level as u8), expected, "{raw}");
             } else if key == "qualities" {
                 let changes = row.keyword_changes.as_ref();
                 let lost = changes.map_or(&[][..], |c| &c.lost_qualities);
@@ -735,4 +753,11 @@ pub(super) fn check_one(g: &Game, raw: &str) {
         return;
     }
     panic!("unknown expectation {raw:?}");
+}
+
+/// The first player who has `name`.
+pub fn player_with(g: &Game, name: MarkName) -> Option<PlayerId> {
+    let has = |row: &Player| row.marks.has(name);
+    let seat = g.state.rules.players.iter().position(has)?;
+    Some(PlayerId(seat as u8))
 }

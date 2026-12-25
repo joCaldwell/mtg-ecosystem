@@ -296,6 +296,8 @@ fn printed(text: &str, statics: bool) -> Counts {
             + phrases(&["mana", "of", "any", "color", "can", "be", "spent"]),
         // "if A or if B" is one disjunctive condition (CR 602.5b).
         condition: (words("if") + static_conditions
+            // CR 720.3a: "To solve — [condition]" means "if [condition]".
+            + usize::from(text.starts_with("to solve \u{2014} "))
             // CR 702.138c: "escapes with" means "if this permanent escaped".
             + phrases(&["escapes", "with"])
             // CR 509.1c: "all creatures able to block it do so" is an "if
@@ -497,6 +499,12 @@ impl Carriers {
                     "abilities"
                 };
                 clauses.push((format!("{path}/{clause}"), PrintedClause::Condition));
+            }
+            // CR 702.171b: "attacks while saddled" prints what it is.
+            if let ast::AbilityNode::Trigger(ast::Trigger::EventGated(gated)) = node
+                && let ast::TriggerEventGate::SubjectStatus(_) = &*gated.gate
+            {
+                clauses.push((format!("{path}/gate"), PrintedClause::Condition));
             }
             // CR 508.1a: "if [it] attacked during [a player's] last turn" says
             // when by a second "during", which a static counts with its "if".

@@ -260,7 +260,7 @@ fn alike_from_any_source(txn: &RulesTxn, a: &PendingTrigger, b: &PendingTrigger)
 /// controller, by the reader its resolution uses: who becomes the monarch.
 fn rule_reads(txn: &RulesTxn, trigger: &PendingTrigger) -> Option<PlayerId> {
     let EffectiveTriggerAbility::Rule {
-        ability: RuleTriggeredAbility::TransferDesignationOnCombatDamage,
+        ability: RuleTriggeredAbility::MonarchIsDealtDamage,
     } = trigger.ability
     else {
         return None;

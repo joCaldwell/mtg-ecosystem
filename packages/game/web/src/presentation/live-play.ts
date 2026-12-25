@@ -1,6 +1,6 @@
 import { allByName, byName, lowLife, seatAim, seatDeck, seatName } from './seat-names.ts';
 import type { PrintedCard, SeatResume } from '@multiverse/game-server-sdk';
-import { attachedKind, attackedBadge, attackedShort, blockedBadge, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderShort, commanderTaxMark, damageBadge, EXILED_FACE_DOWN, exertedBadge, exiledMark, faceDownAbilityMarks, goadedBadge, handBadge, MONSTROUS, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
+import { attachedKind, attackedBadge, attackedShort, blockedBadge, blockingBadge, commanderDamageBadge, commanderShort, commanderTaxMark, damageBadge, EXILED_FACE_DOWN, exiledMark, faceDownAbilityMarks, handBadge, markBadges, PLAYER_MARKS, playerKeywordBadge, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayCovered, PlayEffect, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import { byOther, isRegeneration, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
 import { COLOR_WORDS, cardTypes, counters, faceOf, facesOf, grantLines, landTypeMark, limitedAbilities, LOST_ABILITIES, lostKeywordMark, objectState, roomDoors } from './live-faces.ts';
@@ -201,10 +201,7 @@ function playerBadges(player: View['players'][number]): PlayBadge[] {
 }
 
 function playerDesignations(player: View['players'][number]) {
-  return [
-    ...(player.monarch ? [{ key: 'monarch', short: 'Monarch', label: 'The monarch', icon: 'monarch' as const, active: true }] : []),
-    ...(player.citys_blessing ? [citysBlessingBadge(true)] : []),
-  ];
+  return (player.marks ?? []).flatMap(({ name, number }) => PLAYER_MARKS[name] ? [{ ...PLAYER_MARKS[name], active: true, ...(number == null ? {} : { value: number }) }] : []);
 }
 
 type Skip = NonNullable<View['turn']['skips']>[number];
@@ -298,8 +295,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name, block
     const exiler = object.exiled_by ? byHandle.get(object.exiled_by) : undefined;
     const { linked = [], held = [] } = exiles.get(object.handle) ?? {};
     const by = (player: number) => byName(seatWords(view, player));
-    const goaders = object.designations?.goaders.map(by) ?? [], goaded = goaders.length ? goadedBadge(goaders) : null;
-    const exerters = object.designations?.exerted?.map(by) ?? [], exerted = exerters.length ? exertedBadge(exerters) : null;
+    const marks = markBadges(object.marks, by);
     const shown = facesOf(object, printed, images);
     const doors = roomDoors(object, printed);
     // A card that plays as another says which it is, so two alike can be told apart (CR 707.2).
@@ -324,7 +320,6 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name, block
       ? `Now: ${unlegendary ? 'nonlegendary ' : ''}${colors ? `${colors} ` : ''}${types}` : null;
     // A token's art prints its own type line, not the current one its face carries.
     const land = landTypeMark(object, object.token && !object.copied_oracle_id && shown.face.image ? tokenPrinting(object, printed.tokens)?.type_line : line);
-    const level = object.designations?.class_level ?? null;
     // Another seat's card this seat controls, as core says (CR 108.3).
     const owned = object.zone.zone === 'battlefield' && object.owner !== object.controller;
     const lostQualities = object.keyword_changes?.lost_qualities ?? [];
@@ -333,10 +328,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name, block
     const facts = [
       copy,
       lost ? LOST_ABILITIES.label : null,
-      object.designations?.monstrous ? MONSTROUS.label : null,
-      object.designations?.ring_bearer ? RING_BEARER.label : null,
-      goaded ? goaded.label : null,
-      exerted ? exerted.label : null,
+      ...marks.map((mark) => mark.label),
       commander && !covered.some((part) => part.tag) ? 'Commander' : null,
       owned ? `Owned by ${object.owner === view.viewer ? 'you' : name(object.owner)}` : null,
       faces?.active_face === 'back' && shown.face.name === faces.back_name ? `Active face: Back, ${faces.back_name}` : null,
@@ -392,13 +384,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name, block
         ...(attackers.has(object.handle) ? [attackedBadge(attackers.get(object.handle)!)] : []),
         ...(copy ? [{ key: 'copy', short: 'Copy', label: copy }] : []),
         ...faceDownAbilityMarks(object.face_down_abilities),
-        ...(object.designations?.monstrous ? [MONSTROUS] : []),
-        ...(object.designations?.ring_bearer ? [RING_BEARER] : []),
-        // CR 717.2b: absent is level 1, which the printed card already shows.
-        ...(level !== null ? [classLevelMark(level)] : []),
-        ...(object.designations?.prepared ? [PREPARED] : []),
-        ...(goaded ? [goaded] : []),
-        ...(exerted ? [exerted] : []),
+        ...marks,
         ...(object.choices ?? []).flatMap(({ label, value }) => value.chosen === 'card_name' ? [{ key: `named:${value.name}`, short: value.name, label: `${label}: ${value.name}`, wraps: true }] : []),
         ...(regenerates ? [{ key: 'regenerates', short: 'Regenerates', label: 'Regenerates this turn', effect: regenerates }] : []),
         ...(aside ? [aside] : []),

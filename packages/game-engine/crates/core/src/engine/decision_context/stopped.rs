@@ -140,9 +140,9 @@ fn has_activated(txn: &RulesTxn, object: &Object, zone: FunctioningZone) -> Resu
         has |= matches!(key.resolve(txn)?, Gained::Activated(ability) if there(ability));
     }
     if zone == FunctioningZone::Battlefield {
-        has = has && !txn.printed_abilities_lost(id)?
-            || !txn.granted_activated_abilities(id)?.is_empty();
+        has &= !txn.printed_abilities_lost(id)?;
     }
+    has |= (txn.granted_activated_abilities(id)?.iter()).any(|(_, ability)| there(ability));
     Ok(has)
 }
 

@@ -164,6 +164,8 @@ fn eligible<'r, 'a>(
         {
             // CR 702.147a: decayed forbids declaring this creature as a blocker.
             continue;
+        } else if ability_layers::suspected_cant_block(txn, object.id)? {
+            continue;
         }
         creatures.push(creature);
     }
@@ -400,8 +402,8 @@ fn attacks(
         // CR 508.1d, 701.15b-d: what the creature must attack. Each distinct
         // goader imposes an attack requirement and a separate requirement to
         // attack a different player. A planeswalker satisfies only the former.
-        let goaders = txn.object_designations(txn.current(object)?)?.goaders;
-        let goads = goaders.into_iter().flat_map(|goader| {
+        let marks = txn.effective_marks(txn.current(object)?)?;
+        let goads = marks.givers(MarkName::Goaded).flat_map(|goader| {
             let elsewhere = CombatOther::player(BoundPlayer::AllBut(goader));
             [CombatOther::Any, elsewhere]
         });

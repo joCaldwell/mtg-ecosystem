@@ -294,16 +294,14 @@ fn apply_entry_replacements(
             .copied_definition(entrant.id, None, entrant.copy.as_ref())?
             .characteristics()?;
         for row in extra {
-            if copied.has_type(row.if_type) {
+            let is = (row.only.as_ref())
+                .is_none_or(|only| only.matches_characteristics(&copied) == Some(true));
+            if is {
                 let amount = row
-                    .entry
                     .amount
                     .as_fixed()
                     .ok_or("entry-copy counters are a fixed count")?;
-                counters
-                    .entry(row.entry.counter.clone())
-                    .or_default()
-                    .add(amount);
+                counters.entry(row.counter.clone()).or_default().add(amount);
             }
         }
         entrant.tapped |= tapped;
@@ -311,7 +309,9 @@ fn apply_entry_replacements(
     let cast = resolving_cast(txn, previous, modifiers)?.map(|spell| spell.id);
     let rules = replacement::entry_rules(txn, entrant, token, definition, cast)?;
     entrant.tapped |= rules.tapped;
-    entrant.designations.prepared |= rules.prepared;
+    for mark in rules.marks {
+        entrant.marks.give(mark);
+    }
     // CR 306.5b: intrinsic loyalty is independent of printed abilities.
     if let Some(loyalty) = &definition.characteristics.loyalty {
         counters
@@ -588,10 +588,13 @@ fn own_entry_statics(
                         continue;
                     }
                 } else if let Some(condition) = condition {
-                    let (query, cmp, value, positive) = condition
-                        .entry_history_test()
-                        .ok_or("invalid entry counter condition")?;
-                    if condition::compare(&history(query)?, cmp, value) != positive {
+                    let holds = match condition.entry_history_test() {
+                        Some((query, cmp, value, positive)) => {
+                            condition::compare(&history(query)?, cmp, value) == positive
+                        }
+                        None => txn.entry_condition(entrant, condition)?,
+                    };
+                    if !holds {
                         continue;
                     }
                 }

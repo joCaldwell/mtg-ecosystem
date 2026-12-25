@@ -89,7 +89,7 @@ pub(super) struct EntryModifiers<'a> {
 
 /// CR 707.9e: the last copy rule's added counters and whether it enters
 /// tapped.
-pub(super) type CopyAdditions = (Vec<mtg_contracts::kir::EntryCopyCounter>, bool);
+pub(super) type CopyAdditions = (Vec<mtg_contracts::kir::EntryCounter>, bool);
 
 pub(super) enum EntryCopy {
     Entered(Option<CopyAdditions>),
@@ -165,7 +165,8 @@ fn new_zone_object(
         loyalty_counters: Quantity::zero(),
         loyalty_used_turn: None,
         counters: vec![],
-        designations: Default::default(),
+        marks: Default::default(),
+        suspected_at: None,
         transforms: 0,
         exile_permission: None,
         marked_damage: Quantity::zero(),

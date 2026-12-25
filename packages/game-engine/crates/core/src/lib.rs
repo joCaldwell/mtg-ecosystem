@@ -101,13 +101,13 @@ pub use engine::{
     inspect_board,
 };
 pub use engine::{
-    ChooseValueKind, CostZone, DoorHalf, EffectMark, EffectMarkIcon, EffectMarkTone,
-    GrantedAbilityKind, GroupSpend, LibraryPartitionEnd, TapPayKind, ViewCardFace, ViewFaceLayout,
+    ChooseValueKind, CostZone, EffectMark, EffectMarkIcon, EffectMarkTone, GrantedAbilityKind,
+    GroupSpend, LibraryPartitionEnd, TapPayKind, ViewCardFace, ViewFaceLayout,
     VisibleActivationBan, VisibleAnswer, VisibleCharacteristics, VisibleChoice,
     VisibleCopyExceptions, VisibleCreatureRestriction, VisibleCreatureRestrictionKind,
     VisibleEffectKind, VisibleExileDesignation, VisibleKeyword, VisibleMana, VisibleManaRule,
-    VisibleObjectDesignation, VisiblePickFate, VisiblePlayerRule, VisibleUnmet,
-    card_type_name_label, counter_kind_label, event_object_role_display, event_player_role_display,
+    VisiblePickFate, VisiblePlayerRule, VisibleUnmet, card_type_name_label,
+    event_object_role_display, event_player_role_display,
 };
 pub use engine::{ChosenOption, Declaration, OptionRef, Proposal};
 pub use engine::{CombatForecast, CombatForecastResult, CommanderDamageForecast, ForecastLoss};

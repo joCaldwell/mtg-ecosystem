@@ -6,8 +6,9 @@ use crate::engine::triggers::{
     RandomOccurrenceId, TriggerEventWitness, TriggerOccurrenceId, spent_on, type_comparison_sets,
 };
 use crate::engine::{
-    Actual, CompletedAction, CounterHolder, DrawStatus, EventId, Facet, FacetKind, Object,
-    ObjectId, OccurrenceResult, PlayerId, RulesTxn, StackId, StackInstance, Zone, spell_copy,
+    Actual, AttachmentHost, CompletedAction, CounterHolder, DrawStatus, EventId, Facet, FacetKind,
+    Mark, Object, ObjectId, OccurrenceResult, PlayerId, RulesTxn, StackId, StackInstance, Zone,
+    spell_copy,
 };
 use crate::query::{self, ObjectFacts, Tri};
 use mtg_contracts::kir::{self, EventPattern};
@@ -53,6 +54,30 @@ pub(super) fn status_witness(
     } else {
         None
     })
+}
+
+pub(super) fn mark_witness(
+    txn: &RulesTxn,
+    holder: AttachmentHost,
+    mark: Mark,
+    by: PlayerId,
+) -> Result<Option<TriggerEventWitness>, String> {
+    if !observed(
+        txn,
+        |pattern| matches!(pattern, EventPattern::MarkGained { name, is, .. } if mark.gained(*name, is.as_ref())),
+    )? {
+        return Ok(None);
+    }
+    let (object, player) = match holder {
+        AttachmentHost::Object(object) => (Some(Box::new(txn.object_before(object)?)), None),
+        AttachmentHost::Player { player } => (None, Some(player)),
+    };
+    Ok(Some(TriggerEventWitness::MarkGained {
+        object,
+        player,
+        mark,
+        by,
+    }))
 }
 
 pub(super) fn collect_draw_static_keyword(

@@ -60,7 +60,12 @@ const CLOSED: &[Closed] = {
         ),
         (
             &[Source],
-            &[Graveyard, Hand],
+            &[Graveyard],
+            &[&[P::ExileUntil, P::Graveyard, P::BottomRandom]],
+        ),
+        (
+            &[Source],
+            &[Hand],
             &[EXILES, &[P::Graveyard, P::BottomRandom]],
         ),
         (
@@ -488,7 +493,7 @@ impl Walk<'_, '_> {
         }
         for entry in counters {
             // CR 122.1, 306.5b: loyalty comes from the printed value.
-            if !entry.counter.admitted() {
+            if !entry.counter.valid() {
                 return unaudited("entry counter kind");
             }
             Self::fixed_at_least(&entry.amount, 1, "entry counter amount")?;
@@ -498,7 +503,7 @@ impl Walk<'_, '_> {
 
     /// CR 301.5e, 303.4i: the host an entry names is one permanent, possibly
     /// gone when the cards enter.
-    fn named_host(&self, host: &SetExpr) -> Result<(), KirError> {
+    pub(in crate::kir::check) fn named_host(&self, host: &SetExpr) -> Result<(), KirError> {
         let host = self.origin(host)?;
         let one = host.one && (host.at == At::Battlefield || named_alive(host.named));
         match host.refusal {
@@ -700,7 +705,7 @@ impl Walk<'_, '_> {
         self.env.context == Context::Triggered
             && self.env.event.is_some_and(|event| {
                 *event == EventPattern::self_enters()
-                    || matches!(event, EventPattern::CounterThreshold { object, .. }
+                    || matches!(event, EventPattern::CountersChanged { object, occurs: crate::kir::CounterOccurrence::Reaching(_), .. }
                         if *object == Pred::source())
             })
     }

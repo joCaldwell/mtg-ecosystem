@@ -92,6 +92,7 @@ impl TriggerEventWitness {
             | Self::AbilityActivated { .. }
             | Self::TokenEntered { .. }
             | Self::BecameStatus { .. }
+            | Self::MarkGained { .. }
             | Self::PermanentLeftGame { .. }
             | Self::ResolutionPaid { .. }
             | Self::ResolutionPerformed { .. }
@@ -314,6 +315,7 @@ fn collect_pass(
         summary.unresolved || summary.grant_ability || !observers.state.rules.effects.is_empty();
     let use_intrinsic_cache = !may_have_granted_triggers
         && !status_change
+        && !matches!(&witness, TriggerEventWitness::MarkGained { .. })
         && cast_source.is_none()
         && !matches!(&witness, TriggerEventWitness::StaticApplied { .. });
     let candidate_cards: &[CardId] = if !held {
@@ -730,11 +732,12 @@ fn collect_pass(
                         after,
                         &[],
                     )?;
-                    if let EventPattern::CountersPlaced {
-                        placer: Some(placer),
-                        ..
+                    let mut placed = None;
+                    if let EventPattern::CountersChanged {
+                        by: Some(placer), ..
                     } = pattern
-                        && let Some(change) = matched_witness.shared_counter_change()
+                        && let TriggerEventWitness::CounterChanged { change, .. } = &matched_witness
+                        && change.placed_by.len() > 1
                         && let CounterHolder::Object { object: holder, .. } = change.holder
                     {
                         let occurrence = before
@@ -765,7 +768,11 @@ fn collect_pass(
                         if amount <= Quantity::zero() {
                             return Err("matching counter placement has no amount".into());
                         }
-                        binding.amounts.insert(EventAmountRole::Occurrence, amount);
+                        if pattern.matches_each_counter_placed() {
+                            placed = Some(amount);
+                        } else {
+                            binding.amounts.insert(EventAmountRole::Occurrence, amount);
+                        }
                     }
                     // CR 603.2c, 608.2h: "that many" attackers are those the
                     // matching declaration counts.
@@ -864,7 +871,9 @@ fn collect_pass(
                     } = &matched_witness
                         && use_key.is_none()
                     {
-                        let requested = change.delta().to_usize().unwrap_or(usize::MAX);
+                        let requested = (placed.unwrap_or_else(|| change.delta()))
+                            .to_usize()
+                            .unwrap_or(usize::MAX);
                         txn.preflight_trigger_emission(requested)?;
                         units = u32::try_from(requested)
                             .map_err(|_| "counter trigger count outside stack capacity")?;

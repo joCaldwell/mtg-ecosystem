@@ -541,17 +541,14 @@ pub(super) fn validate_combat_rule(
         StaticRule::CostContribution { contribution } => {
             on_battlefield && condition.is_none() && contribution.valid()
         }
-        StaticRule::Designate {
-            affects,
-            designation,
-        } => {
-            *designation == ObjectDesignation::Goaded
+        StaticRule::Mark { affects, name } => {
+            *name == MarkName::Goaded
                 && on_battlefield
                 && condition.is_none()
                 && declaration_scope_valid(affects, definition, kind)
                 && affects
                     .filter()
-                    .is_none_or(|p| !p.has(&|a| matches!(a, Atom::Designated { .. })))
+                    .is_none_or(|p| !p.has(&|a| matches!(a, Atom::Marked { .. })))
         }
         StaticRule::Combat { affects, rules } => {
             on_battlefield

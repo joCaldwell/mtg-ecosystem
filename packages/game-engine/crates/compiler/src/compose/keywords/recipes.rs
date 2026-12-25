@@ -263,6 +263,7 @@ fn row(name: K) -> Option<Row> {
         K::Embalm | K::Eternalize => any(COST, graveyard_copy),
         K::Encore => any(COST, encore),
         K::Ninjutsu => any(COST, ninjutsu),
+        K::Recover => any(COST, recover),
         K::Reinforce => any(NUMBER_COST, reinforce),
         K::Scavenge => any(COST, scavenge),
         K::Transmute => any(COST, transmute),
@@ -270,6 +271,8 @@ fn row(name: K) -> Option<Row> {
 
         K::Craft => permanent(&[&["cost", "materials"]], craft),
         K::Crew => permanent(NUMBER, crew),
+        K::Saddle => permanent(NUMBER, saddle),
+        K::Station => permanent(NONE, station),
         K::Equip => permanent(
             &[
                 &["cost"],
@@ -293,7 +296,7 @@ fn row(name: K) -> Option<Row> {
         | K::Myriad
         | K::Training => creature(NONE, combat_trigger),
         K::Firebending | K::Mobilize => creature(NUMBER_OR_X, combat_trigger),
-        K::Frenzy | K::Poisonous => creature(NUMBER, combat_trigger),
+        K::Frenzy | K::Poisonous | K::Renown => creature(NUMBER, combat_trigger),
         K::Ingest | K::Provoke => creature(NONE, combat_trigger),
         K::Exalted => permanent(NONE, combat_trigger),
         K::Prowess => creature(NONE, cast_trigger),
@@ -311,6 +314,12 @@ fn row(name: K) -> Option<Row> {
             &[&["amount"], &["filter", "amount"], &["amount", "filter"]],
             devour,
         ),
+        K::Amplify => permanent(NUMBER, amplify),
+        K::Backup => creature(NUMBER, backup),
+        K::Champion => Row {
+            exiles: true,
+            ..permanent(FILTER, champion)
+        },
         K::Riot | K::Unleash => permanent(NONE, counters_or),
         K::Tribute => permanent(NUMBER, tribute),
         K::Evolve | K::Exploit | K::Ravenous => permanent(NONE, entry_trigger),

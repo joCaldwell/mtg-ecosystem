@@ -65,6 +65,7 @@ mod library;
 mod library_exile_until;
 mod mana_production;
 mod mana_spent;
+mod marks;
 mod modal_double_faced;
 mod modes;
 mod move_replacements;
@@ -309,7 +310,7 @@ fn placed_on_creature(g: &mtg_core::testkit::Game, seat: u8) -> bool {
     let query = HistoryQuery {
         window: kir::HistoryWindow::Turn,
         player: HistoryPlayer::Controller,
-        event: HistoryEvent::CountersPlaced {
+        event: HistoryEvent::CountersChanged {
             counter: None,
             holder: kir::Pred(vec![kir::Atom::Type {
                 kind: mtg_contracts::CardKind::Creature,

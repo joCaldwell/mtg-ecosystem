@@ -770,14 +770,14 @@ test('one resolution\'s like moves from hidden zones read in APNAP order, its pu
   assert.deepEqual(lines(observeLog(null, 'match', [full!, { ...wiped!, events: [by('resolution'), ...gems.map((t) => ({ kind: 'moved' as const, from: field, to: yard(t.owner), previous: t.handle })),
     ended('k', { destination: null })] }])), ['Seat 2: [Relic] ability resolved · 3 artifacts went to the graveyard', "  Seat 3's [Gem] ×2 went to the graveyard", '  [Gem] went to the graveyard']);
 });
-test("core's designations: goaded, monstrous, and a Room's door by its printed half (CR 701.15a, 701.37a, 709.5e)", () => {
+test("core's marks: goaded, monstrous, and a Room's door by its printed half (CR 701.15a, 701.37a, 709.5e)", () => {
   const objects = [card('b1', 'bear', field, 1), card('b2', 'bear', field, 1), card('a1', 'alpha', field), card('r1', 'room', field), card('r2', 'relic', field, 0, { copied_oracle_id: 'room' }), card('e1', 'elf', { zone: 'exile' })];
   // A Room merged under a creature keeps its doors; a copy of that pile names only the creature (CR 709.5, 731.2).
   objects.push(card('m1', 'bear', field, 0, { merged: [{ oracle_id: 'bear' }, { oracle_id: 'room' }] }), card('m2', 'elf', field, 0, { copied_oracle_id: 'bear' }));
   const [p, q] = steps(view({ objects }), view({ objects }));
-  const designated = (object: string, designation: unknown) => ({ kind: 'object_designated', player: 0, object, designation }) as Event;
-  assert.deepEqual(lines(observeLog(null, 'match', [p!, { ...q!, events: [designated('b1', 'goaded'), designated('b2', 'goaded'), designated('a1', 'monstrous'), designated('r1', { unlocked: { half: 'right' } }), designated('r2', { unlocked: { half: 'right' } }), designated('m1', { unlocked: { half: 'left' } }), designated('m2', { unlocked: { half: 'left' } }), designated('e1', { exiled: { designation: 'plotted' } })] }])),
-    ['You: Goaded [Bear] ×2', 'You: [Alpha] became monstrous', 'You: Unlocked [Yard Door] ×2', 'You: Unlocked [Glass Door]', 'You: Unlocked [Bear (left door)]', 'You: [Elf] became plotted']);
+  const marked = (object: string, name: string, half?: string, lost?: boolean) => ({ kind: 'marked', player: 0, lost, holder: { entity: 'object', object }, mark: { name, half } }) as Event;
+  assert.deepEqual(lines(observeLog(null, 'match', [p!, { ...q!, events: [marked('b1', 'goaded'), marked('b2', 'goaded'), marked('a1', 'monstrous'), marked('r1', 'unlocked', 'right'), marked('r2', 'unlocked', 'right'), marked('m1', 'unlocked', 'left'), marked('m2', 'unlocked', 'left'), marked('r1', 'unlocked', 'left', true), marked('b1', 'suspected'), marked('b1', 'suspected', undefined, true), { kind: 'plotted', player: 0, object: 'e1' }] }])),
+    ['You: Goaded [Bear] ×2', 'You: [Alpha] became monstrous', 'You: Unlocked [Yard Door] ×2', 'You: Unlocked [Glass Door]', 'You: Unlocked [Bear (left door)]', 'You: Locked [Glass Door]', 'You: [Bear] became suspected', 'You: [Bear] is no longer suspected', 'You: [Elf] became plotted']);
 });
 test('turning face up and transforming read once, a transformed card by both its faces, never a name this seat was not sent', () => {
   const down = card('m', '', field, 1, { face_down: true, names: [] }), [from, to] = steps(view({ objects: [down, card('w', 'elf', field)] }), view({ objects: [card('m', 'bear', field, 1), card('w', 'alpha', field)] }));
@@ -991,9 +991,11 @@ test('a player leaving reveals their face-down cards by name, once (CR 708.9)', 
   assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'player_left', player: 1, objects: ['f1', 'f2'], permanents: 2 }] }, c!])),
     ['Seat 2: Left the game\u00a0· 2 permanents removed', 'Seat 2: Revealed face-down cards: [Bear] ×2']);
 });
-test('the monarch, the city\'s blessing and an emblem read once gained', () => {
-  const emblems = [{ owner: 0, creator: 'alpha', abilities: ['Fly.'] }, { owner: 0, name: 'The Ring', abilities: ['Tempt.'] }], players = [seat(0, { monarch: true, citys_blessing: true }), seat(1)];
-  assert.deepEqual(lines(read(view({ emblems: [{ ...emblems[0]!, owner: 1 }] }), view({ players, emblems }), view({ players, emblems }))), ['You: Became the monarch', "You: Got the city's blessing", 'You: Got an emblem from [Alpha]', 'You: Got an emblem named The Ring']);
+test('the monarch, the city\'s blessing, speed and an emblem read once gained', () => {
+  const emblems = [{ owner: 0, creator: 'alpha', abilities: ['Fly.'] }, { owner: 0, name: 'The Ring', abilities: ['Tempt.'] }], gains = ['monarch', 'citys_blessing'].map((name) => ({ kind: 'marked', player: 1, holder: { entity: 'player', player: 0 }, mark: { name } }) as Event);
+  gains.push({ kind: 'marked', player: 1, holder: { entity: 'player', player: 0 }, mark: { name: 'speed', number: 2 } } as Event);
+  const [a, b, c] = steps(view({ emblems: [{ ...emblems[0]!, owner: 1 }] }), view({ emblems }), view({ emblems }));
+  assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: gains }, c!])), ['You: Became the monarch', "You: Got the city's blessing", 'You: Speed is now 2', 'You: Got an emblem from [Alpha]', 'You: Got an emblem named The Ring']);
   // Its trigger goes by the emblem from the stack to its end, never by its text.
   const row = (label: string) => ({ ...spell('', 0, { handle: label }), spell: null, triggered: { handle: label, ability: { origin: 'emblem', label } } }) as unknown as View['stack'][number];
   const [quiet, both, over] = steps(view({ emblems }), view({ emblems, stack: [row('Fly.'), row('Tempt.')] }), view({ emblems }));

@@ -78,7 +78,7 @@ export function useOverlayDismiss(panel: RefObject<HTMLElement | null>, open: bo
     const keep = (node: unknown) => (node as Element | null)?.matches?.(OVERLAY_KEEP) ?? false;
     const listen = (event: Event) => {
       if (!overlayDismisses(event, element, keep)) return;
-      if (event.type === 'keydown' && doc.querySelector('dialog:modal, [aria-modal="true"], [popover]:popover-open')) return;
+      if (event.type === 'keydown' && doc.querySelector('dialog:modal, [aria-modal="true"], [popover]:popover-open:not([aria-hidden])')) return;
       if (event.type === 'keydown') event.preventDefault();
       latest.current?.();
     };

@@ -259,7 +259,7 @@ pub(crate) fn static_interference(
             }
             StaticRule::CostContribution { .. }
             | StaticRule::Combat { .. }
-            | StaticRule::Designate { .. }
+            | StaticRule::Mark { .. }
             | StaticRule::CantTurnOver { .. }
             | StaticRule::CantBeCountered { .. }
             | StaticRule::RestrictStackActions
@@ -285,7 +285,7 @@ pub(crate) fn static_interference(
         StaticEffect::ChooseOnEntry { .. }
         | StaticEffect::EnterAsCopy { .. }
         | StaticEffect::EntersTapped { .. }
-        | StaticEffect::EntersDesignated { .. }
+        | StaticEffect::EntersMarked { .. }
         | StaticEffect::DayOnEntry {}
         | StaticEffect::PayLifeOrEnterTapped { .. }
         | StaticEffect::RevealOrEnterTapped { .. }
@@ -583,8 +583,7 @@ fn atom_stable(atom: &Atom, counters_move: bool) -> bool {
         | Atom::Parity { .. }
         | Atom::SharesValue { .. }
         | Atom::Chosen { .. }
-        | Atom::ClassLevel { .. }
-        | Atom::Designated { .. }
+        | Atom::Marked { .. }
         | Atom::Attacking { .. }
         | Atom::Blocking { .. }
         | Atom::Blocked { .. }
@@ -633,7 +632,7 @@ fn cond_stable(cond: &Cond, counters_move: bool, may_leave: &impl Fn(&Pred) -> b
         Cond::Compare { .. }
         | Cond::Exists { .. }
         | Cond::Satisfies { .. }
-        | Cond::Designated { .. }
+        | Cond::Marked { .. }
         | Cond::Past { .. }
         | Cond::DeclaredAttackers { .. } => false,
         // CR 605.1a: no mana ability changes the phase, or makes it day or night.
@@ -861,7 +860,7 @@ fn cond_reads_pt(cond: &Cond) -> bool {
         Cond::Not { condition } => cond_reads_pt(condition),
         Cond::All { conditions } => conditions.iter().any(cond_reads_pt),
         Cond::Among { player, players } => players_read_pt(player) || players_read_pt(players),
-        Cond::Designated { players, .. } => players_read_pt(players),
+        Cond::Marked { players, .. } => players_read_pt(players),
         Cond::Past { .. }
         | Cond::DeclaredAttackers { .. }
         | Cond::CurrentPhase { .. }
@@ -906,8 +905,7 @@ fn mana_tap(event: &EventPattern, charge: &mut impl FnMut(usize) -> Option<()>) 
             mana_tap(first, charge)? || mana_tap(second, charge)?
         }
         EventPattern::Grouped { pattern, .. } => mana_tap(pattern, charge)?,
-        EventPattern::CounterThreshold { .. }
-        | EventPattern::CountersPlaced { .. }
+        EventPattern::CountersChanged { .. }
         | EventPattern::Enters { .. }
         | EventPattern::Dies { .. }
         | EventPattern::BecomesStatus { .. }
@@ -932,6 +930,7 @@ fn mana_tap(event: &EventPattern, charge: &mut impl FnMut(usize) -> Option<()>) 
         | EventPattern::CoinFlip { .. }
         | EventPattern::LinkedStaticApplied { .. }
         | EventPattern::KeywordAction { .. }
+        | EventPattern::MarkGained { .. }
         | EventPattern::LandPlayed { .. }
         | EventPattern::Moves { .. }
         | EventPattern::LeavesBattlefield { .. }

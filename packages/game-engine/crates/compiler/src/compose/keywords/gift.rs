@@ -52,6 +52,7 @@ pub(in crate::compose) fn gift(
             tapped,
             counters: vec![],
             attacking: None,
+            attached: None,
         },
     };
     let mut option = CastOption::new(

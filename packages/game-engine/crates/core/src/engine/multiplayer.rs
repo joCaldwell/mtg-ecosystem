@@ -507,7 +507,6 @@ fn begin_departure(
     txn.rules_mut().players[player.0 as usize].status = PlayerStatus::Left;
     // Also a player who lost to the answer their concession waited for.
     txn.rules_mut().pending_concessions.retain(|p| *p != player);
-    txn.transfer_departing_designation(player)?;
     // CR 800.4a: the leaving player's emblems leave the game too.
     txn.rules_mut()
         .emblems
@@ -608,7 +607,8 @@ fn apply_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> {
 fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> {
     let bodies = replacement::body::set_aside(txn)?;
     txn.refresh_controllers(player)?;
-    txn.grant_ascend()?;
+    marks::pass_on(txn, player)?;
+    marks::grant_automatic(txn)?;
     txn.refresh_action_choice()?;
     // A departure can remove a legend or change a controller while choices
     // are pending. Recompute the entire SBA wave; no stale keep survives.

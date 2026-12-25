@@ -228,7 +228,7 @@ pub(super) fn project_or_reuse_stored_object(
         owner,
         controller,
         zone,
-        designations,
+        marks,
         tapped,
     } = &old.0.value;
     let turn_number = txn.state.rules.turn.number;
@@ -251,7 +251,7 @@ pub(super) fn project_or_reuse_stored_object(
         && counters
             .iter()
             .zip(&object.counters)
-            .all(|(a, b)| a.kind == mtg_view::counter_kind_label(&b.kind) && a.count == b.count);
+            .all(|(a, b)| a.kind == b.kind.name() && a.count == b.count);
     if !object_fields_match {
         let projected: VisibleObject<HandleId<b'o'>, HandleId<b'e'>> =
             txn.project_visible_object(viewer, object, Some(index), Some(cores))?;
@@ -283,7 +283,7 @@ pub(super) fn project_or_reuse_stored_object(
         && *activation_bans == core.activation_bans
         && *token == object_core::shown_token(object, core.token.clone(), identified)
         && *mana_text == core.mana_text
-        && *designations == core.designations
+        && *marks == core.marks
         && characteristics.as_ref() == Some(&core.characteristics)
         && (if identified {
             *faces == core.faces
@@ -446,7 +446,7 @@ fn project_exiled_face_down<H, E>(
         permission_used_this_turn: false,
         counters: vec![],
         attack_ready: false,
-        designations: Default::default(),
+        marks: Default::default(),
         tapped: false,
         phased_out: false,
     })
@@ -523,7 +523,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         mana_ability_used,
         characteristics,
         names,
-        designations,
+        marks,
     } = match cores {
         Some(cores) => {
             let mut cores = cores.borrow_mut();
@@ -607,7 +607,7 @@ fn project_visible_object<H: Clone + Ord, E>(
             .counters
             .iter()
             .map(|stack| mtg_view::VisibleCounter {
-                kind: mtg_view::counter_kind_label(&stack.kind),
+                kind: stack.kind.name(),
                 count: stack.count.clone(),
             })
             .collect(),
@@ -626,7 +626,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         owner: physical.owner,
         controller: object.controller,
         zone: object.zone,
-        designations,
+        marks,
         tapped: object.tapped,
     })
 }

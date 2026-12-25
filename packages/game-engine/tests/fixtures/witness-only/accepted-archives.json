@@ -1,14 +1,14 @@
 [
   {
     "cut": "r7",
-    "manifest_file": "archive-manifest-r7-candidate-2120c0f2c26d0fa543a06990171bbb6747ae1285b97e8fedd5a3617858d48628.json",
-    "manifest_sha256": "2120c0f2c26d0fa543a06990171bbb6747ae1285b97e8fedd5a3617858d48628",
-    "file_sha256": "e99a8562709ea1a487ce5f1e14dc9f78020fb8f9f76a61303b4645b1277c8896",
-    "parser_revision": "a66ce7ecebf4f1f85a9ae6ef2402d0656b18dc2d",
-    "parser_source_sha256": "75d1a7ac136f21cfa9787fbc8e900cd5eea39c2b73918c113a1a1f21b44b0c58",
+    "manifest_file": "archive-manifest-r7-candidate-ac5ed4b68bb9fdf062117787c359f8423fd59b336fb073efe78bb77707cac0b7.json",
+    "manifest_sha256": "ac5ed4b68bb9fdf062117787c359f8423fd59b336fb073efe78bb77707cac0b7",
+    "file_sha256": "37635901db094d94377e1ccd2b95eb7362bb4f415ef0e29b579f9c93c66a052a",
+    "parser_revision": "0cedfba3240b3c94d32a7d5245109156ffe2a05a",
+    "parser_source_sha256": "f08a32ffd77b24b996ffb5486b557e4f8f8b54fbaed27f47e6db7aeed121fff3",
     "corpus_sha256": "6d478a565f622ff23d8373e31914fe5bcc141b521d5a2f4d23fcdfee90aa20f4",
     "r6": {
-      "file_bytes": 435223344,
+      "file_bytes": 435225098,
       "max_line_bytes": 96190,
       "input_records": 39412,
       "canonical_records_sha256": "b1782c85d8e00f4ca518671fc6767d5618db6f3e8468dfbf9bae37ea7cb7f1c3",
@@ -21,8 +21,8 @@
     },
     "baseline": {
       "cut": "r7",
-      "manifestSha256": "ad82c38aa91d9a41dd667efa975136e89c23d0c3088adfdab79f1c0dcf026ac9",
-      "fileSha256": "b74488e294127da2a8b7113676f6a65813bac85635a84cfbd6b9d647df3d5214"
+      "manifestSha256": "2120c0f2c26d0fa543a06990171bbb6747ae1285b97e8fedd5a3617858d48628",
+      "fileSha256": "e99a8562709ea1a487ce5f1e14dc9f78020fb8f9f76a61303b4645b1277c8896"
     }
   }
 ]

@@ -302,7 +302,7 @@ fn mana_hints_match_the_payment_that_follows() {
                     | Action::TurnFaceUp { object: o, .. }
                     | Action::UnlockDoor {
                         permanent: o,
-                        half: DoorHalf::Right,
+                        half: SplitHalf::Right,
                     },
             } => *o == card,
             Candidate::Action {
@@ -411,5 +411,38 @@ fn mana_hints_count_triggers_and_sources_that_stay() {
         let hint = read(&mut g, 0).decision.unwrap().mana_hint;
         assert_eq!(hint, Some(ManaHint::Insufficient), "{board}");
         assert_recoverable((&g).into());
+    }
+}
+
+/// CR 400.7d, 601.2h: the colors of a hybrid symbol are asked only while a text
+/// may read what the spell being cast was paid with.
+#[test]
+fn colors_are_asked_only_of_a_spell_whose_mana_is_read() {
+    use mtg_core::ManaHint;
+    let cards = [
+        record!("68ca91ba-31fb-47e0-9b32-e4f3504cbbca"), // Safehold Elite
+        record!("74fedfc4-3eb7-4845-9d3e-9d5243a0062a"), // Court Hussar
+        record!("08aaafc7-5fc0-4c28-a361-2a22536ec080"), // Void Mirror
+        record!("52867cdd-8bf2-4cae-bb8d-0f16a18a455b"), // Vibrance
+    ];
+    for (board, asks) in [
+        // Court Hussar reads only its own cast.
+        ("0H Safehold Elite; 0B Court Hussar", false),
+        // Void Mirror reads the cast of every spell.
+        ("0H Safehold Elite; 0B Void Mirror", true),
+        // Vibrance reads its own.
+        ("0H Vibrance", true),
+    ] {
+        let mut g = setup(&cards, &format!("any; {board}; 0B Forest*3; 0B Plains"));
+        exec(&mut g, "cast 0");
+        let hint = read(&mut g, 0).decision.unwrap().mana_hint;
+        let announced = matches!(
+            hint,
+            Some(ManaHint::CostOutcomes {
+                announce: Some(_),
+                ..
+            })
+        );
+        assert_eq!(announced, !asks, "{board}");
     }
 }

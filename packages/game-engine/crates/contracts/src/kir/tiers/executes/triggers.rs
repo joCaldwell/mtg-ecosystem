@@ -167,9 +167,8 @@ fn event_trigger(
     }
     if let Some(chapter) = a.chapter
         && (!d.characteristics.is_saga()
-            || !matches!(pattern, kir::EventPattern::CounterThreshold {
-                object, counter: kir::CounterKind::Lore, threshold, increasing: true,
-            } if *object == kir::Pred::source() && *threshold == chapter && chapter > 0)
+            || *pattern
+                != kir::EventPattern::own_counters_reach(kir::CounterKind::Lore, chapter, false)
             || a.condition.once_each_turn()
             || a.condition.turn().is_some()
             || a.condition.intervening_if().is_some())
@@ -262,10 +261,7 @@ fn event_trigger(
         // CR 113.6k/m, 702.29c: self-discard and own-graveyard moves
         // also function on instant and sorcery cards.
         FunctioningZone::Graveyard => kind != CardKind::Planeswalker,
-        FunctioningZone::Battlefield => !matches!(
-            kind,
-            CardKind::Instant | CardKind::Sorcery | CardKind::Planeswalker
-        ),
+        FunctioningZone::Battlefield => !matches!(kind, CardKind::Instant | CardKind::Sorcery),
         // CR 702.62a: a card in exile, of any kind.
         FunctioningZone::Exile => true,
         // CR 114.4: only an emblem's ability functions in the command zone.

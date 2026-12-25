@@ -285,7 +285,8 @@ pub(in crate::engine) struct StaticSummary {
     pub layer_control: bool,
     pub zoned_continuous: bool,
     pub combat_rules: bool,
-    pub designates: bool,
+    /// CR 701.15b: a static marks permanents.
+    pub marks: bool,
     pub activation_prohibitions: bool,
     pub player_restrictions: bool,
     pub player_keywords: bool,
@@ -574,16 +575,12 @@ state_layout! {
         losing_players: Vec<PlayerId>,
         #[serde(with = "shared_map")]
         cards: Arc<BTreeMap<CardId, Card>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        monarch: Option<PlayerId>,
         /// CR 732.1: day or night; none until something makes it either.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         day_night: Option<mtg_contracts::kir::DayNight>,
         /// CR 502.2: whose turn the previous one was, for the untap step.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         previous_turn_owner: Option<PlayerId>,
-        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-        citys_blessing: BTreeSet<PlayerId>,
         cast_uses: Seats<Vec<cast_uses::CastUse>>,
         commanders: Shared<CommanderLedger>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]

@@ -165,24 +165,10 @@ impl ObjectFacts for DerivedObject<'_> {
     fn phased_out(&self) -> bool {
         self.object.phased_out.is_some()
     }
-    fn level_matches(&self, cmp: mtg_contracts::kir::Cmp, level: u8) -> Tri {
-        self.object.designations.level_matches(cmp, level).into()
-    }
-    fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri {
-        use mtg_contracts::kir::ObjectDesignation::*;
-        match designation {
-            Monstrous | Prepared | Unlocked { .. } => {
-                self.object.designations.has(designation).into()
-            }
-            RingBearer => self.object.ring_bearer().into(),
-            Goaded => self
-                .game
-                .object_designations(self.object)
-                .map_or(Tri::Unknown, |d| d.has(designation).into()),
-            Exiled { designation } => {
-                ExilePermission::has(self.object.exile_permission, designation).into()
-            }
-        }
+    fn marked(&self, name: MarkName, is: Option<&MarkIs>) -> Tri {
+        self.game
+            .effective_marks(self.object)
+            .map_or(Tri::Unknown, |marks| marks.passes(name, is).into())
     }
     fn face_down(&self) -> Tri {
         self.object.face_down.is_some().into()
@@ -364,17 +350,8 @@ impl ObjectFacts for BeforeFacts<'_> {
     fn phased_out(&self) -> bool {
         self.fact.phased_out.is_some()
     }
-    fn level_matches(&self, cmp: mtg_contracts::kir::Cmp, level: u8) -> Tri {
-        self.fact.designations.level_matches(cmp, level).into()
-    }
-    fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri {
-        match designation {
-            mtg_contracts::kir::ObjectDesignation::Exiled { designation } => {
-                ExilePermission::has(self.fact.exile_permission, designation)
-            }
-            _ => self.fact.effective_designations.has(designation),
-        }
-        .into()
+    fn marked(&self, name: MarkName, is: Option<&MarkIs>) -> Tri {
+        self.fact.effective_marks.passes(name, is).into()
     }
     fn face_down(&self) -> Tri {
         self.fact.face_down.is_some().into()

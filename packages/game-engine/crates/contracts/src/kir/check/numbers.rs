@@ -220,7 +220,7 @@ impl Counting<'_, '_, '_> {
                     Ref::Target { slot, .. } => step && walk.permanent_target(*slot)?,
                     _ => false,
                 };
-                self.open(supplied && kind.is_none_or(CounterKind::admitted))
+                self.open(supplied && kind.is_none_or(CounterKind::valid))
             }
             // The event object's or the paid object's facts are recorded.
             (OfThing::Stat(_), Ref::EventObject { .. }) => Ok(()),
@@ -371,7 +371,7 @@ impl Knows for Counting<'_, '_, '_> {
         let known = match fact {
             Fact::Is { object, is } => return walk.is_thing(object, is),
             Fact::Among { player, players } => return walk.membership(player, players),
-            Fact::Designated { players } => return walk.names(players).map(|()| Answer::Always),
+            Fact::Marked { players } => return walk.names(players).map(|()| Answer::Always),
             Fact::Decision { of } => {
                 return Ok(match walk.decision(of)? {
                     true => Answer::Guarded,

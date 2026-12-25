@@ -3,7 +3,9 @@
 //! Freeze instruction allocations, then place all surviving amounts in one
 //! batch. Resolving effects and bound payments share placement settlement.
 use super::*;
-use mtg_contracts::kir::{CounterKind, PlayerCounterKind, PlayerCounters};
+use mtg_contracts::kir::{
+    Amount, CounterKind, CounterPick, PickedValue, PlayerCounterKind, PlayerCounters, Resolved,
+};
 
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -631,43 +633,54 @@ fn annihilation(o: &Object) -> Option<ProposedEvent> {
 }
 /// CR 400.7, 608.2b, 609.3: remove as many as possible from the exact
 /// source, legal target or bound object while that incarnation exists
-/// on the battlefield or in exile (CR 701.56a, 702.62a). `None` kind is
-/// every kind and `None` amount is all; several objects are one
-/// simultaneous event.
+/// on the battlefield or in exile (CR 701.56a, 702.62a). No amount is all;
+/// several objects are one simultaneous event.
 pub(super) fn counter_removal(
     txn: &RulesTxn,
     task: &kir::Task,
     from: &mtg_contracts::kir::SetExpr,
-    counter: Option<&CounterKind>,
-    amount: Option<&Quantity>,
+    counter: &CounterPick,
+    amount: Option<&Amount>,
 ) -> Result<Option<EventGroup>, String> {
     let ids = txn.control_objects(task, from)?;
-    if amount.is_some() && ids.len() > 1 {
-        return Err("counter removal needs one object".into());
-    }
+    let counted = match amount {
+        None | Some(Amount::Share { .. }) => None,
+        Some(amount) => match txn.number(task, amount)? {
+            Resolved::Present(amount) => Some(amount),
+            Resolved::Absent(_) => return Ok(None),
+        },
+    };
     let mut occurrences = Vec::new();
     for object in ids {
         let Some(row) = txn.current(object).ok().filter(|row| row.holds_counters()) else {
             continue;
         };
         let kinds: Vec<CounterKind> = match counter {
-            Some(kind) => vec![kind.clone()],
-            None => row.counter_kinds().collect(),
+            CounterPick::Named(kind) => vec![kind.clone()],
+            CounterPick::Chosen { of } => match kir::control::bound_answer(task, of)? {
+                PickedValue::CounterKind { counter } => vec![counter],
+                _ => return Err("unbound counter kind".into()),
+            },
+            CounterPick::Each => row.counter_kinds().collect(),
+            CounterPick::Any => return Err("an undivided total across kinds".into()),
         };
-        let counters: Vec<CounterAmount> = kinds
-            .into_iter()
-            .filter_map(|kind| {
-                let have = row.counter_count(&kind);
-                let take = match amount {
-                    Some(amount) => std::cmp::min(have, amount.clone()),
-                    None => have,
-                };
-                (take > Quantity::zero()).then_some(CounterAmount {
-                    counter: kind,
-                    amount: take,
-                })
-            })
-            .collect();
+        let mut counters = vec![];
+        for counter in kinds {
+            let have = row.counter_count(&counter);
+            let amount = match amount {
+                Some(Amount::Share { var }) => {
+                    let kind = Candidate::CounterKind {
+                        counter: counter.clone(),
+                    };
+                    kir::control::shared(task, *var, &kind)?.unwrap_or_default()
+                }
+                _ => counted.clone().unwrap_or_else(|| have.clone()),
+            };
+            let amount = std::cmp::min(have, amount);
+            if amount > Quantity::zero() {
+                counters.push(CounterAmount { counter, amount });
+            }
+        }
         if !counters.is_empty() {
             occurrences.push(ProposedEvent::RemoveCounters {
                 object: row.id,
@@ -702,8 +715,7 @@ fn authorize_counter_removal(
         return Err("missing counter removal instruction".into());
     };
     if *cause != txn.instruction_cause(frame, block)?
-        || counter_removal(txn, task, from, counter.as_ref(), amount.as_ref())?.as_ref()
-            != Some(group)
+        || counter_removal(txn, task, from, counter, amount.as_ref())?.as_ref() != Some(group)
     {
         return Err("counter removal must match its recipient and instruction".into());
     }

@@ -6,7 +6,7 @@ use mtg_contracts::kir::{
     Ref, ReplacedEvent, ReplacementUses, SetExpr, TokenChange, Verb, Waits, ZoneExpr,
 };
 use mtg_contracts::{Quantity, QuantityModification};
-use mtg_view::{beginning_step_label, counter_kind_label};
+use mtg_view::beginning_step_label;
 
 use super::names::ref_name;
 use super::phrases::{
@@ -251,10 +251,7 @@ pub(super) fn prevention_followup(
                 ) {
                     return more();
                 }
-                phrases.push(format!(
-                    "Put that many {} counters on it",
-                    counter_kind_label(&p.counter)
-                ));
+                phrases.push(format!("Put that many {} counters on it", p.counter.name()));
             }
             _ => return more(),
         }
@@ -292,7 +289,7 @@ pub(in crate::engine) fn format_condition(
             right: Amount::Fixed { value },
         } if *value == Quantity::from(1) => {
             let obj = ref_name(object, source, recipient)?;
-            let counter = format!("{} counter", counter_kind_label(kind));
+            let counter = format!("{} counter", kind.name());
             Some(format!("{obj} has {} on it", article(&counter)))
         }
         Cond::Satisfies { object, filter } => {
