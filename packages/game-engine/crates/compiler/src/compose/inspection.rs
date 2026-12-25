@@ -885,7 +885,9 @@ fn hidden_match_decides(var: u32, node: &Node) -> Result<(), Failure> {
 /// The viewer's own library prefix (`own_prefix`) is the exception: its
 /// choice is asked whenever the prefix is not empty, whatever its filter
 /// matches (`AskKind::PickInspected`), and the viewer owns every zone its
-/// cards can reach, so it follows them there. Only the partition of a
+/// cards can reach, so it follows them there. One that has to take a card
+/// that fits, and hides it unrevealed, would tell the others whether one did.
+/// The partition of a
 /// choice whose chosen cards and rest both stay in that library
 /// ("put one on top and the rest on the bottom") would reach a seat that
 /// remembered a card's position (CR 401.4), so that rejects as
@@ -894,7 +896,7 @@ fn private_choices(var: u32, own_prefix: bool, node: &Node) -> Result<(), Failur
     node.try_walk(kir::Edges::BODIES, &mut |node| match node {
         Node::Choose {
             var: chosen,
-            domain: kir::ChoiceDomain::Objects { set, .. },
+            domain: kir::ChoiceDomain::Objects { set, minimum, .. },
             body,
             ..
         } if let Some(shown) = set.shown_cards()
@@ -904,7 +906,11 @@ fn private_choices(var: u32, own_prefix: bool, node: &Node) -> Result<(), Failur
                 return reject("private_library_split");
             }
             if own_prefix {
-                return Ok(());
+                let owed = *minimum != Amount::fixed(0) && !shown.filter.is_empty();
+                return match owed && hides(*chosen, body) && !reveals(*chosen, body) {
+                    true => reject("private_match_decision"),
+                    false => Ok(()),
+                };
             }
             if !shown.filter.is_empty() {
                 return reject("private_match_decision");
@@ -939,6 +945,17 @@ fn splits_library(pool: u32, chosen: u32, node: &Node) -> bool {
         Ok::<(), std::convert::Infallible>(())
     });
     moved == (true, true)
+}
+
+/// Whether `node` shows everyone the cards `chosen` binds.
+fn reveals(chosen: u32, node: &Node) -> bool {
+    node.any_along(kir::Edges::BODIES, &mut |node| {
+        matches!(node, Node::Inspect {
+            source: kir::InspectSource::Objects { set },
+            visibility: kir::InspectVisibility::Public,
+            ..
+        } if set.shown_cards().is_some_and(|shown| shown.var == chosen))
+    })
 }
 
 /// Whether `node` moves the cards `chosen` binds into a hidden zone

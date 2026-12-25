@@ -278,6 +278,24 @@ fn an_order_and_a_look_reach_only_the_seat_that_may_know_them() {
     assert_eq!(*owner, placed(cards.clone(), true));
     cards.sort();
     assert_eq!(others, [(); 3].map(|()| placed(cards.clone(), false)));
+    // Two creatures go on top of their owner's library in view of all, and
+    // Portent's caster arranges them: the owner is told the names, not the order.
+    let mut g = setup(
+        &[
+            record!("e744dbb6-2d56-462a-8d49-d79c73944048"),
+            record!("30cc8f7b-3c28-40f5-8f8f-157e8212280b"),
+        ],
+        "any; empty; 0H Portent; 0H Time Ebb*2; 0B Island*7; 1B Grizzly Bears; 1B Colossal Dreadmaw",
+    );
+    exec(&mut g, "play 1 t=10 pay=3..=5; play 2 t=11 pay=6..=8");
+    let seats = g.capture_table_events(|g| {
+        exec(g, "play 0 t=p1 pay=9 prio; choice; orderc 10,11; choice");
+    });
+    let ordered = seats[1].iter().find_map(|e| match e {
+        E::LibraryPlaced { cards, ordered, .. } => Some((cards.len(), *ordered)),
+        _ => None,
+    });
+    assert_eq!(ordered, Some((2, false)));
     // Extortion's controller looks at a hand.
     let seats = told(
         record!("8841fdb9-0565-4ef5-814c-293c14242741"),

@@ -808,6 +808,14 @@ impl Task {
                 if cards.contains(&object))
         })
     }
+    /// CR 701.20e: whether `object` is one of several cards that not everyone
+    /// was shown.
+    pub(in crate::engine) fn looks_among(&self, object: ObjectId) -> bool {
+        self.bindings.values().any(|binding| {
+            matches!(binding, Binding::Inspected { cards, shown_to, .. }
+                if *shown_to != Shown::All && cards.len() > 1 && cards.contains(&object))
+        })
+    }
     /// The filter by which `set` finds cards among those a search shows.
     pub(in crate::engine) fn searched<'s>(&self, set: &'s SetExpr) -> Option<&'s kir::Pred> {
         let shown = set.shown_cards()?;

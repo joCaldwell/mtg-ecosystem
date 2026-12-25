@@ -217,7 +217,23 @@ fn lower_move(
         }
         // CR 400.7, 608.2c: the permanent an earlier instruction put onto
         // the battlefield, or one the text already named.
-        MoveExile::Named(what) => Scope::one(referent::permanent(cx, what)?),
+        MoveExile::Named(what) => {
+            let object = referent::permanent(cx, what)?;
+            let any_target = |slot| {
+                (cx.program.targets.iter().filter(|spec| spec.slot == slot))
+                    .any(|spec| spec.things.len() > 1)
+            };
+            match (object, what) {
+                // CR 115.4: "any target" is "that creature" only while it is
+                // a creature.
+                (Ref::Target { slot, .. }, ast::ObjectRef::That(that)) if any_target(slot) => {
+                    let mut is = describe(&that.filter, Thing::Permanent, &mut Printed::rule())?;
+                    is.0.insert(0, Atom::Is { object });
+                    Scope::matching(is)
+                }
+                _ => Scope::one(object),
+            }
+        }
     };
     let (from, to) = match cause {
         Some(_) => (None, Some(ZoneExpr::Battlefield)),
