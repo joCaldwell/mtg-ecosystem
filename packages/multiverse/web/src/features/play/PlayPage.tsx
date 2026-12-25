@@ -53,6 +53,14 @@ function Setup({ deckId: requested, precon: requestedPrecon, format: requestedFo
   // A match stands open between its games, and before the first while its player chooses who starts.
   const openMatch = useQuery(api.openMatch, [games.data], { resources: [] });
   const match = open ? undefined : openMatch.data?.match ?? undefined, waiting = match?.next ? { ...match, next: match.next } : undefined;
+  // Whoever leaves the table as a game ends is here before the site has saved its result.
+  useEffect(() => {
+    if (!open) return;
+    const timer = setInterval(() => {
+      if (!document.hidden) void api.getGame(open.id).then(({ game }) => { if (game.state !== open.state) games.reload(); }, () => {});
+    }, 3_000);
+    return () => clearInterval(timer);
+  }, [open?.id, open?.state, games.reload]);
   // Another tab may have begun one since; starting a game here would close it unseen.
   useEffect(() => {
     window.addEventListener("focus", openMatch.reload);
