@@ -263,3 +263,53 @@ test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldo
     assert.equal(seen.filter(p => p.endsWith('/resume')).length, 2);
   } finally { session.stop(); restore429(); globalThis.setTimeout = origTimeout; }
 });
+
+test('backfill pages ring entries inside the single poll loop without overlapping or starving live updates, and stops cleanly on eviction', async () => {
+  if (original.state.status !== 'available') throw new Error('opening fixture has a view');
+  const obs = original.state.observation;
+  const viewEntry = (c: string, withEvents = true) => ({ cursor: c, publication: { kind: 'view_replaced' as const, observation: obs }, ...(withEvents ? { events: [] } : {}) });
+  let inFlight = 0, maxInFlight = 0, livePollCalls = 0;
+  const pollLog: { after: string; waitMs?: number }[] = [];
+  const r = rig({
+    async resume() { return { ...structuredClone(original), next: '5' }; },
+    async poll(after, signal, _base, waitMs) {
+      inFlight++; maxInFlight = Math.max(maxInFlight, inFlight);
+      pollLog.push({ after, ...(waitMs !== undefined ? { waitMs } : {}) });
+      try {
+        // First live long-poll hangs until preempted by backfill.
+        if (after === '5' && waitMs === undefined) {
+          return await new Promise<StreamPage>((_, reject) => { signal.addEventListener('abort', () => reject(new SessionFailure('disconnected')), { once: true }); });
+        }
+        // Simulate 400 ms ring/live delay only on backfill pages if needed; keep unit test instant while verifying interleaving.
+        if (after === '1') return { protocol_version: 2, next: '3', has_more: true, entries: [viewEntry('2'), viewEntry('3')] };
+        if (after === '3') return { protocol_version: 2, next: '5', has_more: false, entries: [viewEntry('4'), viewEntry('5')] };
+        if (after === '5' && waitMs === 0) {
+          livePollCalls++;
+          return { protocol_version: 2, next: '6', has_more: false, entries: [viewEntry('6')] };
+        }
+        // Second backfill tests ring eviction (`latest()` at >= until without events).
+        if (after === '6' && waitMs === 0) return { protocol_version: 2, next: '8', has_more: false, entries: [viewEntry('8', false)] };
+        return await new Promise<StreamPage>((_, reject) => { signal.addEventListener('abort', () => reject(new SessionFailure('disconnected')), { once: true }); });
+      } finally { inFlight--; }
+    },
+  });
+  const running = r.controller.join('seat0'); await flush();
+  assert.equal(r.controller.getSnapshot().connection, 'ready');
+  assert.equal(r.controller.getSnapshot().read?.next, '5');
+  const got: string[] = []; let doneResult: boolean | null = null;
+  r.controller.backfill({ after: '1', base: obs, until: '5', onPage(steps) { got.push(...steps.map(s => s.cursor)); }, onDone(ok) { doneResult = ok; } });
+  await flush();
+  assert.equal(maxInFlight, 1, 'never opens a second concurrent poll on the host');
+  assert.deepEqual(got, ['2', '3', '4', '5']);
+  assert.equal(doneResult, true);
+  assert.equal(livePollCalls, 1, 'interleaved live poll picked up cursor 6 between backfill pages');
+  assert.equal(r.controller.getSnapshot().read?.next, '6');
+  // Evicted ring fallback stops honestly with onDone(false).
+  let evictedResult: boolean | null = null;
+  const evictedGot: string[] = [];
+  r.controller.backfill({ after: '6', base: obs, until: '8', onPage(steps) { evictedGot.push(...steps.map(s => s.cursor)); }, onDone(ok) { evictedResult = ok; } });
+  await flush();
+  assert.deepEqual(evictedGot, []);
+  assert.equal(evictedResult, false);
+  r.controller.stop(); await running;
+});

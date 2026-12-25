@@ -262,6 +262,7 @@ export function validateUploadedReplay(raw: Buffer, compressed: boolean, game: R
 
 export interface ExistingReplayMeta {
   readonly schema_version: number;
+  readonly rounds: string;
   readonly partial: number;
   readonly step_count: number;
   readonly last_cursor: string;
@@ -270,19 +271,29 @@ export interface ExistingReplayMeta {
 }
 
 /** Reject lossy overwrites (e.g., partial/shorter upload over an existing fuller recording),
- * while allowing late consumed decision confirmations or longer coverage to update cleanly. */
-export function isNonLossyReplayUpdate(existing: ExistingReplayMeta | undefined, incoming: ValidatedReplay): boolean {
+ * while allowing mid-game checkpoints, reload gaps, quiet-step thinning, and final outcomes
+ * to replace earlier snapshots without letting a shorter second tab win. */
+export function isNonLossyReplayUpdate(existing: ExistingReplayMeta | undefined, incoming: ValidatedReplay, incomingStoredPartial = incoming.partial): boolean {
   if (!existing || existing.schema_version !== incoming.schemaVersion) return true;
   const oldCursor = CURSOR.test(existing.last_cursor) ? BigInt(existing.last_cursor) : -1n;
   const newCursor = BigInt(incoming.lastCursor);
   if (newCursor < oldCursor) return false;
-  if (existing.partial === 0 && incoming.partial) return false;
-  if (existing.partial === 1 && !incoming.partial) return true;
-  if (incoming.stepCount < existing.step_count || incoming.choicesCount < existing.choices_count) return false;
-  if (newCursor > oldCursor) return true;
-  if (incoming.stepCount > existing.step_count) return true;
-  // The same steps, now with how the game ended.
-  return incoming.choicesCount > existing.choices_count || incoming.finished && !incoming.payload.equals(existing.payload);
+  if (newCursor === oldCursor) {
+    if (existing.partial === 0 && incomingStoredPartial) return false;
+    if (existing.partial === 1 && !incomingStoredPartial) return true;
+    if (incoming.stepCount < existing.step_count || incoming.choicesCount < existing.choices_count) return false;
+    if (incoming.stepCount > existing.step_count) return true;
+    // The same steps, now with how the game ended or a late decision confirmation.
+    return incoming.choicesCount > existing.choices_count || incoming.finished && !incoming.payload.equals(existing.payload);
+  }
+  // Further into the game without any gap or front trim: always fuller, even after quiet-step thinning.
+  if (!incoming.partial) return true;
+  // Further into the game, but partial (e.g. reload gap or budget trim): reject a late tab with fewer rounds
+  // or one that lost the start without carrying at least as many steps.
+  const existingRounds = JSON.parse(existing.rounds) as number[];
+  if (incoming.rounds.length < existingRounds.length) return false;
+  const existingFirst = existingRounds[0] ?? 0, incomingFirst = incoming.rounds[0] ?? 0;
+  return incomingFirst <= existingFirst || incoming.stepCount >= existing.step_count;
 }
 
 /** Re-verify stored replay bytes on read (bounded decompression + game/viewer identity).

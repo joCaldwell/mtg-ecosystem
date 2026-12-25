@@ -254,8 +254,8 @@ test("everybody gets their own seat and nobody else's, as the route table says",
       const view = JSON.parse((await ask(f.guest, "GET", "/api/games")).body).games[0];
       assert.deepEqual([view.viewer, view.owner, view.server, view.seats.map((s: { handle: string }) => s.handle)], [1, false, undefined, ["josh", "maya"]]);
     };
-    // One's own record before one's part is over: nothing to watch or keep yet, and no rounds sent.
-    const early: Record<string, number> = { "GET /api/games/:id/replay": 404, "POST /api/games/:id/replay": 409, "POST /api/games/:id/rounds": 400 };
+    // One's own record before one's part is over: nothing saved to read yet, and invalid replay/round bodies are refused.
+    const early: Record<string, number> = { "GET /api/games/:id/replay": 404, "POST /api/games/:id/replay": 400, "POST /api/games/:id/rounds": 400 };
     // Nothing here ends the game: the rows that do are asked last.
     const rows = Object.entries(GAME_ROUTES).filter(([name]) => !["start", "list", "servers", "server_pause", "server_restart", "leave", "end", "remove"].includes(name));
     for (const [name, { path, callers, in_shared_game }] of [...rows, ...Object.entries(GAME_ROUTES).filter(([name]) => name === "leave"), ...Object.entries(GAME_ROUTES).filter(([name]) => name === "end")]) for (const method of GAME_ROUTES[name as keyof typeof GAME_ROUTES].method.split("|")) {
@@ -483,7 +483,11 @@ test("everybody keeps their own part of a game with friends: seat, result, round
   const refused = (work: Promise<unknown>, status: number) => assert.rejects(work, { status });
   try {
     await games.recordRounds(maya, id, [{ round: 1, cursor: "2", seats: [{ seat: 1, life: 7, out: false }] }]);
-    await refused(upload(maya, 1, 3), 409);
+    // Mid-game checkpoints save for the player's own seat, stay hidden from history/recap/export until done, and never reveal outcomes.
+    assert.deepEqual(await upload(maya, 1, 3), { saved: true, kept: false });
+    assert.equal((await games.recap(maya, id)).replay, undefined);
+    assert.deepEqual(exportAccount(db, maya).tables.game_replays, []);
+    await refused(upload(maya, 1, 3, { outcome: "draw" }), 409);
     // The host's name for the game stays theirs, also where it was once saved with the game.
     await games.renameGame(OWNER, id, "Private"); db.prepare("UPDATE game_launches SET record_json=json_set(record_json,'$.title','Private')").run();
     const titles = async (who: Actor) => [(await games.savedView(who, id)).title, (await games.views(who, await games.list(who)))[0]!.title];

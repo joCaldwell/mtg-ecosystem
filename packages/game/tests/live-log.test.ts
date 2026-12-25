@@ -1073,3 +1073,46 @@ test('replay marks confirmed choices once and skips cancelled answers', () => {
   assert.equal(packed.pools.looks!.length, objects.length);
   assert.equal(restored.recording.steps[0]!.observation.decision?.token, decision.token);
 });
+
+test('replay thins quiet mana/tap steps before cutting rounds, merges checkpoints without gaps, and marks incomplete archives partial', () => {
+  // 1) Quiet mana-tap / payment steps thin out before early rounds are cut.
+  const setupStep: LogStep = { cursor: '1', events: [], observation: { ...opening.resume.state.observation, decision: null, decision_context: null, view: { ...base, objects: [], stack: [], players: [seat(0), seat(1)] } } as unknown as LogStep['observation'] };
+  const land = (tapped: boolean) => ({ ...card('l1', 'land', field), tapped });
+  const r1 = new Recording();
+  const baseObs = setupStep.observation;
+  const makeStep = (c: number, round: number, tapped: boolean, hasMana: boolean, events: Event[] = []): LogStep => ({
+    cursor: String(c), events,
+    observation: {
+      ...baseObs, decision: null, decision_context: null,
+      view: view({ round, turn: round, objects: [land(tapped)], players: [seat(0, { mana: (hasMana ? [{ color: 'G' }] : []) as unknown as Player['mana'] }), seat(1)] }),
+    },
+  });
+  // First step (setup) + round 1 anchor + many quiet land-tap/mana steps in round 1 + round 2 anchor.
+  const longBatch: LogStep[] = [setupStep, makeStep(2, 1, false, false)];
+  for (let i = 3; i <= 5900; i++) longBatch.push(makeStep(i, 1, i % 2 === 1, i % 2 === 1));
+  longBatch.push(makeStep(5901, 2, false, false, [{ kind: 'turn_began', number: 2, round: 2, player: 1 }]));
+  r1.append(longBatch);
+  assert.equal(r1.isTrimmed, false, 'quiet mana-tap steps thin before any round is cut');
+  assert.deepEqual([...r1.timeline().rounds.keys()], [0, 1, 2]);
+  assert.equal(r1.timeline().partial, false);
+  // 2) Merging a restored checkpoint + ring bridge replaces the resumed cursor without a gap.
+  const [s1, s2, s3, s4] = [
+    setupStep,
+    makeStep(2, 1, false, false, [{ kind: 'turn_began', number: 1, round: 1, player: 0 }]),
+    makeStep(3, 1, true, true, []),
+    makeStep(4, 2, false, false, [{ kind: 'turn_began', number: 2, round: 2, player: 1 }]),
+  ];
+  const live = new Recording();
+  // Live tab resumed at cursor 3 (no events) then saw cursor 4 live.
+  live.append([{ cursor: s3.cursor, observation: s3.observation }, s4]);
+  assert.equal(live.timeline().partial, true);
+  // Restore checkpoint [s1] then bridge [s2, s3(with events)] -> zero gap, full log from opening.
+  assert.equal(live.merge([s1], [], false), true);
+  assert.equal(live.merge([s2, s3], [], false), true);
+  assert.equal(live.timeline().partial, false);
+  assert.deepEqual(live.steps.map(s => s.cursor), ['1', '2', '3', '4']);
+  // Incomplete archive (stopped before a completed game ended) unpacks as partial.
+  const midPacked = live.pack({ protocol_version: 2, match_id: 'm1', viewer: 0, engine_build_id: 'e', server_build_id: 's', profile: 'p', next: '4', state: { status: 'available', observation: s4.observation }, lifecycle: null, outcome: null }, opening.resume.cards)!;
+  assert.equal(unpackReplay(midPacked, false)!.recording.timeline().partial, false);
+  assert.equal(unpackReplay(midPacked, true)!.recording.timeline().partial, true);
+});

@@ -36,8 +36,8 @@ export interface GameBrowserHost {
   /** Between two games of a match: sideboard, then start the next. */
   onSideboard?: (matchId: string) => void;
   recordRounds?: (rounds: import("../../../shared/contracts.ts").GameRound[]) => void;
-  /** Archive the viewer's own replay on the server, once their part of the game is over. */
-  saveReplay?: (pack: (startIndex?: number) => PackedReplay | null) => Promise<boolean>;
+  /** Archive the viewer's own replay on the server, during play and once their part is over. */
+  saveReplay?: (pack: (startIndex?: number) => PackedReplay | null, options?: { final?: boolean }) => Promise<boolean>;
   api: {
     /** `server` names one of the owner's servers; omitted, the site's own host. */
     /** `seats`: the human's deck first, then each bot's. */

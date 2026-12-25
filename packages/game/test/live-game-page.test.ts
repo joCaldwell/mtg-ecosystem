@@ -446,4 +446,15 @@ test("a replay opens from one's own record, without a seat, also while the other
     assert.equal(table?.props.company, undefined);
     assert.deepEqual([r.grants.length, r.timers.size], [0, 0]);
   } finally { r.stop(); }
+  // Live table mounts immediately from resume without waiting on getReplay, exposing loadReplay for background restore.
+  const slowReplay = deferred();
+  const live = rig(true, null, { onRecap: () => {}, saveReplay: async () => true, getReplay: () => slowReplay.promise });
+  try {
+    live.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" });
+    live.reads[0]!.resolve(live.status("active"));
+    await flush();
+    const session = elements(live.render()).find(n => n.type === "GameSession");
+    assert.ok(session, "table is playable immediately while stored replay has not loaded yet");
+    assert.equal(typeof session.props.back.loadReplay, "function");
+  } finally { live.stop(); }
 });

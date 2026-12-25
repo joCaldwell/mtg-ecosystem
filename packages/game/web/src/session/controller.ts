@@ -20,7 +20,7 @@ export interface ReadTransport {
   resume(signal: AbortSignal): Promise<SeatResume>;
   /** Entries with changes applied to `base`; null when they do not reach the
    *  host's digest, so the caller reads a full view. */
-  poll(after: string, signal: AbortSignal, base: Observation | null): Promise<ResolvedPage | null>;
+  poll(after: string, signal: AbortSignal, base: Observation | null, waitMs?: number): Promise<ResolvedPage | null>;
   /** Optional browser effect called right after the validated opening read
    * arrives, before durable journal recovery and React commit. */
   onOpening?(read: SeatResume, cards: readonly PrintedCard[]): void;
@@ -57,9 +57,26 @@ export interface ReadSnapshot {
 const empty = (): ReadSnapshot => immutable({ command: disabledCommand(), connection: 'idle', binding: null, read: null, trail: [], cards: [], retry: 0, failure: null });
 let nextIncarnation = 0;
 const position = (read: SeatResume) => ({ revision: read.next, token: read.state.status === 'available' ? read.state.observation.decision?.token ?? null : null });
+export interface BackfillRequest {
+  readonly after: string;
+  readonly base: Observation | null;
+  readonly until: string;
+  onPage(steps: readonly TrailStep[], cards: readonly PrintedCard[]): void;
+  onDone(complete: boolean): void;
+}
+interface BackfillJob {
+  after: string;
+  base: Observation | null;
+  readonly until: string;
+  readonly onPage: BackfillRequest['onPage'];
+  readonly onDone: BackfillRequest['onDone'];
+  cancelled: boolean;
+}
 interface Run {
   readonly cancel: ReturnType<SessionEffects<unknown>['cancellation']>;
   pollCancel: ReturnType<SessionEffects<unknown>['cancellation']> | null;
+  pollPreempted: boolean;
+  backfill: BackfillJob | null;
   release: (() => void) | null;
   commands: CommandLifecycle | null;
   transport?: ReadTransport;
@@ -88,10 +105,36 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
     if (run.finishing) return;
     run.finishing = true;
     if (this.#run === run) this.#run = null;
+    if (run.backfill) {
+      const bf = run.backfill;
+      run.backfill = null;
+      if (!bf.cancelled) { bf.cancelled = true; bf.onDone(false); }
+    }
     run.pollCancel?.abort();
     run.cancel.abort();
     run.release?.();
     run.release = null;
+  };
+  /** Pages historical entries from the host's recent ring inside this session's
+   * single poll loop (never opening a second concurrent poll on the host). */
+  backfill = (request: BackfillRequest): (() => void) => {
+    const run = this.#run;
+    if (!run || !this.#current(run)) { request.onDone(false); return () => {}; }
+    if (run.backfill) {
+      const prev = run.backfill;
+      run.backfill = null;
+      if (!prev.cancelled) { prev.cancelled = true; prev.onDone(false); }
+    }
+    const job: BackfillJob = { ...request, cancelled: false };
+    run.backfill = job;
+    if (run.pollCancel) {
+      run.pollPreempted = true;
+      run.pollCancel.abort();
+    }
+    return () => {
+      job.cancelled = true;
+      if (run.backfill === job) run.backfill = null;
+    };
   };
   commandContext = (): CommandContext | null => {
     const run = this.#run, snapshot = this.#snapshot;
@@ -165,7 +208,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
     this.stop();
     const intent = this.#joinIntent;
     if (intent !== this.#joinIntent) return;
-    const run: Run = { cancel: this.#effects.cancellation(), pollCancel: null, release: null, commands: null, finishing: false, incarnation: ++nextIncarnation };
+    const run: Run = { cancel: this.#effects.cancellation(), pollCancel: null, pollPreempted: false, backfill: null, release: null, commands: null, finishing: false, incarnation: ++nextIncarnation };
     this.#run = run;
     this.#update({ connection: 'importing' });
     const signal = run.cancel.signal;
@@ -207,13 +250,64 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
             initialized = true;
           } else {
             const current = this.#snapshot.read!;
+            const bf = run.backfill;
+            const commandBusy = this.#snapshot.command.phase === 'sending' || this.#snapshot.command.phase === 'unresolved';
+            if (bf && !bf.cancelled && !commandBusy) {
+              let page: ResolvedPage | null = null;
+              let failed = false;
+              const bfCancel = this.#effects.cancellation();
+              run.pollCancel = bfCancel;
+              try { page = await transport.poll(bf.after, bfCancel.signal, bf.base, 0); }
+              catch { if (!this.#current(run)) return; failed = true; }
+              finally { if (run.pollCancel === bfCancel) run.pollCancel = null; }
+              if (!this.#current(run)) return;
+              if (bf.cancelled) { if (run.backfill === bf) run.backfill = null; continue; }
+              if (failed || !page) {
+                if (run.backfill === bf) run.backfill = null;
+                bf.onDone(false);
+                continue;
+              }
+              const untilBig = BigInt(bf.until);
+              const steps: TrailStep[] = page.entries.flatMap((entry) =>
+                entry.publication.kind === 'view_replaced' && BigInt(entry.cursor) <= untilBig
+                  ? [{ cursor: entry.cursor, observation: entry.publication.observation, ...(entry.events ? { events: entry.events } : {}) }]
+                  : []);
+              // Evicted ring fallback returns `latest()` at >= until without events; stop cleanly so gaps stay honest.
+              const evicted = (steps.length === 0 && page.entries.length > 0 && BigInt(page.next) >= untilBig)
+                || (steps.length === 1 && BigInt(steps[0]!.cursor) >= untilBig && steps[0]!.events === undefined && BigInt(steps[0]!.cursor) > 1n);
+              if (evicted) {
+                if (run.backfill === bf) run.backfill = null;
+                bf.onDone(false);
+                continue;
+              }
+              if (steps.length) {
+                bf.onPage(steps, page.cards ?? []);
+                bf.base = steps[steps.length - 1]!.observation;
+              }
+              bf.after = page.next;
+              if (BigInt(page.next) >= untilBig || !page.has_more || !page.entries.length) {
+                if (run.backfill === bf) run.backfill = null;
+                bf.onDone(BigInt(page.next) >= untilBig);
+                if (current.outcome) { await run.commands?.awaitInFlight(3_000); return; }
+                continue;
+              }
+              if (current.outcome) continue;
+            } else if (current.outcome) {
+              await run.commands?.awaitInFlight(3_000);
+              return;
+            }
             const pollCancel = this.#effects.cancellation();
             run.pollCancel = pollCancel;
+            run.pollPreempted = false;
             // Changes apply to the current view; when they do not lead to the
             // host's digest, a full view (resume) replaces it.
             const base = current.state.status === 'available' ? current.state.observation : null;
             let full: ResolvedPage | null;
-            try { full = await transport.poll(current.next, pollCancel.signal, base); }
+            try { full = await transport.poll(current.next, pollCancel.signal, base, run.backfill ? 0 : undefined); }
+            catch (error) {
+              if (run.pollPreempted && this.#current(run)) { run.pollPreempted = false; continue; }
+              throw error;
+            }
             finally { if (run.pollCancel === pollCancel) run.pollCancel = null; }
             if (!this.#current(run)) return;
             empty = full?.entries.length === 0;
@@ -236,14 +330,14 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
           this.#update({ connection: read.outcome ? 'ended' : read.state.status === 'pending' ? 'pending' : 'ready', retry: 0, failure: null });
           await run.commands?.read();
           if (!this.#current(run)) return;
-          if (read.outcome) {
+          if (read.outcome && !run.backfill) {
             await run.commands?.awaitInFlight(3_000);
             return;
           }
           // Long poll is bounded at 20s in the adapter. An empty page (the
           // bound elapsed, or a host that answers at once) waits 100ms first;
           // a page with news goes straight back to the open poll.
-          if (empty) await this.#effects.wait(100, signal);
+          if (empty && !run.backfill) await this.#effects.wait(100, signal);
         } catch (error) {
           if (!this.#current(run)) return;
           const kind = error instanceof SessionFailure ? error.kind : this.#effects.classify(error);

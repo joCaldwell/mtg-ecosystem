@@ -116,6 +116,25 @@ function sameRows(a: readonly object[], b: readonly object[]) {
   return a.length === b.length && a.every((row, i) => row === b[i]);
 }
 
+function sameExcept(a: Record<string, unknown>, b: Record<string, unknown>, ignored: string): boolean {
+  if (a === b) return true;
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  for (const key of keys) {
+    if (key === ignored) continue;
+    const av = a[key], bv = b[key];
+    if (av !== bv && JSON.stringify(av) !== JSON.stringify(bv)) return false;
+  }
+  return true;
+}
+
+function visibleBase({ view, combat_forecast }: Observation) {
+  return JSON.stringify({
+    ...view, objects: undefined, stack: undefined, players: undefined, commanders: undefined,
+    passed: undefined, priority: undefined, choosing: undefined, turn: { ...view.turn, step: undefined }, combat_forecast,
+  });
+}
+
 /** A pass or empty phase can change who has priority without changing the
  * table. Keep all events, gaps, combat steps and actual choices. */
 function quietStep(before: LogStep, step: LogStep): boolean {
@@ -125,11 +144,27 @@ function quietStep(before: LogStep, step: LogStep): boolean {
   if (view.setup || previous.setup || view.turn.number !== previous.turn.number ||
     (view.combat.length && view.turn.step !== previous.turn.step)) return false;
   if (POOLED_KEYS.some(key => !sameRows(previous[key], view[key]))) return false;
-  const visible = ({ view, combat_forecast }: Observation) => JSON.stringify({
-    ...view, objects: undefined, stack: undefined, players: undefined, commanders: undefined,
-    passed: undefined, priority: undefined, choosing: undefined, turn: { ...view.turn, step: undefined }, combat_forecast,
-  });
-  return visible(before.observation) === visible(step.observation);
+  return visibleBase(before.observation) === visibleBase(step.observation);
+}
+
+/** When a long game reaches budget, mana taps, payment prompts and empty
+ * priority/phase steps go before any round is cut. Never drops events, gaps,
+ * non-tapped object changes, non-mana player changes, combat or stack changes. */
+function thinQuietStep(before: LogStep, step: LogStep): boolean {
+  if (!step.events || step.events.length) return false;
+  const { view, decision } = step.observation, previous = before.observation.view;
+  if (decision && decision.reason.reason !== 'priority' && !paymentReasons.has(decision.reason.reason)) return false;
+  if (view.setup || previous.setup || view.turn.number !== previous.turn.number ||
+    (view.combat.length && view.turn.step !== previous.turn.step)) return false;
+  if (!sameRows(previous.stack, view.stack) || !sameRows(previous.commanders, view.commanders)) return false;
+  if (previous.objects.length !== view.objects.length || previous.players.length !== view.players.length) return false;
+  for (let i = 0; i < view.objects.length; i++) {
+    if (!sameExcept(previous.objects[i] as unknown as Record<string, unknown>, view.objects[i] as unknown as Record<string, unknown>, 'tapped')) return false;
+  }
+  for (let i = 0; i < view.players.length; i++) {
+    if (!sameExcept(previous.players[i] as unknown as Record<string, unknown>, view.players[i] as unknown as Record<string, unknown>, 'mana')) return false;
+  }
+  return visibleBase(before.observation) === visibleBase(step.observation);
 }
 
 /** Keep the opening and the latest view intact. Compact quiet intermediate
@@ -151,6 +186,14 @@ export class Recording {
   /** Increments whenever new steps or confirmed choices are added. */
   get version() { return this.revision; }
 
+  /** True if steps were cut from the front or restored from a partial archive. */
+  get isTrimmed() { return this.trimmed; }
+
+  /** Copy of all confirmed choice summaries, for merging across restores. */
+  choiceEntries(): [string, string | null][] {
+    return [...this.choices.entries()].map(([token, summary]) => [token, summary ?? null]);
+  }
+
   private release(step: LogStep) {
     for (const key of POOLED_KEYS) {
       for (const row of step.observation.view[key]) this.pools[key].release(row);
@@ -167,6 +210,30 @@ export class Recording {
       total += size;
     }
     return total > MAX_REPLAY_WEIGHT;
+  }
+
+  private thinQuiet(pendingToken?: string) {
+    if (this.steps.length <= 2 || !this.overBudget()) return;
+    const kept: LogStep[] = [this.steps[0]!];
+    const lastIndex = this.steps.length - 1;
+    let dropped = false;
+    for (let i = 1; i < lastIndex; i++) {
+      const step = this.steps[i]!;
+      const prev = kept[kept.length - 1]!;
+      const token = step.observation.decision?.token;
+      const keepChoice = token !== undefined && (token === pendingToken || this.choices.has(token));
+      if (this.overBudget() && !keepChoice && roundOf(step) === roundOf(prev) && thinQuietStep(prev, step)) {
+        this.release(step);
+        dropped = true;
+      } else {
+        kept.push(step);
+      }
+    }
+    kept.push(this.steps[lastIndex]!);
+    if (dropped) {
+      this.steps.length = 0;
+      this.steps.push(...kept);
+    }
   }
 
   append(trail: readonly LogStep[], pendingToken?: string) {
@@ -193,6 +260,7 @@ export class Recording {
       this.weight += cost(step);
       added = true;
     }
+    if (this.steps.length > 2 && this.overBudget()) this.thinQuiet(pendingToken);
     while (this.steps.length > 1 && this.overBudget()) {
       const removed = this.steps.shift()!;
       this.trimmed = true;
@@ -201,6 +269,51 @@ export class Recording {
       if (token !== undefined && token !== this.steps[0]!.observation.decision?.token) this.choices.delete(token);
     }
     if (added) this.revision++;
+  }
+
+  /** Merge restored/backfilled earlier steps and choices into an active recording
+   * without losing steps or decisions already observed since mount. When a cursor
+   * appears in both, prefer the copy that carries `events` (bridging a resume). */
+  merge(earlier: readonly LogStep[], choices: readonly (readonly [string, string | null])[], partial: boolean, pendingToken?: string): boolean {
+    if (!earlier.length && !choices.length && !partial) return false;
+    const byCursor = new Map<bigint, LogStep>();
+    for (const step of earlier) byCursor.set(BigInt(step.cursor), step);
+    for (const step of this.steps) {
+      const key = BigInt(step.cursor);
+      const prev = byCursor.get(key);
+      if (!prev || (step.events !== undefined && prev.events === undefined)) byCursor.set(key, step);
+    }
+    const merged = [...byCursor.entries()].sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0).map(([, step]) => step);
+    let changed = merged.length !== this.steps.length || (partial && !this.trimmed);
+    if (!changed) {
+      for (let i = 0; i < merged.length; i++) {
+        if (merged[i]!.cursor !== this.steps[i]!.cursor || (merged[i]!.events !== undefined) !== (this.steps[i]!.events !== undefined)) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    for (const [token, summary] of choices) {
+      if (!this.choices.has(token)) {
+        this.choices.set(token, summary ?? undefined);
+        changed = true;
+      }
+    }
+    if (!changed) return false;
+    const wasTrimmed = this.trimmed || partial;
+    this.steps.length = 0;
+    this.pools = {
+      objects: new ReplayPool<ReplayPools['objects'][number]>(),
+      stack: new ReplayPool<ReplayPools['stack'][number]>(),
+      players: new ReplayPool<ReplayPools['players'][number]>(),
+      commanders: new ReplayPool<ReplayPools['commanders'][number]>(),
+    };
+    this.weight = 0;
+    this.trimmed = false;
+    this.checkpoints.clear();
+    this.append(merged, pendingToken);
+    this.trimmed ||= wasTrimmed;
+    return true;
   }
 
   /** Remember only the visible summary of a consumed choice, never raw answers. */
@@ -346,8 +459,9 @@ function rows<T>(pool: readonly T[], indices: readonly number[]): T[] | null {
 }
 
 /** Validate and unpack an archived replay payload into a read-only Recording
- * and final committed SeatResume with the cards seen. Returns null if incompatible. */
-export function unpackReplay(raw: unknown): { readonly recording: Recording; readonly read: SeatResume; readonly cards: readonly PrintedCard[] } | null {
+ * and final committed SeatResume with the cards seen. Returns null if incompatible.
+ * `incomplete` marks a recording that stopped before a completed game ended. */
+export function unpackReplay(raw: unknown, incomplete = false): { readonly recording: Recording; readonly read: SeatResume; readonly cards: readonly PrintedCard[] } | null {
   if (!raw || typeof raw !== 'object') return null;
   const data = raw as Partial<PackedReplay>;
   if (data.schema_version !== REPLAY_SCHEMA_VERSION || !data.read || data.read.outcome === undefined
@@ -392,7 +506,7 @@ export function unpackReplay(raw: unknown): { readonly recording: Recording; rea
     outcome: read.outcome,
   };
   return {
-    recording: Recording.restore(steps, choices, Boolean(data.partial)),
+    recording: Recording.restore(steps, choices, Boolean(data.partial) || (incomplete && read.outcome === null)),
     read: finalRead,
     cards: data.cards,
   };

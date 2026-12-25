@@ -539,10 +539,33 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
     const { id } = (await f.coordinator.launch(OWNER, DEFAULT_FORMAT, f.seats(), key)).game!;
     const packed = JSON.parse(recordingOf(id, 0, 3, { outcome: "win", player: 0 }).toString()) as StoredReplay, { objects, stack } = packed.pools;
     const gz = (p: unknown) => gzipSync(Buffer.from(JSON.stringify(p), "utf8"));
-    // Active game refuses save until host confirms completion.
+    // Active game accepts mid-game checkpoint (outcome: null), hides it from history/recap/export,
+    // and still refuses any claimed outcome until host confirms completion.
+    const mid: StoredReplay = { ...packed, read: { ...packed.read, next: "2", outcome: null }, steps: packed.steps.slice(0, 2) };
+    assert.deepEqual(await f.coordinator.saveReplay(OWNER, id, gz(mid), true), { saved: true, kept: false });
+    assert.equal((await f.coordinator.recap(OWNER, id) as GameRecap).replay, undefined);
+    assert.deepEqual(exportAccount(f.db, OWNER).tables.game_replays, []);
+    assert.equal(JSON.parse((await f.coordinator.getReplay(OWNER, id)).json).steps.length, 2);
+    await assert.rejects(f.coordinator.getReplay(foreign, id), { status: 404 });
     await assert.rejects(f.coordinator.saveReplay(OWNER, id, gz(packed), true), { status: 409 });
-    // Host completes -> saveReplay reconciles late completion without trusting upload.
+    // Two tabs: a shorter partial upload at a further cursor cannot overwrite an earlier fuller checkpoint.
+    const shortLate: StoredReplay = { ...packed, partial: true, read: { ...packed.read, next: "3", outcome: null }, steps: packed.steps.slice(1) };
+    // mid has rounds [0, 1] (2 rounds); shortLate has rounds [1, 2] (2 rounds, starts later with same step count 2 -> test with 1 round).
+    const oneRoundLate: StoredReplay = { ...packed, partial: true, read: { ...packed.read, next: "4", outcome: null },
+      steps: [{ ...packed.steps[2]!, cursor: "3" }, { ...packed.steps[2]!, cursor: "4" }] };
+    assert.deepEqual(await f.coordinator.saveReplay(OWNER, id, gz(oneRoundLate), true), { saved: false, kept: true });
+    // If the game finishes while the tab is closed, recap marks the mid-game checkpoint partial, not complete.
     f.setStatus({ outcome: { kind: "win", winner: 0 } });
+    await f.coordinator.tick();
+    assert.deepEqual((await f.coordinator.recap(OWNER, id) as GameRecap).replay, { rounds: [0, 1], partial: true });
+    // When the fuller recording arrives (with the result), it replaces the mid-game checkpoint as complete.
+    assert.deepEqual(await f.coordinator.saveReplay(OWNER, id, gz(packed), true), { saved: true, kept: false });
+    // Quiet-step thinning: a further complete upload replaces an earlier one even with fewer steps.
+    const thinned: StoredReplay = { ...packed, read: { ...packed.read, next: "4" },
+      steps: [packed.steps[0]!, { ...packed.steps[2]!, cursor: "4" }] };
+    assert.deepEqual(await f.coordinator.saveReplay(OWNER, id, gz(thinned), true), { saved: true, kept: false });
+    // Restore 3-step packed (overwrite via fresh game check below) -> re-save full packed with higher cursor for remaining assertions.
+    f.db.prepare("DELETE FROM game_replays WHERE game_id=?").run(id);
     assert.deepEqual(await f.coordinator.saveReplay(OWNER, id, gz(packed), true), { saved: true, kept: false });
     // The sixth player of a six-player game owns a card.
     const boardGame = { game_id: id, seat: 0, result: { state: "completed" as const, pause: null, outcome: { kind: "win" as const, winner: 0 }, out: [], bots: [] },
