@@ -347,7 +347,7 @@ fn a_later_step_reads_the_cards_shown_before_it() {
             "only the player who looks sees the cards",
             &[record!("db8b4869-f898-40ad-bbad-62390a02d1b1")],
             "any; empty; 0H Stargaze; 0B Swamp*4; 0L Grizzly Bears*2; 0L Island*4; life 0=20",
-            "cast 0; x 2; pay 1..=4; pass 4; restore; chk sees 0:5=y; chk sees 1:5=n; pickc 5,7; settle",
+            "cast 0; x 2; pay 1..=4; pass 4; req; restore; chk sees 0:5=y; chk sees 1:5=n; pickc 5,7; settle",
             "zone 5=H0; zone 6=G0; zone 7=H0; zone 8=G0; zone 9=L0; life 0=18",
         ),
         (
@@ -361,7 +361,7 @@ fn a_later_step_reads_the_cards_shown_before_it() {
             "that creature is the revealed card that was put onto the battlefield",
             &[record!("f44f2d2d-7899-4cf4-baf0-64d5bef60006")],
             "any; empty; 0H Treacherous Urge; 0B Swamp*5; 1H Grizzly Bears; 1H Island; libs Island*4",
-            "cast 0; t p1; pay 1..=5; pass 4; opt y; pickc 6; chk ctrl 6=0; to_main 1",
+            "cast 0; t p1; pay 1..=5; pass 4; opt y; pickc 6; req; chk ctrl 6=0; to_main 1",
             "zone 6=G1",
         ),
     ]);
