@@ -4,6 +4,7 @@ import type { GameOpeningReads, GameView } from "../../../shared/contracts.ts";
 import type { GameBrowserHost, ReplayLink, StartingLaunch, StashedLaunch } from "./host.ts";
 import { type ComponentType, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { opened, openGame, REPORT_NOTE_MAX } from "../../../shared/open-game.ts";
+import { matchGame, matchScore } from "../../../shared/match.ts";
 import { admissionMessage, refusalMessage, resumeMessage } from "./admission.ts";
 import { savedStatus, stoppedLabel } from "./status.ts";
 import styles from "./LiveGamePage.module.css";
@@ -40,6 +41,8 @@ export function LiveGameStarting({ launch, host, onBack, onConflict }: {
           } else {
             latest.current.onConflict();
           }
+        } else if (result.match) {
+          latest.current.host.navigateMatch(result.match);
         } else {
           setError({ message: admissionMessage(result.admission), retryable: false, keepRequestId: false });
         }
@@ -63,7 +66,7 @@ export function LiveGameStarting({ launch, host, onBack, onConflict }: {
   }, [launch]);
   const retry = () => {
     const nextRequestId = error?.keepRequestId ? launch.requestId : crypto.randomUUID();
-    if (!host.beginLaunch?.(launch.format, launch.seats, nextRequestId, launch.server, launch.title, launch.onCreated)) onBack();
+    if (!host.beginLaunch?.({ ...launch, requestId: nextRequestId }, launch.onCreated)) onBack();
   };
   return <div className={styles.page}>
     <h1 className={styles.hidden}>Game</h1>
@@ -382,12 +385,19 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   function recap(winner: number | undefined, replay?: ReplayLink) {
     onRecap?.(winner === undefined ? { kind: "draw" } : { kind: "win", winner }, replay);
   }
+  // The score before this game: the table adds its result once it has shown it.
+  const played = game?.match, place = played?.games.findIndex(({ id }) => id === gameId) ?? -1;
+  const { onSideboard } = host;
+  const match = played && place >= 0 ? {
+    title: matchGame(played.length, played.games[place]!.number), number: played.games[place]!.number, length: played.length, wins: matchScore({ ...played, games: played.games.slice(0, place) }).wins,
+    ...(!played.closed && place === played.games.length - 1 && onSideboard ? { sideboard: () => onSideboard(played.id) } : {}),
+  } : undefined;
   const canBranch = !!api.branchGame && game?.state === "completed" && game.reportable && !denied;
   const finalBack = practice && leavePractice
     ? { label: "Back to replay", go: leavePractice, practice: true, replayBack: !endable ? returnToReplay : undefined,
         holdDecisionToken: practice.decision_token }
     : { label: "Back to Play", href: host.backHref, go: goBack,
-        ...(onRecap && !denied && !practice ? { recap } : {}), playtest, report,
+        ...(onRecap && !denied && !practice ? { recap } : {}), playtest, report, match,
         ...(canBranch ? { playFromHere, playFromHereBusy: branching } : {}) };
   const back = { ...finalBack,
     ...(game?.owner && !practice && endable && !denied && host.onRename ? { rename: host.onRename } : {}),
@@ -438,11 +448,11 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
           : <ErrorPanel title={initialReplay !== undefined ? "Replay unavailable" : "Couldn't open this game"} onRetry={retry}>{current?.error}</ErrorPanel>}
       </div>}
     {keeping && game && playtest && deckId !== undefined && <Suspense fallback={null}><host.keepBoard.Dialog gameId={gameId} deckId={deckId} fault={fault} end={endKept} onDone={playtest} onClose={() => setKeeping(false)} /></Suspense>}
-    {ending && <ConfirmDialog title={ending.rulesOff ? "Switch the rules off?" : ending.replayBack ? "End this practice game?" : ending.leave ? "Leave this game?" : "End this game?"} tone="danger" confirmLabel={ending.rulesOff ? "End game, go back" : ending.replayBack ? "End practice, back to replay" : ending.leave ? "Leave game" : "End game"} busy={ending.busy} onClose={() => setEnding(null)} onConfirm={() => void end()}>
+    {ending && <ConfirmDialog title={ending.rulesOff ? "Switch the rules off?" : ending.replayBack ? "End this practice game?" : ending.leave ? "Leave this game?" : played ? "End this match?" : "End this game?"} tone="danger" confirmLabel={ending.rulesOff ? "End game, go back" : ending.replayBack ? "End practice, back to replay" : ending.leave ? "Leave game" : played ? "End match" : "End game"} busy={ending.busy} onClose={() => setEnding(null)} onConfirm={() => void end()}>
       {ending.rulesOff ? "This game ends and can't be resumed. Your playtest opens as you left it."
         : ending.replayBack ? "You’ll return to this decision in the original replay. Your practice moves won’t be saved."
         : ending.leave ? leaveWords
-        : "It ends without a result."}
+        : played ? "This game and its match end without a result." : "It ends without a result."}
       {ending.error && <ErrorLine>{ending.error}</ErrorLine>}
     </ConfirmDialog>}
   </div></TableAppearance>;

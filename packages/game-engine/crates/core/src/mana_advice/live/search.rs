@@ -30,6 +30,8 @@ pub(super) struct Use {
     pub(super) index: usize,
     /// The offered option and output; none for a tap that pays by itself.
     pub(super) offer: Option<(u32, u32)>,
+    /// What it taps besides itself.
+    helpers: Vec<usize>,
     /// Its part of the score.
     pub(super) spent: Score,
 }
@@ -88,21 +90,31 @@ pub(super) fn attempt(
     for &chosen in &planner.chosen {
         let source = &planner.sources[chosen];
         let index = source.object_index;
+        let kind = |index: usize, creature: Option<&CreaturePayer>| {
+            let land = (planner.view.objects[index].characteristics.as_ref())
+                .is_some_and(|c| c.has_type(CardKind::Land));
+            [
+                creature == Some(&CreaturePayer::Other),
+                creature == Some(&CreaturePayer::Own),
+                creature.is_none() && !land,
+            ]
+        };
         let creature = (offers.creatures.get(&index)).filter(|_| source.converts.is_none());
-        let land = (planner.view.objects[index].characteristics.as_ref())
-            .is_some_and(|c| c.has_type(CardKind::Land));
-        let spent = [
-            source.removes_counters,
-            source.sacrifices,
-            source.harm,
-            creature == Some(&CreaturePayer::Other),
-            creature == Some(&CreaturePayer::Own),
-            creature.is_none() && !land,
-        ];
+        let [other, own, neither] = kind(index, creature);
+        let costs = [source.removes_counters, source.sacrifices, source.harm];
+        let [counters, gone, harm] = costs;
+        let mut spent = [counters, gone, harm, other, own, neither].map(usize::from);
+        for &helper in source.helpers.iter().filter(|helper| **helper != index) {
+            let helper = kind(helper, offers.creatures.get(&helper));
+            for (sum, more) in spent[3..].iter_mut().zip(helper) {
+                *sum += usize::from(more);
+            }
+        }
         uses.push(Use {
             index,
             offer: source.offer,
-            spent: spent.map(usize::from),
+            helpers: source.helpers.clone(),
+            spent,
         });
     }
     Some(Some(Found {
@@ -244,6 +256,7 @@ impl Planner<'_> {
                 work.charge(self.tapped.len() + self.departed.len())?;
                 let saved = self.save();
                 self.used[self.sources[chosen].object_index] = true;
+                self.tap_helpers(chosen);
                 let spent = self.pay_nested(&own, &Kept::default(), work)?;
                 let Some(spent) = spent.filter(|_| self.can_use(&self.sources[chosen])) else {
                     self.restore(saved);
@@ -252,6 +265,7 @@ impl Planner<'_> {
                 };
                 paid = Some((own, spent));
             }
+            self.tap_helpers(chosen);
             let source = &self.sources[chosen];
             let mut funds = source.funds();
             pay_parts(&mut rest, &mut funds);
@@ -544,6 +558,7 @@ pub(super) fn feed_filters(
         let mut used = start.used.clone();
         for row in &found.uses {
             used[row.index] = true;
+            row.helpers.iter().for_each(|helper| used[*helper] = true);
         }
         let mut made = BTreeMap::<usize, (Quantity, Quantity)>::new();
         for source in &planner.sources {
@@ -551,6 +566,7 @@ pub(super) fn feed_filters(
                 continue;
             };
             if used[source.object_index]
+                || source.helpers.iter().any(|helper| used[*helper])
                 || source.scoped
                 || source.sacrifices
                 || source.removes_counters

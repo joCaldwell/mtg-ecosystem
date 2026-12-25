@@ -48,11 +48,12 @@ export function matchDeckList(
   visitCards(layout.commanders);
   for (const group of layout.groups) visitCards(group.cards);
   visitCards(layout.companions);
+  visitCards(layout.side);
   visitCards(layout.maybe);
   const additions = layout.groups.flatMap(group => group.proposedAdds ?? []);
   if (additions.length) {
     const tagsByCard = new Map([...layout.commanders, ...layout.groups.flatMap(group => group.cards),
-      ...layout.companions, ...layout.maybe].map(card => [card.oracle_id, card.tag_ids]));
+      ...layout.companions, ...layout.side, ...layout.maybe].map(card => [card.oracle_id, card.tag_ids]));
     result.proposedIds = new Set(additions.filter(item =>
       (!query || nameIncludes(item.card_name, query)) && matchesTags(tagsByCard.get(item.oracle_id) ?? [], tags) && liveMatch(item.oracle_id),
     ).map(item => item.oracle_id));

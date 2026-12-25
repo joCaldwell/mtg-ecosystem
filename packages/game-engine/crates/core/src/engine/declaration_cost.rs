@@ -38,6 +38,7 @@ fn add(total: &mut ManaPrice, base: &ManaCost, hybrid: &[ColorHybridSymbol]) -> 
 }
 
 /// CR 508.1, 509.1: the chosen creatures, while their player pays for them.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Declaration {

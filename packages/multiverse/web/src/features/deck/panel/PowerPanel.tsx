@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { api } from "../../../api/client.ts";
+import { formatOf } from "@mtg-ecosystem/deck-builder/formats";
+import { api, type DocumentEdit } from "../../../api/client.ts";
 import { useInbox } from "../../../app/Inbox.tsx";
 import { bracketLabel, powerRows } from "../../../domain/power.ts";
 import { ago } from "../../../domain/time.ts";
@@ -11,7 +12,7 @@ import { PowerEditor } from "./PowerEditor.tsx";
 import { PowerMapping } from "./PowerMapping.tsx";
 import styles from "./PowerPanel.module.css";
 
-export function PowerPanel() {
+export function PowerPanel({ edits }: { edits: DocumentEdit[] }) {
   const state = useDeckState();
   const { power, deck } = state;
   const { deckId, run, apply } = useDeck();
@@ -20,8 +21,11 @@ export function PowerPanel() {
   const readOnly = deck.category === "archived";
   const a = power.assessment;
   const t = power.target;
+  const pending = edits.map(edit => <DocumentEditCard key={edit.id} edit={edit} onRuled={r => { apply(r); inbox.apply(r.inbox); }} />);
+  // A target may still need a decision after the deck changes format.
+  if (!formatOf(deck.format).commanders) return <>{pending}</>;
   // Nothing to compare yet: one line and the two ways to start.
-  if (!a && !t && !state.document_edits.some(e => e.kind === "power_target")) return <>
+  if (!a && !t && !edits.length) return <>
     <Stack gap={4}>
       <Eyebrow as="h2">Deck power</Eyebrow>
       <Text as="p" tone="soft">Not assessed, and no target set.</Text>
@@ -34,6 +38,7 @@ export function PowerPanel() {
     {editing && !readOnly && <PowerEditor kind={editing} power={power} revision={deck.revision} onClose={() => setEditing(null)} />}
   </>;
   return <>
+    {pending}
     <Stack gap={4}>
       <Row justify="between"><Eyebrow as="h2">Deck power</Eyebrow><Button size="sm" reach disabled={readOnly} onClick={() => setEditing("assessment")}>{a ? "Reassess" : "Assess deck"}</Button></Row>
       <div className={styles.summary}>
@@ -66,7 +71,6 @@ export function PowerPanel() {
       {a && <PowerMapping title={a.stale ? "Previous assessment" : "Current assessment"} mapping={a.mapping} />}
       <Text as="p" size="sm" tone="muted">Guidance: <a href={power.guidance.expectations_url} target="_blank" rel="noreferrer">Wizards’ bracket expectations</a> and <a href={power.guidance.url} target="_blank" rel="noreferrer">{power.guidance.version} update</a>. Descriptive dimensions are not averaged into a score.</Text>
     </Stack></details>}
-    {state.document_edits.filter(e => e.kind === "power_target").map(edit => <DocumentEditCard key={edit.id} edit={edit} onRuled={r => { apply(r); inbox.apply(r.inbox); }} />)}
     {power.history.length > 1 && <details className={styles.details}><summary>Previous assessments</summary><Stack gap={5}>
       {power.history.slice(1).map(old => <Stack key={old.id} gap={2}>
         <Text size="sm" tone="muted"><Byline agent={!old.owner_touched}>{old.author_display ?? old.author}</Byline>, {bracketLabel(old.mapping)}, {old.confidence === "tentative" ? "tentative" : "supported"}, from {evidenceLabel(old.evidence)}, {ago(old.created_at)}</Text>

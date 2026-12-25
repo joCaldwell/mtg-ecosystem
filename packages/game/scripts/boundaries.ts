@@ -24,7 +24,7 @@ export function boundaryViolations(file: string, source: string): string[] {
   const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith('tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   function checkImport(specifier: string, typeOnly: boolean) {
     if (layer === 'hosted' && typeOnly && specifier === '../../../shared/contracts.ts') return;
-    if (layer === 'hosted' && specifier === '../../../shared/open-game.ts') return;
+    if (layer === 'hosted' && ['../../../shared/open-game.ts', '../../../shared/match.ts'].includes(specifier)) return;
     // The build's protocol identity is a generated constant.
     if (file === 'session/qualification.ts' && specifier === '@multiverse/game-server-sdk') return;
     if (layer === 'fixtures' && /^\.\.\/\.\.\/\.\.\/fixtures\/foundations-opening\/opening-seat0\.json$/.test(specifier)) return;

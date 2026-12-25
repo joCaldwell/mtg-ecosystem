@@ -703,7 +703,8 @@ test("a best of three: who may choose, swaps, two tabs, a restart, a late retry,
     const next = (request_id: string, after: string | null, rest: object) => coordinator.matchGame(OWNER, id, { request_id, after, ...rest });
     await assert.rejects(next("second_game_request_1", one.id, { ...swap, first: false }), { status: 409 });
     await f.over({ kind: "win", winner: 1 });
-    assert.deepEqual((await coordinator.match(OWNER, id)).next!.pool!.find(card => card.oracle_id === "id-solring"), { oracle_id: "id-solring", name: "Sol Ring", deck: 2, sideboard: 1 });
+    const ring = (await coordinator.match(OWNER, id)).next!.pool!.find(card => card.oracle_id === "id-solring")!;
+    assert.deepEqual([ring.name, ring.mana_cost, ring.deck, ring.sideboard], ["Sol Ring", "{1}", 2, 1]);
     // The loser chooses, and must; the cards stay exactly those registered.
     await assert.rejects(next("second_game_request_1", one.id, swap), { status: 400 });
     for (const sideboard of [[{ oracle_id: "id-solring", quantity: 2 }], [...swap.sideboard, { oracle_id: "id-seedborn", quantity: 1 }]])
