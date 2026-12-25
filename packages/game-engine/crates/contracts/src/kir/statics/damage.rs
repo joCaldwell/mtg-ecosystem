@@ -185,18 +185,19 @@ fn damage_scope_valid(scope: &Scope, d: &crate::Definition) -> bool {
 }
 
 pub(super) fn damage_event_valid(event: &DamageEvent, d: &crate::Definition) -> bool {
+    let in_play = |scope: &Scope| scope.zone().is_none_or(ZoneExpr::is_battlefield);
     let recipients = event.to.as_ref().is_none_or(|to| {
         (to.players.is_some() || to.permanents.is_some())
             && to.players.as_ref().is_none_or(player_is_bound)
-            && to
-                .permanents
-                .as_ref()
-                .is_none_or(|scope| damage_scope_valid(scope, d))
+            && (to.permanents.as_ref())
+                .is_none_or(|scope| in_play(scope) && damage_scope_valid(scope, d))
     });
+    // CR 609.7a: "a red spell" is a source only on the stack.
+    let on_stack = |scope: &Scope| scope.zone() == Some(&ZoneExpr::Stack);
     let source_scope = |scope: &Option<Scope>| {
         scope
             .as_ref()
-            .is_none_or(|scope| damage_scope_valid(scope, d))
+            .is_none_or(|scope| damage_scope_valid(scope, d) && (in_play(scope) || on_stack(scope)))
     };
     recipients
         && source_scope(&event.by)

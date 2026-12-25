@@ -71,7 +71,7 @@ fn spells_cast(
     let mut spells = filter.clone();
     spells.cast = None;
     let spells = crate::references::copied(filter, spells);
-    Ok((caster, static_filter(&spells, Thing::Spell)?, from))
+    Ok((caster, Printed::rule().describe(&spells, Thing::Spell)?, from))
 }
 
 /// One rule for each gift. A tap payment or a cost is read before X is
@@ -208,7 +208,7 @@ pub(super) fn free_from_hand(
             .map(|limit| turn_limit(limit.maximum, limit.during))
             .transpose()?;
         let free = instead(no_mana(), limit);
-        let spells = static_filter(filter, Thing::Spell)?;
+        let spells = Printed::rule().describe(filter, Thing::Spell)?;
         let caster = PlayerExpr::static_controller();
         grants(caster, spells, Some(HistoryZone::OwnHand), None, vec![free])
     })())
@@ -276,7 +276,7 @@ pub(super) fn cast_spell_abilities(
     if each.filter.cls != Some(ast::ObjectFilterCls::Spell) {
         return Err(gap("cast-spell-abilities:spells"));
     }
-    let spells = static_filter(&each.filter, Thing::Spell)?;
+    let spells = Printed::rule().describe(&each.filter, Thing::Spell)?;
     if scope.not_from.is_some() {
         return Err(gap("cast-spell-abilities:not-from"));
     }

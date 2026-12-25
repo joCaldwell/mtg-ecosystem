@@ -452,7 +452,7 @@ pub(super) fn granted_graveyard_flashback(
         FunctioningZone::Battlefield,
         StaticRule::PlayPermission {
             zone: kir::PlayZone::OwnGraveyard,
-            affects: Scope::matching(static_filter(&each.filter, cards)?),
+            affects: Scope::matching(Printed::rule().describe(&each.filter, cards)?),
             action: kir::PlayAction::Cast,
             use_limit: None,
             cost: Some(kir::PlayPrice::granted_flashback()),

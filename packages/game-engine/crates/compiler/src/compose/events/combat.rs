@@ -6,7 +6,7 @@ use mtg_contracts::kir;
 use super::{only, player_match, subject, tiers, typed_fields, unbound};
 use crate::ast;
 use crate::compose::{
-    Atom, Card, CardKind, Context, EventPattern, Failure, PlayerExpr, Pred, Ref, Shape, Subject,
+    Atom, Card, CardKind, Context, EventPattern, Failure, PlayerExpr, Pred, Ref, Subject,
     attacked_planeswalker, control, lower_attack_subject, trigger_field,
 };
 use crate::operands::one_filter as one;
@@ -227,7 +227,7 @@ pub(super) fn attacks(
         });
     }
     let what =
-        Subject::of(&attack.what, Shape::Attacker).ok_or_else(|| trigger_field(name, "what"));
+        Subject::of(&attack.what).ok_or_else(|| trigger_field(name, "what"));
     let defender = attack
         .whom
         .as_deref()
@@ -265,7 +265,7 @@ pub(super) fn attacks_unblocked(
     attack: &ast::TriggerAttacksAndIsntBlocked,
 ) -> Result<EventPattern, Failure> {
     let name = trigger.tag();
-    let typed = Subject::of(&attack.what, Shape::Attacker)
+    let typed = Subject::of(&attack.what)
         .ok_or_else(|| trigger_field(name, "what"))
         .and_then(|what| {
             Ok(EventPattern::AttacksUnblocked {

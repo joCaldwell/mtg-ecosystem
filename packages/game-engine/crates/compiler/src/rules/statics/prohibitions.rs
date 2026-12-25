@@ -4,12 +4,12 @@ use super::*;
 /// CR 101.2: a static "can't". A window ("during ...") is read only by the
 /// player rules (cast and activate); every other prohibition with one
 /// rejects by name.
-pub(super) fn game_prohibition(x: &ast::GameProhibition) -> Result<StaticAbility, Failure> {
+pub(super) fn game_prohibition(x: &ast::GameProhibition, site: &StaticSite<'_>) -> Result<StaticAbility, Failure> {
     Ok(match x {
         ast::GameProhibition::PreventDamage(x) if x.when.is_none() => rule(
             FunctioningZone::Battlefield,
             StaticRule::DamageCantBePrevented {
-                event: damage_event(x.kind, x.by.as_deref(), x.to.as_deref(), None)?,
+                event: damage_event(x.kind, x.by.as_deref(), x.to.as_deref(), None, site)?,
             },
             None,
         ),

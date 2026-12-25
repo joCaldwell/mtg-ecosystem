@@ -6,7 +6,7 @@ use mtg_contracts::kir;
 use super::{host_of, only, player_match, subject, tiers, unbound};
 use crate::ast;
 use crate::compose::{
-    Atom, BeginningStep, Card, Context, EventPattern, Failure, PlayerExpr, Pred, Shape, Subject,
+    Atom, BeginningStep, Card, Context, EventPattern, Failure, PlayerExpr, Pred, Subject,
     attached_host, cast_object, cast_trigger, class, present_fields, trigger_field, unsupported,
 };
 use crate::operands::one_filter as one;
@@ -271,7 +271,7 @@ pub(super) fn tap_change(
     change: &ast::TriggerVariant25,
 ) -> Result<EventPattern, Failure> {
     let untapped = change.trigger == ast::TriggerVariant25Trigger::BecomesUntapped;
-    let attached = match Subject::of(&change.what, Shape::Event) {
+    let attached = match Subject::of(&change.what) {
         Some(Subject::Source) => Some(EventPattern::BecomesTapped {
             object: Pred::source(),
             activator: None,
@@ -319,7 +319,7 @@ pub(super) fn becomes_monstrous(
     tiers(trigger, None, Err(unbound()), || {
         if !only(trigger, &["what", "status"])
             || !matches!(
-                Subject::of(&change.what, Shape::Event),
+                Subject::of(&change.what),
                 Some(Subject::Source)
             )
         {
@@ -360,7 +360,7 @@ pub(super) fn turned_face_up_or_mutates(
         // CR 702.140d: this creature is what a mutating spell merged with.
         ast::TriggerVariant33Trigger::Mutates => kir::ObjectStatus::Mutated,
     };
-    let attached = match Subject::of(&change.what, Shape::Event) {
+    let attached = match Subject::of(&change.what) {
         Some(Subject::Source) => Some(EventPattern::BecomesStatus {
             object: Pred::source(),
             status,

@@ -27,7 +27,7 @@ pub(super) fn enters(
             true,
         ));
     }
-    let what = Subject::of(&enters.what, crate::compose::Shape::Event);
+    let what = Subject::of(&enters.what);
     let attached = match what {
         Some(what) if plain(&what, "land", ast::ObjectFilterControl::You) => {
             Some(EventPattern::controlled_land_enters())
@@ -53,7 +53,7 @@ pub(super) fn dies(
         let each = dies(card, &ast::Trigger::Dies(Box::new(each.clone())), &each)?;
         return Ok(group_if_needed(each, true));
     }
-    let what = Subject::of(&died.what, crate::compose::Shape::Event);
+    let what = Subject::of(&died.what);
     let typed = match &what {
         Some(what) if plain(what, "creature", ast::ObjectFilterControl::Opponent) => {
             Ok(EventPattern::opponent_creature_dies())

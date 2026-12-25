@@ -90,7 +90,7 @@ pub(crate) use counters::member_placement;
 use dispatch::lower_action;
 pub(super) use filters::attached_host;
 use filters::{
-    graveyard_filter, graveyard_set, measured_object, pilot_board_set, pilot_object, than,
+    cards_elsewhere, measured_object, pilot_board_set, pilot_object, than,
 };
 use players::{check_optional_chooser, optional_setter, pilot_player};
 pub(crate) use players::{each_other_player, listed_player_group};

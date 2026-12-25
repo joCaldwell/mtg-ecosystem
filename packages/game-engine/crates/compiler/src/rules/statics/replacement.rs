@@ -25,11 +25,68 @@ pub(in crate::rules) trait Stated {
     ) -> Option<kir::ReplacementUses>;
     /// The players whose event it watches.
     fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure>;
-    fn source(&mut self, what: &ast::ObjectRef) -> Result<Scope, Failure>;
+    /// The one object `what` names, or every one with the facts it gives.
+    fn one(&mut self, what: &ast::ObjectRef) -> Result<Scope, Failure>;
+    /// The place `filter`'s words stand in.
+    fn place(&mut self, filter: &ast::ObjectFilter) -> Box<dyn crate::operands::Place + '_>;
+
+    /// CR 115.4: the one recipient the text announces.
+    fn announced(
+        &mut self,
+        _to: &ast::ObjectRef,
+    ) -> Result<Option<kir::EventRecipients>, Failure> {
+        Ok(None)
+    }
+
+    /// CR 609.7a: the sources of damage `what` names, read from their
+    /// damage-time facts.
+    fn source(&mut self, what: &ast::ObjectRef) -> Result<Scope, Failure> {
+        match crate::operands::described(what) {
+            Some(filter) => crate::operands::sources(filter, &mut *self.place(filter)),
+            None => self.one(what),
+        }
+    }
+
+    /// CR 120.1, 122.1: the players and permanents a rule about damage or
+    /// counters names.
     fn recipients(
         &mut self,
         to: &[ast::AmountCounterCountOn],
-    ) -> Result<kir::EventRecipients, Failure>;
+    ) -> Result<kir::EventRecipients, Failure> {
+        use ast::AmountCounterCountOn::{ObjectRef, PlayerRef};
+        if let [ObjectRef(what)] = to
+            && let Some(announced) = self.announced(what)?
+        {
+            return Ok(announced);
+        }
+        let mut out = kir::EventRecipients {
+            players: None,
+            permanents: None,
+        };
+        for item in to {
+            let part = match item {
+                PlayerRef(who) => kir::EventRecipients {
+                    players: Some(self.player(who)?),
+                    permanents: None,
+                },
+                ObjectRef(what) => match crate::operands::described(what) {
+                    Some(filter) => crate::operands::recipients(filter, &mut *self.place(filter))?,
+                    None => kir::EventRecipients {
+                        players: None,
+                        permanents: Some(self.one(what)?),
+                    },
+                },
+            };
+            if out.players.is_some() && part.players.is_some()
+                || out.permanents.is_some() && part.permanents.is_some()
+            {
+                return Err(gap("damage:recipient:repeated"));
+            }
+            out.players = out.players.or(part.players);
+            out.permanents = out.permanents.or(part.permanents);
+        }
+        Ok(out)
+    }
     fn body(
         &self,
         replacement: Replacement,
@@ -47,25 +104,15 @@ impl Stated for &StaticSite<'_> {
     }
 
     fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
-        match who {
-            ast::PlayerRef::You(_) => Ok(PlayerExpr::static_controller()),
-            ast::PlayerRef::AnOpponent(_) => {
-                Ok(PlayerExpr::opponents_of(PlayerExpr::static_controller()))
-            }
-            ast::PlayerRef::APlayer(_) => Ok(PlayerExpr::EachPlayer),
-            other => Err(gap(&format!("replacement:who:{}", variant(other)))),
-        }
+        crate::operands::Place::player(&mut Printed::rule(), who)
     }
 
-    fn source(&mut self, what: &ast::ObjectRef) -> Result<Scope, Failure> {
-        damage_source_scope(what)
+    fn one(&mut self, what: &ast::ObjectRef) -> Result<Scope, Failure> {
+        scope(what, false)
     }
 
-    fn recipients(
-        &mut self,
-        to: &[ast::AmountCounterCountOn],
-    ) -> Result<kir::EventRecipients, Failure> {
-        event_recipients(to)
+    fn place(&mut self, _filter: &ast::ObjectFilter) -> Box<dyn crate::operands::Place + '_> {
+        Box::new(Printed::rule())
     }
 
     fn body(

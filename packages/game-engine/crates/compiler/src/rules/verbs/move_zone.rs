@@ -258,7 +258,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
                 to,
             }));
         }
-        if let Some(set) = graveyard_set(cx, what)? {
+        if let Some(set) = cards_elsewhere(cx, what)? {
             // CR 110.2a: your graveyard's cards, or every graveyard's.
             if !matches!(&set, SetExpr::Matching { zone, .. }
                 if *zone == kir::ZoneExpr::Graveyards
@@ -493,9 +493,9 @@ fn owners_set(
             if !referent::each_graveyard(who, what) {
                 return Ok(None);
             }
-            graveyard_filter(cx, &set.filter, Some(PlayerExpr::EachPlayer))
+            cx.set(&set.filter, Some(&PlayerExpr::EachPlayer)).map(Some)
         }
-        (None, _, Some(OwnerControl)) => Ok(graveyard_set(cx, what)?.filter(|set| {
+        (None, _, Some(OwnerControl)) => Ok(cards_elsewhere(cx, what)?.filter(|set| {
             matches!(set, SetExpr::Matching { zone, .. } if *zone == kir::ZoneExpr::Graveyards)
         })),
         _ => Ok(None),

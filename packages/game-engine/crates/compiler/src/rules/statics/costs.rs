@@ -116,7 +116,7 @@ fn one_target(f: &ast::ObjectRefFilter) -> Result<Scope, Failure> {
         _ => return Err(gap("cost-modification:targets")),
     };
     Ok(Scope::Matching {
-        filter: static_filter(filter, of)?,
+        filter: Printed::rule().describe(filter, of)?,
         member: None,
         zone,
     })

@@ -57,7 +57,7 @@ pub(super) fn scope(what: &ast::ObjectRef, spell: bool) -> Result<Scope, Failure
 /// has hexproof" applies to the host only while the host has the
 /// characteristic, so the condition joins the effect's affected set and the
 /// scope reads it wherever it reads the host. Any other subject is refused.
-pub(super) fn host_filter_fold(
+pub(super) fn on_host(
     is: &ast::ConditionIsFilter,
     effect: &ast::StaticEffect,
     site: &StaticSite<'_>,
@@ -77,7 +77,7 @@ pub(super) fn host_filter_fold(
         return Err(gap("conditional:is_filter:subject"));
     };
     let mut held = host.to_vec();
-    let described = static_filter(filter, Thing::Permanent)?.0;
+    let described = Printed::rule().describe(filter, Thing::Permanent)?.0;
     if otherwise {
         let [atom] = described.as_slice() else {
             return Err(gap("conditional:otherwise"));
@@ -169,83 +169,22 @@ pub(super) fn matching(filter: &ast::ObjectFilter, spell: bool) -> Result<Scope,
     } else {
         Thing::Permanent
     };
-    Ok(Scope::matching(static_filter(filter, of)?))
+    Ok(Scope::matching(Printed::rule().describe(filter, of)?))
 }
 
-/// CR 611.3a: a set named as alternatives of different classes ("cards
-/// that aren't on the battlefield, spells, and permanents"), one per
-/// part, since each class reads its own zones.
-pub(super) fn class_alternatives(what: &ast::ObjectRef) -> Option<Vec<ast::ObjectRef>> {
-    let filter = match what {
-        ast::ObjectRef::Each(x) => &x.filter,
-        ast::ObjectRef::All(x) => &x.filter,
-        _ => return None,
-    };
-    let children = filter.any_of.as_ref()?;
-    if present_fields(filter) != ["any_of"]
-        || children.len() < 2
-        || children.iter().any(|child| child.cls.is_none())
-    {
-        return None;
-    }
-    Some(
-        children
-            .iter()
-            .map(|child| {
-                let mut part = what.clone();
-                if let ast::ObjectRef::Each(x) = &mut part {
-                    *x.filter = child.clone();
-                } else if let ast::ObjectRef::All(x) = &mut part {
-                    *x.filter = child.clone();
-                }
-                part
-            })
-            .collect(),
-    )
-}
-
-/// CR 109.2, 109.2a-b, 611.3a: a characteristic change on "spells" reaches
-/// the stack, and one on "cards that aren't on the battlefield" every other
-/// zone. "Permanent" there is the card's type (CR 110.4a-b). `None` for any
-/// other subject, which [`scope`] lowers.
-pub(super) fn zoned_scope(what: &ast::ObjectRef) -> Result<Option<Scope>, Failure> {
-    let filter = match what {
-        ast::ObjectRef::Each(x) => &x.filter,
-        ast::ObjectRef::All(x) => &x.filter,
-        _ => return Ok(None),
-    };
-    let (filter, zone) = match (filter.cls.as_ref(), filter.outside_zone.as_deref()) {
-        (Some(ast::ObjectFilterCls::Spell), None) => {
-            (static_filter(filter, Thing::Spell)?, ZoneExpr::Stack)
-        }
-        (Some(ast::ObjectFilterCls::Card), Some(outside))
-            if outside.zone == ast::Zone::Battlefield
-                && outside.position.is_none()
-                && outside.depth.is_none()
-                && outside.owner.is_none() =>
+/// CR 109.2, 611.3a, 613.8: whom a continuous effect reaches, for each zone
+/// its words name.
+pub(super) fn reached(what: &ast::ObjectRef) -> Result<Vec<Scope>, Failure> {
+    match what {
+        ast::ObjectRef::Each(_) | ast::ObjectRef::All(_)
+            if let Some(filter) = crate::operands::described(what) =>
         {
-            let mut cards = (**filter).clone();
-            cards.outside_zone = None;
-            let cards = crate::references::copied(filter.as_ref(), cards);
-            (
-                static_filter(&cards, Thing::Card(None))?,
-                ZoneExpr::NotBattlefield,
-            )
+            crate::operands::scopes(filter, &mut Printed::rule())
         }
-        _ => return Ok(None),
-    };
-    Ok(Some(Scope::Matching {
-        filter,
-        member: None,
-        zone,
-    }))
+        _ => Ok(vec![scope(what, false)?]),
+    }
 }
 
-pub(super) fn static_filter(filter: &ast::ObjectFilter, of: Thing<'_>) -> Result<Pred, Failure> {
-    Printed::rule()
-        .describe(filter, of)
-        .map_err(|e| gap(&format!("scope:{}", e.reason)))
-}
 
 pub(super) fn player(who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
     match who {

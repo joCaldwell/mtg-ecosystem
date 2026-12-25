@@ -122,7 +122,7 @@ pub(super) fn move_replacement(
             // battlefield; a card moved from anywhere only by its own type.
             let filter = match move_subject(&selection.filter, battlefield) {
                 Some(filter) => filter,
-                None if battlefield => static_filter(&selection.filter, Thing::Permanent)?,
+                None if battlefield => Printed::rule().describe(&selection.filter, Thing::Permanent)?,
                 None => return Err(reject("subject")),
             };
             (

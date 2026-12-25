@@ -52,13 +52,13 @@ pub(crate) use scope::{
     names_chosen, next_link, open_choice, open_kept, open_value, picked_rest, read_die_result,
     read_vote_count, reads_chosen, the_chosen_player,
 };
-pub(crate) use subjects::{Shape, Subject, attached_host, is_other_creature, lower_attack_subject};
+pub(crate) use subjects::{Subject, attached_host, is_other_creature, lower_attack_subject};
 pub(crate) use targets::{
     ChosenCards, TargetRequirement, battlefield, bind_any_target, bind_target, bind_target_group,
     chosen_cards, distinct_slot, distinguish, share_graveyard, target_number, target_occurrence,
     target_together, target_zone,
 };
-pub(crate) use things::things;
+pub(crate) use things::{described, recipients, scopes, set, sources, things};
 pub(crate) use tokens::lower_token_recipe;
 
 /// A fixed count within `u32`.

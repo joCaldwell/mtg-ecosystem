@@ -259,28 +259,6 @@ fn with_counters(
     Ok(cx.act(Verb::Move { what, to }))
 }
 
-/// CR 402.1: "all cards from [your or a target player's] hand".
-fn whole_hand(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<SetExpr>, Failure> {
-    let ast::ObjectRef::All(set) = what else {
-        return Ok(None);
-    };
-    let Some(zone) = (set.filter.zone.as_deref()).filter(|zone| zone.zone == ast::Zone::Hand)
-    else {
-        return Ok(None);
-    };
-    // "Their" hand is for the mover to prove (`mover_matches`).
-    let of = moving::whose(cx, zone.owner.as_deref(), None)?
-        .filter(|of| of.is_you() || of.is_target())
-        .ok_or_else(|| operand("set", "hand_owner"))?;
-    if crate::operands::present_fields(&set.filter) != ["cls", "zone"] {
-        return Err(operand("set", "hand_filter"));
-    }
-    Ok(Some(SetExpr::Matching {
-        zone: kir::ZoneExpr::Hand { of },
-        filter: Pred::default(),
-    }))
-}
-
 pub(super) fn exile_object(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
@@ -318,8 +296,7 @@ pub(super) fn exile_object(
     }
     if let Some(player) = mover {
         let what = match what {
-            ast::ObjectRef::All(set) => graveyard_filter(cx, &set.filter, Some(player))?
-                .ok_or_else(|| step("exile", "mover_zone"))?,
+            ast::ObjectRef::All(set) => cx.set(&set.filter, Some(&player))?,
             _ => return Err(step("exile", "mover_selection")),
         };
         return Ok(cx.act(Verb::Move {
@@ -339,10 +316,7 @@ pub(super) fn exile_object(
         }));
     }
     if is_set(what) {
-        let what = match (whole_hand(cx, what)?, graveyard_set(cx, what)?) {
-            (Some(set), _) | (None, Some(set)) => set,
-            (None, None) => referent::board_set(cx, what)?,
-        };
+        let what = referent::board_set(cx, what)?;
         return Ok(cx.act(Verb::Move {
             what,
             to: Destination::exile(),

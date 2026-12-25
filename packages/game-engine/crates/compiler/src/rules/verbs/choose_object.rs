@@ -388,13 +388,13 @@ pub(super) fn public_pool(
     cx: &mut StepCx<'_>,
     filter: &ast::ObjectFilter,
 ) -> Result<Option<SetExpr>, Failure> {
-    match filter.zone.as_deref().map(|zone| zone.zone) {
-        None | Some(ast::Zone::Battlefield) => cx
-            .permanents(filter, None)
-            .map(SetExpr::battlefield)
-            .map(Some),
-        Some(_) => graveyard_filter(cx, filter, None),
-    }
+    let set = cx.set(filter, None)?;
+    let parts = match &set {
+        SetExpr::Union { parts } => parts.as_slice(),
+        one => std::slice::from_ref(one),
+    };
+    let public = |part: &SetExpr| matches!(part, SetExpr::Matching { zone, .. } if !zone.hidden());
+    Ok(parts.iter().all(public).then_some(set))
 }
 
 /// CR 608.2c: one member's own objects matching `filter`: the permanents
@@ -413,8 +413,10 @@ pub(super) fn member_pool(
         if referent::zone_owner(cx, filter)?.as_ref() != Some(subject) {
             return Err(reject("pool"));
         }
-        let Some(SetExpr::Matching { mut filter, .. }) =
-            graveyard_filter(cx, filter, Some(subject.clone()))?
+        let SetExpr::Matching {
+            mut filter,
+            zone: kir::ZoneExpr::Graveyard { .. },
+        } = cx.set(filter, Some(subject))?
         else {
             return Err(reject("pool"));
         };

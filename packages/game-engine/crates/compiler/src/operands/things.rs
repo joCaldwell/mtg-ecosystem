@@ -13,6 +13,12 @@ fn refused(what: &str) -> Failure {
 enum Site<'a> {
     Stack(StackPlace),
     Battlefield,
+    /// CR 109.2a: "cards that aren't on the battlefield".
+    Outside,
+    /// CR 702.62b: "suspended card".
+    Suspended,
+    /// CR 113.7, 609.7: "source", wherever it is.
+    Source,
     /// The filter that says the zone.
     Cards(&'a ast::ObjectFilter),
 }
@@ -24,6 +30,8 @@ impl<'a> Site<'a> {
             Self::Stack(_) => Thing::Ability,
             Self::Battlefield => Thing::Permanent,
             Self::Cards(of) => Thing::Card(of.zone.as_deref()),
+            Self::Outside | Self::Suspended => Thing::Card(None),
+            Self::Source => Thing::Source,
         }
     }
 
@@ -56,12 +64,20 @@ impl<'a> Said<'a> {
     }
 }
 
-/// CR 109.2, 601.2c: the kinds of thing `filter` names, the stack first.
-/// Those alike but for their sort are one: "activated or triggered ability".
-pub(crate) fn things(
-    filter: &ast::ObjectFilter,
+/// What a part's words say about where its things are.
+enum Where<'a> {
+    One(Site<'a>),
+    /// Its alternatives are in different places.
+    Apart,
+    /// CR 109.2a: a card, which has to be somewhere.
+    Unsaid,
+}
+
+/// The things of each place `filter` names, the stack first.
+fn sites<'a>(
+    filter: &'a ast::ObjectFilter,
     at: &mut dyn Place,
-) -> Result<Vec<TargetKind>, Failure> {
+) -> Result<Vec<(Site<'a>, Pred)>, Failure> {
     let mut sites: Vec<(Site<'_>, Vec<Pred>)> = vec![];
     for (site, is) in parts(filter, Said::default(), at)? {
         match sites.iter_mut().find(|(other, _)| other.is(site)) {
@@ -72,16 +88,29 @@ pub(crate) fn things(
     sites.sort_by_key(|(site, _)| match site {
         Site::Stack(_) => 0,
         Site::Battlefield => 1,
-        Site::Cards(_) => 2,
+        _ => 2,
     });
+    Ok((sites.into_iter())
+        .map(|(site, mut alternatives)| {
+            let is = match alternatives.len() {
+                1 => alternatives.remove(0),
+                _ if alternatives.iter().any(Pred::is_empty) => Pred::default(),
+                _ => Pred(vec![one_of(alternatives)]),
+            };
+            (site, is)
+        })
+        .collect())
+}
+
+/// CR 109.2, 601.2c: the kinds of thing `filter` names, the stack first.
+/// Those alike but for their sort are one: "activated or triggered ability".
+pub(crate) fn things(
+    filter: &ast::ObjectFilter,
+    at: &mut dyn Place,
+) -> Result<Vec<TargetKind>, Failure> {
     let mut kinds: Vec<TargetKind> = vec![];
     let mut stack: Vec<(StackPlace, Pred)> = vec![];
-    for (site, mut alternatives) in sites {
-        let is = match alternatives.len() {
-            1 => alternatives.remove(0),
-            _ if alternatives.iter().any(Pred::is_empty) => Pred::default(),
-            _ => Pred(vec![one_of(alternatives)]),
-        };
+    for (site, is) in sites(filter, at)? {
         match site {
             Site::Stack(place) => match stack.iter_mut().find(|(_, other)| *other == is) {
                 Some((alike, _)) => *alike = alike.or(place),
@@ -93,6 +122,9 @@ pub(crate) fn things(
                 let zone = counted_zone(of.zone.as_deref(), owner, at)?;
                 kinds.push(TargetKind::card(zone, is));
             }
+            Site::Outside => kinds.push(TargetKind::card(kir::ZoneExpr::NotBattlefield, is)),
+            Site::Suspended => kinds.push(TargetKind::card(kir::ZoneExpr::Exile, is)),
+            Site::Source => return Err(refused("source")),
         }
     }
     if (stack.iter().enumerate())
@@ -117,6 +149,113 @@ pub(crate) fn things(
     Ok(kinds)
 }
 
+/// The set `filter` names, in one zone or in several.
+pub(crate) fn set(filter: &ast::ObjectFilter, at: &mut dyn Place) -> Result<SetExpr, Failure> {
+    let mut parts = (things(filter, at)?.into_iter())
+        .map(|kind| {
+            let zone = match kind.place {
+                kir::Place::Battlefield => kir::ZoneExpr::Battlefield,
+                kir::Place::Cards { zone } => zone,
+                kir::Place::Stack {
+                    holds: StackPlace::SPELLS,
+                } => kir::ZoneExpr::Stack,
+                _ => return Err(refused("set")),
+            };
+            let filter = kind.is;
+            Ok(SetExpr::Matching { zone, filter })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(match parts.len() {
+        1 => parts.remove(0),
+        _ => SetExpr::Union { parts },
+    })
+}
+
+/// CR 611.3a: whom a static ability reaches, for each zone `filter` names.
+pub(crate) fn scopes(
+    filter: &ast::ObjectFilter,
+    at: &mut dyn Place,
+) -> Result<Vec<kir::Scope>, Failure> {
+    let parts = match set(filter, at)? {
+        SetExpr::Union { parts } => parts,
+        one => vec![one],
+    };
+    (parts.into_iter())
+        .map(|part| match part {
+            SetExpr::Matching {
+                zone:
+                    zone @ (kir::ZoneExpr::Battlefield
+                    | kir::ZoneExpr::Stack
+                    | kir::ZoneExpr::NotBattlefield),
+                filter,
+            } => Ok(kir::Scope::Matching {
+                filter,
+                member: None,
+                zone,
+            }),
+            _ => Err(refused("scope")),
+        })
+        .collect()
+}
+
+/// CR 609.7a: the sources of damage `filter` names: a spell only on the
+/// stack, and anything else wherever it is.
+pub(crate) fn sources(
+    filter: &ast::ObjectFilter,
+    at: &mut dyn Place,
+) -> Result<kir::Scope, Failure> {
+    let mut sites = sites(filter, at)?;
+    let (Some((site, filter)), true) = (sites.pop(), sites.is_empty()) else {
+        return Err(refused("sources"));
+    };
+    let zone = match site {
+        Site::Source | Site::Battlefield => kir::ZoneExpr::Battlefield,
+        Site::Stack(StackPlace::SPELLS) => kir::ZoneExpr::Stack,
+        _ => return Err(refused("sources")),
+    };
+    Ok(kir::Scope::Matching {
+        filter,
+        member: None,
+        zone,
+    })
+}
+
+/// CR 120.1, 122.1: the players and the permanents `filter` names.
+pub(crate) fn recipients(
+    filter: &ast::ObjectFilter,
+    at: &mut dyn Place,
+) -> Result<kir::EventRecipients, Failure> {
+    let mut to = kir::EventRecipients {
+        players: None,
+        permanents: None,
+    };
+    for kind in things(filter, at)? {
+        match kind.place {
+            kir::Place::Battlefield => to.permanents = Some(kir::Scope::matching(kind.is)),
+            kir::Place::Players { who } => to.players = Some(who),
+            _ => return Err(refused("recipient")),
+        }
+    }
+    Ok(to)
+}
+
+/// The description of a set, or of any one thing.
+pub(crate) fn described(what: &ast::ObjectRef) -> Option<&ast::ObjectFilter> {
+    match what {
+        ast::ObjectRef::Each(each) => Some(&each.filter),
+        ast::ObjectRef::All(all) => Some(&all.filter),
+        ast::ObjectRef::Filter(one)
+            if fixed_count(&one.count) == Some(1)
+                && one.up_to.is_none()
+                && one.group_constraints.is_none()
+                && one.random.is_none() =>
+        {
+            Some(&one.filter)
+        }
+        _ => None,
+    }
+}
+
 /// Each part of `filter` in a place of its own, with what the whole says of
 /// all of them.
 fn parts<'a>(
@@ -125,11 +264,15 @@ fn parts<'a>(
     at: &mut dyn Place,
 ) -> Result<Vec<(Site<'a>, Pred)>, Failure> {
     let taken = |apart| Taken { apart, first: true };
-    if let Some(site) = site(filter, said)? {
-        let is = terms(filter, site.thing(), at, 0, taken(None))?;
-        return Ok(vec![(single(site, filter)?, is)]);
+    match site(filter, said)? {
+        Where::One(site) => {
+            let is = terms(filter, site.thing(), at, 0, taken(None))?;
+            return Ok(vec![(single(site, filter)?, is)]);
+        }
+        Where::Unsaid => return Err(refused("card")),
+        Where::Apart => {}
     }
-    let arms = apart(filter).ok_or_else(|| refused("places"))?;
+    let arms = apart(filter, said)?.ok_or_else(|| refused("places"))?;
     let said = said.by(filter);
     // "Creature or legendary spell": the last one says it for all.
     let spell = |cls: &ast::ObjectFilterCls| *cls == ast::ObjectFilterCls::Spell;
@@ -160,14 +303,14 @@ fn parts<'a>(
     Ok(found)
 }
 
-/// The one place all of `filter`'s things are in, if they share one.
-fn site<'a>(filter: &'a ast::ObjectFilter, around: Said<'a>) -> Result<Option<Site<'a>>, Failure> {
+/// Where `filter`'s things are, by its own words and those `around` it.
+fn site<'a>(filter: &'a ast::ObjectFilter, around: Said<'a>) -> Result<Where<'a>, Failure> {
     use ast::ObjectFilterAbilityKind::{Activated, Triggered};
-    use ast::ObjectFilterCls::{Ability, Card, Spell};
+    use ast::ObjectFilterCls::{Ability, Card, Source, Spell};
     let said = around.by(filter);
     if let Some(kind) = filter.ability_kind {
         let place = StackPlace::default();
-        return Ok(Some(Site::Stack(match kind {
+        return Ok(Where::One(Site::Stack(match kind {
             Activated => StackPlace {
                 activated: true,
                 ..place
@@ -179,40 +322,64 @@ fn site<'a>(filter: &'a ast::ObjectFilter, around: Said<'a>) -> Result<Option<Si
             _ => return Err(refused("ability_kind")),
         })));
     }
+    if let Some(outside) = filter.outside_zone.as_deref() {
+        return match said.cls {
+            Some(Card) if said.zone.is_none() && *outside == battlefield_alone() => {
+                Ok(Where::One(Site::Outside))
+            }
+            _ => Err(refused("outside_zone")),
+        };
+    }
+    if strings(&filter.status).iter().any(|status| status == "suspended") {
+        return Ok(Where::One(Site::Suspended));
+    }
     if said.zone.is_some() || filter.cls.is_some_and(|cls| cls != Ability && cls != Card) {
-        return Ok(Some(match (said.zone, filter.cls) {
+        return Ok(Where::One(match (said.zone, filter.cls) {
             (Some(zone), _) => Site::Cards(zone),
             (None, Some(Spell)) => Site::Stack(StackPlace::SPELLS),
+            (None, Some(Source)) => Site::Source,
             _ => Site::Battlefield,
         }));
     }
     if let Some(arms) = filter.any_of.as_deref().filter(|_| aims(filter).is_none()) {
-        let mut sites = arms.iter().map(|arm| site(arm, said));
-        let Some(first) = sites.next().transpose()?.flatten() else {
-            return Ok(None);
-        };
-        for other in sites {
-            if !other?.is_some_and(|other| other.is(first)) {
-                return Ok(None);
-            }
+        let mut all: Option<Where<'_>> = None;
+        for arm in arms {
+            all = Some(match (all, site(arm, said)?) {
+                (None, one) => one,
+                (Some(Where::Unsaid), Where::Unsaid) => Where::Unsaid,
+                // Its arms say an ability's sort, and only one by one.
+                (Some(Where::One(one)), Where::One(other))
+                    if one.is(other) && one.thing() != Thing::Ability =>
+                {
+                    Where::One(one)
+                }
+                _ => return Ok(Where::Apart),
+            });
         }
-        // Its arms say an ability's sort, and only one by one.
-        return Ok(Some(first).filter(|first| first.thing() != Thing::Ability));
+        return Ok(all.unwrap_or(Where::Unsaid));
     }
     for part in filter.all_of.iter().flatten() {
         match site(part, said)? {
-            Some(Site::Battlefield) => {}
-            Some(inside) if inside.thing() != Thing::Ability => return Ok(Some(inside)),
-            _ => return Ok(None),
+            Where::One(Site::Battlefield) | Where::Unsaid => {}
+            Where::One(inside) if inside.thing() == Thing::Ability => return Ok(Where::Apart),
+            elsewhere => return Ok(elsewhere),
         }
     }
-    match said.cls {
-        // CR 109.2a: a card has to be somewhere.
-        Some(Card) => Err(refused("card")),
+    Ok(match said.cls {
+        Some(Card) => Where::Unsaid,
         // CR 113.1c: a bare "ability" is activated or triggered.
-        Some(Ability) => Ok(Some(Site::Stack(StackPlace::ABILITIES))),
-        Some(Spell) => Ok(Some(Site::Stack(StackPlace::SPELLS))),
-        _ => Ok(Some(Site::Battlefield)),
+        Some(Ability) => Where::One(Site::Stack(StackPlace::ABILITIES)),
+        Some(Spell) => Where::One(Site::Stack(StackPlace::SPELLS)),
+        _ => Where::One(Site::Battlefield),
+    })
+}
+
+fn battlefield_alone() -> ast::ZoneRef {
+    ast::ZoneRef {
+        zone: ast::Zone::Battlefield,
+        position: None,
+        depth: None,
+        owner: None,
     }
 }
 
@@ -228,18 +395,27 @@ fn single<'a>(site: Site<'a>, filter: &ast::ObjectFilter) -> Result<Site<'a>, Fa
     }
 }
 
-/// The alternatives of a description, its own or those of the one conjunct
-/// that has them.
-fn apart(filter: &ast::ObjectFilter) -> Option<&[ast::ObjectFilter]> {
+/// The alternatives of a description that are in different places: its own,
+/// or those of the one conjunct that has them.
+fn apart<'a>(
+    filter: &'a ast::ObjectFilter,
+    around: Said<'a>,
+) -> Result<Option<&'a [ast::ObjectFilter]>, Failure> {
     if aims(filter).is_none()
         && let Some(arms) = filter.any_of.as_deref()
     {
-        return Some(arms);
+        return Ok(Some(arms));
     }
-    let mut groups = (filter.all_of.iter().flatten())
-        .filter(|part| only_field(part) == Some("any_of") && aims(part).is_none());
-    match (groups.next(), groups.next()) {
-        (Some(group), None) => group.any_of.as_deref(),
-        _ => None,
+    let said = around.by(filter);
+    let mut found = None;
+    for part in filter.all_of.iter().flatten() {
+        let group = only_field(part) == Some("any_of") && aims(part).is_none();
+        if group && matches!(site(part, said)?, Where::Apart) {
+            if found.is_some() {
+                return Ok(None);
+            }
+            found = part.any_of.as_deref();
+        }
     }
+    Ok(found)
 }

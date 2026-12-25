@@ -100,7 +100,7 @@ pub(crate) fn declared<'a>(
         C::BlockRequirement(x) => match x.attackers.as_deref() {
             None => CombatRule::must(CombatAct::Block, CombatOther::Any),
             Some(attacker) if class => {
-                let filter = declaration_set(named, what)?;
+                let filter = declared_creatures(named, what)?;
                 let other = if filter == Pred::creature() {
                     CombatOther::Any
                 } else {
@@ -189,13 +189,13 @@ pub(crate) fn declared<'a>(
         }
         C::BlockerFilter(x) => cant_pair(
             CombatAct::BeBlocked,
-            declaration_set(named, &x.blockers)?,
+            declared_creatures(named, &x.blockers)?,
             x.mode == Mode::Only,
         ),
         C::BlockingFilter(x) => match &*x.attackers {
             attackers @ (ast::ObjectRef::Each(_) | ast::ObjectRef::All(_)) => cant_pair(
                 CombatAct::Block,
-                declaration_set(named, attackers)?,
+                declared_creatures(named, attackers)?,
                 x.mode == Mode::Only,
             ),
             attacker if x.mode == Mode::Exclude => CombatRule::Declare {
@@ -296,7 +296,7 @@ pub(crate) fn declaration_cost(
         // "for each creature they control that's attacking you": the count
         // of the affected creatures in that same declaration.
         (Per::Declaration, Some(ast::Amount::Count(count)))
-            if declaration_set(named, what)? == Pred::creature()
+            if declared_creatures(named, what)? == Pred::creature()
                 && counts_declared(named, &count.of, acts, &other)? =>
         {
             None
@@ -544,19 +544,12 @@ pub(crate) fn cant_pair(act: CombatAct, filter: Pred, except: bool) -> CombatRul
 
 /// The creatures a combat sentence describes ("Walls", "creatures with
 /// flying"), read at each declaration after every layer (CR 613.11).
-pub(crate) fn declaration_set(named: &impl Named, what: &ast::ObjectRef) -> Result<Pred, Failure> {
+pub(crate) fn declared_creatures(named: &impl Named, what: &ast::ObjectRef) -> Result<Pred, Failure> {
     let filter = match what {
         ast::ObjectRef::Each(x) => &x.filter,
         ast::ObjectRef::All(x) => &x.filter,
         other => return Err(named.gap(&format!("set:{}", variant(other)))),
     };
-    declaration_filter(named, filter)
-}
-
-pub(crate) fn declaration_filter(
-    named: &impl Named,
-    filter: &ast::ObjectFilter,
-) -> Result<Pred, Failure> {
     if ambiguous_nouns(filter) {
         return Err(named.gap("set:ambiguous_nouns"));
     }

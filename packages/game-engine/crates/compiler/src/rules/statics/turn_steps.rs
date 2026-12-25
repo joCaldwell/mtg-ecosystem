@@ -91,7 +91,7 @@ pub(super) fn untap_step_limit(
         StaticRule::UntapStep {
             step: UntapStepRule::Limit {
                 players,
-                filter: static_filter(&x.what, Thing::Permanent)?,
+                filter: Printed::rule().describe(&x.what, Thing::Permanent)?,
                 maximum: fixed_nonnegative(&x.maximum)?,
             },
         },

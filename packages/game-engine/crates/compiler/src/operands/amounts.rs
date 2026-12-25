@@ -115,21 +115,18 @@ pub(crate) fn counted_zone(
 /// CR 400.2, 402.3, 608.2h: the things `of` describes, where it says they are.
 /// How many cards a hidden zone holds is public; which ones is not.
 pub(crate) fn matching(of: &ast::ObjectFilter, at: &mut dyn Place) -> Result<SetExpr, Failure> {
-    let owner = at.owner(of)?;
-    let zone = counted_zone(of.zone.as_deref(), owner, at)?;
-    let thing = match zone.is_battlefield() {
-        true => Thing::Permanent,
-        false => Thing::Card(of.zone.as_deref()),
+    let set = set(of, at)?;
+    let parts = match &set {
+        SetExpr::Union { parts } => parts.as_slice(),
+        one => std::slice::from_ref(one),
     };
-    if zone.hidden()
-        && present_fields(of)
-            .iter()
-            .any(|field| !matches!(*field, "cls" | "zone"))
-    {
+    let tells = |part: &SetExpr| {
+        matches!(part, SetExpr::Matching { zone, filter } if zone.hidden() && !filter.is_empty())
+    };
+    if parts.iter().any(tells) {
         return Err(operand("amount", "count:hidden-cards"));
     }
-    let filter = describe(of, thing, at)?;
-    Ok(SetExpr::Matching { zone, filter })
+    Ok(set)
 }
 
 /// "The number of [filter]", or how many times such a thing moved this turn.

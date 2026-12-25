@@ -91,12 +91,11 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
         Some(field) => Err(trigger_field(name, field)),
         None => Ok(()),
     };
-    let shaped = |what: &ast::ObjectRef, shape: Shape| {
-        Subject::of(what, shape)
+    let object = |what: &ast::ObjectRef| {
+        Subject::of(what)
             .map(drop)
             .ok_or_else(|| trigger_field(name, "what"))
     };
-    let object = |what: &ast::ObjectRef| shaped(what, Shape::Event);
     match trigger {
         T::Attacks(attack) if attack.grouping.is_some() => {
             reads(&["what", "grouping", "groupSize", "whom"])?;
@@ -110,11 +109,11 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
         }
         T::Attacks(attack) => {
             reads(&["what", "alone", "whom"])?;
-            shaped(&attack.what, Shape::Attacker)?;
+            object(&attack.what)?;
         }
         T::AttacksAndIsntBlocked(attack) => {
             reads(&["what"])?;
-            shaped(&attack.what, Shape::Attacker)?;
+            object(&attack.what)?;
         }
         T::IsAttacked(_) => reads(&["who"])?,
         T::YouAttack(_) => reads(&[])?,

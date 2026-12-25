@@ -108,6 +108,19 @@ impl StepCx<'_> {
         self.describe(filter, Thing::Card(filter.zone.as_deref()))
     }
 
+    /// The set `filter` names, where it says, maybe that of `subject`.
+    pub(crate) fn set(
+        &mut self,
+        filter: &ast::ObjectFilter,
+        subject: Option<&PlayerExpr>,
+    ) -> Result<SetExpr, Failure> {
+        let mut at = Step {
+            mover: subject,
+            ..self.at(subject)
+        };
+        crate::operands::set(filter, &mut at)
+    }
+
     /// The permanents `filter` names, maybe those of `subject`.
     pub(crate) fn permanents(
         &mut self,
@@ -134,18 +147,15 @@ pub(super) fn pilot_board_set(
     if let Some(set) = named::live(cx, set)? {
         return Ok(set);
     }
-    let filter = match set {
-        ast::ObjectRef::All(set) => &set.filter,
-        ast::ObjectRef::Each(set) => &set.filter,
-        _ => return Err(operand("set", variant(set))),
-    };
-    cx.permanents(filter, relative_player)
-        .map(SetExpr::battlefield)
+    match set {
+        ast::ObjectRef::All(set) => cx.set(&set.filter, relative_player),
+        ast::ObjectRef::Each(set) => cx.set(&set.filter, relative_player),
+        _ => Err(operand("set", variant(set))),
+    }
 }
 
-/// CR 404.1, 608.2h: the matching cards in the named public graveyard(s).
-/// Returns no set for an operand without an explicit graveyard.
-pub(super) fn graveyard_set(
+/// CR 404.1, 608.2h: the set `what` names off the battlefield.
+pub(super) fn cards_elsewhere(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
 ) -> Result<Option<SetExpr>, Failure> {
@@ -154,22 +164,7 @@ pub(super) fn graveyard_set(
         ast::ObjectRef::Each(set) => &set.filter,
         _ => return Ok(None),
     };
-    graveyard_filter(cx, filter, None)
-}
-
-/// [`graveyard_set`] of one description. "Their graveyard" is `mover`'s.
-pub(super) fn graveyard_filter(
-    cx: &mut StepCx<'_>,
-    filter: &ast::ObjectFilter,
-    mover: Option<PlayerExpr>,
-) -> Result<Option<SetExpr>, Failure> {
-    let graveyard = |zone: &ast::ZoneRef| zone.zone == ast::Zone::Graveyard;
-    if !filter.zone.as_deref().is_some_and(graveyard) {
-        return Ok(None);
-    }
-    let mut at = Step {
-        mover: mover.as_ref(),
-        ..cx.at(None)
-    };
-    crate::operands::matching(filter, &mut at).map(Some)
+    let set = cx.set(filter, None)?;
+    let there = !matches!(&set, SetExpr::Matching { zone, .. } if zone.is_battlefield());
+    Ok(there.then_some(set))
 }

@@ -705,7 +705,7 @@ fn shuffle_part(
         }
         // CR 404.1: matching cards of your graveyard, or of a target
         // player's into "that player's library".
-        (ast::PlayerRef::You(_), ast::ObjectRef::All(_)) => match graveyard_set(cx, what)? {
+        (ast::PlayerRef::You(_), ast::ObjectRef::All(_)) => match cards_elsewhere(cx, what)? {
             Some(set)
                 if matches!(&set, SetExpr::Matching {
                     zone: kir::ZoneExpr::Graveyard { of },

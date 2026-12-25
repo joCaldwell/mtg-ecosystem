@@ -58,74 +58,6 @@ pub(crate) fn lower_attack_subject(
     }
 }
 
-/// The filter fields one trigger row reads (CR 205.2b, 601.2i). A filter
-/// printing any other field is outside the row.
-#[derive(Clone, Copy)]
-pub(crate) enum Shape {
-    /// An event object: required types, control, "other", nontoken,
-    /// excluded subtypes and one fixed property comparison.
-    Event,
-    /// An attacker: types, control, excluded types and nested type terms.
-    Attacker,
-}
-
-impl Shape {
-    pub(crate) fn holds(self, filter: &ast::ObjectFilter) -> bool {
-        let allowed: &[&str] = match self {
-            Self::Event => &[
-                "properties",
-                "other",
-                "types",
-                "control",
-                "non_token",
-                "non_subtypes",
-            ],
-            Self::Attacker => &["types", "non_types", "all_of", "any_of", "control"],
-        };
-        present_fields(filter)
-            .iter()
-            .all(|field| allowed.contains(field))
-            && match self {
-                Self::Event => {
-                    filter.types.is_some()
-                        && filter.properties.as_deref().is_none_or(|properties| {
-                            matches!(properties, [property]
-                                if fixed_count(&property.comparison.value).is_some())
-                        })
-                }
-                Self::Attacker => nested_type_terms(filter),
-            }
-    }
-}
-
-/// Every `allOf` and `anyOf` child prints only type and color terms.
-fn nested_type_terms(filter: &ast::ObjectFilter) -> bool {
-    filter
-        .all_of
-        .iter()
-        .chain(&filter.any_of)
-        .flatten()
-        .all(type_terms_only)
-}
-
-/// A filter of class, type, subtype and color terms only, nested to any
-/// depth (CR 205.2b).
-fn type_terms_only(filter: &ast::ObjectFilter) -> bool {
-    const TERMS: [&str; 7] = [
-        "subtypes",
-        "colors",
-        "cls",
-        "types",
-        "non_types",
-        "all_of",
-        "any_of",
-    ];
-    present_fields(filter)
-        .iter()
-        .all(|field| TERMS.contains(field))
-        && nested_type_terms(filter)
-}
-
 /// The object one typed trigger row reads: the object an Equipment or
 /// Aura is attached to (CR 301.5, 303.4), the source the account names
 /// (CR 201.5, 700.7), or one filter with a fixed count.
@@ -137,9 +69,8 @@ pub(crate) enum Subject<'a> {
 }
 
 impl<'a> Subject<'a> {
-    /// The subject `what` names, when its filter prints only `shape`'s
-    /// fields.
-    pub(crate) fn of(what: &'a ast::ObjectRef, shape: Shape) -> Option<Self> {
+    /// The subject `what` names.
+    pub(crate) fn of(what: &'a ast::ObjectRef) -> Option<Self> {
         match what {
             ast::ObjectRef::This(_) => {
                 crate::references::names_source(what).then_some(Self::Source)
@@ -150,10 +81,7 @@ impl<'a> Subject<'a> {
                     && one.group_constraints.is_none()
                     && one.random.is_none() =>
             {
-                let count = fixed_count(&one.count)?;
-                shape
-                    .holds(&one.filter)
-                    .then_some(Self::Filter(&one.filter, count))
+                Some(Self::Filter(&one.filter, fixed_count(&one.count)?))
             }
             _ => None,
         }

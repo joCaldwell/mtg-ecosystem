@@ -254,7 +254,7 @@ pub(super) fn combat_rule(
                 && x.mode == Exclude
                 && let Some((filter, condition)) = power_bound(&x.blockers) =>
         {
-            Ok(only_blocked_by(declaration_scope(what)?, filter, condition))
+            Ok(only_blocked_by(declaring(what)?, filter, condition))
         }
         C::BlockingFilter(x)
             if crate::references::names_source(&x.attackers)
@@ -278,12 +278,12 @@ pub(super) fn combat_rule(
                 && x.mode == Exclude
                 && let Some((filter, condition @ Some(_))) = power_bound(what) =>
         {
-            let affects = Scope::matching(declaration_set(&Static::default(), &x.attackers)?);
+            let affects = Scope::matching(declared_creatures(&Static::default(), &x.attackers)?);
             Ok(only_blocked_by(affects, filter, condition))
         }
         value => {
             let (on, rules) = declared(&mut Static::default(), what, value)?;
-            Ok(combat(declaration_scope(on)?, rules, guard()?))
+            Ok(combat(declaring(on)?, rules, guard()?))
         }
     }
 }
@@ -325,22 +325,10 @@ fn only_blocked_by(affects: Scope, filter: Pred, condition: Option<Cond>) -> Sta
     )
 }
 
-/// CR 509.1b, 613.11: a declaration rule reads the affected creatures at
-/// the declaration, after every layer. "Other" is not the source.
-fn declaration_scope(what: &ast::ObjectRef) -> Result<Scope, Failure> {
-    let filter = match what {
-        ast::ObjectRef::Each(x) => &x.filter,
-        ast::ObjectRef::All(x) => &x.filter,
-        _ => return scope(what, false),
-    };
-    let mut plain = (**filter).clone();
-    let other = plain.other.take_if(|other| *other).is_some();
-    let plain = crate::references::copied(&**filter, plain);
-    let mut affected = declaration_filter(&Static::default(), &plain)?;
-    if other {
-        affected.0.push(Atom::IsNot {
-            object: kir::Ref::Source,
-        });
+/// The creatures a combat rule is about.
+fn declaring(what: &ast::ObjectRef) -> Result<Scope, Failure> {
+    if crate::operands::described(what).is_some_and(crate::operands::ambiguous_nouns) {
+        return Err(gap("set:ambiguous_nouns"));
     }
-    Ok(Scope::matching(affected))
+    scope(what, false)
 }

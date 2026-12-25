@@ -191,7 +191,7 @@ pub(super) fn terms(
         ("not_cast_this_way", not_cast_this_way.is_some()),
         ("outside_game", outside_game.is_some()),
         ("drafted_not_in_deck", drafted_not_in_deck.is_some()),
-        ("outside_zone", outside_zone.is_some()),
+        ("outside_zone", outside_zone.is_some() && !taken.first),
         (
             "implicit_same_controller",
             implicit_same_controller.is_some(),
@@ -331,6 +331,18 @@ pub(super) fn terms(
 
     for (names, said) in [(status, true), (non_status, false)] {
         for name in listed(names, "status")? {
+            // CR 702.62b: in exile, with suspend and a time counter on it.
+            if name == "suspended" && said && matches!(of, Thing::Card(_)) {
+                is.push(Atom::Keyword {
+                    keyword: KeywordAbility::Suspend,
+                });
+                is.push(Atom::Counters {
+                    counter: Some(kir::CounterKind::Time),
+                    cmp: kir::Cmp::AtLeast,
+                    value: Quantity::from(1),
+                });
+                continue;
+            }
             let status = crate::compose::condition::status_atom(name)
                 .ok_or_else(|| refused(format!("status:{name}")))?;
             is.push(said_or_not(said, status));

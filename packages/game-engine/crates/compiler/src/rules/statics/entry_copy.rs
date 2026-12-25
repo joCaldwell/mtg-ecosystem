@@ -29,7 +29,7 @@ pub(super) fn entry_copy(
         return Err(gap("entry-copy:who"));
     }
     // CR 707.5: the choice is among permanents, as the AST's zone says.
-    let choices = static_filter(&choose.filter, Thing::Permanent)?;
+    let choices = Printed::rule().describe(&choose.filter, Thing::Permanent)?;
     let duration = match duration.as_deref() {
         None => None,
         Some(ast::Duration::EndOfTurn(_)) => Some(mtg_contracts::Duration::UntilEndOfTurn),

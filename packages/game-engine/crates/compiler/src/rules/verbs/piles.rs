@@ -146,7 +146,7 @@ fn separated(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Fail
                 && cx.cards(&that.filter)?.is_empty() => {}
         ast::ObjectRef::All(all) if all.filter.zone.is_some() => {
             let owner = referent::zone_owner(cx, &all.filter)?;
-            return graveyard_filter(cx, &all.filter, owner)?.ok_or_else(|| reject("zone"));
+            return cx.set(&all.filter, owner.as_ref());
         }
         ast::ObjectRef::All(_) => return pilot_board_set(cx, what, None),
         _ => return Err(reject("whole_reveal")),

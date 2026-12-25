@@ -350,52 +350,59 @@ pub(super) fn modify(
         }
         Some(_) => return Err(gap("modifier:bindings")),
     };
-    let mut bound_read = false;
     if let Some(rule) = granted_graveyard_flashback(x)? {
         return Ok(vec![rule]);
     }
     if let Some((filter, cast)) = cast_spells(&x.what) {
         return spell_ability_grant(x, filter, cast, site);
     }
-    if let Some(parts) = class_alternatives(&x.what) {
-        let mut out = Vec::new();
-        for what in parts {
-            let part = ast::StaticEffectModify {
-                what: Box::new(what),
-                ..x.clone()
-            };
-            out.extend(modify(&part, site)?);
-        }
-        // An object of two classes (a card spell) gets each part's changes;
-        // only additions leave it as one static would (CR 613.1d-e).
-        let additive = |change: &Change| {
-            matches!(
-                change,
-                Change::AddTypes { .. }
-                    | Change::AllCreatureTypes
-                    | Change::Colors {
-                        op: kir::ChangeOp::Add,
-                        ..
-                    }
-                    | Change::Subtypes {
-                        op: kir::ChangeOp::Add,
-                        ..
-                    }
-            )
-        };
-        if !out.iter().all(|s| match &s.effect {
-            StaticEffect::Continuous(kir::Lasting { changes, .. }) => changes.iter().all(additive),
-            _ => false,
-        }) {
-            return Err(gap("scope:class-alternatives"));
-        }
-        return Ok(out);
+    let mut zones = reached(&x.what)?;
+    if zones.len() == 1 {
+        return reaching(x, zones.remove(0), bound, site);
     }
-    let condition = x.condition.as_deref().map(condition).transpose()?;
-    let mut affects = match zoned_scope(&x.what)? {
-        Some(zoned) => zoned,
-        None => scope(&x.what, false)?,
+    // A spell is a card outside the battlefield too, and gets both parts'
+    // changes; only additions leave it as one effect would (CR 613.1d-e).
+    let twice = [ZoneExpr::Stack, ZoneExpr::NotBattlefield]
+        .iter()
+        .all(|zone| zones.iter().any(|scope| scope.zone() == Some(zone)));
+    let mut out = Vec::new();
+    for zone in zones {
+        out.extend(reaching(x, zone, bound.clone(), site)?);
+    }
+    let additive = |change: &Change| {
+        matches!(
+            change,
+            Change::AddTypes { .. }
+                | Change::AllCreatureTypes
+                | Change::Colors {
+                    op: kir::ChangeOp::Add,
+                    ..
+                }
+                | Change::Subtypes {
+                    op: kir::ChangeOp::Add,
+                    ..
+                }
+        )
     };
+    let adds = |rule: &StaticAbility| {
+        matches!(&rule.effect, StaticEffect::Continuous(kir::Lasting { changes, .. })
+            if changes.iter().all(additive))
+    };
+    if twice && !out.iter().all(adds) {
+        return Err(gap("scope:zones"));
+    }
+    Ok(out)
+}
+
+/// The changes `x` makes to what `affects` names.
+fn reaching(
+    x: &ast::StaticEffectModify,
+    mut affects: Scope,
+    bound: Option<Amount>,
+    site: &StaticSite<'_>,
+) -> Result<Vec<StaticAbility>, Failure> {
+    let mut bound_read = false;
+    let condition = x.condition.as_deref().map(condition).transpose()?;
     // CR 611.3a, 613.1: the variable bound to each object the effect applies
     // to while its changes are read; it is the static's only binder.
     let vars = crate::compose::vars::VarIds::default();

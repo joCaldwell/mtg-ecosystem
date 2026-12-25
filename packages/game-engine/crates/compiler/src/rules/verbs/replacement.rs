@@ -279,15 +279,46 @@ impl Stated for StepCx<'_> {
     }
 
     fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
-        prevention::watched_player(self, who, &|detail| step("create-replacement", detail))
+        Ok(match who {
+            ast::PlayerRef::You(_) => PlayerExpr::you(self.context),
+            ast::PlayerRef::APlayer(_) => PlayerExpr::EachPlayer,
+            ast::PlayerRef::AnOpponent(_) | ast::PlayerRef::EachOpponent(_) => {
+                PlayerExpr::opponents(self.context)
+            }
+            who => pilot_player(self, who)?,
+        })
     }
 
-    fn source(&mut self, what: &ast::ObjectRef) -> Result<Scope, Failure> {
-        prevention::objects(self, what, &|detail| step("create-replacement", detail))
+    fn one(&mut self, what: &ast::ObjectRef) -> Result<Scope, Failure> {
+        prevention::object(self, what).map(Scope::one)
     }
 
-    fn recipients(&mut self, to: &[ast::AmountCounterCountOn]) -> Result<EventRecipients, Failure> {
-        prevention::recipients(self, to, &|detail| step("create-replacement", detail))
+    /// CR 609.7b: a description is checked as the damage would be dealt, so
+    /// its "you" is the effect's own controller. Whose the things are is
+    /// known as the effect is created.
+    fn place(&mut self, filter: &ast::ObjectFilter) -> Box<dyn crate::operands::Place + '_> {
+        let whose = filter.controlled_by.is_some()
+            || filter.control == Some(ast::ObjectFilterControl::ThatPlayer);
+        match whose {
+            true => Box::new(self.at(None)),
+            false => Box::new(Printed::rule().lasting_if(false)),
+        }
+    }
+
+    fn announced(&mut self, to: &ast::ObjectRef) -> Result<Option<EventRecipients>, Failure> {
+        let slot = match to {
+            ast::ObjectRef::Target(target) => {
+                let player =
+                    target.filter.or_player.is_some() || target.filter.or_opponent.is_some();
+                let requirement = match player {
+                    true => TargetRequirement::DamageRecipient,
+                    false => TargetRequirement::Permanent,
+                };
+                Some(printed_target(self, to, requirement)?)
+            }
+            to => prevention::any_target(self, to)?,
+        };
+        Ok(slot.map(|slot| EventRecipients::target(slot, &self.program.targets[slot as usize])))
     }
 
     fn body(
