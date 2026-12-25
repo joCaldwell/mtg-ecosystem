@@ -4,7 +4,7 @@
 //! no module, or whose operands a module does not represent, is rejected
 //! under its own code (`verb:<effect>:<detail>` or `operand:<kind>:<shape>`).
 use super::*;
-use crate::step_shape::{PlainMove, plain_move, reads_x};
+use crate::step_shape::reads_x;
 
 mod add_phases;
 mod add_turns;

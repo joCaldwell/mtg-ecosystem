@@ -4,7 +4,7 @@
 use mtg_contracts::kir::{Amount, PlayerExpr, Pred, Ref, SetExpr};
 
 use super::queries::object;
-use super::{BLOCK, Node, step_path};
+use super::{BLOCK, step_path};
 use crate::ast;
 use crate::resolution::vocabulary::{Past, RefEntry, ResolvedRef};
 

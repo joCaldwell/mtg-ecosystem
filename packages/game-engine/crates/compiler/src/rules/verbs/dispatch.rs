@@ -464,7 +464,6 @@ fn dispatch_continuous_and_rules(
 
 fn dispatch_zones_and_cards(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failure> {
     use ast::Effect as E;
-    let name = s.tag();
     match s {
         // CR 701.20a-b, 701.20e: a look or a reveal; a reorder of the
         // looked-at prefix is consumed with its put by the block loop.

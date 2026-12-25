@@ -294,12 +294,11 @@ fn lower_sentence_steps<'a>(
         // CR 705.1-705.2: a flip's printed outcomes lower inside the
         // coin's scope, each as its own sentences.
         if matches!(s, ast::Effect::FlipCoin(_)) {
-            let last = at + 1 == sentence.steps.len() && sentences.peek().is_none();
             if reads(at..at + 1) {
                 return Err(unsupported("bindings", "unconsumed count binding"));
             }
             let _names = vars.names.scope();
-            let instruction = coin::lower(&mut cx, s, last, |branch, slots, effects| {
+            let instruction = coin::lower(&mut cx, s, |branch, slots, effects| {
                 append_spell_effects(branch, effects, block, slots, scope, context, vars)
             })?;
             program.instructions.push(instruction);
@@ -345,19 +344,23 @@ fn lower_sentence_steps<'a>(
         // CR 608.2d: the later sentences of the block read each word.
         if let ast::Effect::ChooseFriendOrFoe(choice) = s {
             reads_only(s, &["who", "players"])?;
-            if at + 1 != sentence.steps.len() || reads(at..at + 1) {
-                return Err(step("choose-friend-or-foe", "following_steps"));
+            if bound.is_some() {
+                return Err(unsupported("bindings", "unconsumed count binding"));
             }
-            let rest = &effects[effects.len() - sentences.len()..];
+            let rest = later(
+                sentence,
+                at + 1,
+                &effects[effects.len() - sentences.len()..],
+            );
             sentences.by_ref().for_each(drop);
             let _names = vars.names.scope();
             let instruction =
-                choices::friend_or_foe(&mut cx, choice, rest, |branch, slots, effects| {
+                choices::friend_or_foe(&mut cx, choice, &rest, |branch, slots, effects| {
                     append_spell_effects(branch, effects, block, slots, scope, context, vars)
                 })?;
             program.instructions.push(instruction);
             crate::references::lowered(s, program.instructions.len() - 1);
-            at += 1;
+            at = sentence.steps.len();
             continue;
         }
         // CR 101.4: the later sentences act on what was chosen in secret.
@@ -365,46 +368,53 @@ fn lower_sentence_steps<'a>(
             && choice.secret.is_some()
         {
             reads_only(s, &["who", "options", "secret"])?;
-            if at + 1 != sentence.steps.len() || reads(at..at + 1) {
-                return Err(step("secret-choice", "following_steps"));
+            if bound.is_some() {
+                return Err(unsupported("bindings", "unconsumed count binding"));
             }
-            let rest = &effects[effects.len() - sentences.len()..];
+            let rest = later(
+                sentence,
+                at + 1,
+                &effects[effects.len() - sentences.len()..],
+            );
             sentences.by_ref().for_each(drop);
             let _names = vars.names.scope();
-            let instruction = choices::secret(&mut cx, choice, rest, |branch, slots, effects| {
+            let instruction = choices::secret(&mut cx, choice, &rest, |branch, slots, effects| {
                 append_spell_effects(branch, effects, block, slots, scope, context, vars)
             })?;
             program.instructions.push(instruction);
             crate::references::lowered(s, program.instructions.len() - 1);
-            at += 1;
+            at = sentence.steps.len();
             continue;
         }
         // CR 701.38a: a vote encloses every later sentence of its
         // block, the readers of its tally.
         if matches!(s, ast::Effect::Vote(_)) {
-            if at + 1 != sentence.steps.len() || reads(at..at + 1) {
-                return Err(step("vote", "following_steps"));
+            if bound.is_some() {
+                return Err(unsupported("bindings", "unconsumed count binding"));
             }
-            let rest = &effects[effects.len() - sentences.len()..];
+            let rest = later(
+                sentence,
+                at + 1,
+                &effects[effects.len() - sentences.len()..],
+            );
             sentences.by_ref().for_each(drop);
             let _names = vars.names.scope();
-            let instruction = vote::lower(&mut cx, s, rest, |branch, slots, effects| {
+            let instruction = vote::lower(&mut cx, s, &rest, |branch, slots, effects| {
                 append_spell_effects(branch, effects, block, slots, scope, context, vars)
             })?;
             program.instructions.push(instruction);
             crate::references::lowered(s, program.instructions.len() - 1);
-            at += 1;
+            at = sentence.steps.len();
             continue;
         }
         // CR 706.3a: a roll's result table lowers inside the die's
         // scope, each row as its own sentences.
         if matches!(s, ast::Effect::RollDice(roll) if roll.table.is_some()) {
-            let last = at + 1 == sentence.steps.len() && sentences.peek().is_none();
             if reads(at..at + 1) {
                 return Err(unsupported("bindings", "unconsumed count binding"));
             }
             let _names = vars.names.scope();
-            let instruction = random::table(&mut cx, s, last, |branch, slots, effects| {
+            let instruction = random::table(&mut cx, s, |branch, slots, effects| {
                 append_spell_effects(branch, effects, block, slots, scope, context, vars)
             })?;
             program.instructions.push(instruction);
@@ -530,6 +540,27 @@ fn lower_sentence_steps<'a>(
         return Err(unsupported("bindings", "unused X"));
     }
     Ok(())
+}
+
+/// What the block says after step `at` of `sentence`, whose later sentences
+/// are `sentences`.
+fn later(
+    sentence: &ast::Sentence,
+    at: usize,
+    sentences: &[ast::Sentence],
+) -> crate::references::Copied<Vec<ast::Sentence>> {
+    let steps = &sentence.steps[at..];
+    let own = (!steps.is_empty()).then(|| compose::core_sentence(steps.to_vec(), None));
+    let from = usize::from(own.is_some());
+    let all: Vec<_> = own.into_iter().chain(sentences.iter().cloned()).collect();
+    let mut copy = crate::references::Copied::new(all);
+    for (index, step) in steps.iter().enumerate() {
+        copy.register(step, |copy| &copy[0].steps[index]);
+    }
+    for (index, sentence) in sentences.iter().enumerate() {
+        copy.register(sentence, |copy| &copy[from + index]);
+    }
+    copy
 }
 
 /// The original's own instruction, set aside while its printed "instead"

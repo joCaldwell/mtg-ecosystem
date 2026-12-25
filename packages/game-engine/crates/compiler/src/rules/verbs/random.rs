@@ -62,12 +62,11 @@ pub(super) fn die(
     Ok((player, sides))
 }
 
-/// CR 706.3a: the roll at `s`, the last step of its block, with its result
+/// CR 706.3a: the roll at `s`, with its result
 /// table's rows lowered through `branch` while the die's variable is bound.
 pub(super) fn table(
     cx: &mut StepCx<'_>,
     s: &ast::Effect,
-    last: bool,
     mut branch: impl FnMut(
         &mut SpellProgram,
         &mut BTreeMap<String, u32>,
@@ -81,10 +80,6 @@ pub(super) fn table(
     let rows = roll.table.as_ref().map_or(&[][..], |table| &table.rows);
     if rows.is_empty() {
         return Err(reject_roll("table"));
-    }
-    // Later steps would read instructions the rows lowered on their own.
-    if !last {
-        return Err(reject_roll("following_steps"));
     }
     // CR 706.2: only a required additive count read again by this table.
     // Capture before the roll so every row sees the original cards.

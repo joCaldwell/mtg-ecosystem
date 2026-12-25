@@ -83,7 +83,7 @@ pub(super) fn search(
         Maximum::Printed(printed) => Some(Amount::fixed(printed)),
         // CR 608.2c: "up to that many", what an earlier step really did.
         Maximum::Counted(that_many) if up_to => Some(card_result::counted(cx, that_many)?),
-        Maximum::Counted(_) => return Err(search_error("found_cards")),
+        Maximum::Counted(_) => return Err(search_error("count")),
         Maximum::X => Some(cx.bound_x()?.unwrap_or_else(Amount::announced_x)),
         Maximum::All => None,
     };
