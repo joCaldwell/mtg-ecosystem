@@ -112,7 +112,7 @@ pub use engine::{
 pub use engine::{ChosenOption, Declaration, OptionRef, Proposal};
 pub use engine::{CombatForecast, CombatForecastResult, CommanderDamageForecast, ForecastLoss};
 pub use engine::{CounterChange, CounterCost, CounterHolder};
-pub use mtg_view::BorrowedPosition;
+pub use mtg_view::{BorrowedPosition, Under};
 pub use mtg_view::{
     CostChoiceAction, GainedAbilityLocation, first_legal_pick, greedy, pick_feasible, pick_permits,
 };

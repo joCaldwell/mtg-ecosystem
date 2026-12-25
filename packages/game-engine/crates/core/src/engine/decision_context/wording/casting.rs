@@ -278,13 +278,16 @@ pub(in crate::engine::decision_context) fn land_permission_oracle_id(
     viewer: PlayerId,
     action: &Action<Viewer>,
 ) -> Option<String> {
-    let (object, face) = match action {
-        Action::PlayLand { object } => (object, CardFace::Front),
-        Action::PlayLandBackFace { object } => (object, CardFace::Back),
+    let (object, face, under) = match action {
+        Action::PlayLand { object, under } => (object, CardFace::Front, under),
+        Action::PlayLandBackFace { object, under } => (object, CardFace::Back, under),
         _ => return None,
     };
+    let resolve = |handle: &ObjectHandle| txn.resolve_handle(viewer, handle);
+    let under = under.as_ref().map(|under| under.try_map(resolve));
+    let under = under.transpose().ok()?;
     let object = txn.current(txn.resolve_handle(viewer, object).ok()?).ok()?;
-    engine_casting::land_permission_source(txn, viewer, object, face).ok()?
+    engine_casting::land_permission_source(txn, viewer, object, face, under).ok()?
 }
 
 /// CR 108.3, 608.2g: name another player's card only for a chooser
@@ -600,8 +603,8 @@ pub(super) fn play_offer(
                     Action::Cast { card }
                     | Action::CastBackFace { card }
                     | Action::CastFused { card }
-                    | Action::PlayLand { object: card }
-                    | Action::PlayLandBackFace { object: card },
+                    | Action::PlayLand { object: card, .. }
+                    | Action::PlayLandBackFace { object: card, .. },
                     text,
                 ),
             ] if offered_owner(txn, d.player, card).is_some() => {

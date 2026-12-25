@@ -168,7 +168,10 @@ fn public_land_queries_recover_and_handles_tokens_and_receipts_expire() {
     assert_eq!(own.observation_version, formats::OBSERVATION_VERSION);
     let tok = own.decision.unwrap().id;
     let h = g.handle_for(p(0), g.obj(1)).unwrap();
-    let action = Action::PlayLand { object: h.clone() };
+    let action = Action::PlayLand {
+        object: h.clone(),
+        under: None,
+    };
     let vd = g.next_test_viewer_decision();
     let play = vd.select(Candidate::Action { action });
     let (id, l1) = (g.req().id, g.next_test_decision().land(c(1)));

@@ -7,15 +7,16 @@ use super::{ExilePermission, GrantRoute, PlayPermissionId, SpellAnnouncement};
 use crate::engine::costs::LockedChange;
 use crate::engine::{
     CardFace, CardId, CastKeyword, CastZone, Characteristics, Definition, ExileDesignation,
-    FaceLayout, FunctioningZone, Kept, LockedTerm, Object, ObjectId, PlayerId, ResolvedEffect,
-    ResolvedEffectKind, RulesTxn, StackInstance, StaticEffect, Zone, attachments, cast_uses,
-    described::Binder, effects, proposals, tokens,
+    FaceDown, FaceLayout, FunctioningZone, Kept, LockedTerm, Object, ObjectId, PlayerId,
+    ResolvedEffect, ResolvedEffectKind, RulesTxn, StackInstance, StaticEffect, Zone, attachments,
+    cast_uses, described::Binder, effects, proposals, tokens,
 };
 use mtg_contracts::kir::{
     CastBy, Follows, Permit, PermitHolder, PlayAction, PlayPrice, PlayerExpr, SetExpr, StaticRule,
     Then, UsesPer, ZoneExpr,
 };
 use mtg_contracts::{HandExiled, Quantity};
+use mtg_view::Under;
 use std::borrow::Cow;
 
 /// One permit as it stands for the cards it names.
@@ -475,36 +476,29 @@ pub(super) fn may_play_land_with_permission(
 ) -> Result<bool, String> {
     Ok(!txn.routes(player, object, face, true)?.is_empty())
 }
-/// CR 116.2a, 305.1: the permission a land play from outside the hand uses,
-/// when that costs a use or gives the land something. One that does neither
-/// is taken before it.
-pub(in crate::engine) fn land_permission(
+/// CR 116.2a, 305.1: the ways to play a land from outside the hand, each with
+/// the name the play gives it; one alone needs none.
+pub(in crate::engine) fn land_ways(
     txn: &RulesTxn,
     player: PlayerId,
     object: &Object,
     face: CardFace,
-) -> Result<Option<PlayPermissionId>, String> {
+) -> Result<Vec<GrantRoute>, String> {
     if object.zone == (Zone::Hand { owner: player }) {
-        return Ok(None);
+        return Ok(vec![]);
     }
-    Ok(taken_land_permission(txn, player, object, face)?
-        .filter(|route| route.limited || gives(txn, &route.id))
-        .map(|route| route.id))
+    grant_routes(txn, player, object, face, PlayAs::Land)
 }
 
-fn gives(txn: &RulesTxn, id: &PlayPermissionId) -> bool {
-    permit(txn, id).is_some_and(|permit| !permit.then.is_empty())
-}
-
-/// The permission the play is made under.
-fn taken_land_permission(
+/// The permission recorded on a land play made `id`'s way: one that counts no
+/// use and gives the land nothing is not.
+pub(in crate::engine) fn recorded_land_permission(
     txn: &RulesTxn,
-    player: PlayerId,
-    object: &Object,
-    face: CardFace,
-) -> Result<Option<Route>, String> {
-    Ok((txn.routes(player, object, face, true)?.into_iter())
-        .min_by_key(|route| (route.limited, gives(txn, &route.id))))
+    id: PlayPermissionId,
+) -> Option<PlayPermissionId> {
+    permit(txn, &id)
+        .is_some_and(|permit| permit.uses.is_some() || !permit.then.is_empty())
+        .then_some(id)
 }
 
 /// CR 305.1: what allows a land play from outside the hand, to name on it.
@@ -513,14 +507,13 @@ pub(in crate::engine) fn land_permission_source(
     player: PlayerId,
     object: &Object,
     face: CardFace,
+    under: Option<Under<ObjectId>>,
 ) -> Result<Option<String>, String> {
-    if object.zone == (Zone::Hand { owner: player }) {
-        return Ok(None);
-    }
-    let taken = taken_land_permission(txn, player, object, face)?;
+    let ways = land_ways(txn, player, object, face)?;
+    let taken = ways.iter().find(|way| way.under == under);
     Ok(permission_oracle_id(
         txn,
-        taken.as_ref().map(|route| &route.id),
+        taken.map(|way| &way.id),
         Some(object.id.card),
     ))
 }
@@ -944,54 +937,116 @@ pub(in crate::engine) fn cast_permissions(
     Ok(permissions)
 }
 
-// CR 601.2b: an unlimited route can be unnamed when the costs agree.
-// When they differ, name static grants by their source. A resolved rules
-// change stays unnamed; the recipient itself has the granted ability
-// (CR 113.7), even if the spell that granted it has left the stack.
+/// What a card is played as.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::engine) enum PlayAs {
+    Land,
+    Spell,
+    /// CR 702.37c: with its front face.
+    FaceDown,
+}
+
+/// CR 601.2b: the ways to play `object`, one for each permission that differs
+/// in what the play costs, what follows from it or whether uses are counted.
+/// An unlimited one can be unnamed when the others agree with it; else a static
+/// grant is named by its source. A resolved rules change stays unnamed; the
+/// recipient itself has the granted ability (CR 113.7), even if the spell that
+/// granted it has left the stack.
 pub(in crate::engine) fn grant_routes(
     txn: &RulesTxn,
     player: PlayerId,
     object: &Object,
     face: CardFace,
+    play: PlayAs,
 ) -> Result<Vec<GrantRoute>, String> {
-    let grants = cast_permissions(txn, player, object, face)?;
-    let mut costs = grants.iter().filter(|route| !route.limited).map(|route| {
+    let grants = match play {
+        PlayAs::Land => txn.routes(player, object, face, true)?,
+        PlayAs::Spell => cast_permissions(txn, player, object, face)?,
+        PlayAs::FaceDown => {
+            let spell = Object {
+                face_down: FaceDown::cast(txn, object.id.card, true)?,
+                ..object.clone()
+            };
+            let mut routes = txn.routes(player, &spell, face, false)?;
+            routes.retain(|route| casts_face_down(txn, object, Some(&route.id)));
+            routes
+        }
+    };
+    let land = play == PlayAs::Land;
+    let terms = |route: &Route| {
+        let cost = txn.permission_cost(&route.id).filter(|_| !land);
         let then = permit(txn, &route.id).map_or(&[][..], |permit| &permit.then);
-        (txn.permission_cost(&route.id), then)
-    });
-    let mixed = costs
+        // A price and a replaced graveyard are a spell's alone.
+        let applies = |then: &&Then| {
+            !land || matches!(then.does, Follows::Enters { .. } | Follows::Gains { .. })
+        };
+        let then: Vec<_> = then.iter().filter(applies).collect();
+        (route.limited, cost, then)
+    };
+    let mut unlimited = grants.iter().filter(|route| !route.limited).map(terms);
+    let mixed = unlimited
         .next()
-        .is_some_and(|first| costs.any(|cost| cost != first));
+        .is_some_and(|first| unlimited.any(|other| other != first));
     let has_unnamed_printed = mixed
         && grants.iter().any(|Route { id, .. }| {
             !matches!(id, PlayPermissionId::Static { .. }) && txn.permission_cost(id).is_none()
         });
-    let mut routes: Vec<(GrantRoute, bool)> = Vec::new();
-    for Route { id, limited } in grants {
-        let source = match &id {
-            PlayPermissionId::Static { source, .. } if limited || mixed => Some(*source),
+    let mut ways: Vec<(Option<ObjectId>, &Route)> = Vec::new();
+    for route in &grants {
+        let source = match &route.id {
+            PlayPermissionId::Static { source, .. } if route.limited || mixed => Some(*source),
             PlayPermissionId::Resolved(_) | PlayPermissionId::Exile(_)
-                if has_unnamed_printed && txn.permission_cost(&id).is_some() =>
+                if has_unnamed_printed && txn.permission_cost(&route.id).is_some() =>
             {
                 Some(object.id)
             }
             _ => None,
         };
-        // CR 609.4b: of two under one name, the freer one serves: without a
-        // limit, without a price, with the wider spending.
-        let free = |id: &PlayPermissionId, limited: bool| {
-            let priced = txn.permission_cost(id).is_some();
-            (!limited, !priced, txn.permission_spend(Some(id)))
-        };
-        match routes.iter_mut().find(|(route, _)| route.source == source) {
-            None => routes.push((GrantRoute { source, id }, limited)),
-            Some((kept, counted)) if free(&id, limited) > free(&kept.id, *counted) => {
-                (kept.id, *counted) = (id, limited);
-            }
+        // CR 609.4b: of two that differ in nothing else, the one with the
+        // wider spending serves.
+        let spend = |route: &Route| txn.permission_spend(Some(&route.id));
+        let same =
+            (ways.iter_mut()).find(|(named, kept)| *named == source && terms(kept) == terms(route));
+        match same {
+            None => ways.push((source, route)),
+            Some((_, kept)) if spend(route) > spend(kept) => *kept = route,
             Some(_) => {}
         }
     }
-    Ok(routes.into_iter().map(|(route, _)| route).collect())
+    if let ([(_, only)], true) = (&ways[..], play != PlayAs::Spell) {
+        return Ok(vec![GrantRoute {
+            under: None,
+            id: only.id.clone(),
+        }]);
+    }
+    let named = |(at, (source, route)): (usize, &(Option<ObjectId>, &Route))| {
+        let nth = ways[..at].iter().filter(|way| way.0 == *source).count();
+        Ok(GrantRoute {
+            under: Under::name(*source, u8::try_from(nth).map_err(|_| "permission limit")?),
+            id: route.id.clone(),
+        })
+    };
+    ways.iter().enumerate().map(named).collect()
+}
+
+/// CR 601.2b, 609.4b: the permission an ordinary cast from exile takes: one
+/// that leaves the printed cost, without a use limit, then the one whose mana
+/// spending is widest; the first of equals.
+pub(in crate::engine) fn ordinary_exile_permission(
+    txn: &RulesTxn,
+    player: PlayerId,
+    object: &Object,
+    face: CardFace,
+) -> Result<Option<PlayPermissionId>, String> {
+    let routes = cast_permissions(txn, player, object, face)?;
+    let taken = routes
+        .into_iter()
+        .rev()
+        .max_by_key(|Route { id, limited }| {
+            let spend = txn.permission_spend(Some(id));
+            (txn.permission_cost(id).is_none(), !limited, spend)
+        });
+    Ok(taken.map(|route| route.id))
 }
 
 /// CR 601.2a, g, 708.2: the cast fixes the permission's values before

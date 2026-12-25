@@ -149,10 +149,13 @@ fn next_checked(g: &mut Game) -> Decision<Rules> {
 /// Use the same priority action for a command and its can_ assertion.
 #[track_caller]
 pub(super) fn priority_action(g: &Game, cmd: &str, arg: &str) -> Action<Rules> {
+    // `@<src>` names the permission a play uses.
+    let (arg, under) = match arg.split_once('@') {
+        Some((card, source)) => (card, Under::name(Some(resolve_obj(g, source)), 0)),
+        None => (arg, None),
+    };
     if cmd == "cast_grant" {
-        let (card, source) = arg
-            .split_once('@')
-            .map_or((arg, None), |(c, s)| (c, Some(resolve_obj(g, s))));
+        let card = arg;
         let (card, face) = match card.split_once('.') {
             Some((c, "back")) => (c, CardFace::Back),
             Some((c, "front")) => (c, CardFace::Front),
@@ -161,7 +164,7 @@ pub(super) fn priority_action(g: &Game, cmd: &str, arg: &str) -> Action<Rules> {
         return Action::CastGranted {
             card: resolve_obj(g, card),
             face: face.into(),
-            source,
+            under,
         };
     }
     if cmd == "act" {
@@ -178,10 +181,13 @@ pub(super) fn priority_action(g: &Game, cmd: &str, arg: &str) -> Action<Rules> {
         "cast" => Action::Cast { card: object },
         "cast_back" => Action::CastBackFace { card: object },
         "cast_fused" => Action::CastFused { card: object },
-        "cast_down" => Action::CastFaceDown { card: object },
+        "cast_down" => Action::CastFaceDown {
+            card: object,
+            under,
+        },
         "exile_hand" => Action::ExileFromHand { card: object },
-        "land" => Action::PlayLand { object },
-        "land_back" => Action::PlayLandBackFace { object },
+        "land" => Action::PlayLand { object, under },
+        "land_back" => Action::PlayLandBackFace { object, under },
         "mana" => Action::ActivateMana { object },
         "face_up" | "face_up_cost" => Action::TurnFaceUp {
             object,

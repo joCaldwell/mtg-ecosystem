@@ -194,13 +194,13 @@ fn action_candidate_label(
     let mut mana = None;
     let text = match action {
         Action::Pass => "Pass".into(),
-        Action::PlayLand { object } => play_text("Play", object, CardFace::Front),
+        Action::PlayLand { object, .. } => play_text("Play", object, CardFace::Front),
         Action::CastGranted { card, face, .. } => play_text("Cast", card, CardFace::from(*face)),
         Action::Cast { card } => {
             source = describe(card, DecisionSourceKind::Spell, None);
             play_text("Cast", card, CardFace::Front)
         }
-        Action::PlayLandBackFace { object }
+        Action::PlayLandBackFace { object, .. }
         | Action::CastBackFace { card: object }
         | Action::CastFused { card: object } => {
             let cast = !matches!(action, Action::PlayLandBackFace { .. });
@@ -231,7 +231,7 @@ fn action_candidate_label(
         }
         // CR 708.5: the controller may look at the card it casts or
         // turns face up; the label shows only its own viewer.
-        Action::CastFaceDown { card } => {
+        Action::CastFaceDown { card, .. } => {
             source = describe(card, DecisionSourceKind::Spell, None);
             format!("Cast face down{}", zone_words(txn, viewer, card))
         }

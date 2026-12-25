@@ -273,8 +273,10 @@ pub(in crate::engine) fn measured_object(
     let entry = txn.entry(frame.stack_id)?;
     match object {
         Ref::Source => txn.source_facts(entry).map(Some),
-        Ref::AttachedTo => Ok((txn.source_host(entry)?)
-            .and_then(|host| crate::engine::last_known::known(txn, host))),
+        Ref::AttachedTo => {
+            Ok((txn.source_host(entry)?)
+                .and_then(|host| crate::engine::last_known::known(txn, host)))
+        }
         // CR 113.7a, 608.2h: the grantor as it is now, or as last known.
         Ref::Grantor => {
             let record = entry

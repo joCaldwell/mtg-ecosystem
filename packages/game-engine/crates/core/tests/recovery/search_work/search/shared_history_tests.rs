@@ -132,7 +132,7 @@ fn face_down_root_rejects_without_exporting_the_card_identity() {
     let b = b.hand(0, "Grizzly Bears").battlefield_n(0, "Forest", 4);
     let mut m = Game::new(b.libraries("Forest", 93).prepare());
     let card = Driver::object(&m, 0);
-    Driver::action(&mut m, Action::CastFaceDown { card });
+    Driver::action(&mut m, Action::CastFaceDown { card, under: None });
     m.req();
     Driver::pay(&mut m, &[1, 2, 3]);
     while !m.state.rules.stack.is_empty() {

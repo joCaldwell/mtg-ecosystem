@@ -274,7 +274,7 @@ fn held<'a>(
                 action: Action::Cast { card }
                     | Action::CastBackFace { card }
                     | Action::CastFused { card }
-                    | Action::CastFaceDown { card }
+                    | Action::CastFaceDown { card, .. }
                     | Action::CastGranted { card, .. },
             } if card == handle)
         })

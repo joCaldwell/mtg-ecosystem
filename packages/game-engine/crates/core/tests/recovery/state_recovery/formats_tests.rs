@@ -104,7 +104,13 @@ fn act_mana(g: &mut Game, c: u32) {
 }
 fn play_land(g: &mut Game, c: u32) {
     let object = g.obj(c);
-    Driver::action(g, Action::PlayLand { object });
+    Driver::action(
+        g,
+        Action::PlayLand {
+            object,
+            under: None,
+        },
+    );
 }
 fn pick_obj(g: &mut Game, c: u32) {
     let o = g.obj(c);

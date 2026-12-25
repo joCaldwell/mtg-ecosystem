@@ -469,7 +469,7 @@ impl Strategy<'_> {
         let offered = |object: &ObjectHandle| {
             let candidates = observation.decision.iter().flat_map(|d| &d.candidates);
             candidates.into_iter().any(|candidate| {
-                matches!(candidate, Candidate::Action { action: Action::PlayLand { object: land } } if land == object)
+                matches!(candidate, Candidate::Action { action: Action::PlayLand { object: land, .. } } if land == object)
             })
         };
         let land_allowance = v
@@ -499,6 +499,7 @@ impl Strategy<'_> {
                 .min_by_key(|o| self.land_enters_tapped(v, o))
         {
             return Some(Action::PlayLand {
+                under: None,
                 object: o.handle.clone(),
             });
         }

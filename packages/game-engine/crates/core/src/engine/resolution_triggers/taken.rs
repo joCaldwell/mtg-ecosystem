@@ -3,7 +3,8 @@
 //! took exactly that.
 use super::*;
 use crate::engine::kir::{NamedStep, Taken};
-use mtg_contracts::kir::{ChoiceDomain, Next, Past};
+use mtg_contracts::kir::Next;
+use mtg_contracts::kir::Past;
 
 /// What the creator's named step did, by what the checker lets a trigger
 /// take of it (`Walk::provable`).
@@ -31,7 +32,7 @@ impl Producer {
         } else {
             Self::Exiled {
                 source_block: program.instructions[step.cursor as usize].source_block(),
-                asked: asks(step.node),
+                asked: matches!(step.node, Node::Optional { .. } | Node::Attempt { .. }),
             }
         };
         Ok((step.cursor, producer))
@@ -48,24 +49,6 @@ impl Producer {
             Self::Exiled { .. } => Some(Zone::Exile),
             Self::Entered => Some(Zone::Battlefield),
         }
-    }
-}
-
-/// Whether a later "if you do" can ask about `step`: an action that may be
-/// declined or not start, or a pick that may take nothing.
-fn asks(step: &Node) -> bool {
-    match step.unnamed() {
-        Node::Optional { .. } | Node::Attempt { .. } => true,
-        Node::Choose {
-            domain: ChoiceDomain::Objects { minimum, .. },
-            ..
-        } => minimum.as_fixed() == Some(&Quantity::zero()),
-        Node::If {
-            then,
-            otherwise: None,
-            ..
-        } => asks(then),
-        _ => false,
     }
 }
 
