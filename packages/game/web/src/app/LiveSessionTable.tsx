@@ -428,7 +428,10 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
       ? { recording, token: intent.context.token, confirm: () => recording.mark(observation, intent.response, prints) } : null;
   };
   return <TableMinWidth back={leave(back)}><GameSurface className={styles.liveSurface}>{shown && displayed && logPanel
-    ? <div className={styles.table}><div className={styles.hidden} role="status" aria-live="polite"><h2>{(frame ? null : over) ?? connectionLabel(snapshot)}</h2></div><LivePlayTable key={coinScope} model={shown} view={displayed.view} forecast={displayed.combat_forecast} startHand={startHand} keptHand={keptHand.current?.order} onHandOrder={holdHand} draft={frame ? null : draft} request={frame ? null : request} enabled={!frame && openingEnabled}
+    ? <div className={styles.table}>
+      {/* The host can finish before playback. The bar announces the result once it reaches the final view. */}
+      {!ended && over === null && <div className={styles.hidden} role="status" aria-live="polite"><h2>{connectionLabel(snapshot)}</h2></div>}
+      <LivePlayTable key={coinScope} model={shown} view={displayed.view} forecast={displayed.combat_forecast} startHand={startHand} keptHand={keptHand.current?.order} onHandOrder={holdHand} draft={frame ? null : draft} request={frame ? null : request} enabled={!frame && openingEnabled}
         limit={frame || !limit ? null : ((flushStops) => <LimitPause stop={limit} running={snapshot.read?.lifecycle?.status === 'running'} card={cause ? passedSource(cause)?.name ?? null : null}
           owner={!limit.go_on || limit.go_on.player === displayed.view.viewer} waiting={shown.opponents?.find((seat) => seat.id === seatHandle(limit.go_on?.player ?? -1))?.name ?? `Seat ${(limit.go_on?.player ?? 0) + 1}`}
           back={back} onGoOn={async (to) => { await flushStops(); return session.goOn(to); }} />)}
