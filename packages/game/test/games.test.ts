@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createGameCoordinator } from "../server/games.ts";
 import { openGame } from "../shared/open-game.ts";
+import { gameView } from "../server/game-view.ts";
 import { REPLAY_SCHEMA_VERSION, type StoredReplay } from "../web/src/presentation/replay-format.ts";
 import { gameStatus } from "../web/src/hosted/status.ts";
 import type { BoardStart } from "@multiverse/game-server-sdk";
@@ -270,7 +271,7 @@ test("a game at a limit stays active with no think time counted, and every list 
     for (const [limit_stop, words] of [["paused", "Paused"], ["stopped", "Stopped"], [null, "In progress"]] as const) {
       f.setStatus({ limit_stop }); f.advance(150); await f.coordinator.tick();
       const game = await f.coordinator.get(OWNER, id);
-      assert.deepEqual([game.state, game.pause, game.limit_stop ?? null, gameStatus(game)], ["active", null, limit_stop, words]);
+      assert.deepEqual([game.state, game.pause, game.limit_stop ?? null, gameStatus(gameView(game))], ["active", null, limit_stop, words]);
     }
     assert.deepEqual(f.stops, []);
   } finally { await f.coordinator.close(); f.db.close(); }
@@ -466,6 +467,31 @@ test("speculative pre-creation requires all-bot opponents, seals state until lau
   } finally { await f.coordinator.close(); f.db.close(); }
 });
 
+test("the same lineup plays again from the game alone: a retry finds its game, and a refusal never describes another seat's deck", async () => {
+  const f = fixture();
+  try {
+    const first = (await f.coordinator.launch(OWNER, f.seats(), key)).game!;
+    const over = async () => { f.setStatus({ outcome: { kind: "win", winner: 1 } }); await f.coordinator.tick(); f.advance(60 * 60_000); await f.coordinator.tick(); f.setStatus({ outcome: null }); };
+    await over();
+    const again = (await f.coordinator.rematch(OWNER, first.id, "again_request_001")).game!;
+    assert.notEqual(again.id, first.id);
+    assert.deepEqual([again.deck, again.bots], [first.deck, first.bots]);
+    await over();
+    const unplayable = [{ oracle_id: "id-atraxa", reasons: ["archive_missing"] }];
+    // A new coordinator remembers no earlier check of these decks.
+    const later = createGameCoordinator(applicationPorts(f.db), { native: f.adapter, browser_session_qualified: true, now: () => 500 });
+    for (const seat of [0, 2]) {
+      f.adapter.admit = async () => ({ state: "unsupported", code: "deck", seat, unplayable });
+      const { admission } = await later.rematch(OWNER, first.id, `again_refused_00${seat}`);
+      assert.equal(admission.state === "unsupported" && !!admission.unplayable, seat === 0);
+    }
+    await later.close();
+    f.db.prepare("UPDATE decks SET revision=revision+1 WHERE id=?").run(f.id);
+    assert.equal((await f.coordinator.recap(OWNER, first.id)).rematch, false);
+    await assert.rejects(f.coordinator.rematch(OWNER, first.id, "again_request_002"), { status: 409 });
+    assert.equal((await f.coordinator.rematch(OWNER, first.id, "again_request_001")).game!.id, again.id);
+  } finally { await f.coordinator.close(); f.db.close(); }
+});
 test("archived replay: owner/UI boundary, late completion, untrusted rejection, non-lossy update, reopen and cascade", async () => {
   const f = fixture(), foreign = { ...OWNER, user_id: 2 };
   try {
@@ -529,7 +555,9 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
     assert.equal(stored.steps[1]!.observation.decision?.token, "tok-final");
     assert.deepEqual([stored.pools.looks, stored.steps.map(s => s.looks)], [[[objects[0].handle, "art"]], [undefined, [0], undefined]]);
     assert.deepEqual(stored.choices, [["tok-final", "Pass"]]);
-    assert.equal(typeof exportAccount(f.db, OWNER).tables.game_replays[0]!.payload, "string");
+    const exported = exportAccount(f.db, OWNER).tables;
+    assert.equal(typeof exported.game_replays[0]!.payload, "string");
+    assert.doesNotMatch(String(exported.game_launches[0]!.record_json), /bots|catalog/);
     // HTTP replay route enforces owner/UI/no-store boundary and gzip round-trip.
     const { createApp } = await import("../../deck-builder/src/app.ts");
     let actor: typeof OWNER | null = OWNER;
@@ -541,9 +569,10 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
       const printing = "01234567-89ab-cdef-0123-456789abcdef";
       f.db.prepare("UPDATE cards SET artist='Artist', image_art_crop=? WHERE oracle_id='id-atraxa'").run(`https://cards.scryfall.io/art_crop/front/0/1/${printing}.jpg?123`);
       f.db.prepare("UPDATE game_launches SET record_json=json_set(record_json,'$.bots[0].deck_looks',json('{}'),'$.board_looks',json('{}'),'$.board_seats',json('[]')) WHERE id=?").run(id);
+      // The browser hears of the others' decks only their commanders.
+      for (const path of ["", `/${id}`, "/history", `/${id}/recap`]) assert.doesNotMatch(await (await fetch(`${base}/api/games${path}`)).text(), /bots|sha256|looks|board_seats/, path);
       const history = await (await fetch(`${base}/api/games/history`)).json() as { games: GameHistoryItem[] };
       const recap = await (await fetch(`${base}/api/games/${id}/recap`)).json() as GameRecap;
-      assert.ok(!("deck_looks" in recap.game.bots![0]) && !("board_looks" in recap.game) && !("board_seats" in recap.game));
       for (const item of [history.games[0]!, recap.item])
         assert.equal(item.seats[1]!.art[0]?.image_art_crop, `/api/card-images/private/art/front/${printing}@123`);
       const got = await fetch(`${base}/api/games/${id}/replay`);

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { api, errorWords, type GameHistoryItem, type GameRecap, type GameRound, type SeatChoice } from "../../api/client.ts";
+import { api, errorWords, type GameHistoryItem, type GameRecap, type GameRound } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { usePlaySetup } from "../../app/PlaySetup.tsx";
 import { useFolders } from "../../app/Folders.tsx";
-import { gameBrowserHost, navigateReplay, type ReplayLink } from "../../app/game-host.ts";
+import { gameBrowserHost, navigateReplay, playAgain, type ReplayLink } from "../../app/game-host.ts";
 import { href, navigate } from "../../app/routes.ts";
 import { DeckArt, DeckThumbnail } from "../../mtg/index.ts";
 import { Button, ButtonLink, Dialog, ErrorLine, ErrorPanel, Icon, IconButton, Loading, TextArea, TextField, Toolbar, useToast } from "../../ui/index.ts";
@@ -194,8 +194,7 @@ export function Recap({ gameId, onClose, onRename, finalBoard, replay, beforeLoa
   const title = item.title || name || item.seats[0]?.commanders.join(" + ") || "Game recap";
   const winner = item.outcome?.kind === "win" ? item.outcome.winner : 0;
   const youWon = item.outcome?.kind === "win" && item.outcome.winner === 0;
-  const lineup = game.bots ? [game.deck, ...game.bots] : [];
-  const same = !!lineup.length && lineup.every(s => "precon" in s || decks.data?.some(d => d.id === s.deck_id && d.revision === s.revision));
+  const same = data.rematch;
   const exchange = item.outcome && finish(rounds, item.outcome.kind === "win" && !youWon);
   const replayLink: ReplayLink | undefined = replay
     ? { ...replay, saved: Boolean(replay.saved || data.replay) }
@@ -215,9 +214,8 @@ export function Recap({ gameId, onClose, onRename, finalBoard, replay, beforeLoa
   async function rematch() {
     setBusy(true); setError("");
     request.current ??= crypto.randomUUID();
-    const seats: SeatChoice[] = lineup.map(s => "precon" in s ? { precon: s.precon } : { deck_id: s.deck_id, revision: s.revision });
     try {
-      const result = await gameBrowserHost.api.launchGame(seats, request.current, game.server);
+      const result = await playAgain(gameId, request.current);
       const next = opened(result);
       if (next) { gameBrowserHost.navigateGame(next.id, result.opening, next); return; }
       setError(result.game ? "Check the current game on Play." : admissionMessage(result.admission));
@@ -237,7 +235,7 @@ export function Recap({ gameId, onClose, onRename, finalBoard, replay, beforeLoa
           {selection && same && <Button variant={replayLink ? "ghost" : "primary"} disabled={busy || !!pending} onClick={() => void rematch()}><Icon name="retry" />{busy ? "Starting…" : "Rematch"}</Button>}
           {selection && <Button variant="ghost" disabled={busy} onClick={() => {
             onClose();
-            resetLineup(lineup.length || undefined);
+            resetLineup(game.from_board ? undefined : game.players);
             navigate({ page: "play", ...selection, server: game.server });
           }}>{same ? "New opponents" : "Set up new game"}</Button>}
         </Toolbar>}
@@ -246,7 +244,7 @@ export function Recap({ gameId, onClose, onRename, finalBoard, replay, beforeLoa
     </DeckArt>
     <div className={styles.inside}>
       {(error || recap.error) && <ErrorLine>{error || recap.error}</ErrorLine>}
-      {!!lineup.length && !same && selection && <small>The original lineup changed. Set up a new game with your current decks.</small>}
+      {!game.from_board && !same && selection && <small>The original lineup changed. Set up a new game with your current decks.</small>}
       {rounds.length > 1 && <RecapGraph rounds={rounds} seats={item.seats} replay={busy || !replayLink ? undefined : { ...replayLink, watch }} />}
       <Players data={data} />
       <DeckAfterGame data={data} name={name} />

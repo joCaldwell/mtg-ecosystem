@@ -1,16 +1,16 @@
 import { FinalGameTable, forgetFinalGame, GameSession, keepFinal, loadFinalGame, LiveTableShell, ReportForm, unpackReplay, useReport } from "../app/session.ts";
-import type { GameOpeningReads, GameRecord } from "../../../shared/contracts.ts";
+import type { GameOpeningReads, GameView } from "../../../shared/contracts.ts";
 import type { GameBrowserHost, ReplayLink, StartingLaunch, StashedLaunch } from "./host.ts";
 import { type ComponentType, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { opened, openGame, REPORT_NOTE_MAX, reportable, starting } from "../../../shared/open-game.ts";
+import { opened, openGame, REPORT_NOTE_MAX } from "../../../shared/open-game.ts";
 import { admissionMessage, refusalMessage, resumeMessage } from "./admission.ts";
 import styles from "./LiveGamePage.module.css";
 
 export { REPLAY_LIMITS } from "../app/session.ts";
 
 type Grant = { gameId: string; attempt: number; deckId?: number; file?: File; opening?: GameOpeningReads; hand?: StashedLaunch['hand']; error?: string };
-type Saved = { gameId: string; attempt: number; game?: GameRecord; error?: string; denied?: boolean };
-function savedStatus(game: GameRecord): string {
+type Saved = { gameId: string; attempt: number; game?: GameView; error?: string; denied?: boolean };
+function savedStatus(game: GameView): string {
   if (game.state === "completed") return game.outcome?.kind === "draw" ? "The game ended in a draw."
     : game.outcome?.kind === "win" ? game.outcome.winner === 0 ? "You won." : `Seat ${game.outcome.winner + 1} won.` : "The game is complete.";
   if (game.state === "provisioning") return "";
@@ -30,7 +30,7 @@ function savedStatus(game: GameRecord): string {
 /** Seat requests refused while the site calls the game live, one a status read, before the page says so. */
 const REFUSALS = 12;
 /** The table bar's word for a game that is not live. */
-function stoppedLabel(game: GameRecord): string {
+function stoppedLabel(game: GameView): string {
   if (game.state === "completed") return game.outcome?.kind === "draw" ? "Draw"
     : game.outcome?.kind === "win" ? game.outcome.winner === 0 ? "You win" : `Seat ${game.outcome.winner + 1} wins` : "Game over";
   return game.state === "provisioning" ? "Starting" : game.pause === "rule_fault" ? "Stopped" : game.state === "paused" ? "Paused" : "Ended";
@@ -209,7 +209,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   const current = grant?.gameId === gameId && grant.attempt === attempt ? grant : null;
   const record = saved?.gameId === gameId && saved.attempt === attempt ? saved : null;
   const game = record?.game;
-  const waitingStart = !!game && starting(game), inactive = !!game && game.state !== "active" && !waitingStart;
+  const waitingStart = !!game && game.starting, inactive = !!game && game.state !== "active" && !waitingStart;
   const endable = !!game && game.state !== "completed" && game.state !== "interrupted";
   const denied = record?.denied === true;
   const wantArchived = !current?.file && !denied && game?.state === "completed" && !game.practice && typeof api.getReplay === "function";
@@ -253,7 +253,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   const practice = game?.practice;
   // A game begun from a playtest's board leads back to it, which starting left as it was.
   const deckId = game ? ("deck_id" in game.deck ? game.deck.deck_id : undefined) : current?.deckId;
-  const playtest = game && !practice && game.bots === null && deckId !== undefined ? () => host.navigatePlaytest(deckId) : undefined;
+  const playtest = game && !practice && game.from_board && deckId !== undefined ? () => host.navigatePlaytest(deckId) : undefined;
   const rulesOff = playtest && endable ? () => setEnding({ busy: false, rulesOff: true }) : undefined;
   const fault = game?.pause === "rule_fault";
   const keepBoard = rulesOff && deckId !== undefined ? { notNow: () => host.keepBoard.notNow(gameId, fault), kept: () => host.keepBoard.kept(gameId, deckId), ask: () => setKeeping(true) } : undefined;
@@ -326,11 +326,11 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
     }
   }
   const reporting = useReport(gameId, REPORT_NOTE_MAX, api.reportGame);
-  const report = game && !denied && reportable(game) ? reporting : undefined;
+  const report = game && !denied && game.reportable ? reporting : undefined;
   function recap(winner: number | undefined, replay?: ReplayLink) {
     host.onRecap?.(winner === undefined ? { kind: "draw" } : { kind: "win", winner }, replay);
   }
-  const canBranch = !!api.branchGame && game?.state === "completed" && reportable(game) && !denied;
+  const canBranch = !!api.branchGame && game?.state === "completed" && game.reportable && !denied;
   const finalBack = practice && leavePractice
     ? { label: "Back to replay", go: leavePractice, practice: true, replayBack: !endable ? returnToReplay : undefined,
         holdDecisionToken: practice.decision_token }

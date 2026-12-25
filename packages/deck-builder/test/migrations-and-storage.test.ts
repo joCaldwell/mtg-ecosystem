@@ -1,3 +1,4 @@
+import { gunzipSync, gzipSync } from "node:zlib";
 import { search } from "../src/search/index.ts";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -106,6 +107,16 @@ test("a version 21 file with appended columns upgrades to a new file's exact sha
     upgraded.prepare("DELETE FROM game_launches WHERE id=?").run(record.id);
     assert.deepEqual(JSON.parse((upgraded.prepare("SELECT target_json FROM game_stop_jobs WHERE id=?").get(record.id) as { target_json: string }).target_json), { id: record.id, identity });
     assert.deepEqual(upgraded.prepare("PRAGMA foreign_key_check").all(), []);
+    // Version 36 kept every deck's cards in a saved replay.
+    const face = { name: "Seen", image_url: null }, card = (oracle_id: string) => ({ oracle_id, printing_id: "p", source_sha256: "s", ability_mapping: "unavailable", faces: [{ face_index: 0, ...face }] });
+    const replay = { schema_version: 2, read: { match_id: "m", catalog_sha256: "c" }, metadata: { catalog_sha256: "c", cards: [card("seen"), card("never-seen")] }, steps: [{ oracle_id: "seen" }] };
+    upgraded.exec("PRAGMA foreign_keys = OFF; UPDATE meta SET value='36' WHERE key='schema_version'");
+    upgraded.prepare("INSERT INTO game_replays VALUES('m',2,'[]',0,1,'1',0,1,?,0)").run(gzipSync(JSON.stringify(replay)));
+    const next = openDb(path);
+    const { payload, byte_length } = next.prepare("SELECT payload, byte_length FROM game_replays").get() as { payload: Uint8Array; byte_length: number };
+    next.close();
+    assert.equal(byte_length, payload.length);
+    assert.deepEqual(JSON.parse(gunzipSync(payload).toString()), { schema_version: 2, read: { match_id: "m" }, steps: replay.steps, cards: [{ oracle_id: "seen", faces: [face] }] });
   } finally { upgraded.close(); fresh.close(); }
   openDb(path).close();
 

@@ -5,7 +5,7 @@ import vm from "node:vm";
 import ts from "typescript";
 
 import * as admission from "../web/src/hosted/admission.ts";
-import { opened, openGame, REPORT_NOTE_MAX, reportable, starting } from "../shared/open-game.ts";
+import { opened, openGame, REPORT_NOTE_MAX } from "../shared/open-game.ts";
 
 // Execute the actual component/effect with deterministic hooks and deferred API
 // responses. These are UI races, not native rules or gameplay acceptance.
@@ -92,7 +92,7 @@ function rig(boot = true, final: unknown = null, host: Record<string, unknown> =
       if (name === "react") return hooks;
       if (name === "./LiveGamePage.module.css" || name === "./GameLaunch.module.css") return { default: {} };
       if (name === "./admission.ts") return admission;
-      if (name === "../../../shared/open-game.ts") return { opened, openGame, REPORT_NOTE_MAX, reportable, starting };
+      if (name === "../../../shared/open-game.ts") return { opened, openGame, REPORT_NOTE_MAX };
       if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
       if (name === "../app/session.ts") return { GameSession: "GameSession", LiveTableShell: "LiveTableShell", ReportForm: "ReportForm", useReport: () => ({ form: null }), FinalGameTable: "FinalGameTable",
         unpackReplay: (raw: any) => raw?.recording ? raw : null,
@@ -161,7 +161,7 @@ test("durable outcomes disable only commands; transport failure does not invent 
 });
 test("a new game its server is not ready for opens by itself; a server that keeps refusing its seat is not called a lost connection", async () => {
   const r = rig(), waiting = r.status("paused");
-  Object.assign(waiting.game, { pause: "native_unavailable", absent_since: 1 });
+  Object.assign(waiting.game, { pause: "native_unavailable", starting: true });
   try {
     r.reads[0]!.resolve(waiting); r.grants[0]!.reject(new r.ApiError(503)); await flush();
     assert.equal(elements(r.render()).find(node => node.type === "LiveTableShell")?.props.status, "Waiting for the game server");
@@ -177,14 +177,14 @@ test("switching the rules off opens the playtest only once the game has ended; a
   const went: number[] = [], ends: ReturnType<typeof deferred>[] = [];
   const r = rig(true, null, { endGame() { const d = deferred(); ends.push(d); return d.promise; }, navigatePlaytest: (id: number) => went.push(id), keepBoard: { Dialog: "KeepBoard" } });
   const find = (type: string) => elements(r.render()).find(node => node.type === type);
-  const read = async (state: string, bots: unknown = null, pause: string | null = null) => { const { game } = r.status(state); r.reads.at(-1)!.resolve({ game: { ...game, bots, pause } }); await flush(); };
+  const read = async (state: string, from_board = true, pause: string | null = null) => { const { game } = r.status(state); r.reads.at(-1)!.resolve({ game: { ...game, from_board, pause } }); await flush(); };
   const keep = () => elements(r.render()).find(node => node.type === "Button" && /keep this board/.test(text(node)));
   try {
-    r.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); await read("active", []);
+    r.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); await read("active", false);
     assert.equal(find("GameSession")!.props.back.rulesOff, undefined);
     // Stopped by a rules error, a playtest's game alone also offers its last board.
-    for (const [bots, pause] of [[[], "rule_fault"], [null, "human_timeout"]] as const) { r.nextPoll(); await read("paused", bots, pause); assert.equal(keep(), undefined); }
-    r.nextPoll(); await read("paused", null, "rule_fault"); keep()!.props.onClick();
+    for (const [board, pause] of [[false, "rule_fault"], [true, "human_timeout"]] as const) { r.nextPoll(); await read("paused", board, pause); assert.equal(keep(), undefined); }
+    r.nextPoll(); await read("paused", true, "rule_fault"); keep()!.props.onClick();
     assert.equal(find("KeepBoard")!.props.deckId, 7);
     r.nextPoll(); await read("active");
     find("GameSession")!.props.back.rulesOff();
@@ -201,7 +201,7 @@ test("keeping the board ends the game once the playtest has it: one already over
   const find = (type: string) => elements(r.render()).find(node => node.type === type);
   try {
     r.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); const { game } = r.status("active");
-    r.reads[0]!.resolve({ game: { ...game, bots: null } }); await flush();
+    r.reads[0]!.resolve({ game: { ...game, from_board: true } }); await flush();
     find("GameSession")!.props.back.keepBoard.ask();
     const { props } = find("KeepBoard")!;
     assert.deepEqual([props.deckId, ends.length], [7, 0]);
@@ -212,7 +212,7 @@ test("keeping the board ends the game once the playtest has it: one already over
   } finally { r.stop(); }
 });
 test("a reload of a finished game shows the final table this tab kept, read-only, until the tab leaves it", async () => {
-  const r = rig(true, { read: {}, metadata: null });
+  const r = rig(true, { read: {}, cards: [] });
   r.reads[0]!.resolve(r.status("completed", { kind: "win", winner: 0 })); await flush();
   const view = r.render();
   assert.equal(elements(view).find(node => node.type === "FinalGameTable")?.props.stopped, "You win");
@@ -271,7 +271,7 @@ test("LiveGameStarting renders immediate table shell, preserves requestId on unc
     assert.deepEqual(retries, [{ reqId: "req-1" }], "uncertain failure retry keeps exact requestId");
     const l2 = { id: 2, seats: l1.seats, requestId: "req-1", promise: d2.promise };
     renderStarting(l2);
-    d2.resolve({ admission: { state: "supported", launch_ready: true }, game: { ...r.status("paused").game, pause: "native_unavailable", absent_since: 1 } }); await flush();
+    d2.resolve({ admission: { state: "supported", launch_ready: true }, game: { ...r.status("paused").game, pause: "native_unavailable", starting: true } }); await flush();
     assert.deepEqual(navs, [{ id: gameId, hasGame: true }], "a game its server has no room for yet opens its page too");
   } finally { r.stop(); }
   const p = rig(false);
@@ -309,7 +309,7 @@ test("reopening a completed game from Play history loads the archived replay wit
     r.reads[0]!.resolve(r.status("completed", { kind: "win", winner: 0 })); await flush();
     assert.equal(elements(renderReplay()).find(n => n.type === "LiveTableShell")?.props.status, "Opening replay");
     const rec = { steps: [{}, {}] };
-    replayReq.resolve({ recording: rec, read: { match_id: gameId, outcome: { outcome: "win", player: 0 } }, metadata: null }); await flush();
+    replayReq.resolve({ recording: rec, read: { match_id: gameId, outcome: { outcome: "win", player: 0 } }, cards: [] }); await flush();
     const table = elements(renderReplay()).find(n => n.type === "FinalGameTable");
     assert.equal(table?.props.recording, rec);
     assert.equal(table?.props.initialReplay, 2);

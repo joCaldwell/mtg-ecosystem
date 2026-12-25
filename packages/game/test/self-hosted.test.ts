@@ -101,7 +101,7 @@ test("a board is checked and started on the owner's server over the relay", asyn
     const launch = (last: string) => post("/api/games", { opponents: ["bot", "passive", last], board_seats: [0, 1, 2, 3], deck_id: f.deck, request_id: "self_hosted_board_01" });
     assert.match((await launch("person")).error, /opponent/);
     const { game } = await launch("bot");
-    assert.deepEqual([game.state, game.bots], ["active", null]);
+    assert.deepEqual([game.state, game.from_board], ["active", true]);
     assert.ok(f.calls.includes('board:[{"turn":3},["bot","passive","bot"]]'));
     // The game as a board comes back the same way, or the reason it can't yet.
     const read = (path: string) => f.api(`/api/games/${game.id}/${path}`, {}).then(r => r.json());
