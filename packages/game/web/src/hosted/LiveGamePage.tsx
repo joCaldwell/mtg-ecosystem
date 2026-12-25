@@ -157,7 +157,8 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
       let again = false;
       try {
         const result = await api.humanGameSeat(gameId, controller.signal);
-        if (!current || controller.signal.aborted || revoked) return;
+        if (!current || revoked) return;
+        controller.signal.throwIfAborted();
         if (!grantAllowed) { waiting = true; return; }
         if (typeof result.bootstrap_file !== "string" || new TextEncoder().encode(result.bootstrap_file).length > 4096 || !result.bootstrap_file.length) throw new Error("Invalid human grant");
         if (result.back_from) { setTookBack({ from: result.back_from, id: `back:${Date.now()}` }); again = true; }
@@ -171,7 +172,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
       } catch (error) {
         if (!current || revoked) return;
         // With a seat in hand the next status read asks again.
-        if (bearer !== undefined) return;
+        if (bearer !== undefined) { waiting = true; return; }
         const refused = error instanceof ApiError && error.status >= 500;
         if (refused && ++refusals <= REFUSALS) waiting = true;
         else setGrant({ gameId, attempt, error: refused ? "The game server isn’t answering. Try again in a minute." : "Check your connection and try again." });

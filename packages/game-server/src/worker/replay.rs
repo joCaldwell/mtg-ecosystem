@@ -679,9 +679,13 @@ impl ReplayCursor {
             Action::Seat { seat, to, go_on } => {
                 super::seats::hand_over(&mut host, *seat, *to, *go_on)?
             }
-            Action::RuleFault { budget } => {
-                rule_fault::replay(&self.game, &mut host, *budget, self.forced_fault.as_deref())?
-            }
+            Action::RuleFault { budget, go_on } => rule_fault::replay(
+                &self.game,
+                &mut host,
+                *budget,
+                *go_on,
+                self.forced_fault.as_deref(),
+            )?,
         }
         let pubs = publications(
             &candidate,

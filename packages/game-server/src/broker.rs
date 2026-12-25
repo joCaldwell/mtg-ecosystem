@@ -364,13 +364,18 @@ impl Broker {
     }
     /// None means the submission has already left this queue (or never existed).
     /// The caller may inspect its durable execution status, but cannot undo it.
-    pub async fn cancel(&self, seat: u8, id: &str) -> Result<Option<WorkerReply>, BrokerError> {
+    pub async fn cancel(
+        &self,
+        seat: u8,
+        grant: u32,
+        id: &str,
+    ) -> Result<Option<WorkerReply>, BrokerError> {
         let receiver = {
             let mut queue = self.queue.lock().map_err(|_| BrokerError::Unavailable)?;
             if queue.dead || queue.stopping {
                 return Err(BrokerError::Unavailable);
             }
-            let index = queue.requests.iter().position(|item| matches!(&item.command, WorkerCommand::Submit {seat: owner, request, ..} if *owner==seat && request.command_id==id));
+            let index = queue.requests.iter().position(|item| matches!(&item.command, WorkerCommand::Submit {seat: owner, grant: sent, request} if *owner==seat && *sent==grant && request.command_id==id));
             let Some(index) = index else {
                 return Ok(None);
             };

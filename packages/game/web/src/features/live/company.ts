@@ -56,13 +56,15 @@ export function clockText(ms: number): string {
 }
 
 /** What the log is still to say of who plays the people's seats. Told from what holds
- * now and what the log has, so a page opened late says it once too. */
-export function seatLines(has: (key: string) => boolean, company: Company, viewer: number): { readonly key: string; readonly player: number; readonly parts: readonly string[] }[] {
+ * now and what the log has, so a page opened late says it once too. `known` has each
+ * seat's changes as this page last read them: a whole absence may lie between two reads. */
+export function seatLines(has: (key: string) => boolean, company: Company, viewer: number, known: ReadonlyMap<number, number>): { readonly key: string; readonly player: number; readonly parts: readonly string[] }[] {
   const key = (seat: number, changes: number) => `seat:${seat}:${changes}`;
   const lines = company.people.flatMap(({ seat, played_by, gone, changes = 0 }) =>
     played_by === 'passive' ? [{ key: key(seat, changes), player: seat, parts: ['Is away: the table passes for them'] }]
       : played_by === 'bot' ? [{ key: key(seat, changes), player: seat, parts: [gone ? 'Left the game: a bot plays on' : 'Was away too long: a bot plays on'] }]
-      : changes && has(key(seat, changes - 1)) ? [{ key: key(seat, changes), player: seat, parts: ['Is back'] }] : []);
+      : changes && has(key(seat, changes - 1)) ? [{ key: key(seat, changes), player: seat, parts: ['Is back'] }]
+      : changes > (known.get(seat) ?? changes) ? [{ key: key(seat, changes), player: seat, parts: ['Was away for a moment and is back'] }] : []);
   if (company.back) lines.push({ key: `seat:${company.back.id}`, player: viewer, parts: [company.back.from === 'bot' ? 'Came back: a bot had played for you' : 'Came back: the table had passed for you'] });
   return lines.filter((line) => !has(line.key));
 }

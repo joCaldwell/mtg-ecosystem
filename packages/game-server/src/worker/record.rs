@@ -282,7 +282,10 @@ pub(super) fn publications(
             && before.phase.execution_status() != status;
         for (seat, row) in output.rows.iter_mut().enumerate() {
             let stop = after.stop(seat);
-            if moved || before.stop(seat) != stop {
+            // A change of player ends the seat's revision: what was sent for
+            // it before, a concession too, is stale.
+            let handed = before.handed(seat as u8) != after.handed(seat as u8);
+            if moved || handed || before.stop(seat) != stop {
                 let status = status.clone();
                 row.push(Encoded::of(&Publication::Lifecycle { status, stop })?);
             }

@@ -298,9 +298,13 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   // The log follows the step on screen, never ahead of it.
   useEffect(() => { if (!savedRecording && coinScope) setLog((was) => observeLog(was?.scope === coinScope ? was : kept.current?.log ?? null, coinScope, playback.past)); }, [savedRecording, snapshot.trail, frame?.cursor, coinScope]);
   // Who plays a person's seat is the site's to tell, not the game's own events.
+  const knownChanges = useRef<ReadonlyMap<number, number>>(new Map());
   useEffect(() => {
-    if (company && view && !savedRecording && log?.scope === coinScope) setLog((was) => {
-      const lines = was && seatLines((key) => was.entries.some((entry) => entry.key === key), company, view.viewer);
+    if (!company || !view || savedRecording || log?.scope !== coinScope) return;
+    const known = knownChanges.current;
+    knownChanges.current = new Map(company.people.map(({ seat, changes = 0 }) => [seat, changes]));
+    setLog((was) => {
+      const lines = was && seatLines((key) => was.entries.some((entry) => entry.key === key), company, view.viewer, known);
       return lines?.length ? { ...was!, entries: [...was!.entries, ...lines.map((line) => ({ ...line, turn: turnOf(view) }))] } : was;
     });
   }, [company, log === null, coinScope]);

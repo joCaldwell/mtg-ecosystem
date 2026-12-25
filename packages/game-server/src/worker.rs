@@ -299,8 +299,11 @@ enum Action {
         go_on: u8,
     },
     /// The advance from this state faulted and the match paused before it.
+    /// `go_on`: who is asked whether to go on, if it is a limit.
     RuleFault {
         budget: u64,
+        #[serde(default, skip_serializing_if = "is_owner")]
+        go_on: u8,
     },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

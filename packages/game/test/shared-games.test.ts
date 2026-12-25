@@ -311,6 +311,16 @@ test("after two minutes away the others may pass for somebody, until they are ba
     assert.equal((await f.seat(OWNER, 1)).played_by, "passive");
     assert.equal((await press(f.stranger, 2)).passed, true);
     assert.deepEqual(f.changed, ["1 passive", "1 person", "1 passive"]);
+    // Whoever presses is out by the time the host is asked again: nothing comes of it.
+    await games.humanSeat(f.guest, id); f.advance(120_000); await f.others();
+    f.people(seat => seat === 1 ? { waiting_since: 11 } : {}); await games.tick();
+    f.people(seat => seat === 1 ? { waiting_since: 12 } : { out: seat === 2 });
+    assert.deepEqual([(await press(f.stranger, 4)).passed, f.changed.length], [false, 4]);
+    // Passed for is not playing: with the others out, nobody is left.
+    assert.equal((await press(OWNER, 4)).passed, true);
+    f.people(seat => ({ out: seat !== 1 })); await games.tick();
+    const over = await games.get(OWNER, id);
+    assert.deepEqual([over.state, over.pause], ["interrupted", "person_gone"]);
   } finally { await f.close(); }
 });
 
@@ -331,7 +341,11 @@ test("whoever is gone for good leaves a bot, and the game ends only when no pers
         await holding; f.hold(undefined);
         f.db.prepare("UPDATE game_people SET revoked_at=1 WHERE seat=1").run();
         await assert.rejects(games.humanSeat(f.guest, id), { status: 404 });
+        // A host that is updating keeps the game, and gets its bot later.
+        const { browser_session_qualified } = f.servers; f.servers.browser_session_qualified = () => false;
         await games.tick(); await refused;
+        assert.deepEqual([(await games.get(OWNER, id)).state, f.changed], ["active", []]);
+        f.servers.browser_session_qualified = browser_session_qualified; await games.tick();
       } else {
         f.people(seat => seat === 1 ? { waiting_since: 5, clock_expired: way === "clock" } : {}); await games.tick();
         if (way === "time") { f.advance(31 * 60_000); await games.tick(); }
@@ -344,7 +358,7 @@ test("whoever is gone for good leaves a bot, and the game ends only when no pers
       // The host leaves: the game stays theirs to run, the seat does not.
       const left = await games.leaveGame(OWNER, id);
       assert.deepEqual([left.left, left.state, (await games.savedView(OWNER, id)).left, (await games.list(OWNER)).length], [true, "active", true, 1]);
-      for (const refused of [games.humanSeat(OWNER, id), games.nativeProxy(OWNER, id, poll(id, 0)), games.passFor(OWNER, id, { seat: 2, changes: 0 })]) await assert.rejects(refused, { status: 404 });
+      for (const refused of [games.humanSeat(OWNER, id), games.nativeProxy(OWNER, id, poll(id, 0)), games.passFor(OWNER, id, { seat: 2, changes: 0 }), games.renameGame(OWNER, id, "Friday")]) await assert.rejects(refused, { status: 404 });
       await games.pauseServer(OWNER, SERVER);
       const resumed = await games.resume(OWNER, id);
       assert.deepEqual([resumed.game?.state, resumed.opening], ["active", undefined]);

@@ -133,6 +133,36 @@ fn a_seat_is_passed_for_and_given_back_and_every_restart_agrees() {
     assert!(!worker.commands(1, 0) && worker.commands(1, 1));
     play(&mut worker, &mut id, |w| waits(w, 1));
 
+    // Passed for and back while nothing else happened: what they sent before is stale.
+    let sent = request(&worker, 1, id, CommandBody::Concede);
+    for to in [SeatMode::Passive, SeatMode::Person] {
+        let asked = SeatChange {
+            seat: 1,
+            to,
+            changes: worker.host.handed(1).changes,
+            decision: None,
+        };
+        let at = now(&worker);
+        assert_eq!(worker.change_seat(&asked, at), Ok(SeatOutcome::Changed));
+    }
+    let mtg_server::protocol::SubmissionResult::Rejected { reason, .. } =
+        worker.submit(1, sent, now(&worker)).unwrap()
+    else {
+        panic!("a concession from before")
+    };
+    assert_eq!(reason, mtg_server::protocol::RejectionReason::StaleRevision);
+    id += 1;
+
+    // Time that ran out is not passed for: a bot plays on.
+    let late = now(&worker) + Duration::from_secs(24 * 60 * 60);
+    let passing = SeatChange {
+        seat: 1,
+        to: SeatMode::Passive,
+        changes: worker.host.handed(1).changes,
+        decision: None,
+    };
+    assert_eq!(worker.change_seat(&passing, late), Ok(SeatOutcome::Stale));
+
     // Gone for good, a bot plays the open decision and on. A bot's own seat stays its own.
     assert_eq!(change(&mut worker, 1, SeatMode::Bot), SeatOutcome::Changed);
     let since = turn(&worker);

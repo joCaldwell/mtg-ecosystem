@@ -595,11 +595,13 @@ test('a source used several times keeps its later uses after core asks which cre
 
 test('the log says once each time a person’s seat changes hands, also on a page opened after it', () => {
   const said = new Set<string>();
-  const tell = (person: object, more: object = {}) => seatLines((key) => said.has(key), { at: 0, people: [{ seat: 1, online: false, ...person }], ...more }, 0)
+  const tell = (person: object, more: object = {}, known = new Map<number, number>()) => seatLines((key) => said.has(key), { at: 0, people: [{ seat: 1, online: false, ...person }], ...more }, 0, known)
     .map((line) => { said.add(line.key); return [line.player, line.parts.join('')]; });
   assert.deepEqual([tell({}), tell({ played_by: 'passive', changes: 1 }), tell({ played_by: 'passive', changes: 1 }), tell({ changes: 2 }), tell({ changes: 2 })],
     [[], [[1, 'Is away: the table passes for them']], [], [[1, 'Is back']], []]);
   assert.deepEqual([tell({ played_by: 'bot', changes: 3, gone: true }), tell({ changes: 8 })], [[[1, 'Left the game: a bot plays on']], []]);
+  // Passed for and back between two reads of this page.
+  assert.deepEqual(tell({ changes: 10 }, {}, new Map([[1, 8]])), [[1, 'Was away for a moment and is back']]);
   const back = { back: { from: 'passive', id: 'a' } };
   assert.deepEqual([tell({}, back), tell({}, back)], [[[0, 'Came back: the table had passed for you']], []]);
 });

@@ -240,12 +240,18 @@ test("a guest of a shared game is told who is away and whose computer is offline
     // Passed for meanwhile, this seat is taken back by itself; with the host gone, leaving would leave nobody.
     assert.match(back.leave.words, /A bot plays on/);
     const seats = shared("active").game.seats.map(seat => seat.seat === 0 ? { ...seat, gone: true, played_by: "bot", changes: 1 } : seat.seat === 1 ? { ...seat, played_by: "passive", changes: 1 } : seat);
-    r.nextPoll(); r.reads[1]!.resolve(shared("active", { seats })); await flush();
-    r.grants[1]!.resolve({ deck_id: 7, bootstrap_file: "{\"new\":1}", back_from: "passive" }); await flush();
+    // Taken back in another tab, and the first try for the new bearer fails: the next read tries again.
+    const elsewhere = { seats: shared("active").game.seats.map(seat => seat.seat === 1 ? { ...seat, changes: 2 } : seat) };
+    r.nextPoll(); r.reads[1]!.resolve(shared("active", elsewhere)); await flush();
+    r.grants[1]!.reject(new Error("offline")); await flush();
+    r.nextPoll(); r.reads[2]!.resolve(shared("active", elsewhere)); await flush();
+    r.grants[2]!.resolve({ deck_id: 7, bootstrap_file: "{\"other\":1}" }); await flush();
+    r.nextPoll(); r.reads[3]!.resolve(shared("active", { seats })); await flush();
+    r.grants[3]!.resolve({ deck_id: 7, bootstrap_file: "{\"new\":1}", back_from: "passive" }); await flush();
     const again = find("GameSession")!.props;
-    assert.deepEqual([again.company.back.from, await again.bootstrapFile.text(), r.grants.length], ["passive", "{\"new\":1}", 2]);
+    assert.deepEqual([again.company.back.from, await again.bootstrapFile.text(), r.grants.length], ["passive", "{\"new\":1}", 4]);
     assert.match(again.back.leave.words, /ends without a result/);
-    r.reads[2]!.resolve(shared("paused", { pause: "native_unavailable", absent_since: 1, starting: true })); await flush();
+    r.reads[4]!.resolve(shared("paused", { pause: "native_unavailable", absent_since: 1, starting: true })); await flush();
     assert.match(text(r.render()), /josh’s computer is offline/);
     const buttons = elements(r.render()).filter(node => node.type === "Button" && text(node) !== "Try again");
     assert.deepEqual(buttons.map(text), ["Leave game"]);

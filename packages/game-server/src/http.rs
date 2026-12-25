@@ -514,7 +514,7 @@ async fn cancel(
     Path((id, command_id)): Path<(String, String)>,
     request: Request,
 ) -> Response {
-    let (item, seat) = match host.authenticate(&id, request.headers()) {
+    let (item, seat, grant) = match host.commander(&id, request.headers()) {
         Ok(value) => value,
         Err(status) => return failure(status),
     };
@@ -525,7 +525,7 @@ async fn cancel(
         Ok(body) if body.is_empty() => {}
         _ => return failure(StatusCode::BAD_REQUEST),
     }
-    match item.broker.cancel(seat, &command_id).await {
+    match item.broker.cancel(seat, grant, &command_id).await {
         Ok(Some(WorkerReply::Submission { result, .. })) => return json(&result),
         Ok(Some(WorkerReply::Error { code })) => return worker_failure(code),
         Ok(None) => {}

@@ -33,8 +33,8 @@ function checked(value: unknown, players: number): GameRound {
 }
 
 type Read = (actor: Actor, id: string) => StoredGame;
-/** `read` is for a game's owner, `solo` refuses every shared game, `seated` is for whoever sits in it. */
-export function gameHistory(ports: ApplicationPorts, { read, solo, seated }: { read: Read; solo: Read; seated: Read }, options: { table: Table; rematch?: (actor: Actor, game: StoredGame) => boolean; reconcile?: (game: StoredGame) => Promise<StoredGame>; now?: () => number }) {
+/** `read` is for a game's owner, `solo` refuses every shared game, `seated` is for whoever sits in it or owns it, `sitting` for no owner who left. */
+export function gameHistory(ports: ApplicationPorts, { read, solo, seated, sitting }: { read: Read; solo: Read; seated: Read; sitting: (actor: Actor, id: string) => unknown }, options: { table: Table; rematch?: (actor: Actor, game: StoredGame) => boolean; reconcile?: (game: StoredGame) => Promise<StoredGame>; now?: () => number }) {
   const db = ports.database;
   const now = options.now ?? Date.now;
   function item(game: StoredGame, title: string | null, round: number | null, facts = seatFacts(ports)): GameHistoryItem {
@@ -83,6 +83,7 @@ export function gameHistory(ports: ApplicationPorts, { read, solo, seated }: { r
     }),
     renameGame: (actor: Actor, id: string, title: unknown) => ports.sql(() => {
       const game = read(actor, id);
+      sitting(actor, id);
       if (game.practice) throw new ServiceError("Practice games can't be renamed.", 409);
       const name = gameTitle(title);
       ports.transaction(() => {

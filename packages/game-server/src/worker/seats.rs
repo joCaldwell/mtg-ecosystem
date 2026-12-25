@@ -92,31 +92,40 @@ impl Worker {
         let handed = self.host.handed(seat);
         handed.player == SeatMode::Person && handed.grant == grant
     }
-    /// The seats out of the game; none before it has dealt its first hands.
+    /// The seats out of the game or about to be, by a concession still to be
+    /// processed; none before it has dealt its first hands.
     fn left(&self) -> Result<Vec<u8>, String> {
+        let mut left: Vec<u8> = (self.host.outstanding.iter())
+            .filter(|sent| matches!(sent.identity, CoreInputIdentity::Concession { .. }))
+            .map(|sent| sent.seat)
+            .collect();
         let budget = Budget::new(QUANTUM * QUERY_LIMIT);
+        let gone = |p: &&mtg_core::VisiblePlayer| p.status == mtg_core::PlayerStatus::Left;
+        // The rules answer nobody until that concession is processed.
+        if !left.is_empty() {
+            if let Some(shown) = self.recent.view(0) {
+                let shown = shown.to_observation();
+                left.extend(shown.view.players.iter().filter(gone).map(|p| p.player.0));
+            }
+            return Ok(left);
+        }
         if let QueryResult::Rejected(mtg_core::QueryRejection::UnavailableDuringSetup) =
             self.game.observe(PlayerId(0), budget)
         {
             return Ok(vec![]);
         }
         let players = observe_rules(&self.game, 0)?.view.players;
-        let gone = |p: &&mtg_core::VisiblePlayer| p.status == mtg_core::PlayerStatus::Left;
         Ok(players.iter().filter(gone).map(|p| p.player.0).collect())
     }
-    /// The person who is asked whether to go on at a limit once `seat` is `to`'s:
-    /// the first still playing.
-    fn asked(&self, seat: u8, to: SeatMode) -> Result<u8, String> {
+    /// The person who is asked whether to go on at a limit, once `change` is
+    /// made: the first still playing.
+    pub(super) fn asked(&self, change: Option<(u8, SeatMode)>) -> Result<u8, String> {
         let left = self.left()?;
         let people: Vec<u8> = (self.game.seating().all().map(|s| s.0))
             .filter(|&s| !self.automated_seats[usize::from(s)])
             .filter(|&s| {
-                let player = if s == seat {
-                    to
-                } else {
-                    self.host.handed(s).player
-                };
-                player == SeatMode::Person
+                let changed = change.filter(|(seat, _)| *seat == s);
+                changed.map_or_else(|| self.host.handed(s).player, |(_, to)| to) == SeatMode::Person
             })
             .collect();
         let first = people
@@ -152,13 +161,15 @@ impl Worker {
         let handed = host.handed(seat);
         let answered = (change.decision.as_ref())
             .is_some_and(|seen| !host.ready[index] || host.decisions[index].as_ref() != Some(seen));
-        if handed.changes != change.changes || handed.player == to || answered {
+        // Time that ran out is a bot's to play on, and passing would hide it.
+        let late = to == SeatMode::Passive && host.ready[index] && host.remaining_ns[index] == 0;
+        if handed.changes != change.changes || handed.player == to || answered || late {
             return Ok(SeatOutcome::Stale);
         }
         if self.left()?.contains(&seat) && to != SeatMode::Bot {
             return Ok(SeatOutcome::Out);
         }
-        let go_on = self.asked(seat, to)?;
+        let go_on = self.asked(Some((seat, to)))?;
         hand_over(&mut host, seat, to, go_on)?;
         let pubs = publications(
             &self.game,

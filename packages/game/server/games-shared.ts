@@ -182,18 +182,22 @@ export function createSharedGames(ctx: SharedContext) {
     async pass(actor: Actor, id: string, { seat, changes }: PassRequest): Promise<PassAnswer> {
       return supervisor.exclusive(id, (await sql(() => shares(actor, id))).game, async () => {
         const seen = () => sql(() => { const { game, grant } = shares(actor, id); return { game, grant, gone: supervisor.goneSeats(game) }; });
-        const { game, grant, gone } = await seen(), native = adapterFor(game);
+        let { game, grant, gone } = await seen();
+        const native = adapterFor(game);
         if (game.modes[seat] !== "person") throw new ServiceError("Nobody can be passed for there.");
         if (!ended(game) && !playing(game, gone).includes(grant.seat)) throw new ServiceError("You aren't playing in this game any more.", 409);
-        const may = () => !isClosed() && !!native?.lifecycle_qualified && browserQualified(game, native) && seat !== grant.seat && !gone.includes(seat) && playerOf(game, seat).changes === changes && table.passable(game, seat);
+        const may = () => playing(game, gone).includes(grant.seat) && !isClosed() && !!native?.lifecycle_qualified && browserQualified(game, native) && seat !== grant.seat && !gone.includes(seat) && playerOf(game, seat).changes === changes && table.passable(game, seat);
         const known = () => game.waits.find(wait => wait.seat === seat)?.host_since ?? null;
         try {
           // The decision the site last read may have gone by without them, so a stale one is read once more.
           for (let left = 2, again = true; again && left && may(); left--) {
             again = (await supervisor.changePlayer(native!, game, seat, { to: "passive", waiting_since: known() })).state === "stale";
-            if (again) await supervisor.reconcile(game);
+            if (!again) break;
+            await supervisor.reconcile(game);
+            // Whoever asked may be out or gone by now.
+            ({ grant, gone } = await seen());
           }
-        } catch { throw new ServiceError("The game isn't answering right now. Try again in a minute.", 503); }
+        } catch (error) { if (error instanceof ServiceError) throw error; throw new ServiceError("The game isn't answering right now. Try again in a minute.", 503); }
         finally { if (!ended(game)) await supervisor.save(game); }
         return { passed: !ended(game) && playerOf(game, seat).player === "passive", game: await sql(() => gameViews(ports, actor, table)(game)) };
       });

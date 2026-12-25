@@ -688,7 +688,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
         return game.server === server && game.state !== "paused" && (!ended(game) || !game.consumers_stopped);
       });
     },
-    ...gameHistory(ports, { read, solo, seated: (actor, id) => seated(actor, id).game }, { table, reconcile: game => supervisor.run(game), now, rematch: (actor, game) => game.match ? matchSummary(db, game.match.id).closed !== null : sameLineup(actor, game) !== null }),
+    ...gameHistory(ports, { read, solo, seated: (actor, id) => seated(actor, id).game, sitting }, { table, reconcile: game => supervisor.run(game), now, rematch: (actor, game) => game.match ? matchSummary(db, game.match.id).closed !== null : sameLineup(actor, game) !== null }),
     admission, launch, startMatch, matchGame, match: matches.get, openMatch: matches.open, endMatch: matches.end, rematch, branch, checkBoard: admissions.checkBoard, launchBoard, resume, precons: (format: Format, playable?: ReadonlySet<string>) => sql(() => precons(ports, format, playable)), servers, pauseServer, restartServer, serverRemoved, endGame, removeGame, report, startShared: shared.start, leaveGame: shared.leave, passFor: shared.pass,
     async nativeProxy(actor: Actor, id: string, request: NativeGameProxyRequest, disconnected?: AbortSignal): Promise<NativeGameProxyResponse> {
       const { game, grant } = await sql(() => sitting(actor, id));

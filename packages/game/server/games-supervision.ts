@@ -207,10 +207,15 @@ export function createGameSupervisor(ctx: SupervisionContext) {
           .map(({ seat, waiting_since }) => ({ seat, reason: "human_timeout" as const, waiting_since })),
       ];
       const seats = [...gone, ...leaving.map(({ seat }) => seat)];
-      const last = playing(record, seats).length && browserQualified(record, native) ? undefined : leaving.find(({ seat }) => !record.out?.includes(seat));
-      if (last) { record.pause_seat = last.seat; await pause(native, record, last.reason); return record; }
-      // One lost answer leaves the seat to the next sweep.
-      for (const { seat, waiting_since } of leaving) await changePlayer(native, record, seat, { to: "bot", waiting_since }).catch(() => {});
+      if (!playing(record, seats).length) {
+        const last = leaving.find(({ seat }) => !record.out?.includes(seat));
+        // The last one may have lost or conceded while others were already played for. With every person out, the bots play to a result.
+        const left = record.modes.flatMap((mode, seat) => mode === "person" && !record.out?.includes(seat) ? [seat] : []);
+        const seat = last?.seat ?? left.find(seat => gone.includes(seat));
+        if (last || left.length) { if (seat !== undefined) record.pause_seat = seat; await pause(native, record, last?.reason ?? "person_gone"); return record; }
+      }
+      // One lost answer leaves the seat to the next sweep, as does a host that is updating.
+      if (browserQualified(record, native)) for (const { seat, waiting_since } of leaving) await changePlayer(native, record, seat, { to: "bot", waiting_since }).catch(() => {});
       // The native clock stops every seat, so its stop is no consumer failure.
       if (!leaving.length && status.consumers.some(v => v !== "running")) { await pause(native, record, "consumer_failed"); return record; }
       // At a limit the host stands still and waits: never the site's own pause, which would stop it.
