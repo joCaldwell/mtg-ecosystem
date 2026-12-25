@@ -156,7 +156,7 @@ test("a person removed during a held poll gets 404 at the next sweep, and the ga
     assert.equal((await games.humanSeat(f.guest, id)).bootstrap_file, "seat 1");
     // Another seat's bearer opens nothing, even for somebody in the game.
     await assert.rejects(games.nativeProxy(f.guest, id, poll(id, 0)), { status: 503 });
-    // Maya's poll is open, then she is away for half a minute.
+    // Maya's browser asks again within 30 seconds, or she is away, though the poll of a lost connection is still open.
     const seen = async () => (await games.savedView(OWNER, id)).seats[1]!.online;
     let entered!: () => void;
     const holding = new Promise<void>(resolve => { entered = resolve; });
@@ -164,17 +164,16 @@ test("a person removed during a held poll gets 404 at the next sweep, and the ga
     f.advance(40_000);
     const held = games.nativeProxy(f.guest, id, poll(id, 1)), refused = assert.rejects(held, { status: 404 });
     await holding;
-    f.advance(40_000);
+    f.advance(29_000);
     assert.equal(await seen(), true);
+    f.advance(1_000);
+    assert.equal(await seen(), false);
     f.db.prepare("UPDATE game_people SET revoked_at=1 WHERE seat=1").run();
     await assert.rejects(games.humanSeat(f.guest, id), { status: 404 });
     await games.tick(); await refused;
     const over = await games.get(OWNER, id);
     assert.deepEqual([over.state, over.pause, over.pause_seat, over.outcome, f.stops], ["interrupted", "person_gone", 1, null, ["person_gone"]]);
     assert.ok(f.lobby().ended > 0);
-    assert.equal(await seen(), true);
-    f.advance(30_000);
-    assert.equal(await seen(), false);
   } finally { await f.close(); }
   // A result the host has told: a removal during that very sweep comes first; neither the host's pause nor End undoes it.
   for (const [removed, paused] of [[true], [false], [false, true]]) {
