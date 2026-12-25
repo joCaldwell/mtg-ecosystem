@@ -7749,6 +7749,17 @@
           "description": "With `restricted`: what the mana may be spent on or does when spent, as\nthe pool says it ([`VisibleManaRule::label`]).",
           "type": "string"
         },
+        "takes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ManaTakes"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "CR 118.3, 601.2h: the objects its cost may take, where the seat\nchooses them; `effects` say what happens to them."
+        },
         "taps": {
           "description": "CR 106.12: activating it taps its source for mana.",
           "type": "boolean"
@@ -7850,6 +7861,45 @@
           "type": "string"
         }
       ]
+    },
+    "ManaTakes": {
+      "additionalProperties": false,
+      "description": "The pick `PayAnswer::Activate.takes` makes for a mana ability's cost.",
+      "properties": {
+        "count": {
+          "description": "How many it takes, each another.",
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "from": {
+          "description": "Indices of object candidates.",
+          "items": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "limit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TakeLimit"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the rest of the payment needs of them."
+        }
+      },
+      "required": [
+        "count",
+        "from"
+      ],
+      "type": "object"
     },
     "ManaTest": {
       "additionalProperties": false,
@@ -8385,7 +8435,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "`source` is a `ManaSource.candidate`. With `option`, that ability\nstarts at once; with `output` too, its production is chosen up front.",
+          "description": "`source` is a `ManaSource.candidate`. With `option`, that ability\nstarts at once; with `output` too, its production is chosen up front,\nand with `takes` the objects its cost takes ([`ManaTakes`]). Without\neither, the engine asks.",
           "properties": {
             "option": {
               "format": "uint32",
@@ -8411,6 +8461,14 @@
             "step": {
               "const": "activate",
               "type": "string"
+            },
+            "takes": {
+              "items": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
             }
           },
           "required": [
@@ -8484,7 +8542,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "`source` is a `ManaSource.candidate`. With `option`, that ability\nstarts at once; with `output` too, its production is chosen up front.",
+          "description": "`source` is a `ManaSource.candidate`. With `option`, that ability\nstarts at once; with `output` too, its production is chosen up front,\nand with `takes` the objects its cost takes ([`ManaTakes`]). Without\neither, the engine asks.",
           "properties": {
             "option": {
               "format": "uint32",
@@ -8513,6 +8571,15 @@
             "step": {
               "const": "activate",
               "type": "string"
+            },
+            "takes": {
+              "items": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
             }
           },
           "required": [
@@ -9811,6 +9878,13 @@
         },
         "source": {
           "type": "string"
+        },
+        "takes": {
+          "description": "The objects the seat picked for the option's `takes`; empty leaves the\npick to the seat when the source is activated.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -9858,6 +9932,13 @@
         },
         "source": {
           "type": "string"
+        },
+        "takes": {
+          "description": "The objects the seat picked for the option's `takes`; empty leaves the\npick to the seat when the source is activated.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -12645,6 +12726,37 @@
           "type": "object"
         }
       ]
+    },
+    "TakeLimit": {
+      "additionalProperties": false,
+      "description": "CR 601.2h: all mana abilities of a payment together, their own sources\ncounted, may use up at most `most` of the candidates `among`; its other\ncosts need the rest. The same for every option of a decision.",
+      "properties": {
+        "among": {
+          "items": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "most": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tapped": {
+          "description": "Whether tapping one uses it up, as giving it up does.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "among",
+        "most",
+        "tapped"
+      ],
+      "type": "object"
     },
     "TapPay": {
       "additionalProperties": false,

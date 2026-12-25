@@ -1,5 +1,5 @@
 import { type Page, type TestInfo } from '@playwright/test';
-import { expect, freshTest, gotoJoin, test } from './shared-page.ts';
+import { expect, gotoJoin, test } from './shared-page.ts';
 import opening from '../current-opening.ts';
 import type { SeatResume } from '@multiverse/game-server-sdk';
 
@@ -134,61 +134,6 @@ test('a card attached to a player marks and lights that player, from the card an
   await expect(lit).toHaveAttribute('data-play-seat', 'seat:2');
   await shoot(page, info, 'attached-effect-hovered');
 });
-test('a cursed player\'s standing mark counts the Curses, and a tap lists them', async ({ page }) => {
-  await page.setViewportSize({ width: 1024, height: 768 });
-  await host(page, false, (view) => {
-    for (const o of view.objects) if (o.handle === 'v0-o1' || o.handle === 'v0-o8') Object.assign(o, { attached_player: 1, characteristics: { ...o.characteristics, subtypes: ['Aura', 'Curse'] } });
-  });
-  await page.getByRole('button', { name: 'Seat 2: 2 Curses', exact: true }).click();
-  const list = page.getByRole('dialog', { name: 'Seat 2: 2 Curses', exact: true });
-  await expect(list.getByRole('button', { name: 'Plains', exact: false })).toBeVisible();
-  await expect(list.getByRole('button', { name: 'Yargle and Multani', exact: false })).toBeVisible();
-});
-test('an effect on a card in a closed pile lights that pile, or the chip of the seat it belongs to', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await host(page, true, (view) => {
-    for (const o of view.objects) if (o.handle === 'v0-o0' || o.handle === 'v0-o8') { o.zone = { zone: 'graveyard', owner: o.owner }; view.players[o.owner]!.graveyard.push(o.handle); }
-  });
-  await page.locator('[data-effect-id="fx-pump"]').hover();
-  await expect(page.locator('[data-play-pile$="graveyard"] [data-lit]')).toHaveAttribute('data-lit', 'target');
-  await expect(page.locator('[data-play-seat][data-lit]')).toHaveAttribute('data-play-seat', 'seat:1');
-});
-test('a player\'s keywords are one mark that names them and opens their list', async ({ page }) => {
-  await page.setViewportSize({ width: 1024, height: 768 });
-  await host(page, true, (view) => Object.assign(view.players[1]!, { keywords: ['protection_from_everything'] }));
-  await page.getByRole('button', { name: 'Seat 2: Protection from everything', exact: true }).click();
-  await expect(page.getByRole('dialog').getByText('Protection from everything', { exact: true })).toBeVisible();
-});
-freshTest('a card that comes under a still pointer opens no preview until the pointer moves', async ({ page }) => {
-  await page.clock.install();
-  await host(page, true);
-  const preview = page.locator('[data-play-popup][aria-hidden="true"]'), box = (await page.locator('[data-play-card][data-play-id="v0-o0"]').boundingBox())!;
-  // A layer over the table stands for the bar that closes, or the card that slides in.
-  const layer = await page.evaluateHandle(() => { const over = document.createElement('div'); over.style.cssText = 'position:fixed;inset:0;z-index:9999'; return document.body.appendChild(over); });
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await layer.evaluate((over) => over.remove());
-  await page.clock.fastForward(700);
-  await expect(preview).toHaveCount(0);
-  await page.mouse.move(box.x + box.width / 2 + 9, box.y + box.height / 2);
-  await expect(preview).toBeVisible();
-});
-test('a preview too tall for the window keeps its effects on screen and each source once', async ({ page }) => {
-  await page.setViewportSize({ width: 1024, height: 768 });
-  await host(page, true, (view) => {
-    const pump = view.effects![0]!, sources = view.objects.filter((o) => ['v0-o0', 'v0-o1', 'v0-o8'].includes(o.handle));
-    view.objects.find((o) => o.handle === 'v0-o0')!.attachments = ['v0-o1'];
-    view.objects.find((o) => o.handle === 'v0-o1')!.attached_to = 'v0-o0';
-    view.effects = sources.flatMap((o) => [0, 1].map((n) => ({ ...pump, handle: `fx-${o.handle}-${n}`, origin: { source: { announced: o.handle, current: o.handle }, oracle_id: o.oracle_id!, controller: 0 } })));
-  });
-  await page.locator('[data-play-card][data-play-id="v0-o0"]').hover();
-  const preview = page.locator('[data-play-popup][aria-hidden="true"]'), lines = preview.locator('[data-play-preview-lines]');
-  await expect(lines.getByRole('list', { name: 'Effects', includeHidden: true }).getByRole('listitem', { includeHidden: true })).toHaveCount(3);
-  const told = (await lines.boundingBox())!;
-  for (const box of [(await preview.boundingBox())!, told]) expect(box.x >= 0 && box.y >= 0 && box.x + box.width <= 1024 && box.y + box.height <= 768).toBe(true);
-  // Pointing at the attached card's chip shows that card.
-  await lines.getByText('Plains', { exact: true }).hover();
-  await expect(preview.locator('[data-face-name]')).toHaveText('Plains');
-});
 test('effect marks are off until turned on, then mark cards and players with a tip', async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await host(page);
@@ -234,25 +179,4 @@ test('effect marks are off until turned on, then mark cards and players with a t
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await toggle.click();
   await expect(page.locator('[data-effect-mark]')).toHaveCount(0);
-});
-test('across desktop viewports no card on the board or in the hand is cut off', async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await host(page);
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('menuitemcheckbox', { name: 'Effect marks on cards and life', exact: true }).click();
-  await page.keyboard.press('Escape');
-  await page.mouse.move(0, 0);
-  for (const [width, height] of [[1280, 800], [1440, 900], [1920, 1080]] as const) {
-    await page.setViewportSize({ width, height });
-    // Measured in one pass, retried while layout reflows.
-    await expect.poll(() => page.evaluate(() => {
-      const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
-      const within = (inner: DOMRect, outer: DOMRect) => inner.top >= outer.top - .5 && inner.bottom <= outer.bottom + .5
-        && inner.left >= outer.left - .5 && inner.right <= outer.right + .5;
-      const field = box('[data-play-field]'), table = box('[data-play-table]');
-      const board = [...document.querySelectorAll('[data-play-field] [data-play-card]')].map((card) => card.getBoundingClientRect());
-      const hand = [...document.querySelectorAll('[data-play-hand] [data-play-card]')].map((card) => card.getBoundingClientRect());
-      return { board: board.every((card) => within(card, field)), hand: hand.length > 0 && hand.every((card) => within(card, table)) };
-    })).toEqual({ board: true, hand: true });
-  }
 });

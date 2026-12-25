@@ -81,6 +81,7 @@ impl<S: Space> Shape<S> {
                             source,
                             option,
                             output,
+                            takes,
                         },
                 },
             ) => {
@@ -89,12 +90,17 @@ impl<S: Space> Shape<S> {
                     .find(|s| s.candidate == *source)
                     .ok_or("mana source not offered")?;
                 match (option, output) {
+                    (None, _) if !takes.is_empty() => Err("mana cost pick needs an option".into()),
                     (None, None) => Ok(()),
                     (Some(option), output) => {
                         let option = offered
                             .options
                             .get(*option as usize)
                             .ok_or("mana option not offered")?;
+                        let offer = option.takes.as_ref();
+                        if !takes.is_empty() && !offer.is_some_and(|offer| offer.admits(takes)) {
+                            return Err("mana cost pick not offered".into());
+                        }
                         match output {
                             Some(o) if *o as usize >= option.outputs.len() => {
                                 Err("mana output not offered".into())

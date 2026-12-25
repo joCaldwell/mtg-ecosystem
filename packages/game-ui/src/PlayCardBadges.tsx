@@ -208,7 +208,7 @@ function useCardBadgesFit(
       const aim = (item: HTMLElement) => item.hasAttribute('data-aim') && (!item.hasAttribute('data-split') || item.offsetWidth <= (column ? wide : wide - chip));
       const kept = items.filter((item) => aim(item) || item.hasAttribute('data-merged') || (column && item.hasAttribute('data-identity')) || (!edge && item.hasAttribute('data-choice')) || item.dataset.tone === 'loyalty');
       const rest = items.filter((item) => !kept.includes(item));
-      let over: HTMLElement[], tall = false;
+      let over: HTMLElement[], tall = false, tops = false;
       if (column) {
         // A column (an art face's, or the edge's): its count and aim (and on
         // an art face the decision's marks) show; another badge (on the edge the power/toughness too) wider than
@@ -220,6 +220,7 @@ function useCardBadgesFit(
           return rest.filter((item) => item.offsetWidth > wide || (used += item.offsetHeight + gap) > room);
         };
         over = fits(high);
+        tops = kept.length > 1 && kept.reduce((sum, item) => sum + item.offsetHeight + gap, -gap) > high;
         if (over.length) {
           const room = high - gap - Math.max(...items.map((item) => item.offsetHeight));
           over = fits(room);
@@ -236,6 +237,8 @@ function useCardBadgesFit(
       for (const item of over) item.setAttribute('data-over', '');
       // The chip then stands above the column's room, where a small tapped card has its fight's keywords: they start after it.
       row.toggleAttribute('data-tall', tall);
+      // What always shows passes the column's room by itself.
+      row.toggleAttribute('data-high', tops);
       for (const group of row.querySelectorAll(':scope > [data-counters]')) if (![...group.children].some((c) => !c.hasAttribute('data-over'))) group.setAttribute('data-over', '');
       setFolded(over.length);
     }

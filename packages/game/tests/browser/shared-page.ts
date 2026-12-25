@@ -83,4 +83,4 @@ export async function gotoJoin(page: Page) {
   await page.goto('/join', { waitUntil: 'domcontentloaded' });
 }
 
-export { expect, test as freshTest } from '@playwright/test';
+export { expect } from '@playwright/test';

@@ -79,6 +79,7 @@ impl From<ActivationAdvice> for mtg_view::PlannedMana {
             output: advice.output,
             hybrid: advice.hybrid,
             pays: None,
+            takes: vec![],
         }
     }
 }
@@ -1184,6 +1185,13 @@ fn plan(
         proved.retain(|source| !source.sacrifices);
     }
     if limit >= Limit::Permanents {
+        // A size that life may move is one [`unsteady_sources`] refuses, so
+        // damage matters to `Sized` only where it may put counters instead.
+        let hurts = limit == Limit::Plain
+            || limit == Limit::Sized && {
+                let emblems = emblem_rows(catalog, view, work)?;
+                board_reads(catalog, view, &emblems, work)?.counters_move
+            };
         proved.retain(|source| {
             // A step that only its words tell may be more than damage or life.
             let told = |option: u32| {
@@ -1194,7 +1202,7 @@ fn plan(
                 (effects.iter()).any(|effect| matches!(effect, ManaEffect::Step { .. }))
             };
             let more = (source.offer).is_some_and(|(option, _)| told(option).is_none_or(step));
-            let harms = source.harm && (limit >= Limit::Plain || more);
+            let harms = source.harm && (hurts || more);
             !source.sacrifices && !harms && Some(source.handle) != own
         });
     }
@@ -2092,8 +2100,8 @@ enum Limit {
     /// counters from one: `cost_limit` then refuses every other term that
     /// could need them.
     Plain,
-    /// As `Plain`, and what is owed is chosen by its power or toughness,
-    /// which nothing that reads what is tapped may change.
+    /// As `Permanents`, and what is owed is chosen by its power or toughness,
+    /// which nothing that reads what is tapped, or a life total, may change.
     Sized,
     /// No plan: the seat pays by hand.
     Refuse,
@@ -2910,10 +2918,18 @@ impl TapTrigger<'_> {
     /// Whether it triggers each time its event matches, and the event keeps
     /// matching the same permanents through the payment.
     fn always_triggers(&self) -> bool {
+        // CR 603.4: a holder already tapped stays so; no mana ability planned
+        // here untaps it.
+        let tapped = |cond: &mtg_contracts::kir::Cond| {
+            self.holder.tapped
+                && matches!(cond, mtg_contracts::kir::Cond::Satisfies { object: Ref::Source, filter }
+                    if filter.0 == [Atom::Tapped])
+        };
         self.one_text
+            && (self.ability.condition.intervening_if()).is_none_or(tapped)
             && matches!(&self.ability.condition, TriggerCondition::Event {
                 pattern: EventPattern::BecomesTapped { object, .. },
-                intervening_if: None,
+                intervening_if: _,
                 match_if: None,
                 once_each_turn: false,
                 action_once_each_turn: false,

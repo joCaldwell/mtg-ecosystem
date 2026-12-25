@@ -328,6 +328,10 @@
 .slot[data-tapped]:has(> .token) > .fights { inset-inline-start: calc(var(--game-token-room) + .125rem); }
 /* Past the "⋯N" chip a full column leaves no room for (PlayCardBadges). */
 .slot[data-tapped]:has(> .badges[data-tall]) > .fights { inset-inline-start: calc(.4375rem + 2.6 * clamp(.625rem, var(--game-w) * .085, .75rem)); }
+/* A small standing card has no room beside that chip: the keyword stays and the chip goes. Over whom it
+   attacks and that it is blocked, the keywords stand at its top edge. */
+.slot:not([data-tapped]):has(> .fights) > .badges[data-tall] > .fold { visibility: hidden; }
+.slot:not([data-tapped]):has(> .badges[data-high]) > .fights { inset-block-start: calc(var(--game-h) * .125 - 1.2rem); }
 [data-overlap] > .slot[data-attacking]:not(:last-child) > .fights { --game-amount-shift: var(--game-attacker-shift, 0px); }
 [data-overlap] > .slot[data-attacking][data-tapped]:not(:last-child) > .fights { --game-amount-shift: var(--game-attacker-wide, 0px); }
 
