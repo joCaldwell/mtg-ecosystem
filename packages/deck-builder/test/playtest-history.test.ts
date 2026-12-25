@@ -135,7 +135,7 @@ function play(t: ReturnType<typeof table>, seed: number, count: number, endUndos
       past = action.type === "new-game"
         ? frames.map((json) => {
           const old = JSON.parse(json);
-          old.game ??= { step: 0, deck_revision: before.session.deck_revision };
+          old.game ??= { step: 0, deck_revision: before.session.deck_revision, starting_life: before.session.starting_life };
           return JSON.stringify(old);
         })
         : frames;

@@ -1,6 +1,7 @@
 // A signed-out visitor's playtest: the server's own rules for a saved table
 // (`playtest/session.ts`), over this browser's storage. Only a deal and a
 // token ask the server, for card facts; a move never does.
+import { formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import {
   actionInput, changeSession, checkVersion, newSession, patchSessionUi, readSession, rememberedOpponents, replacedSession, startInput, view,
   type DealtDeck, type Expected,
@@ -18,7 +19,7 @@ const UNREAD = "This browser couldn’t open the table. Check site storage and t
 
 async function dealt(id: number): Promise<DealtDeck> {
   const deck = await savedGuestDeck(id);
-  return { id, name: deck.name, revision: deck.decisions.length, cards: await tableCards(deck) };
+  return { id, name: deck.name, revision: deck.decisions.length, life: formatOf(deck.format).life, cards: await tableCards(deck) };
 }
 
 export function guestIO(deckId: number): Pick<SyncIO, "get" | "saveUi" | "act" | "start" | "observe" | "scratch"> {

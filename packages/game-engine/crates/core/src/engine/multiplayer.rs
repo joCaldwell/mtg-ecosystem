@@ -49,6 +49,9 @@ pub struct ReplayJournal {
     pub concessions: Vec<ExternalInput>,
 }
 
+/// CR 903.10a: this much combat damage from one commander loses the game.
+const LETHAL_COMMANDER_DAMAGE: i64 = 21;
+
 testkit_fields! {
     #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -148,7 +151,7 @@ impl CommanderLedger {
             .flat_map(|h| {
                 h.combat_damage
                     .iter()
-                    .filter(|(_, n)| **n >= Quantity::from(21))
+                    .filter(|(_, n)| **n >= Quantity::from(LETHAL_COMMANDER_DAMAGE))
                     .map(|(p, _)| *p)
             })
             .collect::<BTreeSet<_>>()
@@ -158,9 +161,9 @@ impl CommanderLedger {
     pub fn has_lethal_commander_damage(&self, player: PlayerId) -> bool {
         self.lethal_to(player).next().is_some()
     }
-    /// CR 903.10a: the commanders that dealt `player` 21 or more combat damage.
+    /// The commanders that dealt `player` lethal commander damage.
     pub(super) fn lethal_to(&self, player: PlayerId) -> impl Iterator<Item = CardId> {
-        let threshold = Quantity::from(21);
+        let threshold = Quantity::from(LETHAL_COMMANDER_DAMAGE);
         (self.records.iter())
             .filter(move |(_, h)| {
                 h.combat_damage

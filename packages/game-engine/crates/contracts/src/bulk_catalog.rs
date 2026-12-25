@@ -1,8 +1,10 @@
 //! Pinned offline bulk catalog format. Validation uses typed values and byte proofs.
 use crate::{
     CURRENT_IR_VERSION, Catalog, Color, Definition, JsonByteProof, RULES_EDITION, RULES_SHA256,
-    Sha256Sink, SourceProvenance, accepted_archives, card_names::CardNameRow, strict_read,
-    strict_read_seekable_verified,
+    Sha256Sink, SourceProvenance, accepted_archives,
+    card_names::CardNameRow,
+    format::{FormatId, Legality, formats},
+    strict_read, strict_read_seekable_verified,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -269,19 +271,48 @@ impl BulkStatus {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CommanderLegality {
-    Legal,
-    NotLegal,
-    Banned,
+/// A card's standing in every format of `formats.json`, keyed by the format's
+/// legality key. A missing key is refused.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    try_from = "BTreeMap<String, Legality>",
+    into = "BTreeMap<String, Legality>"
+)]
+pub struct Legalities(Vec<Legality>);
+impl Legalities {
+    pub fn of(&self, format: FormatId) -> Legality {
+        let at = formats()
+            .iter()
+            .position(|row| row.legality == format.legality);
+        self.0[at.expect("a listed format")]
+    }
+}
+impl TryFrom<BTreeMap<String, Legality>> for Legalities {
+    type Error = String;
+    fn try_from(mut keys: BTreeMap<String, Legality>) -> Result<Self, String> {
+        let rows = formats().iter().map(|row| {
+            keys.remove(&row.legality)
+                .ok_or_else(|| format!("missing {} legality", row.name))
+        });
+        let rows = rows.collect::<Result<_, _>>()?;
+        match keys.into_keys().next() {
+            Some(key) => Err(format!("legality of an unlisted format: {key}")),
+            None => Ok(Self(rows)),
+        }
+    }
+}
+impl From<Legalities> for BTreeMap<String, Legality> {
+    fn from(value: Legalities) -> Self {
+        let keys = formats().iter().map(|row| row.legality.clone());
+        keys.zip(value.0).collect()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BulkCardFacts {
     pub name: String,
-    pub commander_legality: CommanderLegality,
+    pub legalities: Legalities,
     pub conspiracy: bool,
     pub ante: bool,
     /// CR 903.3: this card may be designated a commander.
@@ -342,12 +373,17 @@ impl BulkCardFacts {
             .as_str()
             .filter(|name| !name.is_empty() && name.len() <= 256)
             .ok_or("invalid bulk source name")?;
-        let commander_legality = match source["legalities"]["commander"].as_str() {
-            Some("legal") => CommanderLegality::Legal,
-            Some("not_legal") => CommanderLegality::NotLegal,
-            Some("banned") => CommanderLegality::Banned,
-            _ => return Err("invalid source Commander legality".into()),
-        };
+        // Scryfall lists formats this repo doesn't have: read only ours.
+        let printed = &source["legalities"];
+        let legalities = formats()
+            .iter()
+            .filter_map(|row| {
+                let value = Legality::deserialize(printed.get(&row.legality)?);
+                Some(value.map(|value| (row.legality.clone(), value)))
+            })
+            .collect::<Result<BTreeMap<_, _>, _>>()
+            .map_err(|_| "invalid source legality")?
+            .try_into()?;
         // Same finite-pool restrictions as embedded profile intake.
         let type_line = source["type_line"]
             .as_str()
@@ -450,7 +486,7 @@ impl BulkCardFacts {
         color_identity.dedup();
         Ok(Self {
             name: name.into(),
-            commander_legality,
+            legalities,
             conspiracy,
             ante,
             commander,

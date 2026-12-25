@@ -14,7 +14,7 @@ pub struct CardSetup {
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
     Scenario,
-    CommanderMatch,
+    Match,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -40,7 +40,8 @@ pub struct ScenarioInitial {
     pub seed: Option<[u8; 32]>,
 }
 impl ScenarioInitial {
-    /// CR 103.4, 903.7: every player at 40 life, with an empty library.
+    /// Every player at 40 life, with an empty library. A match takes its life
+    /// from its format, a board from the board.
     pub fn new(seating: Seating) -> Self {
         Self {
             life: seating.seats(|_| Quantity::from(40)),

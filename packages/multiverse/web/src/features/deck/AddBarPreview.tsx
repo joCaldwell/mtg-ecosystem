@@ -39,7 +39,7 @@ export function AddBarPreview({ result, slot, onSlot, leads, pending, onView, on
           <Text as="p" className={styles.name}>{card.name}</Text>
           <Text as="p" tone="soft">{[card.type_line, ptString(card)].filter(Boolean).join(", ")}</Text>
           <div className={styles.flags}>
-            {!legal && <Chip tone="cut">not legal in Commander</Chip>}
+            {!legal && <Chip tone="cut">not legal in this format</Chip>}
             {legal && unplayable && <Chip tone="warn">not playable in live games yet</Chip>}
             {inDeck && <Chip>in deck</Chip>}
             {onMaybe && <Chip>maybe list</Chip>}

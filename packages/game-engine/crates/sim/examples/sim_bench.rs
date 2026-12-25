@@ -237,9 +237,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let source = if let Some(dir) = bulk {
         let pin = manifest_sha.ok_or("missing --manifest-sha")?;
         let decks_path = pod_decks.ok_or("missing --pod-decks")?;
-        let decks = bulk_input::read_pod_decks(Path::new(&decks_path))?;
+        let pod = bulk_input::read_pod_decks(Path::new(&decks_path))?;
         artifact = bulk_input::load(build, Path::new(&dir), &pin)?;
-        template = DynamicPodTemplate::admit(&artifact, &decks).map_err(|e| format!("{e:?}"))?;
+        template = DynamicPodTemplate::admit(&artifact, pod.format, &pod.decks)
+            .map_err(|e| format!("{e:?}"))?;
         Source::Dynamic(&template)
     } else {
         let name = profile_name

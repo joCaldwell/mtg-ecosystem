@@ -1,8 +1,9 @@
 import { ServiceError, type Actor, type ApplicationPorts, type FrozenLobby, type LobbyProblem, type LobbyRequests } from "@mtg-ecosystem/deck-builder/application";
+import { DEFAULT_FORMAT } from "@mtg-ecosystem/deck-builder/formats";
 import type { GameAdmission, GameCoordinatorOptions, GameIdentity, GameOpening, NativeGameAdapter, PreconDeck, SeatDeck, SeatGrant, StoredGame } from "../shared/contracts.ts";
 import { ended, hash, playedDecks, sameIdentity, type createAdmissionChecker } from "./games-admission.ts";
 import { interrupt, type createGameSupervisor } from "./games-supervision.ts";
-import { precon } from "./precons.ts";
+import { precon } from "./bot-decks.ts";
 
 export type SharedLaunch = { problem: LobbyProblem } | { game: StoredGame; opening?: GameOpening };
 export interface SharedContext {
@@ -16,7 +17,7 @@ export interface SharedContext {
   seated: (actor: Actor, id: string) => { grant: SeatGrant; game: StoredGame };
   occupied: (userId: number) => boolean;
   launched: (actor: Actor, requestId: string, inputHash: string) => StoredGame | null;
-  newRecord: (deck: SeatDeck, others: SeatDeck[], identity: GameIdentity, server: string | undefined) => StoredGame;
+  newRecord: (format: string, deck: SeatDeck, others: SeatDeck[], identity: GameIdentity, server: string | undefined) => StoredGame;
   insertLaunch: (actor: Actor, requestId: string, inputHash: string, record: StoredGame) => void;
   writeRecord: (record: StoredGame) => boolean;
   dropPrepared: (userId: number) => void;
@@ -76,15 +77,15 @@ export function createSharedGames(ctx: SharedContext) {
     let record: StoredGame;
     try {
       if (seats[0]?.user_id !== actor.user_id || seats.length < 2 || seats.some(({ seat }, at) => seat !== at)) throw new Refused({ kind: "failed" });
-      const decks = seats.map(({ seat, deck }): PreconDeck => { const found = precon(deck.precon); if (!found) throw new Refused({ kind: "deck", seat }); return found; });
+      const decks = seats.map(({ seat, deck }): PreconDeck => { const found = precon(deck.precon, DEFAULT_FORMAT); if (!found) throw new Refused({ kind: "deck", seat }); return found; });
       // Only now do the lists leave the site.
-      const { admission, decks: played } = await admissions.check(decks, server, true, true);
+      const { admission, decks: played } = await admissions.check(DEFAULT_FORMAT, decks, server, true, true);
       if (admission.state !== "supported" || !played) throw new Refused(refusal(admission));
       if (!admission.launch_ready) throw new Refused({ kind: "update_required" });
       const [player, ...others] = playedDecks(decks, played);
       record = await sql(() => transaction(() => {
         if (isClosed() || !sameIdentity(ready(actor, lobby).identity, admission.identity)) throw new Refused({ kind: "failed" });
-        const fresh: StoredGame = { ...newRecord(player, others, admission.identity, server), modes: seats.map(() => "person" as const), shared: true };
+        const fresh: StoredGame = { ...newRecord(DEFAULT_FORMAT.id, player, others, admission.identity, server), modes: seats.map(() => "person" as const), shared: true };
         insertLaunch(actor, request_id, inputHash, fresh);
         const sit = db.prepare("INSERT INTO game_people(game_id,seat,user_id,handle) VALUES(?,?,?,?)");
         for (const { seat, user_id, handle } of seats) sit.run(fresh.id, seat, user_id, handle);

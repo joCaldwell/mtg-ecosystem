@@ -1,3 +1,4 @@
+import { wrongSize } from "@mtg-ecosystem/deck-builder/formats";
 import { usePlaySetup } from "../../app/PlaySetup.tsx";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { api, type BlockedDeck, type DeckSummary, type PreconSummary, type SeatChoice } from "../../api/client.ts";
@@ -88,7 +89,7 @@ export function Lobby({ playerKey, precons, decks, playable, blocked, records, h
     setStrength(level);
     setBots(dealBots(player, bots, library, ratings, level, true));
   }
-  const varied = decks.some(d => keyOf(d) !== playerKey && d.category !== "archived" && d.card_count === 100 &&
+  const varied = decks.some(d => keyOf(d) !== playerKey && d.category !== "archived" && !wrongSize(d.format, d.card_count) &&
     ratings.has(d.id) && ratings.get(d.id) !== 2 && !bots.some(b => b.locked && b.key === keyOf(d)));
   const options = <Button disabled={!!frozen} aria-expanded={custom} aria-controls="match-options"
     variant={custom ? "ghost" : "default"} onClick={() => setCustom(!custom)}>

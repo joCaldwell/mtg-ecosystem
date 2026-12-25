@@ -11,11 +11,12 @@ import type { Database } from "../sqlite.ts";
 import { ServiceError } from "../errors.ts";
 import { withTransaction } from "../db.ts";
 import { type Actor, authorOf, isAuthor, requireUi, PermissionError } from "../actor.ts";
-import { lintProse, requireCardById } from "../cards.ts";
+import { type CardRow, lintProse, requireCardById } from "../cards.ts";
+import { copyLimit, formatOf, legalityIn } from "../formats.ts";
 import { recordActivity, withActivity } from "../activity.ts";
 import { type LogCardInput, decisionReason, getLogEntry, writeLog } from "./log.ts";
 import { type Change, applyChanges, undo } from "./membership.ts";
-import { copyLimit, findDeckCard, requireDeck, requireEditableDeck, requireRevision, requireViewableDeck, listSlots, validateSlotAssignments } from "./service.ts";
+import { findDeckCard, requireDeck, requireEditableDeck, requireRevision, requireViewableDeck, listSlots, validateSlotAssignments } from "./service.ts";
 import { requireWritable, spendAction } from "../safety.ts";
 import { requireSuggester } from "../playgroups.ts";
 
@@ -64,6 +65,8 @@ function insertProposal(
   const items: ProposalItemInput[] = [];
   if (!input.items?.length) throw new ServiceError("A proposal needs at least one item");
 
+  const format = formatOf(requireDeck(db, actor, deckId).format);
+  const limit = (card: CardRow) => copyLimit(card, format, legalityIn(format, card.legalities));
   const seen = new Set<string>();
   for (const item of input.items) {
     const card = requireCardById(db, item.oracle_id);
@@ -86,9 +89,9 @@ function insertProposal(
     } else if (item.printings) throw new ServiceError("Use a printing item to set printings.");
     if (item.action === "cut" && !inDeck)
       throw new ServiceError(`${card.name} is not in the deck, so it cannot be proposed as a cut`);
-    if (item.action === "add" && inDeck && row!.quantity >= copyLimit(card))
+    if (item.action === "add" && inDeck && row!.quantity >= limit(card))
       throw new ServiceError(
-        `${card.name} is already in the deck, and a Commander deck holds one copy of it`,
+        `${card.name} is already in the deck, and a ${format.name} deck holds ${limit(card) === 1 ? "one copy" : `${limit(card)} copies`} of it`,
       );
     if (item.to_maybe) {
       if (item.action !== "cut")

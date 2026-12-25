@@ -1,4 +1,5 @@
 import { typedNames } from "../card-names.ts";
+import { findFormat, FORMAT_IDS, legalitySql } from "../formats.ts";
 import { type Node, type Op, SearchError } from "./parse.ts";
 
 export interface Compiled {
@@ -165,16 +166,16 @@ function compileFilter(key: string, op: Op, value: string, ctx: CompileContext):
       throw new SearchError(`'is:${value}' is not supported (supported: is:commander)`);
     }
 
+    // Scryfall's own three: https://scryfall.com/docs/syntax#legality
     case "f":
-    case "format": {
-      if (value.toLowerCase() !== "commander")
-        throw new SearchError("Only f:commander is supported");
-      return { sql: "commander_legality = 'legal'", params: [] };
-    }
-    case "banned": {
-      if (value.toLowerCase() !== "commander")
-        throw new SearchError("Only banned:commander is supported");
-      return { sql: "commander_legality = 'banned'", params: [] };
+    case "format":
+    case "banned":
+    case "restricted": {
+      const format = findFormat(value.toLowerCase());
+      if (!format) throw new SearchError(`'${key}:${value}' is not supported (formats: ${FORMAT_IDS.join(", ")})`);
+      const status = legalitySql(format);
+      // A restricted card is in the format too, one copy of it.
+      return { sql: key === "banned" || key === "restricted" ? `${status} = '${key}'` : `${status} IN ('legal', 'restricted')`, params: [] };
     }
 
     // Scryfall compares each printing's price; a card here has one price, its
@@ -225,7 +226,7 @@ function compileFilter(key: string, op: Op, value: string, ctx: CompileContext):
 
     default:
       throw new SearchError(
-        `Unsupported search key '${key}'. Supported: t, o, fo, cmc/mv, c, id, pow, tou, loy, usd, eur, is, f, banned`,
+        `Unsupported search key '${key}'. Supported: t, o, fo, cmc/mv, c, id, pow, tou, loy, usd, eur, is, f, banned, restricted`,
       );
   }
 }

@@ -20,7 +20,7 @@ It's an unfinished personal project, open for anyone who wants to look around.
 
 As of December 24, 2026, 23,986 of 32,652 cards compile, about 73%. That means the engine accepts the whole card. It doesn't mean each one has been played and checked, so some will still be wrong.
 
-- Commander only.
+- The website plays Commander only. The engine and the deck builder's tools also know Standard, Pioneer, Modern, Pauper, Legacy and Vintage, without sideboards.
 - The bots know the rules but play simply.
 - You can't play against other people yet.
 - The game server runs on Linux only.
@@ -76,4 +76,4 @@ Questions and bug reports are welcome as [issues](https://github.com/joCaldwell/
 
 The code is under the [MIT license](LICENSE). Project Multiverse is unofficial Fan Content permitted under the [Fan Content Policy](https://company.wizards.com/en/legal/fancontentpolicy). Not approved or endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. © Wizards of the Coast LLC.
 
-Card data and images come from [Scryfall](https://scryfall.com/docs/api), and preconstructed deck lists from [MTGJSON](https://mtgjson.com) (MIT, [notice](packages/game-engine/rl/data/NOTICE)). The full card data and the Comprehensive Rules aren't included in this repository.
+Card data and images come from [Scryfall](https://scryfall.com/docs/api), and preconstructed deck lists from [MTGJSON](https://mtgjson.com) (MIT, notices for [Commander](packages/game-engine/rl/data/NOTICE) and [other formats](packages/game/data/NOTICE)). The full card data and the Comprehensive Rules aren't included in this repository.

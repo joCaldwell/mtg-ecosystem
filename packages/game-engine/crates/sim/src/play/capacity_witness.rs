@@ -287,7 +287,11 @@ mod tests {
         ];
         let (art, [v, c, a, _]) = bulk_artifact(cat, [v, c, a, v]);
         let issues = |rows: &[DynamicDeckEntry]| -> Vec<_> {
-            let i = mtg_core::inspect_dynamic_deck(&art, rows).unwrap();
+            let i = mtg_core::inspect_dynamic_deck(
+                &art,
+                mtg_contracts::format::FormatId::of_fixed_profiles(),
+                rows,
+            );
             assert!(i.deck_issues.is_empty());
             i.card_gaps
                 .into_iter()

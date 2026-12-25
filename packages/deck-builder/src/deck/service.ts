@@ -17,6 +17,7 @@ import { deckWithheld, isAdmin, linkReadableSql } from "../safety.ts";
 import { type Actor, type DeckRole, isDeckOwner, requireDeckOwner, authorOf, PermissionError, requireUi } from "../actor.ts";
 import { recordActivity, withActivity } from "../activity.ts";
 import { lintProse, requireCardById } from "../cards.ts";
+import { copyLimit, DEFAULT_FORMAT, deckProblems, FORMAT_IDS, findFormat, formatOf, legalitySql, type Format, type Legality } from "../formats.ts";
 import { estimateCost, priceResolver, type PriceMetadata, type ResolvedPrice } from "../prices.ts";
 
 export type Role = "card" | "commander" | "companion";
@@ -39,7 +40,7 @@ const RESERVED_NAMES = new Set([
   // search prefixes
   "t", "type", "o", "oracle", "fo", "fulloracle", "cmc", "mv", "manavalue",
   "c", "color", "id", "identity", "pow", "power", "tou", "toughness",
-  "loy", "loyalty", "usd", "eur", "is", "f", "format", "banned", "slot", "tag",
+  "loy", "loyalty", "usd", "eur", "is", "f", "format", "banned", "restricted", "slot", "tag",
   // grammar words and sentinels
   "or", "and", "not", "none",
 ]);
@@ -68,22 +69,6 @@ export function validateVocabName(name: string): string {
   return trimmed;
 }
 
-const WORD_NUMBERS: Record<string, number> = {
-  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7,
-  eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
-};
-
-// How many copies a card allows: 1 (singleton), a printed cap ("A deck can have
-// up to seven cards named..."), or Infinity (basics, "A deck can have any number
-// of cards named..."). Only that sentence counts: "search your library for up to
-// three cards named Squadron Hawk" is an effect, not a deck-building rule.
-export function copyLimit(card: { type_line: string; oracle_text?: string }): number {
-  if (/\bBasic\b/.test(card.type_line)) return Infinity;
-  const rule = (card.oracle_text ?? "").toLowerCase().match(/a deck can have (any number of|up to (\w+)) cards named/);
-  if (!rule) return 1;
-  return rule[2] ? WORD_NUMBERS[rule[2]] ?? 1 : Infinity;
-}
-
 // ---------- deck lifecycle ----------
 
 export interface DeckRow {
@@ -105,24 +90,35 @@ export interface DeckRow {
   parent_owner_handle: string | null;
   parent_slug: string | null;
   parent_name: string | null;
+  format: string;
+  /** The card whose art stands for the deck, if its owner chose one. */
+  cover_oracle_id: string | null;
+}
+
+/** The format a caller names; none is the default. */
+export function requireFormat(id: unknown): Format {
+  const format = id == null ? DEFAULT_FORMAT : findFormat(id);
+  if (!format) throw new ServiceError(`Unknown format. Use one of: ${FORMAT_IDS.join(", ")}`);
+  return format;
 }
 
 export function createDeck(
   db: Database,
   actor: Actor,
   name: string,
-  opts: { category?: DeckCategory; parentId?: number | null } = {},
+  opts: { category?: DeckCategory; parentId?: number | null; format?: string } = {},
 ): number {
   const trimmed = name.trim();
   if (!trimmed) throw new ServiceError("Deck name cannot be empty");
+  const format = requireFormat(opts.format);
   if (opts.category !== undefined && !["paper", "theorycrafted", "archived"].includes(opts.category))
     throw new ServiceError("Deck category must be 'paper', 'theorycrafted' or 'archived'");
   if (opts.category !== undefined && opts.category !== "theorycrafted") requireUi(actor, "classify a new deck");
   if (opts.parentId != null) requireDeckOwner(db, actor, opts.parentId, "fork this deck");
   try {
     return withTransaction(db, () => {
-      const r = db.prepare("INSERT INTO decks (user_id, name, category, parent_id) VALUES (?, ?, ?, ?)")
-        .run(actor.user_id, trimmed, opts.category ?? "theorycrafted", opts.parentId ?? null);
+      const r = db.prepare("INSERT INTO decks (user_id, name, category, parent_id, format) VALUES (?, ?, ?, ?, ?)")
+        .run(actor.user_id, trimmed, opts.category ?? "theorycrafted", opts.parentId ?? null, format.id);
       const id = Number(r.lastInsertRowid);
       recordActivity(db, actor, "create_deck", id, `Created "${trimmed}"`);
       return id;
@@ -210,6 +206,7 @@ export interface DeckSummary {
   id: number;
   name: string;
   category: DeckCategory;
+  format: string;
   parent_id: number | null;
   parent_name: string | null;
   color_identity: string;
@@ -231,7 +228,7 @@ export interface DeckSummary {
 export function listDecks(db: Database, actor: Actor): DeckSummary[] {
   const rows = db
     .prepare(
-      `SELECT d.id, d.name, d.category, CASE WHEN p.id IS NOT NULL THEN d.parent_id END AS parent_id, p.name AS parent_name, d.color_identity,
+      `SELECT d.id, d.name, d.category, d.format, CASE WHEN p.id IS NOT NULL THEN d.parent_id END AS parent_id, p.name AS parent_name, d.color_identity,
               d.revision, d.edit_version, d.created_at, COALESCE(e.edited_at, d.created_at) AS edited_at, d.visibility, d.slug,
               (SELECT TOTAL(quantity) FROM deck_cards dc
                         WHERE dc.deck_id = d.id AND dc.role != 'companion' AND dc.maybe = 0) AS card_count,
@@ -849,7 +846,8 @@ export interface DeckCardView extends ResolvedPrice {
   loyalty: string | null;
   color_identity: string;
   ci_mask: number;
-  commander_legality: string;
+  /** In the deck's format; null until its card data is loaded. */
+  legality: Legality | null;
   is_commander: number;
   /** Spec §4.4: the cheapest printing's price; null when no printing has one. */
   image_small: string | null;
@@ -881,6 +879,7 @@ export function getDeck(db: Database, actor: Actor, deckId: number, opts: { pric
 }
 function readDeck(db: Database, actor: Actor, deckId: number, opts: { pricesFor?: Actor | null; withoutPending?: boolean }) {
   const deck = requireDeck(db, actor, deckId);
+  const format = formatOf(deck.format);
   const slots = listSlots(db, actor, deckId);
   const tags = listTags(db, actor, deckId);
 
@@ -889,7 +888,7 @@ function readDeck(db: Database, actor: Actor, deckId: number, opts: { pricesFor?
     .prepare(
       `SELECT c.oracle_id, c.name, c.mana_cost, c.cmc, c.type_line, c.oracle_text,
               c.power, c.toughness, c.loyalty, c.color_identity, c.ci_mask, c.layout, c.faces_json,
-              c.commander_legality, c.is_commander, c.image_small, c.image_normal, c.image_art_crop, c.artist, c.retired,
+              ${legalitySql(format, "c.legalities")} AS legality, c.is_commander, c.image_small, c.image_normal, c.image_art_crop, c.artist, c.retired,
               dc.slot_id, dc.role, dc.maybe, dc.maybe_note, dc.quantity, dc.printings AS picks
        FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id
        WHERE dc.deck_id = ? ORDER BY c.name`,
@@ -918,9 +917,9 @@ function readDeck(db: Database, actor: Actor, deckId: number, opts: { pricesFor?
   }
   for (const card of cards) {
     card.tag_ids = tagsByCard.get(card.oracle_id) ?? [];
-    const limit = copyLimit(card);
+    const limit = copyLimit(card, format, card.legality);
     card.copy_limit = Number.isFinite(limit) ? limit : null;
-    Object.assign(card, roleEligibility(card));
+    Object.assign(card, format.commanders ? roleEligibility(card) : { can_be_commander: false, can_be_companion: false });
   }
   const secondaryRows = db.prepare("SELECT oracle_id, slot_id FROM deck_card_secondary_slots WHERE deck_id = ? ORDER BY slot_id")
     .all(deckId) as unknown as { oracle_id: string; slot_id: number }[];
@@ -959,6 +958,8 @@ function readDeck(db: Database, actor: Actor, deckId: number, opts: { pricesFor?
       id: deck.id,
       name: deck.name,
       category: deck.category,
+      format: deck.format,
+      cover_oracle_id: deck.cover_oracle_id,
       parent,
       upstream,
       visibility: deck.visibility,
@@ -972,7 +973,7 @@ function readDeck(db: Database, actor: Actor, deckId: number, opts: { pricesFor?
     slots,
     tags,
     cards: cards.map(({ layout: _layout, faces_json: _faces, ...card }) => card),
-    computed: computeState(deck, slots, cards, pendingItems, prices),
+    computed: computeState(format, slots, cards, pendingItems, prices),
   };
 }
 
@@ -995,7 +996,7 @@ const isLand = (c: { type_line: string }) => /\bLand\b/.test(c.type_line);
 // Computed state is handed over, never derived by whoever reads it (contract §1,
 // rule 2). If a reader would need to count something, the count belongs here.
 function computeState(
-  deck: { ci_mask: number | null },
+  format: Format,
   slots: SlotRow[],
   cards: (DeckCardView & Pick<ManaCard, "layout" | "faces_json">)[],
   pendingItems: PendingItem[],
@@ -1056,29 +1057,6 @@ function computeState(
   const unslotted = mainCards
     .filter((c) => c.slot_id == null && c.role === "card")
     .reduce((n, c) => n + c.quantity, 0);
-
-  // Identity violations only exist relative to a chosen commander.
-  const identityViolations =
-    deck.ci_mask == null
-      ? []
-      : deckCards
-          .filter((c) => (c.ci_mask & ~deck.ci_mask!) !== 0)
-          .map((c) => ({ oracle_id: c.oracle_id, name: c.name, color_identity: c.color_identity }));
-
-  const singletonViolations = mainCards
-    .filter((c) => c.quantity > 1)
-    .map((c) => ({ card: c, limit: copyLimit(c) }))
-    .filter(({ card, limit }) => card.quantity > limit)
-    .map(({ card, limit }) => ({
-      oracle_id: card.oracle_id,
-      name: card.name,
-      quantity: card.quantity,
-      limit: Number.isFinite(limit) ? limit : null,
-    }));
-
-  const notLegal = deckCards
-    .filter((c) => c.commander_legality !== "legal")
-    .map((c) => ({ oracle_id: c.oracle_id, name: c.name, legality: c.commander_legality }));
 
   const landCount = mainCards.filter(isLand).reduce((n, c) => n + c.quantity, 0);
   // Same land classification as land_count; commanders count, the companion
@@ -1152,7 +1130,6 @@ function computeState(
 
   return {
     card_count: cardCount,
-    delta_to_100: cardCount - 100,
     pending: {
       adds: pendingAdds,
       cuts: pendingCuts,
@@ -1164,9 +1141,8 @@ function computeState(
     unslotted_count: unslotted,
     maybe_count: maybeCards.length,
     slot_deltas: slotDeltas,
-    identity_violations: identityViolations,
-    singleton_violations: singletonViolations,
-    legality_violations: notLegal,
+    /** Why the list is not a legal deck of its format. */
+    problems: deckProblems(format, deckCards),
     land_count: landCount,
     average_mana_value: averageManaValue,
     curve,

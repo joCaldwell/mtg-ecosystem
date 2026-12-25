@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { commandersFit, formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import { isAbsolute, join } from "node:path";
 import { existsSync, rmSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -39,7 +40,7 @@ export type NativeLifecycleAdapter = NativeGameAdapter & { close(): Promise<void
 /** Rust `BindingStart`. `looks` is what each copy of a card shows, by Oracle ID for each seat's
  * deck or by the card's board handle: any text of 1-64 bytes, sent back in `Observation.card_looks`. */
 type NativeStart =
-  | { decks: { decks: { commanders: string[]; cards: { oracle_id: string; count: number }[] }[]; modes: SeatMode[]; looks?: Record<string, (string | null)[]>[] } }
+  | { decks: { format: string; decks: { commanders: string[]; cards: { oracle_id: string; count: number }[] }[]; modes: SeatMode[]; looks?: Record<string, (string | null)[]>[] } }
   | { board: { board: BoardStart; looks?: Record<string, string>; modes: SeatMode[] } };
 /** Rust `start::MAX_START_BYTES`: a saved board. */
 const MAX_START_BYTES = 1536 * 1024;
@@ -92,7 +93,7 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
   if (publicOrigin.protocol !== "http:" || !["127.0.0.1", "[::1]"].includes(publicOrigin.hostname) || `http://${publicOrigin.hostname}:${publicOrigin.port || "80"}` !== options.humanOrigin) throw new Error("Native human origin must be configured numeric loopback");
   privateDirectory(options.directory);
   const diagnostic = nativeDiagnostics(options.diagnostic);
-  const catalogService: NativeCatalogService | undefined = options.identity.profile === "commander-dynamic"
+  const catalogService: NativeCatalogService | undefined = options.identity.profile === "dynamic"
     ? createNativeCatalogService({
       executable: options.executable,
       identity: options.identity,
@@ -150,7 +151,7 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
     // Focused native lifecycle proof is retained in game-client evidence. The
     // default entrypoint independently keeps browser session qualification off.
     lifecycle_qualified: true,
-    admit: (decks, signal) => admission.admit(decks, signal),
+    admit: (format, decks, signal) => admission.admit(format, decks, signal),
     checkBoard: (board, signal) => admission.checkBoard(board, signal),
     async branch(source, target, locator: ReplayDecisionLocator, signal) {
       signal.throwIfAborted();
@@ -226,14 +227,14 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
         const epoch = generation(directory);
         const { decks, modes } = game, people = modes.flatMap((mode, seat) => mode === "person" ? [seat] : []);
         if (modes[0] !== "person" || !decks && people.length > 1) throw unavailable();
-        const immutableBinding = JSON.stringify([decks ?? [game.deck_sha256, game.board_looks], modes, game.identity, options.humanOrigin]);
+        const immutableBinding = JSON.stringify([decks ? [game.format, decks] : [game.deck_sha256, game.board_looks], modes, game.identity, options.humanOrigin]);
         cause = "state_unavailable";
         const previous = running.get(game.id);
         if (previous) { if (previous.binding !== immutableBinding || previous.stopping) throw unavailable(); await previous.ready; signal.throwIfAborted(); return; }
         if (running.size >= 2) throw unavailable();
         const seatDecks = () => decks?.map(deck => {
           const commanders = deck.cards.filter(c => c.role === "commander");
-          if (commanders.length < 1 || commanders.length > 2 || deck.cards.some(c => c.role === "companion")) throw unavailable();
+          if (!commandersFit(formatOf(game.format), commanders.length) || deck.cards.some(c => c.role === "companion")) throw unavailable();
           return { commanders: commanders.map(c => c.oracle_id), cards: deck.cards.map(c => ({ oracle_id: c.oracle_id, count: c.quantity })) };
         });
         // Rust refuses a start that differs from the saved one, so a match that has one sends it back.
@@ -243,7 +244,7 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
           if (!native && !board) throw unavailable();
           if (native && decks) {
             const looks = decks.map(deck => deck.looks ?? {});
-            start = { decks: { decks: native, modes, ...(looks.some(row => Object.keys(row).length) && { looks }) } };
+            start = { decks: { format: game.format, decks: native, modes, ...(looks.some(row => Object.keys(row).length) && { looks }) } };
           } else {
             start = { board: { board: board!, modes, ...(game.board_looks && { looks: game.board_looks }) } };
           }

@@ -96,7 +96,11 @@ fn private_bound_capacity_lock_and_restart() {
     assert_eq!(record.metadata.config_sha256, digest(&config()).unwrap());
     assert_eq!(
         record.metadata.commander_policy_sha256,
-        mtg_core::policy_digest("commander-foundations-v1").unwrap()
+        mtg_core::policy_digest(
+            "commander-foundations-v1",
+            mtg_contracts::format::FormatId::of_fixed_profiles()
+        )
+        .unwrap()
     );
     assert_eq!(record.worker_directory, r.worker_path("a1").unwrap());
     let keys = keys(&a.out("a1"));

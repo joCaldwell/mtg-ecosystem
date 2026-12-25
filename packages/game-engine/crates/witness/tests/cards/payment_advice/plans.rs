@@ -1,12 +1,13 @@
 //! Payment advice planning, execution and refusal checks.
 
 use super::{
-    BIOMASS_MUTATION, COUNTED_SIZES, DRUDGE_SKELETONS, MANA_LEAK, THINK_TWICE, activate, advice,
-    answer, assert_no_advice, mana_run, read, staged, step,
+    BIOMASS_MUTATION, COUNTED_SIZES, DRUDGE_SKELETONS, GLORIOUS_ANTHEM, MANA_LEAK, THINK_TWICE,
+    activate, advice, answer, assert_no_advice, mana_run, part, read, staged, step,
 };
 use PayAnswer::{Finish, Spend};
+use mtg_contracts::HybridPayment;
 use mtg_core::ManaUse;
-use mtg_core::mana_advice::{PaymentAdvice, advice_around, surely_made};
+use mtg_core::mana_advice::{PaymentAdvice, advice_around, hybrid_plan, plan_for, surely_made};
 use mtg_core::testkit::*;
 use mtg_witness::{exec, record, setup};
 
@@ -543,6 +544,11 @@ fn payment_advice_pays_what_it_names() {
         record!("c97361b5-af16-4a7b-af85-a429dbaf4ad2"),
         asked[3],
     ];
+    let initiate = [
+        asked[0],
+        record!("feb244f8-bcb1-44cf-9940-2719221a7309"),
+        record!("23f93411-f83c-4ed2-abed-99cf905f7d7f"),
+    ];
     // Dawn's Reflection: "an additional two mana in any combination of colors".
     let reflected = [flare, record!("362b7838-3b70-4a00-8c26-1c8b8a3b6acf")];
     let filtered = [
@@ -715,32 +721,175 @@ fn payment_advice_pays_what_it_names() {
             "{board}"
         );
     }
+    // CR 605.3a: with {C}{C} floating, one conversion pays beside the land. The
+    // second, which the plan drops, doesn't count against it.
+    let board = "any; 0H Fertile Ground; 0H Vampire Nighthawk; 0B Forest; 0B Sol Ring; 0B Bog Initiate; libs Forest*6";
+    let mut g = setup(&initiate, board);
+    let steps = "cast 0; t 2; pay 2,3; settle; to_main 1; to_main 0; mana 3; cast 1";
+    exec(&mut g, steps);
+    let view = read(&mut g, 0);
+    let Some(PaymentAdvice::Plan { activations, .. }) = advice(&g, &view) else {
+        panic!("expected plan")
+    };
+    let sources = activations.into_iter().map(|row| row.source);
+    let kept = [4, 2].map(|n| g.handle_for(PlayerId(0), g.obj(n)).unwrap());
+    assert!(sources.eq(kept));
     // Picked by hand for generic mana, the land that asks makes the red too.
     // With {C} paid by hand, whatever that land asks for pays generic.
     let flare_board = "0H Fertile Ground; 0H Mana Flare; 0B Forest*2";
     let reshaper = "0H Fertile Ground; 0H Matter Reshaper; 0B Forest; 0B Darksteel Citadel";
-    for (board, n, part) in [
-        (flare_board, 2, mtg_core::CostPart::Generic),
-        (reshaper, 3, mtg_core::CostPart::Color(Color::C)),
+    // CR 118.3, 601.2h: a land pays the rest around what the seat's source takes.
+    let takers = [
+        record!("8d02b297-97c4-4379-9862-0a462400f66f"),
+        record!("bdeb440d-a714-40e8-9038-f651e6ae45fb"),
+        record!("24472823-d33c-4d96-add1-233116f6f4f7"),
+        record!("a97e760a-99c8-47ea-a875-451aca913ee7"),
+        record!("7c427c3d-ecd8-45ef-bebd-8f10f4a311db"),
+        record!("2f5bf099-2e01-4e1c-9ebf-0ce0ac66939e"),
+        record!("08c7db90-c0cf-4482-b7ee-bb033e5996d2"),
+        GLORIOUS_ANTHEM,
+    ];
+    let altar = "0H Grizzly Bears; 0B Phyrexian Altar; 0B Grizzly Bears; 0B Forest";
+    let drum = "0H Grizzly Bears; 0B Springleaf Drum; 0B Grizzly Bears; 0B Forest";
+    // A creature tapped for the Drum can still be sacrificed, and the other
+    // one is left for escalate.
+    let cantor = "0H Grizzly Bears; 0B Springleaf Drum; 0B Wild Cantor";
+    let effort = "0H Collective Effort; 0B Springleaf Drum; 0B Grizzly Bears*2; 0B Plains*2; \
+         1B Colossal Dreadmaw; 1B Glorious Anthem";
+    let escalate = "cast 0; mode 0,1; t 6 | 7";
+    let (generic, colorless) = (part(CostPart::Generic), part(CostPart::Color(Color::C)));
+    for (cards, board, steps, n, pays, takes, count) in [
+        (
+            &enchanted[..],
+            flare_board,
+            grow,
+            2,
+            generic.clone(),
+            None,
+            1,
+        ),
+        (&enchanted, reshaper, grow, 3, colorless, None, 1),
+        (&takers, altar, "cast 0", 1, generic.clone(), Some(2), 1),
+        (&takers, cantor, "cast 0", 1, generic, Some(2), 1),
+        (&takers, effort, escalate, 1, None, Some(2), 2),
+        (&takers, drum, "cast 0", 1, None, Some(2), 1),
     ] {
-        let mut g = setup(&enchanted, &format!("any; {board}; libs Forest*6"));
-        exec(&mut g, grow);
+        let mut g = setup(cards, &format!("any; {board}; libs Forest*6"));
+        exec(&mut g, steps);
         let view = read(&mut g, 0);
-        let mut pick = step(g.handle_for(PlayerId(0), g.obj(n)).unwrap(), 0, Some(0));
-        pick.pays = Some(ManaUse::Part { part });
+        let handle = |n| g.handle_for(PlayerId(0), g.obj(n)).unwrap();
+        let mut pick = step(handle(n), 0, Some(0));
+        pick.pays = pays;
+        pick.takes = takes.map(handle).into_iter().collect();
         let made = surely_made(&g.prepared.catalog, &view);
         let (d, picks) = (view.decision.as_ref().unwrap(), [pick]);
         let staging = mtg_core::Staging::new(d, &picks, &[], None, &made).unwrap();
+        assert!(staging.picked());
         let Some(PaymentAdvice::Plan { activations, .. }) =
             advice_around(&g.prepared.catalog, &view, &staging)
         else {
             panic!("expected plan")
         };
         let rest: Vec<_> = activations.into_iter().map(Into::into).collect();
-        assert_eq!(rest.len(), 1, "{board}");
+        assert_eq!(rest.len(), count, "{board}");
         let judged = staging.judge(&rest, &[]).unwrap();
         assert!(judged.projected.unwrap().covered, "{board}");
     }
+    // CR 605.3b, 611.2b: what the Altar takes leaves the Cradle nothing to
+    // count, also beside delve, or sends a stolen Sol Ring home.
+    let gives_up = [
+        &takers[..],
+        &[
+            record!("5b6bdf5a-2742-4851-92cd-a857a3852836"),
+            record!("a32b8502-7427-48a5-a880-14516ff2fe77"),
+            record!("67f43ac6-2a58-4b53-b5d7-0330e2a252e2"),
+            record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba"),
+            record!("6ad8011d-3471-4369-9d68-b264cc027487"),
+        ],
+    ]
+    .concat();
+    let steal = "cast 0; pay 2..=5; choice; t 10; settle; chk ctrl 10=0; cast 1";
+    // The first pick and what it takes, the second and what it takes, and
+    // whether a Forest pays the rest. Only the Cantor takes nothing the Pool reads.
+    for (board, steps, first, second, pays) in [
+        (
+            "0H Centaur Courser; 0B Phyrexian Altar; 0B Grizzly Bears; 0B Gaea's Cradle; 0B Forest",
+            "cast 0",
+            (1, Some(2)),
+            (3, None),
+            false,
+        ),
+        (
+            "0H Treasure Cruise; 0B Phyrexian Altar; 0B Grizzly Bears; 0B Gaea's Cradle; 0G Forest*6",
+            "cast 0",
+            (1, Some(2)),
+            (3, None),
+            false,
+        ),
+        (
+            "0H Master Thief; 0H Colossal Dreadmaw; 0B Island*4; 0B Phyrexian Altar; 0B Forest*3; 1B Sol Ring",
+            steal,
+            (6, Some(0)),
+            (10, None),
+            false,
+        ),
+        (
+            "0H Master Thief; 0H Centaur Courser; 0B Island*4; 0B Phyrexian Altar; 0B Forest*2; \
+             0B Springleaf Drum; 1B Ornithopter",
+            steal,
+            (6, Some(0)),
+            (9, Some(10)),
+            false,
+        ),
+        (
+            "0H Centaur Courser; 0B Wild Cantor; 0B Reflecting Pool; 0B Forest",
+            "cast 0",
+            (1, None),
+            (2, None),
+            true,
+        ),
+    ] {
+        let mut g = setup(&gives_up, &format!("any; {board}"));
+        exec(&mut g, steps);
+        let view = read(&mut g, 0);
+        let handle = |n| g.handle_for(PlayerId(0), g.obj(n)).unwrap();
+        let mut picks = [
+            step(handle(first.0), 0, Some(1)),
+            step(handle(second.0), 0, Some(0)),
+        ];
+        picks[0].takes = first.1.map(handle).into_iter().collect();
+        picks[1].takes = second.1.map(handle).into_iter().collect();
+        picks[1].pays = part(CostPart::Generic);
+        let (d, made) = (view.decision.as_ref().unwrap(), Default::default());
+        let staging = mtg_core::Staging::new(d, &picks, &[], None, &made).unwrap();
+        let advice = advice_around(&g.prepared.catalog, &view, &staging);
+        assert_eq!(advice.is_some(), pays, "{board}");
+    }
+    // CR 107.4e: the last counter would take the Mine along, so {R/W} is {W}.
+    let mine = &[
+        record!("0c828f10-4775-492f-9224-1e2814ad2cad"),
+        GLORIOUS_ANTHEM,
+    ];
+    let mut g = setup(
+        mine,
+        "any; 0H Gemstone Mine; 0B Plains; 1B Glorious Anthem; libs Forest*8",
+    );
+    let twice = "land 0; req; mana 0; col B; req; to_main 0; mana 0; col B; req; to_main 0";
+    exec(&mut g, twice);
+    let view = read(&mut g, 0);
+    let colors = [Color::R, Color::W].map(HybridPayment::Mana).to_vec();
+    let symbols = [mtg_contracts::ColorHybridSymbol { colors }];
+    let (_, plan) = hybrid_plan(
+        &g.prepared.catalog,
+        &view.view,
+        ManaCost::default(),
+        &symbols,
+    )
+    .unwrap();
+    let plains = g.handle_for(PlayerId(0), g.obj(1)).unwrap();
+    assert!(plan.len() == 1 && plan[0].source == plains);
+    let black = ManaCost::new(Quantity::zero(), vec![Color::B]);
+    assert!(plan_for(&g.prepared.catalog, &view.view, &black, None).is_some());
     // CR 118.3, 601.2h: both Bears tapped for mana leave escalate nothing to tap.
     let board = "any; 0H Collective Effort; 0B Grizzly Bears*2; 0B Cryptolith Rite; 0B Plains*3; 1B Colossal Dreadmaw; 1B Glorious Anthem";
     let mut g = setup(&chosen_tap, board);

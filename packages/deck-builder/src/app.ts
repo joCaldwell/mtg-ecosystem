@@ -72,6 +72,7 @@ import {
   setDeckCategory,
   setDeckParent,
   updateSlot,
+  requireFormat,
 } from "./deck/service.ts";
 import { getProfile, getDocumentEdit, listDocumentEdits, ruleDocumentEdit, setProfile } from "./documents.ts";
 import { MCP_PATH, createAgentEndpoint } from "./mcp/http.ts";
@@ -356,7 +357,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   route("GET", /^\/api\/decks$/, (actor) => listDecks(db, actor));
   route("POST", /^\/api\/decks$/, (actor, _p, body) => withTransaction(db, () => {
     spend(actor, "deck");
-    const id = createDeck(db, actor, String(body.name ?? ""), { category: body.category });
+    const id = createDeck(db, actor, String(body.name ?? ""), { category: body.category, format: body.format });
     if (body.category !== undefined) setDeckCategory(db, actor, id, body.category);
     // A deck started from its commander: one act, so a failed add leaves no deck.
     if (body.commander != null) applyChanges(db, actor, id, [{ action: "add", oracle_id: String(body.commander), role: "commander" }], { kind: "edit" });
@@ -366,6 +367,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   route("PATCH", /^\/api\/decks\/(\d+)$/, (actor, [id], body) => withTransaction(db, () => {
     if (body.name !== undefined) renameDeck(db, actor, num(id), String(body.name));
     if (body.category !== undefined) setDeckCategory(db, actor, num(id), body.category);
+    if (body.format !== undefined) applyChanges(db, actor, num(id), [], { kind: "edit", format: requireFormat(String(body.format)) });
     if (body.parent_id !== undefined)
       setDeckParent(db, actor, num(id), body.parent_id == null ? null : num(body.parent_id));
     return { state: state(actor, num(id)) };
@@ -695,7 +697,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     }),
   );
   route("POST", /^\/api\/decks\/import\/preview$/, (actor, _ids, body) =>
-    previewImport(db, actor, null, String(body.text ?? ""), readImportChoices(body.choices)),
+    previewImport(db, actor, null, String(body.text ?? ""), readImportChoices(body.choices), body.format),
   );
   route("POST", /^\/api\/decks\/(\d+)\/import\/preview$/, (actor, [id], body) =>
     previewImport(db, actor, num(id), String(body.text ?? ""), readImportChoices(body.choices)),

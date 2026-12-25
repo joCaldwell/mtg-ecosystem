@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { DEFAULT_FORMAT } from "@mtg-ecosystem/deck-builder/formats";
 import { applicationPorts, GAME_ROUTES, type Actor } from "@mtg-ecosystem/deck-builder/application";
 import { createGameCoordinator } from "../server/games.ts";
 import { gameApplication } from "../server/index.ts";
@@ -25,7 +26,7 @@ function fixture() {
   let status: NativeGameStatus = { identity, consumers: [], people: [0, 1].map(seat => ({ seat, waiting_since: null, clock_expired: false })), rule_fault: false, limit_stop: null, outcome: null, catalog_sha256: "c".repeat(64) };
   const adapter: NativeGameAdapter = {
     identity, lifecycle_qualified: true,
-    async admit(decks) { return { state: "supported", identity, decks: decks.map(d => d.cards) }; },
+    async admit(_format, decks) { return { state: "supported", identity, decks: decks.map(d => d.cards) }; },
     async checkBoard() { throw new Error("no board"); }, async board() { throw new Error("no board"); }, async lastAnswer() { return 1; },
     async ensure(game) { ensured.push(game); },
     async status() { return status; },
@@ -61,11 +62,11 @@ test("a lobby starts one game: a refused start gives it back, a retry and a cras
     assert.deepEqual([f.lobby().state, f.lobby().revision], ["open", 5]);
     f.away(false);
     const admit = f.adapter.admit;
-    f.adapter.admit = async () => ({ state: "unsupported", code: "deck", seat: 1 });
+    f.adapter.admit = async () => ({ state: "unsupported", format: DEFAULT_FORMAT.id, code: "deck", seat: 1 });
     assert.deepEqual(await f.start(), { problem: { kind: "deck", seat: 1 } });
     assert.deepEqual([f.lobby().state, f.lobby().revision], ["open", 6]);
     // The table changes while the server looks at the decks.
-    f.adapter.admit = async (decks, signal) => { f.change({ revision: f.lobby().revision + 1 }); return admit(decks, signal); };
+    f.adapter.admit = async (format, decks, signal) => { f.change({ revision: f.lobby().revision + 1 }); return admit(format, decks, signal); };
     assert.deepEqual(await f.start(), { problem: { kind: "changed" } });
     assert.deepEqual([f.ensured.length, f.db.prepare("SELECT count(*) n FROM game_people").get()!.n], [0, 0]);
     f.change({ state: "open" }); f.adapter.admit = admit;
@@ -91,7 +92,7 @@ test("a lobby starts one game: a refused start gives it back, a retry and a cras
     assert.equal(f.stops.length, stopped);
     f.adapter.identity = identity;
     // Nobody in it starts another game meanwhile.
-    for (const who of [OWNER, f.guest]) await assert.rejects(again.launch(who, [{ precon: 98 }, { precon: 98 }], "solo_request_00001"), { status: 409 });
+    for (const who of [OWNER, f.guest]) await assert.rejects(again.launch(who, DEFAULT_FORMAT, [{ precon: 98 }, { precon: 98 }], "solo_request_00001"), { status: 409 });
     // An account's export has its own seat and nothing of the others.
     assert.doesNotMatch(JSON.stringify(exportAccount(f.db, f.guest)), /josh|oracle_id":"[^"]+","role":"commander/);
     assert.doesNotMatch(JSON.stringify(exportAccount(f.db, OWNER).tables), /maya/);

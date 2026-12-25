@@ -1,3 +1,4 @@
+import { DEFAULT_FORMAT } from "@mtg-ecosystem/deck-builder/formats";
 import { guestMode } from "./guest-mode.ts";
 import { guestMethods } from "./guest-client.ts";
 import type { BlockedDeck, BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameBoard, NoBoard, GameLaunchResult, GameView, GameServersView, GameServerView, GameServerStatus, HostedHumanSeat, Opponents, PreconPicture, PreconSummary, SeatChoice, StoredReplay } from "@multiverse/game/contracts";
@@ -79,7 +80,7 @@ export type Visibility = DeckState["deck"]["visibility"];
 /** What the deck list draws from: the owner's composite, or a shared deck
  *  adapted by domain/readOnlyDeck.ts. List code takes this, never all of DeckState. */
 export type DeckListState = Pick<DeckState, "cards" | "slots" | "tags" | "computed" | "proposals" | "log"> & {
-  deck: Pick<DeckState["deck"], "id" | "category">;
+  deck: Pick<DeckState["deck"], "id" | "category" | "format">;
 };
 export type { SearchSort };
 export type CardData = SearchResult;
@@ -184,10 +185,12 @@ export type Outcome = "accept" | "reject";
 
 /** The games API names a deck's revision `expected_revision`. */
 const seatsBody = (seats: SeatChoice[]) => seats.map(seat => "precon" in seat ? seat : { deck_id: seat.deck_id, expected_revision: seat.revision });
+/** The only format the Play page offers yet. */
+const format = DEFAULT_FORMAT.id;
 const accountApi = {
   /** `server_id` names one of the owner's servers; omitted, the site's own host. */
-  gameAdmission: (seats: SeatChoice[], server_id?: string, signal?: AbortSignal) => request<{ admission: GameAdmission }>("POST", "/api/games/admission", { seats: seatsBody(seats), ...(server_id ? { server_id } : {}) }, signal),
-  launchGame: (seats: SeatChoice[], request_id: string, server_id?: string, title?: string) => request<GameLaunchResult>("POST", "/api/games", { seats: seatsBody(seats), request_id, title, ...(server_id ? { server_id } : {}) }),
+  gameAdmission: (seats: SeatChoice[], server_id?: string, signal?: AbortSignal) => request<{ admission: GameAdmission }>("POST", "/api/games/admission", { format, seats: seatsBody(seats), ...(server_id ? { server_id } : {}) }, signal),
+  launchGame: (seats: SeatChoice[], request_id: string, server_id?: string, title?: string) => request<GameLaunchResult>("POST", "/api/games", { format, seats: seatsBody(seats), request_id, title, ...(server_id ? { server_id } : {}) }),
   /** What the engine refuses of a hand-built board, or that it takes it. */
   checkBoard: (board: BoardStart, server_id?: string, signal?: AbortSignal) => request<{ admission: BoardAdmission }>("POST", "/api/games/board/check", { board, ...(server_id ? { server_id } : {}) }, signal),
   /** `seats`: the playtest's seat for each of the board's; `deck_id`: the deck whose playtest it came from. */
@@ -195,7 +198,7 @@ const accountApi = {
   /** The token facts behind these oracle ids, for the board sent to the engine. */
   knownTokens: (ids: readonly string[], signal?: AbortSignal) => request<{ tokens: Record<string, KnownToken> }>("GET", `/api/token-printings?ids=${ids.join(",")}`, undefined, signal),
   preconPictures: (id: number, signal?: AbortSignal) => request<{ cards: PreconPicture[] }>("GET", `/api/games/precons/${id}/pictures`, undefined, signal),
-  listPrecons: () => request<{ precons: PreconSummary[] }>("GET", "/api/games/precons"),
+  listPrecons: () => request<{ precons: PreconSummary[] }>("GET", `/api/games/precons?format=${format}`),
   /** The cards live games play now (the offered server release's list); 503 until the site has it. */
   playableCards: () => request<{ sha256: string; oracle_ids: string[] }>("GET", "/api/games/playable"),
   /** The owner's decks live games admit now, by that list. */

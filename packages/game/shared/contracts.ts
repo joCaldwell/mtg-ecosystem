@@ -40,8 +40,9 @@ export interface PreconSummary {
   commander_art: CommanderArt[];
 }
 /** Why live games do not admit a deck, and how many commanders, copies
- * of one commander, companions, cards or unplayable cards that counts. */
-export interface BlockedDeck { deck_id: number; reason: "commanders" | "copies" | "companion" | "size" | "cards"; count: number }
+ * of one commander, companions, cards, cards its format does not allow or
+ * unplayable cards that counts. */
+export interface BlockedDeck { deck_id: number; reason: "commanders" | "copies" | "companion" | "size" | "legality" | "cards"; count: number }
 /** A seat's deck for admission; `fill`: a precon, whose unplayable cards
  * the host replaces with basic lands (game-server `bulk::fill`). */
 export interface AdmissionDeck { cards: GameCards; fill: boolean }
@@ -60,7 +61,7 @@ export type GameAdmission =
   | { state: "checking" }
   | { state: "stale_revision"; current_revision: number }
   | { state: "unavailable"; reason: "native_unconfigured" | "native_unavailable" | "identity_mismatch" | "session_incomplete" | "server_offline" | "update_required" | "catalog_changed" | "profile_changed" | "engine_changed" | "server_changed" }
-  | { state: "unsupported"; code: "deck" | "companion" | "catalog"; seat: number; unplayable?: UnplayableCard[]; deck_issues?: string[] }
+  | { state: "unsupported"; format: string; code: "deck" | "companion" | "catalog"; seat: number; unplayable?: UnplayableCard[]; deck_issues?: string[] }
   | { state: "supported"; identity: GameIdentity; launch_ready: boolean };
 /** Whether a board set up by hand can start a game. `refused` lists every reason. */
 export type BoardAdmission = Extract<GameAdmission, { state: "unavailable" | "supported" }> | { state: "refused"; refusals: BoardRefusal[] };
@@ -75,8 +76,6 @@ export type GamePause = "consumer_failed" | "rule_fault" | "human_timeout" | "na
 /** Who answers for every seat but 0 of a game started from a board. */
 export type Opponents = OpponentMode[];
 export type OpponentMode = Exclude<SeatMode, "person">;
-/** CR 800.1 and the engine's limits: a game begins with two to six players. */
-export const seatCountOk = (players: number): boolean => players >= 2 && players <= 6;
 /** How many players a game began with. */
 export const playerCount = (game: Pick<StoredGame, "modes">): number => game.modes.length;
 export type LimitStopKind = "paused" | "stopped";
@@ -96,6 +95,8 @@ export interface StoredGame {
   /** Editable display name supplied by the site on owner reads. */
   title?: string | null;
   id: string;
+  /** The format it is played in; for a board, that of the deck it came from. */
+  format: string;
   /** Who plays each seat, 0 first. */
   modes: SeatMode[];
   /** Began with more than one person, and stays so when they leave. */
@@ -153,7 +154,7 @@ export interface GameSeatView {
 /** A game as one of its players' browsers is told of it (server/game-view.ts):
  * of another seat only what the table shows everyone, and no hash that a deck
  * could be checked against. */
-export interface GameView extends Pick<StoredGame, "id" | "state" | "pause" | "pause_seat" | "outcome" | "created_at" | "updated_at" | "limit_stop" | "completed_at" | "consumers_stopped" | "absent_since" | "practice"> {
+export interface GameView extends Pick<StoredGame, "id" | "format" | "state" | "pause" | "pause_seat" | "outcome" | "created_at" | "updated_at" | "limit_stop" | "completed_at" | "consumers_stopped" | "absent_since" | "practice"> {
   /** The reader's seat. */
   viewer: number;
   /** The reader runs the game: its server, title, pause and end are theirs alone. */
@@ -283,7 +284,7 @@ export interface NativeGameAdapter {
   /** True only after real durable create/recover + isolated bots + stop proof. */
   lifecycle_qualified: boolean;
   /** The pod, seat 0 first. */
-  admit(decks: readonly AdmissionDeck[], signal: AbortSignal): Promise<NativeAdmission>;
+  admit(format: string, decks: readonly AdmissionDeck[], signal: AbortSignal): Promise<NativeAdmission>;
   /** Every reason this board cannot start a game here. */
   checkBoard(board: BoardStart, signal: AbortSignal): Promise<NativeBoardAdmission>;
   /** Must durably deduplicate by game.id, including uncertain create outcomes.
@@ -392,6 +393,7 @@ export interface GameReplaySummary {
 }
 export interface GameHistoryItem {
   id: string;
+  format: string;
   title: string | null;
   outcome: GameOutcome | null;
   ended: number;

@@ -3,7 +3,7 @@
 use mtg_contracts::bulk_catalog::{BulkArtifact, BulkCardFacts, ValidatedCatalog};
 use mtg_core::testkit::*;
 use std::collections::BTreeMap;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 #[path = "../../../src/engine/api/tests.rs"]
 mod api_tests;
@@ -151,7 +151,7 @@ fn pod_admission_normalizes_valid_pods_and_rejects_violations() {
                     count: 1,
                 });
             },
-            |e| matches!(e, E::SingletonName { .. }),
+            |e| matches!(e, E::TooManyCopies { .. }),
         ),
         (
             |x| row(x, OX).oracle_id = FOREST.into(),
