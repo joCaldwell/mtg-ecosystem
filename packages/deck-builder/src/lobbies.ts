@@ -224,7 +224,9 @@ export function lobbyPort(db: Database, notify: Notify = () => {}, tables: () =>
   };
 }
 
-type Channel = { tables: Tables; seen: Map<string, number>; notify: Notify; guessed(): void };
+// Remember only the lobby revision of a recent pick, even when two private decks look identical.
+export type LobbyPresence = Map<string, { until: number; picked?: number }>;
+type Channel = { tables: Tables; seen: LobbyPresence; notify: Notify; guessed(): void };
 
 function view(db: Database, lobby: Lobby, actor: Actor, { tables, seen, notify }: Channel): LobbyView {
   lobby = bindRules(db, lobby, tables, notify);
@@ -233,8 +235,11 @@ function view(db: Database, lobby: Lobby, actor: Actor, { tables, seen, notify }
   if (!you) throw gone();
   // Presence is specific to this table, never the account's activity elsewhere.
   const now = Date.now();
-  for (const [key, until] of seen) if (until <= now) seen.delete(key);
-  if (lobby.state !== "closed") seen.set(`${lobby.id}:${actor.user_id}`, now + 30_000);
+  for (const [key, { until }] of seen) if (until <= now) seen.delete(key);
+  const key = (user: number) => `${lobby.id}:${user}`;
+  if (lobby.state !== "closed") seen.set(key(actor.user_id), { ...seen.get(key(actor.user_id)), until: now + 30_000 });
+  const reset = lobby.state === "open" && you.ready_for === lobby.revision - 1
+    ? members.find(m => seen.get(key(m.user_id))?.picked === lobby.revision) : undefined;
   const mine = selection(tables, lobby, you);
   const bots = lineup(lobby);
   const status = tables?.serverStatus(lobby.server_id) ?? "offline";
@@ -246,6 +251,7 @@ function view(db: Database, lobby: Lobby, actor: Actor, { tables, seen, notify }
     // Leaving the game keeps the lobby place, but the lobby must no longer open that seat.
     ...(lobby.game_id && db.prepare("SELECT 1 FROM game_grants WHERE game_id=? AND user_id=?")
       .get(lobby.game_id, actor.user_id) && { game_id: lobby.game_id }),
+    ...(reset && { readyResetBy: reset.seat }),
     ...(mine && { mine: { deck: { ...mine.choice, name: mine.deck?.name ?? "" }, check: mine.check } }),
     server: { name: lobby.server, online: status === "online" }, problems,
     seats: Array.from({ length: lobby.players }, (_, seat) => {
@@ -257,7 +263,7 @@ function view(db: Database, lobby: Lobby, actor: Actor, { tables, seen, notify }
         return { seat, host: false, person: null, bot: true, deck, ready: true,
           works: !!deck && checked?.works !== false };
       }
-      const person = member ? { handle: member.handle, art: avatar(db, member.user_id), online: lobby.state !== "closed" && seen.has(`${lobby.id}:${member.user_id}`) } : null;
+      const person = member ? { handle: member.handle, art: avatar(db, member.user_id), online: lobby.state !== "closed" && seen.has(key(member.user_id)) } : null;
       const selected = member === you ? mine : member && selection(tables, lobby, member);
       const check = selected?.check;
       return { seat, host: seat === 0, person, deck: selected?.deck?.shown ?? null,
@@ -330,7 +336,7 @@ function update(db: Database, actor: Actor, lobby: Lobby, action: Action, body: 
   const { id } = lobby;
   const leaving = action === "leave" || action === "close";
   if (lobby.state !== "open" && !(leaving && lobby.state === "starting")) throw changed();
-  if (action !== "link" && action !== "close" && revision(body) !== lobby.revision) throw changed();
+  if (action !== "link" && action !== "close" && action !== "deck" && revision(body) !== lobby.revision) throw changed();
   let departed: number | undefined;
   if (action === "close" || action === "leave" && lobby.user_id === actor.user_id) {
     close(db, id);
@@ -381,7 +387,13 @@ function update(db: Database, actor: Actor, lobby: Lobby, action: Action, body: 
   }
   db.prepare("UPDATE game_lobbies SET used_at=?, problem=NULL WHERE id=? AND state='open'").run(now, id);
   tell(db, id, channel.notify, departed);
-  return leaving ? { ok: true } : { lobby: view(db, find(db, id)!, actor, channel) };
+  if (leaving) return { ok: true };
+  const current = find(db, id)!;
+  if (action === "deck" && current.revision !== lobby.revision) afterCommit(db, () => {
+    const presence = channel.seen.get(`${id}:${actor.user_id}`);
+    if (presence) presence.picked = current.revision;
+  });
+  return { lobby: view(db, current, actor, channel) };
 }
 
 export function handleLobby(db: Database, name: keyof typeof LOBBY_ROUTES, actor: Actor | null,

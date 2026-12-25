@@ -85,6 +85,8 @@ export interface LobbyView {
   mine?: OwnSelection;
   /** Every seat, the host's first. */
   seats: LobbySeat[];
+  /** Which seat just changed decks and invalidated the reader's Ready. */
+  readyResetBy?: number;
   /** Beyond what the seats show: the server, and why the last start failed. */
   problems: LobbyProblem[];
   /** Only while the viewer still has a seat in the running game. */
@@ -102,23 +104,22 @@ export interface LobbyPreview {
   state: "open" | "full" | "expired";
 }
 
-/** What a bot plays: a precon, or a deck of the host's own at that revision, which
- * the others see as `kind: "own"`. */
-export type BotDeck = { precon: number } | { deck_id: number; deck_revision: number };
+/** Players choose their own decks. The host chooses for bots. */
+export type LobbyDeckPick = { precon: number } | { deck_id: number; deck_revision: number };
 /** Requests. Every one that names a revision is refused when it is stale. */
 export interface LobbyRequests {
   /** Two to six seats, as in `size`. */
-  create: { server_id: string; players: number; bots?: ({ seat: number } & BotDeck)[]; request_id: string };
+  create: { server_id: string; players: number; bots?: ({ seat: number } & LobbyDeckPick)[]; request_id: string };
   /** Take a free seat first, then the highest numbered bot. The bot returns
    * when the person leaves. Either change clears everyone's Ready. */
   join: { code: string };
-  /** For one's own seat. `revision` is the lobby's, as everywhere here; an own deck says its own beside it. */
-  deck: { revision: number; precon: number } | { revision: number; deck_id: number; deck_revision: number };
+  /** Follows the caller, even if other players change the lineup while the picker is open. */
+  deck: LobbyDeckPick;
   /** The host's: a bot with this deck takes a free seat or changes its deck; null takes it away.
    * Refused for a person's seat. */
-  bot: { revision: number; seat: number } & (BotDeck | { precon: null });
+  bot: { revision: number; seat: number } & (LobbyDeckPick | { precon: null });
   /** The host can add bots with new seats. Removing seats never removes people. */
-  size: { revision: number; players: number; bots?: ({ seat: number } & BotDeck)[] };
+  size: { revision: number; players: number; bots?: ({ seat: number } & LobbyDeckPick)[] };
   /** `lands`: the `key` of the replacements they were shown, which they agree to.
    * Refused as stale if their deck needs others by now, or needs some and none are named. */
   ready: { revision: number; ready: boolean; lands?: string };

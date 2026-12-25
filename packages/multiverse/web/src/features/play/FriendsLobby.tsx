@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { DEFAULT_FORMAT } from "@mtg-ecosystem/deck-builder/formats";
 import { api, type PreconSummary } from "../../api/client.ts";
-import { lobbies, type BotDeck, type LobbyProblem, type LobbySeat, type LobbyView, type PublicDeck } from "../../api/lobbies.ts";
+import { lobbies, type LobbyDeckPick, type LobbyProblem, type LobbySeat, type LobbyView, type PublicDeck } from "../../api/lobbies.ts";
 import { ApiError, errorWords } from "../../api/transport.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { playerCounts, randomDeck, type MatchDeck } from "../../domain/lineup.ts";
@@ -30,7 +30,7 @@ export function SeatLayout({ label = "Seat layout", value, onChange }: { label?:
 function botChoices(first: number, choices: (MatchDeck | undefined)[], pool: PreconSummary[], used: number[]) {
   const taken = new Set([...used, ...choices.flatMap(d => d && !("revision" in d) ? [d.id] : [])]);
   const playable = pool.filter(d => d.commanders_playable);
-  return choices.map((choice, index): BotDeck & { seat: number } => {
+  return choices.map((choice, index): LobbyDeckPick & { seat: number } => {
     const seat = first + index;
     if (choice && "revision" in choice) return { seat, deck_id: choice.id, deck_revision: choice.revision };
     const deck = choice ?? randomDeck(playable.filter(d => !taken.has(d.id))) ?? randomDeck(playable);
@@ -41,7 +41,7 @@ function botChoices(first: number, choices: (MatchDeck | undefined)[], pool: Pre
 }
 
 /** The saved revision shown in the picker, never a later edit. */
-function choiceOf(deck: MatchDeck): BotDeck {
+function choiceOf(deck: MatchDeck): LobbyDeckPick {
   return "revision" in deck ? { deck_id: deck.id, deck_revision: deck.revision } : { precon: deck.id };
 }
 
@@ -64,7 +64,7 @@ export function InviteFriends({ server, player, bots, precons, disabled }: {
       }
       const { lobby } = await lobbies.create(request.current.body);
       if (player && !lobby.mine && lobby.state === "open") {
-        try { await lobbies.update(lobby.id, "deck", { revision: lobby.revision, ...choiceOf(player) }); }
+        try { await lobbies.update(lobby.id, "deck", choiceOf(player)); }
         catch { toast("Choose your deck in the lobby.", { tone: "error" }); }
       }
       navigate({ page: "play", lobby: lobby.id }, { hash: "invite" });
@@ -227,7 +227,7 @@ export function FriendsLobby({ id }: { id: string }) {
   const personal = decks.data?.filter(d => d.format === DEFAULT_FORMAT.id) ?? [];
   const precons = useQuery(() => api.listPrecons(DEFAULT_FORMAT.id), [], { resources: [] });
   const [view, setView] = useLocalStorage("play.view", v => v === "list" ? "list" : "gallery", String);
-  const [dialog, show] = useState<"invite" | "import" | { lands: string; revision: number } | { pick: number; revision: number } | "leave" | { list: number } | { remove: number; revision: number } | null>(() => location.hash === "#invite" ? "invite" : null);
+  const [dialog, show] = useState<"invite" | "import" | { lands: string; revision: number } | "mine" | { bot: number; revision: number } | "leave" | { list: number } | { remove: number; revision: number } | null>(() => location.hash === "#invite" ? "invite" : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const startKey = useRef<{ revision: number; id: string } | null>(null);
@@ -274,14 +274,17 @@ export function FriendsLobby({ id }: { id: string }) {
   const skipped = me.host && !me.deck && precons.data?.precons.find(p => `precon:${p.id}` === player && p.commanders_playable === false);
   const notice = skipped ? `${skipped.name}’s commander isn’t playable yet. Choose another precon.`
     : deckNotice(check);
+  const changedBy = lobby.readyResetBy === undefined ? null : names[lobby.readyResetBy];
   const status = starting ? "Starting game…" : notice ?? (!me.deck ? "Choose your deck" :
     missing?.person ? `Waiting for ${missing.person.handle} to choose a deck` :
     missing ? me.host ? `Choose a deck for ${names[missing.seat]}` : `Waiting for ${host} to choose a bot deck` :
     !lobby.server.online ? "Waiting for the server." :
+    changedBy ? check?.state === "lands" ? "Review the basic lands again." : "Mark yourself ready again." :
     !me.ready && check?.state === "lands" ? "Review the basic lands before marking yourself ready." :
     !me.ready ? "Check the decks before marking yourself ready." : waiting ? `Waiting for ${waiting.person!.handle} to be ready` :
     me.host ? "Everyone is ready." : `Waiting for ${host} to start`);
-  const picking = dialog && typeof dialog === "object" && "pick" in dialog && dialog.revision === lobby.revision ? lobby.seats[dialog.pick] : undefined;
+  const picking = dialog === "mine" ? me :
+    dialog && typeof dialog === "object" && "bot" in dialog && dialog.revision === lobby.revision ? lobby.seats[dialog.bot] : undefined;
   const list = dialog && typeof dialog === "object" && "list" in dialog && openDeck(lobby.seats[dialog.list]);
   const removing = dialog && typeof dialog === "object" && "remove" in dialog && dialog.revision === lobby.revision ? lobby.seats[dialog.remove] : undefined;
 
@@ -297,7 +300,7 @@ export function FriendsLobby({ id }: { id: string }) {
     } finally { reload(); setBusy(false); }
   }
   const { revision } = lobby;
-  const choose = (seat: number) => show({ pick: seat, revision });
+  const choose = (seat: number) => show(seat === me.seat ? "mine" : { bot: seat, revision });
   const resize = (players: number) => act(() => {
     const first = lobby.seats.length;
     const bots = botChoices(first, Array.from({ length: Math.max(0, players - first) }), precons.data?.precons ?? [],
@@ -315,7 +318,7 @@ export function FriendsLobby({ id }: { id: string }) {
     const deck = personal.find(d => key === `deck:${d.id}`) ?? precons.data?.precons.find(d => key === `precon:${d.id}`);
     if (!deck) throw new Error("That deck is no longer available. Choose another.");
     const choice = choiceOf(deck);
-    if (picking === me) await lobbies.update(id, "deck", { revision, ...choice });
+    if (picking === me) await lobbies.update(id, "deck", choice);
     else if (picking) await lobbies.update(id, "bot", { revision, seat: picking.seat, ...choice });
   });
   const start = () => act(async () => {
@@ -352,7 +355,7 @@ export function FriendsLobby({ id }: { id: string }) {
         <p>Precon lists are open. For personal decks, others see commanders and the number of substitutions. The game runs on {me.host ? "your" : `${host}’s`} computer, whose owner can inspect every deck and hand.</p>
         {(error || query.error || lobby.problems.length > 0) && <ErrorLine>{error || query.error || problemText(lobby.problems[0], lobby, names)}</ErrorLine>}
         <div className={styles.bottom}>
-          <span role="status">{status}</span>
+          <span role="status">{changedBy && `${changedBy} changed decks. `}{status}</span>
           <Button variant="ghost" disabled={busy} onClick={() => show("leave")}>{me.host ? "Close lobby" : "Leave"}</Button>
           <Button variant={me.ready ? "default" : "primary"} disabled={locked || !me.ready && (!me.deck || !!missing || !!notice || !lobby.server.online)} onClick={ready} icon={<Icon name="check" />}>
             {me.ready ? "Not ready" : check?.state === "lands" ? "Review basic lands" : "Ready"}
@@ -372,7 +375,7 @@ export function FriendsLobby({ id }: { id: string }) {
         decks.reload();
         const { state } = await api.getDeck(deckId);
         if (state.deck.format !== DEFAULT_FORMAT.id) throw new Error("Deck imported. Choose a Commander deck for this game.");
-        await lobbies.update(id, "deck", { revision, deck_id: deckId, deck_revision: state.deck.revision });
+        await lobbies.update(id, "deck", { deck_id: deckId, deck_revision: state.deck.revision });
       })} />}
     {confirmLands && !starting && <LandDialog check={check} busy={locked} close={close} choose={() => choose(me.seat)}
       agree={() => act(() => lobbies.update(id, "ready", { revision, ready: true, lands: check.key }))} />}
