@@ -1146,6 +1146,17 @@ mod lifecycle {
         assert!(check(&b).is_err());
     }
     #[test]
+    fn lifecycle_draws_who_goes_first_and_a_restart_accepts_it() {
+        let first = check(&binding()).unwrap();
+        let mut starters = std::collections::BTreeSet::from([first.starting_player()]);
+        for _ in 0..64 {
+            let next = check(&binding()).unwrap();
+            assert!(first.same_but_seed(&next));
+            starters.insert(next.starting_player());
+        }
+        assert_eq!(starters.len(), first.decks().len());
+    }
+    #[test]
     fn lifecycle_stop_generations_fence_old_ensure_but_allow_explicit_recovery() {
         let mut bytes = [0; 16];
         getrandom::fill(&mut bytes).unwrap();

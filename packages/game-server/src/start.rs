@@ -161,9 +161,10 @@ impl MatchStart {
                     looks: others,
                 },
             ) => {
-                let seed = b.seed;
+                // The starting player is drawn from the seed.
                 let same = MatchConfig {
-                    seed,
+                    seed: b.seed,
+                    starting_player: b.starting_player,
                     ..config.clone()
                 };
                 same == *b && looks == others

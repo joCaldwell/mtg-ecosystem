@@ -292,12 +292,13 @@ pub fn check(binding: &Binding) -> Result<MatchStart, String> {
         }
     }
     if dynamic {
-        let config = MatchConfig {
+        let mut config = MatchConfig {
             profile: binding.profile.clone(),
             decks: decks.clone(),
             starting_player: PlayerId(0),
             seed,
         };
+        config.starting_player = drawn_starter(&config);
         let start = MatchStart::Decks { config, looks };
         return start.check_looks().map(|()| start);
     }
@@ -309,9 +310,16 @@ pub fn check(binding: &Binding) -> Result<MatchStart, String> {
         .map_err(err)?;
     let mut config = MatchConfig::for_profile(&binding.profile, seed, PlayerId(0)).map_err(err)?;
     config.decks = decks.clone();
+    config.starting_player = drawn_starter(&config);
     validate_pod(p.catalog(), &config).map_err(|_| "unsupported lifecycle deck")?;
     let start = MatchStart::Decks { config, looks };
     start.check_looks().map(|()| start)
+}
+/// The seat that goes first in a game started from decks, drawn from its seed.
+fn drawn_starter(config: &MatchConfig) -> PlayerId {
+    let [a, b, c, d, e, f, g, h, ..] = config.seed;
+    let draw = u64::from_le_bytes([a, b, c, d, e, f, g, h]);
+    config.decks.seating().nth(draw as usize)
 }
 /// The match's start, with the seed drawn when it was first saved. The saved
 /// binding and start never change; only the generation does.
