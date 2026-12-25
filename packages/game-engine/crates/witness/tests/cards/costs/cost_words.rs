@@ -166,6 +166,13 @@ fn x_in_any_cost() {
             "ctr 0:charge=0; zone 7=G1",
         ),
         (
+            "an X with no matching target reverses the activation before costs",
+            &[record!("2496424b-2312-40d9-acbf-e22272d90bad")],
+            "any; 0B Hearth Kami; 0B Mountain*2; 1B Sol Ring; libs Forest*9",
+            "act 0; x 2; req",
+            "reason=0:Priority; stack=0; zone 0=B; tap 1=n; tap 2=n; zone 3=B; can_act 0=y",
+        ),
+        (
             "a target with mana value X, as announced",
             &[
                 record!("2496424b-2312-40d9-acbf-e22272d90bad"),
