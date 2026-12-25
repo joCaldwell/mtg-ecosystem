@@ -116,7 +116,8 @@ export function PlaytestRules({ view, rules, onRules, busy, act, printings, onMa
   const undealt = liveSeats(f).slice(1).filter((seat) => seatMode(f, seat, held) === "bot" && !f.opponents[seat - 1]!.deck && !deals[seat]);
   const board = useMemo(() => facts.tokens && !unsettled && !undealt.length ? boardStart(s, facts.tokens, choices) : null, [f, s.cards, facts.tokens, choices, unsettled, undealt.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const check = useBoardCheck(board, servers.data ? server : null, view, choices);
-  const rows = unsettled ? [unsettled] : check.rows;
+  // One list until it changes: the marks made from it redraw the table, which redraws this.
+  const rows = useMemo(() => unsettled ? [unsettled] : check.rows, [unsettled, check.rows]);
   const checking = !unsettled && (check.checking || !board && !facts.failed && !redealFailed || !servers.data && !servers.error);
 
   // Cards to fix are numbered in the list's order, those the table shows.
