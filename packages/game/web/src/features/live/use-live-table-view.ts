@@ -1,3 +1,5 @@
+import { voteLines } from '../../presentation/live-log-panel.ts';
+import type { Vote } from '../../presentation/reveal-feed.ts';
 import { seatName as tableName } from '../../presentation/seat-names.ts';
 import { useMemo, useState } from 'react';
 import type { PlayCard, PlayPile, PlayReveal, PlayTableModel } from '@multiverse/game-ui';
@@ -51,7 +53,7 @@ export interface LiveTableViewInput {
   readonly coin?: QueuedCoin | undefined;
   readonly coinSources?: ReadonlyMap<string, PrintedSource> | undefined;
   readonly onCoinDone?: ((id: number) => void) | undefined;
-  readonly reveal?: (Omit<PlayReveal, 'seat' | 'player'> & { readonly player: number }) | undefined;
+  readonly reveal?: (Omit<PlayReveal, 'seat' | 'player' | 'votes'> & { readonly player: number; readonly vote?: Vote }) | undefined;
   readonly onRevealDone?: ((id: number) => void) | undefined;
 }
 
@@ -153,7 +155,7 @@ export function useLiveTableView({
     clear: current && !passing && (!!pairing || boardPick || !!payment.payment || asked?.shape.shape === 'pay'),
     onLand: beat.onRollLand, onDone: onCoinDone,
   } : null;
-  const revealNotice = reveal && onRevealDone ? { reveal: { ...reveal, seat: seatHandle(reveal.player), player: seatName(reveal.player) }, onDone: onRevealDone } : null;
+  const revealNotice = reveal && onRevealDone ? { reveal: { ...reveal, seat: seatHandle(reveal.player), player: seatName(reveal.player), votes: reveal.vote && voteLines(reveal.vote, seatName) }, onDone: onRevealDone } : null;
 
   return { shown, table, rollNotice, revealNotice };
 }

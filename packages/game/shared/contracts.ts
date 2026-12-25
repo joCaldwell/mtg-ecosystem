@@ -27,6 +27,8 @@ export type SeatDeck = GameDeck | PreconDeck;
  * `controller` must explicitly be `"bot"` for every seat but 0 to enable speculative
  * pre-creation; missing or non-bot opponent seats fail closed. */
 export type SeatChoice = ({ deck_id: number; revision: number } | { precon: number }) & { controller?: "human" | "bot" };
+/** One card of a precon, by its picture alone (`GET /api/games/precons/:id/pictures`). */
+export interface PreconPicture { role: "card" | "commander"; quantity: number; image_normal: string | null }
 /** A precon, as the launch page lists it. */
 export interface PreconSummary {
   commanders_playable: boolean | null;

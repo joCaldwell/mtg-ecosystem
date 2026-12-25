@@ -516,8 +516,10 @@ export function useLivePayment({
     if (respond({ answer: 'pay', pay: { step: 'announce', halves: (produce.hybrid ?? []).map((was, i) => i === at ? half : was.half) } }))
       setEdit({ key: carryKey, picks, chooser: null, from: identity });
   };
+  /** Whether a used source may be used once more, for all the page knows without core's answer: a click on it then never takes a use back. */
+  const more = (id: string) => handed && !answered && !paid?.covered && manual.some(p => p.plan.source === id) && !unpaid(id) && offered(id).some(p => !p.ability.taps);
   // CR 605.3a: core still offers a picked source that can make more of what is owed.
-  const again = (id: string) => answered && !paid?.covered && usesOf(id).some(u => u.pays.length > 0 || u.funds);
+  const again = (id: string) => more(id) || answered && !paid?.covered && usesOf(id).some(u => u.pays.length > 0 || u.funds);
   /** Has a used source pay for the waiting one: with one mana it has to spare, else whole, taken off what it paid. */
   const moveTo = (id: string) => {
     const spare = spareOf(id);
@@ -585,7 +587,7 @@ export function useLivePayment({
     if (readNow && !probing) { if (waitingTap) { setClicked(null); releaseTap(waitingOn); } else release(waitingOn); return; }
     // A slow or lost read hands a source's click to its chooser; a tap or reserve mana has none, and waits.
     if (waitingTap || !available.has(waitingOn)) return;
-    const timer = setTimeout(() => { setClicked(null); if (!manual.some(p => p.plan.source === waitingOn)) openChooser(waitingOn); }, 2000);
+    const timer = setTimeout(() => { setClicked(null); if (more(waitingOn) || !manual.some(p => p.plan.source === waitingOn)) openChooser(waitingOn); }, 2000);
     return () => clearTimeout(timer);
   }, [waitingOn, waitingTap, readNow, probing]);
   const chooseSource = (id: string, inspect = false) => {
@@ -594,8 +596,9 @@ export function useLivePayment({
     if (taken.has(id) && !again(id) && !(step && movable(id))) { untake(id); return; }
     const staged = manual.some(p => p.plan.source === id);
     if (!staged && !offered(id).length) return;
-    // Used mana clicked before core has answered about the source it may pay for waits for that.
-    if (staged && editable && (!awaiting.length && !manual.some(p => unpaid(p.plan.source)) || unpaid(id) || !probing && answered)) release(id);
+    // Used mana clicked before core has answered about the source it may pay for waits for that, and so does one that may be used once more.
+    if (more(id)) setClicked({ key: identity, id });
+    else if (staged && editable && (!awaiting.length && !manual.some(p => unpaid(p.plan.source)) || unpaid(id) || !probing && answered)) release(id);
     else if (inspect && !staged) openChooser(id, undefined, true);
     else if (answered && !(staged && probing)) release(id);
     else setClicked({ key: identity, id });

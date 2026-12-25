@@ -238,7 +238,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   const practice = game?.practice;
   // A game begun from a playtest's board leads back to it, which starting left as it was.
   const deckId = game ? ("deck_id" in game.deck ? game.deck.deck_id : undefined) : current?.deckId;
-  const warms = !!current?.file && endable ? deckId : undefined;
+  const warms = !!current?.file && endable ? game && "precon" in game.deck ? `precon:${game.deck.precon}` as const : deckId : undefined;
   useEffect(() => warms === undefined ? undefined : host.warmDeck?.(warms), [warms, host.warmDeck]);
   const playtest = game && !practice && game.from_board && deckId !== undefined ? () => host.navigatePlaytest(deckId) : undefined;
   const rulesOff = playtest && endable ? () => setEnding({ busy: false, rulesOff: true }) : undefined;

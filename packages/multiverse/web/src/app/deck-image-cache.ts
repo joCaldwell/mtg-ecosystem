@@ -9,11 +9,14 @@ import { api, type DeckCard } from "../api/client.ts";
 
 const UUID = "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}";
 const PRIVATE_GRID = new RegExp(`^/api/card-images/private/grid/(?:front|back)/${UUID}@\\d{1,12}$`);
+/** An own deck by its id, or a precon by its own. */
+export type WarmDeck = number | `precon:${number}`;
 const MAX_CACHED_IMAGES = 150;
 const MAX_DECK_URL_ENTRIES = 16;
 const MAX_CONCURRENCY = 4;
 const MAX_CONSECUTIVE_ERRORS = 3;
 
+type PicturedCard = Pick<DeckCard, "role" | "quantity" | "image_normal"> & Partial<Pick<DeckCard, "maybe">>;
 export interface DeckPrefetchPlan {
   readonly commanders: readonly string[];
   readonly cards: readonly string[];
@@ -21,7 +24,7 @@ export interface DeckPrefetchPlan {
 
 /** Pick own-origin main-deck grid URLs to warm: commanders first, then high-quantity
  * cards (e.g. basic lands cover ~30% of draws in 1–2 requests), deduplicated. */
-export function selectDeckPrefetchUrls(cards: ReadonlyArray<Pick<DeckCard, "role" | "maybe" | "quantity" | "image_normal">>): DeckPrefetchPlan {
+export function selectDeckPrefetchUrls(cards: ReadonlyArray<PicturedCard>): DeckPrefetchPlan {
   const commanders: string[] = [];
   const seen = new Set<string>();
   for (const card of cards) {
@@ -30,7 +33,7 @@ export function selectDeckPrefetchUrls(cards: ReadonlyArray<Pick<DeckCard, "role
     commanders.push(card.image_normal);
   }
   const rest = cards
-    .filter((card): card is Pick<DeckCard, "role" | "maybe" | "quantity" | "image_normal"> & { image_normal: string } =>
+    .filter((card): card is PicturedCard & { image_normal: string } =>
       !card.maybe && card.role !== "commander" && !!card.image_normal && PRIVATE_GRID.test(card.image_normal))
     .slice()
     .sort((a, b) => b.quantity - a.quantity);
@@ -56,7 +59,7 @@ export interface PrefetchImageHandle {
 }
 
 export interface DeckImageCacheDeps {
-  loadDeck(deckId: number, signal: AbortSignal): Promise<{ deck?: { revision: number }; cards: ReadonlyArray<Pick<DeckCard, "role" | "maybe" | "quantity" | "image_normal">> }>;
+  loadDeck(deckId: WarmDeck, signal: AbortSignal): Promise<{ deck?: { revision: number }; cards: ReadonlyArray<PicturedCard> }>;
   createImage(): PrefetchImageHandle | null;
   maxImages?: number;
   concurrency?: number;
@@ -66,13 +69,13 @@ export function createDeckImageCache(deps: DeckImageCacheDeps) {
   const maxImages = deps.maxImages ?? MAX_CACHED_IMAGES;
   const concurrency = deps.concurrency ?? MAX_CONCURRENCY;
   const images = new Map<string, PrefetchImageHandle>();
-  const deckPlans = new Map<number, { revision: number; plan: DeckPrefetchPlan }>();
+  const deckPlans = new Map<WarmDeck, { revision: number; plan: DeckPrefetchPlan }>();
   const inflightUrls = new Set<string>();
   let generation = 0;
   let pauseCount = 0;
   let activeRun: {
     readonly gen: number;
-    readonly deckId: number;
+    readonly deckId: WarmDeck;
     revision: number | undefined;
     readonly queue: Array<{ url: string; priority: "high" | "low" }>;
     readonly inflight: Map<string, PrefetchImageHandle>;
@@ -149,7 +152,7 @@ export function createDeckImageCache(deps: DeckImageCacheDeps) {
     if (activeRun === run) activeRun = null;
   }
 
-  function prefetchDeck(deckId: number, revision?: number): () => void {
+  function prefetchDeck(deckId: WarmDeck, revision?: number): () => void {
     // Keep an already-active run for the same deck & revision intact so loading
     // the deck summary list (which supplies `revision`) never aborts an
     // already-started `/play?deck=<id>` prefetch. Never overrides active pauses.
@@ -239,7 +242,7 @@ export function createDeckImageCache(deps: DeckImageCacheDeps) {
 }
 
 const defaultCache = createDeckImageCache({
-  loadDeck: (id, signal) => api.getDeck(id, signal).then(res => res.state),
+  loadDeck: (id, signal) => typeof id === "number" ? api.getDeck(id, signal).then(res => res.state) : api.preconPictures(Number(id.slice(7)), signal),
   createImage: () => typeof Image === "undefined" ? null : new Image() as unknown as PrefetchImageHandle,
 });
 
