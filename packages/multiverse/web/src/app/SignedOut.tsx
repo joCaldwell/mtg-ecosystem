@@ -1,15 +1,15 @@
-import { lazy, Suspense, useSyncExternalStore } from "react";
+import { lazy } from "react";
 import { NotFound } from "../features/home/NotFound.tsx";
 import { HomeLanding } from "../features/home/HomeLanding.tsx";
 import { ButtonLink, Icon } from "../ui/index.ts";
 import { BrandMark } from "./BrandMark.tsx";
-import { href, parseRoute, requestSignIn, SIGN_IN, signInRequest } from "./routes.ts";
+import { href, parseRoute, requestSignIn } from "./routes.ts";
 import sidebar from "./Sidebar.module.css";
 import styles from "./SignedOut.module.css";
+import { SignInDialog } from "./SignInHost.tsx";
 import { useWindowScroll } from "./windowScroll.ts";
 
 const GuestLibrary = lazy(() => import("./GuestLibrary.tsx").then(m => ({ default: m.GuestLibrary })));
-const SignInDialog = lazy(() => import("../features/auth/SignInDialog.tsx").then(m => ({ default: m.SignInDialog })));
 
 /** Direct links keep their destination while the visitor signs in. */
 export function SignedOut() {
@@ -42,21 +42,4 @@ export function SignedOut() {
     </aside>
     <main id="main-content" tabIndex={-1} aria-label="Multiverse" className={styles.main}>{library || table ? <GuestLibrary table={table} id={route.page === "deck" ? route.deckId : undefined} /> : missing ? <NotFound /> : <HomeLanding />}</main>
   </div>;
-}
-
-function subscribe(changed: () => void) {
-  window.addEventListener(SIGN_IN, changed);
-  return () => window.removeEventListener(SIGN_IN, changed);
-}
-
-function close() {
-  signInRequest.title = null;
-  window.dispatchEvent(new Event(SIGN_IN));
-}
-
-/** The sign-in pop-up for a signed-out visitor on any page, shared pages
- *  included. A request made before this loads is shown once it does. */
-export function SignInHost() {
-  const title = useSyncExternalStore(subscribe, () => signInRequest.title);
-  return title === null ? null : <Suspense fallback={null}><SignInDialog title={title} onClose={close} /></Suspense>;
 }
