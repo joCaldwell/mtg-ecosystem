@@ -112,8 +112,9 @@ impl Walk<'_, '_> {
             }
         };
         self.bind(var, RefKind::Inspected)?;
-        let single = matches!(source, InspectSource::LibraryTop { player, count, until: None }
-            if !player.is_group() && count.as_fixed() == Some(&Quantity::from(1)))
+        let one = matches!(source, InspectSource::LibraryTop { player, count, .. }
+            if !player.is_group() && count.as_fixed() == Some(&Quantity::from(1)));
+        let single = one && until.is_none()
             || matches!(source, InspectSource::Objects {
                 set: SetExpr::Past { of: Past::Shown { var }, .. } | SetExpr::Pool { pool: Ref::BoundVar { id: var } },
             } if self.single_vars.contains(var));
@@ -127,6 +128,7 @@ impl Walk<'_, '_> {
                     false => self.reads_cards(&until.filter),
                 })
                 .and_then(|()| self.bind(until.found, RefKind::Inspected));
+            self.pick(until.found, one, true);
             if let Err(error) = found {
                 self.bound.pop();
                 return Err(error);

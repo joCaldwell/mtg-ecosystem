@@ -258,6 +258,204 @@ fn unname(node: &mut Node) -> Option<u32> {
     found
 }
 
+/// What `node` binds or names out of reach of the siblings after it: the
+/// variables of its looks and choices, and the steps in them. A group of
+/// steps is folded first, so what it shows may be read after it.
+fn held(node: &Node, inside: bool, vars: &mut BTreeSet<u32>, names: &mut BTreeSet<kir::Past>) {
+    match node {
+        Node::Keep { id, node } => {
+            if inside {
+                names.insert(kir::Past::Step { id: *id });
+            }
+            held(node, inside, vars, names);
+        }
+        Node::Optional { node, .. } => held(node, true, vars, names),
+        Node::Seq(members) => members
+            .iter()
+            .for_each(|member| held(member, inside, vars, names)),
+        Node::Inspect {
+            var, source, body, ..
+        } => {
+            vars.insert(*var);
+            if let kir::InspectSource::LibraryTop {
+                until: Some(until), ..
+            } = source
+            {
+                vars.insert(until.found);
+            }
+            held(body, true, vars, names);
+        }
+        Node::Choose {
+            var,
+            domain: kir::ChoiceDomain::Objects { .. } | kir::ChoiceDomain::Value { .. },
+            body,
+            keep: None,
+            ..
+        } => {
+            vars.insert(*var);
+            held(body, true, vars, names);
+        }
+        _ => {}
+    }
+}
+
+/// Whether `node` reads any of `vars` or of `names`.
+fn reads_any(
+    node: &Node,
+    vars: &BTreeSet<u32>,
+    names: &BTreeSet<kir::Past>,
+) -> Result<bool, Failure> {
+    match (kir::bound_reads(node), kir::past_reads(node)) {
+        (Some(read), Some(past)) => Ok(!read.is_disjoint(vars) || !past.is_disjoint(names)),
+        _ => reject("unscanned_reader"),
+    }
+}
+
+/// CR 608.2c: how many of the `later` siblings go into `node`, folded
+/// already, for they read what it holds. A step they only name can be all
+/// that `node` does, and then `node` takes the name.
+fn late_readers<'n>(
+    node: &mut Node,
+    later: impl IntoIterator<Item = &'n Node> + Clone,
+) -> Result<usize, Failure> {
+    let (mut vars, mut names) = (BTreeSet::new(), BTreeSet::new());
+    held(node, false, &mut vars, &mut names);
+    if vars.is_empty() && names.is_empty() {
+        return Ok(0);
+    }
+    let mut last = 0;
+    for (index, reader) in later.clone().into_iter().enumerate() {
+        if reads_any(reader, &vars, &BTreeSet::new())? {
+            last = index + 1;
+        }
+    }
+    let unread = kir::past_reads(node).is_some_and(|own| own.is_disjoint(&names));
+    let whole = node.kept().is_none() && names.len() == 1 && kir::step_of(node).is_some();
+    if last == 0 && whole && unread {
+        let mut read = false;
+        for reader in later {
+            read |= reads_any(reader, &BTreeSet::new(), &names)?;
+        }
+        if read && let Some(id) = unname(node) {
+            let step = std::mem::replace(node, Node::Seq(vec![]));
+            *node = step.keep(id);
+        }
+        return Ok(0);
+    }
+    for (index, reader) in later.into_iter().enumerate() {
+        if reads_any(reader, &BTreeSet::new(), &names)? {
+            last = last.max(index + 1);
+        }
+    }
+    Ok(last)
+}
+
+/// Puts `readers` after the look or choice in `node` that they read. A
+/// `named` offer stays one: its name says whether it was accepted.
+fn pull(node: &mut Node, mut readers: Vec<Node>, named: bool) -> Result<(), Failure> {
+    let holds = |node: &Node, readers: &[Node]| -> Result<bool, Failure> {
+        let (mut vars, mut names) = (BTreeSet::new(), BTreeSet::new());
+        held(node, false, &mut vars, &mut names);
+        for reader in readers {
+            if reads_any(reader, &vars, &names)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+    if let Node::Optional {
+        chooser,
+        node: offered,
+        ..
+    } = node
+        && !named
+        && let Some(choice) = declinable(chooser, offered)?
+    {
+        *node = choice;
+    }
+    match node {
+        Node::Keep { node, .. } => pull(node, readers, true),
+        Node::Optional { node: offered, .. } => {
+            // Declining performs none of them, and they read nothing then.
+            for reader in &readers {
+                if !holds(offered, std::slice::from_ref(reader))? {
+                    return reject("offered_reader");
+                }
+            }
+            pull(offered, readers, false)
+        }
+        Node::Seq(members) => {
+            for at in 0..members.len() {
+                if holds(&members[at], &readers)? {
+                    let mut after = members.split_off(at + 1);
+                    after.append(&mut readers);
+                    return pull(&mut members[at], after, false);
+                }
+            }
+            reject("reader")
+        }
+        Node::Inspect { body, .. } | Node::Choose { body, .. } => {
+            if holds(body, &readers)? {
+                return pull(body, readers, false);
+            }
+            let own = std::mem::replace(&mut **body, Node::Seq(vec![]));
+            let mut steps = match own {
+                Node::Seq(steps) => steps,
+                step => vec![step],
+            };
+            steps.append(&mut readers);
+            keep_out_of_shuffles(&mut steps);
+            **body = Node::Seq(steps);
+            Ok(())
+        }
+        _ => reject("reader"),
+    }
+}
+
+/// CR 608.2d: "you may [act on] one of them" as a choice of none or one,
+/// when all it does is done to the card chosen. `None` for any other offer.
+fn declinable(chooser: &kir::PlayerExpr, offered: &Node) -> Result<Option<Node>, Failure> {
+    let one = kir::Amount::fixed(1);
+    let Node::Choose {
+        var,
+        chooser: kir::ChoiceBy::Decision { player, .. },
+        domain:
+            kir::ChoiceDomain::Objects {
+                set,
+                minimum,
+                maximum,
+                together: None,
+            },
+        body,
+        ..
+    } = offered
+    else {
+        return Ok(None);
+    };
+    if player != chooser || set.shown_cards().is_none() || (minimum, maximum) != (&one, &one) {
+        return Ok(None);
+    }
+    let own = BTreeSet::from([*var]);
+    let steps = match &**body {
+        Node::Seq(steps) => steps.as_slice(),
+        step => std::slice::from_ref(step),
+    };
+    for step in steps {
+        if !reads_any(step, &own, &BTreeSet::new())? {
+            return Ok(None);
+        }
+    }
+    let mut choice = offered.clone();
+    if let Node::Choose {
+        domain: kir::ChoiceDomain::Objects { minimum, .. },
+        ..
+    } = &mut choice
+    {
+        *minimum = kir::Amount::fixed(0);
+    }
+    Ok(Some(choice))
+}
+
 /// Fold every inspection of the block's instructions (`instructions[base..]`)
 /// around its readers.
 pub(crate) fn fold(instructions: &mut Vec<Instruction>, base: usize) -> Result<(), Failure> {
@@ -294,6 +492,21 @@ pub(crate) fn fold(instructions: &mut Vec<Instruction>, base: usize) -> Result<(
                     *node = step.keep(id);
                 }
             }
+        }
+        let (first, later) = instructions[at..].split_first_mut().expect("a step");
+        let Instruction::Kernel { node, .. } = first;
+        let own = later.iter().take_while(
+            |Instruction::Kernel {
+                 source_block: b, ..
+             }| *b == source_block,
+        );
+        let late = late_readers(node, own.map(|Instruction::Kernel { node, .. }| node))?;
+        if late > 0 {
+            let readers = (instructions.drain(at + 1..=at + late))
+                .map(|Instruction::Kernel { node, .. }| node)
+                .collect();
+            let Instruction::Kernel { node, .. } = &mut instructions[at];
+            pull(node, readers, false)?;
         }
         let Instruction::Kernel { node, .. } = &mut instructions[at];
         fold_node(node)?;
@@ -337,6 +550,12 @@ pub(super) fn fold_members(members: &mut Vec<Node>) -> Result<(), Failure> {
             let end = at + 2 + last;
             let readers: Vec<Node> = members.drain(at + 1..end).collect();
             read_inside(&mut members[at], readers);
+        }
+        let (first, later) = members[at..].split_first_mut().expect("a step");
+        let late = late_readers(first, later.iter())?;
+        if late > 0 {
+            let readers = members.drain(at + 1..=at + late).collect();
+            pull(&mut members[at], readers, false)?;
         }
         fold_node(&mut members[at])?;
         at += 1;
