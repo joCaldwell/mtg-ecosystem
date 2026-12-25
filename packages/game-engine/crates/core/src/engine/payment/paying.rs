@@ -857,7 +857,27 @@ pub(in crate::engine) fn cancellable(txn: &RulesTxn, payment: &Paying) -> Result
         payment.stage,
         PayStage::Which | PayStage::Offer | PayStage::Draw
     );
-    Ok(begun && !payment.must(txn)?)
+    // A mana ability under way can always be taken back ([`cancel`]).
+    Ok(begun && (txn.paying().is_none() || !payment.must(txn)?))
+}
+
+/// CR 734.1: takes back the mana abilities under way, whose receipts are
+/// `nested`, and the payment with them unless it is already due.
+pub(in crate::engine) fn cancel(
+    txn: &mut RulesTxn,
+    mut payment: Paying,
+    mut nested: Vec<ManaActivationReceipt>,
+) -> Result<(), String> {
+    if payment.step(txn)?.is_some_and(|step| step.must) && !nested.is_empty() {
+        txn.undo_mana_receipts(payment.payer, &nested)?;
+        nested.clear();
+    }
+    if payment.must(txn)? {
+        install(txn, payment);
+        return Ok(());
+    }
+    payment.receipts.append(&mut nested);
+    abandon(txn, &payment, true, true)
 }
 
 /// CR 734.1: an abandoned payment reverses its mana activations when `undo`
