@@ -114,12 +114,12 @@ async function withImagesPaused(start: () => Promise<GameLaunchResult>) {
     release();
   }
 }
-const launchGameWithPause = (seats: SeatChoice[], requestId: string, server?: string, title?: string) =>
-  withImagesPaused(() => api.launchGame(seats, requestId, server, title));
+const launchGameWithPause = (format: string, seats: SeatChoice[], requestId: string, server?: string, title?: string) =>
+  withImagesPaused(() => api.launchGame(format, seats, requestId, server, title));
 /** Plays a game's lineup again; the site knows its decks. */
 export const playAgain = (gameId: string, requestId: string) => withImagesPaused(() => api.playAgain(gameId, requestId));
 
-function beginLaunch(seats: SeatChoice[], requestId: string, server?: string, title?: string, onCreated?: () => void): boolean {
+function beginLaunch(format: string, seats: SeatChoice[], requestId: string, server?: string, title?: string, onCreated?: () => void): boolean {
   if (typeof matchMedia === "function" && matchMedia(PHONE_QUERY).matches) return false;
   markStartingCancelled?.();
   const id = ++startingSeq;
@@ -127,7 +127,7 @@ function beginLaunch(seats: SeatChoice[], requestId: string, server?: string, ti
   let cancelled = false;
   markStartingCancelled = () => { cancelled = true; };
   void preloadLiveGameModule();
-  const promise = launchGameWithPause(seats, requestId, server, title);
+  const promise = launchGameWithPause(format, seats, requestId, server, title);
   // If the user leaves the starting shell before launch completes, refresh
   // Saved games once the server settles so any created open game surfaces.
   void promise.then(
@@ -138,7 +138,7 @@ function beginLaunch(seats: SeatChoice[], requestId: string, server?: string, ti
     },
     () => {},
   );
-  setStartingLaunch({ id, seats, server, title, onCreated, requestId, promise });
+  setStartingLaunch({ id, format, seats, server, title, onCreated, requestId, promise });
   return true;
 }
 

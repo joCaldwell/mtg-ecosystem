@@ -9,6 +9,8 @@ import type { PublicDeckState } from "../../api/client.ts";
 import { href } from "../../app/routes.ts";
 import { useIsPhone } from "../../app/breakpoints.ts";
 import { useSession } from "../../app/Session.tsx";
+import { deckFace } from "../../domain/commander.ts";
+import { formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import { wholePrice } from "../../domain/price.ts";
 import { priceSource } from "../../domain/readOnlyDeck.ts";
 import { ColorIdentity, DeckCover, RichText } from "../../mtg/index.ts";
@@ -37,7 +39,6 @@ export function SharedDeckLead({ shared, own }: { shared: PublicDeckState; own: 
 
   const phone = useIsPhone();
   const size = phone ? "touch" : "sm";
-  const commanders = shared.cards.filter((c) => c.role === "commander" && !c.maybe);
   const link = `${location.origin}${href({ page: "shared", slug: deck.slug })}`;
 
   async function copyLink() {
@@ -52,6 +53,7 @@ export function SharedDeckLead({ shared, own }: { shared: PublicDeckState; own: 
   const { price, computed } = shared;
   const bracket = power.target?.mapping.bracket;
   const facts = [
+    formatOf(deck.format).name,
     `${computed.card_count} card${computed.card_count === 1 ? "" : "s"}`,
     bracket != null && `bracket ${bracket}`,
   ].filter(Boolean).join(", ");
@@ -59,7 +61,7 @@ export function SharedDeckLead({ shared, own }: { shared: PublicDeckState; own: 
 
   return (
     <div className={styles.lead}>
-      <DeckCover cards={commanders} name={deck.name} />
+      <DeckCover cards={deckFace(deck, shared.cards)} name={deck.name} />
       <p className={styles.byline}>
         <a href={href({ page: "user", handle: deck.owner.handle })}>{deck.owner.display_name}</a>{"’s deck"}
         {deck.parent && <>, a copy of {deck.parent.slug

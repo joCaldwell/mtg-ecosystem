@@ -1,15 +1,17 @@
+import { DEFAULT_FORMAT, formatOf, FORMATS } from "@mtg-ecosystem/deck-builder/formats";
 import { useDestination } from "../../app/Folders.tsx";
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { errorWords, type CardData } from "../../api/client.ts";
-import { Button, Dialog, ErrorLine, Field, Text, TextField } from "../../ui/index.ts";
+import { Button, Dialog, ErrorLine, Field, Select, Text, TextField } from "../../ui/index.ts";
 import { CommanderSearch } from "./CommanderSearch.tsx";
 import { nextFreeName, startDeck, takenDeckNames } from "./startDeck.ts";
 import styles from "./NewDeckDialog.module.css";
 
-/** Creates a deck and opens it. The commander comes first and names the deck;
- *  the name stays editable, and a deck can start without one. */
+/** Creates a deck and opens it. In a format with commanders the commander comes
+ *  first and names the deck; the name stays editable, and a deck can start without one. */
 export function NewDeckDialog({ folder, onClose }: { folder?: string; onClose: () => void }) {
   const formId = useId();
+  const [format, setFormat] = useState(DEFAULT_FORMAT.id);
   const [commander, setCommander] = useState<CardData | null>(null);
   const [withoutCommander, setWithoutCommander] = useState(false);
   const [name, setName] = useState("");
@@ -34,14 +36,14 @@ export function NewDeckDialog({ folder, onClose }: { folder?: string; onClose: (
     setBusy(true);
     setError(null);
     try {
-      await startDeck(name.trim(), commander?.oracle_id, destination.file);
+      await startDeck(name.trim(), format, commander?.oracle_id, destination.file);
       onClose();
     } catch (err) {
       setError(`Couldn't create this deck. ${errorWords(err)}`);
       setBusy(false);
     }
   }
-  const naming = commander !== null || withoutCommander;
+  const naming = commander !== null || withoutCommander || !formatOf(format).commanders;
 
   return (
     <Dialog
@@ -58,6 +60,8 @@ export function NewDeckDialog({ folder, onClose }: { folder?: string; onClose: (
       }
     >
       <form id={formId} method="post" onSubmit={create} className={styles.form}>
+        <Field label="Format"><Select disabled={busy} value={format} options={FORMATS.map(({ id, name }) => ({ value: id, label: name }))}
+          onChange={id => { setFormat(id); if (!formatOf(id).commanders && commander) { setCommander(null); setName(""); } }} /></Field>
         {!naming && <CommanderSearch autoFocus onPick={pick} />}
         {commander && <div className={styles.picked}>
           <div className={styles.pickedCard}>

@@ -5,6 +5,7 @@ import { usePlaySetup } from "../../app/PlaySetup.tsx";
 import { useFolders } from "../../app/Folders.tsx";
 import { gameBrowserHost, navigateReplay, playAgain, type ReplayLink } from "../../app/game-host.ts";
 import { href, navigate } from "../../app/routes.ts";
+import { seatDeck } from "../../domain/gameHistory.ts";
 import { DeckArt, DeckThumbnail } from "../../mtg/index.ts";
 import { Button, ButtonLink, Dialog, ErrorLine, ErrorPanel, Icon, IconButton, Loading, TextArea, TextField, Toolbar, useToast } from "../../ui/index.ts";
 import { admissionMessage, opened } from "./GameLaunch.tsx";
@@ -92,7 +93,7 @@ function Players({ data }: { data: GameRecap }) {
             {!!seat?.art.length && <DeckThumbnail cards={seat.art} className={styles.image} />}
             <span><strong>{seatName(i)}</strong>{won && <span className={styles.won}> — Winner</span>}
               {player?.out && <small> — {reasons[player.reason ?? ""] ?? "Out"}</small>}
-              <small className={styles.commander}>{seat?.commanders.join(" + ")}</small></span>
+              <small className={styles.commander}>{seatDeck(seat)}</small></span>
           </div></th>
           {final && <td>{player?.life ?? "—"}</td>}
           {columns.map(s => <td key={s.value}>{player?.totals?.[s.value] ?? "—"}</td>)}
@@ -105,8 +106,8 @@ function Players({ data }: { data: GameRecap }) {
 function verdict({ item, game }: GameRecap) {
   if (item.outcome?.kind === "draw") return "Draw";
   if (item.outcome?.kind === "win") {
-    const winner = item.outcome.winner, commander = item.seats[winner]?.commanders.join(" + ");
-    return seatName(winner) + " won" + (commander ? " with " + commander : "");
+    const winner = item.outcome.winner, deck = seatDeck(item.seats[winner]);
+    return seatName(winner) + " won" + (deck ? " with " + deck : "");
   }
   if (game.state !== "interrupted") return game.state === "completed" ? "Game complete" : "Waiting for the final result…";
   switch (game.pause) {
@@ -191,7 +192,7 @@ export function Recap({ gameId, onClose, onRename, finalBoard, replay, beforeLoa
   const deck = decks.data?.find(d => d.id === item.deckId);
   const name = item.preconName ?? deck?.name;
   const selection = "precon" in game.deck ? { precon: game.deck.precon } : deck && { deckId: deck.id };
-  const title = item.title || name || item.seats[0]?.commanders.join(" + ") || "Game recap";
+  const title = item.title || name || seatDeck(item.seats[0]) || "Game recap";
   const winner = item.outcome?.kind === "win" ? item.outcome.winner : 0;
   const youWon = item.outcome?.kind === "win" && item.outcome.winner === 0;
   const same = data.rematch;
@@ -235,7 +236,7 @@ export function Recap({ gameId, onClose, onRename, finalBoard, replay, beforeLoa
           {selection && same && <Button variant={replayLink ? "ghost" : "primary"} disabled={busy || !!pending} onClick={() => void rematch()}><Icon name="retry" />{busy ? "Starting…" : "Rematch"}</Button>}
           {selection && <Button variant="ghost" disabled={busy} onClick={() => {
             onClose();
-            resetLineup(game.from_board ? undefined : game.seats.length);
+            resetLineup(game.format, game.from_board ? undefined : game.seats.length);
             navigate({ page: "play", ...selection, server: game.server });
           }}>{same ? "New opponents" : "Set up new game"}</Button>}
         </Toolbar>}

@@ -1,12 +1,13 @@
-import { DEFAULT_FORMAT, formatOf, wrongSize } from "@mtg-ecosystem/deck-builder/formats";
+import { formatOf, wrongSize } from "@mtg-ecosystem/deck-builder/formats";
 import { useMemo, useState } from "react";
 import type { BlockedDeck, DeckSummary, PreconSummary } from "../../api/client.ts";
 import type { Query } from "../../api/useQuery.ts";
 import { useIsPhone } from "../../app/breakpoints.ts";
 import { useFolderFilter } from "../../app/Folders.tsx";
+import { usePlaySetup } from "../../app/PlaySetup.tsx";
 import { DECK_CATEGORY_OPTIONS } from "../../domain/deckCategory.ts";
 import { playedWhen, type DeckRecord } from "../../domain/gameHistory.ts";
-import { commanderNames, deckKey as keyOf, randomDeck } from "../../domain/lineup.ts";
+import { deckKey as keyOf, deckLine, randomDeck } from "../../domain/lineup.ts";
 import { COLOR_NAMES, ColorIdentity, DeckThumbnail, ManaSymbol, WUBRG } from "../../mtg/index.ts";
 import { Button, Dialog, ErrorLine, Icon, Loading, Segmented, Select, TextField } from "../../ui/index.ts";
 import { WinLoss } from "./WinLoss.tsx";
@@ -39,15 +40,15 @@ export function DeckPicker({ index, decks, current, precons, blocked, records, e
   const mine = source === "mine";
   const pool = precons.data?.precons;
   const played = useMemo(() => new Map(records.map(record => [record.deckId, record])), [records]);
-  const formats = useMemo(() => new Map(decks.map(deck => [deck.id, deck.format])), [decks]);
-  const reasons = useMemo(() => blocked && new Map(blocked.map(deck => [deck.deck_id, whyBlocked(deck, formats.get(deck.deck_id) ?? DEFAULT_FORMAT.id)])), [blocked, formats]);
+  const { format } = usePlaySetup();
+  const reasons = useMemo(() => blocked && new Map(blocked.map(deck => [deck.deck_id, whyBlocked(deck, format.id)])), [blocked, format]);
   const recent = useMemo(() => [...decks].sort((a, b) => (played.get(b.id)?.last ?? 0) - (played.get(a.id)?.last ?? 0)), [decks, played]);
   const why = (deck: DeckSummary | PreconSummary) => "revision" in deck
     ? reasons && (deck.card_count ? reasons.get(deck.id) : "No cards")
     : deck.commanders_playable === false ? "Commander not playable yet" : undefined;
   const choices = mine ? recent.filter(deck => folder.matches(deck.id) && (category === "all" || deck.category === category)) : pool ?? [];
   const rows = choices.filter(deck =>
-    (!query || [deck.name, ...deck.commanders, mine ? folder.name(deck.id) : ""].some(name => name.toLowerCase().includes(query))) &&
+    (!query || [deck.name, ...deck.commanders, "kind" in deck ? deck.kind ?? "" : "", mine ? folder.name(deck.id) : ""].some(name => name.toLowerCase().includes(query))) &&
     [...colors].every(color => deck.color_identity?.includes(color)));
   const random = rows.filter(deck => keyOf(deck) !== current && !excluded.includes(keyOf(deck)) && !why(deck));
   const match = index > 0 && !query && !colors && (!mine || (category === "all" && !folder.active));
@@ -59,7 +60,7 @@ export function DeckPicker({ index, decks, current, precons, blocked, records, e
       ]} />
       <div className={styles.search}>
         <Icon name="search" size={16} />
-        <TextField data-autofocus type="search" aria-label="Search decks" placeholder={mine && folder.control ? "Search decks, commanders or folders" : "Search by deck or commander"}
+        <TextField data-autofocus type="search" aria-label="Search decks" placeholder={format.commanders ? mine && folder.control ? "Search decks, commanders or folders" : "Search by deck or commander" : mine && folder.control ? "Search decks or folders" : "Search by deck"}
           value={search} onChange={e => setSearch(e.target.value)} />
       </div>
       {mine && folder.control}
@@ -88,13 +89,13 @@ export function DeckPicker({ index, decks, current, precons, blocked, records, e
           const key = keyOf(deck), reason = why(deck), record = mine ? played.get(deck.id) : undefined;
           const count = "replacements" in deck ? deck.replacements : null;
           return <button key={key} type="button" disabled={!mine && !!reason} className={styles.tile} data-blocked={reason && ""} aria-current={current === key || undefined}
-            title={`${deck.name} — ${commanderNames(deck)}`} onClick={() => onPick(key)}>
+            title={`${deck.name} — ${deckLine(deck)}`} onClick={() => onPick(key)}>
             <DeckThumbnail cards={deck.commander_art} className={styles.art} />
             {deck.color_identity != null && <span className={styles.identity}><ColorIdentity colors={deck.color_identity} /></span>}
             <span className={styles.caption}>
               <strong>{deck.name}</strong>
               <span className={styles.facts}>{reason ? <span className={styles.reason}>{reason}</span>
-                : record ? <><span>Played {playedWhen(record.last)}</span><WinLoss record={record} /></> : <span>{commanderNames(deck)}</span>}</span>
+                : record ? <><span>Played {playedWhen(record.last)}</span><WinLoss record={record} /></> : <span>{deckLine(deck)}</span>}</span>
               {!!count && <span className={styles.note}>{count === 1 ? "1 card becomes a basic land" : `${count} cards become basic lands`}</span>}
             </span>
           </button>;

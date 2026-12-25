@@ -37,5 +37,8 @@ export function playedWhen(at: number, now = Date.now()): string {
   return days <= 0 ? "today" : days === 1 ? "yesterday" : days < 7 ? `${days} days ago` : gameDate(at, now);
 }
 
+/** What a seat played: its commanders, or without any its deck's name; "" when neither is known. */
+export const seatDeck = (seat: Pick<GameHistoryItem["seats"][number], "commanders" | "deck_name"> | undefined): string => seat?.commanders.join(" + ") || seat?.deck_name || "";
+
 /** "Atraxa" for "Atraxa, Praetors' Voice": the front face's name before its epithet. */
 export const shortCommanders = (names: readonly string[]): string => names.map(name => name.split(/, | \/\/ /)[0]).join(" + ");

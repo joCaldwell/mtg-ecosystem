@@ -14,13 +14,13 @@ import { useDeckUi } from "../DeckUi.tsx";
 import type { DeckViewModel } from "../useDeckView.ts";
 import type { DeckListEditorEffectsProps } from "./DeckListEditorEffects.ts";
 import { GroupBlock } from "./GroupBlock.tsx";
-import { MARK_LABEL, Mark, type MarkKind } from "./Mark.tsx";
+import { markLabel, Mark, type MarkKind } from "./Mark.tsx";
 import { MaybeList } from "./MaybeList.tsx";
 import { TokenList } from "./TokenList.tsx";
 import { useContinuedGroups } from "./useContinuedGroups.ts";
 import styles from "./DeckList.module.css";
 
-const LEGEND: MarkKind[] = ["unplayable", "memory"];
+const LEGEND: MarkKind[] = ["illegal", "unplayable", "memory"];
 
 
 export function DeckList({ view, emptyAction, starter, EditorEffects }: {
@@ -51,7 +51,7 @@ export function DeckList({ view, emptyAction, starter, EditorEffects }: {
       if (!filter) for (const c of [...(g.secondaryCards ?? []), ...(g.commandZoneCards ?? [])]) ids.add(c.oracle_id);
     }
     const shown = [...ids].map((id) => marks.get(id));
-    return LEGEND.filter((kind) => shown.some((m) => kind === "memory" ? m?.memories : m?.unplayable));
+    return LEGEND.filter((kind) => shown.some((m) => kind === "memory" ? m?.memories : m?.[kind]));
   }, [layout, filter, marks]);
 
   const nothingToShow = state.cards.length === 0 && !layout.groups.some(group => group.proposedAdds?.length);
@@ -67,7 +67,7 @@ export function DeckList({ view, emptyAction, starter, EditorEffects }: {
   const markerKey = !viewer && legend.length > 0 && <p className={styles.legend}>
     {legend.map((kind) => (
       <Text key={kind} tone="faint" size="xs" className={styles.legendItem}>
-        <Mark kind={kind} decorative /> {MARK_LABEL[kind]}
+        <Mark kind={kind} decorative /> {markLabel(kind, state.deck.format)}
       </Text>
     ))}
   </p>;
@@ -90,7 +90,7 @@ export function DeckList({ view, emptyAction, starter, EditorEffects }: {
           <>
             <div className={styles.frame}>
               <div ref={cols} data-card-list className={styles.cols}>
-                <GroupBlock
+                {(formatOf(state.deck.format).commanders || layout.commanders.length > 0) && <GroupBlock
                   filter={filter}
                   title="Commander"
                   cost={commanderCost}
@@ -102,7 +102,7 @@ export function DeckList({ view, emptyAction, starter, EditorEffects }: {
                       No commander yet.
                     </p>
                   }
-                />
+                />}
                 {layout.groups.map((g) => (
                   <GroupBlock
                     filter={filter}

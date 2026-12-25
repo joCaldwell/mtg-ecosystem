@@ -62,7 +62,7 @@ export function LiveGameStarting({ launch, host, onBack, onConflict }: {
   }, [launch]);
   const retry = () => {
     const nextRequestId = error?.keepRequestId ? launch.requestId : crypto.randomUUID();
-    if (!host.beginLaunch?.(launch.seats, nextRequestId, launch.server, launch.title, launch.onCreated)) onBack();
+    if (!host.beginLaunch?.(launch.format, launch.seats, nextRequestId, launch.server, launch.title, launch.onCreated)) onBack();
   };
   return <div className={styles.page}>
     <h1 className={styles.hidden}>Game</h1>

@@ -248,7 +248,7 @@ for (const [] of [["human_timeout", "human decision time limit"], ["lifetime_exc
 
 test("GameLaunch removes manual check, debounces and fences stale admission, and shows refusals inline", async () => {
   const r = rig(false), calls: Array<{ server?: string; signal?: AbortSignal; d: ReturnType<typeof deferred> }> = [];
-  const host = { api: { gameAdmission(_s: unknown, server?: string, signal?: AbortSignal) { const d = deferred(); calls.push({ server, signal, d }); return d.promise; } }, ui: { Button: "Button", ErrorLine: "ErrorLine", useErrorToast: () => () => {} } };
+  const host = { api: { gameAdmission(_f: string, _s: unknown, server?: string, signal?: AbortSignal) { const d = deferred(); calls.push({ server, signal, d }); return d.promise; } }, ui: { Button: "Button", ErrorLine: "ErrorLine", useErrorToast: () => () => {} } };
   new vm.Script(launchCode).runInContext(r.context);
   const render = (server?: string, deck = 1) => { r.resetCursor(); const v = r.exported.GameLaunch({ seats: [{ deck_id: deck, revision: 1 }], server, host }); r.flushEffects(); return v; };
   try {

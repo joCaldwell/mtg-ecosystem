@@ -1,3 +1,4 @@
+import { DEFAULT_FORMAT } from "@mtg-ecosystem/deck-builder/formats";
 import { lazy, Suspense, useState } from "react";
 import { useFolders } from "../../app/Folders.tsx";
 import { api, errorWords, type DeckSummary } from "../../api/client.ts";
@@ -47,7 +48,7 @@ function FirstDeck({ first, onImport, onNew }: { first: boolean; onImport: () =>
         <CommanderSearch disabled={busy} onPick={function start(card) {
           setBusy(true);
           void import("../decks/index.ts")
-            .then(({ freeDeckName, startDeck }) => freeDeckName(card.name).then(name => startDeck(name, card.oracle_id)))
+            .then(({ freeDeckName, startDeck }) => freeDeckName(card.name).then(name => startDeck(name, DEFAULT_FORMAT.id, card.oracle_id)))
             .catch(e => {
               toast(`Couldn't start this deck. ${errorWords(e)}`, { tone: "error", action: { label: "Try again", onAction: () => start(card) } });
               setBusy(false);

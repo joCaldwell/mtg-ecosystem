@@ -142,8 +142,8 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
   ).all(params) as unknown as Array<Omit<PublicDeckTile, "commanders" | "commander_art" | "price" | "bracket" | "card_count"> & { id: number; target_json?: string | null; card_count?: number }>;
 
   const allPrices = needPrice ? batchDeckPrices(rows.map(r => r.id)) : null;
-  const parseBracket = (json: string | null | undefined) => {
-    const target = json ? parseTarget(JSON.parse(json)) : null;
+  const parseBracket = (format: string, json: string | null | undefined) => {
+    const target = json && formatOf(format).commanders ? parseTarget(JSON.parse(json)) : null;
     const mapping = target ? mapBracket(target.profile, target.game_changers_max, { target: true }) : null;
     return mapping?.bracket != null ? { number: mapping.bracket, name: mapping.name! } : null;
   };
@@ -155,7 +155,7 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
       card_count: r.card_count ?? 0,
       cents: p.cents,
       unpriced: p.unpriced,
-      bracket: needBracket ? parseBracket(r.target_json) : null,
+      bracket: needBracket ? parseBracket(r.format, r.target_json) : null,
     };
   }).filter(r => (!query.complete || sizeFits(formatOf(r.format), r.card_count)) && (query.max_cents == null || r.cents <= query.max_cents) && (query.bracket == null || r.bracket?.number === query.bracket));
 
@@ -203,7 +203,7 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
       const { commanders, commander_art } = faceOf(id);
       const p = shownPrices.get(id) ?? { cents: 0, unpriced: 0 };
       const card_count = needCount ? tile.card_count : (shownCounts.get(id) ?? 0);
-      const bracket = needBracket ? tile.bracket : parseBracket(shownTargets.get(id));
+      const bracket = needBracket ? tile.bracket : parseBracket(tile.format, shownTargets.get(id));
       return {
         ...tile,
         card_count,

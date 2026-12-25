@@ -1,6 +1,7 @@
 // `/browse` (contract §18.6): everyone's Public decks, signed in or not.
 // Unlisted and Private decks never reach this list; the server decides that.
 
+import { findFormat, formatOf, FORMATS } from "@mtg-ecosystem/deck-builder/formats";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useDeckView } from "../../mtg/index.ts";
 import { errorWords } from "../../api/transport.ts";
@@ -29,11 +30,12 @@ const BRACKETS = ["Exhibition", "Core", "Upgraded", "Optimized", "cEDH"];
 
 interface Terms { q: string; name: string; creator: string }
 interface Filters extends Terms {
+  format: string;
   colors: string[]; budget: string; power: string; commander: string; sort: PublicDeckSort;
   include: string[]; exclude: string[]; complete: boolean;
 }
 const NONE: Filters = {
-  q: "", name: "", creator: "", colors: [], budget: "", power: "", commander: "", sort: "views",
+  q: "", name: "", creator: "", format: "", colors: [], budget: "", power: "", commander: "", sort: "views",
   include: [], exclude: [], complete: false,
 };
 
@@ -41,6 +43,7 @@ function readFilters(): Filters {
   const p = new URLSearchParams(location.search);
   const sort = p.get("sort") as PublicDeckSort | null;
   return {
+    format: findFormat(p.get("format"))?.id ?? "",
     name: p.get("name") ?? "", creator: p.get("creator") ?? "", complete: p.get("complete") === "true",
     include: p.getAll("include"), exclude: p.getAll("exclude"),
     q: p.get("q") ?? "", colors: [...(p.get("colors") ?? "")].filter(c => COLORS.some(o => o.value === c)),
@@ -54,7 +57,7 @@ function queryOf(f: Filters): PublicDeckQuery {
   return {
     name: f.name.trim() || undefined, creator: f.creator.trim() || undefined, complete: f.complete || undefined,
     include: f.include, exclude: f.exclude,
-    q: f.q.trim() || undefined, colors: f.colors.length ? COLORS.map(c => c.value).filter(c => f.colors.includes(c)).join("") : undefined,
+    format: f.format || undefined, q: f.q.trim() || undefined, colors: f.colors.length ? COLORS.map(c => c.value).filter(c => f.colors.includes(c)).join("") : undefined,
     max_cents: f.budget ? Number(f.budget) : undefined, bracket: f.power ? Number(f.power) : undefined,
     commander: f.commander || undefined, sort: f.sort === "views" ? undefined : f.sort,
   };
@@ -111,9 +114,11 @@ function BrowseDecks() {
       (e: unknown) => setListing(l => l?.key === key ? { ...l, error: errorWords(e) } : l),
     ).finally(() => setMore(false));
   };
+  // Brackets and commanders belong to formats that have them.
+  const led = !filters.format || !!formatOf(filters.format).commanders;
   const set = (change: Partial<Filters>) => setFilters(f => ({ ...f, ...change }));
   const extra = !!(filters.name || filters.creator || filters.complete || filters.include.length || filters.exclude.length);
-  const narrowed = extra || filters.q.trim() !== "" || filters.colors.length > 0 || filters.budget !== "" || filters.power !== "";
+  const narrowed = extra || filters.q.trim() !== "" || filters.format !== "" || filters.colors.length > 0 || filters.budget !== "" || filters.power !== "";
   const filtered = narrowed || filters.commander !== "";
   const clear = () => { setTerms({ q: "", name: "", creator: "" }); setFilters(f => ({ ...NONE, sort: f.sort })); };
   const currency = current?.currency ?? listing?.currency ?? "USD";
@@ -131,6 +136,8 @@ function BrowseDecks() {
         onClick={() => setAdvanced(!advanced)}>Advanced</Button>
     </div>
     <div className={styles.toolbar} role="group" aria-label="Deck filters">
+      <Select fitLabel filterActive={!!filters.format} aria-label="Format" value={filters.format} options={[{ value: "", label: "Any format" }, ...FORMATS.map(({ id, name }) => ({ value: id, label: name }))]}
+        onChange={format => set({ format, ...(format && !formatOf(format).commanders ? { power: "", commander: "", sort: filters.sort === "bracket" ? "views" as const : filters.sort } : {}) })} />
       <div className={styles.colours}>
         <MultiSelect compact label="Colours" placeholder="Colours" options={COLORS} value={filters.colors}
         summary={COLORS.filter(c => filters.colors.includes(c.value)).map(c => c.label).join(", ")}
@@ -141,11 +148,11 @@ function BrowseDecks() {
         }} /></div>
       <Select fitLabel filterActive={!!filters.budget} aria-label="Budget" value={filters.budget} onChange={budget => set({ budget })}
         options={[{ value: "", label: "Any budget" }, ...BUDGETS.map(c => ({ value: String(c), label: `Up to ${amount(c, currency)}` }))]} />
-      <Select fitLabel filterActive={!!filters.power} aria-label="Power" value={filters.power} onChange={power => set({ power })}
-        options={[{ value: "", label: "Any power" }, ...BRACKETS.map((name, i) => ({ value: String(i + 1), label: `Bracket ${i + 1}, ${name}` }))]} />
+      {led && <Select fitLabel filterActive={!!filters.power} aria-label="Power" value={filters.power} onChange={power => set({ power })}
+        options={[{ value: "", label: "Any power" }, ...BRACKETS.map((name, i) => ({ value: String(i + 1), label: `Bracket ${i + 1}, ${name}` }))]} />}
       <span className={styles.count} role="status">{current && !current.error && `${current.total.toLocaleString()} public deck${current.total === 1 ? "" : "s"}`}</span>
       {filtered && <Button variant="ghost" size="sm" onClick={clear}>Clear filters</Button>}
-      <Select fitLabel className={styles.sort} aria-label="Sort" value={filters.sort} onChange={sort => set({ sort: sort as PublicDeckSort })} options={SORTS} />
+      <Select fitLabel className={styles.sort} aria-label="Sort" value={filters.sort} onChange={sort => set({ sort: sort as PublicDeckSort })} options={led ? SORTS : SORTS.filter(s => s.value !== "bracket")} />
       {switcher}
     </div>
     {advanced && <div id="advanced-search" className={styles.advanced}>
@@ -154,7 +161,7 @@ function BrowseDecks() {
       <label>Creator<TextField type="search" value={terms.creator} placeholder="@handle" maxLength={25}
         onChange={e => setTerms({ ...terms, creator: e.target.value })} /></label>
       <Suspense fallback={null}>
-        <div>Commander<CommanderSearch key={filters.commander} onPick={card => set({ commander: card.oracle_id })} /></div>
+        {led && <div>Commander<CommanderSearch key={filters.commander} onPick={card => set({ commander: card.oracle_id })} /></div>}
         {(["include", "exclude"] as const).map(kind => {
           const label = kind === "include" ? "Must include" : "Must exclude";
           return <div key={kind}>{label}
@@ -166,7 +173,7 @@ function BrowseDecks() {
           </div>;
         })}
       </Suspense>
-      <Checkbox label="100 cards only" checked={filters.complete} onChange={complete => set({ complete })} />
+      <Checkbox label="Complete decks only" checked={filters.complete} onChange={complete => set({ complete })} />
     </div>}
     {(extra || filters.commander) && <div className={styles.applied}>
       {filters.commander && <Button size="sm" icon={<Icon name="close" />} aria-label={`Remove filter: led by ${leader ?? "one commander"}`}
@@ -178,7 +185,7 @@ function BrowseDecks() {
       {!advanced && <>
         {filters.name && <Button size="sm" icon={<Icon name="close" />} onClick={() => setTerms({ ...terms, name: "" })}>Name · {filters.name}</Button>}
         {filters.creator && <Button size="sm" icon={<Icon name="close" />} onClick={() => setTerms({ ...terms, creator: "" })}>Creator · {filters.creator}</Button>}
-        {filters.complete && <Button size="sm" icon={<Icon name="close" />} onClick={() => set({ complete: false })}>100 cards</Button>}
+        {filters.complete && <Button size="sm" icon={<Icon name="close" />} onClick={() => set({ complete: false })}>Complete decks</Button>}
       </>}
     </div>}
     {!current ? <Loading />

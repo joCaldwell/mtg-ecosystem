@@ -7,11 +7,10 @@ import { creditedArt } from "../../domain/art.ts";
 import { ColorIdentity, DeckThumbnail } from "../../mtg/index.ts";
 import { Button, Chevron, Icon, IconButton, Segmented, TextField, useLocalStorage } from "../../ui/index.ts";
 import type { DeckRecord } from "../../domain/gameHistory.ts";
-import { commanderNames, dealBots, deckKey as keyOf, PLAYER_COUNTS, type MatchDeck as Deck, type Strength } from "../../domain/lineup.ts";
+import { dealBots, deckKey as keyOf, deckLine, playerCounts, type MatchDeck as Deck, type Strength } from "../../domain/lineup.ts";
 import { GameLaunch } from "./GameLaunch.tsx";
 import styles from "./PlayPage.module.css";
 
-const PLAYERS = PLAYER_COUNTS.map(n => ({ value: String(n), label: n }));
 const choice = (deck: Deck): SeatChoice => "revision" in deck ? { deck_id: deck.id, revision: deck.revision } : { precon: deck.id };
 
 function Seat({ index, deck, follows, gallery, disabled, onClick }: {
@@ -30,7 +29,7 @@ function Seat({ index, deck, follows, gallery, disabled, onClick }: {
       {deck.color_identity != null && <ColorIdentity colors={deck.color_identity} />}
       <span className={styles.details}>
         <strong data-long={deck.name.length > 40 || undefined}><span>{deck.name}</span>{gallery && <Chevron />}</strong>
-        <span>{commanderNames(deck)}</span>
+        <span>{deckLine(deck)}</span>
       </span>
       {gallery && !!art.length && <span className={styles.credit}>Art by {art.map(c => c.artist).join(" / ")}</span>}
     </> : <span className={styles.details}>
@@ -50,7 +49,7 @@ export function Lobby({ playerKey, precons, decks, playable, blocked, records, h
   onDeck(deck: Deck): void; onImport(): void; onLaunching(on: boolean): void; onConflict(): void;
 }) {
   const brackets = useQuery(api.deckBrackets, [], "decks");
-  const { bots, setBots, setPlayers, editing, setEditing, title, setTitle, strength, setStrength } = usePlaySetup();
+  const { format, bots, setBots, setPlayers, editing, setEditing, title, setTitle, strength, setStrength } = usePlaySetup();
   const [custom, setCustom] = useState(false);
   const [view, setView] = useLocalStorage("play.view", value => value === "list" ? "list" : "gallery", String);
   const gallery = view === "gallery";
@@ -60,12 +59,14 @@ export function Lobby({ playerKey, precons, decks, playable, blocked, records, h
   const player = frozen?.player ?? library.get(playerKey ?? "");
   const ratings = useMemo(() => {
     const result = new Map<number, number>();
+    // Without commanders no deck has a bracket, so every playable one fits.
+    if (!format.commanders) for (const { id } of decks) if (!playable || playable.has(id)) result.set(id, 2);
     for (const { id, revision, bracket } of brackets.data ?? []) {
       const deck = library.get("deck:" + id);
       if (deck && "revision" in deck && deck.revision === revision && (!playable || playable.has(id))) result.set(id, bracket);
     }
     return result;
-  }, [brackets.data, library, playable]);
+  }, [brackets.data, library, playable, decks, format]);
   // An explicit deck URL can arrive before the playable list. Wait to deal once,
   // then keep the user's seats, even if they unlock a manually chosen opponent.
   const loading = playable === undefined || precons.loading || brackets.loading;
@@ -91,6 +92,7 @@ export function Lobby({ playerKey, precons, decks, playable, blocked, records, h
   }
   const varied = decks.some(d => keyOf(d) !== playerKey && d.category !== "archived" && !wrongSize(d.format, d.card_count) &&
     ratings.has(d.id) && ratings.get(d.id) !== 2 && !bots.some(b => b.locked && b.key === keyOf(d)));
+  const counts = playerCounts(format);
   const options = <Button disabled={!!frozen} aria-expanded={custom} aria-controls="match-options"
     variant={custom ? "ghost" : "default"} onClick={() => setCustom(!custom)}>
     {!custom && <Icon name="settings" />}{custom ? "Hide options" : "Customize match"}
@@ -98,10 +100,10 @@ export function Lobby({ playerKey, precons, decks, playable, blocked, records, h
   return <>
     <div className={styles.strip}>
       <h2>{custom ? "Customize match" : title.trim() || "Play vs bots"}</h2>
-      <div className={styles.players}><span aria-hidden="true">Players</span>
-        <Segmented label="Players" disabled={!!frozen} value={String(bots.length + 1)} options={PLAYERS}
+      {counts.length > 1 && <div className={styles.players}><span aria-hidden="true">Players</span>
+        <Segmented label="Players" disabled={!!frozen} value={String(bots.length + 1)} options={counts.map(n => ({ value: String(n), label: n }))}
           onChange={value => setPlayers(Number(value))} />
-      </div>
+      </div>}
       <Button className={styles.shuffle} icon={<Icon name="shuffle" />} disabled={!canShuffle} aria-label="Shuffle opponents"
         title={bots.every(b => b.locked) ? "Unlock an opponent to shuffle" : "Shuffle unlocked opponents"} onClick={() => shuffle(strength)}>
         <span>Shuffle<span className={styles.long}> opponents</span></span>
@@ -127,18 +129,18 @@ export function Lobby({ playerKey, precons, decks, playable, blocked, records, h
       <label>Game name <small>Optional</small>
         <TextField disabled={!!frozen} maxLength={100} value={title} placeholder={player?.name ?? "Use deck name"} onChange={e => setTitle(e.target.value)} />
       </label>
-      <div>Opponent deck strength
+      {format.commanders && <div>Opponent deck strength
         <Segmented label="Opponent deck strength" disabled={!canShuffle || !varied} value={strength} onChange={level => { if (level !== strength) shuffle(level); }}
           options={[{ value: "relaxed", label: "Relaxed" }, { value: "balanced", label: "Balanced" }, { value: "challenging", label: "Challenging" }]} />
         {!varied && !brackets.loading && <small>Strength options need playable opponents with different deck ratings.</small>}
-      </div>
+      </div>}
     </div>
     <div className={styles.bottom}>
       {!player || !ready || blockedCommander || gameOpen || !host ? <>
         <span role="status">{gameOpen ? "End the current game to start another." : loading ? "Preparing opponents…" :
           !player ? playerKey ? "Deck unavailable" : "Choose your deck." : !ready ? "Choose a deck for each open seat." : blockedCommander ? "Choose a precon with a playable commander." : ""}</span>
         {options}
-      </> : <GameLaunch seats={lineup.map(choice)} title={title.trim() || undefined} options={options}
+      </> : <GameLaunch format={format.id} seats={lineup.map(choice)} title={title.trim() || undefined} options={options}
         onCreated={() => setTitle(current => current === title ? "" : current)} server={host.server} onConflict={onConflict}
         onLaunching={on => { setFrozen(on ? { player, lineup } : null); onLaunching(on); }} />}
     </div>

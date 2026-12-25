@@ -15,3 +15,8 @@
   border-radius: 50%;
   box-shadow: inset 0 0 0 1.5px var(--warn);
 }
+
+.illegal {
+  border-radius: 50%;
+  background: var(--cut);
+}
