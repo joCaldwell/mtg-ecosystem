@@ -36,7 +36,7 @@ fn moves_card(instructions: &[Instruction]) -> bool {
 
 impl TriggeredAbility {
     /// CR 113.6m, 603.3a, 400.7: a trigger whose effect moves this card out
-    /// of its graveyard, optionally after a mana payment or a discard, and
+    /// of its graveyard, optionally after a mana or life payment or a discard, and
     /// reads nothing of it there in any other step, functions from that
     /// graveyard unless its event put the card there or reads it leaving the
     /// battlefield. CR 603.10a: another object's death or a sacrifice looks
@@ -67,9 +67,10 @@ impl TriggeredAbility {
                 [
                     Instruction::Kernel { node: pay, .. },
                     Instruction::Kernel { node: moved, .. },
-                ] if matches!(pay.bought(moved), Some((pay, true, moved))
-                        if pay.price.sole().is_some_and(|cost| cost.mana.is_some())
-                            && moves_source(moved)) =>
+                ] if matches!(pay.bought(moved), Some((pay, true, paid))
+                        if pay.price.sole().is_some_and(|cost| cost.mana.is_some()
+                            || matches!(cost.terms[..], [kir::CostTerm::Life(_)]))
+                            && moves_source(paid) && unpaid_moves_source(moved)) =>
                 {
                     true
                 }
@@ -79,6 +80,14 @@ impl TriggeredAbility {
                 ] if discard_moves_source(discard, moved) => true,
                 instructions => moves_card(instructions),
             }
+    }
+}
+
+/// CR 118.12: "Otherwise, [move this card]", where it is printed.
+fn unpaid_moves_source(moved: &kir::Node) -> bool {
+    match moved.unnamed() {
+        kir::Node::If { otherwise, .. } => otherwise.as_deref().is_none_or(moves_source),
+        _ => false,
     }
 }
 

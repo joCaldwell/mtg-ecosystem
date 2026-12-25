@@ -60,7 +60,12 @@ const CLOSED: &[Closed] = {
         ),
         (
             &[Source],
-            &[Graveyard, Hand],
+            &[Graveyard],
+            &[&[P::ExileUntil, P::Graveyard, P::BottomRandom]],
+        ),
+        (
+            &[Source],
+            &[Hand],
             &[EXILES, &[P::Graveyard, P::BottomRandom]],
         ),
         (

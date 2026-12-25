@@ -290,7 +290,7 @@ fn entry_attack(
 
 /// CR 107.3, 608.2h: how many tokens, as an amount the executor reads when
 /// the step is performed.
-fn amount(
+pub(super) fn amount(
     cx: &mut StepCx<'_>,
     count: &ast::Amount,
     for_each: Option<&ast::ObjectFilter>,

@@ -263,6 +263,7 @@ fn row(name: K) -> Option<Row> {
         K::Embalm | K::Eternalize => any(COST, graveyard_copy),
         K::Encore => any(COST, encore),
         K::Ninjutsu => any(COST, ninjutsu),
+        K::Recover => any(COST, recover),
         K::Reinforce => any(NUMBER_COST, reinforce),
         K::Scavenge => any(COST, scavenge),
         K::Transmute => any(COST, transmute),
@@ -314,6 +315,11 @@ fn row(name: K) -> Option<Row> {
             devour,
         ),
         K::Amplify => permanent(NUMBER, amplify),
+        K::Backup => creature(NUMBER, backup),
+        K::Champion => Row {
+            exiles: true,
+            ..permanent(FILTER, champion)
+        },
         K::Riot | K::Unleash => permanent(NONE, counters_or),
         K::Tribute => permanent(NUMBER, tribute),
         K::Evolve | K::Exploit | K::Ravenous => permanent(NONE, entry_trigger),

@@ -97,13 +97,15 @@ impl TriggeredAbility {
     }
 }
 
-/// "Sacrifice this permanent", of a triggered ability.
-fn sacrifice_this() -> kir::Verb {
-    kir::Verb::Sacrifice {
-        player: kir::PlayerExpr::you(Context::Triggered),
-        count: Some(kir::Amount::fixed(1)),
-        up_to: false,
-        what: kir::SetExpr::source(),
+impl kir::Verb {
+    /// "Sacrifice this permanent", of a triggered ability.
+    pub fn sacrifice_this() -> Self {
+        Self::Sacrifice {
+            player: kir::PlayerExpr::you(Context::Triggered),
+            count: Some(kir::Amount::fixed(1)),
+            up_to: false,
+            what: kir::SetExpr::source(),
+        }
     }
 }
 
@@ -181,7 +183,7 @@ impl TriggeredAbility {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
         program.instructions.extend(unless_paid(
             kir::Pay::may(you, price),
-            kir::Node::Do(sacrifice_this()),
+            kir::Node::Do(kir::Verb::sacrifice_this()),
             block,
         ));
         Self {
@@ -218,7 +220,7 @@ impl TriggeredAbility {
             times: Some(kir::CostN::Is(counters_on_this(age))),
             ..kir::Pay::may(kir::PlayerExpr::you(Context::Triggered), price)
         };
-        let [pay, sacrifice] = unless_paid(pay, kir::Node::Do(sacrifice_this()), block);
+        let [pay, sacrifice] = unless_paid(pay, kir::Node::Do(kir::Verb::sacrifice_this()), block);
         let program = SpellProgram::instructions(SpellTiming::Instant).with_instructions([
             Instruction::act(put, block),
             pay,
@@ -247,7 +249,7 @@ impl TriggeredAbility {
                 counter: kir::CounterPick::Named(fade),
                 amount: Some(kir::Amount::fixed(1)),
             })),
-            otherwise: Some(Box::new(kir::Node::Do(sacrifice_this()))),
+            otherwise: Some(Box::new(kir::Node::Do(kir::Verb::sacrifice_this()))),
         };
         let program = SpellProgram::instructions(SpellTiming::Instant).with_instructions([
             Instruction::Kernel {
@@ -323,7 +325,7 @@ impl TriggeredAbility {
     /// permanent, sacrifice it."
     pub fn vanishing(block: u32) -> [Self; 2] {
         let program = SpellProgram::instructions(SpellTiming::Instant)
-            .with_instructions([Instruction::act(sacrifice_this(), block)]);
+            .with_instructions([Instruction::act(kir::Verb::sacrifice_this(), block)]);
         [
             Self::upkeep_time_counter(FunctioningZone::Battlefield, has_time_counter(), block),
             Self::zone_trigger(

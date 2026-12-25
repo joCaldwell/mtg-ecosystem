@@ -230,6 +230,26 @@ pub(super) fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
                 _ => return None,
             }
         }
+        // CR 702.72a: "champion a[n] [quality]", for one type or subtype.
+        (None, None, Some(filter), None) if name == "champion" => {
+            let one = |filter: &ast::ObjectFilter| {
+                let fields = present_fields(filter);
+                match (&*fields, strings(&filter.types), strings(&filter.subtypes)) {
+                    (["types"], [quality], _) | (["subtypes"], _, [quality]) => {
+                        Some(quality.clone())
+                    }
+                    _ => None,
+                }
+            };
+            let quality = match (fields?, filter.all_of.as_deref()) {
+                (["all_of"], Some([either])) if present_fields(either) == ["any_of"] => {
+                    let of = either.any_of.as_deref()?.iter().map(one);
+                    of.collect::<Option<Vec<_>>>()?.join(" or ")
+                }
+                _ => one(filter)?,
+            };
+            format!("{name} {} {quality}", kir::nouns::article(&quality))
+        }
         // CR 702.77a: "Reinforce 3—{3}{G}".
         (Some(ast::KeywordInstanceAmount::Number(count @ 0..)), None, None, Some(mana))
             if name == "reinforce" =>

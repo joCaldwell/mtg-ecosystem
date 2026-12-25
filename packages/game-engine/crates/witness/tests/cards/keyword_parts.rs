@@ -356,3 +356,60 @@ fn craft() {
         ),
     ]);
 }
+
+#[test]
+fn champion_backup_recover_and_earthbend() {
+    const BEARS: &str = record!("14c8f55d-d177-4c25-a931-ebeb9e6062a0");
+    const ELVES: &str = record!("68954295-54e3-4303-a6bc-fc4547a4e3a3");
+    const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
+    const PACKMASTER: &str = record!(witness_only "d4d27fef-e86b-4dd3-a15e-a0db8d0725ee");
+    const HARVEST: &str = record!(witness_only "231ca538-b277-4c12-979f-57640a0e87f0");
+    const GROUND: &str = record!(witness_only "8609ed1a-f202-483e-9299-408ef6e84ad6");
+    run_cases(&[
+        (
+            "CR 702.72a: another Elf is exiled until the champion leaves",
+            &[PACKMASTER, ELVES, BEARS, MURDER],
+            "any; 0H Wren's Run Packmaster; 0B Llanowar Elves; 0B Grizzly Bears; 0H Murder; 0B Swamp*3; 0B Forest*4; libs Forest*9",
+            "play 0 pay=7,8,9,10 prio; choice; chk offer_objs=1; restore; pickc 1; settle; chk zone 1=E; chk zone 0=B; play 3 t=0 pay=4,5,6; settle; recover",
+            "zone 0=G0; zone 1=B; ctrl 1=0",
+        ),
+        (
+            "CR 702.72a: the champion is sacrificed if no Elf is exiled",
+            &[PACKMASTER, ELVES],
+            "any; 0H Wren's Run Packmaster*2; 0B Llanowar Elves; 0B Forest*8; libs Forest*9",
+            "play 0 pay=3..=6 prio; choice; pickc -; settle",
+            "zone 0=G0; zone 2=B",
+        ),
+        (
+            "CR 702.165a: another creature also gains what is printed below, until end of turn",
+            &[
+                record!(witness_only "93107139-b743-4d62-b0ac-9997202e0562"),
+                BEARS,
+            ],
+            "any; 0H Scorn-Blade Berserker; 0B Grizzly Bears; 0B Swamp*2; 0B Mountain; libs Forest*9",
+            "play 0 pay=2 prio; choice; t 1; settle; restore; chk pt 1=3/3; act_grant 1; pay 3; settle",
+            "zone 1=G0; zone 0=B; hand 0=1",
+        ),
+        (
+            "CR 702.59a: a creature's death returns the card if the cost is paid",
+            &[HARVEST, BEARS, MURDER],
+            "any; 0G Grim Harvest; 0B Grizzly Bears; 0H Murder; 0B Swamp*6; libs Forest*9",
+            "play 2 t=1 pay=3,4,5 prio; choice; restore; opt y; pay 6,7,8; settle; recover",
+            "zone 0=H0; zone 1=G0",
+        ),
+        (
+            "CR 702.59a: otherwise the card is exiled",
+            &[HARVEST, BEARS, MURDER],
+            "any; 0G Grim Harvest; 0B Grizzly Bears; 0H Murder; 0B Swamp*6; libs Forest*9",
+            "play 2 t=1 pay=3,4,5 prio; choice; opt n; settle",
+            "zone 0=E",
+        ),
+        (
+            "CR 701.66a: the land stays one, and comes back tapped when it dies",
+            &[GROUND, MURDER],
+            "any; 0H Solid Ground; 0H Murder; 0B Swamp*3; 0B Forest*4; libs Forest*9",
+            "play 0 pay=5..=8 prio; choice; t 6; settle; chk pt 6=4/4; chk has_kw 6=haste; chk has_type 6=Land; restore; play 1 t=6 pay=2,3,4; settle; recover",
+            "zone 6=B; tap 6=y; no_pt 6=y; ctr 6:+1=0",
+        ),
+    ]);
+}

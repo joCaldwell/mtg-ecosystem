@@ -186,6 +186,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
             effect,
             E::Explore(_)
                 | E::Airbend(_)
+                | E::Earthbend(_)
                 | E::Blight(_)
                 | E::Endure(_)
                 | E::Recruit(_)

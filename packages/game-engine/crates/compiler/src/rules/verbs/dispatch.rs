@@ -95,6 +95,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Regenerate(_)
         | E::PreventDamage(_)
         | E::Airbend(_)
+        | E::Earthbend(_)
         | E::Endure(_)
         | E::Recruit(_)
         | E::Blight(_)
@@ -165,7 +166,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Behold(_)
         | E::CollectEvidence(_)
         | E::Venture(_)
-        | E::Earthbend(_)
         | E::EmpowerJace(_)
         | E::Vote(_)
         | E::CreateRole(_)
@@ -689,6 +689,13 @@ fn dispatch_combat_and_counters(
             reads_only(s, &["action", "who"])?;
             keyword_actions::lower(cx, "recruit", &e.who, None, keyword_actions::recruit)
         }
+        E::Earthbend(e) => {
+            reads_only(s, &["who", "amount", "what"])?;
+            if !matches!(&*e.who, ast::PlayerRef::You(_)) {
+                return Err(step(name, "who"));
+            }
+            keyword_actions::earthbend(cx, &e.what, &e.amount)
+        }
         E::Airbend(e) => {
             reads_only(s, &["who", "what"])?;
             if !matches!(&*e.who, ast::PlayerRef::You(_)) {
@@ -713,10 +720,8 @@ fn dispatch_combat_and_counters(
             keyword_actions::bolster(cx, &e.amount)
         }
         E::Variant52(e) => {
-            reads_only(s, &["action", "who", "times"])?;
-            keyword_actions::lower(cx, e.action.as_str(), &e.who, e.times.as_deref(), |cx| {
-                keyword_actions::once(cx, e.action)
-            })
+            reads_only(s, &["action", "who", "times", "forEach"])?;
+            keyword_actions::action(cx, e)
         }
         E::TimeTravel(e) => {
             reads_only(s, &["who", "times"])?;

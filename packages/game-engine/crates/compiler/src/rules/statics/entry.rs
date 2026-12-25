@@ -349,7 +349,7 @@ pub(super) fn enters_with_counters(
         [(clause, kind @ (Kind::If | Kind::Unless))] => {
             Some(entry_condition(clause, kind == Kind::Unless)?)
         }
-        _ => return Err(gap("enters-with-counters:conditions")),
+        _ => return Err(gap("enters-with-counters:two-clauses")),
     };
     let kind = object_counter_kind(&x.counter.r#type)?;
     // CR 107.3: local definitions take precedence over an announced X.

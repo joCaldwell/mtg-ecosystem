@@ -625,7 +625,8 @@ impl Walk<'_, '_> {
         let node = node.unnamed();
         let final_followup = !in_control && last && matches!(node, Node::Reflexive { .. });
         // CR 603.7a: a condition may guard one delayed trigger.
-        let delay = !in_control && node.guarded_delay().is_some();
+        let delay =
+            !in_control && (matches!(node, Node::Delayed { .. }) || node.guarded_delay().is_some());
         // CR 608.2c, 611.2c: a direct member may be a continuous instruction
         // over a battlefield query; later members read the set it captured.
         let own_until = match node {

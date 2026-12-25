@@ -354,6 +354,7 @@ pub(super) fn effect(effect: &Effect) -> Step<'_> {
         Effect::Attach(step) => Step::on(&step.what),
         Effect::Unattach(step) => Step::on(&step.what),
         Effect::Endure(step) => Step::on(&step.what),
+        Effect::Earthbend(step) => Step::on(&step.what),
         Effect::Explore(step) => Step::on(&step.what),
         Effect::Connive(step) => Step::on(&step.what),
         Effect::SeparatePiles(step) => Step::on(&step.what),
@@ -425,7 +426,6 @@ pub(super) fn effect(effect: &Effect) -> Step<'_> {
         | Effect::CollectEvidence(_)
         | Effect::Venture(_)
         | Effect::Incubate(_)
-        | Effect::Earthbend(_)
         | Effect::Goad(_)
         | Effect::UnlockDoor(_)
         | Effect::LockOrUnlockDoor(_)

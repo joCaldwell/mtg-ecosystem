@@ -18,12 +18,13 @@ export { isTargetedPlayerRef, isPluralPlayerRef, parsePlayerQualifiers, parsePla
 export { parseObjectSelection, parseCardExtraction, parseObjectRef, parseResumedFilterQualifiers } from "./ref-objects.ts";
 export { parseCondition } from "./ref-conditions.ts";
 
-/** Mint an identity from the actual target word, never the cursor offset of a
+/** Mint an identity from the actual target word, or the keyword action that
+ * stands for it (CR 701.66a), never the cursor offset of a
  * sliced phrase or the structure of its filter. CR 601.2c distinguishes target
  * occurrences even when their filters are identical.
  * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 export function targetSelectionProvenance(token: Token | undefined): TargetSelection {
-  return token?.kind === "word" && !token.possessive && ["target", "targets"].includes(token.value) && token.provenance
+  return token?.kind === "word" && !token.possessive && ["target", "targets", "earthbend"].includes(token.value) && token.provenance
     ? { selectionId: `${token.provenance.sourceId}:${token.provenance.index}` } : {};
 }
 

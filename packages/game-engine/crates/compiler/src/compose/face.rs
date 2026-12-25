@@ -140,6 +140,7 @@ pub(super) fn compose_face(
     // choice and each optional cost to attack, by block.
     let mut anchor_choices = BTreeMap::new();
     let mut band: Option<gated::Gated> = None;
+    let mut backups = vec![];
     for (block, ability) in canonical.into_iter().enumerate() {
         let label = source_block(block)?;
         if gated::symbol(&ability).is_some()
@@ -201,6 +202,7 @@ pub(super) fn compose_face(
             }
             _ => Ok(()),
         });
+        backups.extend(gated::Backup::printed(&typed_blocks[block], &definition));
         if let Err(failure) = lowered {
             match deferred.as_deref_mut() {
                 Some(found) => {
@@ -224,6 +226,7 @@ pub(super) fn compose_face(
     if let Some(last) = band {
         last.close(&mut definition, &mut labels)?;
     }
+    gated::Backup::close(&backups, &mut definition)?;
     if has_mode_cost && definition.modal_spell.is_none() {
         return Err(unsupported(
             "keyword",

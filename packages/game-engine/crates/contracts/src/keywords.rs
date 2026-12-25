@@ -207,11 +207,13 @@ keywords! {
     Afterlife "afterlife" made();
     Amplify "amplify" made();
     Annihilator "annihilator" made();
+    Backup "backup" made();
     BattleCry "battle cry" made();
     Bloodthirst "bloodthirst" made();
     /// Boast, exhaust and power-up label one activated ability.
     Boast "boast" card();
     Bushido "bushido" made();
+    Champion "champion" made();
     Craft "craft" made();
     Crew "crew" made();
     Station "station" made();
@@ -248,6 +250,7 @@ keywords! {
     Rampage "rampage" made();
     Ravenous "ravenous" made();
     Reconfigure "reconfigure" made();
+    Recover "recover" made();
     Reinforce "reinforce" made();
     Renown "renown" made();
     Riot "riot" made();

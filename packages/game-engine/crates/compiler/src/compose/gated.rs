@@ -5,6 +5,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::anchor_words::{self, Anchor};
 use super::*;
+use kir::{Change, GrantedAbility};
 
 /// What one printed ability waits for.
 #[derive(Clone, Copy, Debug)]
@@ -434,7 +435,7 @@ impl Gated {
         def: &mut Definition,
         labels: &mut SourceLabels,
     ) -> Result<(), Failure> {
-        use kir::{Change, GrantedAbility, Scope};
+        use kir::Scope;
         let Self {
             before,
             group,
@@ -444,7 +445,13 @@ impl Gated {
             solved,
         } = self;
         let refuse = |what: &str| unsupported(group, format!("{group}:{what}"));
-        let mut statics = (def.static_abilities).split_off(before.static_abilities.len());
+        let Gained {
+            mut statics,
+            keywords,
+            mut triggered,
+            mut activated,
+            mana,
+        } = Gained::since(&before, def);
         for ability in &mut statics {
             let (StaticEffect::Continuous(kir::Lasting {
                 hold: kir::Open { condition, .. },
@@ -456,13 +463,9 @@ impl Gated {
             };
             *condition = Some(both(gate.clone(), condition.take()));
         }
-        let keywords = def.keywords.split_off(before.keywords.len());
         if !keywords.is_empty() {
             changes.push(Change::AddKeywords { keywords });
         }
-        let mut triggered = def.triggered.split_off(before.triggered.len());
-        let mut activated = def.activated.split_off(before.activated.len());
-        let mana = def.mana_abilities.split_off(before.mana_abilities.len());
         if *def != before {
             return Err(refuse("ability-shape"));
         }
@@ -533,6 +536,121 @@ impl Gated {
         def.static_abilities.extend(statics);
         if *def == before {
             return Err(refuse("ability-shape"));
+        }
+        Ok(())
+    }
+}
+
+/// The abilities a definition got since an earlier one of itself.
+struct Gained {
+    statics: Vec<StaticAbility>,
+    keywords: Vec<mtg_contracts::Keyword>,
+    triggered: Vec<TriggeredAbility>,
+    activated: Vec<ActivatedAbility>,
+    mana: Vec<ManaAbility>,
+}
+
+impl Gained {
+    fn since(before: &Definition, def: &mut Definition) -> Self {
+        Self {
+            statics: (def.static_abilities).split_off(before.static_abilities.len()),
+            keywords: def.keywords.split_off(before.keywords.len()),
+            triggered: def.triggered.split_off(before.triggered.len()),
+            activated: def.activated.split_off(before.activated.len()),
+            mana: def.mana_abilities.split_off(before.mana_abilities.len()),
+        }
+    }
+}
+
+/// CR 702.165a: a printed backup ability, whose target, if another creature,
+/// "also gains the non-backup abilities of this creature printed below this
+/// one until end of turn".
+pub(super) struct Backup {
+    before: Definition,
+    /// Its place among the triggered abilities.
+    trigger: usize,
+}
+
+impl Backup {
+    /// The backups `ability`'s block has just put in `def`.
+    pub(super) fn printed(ability: &ast::Ability, def: &Definition) -> Vec<Self> {
+        let ast::Ability::Keywords(block) = ability else {
+            return vec![];
+        };
+        let count = (block.keywords.iter())
+            .filter(|keyword| keyword.keyword == "backup")
+            .count();
+        (def.triggered.len().saturating_sub(count)..def.triggered.len())
+            .map(|trigger| Self {
+                before: def.clone(),
+                trigger,
+            })
+            .collect()
+    }
+
+    /// Adds what the face printed below each to its program.
+    pub(super) fn close(all: &[Self], def: &mut Definition) -> Result<(), Failure> {
+        for Self { before, trigger } in all {
+            let mut rest = def.clone();
+            let gained = Gained::since(before, &mut rest);
+            let below = (gained.triggered.into_iter().enumerate())
+                .filter(|(at, _)| {
+                    !(all.iter()).any(|other| other.trigger == before.triggered.len() + at)
+                })
+                .map(|(_, ability)| GrantedAbility::Triggered(ability));
+            let mut keywords = gained.keywords;
+            keywords.retain(|keyword| keyword.name != KeywordAbility::Backup);
+            let mut changes = vec![];
+            let mut abilities = vec![];
+            for ability in gained.statics {
+                match ability.effect {
+                    StaticEffect::Continuous(kir::Lasting {
+                        hold:
+                            kir::Open {
+                                scope: kir::Scope::Source,
+                                condition: None,
+                            },
+                        changes: own,
+                    }) => changes.extend(own),
+                    _ => abilities.push(GrantedAbility::Static(ability)),
+                }
+            }
+            if !keywords.is_empty() {
+                changes.push(Change::AddKeywords { keywords });
+            }
+            abilities.extend(below);
+            abilities.extend(gained.activated.into_iter().map(GrantedAbility::Activated));
+            abilities.extend(gained.mana.into_iter().map(GrantedAbility::Mana));
+            changes.extend((abilities.into_iter()).map(|ability| Change::GrantAbility { ability }));
+            if changes.is_empty() {
+                continue;
+            }
+            let target = Ref::Target {
+                slot: 0,
+                member: None,
+            };
+            let gains = kir::Node::If {
+                condition: kir::Cond::Satisfies {
+                    object: target,
+                    filter: Pred(vec![Atom::IsNot {
+                        object: Ref::Source,
+                    }]),
+                },
+                then: Box::new(kir::Node::Do(kir::Verb::continuous(
+                    kir::SetExpr::target(0),
+                    kir::Until::EndOfTurn,
+                    changes,
+                ))),
+                otherwise: None,
+            };
+            let steps = &mut def.triggered[*trigger].program.instructions;
+            let Some(Instruction::Kernel { source_block, .. }) = steps.first() else {
+                return Err(unsupported("keyword", "keyword:backup:program"));
+            };
+            steps.push(Instruction::Kernel {
+                source_block: *source_block,
+                node: gains,
+            });
         }
         Ok(())
     }
