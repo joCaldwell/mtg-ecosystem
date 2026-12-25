@@ -116,9 +116,9 @@ function DeckList({ deck, close, change }: { deck: Extract<PublicDeck, { kind: "
   </Dialog>;
 }
 
-/** Display names for a lobby's seats, sharing the table's bot numbering. */
+/** A lobby's seats by their names at the table: an open seat has the name of the bot that can fill it. */
 function lobbySeatNames(seats: readonly LobbySeat[]) {
-  return seatNames({ seats: seats.map(s => ({ seat: s.seat, handle: s.person?.handle ?? (s.bot ? null : "Open seat") })) });
+  return seatNames({ seats: seats.map(s => ({ seat: s.seat, handle: s.person?.handle ?? null })) });
 }
 
 function Seat({ seat, label, mine, ownName, gallery, colors, busy, choose, inspect, remove }: {
@@ -126,7 +126,7 @@ function Seat({ seat, label, mine, ownName, gallery, colors, busy, choose, inspe
   choose?: () => void; inspect(): void; remove?: () => void;
 }) {
   const { person, deck, ready } = seat;
-  const name = mine ? "You" : label ?? "Open seat";
+  const name = mine ? "You" : person || seat.bot ? label : "Open seat";
   const art = deck?.art ?? [];
   const precon = openDeck(seat);
   const title = ownName || precon?.name || deck?.commanders.join(" + ") || (mine ? "Choose a deck" : person ? "Choosing a deck" : choose ? "Choose a bot deck" : "Waiting for the host");
@@ -151,7 +151,7 @@ function Seat({ seat, label, mine, ownName, gallery, colors, busy, choose, inspe
   </>;
   return <div className={styles.place}>
     {action ? <button className={styles.seat} type="button" aria-haspopup="dialog" onClick={action}
-      aria-label={mine ? deck ? "Change your deck" : "Choose your deck" : choose ? `Choose ${name}’s deck` : `View ${precon?.name}`}
+      aria-label={mine ? deck ? "Change your deck" : "Choose your deck" : choose ? `Choose ${label}’s deck` : `View ${precon?.name}`}
       disabled={busy && (mine || !person)}>{content}</button> : <div className={styles.seat}>{content}</div>}
     {remove && <IconButton className={styles.lock} label={`Remove ${name}`} onClick={remove} disabled={busy}><Icon name="close" /></IconButton>}
     {choose && precon && <Button size="sm" aria-label={mine ? "View deck" : `View ${name}’s deck`} className={`${styles.lock} ${s.viewDeck}`} title="View deck" onClick={inspect} icon={<Icon name="log" />}><span>View deck</span></Button>}
@@ -160,7 +160,7 @@ function Seat({ seat, label, mine, ownName, gallery, colors, busy, choose, inspe
 
 function problemText(problem: LobbyProblem, lobby: LobbyView, names: readonly (string | null)[]) {
   const seat = problem.seat === undefined ? null : lobby.seats[problem.seat];
-  const who = problem.seat === lobby.you ? "You" : seat ? names[seat.seat] ?? "A player" : "A player";
+  const who = problem.seat === lobby.you ? "You" : seat && names[seat.seat] || "A player";
   return ({
     changed: "The table changed. Check the decks and mark yourself ready again.",
     not_open: "The lobby is no longer open.", empty_seat: "Choose a bot or invite a friend for the open seat.",
@@ -362,7 +362,7 @@ export function FriendsLobby({ id }: { id: string }) {
     </div>
     {dialog === "invite" && me.host && !starting && <InviteDialog lobby={lobby} busy={busy} notice={notice} close={close}
       replace={() => act(() => lobbies.update(id, "link", {}), false)} />}
-    {picking && !starting && <Suspense fallback={<Loading />}><Picker format={DEFAULT_FORMAT} index={picking === me ? 0 : Number(names[picking.seat]?.slice(4)) || picking.seat}
+    {picking && !starting && <Suspense fallback={<Loading />}><Picker format={DEFAULT_FORMAT} index={picking === me ? 0 : Number(names[picking.seat]?.slice(4))}
       current={selected}
       precons={precons} decks={picking === me ? personal : []} records={[]} blocked={undefined} excluded={[]} onClose={close}
       onImport={picking === me ? () => show("import") : undefined} onPick={pick} /></Suspense>}
