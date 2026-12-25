@@ -65,7 +65,7 @@ export function useLiveStage({
   const carried = current && asked && kept.current && kept.current.tried !== requestKey ? stagedOrder(asked, kept.current.staged) : null;
   // One of two equal cards enters without a question; a refused attempt asks it.
   const evened = useRef('');
-  const even = asked && (evened.current !== requestKey || !current) ? evenSplit(asked, (id) => view.objects.find((o) => o.handle === id)?.oracle_id) : null;
+  const even = asked && (evened.current !== requestKey || !current) ? evenSplit(asked, (id) => view.objects.find((o) => o.handle === id && o.zone.zone === 'library')?.oracle_id) : null;
 
   useEffect(() => {
     if (!current || !asked) return;

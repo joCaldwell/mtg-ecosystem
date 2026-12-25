@@ -444,6 +444,13 @@ const SHUFFLED = { did: { what: 'shuffled' as const } };
 export function looked(lines: Lines, view: View, events: readonly VisibleTableEvent[]): void {
   const said = new Set<string>();
   for (const [i, e] of events.entries()) {
+    // CR 701.23a: which zones someone searched is no secret; what they saw is.
+    if (e.kind === 'searched') for (const owner of new Set(e.zones.flatMap((z) => 'owner' in z ? [z.owner] : []))) {
+      const zones = e.zones.flatMap((z) => 'owner' in z && z.owner === owner ? [z.zone] : []);
+      const what = `searched ${owner === e.player ? 'the' : seatOwns(view, owner)} ${zones.length > 1 ? `${zones.slice(0, -1).join(', ')} and ${zones.at(-1)}` : zones[0]}`;
+      lines.at = i;
+      lines.add(e.player, [`S${what.slice(1)}`], { did: { what: 'revealed', phrase: [what] } });
+    }
     if (e.kind !== 'looked_at') continue;
     const cause = lines.causes[i], key = `${e.viewer} ${e.player} ${e.from.zone} ${cause}`;
     if (said.has(key) || events.some((x, k) => x.kind === 'revealed' && x.player === e.player && x.from.zone === e.from.zone && lines.causes[k] === cause)) continue;

@@ -121,6 +121,9 @@ test('a look, an order and a card put from a hand into a library name only what 
   const looked = { kind: 'looked_at', viewer: 1, player: 0, from: { zone: 'library', owner: 0 } };
   assert.deepEqual([said(0, [looked]), said(2, [looked])], [['  Looked at your library'], ["  Looked at Seat 1's library"]]);
   assert.deepEqual(said(1, [{ kind: 'revealed', player: 0, from: { zone: 'library', owner: 0 }, cards: ['bear'], source: null, looked: true }, looked]), ["  Looked at Seat 1's library: [Bear]"]);
+  // CR 701.23a: everyone knows who searched which zones, nobody what they saw.
+  const searched = (owner: number, ...zones: string[]) => ({ kind: 'searched', player: 1, zones: zones.map((zone) => ({ zone, owner })) });
+  assert.deepEqual([said(0, [searched(1, 'library')]), said(2, [searched(0, 'library', 'graveyard')])], [['  Searched the library'], ["  Searched Seat 1's library and graveyard"]]);
   // Only the owner who set an order is sent its cards.
   const placed = (cards: string[]) => ({ kind: 'library_placed', owner: 0, end: 'top', count: 2, cards, ordered: !!cards.length });
   assert.deepEqual([said(0, [placed(['bear', 'elf'])]), said(2, [placed([])])], [['  You put [Bear], [Elf] on top of the library, in this order'], ['  Seat 1 put 2 cards on top of the library']]);
