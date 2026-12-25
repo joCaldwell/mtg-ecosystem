@@ -368,6 +368,7 @@ async fn payment_advice_http_is_seat_bound_read_only_and_survives_restore() {
         output: activations[0].output,
         hybrid: vec![],
         pays: None,
+        takes: vec![],
     };
     assert_eq!(staged.fill, std::slice::from_ref(&plains));
     let staging = PaymentAdviceRequest {

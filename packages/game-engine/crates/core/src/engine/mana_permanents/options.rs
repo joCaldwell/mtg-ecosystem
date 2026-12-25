@@ -175,6 +175,7 @@ fn mana_option(
                 taps: true,
                 left: None,
                 then: ManaSteps::None,
+                takes: None,
             });
         }
         ManaAbilityIdentity::Printed { index } => ManaSlot::Printed(index),
@@ -305,6 +306,7 @@ fn mana_option(
         },
         then,
         effects,
+        takes: None,
     })
 }
 fn adds_no_mana(

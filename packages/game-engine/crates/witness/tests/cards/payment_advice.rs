@@ -62,6 +62,7 @@ fn step(source: ObjectHandle, option: u32, output: Option<u32>) -> PlannedMana {
         output,
         hybrid: vec![],
         pays: None,
+        takes: vec![],
     }
 }
 
@@ -122,6 +123,12 @@ fn activate(
             source: source_index(d, &step.source).unwrap(),
             option: Some(step.option),
             output: step.output,
+            takes: (step.takes.iter())
+                .map(|object| {
+                    let object = object.clone();
+                    d.index(&Candidate::Object { object }).unwrap()
+                })
+                .collect(),
         },
     };
     let mut view = view.clone();
@@ -190,6 +197,7 @@ fn pay_by_hand(
             output: Some(*output),
             hybrid: vec![],
             pays: pays.clone(),
+            takes: vec![],
         })
         .collect();
     let staging = mtg_core::Staging::new(&first, &plan, &[], Some(reserve), &made).unwrap();

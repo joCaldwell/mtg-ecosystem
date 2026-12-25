@@ -224,6 +224,23 @@ fn payment_advice_pays_what_it_names() {
             "chk life 0=39; pickc 2",
         ),
         (
+            // CR 702.153a: nor any power.
+            &[
+                record!("1167fe30-32b8-4381-8067-a05cd345977b"),
+                record!("40b36bc6-c185-4bda-99e7-0118953c2c97"),
+            ][..],
+            "any; 0H A Little Chat; 0B Yavimaya Coast; 0B Forest; 0B Grizzly Bears",
+            "cast 0; add_cost casualty",
+            "chk life 0=39; pickc 3",
+        ),
+        (
+            // CR 603.4, 605.4a: the tapped Gremlin adds to every land's mana.
+            &[record!("bd7accec-ca8a-49c7-9ae4-fe97d99b4a34")][..],
+            "any; 0H Grizzly Bears; 0B Barbflare Gremlin; 0B Forest*2",
+            "atk 1->1; to PostcombatMain; cast 0",
+            "chk tap 3=n",
+        ),
+        (
             // CR 605.3a: two lands stay, where six lands would strand both Signets.
             &[signet, record!("77637eff-2963-4402-88f3-ca346f762fc8")][..],
             "any; 0H Capsize; 0B Izzet Signet*2; 0B Island*6; 1B Forest",

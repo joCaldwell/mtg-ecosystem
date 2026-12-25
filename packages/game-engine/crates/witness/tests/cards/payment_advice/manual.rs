@@ -1,8 +1,8 @@
 //! Manual payment staging, restricted/spare mana picks and delve planning.
 
 use super::{
-    DRUDGE_SKELETONS, THINK_TWICE, advice, answer, part, pay_by_hand, read, source_index, staged,
-    step,
+    DRUDGE_SKELETONS, GLORIOUS_ANTHEM, THINK_TWICE, activate, advice, answer, part, pay_by_hand,
+    read, source_index, staged, step,
 };
 use mtg_core::mana_advice::{PaymentAdvice, surely_made};
 use mtg_core::testkit::*;
@@ -276,4 +276,95 @@ fn delve_is_planned_after_mana_and_picked_like_a_tap() {
     assert_eq!(plan(1, ""), Some((1, 7, true)));
     assert_eq!(plan(8, "; reserve 1"), Some((7, 1, true)));
     assert_eq!(plan(8, "; mana 8"), Some((7, 0, false)));
+}
+/// CR 118.3, 601.2h, 605.3a: what a mana ability's cost takes is picked with
+/// the payment, each object once, though one tapped before may still leave.
+#[test]
+fn picks_for_a_mana_cost_travel_with_the_payment() {
+    let cards = [
+        record!("8d02b297-97c4-4379-9862-0a462400f66f"),
+        record!("bdeb440d-a714-40e8-9038-f651e6ae45fb"),
+        record!("a97e760a-99c8-47ea-a875-451aca913ee7"),
+        GLORIOUS_ANTHEM,
+    ];
+    let green = Some(4);
+    let effort = "cast 0; mode 0,1; t 4 | 5; req";
+    let elves = "0H Grizzly Bears; 0B Phyrexian Altar; 0B Llanowar Elves*2";
+    let drum = "0H Grizzly Bears; 0B Phyrexian Altar; 0B Springleaf Drum; 0B Llanowar Elves";
+    for (board, cast, steps, legal) in [
+        (elves, "cast 0; req", &[(1, 2), (1, 3)][..], true),
+        (elves, "cast 0; req", &[(1, 2), (1, 2)], false),
+        (drum, "cast 0; req", &[(2, 3), (1, 3)], true),
+        (drum, "cast 0; req", &[(1, 3), (2, 3)], false),
+        // CR 702.120a: escalate still has to tap one of them, whichever way
+        // the other is used up.
+        (
+            "0H Collective Effort; 0B Phyrexian Altar; 0B Llanowar Elves*2; 1B Colossal Dreadmaw; 1B Glorious Anthem",
+            effort,
+            &[(2, 2), (1, 3)],
+            false,
+        ),
+        (
+            "0H Collective Effort; 0B Phyrexian Altar; 0B Llanowar Elves*2; 1B Colossal Dreadmaw; 1B Glorious Anthem",
+            effort,
+            &[(1, 2), (1, 3)],
+            false,
+        ),
+    ] {
+        let mut g = setup(&cards, &format!("any; {board}"));
+        exec(&mut g, cast);
+        let mut view = read(&mut g, 0);
+        let of = |g: &Game, n| g.handle_for(PlayerId(0), g.obj(n)).unwrap();
+        let plan: Vec<_> = (steps.iter())
+            .map(|(source, taken)| PlannedMana {
+                // A source that takes itself just taps.
+                takes: (source != taken)
+                    .then(|| of(&g, *taken))
+                    .into_iter()
+                    .collect(),
+                ..step(of(&g, *source), 0, green)
+            })
+            .collect();
+        let made = surely_made(&g.prepared.catalog, &view);
+        let first = view.decision.clone().unwrap();
+        let staging = mtg_core::Staging::new(&first, &plan, &[], None, &made);
+        assert_eq!(staging.is_some(), legal, "{board} {steps:?}");
+        let Some(staging) = staging else { continue };
+        assert!(staging.judge(&[], &[]).unwrap().paid.covered);
+        let mut run = mtg_core::ManaRun::new(&staging);
+        for step in &plan {
+            run.reached(None);
+            (view, _) = activate(&mut g, &view, step, &mut run);
+            let reason = &view.decision.as_ref().unwrap().reason;
+            assert!(
+                matches!(reason, Reason::Mana { source: None }),
+                "{reason:?}"
+            );
+        }
+        assert_recoverable((&g).into());
+        exec(&mut g, &format!("pay; chk zone {}=G0", steps[1].1));
+    }
+    // The tapped Elves pay nothing more, so the Altar may still take them.
+    let mut g = setup(
+        &cards,
+        "any; 0H Collective Effort; 0B Phyrexian Altar; 0B Springleaf Drum; 0B Llanowar Elves*2; 1B Colossal Dreadmaw; 1B Glorious Anthem",
+    );
+    exec(&mut g, "cast 0; mode 0,1; t 5 | 6; req");
+    let view = read(&mut g, 0);
+    let of = |n| g.handle_for(PlayerId(0), g.obj(n)).unwrap();
+    let made = surely_made(&g.prepared.catalog, &view);
+    let first = view.decision.clone().unwrap();
+    let offered = |plan: &[PlannedMana], n| {
+        let staging = mtg_core::Staging::new(&first, plan, &[], None, &made).unwrap();
+        let uses = staging.judge(&[], &[]).unwrap().uses;
+        (uses.iter()).any(|uses| matches!(&uses.mana, mtg_core::UsableMana::Step { source, .. } if *source == of(n)))
+    };
+    let drum = PlannedMana {
+        takes: vec![of(3)],
+        ..step(of(2), 0, green)
+    };
+    assert!(offered(&[drum], 1));
+    // Nor may the Drum tap the last one that escalate can.
+    assert!(offered(&[], 2));
+    assert!(!offered(&[step(of(3), 0, Some(0))], 2));
 }

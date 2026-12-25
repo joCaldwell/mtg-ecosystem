@@ -492,6 +492,17 @@ fn pay(
         matches!(decision.candidates.get(offer.candidate as usize),
             Some(Candidate::Action { action: Action::ActivateMana { object } }) if *object == next.source)
     })?;
+    // What the seat picked for the source's cost must still be offered.
+    let takes = (next.takes.iter())
+        .map(|object| {
+            let object = object.clone();
+            decision.index(&Candidate::Object { object })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    if !takes.is_empty() {
+        let option = offered.options.get(next.option as usize)?;
+        option.takes.as_ref().filter(|offer| offer.admits(&takes))?;
+    }
     paying.mana.activated(&next.source);
     paying.announcing = (!next.hybrid.is_empty()).then_some(next.hybrid);
     Some(Answer::Pay {
@@ -499,6 +510,7 @@ fn pay(
             source: offered.candidate,
             option: Some(next.option),
             output: next.output,
+            takes,
         },
     })
 }
@@ -568,7 +580,11 @@ pub fn plan(
         }
         let mana = match Staging::new(decision, &plan, &taps, reserve.as_deref(), &made) {
             Some(staging) => ManaRun::new(&staging),
-            None if reserve.is_none() && plan.iter().all(|step| step.pays.is_none()) => unpicked,
+            None if reserve.is_none()
+                && (plan.iter()).all(|step| step.pays.is_none() && step.takes.is_empty()) =>
+            {
+                unpicked
+            }
             None => return None,
         };
         return Some(Paying::new(anchor.clone(), plan, taps, mana, observation));

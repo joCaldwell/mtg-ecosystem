@@ -129,6 +129,8 @@ fn mana_hints_match_the_payment_that_follows() {
         record!("de75e5dd-8a52-406c-b55c-96d686885500"),
         GLORIOUS_ANTHEM,
         record!("2fda4fe7-8b0c-489c-a000-6d358e614e34"),
+        record!("dc974eb4-72b9-4213-887b-8ee684b93420"),
+        record!("db623754-e078-4030-ba07-818803c348a8"),
         COUNTED_SIZES[0],
         COUNTED_SIZES[1],
         COUNTED_SIZES[2],
@@ -162,6 +164,12 @@ fn mana_hints_match_the_payment_that_follows() {
         ("0B Time Bomb", "", "act 0", true),
         // CR 601.2h, 602.2b: each Signet waits for the other's {1}.
         ("0H Think Twice; 0B Izzet Signet*2", "", "cast 0", true),
+        (
+            "0H Grizzly Bears; 0B Flooded Grove; 0B Twilight Mire",
+            "",
+            "cast 0",
+            true,
+        ),
         (
             "0H Mulldrifter; 0B Island*3",
             "",
@@ -353,8 +361,13 @@ fn mana_hints_count_triggers_and_sources_that_stay() {
         record!(witness_only "526cd570-046e-402a-986c-f6ece68eec47"),
         record!("bd3eeaba-964b-49ea-bb11-5875a78b8a4c"),
         record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
+        record!("33de01e9-ce5a-42d4-afcb-343cd54a6d80"),
     ];
     for (board, stages) in [
+        (
+            "0H Coiling Oracle; 0H Grizzly Bears; 0B Forest*2; 0B Caves of Koilos; 0B Rubinia Soulsinger; 1B Grizzly Bears",
+            &[("use 5 t=6", [true, false])][..],
+        ),
         (
             "0H Coiling Oracle; 0H Grizzly Bears; 0B Forest*2; 0B Llanowar Elves; 0B Rubinia Soulsinger; \
              1B Rubinia Soulsinger; 1B Grizzly Bears; libs Forest*6",

@@ -60,7 +60,8 @@
     "../cards/56719f6a-1a6c-4c0a-8d21-18f7d7350b68.json",
     "../cards/5b6bdf5a-2742-4851-92cd-a857a3852836.json",
     "../cards/837182db-1bf3-4a2c-bd01-1af9d9873561.json",
-    "../cards/980e1721-3717-4425-95a4-938dbf2ac661.json"
+    "../cards/980e1721-3717-4425-95a4-938dbf2ac661.json",
+    "../cards/8d02b297-97c4-4379-9862-0a462400f66f.json"
   ],
   "expected_ir": "../expected-witness-ir.json",
   "expected_digest": "witness.sha256",

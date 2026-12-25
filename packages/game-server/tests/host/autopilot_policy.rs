@@ -503,6 +503,7 @@ mod worker_autopilot {
         const CROW: &str = "000d5588-5a4c-434e-988d-396632ade42c";
         const ADEPT: &str = "fd9b5462-6578-4bf6-8026-23eaf5af3eee";
         const CRUISE: &str = "5b6bdf5a-2742-4851-92cd-a857a3852836";
+        const ALTAR: &str = "8d02b297-97c4-4379-9862-0a462400f66f";
         type Staged = &'static [(usize, Option<CostPart>)];
         struct Row {
             spell: &'static str,
@@ -511,6 +512,8 @@ mod worker_autopilot {
             staged: Staged,
             /// The steps picked for the own cost of another of the board, by hand.
             funds: &'static [(usize, usize)],
+            /// The steps that name what of the board their cost takes.
+            takes: &'static [(usize, usize)],
             /// Whether {B} floats, and by hand the part it is picked for.
             floats: bool,
             reserve: Option<Option<CostPart>>,
@@ -524,6 +527,7 @@ mod worker_autopilot {
             board,
             staged,
             funds: &[],
+            takes: &[],
             reserve,
             auto,
             left,
@@ -574,6 +578,29 @@ mod worker_autopilot {
                     Some(&[R]),
                 )
             },
+            // CR 601.2h: the Altar takes the Crow named for it and asks nothing.
+            Row {
+                takes: &[(1, 2)],
+                ..row(
+                    CROW,
+                    &[(ISLAND, false), (ALTAR, true), (CROW, false)],
+                    &[(0, None), (1, None)],
+                    Some(None),
+                    false,
+                    Some(&[B]),
+                )
+            },
+            Row {
+                takes: &[(0, 1), (1, 1)],
+                ..row(
+                    CROW,
+                    &[(ALTAR, true), (CROW, false), (ALTAR, true)],
+                    &[(0, None), (2, None)],
+                    None,
+                    false,
+                    None,
+                )
+            },
             row(
                 CROW,
                 &[(ISLAND, true), (MOUNTAIN, true)],
@@ -604,7 +631,7 @@ mod worker_autopilot {
                 .collect();
             let board = board_start(&seats, &lands);
             let ir = include_str!("../../../game-engine/tests/fixtures/expected-witness-ir.json");
-            let extra = [ISLAND, MOUNTAIN, SIGNET, SPHERE, CROW, ADEPT, CRUISE];
+            let extra = [ISLAND, MOUNTAIN, SIGNET, SPHERE, CROW, ADEPT, CRUISE, ALTAR];
             let cards = board_cards(ir, &extra, &board);
             let start = MatchStart::Board {
                 board: Box::new(board),
@@ -650,11 +677,15 @@ mod worker_autopilot {
                     output: Some(0),
                     hybrid: vec![],
                     pays: pays.map(|part| mtg_core::ManaUse::Part { part }),
+                    takes: vec![],
                 })
                 .collect();
             for (step, to) in row.funds {
                 let source = taken[*to].clone();
                 staged[*step].pays = Some(mtg_core::ManaUse::Source { source });
+            }
+            for (step, object) in row.takes {
+                staged[*step].takes = vec![taken[*object].clone()];
             }
             let reserve: Option<Vec<_>> = row.reserve.map(|pick| {
                 let pick = pick.map(|part| ReservePick {
