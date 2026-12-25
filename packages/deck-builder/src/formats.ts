@@ -71,9 +71,11 @@ export function copyLimit(card: { type_line: string; oracle_text?: string }, for
   return rule[2] ? WORD_NUMBERS[rule[2]] ?? format.copies : Infinity;
 }
 
+/** `quantity` counts both piles for a copy limit and for the banned list. */
 export interface ProblemCard { oracle_id: string; name: string; quantity: number }
 export type DeckProblem =
   | { code: "size"; count: number; min: number; max: number | null }
+  | { code: "sideboard_size"; count: number; max: number }
   | { code: "commanders"; count: number; max: number }
   /** The format's card data has not been loaded, so nothing says what is legal. */
   | { code: "legality_unknown" }
@@ -81,6 +83,8 @@ export type DeckProblem =
   | { code: "copies" | "restricted"; limit: number } & ProblemCard
   | { code: "banned" | "not_legal" } & ProblemCard;
 export interface CheckedCard extends ProblemCard {
+  /** Copies beside the deck; `quantity` is those in it. */
+  side?: number;
   role: "card" | "commander" | "companion";
   type_line: string;
   oracle_text: string;
@@ -94,20 +98,23 @@ export function deckProblems(format: Format, cards: readonly CheckedCard[]): Dec
   const main = cards.filter((card) => card.role !== "companion");
   const count = main.reduce((n, card) => n + card.quantity, 0);
   if (!sizeFits(format, count)) problems.push({ code: "size", count, min: format.deck.min, max: format.deck.max ?? null });
+  const beside = cards.reduce((n, card) => n + (card.side ?? 0), 0);
+  if (beside > format.sideboard) problems.push({ code: "sideboard_size", count: beside, max: format.sideboard });
   const commanders = cards.filter((card) => card.role === "commander"), max = format.commanders?.max ?? 0;
   if (!commandersFit(format, commanders.length)) problems.push({ code: "commanders", count: commanders.length, max });
   if (cards.some((card) => card.legality === null)) problems.push({ code: "legality_unknown" });
   const identity = new Set(commanders.flatMap((card) => [...card.color_identity]));
-  // Copies count by English name (CR 201.3b).
+  // Copies count by English name (CR 201.3b), over deck and sideboard together (CR 100.4a).
+  const owned = (card: CheckedCard) => card.quantity + (card.side ?? 0);
   const copies = new Map<string, CheckedCard[]>();
   for (const card of main) copies.set(card.name, [...copies.get(card.name) ?? [], card]);
   for (const card of cards) {
-    const { oracle_id, name, quantity, legality } = card, facts = { oracle_id, name, quantity };
+    const { oracle_id, name, legality } = card, facts = { oracle_id, name, quantity: owned(card) };
     if (max && commanders.length && [...card.color_identity].some((color) => !identity.has(color)))
       problems.push({ code: "color_identity", ...facts, color_identity: card.color_identity });
     const same = copies.get(name);
     if (same?.[0] === card) {
-      const quantity = same.reduce((n, other) => n + other.quantity, 0), limit = copyLimit(card, format, legality);
+      const quantity = same.reduce((n, other) => n + owned(other), 0), limit = copyLimit(card, format, legality);
       if (quantity > limit) problems.push({ code: legality === "restricted" ? "restricted" : "copies", ...facts, quantity, limit });
     }
     if (legality === "banned" || legality === "not_legal") problems.push({ code: legality, ...facts });

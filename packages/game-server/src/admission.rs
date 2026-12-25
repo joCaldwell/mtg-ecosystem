@@ -24,12 +24,15 @@ pub struct AdmissionRequest {
     pub decks: mtg_core::Seats<SeatDeck>,
 }
 /// `fill`: a bot's deck, whose unplayable cards become basic lands
-/// (`bulk::fill`); the dynamic profile only.
+/// (`bulk::fill`); the dynamic profile only. `sideboard` is checked with the
+/// deck and handed back; nothing else on this host is told of it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SeatDeck {
     pub commanders: Vec<String>,
     pub cards: Vec<DeckEntry>,
+    #[serde(default)]
+    pub sideboard: Vec<DeckEntry>,
     pub fill: bool,
 }
 /// Under the 1 MiB a caller reads.
@@ -79,6 +82,7 @@ pub enum AdmissionResponse {
 pub enum SeatAnswer {
     Admitted {
         deck: Decklist,
+        sideboard: Vec<DeckEntry>,
     },
     Rejected {
         detail: &'static str,
@@ -172,6 +176,9 @@ pub fn admit_with_artifact(
             if seat.fill {
                 return seat_rejected("only the dynamic profile fills a deck");
             }
+            if !seat.sideboard.is_empty() {
+                return seat_rejected("only the dynamic profile takes a sideboard");
+            }
             if !unique_rows(&deck) {
                 return seat_rejected(
                     "deck entries must use unique Oracle IDs and hold their commanders",
@@ -183,6 +190,7 @@ pub fn admit_with_artifact(
             match validate_pod(profile.catalog(), &config) {
                 Ok(pod) => SeatAnswer::Admitted {
                     deck: pod.normalized_config().decks[0].clone(),
+                    sideboard: Vec::new(),
                 },
                 Err(_) => seat_rejected("deck is not admitted by the exact hosted profile"),
             }
@@ -324,13 +332,16 @@ fn admit_dynamic(request: AdmissionRequest, preloaded: Option<&BulkArtifact>) ->
             ));
             continue;
         }
-        if seat.fill && crate::bulk::fill(artifact, format, &mut deck).is_err() {
+        let mut sideboard = seat.sideboard.clone();
+        if seat.fill && crate::bulk::fill(artifact, format, &mut deck, &mut sideboard).is_err() {
             return rejected("unavailable", "basic lands unavailable");
         }
-        let inspection = inspect_dynamic_deck(artifact, format, &crate::bulk::rows(&deck));
+        let inspection = inspect_dynamic_deck(artifact, format, &crate::bulk::rows(&deck, &sideboard));
         seats.push(if inspection.admissible() {
-            deck.cards.sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-            SeatAnswer::Admitted { deck }
+            for pile in [&mut deck.cards, &mut sideboard] {
+                pile.sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+            }
+            SeatAnswer::Admitted { deck, sideboard }
         } else {
             SeatAnswer::Rejected {
                 detail: "deck has cards or rules the engine cannot play yet",

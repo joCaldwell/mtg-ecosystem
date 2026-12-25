@@ -25,7 +25,7 @@ const fixtures = new URL("../../game-engine/tests/fixtures/", import.meta.url);
 const read = (file: string) => JSON.parse(readFileSync(new URL(file, fixtures), "utf8"));
 const table = read("format-decks.json") as {
   cards: Record<string, string>; unplayable: Omit<ScryfallCard, "layout">[];
-  decks: { name: string; format: string; cards: Record<string, number>; commander: string | null; problems: [string, string | null][] }[];
+  decks: { name: string; format: string; cards: Record<string, number>; sideboard?: Record<string, number>; commander: string | null; problems: [string, string | null][] }[];
 };
 function cardDb(path = ":memory:") {
   const db = openDb(path);
@@ -38,7 +38,7 @@ test("each format refuses what its row says, the deck page and the engine alike"
   const facts = new Map((db.prepare("SELECT oracle_id, name, type_line, oracle_text, color_identity, legalities FROM cards").all() as any[]).map(c => [c.name, c]));
   for (const deck of table.decks) {
     const { legality } = FORMATS.find(f => f.id === deck.format)!;
-    const cards = Object.entries(deck.cards).map(([name, quantity]): CheckedCard => ({ ...facts.get(name), quantity,
+    const cards = Object.keys({ ...deck.cards, ...deck.sideboard }).map((name): CheckedCard => ({ ...facts.get(name), quantity: deck.cards[name] ?? 0, side: deck.sideboard?.[name] ?? 0,
       legality: JSON.parse(facts.get(name).legalities)[legality], role: name === deck.commander ? "commander" : "card" }));
     const problems = deckProblems(FORMATS.find(f => f.id === deck.format)!, cards).map(p => [p.code, "name" in p ? p.name : null]);
     assert.deepEqual(problems.sort(), deck.problems.sort(), deck.name);
