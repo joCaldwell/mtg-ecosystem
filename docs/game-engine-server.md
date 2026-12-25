@@ -12,7 +12,7 @@ Limits pause play without deciding outcomes. At table capacity all seats receive
 
 `mtg-server admit-client` reads strict JSON from stdin, rejecting duplicate keys. [Request limits](../packages/game-server/src/start.rs) include the envelope.
 
-- `admit` checks two to six decks. Return each admitted deck or reject its seat. Dynamic inspections list deck issues and all card gaps. Dynamic precon `fill` replaces unplayable main-deck cards with basics in commander colours or Wastes if colourless.
+- `admit` checks two to six decks. Return each admitted deck or reject its seat. Dynamic inspections list deck issues and all card gaps. Dynamic precon `fill` replaces unplayable main-deck cards with basics in commander colours or Wastes if colourless; a filled sideboard only loses such cards. A sideboard is checked with its deck and handed back: no binding, match file or save ever has one.
 - Dynamic `check_board` returns all refusals. An empty checked list permits play. Request failures are separate. Never echo hidden cards.
 - `mtg-server playable` lists every executable Oracle ID, legal in a format or not, with profile and catalog digest.
 
@@ -33,6 +33,13 @@ Limits pause play without deciding outcomes. At table capacity all seats receive
 - Every person has their own 30-minute clock. Whoever's runs out, leaves or is removed ends the game for all, without a result. Whoever concedes or loses is only out themselves: the host's status says so (`out`), they may keep watching, start another game, and end nothing any more. A clock stands still while the host is away.
 - In a game with two or more people no idle stop is skipped, whatever the browser sends: skipping would tell that a seat can do nothing. Ability mutes do nothing there for the same reason; trigger rules count as in a game alone. Losing floating mana always asks. A game with one person follows the browser's settings.
 - Someone is online while their browser asked for something, such as its next event poll, under 30 seconds ago. Held polls have their own room on the relay.
+
+## Matches
+
+- Only the site knows that a game belongs to a best of three. The host gets each game's decks and who goes first (`starting_player`); a retry that names another starter is refused, and without a name the host draws.
+- [matches.ts](../packages/game/server/matches.ts) keeps every seat's deck and sideboard as first admitted and never fills or captures them again. The score is counted from completed games. A game without a result closes the match without a winner, as does starting anything else, or a deck the host now refuses.
+- A drawn player chooses who begins game 1, then each game's loser; after a draw whoever chose last. Bots go first. The next game names the one it follows, and its deck and sideboard must hold exactly the registered cards.
+- Nothing a browser is told names another seat's sideboard or that cards moved. In the history a match is one line; its games keep their own replays and are removed together.
 
 ## Automated seats
 

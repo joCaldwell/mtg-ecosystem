@@ -25,6 +25,7 @@ pub(crate) mod lifecycle {
                 decks: p.decks.clone(),
                 modes: [vec![SeatMode::Person], vec![SeatMode::Bot; 3]].concat(),
                 looks: Default::default(),
+                starting_player: None,
             },
             human_origin: "http://127.0.0.1:8787".into(),
         }
@@ -57,10 +58,27 @@ pub(crate) mod lifecycle {
         let mut starters = std::collections::BTreeSet::from([first.starting_player()]);
         for _ in 0..64 {
             let next = check(&binding()).unwrap();
-            assert!(first.same_but_seed(&next));
+            assert!(first.same_but_seed(&next, true));
             starters.insert(next.starting_player());
         }
         assert_eq!(starters.len(), first.decks().len());
+        // A start that names the player keeps to it; a retry naming another isn't the same match.
+        let named = |seat| {
+            let mut b = binding();
+            let BindingStart::Decks {
+                starting_player, ..
+            } = &mut b.start
+            else {
+                unreachable!()
+            };
+            *starting_player = Some(mtg_core::PlayerId(seat));
+            check(&b)
+        };
+        let second = named(2).unwrap();
+        assert_eq!(second.starting_player(), mtg_core::PlayerId(2));
+        assert!(second.same_but_seed(&named(2).unwrap(), false));
+        assert!(!second.same_but_seed(&named(1).unwrap(), false));
+        assert!(named(4).is_err());
     }
     #[test]
     fn lifecycle_stop_generations_fence_old_ensure_but_allow_explicit_recovery() {

@@ -5,8 +5,13 @@ import type { HostGame, HostGameRef, SeatCall, SeatChange, SeatChanged, SeatMode
 export type { BoardExport, BoardRefusal, BoardStart, DropKind, NotNow };
 export type * from "./together.ts";
 export type GameCards = ReadonlyArray<{ oracle_id: string; role: "card" | "commander" | "companion"; quantity: number }>;
-/** One of the owner's decks at a revision. */
+/** Cards beside a deck, which nobody but its player is ever told of. */
+export type Sideboard = ReadonlyArray<{ oracle_id: string; quantity: number }>;
+/** One of the owner's decks at a revision. The sideboard and its looks are
+ * there until a game begins; no game's record has them. */
 export interface GameDeck {
+  sideboard?: Sideboard;
+  side_looks?: Record<string, (string | null)[]>;
   /** By Oracle ID and copy. */
   deck_looks?: Record<string, (string | null)[]>;
   deck_id: number;
@@ -20,6 +25,7 @@ export interface PreconDeck {
   precon: number;
   name: string;
   cards: GameCards;
+  sideboard?: Sideboard;
   sha256: string;
 }
 export type SeatDeck = GameDeck | PreconDeck;
@@ -50,9 +56,10 @@ export interface PreconSummary {
 export interface BlockedDeck { deck_id: number; reason: "commanders" | "copies" | "companion" | "size" | "legality" | "cards"; count: number }
 /** A seat's deck for admission; `fill`: a precon, whose unplayable cards
  * the host replaces with basic lands (game-server `bulk::fill`). */
-export interface AdmissionDeck { cards: GameCards; fill: boolean }
+export interface AdmissionDeck extends AdmittedDeck { fill: boolean }
+export interface AdmittedDeck { cards: GameCards; sideboard?: Sideboard }
 /** An adapter's answer: supported carries each seat's deck as admitted. */
-export type NativeAdmission = Exclude<GameAdmission, { state: "supported" }> | { state: "supported"; identity: GameIdentity; decks: GameCards[] };
+export type NativeAdmission = Exclude<GameAdmission, { state: "supported" }> | { state: "supported"; identity: GameIdentity; decks: readonly AdmittedDeck[] };
 export interface GameIdentity {
   catalog_sha256: string;
   profile: string;
@@ -150,6 +157,10 @@ export interface StoredGame {
   absent_ms?: number;
   /** When the game last resumed after absence; think time restarts here. */
   resumed_at?: number;
+  /** The match it is a game of, which one it is and who said who goes first. */
+  match?: { id: string; number: number; chooser: number };
+  /** Who goes first; absent when its host draws. */
+  starting_player?: number;
   /** Set on an isolated practice game branched from a recorded decision;
    * excluded from history, recap, rounds and problem reports. */
   practice?: ReplayDecisionLocator;
@@ -211,10 +222,46 @@ export interface GameView extends Pick<StoredGame, "id" | "format" | "state" | "
   starting: boolean;
   /** A problem report may keep it, and a finished one can be practised from. */
   reportable: boolean;
+  /** The match it is a game of. */
+  match?: MatchSummary;
   /** For everyone seated in a shared game: the lobby it came from, for a rematch.
    * It is no right to read that lobby, which decides itself who may. */
   lobby_id?: string;
 }
+/** Why a match is over: `decided` has a winner, the rest have none.
+ * `replaced`: something else was started; `refused`: a deck is no longer
+ * admitted; a pause is that of the game that ended without a result. */
+export type MatchClosed = "decided" | "replaced" | "refused" | GamePause;
+/** A match of several games. Its score is only what its games say. */
+export interface MatchSummary {
+  id: string;
+  /** Best of this many; drawn games come on top. */
+  length: number;
+  closed: MatchClosed | null;
+  /** Games won, by seat. */
+  wins: number[];
+  games: { id: string; number: number; state: StoredGame["state"]; outcome: GameOutcome | null }[];
+}
+/** `GET /api/games/matches/:id`, and of the open one `/api/games/matches/open`. */
+export interface MatchView extends MatchSummary {
+  format: string;
+  title: string | null;
+  server?: string;
+  seats: Pick<GameSeatView, "commanders" | "deck_name" | "art">[];
+  /** The game its player can start now; null while one runs and once it is over. */
+  next: MatchNext | null;
+}
+export interface MatchNext {
+  number: number;
+  /** The game it follows; null for the first. */
+  after: string | null;
+  /** Its player says whether they go first. */
+  choose: boolean;
+  /** Their own cards and where each copy was last; null before the first game, when none may move. */
+  pool: { oracle_id: string; name: string; deck: number; sideboard: number }[] | null;
+}
+/** `POST /api/games/matches/:id/games`; `deck` and `sideboard` from the second game on. */
+export interface MatchGameRequest { request_id: string; after: string | null; deck?: Sideboard; sideboard?: Sideboard; first?: boolean }
 /** Raw UTF-8 JSON wire payloads for the first read of a match session.
  * Validated verbatim by the browser SDK before any state is published. */
 export interface GameOpeningReads {
@@ -240,6 +287,8 @@ export interface GameLaunchResult<Admission = GameAdmission, Game = GameView> {
   admission: Admission;
   game?: Game;
   opening?: GameOpening;
+  /** The match a start made or belongs to while it waits for its player's choice. */
+  match?: MatchView;
 }
 /** Minimal native stop identity survives account deletion until acknowledgment.
  * It contains no account, deck, source, notes or seat credential. */
@@ -442,6 +491,8 @@ export interface GameCoordinatorOptions {
    * strictly below the self-hosted bridge's 150 s safety TTL. */
   speculative_ttl_ms?: number;
   now?: () => number;
+  /** Draws one of so many seats. */
+  draw?: (seats: number) => number;
 }
 
 import type { GameRound } from "../web/src/presentation/round-types.ts";
@@ -461,6 +512,8 @@ export interface GameHistoryItem {
   deckId?: number;
   preconName?: string;
   seats: Pick<GameSeatView, "commanders" | "deck_name" | "art">[];
+  /** In the history a match is one item, with its last game's ID and its own outcome. */
+  match?: MatchSummary;
 }
 /** A solo game's; a shared one's is `SharedRecap`. */
 export interface GameRecap {

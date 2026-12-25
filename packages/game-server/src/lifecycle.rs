@@ -57,6 +57,9 @@ pub enum BindingStart {
         modes: Vec<SeatMode>,
         #[serde(default, skip_serializing_if = "no_looks")]
         looks: DeckLooks,
+        /// Who goes first; drawn from the seed when nobody is named.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        starting_player: Option<PlayerId>,
     },
     Board {
         board: Box<BoardStart>,
@@ -73,6 +76,16 @@ impl BindingStart {
             Self::Decks { .. } => MAX_REQUEST_BYTES,
             Self::Board { .. } => MAX_BOARD_REQUEST_BYTES,
         }
+    }
+    /// Whether the start left who goes first to the draw.
+    pub(crate) fn drawn(&self) -> bool {
+        matches!(
+            self,
+            Self::Decks {
+                starting_player: None,
+                ..
+            }
+        )
     }
     /// Who answers for each seat, if the start names one mode for each.
     pub(crate) fn seats(&self) -> Result<Seats<SeatMode>, String> {
@@ -286,13 +299,14 @@ pub fn check(binding: &Binding) -> Result<MatchStart, String> {
         return Err("lifecycle catalog differs".into());
     }
     binding.start.seats()?;
-    let (format, decks, looks) = match &binding.start {
+    let (format, decks, looks, named) = match &binding.start {
         BindingStart::Decks {
             format,
             decks,
             looks,
+            starting_player,
             ..
-        } => (*format, decks, looks.clone()),
+        } => (*format, decks, looks.clone(), *starting_player),
         BindingStart::Board {
             board,
             looks,
@@ -304,6 +318,10 @@ pub fn check(binding: &Binding) -> Result<MatchStart, String> {
         }
         BindingStart::Board { .. } => return Err("unsupported lifecycle board".into()),
     };
+    if named.is_some_and(|player| !decks.seating().has(player)) {
+        return Err("no such starting player".into());
+    }
+    let starter = |config: &MatchConfig| named.unwrap_or_else(|| drawn_starter(config));
     for deck in decks {
         let unique = deck
             .cards
@@ -322,7 +340,7 @@ pub fn check(binding: &Binding) -> Result<MatchStart, String> {
             starting_player: PlayerId(0),
             seed,
         };
-        config.starting_player = drawn_starter(&config);
+        config.starting_player = starter(&config);
         let start = MatchStart::Decks { config, looks };
         return start.check_looks().map(|()| start);
     }
@@ -335,12 +353,12 @@ pub fn check(binding: &Binding) -> Result<MatchStart, String> {
     let mut config = MatchConfig::for_profile(&binding.profile, seed, PlayerId(0)).map_err(err)?;
     config.format = format;
     config.decks = decks.clone();
-    config.starting_player = drawn_starter(&config);
+    config.starting_player = starter(&config);
     validate_pod(p.catalog(), &config).map_err(|_| "unsupported lifecycle deck")?;
     let start = MatchStart::Decks { config, looks };
     start.check_looks().map(|()| start)
 }
-/// The seat that goes first in a game started from decks, drawn from its seed.
+/// The seat that goes first in a game whose start names none, drawn from its seed.
 fn drawn_starter(config: &MatchConfig) -> PlayerId {
     let [a, b, c, d, e, f, g, h, ..] = config.seed;
     let draw = u64::from_le_bytes([a, b, c, d, e, f, g, h]);
@@ -365,7 +383,7 @@ fn saved_start(root: &Path, binding: &Binding, proposed: MatchStart) -> Result<M
         return Ok(proposed);
     }
     let saved: MatchStart = read(&path)?;
-    if !saved.same_but_seed(&proposed) {
+    if !saved.same_but_seed(&proposed, binding.start.drawn()) {
         return Err("immutable lifecycle configuration differs".into());
     }
     Ok(saved)

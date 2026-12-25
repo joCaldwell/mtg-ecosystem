@@ -13,6 +13,7 @@ export const hostGame = (game: StoredGame): HostGame => ({
     decks: game.others && [game.deck, ...game.others].map(deck => ({ cards: deck.cards, ...("deck_looks" in deck && deck.deck_looks && { looks: deck.deck_looks }) })),
     deck_sha256: game.deck.sha256,
     ...(game.board_looks && { board_looks: game.board_looks }),
+    ...(game.starting_player !== undefined && { starting_player: game.starting_player }),
     ...(game.practice && { practice: true as const }),
   }),
 });

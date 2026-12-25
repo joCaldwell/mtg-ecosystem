@@ -1,7 +1,7 @@
 import { ServiceError, type ApplicationRequest, type LobbyRequests } from "@mtg-ecosystem/deck-builder/application";
 import { DEFAULT_FORMAT, findFormat, FORMAT_IDS, playersFit, type Format } from "@mtg-ecosystem/deck-builder/formats";
 import type { createGameCoordinator } from "./games.ts";
-import { type GameLaunchResult, type Opponents, type SeatChoice, type SharedStart, type StoredGame } from "../shared/contracts.ts";
+import { type GameLaunchResult, type Opponents, type SeatChoice, type SharedStart, type Sideboard, type StoredGame } from "../shared/contracts.ts";
 import type { BoardStart } from "@multiverse/game-server-sdk";
 import { gunzipSync, gzipSync } from "node:zlib";
 import type { ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
@@ -58,6 +58,14 @@ function format(value: unknown): Format {
   if (!found) throw new ServiceError(`Choose a format: ${FORMAT_IDS.join(", ")}.`);
   return found;
 }
+/** Cards of a deck or a sideboard, each one once. */
+function pile(value: unknown, name: string): Sideboard | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > 1000) throw new ServiceError(`${name} must be a list of cards.`);
+  const cards = value.map(card => ({ oracle_id: String(card?.oracle_id), quantity: num(card?.quantity, "quantity", 1) }));
+  if (new Set(cards.map(card => card.oracle_id)).size !== cards.length) throw new ServiceError(`${name} names a card twice.`);
+  return cards.sort((a, b) => a.oracle_id < b.oracle_id ? -1 : 1);
+}
 /** Seat 0 is the human's deck; every other seat is an explicit bot seat. */
 function seats(value: unknown, game: Format): SeatChoice[] {
   if (!Array.isArray(value) || !playersFit(game, value.length)) throw new ServiceError(`Choose a deck for each player of a ${game.name} game.`);
@@ -79,8 +87,8 @@ function sharedStart(isHost: (lobby: string) => boolean, body: Record<string, un
 export interface PlayableRoutes { list: () => Promise<PlayableList | null>; ports: ApplicationPorts }
 export async function handleGameRequest(games: ReturnType<typeof createGameCoordinator>, playable: PlayableRoutes, { req, res, url, actor, json, readJson, readRequestBody }: ApplicationRequest): Promise<void> {
   const view = async (game: StoredGame) => (await games.views(actor, [game]))[0]!;
-  const launched = async <A,>({ admission, game, opening }: GameLaunchResult<A, StoredGame>): Promise<GameLaunchResult<A>> =>
-    ({ admission, ...(game && { game: await view(game) }), ...(opening && { opening }) });
+  const launched = async <A,>({ admission, game, opening, match }: GameLaunchResult<A, StoredGame>): Promise<GameLaunchResult<A>> =>
+    ({ admission, ...(game && { game: await view(game) }), ...(opening && { opening }), ...(match && { match }) });
   const nativePath = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})\/native\/(client-config\.json|v1\/.*)$/);
   if (nativePath) {
     if (req.method !== "GET" && req.method !== "POST") return json(405, { error: "Native operation unavailable" });
@@ -134,6 +142,15 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
   const body = req.method === "POST" ? await readJson(req) : {};
   const match = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})(\/(resume|seat|end|leave|pass|report|recap|title|rounds|branch|board|board\/ready))?$/);
   if (req.method === "GET" && url.pathname === "/api/games/history") return json(200, { games: await games.history(actor) });
+  const played = url.pathname.match(/^\/api\/games\/matches\/([a-f0-9]{32})(?:\/(games|end))?$/);
+  if (req.method === "GET" && url.pathname === "/api/games/matches/open") return json(200, { match: await games.openMatch(actor) });
+  if (played && req.method === "GET" && !played[2]) return json(200, { match: await games.match(actor, played[1]) });
+  if (played && req.method === "POST" && played[2] === "end") return json(200, { match: await games.endMatch(actor, played[1]) });
+  if (played && req.method === "POST" && played[2] === "games") {
+    const { request_id, after, first } = body, deck = pile(body.deck, "deck"), sideboard = pile(body.sideboard, "sideboard");
+    if (after !== null && typeof after !== "string" || first !== undefined && typeof first !== "boolean") throw new ServiceError("Name the game this one follows, and first as true or false.");
+    return json(200, await launched(await games.matchGame(actor, played[1], { request_id, after, ...(deck && { deck }), ...(sideboard && { sideboard }), ...(first !== undefined && { first }) })));
+  }
   if (match && req.method === "GET" && match[3] === "recap") return json(200, await games.recap(actor, match[1]));
   if (match && req.method === "POST" && match[3] === "title") return json(200, await games.renameGame(actor, match[1], body.title));
   if (match && req.method === "POST" && match[3] === "rounds") return json(200, await games.recordRounds(actor, match[1], body.rounds));
@@ -169,7 +186,8 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
     return json(200, await launched(await games.rematch(actor, body.again, body.request_id)));
   }
   if (req.method === "POST" && url.pathname === "/api/games") {
-    const game = format(body.format);
+    const game = format(body.format), length = body.length === undefined ? 1 : num(body.length, "length", 1);
+    if (length > 1) return json(200, await launched(await games.startMatch(actor, game, length, seats(body.seats, game), body.request_id, server(body.server_id), body.title)));
     return json(200, await launched(await games.launch(actor, game, seats(body.seats, game), body.request_id, server(body.server_id), body.title)));
   }
   if (req.method === "GET" && url.pathname === "/api/games/precons") return json(200, { precons: await games.precons(format(url.searchParams.get("format")), (await playable.list())?.ids) });

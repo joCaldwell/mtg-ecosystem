@@ -5,10 +5,11 @@ import type { Actor } from "./actor.ts";
 import type { Database } from "./sqlite.ts";
 import { ServiceError } from "./errors.ts";
 import { DEFAULT_FORMAT, FORMAT_IDS, formatOf } from "./formats.ts";
+import type { Allocation } from "./printings.ts";
 import { deckState, type DeckState } from "./state.ts";
 import { dealtDeck } from "./playtest/service.ts";
 import { MAX_RESULTS, SEARCH_SORTS, search } from "./search/index.ts";
-import { applyChanges } from "./deck/membership.ts";
+import { applyChanges, type Change } from "./deck/membership.ts";
 import { addCard, patchCard, removeCard } from "./deck/card-edit.ts";
 import { updateBrief } from "./deck/brief.ts";
 import { applyImport, exportDeck, importChoices, previewImport, type ImportDiff } from "./deck/interop.ts";
@@ -24,22 +25,24 @@ const category = z.enum(["theorycrafted", "paper", "archived"]);
 const target = z.int().min(0).max(1000).nullable();
 const slot = z.strictObject({ name, target_min: target, target_max: target });
 const brief = z.strictObject({ thesis: z.string().max(16000), constraints_md: z.string().max(16000) });
+const printing = z.strictObject({ id: oid, set: z.string().regex(/^[A-Z0-9]{1,10}$/), number: z.string().regex(/^[^\s()[\]]{1,40}$/),
+  quantity: z.int().min(1).max(MAX_COPIES), finish: z.enum(["nonfoil", "foil", "etched"]) });
 const fields = z.strictObject({
-  printings: z.array(z.strictObject({ id: oid, set: z.string().regex(/^[A-Z0-9]{1,10}$/), number: z.string().regex(/^[^\s()[\]]{1,40}$/),
-    quantity: z.int().min(1).max(MAX_COPIES), finish: z.enum(["nonfoil", "foil", "etched"]) })).max(MAX_COPIES).optional(),
-  role: z.enum(["commander", "companion", "card"]), quantity: z.int().min(1).max(MAX_COPIES),
+  printings: z.array(printing).max(MAX_COPIES).optional(),
+  side_printings: z.array(printing).max(MAX_COPIES).optional(),
+  role: z.enum(["commander", "companion", "card"]), quantity: z.int().min(0).max(MAX_COPIES), side: z.int().min(0).max(MAX_COPIES).default(0),
   maybe_note: z.string().max(2000), slot_id: key.nullable(),
   secondary_slot_ids: z.array(key).max(32), tag_ids: z.array(key).max(64),
 });
 const card = fields.extend({ oracle_id: oid, maybe: z.union([z.literal(0), z.literal(1)]) }).refine(
-  c => c.maybe ? c.role === "card" && c.quantity === 1 : !c.maybe_note,
+  c => c.maybe ? c.role === "card" && c.quantity === 1 && !c.side : !c.maybe_note && c.quantity + c.side > 0,
 );
 const snapshot = z.strictObject({
   name, category, format: z.enum(FORMAT_IDS).default(DEFAULT_FORMAT.id), brief, cards: z.array(card).max(300),
   tags: z.array(z.strictObject({ id: key, name })).max(64),
   slots: z.array(slot.extend({ id: key })).max(64),
 }).refine(deck => deck.cards.reduce((n, c) => n + c.tag_ids.length + c.secondary_slot_ids.length, 0) <= 1500);
-const patch = fields.partial().extend({ maybe: z.boolean().optional() });
+const patch = fields.partial().extend({ side: z.int().min(0).max(MAX_COPIES).optional(), maybe: z.boolean().optional() });
 const paste = z.string().max(32000).refine(text => text.split("\n").length <= 350);
 const action = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("read") }),
@@ -107,9 +110,10 @@ export function guestDeck(db: Database, body: unknown) {
       secondary_slot_ids: c.secondary_slot_ids?.map(slots.resolve), tag_ids: c.tag_ids?.map(tags.resolve),
     });
     const main = deck.cards.filter(c => !c.maybe);
-    if (main.length) applyChanges(db, actor, id, main.map(c => ({
-      action: "add", oracle_id: c.oracle_id, role: c.role, quantity: c.quantity, ...assignments(c),
-    })), { kind: "edit" });
+    if (main.length) applyChanges(db, actor, id, main.flatMap((c): Change[] => {
+      const card = { action: "add" as const, oracle_id: c.oracle_id, ...assignments(c) };
+      return [...c.quantity ? [{ ...card, role: c.role, quantity: c.quantity }] : [], ...c.side ? [{ ...card, side: true, quantity: c.side }] : []];
+    }), { kind: "edit" });
     for (const c of deck.cards) if (c.maybe) {
       shortlistCard(db, actor, id, c.oracle_id, c.maybe_note);
       const p = assignments(c);
@@ -117,9 +121,9 @@ export function guestDeck(db: Database, body: unknown) {
     }
     // Only restore inert references from a saved snapshot. All artwork
     // and quotes still come from the server catalog, with fallback for delisted IDs.
-    const selected = deck.cards.filter(c => c.printings?.length);
-    if (selected.length) applyChanges(db, actor, id, [], { kind: "edit", restoringGuest: true,
-      printings: new Map(selected.map(c => [c.oracle_id, c.printings!])) });
+    const selected = (key: "printings" | "side_printings") => new Map(deck.cards.flatMap(c => c[key]?.length ? [[c.oracle_id, c[key]] as const] : []));
+    const printings = selected("printings"), sidePrintings = selected("side_printings");
+    if (printings.size || sidePrintings.size) applyChanges(db, actor, id, [], { kind: "edit", restoringGuest: true, printings, sidePrintings });
     if (deck.brief.thesis || deck.brief.constraints_md) updateBrief(db, actor, id, deck.brief);
     if (deck.category !== "theorycrafted") setDeckCategory(db, actor, id, deck.category);
     const projectDiff = (diff: ImportDiff) => {
@@ -163,14 +167,15 @@ export function guestDeck(db: Database, body: unknown) {
       ...c, slot_id: c.slot_id == null ? null : slots.project(c.slot_id),
       secondary_slot_ids: c.secondary_slot_ids.map(slots.project), tag_ids: c.tag_ids.map(tags.project),
     }));
+    const allocation = ({ id, set, number, finish, quantity }: Allocation) => ({ id, set, number, finish, quantity });
     const next = snapshot.safeParse({
       name: view.deck.name, category: view.deck.category, format: view.deck.format,
       brief: { thesis: view.brief.thesis, constraints_md: view.brief.constraints_md },
       tags: view.tags.map(t => ({ id: tags.project(t.id), name: t.name })),
       slots: view.slots.map(({ id, name, target_min, target_max }) => ({ id: slots.project(id), name, target_min, target_max })),
-      cards: cards.map(({ oracle_id, quantity, role, maybe, maybe_note, slot_id, secondary_slot_ids, tag_ids, printings }) =>
-        ({ oracle_id, quantity, role, maybe, maybe_note, slot_id, secondary_slot_ids, tag_ids,
-          printings: printings?.map(({ id, set, number, finish, quantity }) => ({ id, set, number, finish, quantity })) })),
+      cards: cards.map(({ oracle_id, quantity, side, role, maybe, maybe_note, slot_id, secondary_slot_ids, tag_ids, printings, side_printings }) =>
+        ({ oracle_id, quantity, side, role, maybe, maybe_note, slot_id, secondary_slot_ids, tag_ids,
+          printings: printings?.map(allocation), side_printings: side_printings?.map(allocation) })),
     });
     if (!next.success || Buffer.byteLength(JSON.stringify(next.data)) > 384000) throw new ServiceError("This deck exceeds the browser deck limits.");
     const state: DeckState = {

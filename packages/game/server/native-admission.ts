@@ -2,15 +2,17 @@ import { spawn } from "node:child_process";
 import { isAbsolute } from "node:path";
 import type { BoardStart } from "@multiverse/game-server-sdk";
 import { commandersFit, findFormat, playersFit, sizeFits, type Format } from "@mtg-ecosystem/deck-builder/formats";
-import type { AdmissionDeck, GameCards, GameIdentity, NativeAdmission, NativeBoardAdmission, NativeGameAdapter, UnplayableCard } from "../shared/contracts.ts";
+import type { AdmissionDeck, AdmittedDeck, GameIdentity, NativeAdmission, NativeBoardAdmission, NativeGameAdapter, UnplayableCard } from "../shared/contracts.ts";
 import { MAX_BOARD_REQUEST_BYTES, type NativeCatalogService } from "./native-catalog-service.ts";
 
 type Unavailable = Extract<NativeAdmission, { state: "unavailable" }>;
 const unavailable = (): Unavailable => ({ state: "unavailable", reason: "native_unavailable" });
 const samePins = (answer: GameIdentity, pins: GameIdentity) => answer.profile === pins.profile && answer.engine_build_id === pins.engine_build_id && answer.server_build_id === pins.server_build_id && answer.catalog_sha256 === pins.catalog_sha256;
-type NativeDeck = { commanders: string[]; cards: { oracle_id: string; count: number }[] };
+type NativeRow = { oracle_id: string; count: number };
+type NativeDeck = { commanders: string[]; cards: NativeRow[] };
+type SentDeck = NativeDeck & { sideboard: NativeRow[]; fill: boolean };
 
-function parseAdmissionAnswer(raw: string, format: Format, pins: GameIdentity, native: readonly (NativeDeck & { fill: boolean })[]): NativeAdmission {
+function parseAdmissionAnswer(raw: string, format: Format, pins: GameIdentity, native: readonly SentDeck[]): NativeAdmission {
   try {
     const answer = JSON.parse(raw);
     if (answer.version !== 1) return unavailable();
@@ -20,12 +22,13 @@ function parseAdmissionAnswer(raw: string, format: Format, pins: GameIdentity, n
     if (answer.status !== "answered" || !samePins(answer, pins) || !Array.isArray(answer.seats) || answer.seats.length !== native.length) {
       return { state: "unavailable", reason: "identity_mismatch" };
     }
-    const admitted: GameCards[] = [];
-    for (const [index, seat] of (answer.seats as { status?: unknown; deck?: unknown; inspection?: unknown }[]).entries()) {
+    const admitted: AdmittedDeck[] = [];
+    for (const [index, seat] of (answer.seats as { status?: unknown; deck?: unknown; sideboard?: unknown; inspection?: unknown }[]).entries()) {
       if (seat?.status === "rejected") return { state: "unsupported", format: format.id, code: "deck", seat: index, ...gaps(seat.inspection) };
       const cards = seat?.status === "admitted" ? gameCards(format, seat.deck, native[index]) : null;
-      if (!cards) return { state: "unavailable", reason: "identity_mismatch" };
-      admitted.push(cards);
+      const sideboard = cards && rows(seat.sideboard, native[index].sideboard, native[index].fill);
+      if (!cards || !sideboard) return { state: "unavailable", reason: "identity_mismatch" };
+      admitted.push({ cards, ...(sideboard.length && { sideboard: sideboard.map(c => ({ oracle_id: c.oracle_id, quantity: c.count })) }) });
     }
     return { state: "supported", identity: pins, decks: admitted };
   } catch { return unavailable(); }
@@ -82,14 +85,14 @@ export function createNativeAdmission(executable: string, identity: GameIdentity
     async admit(id: string, decks: readonly AdmissionDeck[], signal: AbortSignal): Promise<NativeAdmission> {
       const format = findFormat(id);
       if (!format || !playersFit(format, decks.length)) return unavailable();
-      const native: (NativeDeck & { fill: boolean })[] = [];
+      const native: SentDeck[] = [];
       for (const [index, deck] of decks.entries()) {
         const seat = index;
         if (deck.cards.some(card => card.role === "companion")) return { state: "unsupported", format: id, code: "companion", seat };
         const commanders = deck.cards.filter(card => card.role === "commander");
         // CR 903.3, 702.124: admit-client says whether two commanders pair.
         if (!commandersFit(format, commanders.length) || commanders.some(c => c.quantity !== 1)) return { state: "unsupported", format: id, code: "deck", seat };
-        native.push({ commanders: commanders.map(c => c.oracle_id), cards: deck.cards.map(card => ({ oracle_id: card.oracle_id, count: card.quantity })), fill: deck.fill });
+        native.push({ commanders: commanders.map(c => c.oracle_id), cards: deck.cards.map(card => ({ oracle_id: card.oracle_id, count: card.quantity })), sideboard: (deck.sideboard ?? []).map(card => ({ oracle_id: card.oracle_id, count: card.quantity })), fill: deck.fill });
       }
       const input = JSON.stringify({ version: 1, operation: "admit", profile: pins.profile, engine_build_id: pins.engine_build_id, server_build_id: pins.server_build_id, catalog_sha256: pins.catalog_sha256, format: id, decks: native });
       if (Buffer.byteLength(input) > 65_536 || signal.aborted) return unavailable();
@@ -130,10 +133,16 @@ function gaps(inspection: unknown): { unplayable?: UnplayableCard[]; deck_issues
   const issues = Array.isArray(deck_issues) ? deck_issues.filter((i): i is string => typeof i === "string") : [];
   return { ...(unplayable.length ? { unplayable } : {}), ...(issues.length ? { deck_issues: issues } : {}) };
 }
+/** An admitted pile, each row once: exactly what was sent, or for `fewer` some of it. */
+function rows(value: unknown, sent: readonly NativeRow[], fewer: boolean): NativeRow[] | null {
+  if (!Array.isArray(value)) return null;
+  const same = value.every((row: Partial<NativeRow> | null, i) => sent.some(c => c.oracle_id === row?.oracle_id && c.count === row.count) && value.findIndex(other => other?.oracle_id === row?.oracle_id) === i);
+  return same && (fewer || value.length === sent.length) ? value : null;
+}
 /** An admitted seat's deck as the game records it: the request's own deck,
  * or for a filled precon as many cards with the same commanders, the host's
  * basic lands among them. */
-function gameCards(format: Format, value: unknown, request: NativeDeck & { fill: boolean }): GameCards | null {
+function gameCards(format: Format, value: unknown, request: SentDeck): AdmittedDeck["cards"] | null {
   const deck = value as NativeDeck | null;
   if (!deck || typeof deck !== "object" || !Array.isArray(deck.commanders) || deck.commanders.join("\n") !== request.commanders.join("\n") || !Array.isArray(deck.cards)) return null;
   const seen = new Set<string>();
