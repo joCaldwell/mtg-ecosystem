@@ -145,10 +145,15 @@ export interface GameSeatView {
   handle: string | null;
   /** Null as `handle` is. */
   online: boolean | null;
+  /** How long the game has waited for this person's open decision, in ms when
+   * answered: a browser's clock is never compared with the site's. Shared games only;
+   * absent when nothing is theirs to decide. */
+  waited_ms?: number;
   /** Empty for a game that began from a board. */
   commanders: string[];
   art: CommanderArt[];
-  /** Null until the game has a result. */
+  /** Null until the game has a result, except `lost` for a person who is out of
+   * a game that others play on. */
   outcome: "won" | "lost" | "draw" | null;
 }
 /** A game as one of its players' browsers is told of it (server/game-view.ts):
@@ -172,6 +177,9 @@ export interface GameView extends Pick<StoredGame, "id" | "format" | "state" | "
   starting: boolean;
   /** A problem report may keep it, and a finished one can be practised from. */
   reportable: boolean;
+  /** For everyone seated in a shared game: the lobby it came from, for a rematch.
+   * It is no right to read that lobby, which decides itself who may. */
+  lobby_id?: string;
 }
 /** Raw UTF-8 JSON wire payloads for the first read of a match session.
  * Validated verbatim by the browser SDK before any state is published. */

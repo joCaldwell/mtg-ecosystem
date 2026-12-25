@@ -1,4 +1,4 @@
-import { ServiceError, type Actor, type ApplicationPorts, type FrozenLobby, type LobbyProblem, type LobbyRequests } from "@mtg-ecosystem/deck-builder/application";
+import { ServiceError, type Actor, type ApplicationPorts, type FrozenLobby, type FrozenPerson, type LobbyProblem, type LobbyRequests } from "@mtg-ecosystem/deck-builder/application";
 import { DEFAULT_FORMAT } from "@mtg-ecosystem/deck-builder/formats";
 import type { GameAdmission, GameCoordinatorOptions, GameIdentity, GameOpening, NativeGameAdapter, PreconDeck, SeatDeck, SeatGrant, StoredGame } from "../shared/contracts.ts";
 import { ended, hash, playedDecks, sameIdentity, type createAdmissionChecker } from "./games-admission.ts";
@@ -45,7 +45,7 @@ export function createSharedGames(ctx: SharedContext) {
     if (status === "update_required") throw new Refused({ kind: "update_required" });
     if (status !== "online" || !native) throw new Refused({ kind: "server_offline" });
     if (!native.lifecycle_qualified || !browserQualified({ server }, native)) throw new Refused({ kind: "update_required" });
-    const busy = seats.find(({ user_id }) => occupied(user_id));
+    const busy = seats.find(seat => !seat.bot && occupied(seat.user_id));
     if (busy) throw new Refused({ kind: "busy", seat: busy.seat });
     return native;
   }
@@ -72,11 +72,11 @@ export function createSharedGames(ctx: SharedContext) {
       }
     }));
     if ("problem" in lobby) return lobby;
-    const { seats, server_id: server } = lobby;
+    const { server_id: server } = lobby, seats = lobby.seats.filter((seat): seat is FrozenPerson & { deck: { precon: number } } => !seat.bot && "precon" in seat.deck);
     dropPrepared(actor.user_id);
     let record: StoredGame;
     try {
-      if (seats[0]?.user_id !== actor.user_id || seats.length < 2 || seats.some(({ seat }, at) => seat !== at)) throw new Refused({ kind: "failed" });
+      if (seats[0]?.user_id !== actor.user_id || seats.length < 2 || seats.length !== lobby.seats.length || seats.some(({ seat }, at) => seat !== at)) throw new Refused({ kind: "failed" });
       const decks = seats.map(({ seat, deck }): PreconDeck => { const found = precon(deck.precon, DEFAULT_FORMAT); if (!found) throw new Refused({ kind: "deck", seat }); return found; });
       // Only now do the lists leave the site.
       const { admission, decks: played } = await admissions.check(DEFAULT_FORMAT, decks, server, true, true);
