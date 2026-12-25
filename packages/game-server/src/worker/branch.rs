@@ -348,7 +348,7 @@ pub fn branch(
     let catalog = Catalog::read(&catalog_text)?;
     let config: MatchStart =
         strict_read(&config_text).map_err(|_| "source match config unreadable")?;
-    if !config.same_but_seed(&proposed) {
+    if !config.same_but_seed(&proposed, target_binding.start.drawn()) {
         return Err("source match config differs from binding".into());
     }
 

@@ -2,19 +2,20 @@ import { findFormat, FORMATS, wrongSize } from "@mtg-ecosystem/deck-builder/form
 import { useFolders } from "../../app/Folders.tsx";
 import { usePlaySetup } from "../../app/PlaySetup.tsx";
 import { useEffect, useMemo, useState } from "react";
-import { api, type GameServersView } from "../../api/client.ts";
+import { api, ApiError, type GameServersView } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { useGameServers } from "../../api/useGameServers.ts";
 import { type PlaySelection, href, navigate } from "../../app/routes.ts";
 import { cancelDeckImagePrefetch, prefetchDeckImages } from "../../app/deck-image-cache.ts";
-import { gameBrowserHost, preloadLiveGameModule } from "../../app/game-host.ts";
+import { continueMatch, gameBrowserHost, useMatchToContinue, preloadLiveGameModule } from "../../app/game-host.ts";
 import { deckRecords } from "../../domain/gameHistory.ts";
 import { DeckArt } from "../../mtg/index.ts";
 import { Button, ButtonLink, IconButton, Dot, ErrorLine, Loading, Page, PageHeader, Icon, Select, type SelectOption } from "../../ui/index.ts";
-import { OpenGame, openGame } from "./GameLaunch.tsx";
+import { OpenGame, OpenMatch, openGame } from "./GameLaunch.tsx";
 import { SavedGames } from "./SavedGames.tsx";
 import { RenameGame } from "./Recap.tsx";
 import { ImportDialog } from "../import/index.tsx";
+import { Sideboarding } from "./Sideboarding.tsx";
 import { FriendsLobby } from "./FriendsLobby.tsx";
 import { Lobby } from "./Lobby.tsx";
 import styles from "./PlayPage.module.css";
@@ -49,6 +50,25 @@ function Setup({ deckId: requested, precon: requestedPrecon, format: requestedFo
   const games = gameBrowserHost.useSavedGames();
   // Keep setup accessible while an open game blocks launching another.
   const open = games.data ? openGame(games.data.games) : undefined;
+  // A match stands open between its games, and before the first while its player chooses who starts.
+  const openMatch = useQuery(api.openMatch, [games.data], { resources: [] });
+  const match = open ? undefined : openMatch.data?.match ?? undefined, waiting = match?.next ? { ...match, next: match.next } : undefined;
+  // Whoever leaves the table as a game ends is here before the site has saved its result.
+  useEffect(() => {
+    if (!open) return;
+    const timer = setInterval(() => {
+      if (!document.hidden) void api.getGame(open.id).then(
+        ({ game }) => { if (game.state !== open.state || !openGame([game])) games.reload(); },
+        error => { if (error instanceof ApiError && error.status === 404) games.reload(); });
+    }, 3_000);
+    return () => clearInterval(timer);
+  }, [open?.id, open?.state, games.reload]);
+  // Another tab may have begun one since; starting a game here would close it unseen.
+  useEffect(() => {
+    window.addEventListener("focus", openMatch.reload);
+    return () => window.removeEventListener("focus", openMatch.reload);
+  }, [openMatch.reload]);
+  const continuing = useMatchToContinue();
   const [launching, setLaunching] = useState<string | null>(null);
   const listed = hostOptions(servers.data);
   // Keep a listed host even when offline. Replace a removed default only
@@ -81,7 +101,7 @@ function Setup({ deckId: requested, precon: requestedPrecon, format: requestedFo
   const playerKey = explicit ?? player;
   const deckId = playerKey.startsWith("deck:") ? Number(playerKey.slice(5)) : undefined;
   const precon = playerKey.startsWith("precon:") ? Number(playerKey.slice(7)) : undefined;
-  const history = useQuery(() => games.data ? api.gameHistory() : Promise.resolve({ games: [] }), [games.data], { resources: [] });
+  const history = useQuery(() => games.data ? api.gameHistory() : Promise.resolve({ games: [] }), [games.data, openMatch.data?.match?.id ?? null], { resources: [] });
   const records = useMemo(() => deckRecords(history.data?.games ?? []), [history.data]);
   // An explicit link wins. Never discard a saved choice while its catalog is pending.
   useEffect(() => {
@@ -134,8 +154,13 @@ function Setup({ deckId: requested, precon: requestedPrecon, format: requestedFo
         <OpenGame game={open} deckName={"precon" in open.deck ? open.deck.name : decks.loading ? undefined : openDeck?.name ?? null} onChanged={games.reload}
           rename={open.owner && !open.practice && <IconButton label="Rename game" onClick={() => setRenaming(true)}><Icon name="pencil" /></IconButton>} />
       </DeckArt>}
+      {waiting && <DeckArt variant="game" cards={waiting.seats[0]?.art} priority="high" named>
+        <OpenMatch match={waiting} deckName={waiting.seats[0]?.deck_name ?? undefined} onContinue={() => continueMatch(waiting.id)} onChanged={openMatch.reload} />
+      </DeckArt>}
+      {!open && openMatch.error && <ErrorLine action={{ label: "Try again", onAction: openMatch.reload }}>Couldn't check for an open match.</ErrorLine>}
+      {continuing && <Sideboarding key={continuing} matchId={continuing} back="Back to Play" onClose={() => { continueMatch(null); games.reload(); }} />}
       <div className={styles.controls}>
-        {open && <strong>Next game</strong>}
+        {(open || waiting) && <strong>Next game</strong>}
         <Select aria-label="Format" fitLabel value={format.id} disabled={launching !== null} options={FORMATS.map(({ id, name }) => ({ value: id, label: name }))}
           onChange={id => { if (requested || requestedPrecon) navigate({ page: "play", server }); setFormat(id); }} />
         {servers.error && !servers.data ? <ErrorLine action={{ label: "Try again", onAction: servers.reload }}>Couldn't load your servers.</ErrorLine> : !servers.data ? <Loading /> : <>
@@ -153,8 +178,8 @@ function Setup({ deckId: requested, precon: requestedPrecon, format: requestedFo
         </div>
       </div>
       {decks.error && !decks.data ? <ErrorLine action={{ label: "Try again", onAction: decks.reload }}>Couldn't load your decks.</ErrorLine> : decks.loading || switching ? <Loading /> : decks.data &&
-        <Lobby key={format.id} playerKey={playerKey} precons={precons} decks={decks.data} playable={listedDecks.loading ? undefined : playable} blocked={listedDecks.data?.blocked} records={records} host={games.loading ? null : runOn}
-          gameOpen={!!open} onConflict={games.reload}
+        <Lobby key={format.id} playerKey={playerKey} precons={precons} decks={decks.data} playable={listedDecks.loading ? undefined : playable} blocked={listedDecks.data?.blocked} records={records} host={games.loading || openMatch.loading || openMatch.error ? null : runOn}
+          gameOpen={open ? "game" : waiting ? "match" : undefined} onConflict={games.reload}
           onLaunching={on => {
             if (on) void preloadLiveGameModule();
             setLaunching(on && host ? host.value : null);

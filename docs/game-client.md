@@ -18,7 +18,8 @@ Browser client contract for authorized game sessions, command journaling, live t
 
 - Bootstrap identity must match the host's pinned builds. The match's catalog digest is host-private: it names every deck.
 - The table opens for the seat the site's `GameView` names, never one a file claims. What a tab keeps of a game is keyed by account, match and seat.
-- A shared game names people by handle. Core and the log keep saying "Seat N"; names are put in where text is shown. It has no recap, replay, rounds or report. Only the host resumes or ends it; anyone else can leave it while it is paused.
+- A shared game names people by handle. Core and the log keep saying "Seat N"; names are put in where text is shown. It has no recap, replay, rounds or report. Only the host resumes or ends it; anyone else still in it can leave while it is paused.
+- Between people everyone confirms their opening hand once, in the step where a card such as a Leyline is used. An empty question answered by the client would tell who holds none. One bar above the hand says who the table waits for, never a bot. Its clock is the site's `waited_ms`, or this page's once it saw the decision open.
 - Seat capabilities live in memory only (discarded on unmount or reload).
 - Acquire the exclusive Web Lock before every session network or journal operation.
 - Cap `Retry-After` cooldowns at ≤60 s.
@@ -38,6 +39,7 @@ Browser client contract for authorized game sessions, command journaling, live t
 - **Combat forecast (Josh, 2026-12-22):** Attacked chips show only core's damage forecast; client computes nothing and shows nothing or no hint when core has no result.
 - **Board focus (Josh, 2026-12-14):** A picked board holds until the turn changes; unpicked, an eliminated player sees the turn player's board and a finished game shows the winner's.
 - **Decision bar and casting (Josh, 2026-12-24):** At priority the bar lists no card; while offering choices, Space never passes with an empty stack, never declines while a creature awaits a partner, never drops an attack and never casts without targets. Cancel sends wire `cancel` only; red marks only a refused answer (no draft errors). Payment strip uses core's counts only; label side effects and non-mana creature taps before commitment; confirm losing floating mana by default. Live looks count every shown card and wait even with none on offer; follow-up order answers only on exact candidate match. `Gallery`/`CenterStage` eligibility comes only from core (no opponent library); face-down exiled cards show their face only to a viewer core lets look.
+- **Best of three (Josh, 2026-12-25):** Leaving the window that asks who begins never draws again. A match without a result stays reachable from Play, to continue or end. The score sits by the Panorama toggle.
 - **Rules on/off from a board:** Starting rules from a playtest board launches a new game without altering the playtest. Switching rules off ends that game and reopens the playtest as it was or with the exported board (after a rules error, the last retained exportable board, if any) as one undo step after listing what the playtest cannot hold. While rules are on, nothing is placed or cast by hand; unrepresentable facts are refused all at once, never guessed; left-out cards and opponent decks stay remembered with that playtest only.
 
 ## Native delivery and operator procedure

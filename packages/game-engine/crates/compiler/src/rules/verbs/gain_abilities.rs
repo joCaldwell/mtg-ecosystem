@@ -62,7 +62,7 @@ pub(super) fn lower(
             return Err(operand("granted_ability", "keyword_choice:count"));
         }
         let announced = cx.program.targets.len();
-        let chooser = pilot_player(cx, &choice.who)?;
+        let chooser = cx.doer(&choice.who)?;
         return choices::choose_one(cx, chooser, announced, &choice.options, |cx, keyword| {
             let mut abilities = abilities.to_vec();
             abilities[at] = ast::GainedAbility::Keyword(Box::new(ast::GainedAbilityKeyword {
@@ -96,13 +96,11 @@ pub(super) fn lower(
                         .as_deref()
                         .is_some_and(crate::compose::costs::your_graveyard) =>
             {
-                let mut filter = each.filter.clone();
-                filter.zone = None;
                 SetExpr::Matching {
                     zone: kir::ZoneExpr::Graveyard {
                         of: PlayerExpr::you(cx.context),
                     },
-                    filter: crate::operands::lower_card_filter(&filter)?,
+                    filter: cx.zoned(&each.filter)?,
                 }
             }
             _ => return Err(operand("flashback_subject", variant(object))),
@@ -172,7 +170,10 @@ pub(super) fn lower(
             None => named::live(cx, what)?,
             Some(_) => None,
         }
-        .map_or_else(|| named::acts_on(cx, what, TargetRequirement::Object), Ok),
+        .map_or_else(
+            || named::acts_on(cx, what, TargetRequirement::Permanent),
+            Ok,
+        ),
         // CR 611.2c, 608.2c: "they" is the set an earlier step captured.
         ast::EffectGainAbilitiesWhat::Recipient(_) => card_result::recipient_result(cx, what)
             .and_then(|set| set.ok_or_else(|| operand("grant_recipient", "step_result"))),

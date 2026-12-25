@@ -1,12 +1,13 @@
 //! Cast-history conditions, cast-mana checks, and paid-cost / kicker queries.
 
+use crate::operands::{Printed, Thing};
 use mtg_contracts::kir::{
     self, Cmp, Cond, HistoryAggregate, HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow,
     HistoryZone, Ref,
 };
 use mtg_contracts::{CardKind, CastKeyword, Color, ManaTest, PaidOptions, SourceMark, SpendOnly};
 
-use super::{Check, actor, fixed_comparison};
+use super::{Check, fixed_comparison, one_player};
 use crate::compose::{Pred, cast_options, condition, present_fields};
 use crate::resolution::{RefEntry, ResolvedRef, object_role_label};
 use crate::{Failure, ast, unsupported};
@@ -84,7 +85,8 @@ pub(super) fn cast(clause: &ast::ConditionCastCount) -> Option<Check> {
         }
         Who::AllPlayersCombined => (HistoryPlayer::Any, false),
         Who::PlayerRef(who)
-            if let Some(player @ (HistoryPlayer::Any | HistoryPlayer::Opponents)) = actor(who) =>
+            if let Some(player @ (HistoryPlayer::Any | HistoryPlayer::Opponents)) =
+                one_player(who) =>
         {
             (player, true)
         }
@@ -119,9 +121,9 @@ pub(super) fn cast(clause: &ast::ConditionCastCount) -> Option<Check> {
             }) =>
         {
             HistoryCast {
-                spell: Pred(vec![kir::Atom::NotType {
+                spell: Pred(vec![kir::Atom::isnt(kir::Atom::Type {
                     kind: CardKind::Creature,
-                }]),
+                })]),
                 ..HistoryCast::default()
             }
         }
@@ -160,12 +162,8 @@ pub(super) fn cast(clause: &ast::ConditionCastCount) -> Option<Check> {
                 matches!(*field, "cls" | "colors" | "types" | "all_of" | "any_of")
             }) =>
         {
-            let printed = ast::ObjectFilter {
-                cls: None,
-                ..what.as_ref().clone()
-            };
             HistoryCast {
-                spell: crate::operands::lower_event_filter(&printed).ok()?,
+                spell: Printed::event().describe(what, Thing::Spell).ok()?,
                 ..HistoryCast::default()
             }
         }

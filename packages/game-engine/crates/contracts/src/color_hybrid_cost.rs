@@ -52,6 +52,7 @@ impl ColorHybridSymbol {
     }
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ColorHybridSymbol {

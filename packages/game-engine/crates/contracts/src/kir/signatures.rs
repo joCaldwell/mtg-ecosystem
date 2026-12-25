@@ -149,7 +149,9 @@ impl OperandClass {
                 _ if !player.is_group() => Some(Self::TargetRelation),
                 _ => Some(Self::PlayerDomain),
             },
-            PlayerExpr::EachPlayer | PlayerExpr::OpponentsOf { .. } => Some(Self::PlayerDomain),
+            PlayerExpr::EachPlayer
+            | PlayerExpr::OpponentsOf { .. }
+            | PlayerExpr::Targets { .. } => Some(Self::PlayerDomain),
         }
     }
 

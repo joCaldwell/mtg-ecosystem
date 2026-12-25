@@ -91,7 +91,7 @@ impl Walk<'_, '_> {
                 // CR 608.2h: an answer is read as the rules are set.
                 let rest = filter.without_answers();
                 return Ok(!filter.0.is_empty()
-                    && crate::kir::statics::declaration_pred_valid(&rest)
+                    && crate::kir::Acting::Permanent.reads(&rest)
                     && !names_object(&rest)
                     && of.as_ref().is_none_or(|player| !player.is_group())
                     && except

@@ -116,8 +116,24 @@ impl ObjectFacts for DerivedObject<'_> {
             .bears(self.object, attachment)
             .map_or(Tri::Unknown, Tri::from)
     }
+    fn on_a(&self, view: crate::query::PlayerView, to: &mtg_contracts::kir::Pred) -> Tri {
+        let host = match self.object.attached_to {
+            Some(AttachmentHost::Object(host)) => host,
+            _ => return Tri::No,
+        };
+        self.game.current(host).map_or(Tri::No, |host| {
+            crate::query::matches_view(&object_facts(self.game, host), view, to)
+        })
+    }
     fn transformed(&self) -> Tri {
         self.game.is_transformed(self.object).into()
+    }
+    fn printed_as(&self, layout: mtg_contracts::FaceLayout) -> crate::query::Tri {
+        if self.exiled_face_down() {
+            return Tri::No;
+        }
+        let view = CopiableView::Live(self.object.id);
+        self.game.printed_as(self.object.id, view, layout).into()
     }
     fn base(&self) -> Option<Cow<'_, Characteristics>> {
         if self.exiled_face_down() {
@@ -266,6 +282,27 @@ impl RulesTxn {
             && object.face() == mtg_contracts::CardFace::Back
             && copiable_identity::definition(self, object.id.card).is_ok_and(Definition::transforms)
     }
+    /// CR 707.2, 708.2: whether the card whose values `of` has is printed so;
+    /// a face-down object is of no card. CR 707.8, 712.1: the card itself has
+    /// two faces or one, whatever `object` is a copy of.
+    pub(super) fn printed_as(
+        &self,
+        object: ObjectId,
+        of: CopiableView<'_>,
+        layout: mtg_contracts::FaceLayout,
+    ) -> bool {
+        use mtg_contracts::FaceLayout::{ModalDoubleFaced, Transforming};
+        let Some(key) = (self.copiable_values(of).ok()).and_then(|values| values.key().ok()) else {
+            return false;
+        };
+        let printed = match layout {
+            ModalDoubleFaced | Transforming => {
+                (self.physical_definition(object.card)).map(|card| card.layout)
+            }
+            _ => self.card_layout(key),
+        };
+        printed == Ok(layout)
+    }
     pub(super) fn was_transformed(&self, fact: &ObjectBefore) -> bool {
         self.is_transformed(&fact.restored_object())
     }
@@ -310,8 +347,7 @@ impl ObjectFacts for BeforeFacts<'_> {
         you: PlayerId,
         source: Option<ObjectId>,
     ) -> Option<Quantity> {
-        let of = (self.fact.object, self.fact.controller);
-        self.game.history_of(of, query, you, source)
+        self.game.history_before(self.fact, query, you, source)
     }
     fn zone(&self) -> Zone {
         self.fact.zone
@@ -389,8 +425,17 @@ impl ObjectFacts for BeforeFacts<'_> {
     fn bears(&self, attachment: &str) -> Tri {
         self.fact.bore(attachment).into()
     }
+    fn modified(&self) -> Tri {
+        self.fact.modified().into()
+    }
     fn transformed(&self) -> Tri {
         self.game.was_transformed(self.fact).into()
+    }
+    fn printed_as(&self, layout: mtg_contracts::FaceLayout) -> crate::query::Tri {
+        (self
+            .game
+            .printed_as(self.fact.object, self.fact.view(), layout))
+        .into()
     }
     fn base(&self) -> Option<Cow<'_, Characteristics>> {
         Some(self.fact.base_characteristics())
@@ -424,5 +469,32 @@ impl ObjectFacts for BeforeFacts<'_> {
                 }),
             _ => Tri::Unknown,
         }
+    }
+    // CR 509.1g-h, 608.2h: now while it is here, else as it last was.
+    fn related(&self, how: Relation, other: &mtg_contracts::kir::Ref) -> Tri {
+        use mtg_contracts::kir::Ref;
+        let host = |holder| {
+            (self.game.current(holder).ok())
+                .and_then(|holder| holder.attached_to)
+                .and_then(AttachmentHost::object)
+        };
+        let other = match other {
+            Ref::Source => self.holder,
+            Ref::AttachedTo => self.holder.and_then(host),
+            _ => None,
+        };
+        let Some(other) = other else {
+            return Tri::Unknown;
+        };
+        if let Ok(object) = self.game.current(self.fact.object) {
+            return self.game.is_related(object, how, other).into();
+        }
+        let opposed = self.fact.combat.opposed.contains(&other);
+        match how {
+            Relation::Attached => self.fact.attached_to == Some(AttachmentHost::Object(other)),
+            Relation::Blocking => self.fact.combat.blocking && opposed,
+            Relation::Blocked => self.fact.combat.attacked.is_some() && opposed,
+        }
+        .into()
     }
 }

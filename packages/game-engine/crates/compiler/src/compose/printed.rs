@@ -37,9 +37,6 @@ use super::*;
 use ast::{PrintedCarrier, PrintedClause};
 use resolution::AbilityPaths;
 
-mod action_operands;
-pub(super) use action_operands::action_operands;
-
 fn disagrees() -> Failure {
     unsupported(
         "compose.effects",
@@ -809,12 +806,31 @@ impl Carriers {
                     if target
                         .selection_id
                         .as_ref()
-                        .is_some_and(|id| !announced.insert(id)) =>
+                        .is_some_and(|id| !announced.insert(id.as_str())) =>
                 {
                     clauses.retain(|(at, _)| !contains_path(path, at));
                 }
                 ast::AbilityNode::Object(ast::ObjectRef::AnyTarget(target)) => {
                     if matches!(target.count.as_deref(), Some(ast::Amount::Chosen(count))
+                        if count.minimum == 0 && count.maximum.is_none())
+                    {
+                        unbounded.insert(format!("{path}/count"));
+                    }
+                }
+                ast::AbilityNode::Player(
+                    ast::PlayerRef::TargetPlayer(_) | ast::PlayerRef::TargetOpponent(_),
+                ) if let Some(id) = paths.selection_id(path)
+                    && !announced.insert(id) =>
+                {
+                    clauses.retain(|(at, _)| !contains_path(path, at));
+                }
+                ast::AbilityNode::Player(who) => {
+                    let count = match who {
+                        ast::PlayerRef::TargetPlayer(target) => target.count.as_deref(),
+                        ast::PlayerRef::TargetOpponent(target) => target.count.as_deref(),
+                        _ => None,
+                    };
+                    if matches!(count, Some(ast::Amount::Chosen(count))
                         if count.minimum == 0 && count.maximum.is_none())
                     {
                         unbounded.insert(format!("{path}/count"));

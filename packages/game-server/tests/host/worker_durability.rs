@@ -752,7 +752,7 @@ fn branch_forks_verified_decision_through_lifecycle_and_recovers() {
     assert_ne!(fs::read(dst_root.join("operator.json")).unwrap(), src_op);
     let mut dst_binding = binding.clone();
     dst_binding.id = dst_id.clone();
-    assert!(cfg.same_but_seed(&check(&dst_binding).unwrap()));
+    assert!(cfg.same_but_seed(&check(&dst_binding).unwrap(), true));
     let dst_reg = MatchRegistry::open(&dst_root.join("registry")).unwrap();
     let [dst_item] = dst_reg.load_all_matches().unwrap().try_into().ok().unwrap();
     assert_eq!(

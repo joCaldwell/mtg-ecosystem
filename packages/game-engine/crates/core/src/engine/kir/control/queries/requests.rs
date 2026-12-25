@@ -195,7 +195,7 @@ fn object_pick_request(
     let bound = |n| u32::try_from(n).map_err(|_| "too many public candidates");
     let cards = node.card_pick();
     if cards.as_ref().is_some_and(CardPick::ordered) && maximum > 1 {
-        return Ok(Some(txn.order(
+        return Ok(Some(txn.order_some(
             player,
             if cards.is_some_and(|cards| cards.beneath()) {
                 Reason::OrderLibraryBottom
@@ -203,7 +203,7 @@ fn object_pick_request(
                 Reason::OrderLibraryTop
             },
             candidates,
-            bound(maximum)?,
+            bound(minimum.min(maximum))?..=bound(maximum)?,
         )));
     }
     Ok(

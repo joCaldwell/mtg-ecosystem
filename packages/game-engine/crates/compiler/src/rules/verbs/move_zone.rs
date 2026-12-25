@@ -103,7 +103,7 @@ pub(super) fn lower(
         }
         // CR 903.3d: a player moves the commanders they control.
         let mover = match who.as_deref() {
-            Some(who) => pilot_player(cx, who)?,
+            Some(who) => cx.doer(who)?,
             None => return Err(step("move-zone", "mover")),
         };
         let set = referent::board_set(cx, what)?;
@@ -220,7 +220,7 @@ pub(super) fn lower(
                 to,
             }));
         }
-        if let Some(set) = graveyard_set(cx, what)? {
+        if let Some(set) = cards_elsewhere(cx, what)? {
             // CR 110.2a: your graveyard's cards, or every graveyard's.
             if !matches!(&set, SetExpr::Matching { zone, .. }
                 if *zone == kir::ZoneExpr::Graveyards
@@ -316,7 +316,7 @@ pub(super) fn lower(
             return Ok(picked);
         }
     }
-    let mover = (who.as_deref().map(|who| pilot_player(cx, who))).transpose()?;
+    let mover = (who.as_deref().map(|who| cx.doer(who))).transpose()?;
     if controller.is_some() {
         return Err(step("move-zone", "mover"));
     }
@@ -391,7 +391,7 @@ pub(super) fn lower(
     if yours && !owned && referent::successor(cx, what)?.is_none() {
         return Err(operand("destination", "library"));
     }
-    let what = moving::which(cx, what, TargetRequirement::Object)?;
+    let what = moving::which(cx, what, TargetRequirement::Permanent)?;
     // CR 400.3: "its owner puts it" there: into their own library or hand.
     if let Some(mover) = mover
         && !matches!(&what, SetExpr::One { object }
@@ -410,7 +410,7 @@ fn your_cards(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<SetEx
         let Some((set, filter, true)) = card_result::public_cards(cx, &all.filter)? else {
             return Ok(None);
         };
-        let filter = crate::operands::lower_card_filter(&filter)?;
+        let filter = cx.cards(&filter)?;
         return Ok(Some(selection::matching(set, filter)));
     }
     // CR 406.2: so is a card an earlier step exiled from your library.
@@ -455,9 +455,9 @@ fn owners_set(
             if !referent::each_graveyard(who, what) {
                 return Ok(None);
             }
-            graveyard_filter(cx, &set.filter, Some(PlayerExpr::EachPlayer))
+            cx.set(&set.filter, Some(&PlayerExpr::EachPlayer)).map(Some)
         }
-        (None, _, Some(OwnerControl)) => Ok(graveyard_set(cx, what)?.filter(|set| {
+        (None, _, Some(OwnerControl)) => Ok(cards_elsewhere(cx, what)?.filter(|set| {
             matches!(set, SetExpr::Matching { zone, .. } if *zone == kir::ZoneExpr::Graveyards)
         })),
         _ => Ok(None),
@@ -599,7 +599,7 @@ fn one_of_zones(what: &ast::ObjectRef) -> Option<Vec<ast::ObjectRef>> {
 /// CR 608.2c-d, 110.2: move cards of your hand or graveyard chosen as the
 /// instruction resolves. `None` when `what` names no such cards.
 pub(super) fn chosen(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
     to: Destination,
 ) -> Result<Option<Instruction>, Failure> {
@@ -616,23 +616,7 @@ pub(super) fn chosen(
             source_block: cx.source_block,
         }));
     }
-    let Some(cards) = chosen_cards(what, &Owner::Your)? else {
-        return Ok(None);
-    };
-    let ChosenCards { from, up_to, .. } = cards;
-    if to.orders() {
-        if up_to && cards.count > 1 {
-            return Err(operand("chosen_cards", "library_order"));
-        }
-    } else if from == ast::Zone::Hand && !matches!(to, Destination::Battlefield { .. }) {
-        return Err(operand("chosen_cards", "hand_destination"));
-    }
-    Ok(Some(moving::picked(
-        cx,
-        PlayerExpr::you(cx.context),
-        cards,
-        to,
-    )))
+    moving::picked(cx, PlayerExpr::you(cx.context), what, None, to)
 }
 
 /// CR 122.6: a stated number of counters each. `additional` reads the same:
@@ -645,7 +629,8 @@ pub(crate) fn fixed_entry_counters(
         .map(|item| {
             let only = (item.entrant.as_deref())
                 .map(|only| {
-                    crate::operands::lower_object_filter(only, PlayerExpr::static_controller())
+                    let mut at = Printed::rule();
+                    describe(only, Thing::Permanent, &mut at)
                 })
                 .transpose()?;
             let count = crate::operands::fixed_count(&item.count)

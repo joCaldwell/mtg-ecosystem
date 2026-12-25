@@ -194,8 +194,7 @@ fn view_condition(
     fn reads_tapped(atoms: &[Atom]) -> bool {
         atoms.iter().any(|a| match a {
             Atom::Tapped | Atom::Untapped => true,
-            Atom::AnyOf { alternatives } => alternatives.iter().any(|p| reads_tapped(&p.0)),
-            _ => false,
+            a => a.parts().iter().any(|p| reads_tapped(&p.0)),
         })
     }
     let usable = |filter: &Pred| !(taps && reads_tapped(&filter.0));

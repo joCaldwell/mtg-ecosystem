@@ -18,7 +18,7 @@ import { deckWithheld, isAdmin, linkReadableSql } from "../safety.ts";
 import { type Actor, type DeckRole, isDeckOwner, requireDeckOwner, authorOf, PermissionError, requireUi } from "../actor.ts";
 import { recordActivity, withActivity } from "../activity.ts";
 import { lintProse, requireCardById } from "../cards.ts";
-import { copyLimit, DEFAULT_FORMAT, deckProblems, FORMAT_IDS, findFormat, formatOf, legalitySql, type Format, type Legality } from "../formats.ts";
+import { copyLimit, DEFAULT_FORMAT, inDeck, deckProblems, FORMAT_IDS, findFormat, formatOf, legalitySql, type Format, type Legality } from "../formats.ts";
 import { estimateCost, priceResolver, type PriceMetadata, type ResolvedPrice } from "../prices.ts";
 
 export type Role = "card" | "commander" | "companion";
@@ -163,7 +163,7 @@ export function setDeckCover(db: Database, actor: Actor, deckId: number, oracleI
   const deck = requireDeckOwner(db, actor, deckId);
   requireUi(actor, "choose a deck’s cover");
   if (formatOf(deck.format).commanders) throw new ServiceError("A deck with a commander shows its commander");
-  if (oracleId !== null && !db.prepare("SELECT 1 FROM deck_cards WHERE deck_id = ? AND oracle_id = ? AND maybe = 0").get(deckId, oracleId))
+  if (oracleId !== null && !db.prepare("SELECT 1 FROM deck_cards WHERE deck_id = ? AND oracle_id = ? AND maybe = 0 AND quantity > 0").get(deckId, oracleId))
     throw new ServiceError("Choose a card in this deck");
   withTransaction(db, () => {
     db.prepare("UPDATE decks SET cover_oracle_id = ? WHERE id = ?").run(oracleId, deckId);
@@ -230,6 +230,7 @@ export interface DeckSummary {
   /** The deck's newest activity by anyone, else its creation. */
   edited_at: string;
   card_count: number;
+  side_count: number;
   commanders: string[];
   commander_art: CardArt[];
   pending_items: number;
@@ -246,6 +247,7 @@ export function listDecks(db: Database, actor: Actor): DeckSummary[] {
               d.revision, d.edit_version, d.created_at, COALESCE(e.edited_at, d.created_at) AS edited_at, d.visibility, d.slug,
               (SELECT TOTAL(quantity) FROM deck_cards dc
                         WHERE dc.deck_id = d.id AND dc.role != 'companion' AND dc.maybe = 0) AS card_count,
+              (SELECT TOTAL(side) FROM deck_cards dc WHERE dc.deck_id = d.id) AS side_count,
               (SELECT COUNT(*) FROM proposal_items pi JOIN proposals pr ON pr.id = pi.proposal_id
                WHERE pr.deck_id = d.id AND pr.status = 'open' AND pi.status = 'pending') AS pending_items,
               (SELECT COUNT(*) FROM document_edits de
@@ -322,7 +324,7 @@ export function recomputeIdentity(db: Database, actor: Actor, deckId: number): v
   const cards = db
     .prepare(
       `SELECT c.ci_mask, c.color_identity FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id
-       WHERE dc.deck_id = ? AND dc.maybe = 0 AND ${led ? "dc.role = 'commander'" : `${FRONT_TYPE} NOT LIKE '%Land%'`}`,
+       WHERE dc.deck_id = ? AND dc.maybe = 0 AND dc.quantity > 0 AND ${led ? "dc.role = 'commander'" : `${FRONT_TYPE} NOT LIKE '%Land%'`}`,
     )
     .all(deckId) as unknown as Array<{ ci_mask: number; color_identity: string }>;
   const letters = new Set(cards.flatMap((c) => [...c.color_identity]));
@@ -341,7 +343,10 @@ export interface DeckCardRow {
   role: Role;
   maybe: number;
   maybe_note: string;
+  /** Copies in the deck; 0 for a card only in the sideboard. */
   quantity: number;
+  /** Copies in the sideboard. */
+  side: number;
 }
 
 export function findDeckCard(
@@ -352,7 +357,7 @@ export function findDeckCard(
   requireDeck(db, actor, deckId);
   const row = db
     .prepare(
-      `SELECT oracle_id, slot_id, role, maybe, maybe_note, quantity
+      `SELECT oracle_id, slot_id, role, maybe, maybe_note, quantity, side
        FROM deck_cards WHERE deck_id = ? AND oracle_id = ?`,
     )
     .get(deckId, oracleId) as DeckCardRow | undefined;
@@ -820,6 +825,7 @@ export function unshortlistCard(db: Database, actor: Actor, deckId: number, orac
 
 export interface DeckCardView extends ResolvedPrice {
   printings?: ChosenPrinting[];
+  side_printings?: ChosenPrinting[];
   oracle_id: string;
   name: string;
   mana_cost: string | null;
@@ -847,7 +853,10 @@ export interface DeckCardView extends ResolvedPrice {
   /** 1 = on the maybe list: considered for the deck, not part of the 100. */
   maybe: number;
   maybe_note: string;
+  /** Copies in the deck; 0 for a card only in the sideboard. */
   quantity: number;
+  /** Copies in the sideboard. */
+  side: number;
   /** Most copies the card allows (copyLimit); null when there is no limit. */
   copy_limit: number | null;
   /** Offered panel roles, not write restrictions or companion-condition checks. */
@@ -874,14 +883,16 @@ function readDeck(db: Database, actor: Actor, deckId: number, opts: { pricesFor?
       `SELECT c.oracle_id, c.name, c.mana_cost, c.cmc, c.type_line, c.oracle_text,
               c.power, c.toughness, c.loyalty, c.color_identity, c.ci_mask, c.layout, c.faces_json,
               ${legalitySql(format, "c.legalities")} AS legality, c.is_commander, c.image_small, c.image_normal, c.image_art_crop, c.artist, c.retired,
-              dc.slot_id, dc.role, dc.maybe, dc.maybe_note, dc.quantity, dc.printings AS picks
+              dc.slot_id, dc.role, dc.maybe, dc.maybe_note, dc.quantity, dc.side, dc.printings AS picks, dc.side_printings AS side_picks
        FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id
        WHERE dc.deck_id = ? ORDER BY c.name`,
     )
-    .all(deckId) as unknown as (DeckCardView & { picks: string } & Pick<ManaCard, "layout" | "faces_json">)[]).map(({ picks, ...card }) => {
-      if (picks !== "[]") {
-        card.printings = (JSON.parse(picks) as Allocation[]).map(p => chosenPrinting(db, card.oracle_id, p, prices.currency));
-        const art = card.printings[0]?.printing;
+    .all(deckId) as unknown as (DeckCardView & { picks: string; side_picks: string } & Pick<ManaCard, "layout" | "faces_json">)[]).map(({ picks, side_picks, ...card }) => {
+      const chosen = (json: string) => (JSON.parse(json) as Allocation[]).map(p => chosenPrinting(db, card.oracle_id, p, prices.currency));
+      if (picks !== "[]") card.printings = chosen(picks);
+      if (side_picks !== "[]") card.side_printings = chosen(side_picks);
+      if (card.printings || card.side_printings) {
+        const art = (card.printings ?? card.side_printings)![0]?.printing;
         if (art?.image_normal) {
           card.image_normal = card.image_small = art.image_normal;
           card.image_art_crop = art.image_art_crop;
@@ -919,11 +930,11 @@ function readDeck(db: Database, actor: Actor, deckId: number, opts: { pricesFor?
   const pendingItems = opts.withoutPending ? [] : prices.resolve(db
     .prepare(
       `SELECT pi.oracle_id, pi.action, pi.to_maybe, pi.slot_id, dc.slot_id AS current_slot_id,
-              dc.maybe AS current_maybe, dc.role AS current_role
+              iif(dc.quantity = 0, 1, dc.maybe) AS current_maybe, dc.role AS current_role
        FROM proposal_items pi
        JOIN proposals p ON p.id = pi.proposal_id
        LEFT JOIN deck_cards dc ON dc.deck_id = p.deck_id AND dc.oracle_id = pi.oracle_id
-       WHERE p.deck_id = ? AND p.status = 'open' AND pi.status = 'pending' AND pi.action != 'printing' ORDER BY pi.id`,
+       WHERE p.deck_id = ? AND p.status = 'open' AND pi.status = 'pending' AND pi.action != 'printing' AND pi.side = 0 ORDER BY pi.id`,
     )
     .all(deckId) as unknown as PendingItem[]);
 
@@ -993,7 +1004,9 @@ function computeState(
   const maybeCards = cards.filter((c) => c.maybe);
   // Every role that is actually in the deck — used for the legality checks,
   // which apply to the companion too but must not fire on a parked card.
-  const deckCards = cards.filter((c) => !c.maybe);
+  const deckCards = cards.filter(inDeck);
+  // The sideboard is checked and priced with the deck and counted in nothing else.
+  const sideCards = cards.filter((c) => c.side > 0);
   const mainCards = deckCards.filter((c) => c.role !== "companion");
   const cardCount = mainCards.reduce((n, c) => n + c.quantity, 0);
   const displayTypes = ["Creature", "Planeswalker", "Battle", "Instant", "Sorcery", "Artifact", "Enchantment"];
@@ -1127,7 +1140,7 @@ function computeState(
     maybe_count: maybeCards.length,
     slot_deltas: slotDeltas,
     /** Why the list is not a legal deck of its format. */
-    problems: deckProblems(format, deckCards),
+    problems: deckProblems(format, cards.filter((c) => !c.maybe)),
     land_count: landCount,
     average_mana_value: averageManaValue,
     curve,
@@ -1135,6 +1148,8 @@ function computeState(
     mana: analyzeMana(cards),
     type_counts: typeCounts,
     cost,
+    side_count: sideCards.reduce((n, c) => n + c.side, 0),
+    side_cost: { ...cost, ...estimateCost(sideCards.map((c) => ({ cents: c.cents, quantity: c.side }))) },
     ...(chosen.selected ? { chosen } : {}),
   };
 }

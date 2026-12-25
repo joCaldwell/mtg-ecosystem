@@ -6,6 +6,7 @@
 .inside small, .deck summary { font-size: var(--text-sm); color: var(--muted); }
 .won { color: var(--brand); }
 .up { transform: rotate(180deg); }
+.games { justify-self: start; }
 .form { display: grid; gap: var(--s-5); }
 .actions { justify-content: flex-end; }
 .body.body { padding: 0; background: var(--surface); line-height: var(--leading); }

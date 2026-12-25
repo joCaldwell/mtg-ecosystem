@@ -26,7 +26,7 @@ pub(super) fn player_rule(
     let until = continuous::until(cx, Some(duration), None)
         .ok_or_else(|| operand("duration", variant(duration)))?;
     let mut players = |who: &ast::PlayerRef| {
-        let player = pilot_player(cx, who)?;
+        let player = cx.doer(who)?;
         if reads_game_state(&player) {
             return Err(step("player-rule", "conditional_players"));
         }
@@ -142,6 +142,7 @@ fn reads_game_state(player: &PlayerExpr) -> bool {
         PlayerExpr::Is { .. }
         | PlayerExpr::ControllerOf { .. }
         | PlayerExpr::OwnerOf { .. }
+        | PlayerExpr::Targets { .. }
         | PlayerExpr::EachPlayer => false,
         PlayerExpr::OpponentsOf { player } => reads_game_state(player),
         PlayerExpr::Union { members } => members.iter().any(reads_game_state),
@@ -208,7 +209,7 @@ pub(super) fn prohibit(
         ast::GameProhibition::Variant0(x) => {
             let (who, action) = cast_prohibition(x)
                 .map_err(|code| step("prohibit", code.trim_start_matches("prohibit:")))?;
-            let player = pilot_player(cx, who)?;
+            let player = cx.doer(who)?;
             if reads_game_state(&player) {
                 return Err(step("prohibit", "conditional_players"));
             }
@@ -220,7 +221,7 @@ pub(super) fn prohibit(
         ast::GameProhibition::Activate(x) if x.who.is_some() => {
             let (who, action) = activate_prohibition(x)
                 .map_err(|code| step("prohibit", code.trim_start_matches("prohibit:")))?;
-            let player = pilot_player(cx, who)?;
+            let player = cx.doer(who)?;
             if reads_game_state(&player) {
                 return Err(step("prohibit", "conditional_players"));
             }
@@ -272,12 +273,9 @@ fn covered(
     let ast::ObjectRef::Each(each) = spells else {
         return Err(step(name, "spells"));
     };
-    let mut filter = (*each.filter).clone();
-    if filter.cls.take() != Some(ast::ObjectFilterCls::Spell) {
-        return Err(step(name, "spells"));
-    }
-    let spells = crate::operands::lower_static_filter(&filter)?;
-    let caster = pilot_player(cx, caster.ok_or_else(|| step(name, "caster"))?)?;
+    let mut at = Printed::rule();
+    let spells = describe(&each.filter, Thing::Spell, &mut at)?;
+    let caster = cx.doer(caster.ok_or_else(|| step(name, "caster"))?)?;
     if reads_game_state(&caster) {
         return Err(step(name, "conditional_players"));
     }

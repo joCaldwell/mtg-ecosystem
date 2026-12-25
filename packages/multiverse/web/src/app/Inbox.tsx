@@ -6,6 +6,12 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { api, type Inbox } from "../api/client.ts";
 import { useQuery } from "../api/useQuery.ts";
 import { waitingByDeck, waitingCount } from "../domain/inbox.ts";
+import { Badge } from "../ui/index.ts";
+
+export function EditCount({ count }: { count: number }) {
+  if (!count) return null;
+  return <Badge tone="brand">{count}<span className="visually-hidden"> {count === 1 ? "edit" : "edits"} waiting</span></Badge>;
+}
 
 interface InboxStore {
   inbox: Inbox | null;

@@ -189,11 +189,11 @@ impl Ask<'_> {
         };
         match self {
             Self::Things { set, fact } => {
-                let members = match set {
+                let members = set.parts().iter().map(|part| match part {
                     SetExpr::Matching { filter, .. } => filter.needs(),
                     // What a step or a choice named may be told by anything.
                     _ => Needs::ALL,
-                };
+                });
                 let fact = match fact {
                     OfThings::Number => Needs::default(),
                     OfThings::Greatest(stat) | OfThings::Least(stat) | OfThings::Total(stat) => {
@@ -203,7 +203,7 @@ impl Ask<'_> {
                     OfThings::Alike(what) => what.needs(),
                     OfThings::Other => Needs::ALL,
                 };
-                board.and(members).and(fact)
+                members.fold(board.and(fact), Needs::and)
             }
             Self::Thing { fact, .. } => match fact {
                 OfThing::Stat(stat) => board.and(stat.needs()),
@@ -243,13 +243,13 @@ impl Ask<'_> {
     /// CR 400.2: whether it reads cards of a hidden zone beyond their number.
     pub fn shows_hidden(self) -> bool {
         match self {
-            Self::Things {
-                set: SetExpr::Matching { zone, filter },
-                fact,
-            } => {
-                *zone == ZoneExpr::Anywhere
-                    || zone.hidden() && !(fact == OfThings::Number && filter.is_empty())
-            }
+            Self::Things { set, fact } => set.parts().iter().any(|part| match part {
+                SetExpr::Matching { zone, filter } => {
+                    *zone == ZoneExpr::Anywhere
+                        || zone.hidden() && !(fact == OfThings::Number && filter.is_empty())
+                }
+                _ => false,
+            }),
             _ => false,
         }
     }

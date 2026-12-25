@@ -102,7 +102,7 @@ pub(in super::super) fn lower(
             return Err(operand("target", "optional_group"));
         };
         let decider = match step.modifiers().decided_by {
-            Some(who) => super::super::pilot_player(cx, who)?,
+            Some(who) => cx.doer(who)?,
             None => PlayerExpr::you(cx.context),
         };
         let node = crate::compose::control::offer(cx.vars, decider, node)?;

@@ -115,7 +115,7 @@ pub(in crate::engine) fn reserve_battlefield_arrivals(
                             txn.effect_handle_id(viewer, &key).cloned()
                         }),
                     )?;
-                    let key = serde_json::to_vec(&row).map_err(|e| e.to_string())?;
+                    let key = mtg_contracts::compact_json_vec(&row)?;
                     Ok(((rank, key), id))
                 })
                 .collect::<Result<Vec<_>, String>>()?;

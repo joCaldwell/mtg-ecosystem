@@ -64,6 +64,9 @@ impl Counting<'_, '_, '_> {
     /// CR 608.2h, 109.5: how many things a set has.
     fn size(&self, set: &SetExpr) -> Result<(), KirError> {
         let walk = self.walk;
+        if let SetExpr::Union { parts } = set {
+            return parts.iter().try_for_each(|set| self.size(set));
+        }
         match (self.read, set) {
             (
                 Read::Step | Read::Question(_),
@@ -107,6 +110,9 @@ impl Counting<'_, '_, '_> {
     /// CR 208.1, 202.3, 105.2, 205.2a: one number over the things of a set.
     /// Which sets show it at all is the operand's own check (`Walk::amount`).
     fn over(&self, set: &SetExpr, fact: OfThings) -> Result<(), KirError> {
+        if let SetExpr::Union { parts } = set {
+            return parts.iter().try_for_each(|set| self.over(set, fact));
+        }
         let board = matches!(set, SetExpr::Matching { .. });
         if matches!(self.read, Read::Price | Read::Copies) && !board {
             return self.closed();
@@ -119,7 +125,8 @@ impl Counting<'_, '_, '_> {
                     zone:
                         zone @ (ZoneExpr::Battlefield
                         | ZoneExpr::Graveyards
-                        | ZoneExpr::Graveyard { .. }),
+                        | ZoneExpr::Graveyard { .. }
+                        | ZoneExpr::Exile),
                     filter,
                 },
                 fact,
@@ -384,7 +391,7 @@ impl Walk<'_, '_> {
     /// Whether the step can tell which players `player` names.
     pub(super) fn names(&self, player: &PlayerExpr) -> Result<(), KirError> {
         let known = match player {
-            PlayerExpr::EachPlayer => true,
+            PlayerExpr::EachPlayer | PlayerExpr::Targets { .. } => true,
             // CR 608.2h: the frame records the controller of a permanent
             // target, and a target of either sort is one or a player.
             one if one.target_or_controller_slot().is_some() => true,
@@ -420,11 +427,10 @@ impl Walk<'_, '_> {
                 // CR 108.3, 301.5f, 303.4m: the host's, while it is one.
                 | Ref::AttachedTo => true,
                 Ref::Grantor => self.env.granted,
-                // A stack target has no object facts.
-                Ref::Target { slot, .. } => !matches!(
-                    self.target(*slot)?.route(),
-                    Some(TargetRoute::Stack | TargetRoute::StackOrBattlefield)
-                ),
+                // An ability on the stack has no owner to name.
+                Ref::Target { slot, .. } => {
+                    (self.target(*slot)?.stack()).is_none_or(|holds| !holds.abilities())
+                }
                 _ => false,
             },
         };

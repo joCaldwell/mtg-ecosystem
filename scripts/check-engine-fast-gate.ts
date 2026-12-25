@@ -75,7 +75,7 @@ const GATE_CACHE_KEEP = 200;
 export const CRATE_DEPS: Readonly<Record<string, readonly string[]>> = {
   "mtg-de": [],
   "mtg-build-id": [],
-  "mtg-oracle-ast": [],
+  "mtg-oracle-ast": ["mtg-de"],
   "mtg-contracts": ["mtg-de"],
   "mtg-view": ["mtg-contracts", "mtg-de"],
   "mtg-observe": ["mtg-view", "mtg-contracts"],

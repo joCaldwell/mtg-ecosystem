@@ -43,7 +43,7 @@ export function getBrief(db: Database, actor: Actor, deckId: number): BriefView 
     const rows = db.prepare(
       `SELECT ep.engine_id, ep.oracle_id, c.name, ep.note,
               EXISTS(SELECT 1 FROM deck_cards dc
-                     WHERE dc.deck_id = ? AND dc.oracle_id = ep.oracle_id AND dc.maybe = 0) AS in_deck
+                     WHERE dc.deck_id = ? AND dc.oracle_id = ep.oracle_id AND dc.maybe = 0 AND dc.quantity > 0) AS in_deck
        FROM engine_pieces ep JOIN cards c ON c.oracle_id = ep.oracle_id
        WHERE ep.engine_id IN (${marks}) ORDER BY c.name`,
     ).all(deckId, ...engines.map(e => e.id)) as unknown as Array<{

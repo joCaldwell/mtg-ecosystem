@@ -185,32 +185,18 @@ impl PickedValue {
     /// word are no quality of an object. `negated` is the one predicate an
     /// object "that isn't of the chosen type" satisfies.
     pub fn atom(&self, negated: bool) -> Option<Atom> {
-        if let Some(subtype) = self.subtype().map(str::to_owned) {
-            return Some(if negated {
-                Atom::NotSubtype { subtype }
-            } else {
-                Atom::Subtype { subtype }
-            });
-        }
-        Some(match (self, negated) {
-            (Self::Colors { colors }, _) if colors.len() == 1 => match negated {
-                false => Atom::Color { color: colors[0] },
-                true => Atom::NotColor { color: colors[0] },
+        let atom = match self {
+            _ if let Some(subtype) = self.subtype() => Atom::Subtype {
+                subtype: subtype.to_owned(),
             },
-            (Self::CardName { name }, false) => Atom::Named { name: name.clone() },
-            (Self::CardName { name }, true) => Atom::NotNamed { name: name.clone() },
-            (Self::CardType { kind }, _) => match (kind.card_kind(), negated) {
-                (Some(kind), false) => Atom::Type { kind },
-                (Some(kind), true) => Atom::NotType { kind },
-                (None, false) => Atom::AnyType { kinds: vec![] },
-                // Nothing has a type no object can have, so every object
-                // is not of it.
-                (None, true) => Atom::AnyOf {
-                    alternatives: vec![Pred::default()],
-                },
-            },
+            Self::Colors { colors } if colors.len() == 1 => Atom::Color { color: colors[0] },
+            Self::CardName { name } => Atom::Named { name: name.clone() },
+            // Nothing has a type no object can have.
+            Self::CardType { kind } => (kind.card_kind())
+                .map_or(Atom::AnyType { kinds: vec![] }, |kind| Atom::Type { kind }),
             _ => return None,
-        })
+        };
+        Some(if negated { Atom::isnt(atom) } else { atom })
     }
 
     /// CR 205.3: the subtype this names.
@@ -909,7 +895,7 @@ impl Node {
                     set: SetExpr::Matching { zone, filter },
                     minimum,
                     maximum,
-                    together: None,
+                    together: _,
                 },
             body,
             ..
@@ -917,9 +903,10 @@ impl Node {
         else {
             return None;
         };
-        let (ZoneExpr::Hand { of } | ZoneExpr::Graveyard { of } | ZoneExpr::Command { of }) = zone
-        else {
-            return None;
+        let of = match zone {
+            ZoneExpr::Hand { of } | ZoneExpr::Graveyard { of } | ZoneExpr::Command { of } => of,
+            ZoneExpr::Graveyards => &PlayerExpr::EachPlayer,
+            _ => return None,
         };
         let to = match body.verb() {
             Some(Verb::Move {

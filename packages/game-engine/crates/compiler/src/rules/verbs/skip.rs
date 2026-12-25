@@ -62,7 +62,7 @@ pub(super) fn lower(
         (None, Some(next)) if next.whose == *who => SkipDuring::NextTurn,
         _ => return Err(step("skip-time", "during")),
     };
-    let player = pilot_player(cx, who)?;
+    let player = cx.doer(who)?;
     Ok(cx.act(Verb::Skip {
         player,
         what,

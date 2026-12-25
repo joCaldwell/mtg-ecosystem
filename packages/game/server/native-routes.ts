@@ -19,3 +19,9 @@ export function nativeRequestAllowed(match: string, method: string, path: string
 
 /** A read of the seat's events that waits for the next one: a browser's poll. */
 export const heldPoll = (path: string): boolean => /\/events\?(?:.*&)?wait_ms=[1-9]/.test(path);
+
+/** Whether the host took a seat's concession. */
+export function concedes({ path, body }: { path: string; body: string }, answer: { status: number; body: string }): boolean {
+  if (!path.endsWith("/commands") || answer.status !== 200) return false;
+  try { return JSON.parse(body).command?.kind === "concede" && JSON.parse(answer.body).status === "accepted"; } catch { return false; }
+}

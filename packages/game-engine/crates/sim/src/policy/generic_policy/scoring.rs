@@ -206,15 +206,9 @@ pub(super) fn scored_wipe(i: &I) -> Option<&SetExpr> {
         }) if *zone != kir::ZoneExpr::Battlefield
             || !matches!(
                 filter.0.as_slice(),
-                [
-                    kir::Atom::NotType {
-                        kind: CardKind::Land
-                    },
-                    kir::Atom::ControlledBy {
-                        player
-                    },
-                ]
+                [land @ kir::Atom::Not { .. }, kir::Atom::ControlledBy { player }]
                 if player.is_opponents_of_you()
+                    && land.denied() == Some(&kir::Atom::Type { kind: CardKind::Land })
             ) =>
         {
             Some(what)

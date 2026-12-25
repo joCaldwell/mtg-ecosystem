@@ -79,8 +79,10 @@ impl Cond {
 /// CR 406.3, 607.2a: a linked card may be face down; only how many there are
 /// is public.
 fn of_linked_cards(ask: Ask<'_>) -> bool {
-    matches!(ask, Ask::Things { set: SetExpr::Past { filter, .. }, fact }
-        if fact != OfThings::Number || !filter.is_empty())
+    matches!(ask, Ask::Things { set, fact } if set.parts().iter().any(|part| {
+        matches!(part, SetExpr::Past { filter, .. }
+            if fact != OfThings::Number || !filter.is_empty())
+    }))
 }
 
 impl Amount {
@@ -108,7 +110,8 @@ fn in_players(who: &PlayerExpr, test: Test<'_>) -> bool {
         PlayerExpr::Is { .. }
         | PlayerExpr::ControllerOf { .. }
         | PlayerExpr::OwnerOf { .. }
-        | PlayerExpr::EachPlayer => false,
+        | PlayerExpr::EachPlayer
+        | PlayerExpr::Targets { .. } => false,
     }
 }
 
@@ -140,11 +143,41 @@ fn in_pred(filter: &Pred, test: Test<'_>) -> bool {
                 | Atom::OwnedBy { player }
                 | Atom::CommanderOf { player } => in_players(player, test),
                 Atom::SharesValue { set, .. } => in_set(set, test),
-                Atom::From { source } => in_pred(source, test),
-                Atom::AnyOf { alternatives } => {
-                    alternatives.iter().any(|filter| in_pred(filter, test))
+                Atom::From { source: of } | Atom::Attached { to: of } => in_pred(of, test),
+                Atom::Targets { things, .. } => things.iter().any(|kind| in_pred(&kind.is, test)),
+                Atom::AnyOf { .. } | Atom::Not { .. } => {
+                    atom.parts().iter().any(|filter| in_pred(filter, test))
                 }
-                _ => false,
+                Atom::Type { .. }
+                | Atom::AnyType { .. }
+                | Atom::Subtype { .. }
+                | Atom::Supertype { .. }
+                | Atom::ManaCostX {}
+                | Atom::Named { .. }
+                | Atom::Color { .. }
+                | Atom::Chosen { .. }
+                | Atom::ClassLevel { .. }
+                | Atom::Designated { .. }
+                | Atom::Tapped
+                | Atom::Untapped
+                | Atom::FaceUp
+                | Atom::FaceDown
+                | Atom::Attacking { .. }
+                | Atom::Blocking { .. }
+                | Atom::Blocked { .. }
+                | Atom::Unblocked
+                | Atom::Token
+                | Atom::Keyword { .. }
+                | Atom::Parity { .. }
+                | Atom::Counters { .. }
+                | Atom::Modified
+                | Atom::Equipped
+                | Atom::Enchanted
+                | Atom::BackFaceUp
+                | Atom::Layout { .. }
+                | Atom::Is { .. }
+                | Atom::IsNot { .. }
+                | Atom::AttachedTo { .. } => false,
             }
     })
 }

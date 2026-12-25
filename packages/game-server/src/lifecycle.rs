@@ -56,6 +56,9 @@ pub enum BindingStart {
         modes: Vec<SeatMode>,
         #[serde(default, skip_serializing_if = "no_looks")]
         looks: DeckLooks,
+        /// Who goes first; drawn from the seed when nobody is named.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        starting_player: Option<PlayerId>,
     },
     Board {
         board: Box<BoardStart>,
@@ -72,6 +75,16 @@ impl BindingStart {
             Self::Decks { .. } => MAX_REQUEST_BYTES,
             Self::Board { .. } => MAX_BOARD_REQUEST_BYTES,
         }
+    }
+    /// Whether the start left who goes first to the draw.
+    pub(crate) fn drawn(&self) -> bool {
+        matches!(
+            self,
+            Self::Decks {
+                starting_player: None,
+                ..
+            }
+        )
     }
     /// Who answers for each seat, if the start names one mode for each.
     pub(crate) fn seats(&self) -> Result<Seats<SeatMode>, String> {
@@ -98,9 +111,15 @@ struct Wait {
 struct PersonStatus {
     seat: u8,
     waiting_since: Option<u64>,
+    /// Nobody else is told that this decision is open (CR 702.94a), so its
+    /// clock is the host's alone.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    hidden: bool,
     decision_token: Option<String>,
     /// The seat's native clock ran out; the game cannot resume.
     clock_expired: bool,
+    /// They have left the game, which the others may play on.
+    out: bool,
 }
 #[derive(Serialize)]
 struct Status<'a> {
@@ -271,13 +290,14 @@ pub fn check(binding: &Binding) -> Result<MatchStart, String> {
         return Err("lifecycle catalog differs".into());
     }
     binding.start.seats()?;
-    let (format, decks, looks) = match &binding.start {
+    let (format, decks, looks, named) = match &binding.start {
         BindingStart::Decks {
             format,
             decks,
             looks,
+            starting_player,
             ..
-        } => (*format, decks, looks.clone()),
+        } => (*format, decks, looks.clone(), *starting_player),
         BindingStart::Board {
             board,
             looks,
@@ -289,6 +309,10 @@ pub fn check(binding: &Binding) -> Result<MatchStart, String> {
         }
         BindingStart::Board { .. } => return Err("unsupported lifecycle board".into()),
     };
+    if named.is_some_and(|player| !decks.seating().has(player)) {
+        return Err("no such starting player".into());
+    }
+    let starter = |config: &MatchConfig| named.unwrap_or_else(|| drawn_starter(config));
     for deck in decks {
         let unique = deck
             .cards
@@ -307,7 +331,7 @@ pub fn check(binding: &Binding) -> Result<MatchStart, String> {
             starting_player: PlayerId(0),
             seed,
         };
-        config.starting_player = drawn_starter(&config);
+        config.starting_player = starter(&config);
         let start = MatchStart::Decks { config, looks };
         return start.check_looks().map(|()| start);
     }
@@ -320,12 +344,12 @@ pub fn check(binding: &Binding) -> Result<MatchStart, String> {
     let mut config = MatchConfig::for_profile(&binding.profile, seed, PlayerId(0)).map_err(err)?;
     config.format = format;
     config.decks = decks.clone();
-    config.starting_player = drawn_starter(&config);
+    config.starting_player = starter(&config);
     validate_pod(p.catalog(), &config).map_err(|_| "unsupported lifecycle deck")?;
     let start = MatchStart::Decks { config, looks };
     start.check_looks().map(|()| start)
 }
-/// The seat that goes first in a game started from decks, drawn from its seed.
+/// The seat that goes first in a game whose start names none, drawn from its seed.
 fn drawn_starter(config: &MatchConfig) -> PlayerId {
     let [a, b, c, d, e, f, g, h, ..] = config.seed;
     let draw = u64::from_le_bytes([a, b, c, d, e, f, g, h]);
@@ -350,7 +374,7 @@ fn saved_start(root: &Path, binding: &Binding, proposed: MatchStart) -> Result<M
         return Ok(proposed);
     }
     let saved: MatchStart = read(&path)?;
-    if !saved.same_but_seed(&proposed) {
+    if !saved.same_but_seed(&proposed, binding.start.drawn()) {
         return Err("immutable lifecycle configuration differs".into());
     }
     Ok(saved)
@@ -822,7 +846,13 @@ pub async fn run(root: &Path) -> Result<(), String> {
                 }
                 let pause = if paused { broker.host_pause(seat).await.map_err(|e| format!("native head_pause({seat}) failed: {e:?}"))? } else { Default::default() };
                 rule_fault |= pause.rule_fault;
-                persons.push(PersonStatus { seat, waiting_since: wait.since, decision_token: wait.token.clone(), clock_expired: pause.clock_expired });
+                let out = matches!(&resume.state, ResumeState::Available { observation } if observation.view.players.iter().any(|p| p.player.0 == seat && p.status == mtg_core::PlayerStatus::Left));
+                // What the table is told, the decider's own view says too.
+                let hidden = wait.token.is_some() && !matches!(&resume.state, ResumeState::Available { observation } if {
+                    let view = &observation.view;
+                    view.setup.is_some() || view.priority == Some(PlayerId(seat)) || view.choosing.as_ref().is_some_and(|c| c.chooser == PlayerId(seat))
+                });
+                persons.push(PersonStatus { seat, waiting_since: wait.since, hidden, decision_token: wait.token.clone(), clock_expired: pause.clock_expired, out });
             }
             if turned { project(&root.join("wait.json"), &waiting, &mut wait_written)?; }
             project(&root.join("status.json"), &Status { version: 1, people: persons, stalled: paused && !rule_fault && limit_stop.is_none(), rule_fault, limit_stop, outcome: &table.outcome }, &mut status_written)?;

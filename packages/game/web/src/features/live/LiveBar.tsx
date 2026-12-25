@@ -26,6 +26,9 @@ export interface LiveBack {
   readonly recap?: (winner: number | undefined, replay?: import('../../presentation/replay.ts').ReplayLink) => void;
   readonly record?: (rounds: import('../../presentation/round-types.ts').GameRound[]) => void;
   readonly saveReplay?: (pack: (startIndex?: number) => import('../../presentation/replay.ts').PackedReplay | null) => Promise<boolean>;
+  /** The match this is a game of: the score by seat before it, and the way on
+   * to the next game, there until the match is known to be over. */
+  readonly match?: { readonly title: string; readonly number: number; readonly length: number; readonly wins: readonly number[]; readonly sideboard?: () => void } | undefined;
   readonly label: string;
   readonly href?: string | undefined;
   readonly go: () => void;
@@ -188,7 +191,7 @@ export function LiveStartingBar({ stops, status, busy = true, starting = false, 
  * primary command with its stack context; then the stack, Log, Effects, Settings.
  * Combat opens into its steps while it lasts. */
 export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, setup, firstStrike, combatNumber, toCome, without, stops, onStopsChange, rules, primary, passIdle, passed, notice, warning, stack, full, onCancelFull,
-  back, layout, stackSlot, log, effects, manaWarning, onManaWarningChange, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, onKeys, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, speed, onSpeedChange, menu, menuAt, readOnly = false }: {
+  back, score, layout, stackSlot, log, effects, manaWarning, onManaWarningChange, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, onKeys, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, speed, onSpeedChange, menu, menuAt, readOnly = false }: {
   readonly turn: number;
   /** The turn's round around the table; it replaces the turn number when set. */
   readonly round?: number | null;
@@ -232,6 +235,8 @@ export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, 
   /** Ends Full control this turn: the chip is then its button. */
   readonly onCancelFull?: (() => void) | null | undefined;
   readonly back?: LiveBack | undefined;
+  /** Which game of a match this is, and the games won, yours first. */
+  readonly score?: { number: number; wins: readonly number[]; title: string } | undefined;
   readonly layout?: { active: boolean; toggle: () => void; limit: number; mats: number; onMatsChange: (count: number) => void } | undefined;
   /** Receives the stack button's room, for PlayTable to fill. */
   readonly stackSlot: (element: HTMLElement | null) => void;
@@ -341,7 +346,8 @@ export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, 
     <TableBar seat={primary.kind === 'status' ? primary.seat : undefined}
       start={<>{back && <LiveBackControl back={back} />}
         {layout && <TableBarButton icon="panorama" label={layout.active ? 'Switch to focused view (V)' : 'Switch to panoramic view (V)'}
-          aria-keyshortcuts="V" onClick={layout.toggle} />}</>}
+          aria-keyshortcuts="V" onClick={layout.toggle} />}
+        {score && <TableBarLabel><span title={score.title}>Game <b>{score.number}</b>, <b>{score.wins.join("–")}</b></span></TableBarLabel>}</>}
       lead={<>
         {back?.practice && <TableBarChip title="Practice line from a recorded decision; original game unchanged">Practice</TableBarChip>}
         {full && (onCancelFull

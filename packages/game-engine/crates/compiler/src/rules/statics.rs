@@ -1,6 +1,7 @@
 //! Static source lowering (CR 604, 611.3, 613, 118.7 and 601.2f).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::operands::{Printed, Thing};
 use kir::{
     ActivationBan, ActivationProhibition, Allowance, Change, Cond, CostChange, GrantedAbility,
     HandSizeChange, HistoryZone, ManaChange, PlayerAction, PlayerRestriction, Priced, PricedAction,
@@ -50,24 +51,22 @@ use modify::{modify, negative};
 use move_replacement::{discard_replacement, move_replacement};
 pub(crate) use move_replacement::{entry_gift, move_subject, uncast_entry};
 pub(super) use numbers::number;
-use numbers::{counted_beside, counted_set};
 use permissions::{
     exile_cast_spells, granted_graveyard_flashback, library_top_look, look_permission, play_rules,
 };
+pub(super) use prevention::read_apart;
 use prevention::*;
-pub(super) use prevention::{read_apart, source_filter};
 pub(super) use prohibitions::{activate_prohibition, cast_prohibition, restricted_action};
 use prohibitions::{
     additional_triggers, game_prohibition, player_keywords, player_rule, trigger_suppression,
 };
 use protection::granted_protection;
 use replacement::*;
-pub(super) use replacement::{Stated, stated_replacement};
+pub(super) use replacement::{Replacing, stated_replacement};
 use scope::{
-    and, class_alternatives, graveyard_zone, host_filter_fold, matching, qualified_condition,
-    same_host, scope, static_filter, zoned_scope,
+    and, graveyard_zone, matching, on_host, qualified_condition, reached, same_host, scope,
 };
-pub(super) use scope::{player, spells};
+pub(super) use scope::{spells, whom};
 pub(crate) use spell_grants::*;
 use turn_steps::*;
 
@@ -175,8 +174,8 @@ fn lower_conditional(
         if let ast::Condition::IsFilter(is) = x.condition.as_ref()
             && !names_source_subject(&is.what)
         {
-            let mut abilities = host_filter_fold(is, &x.effect, site, false)?;
-            let failed = host_filter_fold(is, otherwise, site, true)?;
+            let mut abilities = on_host(is, &x.effect, site, false)?;
+            let failed = on_host(is, otherwise, site, true)?;
             abilities.extend(same_host(failed, &lower_static(&x.effect, site)?));
             return Ok(abilities);
         }
@@ -216,7 +215,7 @@ fn lower_conditional(
     if let ast::Condition::IsFilter(is) = x.condition.as_ref()
         && !names_source_subject(&is.what)
     {
-        return host_filter_fold(is, &x.effect, site, false);
+        return on_host(is, &x.effect, site, false);
     }
     if let S::Modify(modification) = &*x.effect
         && !crate::references::in_quoted()
@@ -421,7 +420,7 @@ pub(crate) fn lower_static(
                 )
             }
         }
-        S::CombatRule(x) => combat_rule(&x.what, &x.rule)?,
+        S::CombatRule(x) => combat_rule(&x.what, &x.rule, site.vars)?,
         S::AdditionalLandPlays(x) => {
             let allowance = match &*x.allowance.additional {
                 ast::LandPlayAllowanceAdditional::Unlimited => Allowance::Unlimited,
@@ -432,7 +431,7 @@ pub(crate) fn lower_static(
             rule(
                 Battlefield,
                 StaticRule::AdditionalLandPlays {
-                    player: player(&x.allowance.who)?,
+                    player: whom(&x.allowance.who)?,
                     allowance,
                 },
                 None,
@@ -488,8 +487,8 @@ pub(crate) fn lower_static(
         S::AsTransforms(_) => return Err(gap("as-transforms")),
         S::EntryChoice(x) => entry_payment_choice(x)?,
         S::PreventDamage(x) => static_prevention(&x.prevention, site)?,
-        S::RedirectDamage(x) => static_redirect(&x.redirection)?,
-        S::Prohibit(x) => game_prohibition(&x.prohibition)?,
+        S::RedirectDamage(x) => static_redirect(&x.redirection, site)?,
+        S::Prohibit(x) => game_prohibition(&x.prohibition, site)?,
         S::CastLimit(x) => prohibitions::cast_limit(&x.limit)?,
         S::LegendRuleExemption(_) => return Err(gap("legend-rule-exemption")),
         S::AdditionalTriggers(x) => additional_triggers(x, site)?,
@@ -517,7 +516,7 @@ pub(crate) fn lower_static(
             ) {
                 return Err(gap("play-revealed:player"));
             }
-            library_top_look(player(&x.who)?, kir::LookAudience::AllPlayers)
+            library_top_look(whom(&x.who)?, kir::LookAudience::AllPlayers)
         }
         S::RevealFirstDraw(_) => return Err(gap("reveal-first-draw")),
         // CR 903.3a, 113.6n: "[This card] can be your commander" modifies

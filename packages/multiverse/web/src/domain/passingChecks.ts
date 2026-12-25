@@ -11,6 +11,7 @@ export function passingChecks(checks: Finding[], computed: Computed, format: For
   const failed = (...prefixes: string[]) => checks.some((f) => prefixes.some((p) => f.key === p || f.key.startsWith(`${p}:`)));
   return [
     clear("size") && `${sizeText(format)} cards`,
+    computed.side_count > 0 && clear("sideboard_size") && `Sideboard of up to ${format.sideboard}`,
     format.commanders && clear("commanders") && !failed("commander_ineligible") && "Eligible commander",
     format.commanders && clear("color_identity") && "Colour identity",
     clear("banned", "not_legal", "legality_unknown") && `${format.name} legality`,

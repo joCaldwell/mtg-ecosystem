@@ -1,6 +1,7 @@
 use super::*;
 
 /// CR 705.2: a face of a coin.
+#[mtg_de::via_value]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -11,6 +12,7 @@ pub enum CoinFace {
 }
 
 /// One coin of a flip instruction (CR 705.1-705.3).
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FlippedCoin {
@@ -27,6 +29,7 @@ pub struct FlippedCoin {
 }
 
 /// One die of a roll instruction (CR 706.1-706.2).
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RolledDie {
@@ -39,6 +42,7 @@ pub struct RolledDie {
 
 /// The source of a random outcome as this viewer may know it, captured as
 /// the outcome happened. A face-down source has no `oracle_id`.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RandomOutcomeSource {
@@ -83,6 +87,7 @@ pub enum RandomOutcome {
 /// and never reused; `turn` is the turn it happened in. `options` are the
 /// words voted between, and `ballots` the votes cast so far in voting order;
 /// a voter who left the game before their turn to vote has none (CR 800.4a).
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Vote {
@@ -95,6 +100,7 @@ pub struct Vote {
 }
 
 /// One vote cast: `choice` indexes the vote's `options`.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Ballot {

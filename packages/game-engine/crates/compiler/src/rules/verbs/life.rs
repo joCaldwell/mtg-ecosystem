@@ -28,7 +28,7 @@ pub(super) fn lower(
         return Err(step(effect.as_str(), "qualified"));
     }
     let gain = *effect == ast::ReplacementEventVariant4Event::GainLife;
-    let player = pilot_player(cx, who)?;
+    let player = cx.doer(who)?;
     let amount = match (for_each, amount.as_ref()) {
         (Some(filter), amount) => pilot_each_filter(cx, filter, amount, Some(&player))?,
         (None, ast::Amount::Variant(quantity)) => {
@@ -62,7 +62,7 @@ pub(super) fn lower_set(
     else {
         return Err(step(name, "qualified"));
     };
-    let player = pilot_player(cx, who)?;
+    let player = cx.doer(who)?;
     let amount = cx.number_of(amount, Some(&player))?;
     Ok(cx.act(Verb::SetLife { player, amount }))
 }
@@ -93,7 +93,7 @@ pub(super) fn lower_exchange(
     else {
         return Err(step(name, "values"));
     };
-    let player = pilot_player(cx, &life.of)?;
+    let player = cx.doer(&life.of)?;
     let object = pilot_object(cx, &stat.of)?;
     Ok(cx.act(Verb::ExchangeLife {
         player,

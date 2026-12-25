@@ -1,5 +1,6 @@
 //! Triggered abilities and their event subjects (CR 603).
 use super::*;
+use crate::operands::{Printed, Thing};
 
 /// A trigger outside the reviewed forms, or one field of it no lowerer
 /// reads: `trigger:<name>:<field>`.
@@ -15,16 +16,29 @@ pub(crate) fn cast_operands(cast: &ast::TriggerCast) -> Result<Pred, Failure> {
     let field = |field| trigger_field("cast", field);
     selector(&cast.who).ok_or_else(|| field("who"))?;
     match cast.what.as_ref() {
-        ast::TriggerCastWhat::ObjectFilter(what) => lower_cast_filter(&cast_object(what)),
+        ast::TriggerCastWhat::ObjectFilter(what) => {
+            Printed::event().describe(&cast_object(what), Thing::Spell)
+        }
         // CR 113.6k, 601.2i: this source's own cast, from the stack.
         ast::TriggerCastWhat::ObjectRef(object)
-            if matches!(object.as_ref(), ast::ObjectRef::This(this) if this.noun == "spell")
+            if matches!(object.as_ref(), ast::ObjectRef::This(_))
                 && matches!(cast.who.as_ref(), ast::PlayerRef::You(_))
                 && crate::references::names_source(object) =>
         {
             Ok(Pred::source())
         }
-        _ => Err(field("what")),
+        ast::TriggerCastWhat::ObjectRef(object) => match object.as_ref() {
+            // CR 903.3, 702.124e: either one, with two.
+            ast::ObjectRef::Commander(yours)
+                if matches!(*yours.owner, ast::PlayerRef::You(_))
+                    && matches!(&*yours.count, ast::Amount::Fixed(n) if n.value == 1) =>
+            {
+                Ok(Pred(vec![kir::Atom::CommanderOf {
+                    player: kir::PlayerExpr::you(kir::Context::Triggered),
+                }]))
+            }
+            _ => Err(field("what")),
+        },
     }
 }
 
@@ -86,7 +100,7 @@ pub(crate) fn plays_trigger(plays: &ast::TriggerPlays) -> Result<EventPattern, F
     if !card {
         return Ok(EventPattern::LandPlayed {
             player,
-            land: lower_event_filter(&what)?,
+            land: Printed::event().describe(&what, Thing::Card(None))?,
             from,
             not_from,
         });
@@ -131,7 +145,7 @@ pub(crate) fn cast_origin(zone: &ast::ZoneRef) -> Option<kir::HistoryZone> {
 pub(crate) fn copy_trigger(copy: &ast::TriggerCopy) -> Result<EventPattern, Failure> {
     Ok(EventPattern::Copy {
         copier: event_caster(&copy.who, Context::Triggered)?,
-        spell: lower_cast_filter(&copy.what)?,
+        spell: Printed::event().describe(&copy.what, Thing::Spell)?,
     })
 }
 
@@ -141,13 +155,8 @@ fn event_caster(who: &ast::PlayerRef, context: Context) -> Result<PlayerExpr, Fa
     if selector(who) == Some(true) {
         return Err(unsupported("trigger.who", "unsupported caster qualifier"));
     }
-    match who {
-        ast::PlayerRef::You(_) => Ok(PlayerExpr::you(context)),
-        ast::PlayerRef::APlayer(_) => Ok(PlayerExpr::EachPlayer),
-        ast::PlayerRef::AnOpponent(_) => Ok(PlayerExpr::opponents(context)),
-        other => crate::operands::chosen_player(other, true)
-            .ok_or_else(|| unsupported("trigger.who", "unsupported caster relation")),
-    }
+    (crate::operands::players(who, &mut Printed::of(context))?.any())
+        .ok_or_else(|| unsupported("trigger.who", "unsupported caster relation"))
 }
 
 /// CR 201.5, 700.7, 603.2: the trigger's event roles, and whether its event

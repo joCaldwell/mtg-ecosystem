@@ -25,7 +25,7 @@ import {
   requireDeck,
 } from "../deck/service.ts";
 import { type DocumentEditView, listDocumentEdits } from "../documents.ts";
-import { type Format, formatOf, sizeText } from "../formats.ts";
+import { type Format, formatOf, inDeck, sizeText } from "../formats.ts";
 import { type LoadedScope, type MemoryView, loadScope } from "../memory.ts";
 import { type CostEstimate, type Currency, type PriceMetadata, formatPrice } from "../prices.ts";
 import type { PlayerStats } from "../stats.ts";
@@ -234,6 +234,7 @@ export function stateLines(view: Pick<DeckView, "slots" | "computed"> & { deck: 
     }
     lines.push(`  - unslotted: ${c.unslotted_count}`);
   }
+  if (c.side_count) lines.push(`- Sideboard: ${c.side_count}/${format.sideboard}${c.cost.as_of ? ` · estimated cost ${formatPrice(c.side_cost.cents, c.cost.currency)}, not in the deck's` : ""}`);
   if (c.maybe_count) lines.push(`- On the maybe list (outside the deck): ${c.maybe_count}`);
   return lines.join("\n");
 }
@@ -274,39 +275,42 @@ export function afterWrite(db: Database, actor: Actor, deckId: number): string {
 function listSection(view: Pick<DeckView, "cards" | "slots" | "tags" | "computed"> & { deck: { format: string } }, withText: boolean): string {
   const tagName = new Map(view.tags.map((t) => [t.id, t.name]));
   const slotName = new Map(view.slots.map(s => [s.id, s.name]));
-  const line = (c: DeckCardView) => {
+  const line = (c: DeckCardView, side = false) => {
+    const printings = side ? c.side_printings : c.printings;
     const tags = c.tag_ids.map((id) => tagName.get(id)).filter(Boolean);
     return cardLine(c, {
       text: withText,
-      quantity: c.quantity,
-      suffix: [c.printings?.map(p => `  [${p.quantity}x ${p.set} ${p.number} ${p.finish}, ${p.cents == null ? "unpriced" : formatPrice(p.cents, c.currency)}${p.printing ? "" : ", no longer listed"}]`).join(""), c.role !== "card" && c.slot_id != null ? `  [primary slot: ${slotName.get(c.slot_id)}]` : "",
+      quantity: side ? c.side : c.quantity,
+      suffix: [printings?.map(p => `  [${p.quantity}x ${p.set} ${p.number} ${p.finish}, ${p.cents == null ? "unpriced" : formatPrice(p.cents, c.currency)}${p.printing ? "" : ", no longer listed"}]`).join(""), c.role !== "card" && c.slot_id != null ? `  [primary slot: ${slotName.get(c.slot_id)}]` : "",
         c.secondary_slot_ids.length ? `  [secondary slots: ${c.secondary_slot_ids.map(id => slotName.get(id)).join(", ")}]` : "",
         tags.length ? `  [tags: ${tags.join(", ")}]` : ""].join(""),
     });
   };
-  const main = view.cards.filter((c) => !c.maybe);
+  const main = view.cards.filter(inDeck);
   const groups: string[] = [];
   const commanders = main.filter((c) => c.role === "commander");
   if (formatOf(view.deck.format).commanders) groups.push(
-    `### Command zone (${commanders.length})\n${commanders.map(line).join("\n") || "(empty — no commander chosen)"}`,
+    `### Command zone (${commanders.length})\n${commanders.map((c) => line(c)).join("\n") || "(empty — no commander chosen)"}`,
   );
   const cards = main.filter((c) => c.role === "card");
   for (const s of view.slots) {
     const inSlot = cards.filter((c) => c.slot_id === s.id);
     const delta = view.computed.slot_deltas.find((d) => d.slot_id === s.id)!;
     groups.push(
-      `### ${s.name} (${delta.count} primary; ${range(s.target_min, s.target_max)}; ${delta.secondary_count} secondary)\n${inSlot.map(line).join("\n") || "(no ordinary cards primarily filed here)"}` +
+      `### ${s.name} (${delta.count} primary; ${range(s.target_min, s.target_max)}; ${delta.secondary_count} secondary)\n${inSlot.map((c) => line(c)).join("\n") || "(no ordinary cards primarily filed here)"}` +
       (delta.secondary_count ? `\nSecondary contributors: ${main.filter(c => c.role !== "companion" && c.secondary_slot_ids.includes(s.id)).map(c => `${c.quantity > 1 ? `${c.quantity}x ` : ""}${c.name}`).join("; ")}` : ""),
     );
   }
   const unslotted = cards.filter((c) => c.slot_id == null);
   if (unslotted.length)
     groups.push(
-      `### ${view.slots.length ? "Unslotted" : "Cards"} (${view.computed.unslotted_count})\n${unslotted.map(line).join("\n")}`,
+      `### ${view.slots.length ? "Unslotted" : "Cards"} (${view.computed.unslotted_count})\n${unslotted.map((c) => line(c)).join("\n")}`,
     );
   const companion = main.filter((c) => c.role === "companion");
   if (companion.length)
-    groups.push(`### Companion (outside the deck)\n${companion.map(line).join("\n")}`);
+    groups.push(`### Companion (outside the deck)\n${companion.map((c) => line(c)).join("\n")}`);
+  if (view.computed.side_count)
+    groups.push(`### Sideboard (${view.computed.side_count}; outside the deck)\n${view.cards.filter((c) => c.side).map((c) => line(c, true)).join("\n")}`);
 
   const vocab = [
     view.slots.length
@@ -346,7 +350,7 @@ export function proposalLines(proposals: ProposalView[], edits: DocumentEditView
     lines.push(`- proposal #${p.id} by ${p.author}${p.summary ? `: ${p.summary}` : ""} [current; based on r${p.base_revision ?? "unknown"}${p.stale ? "; stale" : ""}]`);
     for (const i of pending)
       lines.push(
-        `  - ${i.action} ${i.card_name}${i.to_maybe ? ", moving it to the maybe list" : ""}${i.secondary_slot_names.length ? ` [secondary slots: ${i.secondary_slot_names.join(", ")}]` : ""}${i.group_id ? ` (group "${i.group_id}")` : ""}: ${i.reason}`,
+        `  - ${i.action} ${i.card_name}${i.to_maybe ? ", moving it to the maybe list" : ""}${i.side ? i.action === "add" ? " to the sideboard" : " from the sideboard" : ""}${i.secondary_slot_names.length ? ` [secondary slots: ${i.secondary_slot_names.join(", ")}]` : ""}${i.group_id ? ` (group "${i.group_id}")` : ""}: ${i.reason}`,
       );
   }
   for (const e of edits)
@@ -377,7 +381,7 @@ export function logLines(entries: LogEntry[]): string {
           ? e.cards
               .map(
                 (c) =>
-                  `  - ${c.action} ${c.quantity > 1 ? `${c.quantity}x ` : ""}${c.card_name}${c.reason && c.action !== "role" ? `: ${c.reason}` : ""}`,
+                  `  - ${c.action} ${c.quantity > 1 ? `${c.quantity}x ` : ""}${c.card_name}${c.side ? " (sideboard)" : ""}${c.reason && c.action !== "role" ? `: ${c.reason}` : ""}`,
               )
               .join("\n")
           : "";

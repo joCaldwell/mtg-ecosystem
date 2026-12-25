@@ -14,7 +14,13 @@ export const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DATA_DIR = resolve(process.env.DECKBUILDER_DATA ?? join(PKG_ROOT, "data"));
 export const DEFAULT_DB_PATH = resolve(process.env.DECKBUILDER_DB ?? join(DATA_DIR, "deck-builder.db"));
 
-export const SCHEMA_VERSION = 40;
+export const SCHEMA_VERSION = 42;
+
+// A bot belongs to the host's setup. A person occupying its seat takes
+// precedence until they leave, including through a block, ban or deletion.
+const LOBBY_BOTS = `ALTER TABLE game_lobbies ADD COLUMN bots TEXT NOT NULL DEFAULT '{}' CHECK (json_type(bots) = 'object');
+CREATE TRIGGER lobby_bots_changed AFTER UPDATE OF bots ON game_lobbies WHEN OLD.bots <> NEW.bots
+  BEGIN UPDATE game_lobbies SET revision = revision + 1 WHERE id = NEW.id; END;`;
 
 // Step 38, from 37: playing together. A row of lobby_seats is a taken seat and
 // a row of game_people a person's seat in a shared game. starting_revision is
@@ -197,6 +203,46 @@ const GAME_BOARDS = `CREATE TABLE game_boards (
   game_id TEXT PRIMARY KEY REFERENCES game_launches(id) ON DELETE CASCADE,
   board_json TEXT NOT NULL CHECK(json_valid(board_json))
 );`;
+
+// Step 42, from 41: a match of several games, open until `closed_reason` says
+// why not. `registered` is every seat's deck and sideboard as admitted; the
+// score is only ever counted from its games. One account has one open match.
+const GAME_MATCHES = `CREATE TABLE game_matches (
+  id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  request_id TEXT NOT NULL,
+  input_hash TEXT NOT NULL,
+  format TEXT NOT NULL,
+  length INTEGER NOT NULL,
+  server TEXT,
+  registered TEXT NOT NULL CHECK(json_valid(registered)),
+  first_chooser INTEGER NOT NULL,
+  title TEXT,
+  created_at INTEGER NOT NULL,
+  closed_reason TEXT,
+  UNIQUE(user_id, request_id)
+);
+CREATE UNIQUE INDEX idx_game_matches_open ON game_matches(user_id) WHERE closed_reason IS NULL;
+CREATE TRIGGER game_matches_immutable BEFORE UPDATE ON game_matches
+      WHEN OLD.id IS NOT NEW.id OR OLD.user_id IS NOT NEW.user_id
+        OR OLD.request_id IS NOT NEW.request_id OR OLD.input_hash IS NOT NEW.input_hash
+        OR OLD.format IS NOT NEW.format OR OLD.length IS NOT NEW.length OR OLD.server IS NOT NEW.server
+        OR OLD.registered IS NOT NEW.registered OR OLD.first_chooser IS NOT NEW.first_chooser
+        OR OLD.closed_reason IS NOT NULL AND OLD.closed_reason IS NOT NEW.closed_reason
+      BEGIN SELECT RAISE(ABORT, 'A match is immutable'); END;
+ALTER TABLE game_launches ADD COLUMN match_id TEXT REFERENCES game_matches(id) ON DELETE CASCADE;
+ALTER TABLE game_launches ADD COLUMN match_number INTEGER CHECK ((match_id IS NULL) = (match_number IS NULL));
+CREATE UNIQUE INDEX idx_game_launches_match ON game_launches(match_id, match_number);
+DROP TRIGGER IF EXISTS game_launches_immutable;
+CREATE TRIGGER game_launches_immutable BEFORE UPDATE ON game_launches
+      WHEN OLD.id IS NOT NEW.id OR OLD.user_id IS NOT NEW.user_id
+        OR OLD.request_id IS NOT NEW.request_id OR OLD.input_hash IS NOT NEW.input_hash
+        OR OLD.match_id IS NOT NEW.match_id OR OLD.match_number IS NOT NEW.match_number
+        OR json_extract(OLD.record_json,'$.deck') IS NOT json_extract(NEW.record_json,'$.deck')
+        OR json_extract(OLD.record_json,'$.identity') IS NOT json_extract(NEW.record_json,'$.identity')
+        OR json_extract(OLD.record_json,'$.server') IS NOT json_extract(NEW.record_json,'$.server')
+        OR json_extract(OLD.record_json,'$.starting_player') IS NOT json_extract(NEW.record_json,'$.starting_player')
+      BEGIN SELECT RAISE(ABORT, 'Game capture is immutable'); END;`;
 
 // A deleted game leaves the job that has its host delete it too. Only the
 // owner's removal of a reported game takes the job back (games.ts).
@@ -390,6 +436,30 @@ CREATE TABLE comments_off (
 // statement's text, comments inside it included, in sqlite_master, and an
 // existing file keeps the text it was made with: change a statement only
 // together with a step that brings existing files to the same text.
+// One row per card with a count in the deck and one in the sideboard, each with
+// its own chosen printings. SQLite quotes a renamed table's name in the stored
+// text, so a new file's is quoted too.
+const deckCards = (name: string) => `CREATE TABLE ${name} (
+  deck_id   INTEGER NOT NULL REFERENCES decks(id) ON DELETE CASCADE,
+  oracle_id TEXT NOT NULL REFERENCES cards(oracle_id),
+  slot_id   INTEGER REFERENCES slots(id) ON DELETE SET NULL,
+  role      TEXT NOT NULL DEFAULT 'card' CHECK (role IN ('card', 'commander', 'companion')),
+  -- The maybe list (spec §5.4): considered for the deck but in neither pile.
+  -- A flag rather than a role or a slot because it is orthogonal to both — a
+  -- parked card keeps the slot it would fill and the tags describing it.
+  maybe     INTEGER NOT NULL DEFAULT 0,
+  -- Why a card was shortlisted. Free text, linted on write (spec §10.5).
+  maybe_note TEXT NOT NULL DEFAULT '',
+  quantity  INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 0),
+  side      INTEGER NOT NULL DEFAULT 0 CHECK (side >= 0),
+  added_at  TEXT NOT NULL DEFAULT (datetime('now')),
+  printings TEXT NOT NULL DEFAULT '[]',
+  side_printings TEXT NOT NULL DEFAULT '[]',
+  CHECK (quantity + side > 0),
+  CHECK (maybe = 0 OR side = 0),
+  PRIMARY KEY (deck_id, oracle_id)
+);`;
+
 const PROPOSAL_ITEMS = `CREATE TABLE proposal_items (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   proposal_id INTEGER NOT NULL REFERENCES proposals(id) ON DELETE CASCADE,
@@ -406,6 +476,9 @@ const PROPOSAL_ITEMS = `CREATE TABLE proposal_items (
   resolved_at TEXT,
   printings TEXT
 );`;
+
+// The pile an act changed: 1 is the sideboard.
+const SIDE = "side INTEGER NOT NULL DEFAULT 0 CHECK (side IN (0, 1))";
 
 const LOG_CARDS = `CREATE TABLE log_cards (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -516,21 +589,7 @@ CREATE TABLE tags (
   UNIQUE (deck_id, name COLLATE NOCASE)
 );
 
-CREATE TABLE deck_cards (
-  deck_id   INTEGER NOT NULL REFERENCES decks(id) ON DELETE CASCADE,
-  oracle_id TEXT NOT NULL REFERENCES cards(oracle_id),
-  slot_id   INTEGER REFERENCES slots(id) ON DELETE SET NULL,
-  role      TEXT NOT NULL DEFAULT 'card' CHECK (role IN ('card', 'commander', 'companion')),
-  -- The maybe list (spec §5.4): considered for the deck but not in the 100.
-  -- A flag rather than a role or a slot because it is orthogonal to both — a
-  -- parked card keeps the slot it would fill and the tags describing it.
-  maybe     INTEGER NOT NULL DEFAULT 0,
-  -- Why a card was shortlisted. Free text, linted on write (spec §10.5).
-  maybe_note TEXT NOT NULL DEFAULT '',
-  quantity  INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1),
-  added_at  TEXT NOT NULL DEFAULT (datetime('now')),
-  PRIMARY KEY (deck_id, oracle_id)
-);
+${deckCards('"deck_cards"')}
 
 -- slot_id is the primary purpose; additional purposes belong to the same
 -- deck and survive parking, forks and membership undo (contract §5).
@@ -1044,14 +1103,6 @@ CREATE TRIGGER edit_version_engine_pieces_delete AFTER DELETE ON engine_pieces
 
 ${EDIT_VERSION_DECKS}
 
-CREATE TRIGGER game_launches_immutable BEFORE UPDATE ON game_launches
-      WHEN OLD.id IS NOT NEW.id OR OLD.user_id IS NOT NEW.user_id
-        OR OLD.request_id IS NOT NEW.request_id OR OLD.input_hash IS NOT NEW.input_hash
-        OR json_extract(OLD.record_json,'$.deck') IS NOT json_extract(NEW.record_json,'$.deck')
-        OR json_extract(OLD.record_json,'$.identity') IS NOT json_extract(NEW.record_json,'$.identity')
-        OR json_extract(OLD.record_json,'$.server') IS NOT json_extract(NEW.record_json,'$.server')
-      BEGIN SELECT RAISE(ABORT, 'Game capture is immutable'); END;
-
 ${STOP_HANDOFF}
 ${GAME_HISTORY}
 ${GAME_BOARDS}
@@ -1063,6 +1114,7 @@ ${COMMENTS}
 ${PERFORMANCE_INDEXES}
 ${GAME_REPLAYS}
 ${TOGETHER}
+${LOBBY_BOTS}
 `;
 
 /** Thrown when the file on disk is not a supported schema version. */
@@ -1219,6 +1271,12 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
       if (version !== null && Number(version) < 38) { seatModes(db); db.exec(TOGETHER); }
       if (version !== null && Number(version) < 39) addFormats(db);
       if (version !== null && Number(version) < 40) addCovers(db);
+      if (version !== null && Number(version) < 41) db.exec(LOBBY_BOTS);
+      if (Number(version) < 42) {
+        if (version !== null) addSideboards(db);
+        for (const table of ["log_cards", "proposal_items"]) db.exec(`ALTER TABLE ${table} ADD COLUMN ${SIDE}`);
+        db.exec(GAME_MATCHES);
+      }
       if (version !== String(SCHEMA_VERSION))
         db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
           .run(String(SCHEMA_VERSION));
@@ -1227,6 +1285,34 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
     db.exec("PRAGMA foreign_keys = ON");
   } catch (error) { db.close(); throw error; }
   return db;
+}
+
+// Step 42, from 41: room for a sideboard. The count's CHECK changes, so the
+// table is rebuilt; the old one goes before the new one takes its name, which
+// keeps the tags and slots that refer to it. Anything unexpected rolls back.
+// https://www.sqlite.org/lang_altertable.html#making_other_kinds_of_table_schema_changes
+function addSideboards(db: Database) {
+  const triggers = db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND instr(sql, 'deck_cards')").all() as { name: string; sql: string }[];
+  if (triggers.length !== 6) throw new Error(`Step 42 expected 6 triggers on deck cards and found ${triggers.length}`);
+  const index = db.prepare("SELECT sql FROM sqlite_master WHERE name = 'idx_deck_cards_card'").get() as { sql: string };
+  const versions = () => JSON.stringify(db.prepare("SELECT id, revision, edit_version FROM decks ORDER BY id").all());
+  const broken = () => JSON.stringify(db.prepare("PRAGMA foreign_key_check").all());
+  const before = versions(), brokenBefore = broken();
+  const columns = "deck_id, oracle_id, slot_id, role, maybe, maybe_note, quantity, added_at, printings";
+  for (const { name } of triggers) db.exec(`DROP TRIGGER ${name}`);
+  db.exec(`${deckCards("deck_cards_new")} INSERT INTO deck_cards_new (${columns}) SELECT ${columns} FROM deck_cards;`);
+  for (const [a, b] of [["deck_cards", "deck_cards_new"], ["deck_cards_new", "deck_cards"]])
+    if (db.prepare(`SELECT ${columns} FROM ${a} EXCEPT SELECT ${columns} FROM ${b}`).get()) throw new Error("Step 42 changed a deck's card");
+  db.exec("DROP TABLE deck_cards; ALTER TABLE deck_cards_new RENAME TO deck_cards;");
+  db.exec(index.sql);
+  for (const { sql } of triggers) db.exec(sql);
+  for (const child of ["deck_card_tags", "deck_card_secondary_slots"])
+    if (db.prepare(`SELECT 1 FROM ${child} t WHERE NOT EXISTS (SELECT 1 FROM deck_cards c WHERE c.deck_id = t.deck_id AND c.oracle_id = t.oracle_id)`).get())
+      throw new Error(`Step 42 left ${child} without its card`);
+  if (versions() !== before) throw new Error("Step 42 changed a deck's revision");
+  if (broken() !== brokenBefore) throw new Error("Step 42 left a foreign key reference");
+  const integrity = db.prepare("PRAGMA integrity_check").get() as { integrity_check: string };
+  if (integrity.integrity_check !== "ok") throw new Error(`Step 42 failed its integrity check: ${integrity.integrity_check}`);
 }
 
 // Step 40, from 39: each card's rarity, unknown until the next full card

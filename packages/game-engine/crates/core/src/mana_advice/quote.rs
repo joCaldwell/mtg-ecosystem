@@ -323,6 +323,7 @@ fn quote_object_sources<'a>(
                 removes_counters: false,
                 stable_after_counters: true,
                 tap_other: None,
+                helpers: vec![],
                 makes: Makes::Fixed {
                     symbols: vec![color],
                 },
@@ -423,6 +424,7 @@ fn quote_ability_sources<'a>(
                 removes_counters: false,
                 stable_after_counters: false,
                 tap_other: ability.cost().terms.things().cloned(),
+                helpers: vec![],
                 makes: makes.clone(),
                 choose_bundle,
                 flex: colors.len(),

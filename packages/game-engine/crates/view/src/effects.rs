@@ -44,6 +44,7 @@ pub struct EffectHandle(pub String);
 #[serde(transparent)]
 pub struct DamageHandle(pub String);
 
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DamageEffectKind {
@@ -57,6 +58,7 @@ pub enum DamageEffectKind {
     ShieldCounter,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleDamageEffectCandidate {

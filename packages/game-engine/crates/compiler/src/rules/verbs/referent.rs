@@ -62,58 +62,14 @@ pub(super) fn board_set(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Se
     if let Some(set) = named::live(cx, what)? {
         return Ok(set);
     }
-    let filter = match what {
-        ast::ObjectRef::All(set) => Some(&set.filter),
-        ast::ObjectRef::Each(set) => Some(&set.filter),
-        _ => None,
-    };
-    if let Some(filter) = filter {
-        if filter.characteristic_relations.is_some() {
-            return super::pilot_board_set(cx, what, None);
-        }
-        if super::names_controller(filter) {
-            return Ok(SetExpr::battlefield(super::named_board_filter(cx, filter)?));
-        }
-    }
-    let mut plain = what.clone();
-    let measured = match (what, &mut plain) {
-        (ast::ObjectRef::All(printed), ast::ObjectRef::All(set)) => {
-            super::measured_properties(cx, &printed.filter, &mut set.filter, None)?
-        }
-        (ast::ObjectRef::Each(printed), ast::ObjectRef::Each(set)) => {
-            super::measured_properties(cx, &printed.filter, &mut set.filter, None)?
-        }
-        _ => vec![],
-    };
-    let excluded = match (what, &mut plain) {
-        (ast::ObjectRef::All(printed), ast::ObjectRef::All(set)) => {
-            excluded_other(cx, &printed.filter, &mut set.filter)?
-        }
-        (ast::ObjectRef::Each(printed), ast::ObjectRef::Each(set)) => {
-            excluded_other(cx, &printed.filter, &mut set.filter)?
-        }
-        _ => None,
-    };
-    Ok(match unmeasured_board_set(cx, what, &plain)? {
-        SetExpr::Matching { zone, mut filter } => {
-            filter.0.extend(measured);
-            filter
-                .0
-                .extend(excluded.map(|object| Atom::IsNot { object }));
-            SetExpr::Matching { zone, filter }
-        }
-        set => set,
-    })
+    super::pilot_board_set(cx, what, None)
 }
 
 /// CR 608.2c: what `printed`'s "other" excludes when the account proved that
-/// it isn't the source (the account is keyed by the printed node): taken out
-/// of the copy `plain`, whose lowering reads the word as the source
-/// (CR 109.1, 201.5).
+/// it isn't the source.
 pub(super) fn excluded_other(
     cx: &mut StepCx<'_>,
     printed: &ast::ObjectFilter,
-    plain: &mut ast::ObjectFilter,
 ) -> Result<Option<Ref>, Failure> {
     if printed.other != Some(true) {
         return Ok(None);
@@ -125,7 +81,6 @@ pub(super) fn excluded_other(
     if matches!(of, ResolvedRef::Source(_)) {
         return Ok(None);
     }
-    plain.other = None;
     if let Some(one) = standing(cx, of)? {
         return Ok(Some(one));
     }
@@ -133,58 +88,6 @@ pub(super) fn excluded_other(
         .past()
         .ok_or_else(|| operand("filter", "other:referent"))?;
     super::card_result::excluded_result(cx, past).map(Some)
-}
-
-/// Whether `filter`'s "other" leaves out an object besides the source.
-pub(super) fn other_names_antecedent(filter: &ast::ObjectFilter) -> bool {
-    references::other(filter)
-        .is_some_and(|resolved| !matches!(referent(&resolved), Ok(ResolvedRef::Source(_))))
-}
-
-/// What `printed`'s "other" leaves out, taken out of the copy `plain`: the
-/// antecedent the account proved, or the source (CR 109.1, 201.5).
-pub(super) fn other_atom(
-    cx: &mut StepCx<'_>,
-    printed: &ast::ObjectFilter,
-    plain: &mut ast::ObjectFilter,
-) -> Result<Option<Atom>, Failure> {
-    let object = match excluded_other(cx, printed, plain)? {
-        Some(object) => Some(object),
-        None => match plain.other.take() {
-            None => None,
-            Some(true) => Some(Ref::Source),
-            Some(false) => return Err(operand("filter", "other:false")),
-        },
-    };
-    Ok(object.map(|object| Atom::IsNot { object }))
-}
-
-/// `printed` answers referent lookups (the account is keyed by the printed
-/// node); `what` is the copy to lower, its measured properties removed.
-fn unmeasured_board_set(
-    cx: &mut StepCx<'_>,
-    printed: &ast::ObjectRef,
-    what: &ast::ObjectRef,
-) -> Result<SetExpr, Failure> {
-    let filter = match printed {
-        ast::ObjectRef::All(set) => &set.filter,
-        ast::ObjectRef::Each(set) => &set.filter,
-        _ => return lower_board_set(what, cx.context, cx.x.is_none()),
-    };
-    let related = relations(filter, |other| permanent(cx, other))?;
-    let mut plain = what.clone();
-    match &mut plain {
-        ast::ObjectRef::All(set) => take_relations(&mut set.filter),
-        ast::ObjectRef::Each(set) => take_relations(&mut set.filter),
-        _ => unreachable!("checked set shape"),
-    }
-    Ok(match lower_board_set(&plain, cx.context, cx.x.is_none())? {
-        SetExpr::Matching { zone, mut filter } => {
-            filter.0.extend(related);
-            SetExpr::Matching { zone, filter }
-        }
-        set => set,
-    })
 }
 
 /// CR 608.2h: the object `object` names, for a step that only reads it.
@@ -651,6 +554,18 @@ pub(super) fn mover_matches(
 ) -> Result<bool, Failure> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     use ast::PlayerRef as P;
+    // CR 101.4, 608.2c: each of a group acts on their own.
+    if mover.is_group() {
+        let Some(path) = references::player_path(who) else {
+            return Ok(false);
+        };
+        let member = cx.vars.bind_named(&path);
+        let id = member.id();
+        let one = PlayerExpr::Is {
+            who: Ref::BoundVar { id },
+        };
+        return mover_matches(cx, who, &one, what);
+    }
     let filter = match what {
         ast::ObjectRef::LibraryCards(prefix) => {
             let Some(owner) = references::library_owner(what) else {
@@ -708,9 +623,7 @@ pub(in crate::rules) fn answer(
     match &resolved.entry {
         RefEntry::Ref(entry) => match &*entry.r#ref {
             ResolvedRef::Target(target) => match references::target_player(target.slot) {
-                Some(who) if !cx.vars.takes.created() && !references::in_quoted() => {
-                    super::pilot_player(cx, &who)
-                }
+                Some(who) if !cx.vars.takes.created() && !references::in_quoted() => cx.doer(&who),
                 _ => Ok(PlayerExpr::target(slot(cx, target.slot)?)),
             },
             ResolvedRef::EventPlayer(_) => resolved

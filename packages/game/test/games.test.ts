@@ -26,13 +26,13 @@ function fixture(diagnostic?: GameDiagnosticSink, extra: Partial<GameCoordinator
   const revision = () => (db.prepare("SELECT revision FROM decks WHERE id=?").get(id) as { revision: number }).revision;
   const seats = (r = revision()) => Array.from({ length: 4 }, () => ({ deck_id: id, revision: r }));
   const matches = new Set<string>(), ensured: HostGame[] = [], stops: string[] = [];
-  let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], people: [{ seat: 0, waiting_since: null, clock_expired: false }], rule_fault: false, limit_stop: null, outcome: null, catalog_sha256: "c".repeat(64) };
+  let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], people: [{ seat: 0, waiting_since: null, clock_expired: false, out: false }], rule_fault: false, limit_stop: null, outcome: null, catalog_sha256: "c".repeat(64) };
   let admitHook: (() => void | Promise<void>) | undefined;
   let ensureHook: (() => void | Promise<void>) | undefined;
   let clock = 500, answers = 40;
   const adapter: NativeGameAdapter = {
     identity, lifecycle_qualified: true,
-    async admit(_format, decks) { await admitHook?.(); return { state: "supported", identity, decks: decks.map(d => d.cards) }; },
+    async admit(_format, decks) { await admitHook?.(); return { state: "supported", identity, decks }; },
     async checkBoard() { return { state: "checked", identity, refusals: [] }; },
     async board() { throw new Error("no board"); },
     async lastAnswer() { return ++answers; },
@@ -153,7 +153,7 @@ test("player and bot seats play filled precons, and a seat's unplayable cards co
     const { precon: id, name } = precon(1)!, filled = [{ oracle_id: "id-atraxa", role: "commander" as const, quantity: 1 }];
     const seats = [{ precon: id }, { precon: id }, ...f.seats().slice(2)];
     let fills: boolean[] = [];
-    f.adapter.admit = async (_format, decks) => { fills = decks.map(d => d.fill); return { state: "supported", identity, decks: decks.map(d => d.fill ? filled : d.cards) }; };
+    f.adapter.admit = async (_format, decks) => { fills = decks.map(d => d.fill); return { state: "supported", identity, decks: decks.map(d => ({ cards: d.fill ? filled : d.cards })) }; };
     const game = (await f.coordinator.launch(OWNER, DEFAULT_FORMAT, seats, key)).game!;
     assert.deepEqual(fills, [true, true, false, false]);
     assert.deepEqual(game.deck, { precon: id, name, cards: filled, sha256: createHash("sha256").update(JSON.stringify(filled)).digest("hex") });
@@ -161,8 +161,11 @@ test("player and bot seats play filled precons, and a seat's unplayable cards co
     await f.coordinator.endGame(OWNER, game.id);
     const [entry] = await f.coordinator.history(OWNER);
     assert.deepEqual([entry?.preconName, entry?.deckId], [name, undefined]);
-    f.adapter.admit = async () => ({ state: "unsupported", format: DEFAULT_FORMAT.id, code: "deck", seat: 1, unplayable: [{ oracle_id: "id-solring", reasons: ["unsupported:effect"] }] });
-    assert.deepEqual(await f.coordinator.admission(OWNER, DEFAULT_FORMAT, seats), { state: "unsupported", format: DEFAULT_FORMAT.id, code: "deck", seat: 1, unplayable: [{ oracle_id: "id-solring", name: "Sol Ring", reasons: ["unsupported:effect"] }] });
+    // Of a bot's deck only what is in it is named, never a card beside it.
+    const inside = precon(id)!.cards[0]!.oracle_id;
+    f.db.exec(`CREATE TEMP TABLE one AS SELECT * FROM cards WHERE oracle_id='id-seedborn'; UPDATE one SET oracle_id='${inside}'; INSERT INTO cards SELECT * FROM one`);
+    f.adapter.admit = async () => ({ state: "unsupported", format: DEFAULT_FORMAT.id, code: "deck", seat: 1, unplayable: [inside, "id-solring"].map(oracle_id => ({ oracle_id, reasons: ["unsupported:effect"] })) });
+    assert.deepEqual(await f.coordinator.admission(OWNER, DEFAULT_FORMAT, seats), { state: "unsupported", format: DEFAULT_FORMAT.id, code: "deck", seat: 1, unplayable: [{ oracle_id: inside, name: "Seedborn Muse", reasons: ["unsupported:effect"] }] });
   } finally { await f.coordinator.close(); f.db.close(); }
 });
 test("a board starts a game once nothing in it is refused, and its host keeps it from then on", async () => {
@@ -269,7 +272,7 @@ test("native typed completion persists and stops consumers; human clock expiry i
   const c = fixture();
   try {
     const game = (await c.coordinator.launch(OWNER, DEFAULT_FORMAT, c.seats(), key)).game!;
-    c.setStatus({ people: [{ seat: 0, waiting_since: null, clock_expired: true }], consumers: ["failed", "failed", "failed"] });
+    c.setStatus({ people: [{ seat: 0, waiting_since: null, clock_expired: true, out: false }], consumers: ["failed", "failed", "failed"] });
     // A lost answer to that stop leaves the game to the next sweep.
     const stop = c.adapter.stop; c.adapter.stop = async () => { c.adapter.stop = stop; throw new Error("lost"); };
     await assert.doesNotReject(c.coordinator.resume(OWNER, game.id));
@@ -452,7 +455,7 @@ test("speculative pre-creation requires all-bot opponents, seals state until lau
   const f = fixture(undefined, { speculative_ttl_ms: 80, operation_timeout_ms: 200 });
   try {
     const specEnsures: string[] = [], claims: string[] = [];
-    f.setStatus({ people: [{ seat: 0, waiting_since: 500, clock_expired: false }] });
+    f.setStatus({ people: [{ seat: 0, waiting_since: 500, clock_expired: false, out: false }] });
     f.adapter.ensureWithStatus = async (game, opts) => {
       if (opts.speculative) specEnsures.push(game.id);
       f.ensured.push(game);
@@ -671,4 +674,125 @@ test("branching a finished game creates isolated practice, hides it from history
     assert.deepEqual([deletedIds.includes(p.id), deletedIds.includes(src.id)], [true, false]);
     assert.deepEqual((await f.coordinator.get(OWNER, src.id)).outcome, { kind: "win", winner: 0 });
   } finally { await f.coordinator.close(); f.db.close(); }
+});
+
+const pioneer = formatOf("pioneer"), DECK = [{ oracle_id: "id-forest", quantity: 58 }, { oracle_id: "id-solring", quantity: 2 }], BESIDE = [{ oracle_id: "id-llanowar", quantity: 2 }, { oracle_id: "id-solring", quantity: 1 }];
+/** A 60-card deck with a sideboard on both sides of a best of three. */
+function matchFixture(draw: number, start: () => string = () => key) {
+  const f = fixture(undefined, { draw: () => draw }), id = newDeck(f.db);
+  f.db.prepare("UPDATE decks SET format='pioneer',name='Mine' WHERE id=?").run(id);
+  for (const { oracle_id, quantity } of DECK) add(f.db, id, oracle_id, { quantity });
+  add(f.db, id, "id-llanowar", { quantity: 1 });
+  f.db.prepare("UPDATE deck_cards SET quantity=0,side=2 WHERE deck_id=? AND oracle_id='id-llanowar'").run(id);
+  f.db.prepare("UPDATE deck_cards SET side=1 WHERE deck_id=? AND oracle_id='id-solring'").run(id);
+  f.setStatus({ consumers: ["running"] });
+  const { revision } = f.db.prepare("SELECT revision FROM decks WHERE id=?").get(id) as { revision: number };
+  const pair = [{ deck_id: id, revision }, { deck_id: id, revision }];
+  const over = async (outcome: NativeGameStatus["outcome"]) => { f.setStatus({ outcome }); await f.coordinator.tick(); f.setStatus({ outcome: null }); };
+  return Object.assign(f, { pair, over, begin: () => f.coordinator.startMatch(OWNER, pioneer, 3, pair, start()) });
+}
+const swap = { deck: [{ oracle_id: "id-forest", quantity: 58 }, { oracle_id: "id-llanowar", quantity: 2 }], sideboard: [{ oracle_id: "id-solring", quantity: 3 }] };
+
+test("a best of three: who may choose, swaps, two tabs, a restart, a late retry, a draw and the score", async () => {
+  const f = matchFixture(1);
+  let coordinator = f.coordinator;
+  try {
+    const one = (await f.begin()).game!, id = one.match!.id;
+    assert.equal((await f.begin()).game!.id, one.id);
+    assert.deepEqual([one.state, one.starting_player, f.ensured[0]!.starting_player], ["active", 1, 1]);
+    const next = (request_id: string, after: string | null, rest: object) => coordinator.matchGame(OWNER, id, { request_id, after, ...rest });
+    await assert.rejects(next("second_game_request_1", one.id, { ...swap, first: false }), { status: 409 });
+    await f.over({ kind: "win", winner: 1 });
+    const ring = (await coordinator.match(OWNER, id)).next!.pool!.find(card => card.oracle_id === "id-solring")!;
+    assert.deepEqual([ring.name, ring.mana_cost, ring.deck, ring.sideboard], ["Sol Ring", "{1}", 2, 1]);
+    // The loser chooses, and must; the cards stay exactly those registered.
+    await assert.rejects(next("second_game_request_1", one.id, swap), { status: 400 });
+    for (const sideboard of [[{ oracle_id: "id-solring", quantity: 2 }], [...swap.sideboard, { oracle_id: "id-seedborn", quantity: 1 }]])
+      await assert.rejects(next("second_game_request_1", one.id, { ...swap, sideboard, first: false }), { status: 409 });
+    f.setEnsure(() => { throw new Error("away"); });
+    const tabs = await Promise.allSettled(["second_game_request_1", "second_game_request_2"].map(request => next(request, one.id, { ...swap, first: false })));
+    assert.deepEqual(tabs.map(tab => tab.status).sort(), ["fulfilled", "rejected"]);
+    const two = (await coordinator.match(OWNER, id)).games[1]!, asked = tabs[0]!.status === "fulfilled" ? "second_game_request_1" : "second_game_request_2";
+    // The site restarts before the host ever had the game.
+    await coordinator.close(); f.setEnsure(undefined);
+    coordinator = f.coordinator = createGameCoordinator(applicationPorts(f.db), { native: f.adapter, browser_session_qualified: true, now: () => 520, draw: () => 0 });
+    await coordinator.tick();
+    const started = await coordinator.get(OWNER, two.id);
+    assert.deepEqual([started.state, started.starting_player, started.deck.cards.map(c => [c.oracle_id, c.quantity])], ["active", 1, [["id-forest", 58], ["id-llanowar", 2]]]);
+    await f.over({ kind: "draw" });
+    // After a draw the same player chooses again, though the other went first.
+    const three = (await next("third_game_request_01", two.id, { deck: DECK, sideboard: BESIDE, first: true })).game!;
+    assert.equal((await next(asked, one.id, { ...swap, first: false })).game!.id, two.id);
+    assert.deepEqual((await coordinator.match(OWNER, id)).games.map(game => game.id), [one.id, two.id, three.id]);
+    await f.over({ kind: "win", winner: 0 });
+    await assert.rejects(next("fourth_game_request_1", three.id, { ...swap, first: true }), { status: 409 });
+    assert.deepEqual([await coordinator.history(OWNER), await coordinator.removeGame(OWNER, one.id).catch(error => error.status)], [[], 409]);
+    const four = (await next("fourth_game_request_1", three.id, swap)).game!;
+    assert.equal(four.starting_player, 1);
+    await f.over({ kind: "win", winner: 0 });
+    const lines = await coordinator.history(OWNER);
+    assert.deepEqual(lines.map(line => [line.id, line.outcome, line.match!.closed, line.match!.wins, line.match!.games.length]), [[four.id, { kind: "win", winner: 0 }, "decided", [2, 1], 4]]);
+    await assert.rejects(next("fifth_game_request_01", four.id, swap), { status: 409 });
+    // Again, from the registered decks: this time the person was drawn, so no game begins before they choose.
+    const again = (await coordinator.rematch(OWNER, four.id, key + "_again")).match!;
+    assert.deepEqual([again.games, again.next], [[], { number: 1, after: null, choose: true, pool: null }]);
+    const first = (await coordinator.matchGame(OWNER, again.id, { request_id: "first_game_request_01", after: null, first: true })).game!;
+    assert.deepEqual([first.starting_player, first.deck.cards.map(c => c.quantity)], [0, [58, 2]]);
+    f.db.prepare("UPDATE game_launches SET record_json=json_set(record_json,'$.consumers_stopped',json('true')) WHERE match_id=?").run(id);
+    await coordinator.removeGame(OWNER, two.id);
+    assert.equal((f.db.prepare("SELECT count(*) AS n FROM game_launches").get() as { n: number }).n, 1);
+  } finally { await coordinator.close(); f.db.close(); }
+});
+test("a match without a winner: something else starts, a game is ended, or a deck is refused", async () => {
+  let n = 0;
+  const f = matchFixture(1, () => `match_start_request_${++n}`);
+  const closed = async (id: string) => (await f.coordinator.match(OWNER, id)).closed;
+  try {
+    const ended = (await f.begin()).game!;
+    await f.coordinator.endGame(OWNER, ended.id);
+    const refused = (await f.begin()).game!;
+    await f.over({ kind: "win", winner: 1 });
+    const admit = f.adapter.admit;
+    f.adapter.admit = async () => ({ state: "unsupported", format: "pioneer", code: "deck", seat: 1, deck_issues: ["private-list"] });
+    const answer = await f.coordinator.matchGame(OWNER, refused.match!.id, { request_id: "refused_request_0001", after: refused.id, ...swap, first: true });
+    assert.deepEqual(answer, { admission: { state: "unsupported", format: "pioneer", code: "deck", seat: 1 } });
+    f.adapter.admit = admit;
+    const left = (await f.begin()).game!;
+    await f.over({ kind: "win", winner: 1 });
+    await f.coordinator.launch(OWNER, pioneer, f.pair, key);
+    await f.over({ kind: "draw" });
+    // A rules error is for good, so its match is over; a refusal that comes after another tab started the game is not.
+    const faulty = (await f.begin()).game!;
+    f.setStatus({ rule_fault: true }); await f.coordinator.tick(); f.setStatus({ rule_fault: false });
+    assert.equal(await closed(faulty.match!.id), "rule_fault");
+    await f.coordinator.endGame(OWNER, faulty.id);
+    const raced = (await f.begin()).game!, request = { after: raced.id, ...swap, first: true };
+    await f.over({ kind: "win", winner: 1 });
+    f.adapter.admit = async (...call) => {
+      f.adapter.admit = admit;
+      await f.coordinator.matchGame(OWNER, raced.match!.id, { ...request, deck: DECK, sideboard: BESIDE, request_id: "other_tab_request_01" });
+      return { state: "unsupported", format: call[0], code: "deck", seat: 0 };
+    };
+    await assert.rejects(f.coordinator.matchGame(OWNER, raced.match!.id, { ...request, request_id: "slow_tab_request_001" }), { status: 409 });
+    assert.equal(await closed(raced.match!.id), null);
+    assert.deepEqual(await Promise.all([ended, refused, left].map(game => closed(game.match!.id))), ["owner_ended", "refused", "replaced"]);
+    await assert.rejects(f.coordinator.matchGame(OWNER, left.match!.id, { request_id: "too_late_request_001", after: left.id, ...swap, first: true }), { status: 409 });
+  } finally { await f.coordinator.close(); f.db.close(); }
+});
+test("nothing told of a second game says which cards were swapped", async () => {
+  const told = await Promise.all([swap, { deck: DECK, sideboard: BESIDE }].map(async piles => {
+    const f = matchFixture(1);
+    try {
+      const one = (await f.begin()).game!;
+      await f.over({ kind: "win", winner: 1 });
+      const { game } = await f.coordinator.matchGame(OWNER, one.match!.id, { request_id: "second_game_request_1", after: one.id, ...piles, first: true });
+      const [view] = await f.coordinator.views(OWNER, [game!]);
+      const host = f.ensured.at(-1)!, own = JSON.stringify(exportAccount(f.db, OWNER).tables.game_matches);
+      assert.equal(JSON.stringify([f.ensured, game]).includes("sideboard"), false);
+      assert.equal(JSON.parse(JSON.parse(own)[0].registered).length, 1);
+      const plain = (value: unknown) => JSON.parse(JSON.stringify(value).replaceAll(/"[a-f0-9]{32}"/g, '"id"'));
+      return plain({ view, opponent: host.decks![1], rest: { ...host, decks: null, deck_sha256: null } });
+    } finally { await f.coordinator.close(); f.db.close(); }
+  }));
+  assert.deepEqual(told[0], told[1]);
 });

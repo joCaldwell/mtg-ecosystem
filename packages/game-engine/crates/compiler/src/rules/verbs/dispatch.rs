@@ -491,9 +491,9 @@ fn dispatch_zones_and_cards(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Inst
             library::shuffle_into(cx, &e.who, &e.what, &e.library)
         }
         E::Variant110(e) => {
-            reads_only(s, &["amount"])?;
+            reads_only(s, &["amount", "who"])?;
             let surveil = e.effect == ast::EffectVariant110Effect::Surveil;
-            library::look(cx, &e.amount, surveil)
+            library::look(cx, e.who.as_deref(), &e.amount, surveil)
         }
         // A search run is lowered from its first step by the sentence loop.
         E::Search(_) => Err(step(name, "run")),
@@ -536,7 +536,8 @@ fn dispatch_combat_and_counters(
         E::Variant104(e) => {
             if e.who.is_some() && e.effect == ast::EffectVariant104Effect::Untap {
                 reads_only(s, &["what", "who"])?;
-                return tap::attacking_opponent_untap(cx, e);
+                let who = e.who.as_deref().ok_or_else(|| step(name, "who"))?;
+                return tap::untap_by(cx, who, &e.what);
             }
             reads_only(s, &["what"])?;
             match e.effect {
@@ -808,7 +809,7 @@ fn dispatch_control_and_misc(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Ins
         // CR 106.4: "that player loses all unspent mana".
         E::LoseUnspentMana(lost) => {
             reads_only(s, &["who"])?;
-            let player = pilot_player(cx, &lost.who)?;
+            let player = cx.doer(&lost.who)?;
             Ok(cx.act(Verb::LoseMana { player }))
         }
         E::SkipTime(skip) => skip::lower(cx, skip),
@@ -859,7 +860,7 @@ pub(super) fn lower_action(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instr
     // announced through the step's own target path before its body reads
     // it; the optional wrap then names that slot as the chooser.
     if let Some((chooser, copy)) = compose::control::announced_decider(s) {
-        pilot_player(cx, chooser)?;
+        cx.doer(chooser)?;
         let copy = crate::references::copied(s, copy);
         return lower_step(cx, &copy);
     }
@@ -869,7 +870,7 @@ pub(super) fn lower_action(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instr
     // CR 608.2c, 608.2h: an operand that names the member of the
     // instruction's player group reads each member in turn.
     if let Some((group, path)) = for_each::named_member(cx, s) {
-        let players = pilot_player(cx, group)?;
+        let players = cx.doer(group)?;
         return for_each::member_loop(cx, &path, players, |cx, _| lower_step(cx, s));
     }
     match effect_family(s) {

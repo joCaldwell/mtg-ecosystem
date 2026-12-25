@@ -37,6 +37,13 @@ fn enchanted_player() {
             "play 0 t=p1 pay=1,2,3; to_main 2; chk hand 2=1; atk 4->1; settle",
             "hand 0=1; hand 2=2",
         ),
+        // CR 101.4, 508.3b: each opponent attacking that player.
+        (
+            &[record!(witness_only "b6689782-08d8-48e1-a05d-cd040dfe85bc")],
+            "0H Curse of Bounty; 0B Forest*2; 2B Grizzly Bears",
+            "play 0 t=p1 pay=1,2; to_main 2; atk 3->1; settle",
+            "tap 3=n; tap 1=y",
+        ),
         (
             &[HOLD, HUNT, DISENCHANT],
             "0H Curse of Death's Hold; 0H Curse of the Nightly Hunt; 1B Grizzly Bears; 2B Grizzly Bears; 0B Swamp*5; 0B Mountain*3; 0H Disenchant*2; 0B Plains*4",
