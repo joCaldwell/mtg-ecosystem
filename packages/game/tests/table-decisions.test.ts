@@ -11,7 +11,7 @@ import { handByName, pairChoose, undeclared, withFights, withFront, withPairs, w
 import { candidateSplit, groupCards } from '../../game-ui/src/play-groups.ts';
 import { placeAll, placementSteps } from '../../game-ui/src/stage-steps.ts';
 import { ownCreatureTypes } from '../web/src/presentation/creature-types.ts';
-import { castPool, libraryLayout, stagedOrder } from '../web/src/decisions/library-view.ts';
+import { castPool, emptySearch, libraryLayout, stagedOrder } from '../web/src/decisions/library-view.ts';
 import { fromTop } from '../web/src/presentation/library-words.ts';
 import { draftedPairs, dropped, dropTablePairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
 import { seatHandle as tableSeat } from '../web/src/presentation/live-printings.ts';
@@ -514,6 +514,12 @@ test('an offer to cast shows the cards core says it is over, never a guess, and 
   assert.deepEqual([pool([], ['hand1', 'hand2']), choiceNote(offer(), { prompt: 'Cast a card?', detail: 'You may cast a spell from your hand.', among: ['hand1', 'hand2'] })], [[], 'None of the cards can be played now. You may cast a spell from your hand.']);
   // A lone card is the bar's button, or shown when that button is missing.
   assert.deepEqual([pool(['x1'], ['x1']), pool([], ['x1'])], [[], ['x1']]);
+});
+
+test('a search of another player\'s library that finds nothing still shows it', () => {
+  const none = { reason: { reason: 'search_library' }, candidates: [] } as unknown as Decision;
+  const of = (owner: number) => emptySearch(none, { viewer: 0, objects: ['a', 'b'].map((handle) => ({ handle, owner, zone: { zone: 'library' } })) }, () => true);
+  assert.deepEqual([of(1), of(0)], [['a', 'b'], []]);
 });
 
 test('a card shows what casting it costs now only where core says so, once, and targets their prices only where those differ', () => {

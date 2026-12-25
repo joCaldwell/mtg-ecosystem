@@ -95,6 +95,13 @@ export function libraryCards(view: { readonly objects: readonly { readonly handl
 /** A look with no card it may take: core still asks, and the cards are shown. */
 export const emptyLook = (request: Decision): boolean => request.reason.reason === 'choose_inspected' && !request.candidates.length;
 
+/** What a search with no card it may take shows: another player's library, which is not seen again. */
+export function emptySearch(request: Decision, view: Parameters<typeof libraryCards>[0] & { readonly viewer: number }, shown: (handle: string) => boolean): readonly string[] {
+  if (request.reason.reason !== 'search_library' || request.candidates.length) return [];
+  const cards = libraryCards(view, shown);
+  return view.objects.some((o) => o.handle === cards[0] && o.owner !== view.viewer) ? cards : [];
+}
+
 /** The cards an offer to cast is over (core's `among`, CR 608.2g) that open
  * in the Gallery: those not on the table, as a hand's own cards are lit there.
  * A lone card core offers is the bar's own button, as cascade's is. */

@@ -815,7 +815,7 @@ test('what core sends no event for is still said: a search that finds nothing, a
   const found = { kind: 'moved', from: { zone: 'library', owner: 0 }, to: hand(), previous: 'q', successor: 'q2' } as Event, open = (min: number) => search(min, { candidate: 'object', object: 'q' });
   const asked = (offer: object, ...events: Event[]) => read(offer, view({ objects: kept }), ...events, shuffled).filter((line) => /^  .*(Found no|find nothing)/.test(line));
   // A search that must find one can put it back unseen, as Vampiric Tutor does.
-  assert.deepEqual([asked(search(0)), asked(open(0)), asked(open(0), found), asked(open(1))], [['  Found no matching cards'], ['  Chose to find nothing'], [], []]);
+  assert.deepEqual([asked(search(0)), asked(open(0)), asked(open(0), found), asked(search(0), found), asked(open(1))], [['  Found no matching cards'], ['  Chose to find nothing'], [], [], []]);
   // Searched with the graveyard too, a card taken from there is something found.
   const both = search(0, { candidate: 'object', object: 'q' }, { candidate: 'object', object: 'gy' });
   assert.deepEqual([asked(both), asked(both, { kind: 'moved', from: yard(), to: hand(), previous: 'gy', successor: 'gy2' } as Event)], [['  Chose to find nothing'], []]);
