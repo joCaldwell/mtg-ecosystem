@@ -55,7 +55,7 @@ const awayWords = (word: string, names: readonly string[]) => ({ short: `${word}
 
 /** The attackers a permanent blocks, by name (CR 509.1a); `away` while one of them is on a board not shown, or its line isn't. */
 export function blockingBadge(names: readonly string[], away = false): PlayBadge {
-  return { key: 'blocking', ...(away ? { ...awayWords('Blocks', names), choice: true } : { short: 'Blocks' }), label: `Blocking ${names.join(', ')}`, tone: 'accent' };
+  return { key: 'blocking', ...(away ? awayWords('Blocks', names) : { short: 'Blocks' }), label: `Blocking ${names.join(', ')}`, tone: 'accent', choice: true };
 }
 
 /** An attacker's blockers by name (CR 509.1h: it stays blocked with none left); `will` while the block is still drafted, `away` while one of them is on a board not shown. */

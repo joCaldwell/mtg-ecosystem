@@ -704,7 +704,9 @@ test("a drop on an attacker blocks it, the blocker names it, and marked damage s
   play.adapter.move(["b"], { zone: "battlefield", card: "x" });
   play.adapter.adjustCounter!(["b"], play.adapter.counterKinds!("b")[0]!.key, 1);
   assert.deepEqual(sent, [{ type: "block", ids: ["b"], attackers: ["x"] }, { type: "damage", ids: ["b"], delta: 1 }]);
-  assert.deepEqual(cardMaker(view, options)("c").marks!.map((m) => m.label), ["Damage marked", "Blocking Test Creature"]);
+  // No line shows between two boards, so each mark says whom.
+  assert.deepEqual(["c", "x"].flatMap((id) => cardMaker(view, options)(id).marks!.map((m) => [m.short, m.label])),
+    [["Dmg", "Damage marked"], ["Blocks Test Creature", "Blocking Test Creature"], ["Blocked by Test Walker", "Blocked by Test Walker"]]);
 });
 test("a permanent can attack any other permanent with tapping switched off: its own side's under Your permanents, a land's Ring-bearer under More", () => {
   const view = table([object("bear", "creature"), object("land", "land", { row: "lands" }), object("down", "instant", { controller: 1, face_down: true })],

@@ -347,6 +347,32 @@ export function sharedBoard(ids: readonly (string | null | undefined)[], boards:
   return one !== focus && ids.length && ids.every((id) => id && foes.has(id)) ? null : one;
 }
 
+/** Where each card of these rows stands: a pile where its first card does, its copies in their order. */
+function standsAt(rows: PlayTableModel['battlefield']): Map<string, number> {
+  const piles = new Map<string, number>();
+  return new Map(rows.flat().flatMap((lane) => lane.cards).map((card, i, all) => {
+    const pile = card.stackKey ?? card.id;
+    if (!piles.has(pile)) piles.set(pile, i);
+    return [card.id, piles.get(pile)! + i / all.length];
+  }));
+}
+
+/** The table with the blocked copies of each pile that attacks the viewer in the
+ * order of their blockers, so that lines onto alike attackers don't cross. */
+export function withUncrossed(model: PlayTableModel): PlayTableModel {
+  const [front, ...own] = model.battlefield, blockers = new Map<string, string[]>();
+  if (!model.blocks?.length || !front?.some((lane) => lane.id === 'attackers')) return model;
+  for (const { attacker, blocker } of model.blocks) blockers.set(attacker, [...blockers.get(attacker) ?? [], blocker]);
+  const stand = standsAt(own), at = ({ id }: PlayCard) => { const all = blockers.get(id)!; return all.reduce((sum, blocker) => sum + (stand.get(blocker) ?? 0), 0) / all.length; };
+  const order = (cards: readonly PlayCard[]) => {
+    const alike = new Map<string, PlayCard[]>();
+    for (const card of cards) if (card.stackKey && blockers.has(card.id)) alike.set(card.stackKey, [...alike.get(card.stackKey) ?? [], card]);
+    for (const copies of alike.values()) copies.sort((a, b) => at(a) - at(b));
+    return cards.map((card) => card.stackKey && blockers.has(card.id) ? alike.get(card.stackKey)!.shift()! : card);
+  };
+  return { ...model, battlefield: [front.map((lane) => lane.id === 'attackers' ? { ...lane, cards: order(lane.cards) } : lane), ...own] };
+}
+
 /** The creatures attacking the viewer, or blocking the viewer's own attackers,
  * as a front row on their board, so that each fight has both its ends there.
  * They keep their controller's seat: only core's offers act on them. One on
@@ -357,12 +383,7 @@ export function sharedBoard(ids: readonly (string | null | undefined)[], boards:
  * the viewer's own turn nothing moves until there are blocks. */
 export function withFront(model: PlayTableModel, view: View, cards: ReadonlyMap<string, PlayCard>, visibleSeats?: readonly string[], places: Map<string, number> = new Map()): PlayTableModel {
   const blocked = view.turn_owner === view.viewer, foes = new Map<string, number>();
-  // A pile stands where its first card does.
-  const piles = new Map<string, number>(), stand = new Map(model.battlefield.flat().flatMap((lane) => lane.cards).map((card, i, all) => {
-    const pile = card.stackKey ?? card.id;
-    if (!piles.has(pile)) piles.set(pile, i);
-    return [card.id, piles.get(pile)! + i / all.length];
-  }));
+  const stand = standsAt(model.battlefield);
   // By the first of a blocker's attackers on the board; those that share it as core has them on it.
   const at = (attacker: string | undefined) => stand.get(attacker ?? '') ?? 0, combat = [...view.combat].sort((a, b) => at(a.attacker) - at(b.attacker));
   for (const [id, attackers] of foesOf({ ...view, combat }, cards)) foes.set(id, at(attackers[0]));
