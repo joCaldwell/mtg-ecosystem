@@ -449,6 +449,9 @@ impl ObjectFacts for BeforeFacts<'_> {
     fn bears(&self, attachment: &str) -> Tri {
         self.fact.bore(attachment).into()
     }
+    fn modified(&self) -> Tri {
+        self.fact.modified().into()
+    }
     fn transformed(&self) -> Tri {
         self.game.was_transformed(self.fact).into()
     }

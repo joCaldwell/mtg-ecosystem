@@ -158,8 +158,6 @@ impl Knows for Reading<'_, '_, '_> {
                 !matches!(self.zone, Some(ZoneExpr::Battlefield | ZoneExpr::Exile))
                     && self.thing != Some(FoundOn::PERMANENT)
             }
-            // Last known information doesn't hold it.
-            Atom::Modified => self.thing.is_some(),
             _ => false,
         }
     }

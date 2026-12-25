@@ -120,7 +120,7 @@ pub(super) fn validate_replacement(
             ReplacedEvent::Move {
                 object,
                 from,
-                to: Some(to),
+                to,
                 cause,
             },
             EventChange::Destination { to: instead, .. },
@@ -159,7 +159,7 @@ pub(super) fn validate_replacement(
                 && move_functions(
                     object,
                     from.as_ref(),
-                    to,
+                    to.as_ref(),
                     cause.as_ref(),
                     functioning_zone,
                     definition,
@@ -283,7 +283,7 @@ fn offered_to_controller(event: &ReplacedEvent) -> bool {
 fn move_functions(
     object: &Scope,
     from: Option<&ZoneExpr>,
-    to: &ZoneExpr,
+    to: Option<&ZoneExpr>,
     cause: Option<&MoveCause>,
     zone: crate::FunctioningZone,
     definition: &crate::Definition,
@@ -296,8 +296,10 @@ fn move_functions(
     };
     // CR 404.1: "a graveyard", or the graveyard of a player the static names.
     let graveyard = match to {
-        ZoneExpr::Graveyards => true,
-        ZoneExpr::Graveyard { of } => player_is_bound(of),
+        Some(ZoneExpr::Graveyards) => true,
+        Some(ZoneExpr::Graveyard { of }) => player_is_bound(of),
+        // CR 603.6c: "would leave the battlefield", wherever to.
+        None => from.is_some_and(ZoneExpr::is_battlefield),
         _ => false,
     };
     match (object, cause) {
@@ -341,7 +343,7 @@ fn move_functions(
         ) => {
             zone == crate::FunctioningZone::Battlefield
                 && from.is_none()
-                && *to == ZoneExpr::Battlefield
+                && to == Some(&ZoneExpr::Battlefield)
                 && uncast_entrant(filter)
         }
         _ => false,

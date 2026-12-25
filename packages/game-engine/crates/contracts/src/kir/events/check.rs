@@ -71,6 +71,9 @@ pub(super) struct ObjectReads<'a> {
     pub(super) permanent: bool,
     /// CR 509.1h, 510.2: the event is of a creature in combat, or of damage.
     pub(super) fighting: bool,
+    /// CR 506.4, 603.10a: the event froze its part in a combat already
+    /// declared.
+    pub(super) fought: bool,
     /// CR 903.3: the commander designation of the physical permanent.
     pub(super) commander: bool,
     /// CR 607.2d: what the source's choosing abilities answer with.
@@ -154,15 +157,16 @@ impl Knows for ObjectReads<'_> {
             // Read once, beside the other terms.
             Atom::SharesValue { .. } => part,
             Atom::Subtype { subtype } => !crate::cast_subtype::subtype_spelling(subtype),
-            Atom::FaceUp | Atom::FaceDown | Atom::Equipped | Atom::Enchanted | Atom::BackFaceUp => {
-                !self.permanent
+            Atom::FaceUp | Atom::FaceDown | Atom::BackFaceUp => !self.permanent,
+            Atom::Equipped | Atom::Enchanted | Atom::Modified => {
+                !(self.permanent || self.fighting)
             }
-            // Matched against facts that hold no combat.
+            // The frozen facts don't say whom it blocked.
+            Atom::Blocking { attacker: Some(_) } | Atom::Blocked { by: Some(_) } => true,
             Atom::Attacking { .. }
             | Atom::Unblocked
             | Atom::Blocking { .. }
-            | Atom::Blocked { .. }
-            | Atom::Modified => true,
+            | Atom::Blocked { .. } => !self.fought,
             atom => atom.reads_base() && !self.permanent,
         }
     }
@@ -490,6 +494,16 @@ fn check_primary_object(
                 fighting: matches!(
                     pattern,
                     EventPattern::BecomesBlocked { .. }
+                        | EventPattern::DealsDamage { .. }
+                        | EventPattern::IsDealtDamage { .. }
+                ),
+                fought: matches!(
+                    pattern,
+                    EventPattern::Dies { .. }
+                        | EventPattern::LeavesBattlefield { .. }
+                        | EventPattern::Sacrifices { .. }
+                        | EventPattern::BecomesTapped { .. }
+                        | EventPattern::BecomesBlocked { .. }
                         | EventPattern::DealsDamage { .. }
                         | EventPattern::IsDealtDamage { .. }
                 ),

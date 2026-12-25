@@ -326,6 +326,9 @@ impl ObjectFacts for Frozen<'_> {
     fn bears(&self, attachment: &str) -> Tri {
         self.facts.bore(attachment).into()
     }
+    fn modified(&self) -> Tri {
+        self.facts.modified().into()
+    }
     fn transformed(&self) -> Tri {
         self.game.was_transformed(self.facts).into()
     }

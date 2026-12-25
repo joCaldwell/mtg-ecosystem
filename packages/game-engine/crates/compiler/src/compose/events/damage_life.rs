@@ -1,6 +1,6 @@
 //! Damage and life trigger patterns: deals damage, is dealt damage, damage prevented, and life gained or lost.
 
-use crate::operands::{Printed, Thing};
+use crate::operands::Printed;
 use mtg_contracts::kir;
 
 use super::{only, player_match, subject, tiers, unbound};
