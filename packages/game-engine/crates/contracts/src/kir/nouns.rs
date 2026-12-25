@@ -4,7 +4,7 @@
 
 use super::{
     Amount, Atom, AttackPlayerTest, Cmp, ControllerRole, CounterKind, EventPlayerRole,
-    ObjectDesignation, Place, PlayerExpr, Pred, Ref, SetExpr, SharedCharacteristic, TargetKind,
+    MarkName, Place, PlayerExpr, Pred, Ref, SetExpr, SharedCharacteristic, TargetKind,
     ValueKind, ZoneExpr, subtype_plural,
 };
 use crate::{CardKind, KeywordAbility, TargetSpec};
@@ -54,7 +54,7 @@ pub fn asked(player: &PlayerExpr) -> Option<Whose> {
                     role: EventPlayerRole::DefendingPlayer,
                 },
         } => Some(Whose::one("defending player")),
-        _ if player.designated() == Some(super::PlayerDesignation::Monarch) => {
+        _ if player.marked() == Some(MarkName::Monarch) => {
             Some(Whose::one("the monarch"))
         }
         _ => None,
@@ -436,10 +436,10 @@ fn state(atom: &Atom) -> Option<&'static str> {
         Atom::Equipped => "equipped",
         Atom::Modified => "modified",
         Atom::BackFaceUp => "transformed",
-        Atom::Designated { designation } => match designation {
-            ObjectDesignation::Prepared => "prepared",
-            ObjectDesignation::Monstrous => "monstrous",
-            ObjectDesignation::Goaded => "goaded",
+        Atom::Marked { name, is: None } => match name {
+            MarkName::Prepared => "prepared",
+            MarkName::Monstrous => "monstrous",
+            MarkName::Goaded => "goaded",
             _ => return None,
         },
         _ => return None,

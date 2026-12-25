@@ -123,29 +123,6 @@ pub enum CounterSelection {
     Chosen { of: Ref },
 }
 
-/// CR 701.15b, 701.37b, 702.170c: public facts of one incarnation, never abilities.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum ObjectDesignation {
-    /// CR 723.3a: a marker on a permanent with a prepare spell.
-    Prepared,
-    Monstrous,
-    Goaded,
-    /// CR 701.54a: held only while control lasts.
-    RingBearer,
-    /// CR 709.5c: an unlocked door of a Room.
-    Unlocked {
-        half: SplitHalf,
-    },
-    /// CR 702.170c, 702.185b: an exiled card gets this designation, and with
-    /// it the permission it stands for.
-    Exiled {
-        designation: crate::ExileDesignation,
-    },
-}
-
 /// CR 709.5: one half of a split card (a Room's door).
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,

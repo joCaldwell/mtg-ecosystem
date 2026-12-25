@@ -323,7 +323,7 @@ fn guarded(mut abilities: Vec<StaticAbility>, guard: &Cond) -> Result<Vec<Static
             StaticEffect::TurnsUpWithCounters { .. } => {
                 return Err(gap("as-turned-face-up:conditional"));
             }
-            StaticEffect::EntersDesignated { .. } => {
+            StaticEffect::EntersMarked { .. } => {
                 return Err(gap("enters-prepared:conditional"));
             }
             StaticEffect::DayOnEntry {} => return Err(gap("day_night:conditional")),
@@ -572,8 +572,8 @@ pub(crate) fn lower_static(
         // CR 614.1c, 723.3a: every printing names its own source.
         S::EntersPrepared(x) if crate::references::names_source(&x.what) => ability(
             Battlefield,
-            StaticEffect::EntersDesignated {
-                designation: kir::ObjectDesignation::Prepared,
+            StaticEffect::EntersMarked {
+                name: kir::MarkName::Prepared,
             },
         ),
         S::EntersPrepared(_) => return Err(gap("enters-prepared:what")),

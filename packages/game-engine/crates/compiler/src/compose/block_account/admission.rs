@@ -450,7 +450,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
         T::BecomesClassLevel(t) => {
             matches!(&*t.what, ast::ObjectRef::This(this) if this.noun == "class")
         }
-        T::BecomesStatus(t) => t.status == ast::TriggerBecomesStatusStatus::Monstrous,
+        T::BecomesStatus(t) => super::super::events::became(t.status).is_some(),
         T::UnlocksDoor(t) => matches!(t.who.as_ref(), ast::PlayerRef::You(_)),
         T::Recipient(t) => super::super::events::card_crews(t),
         T::Variant34(t) => matches!(

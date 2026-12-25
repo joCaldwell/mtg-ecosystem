@@ -249,8 +249,8 @@ fn unlocked_doors(d: &Definition) -> BTreeSet<kir::SplitHalf> {
         .filter_map(|ability| ability.condition.event())
         .flat_map(kir::EventPattern::alternatives)
         .filter_map(|pattern| match pattern {
-            kir::EventPattern::BecomesStatus {
-                status: kir::ObjectStatus::Designated(kir::ObjectDesignation::Unlocked { half }),
+            kir::EventPattern::MarkGained {
+                is: Some(kir::MarkIs::Half(half)),
                 ..
             } => Some(*half),
             _ => None,

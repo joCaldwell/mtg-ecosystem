@@ -49,7 +49,7 @@ pub(super) fn lower(
 /// CR 701.54a: the action gives The Ring as it starts and completes outside
 /// the mandatory choice, even when there are no legal objects.
 pub(super) fn tempt(cx: &StepCx<'_>) -> Instruction {
-    use kir::{ChoiceBy, ChoiceDomain, Node, ObjectDesignation};
+    use kir::{ChoiceBy, ChoiceDomain, MarkChange, MarkHolder, MarkName, Node};
     let acting = cx.vars.bind();
     let chosen = cx.vars.bind();
     let var = chosen.id();
@@ -67,11 +67,12 @@ pub(super) fn tempt(cx: &StepCx<'_>) -> Instruction {
             maximum: Amount::fixed(1),
             together: None,
         },
-        body: Box::new(Node::Do(Verb::DesignateObjects {
-            on: SetExpr::Pool {
+        body: Box::new(Node::Do(Verb::Mark {
+            on: MarkHolder::Objects(SetExpr::Pool {
                 pool: Ref::BoundVar { id: var },
-            },
-            designation: ObjectDesignation::RingBearer,
+            }),
+            name: MarkName::RingBearer,
+            change: MarkChange::Give,
         })),
         keep: None,
     };

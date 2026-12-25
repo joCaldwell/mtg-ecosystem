@@ -1,10 +1,10 @@
 //! Admission checks for counter, targeting, tap, status, mana-spent, and keyword-action events.
 use crate::KeywordAbility;
-use crate::kir::{CounterKind, KirError, ObjectDesignation, Pred};
+use crate::kir::{CounterKind, KirError, Pred};
 
 use super::check::{ObjectReads, check_event_object, event_players};
 use super::{
-    ActionSubject, EventGroupBy, EventPattern, KeywordAction, ObjectStatus, TargetingKind,
+    ActionSubject, EventGroupBy, EventPattern, KeywordAction, MarkIs, TargetingKind,
 };
 
 pub(super) fn check_shape(
@@ -83,6 +83,14 @@ pub(super) fn check_shape(
         }
         _ => {}
     }
+    if let EventPattern::MarkGained {
+        subject, name, is, ..
+    } = pattern
+        && (matches!(subject, ActionSubject::Player(_)) != name.of_player()
+            || !MarkIs::fits(is.as_ref(), *name))
+    {
+        return Err(KirError::Scope("a mark its holder can't gain".into()));
+    }
     if let EventPattern::KeywordAction { subject, action } = pattern
         && (matches!(subject, ActionSubject::Object(_)) != action.has_participant()
             || matches!(
@@ -141,9 +149,7 @@ pub(super) fn check_tap_and_status(
     }
     if let EventPattern::BecomesStatus { status, .. } = pattern
         && !status.watched_by_others()
-        && (*object != Pred::source()
-            || matches!(status, ObjectStatus::ClassLevel(0 | 1))
-            || *status == ObjectStatus::Designated(ObjectDesignation::Goaded))
+        && *object != Pred::source()
     {
         return Err(KirError::Unaudited("source status transition".into()));
     }

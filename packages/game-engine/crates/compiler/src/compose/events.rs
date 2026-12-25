@@ -57,7 +57,7 @@ use super::*;
 use crate::operands::{Printed, Thing};
 use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as GraveyardOwner;
 
-pub(super) use actions::beginning;
+pub(super) use actions::{became, beginning};
 pub(super) use combat::attack_player;
 pub(super) use damage_life::damage_to_opponent;
 pub(super) use intervening::intervening;
@@ -163,16 +163,6 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
             reads(&["what"])?;
             object(&dies.what)?;
         }
-        T::BecomesClassLevel(change) => {
-            reads(&["what", "level"])?;
-            if !crate::references::names_source(&change.what) {
-                return Err(trigger_field(name, "what"));
-            }
-        }
-        T::BecomesStatus(change) => {
-            reads(&["what", "status"])?;
-            object(&change.what)?;
-        }
         T::Variant34(action) => {
             reads(&["what"])?;
             object(&action.what)?;
@@ -194,7 +184,6 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
             object(&change.what)?;
         }
         T::AnyOf(_) => reads(&["events"])?,
-        T::UnlocksDoor(_) => reads(&["who", "door"])?,
         _ => return Err(trigger_field(name, "unlowered")),
     }
     Ok(())
@@ -520,11 +509,6 @@ pub(super) fn pattern(
         T::CreatesToken(created) => zones::creates_token(card, trigger, created),
         T::Dies(died) => zones::dies(card, trigger, died),
         T::Variant25(change) => actions::tap_change(card, trigger, change),
-        T::BecomesClassLevel(change) => actions::becomes_class_level(trigger, change),
-        T::BecomesStatus(change) if change.status == ast::TriggerBecomesStatusStatus::Monstrous => {
-            actions::becomes_monstrous(trigger, change)
-        }
-        T::UnlocksDoor(unlock) => actions::unlocks_door(card, trigger, unlock),
         T::Variant33(change) => actions::turned_face_up_or_mutates(card, trigger, change),
         T::Transforms(change) => actions::transforms(card, trigger, change),
         T::AnyOf(any) => any_of(card, trigger, any),
@@ -570,6 +554,7 @@ pub(super) fn pattern(
         }
         T::Expends(expends) => actions::expends(trigger, expends),
         T::Recipient(_) => tiers(trigger, None, Err(unbound()), || single(card, trigger)),
+        _ if let Some(gained) = actions::mark_gained(card, trigger) => gained,
         _ if let Some((action, who)) = actions::player_action(trigger) => {
             actions::acts(trigger, action, who)
         }
@@ -588,6 +573,11 @@ pub(super) fn card_crews(trigger: &ast::TriggerRecipient) -> bool {
 pub(super) fn acting_player(trigger: &ast::Trigger) -> Option<&ast::PlayerRef> {
     match trigger {
         ast::Trigger::Expends(expends) => Some(&expends.who),
+        ast::Trigger::Variant59(change)
+            if change.trigger == ast::TriggerVariant59Trigger::BecomesMonarch =>
+        {
+            Some(&change.who)
+        }
         _ => actions::player_action(trigger).map(|(_, who)| who),
     }
 }

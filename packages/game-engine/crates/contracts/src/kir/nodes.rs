@@ -41,10 +41,12 @@ pub enum Cond {
         filter: Pred,
     },
     /// CR 726.3, 702.131c, 702.195b: some player in `players` holds
-    /// `designation`. A membership test over the holder set, which may be
+    /// the mark. A membership test over the holder set, which may be
     /// empty (CR 726.1); the reader never sees it absent.
-    Designated {
-        designation: PlayerDesignation,
+    Marked {
+        name: MarkName,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        is: Option<MarkIs>,
         players: PlayerExpr,
     },
     /// CR 118.12: "If [a player] does, doesn't or can't" after an earlier

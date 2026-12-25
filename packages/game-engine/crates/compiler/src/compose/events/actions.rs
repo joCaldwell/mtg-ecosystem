@@ -297,53 +297,75 @@ pub(super) fn tap_change(
     })
 }
 
-pub(super) fn becomes_class_level(
+/// CR 603.2, 701.37b, 709.5h, 717.2a, 726.1: what a trigger says something
+/// or someone became. `None` for an event that marks nothing.
+pub(super) fn mark_gained(
+    card: &Card<'_>,
     trigger: &ast::Trigger,
-    change: &ast::TriggerBecomesClassLevel,
-) -> Result<EventPattern, Failure> {
-    tiers(
-        trigger,
-        None,
-        Ok(EventPattern::BecomesStatus {
-            object: Pred::source(),
-            status: kir::ObjectStatus::ClassLevel(class::level(change.level)?),
-        }),
-        || Ok(None),
-    )
-}
-
-pub(super) fn becomes_monstrous(
-    trigger: &ast::Trigger,
-    change: &ast::TriggerBecomesStatus,
-) -> Result<EventPattern, Failure> {
-    tiers(trigger, None, Err(unbound()), || {
-        if !only(trigger, &["what", "status"])
-            || !matches!(Subject::of(&change.what), Some(Subject::Source))
-        {
-            return Ok(None);
+) -> Option<Result<EventPattern, Failure>> {
+    use ast::Trigger as T;
+    use kir::{ActionSubject, MarkIs, MarkName};
+    let name = trigger.tag();
+    let gained = |read: &[&str], subject: ActionSubject, mark, is, by| {
+        if let Some(field) = trigger.first_unread_field(read) {
+            return Err(trigger_field(name, field));
         }
-        Ok(Some(EventPattern::BecomesStatus {
-            object: Pred::source(),
-            status: kir::ObjectStatus::Designated(kir::ObjectDesignation::Monstrous),
-        }))
+        Ok(EventPattern::MarkGained {
+            subject,
+            name: mark,
+            is,
+            by,
+        })
+    };
+    let source = || ActionSubject::Object(Pred::source());
+    Some(match trigger {
+        T::BecomesClassLevel(change) if crate::references::names_source(&change.what) => {
+            class::level(change.level).and_then(|level| {
+                let is = MarkIs::Number {
+                    cmp: kir::Cmp::Exactly,
+                    number: level.into(),
+                };
+                gained(&["what", "level"], source(), MarkName::Level, Some(is), None)
+            })
+        }
+        T::BecomesStatus(change) if let Some(mark) = became(change.status) => {
+            subject(card, &change.what).and_then(|object| {
+                let what = ActionSubject::Object(object);
+                gained(&["what", "status"], what, mark, None, None)
+            })
+        }
+        // "When you unlock this door": this half, as the Room enters or later.
+        T::UnlocksDoor(unlock) => match (card.door, crate::operands::event_player(&unlock.who)) {
+            (Some(half), Some(who)) => gained(
+                &["who", "door"],
+                source(),
+                MarkName::Unlocked,
+                Some(MarkIs::Half(half)),
+                Some(who),
+            ),
+            _ => Err(trigger_field(name, "who")),
+        },
+        T::Variant59(change)
+            if change.trigger == ast::TriggerVariant59Trigger::BecomesMonarch =>
+        {
+            match crate::operands::event_player(&change.who) {
+                Some(who) => {
+                    let who = ActionSubject::Player(who);
+                    gained(&["who"], who, MarkName::Monarch, None, None)
+                }
+                None => Err(trigger_field(name, "who")),
+            }
+        }
+        _ => return None,
     })
 }
 
-/// CR 709.5h: "When you unlock this door": this half gets its unlocked
-/// designation, as the Room enters or later.
-pub(super) fn unlocks_door(
-    card: &Card<'_>,
-    trigger: &ast::Trigger,
-    unlock: &ast::TriggerUnlocksDoor,
-) -> Result<EventPattern, Failure> {
-    match card.door {
-        Some(half) if matches!(unlock.who.as_ref(), ast::PlayerRef::You(_)) => {
-            Ok(EventPattern::BecomesStatus {
-                object: Pred::source(),
-                status: kir::ObjectStatus::Designated(kir::ObjectDesignation::Unlocked { half }),
-            })
-        }
-        _ => Err(trigger_field(trigger.tag(), "who")),
+/// The mark a "becomes [status]" event gives.
+pub(in crate::compose) fn became(status: ast::TriggerBecomesStatusStatus) -> Option<kir::MarkName> {
+    use ast::TriggerBecomesStatusStatus as S;
+    match status {
+        S::Monstrous => Some(kir::MarkName::Monstrous),
+        S::Saddled | S::Renowned | S::Crewed | S::Plotted => None,
     }
 }
 

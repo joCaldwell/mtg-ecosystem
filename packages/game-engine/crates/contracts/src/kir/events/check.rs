@@ -425,6 +425,7 @@ fn check_event_branches(
         | EventPattern::BecomesTapped { .. }
         | EventPattern::ManaSpent { .. }
         | EventPattern::LinkedStaticApplied { .. }
+        | EventPattern::MarkGained { .. }
         | EventPattern::KeywordAction { .. } => check_actions::check_shape(pattern, depth, group)?,
         EventPattern::Dies { .. }
         | EventPattern::BecomesStatus { .. }
@@ -595,7 +596,7 @@ fn check_primary_object(
                 | EventPattern::BlockingPair { .. }
         ) && object.has(&|a| {
             matches!(a, Atom::Tapped | Atom::Untapped)
-                || (matches!(a, Atom::Designated { .. })
+                || (matches!(a, Atom::Marked { .. })
                     && !matches!(
                         pattern,
                         EventPattern::Attacks { .. }

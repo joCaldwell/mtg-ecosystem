@@ -317,7 +317,7 @@ impl Knows for Counting<'_> {
         read(match fact {
             Fact::Is { object, is } => self.is(object, is),
             Fact::Among { player, players } => *player == PlayerExpr::active() && bound(players),
-            Fact::Designated { players } => bound(players),
+            Fact::Marked { players } => bound(players),
             Fact::DayNight => true,
             Fact::Word { of } => !self.site.entering && of.answer_link().is_some(),
             Fact::Decision { .. } | Fact::Attackers { .. } | Fact::Phase { .. } => false,

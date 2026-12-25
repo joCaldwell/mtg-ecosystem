@@ -204,15 +204,15 @@ pub(super) fn validate_entry(
             _ => invalid("enters-tapped"),
         },
         // CR 723.3a: only a preparation card enters prepared.
-        StaticEffect::EntersDesignated {
-            designation: ObjectDesignation::Prepared,
+        StaticEffect::EntersMarked {
+            name: MarkName::Prepared,
         } if on_battlefield
             && definition.layout == crate::FaceLayout::Preparation
             && definition.back_face.is_some() =>
         {
             Ok(())
         }
-        StaticEffect::EntersDesignated { .. } => invalid("enters-designated"),
+        StaticEffect::EntersMarked { .. } => invalid("enters-marked"),
         StaticEffect::DayOnEntry {} if on_battlefield => Ok(()),
         StaticEffect::DayOnEntry {} => invalid("day-night"),
         StaticEffect::PayLifeOrEnterTapped { amount } => {

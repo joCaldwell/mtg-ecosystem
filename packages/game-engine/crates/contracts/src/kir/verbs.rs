@@ -15,7 +15,7 @@ pub use changes::{
 };
 pub use continuous::{CombatScope, Until};
 pub use counters::{
-    CounterKind, CounterPart, CounterSelection, EntryCounter, ObjectDesignation, PlayerCounterKind,
+    CounterKind, CounterPart, CounterSelection, EntryCounter, PlayerCounterKind,
     PlayerCounters, SplitHalf, plain_counter_name,
 };
 pub use movement::{
@@ -85,10 +85,6 @@ pub enum Verb {
         mode: RetargetMode,
     },
     ReturnFromLinkedExile,
-    SetDesignation {
-        designation: PlayerDesignation,
-        holder: PlayerExpr,
-    },
     /// CR 121.1-121.2.
     Draw {
         player: PlayerExpr,
@@ -244,14 +240,17 @@ pub enum Verb {
         players: Option<PlayerExpr>,
         amount: Amount,
     },
-    /// CR 717.2a: the source permanent's level becomes N.
-    SetClassLevel {
-        level: u8,
+    /// CR 701.15, 701.37, 717.2a, 726.2: what permanents or a player become.
+    Mark {
+        on: MarkHolder,
+        name: MarkName,
+        change: MarkChange,
     },
-    /// CR 701.15, 701.37: set an object designation.
-    DesignateObjects {
+    /// CR 702.170c, 702.185b: an exiled card gets this designation, and with
+    /// it the permission it stands for.
+    MarkExiled {
         on: SetExpr,
-        designation: ObjectDesignation,
+        designation: crate::ExileDesignation,
     },
     /// CR 122.5, 608.2f: remove from `from` and place on each of `to` in
     /// one action; `amount` is fixed or each recipient's divided share.
@@ -591,6 +590,15 @@ impl Verb {
         }
     }
 
+    /// CR 701.15a, 701.37a: each of `on` gets the mark.
+    pub fn give_mark(on: SetExpr, name: MarkName) -> Self {
+        Self::Mark {
+            on: MarkHolder::Objects(on),
+            name,
+            change: MarkChange::Give,
+        }
+    }
+
     /// CR 608.2c: the one set of permanents a step acts on without moving
     /// them, which a later step of the same resolution can call "those".
     /// Announced damage recipients can be players (CR 115.4), so only a
@@ -602,9 +610,10 @@ impl Verb {
                 _ => None,
             },
             Self::Tap { what } | Self::Untap { what } => Some(what),
-            Self::DesignateObjects {
-                on,
-                designation: ObjectDesignation::Goaded,
+            Self::Mark {
+                on: MarkHolder::Objects(on),
+                name: MarkName::Goaded,
+                ..
             } => Some(on),
             Self::Damage { hits, .. } => match hits.as_mut_slice() {
                 [DamageHit { to, .. }] => match to.as_mut_slice() {
@@ -629,9 +638,10 @@ impl Verb {
                 _ => None,
             },
             Self::Tap { what } | Self::Untap { what } => Some(what),
-            Self::DesignateObjects {
-                on,
-                designation: ObjectDesignation::Goaded,
+            Self::Mark {
+                on: MarkHolder::Objects(on),
+                name: MarkName::Goaded,
+                ..
             } => Some(on),
             Self::Damage { hits, .. } => match hits.as_slice() {
                 [DamageHit { to, .. }] => match to.as_slice() {
@@ -826,7 +836,6 @@ impl Verb {
             | Self::ExchangeLife { .. }
             | Self::GameResult { .. }
             | Self::CreateEmblem { .. }
-            | Self::SetDesignation { .. }
             | Self::AddPhases { .. }
             | Self::AddTurns { .. }
             | Self::LoseMana { .. }
@@ -849,12 +858,15 @@ impl Verb {
             | Self::PhaseOut { .. }
             | Self::ClearStatus { .. }
             | Self::ChangeFace { .. } => F::Status,
+            Self::Mark { on, .. } => match on {
+                MarkHolder::Objects(_) => F::Counters,
+                MarkHolder::Player(_) => F::Player,
+            },
             Self::GiveCounters { .. }
             | Self::RemovePlayerCounters { .. }
             | Self::PutCounters { .. }
             | Self::AddExistingCounters { .. }
-            | Self::SetClassLevel { .. }
-            | Self::DesignateObjects { .. }
+            | Self::MarkExiled { .. }
             | Self::TransferCounters { .. }
             | Self::RemoveCounters { .. } => F::Counters,
             Self::CreateTokens { .. } | Self::CopyCard { .. } => F::Tokens,
@@ -873,14 +885,21 @@ impl Verb {
     }
 }
 
-/// CR 726.1: a designation belongs to a player, independently of any card.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
+/// Who a [`Verb::Mark`] changes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum PlayerDesignation {
-    CitysBlessing,
-    Monarch,
+pub enum MarkHolder {
+    Objects(SetExpr),
+    /// CR 726.1: a player has it independently of any card.
+    Player(PlayerExpr),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MarkChange {
+    Give,
+    /// CR 717.2a: its number becomes this one.
+    Set(u8),
 }
 
 /// What [`Verb::GameResult`] does to its player.

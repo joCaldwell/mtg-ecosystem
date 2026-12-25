@@ -360,15 +360,13 @@ impl PermanentCompletion {
             what: kir::SetExpr::kept(0),
             to: kir::Destination::exile(),
         };
-        let warped = kir::Verb::DesignateObjects {
+        let warped = kir::Verb::MarkExiled {
             on: kir::SetExpr::Past {
                 of: kir::Past::Step { id: 1 },
                 reached: Some(kir::ZoneExpr::Exile),
                 filter: kir::Pred::default(),
             },
-            designation: kir::ObjectDesignation::Exiled {
-                designation: crate::ExileDesignation::Warped,
-            },
+            designation: crate::ExileDesignation::Warped,
         };
         let body = vec![kir::Node::Do(exile).keep(1), kir::Node::Do(warped)];
         Self::until_end_step(block, false, body)

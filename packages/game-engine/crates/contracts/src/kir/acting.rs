@@ -54,7 +54,7 @@ impl Knows for Acting {
             self,
             Self::Permanent | Self::Block | Self::Entrant | Self::Proposal
         ) && player_is_bound(player)
-            || *self == Self::Block && player.designated().is_some()
+            || *self == Self::Block && player.marked().is_some()
     }
     /// How one computed number stands in the description, `closed` says.
     fn number(&self, value: &Amount) -> bool {
@@ -145,7 +145,7 @@ impl Knows for Acting {
                 Atom::Blocking { .. }
                 | Atom::Blocked { .. }
                 | Atom::BackFaceUp
-                | Atom::Designated { .. }
+                | Atom::Marked { .. }
                 | Atom::Attached { .. } => true,
                 _ => false,
             },

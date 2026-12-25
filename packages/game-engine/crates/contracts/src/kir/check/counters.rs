@@ -8,8 +8,11 @@ pub(super) struct Counters;
 impl VerbDesc for Counters {
     fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
-            Verb::SetClassLevel { .. } => Ok(()),
-            Verb::DesignateObjects { on, .. } => walk.set(on),
+            Verb::Mark {
+                on: MarkHolder::Objects(on),
+                ..
+            }
+            | Verb::MarkExiled { on, .. } => walk.set(on),
             Verb::GiveCounters { player, amount, .. }
             | Verb::RemovePlayerCounters { player, amount, .. } => {
                 walk.player(player)?;
@@ -163,33 +166,46 @@ impl VerbDesc for Counters {
         evaluated: Option<(&'static VerbSignature, Evaluated<'_>)>,
     ) -> Result<Tiers, KirError> {
         match (verb, evaluated) {
-            (Verb::SetClassLevel { level }, None) => {
-                if *level < 2
-                    || walk.env.source_zone != FunctioningZone::Battlefield
-                    || walk.env.context != Context::Activated
-                {
-                    return unaudited("class level activation");
+            // CR 702.170c, 702.185a: the cards an earlier step exiled.
+            (Verb::MarkExiled { on, designation }, None) => match (designation, on) {
+                (
+                    crate::ExileDesignation::Plotted | crate::ExileDesignation::Warped,
+                    SetExpr::Past {
+                        of: Past::Step { .. },
+                        reached: Some(ZoneExpr::Exile),
+                        ..
+                    },
+                ) => Ok(Tiers::EXECUTES),
+                _ => unaudited("exiled card's designation"),
+            },
+            (
+                Verb::Mark {
+                    on: MarkHolder::Objects(on),
+                    name,
+                    change,
+                },
+                None,
+            ) => {
+                if !matches!(
+                    (name.form(), change),
+                    (MarkForm::Number, MarkChange::Set(2..))
+                        | (MarkForm::Flag | MarkForm::Giver, MarkChange::Give)
+                ) {
+                    return kind("a mark that doesn't change like this");
                 }
-                Ok(Tiers::EXECUTES)
-            }
-            (Verb::DesignateObjects { on, designation }, None) => {
-                match (designation, on) {
+                match (name, on) {
+                    // CR 717.2a: a Class's own level ability.
+                    (
+                        MarkName::Level,
+                        SetExpr::One {
+                            object: Ref::Source,
+                        },
+                    ) if walk.env.source_zone == FunctioningZone::Battlefield
+                        && walk.env.context == Context::Activated => {}
                     // CR 723.3a checks for a prepare spell at resolution.
-                    (ObjectDesignation::Prepared, _) => {}
-                    // CR 702.170c, 702.185a: the cards an earlier step exiled.
+                    (MarkName::Prepared, _) => {}
                     (
-                        ObjectDesignation::Exiled {
-                            designation:
-                                crate::ExileDesignation::Plotted | crate::ExileDesignation::Warped,
-                        },
-                        SetExpr::Past {
-                            of: Past::Step { .. },
-                            reached: Some(ZoneExpr::Exile),
-                            ..
-                        },
-                    ) => {}
-                    (
-                        ObjectDesignation::RingBearer,
+                        MarkName::RingBearer,
                         SetExpr::Pool {
                             pool: Ref::BoundVar { id },
                         },
@@ -202,18 +218,18 @@ impl VerbDesc for Counters {
                         }
                     }
                     (
-                        ObjectDesignation::Monstrous,
+                        MarkName::Monstrous,
                         SetExpr::One {
                             object: Ref::Source,
                         },
                     ) if walk.env.source_zone == FunctioningZone::Battlefield => {}
                     (
-                        ObjectDesignation::Goaded,
+                        MarkName::Goaded,
                         SetExpr::One {
                             object: Ref::Target { slot, .. },
                         },
                     ) if walk.creature_target(*slot)? => {}
-                    (ObjectDesignation::Goaded, SetExpr::Targets { slots }) => {
+                    (MarkName::Goaded, SetExpr::Targets { slots }) => {
                         for slot in slots {
                             if !walk.creature_target(*slot)? {
                                 return unaudited("goaded set of noncreatures");
@@ -221,7 +237,7 @@ impl VerbDesc for Counters {
                         }
                     }
                     (
-                        ObjectDesignation::Goaded,
+                        MarkName::Goaded,
                         SetExpr::Matching {
                             zone: ZoneExpr::Battlefield,
                             filter,
@@ -230,14 +246,14 @@ impl VerbDesc for Counters {
                     // CR 608.2c, 701.15a: "goad each creature that had
                     // counters put on it this way" reads the placement.
                     (
-                        ObjectDesignation::Goaded,
+                        MarkName::Goaded,
                         on @ SetExpr::Past {
                             of: Past::Step { .. },
                             ..
                         },
                     ) if walk.acted_creatures(on) => {}
                     (
-                        ObjectDesignation::Goaded,
+                        MarkName::Goaded,
                         SetExpr::Past {
                             of: Past::Step { .. },
                             ..
@@ -246,9 +262,9 @@ impl VerbDesc for Counters {
                         return unaudited("goaded set of noncreatures");
                     }
                     // `bind_objects` proves a goaded snapshot is of creatures.
-                    (ObjectDesignation::Goaded, on)
+                    (MarkName::Goaded, on)
                         if walk.chosen_creatures(on) || walk.counted_permanents(on) => {}
-                    _ => return unaudited("object designation scope"),
+                    _ => return unaudited("marked permanents"),
                 }
                 Ok(Tiers::EXECUTES)
             }
@@ -424,7 +440,7 @@ impl VerbDesc for Counters {
                     capabilities(&part.counter, &part.amount, out);
                 }
             }
-            Verb::SetClassLevel { .. } | Verb::DesignateObjects { .. } => {}
+            Verb::Mark { .. } | Verb::MarkExiled { .. } => {}
             Verb::TransferCounters { counter, .. } => {
                 if let CounterSelection::Named(kind) = counter {
                     counter_capabilities(kind, out);

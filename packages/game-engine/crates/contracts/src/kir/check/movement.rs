@@ -107,8 +107,7 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
         | Atom::Chosen { .. }
         | Atom::Parity { .. }
         | Atom::History { .. }
-        | Atom::ClassLevel { .. }
-        | Atom::Designated { .. }
+        | Atom::Marked { .. }
         | Atom::Tapped
         | Atom::Untapped
         | Atom::FaceUp

@@ -89,13 +89,11 @@ pub enum Atom {
         characteristic: SharedCharacteristic,
         set: SetExpr,
     },
-    /// CR 717.2a,d: the permanent’s current level.
-    ClassLevel {
-        cmp: Cmp,
-        level: u8,
-    },
-    Designated {
-        designation: ObjectDesignation,
+    /// CR 109.3, 717.2d: what the permanent has become.
+    Marked {
+        name: MarkName,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        is: Option<MarkIs>,
     },
     #[serde(deserialize_with = "no_operands")]
     Tapped,

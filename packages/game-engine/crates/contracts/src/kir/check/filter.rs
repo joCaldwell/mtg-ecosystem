@@ -221,7 +221,10 @@ impl Walk<'_, '_> {
     pub(super) fn pred(&mut self, pred: &Pred) -> Result<(), KirError> {
         for atom in &pred.0 {
             match atom {
-                Atom::ClassLevel { .. } => return kind("level outside source condition"),
+                Atom::Marked {
+                    name: MarkName::Level,
+                    ..
+                } => return kind("level outside source condition"),
                 atom if atom.unreadable_attack() => {
                     return kind("unreadable attack defender test");
                 }
@@ -231,7 +234,7 @@ impl Walk<'_, '_> {
                 | Atom::Layout { .. }
                 | Atom::Named { .. }
                 | Atom::Color { .. }
-                | Atom::Designated { .. }
+                | Atom::Marked { .. }
                 | Atom::Tapped
                 | Atom::Untapped
                 | Atom::FaceUp

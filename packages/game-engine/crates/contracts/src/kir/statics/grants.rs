@@ -176,7 +176,9 @@ pub fn emblem_triggered_supported(a: &crate::TriggeredAbility) -> bool {
                 || event.taps_for_mana()
                 || matches!(
                     event,
-                    EventPattern::BecomesTarget { .. } | EventPattern::BecomesStatus { .. }
+                    EventPattern::BecomesTarget { .. }
+                        | EventPattern::BecomesStatus { .. }
+                        | EventPattern::MarkGained { .. }
                 )
         })
 }
@@ -348,7 +350,7 @@ pub fn granted_creator_refused(program: &crate::SpellProgram) -> bool {
 /// Whether a recipient filter reads tapped status.
 fn untap_status(filter: &Pred) -> bool {
     filter.0.iter().any(|atom| match atom {
-        Atom::Designated { .. } | Atom::Tapped | Atom::Untapped => true,
+        Atom::Marked { .. } | Atom::Tapped | Atom::Untapped => true,
         atom => atom.parts().iter().any(untap_status),
     })
 }

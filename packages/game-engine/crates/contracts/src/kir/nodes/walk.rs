@@ -20,7 +20,7 @@ impl Cond {
             | Self::Among { .. }
             | Self::Exists { .. }
             | Self::Satisfies { .. }
-            | Self::Designated { .. }
+            | Self::Marked { .. }
             | Self::Past { .. }
             | Self::DeclaredAttackers { .. }
             | Self::CurrentPhase { .. }

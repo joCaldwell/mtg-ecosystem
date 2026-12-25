@@ -246,9 +246,6 @@ pub enum ObjectStatus {
     FaceUp,
     /// CR 701.27f, 712.7: it turned its other printed face up.
     Transformed,
-    Designated(ObjectDesignation),
-    /// CR 717.2a: the source became this level.
-    ClassLevel(u8),
     /// CR 702.140d: a mutating creature spell merged with the source.
     Mutated,
 }
@@ -336,6 +333,17 @@ pub enum EventPattern {
     /// CR 701.27f, 702.37e, 708.8: a permanent is turned face up, turns
     /// over or gets a status. It is matched on what it is right after.
     BecomesStatus { object: Pred, status: ObjectStatus },
+    /// CR 701.37b, 709.5h, 717.2a, 726.1: a permanent or a player gains a
+    /// mark it didn't have, given by a player in `by`. A permanent is matched
+    /// on what it is right after.
+    MarkGained {
+        subject: ActionSubject,
+        name: MarkName,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        is: Option<MarkIs>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<PlayerExpr>,
+    },
     /// CR 508.3a: a creature is declared as an attacker. It is matched on its
     /// facts immediately before the declaration.
     Attacks {
@@ -694,6 +702,10 @@ impl EventPattern {
                 ..
             }
             | Self::BecomesStatus { object, .. }
+            | Self::MarkGained {
+                subject: ActionSubject::Object(object),
+                ..
+            }
             | Self::Attacks {
                 attacker: object, ..
             }
@@ -778,6 +790,10 @@ impl EventPattern {
             | Self::Expends { .. }
             | Self::CoinFlip { .. }
             | Self::LinkedStaticApplied { .. }
+            | Self::MarkGained {
+                subject: ActionSubject::Player(_),
+                ..
+            }
             | Self::KeywordAction {
                 subject: ActionSubject::Player(_),
                 ..
@@ -848,6 +864,13 @@ impl EventPattern {
                     || filter(attackers)
                     || including.as_ref().is_some_and(filter)
                     || defender.as_ref().is_some_and(destination)
+            }
+            MarkGained { subject, by, .. } => {
+                by.as_ref().is_some_and(named)
+                    || match subject {
+                        ActionSubject::Player(player) => named(player),
+                        ActionSubject::Object(object) => filter(object),
+                    }
             }
             Cast { caster, spell, .. } => named(caster) || filter(spell),
             Copy {

@@ -281,9 +281,10 @@ impl Walk<'_, '_> {
                 self.audit_damage_part(&DamageTo::Objects { set: set.clone() })?;
             }
             let goads = body.any_node(&mut |node| {
-                matches!(node, Node::Do(Verb::DesignateObjects {
-                    on,
-                    designation: ObjectDesignation::Goaded,
+                matches!(node, Node::Do(Verb::Mark {
+                    on: MarkHolder::Objects(on),
+                    name: MarkName::Goaded,
+                    ..
                 }) if *on == pool)
             });
             if goads && !matches!(set, SetExpr::Matching { filter, .. } if filter.only_creatures())

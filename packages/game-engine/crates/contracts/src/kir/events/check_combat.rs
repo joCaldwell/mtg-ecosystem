@@ -91,7 +91,7 @@ fn check_counterpart(other: &Pred) -> Result<(), KirError> {
     told(other, ObjectReads::default())?;
     if mentions(other, Ref::Source)
         || mentions(other, Ref::AttachedTo)
-        || other.has(&|a| matches!(a, Atom::Designated { .. } | Atom::Tapped | Atom::Untapped))
+        || other.has(&|a| matches!(a, Atom::Marked { .. } | Atom::Tapped | Atom::Untapped))
     {
         return Err(KirError::Unaudited("blocking pair creature".into()));
     }

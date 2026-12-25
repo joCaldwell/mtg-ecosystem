@@ -61,9 +61,9 @@ pub enum EvaluatedVerb {
     /// CR 611.2c: a resolved continuous effect. Its step result is the set
     /// it captured; the evaluator does not perform it.
     Continuous,
-    /// CR 701.15a: permanents given a designation. Its step result is the
-    /// set designated; the evaluator does not perform it.
-    Designate,
+    /// CR 701.15a: permanents given a mark. Its step result is the set
+    /// marked; the evaluator does not perform it.
+    Mark,
     /// CR 122.1, 609.3: counters taken off one object. Its step result is
     /// the number removed; the evaluator does not perform it.
     RemoveCounters,

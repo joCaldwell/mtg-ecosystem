@@ -345,7 +345,7 @@ impl Knows for Asker<'_> {
                 open(self.one(player) && self.player(players), "player")?;
                 return Ok(Answer::Always);
             }
-            Fact::Designated { players } => {
+            Fact::Marked { players } => {
                 open(self.player(players), "designation")?;
                 // CR 800.4a: an event's player can have left the game, where
                 // no rule says what "isn't the monarch" means.

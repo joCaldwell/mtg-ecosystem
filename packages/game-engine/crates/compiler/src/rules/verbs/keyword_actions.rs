@@ -535,11 +535,10 @@ pub(super) fn monstrosity(
     cx: &mut StepCx<'_>,
     amount: &ast::Amount,
 ) -> Result<Instruction, Failure> {
-    use kir::{Cond, Node, ObjectDesignation};
+    use kir::{Cond, MarkName, Node};
     let on = SetExpr::One {
         object: Ref::Source,
     };
-    let designation = ObjectDesignation::Monstrous;
     let amount = match amount {
         ast::Amount::X(_) => cx.bound_x().unwrap_or_else(Amount::announced_x),
         fixed => Amount::Fixed {
@@ -548,7 +547,10 @@ pub(super) fn monstrosity(
     };
     let already = Cond::Satisfies {
         object: Ref::Source,
-        filter: Pred(vec![Atom::Designated { designation }]),
+        filter: Pred(vec![Atom::Marked {
+            name: MarkName::Monstrous,
+            is: None,
+        }]),
     };
     Ok(Instruction::Kernel {
         source_block: cx.source_block,
@@ -562,7 +564,7 @@ pub(super) fn monstrosity(
                     kir::CounterKind::PlusOnePlusOne,
                     amount,
                 )),
-                Node::Do(Verb::DesignateObjects { on, designation }),
+                Node::Do(Verb::give_mark(on, MarkName::Monstrous)),
             ])),
             otherwise: None,
         },

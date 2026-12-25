@@ -114,8 +114,9 @@ pub(crate) fn players(who: &ast::PlayerRef, at: &mut dyn Place) -> Result<Who, F
         }),
         // CR 726.1, 726.3: one player at most, and maybe nobody.
         P::TheMonarch(_) => Who::One(members(at, PlayerExpr::EachPlayer, |member| {
-            kir::Cond::Designated {
-                designation: kir::PlayerDesignation::Monarch,
+            kir::Cond::Marked {
+                name: kir::MarkName::Monarch,
+                is: None,
                 players: member,
             }
         })?),

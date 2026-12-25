@@ -613,10 +613,7 @@ fn dispatch_combat_and_counters(
                     object: pilot_object(cx, &e.what)?,
                 }
             };
-            Ok(cx.act(Verb::DesignateObjects {
-                on,
-                designation: kir::ObjectDesignation::Prepared,
-            }))
+            Ok(cx.act(Verb::give_mark(on, kir::MarkName::Prepared)))
         }
         // CR 702.170c: "it becomes plotted", the card just exiled.
         E::BecomeStatus(e) if e.status == ast::EffectBecomeStatusStatus::Plotted => {
@@ -633,11 +630,9 @@ fn dispatch_combat_and_counters(
                     )
                 })
                 .ok_or_else(|| operand("become_status_subject", variant(&*e.what)))?;
-            Ok(cx.act(Verb::DesignateObjects {
+            Ok(cx.act(Verb::MarkExiled {
                 on,
-                designation: kir::ObjectDesignation::Exiled {
-                    designation: mtg_contracts::ExileDesignation::Plotted,
-                },
+                designation: mtg_contracts::ExileDesignation::Plotted,
             }))
         }
         E::Goad(e) => {
@@ -647,10 +642,7 @@ fn dispatch_combat_and_counters(
             } else {
                 named::acts_on(cx, &e.what, TargetRequirement::Permanent)?
             };
-            Ok(cx.act(Verb::DesignateObjects {
-                on,
-                designation: kir::ObjectDesignation::Goaded,
-            }))
+            Ok(cx.act(Verb::give_mark(on, kir::MarkName::Goaded)))
         }
         E::Variant75(e) if e.effect == ast::EffectVariant75Effect::Monstrosity => {
             reads_only(s, &["amount"])?;
@@ -833,14 +825,14 @@ fn dispatch_control_and_misc(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Ins
             {
                 return Ok(emblem::tempt(cx));
             }
-            if e.effect != ast::EffectVariant53Effect::BecomeMonarch
-                || !matches!(&*e.who, ast::PlayerRef::You(_))
-            {
+            if e.effect != ast::EffectVariant53Effect::BecomeMonarch {
                 return Err(step(name, "designation_holder"));
             }
-            Ok(cx.act(Verb::SetDesignation {
-                designation: kir::PlayerDesignation::Monarch,
-                holder: PlayerExpr::you(cx.context),
+            let holder = cx.doer(&e.who)?;
+            Ok(cx.act(Verb::Mark {
+                on: kir::MarkHolder::Player(holder),
+                name: kir::MarkName::Monarch,
+                change: kir::MarkChange::Give,
             }))
         }
         E::Simultaneous(e) => {

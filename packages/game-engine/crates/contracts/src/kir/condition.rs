@@ -36,7 +36,7 @@ pub enum Fact<'a> {
         players: &'a PlayerExpr,
     },
     /// CR 726.3, 702.131c: whether one of these players has it.
-    Designated {
+    Marked {
         players: &'a PlayerExpr,
     },
     /// CR 118.12: what was decided at an earlier step.
@@ -62,7 +62,7 @@ impl Fact<'_> {
         match self {
             Self::Is { .. } => "satisfies",
             Self::Among { .. } => "player_membership",
-            Self::Designated { .. } => "designation",
+            Self::Marked { .. } => "designation",
             Self::Decision { .. } => "decision",
             Self::Attackers { .. } => "declared_attackers",
             Self::Phase { .. } => "current_phase",
@@ -137,7 +137,13 @@ fn parts(site: &impl Knows, cond: &Cond, negated: bool) -> Result<(), KirError> 
             Fact::Is { object, is: filter }
         }
         Cond::Among { player, players } => Fact::Among { player, players },
-        Cond::Designated { players, .. } => Fact::Designated { players },
+        Cond::Marked { players, name, is } => {
+            require(
+                name.of_player() && MarkIs::fits(is.as_ref(), *name),
+                "a player's mark",
+            )?;
+            Fact::Marked { players }
+        }
         Cond::Past { of, is } => {
             let answer = site.states(Fact::Decision { of: *of })?;
             let does = *is == StepDecision::Accepted;

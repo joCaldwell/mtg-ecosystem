@@ -187,7 +187,13 @@ impl Band {
 pub(super) fn condition(cmp: Cmp, level: u8) -> kir::Cond {
     kir::Cond::Satisfies {
         object: Ref::Source,
-        filter: Pred(vec![Atom::ClassLevel { cmp, level }]),
+        filter: Pred(vec![Atom::Marked {
+            name: kir::MarkName::Level,
+            is: Some(kir::MarkIs::Number {
+                cmp,
+                number: level.into(),
+            }),
+        }]),
     }
 }
 
@@ -207,7 +213,13 @@ pub(super) fn activation(
         condition: Some(condition(Cmp::Exactly, level - 1)),
     });
     ability.program.instructions.push(Instruction::Kernel {
-        node: kir::Node::Do(Verb::SetClassLevel { level }),
+        node: kir::Node::Do(Verb::Mark {
+            on: kir::MarkHolder::Objects(SetExpr::One {
+                object: Ref::Source,
+            }),
+            name: kir::MarkName::Level,
+            change: kir::MarkChange::Set(level),
+        }),
         source_block,
     });
     Ok(ability)

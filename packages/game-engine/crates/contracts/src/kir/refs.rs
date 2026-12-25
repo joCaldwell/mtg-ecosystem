@@ -564,21 +564,22 @@ impl PlayerExpr {
         }
     }
 
-    /// CR 726.3: "the monarch", the one player with this designation, if any.
-    pub fn designated(&self) -> Option<PlayerDesignation> {
+    /// CR 726.3: "the monarch", the one player with this mark, if any.
+    pub fn marked(&self) -> Option<MarkName> {
         match self {
             Self::Where {
                 players,
                 var,
                 condition,
             } if **players == Self::EachPlayer => match &**condition {
-                Cond::Designated {
-                    designation,
+                Cond::Marked {
+                    name,
+                    is: None,
                     players:
                         Self::Is {
                             who: Ref::BoundVar { id },
                         },
-                } if id == var => Some(*designation),
+                } if id == var => Some(*name),
                 _ => None,
             },
             _ => None,

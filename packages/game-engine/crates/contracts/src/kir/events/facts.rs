@@ -283,6 +283,12 @@ impl EventPattern {
                 };
                 Facts::of("becomes_status", role, object)
             }
+            Self::MarkGained { subject, .. } => match subject {
+                ActionSubject::Player(player) => {
+                    Facts::by("mark_gained", Who::ActingPlayer, player)
+                }
+                ActionSubject::Object(object) => Facts::of("mark_gained", Role::Subject, object),
+            },
             Self::Attacks { attacker, .. } => Facts {
                 players: controller
                     .with(Who::AttackingPlayer, true)

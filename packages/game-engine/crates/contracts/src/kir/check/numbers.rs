@@ -356,7 +356,7 @@ impl Knows for Counting<'_, '_, '_> {
         let known = match fact {
             Fact::Is { object, is } => return walk.is_thing(object, is),
             Fact::Among { player, players } => return walk.membership(player, players),
-            Fact::Designated { players } => return walk.names(players).map(|()| Answer::Always),
+            Fact::Marked { players } => return walk.names(players).map(|()| Answer::Always),
             Fact::Decision { of } => {
                 return Ok(match walk.decision(of)? {
                     true => Answer::Guarded,

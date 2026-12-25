@@ -641,7 +641,7 @@ fn reads_unsampled_history(condition: &Cond) -> bool {
         Cond::Among { player, players } => [player, players]
             .into_iter()
             .any(names_by_unsampled_history),
-        Cond::Designated { players, .. } => names_by_unsampled_history(players),
+        Cond::Marked { players, .. } => names_by_unsampled_history(players),
         _ => false,
     })
 }

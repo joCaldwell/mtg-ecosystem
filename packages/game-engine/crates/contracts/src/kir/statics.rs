@@ -114,10 +114,9 @@ pub enum StaticEffect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         condition: Option<Cond>,
     },
-    /// CR 614.1c, 723.3a: the source enters with `designation`. Only the
-    /// prepared designation is admitted; the mark needs a prepare spell.
-    EntersDesignated {
-        designation: ObjectDesignation,
+    /// CR 614.1c, 723.3a: the source enters with the mark.
+    EntersMarked {
+        name: MarkName,
     },
     /// CR 614.1c, 732.1: as the source enters, it becomes day if the game
     /// has no designation.
@@ -220,11 +219,11 @@ pub enum StaticRule {
         affects: Scope,
         rules: Vec<CombatRule>,
     },
-    /// CR 701.15d: a designation the affected permanents have for as long
-    /// as the rule applies, given by its controller.
-    Designate {
+    /// CR 701.15d: a mark the affected permanents have for as long as the
+    /// rule applies, given by its controller.
+    Mark {
         affects: Scope,
-        designation: ObjectDesignation,
+        name: MarkName,
     },
     CantBeCountered {
         affects: Scope,
@@ -529,7 +528,7 @@ impl StaticRule {
         match self {
             Self::Combat { affects, .. }
             | Self::CantBeCountered { affects }
-            | Self::Designate { affects, .. }
+            | Self::Mark { affects, .. }
             | Self::CantTurnOver { affects }
             | Self::ActivationProhibition(ActivationProhibition { affects, .. })
             | Self::UntapStep {
@@ -587,7 +586,7 @@ impl StaticEffect {
         match self {
             Self::ChooseOnEntry { .. }
             | Self::EnterAsCopy { .. }
-            | Self::EntersDesignated { .. }
+            | Self::EntersMarked { .. }
             | Self::DayOnEntry {}
             | Self::TurnsUpWithCounters { .. }
             | Self::PayLifeOrEnterTapped { .. }
@@ -630,7 +629,7 @@ impl StaticEffect {
             } => Capability::EntersTappedV1,
             Self::ChooseOnEntry { .. } => Capability::EntryChoiceV1,
             Self::EnterAsCopy { .. } => Capability::EnterAsCopyV1,
-            Self::EntersDesignated { .. } => Capability::PreparationV1,
+            Self::EntersMarked { .. } => Capability::PreparationV1,
             Self::DayOnEntry {} => Capability::DayNightV1,
             Self::EntersWithCounters { .. } | Self::TurnsUpWithCounters { .. } => {
                 Capability::EntryCountersV1
@@ -814,7 +813,7 @@ impl crate::StaticAbility {
             StaticEffect::ChooseOnEntry { .. }
             | StaticEffect::EnterAsCopy { .. }
             | StaticEffect::EntersTapped { .. }
-            | StaticEffect::EntersDesignated { .. }
+            | StaticEffect::EntersMarked { .. }
             | StaticEffect::DayOnEntry {}
             | StaticEffect::PayLifeOrEnterTapped { .. }
             | StaticEffect::RevealOrEnterTapped { .. }
@@ -901,7 +900,7 @@ fn validate_rule(
     let supported = match rule {
         StaticRule::CostContribution { .. }
         | StaticRule::Combat { .. }
-        | StaticRule::Designate { .. }
+        | StaticRule::Mark { .. }
         | StaticRule::CantTurnOver { .. }
         | StaticRule::UntapStep { .. } => {
             validate_combat_rule(rule, condition, definition, on_battlefield)
