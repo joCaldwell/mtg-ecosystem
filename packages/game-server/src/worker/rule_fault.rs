@@ -101,6 +101,7 @@ pub(super) fn replay(
     game: &Game,
     host: &mut HostState,
     budget: u64,
+    go_on: u8,
     hook: Option<&str>,
 ) -> Result<(), String> {
     if budget != QUANTUM || !matches!(host.phase, WorkerPhase::Running) {
@@ -112,6 +113,7 @@ pub(super) fn replay(
         return Err("recorded rule fault did not recur".into());
     };
     pause(host, &candidate, reason);
+    host.go_on = go_on;
     Ok(())
 }
 
@@ -128,6 +130,8 @@ impl Worker {
         let mut paused = self.host.clone();
         debit(&mut paused, elapsed);
         pause(&mut paused, &candidate, reason);
+        paused.go_on = self.asked(None)?;
+        let go_on = paused.go_on;
         drop(candidate);
         // Before the commit, so whoever reads the pause finds the file.
         self.keep_board();
@@ -147,7 +151,10 @@ impl Worker {
                 host: paused,
                 execution_updates: vec![],
             },
-            Action::RuleFault { budget: QUANTUM },
+            Action::RuleFault {
+                budget: QUANTUM,
+                go_on,
+            },
             elapsed,
             pubs,
             None,

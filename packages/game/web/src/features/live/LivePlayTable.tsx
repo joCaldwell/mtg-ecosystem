@@ -540,7 +540,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
     : NO_OFFERS;
   const bar = useLiveBar({
     model, view: barView, request, asked, draft, binding, current, catching, over, requestKey,
-    stops, onStopsChange, rules, onRulesChange, printed, passedSource, cardAt, chipNames, seatName,
+    stops, onStopsChange, rules, onRulesChange, printed, passedSource, cardAt, chipNames, seatName, company,
     beats, beat, move, declaring: !!declaring, paymentRunning: !!payment.running, autopilot, mutable, unplaced, onHold: hold,
   });
 
@@ -562,7 +562,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const { shown, table, rollNotice, revealNotice } = useLiveTableView({
     visibleSeats: panorama?.seats, focus, own, model, ordered, view, cards, cardAt, aliases, chipNames, seatName, tones,
     request, asked, explanation, current, inFlight, pick, pairing, boardPick, picks: state.picks, exerted, move, payment,
-    acting: bar.acting, passing: autopilot.passing, beat, ended, forecast: beat.playingView ? beat.playingView.combat_forecast : forecastRows, attacking: !!attacking, coin, coinSources, onCoinDone, reveal, onRevealDone,
+    company, acting: bar.acting, passing: autopilot.passing, beat, ended, forecast: beat.playingView ? beat.playingView.combat_forecast : forecastRows, attacking: !!attacking, coin, coinSources, onCoinDone, reveal, onRevealDone,
   });
 
   const drawers = useLiveDrawers({

@@ -195,6 +195,10 @@ button.name:hover, button.name:focus-visible { color: var(--game-text); text-dec
 .note { max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--game-muted); font-size: .71875rem; font-weight: 500; line-height: 1.125rem; }
 /* Where not all its words fit, only the last ones that do show ("unblocked"): the total above has the number. */
 .note[data-words] { display: flex; flex-wrap: wrap; justify-content: flex-end; align-content: flex-end; column-gap: .25em; block-size: 1.125rem; }
+/* Who plays the seat instead of its person; with nobody there, the rest of the chip steps back. */
+.played { flex: none; color: var(--game-soft); font: 600 .75rem/1.25rem var(--game-sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.played[data-away] { color: var(--game-bad); }
+.seat[data-away] :is(.life, .top, .counter) { opacity: .45; }
 /* The panel's heading over the cards attached to the player. */
 .attached { padding: .25rem .625rem; color: var(--game-muted); font-size: .75rem; }
 .seat .counter {

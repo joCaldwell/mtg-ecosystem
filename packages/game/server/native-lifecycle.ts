@@ -11,6 +11,7 @@ import type { GameIdentity, GameStopTarget, HostGameRef, SeatCall, SeatMode, Nat
 import { nativeDiagnostics, nativeFailureCause, type NativeDiagnosticCause, type NativeFileDetail } from "./native-diagnostics.ts";
 import { readNativeBootstrap } from "./native-bootstrap.ts";
 import { nativeRequestAllowed } from "./native-routes.ts";
+import { seatChanged } from "./relay-protocol.ts";
 import { nativeStatus, operatorCapability } from "./native-status.ts";
 import { catalogEnvironment, createNativeAdmission } from "./native-admission.ts";
 import { createNativeCatalogService, type NativeCatalogService } from "./native-catalog-service.ts";
@@ -334,6 +335,16 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
       const response = await fetch(new URL(`/v1/matches/${game.id}/board`, state!.origin), { headers: { Authorization: `Bearer ${capability}` }, redirect: "error", signal });
       if (!response.ok) { await response.body?.cancel().catch(() => {}); throw unavailable(); }
       return { before: null, started: savedBoard(root(game)), answer: await response.json() as BoardAnswer };
+    },
+    async changeSeat({ change, ...game }, signal) {
+      const state = running.get(game.id);
+      if (!state?.origin || state.stopping || !state.live) throw unavailable();
+      const capability = operatorCapability(readNativeBootstrap(game.identity, options.identity, () => state, () => root(game), undefined, "operator"), game.id);
+      const response = await fetch(new URL(`/v1/matches/${game.id}/seat`, state.origin), { method: "POST", redirect: "error", signal,
+        headers: { Authorization: `Bearer ${capability}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ seat: game.seat, to: change.to, changes: change.changes, waiting_since: change.waiting_since }) });
+      if (!response.ok) { await response.body?.cancel().catch(() => {}); throw unavailable(); }
+      return seatChanged(await response.json());
     },
     async lastAnswer(game, signal) {
       signal.throwIfAborted();

@@ -159,7 +159,10 @@ fn adventure_and_commander_adventure_lifecycle() {
     assert!(
         has(Action::Cast { card: c0 })
             && has(Action::CastBackFace { card: c0 })
-            && !has(Action::PlayLand { object: c0 })
+            && !has(Action::PlayLand {
+                object: c0,
+                under: None
+            })
     );
     assert!(
         seen(&g, 1, &p.oracle_id).is_none()

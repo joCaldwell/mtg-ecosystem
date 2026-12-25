@@ -42,6 +42,7 @@ mod ops;
 mod record;
 mod replay;
 mod rule_fault;
+mod seats;
 
 pub use branch::{BranchOutput, BranchRequest, branch};
 pub use case::case;
@@ -52,6 +53,7 @@ pub use limit_stop::cause as limit_cause;
 use record::publications;
 pub use replay::{ReplayCursor, StagedRecord};
 pub use rule_fault::{REFUSED as RULE_FAULT_REFUSED, RuleFaultDiagnostic};
+pub use seats::{Handed, NOT_A_PERSONS, SeatChange, SeatOutcome};
 
 #[doc(hidden)]
 pub const VERSION: u32 = 3;
@@ -138,6 +140,15 @@ pub struct HostState {
     /// The limit play stopped at, until an advance gets past it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_stop: Option<LimitStopState>,
+    /// The seats whose player ever changed, by seat.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub handed: Vec<Handed>,
+    /// The seat asked whether to go on at a limit: the owner's, while they play.
+    #[serde(default, skip_serializing_if = "is_owner")]
+    pub go_on: u8,
+}
+fn is_owner(seat: &u8) -> bool {
+    *seat == 0
 }
 impl HostState {
     pub fn new(seating: Seating) -> Self {
@@ -150,6 +161,8 @@ impl HostState {
             outstanding: vec![],
             rule_fault: None,
             limit_stop: None,
+            handed: vec![],
+            go_on: 0,
         }
     }
 }
@@ -279,9 +292,18 @@ enum Action {
     Clock {
         control: ClockControl,
     },
+    /// `seat`'s player became `to` (seats.rs).
+    Seat {
+        seat: u8,
+        to: crate::policy::SeatMode,
+        go_on: u8,
+    },
     /// The advance from this state faulted and the match paused before it.
+    /// `go_on`: who is asked whether to go on, if it is a limit.
     RuleFault {
         budget: u64,
+        #[serde(default, skip_serializing_if = "is_owner")]
+        go_on: u8,
     },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

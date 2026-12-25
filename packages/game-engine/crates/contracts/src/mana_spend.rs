@@ -455,6 +455,7 @@ pub fn valid_static_purchases(purchases: &[ManaPurchase]) -> bool {
 fn matches(pred: &Pred, object: &PaidObject, own: bool) -> bool {
     pred.0.iter().all(|atom| match atom {
         Atom::AnyOf { alternatives } => alternatives.iter().any(|pred| matches(pred, object, own)),
+        Atom::Not { is } => !matches(is, object, own),
         Atom::CommanderOf { player } => player.is_you() && object.commander,
         Atom::OwnedBy { player } => object.own == player.is_you(),
         Atom::ControlledBy { player } => object.controlled == player.is_you(),
@@ -482,6 +483,7 @@ fn normalize(pred: &mut Pred) {
                 alternatives.sort_unstable();
                 alternatives.dedup();
             }
+            Atom::Not { is } => normalize(is),
             Atom::AnyType { kinds } => {
                 kinds.sort_unstable();
                 kinds.dedup();
@@ -521,7 +523,7 @@ impl Knows for Payment {
     fn closed(&self, atom: &Atom, _part: bool) -> bool {
         match atom {
             Atom::CommanderOf { player } => !player.is_you(),
-            Atom::Color { color } | Atom::NotColor { color } => *color == Color::C,
+            Atom::Color { color } => *color == Color::C,
             Atom::Chosen { .. }
             | Atom::OwnedBy { .. }
             | Atom::ControlledBy { .. }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { TableAction, TableDecisionBar } from '@multiverse/game-ui';
 import { goingOnWords, goOnRefusal, limitWords, type LimitStop, type LimitWords, type RejectionReason } from '../../presentation/limit-stop.ts';
 import type { KeptMoment, LiveBack } from './LiveBar.tsx';
@@ -11,7 +11,7 @@ const NONE_KEPT = 'No board kept. Goes back to the one you started from';
 
 /** The bar above the hand while a limit holds the game: what happened, the
  * ways out and, where the host offers it, Go on. Space never presses it. */
-export function LimitPause({ stop, running, card, owner, waiting, back, onGoOn }: {
+export function LimitPause({ stop, running, card, owner, waiting, passFor, back, onGoOn }: {
   readonly stop: LimitStop;
   /** The host is already going on past it. */
   readonly running: boolean;
@@ -19,6 +19,8 @@ export function LimitPause({ stop, running, card, owner, waiting, back, onGoOn }
   /** Whether this seat decides; otherwise the bar waits for `waiting`. */
   readonly owner: boolean;
   readonly waiting: string;
+  /** The way on when that person is away. */
+  readonly passFor?: ReactNode;
   readonly back: LiveBack | undefined;
   /** Null once the host took it, else why not in `goOnRefusal`'s terms. */
   readonly onGoOn: (to: number) => Promise<{ readonly refused: RejectionReason | null } | null>;
@@ -63,12 +65,12 @@ export function LimitPause({ stop, running, card, owner, waiting, back, onGoOn }
     <small><Held room={[NONE_KEPT]} text={kept === 'reading' ? 'Reading the kept board' : kept === 'unread' ? 'Couldn’t read the kept board' : kept ? `Keeps ${kept.turn} board, ${kept.phase}` : NONE_KEPT} /></small>
   </TableAction>;
   const room = (part: 'label' | 'prompt' | 'note') => onward ? [paused[part], onward[part]] : [paused[part]];
-  return <TableDecisionBar label={paused.label} layoutKey={`limit:${stop.limit}:${stop.number}:${typeof kept === 'string' ? kept : !!kept}`}
+  return <TableDecisionBar label={paused.label} layoutKey={`limit:${stop.limit}:${stop.number}:${owner}:${!!passFor}:${typeof kept === 'string' ? kept : !!kept}`}
     name={<Held text={words.label} room={room('label')} />} prompt={<Held text={words.prompt} room={room('prompt')} />}
     note={<><span role="status"><Held text={note} room={owner ? room('note') : []} /></span>{onward && <span className={styles.elapsed} data-on={(going && since > 0) || undefined} aria-hidden="true">Working · {since} s</span>}</>}
     commits={owner ? <>
       {back?.end && <TableAction className={styles.ivory} tone={offer || rulesOff ? 'quiet' : 'go'} disabled={going} onClick={back.end}>End game</TableAction>}
       {rulesOff}
       {offer && <TableAction className={styles.ivory} tone="go" busy={going} disabled={going} onClick={goOn}>Go on</TableAction>}
-    </> : null} stack />;
+    </> : passFor} stack />;
 }

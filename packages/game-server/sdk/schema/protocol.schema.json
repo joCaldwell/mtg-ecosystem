@@ -201,6 +201,16 @@
             },
             "object": {
               "type": "string"
+            },
+            "under": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PlayedUnder"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -218,6 +228,16 @@
             },
             "object": {
               "type": "string"
+            },
+            "under": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PlayedUnder"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -290,10 +310,14 @@
             "face": {
               "$ref": "#/$defs/ViewCardFace"
             },
-            "source": {
-              "type": [
-                "string",
-                "null"
+            "under": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PlayedUnder"
+                },
+                {
+                  "type": "null"
+                }
               ]
             }
           },
@@ -313,6 +337,16 @@
             },
             "card": {
               "type": "string"
+            },
+            "under": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PlayedUnder"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -10105,6 +10139,27 @@
       ],
       "type": "object"
     },
+    "PlayedUnder": {
+      "additionalProperties": false,
+      "description": "CR 601.2a, 611.2-3: which of a player's permissions a play uses, where\nseveral differ. None: the only one, or the one that needs no name.",
+      "properties": {
+        "nth": {
+          "description": "Which one, among several under that name.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source": {
+          "description": "The permanent that gives it, or the card itself.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "PlayerLossReason": {
       "description": "CR 104.3: why a player lost the game.",
       "oneOf": [
@@ -15832,7 +15887,7 @@
           "type": "array"
         },
         "statics": {
-          "description": "CR 604.1: this battlefield permanent's printed static abilities that\nfunction there, one row per printed line; public like its text. A row\nsays the line is printed, not that its condition holds. None for any\nother zone, or a face-down, phased-out or ability-less permanent.",
+          "description": "CR 604.1: this battlefield permanent's printed static abilities that\nfunction there, one row per printed line; public like its text. A row\nsays the line is printed; its `holds`, whether its condition holds.\nNone for any other zone, or a face-down, phased-out or ability-less permanent.",
           "items": {
             "$ref": "#/$defs/VisibleStatic"
           },
@@ -16808,8 +16863,14 @@
     },
     "VisibleStatic": {
       "additionalProperties": false,
-      "description": "One printed static line of an object: `index` is the first of the\nobject's static abilities that line printed (`EffectKey::StaticAbility`).",
+      "description": "One printed static line of an object: `index` is the first of the\nobject's static abilities that line printed (`EffectKey::StaticAbility`).\nCR 611.3a: `holds` says whether its \"as long as\" holds now. Absent for a\nline with no condition or more than one, and where the answer could tell\nthis viewer something hidden from them (CR 400.2, 708.5).",
       "properties": {
+        "holds": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "index": {
           "format": "uint32",
           "maximum": 9007199254740991,

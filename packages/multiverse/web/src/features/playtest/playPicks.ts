@@ -28,6 +28,8 @@ export interface TableHost {
   tapAttackers: boolean;
   /** The pile browsed in the Gallery: a zone, or another seat's `zone:seat`. */
   browsing?: string | null;
+  /** Resolves once the table shows every edit made, or has dropped it; undefined when it already does. */
+  settled?(): Promise<void> | undefined;
   /** Opens a pile's Gallery, or closes it while it shows. */
   openGallery(pile: string): void;
   /** Opens or closes the library panel. */

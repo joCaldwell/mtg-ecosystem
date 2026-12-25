@@ -81,9 +81,7 @@ impl Atom {
         let own = |object: &Ref| matches!(object, Ref::Source | Ref::AttachedTo);
         match self {
             // CR 613.1a, 613.2: copiable values change only in layer 1.
-            Self::Named { .. } | Self::NotNamed { .. } | Self::ManaCostX {} => {
-                Needs::settled(Layer::Copy)
-            }
+            Self::Named { .. } | Self::ManaCostX {} => Needs::settled(Layer::Copy),
             Self::ManaValue { value, .. } => Needs {
                 stats: value.as_fixed().is_none(),
                 board: value.as_fixed().is_none(),
@@ -101,22 +99,19 @@ impl Atom {
                 ..Needs::settled(Layer::Control)
             },
             Self::Type { .. }
-            | Self::NotType { .. }
             | Self::AnyType { .. }
             | Self::Subtype { .. }
-            | Self::NotSubtype { .. }
-            | Self::Supertype { .. }
-            | Self::NotSupertype { .. } => Needs::settled(Layer::Type),
+            | Self::Supertype { .. } => Needs::settled(Layer::Type),
             // CR 301.5a, 700.9: an attachment is told by its subtypes and
             // its controller.
             Self::Equipped | Self::Enchanted | Self::Modified => Needs::settled(Layer::Type),
-            Self::Color { .. } | Self::NotColor { .. } => Needs::settled(Layer::Color),
+            Self::Color { .. } => Needs::settled(Layer::Color),
             // CR 607.2d: a quality of the kind the source chose.
             Self::Chosen { what, of, .. } if of.answer_link().is_some() => match what {
                 ValueKind::Colors => Needs::settled(Layer::Color),
                 _ => Needs::settled(Layer::Type),
             },
-            Self::Keyword { .. } | Self::NotKeyword { .. } => Needs::settled(Layer::Ability),
+            Self::Keyword { .. } => Needs::settled(Layer::Ability),
             // CR 208.4b: base values are final before any modification.
             Self::Power { value, base, .. } | Self::Toughness { value, base, .. } => Needs {
                 stats: true,
@@ -133,8 +128,8 @@ impl Atom {
             | Self::Tapped
             | Self::Untapped
             | Self::Token
-            | Self::NotToken
             | Self::BackFaceUp
+            | Self::Layout { .. }
             | Self::Counters { .. } => Needs::default(),
             Self::OwnedBy { player } | Self::CommanderOf { player } => Needs {
                 board: names_other_players(player),
@@ -160,6 +155,10 @@ impl Atom {
                 board: other.as_ref().is_some_and(|other| !own(other)),
                 ..Needs::default()
             },
+            Self::Attached { to } => Needs {
+                board: true,
+                ..to.needs()
+            },
             Self::Is { object } | Self::IsNot { object } | Self::AttachedTo { host: object } => {
                 Needs {
                     board: !own(object),
@@ -183,7 +182,8 @@ impl Atom {
             | Self::History { .. }
             | Self::Targets { .. }
             | Self::From { .. } => Needs::ALL,
-            Self::AnyOf { alternatives } => alternatives
+            Self::AnyOf { .. } | Self::Not { .. } => self
+                .parts()
                 .iter()
                 .map(Pred::needs)
                 .fold(Needs::default(), Needs::and),
@@ -327,6 +327,9 @@ impl Site {
     /// CR 400.2, 402.3, 404.2: whether the public set `set` can be counted
     /// here: permanents, cards in graveyards, or how many cards a hand holds.
     pub fn counts(&self, set: &SetExpr) -> bool {
+        if let SetExpr::Union { parts } = set {
+            return parts.iter().all(|set| self.counts(set));
+        }
         let SetExpr::Matching { zone, filter } = set else {
             return *set
                 == SetExpr::One {
@@ -335,13 +338,14 @@ impl Site {
         };
         let members = self.within(zone);
         match zone {
-            ZoneExpr::Battlefield | ZoneExpr::Graveyards => members.answers(filter),
+            ZoneExpr::Battlefield | ZoneExpr::Graveyards | ZoneExpr::Exile => {
+                members.answers(filter)
+            }
             ZoneExpr::Graveyard { of } => self.player(of) && members.answers(filter),
             ZoneExpr::Hand { of } => self.player(of) && filter.is_empty(),
             ZoneExpr::Anywhere
             | ZoneExpr::Library { .. }
             | ZoneExpr::Command { .. }
-            | ZoneExpr::Exile
             | ZoneExpr::Stack
             | ZoneExpr::NotBattlefield => false,
         }
@@ -402,7 +406,8 @@ impl Knows for Site {
             Atom::Designated {
                 designation: ObjectDesignation::Unlocked { .. } | ObjectDesignation::Exiled { .. },
             }
-            | Atom::AttachedTo { .. } => true,
+            | Atom::AttachedTo { .. }
+            | Atom::Attached { .. } => true,
             // The whole count is read for the changed one, not a part of it.
             Atom::IsNot { object } if part => self.changed(object),
             Atom::SharesValue { .. } => part,

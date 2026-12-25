@@ -654,10 +654,22 @@ fn a_token_limit_pauses_and_go_on_gives_room() {
 #[test]
 fn a_last_stop_offers_nothing_and_keeps_the_last_view() {
     let (temp, mut worker, open) = wastes(3000);
-    for (id, to) in [(91, 1024), (92, 2048)] {
-        go_on(&mut worker, 0, id, to);
-        settle(&mut worker);
-    }
+    // The owner's seat is a bot's and the next person concedes: the one after is asked.
+    let bot = mtg_server::worker::SeatChange {
+        seat: 0,
+        to: mtg_server::policy::SeatMode::Bot,
+        changes: 0,
+        decision: None,
+    };
+    worker.change_seat(&bot, now(&worker)).unwrap();
+    go_on(&mut worker, 1, 91, 1024);
+    let concede = request(&worker, 1, 92, CommandBody::Concede);
+    worker.submit(1, concede, now(&worker)).unwrap();
+    settle(&mut worker);
+    let asked = told(&worker, 2).unwrap().go_on.unwrap().player;
+    assert_eq!(asked, PlayerId(2));
+    go_on(&mut worker, 2, 93, 2048);
+    settle(&mut worker);
     let last = told(&worker, 0).unwrap();
     assert_eq!((last.number, last.go_on), (Some(2048), None));
     drop(worker);

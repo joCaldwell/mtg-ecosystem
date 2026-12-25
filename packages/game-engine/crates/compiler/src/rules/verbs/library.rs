@@ -23,11 +23,12 @@ fn search_error(detail: &str) -> Failure {
     step("search", detail)
 }
 
-/// CR 701.22a, 701.25a: "scry N" / "surveil N" by the controller. A bound
+/// CR 701.22a, 701.25a: "scry N" / "surveil N" by you, or by `who`. A bound
 /// X ("where X is ...") is read as the step is performed (CR 608.2h); a
 /// count of 0 is no event (CR 701.22b, 701.25c).
 pub(super) fn look(
     cx: &mut StepCx<'_>,
+    who: Option<&ast::PlayerRef>,
     amount: &ast::Amount,
     surveil: bool,
 ) -> Result<Instruction, Failure> {
@@ -39,11 +40,14 @@ pub(super) fn look(
         ast::Amount::Fixed(_) => return Err(step(effect, "amount")),
         ast::Amount::X(_) => match cx.bound_x() {
             Some(bound) => bound,
-            None => return Err(operand("amount", variant(amount))),
+            None => Amount::announced_x(),
         },
         other => return Err(operand("amount", variant(other))),
     };
-    let player = PlayerExpr::you(cx.context);
+    let player = match who {
+        Some(who) => cx.doer(who)?,
+        None => PlayerExpr::you(cx.context),
+    };
     let destination = if surveil {
         kir::LibraryPartitionDestination::Graveyard
     } else {
@@ -76,13 +80,12 @@ pub(super) fn search(
     if some_zones && (group || of != player) {
         return Err(search_error("zones"));
     }
-    let announced = cx.x.is_none();
     let Found {
         filter,
         maximum,
         up_to,
         together,
-    } = found(cx, &searched.r#for, announced)?;
+    } = found(cx, &searched.r#for)?;
     if joined_x && (group || !up_to || !matches!(maximum, Maximum::X)) {
         return Err(search_error("found_cards"));
     }
@@ -487,7 +490,7 @@ pub(super) fn shuffle(
     if !(library_of(library, who, None) || zone_is(library, ast::Zone::Library, Some(&own), None)) {
         return Err(step("shuffle", "library"));
     }
-    let player = pilot_player(cx, who)?;
+    let player = cx.doer(who)?;
     Ok(cx.act(Verb::shuffle(player)))
 }
 
@@ -506,10 +509,10 @@ pub(super) fn shuffle_into(
             if let Some(shuffled) = selection::shuffle_rest(cx, one)? {
                 return Ok(shuffled);
             }
-            if let Some(cards) = chosen_cards(one, &Owner::Your)? {
-                let you = PlayerExpr::you(cx.context);
-                let to = Destination::shuffled_into(you.clone());
-                return Ok(moving::picked(cx, you, cards, to));
+            let you = PlayerExpr::you(cx.context);
+            let to = Destination::shuffled_into(you.clone());
+            if let Some(picked) = moving::picked(cx, you, one, None, to)? {
+                return Ok(picked);
             }
         }
         // CR 608.2c, 701.20a: a card you were shown, shuffled by its owner.
@@ -606,7 +609,7 @@ fn shuffle_part(
         (ast::PlayerRef::TargetPlayer(_), ast::ObjectRef::Target(target))
             if into(Owner::Their) && crate::operands::target_zone(&target.filter).is_some() =>
         {
-            let player = pilot_player(cx, who)?;
+            let player = cx.doer(who)?;
             let slot = graveyard_group(cx, what, false)?;
             if cx.program.targets[slot as usize].owned_by() != Some(player) {
                 return Err(reject());
@@ -690,7 +693,7 @@ fn shuffle_part(
                     PlayerExpr::you(cx.context)
                 }
                 ast::PlayerRef::TargetPlayer(_) if into(Owner::Their) => {
-                    let player = pilot_player(cx, who)?;
+                    let player = cx.doer(who)?;
                     if referent::player(cx, &cards.owner)? != Some(player.clone()) {
                         return Err(reject());
                     }
@@ -702,7 +705,7 @@ fn shuffle_part(
         }
         // CR 404.1: matching cards of your graveyard, or of a target
         // player's into "that player's library".
-        (ast::PlayerRef::You(_), ast::ObjectRef::All(_)) => match graveyard_set(cx, what)? {
+        (ast::PlayerRef::You(_), ast::ObjectRef::All(_)) => match cards_elsewhere(cx, what)? {
             Some(set)
                 if matches!(&set, SetExpr::Matching {
                     zone: kir::ZoneExpr::Graveyard { of },
@@ -776,11 +779,9 @@ fn searcher(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Fai
         ast::PlayerRef::TargetPlayer(_)
         | ast::PlayerRef::TargetOpponent(_)
         | ast::PlayerRef::EachPlayer(_)
-        | ast::PlayerRef::EachOpponent(_) => pilot_player(cx, who),
+        | ast::PlayerRef::EachOpponent(_) => cx.doer(who),
         // CR 608.2d: "each friend searches their library".
-        ast::PlayerRef::Filtered(each) if each.filter.friend_or_foe.is_some() => {
-            pilot_player(cx, who)
-        }
+        ast::PlayerRef::Filtered(each) if each.filter.friend_or_foe.is_some() => cx.doer(who),
         other => Err(operand("player", variant(other))),
     }
 }
@@ -791,16 +792,10 @@ fn searcher(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Fai
 /// card, a blue card, and a black card"), each found card filling a
 /// different slot. A player may fail to find any of them (CR 701.23b), so
 /// "and" and "and/or" between the slots find the same groups.
-fn found<'f>(
-    cx: &mut StepCx<'_>,
-    find: &'f ast::ObjectRef,
-    announced: bool,
-) -> Result<Found<'f>, Failure> {
+fn found<'f>(cx: &mut StepCx<'_>, find: &'f ast::ObjectRef) -> Result<Found<'f>, Failure> {
     // CR 701.23b: "all cards named" lets a hidden card be missed.
     if let ast::ObjectRef::All(all) = find {
-        let filter = card_filter(cx, &all.filter, |filter| {
-            crate::operands::lower_search_filter(filter, announced)
-        })?;
+        let filter = cx.cards(&all.filter)?;
         return Ok(Found {
             filter,
             maximum: Maximum::All,
@@ -810,7 +805,7 @@ fn found<'f>(
     }
     let found = match find {
         ast::ObjectRef::Filter(found) => found,
-        ast::ObjectRef::CardExtractionGroup(group) => return extraction_group(group),
+        ast::ObjectRef::CardExtractionGroup(group) => return extraction_group(cx, group),
         _ => return Err(search_error("for")),
     };
     let together = match found.group_constraints.as_deref() {
@@ -858,9 +853,7 @@ fn found<'f>(
         Some(true) => true,
         Some(false) => return Err(search_error("for")),
     };
-    let filter = card_filter(cx, &found.filter, |filter| {
-        crate::operands::lower_search_filter(filter, announced)
-    })?;
+    let filter = cx.cards(&found.filter)?;
     if together.is_some() && filter.0.is_empty() {
         return Err(search_error("group"));
     }
@@ -874,7 +867,10 @@ fn found<'f>(
 
 /// CR 701.23a: two to eight slots of the searcher's own library, one card
 /// each, every slot with a printed quality.
-fn extraction_group(group: &ast::ObjectRefCardExtractionGroup) -> Result<Found<'_>, Failure> {
+fn extraction_group<'f>(
+    cx: &mut StepCx<'_>,
+    group: &'f ast::ObjectRefCardExtractionGroup,
+) -> Result<Found<'f>, Failure> {
     let ast::ObjectRefCardExtractionGroup {
         members,
         combine: _,
@@ -896,7 +892,7 @@ fn extraction_group(group: &ast::ObjectRefCardExtractionGroup) -> Result<Found<'
                 up_to: None,
                 group_constraints: None,
             } if matches!(&**count, ast::Amount::Fixed(n) if n.value == 1) => {
-                let slot = lower_card_filter(filter)?;
+                let slot = cx.cards(filter)?;
                 if slot.0.is_empty() {
                     return Err(search_error("group"));
                 }

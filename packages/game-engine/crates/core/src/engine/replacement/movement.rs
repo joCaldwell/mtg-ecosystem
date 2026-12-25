@@ -598,9 +598,11 @@ fn printed_moves(
     entrant: Option<&Object>,
     rules: &mut Vec<MoveCandidate>,
 ) -> Result<(), String> {
-    // The checker admits only a static that replaces a move to a graveyard or
-    // an entry.
-    if !matches!(destination, Zone::Graveyard { .. } | Zone::Battlefield) {
+    // The checker admits only a static that replaces a move to a graveyard,
+    // an entry or a permanent leaving.
+    if subject.zone != Zone::Battlefield
+        && !matches!(destination, Zone::Graveyard { .. } | Zone::Battlefield)
+    {
         return Ok(());
     }
     let txn = mover.txn;

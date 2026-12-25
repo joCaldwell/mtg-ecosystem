@@ -50,7 +50,7 @@ pub(super) fn replacement(
     {
         return Err(step("damage", "replacement_subject"));
     }
-    let filter = crate::operands::lower_object_filter(&test.filter, PlayerExpr::you(cx.context))?;
+    let filter = cx.permanents(&test.filter, None)?;
     let Instruction::Kernel { node, source_block } = lower_step(cx, original)?;
     let mut doubled = node.clone();
     let kir::Node::Do(Verb::Damage { hits, .. }) = &mut doubled else {
@@ -170,7 +170,7 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
             ) && (for_each.as_deref().is_some_and(names_controller)
                 || count_reads_recipient(amount, &to.r#ref)) =>
         {
-            Some(pilot_player(cx, &to.r#ref)?)
+            Some(cx.doer(&to.r#ref)?)
         }
         _ => None,
     };
@@ -184,7 +184,7 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
                     ast::PlayerRef::Controller(_) | ast::PlayerRef::Owner(_)
                 ) =>
         {
-            Some(recipient_player(cx, &to.r#ref)?)
+            Some(player_recipient(cx.doer(&to.r#ref)?))
         }
         _ => None,
     };
@@ -251,7 +251,7 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
         ast::DamageTarget::Player(to) => vec![match (relative, announced) {
             (Some(players), _) => player_recipient(players),
             (_, Some(announced)) => announced,
-            _ => recipient_player(cx, &to.r#ref)?,
+            _ => player_recipient(cx.doer(&to.r#ref)?),
         }],
         // CR 608.2c: the printed "them" is no player node the block account
         // resolves.
@@ -261,7 +261,7 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
                 .refs
                 .iter()
                 .map(|part| match part {
-                    PlayerRef(player) => recipient_player(cx, player),
+                    PlayerRef(player) => cx.doer(player).map(player_recipient),
                     ObjectRef(object) => recipient_object(cx, object),
                 })
                 .collect::<Result<Vec<_>, _>>()?;
@@ -398,13 +398,6 @@ fn recipient_object(
         },
     };
     Ok(kir::DamageTo::Ref { who })
-}
-
-fn recipient_player(
-    cx: &mut StepCx<'_>,
-    player: &ast::PlayerRef,
-) -> Result<kir::DamageTo, Failure> {
-    Ok(player_recipient(pilot_player(cx, player)?))
 }
 
 /// CR 120.1: one player is one recipient, written as a reference for

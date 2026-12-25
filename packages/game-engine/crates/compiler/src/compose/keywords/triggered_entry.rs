@@ -1,6 +1,7 @@
 //! Entry-triggered keyword lowerers and paired entry statics: hideaway,
 //! ravenous, graft, fabricate, evolve, squad, partner with, token equipment (CR 702).
 use super::*;
+use crate::operands::{Printed, Thing};
 
 /// "This permanent enters with [amount] [kind] counters on it" (CR 122.6a).
 pub(super) fn enters_with(kind: kir::CounterKind, amount: Amount) -> StaticAbility {
@@ -93,7 +94,7 @@ pub(super) fn counters_or(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
 pub(super) fn devour(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     let filter = match i.keyword.filter.as_deref() {
         None => Pred::creatures(),
-        Some(filter) => crate::operands::lower_card_filter(filter)?,
+        Some(filter) => Printed::cost().describe(filter, Thing::Permanent)?,
     };
     let cost = kir::Things::new(kir::Act::Sacrifice, filter, 1).number(CostN::Any);
     Ok(vec![Piece::Static(StaticAbility {

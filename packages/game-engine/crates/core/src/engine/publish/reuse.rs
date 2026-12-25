@@ -179,8 +179,9 @@ impl Published {
             // land count are refreshed by the reuse path, except that what is lost
             // as the step ends (CR 500.5, 514.2) changes with it.
             && turn.number == was.turn.number
+            // A static's condition may read the phase.
             && (turn.step == was.turn.step
-                || players.iter().all(|p| p.mana.is_empty()))
+                || players.iter().all(|p| p.mana.is_empty()) && !self.cache.answers_conditions())
             && *active == was.active
             && *turn_owner == was.turn_owner
             && *players == was.players

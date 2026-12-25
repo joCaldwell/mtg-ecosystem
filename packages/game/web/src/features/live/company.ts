@@ -1,16 +1,31 @@
 import type { View } from '../../presentation/live-printings.ts';
 import { othersChoice } from './choosing.ts';
 
-/** Another person still in a shared game: their seat, whether their browser
- * is at the table, and how long the site says their open decision has waited. */
-export interface TablePerson { readonly seat: number; readonly online: boolean; readonly waited_ms?: number | undefined }
+/** Another person of a shared game who is not out of it, in the site's words (`GameSeatView`). */
+export interface TablePerson {
+  readonly seat: number; readonly online: boolean;
+  /** How long their open decision has waited, and how long their browser has been gone. */
+  readonly waited_ms?: number | undefined; readonly away_ms?: number | undefined;
+  readonly can_pass?: boolean | undefined;
+  /** Who plays their seat instead of them: the table, which only passes, or a bot. */
+  readonly played_by?: 'passive' | 'bot' | undefined;
+  readonly changes?: number | undefined;
+  /** They can't come back. */
+  readonly gone?: boolean | undefined;
+}
 /** The other people of a shared game, as the site told at `at` (this page's clock). */
-export interface Company { readonly people: readonly TablePerson[]; readonly at: number }
+export interface Company {
+  readonly people: readonly TablePerson[]; readonly at: number;
+  /** Has the table pass for them until they are back; false when nothing came of it. */
+  readonly pass?: ((seat: number) => Promise<boolean>) | undefined;
+  /** Who had played the viewer's seat until this page took it back, once for each time. */
+  readonly back?: { readonly from: 'passive' | 'bot'; readonly id: string } | undefined;
+}
 
 /** The people the table waits for, never a bot: whoever the view says owes a decision. */
 export function waitedFor(view: View, company: Company): readonly TablePerson[] {
   const chooser = view.setup ? view.choosing?.chooser : view.priority ?? othersChoice(view, new Map())?.chooser;
-  return chooser === view.viewer ? [] : company.people.filter((person) => person.seat === chooser);
+  return chooser === view.viewer ? [] : company.people.filter((person) => person.seat === chooser && !person.played_by && !person.gone);
 }
 
 /** What a person's clock counts: a mulligan or any new event is a new decision. */
@@ -38,6 +53,20 @@ export function waitClock(clock: Clock | undefined, key: string, person: TablePe
 export function clockText(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000)), two = (n: number) => String(n).padStart(2, '0');
   return s < 3600 ? `${Math.floor(s / 60)}:${two(s % 60)}` : `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`;
+}
+
+/** What the log is still to say of who plays the people's seats. Told from what holds
+ * now and what the log has, so a page opened late says it once too. `known` has each
+ * seat's changes as this page last read them: a whole absence may lie between two reads. */
+export function seatLines(has: (key: string) => boolean, company: Company, viewer: number, known: ReadonlyMap<number, number>): { readonly key: string; readonly player: number; readonly parts: readonly string[] }[] {
+  const key = (seat: number, changes: number) => `seat:${seat}:${changes}`;
+  const lines = company.people.flatMap(({ seat, played_by, gone, changes = 0 }) =>
+    played_by === 'passive' ? [{ key: key(seat, changes), player: seat, parts: ['Is away: the table passes for them'] }]
+      : played_by === 'bot' ? [{ key: key(seat, changes), player: seat, parts: [gone ? 'Left the game: a bot plays on' : 'Was away too long: a bot plays on'] }]
+      : changes && has(key(seat, changes - 1)) ? [{ key: key(seat, changes), player: seat, parts: ['Is back'] }]
+      : changes > (known.get(seat) ?? changes) ? [{ key: key(seat, changes), player: seat, parts: ['Was away for a moment and is back'] }] : []);
+  if (company.back) lines.push({ key: `seat:${company.back.id}`, player: viewer, parts: [company.back.from === 'bot' ? 'Came back: a bot had played for you' : 'Came back: the table had passed for you'] });
+  return lines.filter((line) => !has(line.key));
 }
 
 /** Whether the viewer used a card of their opening hand: put onto the

@@ -5,7 +5,7 @@ import { DEFAULT_FORMAT } from "@mtg-ecosystem/deck-builder/formats";
 import { applicationPorts, GAME_ROUTES, type Actor, type FrozenLobby } from "@mtg-ecosystem/deck-builder/application";
 import { createGameCoordinator } from "../server/games.ts";
 import { gameApplication } from "../server/index.ts";
-import type { GameIdentity, GameServerAdapters, HostGame, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
+import type { GameIdentity, GameServerAdapters, HostGame, NativeGameAdapter, NativeGameStatus, SeatPlayer } from "../shared/contracts.ts";
 import { exportAccount } from "../../deck-builder/src/accounts.ts";
 import { OWNER, agent } from "../../deck-builder/test/actors.ts";
 import { applyChanges } from "../../deck-builder/src/deck/membership.ts";
@@ -37,12 +37,25 @@ function fixture(bots = 0) {
   const ensured: HostGame[] = [], stops: string[] = [];
   let clock = 1_000_000, online = true, wait: ((signal: AbortSignal) => Promise<void>) | undefined;
   let status: NativeGameStatus = { identity, consumers: Array(bots).fill("running"), people: [0, 1].map(seat => ({ seat, waiting_since: null, clock_expired: false, out: false })), rule_fault: false, limit_stop: null, outcome: null, catalog_sha256: "c".repeat(64) };
+  // What the host does with a seat change (game-server worker/seats.rs), and each one that had an effect.
+  const handed = new Map<number, SeatPlayer>(), changed: string[] = [];
+  let lost = false;
   const adapter: NativeGameAdapter = {
+    async changeSeat({ seat, change }) {
+      const now = handed.get(seat) ?? { player: "person", changes: 0 }, person = status.people.find(person => person.seat === seat)!;
+      if (person.out && change.to !== "bot") return { state: "out", ...now };
+      if (change.changes !== now.changes || change.to === now.player || change.waiting_since !== null && change.waiting_since !== person.waiting_since) return { state: "stale", ...now };
+      const next = { player: change.to, changes: now.changes + 1 };
+      handed.set(seat, next); changed.push(`${seat} ${change.to}`);
+      status = { ...status, people: status.people.map(person => person.seat === seat ? { ...person, waiting_since: null, clock_expired: false } : person) };
+      if (lost) { lost = false; throw new Error("the answer is lost"); }
+      return { state: "changed", ...next };
+    },
     identity, lifecycle_qualified: true,
     async admit(_format, decks) { return { state: "supported", identity, decks }; },
     async checkBoard() { throw new Error("no board"); }, async board() { throw new Error("no board"); }, async lastAnswer() { return 1; },
     async ensure(game) { ensured.push(game); },
-    async status() { return status; },
+    async status() { return { ...status, people: status.people.map(person => ({ ...person, ...(handed.has(person.seat) && { handed: handed.get(person.seat)! }) })) }; },
     async stop(_game, reason) { stops.push(reason); },
     async proxy({ seat, request }, signal) {
       if (request.authorization !== `Bearer ${bearer(seat)}` && request.path !== "/client-config.json") throw new Error("not this seat's bearer");
@@ -59,7 +72,7 @@ function fixture(bots = 0) {
   const open = () => createGameCoordinator(ports, { servers, native: adapter, browser_session_qualified: true, operation_timeout_ms: 200, now: () => clock, lobbyDeck: (user, choice) => lobbyDeck(ports, list, user, choice) });
   const start = (games = coordinator, request_id = REQUEST) => games.startShared(OWNER, { lobby_id: LOBBY, revision: lobby().revision, request_id });
   const coordinator = open();
-  return { db, guest, stranger, deckOf, sit, list, lobby, change, ensured, stops, adapter, servers, ports, coordinator, open, start,
+  return { changed, lose: () => { lost = true; }, db, guest, stranger, deckOf, sit, list, lobby, change, ensured, stops, adapter, servers, ports, coordinator, open, start,
     playing: async () => { const started = await start(); assert.ok("game" in started); return started.game; },
     set: (next: Partial<NativeGameStatus>) => { status = { ...status, ...next }; }, away: (gone: boolean) => { online = !gone; },
     hold: (work: typeof wait) => { wait = work; }, advance: (ms: number) => { clock += ms; },
@@ -218,26 +231,34 @@ test("everybody gets their own seat and nobody else's, as the route table says",
       return { status: response.status, body: await response.text() };
     };
     const native = `/api/games/${id}/native/v1/matches/${id}/resume`;
-    const body = { again: id, request_id: "another_request_01", lobby_id: "2".repeat(32), revision: 4, cursor: "1", decision_token: "x", title: "Friday" };
+    const body = { again: id, request_id: "another_request_01", lobby_id: "2".repeat(32), revision: 4, cursor: "1", decision_token: "x", title: "Friday", seat: 1, changes: 0 };
+    const look = async () => {
+      // The seat a call is for comes from the account, whatever bearer it brings.
+      assert.equal((await ask(f.guest, "GET", `/api/games/${id}`)).status, 200);
+      const view = JSON.parse((await ask(f.guest, "GET", "/api/games")).body).games[0];
+      assert.deepEqual([view.viewer, view.owner, view.title, view.server, view.seats.map((s: { handle: string }) => s.handle)], [1, false, undefined, undefined, ["josh", "maya"]]);
+      assert.deepEqual(Object.keys(JSON.parse((await ask(f.guest, "GET", `/api/games/${id}/recap`)).body)), ["shared", "id", "seats"]);
+    };
     // Nothing here ends the game: the rows that do are asked last.
-    const rows = Object.entries(GAME_ROUTES).filter(([name]) => !["start", "list", "servers", "server_pause", "server_restart", "end", "remove"].includes(name));
-    for (const [name, { path, callers, in_shared_game }] of [...rows, ...Object.entries(GAME_ROUTES).filter(([name]) => name === "end")]) for (const method of GAME_ROUTES[name as keyof typeof GAME_ROUTES].method.split("|")) {
+    const rows = Object.entries(GAME_ROUTES).filter(([name]) => !["start", "list", "servers", "server_pause", "server_restart", "leave", "end", "remove"].includes(name));
+    for (const [name, { path, callers, in_shared_game }] of [...rows, ...Object.entries(GAME_ROUTES).filter(([name]) => name === "leave"), ...Object.entries(GAME_ROUTES).filter(([name]) => name === "end")]) for (const method of GAME_ROUTES[name as keyof typeof GAME_ROUTES].method.split("|")) {
       if (name === "native" && method === "POST") continue;
       const url = name === "native" ? native : path.replace(":id", id), may = (who: string) => (callers as readonly string[]).includes(who);
+      if (name === "leave") await look();
       const seen = [];
       for (const who of [f.guest, f.stranger, null, agent("agent")]) seen.push((await ask(who, method, url, body)).status);
       seen.unshift((await ask(OWNER, method, url, body)).status);
-      const guest = in_shared_game ?? (may("guest") ? name === "leave" ? 409 : 200 : 404), host = in_shared_game ?? (may("host") ? 200 : 404);
+      // The last to leave has ended it.
+      const guest = in_shared_game ?? (may("guest") ? 200 : 404), host = in_shared_game ?? (may("host") ? name === "end" ? 409 : 200 : 404);
       assert.deepEqual(seen, [host, guest, 404, 401, 403], `${method} ${path}`);
     }
     assert.equal((await ask(OWNER, "POST", "/api/games/shared", body)).status, 404);
-    // The seat a call is for comes from the account, whatever bearer it brings.
-    assert.equal((await ask(f.guest, "GET", `/api/games/${id}`)).status, 200);
-    const view = JSON.parse((await ask(f.guest, "GET", "/api/games")).body).games[0];
-    assert.deepEqual([view.viewer, view.owner, view.title, view.server, view.seats.map((s: { handle: string }) => s.handle)], [1, false, undefined, undefined, ["josh", "maya"]]);
-    assert.deepEqual(Object.keys(JSON.parse((await ask(f.guest, "GET", `/api/games/${id}/recap`)).body)), ["shared", "id", "seats"]);
-    // Whoever was removed is a stranger from then on.
-    f.db.prepare("UPDATE game_people SET revoked_at=1 WHERE seat=1").run();
+    // A host who left keeps what their server's game needs, and has no seat.
+    for (const [path, status] of [["", 200], ["/recap", 200], ["/seat", 404], ["/pass", 404], ["/leave", 404]] as const)
+      assert.equal((await ask(OWNER, path && path !== "/recap" ? "POST" : "GET", `/api/games/${id}${path}`, body)).status, status, path);
+    assert.equal((await ask(OWNER, "GET", native)).status, 404);
+    // Whoever left is a stranger from then on.
+    assert.deepEqual(JSON.parse((await ask(f.guest, "GET", "/api/games")).body).games, []);
     for (const [name, { method, path }] of rows) assert.equal((await ask(f.guest, method.split("|")[0]!, name === "native" ? native : path.replace(":id", id), body)).status, 404, path);
   } finally {
     await app.close(); await f.close();
@@ -245,76 +266,131 @@ test("everybody gets their own seat and nobody else's, as the route table says",
   }
 });
 
-test("a person removed during a held poll gets 404 at the next sweep, and the game ends without a result", async () => {
-  const f = fixture();
+/** Three people and a bot. */
+async function three() {
+  const f = fixture(2);
+  f.sit({ seat: 2, user_id: f.stranger.user_id, handle: "sam", deck: { precon: 98 } });
+  const people = (change: (seat: number) => object = () => ({})) => f.set({ people: [0, 1, 2].map(seat => ({ seat, waiting_since: null, clock_expired: false, out: false, ...change(seat) })) });
+  people(); f.set({ consumers: ["running"] });
+  const { id } = await f.playing(), seat = async (who: Actor, at: number) => (await f.coordinator.savedView(who, id)).seats[at]!;
+  /** Everybody but Maya's browser asks for something. */
+  const others = async () => { for (const [who, at] of [[OWNER, 0], [f.stranger, 2]] as const) await f.coordinator.nativeProxy(who, id, poll(id, at)); };
+  return { ...f, id, people, seat, others, games: f.coordinator };
+}
+
+test("after two minutes away the others may pass for somebody, until they are back in the same game", async () => {
+  const f = await three();
   try {
-    const { id } = await f.playing(), games = f.coordinator;
-    assert.equal(JSON.parse((await games.nativeProxy(f.guest, id, poll(id, 1))).body).seat, 1);
-    assert.equal((await games.humanSeat(f.guest, id)).bootstrap_file, "seat 1");
-    // Another seat's bearer opens nothing, even for somebody in the game.
-    await assert.rejects(games.nativeProxy(f.guest, id, poll(id, 0)), { status: 503 });
-    // Maya's browser asks again within 30 seconds, or she is away, though the poll of a lost connection is still open.
-    const seen = async () => (await games.savedView(OWNER, id)).seats[1]!.online;
-    let entered!: () => void;
-    const holding = new Promise<void>(resolve => { entered = resolve; });
-    f.hold(signal => { entered(); return new Promise((_, reject) => { signal.addEventListener("abort", () => reject(new Error("cut"))); }); });
-    f.advance(40_000);
-    const held = games.nativeProxy(f.guest, id, poll(id, 1)), refused = assert.rejects(held, { status: 404 });
-    await holding;
-    f.advance(29_000);
-    assert.equal(await seen(), true);
-    f.advance(1_000);
-    assert.equal(await seen(), false);
-    f.db.prepare("UPDATE game_people SET revoked_at=1 WHERE seat=1").run();
-    await assert.rejects(games.humanSeat(f.guest, id), { status: 404 });
-    await games.tick(); await refused;
+    const { games, id } = f, press = (who = OWNER, changes = 0) => games.passFor(who, id, { seat: 1, changes });
+    await games.nativeProxy(f.guest, id, poll(id, 1));
+    f.advance(119_999); await f.others();
+    assert.deepEqual([(await f.seat(OWNER, 1)).away_ms, (await f.seat(OWNER, 1)).can_pass, (await press()).passed], [119_999, undefined, false]);
+    f.advance(1);
+    assert.deepEqual([(await f.seat(OWNER, 1)).can_pass, (await f.seat(OWNER, 2)).can_pass], [true, undefined]);
+    // A decision of hers the site has not read yet changes nothing; two press at once and the host is asked for one change.
+    f.people(seat => seat === 1 ? { waiting_since: 7 } : {}); await games.tick();
+    f.people(seat => seat === 1 ? { waiting_since: 9 } : {});
+    const [one, two] = await Promise.all([press(), press(f.stranger)]);
+    assert.deepEqual([one.passed, two.passed, f.changed], [true, true, ["1 passive"]]);
+    const { played_by, changes, can_pass, waited_ms } = await f.seat(OWNER, 1);
+    assert.deepEqual([played_by, changes, can_pass, waited_ms], ["passive", 1, undefined, undefined]);
+    // It has no end of its own, and the site starting again changes nothing.
+    f.advance(40 * 60_000); await games.tick();
+    const { state } = await games.get(OWNER, id);
+    assert.deepEqual([state, f.changed.length], ["active", 1]);
+    assert.equal((await games.humanSeat(f.guest, id)).back_from, "passive");
+    assert.equal((await games.humanSeat(f.guest, id)).back_from, undefined);
+    assert.deepEqual([(await f.seat(OWNER, 1)).played_by, (await f.seat(OWNER, 1)).online, (await f.seat(f.guest, 1)).changes], [undefined, true, 2]);
+    // A press from before she came back is about another absence.
+    f.advance(120_000); await f.others();
+    assert.equal((await press()).passed, false);
+    // The host's answer is lost: its next status tells, and nothing happens twice.
+    f.lose();
+    await assert.rejects(press(OWNER, 2), { status: 503 });
+    await games.tick();
+    assert.equal((await f.seat(OWNER, 1)).played_by, "passive");
+    assert.equal((await press(f.stranger, 2)).passed, true);
+    assert.deepEqual(f.changed, ["1 passive", "1 person", "1 passive"]);
+    // Whoever presses is out by the time the host is asked again: nothing comes of it.
+    await games.humanSeat(f.guest, id); f.advance(120_000); await f.others();
+    f.people(seat => seat === 1 ? { waiting_since: 11 } : {}); await games.tick();
+    f.people(seat => seat === 1 ? { waiting_since: 12 } : { out: seat === 2 });
+    assert.deepEqual([(await press(f.stranger, 4)).passed, f.changed.length], [false, 4]);
+    // Passed for is not playing: with the others out, nobody is left.
+    assert.equal((await press(OWNER, 4)).passed, true);
+    f.people(seat => ({ out: seat !== 1 })); await games.tick();
     const over = await games.get(OWNER, id);
-    assert.deepEqual([over.state, over.pause, over.pause_seat, over.outcome, f.stops], ["interrupted", "person_gone", 1, null, ["person_gone"]]);
-    assert.ok(f.lobby().ended > 0);
+    assert.deepEqual([over.state, over.pause], ["interrupted", "person_gone"]);
   } finally { await f.close(); }
-  // A result the host has told: a removal during that very sweep comes first; neither the host's pause nor End undoes it.
-  for (const [removed, paused] of [[true], [false], [false, true]]) {
-    const f = fixture();
+});
+
+test("whoever is gone for good leaves a bot, and the game ends only when no person plays", async () => {
+  for (const way of ["leaves", "removed", "clock", "time"] as const) {
+    const f = await three();
     try {
-      const { id } = await f.playing(), games = f.coordinator, status = f.adapter.status;
-      f.set({ outcome: { kind: "win", winner: 1 } });
-      if (removed) {
-        f.adapter.status = async (...call) => { f.db.prepare("UPDATE game_people SET revoked_at=1 WHERE seat=1").run(); return status(...call); };
-        await games.tick();
-        const over = await games.get(OWNER, id);
-        assert.deepEqual([over.state, over.pause, over.pause_seat, over.outcome], ["interrupted", "person_gone", 1, null]);
-        continue;
+      const { games, id } = f, late = way === "clock" || way === "time";
+      if (way === "leaves") {
+        const last = await games.leaveGame(f.guest, id);
+        assert.deepEqual([last.state, last.seats[1]!.gone, last.seats[1]!.played_by], ["active", true, "bot"]);
+      } else if (way === "removed") {
+        // Her open poll ends with the sweep, and tells her nothing.
+        let entered!: () => void;
+        const holding = new Promise<void>(resolve => { entered = resolve; });
+        f.hold(signal => { entered(); return new Promise((_, reject) => { signal.addEventListener("abort", () => reject(new Error("cut"))); }); });
+        const refused = assert.rejects(games.nativeProxy(f.guest, id, poll(id, 1)), { status: 404 });
+        await holding; f.hold(undefined);
+        f.db.prepare("UPDATE game_people SET revoked_at=1 WHERE seat=1").run();
+        await assert.rejects(games.humanSeat(f.guest, id), { status: 404 });
+        // A host that is updating keeps the game, and gets its bot later.
+        const { browser_session_qualified } = f.servers; f.servers.browser_session_qualified = () => false;
+        await games.tick(); await refused;
+        assert.deepEqual([(await games.get(OWNER, id)).state, f.changed], ["active", []]);
+        f.servers.browser_session_qualified = browser_session_qualified; await games.tick();
+      } else {
+        f.people(seat => seat === 1 ? { waiting_since: 5, clock_expired: way === "clock" } : {}); await games.tick();
+        if (way === "time") { f.advance(31 * 60_000); await games.tick(); }
       }
-      if (paused) await games.pauseServer(OWNER, SERVER);
-      await assert.rejects(games.endGame(OWNER, id), { status: 409 });
-      assert.deepEqual((await games.get(OWNER, id)).outcome, { kind: "win", winner: 1 });
+      const { played_by, gone } = await f.seat(OWNER, 1);
+      assert.deepEqual([(await games.get(OWNER, id)).state, played_by, gone, f.changed, f.stops, f.lobby().ended], ["active", "bot", late ? undefined : true, ["1 bot"], [], 0], way);
+      // Only somebody whose time ran out may come back.
+      if (late) { assert.equal((await games.humanSeat(f.guest, id)).back_from, "bot"); await games.leaveGame(f.guest, id); }
+      else await assert.rejects(async () => games.savedView(f.guest, id), { status: 404 });
+      // The host leaves: the game stays theirs to run, the seat does not.
+      const left = await games.leaveGame(OWNER, id);
+      assert.deepEqual([left.left, left.state, (await games.savedView(OWNER, id)).left, (await games.list(OWNER)).length], [true, "active", true, 1]);
+      for (const refused of [games.humanSeat(OWNER, id), games.nativeProxy(OWNER, id, poll(id, 0)), games.passFor(OWNER, id, { seat: 2, changes: 0 }), games.renameGame(OWNER, id, "Friday")]) await assert.rejects(refused, { status: 404 });
+      await games.pauseServer(OWNER, SERVER);
+      const resumed = await games.resume(OWNER, id);
+      assert.deepEqual([resumed.game?.state, resumed.opening], ["active", undefined]);
+      // Then the last person: their time runs out, or they go.
+      if (late) { f.people(seat => seat === 2 ? { clock_expired: true } : {}); await games.tick(); } else await games.leaveGame(f.stranger, id);
+      const over = await games.get(OWNER, id);
+      assert.deepEqual([over.state, over.pause, over.pause_seat, over.outcome, f.stops.at(-1)], ["interrupted", late ? "human_timeout" : "person_gone", 2, null, over.pause]);
+      assert.ok(f.lobby().ended > 0);
     } finally { await f.close(); }
   }
 });
 
-test("either person's clock ends the game with their seat, and a guest leaves only a game that stands still", async () => {
-  for (const late of [0, 1]) {
+test("a result the host has told stands, whoever left, paused or ended the game meanwhile", async () => {
+  for (const act of ["removed", "end", "pause"]) {
     const f = fixture();
     try {
       const { id } = await f.playing(), games = f.coordinator;
-      await assert.rejects(games.leaveGame(f.guest, id), { status: 409 });
-      f.set({ people: [0, 1].map(seat => ({ seat, waiting_since: null, clock_expired: seat === late, out: false })) });
-      await games.tick();
-      const { state, pause, pause_seat } = await games.get(f.guest, id);
-      assert.deepEqual([state, pause, pause_seat], ["interrupted", "human_timeout", late]);
+      f.set({ outcome: { kind: "win", winner: 1 } });
+      if (act === "removed") { f.db.prepare("UPDATE game_people SET revoked_at=1").run(); await games.tick(); }
+      if (act === "pause") await games.pauseServer(OWNER, SERVER);
+      if (act !== "removed") await assert.rejects(games.endGame(OWNER, id), { status: 409 });
+      assert.deepEqual((await games.get(OWNER, id)).outcome, { kind: "win", winner: 1 });
     } finally { await f.close(); }
   }
+  // While the host's server is away the last one to leave ends it, and the server hears of that when it is back.
   const f = fixture();
   try {
     const { id } = await f.playing(), games = f.coordinator;
     f.away(true); await games.tick();
-    assert.equal((await games.get(f.guest, id)).pause, "native_unavailable");
-    await assert.rejects(games.leaveGame(OWNER, id), { status: 404 });
-    const left = await games.leaveGame(f.guest, id);
-    assert.deepEqual([left.state, left.pause, left.pause_seat], ["interrupted", "person_gone", 1]);
-    // Nothing keeps the guest from another game; the server hears of the end when it is back.
-    assert.equal((await games.savedView(f.guest, id)).consumers_stopped, true);
+    assert.equal((await games.leaveGame(f.guest, id)).state, "paused");
+    assert.deepEqual((await games.leaveGame(OWNER, id)).pause, "person_gone");
     f.away(false); await games.tick();
-    assert.deepEqual(f.stops, ["person_gone"]);
+    assert.deepEqual([f.stops, f.changed], [["person_gone"], []]);
   } finally { await f.close(); }
 });

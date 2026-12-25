@@ -14,13 +14,18 @@ use mtg_contracts::sha256;
 use mtg_core::{Answer, PlayerId};
 
 impl Worker {
-    /// The seats this worker plays itself. Host configuration, set at start.
+    /// The seats this worker plays itself from the start. Host configuration;
+    /// the players saved since then come after it.
     pub fn set_automation(&mut self, seats: crate::policy::Seats) {
         self.automated_seats = seats.automation.automated();
         self.automation = Some(seats);
+        for handed in self.host.handed.clone() {
+            self.play_seat(handed.seat, handed.player);
+        }
     }
 
-    /// How many seats no policy plays.
+    /// How many seats began as a person's. A game among people stays one,
+    /// whoever plays their seats by now.
     pub(super) fn people(&self) -> usize {
         self.automated_seats.iter().filter(|bot| !**bot).count()
     }
@@ -78,7 +83,7 @@ impl Worker {
                         .seating()
                         .all()
                         .any(|s| seats.automated(s.0) && self.host.ready[s])
-                }));
+                }) && !self.deserted());
         Ok(if pending {
             ExecutionStatus::Running
         } else {
@@ -160,6 +165,9 @@ impl Worker {
             else {
                 break;
             };
+            if self.deserted() {
+                break;
+            }
             if !pace.is_zero() && answered > 0 {
                 // Paced: one decision per step, so each one is published.
                 break;

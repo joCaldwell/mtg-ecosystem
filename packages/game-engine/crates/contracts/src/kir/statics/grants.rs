@@ -229,7 +229,7 @@ pub fn emblem_static_supported(a: &crate::StaticAbility) -> bool {
                 condition: None,
             } => {
                 // CR 509.1b: read with the other block rules at declaration.
-                declaration_pred_valid(filter)
+                Acting::Permanent.reads(filter)
                     && !super::super::check::names_object(filter)
                     && !rules.is_empty()
                     && rules.iter().all(|rule| {
@@ -349,8 +349,7 @@ pub fn granted_creator_refused(program: &crate::SpellProgram) -> bool {
 fn untap_status(filter: &Pred) -> bool {
     filter.0.iter().any(|atom| match atom {
         Atom::Designated { .. } | Atom::Tapped | Atom::Untapped => true,
-        Atom::AnyOf { alternatives } => alternatives.iter().any(untap_status),
-        _ => false,
+        atom => atom.parts().iter().any(untap_status),
     })
 }
 
@@ -417,7 +416,7 @@ pub(super) fn graveyard_grant(affects: &Scope, condition: Option<&Cond>) -> bool
                         zone: ZoneExpr::Battlefield,
                         filter,
                     },
-            } => entry_pred(filter),
+            } => Site::permanents(Moment::Below(Layer::Color)).answers(filter),
             _ => false,
         }
     }

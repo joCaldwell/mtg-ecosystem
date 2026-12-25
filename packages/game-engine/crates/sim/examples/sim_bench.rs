@@ -117,7 +117,8 @@ fn run_game(
                 stats.completed = true;
                 break;
             }
-            Advance::Fault(_) => {
+            Advance::Fault(fault) => {
+                eprintln!("fault: {fault:?}");
                 stats.faulted = true;
                 break;
             }

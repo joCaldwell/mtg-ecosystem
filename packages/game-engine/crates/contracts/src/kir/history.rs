@@ -215,6 +215,16 @@ impl HistoryZone {
         matches!(self, Self::Graveyard | Self::OwnGraveyard)
     }
 
+    /// CR 400.2, 406.3: everyone sees what a card there is. A card can be
+    /// exiled face down.
+    fn is_public(self) -> bool {
+        self.is_graveyard()
+            || matches!(
+                self,
+                Self::Battlefield | Self::YourGraveyard | Self::Command
+            )
+    }
+
     /// Whether it is told by who asks, not by who acted.
     fn is_askers(self) -> bool {
         matches!(self, Self::YourHand | Self::YourGraveyard)
@@ -326,6 +336,45 @@ impl HistoryEvent {
             Self::Discard { card, .. } => card.is_empty() || card.is_ref(Ref::Source),
             _ => true,
         }
+    }
+
+    /// CR 400.2: whether it asks what a card is that no public zone showed: a
+    /// discarded one may have gone anywhere.
+    pub(crate) fn tells_hidden_cards(&self) -> bool {
+        match self {
+            Self::Discard { card, .. } => !card.is_empty() && !card.is_ref(Ref::Source),
+            Self::Move {
+                from, to, object, ..
+            } => !object.is_empty() && ![from, to].into_iter().any(|zone| zone.is_public()),
+            _ => false,
+        }
+    }
+
+    /// What it asks of each object it names.
+    pub(crate) fn filters(&self) -> impl Iterator<Item = &Pred> {
+        let (one, other) = match self {
+            Self::Cast { filter } => (Some(&filter.spell), None),
+            Self::Move { object, .. } | Self::Sacrifice { object } => (Some(object), None),
+            Self::EnterGraveyard { card, .. }
+            | Self::LeaveGraveyard { card }
+            | Self::Discard { card, .. } => (Some(card), None),
+            Self::CombatDeclaration {
+                participant,
+                counterpart,
+                ..
+            } => (Some(participant), counterpart.as_ref()),
+            Self::Damage { source, .. } => (Some(source), None),
+            Self::ObjectDamage { other, .. } => (Some(other), None),
+            Self::CountersPlaced { holder, .. } => (Some(holder), None),
+            Self::Activate { .. }
+            | Self::Life { .. }
+            | Self::Draw {}
+            | Self::CreateToken {}
+            | Self::PlayLand {}
+            | Self::BecomeTarget { .. }
+            | Self::KeywordAction { .. } => (None, None),
+        };
+        one.into_iter().chain(other)
     }
 }
 
@@ -1037,8 +1086,8 @@ impl HistoryQuery {
                         || self.player != HistoryPlayer::Any
                         || !matches!(self.aggregate, Exists {})
                         || !matches!(self.window, Turn | PreviousTurn | Combat)
-                        || first_uncaptured(participant, false, false).is_some()
-                        || first_uncaptured(counterpart, false, false).is_some()
+                        || described(&Kept::default(), participant).is_err()
+                        || described(&Kept::default(), counterpart).is_err()
                     {
                         return Err(error(
                             "block relation requires a bound candidate and declaration window",
@@ -1115,62 +1164,63 @@ impl HistoryQuery {
             | BecomeTarget { .. }
             | KeywordAction { .. } => None,
         };
-        let moved = matches!(self.event, Move { .. });
-        let announced = who.announced && matches!(self.event, Damage { .. });
-        let uncaptured = |pred| {
-            first_uncaptured(pred, who.source || who.announced, moved)
-                .filter(|_| !(announced && announced_source(pred)))
+        let kept = Kept {
+            source: who.source || who.announced,
+            moved: matches!(self.event, Move { .. }),
+            announced: who.announced && matches!(self.event, Damage { .. }),
         };
-        if let Some(atom) = appearance.and_then(uncaptured) {
-            return Err(error(&format!(
-                "predicate needs facts absent from retained appearance: {atom:?}"
-            )));
+        if appearance.is_some_and(|is| described(&kept, is).is_err()) {
+            return Err(error(
+                "predicate needs facts absent from retained appearance",
+            ));
         }
         Ok(())
     }
 }
 
-/// CR 702.76a, 702.173a: a source of damage as an announced spell reads it:
-/// under the caster's control as it dealt the damage, and then what the
-/// record of that damage keeps, a creature type of the spell or a commander.
-fn announced_source(pred: &Pred) -> bool {
-    pred.0.iter().all(|atom| match atom {
-        Atom::ControlledBy { player } => player.is_you(),
-        Atom::CommanderOf { player } => *player == PlayerExpr::EachPlayer,
-        Atom::SharesValue {
-            characteristic: super::SharedCharacteristic::CreatureType,
-            set: super::SetExpr::One {
-                object: Ref::Source,
-            },
-        } => true,
-        Atom::AnyOf { alternatives } => alternatives.iter().all(announced_source),
-        _ => first_uncaptured(&Pred(vec![atom.clone()]), false, false).is_none(),
-    })
+/// What the turn's record keeps of a thing: the characteristics it had.
+#[derive(Clone, Copy, Default)]
+struct Kept {
+    /// Which object it was, for whoever asks from its source.
+    source: bool,
+    /// CR 111.1: whether it was a token; only a move's record tells.
+    moved: bool,
+    /// CR 702.76a, 702.173a: a source of damage as an announced spell reads
+    /// it: under the caster's control as it dealt the damage, and a creature
+    /// type of the spell or a commander.
+    announced: bool,
 }
 
-/// CR 111.1: only a move's appearance (`moved`) knows whether it was a token.
-fn first_uncaptured(pred: &Pred, source: bool, moved: bool) -> Option<&Atom> {
-    pred.0.iter().find_map(|atom| match atom {
-        Atom::Type { .. }
-        | Atom::NotType { .. }
-        | Atom::AnyType { .. }
-        | Atom::Subtype { .. }
-        | Atom::NotSubtype { .. }
-        | Atom::Supertype { .. }
-        | Atom::NotSupertype { .. }
-        | Atom::ManaCostX {}
-        | Atom::Color { .. }
-        | Atom::NotColor { .. } => None,
-        Atom::Is {
-            object: Ref::Source,
+impl Knows for Kept {
+    fn here(&self) -> FoundOn {
+        FoundOn::NOWHERE
+    }
+    fn player(&self, player: &PlayerExpr) -> bool {
+        self.announced && player.is_you()
+    }
+    fn owner(&self, player: &PlayerExpr) -> bool {
+        self.announced && *player == PlayerExpr::EachPlayer
+    }
+    fn object(&self, object: &Ref, names: Compared) -> bool {
+        self.source && *object == Ref::Source && names != Compared::Related
+    }
+    fn shares(&self, what: SharedCharacteristic, set: &SetExpr) -> bool {
+        self.announced
+            && what == SharedCharacteristic::CreatureType
+            && *set
+                == SetExpr::One {
+                    object: Ref::Source,
+                }
+    }
+    fn closed(&self, atom: &Atom, _part: bool) -> bool {
+        match atom {
+            Atom::Is { .. }
+            | Atom::IsNot { .. }
+            | Atom::ControlledBy { .. }
+            | Atom::CommanderOf { .. }
+            | Atom::SharesValue { .. } => false,
+            Atom::Token => !self.moved,
+            atom => !atom.is_characteristic(),
         }
-        | Atom::IsNot {
-            object: Ref::Source,
-        } if source => None,
-        Atom::NotToken if moved => None,
-        Atom::AnyOf { alternatives } => alternatives
-            .iter()
-            .find_map(|pred| first_uncaptured(pred, source, moved)),
-        _ => Some(atom),
-    })
+    }
 }

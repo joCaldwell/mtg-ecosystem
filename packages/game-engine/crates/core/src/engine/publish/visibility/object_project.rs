@@ -278,7 +278,7 @@ pub(super) fn project_or_reuse_stored_object(
         && *keyword_changes == core.keyword_changes
         && *printed_abilities_lost == core.printed_abilities_lost
         && *basic_land_types_set == core.basic_land_types_set
-        && *statics == core.statics
+        && *statics == static_rows::visible(txn, viewer, object, &core.statics)
         && *restrictions == core.restrictions
         && *activation_bans == core.activation_bans
         && *token == object_core::shown_token(object, core.token.clone(), identified)
@@ -583,7 +583,7 @@ fn project_visible_object<H: Clone + Ord, E>(
                 mana_tap_trigger: meta.mana_tap_trigger,
             })
             .collect(),
-        statics,
+        statics: static_rows::visible(txn, viewer, object, &statics),
         restrictions,
         activation_bans,
         token: object_core::shown_token(object, token, identified),

@@ -91,6 +91,18 @@ impl RulesTxn {
         candidates: Vec<Candidate<Rules>>,
         count: u32,
     ) -> Decision<Rules> {
+        order(self, player, reason, candidates, count..=count)
+    }
+
+    /// CR 107.1c, 401.4: as many of them as `count` admits, in order.
+    #[inline]
+    pub(in crate::engine) fn order_some(
+        &self,
+        player: PlayerId,
+        reason: Reason<Rules>,
+        candidates: Vec<Candidate<Rules>>,
+        count: std::ops::RangeInclusive<u32>,
+    ) -> Decision<Rules> {
         order(self, player, reason, candidates, count)
     }
 
@@ -605,7 +617,7 @@ fn order(
     player: PlayerId,
     reason: Reason<Rules>,
     candidates: Vec<Candidate<Rules>>,
-    count: u32,
+    count: std::ops::RangeInclusive<u32>,
 ) -> Decision<Rules> {
     let items = (0..candidates.len() as u32).collect();
     txn.decision(
@@ -614,8 +626,8 @@ fn order(
         candidates,
         Shape::Order {
             items,
-            min: count,
-            max: count,
+            min: *count.start(),
+            max: *count.end(),
         },
     )
 }
@@ -702,14 +714,16 @@ fn beginning_candidates(
                 && (lasting_permits
                     || casting::statics_open(txn, obj.zone)
                     || root.static_abilities.iter().any(|a| {
-                        a.functioning_zone == FunctioningZone::Graveyard
-                            && matches!(
-                                a.effect,
-                                mtg_contracts::kir::StaticEffect::Rule {
-                                    rule: mtg_contracts::kir::StaticRule::Permit(_),
-                                    ..
-                                }
-                            )
+                        matches!(
+                            a.functioning_zone,
+                            FunctioningZone::Graveyard | FunctioningZone::Exile
+                        ) && matches!(
+                            a.effect,
+                            mtg_contracts::kir::StaticEffect::Rule {
+                                rule: mtg_contracts::kir::StaticRule::Permit(_),
+                                ..
+                            }
+                        )
                     }));
             for face in root.faces() {
                 let face_def = root.face(face);
@@ -717,7 +731,16 @@ fn beginning_candidates(
                     && face_def.is_some_and(|f| f.characteristics.has_type(CardKind::Land))
                     && txn.playable_land_face(player, id.card, face)?
                 {
-                    actions.extend(Action::play_land(id, face));
+                    let names = if hand {
+                        vec![None]
+                    } else {
+                        let ways = casting::land_ways(txn, player, obj, face)?;
+                        ways.into_iter().map(|way| way.under).collect()
+                    };
+                    let plays = names
+                        .into_iter()
+                        .map(|under| Action::play_land(id, face, under));
+                    actions.extend(plays.flatten());
                 }
                 if face_def.is_some_and(|f| f.spell.is_some())
                     && txn.can_propose(player, CastAction::ordinary(id.card, face))?
@@ -725,11 +748,11 @@ fn beginning_candidates(
                     actions.push(Action::cast(id, face));
                 }
                 if check_grants {
-                    for source in txn.granted_cast_choices(player, obj, face)? {
+                    for under in txn.granted_cast_choices(player, obj, face)? {
                         actions.push(Action::CastGranted {
                             card: id,
                             face: face.into(),
-                            source,
+                            under,
                         });
                     }
                 }
@@ -742,10 +765,19 @@ fn beginning_candidates(
                 actions.push(Action::cast(id, CardFace::Fused));
             }
             // CR 702.37a: a card with morph may also be cast face down.
-            if root.face_down.is_some()
-                && txn.can_propose(player, CastAction::face_down(id.card))?
-            {
-                actions.push(Action::CastFaceDown { card: id });
+            if root.face_down.is_some() {
+                let names = if hand || command {
+                    vec![None]
+                } else {
+                    let down = casting::PlayAs::FaceDown;
+                    let ways = casting::grant_routes(txn, player, obj, CardFace::Front, down)?;
+                    ways.into_iter().map(|way| way.under).collect()
+                };
+                for under in names {
+                    if txn.can_propose(player, CastAction::face_down(id.card, under))? {
+                        actions.push(Action::CastFaceDown { card: id, under });
+                    }
+                }
             }
             // CR 116.2b, 702.143a: the exile-from-hand special action.
             if hand

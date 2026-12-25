@@ -2,9 +2,10 @@
 
 use super::super::{
     Amount, Atom, Failure, Instruction, PlayerExpr, Ref, SetExpr, StepCx, Verb, ast, kir, named,
-    operand, pilot_player, references,
+    operand, references,
 };
 use super::{Arrival, ResultFamily, Steps, keep, link, produced, producer, this_way};
+use crate::operands::{Printed, Thing};
 
 /// CR 109.4, 608.2h: how many permanents an earlier step destroyed or
 /// exiled were last controlled by `player`. Each is read as it last existed
@@ -25,8 +26,7 @@ pub(in super::super) fn last_controlled_count(
                 )
         })
         .ok_or_else(|| operand("result", "last_controller"))?;
-    let mut filter =
-        crate::operands::lower_permanent_filter(&way.filter, &PlayerExpr::you(cx.context))?;
+    let mut filter = cx.permanents(&way.filter, None)?;
     filter.0.push(Atom::ControlledBy { player });
     let (index, id) = link(cx, way.family)?;
     let destination = match way.reached {
@@ -83,7 +83,10 @@ pub(crate) fn count_this_way(
         if relation.scope != ThisWay
             || relation.who.is_some()
             || relation.period.is_some()
-            || !crate::operands::lower_card_filter(&filter)?.is_empty()
+            || !Printed::of(context)
+                .lasting_if(false)
+                .describe(&filter, Thing::Card(None))?
+                .is_empty()
         {
             return Err(operand("result", "qualified_draw_count"));
         }
@@ -112,8 +115,9 @@ pub(crate) fn count_this_way(
         else {
             return Err(refused());
         };
-        let you = PlayerExpr::you(context);
-        let printed = crate::operands::lower_permanent_filter(&way.filter, &you)?;
+        let printed = Printed::of(context)
+            .lasting_if(false)
+            .describe(&way.filter, Thing::Permanent)?;
         if way.who.is_some() || !printed.0.iter().all(|atom| from.0.contains(atom)) {
             return Err(refused());
         }
@@ -131,7 +135,7 @@ pub(in super::super) fn linked_count(
     filter: &ast::ObjectFilter,
 ) -> Result<Option<Amount>, Failure> {
     let who = match this_way(filter)?.and_then(|way| way.who) {
-        Some(who) => Some(pilot_player(cx, who)?),
+        Some(who) => Some(cx.doer(who)?),
         None => None,
     };
     let own = cx.program.targets.get(cx.floor.targets..);
@@ -159,11 +163,13 @@ pub(in super::super) fn paid_group(
         },
         _ => return Err(operand("result", "paid_event")),
     };
-    let filter = if permanents {
-        crate::operands::lower_permanent_filter(&printed, &PlayerExpr::you(context))?
-    } else {
-        crate::operands::lower_card_filter(&printed)?
+    let thing = match permanents {
+        true => Thing::Permanent,
+        false => Thing::Card(None),
     };
+    let filter = Printed::of(context)
+        .lasting_if(false)
+        .describe(&printed, thing)?;
     Ok(SetExpr::Past {
         of: kir::Past::Cost,
         reached: None,
@@ -181,7 +187,7 @@ pub(in super::super) fn greatest_discarded(
     let ast::PerPlayerCount::EventResult(count) = &*extremum.count else {
         return Err(operand("amount", "per_player_extremum:count"));
     };
-    let players = pilot_player(cx, &extremum.among)?;
+    let players = cx.doer(&extremum.among)?;
     if !players.is_group() {
         return Err(operand("amount", "per_player_extremum:among"));
     }

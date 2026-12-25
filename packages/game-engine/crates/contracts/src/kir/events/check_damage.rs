@@ -69,6 +69,7 @@ pub(super) fn check_permanent_recipient(
         told(
             recipient,
             ObjectReads {
+                fought: true,
                 commander: source.attachment,
                 taken: source.taken,
                 ..ObjectReads::default()

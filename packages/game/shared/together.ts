@@ -30,7 +30,7 @@ export interface SeatChange {
 /** Every answer says who plays the seat now, so asking again after a lost answer
  * does nothing twice. Only `changed` had an effect.
  * `stale`: it changed, or its person answered, since the site read it.
- * `out`: the seat conceded or lost. `over`: the game has a result.
+ * `out`: the seat conceded or lost, so only a bot may still take it. `over`: the game has a result.
  * `stopped`: a rules error stopped the game for good.
  * A clock that ran out and a limit on the table's size refuse nothing: another
  * player is what gets the game past them. No answer at all: the site knows nothing
@@ -44,8 +44,9 @@ export interface PassRequest { seat: number; changes: number }
  * doesn't, because they are back, out or gone, or the game is over; `game` says which. */
 export interface PassAnswer { passed: boolean; game: GameView }
 
-/** One account's right to one seat of a game, read from the view `game_grants`
- * and never from a request. Only `owner` resumes, ends, names or removes it. */
+/** One account's right to one seat of a game, never from a request: read from the view
+ * `game_grants`, or with `left`, which has no row there, from who owns the game.
+ * Only `owner` resumes, ends, names or removes it. */
 export interface SeatGrant { game_id: string; user_id: number; seat: number; owner: boolean;
   /** The host has left the seat: their computer still runs the game, so `owner` stays, and the seat is closed to them. */
   left?: true }

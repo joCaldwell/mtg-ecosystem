@@ -1,5 +1,6 @@
 //! Aura enchant keyword restriction and printed phrasing (CR 303.4a, 702.5a).
 use super::*;
+use crate::operands::{Printed, Thing};
 
 // CR 303.4a, 702.5a: the spell target also records the ongoing enchant
 // restriction. It lowers as any permanent target's criteria do, and the
@@ -53,7 +54,7 @@ const ENCHANT_TERMS: [&str; 12] = [
 ];
 
 /// The lowered restriction of a printed "Enchant [quality]" (CR 702.5a):
-/// the permanent target criteria of [`crate::operands::lower_target_filter`].
+/// the permanent target criteria of [`crate::operands::describe`].
 pub(super) fn enchant_restriction(keyword: &ast::KeywordInstance) -> Result<kir::Pred, Failure> {
     let reject = |what: &str| unsupported("keyword", format!("keyword:enchant:{what}"));
     let f = keyword.filter.as_deref().ok_or_else(|| reject("filter"))?;
@@ -71,7 +72,8 @@ pub(super) fn enchant_restriction(keyword: &ast::KeywordInstance) -> Result<kir:
     {
         return Err(reject("filter:cls"));
     }
-    crate::operands::lower_target_filter(f, &TargetReads::new(Context::Spell, false))
+    Printed::of(Context::Spell)
+        .describe(f, Thing::Permanent)
         .map_err(|_| reject("filter"))
 }
 
@@ -126,13 +128,16 @@ fn enchant_phrase(filter: &kir::Pred) -> Option<String> {
     for atom in &filter.0 {
         match atom {
             kir::Atom::Supertype { supertype } => supertypes.push(supertype.word().to_owned()),
-            kir::Atom::NotSupertype { supertype } => {
-                supertypes.push(format!("non{}", supertype.word()));
-            }
             kir::Atom::Color { color: c } => colors.push(color(c)?),
-            kir::Atom::NotSubtype { subtype } => qualities.push(format!("non-{subtype}")),
-            kir::Atom::NotType { kind: k } => qualities.push(format!("non{}", kind(k)?)),
-            kir::Atom::NotColor { color: c } => qualities.push(format!("non{}", color(c)?)),
+            kir::Atom::Not { is } => match is.0.as_slice() {
+                [kir::Atom::Supertype { supertype }] => {
+                    supertypes.push(format!("non{}", supertype.word()));
+                }
+                [kir::Atom::Subtype { subtype }] => qualities.push(format!("non-{subtype}")),
+                [kir::Atom::Type { kind: k }] => qualities.push(format!("non{}", kind(k)?)),
+                [kir::Atom::Color { color: c }] => qualities.push(format!("non{}", color(c)?)),
+                _ => return None,
+            },
             kir::Atom::ControlledBy { player } if player.is_you() => controller = " you control",
             kir::Atom::ControlledBy { player } if player.is_opponents_of_you() => {
                 controller = " an opponent controls";

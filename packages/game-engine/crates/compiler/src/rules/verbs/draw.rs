@@ -22,7 +22,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, draw: &ast::EffectDraw) -> Result<Instr
     {
         return Err(step("draw", "qualified"));
     }
-    let player = pilot_player(cx, who)?;
+    let player = cx.doer(who)?;
     // CR 107.1c, 608.2d: "draw up to N": the chooser names a count
     // from zero to the fixed N.
     let (amount, up_to) = match (amount.as_ref(), for_each) {

@@ -108,7 +108,14 @@ const CLOSED: &[Closed] = {
             &[Battlefield],
             &[&[P::ExileUntil, P::Graveyard, P::BottomRandom]],
         ),
-        (&[Target], &[Stack], &[EXILES, LIBRARY, &[P::Graveyard]]),
+        (
+            &[Target],
+            &[Stack],
+            &[
+                EXILES,
+                &[P::Nth, P::BottomRandom, P::Shuffled, P::Graveyard],
+            ],
+        ),
         (
             &[Target],
             &[StackObject],
@@ -180,8 +187,12 @@ const CLOSED: &[Closed] = {
         (
             &[Filter],
             &[Hidden, Exile, Stack, Unproven],
-            &[EXILES, LIBRARY, &[P::Hand, P::Graveyard, P::Battlefield]],
+            &[
+                LIBRARY,
+                &[P::ExileUntil, P::Hand, P::Graveyard, P::Battlefield],
+            ],
         ),
+        (&[Filter], &[Exile, Stack, Unproven], &[&[P::Exile]]),
     ]
 };
 
@@ -193,7 +204,7 @@ fn closed(from: &Origin<'_>, place: Place) -> bool {
             Whose::You | Whose::Everyone => false,
             Whose::AnyTarget | Whose::Player | Whose::Unsaid => true,
         },
-        (Named::Filter, At::Graveyard | At::Hand, P::Exile | P::Shuffled) => {
+        (Named::Filter, At::Graveyard | At::Hand | At::Hidden, P::Exile | P::Shuffled) => {
             from.whose == Whose::Unsaid
         }
         _ => false,
@@ -276,8 +287,8 @@ impl Walk<'_, '_> {
             // admitted alone, moved in one event.
             Place::Exile | Place::Hand => Self::union_audit(parts, |part| {
                 let from = self.origin(part)?;
-                if !matches!(from.at, At::Battlefield | At::Graveyard) {
-                    return unaudited("union part neither a permanent nor in a graveyard");
+                if !matches!(from.at, At::Battlefield | At::Graveyard | At::Hand) {
+                    return unaudited("union part of a move");
                 }
                 self.accepts(to, &from)
             }),
@@ -517,7 +528,7 @@ impl Walk<'_, '_> {
                                 event.supplies_battlefield_object(*role)
                             }))
                 }
-                Named::Filter if from.at == At::Hand => from.whole,
+                Named::Filter if matches!(from.at, At::Hand | At::Hidden) => from.whole,
                 Named::Other | Named::Manifested => false,
                 Named::Target => !matches!(from.at, At::StackOrBattlefield | At::Unproven),
                 _ => true,
@@ -597,6 +608,10 @@ impl Walk<'_, '_> {
                 }
                 _ => from.at != At::StackOrBattlefield && from.at != At::Unproven,
             },
+            // CR 401.7: a spell or permanent goes to its owner's library.
+            Place::Top | Place::Bottom if from.at == At::StackOrBattlefield => {
+                from.named == Named::Target && self.env.context != Context::Activated
+            }
             Place::Top | Place::Bottom | Place::Nth | Place::BottomRandom => {
                 from.at != At::StackOrBattlefield && from.at != At::Unproven
             }

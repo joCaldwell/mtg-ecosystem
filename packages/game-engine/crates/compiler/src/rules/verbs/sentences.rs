@@ -285,7 +285,7 @@ fn lower_sentence_steps<'a>(
         if let Some((range, subjects)) = &member_sequence
             && at == *range.start()
         {
-            let players = pilot_player(&mut cx, subjects[0])?;
+            let players = cx.doer(subjects[0])?;
             let member = vars.bind();
             for who in subjects {
                 let path = crate::references::player_path(who)
@@ -665,7 +665,7 @@ pub(super) fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruc
     let printed = s.modifiers();
     if printed.optional && !compose::control::asks_itself(s) {
         let decider = match printed.decided_by {
-            Some(who) => pilot_player(cx, who)?,
+            Some(who) => cx.doer(who)?,
             None => PlayerExpr::you(cx.context),
         };
         let bare = crate::references::copied(s, s.take_offer().1);

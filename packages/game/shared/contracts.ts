@@ -398,9 +398,8 @@ export interface NativeGameAdapter {
    * capability; no browser reaches it. Rejects when the outcome is unknown.
    * Until the seat is the person's again their bearer still reads and commands nothing,
    * also a command already on its way. Back `to` the person, the old bearer is dead
-   * before this answers, and `humanBootstrap` gives the new one.
-   * Optional only until every adapter has it. */
-  changeSeat?(call: SeatCall & { change: SeatChange }, signal: AbortSignal): Promise<SeatChanged>;
+   * before this answers, and `humanBootstrap` gives the new one. */
+  changeSeat(call: SeatCall & { change: SeatChange }, signal: AbortSignal): Promise<SeatChanged>;
   /** A board game as it stands now, hidden cards and all, read with the host's
    * own capability; stopped by a rules error (`fault`) or a limit, as its host
    * last kept it. Only the coordinator may ask; never a seat. */

@@ -339,7 +339,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const token = tokenSeat !== null && (tokenSeat === 0 || opponentsOf(v)[tokenSeat - 1]?.defeated_turn === null) ? tokenSeat : null;
   // Each card's own tokens, for its menu's Create token.
   const printings = useTokenPrintings(useMemo(() => [...new Set(Object.values(f.objects).flatMap((o) => o.token ? [] : [o.oracle_id]))], [f.objects]));
-  const play = playtestActions(v, act, { browsing: viewer, openGallery, openLibrary, openToken, tokenFor: token, tapAttackers: toggles.tapAttackers, askAttack, chooseDeck,
+  const play = playtestActions(v, act, { settled: c.settled, browsing: viewer, openGallery, openLibrary, openToken, tokenFor: token, tapAttackers: toggles.tapAttackers, askAttack, chooseDeck,
     tokensOf: (oracleId) => printings.get(oracleId), addEffect: (cards, seats) => setEffectFor({ cards, seats }), picking, pick: setPick,
     putBack: (ids) => { setBrowse(null); setScry({ verb: "put", looked: [...ids], placement: { top: [...ids] }, past: [], hidden: false }); },
     addMana: (id: string) => { setCombining(null); setManaFor(id); }, askMerge: (id, into) => { closeMana(); setMerging({ id, into }); } }, boardShown ? focusSeat : side, side);

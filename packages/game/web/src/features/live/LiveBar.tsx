@@ -32,6 +32,7 @@ export interface LiveBack {
   readonly label: string;
   readonly href?: string | undefined;
   readonly go: () => void;
+  readonly leave?: { readonly words: string; readonly go: () => Promise<string | null> } | undefined;
   readonly end?: (() => void) | undefined;
   readonly rulesOff?: (() => void) | undefined;
   readonly keepBoard?: { readonly notNow: () => Promise<string | null>; readonly kept?: () => Promise<KeptMoment | null>; readonly ask: () => void } | undefined;

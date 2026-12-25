@@ -100,19 +100,7 @@ fn moved_by(
     Ok(match who {
         None => true,
         Some(ast::PlayerRef::You(_)) => actor.is_you(),
-        Some(who) => pilot_player(cx, who)? == *actor,
-    })
-}
-
-/// CR 107.3a, 607.2d, 608.2c: the filter of a card picked among inspected
-/// ones. X is the announced one unless the sentence defines it.
-pub(super) fn picked_filter(
-    cx: &mut StepCx<'_>,
-    filter: &ast::ObjectFilter,
-) -> Result<kir::Pred, Failure> {
-    let announced = cx.x.is_none();
-    card_filter(cx, filter, |filter| {
-        crate::operands::lower_picked_card_filter(filter, announced)
+        Some(who) => cx.doer(who)? == *actor,
     })
 }
 
@@ -169,12 +157,7 @@ fn selection(
             let mut plain = (**filter).clone();
             plain.from_among = None;
             let plain = crate::references::copied(&**filter, plain);
-            (
-                pool,
-                picked_filter(cx, &plain)?,
-                count,
-                *up_to == Some(true),
-            )
+            (pool, cx.cards(&plain)?, count, *up_to == Some(true))
         }
         ast::ObjectRef::FromPool(selected) => {
             let Some(pool) = prefix_pool(&selected.pool) else {
@@ -230,7 +213,7 @@ fn revealed_group(
         filter.relation = None;
     }
     let filter = crate::references::copied(&*all.filter, filter);
-    Ok(Some((pool, picked_filter(cx, &filter)?)))
+    Ok(Some((pool, cx.cards(&filter)?)))
 }
 
 /// CR 107.1c, 608.2c-d: "a creature card and/or a land card from among
@@ -260,9 +243,7 @@ fn slots(
                 count,
                 up_to: None,
                 group_constraints: None,
-            } if matches!(&**count, ast::Amount::Fixed(n) if n.value == 1) => {
-                picked_filter(cx, filter)
-            }
+            } if matches!(&**count, ast::Amount::Fixed(n) if n.value == 1) => cx.cards(filter),
             _ => Err(reject("selection")),
         })
         .collect::<Result<_, _>>()?;
@@ -741,7 +722,7 @@ pub(super) fn earlier_cards(
         return Err(reject("selection"));
     };
     let to = to(cx, yours)?;
-    let set = matching(set, crate::operands::lower_card_filter(&filter)?);
+    let set = matching(set, cx.cards(&filter)?);
     let maximum = super::look::count(count)?;
     let minimum = if *up_to == Some(true) { 0 } else { maximum };
     let var = cx.vars.bind().hold();
@@ -804,7 +785,7 @@ fn event_pick(
         .take_if(|by| matches!(by, ast::EffectMoveZoneController::Owner));
     let to = printed_destination(cx, &plain, &you.clone(), you.clone(), None)?;
     let up_to = pick.up_to.is_some();
-    let domain = super::choose_object::selected(set, Some((&pick.count, up_to)), None)?;
+    let domain = super::choose_object::selected(cx, set, Some((&pick.count, up_to)), None)?;
     let var = cx.vars.bind().hold();
     let what = SetExpr::Pool {
         pool: Ref::BoundVar { id: var },

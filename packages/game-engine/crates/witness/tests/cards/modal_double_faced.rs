@@ -55,9 +55,19 @@ fn modal_double_faced_land_spell_and_permanent_choices() {
     let hand = g.obj(0);
     let d = g.req();
     assert!(
-        can(&d, Action::PlayLand { object: hand })
-            && can(&d, Action::PlayLandBackFace { object: hand })
-            && !can(&d, Action::CastBackFace { card: hand })
+        can(
+            &d,
+            Action::PlayLand {
+                object: hand,
+                under: None
+            }
+        ) && can(
+            &d,
+            Action::PlayLandBackFace {
+                object: hand,
+                under: None
+            }
+        ) && !can(&d, Action::CastBackFace { card: hand })
     );
     let mine = g.observe_seat(0);
     let row = mine
@@ -90,6 +100,7 @@ fn modal_double_faced_land_spell_and_permanent_choices() {
         .pick_one(&Candidate::Action {
             action: Action::PlayLandBackFace {
                 object: row.handle.clone(),
+                under: None,
             },
         })
         .unwrap();
@@ -123,8 +134,20 @@ fn modal_double_faced_land_spell_and_permanent_choices() {
     let ret = g.obj(0);
     assert!(
         ret.face == CardFace::Front
-            && !can(&g.req(), Action::PlayLand { object: ret })
-            && !can(&g.req(), Action::PlayLandBackFace { object: ret })
+            && !can(
+                &g.req(),
+                Action::PlayLand {
+                    object: ret,
+                    under: None
+                }
+            )
+            && !can(
+                &g.req(),
+                Action::PlayLandBackFace {
+                    object: ret,
+                    under: None
+                }
+            )
     );
     assert!(
         g.observe_seat(1)

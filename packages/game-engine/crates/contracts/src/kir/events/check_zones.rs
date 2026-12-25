@@ -51,11 +51,11 @@ pub(super) fn check_shape(pattern: &EventPattern) -> Result<(), KirError> {
             not_from: None,
             to: Some(HistoryZone::Exile),
             ..
-        } if object.0.contains(&Atom::NotToken)
+        } if object.asks_nontoken()
             && (object.0.iter()).all(|atom| {
                 matches!(
-                    atom,
-                    Atom::NotToken
+                    atom.stripped(),
+                    Atom::Token
                         | Atom::OwnedBy { .. }
                         | Atom::IsNot {
                             object: Ref::Source
@@ -85,7 +85,7 @@ pub(super) fn check_shape(pattern: &EventPattern) -> Result<(), KirError> {
             to,
         } if *from == Some(HistoryZone::Battlefield)
             || not_from.is_some_and(|zone| zone != HistoryZone::Battlefield)
-            || (from.is_none() && not_from.is_none() && !object.0.contains(&Atom::NotToken))
+            || (from.is_none() && not_from.is_none() && !object.asks_nontoken())
             || !from.is_some_and(HistoryZone::is_graveyard)
                 && !to.is_some_and(HistoryZone::is_graveyard)
             || to.is_some_and(|to| !to.is_graveyard()) =>
@@ -119,60 +119,6 @@ pub(super) fn check_cast_identity(pattern: &EventPattern, object: &Pred) -> Resu
         && (mentions(object, Ref::Source) || mentions(object, Ref::AttachedTo))
     {
         return Err(KirError::Unaudited("cast event identity".into()));
-    }
-    Ok(())
-}
-
-pub(super) fn check_card_atoms(pattern: &EventPattern, object: &Pred) -> Result<(), KirError> {
-    // CR 701.9a, 109.1: a discarded card in a graveyard or exile has
-    // printed characteristics only. Moves also check card identity
-    // and graveyard ownership. The source is the discarded card only
-    // for "when you discard this card",
-    // which functions from the graveyard (CR 702.29c); otherwise only
-    // "another" names the source.
-    if (matches!(pattern, EventPattern::Discards { .. }) && *object != Pred::source()
-        || matches!(
-            pattern,
-            EventPattern::Moves { .. } | EventPattern::Mills { .. }
-        ) && !pattern.puts_source_card())
-        && object.has(&|a| {
-            if matches!(pattern, EventPattern::Moves { .. })
-                && matches!(a, Atom::NotToken | Atom::OwnedBy { .. })
-            {
-                return false;
-            }
-            !matches!(
-                a,
-                Atom::Type { .. }
-                    | Atom::NotType { .. }
-                    | Atom::AnyType { .. }
-                    | Atom::Subtype { .. }
-                    | Atom::NotSubtype { .. }
-                    | Atom::Color { .. }
-                    | Atom::NotColor { .. }
-                    | Atom::Supertype { .. }
-                    | Atom::NotSupertype { .. }
-                    | Atom::ManaCostX {}
-                    | Atom::ManaValue { .. }
-                    | Atom::AnyOf { .. }
-                    | Atom::IsNot {
-                        object: Ref::Source
-                    }
-            )
-        })
-    {
-        // A moved card is never "this card" (only "another" names it).
-        return Err(KirError::Unaudited(
-            if matches!(
-                pattern,
-                EventPattern::Moves { .. } | EventPattern::Mills { .. }
-            ) {
-                "moved card atom"
-            } else {
-                "discarded card atom"
-            }
-            .into(),
-        ));
     }
     Ok(())
 }

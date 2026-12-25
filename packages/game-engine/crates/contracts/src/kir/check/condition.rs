@@ -18,10 +18,7 @@ impl Walk<'_, '_> {
                     Atom::Is { object } | Atom::IsNot { object } => {
                         out.insert(*object);
                     }
-                    Atom::AnyOf { alternatives } => {
-                        alternatives.iter().for_each(|pred| named(pred, out))
-                    }
-                    _ => {}
+                    atom => atom.parts().iter().for_each(|pred| named(pred, out)),
                 }
             }
         }

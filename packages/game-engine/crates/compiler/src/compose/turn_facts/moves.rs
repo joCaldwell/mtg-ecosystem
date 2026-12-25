@@ -1,10 +1,11 @@
 //! Zone-change history conditions, departure checks, and move-route counts.
 
+use crate::operands::{Printed, Thing};
 use mtg_contracts::kir::{
     self, HistoryEvent, HistoryPlayer, HistoryQuery, HistoryWindow, HistoryZone,
 };
 
-use super::{Check, actor, count_occurrences};
+use super::{Check, count_occurrences, one_player};
 use crate::ast;
 use crate::compose::Failure;
 
@@ -43,7 +44,7 @@ pub(super) fn zone_change(
     let player = match (controller_at_move, member) {
         (None, None) => HistoryPlayer::Any,
         (None, Some(member)) => member,
-        (Some(who), None) => actor(who).ok_or_else(|| reject("controller_at_move"))?,
+        (Some(who), None) => one_player(who).ok_or_else(|| reject("controller_at_move"))?,
         (Some(_), Some(_)) => return Err(reject("controller_at_move")),
     };
     let route =
@@ -67,7 +68,7 @@ fn move_count(
     player: HistoryPlayer,
     reject: &dyn Fn(&str) -> Failure,
 ) -> Result<HistoryQuery, Failure> {
-    let object = crate::operands::lower_event_filter(object)?;
+    let object = Printed::event().describe(object, Thing::Permanent)?;
     let event = HistoryEvent::Move {
         from,
         to,
@@ -175,7 +176,7 @@ fn graveyard_cards(
             Some(_) => return None,
         })
     };
-    let card = || crate::operands::zoned_card_filter(subject);
+    let card = || Printed::event().describe(subject, Thing::Card(subject.zone.as_deref()));
     Ok(
         match (clause.event, clause.from.as_deref(), clause.to.as_deref()) {
             (LeavesZone, Some(From::ZoneRef(from)), None) => match graveyard(&origin(from)) {

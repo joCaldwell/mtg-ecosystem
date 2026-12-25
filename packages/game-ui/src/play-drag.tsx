@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { usePlay } from './play-context.ts';
-import { decodeHandles } from './play-groups.ts';
+import { decodeHandles, stackMove } from './play-groups.ts';
 import type { PlayPlace } from './play-model.ts';
 import styles from './play-drag.module.css';
 
@@ -10,8 +10,8 @@ export interface DropTarget {
   /** The pointer is over it; ordered targets place their gap. */
   readonly point: (x: number, y: number, ids: readonly string[]) => void;
   readonly leave: () => void;
-  /** Drops the cards: whether the host answered with a menu, and an ordered target's place. */
-  readonly drop: (ids: readonly string[], stack: readonly string[] | null, x: number, y: number) => { readonly menu: boolean; readonly before?: string | null };
+  /** Drops the cards: `menu` when the host asks what it means, else its answer (`PlayAdapter.move`). */
+  readonly drop: (ids: readonly string[], stack: readonly string[] | null, x: number, y: number) => 'menu' | Promise<unknown> | void;
   /** Cards dropped here rest inside it; a card or a seat sends them elsewhere. */
   readonly holds: boolean;
   /** A card: the lifted copy shrinks over it, so the card it goes onto shows. */
@@ -30,16 +30,16 @@ interface Session {
 }
 
 /** A released drag until its copy is down: `wait` keeps the drop's preview
- * (gap, lifted card) until the table shows the card moved, `show` aims the
+ * (gap, lifted card) until the host answers, `show` aims the
  * copy once the table has dropped the preview, `fly` is the copy's move. */
 interface Landing {
   readonly s: Session;
   /** The grabbed card, which the copy shows; the host may remake it under a new id (remade()). */
   id: string;
-  /** Its element at release; the same element later means it has not moved. */
+  /** Its element at release: one a seat or a card took nothing from stays, and the copy fades. */
   readonly from: HTMLElement | null;
   /** Where it was dropped; none sends it home. */
-  to: { readonly element: HTMLElement; readonly before: string | null | undefined; readonly holds: boolean; readonly known: ReadonlySet<string> } | undefined;
+  to: { readonly element: HTMLElement; readonly holds: boolean; readonly known: ReadonlySet<string> } | undefined;
   /** Where the copy is headed: the release point, then the card's resting centre. */
   at: { x: number; y: number };
   phase: 'wait' | 'show' | 'fly';
@@ -55,7 +55,7 @@ const DRAG_FROM = 5, TOUCH_FROM = 10;
 /** A still touch this long opens the card's menu (PlayCard) and starts no drag. */
 export const LONG_PRESS_MS = 500;
 const SETTLE_MS = 260, RETURN_MS = 300, LIFT_MS = 150, EASE = 'cubic-bezier(.2, .8, .25, 1)';
-/** How long a drop keeps its preview for a host that has not yet moved the card; then it goes home. */
+/** How long a drop keeps its preview for a host that has not answered; then the card lands where the table shows it. */
 const WAIT_MS = 1200;
 /** Pointer travel that wakes hover again after a release or a change under a still pointer (the card under it stays put). */
 export const QUIET_FROM = 6;
@@ -78,10 +78,10 @@ export const dragQuiet = (element: Element) => element.closest('[data-drag-quiet
 /** Card drags on the table, on pointer events: a card lifts after a small
  * movement and follows the pointer, the target under it lights and ordered
  * targets open their gap, and a release drops through the same adapter path
- * the targets always used. The drop's preview holds until the table shows
- * the card moved, then the lifted copy comes down on the card's own resting
- * pose (fan turn, size, tap) and the card replaces it in the same frame;
- * a refused drop, Esc or a lost pointer glides it home. */
+ * the targets always used. The drop's preview holds until the host answers,
+ * then the lifted copy comes down on the resting pose (fan turn, size, tap)
+ * of the card wherever the table shows it, moved or not, and the card replaces
+ * it in the same frame; Esc or a lost pointer glides it home. */
 export function useDragControl(root: { readonly current: HTMLElement | null }, { setDragging, setOver, hover }: {
   setDragging: (ids: readonly string[] | null, stack?: readonly string[] | null) => void;
   setOver: (key: string | null) => void;
@@ -102,14 +102,12 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
     return () => { if (targets.current.get(element)?.target === target) targets.current.delete(element); };
   }, []);
 
-  // Every commit of the table: the host's answer to a drop, then the
-  // dropped preview, then any remount under the flying copy.
+  // Every commit of the table: the dropped preview, then any remount under
+  // the flying copy.
   useLayoutEffect(() => {
     const l = landing.current;
-    if (!l) return;
-    if (l.phase === 'wait') arrived(l);
-    else if (l.phase === 'show') show(l);
-    else {
+    if (l?.phase === 'show') show(l);
+    else if (l?.phase === 'fly') {
       const card = target(l);
       if (card && card !== l.card) aim(l, card);
     }
@@ -261,35 +259,29 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
     const l: Landing = { s, id, from: find(root.current, id), to: undefined, at: { x: s.x, y: s.y }, phase: 'show', timer: undefined };
     landing.current = l;
     if (release && over && over.target.takes(s.ids, s.stack, s.x, s.y)) {
-      const { menu, before } = over.target.drop(s.ids, s.stack, s.x, s.y);
+      const answer = over.target.drop(s.ids, s.stack, s.x, s.y);
       // The host asks what the drop means: the copy fades where it fell.
-      if (menu) { clear(l); fade(l); return; }
-      l.to = { element: over.element, before, holds: over.target.holds, known: new Set(ids(root.current!)) };
-      l.phase = 'wait';
-      // The preview holds for the host's answer (a commit, arrived()), at most WAIT_MS.
-      l.timer = setTimeout(() => { if (landing.current === l && l.phase === 'wait') { l.to = undefined; l.phase = 'show'; clear(l); } }, WAIT_MS);
-      // No commit by the next frame: a drop back in its own place, a seat or card's answer, or a host still answering.
-      requestAnimationFrame(() => { if (landing.current === l && l.phase === 'wait') arrived(l); });
-      return;
+      if (answer === 'menu') { clear(l); fade(l); return; }
+      l.to = { element: over.element, holds: over.target.holds, known: new Set(ids(root.current!)) };
+      if (answer) {
+        l.phase = 'wait';
+        const answered = () => { if (landing.current === l && l.phase === 'wait') { l.phase = 'show'; clear(l); } };
+        // The next frame: the table has shown the answer by then.
+        const next = () => requestAnimationFrame(answered);
+        answer.then(next, next);
+        l.timer = setTimeout(answered, WAIT_MS);
+        return;
+      }
     }
     clear(l);
-  }
-
-  /** The table committed while a drop waits: the card has moved, has left
-   * the table's view, or stays where it was. */
-  function arrived(l: Landing) {
-    const to = l.to!, card = find(to.element, l.id) ?? find(root.current, l.id) ?? remade(l);
-    const moved = card && (card !== l.from || (to.element.contains(card) && placed(card, to.element, to.before, l.s.ids)));
-    if (moved) { l.phase = 'show'; clear(l); return; }
-    // Gone from view, or sent to a seat or card: no preview to keep.
-    if (!card || !to.holds) { clear(l); fade(l); }
   }
 
   /** The drop's preview is gone from the table: aim at where the card rests. */
   function show(l: Landing) {
     for (const el of l.s.lift!.dimmed) el.removeAttribute('data-drag-source');
     const card = target(l);
-    if (card) aim(l, card); else fade(l);
+    // Sent to a seat or a card, one that keeps its place has nowhere to land.
+    if (card && !(l.to && !l.to.holds && card === l.from)) aim(l, card); else fade(l);
   }
 
   /** Where the copy comes down: the moved card, or home. */
@@ -336,14 +328,14 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
     motion.finished.then(() => { if (l.motion === motion) done(l); }, () => {});
   }
 
-  /** The card the host remade under a new id where it was dropped (a zone
-   * change): the new one there nearest where the copy is headed. */
+  /** The card the host remade under a new id (a zone change): the new one
+   * nearest where the copy is headed. */
   function remade(l: Landing): HTMLElement | null {
-    const to = l.to!, scope = to.element.isConnected ? to.element : root.current;
+    const scope = root.current;
     // Within three card widths: farther is some other new card, and the copy fades instead.
     let best: { id: string; card: HTMLElement } | null = null, near = 3 * l.s.lift!.w;
     for (const id of scope ? ids(scope) : []) {
-      const card = to.known.has(id) ? null : find(scope, id), box = card?.getBoundingClientRect();
+      const card = l.to!.known.has(id) ? null : find(scope, id), box = card?.getBoundingClientRect();
       const d = box ? Math.hypot(box.x + box.width / 2 - l.at.x, box.y + box.height / 2 - l.at.y) : Infinity;
       if (card && d < near) { best = { id, card }; near = d; }
     }
@@ -442,7 +434,6 @@ function ids(scope: ParentNode): string[] {
 
 /** Card `id`'s element under `scope`: its own, a pile's top card, or the top
  * card of the stack it joined. */
-
 function find(scope: ParentNode | null, id: string): HTMLElement | null {
   if (!scope) return null;
   const key = CSS.escape(id);
@@ -450,17 +441,6 @@ function find(scope: ParentNode | null, id: string): HTMLElement | null {
   if (own) return own;
   const slot = Array.from(scope.querySelectorAll<HTMLElement>('[data-play-slot][data-play-ids]')).find((el) => decodeHandles(el.dataset.playIds).includes(id));
   return slot?.querySelector<HTMLElement>(':scope > [data-play-card]') ?? null;
-}
-
-/** Whether `card` sits in `list` before the slot `before` (last when null),
- * past any other moved card; any place does for a target with none. */
-function placed(card: HTMLElement, list: HTMLElement, before: string | null | undefined, ids: readonly string[]) {
-  if (before === undefined) return true;
-  let slot = card.closest<HTMLElement>('[data-play-slot]');
-  while (slot && slot.parentElement !== list) slot = slot.parentElement?.closest<HTMLElement>('[data-play-slot]') ?? null;
-  let next = slot?.nextElementSibling;
-  while (next && (!next.hasAttribute('data-play-slot') || ids.includes(next.getAttribute('data-play-first') ?? ''))) next = next.nextElementSibling;
-  return Boolean(slot) && (next?.getAttribute('data-play-first') ?? null) === before;
 }
 
 /** Where `card` rests once the lane slides moving it (useSlide's, SLIDE)
@@ -510,7 +490,9 @@ function place(x: number, y: number, { w, h }: { w: number; h: number }) {
  * takes every card in a dragged stack, not only its top card. */
 export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean, whole = false, enabled = true,
   /** The sizes the target takes on while `ids` are over it; card places are read under them. */
-  sized?: (ids: readonly string[]) => Readonly<Record<string, string>> | undefined) {
+  sized?: (ids: readonly string[]) => Readonly<Record<string, string>> | undefined,
+  /** Its stacks in order, each moving whole within it (`stackMove`). Absent, every card moves alone. */
+  stacks: readonly (readonly string[])[] = []) {
   const { adapter, dragging: picked, draggingStack, over, openMenu, registerDrop } = usePlay();
   const dragging = !enabled ? null : whole && draggingStack ? draggingStack : picked;
   const key = `${place.zone}\u0000${place.lane ?? ''}\u0000${place.seat ?? ''}\u0000${place.card ?? ''}`;
@@ -530,21 +512,27 @@ export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean, whol
       if (!ordered || !ref.current) return;
       const element = ref.current;
       slots.current ??= under(element, sized?.(ids), () => Array.from(element.querySelectorAll<HTMLElement>(':scope > [data-play-slot]'), (slot) => ({ slot, box: resting(slot) })))
-        .flatMap((read, i, all) => ids.includes(read.slot.dataset.playFirst ?? '') ? [] : [{ ...read, next: all[i + 1]?.box }]);
+        .flatMap((read, i, all) => {
+          const first = read.slot.dataset.playFirst ?? '', own = stacks.find((stack) => stack.includes(first)) ?? [first];
+          return own.some((id) => ids.includes(id)) ? [] : [{ ...read, next: all[i + 1]?.box }];
+        });
       const next = locate(slots.current, x, y);
+      // Parts of a stack side by side take no card between them: past the first is past them all.
+      const at = stacks.findIndex((stack) => stack.includes(next.before ?? ''));
+      if (at >= 0 && stacks[at]![0] !== next.before) next.before = stacks.slice(at + 1).find((stack) => !stack.some((id) => ids.includes(id)))?.[0] ?? null;
       latest.current = next.before;
       setCaret((prev) => prev && prev.before === next.before ? prev : next);
     },
     leave() { slots.current = null; latest.current = null; setCaret(null); },
     drop(ids, stack, x, y) {
-      const moving = whole && stack ? [...stack] : ids, before = ordered ? latest.current : null;
-      const menu = adapter.move(moving, { ...place, before, ...(whole && stack && stack.length > 1 ? { stack: true } : {}) });
-      if (!menu) return ordered ? { menu: false, before } : { menu: false };
+      const before = ordered ? latest.current : null, moving = whole && stack ? [...stack] : stackMove(stacks, ids, before);
+      const answer = moving && adapter.move(moving, { ...place, before, ...(whole && stack && stack.length > 1 ? { stack: true } : {}) });
+      if (!answer || 'then' in answer) return answer || undefined;
       // The host asks what the drop means: the card's menu opens where it landed.
       // The stack's button is a target outside the table, in the host's bar.
-      const card = ref.current?.ownerDocument.querySelector<HTMLElement>(`[data-play-table] [data-play-card][data-play-id="${CSS.escape(menu.id)}"]`);
-      openMenu(menu, x, y, card ?? ref.current!);
-      return { menu: true };
+      const card = ref.current?.ownerDocument.querySelector<HTMLElement>(`[data-play-table] [data-play-card][data-play-id="${CSS.escape(answer.id)}"]`);
+      openMenu(answer, x, y, card ?? ref.current!);
+      return 'menu';
     },
     holds: !place.card && !whole, onto: !!place.card,
   };
@@ -613,5 +601,5 @@ function locate(slots: readonly { slot: HTMLElement; box: DOMRect; next: DOMRect
   const at = on.find(({ box, next }, i) => x < Math.min((box.left + Math.min(box.right, on[i + 1]?.box.left ?? Infinity)) / 2,
     next && next.top < box.bottom ? next.left : Infinity))
     ?? slots[slots.indexOf(on.at(-1)!) + 1];
-  return { before: at?.slot.dataset.playFirst ?? null };
+  return { before: at?.slot.dataset.playFirst ?? null as string | null };
 }

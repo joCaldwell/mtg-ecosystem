@@ -334,9 +334,13 @@ impl Walk<'_, '_> {
                 refusal: self.reads(zone, filter).err(),
                 ..origin(At::Graveyard).of(Whose::Everyone)
             },
-            ZoneExpr::Hand { of } => Origin {
+            ZoneExpr::Hand { of } | ZoneExpr::Library { of } => Origin {
                 refusal: self.names(of).err(),
-                ..origin(At::Hand).of(if of.is_you() {
+                ..origin(match zone {
+                    ZoneExpr::Hand { .. } => At::Hand,
+                    _ => At::Hidden,
+                })
+                .of(if of.is_you() {
                     Whose::You
                 } else if *of == PlayerExpr::EachPlayer {
                     Whose::Everyone
@@ -346,7 +350,6 @@ impl Walk<'_, '_> {
                     Whose::Unsaid
                 })
             },
-            ZoneExpr::Library { .. } => origin(At::Hidden),
             ZoneExpr::Command { of } => Origin {
                 refusal: Self::commanders_of(of, filter).err(),
                 ..origin(At::Command)
@@ -389,7 +392,7 @@ impl Walk<'_, '_> {
         })
     }
 
-    /// CR 108.3, 608.2h: the owner of a target off the stack, or the
+    /// CR 108.3, 608.2h: the owner of a target that may be a permanent, or the
     /// controller of a target whose frame records it, names one player.
     fn target_relation_player(&self, of: &PlayerExpr) -> Result<bool, KirError> {
         Ok(match of {
@@ -398,10 +401,7 @@ impl Walk<'_, '_> {
             } => self.target_records_controller(*slot),
             PlayerExpr::OwnerOf {
                 object: Ref::Target { slot, .. },
-            } => !matches!(
-                self.announced(*slot)?.at,
-                At::Stack | At::StackObject | At::StackOrBattlefield
-            ),
+            } => !matches!(self.announced(*slot)?.at, At::StackObject),
             _ => false,
         })
     }
@@ -414,7 +414,7 @@ impl Walk<'_, '_> {
     }
 }
 
-pub(super) const CROSS_ZONE: &str = "cross-zone move requires an owner-hand target";
+pub(super) const CROSS_ZONE: &str = "cross-zone move requires a hand or library";
 
 /// What an announced slot can hold.
 struct Announced {

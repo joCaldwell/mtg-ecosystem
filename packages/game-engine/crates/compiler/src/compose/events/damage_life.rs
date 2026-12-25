@@ -1,12 +1,11 @@
 //! Damage and life trigger patterns: deals damage, is dealt damage, damage prevented, and life gained or lost.
 
+use crate::operands::Printed;
 use mtg_contracts::kir;
 
-use super::{only, player_match, subject, tiers, unbound};
+use super::{only, subject, tiers, unbound};
 use crate::ast;
-use crate::compose::{
-    Card, Context, EventPattern, Failure, PlayerExpr, lower_event_filter, trigger_field,
-};
+use crate::compose::{Card, Context, EventPattern, Failure, PlayerExpr, trigger_field};
 use crate::operands::one_filter as one;
 
 /// CR 120.1, 603.2c: a source deals damage to a player or permanent, once for
@@ -47,7 +46,7 @@ pub(super) fn deals_damage(
         }
         Some(ast::TriggerDealsDamageTo::Any) => PlayerExpr::EachPlayer,
         Some(ast::TriggerDealsDamageTo::PlayerRef(player)) => {
-            player_match(player).ok_or_else(|| trigger_field(name, "to"))?
+            crate::operands::event_player(player).ok_or_else(|| trigger_field(name, "to"))?
         }
         Some(ast::TriggerDealsDamageTo::ObjectRef(_)) if by.is_some() => {
             return Err(trigger_field(name, "grouped_permanent_recipient"));
@@ -57,19 +56,19 @@ pub(super) fn deals_damage(
                 return Ok(hit(None, Some(subject(card, to)?)));
             };
             // CR 120.3, 603.2c: "a player or planeswalker" is either
-            // recipient; each damaged one is its own occurrence. Other
-            // `or_player` filters keep their refusal.
-            let mut walker = filter.clone();
-            walker.or_player = None;
-            if filter.or_player == Some(true)
-                && crate::operands::present_fields(&walker) == ["types"]
-                && matches!(walker.types.as_deref(), Some([kind]) if kind == "planeswalker")
-            {
-                let first = Box::new(hit(Some(PlayerExpr::EachPlayer), None));
-                let second = Box::new(hit(None, Some(lower_event_filter(&walker)?)));
-                return Ok(EventPattern::AnyOf { first, second });
-            }
-            return Ok(hit(None, Some(lower_event_filter(filter)?)));
+            // recipient; each damaged one is its own occurrence.
+            let to = crate::operands::recipients(filter, &mut Printed::event())?;
+            let permanents = match to.permanents {
+                Some(kir::Scope::Matching { filter, .. }) => Some(hit(None, Some(filter))),
+                _ => None,
+            };
+            let players = to.players.map(|who| hit(Some(who), None));
+            return (players.into_iter().chain(permanents))
+                .reduce(|first, second| EventPattern::AnyOf {
+                    first: Box::new(first),
+                    second: Box::new(second),
+                })
+                .ok_or_else(|| trigger_field(name, "to"));
         }
     };
     let pattern = hit(Some(recipient), None);
@@ -124,7 +123,7 @@ pub(super) fn player_dealt_damage(
     let recipient = match &*damaged.who {
         ast::PlayerRef::EachOpponent(_) if grouped => PlayerExpr::opponents(Context::Triggered),
         ast::PlayerRef::EachPlayer(_) if grouped => PlayerExpr::EachPlayer,
-        who => player_match(who).ok_or_else(|| trigger_field(name, "who"))?,
+        who => crate::operands::event_player(who).ok_or_else(|| trigger_field(name, "who"))?,
     };
     Ok(EventPattern::Grouped {
         pattern: Box::new(EventPattern::DealsDamage {
@@ -177,13 +176,13 @@ pub(super) fn damage_to_player_prevented(
         if !only(trigger, &["who"]) {
             return Ok(None);
         }
-        Ok(
-            player_match(&prevented.who).map(|player| EventPattern::DamagePrevented {
+        Ok(crate::operands::event_player(&prevented.who).map(|player| {
+            EventPattern::DamagePrevented {
                 source: None,
                 recipient: Some(player),
                 permanent_recipient: None,
-            }),
-        )
+            }
+        }))
     })
 }
 
@@ -197,6 +196,6 @@ pub(super) fn life_changes(
         if !only(trigger, &["who"]) {
             return Ok(None);
         }
-        Ok(player_match(who).map(event))
+        Ok(crate::operands::event_player(who).map(event))
     })
 }

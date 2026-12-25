@@ -347,6 +347,11 @@ pub(in crate::engine) struct GlobalTypes {
     pub(in crate::engine) zoned: bool,
 }
 impl GlobalTypes {
+    /// Whether the static `key` applied to any permanent in layer 4.
+    pub(in crate::engine) fn applied(&self, key: StaticKey) -> bool {
+        (self.entries.values()).any(|entry| entry.applied.contains(&key))
+    }
+
     pub(in crate::engine) fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }

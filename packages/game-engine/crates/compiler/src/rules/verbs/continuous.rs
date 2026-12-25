@@ -112,6 +112,7 @@ pub(in crate::rules) fn as_long_as(
 
     let reject = || step("duration", "as_long_as");
     let you = PlayerExpr::you(context);
+    let vars = crate::compose::vars::VarIds::default();
     let cx = std::cell::RefCell::new(cx);
     let object = |_: &str, what: &ast::ObjectRef, read: Read| {
         (read != Read::Was
@@ -124,14 +125,14 @@ pub(in crate::rules) fn as_long_as(
         resolved: None,
         event_pattern: None,
         set: &|filter, controller| {
-            crate::compose::condition::public_set(filter, &you, controller, reject)
+            crate::compose::condition::public_set(filter, &you, controller, &vars)
         },
         amount: None,
         reject: &|_| reject(),
         object: recipient.is_some().then_some(&object),
         asker: None,
         leaf: None,
-        vars: &crate::compose::vars::VarIds::default(),
+        vars: &vars,
         defending: None,
     };
     crate::compose::condition::lower(&site, "duration/condition", condition).ok()
@@ -166,7 +167,7 @@ fn objects(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failur
     }
     // CR 611.2c, 109.2b, 400.7a: a resolved change can reach a spell; the checker
     // admits which changes may.
-    named::acts_on(cx, what, TargetRequirement::Object)
+    named::acts_on(cx, what, TargetRequirement::Permanent)
 }
 
 pub(super) fn control(
@@ -253,9 +254,7 @@ fn gain_controller(
             )?),
             _ => return Err(step("gain-control", "qualified_player")),
         },
-        ast::PlayerRef::TargetPlayer(_) => {
-            lower_player_ref(cx.program, cx.slots, who.clone(), cx.context)?
-        }
+        ast::PlayerRef::TargetPlayer(_) => cx.doer(who)?,
         ast::PlayerRef::EachPlayer(_) => return Ok(None),
         // CR 608.2h: a player named through the event, an earlier word or
         // an object, read as the effect is applied.
@@ -264,7 +263,7 @@ fn gain_controller(
         | ast::PlayerRef::ThatPlayer(_)
         | ast::PlayerRef::They(_)
         | ast::PlayerRef::AttackingPlayer(_)
-        | ast::PlayerRef::DefendingPlayer(_) => pilot_player(cx, who)?,
+        | ast::PlayerRef::DefendingPlayer(_) => cx.doer(who)?,
         other => {
             return Err(step(
                 "gain-control",
@@ -305,7 +304,7 @@ fn owners_regain(
     };
     Ok(Instruction::Kernel {
         node: kir::Node::Do(effect(
-            SetExpr::battlefield(board_filter(&filter, cx.context, cx.x.is_none())?),
+            SetExpr::battlefield(cx.permanents(&filter, None)?),
             vec![Change::Controller {
                 player: PlayerExpr::OwnerOf {
                     object: Ref::Recipient,
@@ -789,7 +788,7 @@ pub(super) fn lose_abilities(
         ast::AbilityRemoval::Choice(choice) if matches!(&*choice.count, ast::Amount::Fixed(one) if one.value == 1) =>
         {
             let announced = cx.program.targets.len();
-            let chooser = pilot_player(cx, &choice.who)?;
+            let chooser = cx.doer(&choice.who)?;
             return choices::choose_one(cx, chooser, announced, &choice.options, |cx, keyword| {
                 let keywords = vec![bare_keyword_ability(keyword)?];
                 setter(

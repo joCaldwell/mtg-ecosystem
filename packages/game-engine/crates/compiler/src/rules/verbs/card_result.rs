@@ -339,18 +339,19 @@ impl ThisWay<'_> {
         let permanents = matches!(
             step.verb,
             Verb::Destroy { .. } | Verb::Sacrifice { .. } | Verb::Damage { .. }
-        ) || self.filter.cls == Some(ast::ObjectFilterCls::Permanent)
-            && matches!(
-                step.out_of(),
-                Some(SetExpr::Matching {
-                    zone: kir::ZoneExpr::Battlefield,
-                    ..
-                })
-            );
+        ) || self.filter.cls == Some(ast::ObjectFilterCls::Permanent);
         let mut filter = if permanents {
-            crate::operands::lower_permanent_filter(&self.filter, &you)?
+            describe(
+                &self.filter,
+                Thing::Permanent,
+                &mut Printed::by(you.clone()).lasting_if(false),
+            )?
         } else {
-            crate::operands::lower_card_filter(&self.filter)?
+            describe(
+                &self.filter,
+                Thing::Card(None),
+                &mut Printed::by(you.clone()).lasting_if(false),
+            )?
         };
         filter
             .0
@@ -359,7 +360,7 @@ impl ThisWay<'_> {
         if matches!(self.reached, Some(Arrival::YourHand))
             && self.filter.cls == Some(ast::ObjectFilterCls::Card)
         {
-            filter.0.push(Atom::NotToken);
+            filter.0.push(Atom::isnt(Atom::Token));
         }
         Ok(SetExpr::Past {
             of,
@@ -448,7 +449,7 @@ pub(super) fn among_this_way(
     if way.reached.is_some() || way.who.is_some() {
         return Err(operand("result", "qualified_event_result"));
     }
-    let mut members = crate::operands::lower_declaration_filter(&way.filter)?;
+    let mut members = cx.permanents(&way.filter, None)?;
     let (_, id) = link(cx, way.family)?;
     let object = Ref::kept(id, kir::StepRole::Objects);
     members.0.insert(0, Atom::Is { object });

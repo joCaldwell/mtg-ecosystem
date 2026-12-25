@@ -3,7 +3,7 @@
 //! ([`stated_replacement`]); a move that ends in exile is read here.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::rules::statics::{Stated, stated_replacement, uncast_entry, with_body};
+use crate::rules::statics::{Replacing, stated_replacement, uncast_entry, with_body};
 use kir::{EventRecipients, Replacement, ReplacementUses, Scope, ZoneExpr};
 
 /// The subjects proved for an exile-on-move replacement (CR 614.1a).
@@ -211,14 +211,15 @@ fn lower_move(
     let object = match subject {
         MoveExile::CastSpell => return play_card::exile_cast_spells(cx),
         MoveExile::Matching(filter) => {
-            let mut filter = filter.clone();
-            if filter.cls == Some(ast::ObjectFilterCls::Card) {
-                filter.cls = None;
-            }
-            let mut filter = crate::operands::lower_declaration_filter(&filter)?;
+            let thing = match filter.cls {
+                Some(ast::ObjectFilterCls::Card) => Thing::Card(None),
+                _ => Thing::Permanent,
+            };
+            let mut at = Printed::rule();
+            let mut filter = describe(filter, thing, &mut at)?;
             // CR 111.1, 111.7: a token is no card.
             if matches!(event.from.as_deref(), Some(Anywhere)) {
-                filter.0.push(Atom::NotToken);
+                filter.0.push(Atom::isnt(Atom::Token));
             }
             Scope::matching(filter)
         }
@@ -269,7 +270,7 @@ fn lower_move(
 
 /// CR 611.2c: an instruction's effect names its players and objects as it is
 /// created.
-impl Stated for StepCx<'_> {
+impl Replacing for StepCx<'_> {
     fn uses(
         &self,
         occurrence: ast::EffectCreateDelayedTriggerOccurrence,
@@ -277,16 +278,40 @@ impl Stated for StepCx<'_> {
         Some(prevention::each_or_next(occurrence))
     }
 
-    fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
-        prevention::watched_player(self, who, &|detail| step("create-replacement", detail))
+    fn people(&mut self) -> Box<dyn crate::operands::Place + '_> {
+        Box::new(self.at(None))
     }
 
-    fn source(&mut self, what: &ast::ObjectRef) -> Result<Scope, Failure> {
-        prevention::objects(self, what, &|detail| step("create-replacement", detail))
+    fn one(&mut self, what: &ast::ObjectRef) -> Result<Scope, Failure> {
+        prevention::object(self, what).map(Scope::one)
     }
 
-    fn recipients(&mut self, to: &[ast::AmountCounterCountOn]) -> Result<EventRecipients, Failure> {
-        prevention::recipients(self, to, &|detail| step("create-replacement", detail))
+    /// CR 609.7b: a description is checked as the damage would be dealt, so
+    /// its "you" is the effect's own controller. Whose the things are is
+    /// known as the effect is created.
+    fn place(&mut self, filter: &ast::ObjectFilter) -> Box<dyn crate::operands::Place + '_> {
+        let whose = filter.controlled_by.is_some()
+            || filter.control == Some(ast::ObjectFilterControl::ThatPlayer);
+        match whose {
+            true => Box::new(self.at(None)),
+            false => Box::new(Printed::rule().lasting_if(false)),
+        }
+    }
+
+    fn announced(&mut self, to: &ast::ObjectRef) -> Result<Option<EventRecipients>, Failure> {
+        let slot = match to {
+            ast::ObjectRef::Target(target) => {
+                let player =
+                    target.filter.or_player.is_some() || target.filter.or_opponent.is_some();
+                let requirement = match player {
+                    true => TargetRequirement::DamageRecipient,
+                    false => TargetRequirement::Permanent,
+                };
+                Some(printed_target(self, to, requirement)?)
+            }
+            to => prevention::any_target(self, to)?,
+        };
+        Ok(slot.map(|slot| EventRecipients::target(slot, &self.program.targets[slot as usize])))
     }
 
     fn body(

@@ -37,7 +37,7 @@ pub(super) fn lower(
                 source_block: cx.source_block,
             });
         }
-        Some(who) => pilot_player(cx, who)?,
+        Some(who) => cx.doer(who)?,
     };
     Ok(cx.act(create(controller)))
 }

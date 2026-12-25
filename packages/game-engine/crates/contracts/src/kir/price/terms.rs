@@ -3,8 +3,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{Act, Cost, CostCardZone, CostN, CostTerm, CostX, ManaPrice, On, Part, Things};
 use crate::kir::{
-    Amount, Ask, Atom, CounterKind, FoundOn, Held, KirError, Knows, Math, OfPlayer,
-    PlayerCounterKind, Pred, Ref, Stat, cost_characteristic_predicate, numbered,
+    Acting, Amount, Ask, Atom, CounterKind, FoundOn, Held, KirError, Knows, Math, OfPlayer,
+    PlayerCounterKind, Pred, Ref, Stat, numbered,
 };
 use crate::{ColorHybridSymbol, FunctioningZone, HybridPayment, ManaCost, Quantity, SpendOnly};
 use crate::{Together, x_part};
@@ -596,7 +596,7 @@ impl Things {
                 return !self.random
                     && parts.iter().all(|part| {
                         part.zone == CostCardZone::Battlefield
-                            && cost_characteristic_predicate(&part.filter, true)
+                            && Acting::Payment { battlefield: true }.reads(&part.filter)
                     });
             }
             [permanent, card] if self.act == Act::Behold && self.together.is_none() => {
@@ -604,7 +604,10 @@ impl Things {
                     let permanent = zone == CostCardZone::Battlefield;
                     part.zone == zone
                         && !part.another
-                        && cost_characteristic_predicate(&part.filter, permanent)
+                        && Acting::Payment {
+                            battlefield: permanent,
+                        }
+                        .reads(&part.filter)
                 };
                 return !self.random
                     && fits(permanent, CostCardZone::Battlefield)
@@ -627,15 +630,16 @@ impl Things {
             return false;
         }
         match &self.together {
-            None => {
-                cost_characteristic_predicate(&part.filter, part.zone == CostCardZone::Battlefield)
+            None => Acting::Payment {
+                battlefield: part.zone == CostCardZone::Battlefield,
             }
+            .reads(&part.filter),
             Some(_) => {
                 matches!(self.n, CostN::Any)
                     && match (self.act, self.total()) {
                         (Act::Tap, Some((Stat::Power, 1..))) => part.filter == Pred::creatures(),
                         (Act::Sacrifice, Some((Stat::Power, 1..))) => {
-                            cost_characteristic_predicate(&part.filter, true)
+                            Acting::Payment { battlefield: true }.reads(&part.filter)
                         }
                         (Act::Exile, Some((Stat::ManaValue, 1..))) => {
                             part.zone == CostCardZone::Graveyard && part.filter.is_empty()

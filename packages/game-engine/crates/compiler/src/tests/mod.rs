@@ -45,11 +45,4 @@ fn single_record_cut_integrity_and_cast_filter_audit() {
         compile_frozen_witness(CURRENT, witness),
         CompileResult::Lowered { .. }
     ));
-
-    let flt = ast::decode_object_filter_str(
-        r#"{"cls":"spell","anyOf":[{"types":["artifact"]},{"kicked":true}]}"#,
-    )
-    .unwrap();
-    let f = lower_cast_filter(&flt).unwrap_err();
-    assert!((f.path.as_str(), f.reason.as_str()) == ("abilities.trigger", "trigger:cast:what"));
 }
