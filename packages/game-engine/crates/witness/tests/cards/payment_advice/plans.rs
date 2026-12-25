@@ -2,11 +2,12 @@
 
 use super::{
     BIOMASS_MUTATION, COUNTED_SIZES, DRUDGE_SKELETONS, MANA_LEAK, THINK_TWICE, activate, advice,
-    answer, assert_no_advice, mana_run, read, staged, step,
+    answer, assert_no_advice, mana_run, part, read, staged, step,
 };
 use PayAnswer::{Finish, Spend};
 use mtg_core::ManaUse;
-use mtg_core::mana_advice::{PaymentAdvice, advice_around, surely_made};
+use mtg_contracts::HybridPayment;
+use mtg_core::mana_advice::{PaymentAdvice, advice_around, hybrid_plan, surely_made};
 use mtg_core::testkit::*;
 use mtg_witness::{exec, record, setup};
 
@@ -543,6 +544,11 @@ fn payment_advice_pays_what_it_names() {
         record!("c97361b5-af16-4a7b-af85-a429dbaf4ad2"),
         asked[3],
     ];
+    let initiate = [
+        asked[0],
+        record!("feb244f8-bcb1-44cf-9940-2719221a7309"),
+        record!("23f93411-f83c-4ed2-abed-99cf905f7d7f"),
+    ];
     // Dawn's Reflection: "an additional two mana in any combination of colors".
     let reflected = [flare, record!("362b7838-3b70-4a00-8c26-1c8b8a3b6acf")];
     let filtered = [
@@ -566,6 +572,13 @@ fn payment_advice_pays_what_it_names() {
     let truths = &[record!("58a2d15f-1b4b-4303-b524-8cc0d1b3e7d2")][..];
     let dead = &[record!("03259490-a789-4f96-8c5b-b410425bdd02")][..];
     for (cards, board, steps, tapped) in [
+        // CR 605.3a: with {C}{C} floating, the land leaves one {B} to convert.
+        (
+            &initiate[..],
+            "0H Fertile Ground; 0H Vampire Nighthawk; 0B Forest; 0B Sol Ring; 0B Bog Initiate",
+            "cast 0; t 2; pay 2,3; settle; to_main 1; to_main 0; mana 3; cast 1",
+            Some((&[2, 4][..], false)),
+        ),
         // CR 106.1a: a split names each of its mana, for generic and colored.
         (
             &reflected[..],
@@ -719,15 +732,27 @@ fn payment_advice_pays_what_it_names() {
     // With {C} paid by hand, whatever that land asks for pays generic.
     let flare_board = "0H Fertile Ground; 0H Mana Flare; 0B Forest*2";
     let reshaper = "0H Fertile Ground; 0H Matter Reshaper; 0B Forest; 0B Darksteel Citadel";
-    for (board, n, part) in [
-        (flare_board, 2, mtg_core::CostPart::Generic),
-        (reshaper, 3, mtg_core::CostPart::Color(Color::C)),
+    // CR 118.3, 601.2h: a land pays the rest around what the seat's source takes.
+    let takers = [
+        record!("8d02b297-97c4-4379-9862-0a462400f66f"),
+        record!("bdeb440d-a714-40e8-9038-f651e6ae45fb"),
+    ];
+    let altar = "0H Grizzly Bears; 0B Phyrexian Altar; 0B Grizzly Bears; 0B Forest";
+    let drum = "0H Grizzly Bears; 0B Springleaf Drum; 0B Grizzly Bears; 0B Forest";
+    let (generic, colorless) = (part(CostPart::Generic), part(CostPart::Color(Color::C)));
+    for (cards, board, steps, n, pays, takes) in [
+        (&enchanted[..], flare_board, grow, 2, generic.clone(), None),
+        (&enchanted, reshaper, grow, 3, colorless, None),
+        (&takers, altar, "cast 0", 1, generic, Some(2)),
+        (&takers, drum, "cast 0", 1, None, Some(2)),
     ] {
-        let mut g = setup(&enchanted, &format!("any; {board}; libs Forest*6"));
-        exec(&mut g, grow);
+        let mut g = setup(cards, &format!("any; {board}; libs Forest*6"));
+        exec(&mut g, steps);
         let view = read(&mut g, 0);
-        let mut pick = step(g.handle_for(PlayerId(0), g.obj(n)).unwrap(), 0, Some(0));
-        pick.pays = Some(ManaUse::Part { part });
+        let handle = |n| g.handle_for(PlayerId(0), g.obj(n)).unwrap();
+        let mut pick = step(handle(n), 0, Some(0));
+        pick.pays = pays;
+        pick.takes = takes.map(handle).into_iter().collect();
         let made = surely_made(&g.prepared.catalog, &view);
         let (d, picks) = (view.decision.as_ref().unwrap(), [pick]);
         let staging = mtg_core::Staging::new(d, &picks, &[], None, &made).unwrap();
@@ -741,6 +766,23 @@ fn payment_advice_pays_what_it_names() {
         let judged = staging.judge(&rest, &[]).unwrap();
         assert!(judged.projected.unwrap().covered, "{board}");
     }
+    // CR 107.4e: the last counter would take the Mine along, so {R/W} is {W}.
+    let mine = &[record!("0c828f10-4775-492f-9224-1e2814ad2cad")];
+    let mut g = setup(mine, "any; 0H Gemstone Mine; 0B Plains; libs Forest*8");
+    let twice = "land 0; mana 0; col B; to_main 1; to_main 0; mana 0; col B; to_main 1; to_main 0";
+    exec(&mut g, twice);
+    let view = read(&mut g, 0);
+    let colors = [Color::R, Color::W].map(HybridPayment::Mana).to_vec();
+    let symbols = [mtg_contracts::ColorHybridSymbol { colors }];
+    let (_, plan) = hybrid_plan(
+        &g.prepared.catalog,
+        &view.view,
+        ManaCost::default(),
+        &symbols,
+    )
+    .unwrap();
+    let plains = g.handle_for(PlayerId(0), g.obj(1)).unwrap();
+    assert!(plan.len() == 1 && plan[0].source == plains);
     // CR 118.3, 601.2h: both Bears tapped for mana leave escalate nothing to tap.
     let board = "any; 0H Collective Effort; 0B Grizzly Bears*2; 0B Cryptolith Rite; 0B Plains*3; 1B Colossal Dreadmaw; 1B Glorious Anthem";
     let mut g = setup(&chosen_tap, board);

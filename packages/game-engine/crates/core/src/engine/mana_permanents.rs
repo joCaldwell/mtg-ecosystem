@@ -9,7 +9,7 @@ mod chosen_sacrifice;
 mod made;
 mod options;
 pub(in crate::engine) use crate::query::mana_steps::{
-    life_gained, step_effects, step_effects_if, steps_move_source, steps_place_counters,
+    holds_once_paid, life_gained, step_effects, step_effects_if, steps_move_source, steps_place_counters,
 };
 pub(super) use children::ManaChildren;
 use chosen_sacrifice::ChosenSacrifice;
@@ -21,7 +21,7 @@ pub(in crate::engine) use query::mana_root;
 mod resolve;
 use crate::query::mana_made::ManaQuestion;
 use mtg_contracts::ManaSplit;
-use mtg_contracts::kir::{Amount, Ref, SetExpr};
+use mtg_contracts::kir::{Ref, SetExpr};
 use payment::{BoundPayment, refresh_order, validate_order_representative};
 pub(super) use resolve::tap_mana_amount;
 

@@ -9,13 +9,14 @@ use super::{
     granted_mana, spendable_pool, usable_printed,
 };
 use crate::query;
+use crate::query::mana_steps::{holds_once_paid, step_effects, step_effects_if};
 use mtg_contracts::kir::{Amount, Atom, Pred, Ref, SetExpr, ZoneExpr};
 use mtg_contracts::{
     Act, CardKind, Catalog, Color, CostTerm, ManaAbility, ManaColors, Quantity, SourceMarks,
     StaticEffect, basic_land_color,
 };
 use mtg_view::{
-    ManaAbilityIdentity, ObjectHandle, PermittedView, VisibleEffectKind, VisibleObject, Zone,
+    ManaAbilityIdentity, ManaEffect, ObjectHandle, PermittedView, VisibleEffectKind, VisibleObject, Zone,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -363,11 +364,17 @@ fn quote_ability_sources<'a>(
     {
         return;
     }
-    let (then, _) = crate::query::mana_steps::step_effects(ability.instructions());
+    let (then, _) = step_effects(ability.instructions());
     if then == mtg_view::ManaSteps::Unknown {
         return;
     }
-    let leaves = sacrifices || crate::query::mana_steps::steps_move_source(ability);
+    // With the counters it has now, whether its steps give the source up.
+    let holds = |cond: &_| holds_once_paid(ability, cond, |kind| Some(o.counter_count(kind)));
+    let (_, steps) = step_effects_if(ability.instructions(), &holds);
+    let leaves = sacrifices || steps.iter().any(ManaEffect::takes_source);
+    if leaves && !allow_sacrifice {
+        return;
+    }
     // A departed object might enter another zone or cease to exist.
     // Preserve only conditions and production we can read without
     // guessing its destination or recalculating active abilities.

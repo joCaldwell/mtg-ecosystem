@@ -1,6 +1,6 @@
 //! One planning pass: building offered sources, tap payers, and planner state.
 use super::limits::Limit;
-use super::search::{Found, Score, attempt, feed_filters, life_covers, spare, total};
+use super::search::{Found, Score, Use, attempt, feed_filters, life_covers, spare, total};
 use super::steady::{board_reads, emblem_rows, unsteady_sources};
 use super::taps::{Made, ManaTaps, certain, costs_no_object};
 use super::{ActivationAdvice, Offer, Payment, offered_sources, own_targets};
@@ -82,6 +82,7 @@ pub(super) fn plan(
     let mut converted = BTreeMap::new();
     let mut departed = BTreeSet::new();
     let mut counters_removed = false;
+    let mut gone = vec![];
     for step in picked.iter().flat_map(|picked| picked.staging.steps()) {
         let (index, _) = *objects.get(&step.source.0)?;
         let offer = offered.sources.get(&step.source.0)?;
@@ -101,12 +102,30 @@ pub(super) fn plan(
             departed.insert(index);
         }
         counters_removed |= effects.contains(&ManaEffect::RemoveCounters);
+        // CR 118.3, 601.2h: what its cost takes pays nothing else.
+        work.charge(step.takes.len())?;
+        for taken in &step.takes {
+            let (index, object) = *objects.get(&taken.0)?;
+            used[index] = true;
+            if effects.iter().any(ManaEffect::takes_another) {
+                departed.insert(index);
+                gone.push(object);
+            }
+        }
         offered.picked.push((&step.source, step.option));
     }
-    let taps_for_mana = ManaTaps::read(catalog, view, &offers, work)?;
+    let taps_for_mana = ManaTaps::read(catalog, view, &offers, &gone, work)?;
     let mut proved = Vec::new();
     for &(index, object, offer) in &offers {
-        proved.extend(source(&taps_for_mana, index, object, offer, spends, work)?);
+        proved.extend(source(
+            &taps_for_mana,
+            index,
+            object,
+            offer,
+            !gone.is_empty(),
+            spends,
+            work,
+        )?);
     }
     let held_picks = tap_payer_sources(
         payment,
@@ -225,7 +244,7 @@ pub(super) fn plan(
         .map(|row| offered.activation(row))
         .collect::<Option<_>>()?;
     let uses = (uses.into_iter())
-        .map(|(index, spent)| (view.objects[index].handle.clone(), spent))
+        .map(|used| (view.objects[used.index].handle.clone(), used))
         .collect();
     Some(Some(Planned {
         uses,
@@ -511,15 +530,15 @@ fn later_costs<'a>(
 /// A plan as the seat is shown it.
 #[derive(Clone)]
 pub(super) struct Planned {
-    /// Each permanent it uses, and what that counts in the [`Score`].
-    uses: Vec<(ObjectHandle, Score)>,
+    /// Each activation and tap, with its permanent.
+    uses: Vec<(ObjectHandle, Use)>,
     pub(super) activations: Vec<ActivationAdvice>,
     pub(super) taps: Vec<TapPick>,
 }
 
 impl Planned {
     pub(super) fn score(&self) -> Score {
-        total(self.uses.iter().map(|(_, spent)| spent))
+        total(self.uses.iter().map(|(_, used)| &used.spent))
     }
 
     /// Only what the payment needs of it, as the preview counts that; `None`
@@ -528,14 +547,13 @@ impl Planned {
         let staging = Staging::new(decision, &[], &[], None, made)?;
         let steps: Vec<_> = (self.activations.iter().cloned()).map(Into::into).collect();
         let (steps, taps) = staging.least(&steps, &self.taps)?;
-        let taken: BTreeSet<_> = (taps.iter())
+        let tapped: BTreeSet<_> = (taps.iter())
             .filter_map(
                 |tap| match decision.candidates.get(tap.candidate as usize)? {
                     Candidate::Object { object } => Some(object),
                     _ => None,
                 },
             )
-            .chain(steps.iter().map(|step| &step.source))
             .collect();
         let mut left = steps.clone();
         self.activations.retain(|row| {
@@ -543,7 +561,17 @@ impl Planned {
             let at = left.iter().position(|kept| *kept == step);
             at.map(|at| left.remove(at)).is_some()
         });
-        self.uses.retain(|(object, _)| taken.contains(object));
+        // A permanent that converts mana may be activated more than once.
+        let mut left: Vec<_> = steps.iter().collect();
+        self.uses.retain(|(object, used)| {
+            let Some((option, output)) = used.offer else {
+                return tapped.contains(object);
+            };
+            let at = left.iter().position(|step| {
+                (&step.source, step.option, step.output) == (object, option, Some(output))
+            });
+            at.map(|at| left.swap_remove(at)).is_some()
+        });
         self.taps = taps;
         Some(self)
     }
@@ -586,11 +614,13 @@ impl Offers<'_> {
 /// source itself is unproved. Only eligible restricted mana can fund this
 /// purchase. Chosen objects and unknown effects need the seat. An option
 /// that removes counters from the source is named only where `spends` allows.
+/// `gives_up`: a picked source's cost takes a permanent.
 fn source<'a>(
     taps_for_mana: &ManaTaps<'a>,
     object_index: usize,
     object: &'a VisibleObject,
     offer: &ManaSource,
+    gives_up: bool,
     spends: Spends<'_>,
     work: &mut Work,
 ) -> Option<Vec<Source<'a>>> {
@@ -669,11 +699,19 @@ fn source<'a>(
             if symbols.is_empty() {
                 continue;
             }
-            let Made { sure, waits, asks } = if offered.taps {
+            let Made {
+                mut sure,
+                waits,
+                asks,
+            } = if offered.taps {
                 taps_for_mana.made(object, symbols, certain, work)?
             } else {
                 Made::plain(symbols)
             };
+            // The preview counts no extra mana once a cost takes a permanent.
+            if gives_up {
+                sure = Made::plain(symbols).sure;
+            }
             let every = match spends.asked {
                 Some(wanted) => every_naming(sure, wanted),
                 None => vec![sure.symbols],

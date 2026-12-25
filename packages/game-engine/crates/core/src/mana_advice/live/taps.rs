@@ -198,7 +198,7 @@ fn count_made(
     };
     work.charge(view.objects.len() + sources.len())?;
     let offers = offered_sources(decision, sources, &objects_by_handle(view)?)?;
-    let taps_for_mana = ManaTaps::read(catalog, view, &offers, work)?;
+    let taps_for_mana = ManaTaps::read(catalog, view, &offers, &[], work)?;
     let mut counted = BTreeMap::new();
     let mut tapping = vec![];
     for (_, object, offer) in &offers {
@@ -245,7 +245,8 @@ fn count_made(
 pub(super) struct ManaTaps<'a> {
     pub(super) catalog: &'a Catalog,
     pub(super) view: &'a PermittedView,
-    /// The objects some offered option sacrifices.
+    /// The objects some offered option sacrifices, and those that picked
+    /// sources' costs take.
     pub(super) departing: Vec<&'a VisibleObject>,
     triggers: Vec<TapTrigger<'a>>,
     /// The viewer's multipliers that surely last the payment.
@@ -305,16 +306,19 @@ struct TapTrigger<'a> {
 }
 
 impl<'a> ManaTaps<'a> {
-    /// `None` when a permanent's text can't be read.
+    /// `None` when a permanent's text can't be read. `gone`: what picked
+    /// sources' costs take.
     pub(super) fn read(
         catalog: &'a Catalog,
         view: &'a PermittedView,
         offers: &[Offer<'a>],
+        gone: &[&'a VisibleObject],
         work: &mut Work,
     ) -> Option<Self> {
         let departing = (offers.iter())
             .filter(|(_, _, offer)| offer.options.iter().any(gives_itself_up))
             .map(|(_, object, _)| *object)
+            .chain(gone.iter().copied())
             .collect();
         let mut taps = Self {
             catalog,
@@ -472,13 +476,15 @@ impl<'a> ManaTaps<'a> {
         Some(casts.into_iter().any(spent_mana_matters))
     }
 
-    /// Each offered source and whether an option sacrifices it.
+    /// Each offered source and whether an option sacrifices it, and what
+    /// picked sources' costs take.
     pub(super) fn leaving(&self, offers: &[Offer<'a>]) -> BTreeMap<&'a String, bool> {
         (offers.iter())
             .map(|(_, object, _)| {
                 let leaves = (self.departing.iter()).any(|o| o.handle == object.handle);
                 (&object.handle.0, leaves)
             })
+            .chain((self.departing.iter()).map(|object| (&object.handle.0, true)))
             .collect()
     }
 

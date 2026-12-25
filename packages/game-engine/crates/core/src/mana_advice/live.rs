@@ -691,7 +691,7 @@ pub fn starves_taps(
     if limit == Limit::Refuse || taps.is_empty() || picked.is_empty() || unplanned {
         return None;
     }
-    let taps_for_mana = ManaTaps::read(catalog, view, &offers, work)?;
+    let taps_for_mana = ManaTaps::read(catalog, view, &offers, &[], work)?;
     // Beyond this screen, only a permanent's own static may change what it is.
     unsteady_sources(
         &taps_for_mana,

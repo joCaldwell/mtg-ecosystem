@@ -9,7 +9,7 @@ use crate::pay_reads::{Strict, strictest};
 use crate::pay_split::{
     For, Lot, OwnCosts, Reach, SourceUse, Split, free_pool, fund, split, take_part,
 };
-use crate::{CostPart, ManaEffect, ObjectHandle, Shape, TapPick};
+use crate::{CostPart, ManaEffect, ObjectHandle, PayStep, Shape, TapPick};
 use mtg_contracts::mana_spend::Kept;
 use mtg_contracts::{Color, ManaCost, Quantity};
 use std::collections::{BTreeMap, BTreeSet};
@@ -492,8 +492,7 @@ impl<'a> Staging<'a> {
     pub fn around(&self) -> Option<Vec<Around>> {
         let chooses = |step: &PlannedMana| {
             self.production(step).is_none_or(|made| {
-                made.gives_up_another()
-                    || made.option.effects.contains(&ManaEffect::TapOther)
+                step.takes.is_empty() && (made.gives_up_another() || made.taps_another())
                     || made.mana.is_empty()
                         && (made.option.effects.iter())
                             .any(|e| matches!(e, ManaEffect::Energy { .. } | ManaEffect::Other))
@@ -520,6 +519,7 @@ impl<'a> Staging<'a> {
                 cost,
                 any_mana,
                 pool,
+                step,
                 ..
             } = &mut decision.shape
             else {
@@ -530,6 +530,10 @@ impl<'a> Staging<'a> {
                 any.owed = self.picks.owed.clone();
             }
             *pool = free_pool(&run.lots);
+            // CR 601.2h: what a step's cost takes pays nothing else.
+            if let PayStep::Produce { tap_payers, .. } = step {
+                tap_payers.retain(|payer| !self.taken.picked.contains(&payer.candidate));
+            }
             let debts = (run.waiting.iter().rev())
                 .map(|top| Debt {
                     cost: unpicked(top, &run.lots),
