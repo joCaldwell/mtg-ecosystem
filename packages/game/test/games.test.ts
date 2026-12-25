@@ -26,7 +26,7 @@ function fixture(diagnostic?: GameDiagnosticSink, extra: Partial<GameCoordinator
   const revision = () => (db.prepare("SELECT revision FROM decks WHERE id=?").get(id) as { revision: number }).revision;
   const seats = (r = revision()) => Array.from({ length: 4 }, () => ({ deck_id: id, revision: r }));
   const matches = new Set<string>(), ensured: HostGame[] = [], stops: string[] = [];
-  let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], people: [{ seat: 0, waiting_since: null, clock_expired: false }], rule_fault: false, limit_stop: null, outcome: null, catalog_sha256: "c".repeat(64) };
+  let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], people: [{ seat: 0, waiting_since: null, clock_expired: false, out: false }], rule_fault: false, limit_stop: null, outcome: null, catalog_sha256: "c".repeat(64) };
   let admitHook: (() => void | Promise<void>) | undefined;
   let ensureHook: (() => void | Promise<void>) | undefined;
   let clock = 500, answers = 40;
@@ -269,7 +269,7 @@ test("native typed completion persists and stops consumers; human clock expiry i
   const c = fixture();
   try {
     const game = (await c.coordinator.launch(OWNER, DEFAULT_FORMAT, c.seats(), key)).game!;
-    c.setStatus({ people: [{ seat: 0, waiting_since: null, clock_expired: true }], consumers: ["failed", "failed", "failed"] });
+    c.setStatus({ people: [{ seat: 0, waiting_since: null, clock_expired: true, out: false }], consumers: ["failed", "failed", "failed"] });
     // A lost answer to that stop leaves the game to the next sweep.
     const stop = c.adapter.stop; c.adapter.stop = async () => { c.adapter.stop = stop; throw new Error("lost"); };
     await assert.doesNotReject(c.coordinator.resume(OWNER, game.id));
@@ -452,7 +452,7 @@ test("speculative pre-creation requires all-bot opponents, seals state until lau
   const f = fixture(undefined, { speculative_ttl_ms: 80, operation_timeout_ms: 200 });
   try {
     const specEnsures: string[] = [], claims: string[] = [];
-    f.setStatus({ people: [{ seat: 0, waiting_since: 500, clock_expired: false }] });
+    f.setStatus({ people: [{ seat: 0, waiting_since: 500, clock_expired: false, out: false }] });
     f.adapter.ensureWithStatus = async (game, opts) => {
       if (opts.speculative) specEnsures.push(game.id);
       f.ensured.push(game);

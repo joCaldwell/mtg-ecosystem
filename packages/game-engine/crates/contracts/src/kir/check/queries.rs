@@ -84,8 +84,8 @@ pub fn requires_target(node: &Node, target: TargetUse) -> bool {
         // that step needs.
         Node::Seq(steps) => steps.iter().enumerate().all(|(index, step)| {
             requires_target(step, target)
-                || matches!(step.verb(), Some(Verb::GrantPlay { what, .. })
-                    if what.kept_id().and_then(|id| kept_step(&steps[..index], id))
+                || matches!(step.verb(), Some(Verb::Permit { permit, .. })
+                    if permit.cards.kept_id().and_then(|id| kept_step(&steps[..index], id))
                         .is_some_and(|moved| requires_target(moved, target)))
         }),
         Node::If {

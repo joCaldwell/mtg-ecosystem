@@ -27,7 +27,7 @@ function gameState(game: GameView): string {
   return "Paused";
 }
 
-export function ServersPage({ deckId, precon, server }: PlaySelection) {
+export function ServersPage({ deckId, precon, format, server }: PlaySelection) {
   const servers = useGameServers();
   const { decks } = useFolders();
   const phone = useIsPhone();
@@ -64,16 +64,16 @@ export function ServersPage({ deckId, precon, server }: PlaySelection) {
   const list = servers.data?.servers;
   const deckById = new Map((decks.data ?? []).map(deck => [deck.id, deck] as const));
 
-  const connect = href({ page: "server-connect", deckId, precon, server });
+  const connect = href({ page: "server-connect", deckId, precon, format, server });
   return <Page width="md" header={<PageHeader title="Servers"
-    meta={<ButtonLink variant="ghost" size="sm" href={href({ page: "play", deckId, precon, server })} icon={<Icon name="back" />}>Back to Play</ButtonLink>}
+    meta={<ButtonLink variant="ghost" size="sm" href={href({ page: "play", deckId, precon, format, server })} icon={<Icon name="back" />}>Back to Play</ButtonLink>}
     actions={
     <ButtonLink href={connect}><Icon name="plus" size={14} aria-hidden="true" />Add server</ButtonLink>} />}>
     <div className={styles.list}>
       {servers.error && !list ? <ErrorPanel title="Couldn't load your servers" onRetry={servers.reload}>{servers.error}</ErrorPanel> : servers.loading && !list ? <Loading /> : !list?.length
         ? <EmptyState icon="globe" title="No servers yet" action={<ButtonLink variant="primary" href={connect}>Add server</ButtonLink>} />
         : list.map(server => <ServerRow key={server.id} server={server} decks={deckById} busy={busy}
-          onStart={() => navigate({ page: "play", deckId, precon, server: server.id })}
+          onStart={() => navigate({ page: "play", deckId, precon, format, server: server.id })}
           onRename={() => { setName(server.name); setRenaming(server); }}
           onPause={() => pause(server)}
           onRestart={() => restart(server)}

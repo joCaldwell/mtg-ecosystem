@@ -1,3 +1,4 @@
+import { formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePreferences } from "../../../app/Preferences.tsx";
 import { Loading } from "../../../ui/index.ts";
@@ -31,8 +32,11 @@ export function DeckPanel() {
   // once an agent is connected or they hold something. The open tab stays.
   const { hasAgent, hasMemories } = usePreferences();
   const filled = state.cards.some(card => card.role !== "commander");
+  // Brackets are a commander deck's (formats.json), so the tab goes with its format.
+  const led = !!formatOf(state.deck.format).commanders;
+  useEffect(() => { if (!led && ui.tab === "power") ui.setTab("brief"); }, [led, ui.tab]);
   const shown = PANEL_VIEWS.filter(({ id }) => {
-    if (state.deck.id < 0 && (id === "power" || id === "memories")) return false;
+    if (id === "power" && !led || state.deck.id < 0 && (id === "power" || id === "memories")) return false;
     if (id === ui.tab) return true;
     if (id === "checks" || id === "power" || id === "history") return filled;
     return id !== "memories" || hasAgent || hasMemories;

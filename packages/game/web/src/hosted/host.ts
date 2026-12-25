@@ -14,6 +14,7 @@ export interface StashedLaunch {
  * server has minted a game id. Memory only; never stored in URL or storage. */
 export interface StartingLaunch {
   readonly id: number;
+  readonly format: string;
   readonly seats: SeatChoice[];
   readonly server?: string | undefined;
   readonly title?: string | undefined;
@@ -43,8 +44,8 @@ export interface GameBrowserHost {
   api: {
     /** `server` names one of the owner's servers; omitted, the site's own host. */
     /** `seats`: the human's deck first, then each bot's. */
-    gameAdmission(seats: SeatChoice[], server?: string, signal?: AbortSignal): Promise<{ admission: GameAdmission }>;
-    launchGame(seats: SeatChoice[], requestId: string, server?: string, title?: string): Promise<GameLaunchResult>;
+    gameAdmission(format: string, seats: SeatChoice[], server?: string, signal?: AbortSignal): Promise<{ admission: GameAdmission }>;
+    launchGame(format: string, seats: SeatChoice[], requestId: string, server?: string, title?: string): Promise<GameLaunchResult>;
     /** Start an isolated practice game from a recorded seat-0 decision of a finished game. */
     branchGame?(id: string, cursor: string, decisionToken: string, requestId: string): Promise<GameLaunchResult>;
     resumeGame(id: string): Promise<GameLaunchResult>;
@@ -65,7 +66,7 @@ export interface GameBrowserHost {
   gameHref(id: string): string;
   /** Start launching inside an immediate full-screen table shell; returns true
    * when the host took over the launch and navigation, false to stay inline. */
-  beginLaunch?(seats: SeatChoice[], requestId: string, server?: string, title?: string, onCreated?: () => void): boolean;
+  beginLaunch?(format: string, seats: SeatChoice[], requestId: string, server?: string, title?: string, onCreated?: () => void): boolean;
   /** Navigate to the game; optional one-shot launch handoff stays in memory only. */
   navigateGame(id: string, opening?: GameOpening, game?: GameView, hand?: StashedLaunch['hand']): void;
   /** Consume and immediately delete any in-memory launch handoff stashed for `id`. */

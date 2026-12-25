@@ -98,8 +98,8 @@ export const CardRow = memo(function CardRow({
       {change && <span className={proposedAdd ? styles.add : styles.cut} title={change}>
         <span aria-hidden="true">{proposedAdd ? "+" : "−"}</span><span className="visually-hidden">{change}</span>
       </span>}
-      {(!!mark?.memories || mark?.unplayable) && <span className={styles.marks}>
-        {mark.unplayable && <Mark kind="unplayable" />}{!!mark.memories && <Mark kind="memory" />}
+      {(!!mark?.memories || mark?.unplayable || mark?.illegal) && <span className={styles.marks}>
+        {mark.illegal && <Mark kind="illegal" />}{mark.unplayable && <Mark kind="unplayable" />}{!!mark.memories && <Mark kind="memory" />}
       </span>}
       <span className={styles.cost} title="Inspect card (? on a focused row)" onClick={(e) => { e.stopPropagation(); inspect(card); }}>
         <ManaCost cost={card.mana_cost} />

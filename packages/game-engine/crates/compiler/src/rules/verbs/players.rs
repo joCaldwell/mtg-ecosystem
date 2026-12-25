@@ -12,7 +12,7 @@ pub(crate) fn each_other_player(player: &ast::PlayerRef) -> bool {
         && crate::operands::player_filter_fields(&filtered.filter) == ["other"]
 }
 
-pub(super) fn pilot_player(
+pub(in crate::rules) fn pilot_player(
     cx: &mut StepCx<'_>,
     who: &ast::PlayerRef,
 ) -> Result<PlayerExpr, Failure> {
@@ -148,42 +148,4 @@ pub(crate) fn listed_player_group(group: &ast::PlayerRefGroup) -> bool {
         group.members.as_slice(),
         [You(_), TargetOpponent(_) | ThatPlayer(_)] | [TargetOpponent(_) | ThatPlayer(_), You(_)]
     )
-}
-
-/// CR 608.2d: the direct subject decides unless the printed clause
-/// supplies a separate chooser.
-pub(super) fn check_optional_chooser(
-    effect: &str,
-    optional: bool,
-    who: &ast::PlayerRef,
-    decided_by: Option<&ast::PlayerRef>,
-) -> Result<(), Failure> {
-    if optional && !matches!(decided_by.unwrap_or(who), ast::PlayerRef::You(_)) {
-        return Err(unsupported("compose.control", "optional_chooser"));
-    }
-    if !optional && decided_by.is_some() {
-        return Err(step(effect, "qualified"));
-    }
-    Ok(())
-}
-
-/// CR 608.2d: "you may have [it] become ..." is the controller's choice as
-/// the effect resolves; only "you" decides, and the setter is offered only
-/// when it can apply (`kir::optional_feasible`).
-pub(super) fn optional_setter(
-    cx: &StepCx<'_>,
-    effect: &str,
-    optional: bool,
-    decided_by: Option<&ast::PlayerRef>,
-    lowered: Result<Instruction, Failure>,
-) -> Result<Instruction, Failure> {
-    let you = ast::PlayerRef::You(Box::new(ast::PlayerRefYou {}));
-    check_optional_chooser(effect, optional, &you, decided_by)?;
-    let Instruction::Kernel { node, source_block } = lowered?;
-    let node = if optional {
-        crate::compose::control::optional(PlayerExpr::you(cx.context), Box::new(node))?
-    } else {
-        node
-    };
-    Ok(Instruction::Kernel { node, source_block })
 }

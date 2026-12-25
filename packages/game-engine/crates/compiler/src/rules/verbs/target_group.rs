@@ -284,13 +284,8 @@ fn single_recipient(step: &mut ast::Effect) {
 
 /// The step for one of its occurrence's targets.
 fn one_member(step: &ast::Effect) -> crate::references::Copied<ast::Effect> {
-    let mut copy = step.clone();
     // CR 608.2d: the choice belongs to the whole instruction.
-    match &mut copy {
-        ast::Effect::Destroy(action) => action.optional = None,
-        ast::Effect::ExchangeControl(action) => action.optional = None,
-        _ => {}
-    }
+    let (_, mut copy) = step.take_offer();
     if let Some(object) = field(&mut copy) {
         single(object);
     }

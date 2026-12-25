@@ -72,7 +72,7 @@ fn end_durations(txn: &mut RulesTxn) -> Result<bool, String> {
     };
     let mut ended = BTreeSet::new();
     for effect in txn.state.rules.effects.iter() {
-        if holds(effect)? == Some(false) {
+        if !effect.over() && holds(effect)? == Some(false) {
             ended.insert(effect.id);
         }
     }
@@ -86,9 +86,26 @@ fn end_durations(txn: &mut RulesTxn) -> Result<bool, String> {
         return Ok(false);
     }
     let rules = txn.rules_mut();
-    rules.effects.retain(|effect| !ended.contains(&effect.id));
+    end_effects(rules, |effect| ended.contains(&effect.id));
     start_pending(rules, |effect| started.contains(&effect.id));
     Ok(true)
+}
+
+/// Ends the effects `ends` names in the middle of a turn.
+pub(in crate::engine) fn end_effects(
+    rules: &mut RulesTables,
+    ends: impl Fn(&ResolvedEffect) -> bool,
+) {
+    rules.effects.retain_mut(|effect| {
+        let ended = ends(effect);
+        match &mut effect.kind {
+            ResolvedEffectKind::Permit { over, .. } => {
+                *over |= ended;
+                true
+            }
+            _ => !ended,
+        }
+    });
 }
 
 /// Start the waiting effects `starts` names. Effects stay in creation order
@@ -318,30 +335,27 @@ fn valid_effect_creation(
                 && txn.continuous_kind(frame, verb)?.as_ref() == Some(kind)
         }
         (
-            kernel!(GrantPlay {
-                what,
-                action,
-                holder,
-                cost,
-                spend,
+            kernel!(Permit {
+                permit: printed,
                 until
             }),
-            ResolvedEffectKind::PlayPermission {
-                action: granted,
-                holder: held,
-                ..
+            ResolvedEffectKind::Permit {
+                permit,
+                players,
+                objects,
+                of,
+                used,
+                over: false,
             },
         ) => {
             txn.is_live(effect.origin.controller)
-                && action == granted
-                && holder == held
                 && *until == effect.duration.until
-                && txn.valid_play_scope(
-                    what,
+                && of.is_some() == permit.names_zone_owner().is_some()
+                && used.is_empty()
+                && txn.valid_lasting_permit(
+                    printed,
                     effect.origin.controller,
-                    &effect.kind,
-                    cost.as_ref(),
-                    *spend,
+                    (permit, players, objects),
                     true,
                 )
         }
@@ -386,7 +400,7 @@ fn cleanup_effects_event(txn: &mut RulesTxn) -> Result<EventFacts, String> {
         .rules
         .effects
         .iter()
-        .filter(|e| !e.lasts().survives_cleanup(owner, turn) || spent(txn, e))
+        .filter(|e| !e.lasts().survives_cleanup(owner, turn) || e.over() || spent(txn, e))
         .map(|e| e.id)
         .collect();
     if !expired.is_empty() {

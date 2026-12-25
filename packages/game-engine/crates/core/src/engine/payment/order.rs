@@ -236,6 +236,16 @@ impl BoundCostTerm {
         txn: &RulesTxn,
         group: &EventGroup,
     ) -> Result<(), String> {
+        self.payable(txn)?;
+        if self.group(txn)? != *group {
+            return Err("cost term settlement evidence mismatch".into());
+        }
+        Ok(())
+    }
+
+    /// CR 118.3: whether it can be paid as chosen. What replaces the payment
+    /// is settled as it is made.
+    fn payable(&self, txn: &RulesTxn) -> Result<(), String> {
         if let CostTerm::Things(cost) = &self.term {
             // CR 601.2h: bind the chosen tap predicate before the batch.
             // In each position, the same subject must still be able to tap.
@@ -270,9 +280,6 @@ impl BoundCostTerm {
         {
             let source = self.source.ok_or(ILLEGAL_ORDER)?;
             txn.check_cost_term(self.player, source, Some(source), &self.term)?;
-        }
-        if self.group(txn)? != *group {
-            return Err("cost term settlement evidence mismatch".into());
         }
         Ok(())
     }
@@ -391,6 +398,49 @@ impl BoundPayment {
                 chosen_cost::left_for(&fork, payer, &terms, &selected, index as usize)?;
         }
         Ok(bound)
+    }
+
+    /// CR 118.3: each of its costs can still be paid as it was chosen.
+    pub(in crate::engine) fn stands(&self, txn: &RulesTxn) -> bool {
+        // What a cost that takes all of something takes is read as it is paid.
+        let mut chosen = (self.terms.iter())
+            .filter(|bound| !(bound.term.things()).is_some_and(|cost| cost.takes_all()));
+        chosen.all(|term| term.payable(txn).is_ok())
+    }
+
+    /// CR 101.4, 608.2f: several players' payments, each in its order, whose
+    /// first costs are paid at once, then their second ones.
+    pub(in crate::engine) fn settle_together(
+        txn: &mut RulesTxn,
+        payments: &[(Self, &[u8])],
+    ) -> Result<Option<CommittedBatch>, String> {
+        let mut children: Vec<_> = (payments.iter().flat_map(|(payment, _)| &payment.fixed))
+            .map(|proposed| EventGroup::Occurrence {
+                proposed: proposed.clone(),
+            })
+            .collect();
+        let most = payments.iter().map(|(_, order)| order.len()).max();
+        for position in 0..most.unwrap_or(0) {
+            let mut occurrences = vec![];
+            for (payment, order) in payments {
+                let Some(&index) = order.get(position) else {
+                    continue;
+                };
+                match payment.terms[index as usize].group(txn)? {
+                    EventGroup::Occurrence { proposed } => occurrences.push(proposed),
+                    EventGroup::Simultaneous { occurrences: more } => occurrences.extend(more),
+                    EventGroup::Ordered { .. } => return Err("a cost of several steps".into()),
+                }
+            }
+            if !occurrences.is_empty() {
+                children.push(EventGroup::Simultaneous { occurrences });
+            }
+        }
+        let (Some((first, _)), false) = (payments.first(), children.is_empty()) else {
+            return Ok(None);
+        };
+        let proof = vec![None; children.len()];
+        (txn.commit_ordered_payment_batch(first.cause.clone(), children, &proof)).map(Some)
     }
 
     pub(in crate::engine) fn settle(

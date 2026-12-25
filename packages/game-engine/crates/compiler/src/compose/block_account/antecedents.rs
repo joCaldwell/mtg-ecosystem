@@ -98,7 +98,10 @@ pub(super) fn decider_field(
         // CR 608.2c: "If C, you may X. If you do, ..." reads X's decision,
         // which a failed C never offered; only "does" reads through it.
         (Some(condition), Some(ast::SentenceConditionKind::If))
-            if outcome == ast::PlayerFilterPrecedingAction::Performed
+            if (outcome == ast::PlayerFilterPrecedingAction::Performed
+                || steps
+                    .iter()
+                    .any(|step| matches!(step, ast::Effect::PlayCard(_))))
                 && !matches!(condition, ast::Condition::Pays(_))
                 && super::super::control::decision_read(condition).is_none() => {}
         _ => return None,
@@ -113,9 +116,10 @@ pub(super) fn decider_field(
         }
         _ => return None,
     };
-    let field = match step.modifiers().decided_by {
-        Some(_) => "decidedBy",
-        None => "who",
+    let field = match (step.modifiers().decided_by, step) {
+        (Some(_), _) => "decidedBy",
+        (None, ast::Effect::PlayCard(_)) => "instruction/who",
+        (None, _) => "who",
     };
     Some(format!("steps/{index}/{field}"))
 }
@@ -530,7 +534,10 @@ impl Walker<'_> {
             // CR 608.2d: "[group] may [act]. For each [of them] who does".
             (Performed, E::OptionalGroup(group)) => group.who.as_ref(),
             (Performed, step)
-                if let Some(Some(decider)) = super::super::control::may_decider(step) =>
+                if let ast::StepModifiers {
+                    optional: true,
+                    decided_by: Some(decider),
+                } = step.modifiers() =>
             {
                 decider
             }

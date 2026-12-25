@@ -108,7 +108,7 @@ impl Counting<'_, '_, '_> {
     /// Which sets show it at all is the operand's own check (`Walk::amount`).
     fn over(&self, set: &SetExpr, fact: OfThings) -> Result<(), KirError> {
         let board = matches!(set, SetExpr::Matching { .. });
-        if matches!(self.read, Read::Price) || matches!(self.read, Read::Copies) && !board {
+        if matches!(self.read, Read::Price | Read::Copies) && !board {
             return self.closed();
         }
         let step = matches!(self.read, Read::Step | Read::Question(_));
@@ -172,7 +172,7 @@ impl Counting<'_, '_, '_> {
     /// CR 113.7a, 608.2h: one thing, as it is or as it last was.
     fn of_thing(&self, object: &Ref, fact: OfThing<'_>) -> Result<(), KirError> {
         let walk = self.walk;
-        if matches!(self.read, Read::Copies | Read::Price) {
+        if matches!(self.read, Read::Copies) {
             return self.closed();
         }
         let step = matches!(self.read, Read::Step | Read::Question(_));
@@ -221,7 +221,7 @@ impl Counting<'_, '_, '_> {
 
     fn of_player(&self, who: &PlayerExpr, fact: OfPlayer<'_>) -> Result<(), KirError> {
         let step = matches!(self.read, Read::Step | Read::Question(_));
-        if matches!(self.read, Read::Copies | Read::Price) {
+        if matches!(self.read, Read::Copies) {
             return self.closed();
         }
         match fact {

@@ -78,7 +78,8 @@ pub(super) fn validate_spell_rule(
         && match (&node_rule.gives, gives) {
             // CR 113.10a: the saved step is this
             // instruction on the effect's face.
-            (SpellRuleGift::Trigger { .. }, SpellGift::Trigger { step }) => {
+            (SpellRuleGift::Trigger { .. }, SpellGift::Trigger { step })
+            | (SpellRuleGift::Option(_), SpellGift::Option { step }) => {
                 txn.face_definition(e.origin.face_key()).is_ok_and(|face| {
                     matches!(
                         face.grant_steps().get(*step as usize),
@@ -94,6 +95,7 @@ pub(super) fn validate_spell_rule(
                 keyword == saved
             }
             (SpellRuleGift::AsThoughFlash, SpellGift::AsThoughFlash) => true,
+            (SpellRuleGift::Follows { does }, SpellGift::Follows { does: saved }) => does == saved,
             (
                 SpellRuleGift::Cost(change),
                 SpellGift::Cost {
@@ -270,7 +272,7 @@ pub(super) fn validate_durations(txn: &RulesTxn) -> Result<(), String> {
         let ended = effect.duration.until == Until::DuringNextTurn
             && (effect.next_turn_of() != Some(rules.turn_owner)
                 || effect.duration.turn >= rules.turn.number);
-        if ended || holds(effect)? == Some(false) {
+        if ended || (!effect.over() && holds(effect)? == Some(false)) {
             return Err("ended duration invariant".into());
         }
     }

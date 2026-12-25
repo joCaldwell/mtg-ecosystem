@@ -231,7 +231,7 @@ impl Site<'_> {
 
     /// CR 608.2h: the object a resolving condition's mention names, read as
     /// it is now: the source's host and a trigger's event object.
-    fn mention_now(&self, at: &str, moved: bool) -> Result<Option<Ref>, Failure> {
+    pub(super) fn mention_now(&self, at: &str, moved: bool) -> Result<Option<Ref>, Failure> {
         let refs = self.resolution.block_refs(self.index)?;
         Ok(match crate::compose::turn_facts::reference(refs, at) {
             Some(ResolvedRef::AttachedTo(_)) if self.context != Context::Spell && !moved => {
@@ -296,13 +296,51 @@ impl Site<'_> {
         (who, outcome): (Option<&ast::PlayerRef>, ast::PlayerFilterPrecedingAction),
         siblings: Option<&Siblings<'_>>,
     ) -> Result<Cond, Failure> {
+        // CR 107.1c, 608.2d: "you may discard any number of cards. If you do,
+        // ...": they did when it was at least one.
+        if let Some(took) = siblings.and_then(|siblings| {
+            let last = siblings.nodes.len().checked_sub(1)?;
+            let (kir::Verb::Discard {
+                player,
+                up_to: true,
+                ..
+            }
+            | kir::Verb::Sacrifice {
+                player,
+                up_to: true,
+                ..
+            }) = siblings.nodes[last].verb()?
+            else {
+                return None;
+            };
+            (who.is_none() && player.is_you()).then(|| siblings.past(last))
+        }) {
+            let took = Cond::Compare {
+                left: kir::Amount::Var {
+                    of: Ref::Past {
+                        of: took,
+                        role: kir::StepRole::Amount,
+                        side: None,
+                    },
+                },
+                cmp: kir::Cmp::AtLeast,
+                right: kir::Amount::fixed(1),
+            };
+            return match outcome {
+                ast::PlayerFilterPrecedingAction::Performed => Ok(took),
+                ast::PlayerFilterPrecedingAction::NotPerformed => Ok(Cond::Not {
+                    condition: Box::new(took),
+                }),
+                _ => reject("decision:up_to_unable"),
+            };
+        }
         // CR 118.12: the sibling immediately before the reader, when it
         // records a decision: one player's action or a resolution payment,
         // possibly under its own condition. An intervening instruction cannot
         // supply the dependency, except the reader of
         // the opposite outcome ([`decision_sentence`]).
         let (siblings, index, decided, conditional) = siblings
-            .filter(|_| path == top)
+            .filter(|_| (path.strip_prefix(top)).is_some_and(|at| !at.contains("/condition/")))
             .and_then(|siblings| {
                 let last = siblings.nodes.len().checked_sub(1)?;
                 let index = match kir::decided_step(&siblings.nodes[last]) {
@@ -319,7 +357,12 @@ impl Site<'_> {
         // CR 118.12, 608.2c: a conditional step whose condition failed made
         // no decision, so only "if [player] does" reads through it: what
         // "doesn't" or "can't" means when nothing was offered is unsettled.
-        if conditional && outcome != ast::PlayerFilterPrecedingAction::Performed {
+        // A card nobody was offered was not cast.
+        let plays = kir::plays(decided);
+        if plays && outcome == ast::PlayerFilterPrecedingAction::Unable {
+            return reject("decision:play_unable");
+        }
+        if conditional && !plays && outcome != ast::PlayerFilterPrecedingAction::Performed {
             return reject("decision:conditional_step");
         }
         let decider = match (who, decided) {
@@ -692,6 +735,10 @@ fn decider_of(decided: &Node) -> Option<&PlayerExpr> {
         Node::Optional { chooser: actor, .. } | Node::Attempt { actor, .. } => Some(actor),
         Node::Choose { .. } => Some(decided.decided_choice()?.0),
         Node::Pay(pay) => Some(&pay.who),
+        Node::Do(kir::Verb::Play { permit }) => match &permit.who {
+            kir::PermitHolder::Is(who) => Some(who),
+            kir::PermitHolder::Owner => None,
+        },
         _ => None,
     }
 }
@@ -768,6 +815,8 @@ pub(crate) fn decision_read(
         ast::Condition::YouDo(_) => Some((None, O::Performed)),
         ast::Condition::YouDont(_) => Some((None, O::NotPerformed)),
         ast::Condition::PrecedingAction(read) => Some((Some(&read.who), read.outcome)),
+        // "If you don't cast it": the instruction just before offers it.
+        ast::Condition::NotCast(read) => Some((Some(&read.who), O::NotPerformed)),
         _ => None,
     }
 }

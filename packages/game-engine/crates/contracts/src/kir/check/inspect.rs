@@ -220,6 +220,7 @@ impl Walk<'_, '_> {
     /// its only reader is the face-down move of each member under that
     /// player's control. The player is the controller, or the current or
     /// last known controller of the sole announced target (CR 608.2h).
+    /// Or cards leave it for exile, face down.
     fn manifest_prefix(
         &mut self,
         var: u32,
@@ -235,6 +236,22 @@ impl Walk<'_, '_> {
         else {
             return unaudited("unshown inspection source");
         };
+        // CR 406.3: cards exiled face down from one player's library, which
+        // nobody sees.
+        if let Node::Do(Verb::Move { what, to }) = body
+            && *what == SetExpr::shown(var, Pred::default())
+            && match to {
+                Destination::ExileLinkedToSource { face_down } => *face_down,
+                Destination::Exile {
+                    counters,
+                    face_down,
+                } => *face_down && counters.is_empty(),
+                _ => false,
+            }
+        {
+            self.inspected_player(player)?;
+            return self.shows_cards(count, false);
+        }
         let actor = self.scan
             || viewer.is_you()
             || matches!(viewer, PlayerExpr::ControllerOf { object: Ref::Target { slot, .. } }
@@ -245,25 +262,6 @@ impl Walk<'_, '_> {
             || (viewer.is_you() && self.supplies_event_player(player));
         if !actor || !library || fixed_count(count).is_none() {
             return unaudited("unshown inspection subject");
-        }
-        // CR 406.3: or cards exiled from there face down.
-        if let Node::Do(Verb::Move {
-            what,
-            to:
-                Destination::Exile {
-                    counters,
-                    face_down: true,
-                },
-        }) = body
-            && counters.is_empty()
-            && *what == SetExpr::shown(var, Pred::default())
-        {
-            return Ok(());
-        }
-        if matches!(body, Node::Do(Verb::Move { what, to: Destination::ExileLinkedToSource { face_down: true } })
-            if *what == SetExpr::shown(var, Pred::default()))
-        {
-            return Ok(());
         }
         let Node::ForEach {
             var: member,

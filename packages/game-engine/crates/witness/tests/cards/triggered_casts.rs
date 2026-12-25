@@ -8,6 +8,8 @@ const FIERY_TEMPER: &str = record!("f07bd49d-8e71-4d56-be2a-638514011318");
 const NEONATE: &str = record!("a9a1d92d-150b-48e1-b41b-dd746b7c1626");
 const RIP: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
 const LEYLINE: &str = record!("f4e32fc1-1b8d-441e-8e76-71f19f98e925");
+const ANGELS: &str = record!("b349f018-c20b-48b0-9e65-d5fd56b24b88");
+const OSCORP: &str = record!("f432eb6a-f1bf-4ce7-b915-1488dccb4bb9");
 const TIDE: &str = record!("4245ee98-2d4c-49d1-8d07-80760cae2bf9");
 const JACE: &str = record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
 
@@ -50,11 +52,25 @@ fn triggered_cast_scenarios() {
             "life 1=40; zone 1=G0",
         ),
         (
+            "a land with mayhem is played from the graveyard on the turn it was discarded",
+            &[OSCORP, NEONATE],
+            "any; 0B Insolent Neonate; 0H Oscorp Industries; 0G Oscorp Industries; libs Forest*8",
+            "act 0; pickc 1; pick 0; settle; chk can_land 2=n; land 1; settle",
+            "zone 1=B; life 0=38",
+        ),
+        (
             "miracle reveals the first draw privately and casts it for its miracle cost",
             &[TIDE, NEONATE],
             "step=Upkeep; 0L Devastation Tide; 0B Island*2; 1B Insolent Neonate",
             "to_choice; chk step=Draw; chk reason=0:OptionalEffect; chk private 0=0; chk choosing 1=-; recover; flag accept; to_choice; chk reason=0:OptionalEffect; chk choosing 1=0,0,0; pick 1; pay 1,2; settle",
             "zone 3=H1; zone 0=G0",
+        ),
+        (
+            "a miracle's own {X} is chosen as it is cast",
+            &[ANGELS],
+            "step=Upkeep; 0L Entreat the Angels; 0B Plains*4",
+            "to_choice; flag accept; to_choice; pick 1; x 2; pay 1..=4; settle",
+            "tok 0=2; zone 0=G0",
         ),
         (
             "a miracle offered by a resolving draw ends its player's draws and resumes the rest",

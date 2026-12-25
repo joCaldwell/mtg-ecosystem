@@ -283,9 +283,23 @@ pub fn grant_step_abilities(verb: &kir::Verb) -> impl Iterator<Item = StepAbilit
 }
 
 /// Whether `verb` is a grant step (`Definition::grant_steps`): it grants
-/// an ability or makes an emblem, whose abilities a step index names.
+/// an ability, gives a spell a cast option or makes an emblem, whose abilities a
+/// step index names.
 pub(crate) fn is_grant_step(verb: &kir::Verb) -> bool {
-    grant_step_abilities(verb).next().is_some() || matches!(verb, kir::Verb::CreateEmblem { .. })
+    let option = |rule: &kir::InstallableRule| {
+        matches!(
+            rule,
+            kir::InstallableRule::SpellRule(kir::SpellRule {
+                gives: kir::SpellRuleGift::Option(_),
+                ..
+            })
+        )
+    };
+    match verb {
+        kir::Verb::CreateEmblem { .. } => true,
+        kir::Verb::InstallRule { rule, .. } if option(rule) => true,
+        _ => grant_step_abilities(verb).next().is_some(),
+    }
 }
 
 /// CR 113.10a: the quoted abilities one resolving grant step gives, in

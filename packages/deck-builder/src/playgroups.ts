@@ -7,6 +7,7 @@ import { randomInt } from "node:crypto";
 import type { Database } from "./sqlite.ts";
 import { type Actor, requireUi } from "./actor.ts";
 import { creditedArt, type CardArt } from "./art.ts";
+import { deckFaces } from "./deck/cover.ts";
 import { avatar } from "./profile-art.ts";
 import { withTransaction } from "./db.ts";
 import { ServiceError } from "./errors.ts";
@@ -379,24 +380,15 @@ function deckRefs(db: Database, ids: number[]): Map<number, DeckRef & { format: 
   const out = new Map<number, DeckRef & { format: string; card_count: number }>();
   const unique = [...new Set(ids)];
   if (!unique.length) return out;
-  const cmdByDeck = new Map<number, CardArt[]>();
+  const faceOf = deckFaces(db, unique);
   for (let i = 0; i < unique.length; i += 400) {
     const chunk = unique.slice(i, i + 400);
     const marks = chunk.map(() => "?").join(",");
-    for (const c of db.prepare(
-      `SELECT dc.deck_id, c.oracle_id, c.name, c.image_art_crop, c.artist FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id
-       WHERE dc.deck_id IN (${marks}) AND dc.role = 'commander' AND dc.maybe = 0 ORDER BY dc.deck_id, c.name`,
-    ).all(...chunk) as Array<Parameters<typeof creditedArt>[0] & { deck_id: number }>) {
-      const list = cmdByDeck.get(c.deck_id) ?? [];
-      const artItem = creditedArt(c);
-      if (artItem) list.push(artItem);
-      cmdByDeck.set(c.deck_id, list);
-    }
     for (const d of db.prepare(
       `SELECT d.id, d.slug, d.name, d.format, (SELECT TOTAL(quantity) FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.role != 'companion' AND dc.maybe = 0) AS card_count
        FROM decks d WHERE d.id IN (${marks})`,
     ).all(...chunk) as Array<{ id: number; slug: string; name: string; format: string; card_count: number }>) {
-      out.set(d.id, { slug: d.slug, name: d.name, format: d.format, card_count: d.card_count, commander_art: cmdByDeck.get(d.id) ?? [] });
+      out.set(d.id, { slug: d.slug, name: d.name, format: d.format, card_count: d.card_count, commander_art: faceOf(d.id).commander_art });
     }
   }
   return out;

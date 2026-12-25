@@ -12,9 +12,8 @@
 //!   chosen opponent's choice among options that remain. A target's
 //!   controller may choose to search and shuffle their own library: that
 //!   library leaves with them (CR 800.4a), so no reassigned choice acts.
-//!   Its body is made of verbs whose feasibility the continuation decides
-//!   before offering the choice ([`kir::optional_feasible`]; CR 701.26a:
-//!   tapping a tapped permanent is impossible). Hidden hand and graveyard selection expresses the choice
+//!   The continuation asks it only when some part of the body could be done
+//!   (CR 701.26a: tapping a tapped permanent is impossible). Hidden hand and graveyard selection expresses the choice
 //!   in the selection's own bounds, as do private looks and public reveals.
 //! * CR 118.12a: a typed "unless [player] pays" sentence is
 //!   a kept [`Node::Pay`] and the refusal's [`Node::If`].
@@ -49,56 +48,6 @@ use ast::PlayerFilterPrecedingAction as Outcome;
 use kir::{Cmp, Cond, Node, Ref};
 use resolution::vocabulary::{Past, RefEntry, ResolvedRef};
 
-/// The typed actions whose generic may reaches the shared resolution-control
-/// check, as `(optional, decided_by)` field accesses.
-macro_rules! may_fields {
-    ($step:expr, $effect:ident => $fields:expr, $other:expr) => {{
-        use ast::Effect as E;
-        match $step {
-            E::AddMana($effect) => $fields,
-            E::Attach($effect) => $fields,
-            E::Blight($effect) => $fields,
-            E::CardType($effect) => $fields,
-            E::Clash($effect) => $fields,
-            E::Choice($effect) => $fields,
-            E::Connive($effect) => $fields,
-            E::CopyCard($effect) => $fields,
-            E::Counter($effect) => $fields,
-            E::CreateToken($effect) => $fields,
-            E::CreatureType($effect) => $fields,
-            E::Damage($effect) => $fields,
-            E::DeclareTarget($effect) => $fields,
-            E::Discard($effect) => $fields,
-            E::DistributeCounters($effect) => $fields,
-            E::Exile($effect) => $fields,
-            E::GainAbilities($effect) => $fields,
-            E::GainControl($effect) => $fields,
-            E::GetCounters($effect) => $fields,
-            E::Goad($effect) => $fields,
-            E::LookAt($effect) => $fields,
-            E::LoseAbilities($effect) => $fields,
-            E::MoveCounters($effect) => $fields,
-            E::MoveZone($effect) => $fields,
-            E::Pump($effect) => $fields,
-            E::PutCounters($effect) => $fields,
-            E::RemoveCounters($effect) => $fields,
-            E::ReturnToHand($effect) => $fields,
-            E::Reveal($effect) => $fields,
-            E::Sacrifice($effect) => $fields,
-            E::Search($effect) => $fields,
-            E::Shuffle($effect) => $fields,
-            E::ShuffleIntoLibrary($effect) => $fields,
-            E::SwitchPt($effect) => $fields,
-            E::TurnFace($effect) => $fields,
-            E::Variant25($effect) => $fields,  // transform
-            E::Variant52($effect) => $fields,  // keyword action
-            E::Variant104($effect) => $fields, // tap / untap
-            E::Variant110($effect) => $fields, // scry / surveil
-            _ => $other,
-        }
-    }};
-}
-
 mod accept;
 mod apply;
 mod condition;
@@ -118,15 +67,15 @@ pub(crate) use condition::{decision_read, decision_sentence, required_action};
 pub(super) use instead::by_cost;
 pub(crate) use instead::doubled_damage;
 use instead::{Instead, instead, names_only_the_originals, names_result_of, referent, sides};
+pub(crate) use optional::{asks_itself, offer, optional, optional_or, with_decider};
 use optional::{may_move, on_decline};
-pub(crate) use optional::{optional, optional_or, with_decider};
+pub(crate) use payments::any_player;
 pub(super) use payments::priced_x;
-pub(crate) use payments::{any_player, printed_price};
 use payments::{printed_x, reads_x};
 use peel::Repeat;
 use peel::pays_x;
 pub(crate) use peel::peel_at;
-pub(crate) use peel::{announced_decider, may_decider, object_payment, reflexive_sacrifice};
+pub(crate) use peel::{announced_decider, object_payment, reflexive_sacrifice};
 pub(super) use peel::{encloses, reads_choice};
 pub(super) use peel::{peel, peel_branch, peel_triggered, tests_chosen};
 
@@ -181,6 +130,8 @@ enum Kind<'e> {
         condition: &'e ast::Condition,
         /// CR 608.2c-d: the controller may choose the alternative.
         choice: bool,
+        /// The original was theirs to choose too.
+        offered: bool,
     },
     /// Keep one printed branch together, including its own control.
     Branch,

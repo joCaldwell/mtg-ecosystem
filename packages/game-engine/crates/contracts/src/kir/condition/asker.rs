@@ -53,6 +53,11 @@ impl<'a> Asker<'a> {
         source: Source::There,
         ..Self::GAME
     };
+    /// CR 113.6m: a card's own rule in the public zone where it functions.
+    pub const CARD: Asker<'static> = Asker {
+        source: Source::WhileThere,
+        ..Self::GAME
+    };
     /// CR 601.2b: a spell, as its modes or an alternative cost are chosen.
     pub const ANNOUNCED: Asker<'static> = Asker {
         announcing: true,

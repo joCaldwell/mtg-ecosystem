@@ -1,4 +1,4 @@
-import { formatOf, sizeText } from "@mtg-ecosystem/deck-builder/formats";
+import { formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import { PrintDetails } from "./printing/Choices.tsx";
 import type { DeckCard } from "../../api/client.ts";
 // The read-only composition of a deck (contract §18.5, §11): the list by slot
@@ -120,7 +120,7 @@ function ReadOnlyBody({ model, printingAction, header, lead, comments, useView =
                 <Segmented label="Group by" value={ui.groupBy} onChange={ui.setGroupBy}
                   options={[{ value: "type", label: "By type" }, { value: "slot", label: "By role" }]} />
               </div> : <div className={styles.listHead}>
-                <Text size="sm" tone="soft">{model.list.computed.card_count} / {sizeText(formatOf(model.list.deck.format))} cards</Text>
+                <Text size="sm" tone="soft">{model.list.computed.card_count} / {formatOf(model.list.deck.format).deck.min} cards</Text>
                 <Segmented
                   label="Group by"
                   value={ui.groupBy}

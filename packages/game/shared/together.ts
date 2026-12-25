@@ -11,8 +11,9 @@ export type SeatMode = "person" | "bot" | "passive";
 export interface SeatGrant { game_id: string; user_id: number; seat: number; owner: boolean }
 
 /** A person's open decision. Hosts' clocks are never compared with the site's:
- * `since` is site time, `host_since` only tells one wait from the next. */
-export interface SeatWait { seat: number; since: number; host_since: number }
+ * `since` is site time, `host_since` only tells one wait from the next. Of a
+ * `hidden` one the others are told nothing. */
+export interface SeatWait { seat: number; since: number; host_since: number; hidden?: true }
 
 /** Every relay call about a match but its first. The match's own catalog is absent until its host reports it. */
 export interface HostGameRef { id: string; identity: GameIdentity; catalog_sha256?: string }
@@ -34,7 +35,7 @@ export interface SeatCall extends HostGameRef { seat: number }
 export interface SeatRequest extends SeatCall { request: NativeGameProxyRequest }
 
 /** `GET /api/games/:id/recap` for a shared game: its result and nothing else. Any other game's is a `GameRecap`. */
-export interface SharedRecap { shared: true; id: string; seats: Pick<GameSeatView, "seat" | "handle" | "commanders" | "outcome">[] }
+export interface SharedRecap { shared: true; id: string; seats: Pick<GameSeatView, "seat" | "handle" | "commanders" | "deck_name" | "outcome">[] }
 
 /** The host's answer from `POST /api/games/shared`. */
 export type SharedStart = { problem: LobbyProblem } | { game: GameView; opening?: GameOpening };

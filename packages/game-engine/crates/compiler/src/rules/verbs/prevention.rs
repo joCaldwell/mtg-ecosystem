@@ -116,7 +116,7 @@ pub(super) fn redirect(
     let reject = |detail: &str| step("redirect-damage", detail);
     let until = until(cx, duration)?;
     if r.optional.is_some() {
-        return Err(reject("optional"));
+        return Err(reject("chosen"));
     }
     let uses = match &*r.shield {
         ast::DamageRedirectionShield::Events(events) => each_or_next(events.occurrence),
