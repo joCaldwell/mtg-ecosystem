@@ -49,12 +49,12 @@ export function CardActions({ oracleId, owned }: { oracleId: string; owned: Deck
         <Button onClick={() => void run(() => api.setDeckCover(deckId, oracleId))}>Use as cover</Button>}
       {/* A commander or companion is changed through its role first. */}
       {owned.role === "card" && <>
-        {format.sideboard > 0 && owned.quantity > 0 && <Button onClick={() => void move(-1)}>{owned.quantity + owned.side > 1 ? "Move one to sideboard" : "Move to sideboard"}</Button>}
+        {format.sideboard > 0 && owned.quantity > 0 && <Button onClick={() => void move(-1)}>{owned.quantity > 1 ? "Move one to sideboard" : "Move to sideboard"}</Button>}
         {owned.side > 0 && <Button onClick={() => void move(1)}>{owned.side > 1 ? "Move one to deck" : "Move to deck"}</Button>}
         {/* The maybe list holds a card, not copies, so only a card in one pile can go there. */}
         {!(owned.quantity && owned.side) && <Button onClick={() => void run(() => api.updateCard(deckId, oracleId, { maybe: true }))}>Move to maybe</Button>}
         <Button tone="cut" icon={<Icon name="trash" />} onClick={() => void remove()}>
-          {owned.quantity > 1 ? "Cut all copies" : "Cut"}
+          {owned.quantity + owned.side > 1 ? "Cut all copies" : "Cut"}
         </Button>
       </>}
     </div>

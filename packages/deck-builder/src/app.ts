@@ -158,8 +158,8 @@ function num(value: unknown, name = "number", min = 0): number {
 }
 
 function validateNumbers(body: Record<string, any>) {
-  for (const key of ["quantity", "slot_id", "deck_id", "parent_id", "target_min", "target_max", "expected_revision", "expected_edit_version"])
-    if (body[key] != null) body[key] = num(body[key], key, key === "quantity" ? 1 : 0);
+  for (const key of ["quantity", "side", "slot_id", "deck_id", "parent_id", "target_min", "target_max", "expected_revision", "expected_edit_version"])
+    if (body[key] != null) body[key] = num(body[key], key);
   for (const key of ["tag_ids", "secondary_slot_ids"])
     if (body[key] !== undefined) {
       if (!Array.isArray(body[key])) throw new ServiceError(`${key} must be an array of integers`);

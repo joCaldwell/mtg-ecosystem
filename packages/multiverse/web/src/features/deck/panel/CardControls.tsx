@@ -29,7 +29,7 @@ export function CardControls({ card, part = "all" }: { card: DeckCard; part?: "a
   // copy, and for any stack the deck already has, so it can be lowered.
   const showQuantity = inDeck && (card.quantity > 1 || card.side > 0 || card.copy_limit !== 1);
   const showSide = showQuantity && card.role === "card" && (card.side > 0 || formatOf(deck.format).sideboard > 0);
-  const COPIES = showSide ? "In the deck" : "Copies";
+  const COPIES = showSide ? "In deck" : "Copies";
   // Keep an invalid current role available so it can always be moved back.
   const roles = ROLES.filter(role => role === "card" || role === card.role ||
     (role === "commander" ? card.can_be_commander : card.can_be_companion));
@@ -87,7 +87,7 @@ export function CardControls({ card, part = "all" }: { card: DeckCard; part?: "a
   />;
   const copies: Array<[string, ReactNode]> = showQuantity ? [
     [COPIES, <CopiesControl key={card.oracle_id} card={card} />],
-    ...(showSide ? [["In the sideboard", <CopiesControl key={`side-${card.oracle_id}`} card={card} pile="side" />] as [string, ReactNode]] : []),
+    ...(showSide ? [["Sideboard", <CopiesControl key={`side-${card.oracle_id}`} card={card} pile="side" />] as [string, ReactNode]] : []),
   ] : [];
 
   if (deck.category === "archived") return (
@@ -98,7 +98,7 @@ export function CardControls({ card, part = "all" }: { card: DeckCard; part?: "a
         ["Secondary slots", slots.filter(s => card.secondary_slot_ids.includes(s.id)).map(s => s.name).join(", ") || "None"],
         ["Tags", tags.filter(t => card.tag_ids.includes(t.id)).map(t => t.name).join(", ") || "None"],
         [COPIES, card.quantity],
-        ...(card.side > 0 ? [["In the sideboard", card.side] as [string, ReactNode]] : []),
+        ...(card.side > 0 ? [["Sideboard", card.side] as [string, ReactNode]] : []),
       ]} />
     </div>
   );
