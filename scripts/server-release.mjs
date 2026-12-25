@@ -52,7 +52,7 @@ const QUALIFICATION_TS = 'packages/game/web/src/session/qualification.ts';
 const DOCKER_PATHS = [
   'package.json', 'package-lock.json', 'tsconfig.base.json', '.dockerignore',
   'packages/deck-builder', 'packages/multiverse', 'packages/game-ui', 'packages/game',
-  'packages/game-server/sdk', 'packages/game-server/tools',
+  'packages/game-server/sdk', 'packages/game-server/tools', 'packages/game-engine/crates/contracts/formats.json',
   'packages/game-engine/rl/data/poolb-decks.json', 'packages/game-engine/rl/data/NOTICE*',
 ];
 const CATALOG_INPUT_PATHS = [

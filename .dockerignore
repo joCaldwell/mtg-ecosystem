@@ -18,6 +18,7 @@
 !packages/game/web/src/**
 !packages/game/server/**
 !packages/game/shared/**
+!packages/game-engine/crates/contracts/formats.json
 !packages/game-engine/rl/data/poolb-decks.json
 !packages/game-engine/rl/data/NOTICE*
 !packages/game-server/sdk/package.json

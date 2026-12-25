@@ -9,9 +9,12 @@ use mtg_contracts::{
         read_bulk_file, read_card_names,
     },
     card_names::CardNames,
+    format::FormatId,
     strict_read,
 };
-use mtg_core::{DeckEntry, DeckRole, Decklist, DynamicDeckEntry, inspect_dynamic_deck};
+use mtg_core::{
+    CardGapCode, DeckEntry, DeckRole, Decklist, DynamicDeckEntry, inspect_dynamic_deck,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
@@ -60,10 +63,14 @@ pub fn card_names() -> Result<&'static CardNames, String> {
 }
 
 /// Each deck passes the dynamic inspection: every card executes, and the deck
-/// is Commander-legal.
-fn admissible(artifact: &BulkArtifact, decks: &mtg_core::Seats<Decklist>) -> Result<(), String> {
+/// is legal in the format.
+fn admissible(
+    artifact: &BulkArtifact,
+    format: FormatId,
+    decks: &mtg_core::Seats<Decklist>,
+) -> Result<(), String> {
     for (seat, deck) in decks.iter().enumerate() {
-        let inspection = inspect_dynamic_deck(artifact, &rows(deck))?;
+        let inspection = inspect_dynamic_deck(artifact, format, &rows(deck));
         if !inspection.admissible() {
             return Err(format!(
                 "seat {seat} deck is not admissible: {} cards, {} deck issues",
@@ -91,19 +98,32 @@ pub fn project(pin: Option<&str>, start: &MatchStart) -> Result<Catalog, String>
     projection(&load(&directory, pin)?, &directory, start)
 }
 
-/// A bot's precon: each main-deck card the engine cannot play becomes a basic
-/// land of the commander's colour identity, taking the colours in turn in
-/// WUBRG order, or Wastes for a colourless commander. A deck whose commander
-/// cannot be inspected is left for admission to refuse.
-pub fn fill(artifact: &BulkArtifact, deck: &mut Decklist) -> Result<(), String> {
-    let inspection = inspect_dynamic_deck(artifact, &rows(deck))?;
-    let Some(identity) = inspection.commander_color_identity else {
-        return Ok(());
+/// A bot's deck: each main-deck card that is legal but the engine cannot play
+/// becomes a basic land of the commanders' colour identity, or of the colours
+/// of the deck's own cards where the format has no commanders, taking the
+/// colours in turn in WUBRG order, or Wastes for none. An illegal card stays
+/// for admission to refuse, as does a deck whose commander cannot be inspected.
+pub fn fill(artifact: &BulkArtifact, format: FormatId, deck: &mut Decklist) -> Result<(), String> {
+    let inspection = inspect_dynamic_deck(artifact, format, &rows(deck));
+    let identity = match (&format.commanders, inspection.commander_color_identity) {
+        (None, _) => {
+            let known = deck
+                .cards
+                .iter()
+                .filter_map(|c| artifact.lookup(&c.oracle_id));
+            known
+                .flat_map(|row| row.facts.color_identity.clone())
+                .collect()
+        }
+        (Some(_), Some(identity)) => identity,
+        (Some(_), None) => return Ok(()),
     };
     let removed = inspection
         .card_gaps
         .iter()
-        .filter(|gap| gap.role == DeckRole::Main)
+        .filter(|gap| {
+            gap.role == DeckRole::Main && gap.issues.iter().all(|issue| only_unplayable(issue.code))
+        })
         .map(|gap| gap.oracle_id.as_str())
         .collect::<BTreeSet<_>>();
     let mut count = 0;
@@ -155,6 +175,20 @@ pub fn fill(artifact: &BulkArtifact, deck: &mut Decklist) -> Result<(), String> 
     Ok(())
 }
 
+/// The card doesn't compile, or is newer than the catalog; its deck is legal with it.
+fn only_unplayable(code: CardGapCode) -> bool {
+    use CardGapCode as C;
+    matches!(
+        code,
+        C::ArchiveMissing
+            | C::ArchiveExcluded
+            | C::Unparsed
+            | C::CompilerUnsupported
+            | C::CompilerInvalid
+            | C::CopyCapacityUnreviewed
+    )
+}
+
 pub fn rows(deck: &Decklist) -> Vec<DynamicDeckEntry> {
     deck.cards
         .iter()
@@ -196,7 +230,7 @@ pub fn projection_indexed(
     let bulk = artifact.catalog().catalog();
     let mut catalog = match start {
         MatchStart::Decks { config, .. } => {
-            admissible(artifact, &config.decks)?;
+            admissible(artifact, config.format, &config.decks)?;
             let rows = config.decks.iter().flat_map(|deck| &deck.cards);
             let ids: BTreeSet<_> = rows.map(|row| row.oracle_id.as_str()).collect();
             let definitions = ids

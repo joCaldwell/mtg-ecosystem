@@ -549,7 +549,7 @@ fn physical_config(
         initial.libraries.insert(owner, library);
     }
     ScenarioConfig::of(
-        Mode::CommanderMatch,
+        Mode::Match,
         BOARD_PROFILE.into(),
         initial,
         commanders,

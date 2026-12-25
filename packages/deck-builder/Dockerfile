@@ -27,6 +27,7 @@ RUN npm run build
 # backend-only edits keep the web build layer cached.
 FROM dependencies AS build
 COPY tsconfig.base.json ./
+COPY packages/game-engine/crates/contracts/formats.json packages/game-engine/crates/contracts/formats.json
 COPY packages/deck-builder/src packages/deck-builder/src
 COPY packages/multiverse/web packages/multiverse/web
 COPY packages/multiverse/tsconfig.json packages/multiverse/vite.config.ts packages/multiverse/
@@ -66,6 +67,7 @@ COPY --from=production-dependencies /app/packages/deck-builder/node_modules ./pa
 COPY --from=production-dependencies /app/packages/multiverse/node_modules ./packages/multiverse/node_modules
 COPY --from=production-dependencies /app/package.json ./package.json
 COPY --from=build /app/packages/deck-builder/package.json ./packages/deck-builder/package.json
+COPY --from=build /app/packages/game-engine/crates/contracts/formats.json ./packages/game-engine/crates/contracts/formats.json
 COPY --from=build /app/packages/deck-builder/src ./packages/deck-builder/src
 COPY --from=build /app/packages/deck-builder/runtime-imports.json ./packages/deck-builder/runtime-imports.json
 COPY --from=build /app/packages/multiverse/package.json ./packages/multiverse/package.json

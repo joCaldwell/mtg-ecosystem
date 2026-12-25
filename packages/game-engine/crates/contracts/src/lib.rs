@@ -22,6 +22,7 @@ mod controller_library;
 mod definition;
 pub mod equipped_trigger;
 pub mod fixed_color_protection;
+pub mod format;
 mod instruction;
 mod keywords;
 pub mod kir;

@@ -151,7 +151,7 @@ fn pod_admission_normalizes_valid_pods_and_rejects_violations() {
                     count: 1,
                 });
             },
-            |e| matches!(e, E::SingletonName { .. }),
+            |e| matches!(e, E::TooManyCopies { .. }),
         ),
         (
             |x| row(x, OX).oracle_id = FOREST.into(),
