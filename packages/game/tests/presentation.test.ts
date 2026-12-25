@@ -63,8 +63,8 @@ test('a trigger says what it does, and each target the sentence it belongs to, o
   assert.equal(sentenceTargets('Destroy up to two target creatures. Target player draws a card.', 2), undefined);
   assert.deepEqual([
     ["Dispeller's Capsule", '{2}{W}, {T}, Sacrifice this artifact: Destroy target artifact or enchantment.', ['Midnight Clock']], ['Hammer', 'Equip {1} ({1}: Attach to target creature you control.)', ['Bear']],
-    ['Arena', "{3}: Target creature you control fights target creature you don't control.", ['Bear', 'Ox']], ['Bow', '{3}: Target player draws a card.', ['You']], ['Drum', '{2}: Up to two target creatures get +1/+1.', ['Bear', 'Ox']],
-  ].map((row) => abilitySays(...row as [string, string, string[]])), ["Dispeller's Capsule: destroy Midnight Clock", 'Hammer: equip Bear', 'Arena: Bear fights Ox', 'Bow → You', 'Drum → Bear, Ox']);
+    ['Arena', "{3}: Target creature you control fights target creature you don't control.", ['Bear', 'Ox']], ['Archive', '{2}: Target player shuffles their graveyard into their library.', ['Seat 2']], ['Bow', '{3}: Target player draws a card.', ['You']], ['Drum', '{2}: Up to two target creatures get +1/+1.', ['Bear', 'Ox']],
+  ].map((row) => abilitySays(...row as [string, string, string[]])), ["Dispeller's Capsule: destroy Midnight Clock", 'Hammer: equip Bear', 'Arena: Bear fights Ox', 'Archive: Seat 2 shuffles their graveyard into their library', 'Bow → You', 'Drum → Bear, Ox']);
 });
 
 test('a permanent says when another seat owns it, an ability of it is switched off, and its basic land types changed', () => {

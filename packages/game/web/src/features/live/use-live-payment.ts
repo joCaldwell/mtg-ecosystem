@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PLAY_MANA, type PlayCard, type PlayManaChoice, type PlayManaPool, type PlayReserveMana } from '@multiverse/game-ui';
 import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
-import { adviceAt, announce, autoPayState, costParts, finishAnswer, funders, hybridPick, hybridToken, loadAdvice, optionCostText, paidRows, paysPart, paymentAnchor, anchorKey, paymentSources, planEffects, productions, reservePicks, heldMana, heldPicks, samePart, openHybrids, otherHalf, owedHybrids, sameButMana, spentUses, waitingSources, addsNothing, canPayWith, usePart, useSource, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type CostPart, type PaidRow, type Pilot, type PaymentProgress, type PlannedMana, type Production, type HeldMana, type ManaPool, type StagedPayment } from '../../decisions/payment.ts';
+import { adviceAt, announce, autoPayState, costParts, finishAnswer, funders, hybridPick, hybridToken, loadAdvice, optionCostText, paidRows, paysPart, paymentAnchor, anchorKey, paymentSources, planEffects, productions, reservePicks, heldMana, heldPicks, samePart, openHybrids, openSymbols, otherHalf, owedHybrids, sameButMana, spentUses, waitingSources, addsNothing, canPayWith, usePart, useSource, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type CostPart, type PaidRow, type Pilot, type PaymentProgress, type PlannedMana, type Production, type HeldMana, type ManaPool, type StagedPayment } from '../../decisions/payment.ts';
 import type { LateSpace } from '../../decisions/late-space.ts';
-import { costSymbols, manaNote, manaPool, manaWord, partKey, partSymbol, unasked, type PoolMana } from '../../mana/cost.ts';
+import { manaNote, manaPool, manaWord, partKey, partSymbol, unasked, type PoolMana } from '../../mana/cost.ts';
 import { partWords } from '../../presentation/live-mana.ts';
 import type { TableOption, TablePick } from '../../decisions/table-choice.ts';
 import type { LiveDecisionDraft } from '../../session/live-decision.ts';
@@ -250,12 +250,15 @@ export function useLivePayment({
   const has = (parts: readonly CostPart[], part: CostPart) => parts.some(p => samePart(p, part));
   const owedParts = remaining ? costParts(remaining) : [];
   // A symbol chosen before core said the last pick pays it falls away, or to the one of its color still owed.
-  const chosen = edited?.next, due = chosen && remaining ? costSymbols(remaining).filter(({ part, symbol }) => symbol !== '0' && samePart(part, chosen.part)).length : 0;
-  const next: NextSymbol | null = chosen && due ? { ...chosen, at: Math.min(chosen.at, due - 1) } : null, funding = !next && told?.funding ? told.funding : null;
+  const chosen = edited?.next, due: readonly number[] = chosen && remaining ? openSymbols(remaining, open).filter(({ part, symbol }) => symbol !== '0' && samePart(part, chosen.part)).map(({ at }) => at) : [];
+  const next: NextSymbol | null = chosen && due.length > 0 ? { ...chosen, at: due.includes(chosen.at) ? chosen.at : due.at(-1)! } : null, funding = !next && told?.funding ? told.funding : null;
   const owedOpen = remaining ? owedHybrids(open, remaining) : [];
   /** The half that mana of one of these colors pays instead: of the symbol chosen, if one is. */
   const turnFor = (colors: Production['mana']) => handed && !funding && !told?.covered
-    ? otherHalf(next ? owedOpen.filter(({ half }) => partKey(next.part) === half) : owedOpen, colors) : null;
+    ? otherHalf(!next ? owedOpen : next.part === 'generic' ? owedOpen.filter(({ half }) => half === 'pay_two_generic').slice(next.at - 1, next.at || 0)
+      : owedOpen.filter(({ half }) => partKey(next.part) === half), colors) : null;
+  /** The same, for mana that pays none of the colored symbols as they stand, nor generic mana chosen as such. */
+  const turnInstead = (part: CostPart | null, colors: Production['mana']) => !part || part === 'generic' && (!next || next.at > 0) ? turnFor(colors) : null;
   const rows = paid && owed ? paidRows(paid, owed) : [];
   // ---- A source with a mana cost asks for it before it is used. ----
   // The plan core's last answer was about: a pick since then waits for the next one.
@@ -392,8 +395,8 @@ export function useLivePayment({
     else setClicked({ key: identity, id, tap: true });
   };
   // A source whose mana can pay keeps its click for mana; tapping it for
-  // the cost is in its menu.
-  const tapsOnClick = (id: string) => tapPayers.has(id) && !canPayWith(available.get(id) ?? []);
+  // the cost is in its menu, unless core's plan taps it for the cost, as its badge shows.
+  const tapsOnClick = (id: string) => tapPayers.has(id) && (!canPayWith(available.get(id) ?? []) || !next && !step && !manual.some(p => p.plan.source === id) && !!staging?.taps.some(p => objectAt(p.candidate) === id));
   const insufficient = hint === 'insufficient' && !paid?.covered && !suggested.length;
   // A click waits for core's answer on the picks before it, at most one at a time.
   // It takes a used source back; else core says whether it settles the output.
@@ -515,10 +518,12 @@ export function useLivePayment({
       // Its badge: the activation core's plan has for it, which leaves the rest payable.
       const badge = next ? undefined : suggested.find(p => p.plan.source === id);
       const able = badge ? useOf(badge)?.pays ?? [] : mine.flatMap(u => u.pays), part = partFor(able, id), alike = sameButMana(all);
-      const other = !part || part === 'generic' && !next ? turnFor((badge ? [badge] : alike).flatMap(p => p.mana)) : null;
+      const other = turnInstead(part, (badge ? [badge] : alike).flatMap(p => p.mana));
       const turned = other && (badge ? [badge] : alike).find(p => p.mana.includes(other.color));
       if (turned) { turn(other, part => named(turned, part)); return; }
       if (badge) { commitHalves(named(badge, part)); return; }
+      // An open symbol only some of its outputs pay, which differ in more than color: the player picks.
+      if (!alike.length && turnInstead(part, all.flatMap(p => p.mana))) { openChooser(id); return; }
       const one = part && mine.find(u => has(u.click, part)), p = one && one.mana.from === 'step' && offeredAs([one.mana])[0];
       if (p) { commitHalves(named(p, part)); return; }
       // Where the outputs differ in color alone and none is left over, the color says nothing, unless a card reads it.
@@ -585,10 +590,10 @@ export function useLivePayment({
     // A hybrid cost's halves are the player's here, asked after the output.
     // With a symbol chosen, only the outputs that can pay it; each pays the part a click would.
     const uses = usesOf(chooser), useOf = (p: Production) => uses.find(({ mana }) => makes(mana, p));
-    const all = available.get(chooser) ?? [], colored = owedParts.some(part => part !== 'generic') ? all.filter(p => useOf(p)?.pays.some(part => part !== 'generic')) : [];
+    const all = available.get(chooser) ?? [], colored = owedParts.some(part => part !== 'generic') ? all.filter(p => useOf(p)?.pays.some(part => part !== 'generic') || turnFor(p.mana)) : [];
     // While a colored symbol it can pay is owed, a color that isn't owed is not offered; its menu lists all.
     const wanted = colored.length && !edited?.every ? all.filter(p => colored.includes(p) || p.mana.every(color => color === 'C')) : all;
-    const able = next ? all.filter(p => has(useOf(p)?.pays ?? [], next.part)) : step ? all.filter(p => useOf(p)?.funds) : wanted, options = able.length ? able : all;
+    const able = next ? all.filter(p => has(useOf(p)?.pays ?? [], next.part) || turnFor(p.mana)) : step ? all.filter(p => useOf(p)?.funds) : wanted, options = able.length ? able : all;
     const alike = all.every(p => p.ability.restricted && p.ability.eligible && p.ability.rule === all[0]!.ability.rule);
     // What restricted mana may be spent on, in core's words (CR 106.6).
     const limit = (p: Production) => p.ability.rule?.replace(/^Spend /, '') ?? 'restricted';
@@ -596,7 +601,8 @@ export function useLivePayment({
     for (const p of best ? [best, ...options.filter(o => o !== best)] : options) choices.push({ mana: p.mana,
       label: [optionCostText(p.ability), p.effect, p.ability.restricted && !alike && (p.ability.eligible ? limit(p) : `${limit(p)} · not for this cost`),
         !p.mana.length && (addsNothing(p.ability) ? 'Adds no mana now' : 'Choose on activation')].filter(Boolean).join(' · '),
-      choose: () => { const use = useOf(p); commitHalves(funding && use?.funds ? forStep(p) : named(p, use ? partFor(use.pays) : null)); } });
+      choose: () => { const use = useOf(p), other = funding && use?.funds ? null : turnInstead(use ? partFor(use.pays) : null, p.mana);
+        if (other) turn(other, part => named(p, part)); else commitHalves(funding && use?.funds ? forStep(p) : named(p, use ? partFor(use.pays) : null)); } });
   } else if ((follow || orderAt) && pick && asked && !edited) {
     // Bundles already show every symbol in the output.
     if (reason?.reason === 'mana_color' && pick.options.every(o => o.color)) manaAmount = reason.amount ?? undefined;
@@ -622,6 +628,13 @@ export function useLivePayment({
     announced.current = null;
     if (halvesPick) respond(halvesPick);
   });
+  // An announcement the host refuses leaves its question standing: the player answers it.
+  const unanswered = !!turning && current && !inFlight && asked?.reason.reason === 'mana_cost_choices';
+  useEffect(() => {
+    if (!unanswered) return;
+    const timer = setTimeout(() => setTurning(null), 1500);
+    return () => clearTimeout(timer);
+  }, [unanswered, requestKey]);
   const pay = () => {
     if (!ready || !asked) return;
     autopilot.sayPay(asked);
@@ -727,7 +740,7 @@ export function useLivePayment({
   /** The other half of an open symbol that a floating mana pays, where it pays no colored one as it is. */
   function kindTurn({ color, group, amount, rule }: ManaKind, use: ReturnType<typeof kindUse>) {
     const part = use && partFor(use.pays);
-    return group === undefined || amount === '0' || rule || part && (part !== 'generic' || next) ? null : turnFor([color]);
+    return group === undefined || amount === '0' || rule ? null : turnInstead(part ?? null, [color]);
   }
   /** One reserve mana for the next part it can pay, or for the source waiting on its own cost. */
   function takeReserve(key: string) {

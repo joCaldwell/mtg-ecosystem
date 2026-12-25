@@ -130,6 +130,9 @@ export function sentenceTargets(text: string | null | undefined, targets: number
   return rows.length > 1 && seen === targets ? rows : undefined;
 }
 
+/** What a target may be: "nonblack creature you control", "artifact card". */
+const KIND = '(?:(?:non-?[a-z]+|basic|legendary|attacking|blocking|tapped|untapped|white|blue|black|red|green|colorless|multicolored|activated|triggered|creature|artifact|enchantment|land|planeswalker|instant|sorcery) )*'
+  + "(?:creature|artifact|enchantment|land|planeswalker|permanent|token|player|opponent|spell|ability|instant|sorcery)(?: (?:spell|card|token))?(?: (?:you control|you don't control|an opponent controls))?";
 /** An ability as its payment names it, once its targets are chosen: "Dispeller's Capsule: destroy Midnight Clock". Its
  * price stays out, which the payment shows beside it. A sentence too long for the bar, or whose targets
  * don't each stand for one printed "target", gives way to the names alone. */
@@ -143,7 +146,8 @@ export function abilitySays(source: string, text: string, targets: readonly stri
   const sentence = effect.split(/(?<=\.)\s+/)[0]!.replace(/\.$/, '');
   if (/["\n—]/.test(sentence)) return aimed;
   let seen = 0, plainly = true;
-  const phrase = /\b(?:any (?:other )?target|(?:another |up to one (?:other )?)?target (?!.*?\b(?:that|with .* equal)\b)(?:[a-z0-9 -]|n't)+?(?:(?:, [a-z -]+)+, or [a-z -]+?)?)(?='s\b|\.|,|$| (?:gets?|gains?|deals?|can't|loses?|draws?|discards?|has|becomes?|mills?|sacrifices?|until|to|and|into|onto|on|under|unless|if|for|equal|instead|face|from|fights?)\b)/gi;
+  // Only words known to say what a target is: one that isn't may be the verb, and what narrows it further is left whole.
+  const phrase = new RegExp(`\\b(?:any (?:other )?target|(?:another |up to one (?:other )?)?target ${KIND}(?:(?:,? (?:and/)?or |, )${KIND})*)(?!,? (?:or|that|whose|with|without|named|of|other than)\\b)(?![\\w/-])`, 'gi');
   const named = sentence.replace(phrase, (_, at: number) => {
     const name = targets[seen++];
     if (!name || name === 'You' && !/\b(?:to|on)\s$/i.test(sentence.slice(0, at))) plainly = false;
