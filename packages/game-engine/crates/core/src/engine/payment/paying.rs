@@ -218,6 +218,11 @@ impl Paying {
     /// CR 118.10, 601.2h: what may be picked for [`Self::asked`], leaving the
     /// later terms payable.
     fn choices(&self, txn: &RulesTxn) -> Result<Vec<ObjectId>, String> {
+        Ok(self.open_choices(txn)?.objects)
+    }
+
+    /// Include the pools reserved for later terms of this payment.
+    fn open_choices(&self, txn: &RulesTxn) -> Result<chosen_cost::Choices, String> {
         let source = self.source(txn)?;
         let terms: Vec<_> = (self.cost.terms.iter())
             .filter(|term| term.things().is_some())
@@ -619,8 +624,8 @@ pub(in crate::engine) fn request(
         PayStage::Things if let Some(total) = payment.asked().and_then(Things::total) => {
             let cost = payment.asked().ok_or("no things to pick")?;
             let asked = (payment.payer, chosen_cost::pick_reason(cost));
-            let eligible = payment.choices(txn)?;
-            return chosen_cost::total_pick(txn, asked, &eligible, total, None);
+            let eligible = payment.open_choices(txn)?;
+            return chosen_cost::total_pick(txn, asked, eligible, total, None);
         }
         PayStage::Things => {
             let cost = payment.asked().ok_or("no things to pick")?;

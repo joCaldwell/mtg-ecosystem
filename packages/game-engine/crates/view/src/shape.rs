@@ -627,6 +627,44 @@ pub struct ManaOption {
     /// them.
     #[serde(default, skip_serializing_if = "ManaSteps::is_none")]
     pub then: ManaSteps,
+    /// CR 118.3, 601.2h: the objects its cost may take, where the seat
+    /// chooses them; `effects` say what happens to them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub takes: Option<ManaTakes>,
+}
+
+/// The pick `PayAnswer::Activate.takes` makes for a mana ability's cost.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ManaTakes {
+    /// How many it takes, each another.
+    pub count: u32,
+    /// Indices of object candidates.
+    pub from: Vec<u32>,
+    /// What the rest of the payment needs of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<TakeLimit>,
+}
+
+/// CR 601.2h: all mana abilities of a payment together, their own sources
+/// counted, may use up at most `most` of the candidates `among`; its other
+/// costs need the rest. The same for every option of a decision.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TakeLimit {
+    pub among: Vec<u32>,
+    pub most: u32,
+    /// Whether tapping one uses it up, as giving it up does.
+    pub tapped: bool,
+}
+
+impl ManaTakes {
+    /// Whether `picks` pays the cost, `limit` aside.
+    pub fn admits(&self, picks: &[u32]) -> bool {
+        picks.len() == self.count as usize
+            && (picks.iter().enumerate())
+                .all(|(at, pick)| self.from.contains(pick) && !picks[..at].contains(pick))
+    }
 }
 
 /// What the steps of a mana ability after its mana mean to the player who
@@ -782,13 +820,17 @@ pub enum Answer {
 #[serde(tag = "step", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PayAnswer {
     /// `source` is a `ManaSource.candidate`. With `option`, that ability
-    /// starts at once; with `output` too, its production is chosen up front.
+    /// starts at once; with `output` too, its production is chosen up front,
+    /// and with `takes` the objects its cost takes ([`ManaTakes`]). Without
+    /// either, the engine asks.
     Activate {
         source: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         option: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         output: Option<u32>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        takes: Vec<u32>,
     },
     /// Replace all staged tap payments, clearing them with an empty list.
     Tap {
@@ -810,6 +852,7 @@ impl PayAnswer {
             source,
             option: None,
             output: None,
+            takes: vec![],
         }
     }
     pub fn spending(&self) -> Option<&[GroupSpend]> {

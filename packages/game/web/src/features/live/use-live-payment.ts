@@ -151,7 +151,7 @@ export function useLivePayment({
   const available = useMemo(() => new Map(sources?.map(s => [s.handle, productions(s, nameOf(s.handle))] as const)), [sources]);
   const offeredAs = (steps: readonly PlannedMana[]) => steps.flatMap(step => available.get(step.source)?.filter(p =>
     p.plan.option === step.option && (p.plan.output ?? null) === (step.output ?? null))
-    .map(p => ({ ...p, plan: { ...p.plan, ...(step.hybrid?.length && { hybrid: step.hybrid }), ...(step.pays && { pays: step.pays }) } })) ?? []);
+    .map(p => ({ ...p, plan: { ...p.plan, ...(step.hybrid?.length && { hybrid: step.hybrid }), ...(step.pays && { pays: step.pays }), ...(step.takes?.length && { takes: step.takes }) } })) ?? []);
   const [edit, setEdit] = useState<PaymentEdit | null>(null);
   // Picks stay across a tap reservation's new decision, less any source the reservation took and the mana meant for it.
   const carryKey = payKey && produce ? `taps:${payKey}:${payResolving}` : null;
@@ -548,9 +548,11 @@ export function useLivePayment({
   // An activation's hybrid halves: core asks them as a pick after the
   // activation, answered here from the player's halves, never asked again.
   const announced = useRef<{ from: string; halves: NonNullable<PlannedMana['hybrid']> } | null>(null);
-  const activate = ({ hybrid, pays: _, ...first }: PlannedMana) => {
+  const activate = ({ hybrid, pays: _, takes, ...first }: PlannedMana) => {
     const source = sources?.find(s => s.handle === first.source);
-    if (source && respond({ answer: 'pay', pay: { step: 'activate', ...first, source: source.index } }))
+    // The answer names what the cost takes by candidate; one no longer offered is asked for.
+    const taken = takes?.map(id => asked!.candidates.findIndex(c => c.candidate === 'object' && c.object === id)) ?? [];
+    if (source && respond({ answer: 'pay', pay: { step: 'activate', ...first, source: source.index, ...(taken.length && !taken.includes(-1) && { takes: taken }) } }))
       announced.current = hybrid?.length ? { from: requestKey, halves: hybrid } : null;
   };
   const halvesPick = current && asked && announced.current && announced.current.from !== requestKey ? hybridPick(asked, announced.current.halves) : null;

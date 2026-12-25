@@ -1,5 +1,6 @@
 import { playerAttachments, type PlayEffect } from './play-effect-model.ts';
 import { commanderShort, spokenMana, type PlayAmount, type PlayBadge, type PlayCard, type PlayFace, type PlayLimited, type PlayTableModel } from './play-model.ts';
+export { groupCards } from './play-groups.ts';
 export { attachedKind, attackedShort, commanderShort, MANA_NAMES, spokenMana } from './play-model.ts';
 
 /** Badges and faces both tables build the same way; each host supplies its
@@ -55,7 +56,7 @@ const awayWords = (word: string, names: readonly string[]) => ({ short: `${word}
 
 /** The attackers a permanent blocks, by name (CR 509.1a); `away` while one of them is on a board not shown, or its line isn't. */
 export function blockingBadge(names: readonly string[], away = false): PlayBadge {
-  return { key: 'blocking', ...(away ? { ...awayWords('Blocks', names), choice: true } : { short: 'Blocks' }), label: `Blocking ${names.join(', ')}`, tone: 'accent' };
+  return { key: 'blocking', ...(away ? awayWords('Blocks', names) : { short: 'Blocks' }), label: `Blocking ${names.join(', ')}`, tone: 'accent', choice: true };
 }
 
 /** An attacker's blockers by name (CR 509.1h: it stays blocked with none left); `will` while the block is still drafted, `away` while one of them is on a board not shown. */

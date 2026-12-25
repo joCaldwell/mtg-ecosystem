@@ -149,12 +149,13 @@ function CastList({ ref, groups, layout, onDismiss }: { ref: RefObject<HTMLEleme
   const line = room ? Math.min(LIST.name, Math.max(LIST.least, Math.floor((room.height - fixed) / (total - hidden + (hidden ? 1 : 0))))) : LIST.name;
   const more = hidden;
   const kept = groups.flatMap((g) => { const cut = Math.min(hidden, g.casts.length); hidden -= cut; return cut < g.casts.length ? [{ ...g, casts: g.casts.slice(cut) }] : []; });
+  const told = more > 0 && !kept.length ? toldShort(groups, room?.across ?? 0) : null;
   const show = (card: PlayCard, element: HTMLElement) => play.hover(card, element, true);
   return <section ref={ref} className={styles.list} aria-label="Actions since your last turn" data-cast-list=""
     style={{ inlineSize: room?.width, insetBlockEnd: room?.bottom, visibility: room ? undefined : 'hidden', '--game-cast-line': `${line}px` } as CSSProperties}
     onKeyDown={(e: KeyboardEvent) => { if (e.key === ' ') e.stopPropagation(); }}>
-    {!none && <p className={styles.title} aria-hidden="true">{room && room.width < 170 ? 'Since your turn' : 'Actions since your last turn'}</p>}
-    {more > 0 && <p className={styles.more}>{more} {none ? 'cast' : 'earlier'}, in the log</p>}
+    {!none && !told?.long && <p className={styles.title} aria-hidden="true">{room && room.width < 170 ? 'Since your turn' : 'Actions since your last turn'}</p>}
+    {more > 0 && <p className={styles.more} data-over={none || undefined} data-long={told?.long || undefined} style={told ? { maxInlineSize: room?.across } : undefined}>{told ? told.text : `${more} earlier, in the log`}</p>}
     {kept.map((g) => <div key={g.name} role="group" aria-label={g.name} style={seatTone(g.tone)}>
       <p className={styles.head}><b>{g.name}</b></p>
       {g.casts.map((cast) => {
@@ -169,6 +170,18 @@ function CastList({ ref, groups, layout, onDismiss }: { ref: RefObject<HTMLEleme
       })}
     </div>)}
   </section>;
+}
+
+/** Who did what, where no name has a row of its own: each player's latest, as many as fit one line of
+ * `width`, and how many more. `long` where one each still takes a second line. */
+function toldShort(groups: PlayCasts['groups'], width: number): { readonly text: string; readonly long: boolean } {
+  const kept = groups.map((g) => g.casts.length);
+  const line = () => groups.map((g, i) => {
+    const from = g.casts.length - kept[i]!, rest = g.casts.slice(0, from).reduce((n, cast) => n + cast.count, 0);
+    return `${g.name}: ${g.casts.slice(from).map((cast) => [cast.name.split(',')[0]!, ...words(cast)].join(' ')).join(', ')}${rest ? ` and ${rest} more` : ''}`;
+  }).join(' · ');
+  while (line().length * 7 > width && Math.max(...kept) > 1) kept[kept.indexOf(Math.max(...kept))]!--;
+  return { text: line(), long: line().length * 7 > width };
 }
 
 /** A name whole in its row: a legend goes by its short name, then the size gives way. */
@@ -198,7 +211,9 @@ function listRoom(frame: HTMLElement, was: { readonly width: number; readonly be
   const top = Math.max(0, ...[...over('[data-play-field] [data-play-card], [data-play-seats]'), ...bars].filter((b) => b.top < floor).map((b) => b.bottom));
   // With no room for a name the one line that says so goes right over the hand.
   const none = floor - top < LEAST;
-  return { beside: fits, width: Math.floor(width), height: none ? 0 : Math.round(floor - top), bottom: Math.round(outer.height - (none ? foot : floor)) };
+  // One line of words runs on over the hand, up to the piles.
+  const across = Math.floor((frame.querySelector('[data-play-field]')?.getBoundingClientRect().right ?? outer.right) - outer.left - LIST.side);
+  return { across, beside: fits, width: Math.floor(width), height: none ? 0 : Math.round(floor - top), bottom: Math.round(outer.height - (none ? foot : floor)) };
 }
 
 /** The left edge the hand's cards come to rest at, whatever slides now, and how far apart they stand. */
