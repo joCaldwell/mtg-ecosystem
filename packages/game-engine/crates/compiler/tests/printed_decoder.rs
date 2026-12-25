@@ -141,3 +141,27 @@ fn field_presence_and_discriminator_faults_keep_their_pointers() {
         PrintedFace::decode(&missing.to_string()).unwrap();
     }
 }
+
+#[test]
+fn outlined_ast_traits_preserve_equality_clone_debug_and_tagged_wire_form() {
+    let fixture_a: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/cards/837182db-1bf3-4a2c-bd01-1af9d9873561.json"
+    ))
+    .unwrap();
+    let fixture_b: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/witness-only/cards/416c70ab-f136-43e0-b5d5-9af8d4211c01.json"
+    ))
+    .unwrap();
+    let raw_a = fixture_a["faces"][0]["result"]["abilities"].clone();
+    let raw_b = fixture_b["faces"][0]["result"]["abilities"].clone();
+    let abilities_a = mtg_compiler::ast::decode_abilities_value(raw_a.clone()).unwrap();
+    let abilities_b = mtg_compiler::ast::decode_abilities_value(raw_b).unwrap();
+    assert_eq!(abilities_a, abilities_a.clone());
+    assert_ne!(abilities_a, abilities_b);
+    assert_eq!(
+        mtg_compiler::ast::encode_abilities_value(&abilities_a).unwrap(),
+        raw_a
+    );
+    let dbg = format!("{abilities_a:?}");
+    assert!(!dbg.is_empty() && !dbg.contains("r#"));
+}
