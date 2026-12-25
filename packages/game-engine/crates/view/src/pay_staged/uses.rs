@@ -101,10 +101,6 @@ impl<'a> Staging<'a> {
         let made = |at: &usize| choices[*at].1.made;
         let plain = |p: &Production<'_>| p.cost.is_none() && !p.option.restricted;
         let first = tied.first()?;
-        let costs = |at: &usize| {
-            let option = choices[*at].1.option;
-            (&option.effects, option.reversible)
-        };
         let amount = Quantity::from(i64::try_from(made(first).len()).ok()?);
         // A symbol takes one mana, and none may be left over.
         let room = match part {
@@ -119,7 +115,7 @@ impl<'a> Staging<'a> {
             || !(tied.iter()).all(|at| {
                 plain(&choices[*at].1)
                     && made(at).len() == made(first).len()
-                    && costs(at) == costs(first)
+                    && choices[*at].1.costs() == choices[*first].1.costs()
             })
         {
             return None;
@@ -204,8 +200,8 @@ impl<'a> Staging<'a> {
     }
 }
 
-/// The best of a source's choices, when they are spendable:
-/// useful first, then without side effects, then without a cost or
+/// The best of a source's choices, when they are spendable, and harmful only
+/// where every choice does the same: useful first, then without side effects, then without a cost or
 /// restriction. One click needs just one, or a tie that nothing breaks.
 fn best(
     choices: &[(PlannedMana, Production<'_>)],
@@ -219,7 +215,10 @@ fn best(
     };
     let least = choices.iter().map(|(_, p)| rank(p)).min();
     let tied = (choices.iter().enumerate()).filter(|(_, (_, p))| Some(rank(p)) == least);
-    let fits = |p: &Production<'_>| spendable(p) && !p.made.is_empty();
+    let same_cost =
+        |p: &Production<'_>| choices.iter().all(|(_, other)| p.costs() == other.costs());
+    let fits =
+        |p: &Production<'_>| spendable(p) && !p.made.is_empty() && (!p.harmful() || same_cost(p));
     let tied: Vec<_> = tied.map(|(at, (_, p))| (at, fits(p))).collect();
     if tied.iter().all(|(_, fits)| *fits) {
         tied.into_iter().map(|(at, _)| at).collect()

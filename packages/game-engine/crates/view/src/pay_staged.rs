@@ -198,7 +198,8 @@ pub struct ManaUses {
     /// does instead is better for the rest of the payment. Mana chosen on
     /// activation or a tie needs the menu, but where any mana pays, a tie that
     /// nothing visible can tell apart goes to a color not otherwise owed. It
-    /// may cost something, as its option says; that picks between no colors.
+    /// may cost something, as its option says, where all the source makes costs
+    /// the same.
     pub click: Vec<CostPart>,
 }
 
@@ -388,6 +389,11 @@ impl Production<'_> {
     /// Damage, life, a sacrifice or other step, or an irreversible activation.
     fn harmful(&self) -> bool {
         !self.option.effects.is_empty() || !self.option.reversible
+    }
+
+    /// What using it does besides, apart from a mana cost.
+    fn costs(&self) -> (&[ManaEffect], bool) {
+        (&self.option.effects, self.option.reversible)
     }
 
     /// Whether it may give up a permanent other than its source, and with it

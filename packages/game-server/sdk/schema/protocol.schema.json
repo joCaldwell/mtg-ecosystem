@@ -8034,7 +8034,7 @@
       "description": "What the seat can still pick some mana for.",
       "properties": {
         "click": {
-          "description": "The parts of `pays` for which one click picks it, as nothing its source\ndoes instead is better for the rest of the payment. Mana chosen on\nactivation or a tie needs the menu, but where any mana pays, a tie that\nnothing visible can tell apart goes to a color not otherwise owed. It\nmay cost something, as its option says; that picks between no colors.",
+          "description": "The parts of `pays` for which one click picks it, as nothing its source\ndoes instead is better for the rest of the payment. Mana chosen on\nactivation or a tie needs the menu, but where any mana pays, a tie that\nnothing visible can tell apart goes to a color not otherwise owed. It\nmay cost something, as its option says, where all the source makes costs\nthe same.",
           "items": {
             "$ref": "#/$defs/CostPart"
           },
