@@ -239,12 +239,7 @@ impl Walk<'_, '_> {
                     zone: ZoneExpr::Graveyards,
                     filter,
                 } => self.reads(&ZoneExpr::Graveyards, filter)?,
-                set if set.reads_links() => {}
-                SetExpr::Past {
-                    of: Past::Step { .. },
-                    reached: Some(ZoneExpr::Exile),
-                    ..
-                } => {}
+                set if self.earlier_cards(set) => {}
                 // CR 608.2d: what each player picked from their own cards.
                 SetExpr::Pool {
                     pool: Ref::BoundVar { id },

@@ -188,6 +188,18 @@ impl<'a> Step<'a> {
         self.moves() && self.to == To::Zone(ast::Zone::Library)
     }
 
+    /// Whether what it acts on is off the battlefield after it.
+    pub(super) fn leaves_play(&self) -> bool {
+        matches!(self.to, To::Zone(zone) if zone != ast::Zone::Battlefield)
+    }
+
+    /// CR 400.7j: whether what it acts on goes to a public zone, where a later
+    /// word finds the card it became.
+    pub(super) fn finds_again(&self) -> bool {
+        use ast::Zone::{Battlefield, Exile, Graveyard};
+        matches!(self.to, To::Zone(Battlefield | Exile | Graveyard))
+    }
+
     /// CR 400.7: whether it moves the source.
     pub(super) fn moves_source(&self) -> bool {
         self.may_move()

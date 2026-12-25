@@ -568,7 +568,19 @@ pub(super) fn own_zone_card(
     let what = match referent::successor(cx, what)? {
         Some(object @ Ref::NEXT_OF_SOURCE) if graveyard => SetExpr::One { object },
         _ if cx.own_zone_source && crate::references::names_source(what) => SetExpr::source(),
-        _ => return Err(step(verb, "from")),
+        // CR 400.7j: the card an earlier step put there.
+        _ => match named::live(cx, what)? {
+            Some(SetExpr::Past {
+                of: of @ kir::Past::Step { .. },
+                reached: None | Some(kir::ZoneExpr::Graveyards | kir::ZoneExpr::Graveyard { .. }),
+                filter,
+            }) if graveyard => SetExpr::Past {
+                of,
+                reached: Some(kir::ZoneExpr::Graveyards),
+                filter,
+            },
+            _ => return Err(step(verb, "from")),
+        },
     };
     Ok(cx.act(Verb::Move { what, to }))
 }
