@@ -376,12 +376,7 @@ fn pull(node: &mut Node, mut readers: Vec<Node>, named: bool) -> Result<(), Fail
     match node {
         Node::Keep { node, .. } => pull(node, readers, true),
         Node::Optional { node: offered, .. } => {
-            // Declining performs none of them, and they read nothing then.
-            for reader in &readers {
-                if !holds(offered, std::slice::from_ref(reader))? {
-                    return reject("offered_reader");
-                }
-            }
+            idle_without(offered, &readers.iter().collect::<Vec<_>>())?;
             pull(offered, readers, false)
         }
         Node::Seq(members) => {
@@ -409,6 +404,67 @@ fn pull(node: &mut Node, mut readers: Vec<Node>, named: bool) -> Result<(), Fail
             Ok(())
         }
         _ => reject("reader"),
+    }
+}
+
+/// Refuses `readers` that do something though the player declined `offered`:
+/// only what is done to its cards, or to what it did to them, can be performed
+/// as a part of it.
+fn idle_without(offered: &Node, readers: &[&Node]) -> Result<(), Failure> {
+    let (mut vars, mut names) = (BTreeSet::new(), BTreeSet::new());
+    held(offered, true, &mut vars, &mut names);
+    for reader in readers {
+        if reads_any(reader, &vars, &names)? {
+            held(reader, true, &mut vars, &mut names);
+        }
+        idle(reader, &vars, &names)?;
+    }
+    Ok(())
+}
+
+fn idle(node: &Node, vars: &BTreeSet<u32>, names: &BTreeSet<kir::Past>) -> Result<(), Failure> {
+    // CR 608.2c: "if a creature card is revealed this way" is false when none is.
+    let needs = |condition: &kir::Cond| {
+        let shown = |set: &kir::SetExpr| {
+            (set.shown_cards()).is_some_and(|shown| vars.contains(&shown.var))
+                || matches!(set, kir::SetExpr::Past { of, .. } if names.contains(of))
+        };
+        match condition {
+            kir::Cond::Exists { set } => shown(set),
+            kir::Cond::Compare {
+                left: kir::Amount::Count { set },
+                cmp: kir::Cmp::AtLeast,
+                right,
+            } => shown(set) && (right.as_fixed()).is_some_and(|n| n.is_positive()),
+            kir::Cond::Past {
+                of,
+                is: kir::StepDecision::Accepted,
+            } => names.contains(of),
+            _ => false,
+        }
+    };
+    match node {
+        Node::If {
+            condition,
+            then,
+            otherwise,
+        } => {
+            let false_then = match condition {
+                kir::Cond::All { conditions } => conditions.iter().any(needs),
+                condition => needs(condition),
+            };
+            if !false_then {
+                idle(then, vars, names)?;
+            }
+            match otherwise {
+                Some(otherwise) => idle(otherwise, vars, names),
+                None => Ok(()),
+            }
+        }
+        Node::Do(_) if !reads_any(node, vars, names)? => reject("offered_reader"),
+        node => (0..)
+            .map_while(|at| node.child(at))
+            .try_for_each(|child| idle(child, vars, names)),
     }
 }
 
@@ -484,7 +540,7 @@ pub(crate) fn fold(instructions: &mut Vec<Instruction>, base: usize) -> Result<(
                     .map(|Instruction::Kernel { node, .. }| node)
                     .collect();
                 let Instruction::Kernel { node, .. } = &mut instructions[at];
-                read_inside(node, readers);
+                read_inside(node, readers)?;
                 if whole.is_some()
                     && let Some(id) = unname(node)
                 {
@@ -549,7 +605,7 @@ pub(super) fn fold_members(members: &mut Vec<Node>) -> Result<(), Failure> {
         {
             let end = at + 2 + last;
             let readers: Vec<Node> = members.drain(at + 1..end).collect();
-            read_inside(&mut members[at], readers);
+            read_inside(&mut members[at], readers)?;
         }
         let (first, later) = members[at..].split_first_mut().expect("a step");
         let late = late_readers(first, later.iter())?;
@@ -565,12 +621,21 @@ pub(super) fn fold_members(members: &mut Vec<Node>) -> Result<(), Failure> {
 
 /// Puts `readers` into the body of `binder`. CR 608.2c: "you may look at [it].
 /// If you do, ...": inside what the player accepted, they did.
-fn read_inside(binder: &mut Node, readers: Vec<Node>) {
+fn read_inside(binder: &mut Node, readers: Vec<Node>) -> Result<(), Failure> {
     let accepted = binder.kept().map(|id| kir::Cond::Past {
         of: kir::Past::Step { id },
         is: kir::StepDecision::Accepted,
     });
     let holds = |condition: &kir::Cond| Some(condition) == accepted.as_ref();
+    if let Node::Optional { node: offered, .. } = binder.unnamed() {
+        let accepts = |reader: &&Node| {
+            matches!(reader, Node::If { condition, .. }
+                if holds(condition)
+                    || matches!(condition, kir::Cond::All { conditions } if conditions.iter().any(holds)))
+        };
+        let others: Vec<_> = readers.iter().filter(|reader| !accepts(reader)).collect();
+        idle_without(offered, &others)?;
+    }
     let inside = |mut reader| {
         if let Node::If {
             condition,
@@ -593,6 +658,7 @@ fn read_inside(binder: &mut Node, readers: Vec<Node>) {
     let mut readers: Vec<_> = readers.into_iter().map(inside).collect();
     keep_out_of_shuffles(&mut readers);
     fill(binder, readers);
+    Ok(())
 }
 
 /// CR 701.24b: cards that a later step still moves from where they were shown
