@@ -19,7 +19,7 @@ Fast iteration: web typecheck, affected tests and one screenshot capture of chan
 - `src/design/tokens.css` owns all tokens; component CSS never states raw values.
 - True black surfaces; text tiers meet ≥4.5:1 contrast.
 - Semantics: green (`--add`), red (`--cut`), amber (`--warn`); agents have no colour; blue is for mana only.
-- Gold (`--brand`, `--brand-deep`) marks primary actions, active tabs/toolbar labels, deck title wash and stats bars; muted gold (`--field-focus-line`) marks focused fields; ivory (`--sel`, `--on`) marks selection, button focus and active filters.
+- Gold (`--brand`, `--brand-deep`) marks primary actions, active tabs/toolbar labels, deck title wash and stats bars. Use a gold Badge for waiting edits on deck tabs and their entry points. Sidebar and Inbox counts stay ivory. Muted gold (`--field-focus-line`) marks focused fields. Ivory (`--sel`, `--on`) marks selection, button focus and active filters.
 - Borderless fills (`--surface`, `--overlay` with shadows, `--field-bg`); preserve warning/dashed edges, transparent borders for forced colours and visible focus outlines.
 - System sans everywhere; `--font-heading` (EB Garamond 600) sets major headings only (deck name, Home hero, profile name; pointing to `--font-sans` disables it).
 - No template chrome: sentence-case section heads with count beside, no uppercase eyebrows, commas not middle dots in meta lines, no zero counts, no boxes inside boxes.
