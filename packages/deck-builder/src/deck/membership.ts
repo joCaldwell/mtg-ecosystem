@@ -434,8 +434,9 @@ export function undo(db: Database, actor: Actor, logId: number, options: { parti
   const skipped: string[] = [];
   // Role reversals wait until the adds and cuts are planned: restoring a
   // commander needs the command zone to have room, which the reversal of a
-  // later role change may be what frees.
-  const roles: Change[] = [];
+  // later role change may be what frees. Rows run latest first, so a card's
+  // last word here is the role it had before the act.
+  const roles = new Map<string, Role>();
 
   for (const r of rows) {
     const before = r.before_json ? JSON.parse(r.before_json) : {};
@@ -462,7 +463,7 @@ export function undo(db: Database, actor: Actor, logId: number, options: { parti
       } else if (current?.maybe) {
         inverse.push({ action: "add", oracle_id: r.oracle_id, quantity: r.quantity });
         if (b.role && b.role !== "card")
-          roles.push({ action: "role", oracle_id: r.oracle_id, role: b.role });
+          roles.set(r.oracle_id, b.role);
       } else {
         const slots = liveSlots(db, actor, deckId, b);
         inverse.push({
@@ -474,14 +475,10 @@ export function undo(db: Database, actor: Actor, logId: number, options: { parti
           tag_ids: b.tag_ids ?? [],
         });
         if (b.role && b.role !== "card")
-          roles.push({ action: "role", oracle_id: r.oracle_id, role: b.role });
+          roles.set(r.oracle_id, b.role);
       }
     } else {
-      if (!current || current.maybe) {
-        skipped.push(`${r.card_name} is no longer in the deck`);
-        continue;
-      }
-      roles.push({ action: "role", oracle_id: r.oracle_id, role: before.from ?? "card" });
+      roles.set(r.oracle_id, before.from ?? "card");
     }
   }
 
@@ -495,14 +492,19 @@ export function undo(db: Database, actor: Actor, logId: number, options: { parti
   const now = requireDeck(db, actor, deckId).format;
   if (change && change.after !== now) skipped.push(`The deck is now in ${formatOf(now).name}`);
   const format = formatOf(change?.after === now ? change.before : now);
-  // A commander stays an ordinary card in a format without them.
-  const seated = roles.filter(c => format.commanders || c.action !== "role" || c.role === "card");
-  for (const c of roles) if (!seated.includes(c)) skipped.push(`A ${format.name} deck has no commander for ${requireCardById(db, c.oracle_id).name} to be`);
+  // Only a card the deck holds once the adds and cuts are reversed takes its
+  // role back, and only where the format has commanders.
+  const seated: Extract<Change, { action: "role" }>[] = [];
+  for (const [oracle_id, role] of roles) {
+    const row = findDeckCard(db, actor, deckId, oracle_id), turned = inverse.filter(c => c.oracle_id === oracle_id);
+    const held = turned.reduce((n, c) => c.action === "add" ? n + (c.quantity ?? 1) : c.action === "cut" ? c.park ? 0 : n - Number(c.quantity ?? 1) : n,
+      row && !row.maybe ? row.quantity : 0);
+    if (held > 0 && (role === "card" || format.commanders)) seated.push({ action: "role", oracle_id, role });
+    else if (held > 0) skipped.push(`A ${format.name} deck has no ${role} for ${requireCardById(db, oracle_id).name} to be`);
+    else if (!turned.length && !rows.some(r => r.oracle_id === oracle_id && r.action === "add")) skipped.push(`${requireCardById(db, oracle_id).name} is no longer in the deck`);
+  }
   // Demotions before promotions, so a swapped commander frees its seat first.
-  seated.sort(
-    (a, b) =>
-      Number((a as { role: Role }).role !== "card") - Number((b as { role: Role }).role !== "card"),
-  );
+  seated.sort((a, b) => Number(a.role !== "card") - Number(b.role !== "card"));
 
   return withTransaction(db, () => {
     const log = { deck_id: deckId, kind: "undo" as const, summary: `Undo of #${logId}: ${entry.summary}`, undo_of: logId };

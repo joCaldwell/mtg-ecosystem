@@ -74,5 +74,18 @@ test("over MCP a deck is made in a format, its banned card named and a legal one
     undo(db, OWNER, (db.prepare("SELECT max(id) id FROM log WHERE deck_id = ?").get(led) as { id: number }).id);
     const undone = getDeck(db, OWNER, led);
     assert.deepEqual([undone.deck.format, undone.cards.map(c => [c.name, c.role])], ["commander", [["Isamaru, Hound of Konda", "commander"], ["Plains", "card"]]]);
+
+    // The commander leaves with its format in one edit, and joins with it in another; undo takes each back whole.
+    const last = () => (db.prepare("SELECT max(id) id FROM log WHERE deck_id = ?").get(led) as { id: number }).id;
+    const shape = () => { const { deck, cards } = getDeck(db, OWNER, led); return [deck.format, ...cards.map(c => c.name + " " + c.role)]; };
+    const isamaru = ["Isamaru, Hound of Konda"], whole = shape();
+    await call("edit_cards", { deck: led, format: "modern", remove: [{ card: isamaru[0] }] });
+    const without = shape(), left = last();
+    await call("edit_cards", { deck: led, format: "commander", commanders: isamaru });
+    assert.deepEqual(shape(), whole);
+    undo(db, OWNER, last());
+    assert.deepEqual(shape(), without);
+    undo(db, OWNER, left);
+    assert.deepEqual(shape(), whole);
   } finally { await client.close(); await app.close(); db.close(); }
 });
