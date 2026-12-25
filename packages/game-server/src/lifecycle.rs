@@ -859,7 +859,9 @@ pub async fn run(root: &Path) -> Result<(), String> {
                 }
                 let pause = if paused { broker.host_pause(seat).await.map_err(|e| format!("native head_pause({seat}) failed: {e:?}"))? } else { Default::default() };
                 rule_fault |= pause.rule_fault;
-                let out = matches!(&resume.state, ResumeState::Available { observation } if observation.view.players.iter().any(|p| p.player.0 == seat && p.status == mtg_core::PlayerStatus::Left));
+                // This file can run ahead of the operator's outcome read.
+                let out = !matches!(resume.outcome, Some(RulesResult::Draw))
+                    && matches!(&resume.state, ResumeState::Available { observation } if observation.view.players.iter().any(|p| p.player.0 == seat && p.status == mtg_core::PlayerStatus::Left));
                 // What the table is told, the decider's own view says too.
                 let hidden = wait.token.is_some() && !matches!(&resume.state, ResumeState::Available { observation } if {
                     let view = &observation.view;

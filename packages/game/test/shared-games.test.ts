@@ -196,7 +196,7 @@ test("whoever is out of a game of three stays its spectator while it runs, and m
     // A guest and a bot lose through play. The server goes away before the next sweep.
     const players = [0, 1, 2, 3, 4, 5].map(player => ({ player, status: [1, 3].includes(player) ? "left" : "live" }));
     const proxy = f.adapter.proxy;
-    f.adapter.proxy = async () => ({ status: 200, body: JSON.stringify({ entries: [{ publication: { kind: "view_changed", changes: { view_set: { players, turn: { round: 4 } } } } }] }) });
+    f.adapter.proxy = async () => ({ status: 200, body: JSON.stringify({ entries: [{ publication: { kind: "view_replaced", observation: { view: { players, turn: { round: 4 } } } } }] }) });
     await games.nativeProxy(OWNER, id, poll(id, 0));
     f.adapter.proxy = proxy;
     assert.deepEqual((await games.get(OWNER, id)).out_round, { 1: 4, 3: 4 });
