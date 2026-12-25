@@ -85,8 +85,8 @@ export interface LobbyView {
   mine?: OwnSelection;
   /** Every seat, the host's first. */
   seats: LobbySeat[];
-  /** Which seat just changed decks and invalidated the reader's Ready. */
-  readyResetBy?: number;
+  /** Latest lineup edit since the reader marked Ready. Only the host can edit bots or size. */
+  readyReset?: { kind: "deck" | "bot"; seat: number } | { kind: "size" };
   /** Beyond what the seats show: the server, and why the last start failed. */
   problems: LobbyProblem[];
   /** Only while the viewer still has a seat in the running game. */
