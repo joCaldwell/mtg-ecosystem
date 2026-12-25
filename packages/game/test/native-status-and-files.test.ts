@@ -118,6 +118,11 @@ test("status distinguishes failure classes, retries token mismatches without lea
     f.setStatus(null, [seat]);
     assert.deepEqual((await f.read()).people.filter(person => person.clock_expired).map(person => person.seat), [seat]);
   }
+  // A stalled game without automated seats is no running game.
+  f.setStatus(null); f.state.bots = 0;
+  fs.writeFileSync(f.status, fs.readFileSync(f.status, "utf8").replace('"stalled":false', '"stalled":true'));
+  await assert.rejects(f.read());
+  f.state.bots = 3; f.events.length = 0;
   requests = 1;
   f.setStatus("private-decision-token");
   await assert.rejects(f.read());

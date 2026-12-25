@@ -31,7 +31,7 @@ Limits pause play without deciding outcomes. At table capacity all seats receive
 
 - The site's coordinator names the seat in every call for a person (`SeatCall`, [together.ts](../packages/game/shared/together.ts)), never the browser. The seat comes from `game_grants` alone, read again after every wait: whoever lost it gets 404, and their open poll ends. The host gets a `HostGame`: modes, decks and pins, no account, handle or title. It checks that a bearer belongs to the seat named, and passes on no worker output of a shared game.
 - Every person has their own 30-minute clock. Whoever's runs out, leaves or is removed ends the game for all, without a result. A clock stands still while the host is away.
-- In a game with two or more people every idle stop passes by itself, whatever the browser sends. Losing floating mana always asks. A game with one person follows the browser's settings.
+- In a game with two or more people no idle stop is skipped, whatever the browser sends: skipping would tell that a seat can do nothing. Losing floating mana always asks. A game with one person follows the browser's settings.
 - Someone is online while their event poll is open or ended under 30 seconds ago. Held polls have their own room on the relay.
 
 ## Automated seats

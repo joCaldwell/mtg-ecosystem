@@ -56,15 +56,22 @@ export function createSharedGames(ctx: SharedContext) {
   async function begin(actor: Actor, { lobby_id, revision, request_id }: LobbyRequests["start"]): Promise<SharedLaunch> {
     const inputHash = hash(["shared", lobby_id, revision]);
     const previous = await sql(() => launched(actor, request_id, inputHash));
-    if (previous) { const { game, opening } = await resume(actor, previous.id); return { game: game ?? previous, ...(opening && { opening }) }; }
-    let lobby: FrozenLobby | { problem: LobbyProblem };
-    try {
-      lobby = await sql(() => transaction(() => {
-        const frozen = lobbies.freeze(actor, lobby_id, revision);
-        if (!("problem" in frozen)) ready(actor, frozen);
-        return frozen;
-      }));
-    } catch (error) { if (error instanceof Refused) return { problem: error.problem }; throw error; }
+    if (previous) {
+      // Asking again gets a start going that its server lost, but is no Resume of a game paused for another reason.
+      if (ended(previous) || previous.state === "paused" && previous.pause !== "native_unavailable") return { game: previous };
+      const { game, opening } = await resume(actor, previous.id);
+      return { game: game ?? previous, ...(opening && { opening }) };
+    }
+    const lobby = await sql(() => transaction(() => {
+      const frozen = lobbies.freeze(actor, lobby_id, revision);
+      if ("problem" in frozen) return frozen;
+      try { ready(actor, frozen); return frozen; }
+      catch (error) {
+        if (!(error instanceof Refused)) throw error;
+        lobbies.release(lobby_id, revision, error.problem);
+        return { problem: error.problem };
+      }
+    }));
     if ("problem" in lobby) return lobby;
     const { seats, server_id: server } = lobby;
     dropPrepared(actor.user_id);

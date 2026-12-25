@@ -191,7 +191,8 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   const seated = game ? current : null;
   nameSeats(game?.shared ? game.seats.map(({ handle }) => handle) : []);
   const away = game?.shared && game.state === "active" ? game.seats.flatMap(({ seat, online }) => seat !== game.viewer && online === false ? [seat] : []) : undefined;
-  const waitingStart = !!game && game.starting, inactive = !!game && game.state !== "active" && !waitingStart;
+  // People who wait for each other are told why, and may leave.
+  const waitingStart = !!game && game.starting && !game.shared, inactive = !!game && game.state !== "active" && !waitingStart;
   const endable = !!game && game.state !== "completed" && game.state !== "interrupted";
   const denied = record?.denied === true;
   const wantArchived = !current?.file && !denied && game?.state === "completed" && !game.shared && !game.practice && typeof api.getReplay === "function";

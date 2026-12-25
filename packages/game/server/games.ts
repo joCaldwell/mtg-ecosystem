@@ -96,7 +96,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     if (record.shared && ended(record)) ports.lobbies.ended(record.id);
     return db.prepare("UPDATE game_launches SET record_json=? WHERE id=?").run(JSON.stringify(record), record.id).changes > 0;
   }
-  const save = (record: StoredGame): Promise<boolean> => sql(() => writeRecord(record));
+  const save = (record: StoredGame): Promise<boolean> => sql(() => transaction(() => writeRecord(record)));
   function validLaunch(requestId: string, server: string | undefined): void {
     if (typeof requestId !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(requestId)) throw new ServiceError("Use a stable launch request ID (16–128 letters, numbers, _ or -)");
     if (server !== undefined && (typeof server !== "string" || !/^[a-f0-9]{32}$/.test(server))) throw new ServiceError("That server is no longer connected to your account.", 404);
@@ -456,6 +456,13 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       .map(row => JSON.parse(row.record_json) as StoredGame).filter(game => game.server === server);
   });
 
+  /** Before the host stops a game between people: a result its server has told
+   * them, and the site has not read yet, stands. Callers hold the game's slot. */
+  async function settle(actor: Actor, id: string): Promise<void> {
+    const game = await sql(() => read(actor, id));
+    if (game.shared && game.state === "active") await supervisor.reconcile(game);
+  }
+
   /** The owner pauses every game on one server. Like absence, the pause counts
    * toward neither lifetime nor think time; Resume restarts the same match. */
   async function pauseServer(actor: Actor, server: string): Promise<{ paused: number }> {
@@ -468,6 +475,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       const existing = inflight.get(game.id);
       const task = (async () => {
         await existing?.catch(() => {});
+        await settle(actor, game.id);
         const record = await sql(() => transaction(() => {
           const current = read(actor, game.id);
           // A fault pause stays a fault; only a pause for absence becomes the owner's.
@@ -497,9 +505,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   async function endGame(actor: Actor, id: string): Promise<StoredGame> {
     void speculative.evictOwnerSpeculative(actor.user_id);
     return supervisor.exclusive(id, await sql(() => read(actor, id)), async () => {
-      // Between people, a result the host has already told them stands.
-      const latest = await sql(() => read(actor, id));
-      if (latest.shared && latest.state === "active") await supervisor.reconcile(latest);
+      await settle(actor, id);
       const record = await sql(() => transaction(() => {
         const current = read(actor, id);
         if (ended(current)) throw new ServiceError("This game has already ended.", 409);

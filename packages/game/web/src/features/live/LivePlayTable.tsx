@@ -100,7 +100,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   readonly onHeldChange?: ((held: HeldPasses) => void) | undefined;
   /** A short tone when it becomes the viewer's move; the host keeps the choice. */
   readonly manaWarning: boolean;
-  readonly onManaWarningChange: (on: boolean) => void;
+  readonly onManaWarningChange: ((on: boolean) => void) | undefined;
   readonly moveSound?: boolean;
   readonly onMoveSoundChange?: ((on: boolean) => void) | undefined;
   /** Whether the Effects panel opens by itself when effects begin (a

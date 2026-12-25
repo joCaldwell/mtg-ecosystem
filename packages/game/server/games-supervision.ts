@@ -43,6 +43,9 @@ export function createGameSupervisor(ctx: SupervisionContext) {
   // it a fault that waits for Resume.
   const failures = new Map<string, number>();
   const TOLERATED = 3, RETRIED = 12;
+  // Only seat 0's wait is as new as its read; another person's may be from before
+  // their last answer. Their host's own clock is exact and comes first.
+  const BEHIND_MS = 5_000;
   // A finished game's host keeps serving reads this long, so the human seat's
   // open long poll (≤20 s) and its retries still bring the final view and outcome.
   const FINAL_READS_MS = 30_000;
@@ -185,7 +188,7 @@ export function createGameSupervisor(ctx: SupervisionContext) {
       // A self-hosted server's clock is its own, so its new wait starts when the site first sees it.
       record.waits = status.people.flatMap(({ seat, waiting_since }) => waiting_since === null ? [] :
         [record.waits.find(wait => wait.seat === seat && wait.host_since === waiting_since) ?? { seat, since: record.server ? now() : waiting_since, host_since: waiting_since }]);
-      const late = record.waits.find(wait => now() - Math.max(wait.since, record.resumed_at ?? 0, record.server && changed.get(record.server) || 0) >= thinkTime);
+      const late = record.waits.find(wait => now() - Math.max(wait.since, record.resumed_at ?? 0, record.server && changed.get(record.server) || 0) >= thinkTime + (wait.seat ? BEHIND_MS : 0));
       if (late) return await timedOut(late.seat);
       record.state = "active"; record.pause = null;
       if (!await save(record)) { await call(signal => native.stop(record, "owner_deleted", signal), timeout, { game_id: record.id, stage: "stop", phase: "owner_deleted" }); owned.delete(record.id); return record; }
@@ -299,7 +302,8 @@ export function createGameSupervisor(ctx: SupervisionContext) {
     const rows = await sql(() => db.prepare("SELECT record_json FROM game_launches").all() as { record_json: string }[]);
     const records = rows.map(row => JSON.parse(row.record_json) as StoredGame);
     // Removed people lose their open polls before any host is asked anything.
-    await sql(() => { for (const record of records) goneSeat(record); });
+    const gone = await sql(() => new Set(records.filter(record => goneSeat(record) !== undefined).map(record => record.id)));
+    presence.prune();
     // A game whose server record is gone ends, paused or not, even when its
     // removal was interrupted or predates this process.
     const servers = new Set(records.flatMap(r => r.server && !ended(r) ? [r.server] : []));
@@ -309,7 +313,7 @@ export function createGameSupervisor(ctx: SupervisionContext) {
     // never answers cannot stall supervision of the site's or anyone else's.
     const queues = new Map<string, StoredGame[]>();
     // A game paused for absence comes back when its host answers again.
-    for (const record of records) if ((!["completed", "paused", "interrupted"].includes(record.state)) || record.pause === "native_unavailable" && record.absent_since != null || !record.consumers_stopped || record.shared && !ended(record) || owned.has(record.id) || record.server && removed.has(record.server) && !ended(record)) {
+    for (const record of records) if ((!["completed", "paused", "interrupted"].includes(record.state)) || record.pause === "native_unavailable" && record.absent_since != null || !record.consumers_stopped || gone.has(record.id) || owned.has(record.id) || record.server && removed.has(record.server) && !ended(record)) {
       const key = record.server ?? "", queue = queues.get(key);
       if (queue) queue.push(record); else queues.set(key, [record]);
     }

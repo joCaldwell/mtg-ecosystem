@@ -400,7 +400,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const display = {
     stops, onStopsChange: (next) => { setStops(next); saveStops(account, next); },
     // Between people it always asks, as their host does: not asking would tell.
-    manaWarning: manaWarning || away !== undefined, onManaWarningChange: (on: boolean) => { setManaWarning(on); saveManaWarning(account, on); },
+    manaWarning: manaWarning || away !== undefined, onManaWarningChange: away ? undefined : (on: boolean) => { setManaWarning(on); saveManaWarning(account, on); },
     moveSound, onMoveSoundChange: (on: boolean) => { setMoveSound(on); saveMoveSound(account, on); },
     effectsAuto, onEffectsAutoChange: (on: boolean) => { setEffectsAuto(on); saveEffectsPanel(account, on); },
     effectMarks, onEffectMarksChange: (on: boolean) => { setEffectMarks(on); saveEffectMarks(account, on); },

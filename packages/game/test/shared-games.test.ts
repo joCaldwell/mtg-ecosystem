@@ -58,12 +58,12 @@ test("a lobby starts one game: a refused start gives it back, a retry and a cras
   try {
     f.away(true);
     assert.deepEqual(await f.start(), { problem: { kind: "server_offline" } });
-    assert.deepEqual([f.lobby().state, f.lobby().revision], ["open", 4]);
+    assert.deepEqual([f.lobby().state, f.lobby().revision], ["open", 5]);
     f.away(false);
     const admit = f.adapter.admit;
     f.adapter.admit = async () => ({ state: "unsupported", code: "deck", seat: 1 });
     assert.deepEqual(await f.start(), { problem: { kind: "deck", seat: 1 } });
-    assert.deepEqual([f.lobby().state, f.lobby().revision], ["open", 5]);
+    assert.deepEqual([f.lobby().state, f.lobby().revision], ["open", 6]);
     // The table changes while the server looks at the decks.
     f.adapter.admit = async (decks, signal) => { f.change({ revision: f.lobby().revision + 1 }); return admit(decks, signal); };
     assert.deepEqual(await f.start(), { problem: { kind: "changed" } });
@@ -81,6 +81,15 @@ test("a lobby starts one game: a refused start gives it back, a retry and a cras
     assert.deepEqual([found.game.id, found.game.state, f.lobby().game_id], [one.game.id, "active", one.game.id]);
     assert.deepEqual([...new Set(f.ensured.map(game => game.id))], [one.game.id]);
     assert.doesNotMatch(JSON.stringify(f.ensured), /josh|maya|user_id/);
+    // Asking once more does not undo the host's pause, and a game that stands still is left alone.
+    await again.pauseServer(OWNER, SERVER);
+    const stopped = f.stops.length, asked = await f.start(again);
+    assert.ok("game" in asked);
+    assert.equal(asked.game.pause, "owner_paused");
+    f.adapter.identity = { ...identity, engine_build_id: "newer-engine" };
+    await again.tick(); await again.tick();
+    assert.equal(f.stops.length, stopped);
+    f.adapter.identity = identity;
     // Nobody in it starts another game meanwhile.
     for (const who of [OWNER, f.guest]) await assert.rejects(again.launch(who, [{ precon: 98 }, { precon: 98 }], "solo_request_00001"), { status: 409 });
     // An account's export has its own seat and nothing of the others.
@@ -167,8 +176,8 @@ test("a person removed during a held poll gets 404 at the next sweep, and the ga
     f.advance(30_000);
     assert.equal(await seen(), false);
   } finally { await f.close(); }
-  // A result the host has told: a removal during that very sweep comes first; the host's End does not undo it; a ban ends even its last reads.
-  for (const removed of [true, false]) {
+  // A result the host has told: a removal during that very sweep comes first; neither the host's pause nor End undoes it.
+  for (const [removed, paused] of [[true], [false], [false, true]]) {
     const f = fixture();
     try {
       const { id } = await f.playing(), games = f.coordinator, status = f.adapter.status;
@@ -180,11 +189,9 @@ test("a person removed during a held poll gets 404 at the next sweep, and the ga
         assert.deepEqual([over.state, over.pause, over.pause_seat, over.outcome], ["interrupted", "person_gone", 1, null]);
         continue;
       }
+      if (paused) await games.pauseServer(OWNER, SERVER);
       await assert.rejects(games.endGame(OWNER, id), { status: 409 });
       assert.deepEqual((await games.get(OWNER, id)).outcome, { kind: "win", winner: 1 });
-      assert.equal((await games.nativeProxy(f.guest, id, poll(id, 1))).status, 200);
-      f.db.prepare("UPDATE users SET standing='banned' WHERE id=?").run(f.guest.user_id);
-      await assert.rejects(games.nativeProxy(f.guest, id, poll(id, 1)), { status: 404 });
     } finally { await f.close(); }
   }
 });

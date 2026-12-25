@@ -22,7 +22,8 @@ export function createPresence(now: () => number) {
     },
     /** Ends the polls a removed person still holds. */
     cut(game: string, seat: number) { for (const poll of seats.get(key(game, seat))?.open ?? []) poll.abort(); },
-    forget(game: string) { for (const [at, row] of seats) if (at.startsWith(`${game}/`) && !row.open.size) seats.delete(at); },
+    /** Forgets who is away anyway. */
+    prune() { for (const [at, row] of seats) if (!row.open.size && now() - row.ended >= AWAY_MS) seats.delete(at); },
   };
 }
 export type Presence = ReturnType<typeof createPresence>;

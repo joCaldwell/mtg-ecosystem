@@ -232,7 +232,7 @@ test("a guest of a shared game is told who is away and whose computer is offline
     const { viewer, away, back } = find("GameSession")!.props;
     assert.deepEqual([viewer, [...away]], [1, [0]]);
     for (const own of ["end", "recap", "rename", "saveReplay", "report"]) assert.equal(back[own], undefined, own);
-    r.nextPoll(); r.reads[1]!.resolve(shared("paused", { pause: "native_unavailable", absent_since: 1 })); await flush();
+    r.nextPoll(); r.reads[1]!.resolve(shared("paused", { pause: "native_unavailable", absent_since: 1, starting: true })); await flush();
     assert.match(text(r.render()), /josh’s computer is offline/);
     const buttons = elements(r.render()).filter(node => node.type === "Button" && text(node) !== "Try again");
     assert.deepEqual(buttons.map(text), ["Leave game"]);

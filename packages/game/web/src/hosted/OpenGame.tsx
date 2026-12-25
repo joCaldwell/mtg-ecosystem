@@ -58,7 +58,7 @@ export function OpenGame({ host, game, deckName, rename, onChanged }: {
     <Toolbar label="Current game">
       {stopping ? <Button onClick={onChanged}>Check again</Button> : <>
         <Button variant="primary" disabled={resuming} onClick={() => void resume()}>{resuming ? "Resuming…" : "Resume"}</Button>
-        {rename}
+        {game.owner && rename}
         {game.owner && <Button variant="ghost" disabled={ending !== null || resuming} onClick={() => setEnding({ busy: false })}>End</Button>}
       </>}
     </Toolbar>
