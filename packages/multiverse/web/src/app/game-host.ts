@@ -1,6 +1,7 @@
 import type { GameBrowserHost, GameOpening, ReplayLink, StartingLaunch, StashedLaunch } from "@multiverse/game/browser-host";
 import { lazy, useCallback, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { api, ApiError, type GameLaunchResult, type GameView, type SeatChoice } from "../api/client.ts";
+import type { LobbyView } from "../api/lobbies.ts";
 import { useQuery } from "../api/useQuery.ts";
 import { PHONE_QUERY } from "./breakpoints.ts";
 import { href, navigate } from "./routes.ts";
@@ -31,6 +32,26 @@ function takeLaunch(gameId: string): StashedLaunch | undefined {
   const { launch } = pendingLaunch;
   clearPendingLaunches();
   return launch;
+}
+
+// Never pass a shared opening between routes. Both browsers acquire a fresh
+// authenticated seat on the game page. Only the way back to Play survives.
+export function enterLobbyGame(lobby: LobbyView, account?: number): void {
+  const gameId = lobby.game_id;
+  if (!gameId) return;
+  clearPendingLaunches();
+  try {
+    sessionStorage.setItem(`play.return.${account}`, JSON.stringify({ lobby: lobby.id, gameId }));
+  } catch { /* Back to Play still works without storage. */ }
+  navigate({ page: "live-game", gameId }, { replace: true });
+}
+
+export function lobbyReturn(account: number | undefined, gameId: string) {
+  try {
+    const entry = JSON.parse(sessionStorage.getItem(`play.return.${account}`) ?? "null");
+    if (entry?.gameId === gameId && /^[0-9a-f]{32}$/.test(entry.lobby)) return String(entry.lobby);
+  } catch { /* No return address in this tab. */ }
+  return undefined;
 }
 
 // Saved-games refresh signal when a background or conflicted launch resolves.
@@ -178,7 +199,7 @@ export const gameBrowserHost: GameBrowserHost = {
   beginLaunch,
   navigateGame: (gameId: string, opening?: GameOpening, game?: GameView, hand?: readonly string[]) => {
     cancelDeckImagePrefetch();
-    if (opening || game) stashLaunch(gameId, { ...(opening ? { opening } : {}), ...(game ? { game } : {}), hand });
+    if (!game?.shared && (opening || game)) stashLaunch(gameId, { ...(opening ? { opening } : {}), ...(game ? { game } : {}), hand });
     else clearPendingLaunches();
     markStartingCancelled = null;
     // Leave `startingLaunch` intact until the route commit leaves `/play`

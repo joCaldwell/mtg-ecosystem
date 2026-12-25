@@ -15,6 +15,7 @@ if (typeof location !== "undefined" && !isPublicRoute(parseRoute(location.pathna
 const PublicDeckPage = lazy(() => import("../features/public/PublicDeckPage.tsx").then(m => ({ default: m.PublicDeckPage })));
 const PublicProfilePage = lazy(() => import("../features/public/PublicProfilePage.tsx").then(m => ({ default: m.PublicProfilePage })));
 // The invite link's page is a chunk of its own: a visitor opening one loads nothing else of playgroups.
+const GameInvite = lazy(() => import("../features/play/GameInvite.tsx").then(m => ({ default: m.GameInvite })));
 const JoinPage = lazy(() => import("../features/playgroups/JoinPage.tsx").then(m => ({ default: m.JoinPage })));
 const PublicBrowse = lazy(() => import("../features/browse/index.ts").then(m => ({ default: m.PublicBrowse })));
 export function App() {
@@ -35,6 +36,7 @@ export function App() {
  *  down the sidebar, folders or event stream. */
 function AppRoute({ route }: { route: Route }) {
   const { session } = useSession();
+  if (route.page === "join" && route.game) return <CardProviders><GameInvite code={route.code} key={route.code} /></CardProviders>;
   if (route.page === "join") return <CardProviders><JoinPage code={route.code} key={route.code} /></CardProviders>;
   const publicSignedOut = (route.page === "shared" || route.page === "user" || route.page === "browse") && session.mode !== "local" && !session.user;
   if (publicSignedOut) {
