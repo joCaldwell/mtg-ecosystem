@@ -26,7 +26,7 @@ function fixture() {
   let status: NativeGameStatus = { identity, consumers: [], people: [0, 1].map(seat => ({ seat, waiting_since: null, clock_expired: false })), rule_fault: false, limit_stop: null, outcome: null, catalog_sha256: "c".repeat(64) };
   const adapter: NativeGameAdapter = {
     identity, lifecycle_qualified: true,
-    async admit(_format, decks) { return { state: "supported", identity, decks: decks.map(d => d.cards) }; },
+    async admit(_format, decks) { return { state: "supported", identity, decks }; },
     async checkBoard() { throw new Error("no board"); }, async board() { throw new Error("no board"); }, async lastAnswer() { return 1; },
     async ensure(game) { ensured.push(game); },
     async status() { return status; },

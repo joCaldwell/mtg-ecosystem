@@ -1,6 +1,6 @@
 import type { Actor, ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
 import { playersFit, type Format } from "@mtg-ecosystem/deck-builder/formats";
-import type { GameAdmission, GameCards, GameIdentity, GameOpening, StoredGame, GameStopTarget, NativeGameAdapter, NativeGameStatus, SeatChoice, SeatDeck } from "../shared/contracts.ts";
+import type { AdmittedDeck, GameAdmission, GameIdentity, GameOpening, StoredGame, GameStopTarget, NativeGameAdapter, NativeGameStatus, SeatChoice, SeatDeck } from "../shared/contracts.ts";
 import { hash, playedDecks, sameIdentity, statusValid, validateOpening, type CallFn } from "./games-admission.ts";
 import { hostGame, hostRef, seatCall } from "./host-game.ts";
 import { collectOpening } from "./relay-protocol.ts";
@@ -85,7 +85,7 @@ export function createSpeculativeManager(ctx: SpeculativeContext) {
     server: string | undefined,
     latest: SeatDeck[],
     identity: GameIdentity,
-    played: GameCards[],
+    played: AdmittedDeck[],
   ): void {
     // Fairness gate (fail-closed): speculate only when every opponent seat is
     // explicitly marked as a bot. Any missing or non-bot seat turns it off.

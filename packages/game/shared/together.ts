@@ -26,6 +26,8 @@ export interface HostGame extends HostGameRef {
   /** Seat 0's; part of the start the host saved. */
   deck_sha256: string;
   board_looks?: Record<string, string>;
+  /** Who goes first; the host draws when nobody is named. */
+  starting_player?: number;
   /** Its host must already hold it: a practice game is never dealt anew. */
   practice?: true;
 }

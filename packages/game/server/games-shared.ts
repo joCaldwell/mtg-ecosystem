@@ -3,6 +3,7 @@ import { DEFAULT_FORMAT } from "@mtg-ecosystem/deck-builder/formats";
 import type { GameAdmission, GameCoordinatorOptions, GameIdentity, GameOpening, NativeGameAdapter, PreconDeck, SeatDeck, SeatGrant, StoredGame } from "../shared/contracts.ts";
 import { ended, hash, playedDecks, sameIdentity, type createAdmissionChecker } from "./games-admission.ts";
 import { interrupt, type createGameSupervisor } from "./games-supervision.ts";
+import { leaveMatch } from "./match-score.ts";
 import { precon } from "./bot-decks.ts";
 
 export type SharedLaunch = { problem: LobbyProblem } | { game: StoredGame; opening?: GameOpening };
@@ -88,7 +89,7 @@ export function createSharedGames(ctx: SharedContext) {
         const fresh: StoredGame = { ...newRecord(DEFAULT_FORMAT.id, player, others, admission.identity, server), modes: seats.map(() => "person" as const), shared: true };
         insertLaunch(actor, request_id, inputHash, fresh);
         const sit = db.prepare("INSERT INTO game_people(game_id,seat,user_id,handle) VALUES(?,?,?,?)");
-        for (const { seat, user_id, handle } of seats) sit.run(fresh.id, seat, user_id, handle);
+        for (const { seat, user_id, handle } of seats) { sit.run(fresh.id, seat, user_id, handle); leaveMatch(db, user_id); }
         lobbies.commit(lobby_id, revision, fresh.id);
         return fresh;
       }));
