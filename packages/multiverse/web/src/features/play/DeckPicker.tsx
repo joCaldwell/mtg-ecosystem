@@ -49,7 +49,7 @@ export function DeckPicker({ format, index, decks, current, precons, blocked, re
     (!query || [deck.name, ...deck.commanders, "kind" in deck ? deck.kind ?? "" : "", mine ? folder.name(deck.id) : ""].some(name => name.toLowerCase().includes(query))) &&
     [...colors].every(color => deck.color_identity?.includes(color)));
   const random = rows.filter(deck => keyOf(deck) !== current && !excluded.includes(keyOf(deck)) && !why(deck));
-  const match = index > 0 && !query && !colors && (!mine || (category === "all" && !folder.active));
+  const match = !!onImport && index > 0 && !query && !colors && (!mine || (category === "all" && !folder.active));
   return <Dialog title={index ? `Choose Bot ${index}’s deck` : "Choose your deck"} width="gallery" placement={phone ? "sheet" : "center"} onClose={onClose}
     bodyClassName={styles.picker}>
     <div className={styles.bar}>
