@@ -561,7 +561,7 @@ fn stage_taps_again(txn: &mut RulesTxn, staged: &[(ObjectId, TapPay)]) -> Result
     let fits = |kept: &[(ObjectId, TapPick)], object, pick| {
         let mut all = kept.to_vec();
         all.push((object, pick));
-        let picks: Vec<_> = all.iter().map(|(_, pick)| pick.clone()).collect();
+        let picks: Vec<_> = all.iter().map(|(_, pick)| *pick).collect();
         let pays = asked.shape.assign_taps(&picks).ok()?;
         for ((_, pick), pay) in all.iter_mut().zip(pays) {
             pick.pay = Some(pay);
@@ -584,24 +584,17 @@ fn stage_taps_again(txn: &mut RulesTxn, staged: &[(ObjectId, TapPay)]) -> Result
         }
     }
     for (object, candidate) in displaced {
-        let open = || TapPick {
+        let open = TapPick {
             candidate,
             pay: None,
         };
         let moved = || {
-            let any = |(object, pick): &(ObjectId, TapPick)| {
-                let candidate = pick.candidate;
-                (
-                    *object,
-                    TapPick {
-                        candidate,
-                        pay: None,
-                    },
-                )
-            };
-            fits(&kept.iter().map(any).collect::<Vec<_>>(), object, open())
+            let any = kept
+                .iter()
+                .map(|(object, pick)| (*object, TapPick { pay: None, ..*pick }));
+            fits(&any.collect::<Vec<_>>(), object, open)
         };
-        if let Some(all) = fits(&kept, object, open()).or_else(moved) {
+        if let Some(all) = fits(&kept, object, open).or_else(moved) {
             kept = all;
         }
     }
