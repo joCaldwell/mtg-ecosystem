@@ -236,6 +236,16 @@ impl BoundCostTerm {
         txn: &RulesTxn,
         group: &EventGroup,
     ) -> Result<(), String> {
+        self.payable(txn)?;
+        if self.group(txn)? != *group {
+            return Err("cost term settlement evidence mismatch".into());
+        }
+        Ok(())
+    }
+
+    /// CR 118.3: whether it can be paid as chosen. What replaces the payment
+    /// is settled as it is made.
+    fn payable(&self, txn: &RulesTxn) -> Result<(), String> {
         if let CostTerm::Things(cost) = &self.term {
             // CR 601.2h: bind the chosen tap predicate before the batch.
             // In each position, the same subject must still be able to tap.
@@ -270,9 +280,6 @@ impl BoundCostTerm {
         {
             let source = self.source.ok_or(ILLEGAL_ORDER)?;
             txn.check_cost_term(self.player, source, Some(source), &self.term)?;
-        }
-        if self.group(txn)? != *group {
-            return Err("cost term settlement evidence mismatch".into());
         }
         Ok(())
     }
@@ -398,10 +405,7 @@ impl BoundPayment {
         // What a cost that takes all of something takes is read as it is paid.
         let mut chosen = (self.terms.iter())
             .filter(|bound| !(bound.term.things()).is_some_and(|cost| cost.takes_all()));
-        chosen.all(|term| {
-            let group = term.group(txn);
-            group.is_ok_and(|group| term.check(txn, &group).is_ok())
-        })
+        chosen.all(|term| term.payable(txn).is_ok())
     }
 
     /// CR 101.4, 608.2f: several players' payments, each in its order, whose
