@@ -101,8 +101,8 @@ export interface LobbyRequests {
   /** Two to six seats, as in `size`. */
   create: { server_id: string; players: number; request_id: string };
   join: { code: string };
-  /** For one's own seat. */
-  deck: { revision: number } & DeckChoice;
+  /** For one's own seat. `revision` is the lobby's, as everywhere here; an own deck says its own beside it. */
+  deck: { revision: number; precon: number } | { revision: number; deck_id: number; deck_revision: number };
   /** The host's: a bot with this precon takes a free seat or changes its deck; null takes it away. */
   bot: { revision: number; seat: number; precon: number | null };
   /** The host's. Refused while somebody, a bot too, sits in a seat that would go. */
@@ -137,7 +137,7 @@ const solo = (method: TogetherRoute["method"], path: string): TogetherRoute => (
  * not exist. Before that, as everywhere: signed out 401, an agent 403, and a
  * native call without a seat's bearer 401.
  * Still to come with their handlers: `POST /api/lobbies/:id/bot` and `…/size`, the
- * host's; and `create` for every signed-in person, on a server of their own. */
+ * host's. `create` stays the administrators' until Josh opens it. */
 export const LOBBY_ROUTES = {
   create: route("POST", "/api/lobbies", ["admin"]),
   preview: route("GET", "/api/public/lobby-links/:code", ["anyone"]),
