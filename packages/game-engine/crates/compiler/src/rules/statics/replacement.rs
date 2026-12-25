@@ -35,10 +35,7 @@ pub(in crate::rules) trait Replacing {
     fn place(&mut self, filter: &ast::ObjectFilter) -> Box<dyn crate::operands::Place + '_>;
 
     /// CR 115.4: the one recipient the text announces.
-    fn announced(
-        &mut self,
-        _to: &ast::ObjectRef,
-    ) -> Result<Option<kir::EventRecipients>, Failure> {
+    fn announced(&mut self, _to: &ast::ObjectRef) -> Result<Option<kir::EventRecipients>, Failure> {
         Ok(None)
     }
 

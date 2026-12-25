@@ -18,9 +18,7 @@ pub(super) fn lower(
     };
     let copier = cx.doer(&effect.who)?;
     let may_retarget = match &effect.retarget {
-        Some(retarget) if retarget.optional.is_some() && cx.doer(&retarget.who)? == copier => {
-            true
-        }
+        Some(retarget) if retarget.optional.is_some() && cx.doer(&retarget.who)? == copier => true,
         None => false,
         Some(_) => return Err(step("copy-stack-object", "retarget_chooser")),
     };

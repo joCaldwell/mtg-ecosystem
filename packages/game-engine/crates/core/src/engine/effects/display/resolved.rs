@@ -23,8 +23,8 @@ use super::changes::{compute_unmet_keywords, continuous_mark};
 use super::combat::{combat_mark, combat_rules_text};
 use super::names::{every_player, object_hidden, oracle_display_name, viewer_object_name};
 use super::phrases::{
-    cast_zone, controls, damage_kind_prefix, fallback, list, listed, noun_seen, own,
-    player_inside, player_list, player_name, players_text, signed,
+    cast_zone, controls, damage_kind_prefix, fallback, list, listed, noun_seen, own, player_inside,
+    player_list, player_name, players_text, signed,
 };
 use super::rules::{
     affected_players, changed_amount, counted_event, destination_text, move_event,
@@ -126,9 +126,7 @@ pub(super) fn replacement_effect<O>(
                 .zip(destination_text(instead, ctx.source_name))
                 .map(|(when, dest)| format!("If it would {when}, {dest} instead"))
                 .unwrap_or_else(|| fallback("Replacement", ctx.source_name));
-            let noun = |filter: &Pred| {
-                listed(filter, "permanent", ctx.viewer, ctx.controller)
-            };
+            let noun = |filter: &Pred| listed(filter, "permanent", ctx.viewer, ctx.controller);
             match bound.objects().as_slice() {
                 [target] if object.named().is_some_and(|(_, rest)| rest.is_empty()) => {
                     let mut rows = set_views(std::slice::from_ref(target))?;
@@ -349,8 +347,7 @@ pub(super) fn combat_effect<O>(
         }
         CombatScope::Matching { filter, of, except } => {
             out.table = true;
-            out.affects = listed(filter, "creature", ctx.viewer, ctx.controller)
-            .map(|noun| {
+            out.affects = listed(filter, "creature", ctx.viewer, ctx.controller).map(|noun| {
                 let other = if except.is_some() { "other " } else { "" };
                 let theirs = match of {
                     Some(player) if *player == ctx.viewer => " you control".into(),

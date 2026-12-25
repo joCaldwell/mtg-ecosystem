@@ -623,9 +623,7 @@ pub(in crate::rules) fn answer(
     match &resolved.entry {
         RefEntry::Ref(entry) => match &*entry.r#ref {
             ResolvedRef::Target(target) => match references::target_player(target.slot) {
-                Some(who) if !cx.vars.takes.created() && !references::in_quoted() => {
-                    cx.doer(&who)
-                }
+                Some(who) if !cx.vars.takes.created() && !references::in_quoted() => cx.doer(&who),
                 _ => Ok(PlayerExpr::target(slot(cx, target.slot)?)),
             },
             ResolvedRef::EventPlayer(_) => resolved

@@ -447,9 +447,9 @@ impl ActivationOccurrence {
         match sort {
             None => true,
             Some(kir::AbilitySort::Loyalty) => self.loyalty,
-            Some(kir::AbilitySort::Keyword(family)) => {
-                self.keyword.is_some_and(|keyword| keyword.counts_as(family))
-            }
+            Some(kir::AbilitySort::Keyword(family)) => self
+                .keyword
+                .is_some_and(|keyword| keyword.counts_as(family)),
         }
     }
 }

@@ -159,7 +159,10 @@ impl Knows for ObjectReads<'_> {
     fn closed(&self, atom: &Atom, part: bool) -> bool {
         let shown = match atom {
             Atom::Token | Atom::OwnedBy { .. } => self.moved,
-            Atom::ManaValue { .. } | Atom::IsNot { object: Ref::Source } => true,
+            Atom::ManaValue { .. }
+            | Atom::IsNot {
+                object: Ref::Source,
+            } => true,
             atom => atom.is_characteristic(),
         };
         if self.printed && !shown {
@@ -179,9 +182,7 @@ impl Knows for ObjectReads<'_> {
             Atom::SharesValue { .. } => part,
             Atom::Subtype { subtype } => !crate::cast_subtype::subtype_spelling(subtype),
             Atom::FaceUp | Atom::FaceDown | Atom::BackFaceUp => !self.permanent,
-            Atom::Equipped | Atom::Enchanted | Atom::Modified => {
-                !(self.permanent || self.fighting)
-            }
+            Atom::Equipped | Atom::Enchanted | Atom::Modified => !(self.permanent || self.fighting),
             // The frozen facts don't say whom it blocked.
             Atom::Blocking { attacker: Some(_) } | Atom::Blocked { by: Some(_) } => true,
             Atom::Attacking { .. }

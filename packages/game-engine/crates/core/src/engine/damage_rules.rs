@@ -263,7 +263,8 @@ impl Reader<'_> {
     /// CR 609.7a: a source is wherever it is, but a spell is on the stack.
     fn source_in(self, txn: &RulesTxn, scope: &Scope, d: &PreparedDamage) -> Result<bool, String> {
         let facts = txn.damage_source_appearance(d)?;
-        let there = scope.zone() != Some(&mtg_contracts::kir::ZoneExpr::Stack) || facts.zone == Zone::Stack;
+        let there =
+            scope.zone() != Some(&mtg_contracts::kir::ZoneExpr::Stack) || facts.zone == Zone::Stack;
         Ok(there && self.reads(txn, scope, d.source.object, &facts))
     }
 

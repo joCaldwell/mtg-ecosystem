@@ -69,20 +69,13 @@ pub(super) fn lower(
         _ => return Err(reject("shield")),
     };
     let mut event = DamageEvent {
-        to: p
-            .to
-            .as_deref()
-            .map(|to| cx.recipients(to))
-            .transpose()?,
+        to: p.to.as_deref().map(|to| cx.recipients(to)).transpose()?,
         involving: (p.involving.as_deref())
             .map(|what| cx.source(what))
             .transpose()?,
         ..DamageEvent::new(damage_kind(p.kind))
     };
-    event.by =
-        p.by.as_deref()
-            .map(|by| source(cx, by))
-            .transpose()?;
+    event.by = p.by.as_deref().map(|by| source(cx, by)).transpose()?;
     if p.after.is_some() && uses != ReplacementUses::Next {
         event = crate::rules::statics::read_apart(event, &p.event_scope);
     }
@@ -138,10 +131,7 @@ pub(super) fn redirect(
         },
         _ => return Err(reject("destination")),
     };
-    event.by =
-        r.by.as_deref()
-            .map(|by| source(cx, by))
-            .transpose()?;
+    event.by = r.by.as_deref().map(|by| source(cx, by)).transpose()?;
     Ok(cx.act(Verb::InstallReplacement {
         replacement: kir::Replacement {
             uses,
@@ -155,7 +145,10 @@ pub(super) fn redirect(
 }
 
 /// CR 115.4: the slot of an unqualified "any target".
-pub(super) fn any_target(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<u32>, Failure> {
+pub(super) fn any_target(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+) -> Result<Option<u32>, Failure> {
     let ast::ObjectRef::AnyTarget(target) = what else {
         return Ok(None);
     };
@@ -178,10 +171,7 @@ pub(super) fn any_target(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<O
 }
 
 /// One object the effect names as it is created (CR 608.2h).
-pub(super) fn object(
-    cx: &mut StepCx<'_>,
-    what: &ast::ObjectRef,
-) -> Result<kir::Ref, Failure> {
+pub(super) fn object(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<kir::Ref, Failure> {
     if let Some(host) = attached_host(cx, what, TargetRequirement::Permanent)? {
         return Ok(host);
     }
@@ -203,10 +193,7 @@ pub(super) fn object(
 /// CR 609.7a: a source chosen as the effect is created, or the sources it
 /// names. The shield checks a chosen source's description again as it would
 /// deal damage (CR 609.7b).
-fn source(
-    cx: &mut StepCx<'_>,
-    by: &ast::DamagePreventionBy,
-) -> Result<Scope, Failure> {
+fn source(cx: &mut StepCx<'_>, by: &ast::DamagePreventionBy) -> Result<Scope, Failure> {
     let choice = match by {
         ast::DamagePreventionBy::ObjectRef(what) => {
             return match &**what {

@@ -160,8 +160,14 @@ pub(super) fn player_action_text(
             let from = (from.as_ref().map(played_from_text)).unwrap_or_default();
             Some(match after {
                 0 => format!("can\u{2019}t cast {}{from}", noun.plural()),
-                1 => format!("can\u{2019}t cast more than one {}{from} each turn", noun.single()),
-                n => format!("can\u{2019}t cast more than {n} {}{from} each turn", noun.plural()),
+                1 => format!(
+                    "can\u{2019}t cast more than one {}{from} each turn",
+                    noun.single()
+                ),
+                n => format!(
+                    "can\u{2019}t cast more than {n} {}{from} each turn",
+                    noun.plural()
+                ),
             })
         }
         PlayerAction::Activate { abilities, sources } => {

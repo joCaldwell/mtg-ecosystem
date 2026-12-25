@@ -335,7 +335,12 @@ fn kinds_noun(spec: &TargetSpec, detail: Detail) -> Option<Noun> {
     let nouns =
         (kinds.into_iter().map(|kind| kind_noun(kind, detail))).collect::<Option<Vec<_>>>()?;
     let words = |of: fn(&Noun) -> &String| {
-        alternatives(&nouns.iter().map(|noun| of(noun).clone()).collect::<Vec<_>>())
+        alternatives(
+            &nouns
+                .iter()
+                .map(|noun| of(noun).clone())
+                .collect::<Vec<_>>(),
+        )
     };
     Some(Noun {
         one: words(|noun| &noun.one),
@@ -360,11 +365,14 @@ fn kind_noun(kind: &TargetKind, detail: Detail) -> Option<Noun> {
             if !bare && (!kind.is.is_empty() || holds.chosen.is_some()) {
                 return None;
             }
-            Parts::new(match (holds.spells, holds.abilities()) {
-                (true, false) => "spell",
-                (true, true) => "spell or ability",
-                _ => "ability",
-            }, &asked)
+            Parts::new(
+                match (holds.spells, holds.abilities()) {
+                    (true, false) => "spell",
+                    (true, true) => "spell or ability",
+                    _ => "ability",
+                },
+                &asked,
+            )
         }
     };
     if bare {
@@ -611,7 +619,9 @@ impl<'a> Parts<'a> {
                 self.before.push(non);
                 return Some(());
             }
-            Atom::Attacking { defender: Some(test) } => {
+            Atom::Attacking {
+                defender: Some(test),
+            } => {
                 let player = match &test.player {
                     None => None,
                     Some(AttackPlayerTest::Player { who }) => Some((self.named)(who)?.name),
@@ -619,15 +629,17 @@ impl<'a> Parts<'a> {
                 };
                 let walker = match &test.planeswalker_controller {
                     None => None,
-                    Some(who) => {
-                        Some(format!("a planeswalker {}", (self.named)(who)?.does("control")))
-                    }
+                    Some(who) => Some(format!(
+                        "a planeswalker {}",
+                        (self.named)(who)?.does("control")
+                    )),
                 };
                 let whom: Vec<_> = player.into_iter().chain(walker).collect();
                 if whom.is_empty() {
                     return None;
                 }
-                self.tail.push(after(format!("attacking {}", alternatives(&whom))));
+                self.tail
+                    .push(after(format!("attacking {}", alternatives(&whom))));
                 return Some(());
             }
             Atom::Blocking {
@@ -785,10 +797,7 @@ impl<'a> Parts<'a> {
                     let each: Vec<String> = each.iter().map(|kind| plural(kind)).collect();
                     (either, alternatives(&each))
                 }
-                last => (
-                    words(&[&either, last]),
-                    words(&[&either, &several(last)]),
-                ),
+                last => (words(&[&either, last]), words(&[&either, &several(last)])),
             }]
         } else if let Some((name, first)) = self.subtypes.split_last()
             && !typed
@@ -822,7 +831,10 @@ impl<'a> Parts<'a> {
         let (after_one, after_many): (Vec<_>, Vec<_>) =
             whose.chain(self.with).chain(self.tail).unzip();
         let said = |noun: String, after: Vec<String>| {
-            std::iter::once(noun).chain(after).collect::<Vec<_>>().join(" ")
+            std::iter::once(noun)
+                .chain(after)
+                .collect::<Vec<_>>()
+                .join(" ")
         };
         Some(Noun {
             one: said(alternatives(&one), after_one),

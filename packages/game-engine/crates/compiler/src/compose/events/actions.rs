@@ -318,10 +318,7 @@ pub(super) fn becomes_monstrous(
 ) -> Result<EventPattern, Failure> {
     tiers(trigger, None, Err(unbound()), || {
         if !only(trigger, &["what", "status"])
-            || !matches!(
-                Subject::of(&change.what),
-                Some(Subject::Source)
-            )
+            || !matches!(Subject::of(&change.what), Some(Subject::Source))
         {
             return Ok(None);
         }
@@ -482,7 +479,8 @@ pub(super) fn player_becomes_target(
     if let Some(field) = trigger.first_unread_field(&["who", "of"]) {
         return Err(trigger_field(name, field));
     }
-    let player = crate::operands::event_player(&targeted.who).ok_or_else(|| trigger_field(name, "who"))?;
+    let player =
+        crate::operands::event_player(&targeted.who).ok_or_else(|| trigger_field(name, "who"))?;
     let (by, kind, spell) = targeting(&targeted.of)?.ok_or_else(|| trigger_field(name, "of"))?;
     Ok(EventPattern::BecomesTarget {
         player: Some(player),
@@ -520,7 +518,8 @@ pub(super) fn expends(
         return Err(trigger_field(name, field));
     }
     Ok(EventPattern::Expends {
-        player: crate::operands::event_player(&expends.who).ok_or_else(|| trigger_field(name, "who"))?,
+        player: crate::operands::event_player(&expends.who)
+            .ok_or_else(|| trigger_field(name, "who"))?,
         amount: u32::try_from(expends.amount).map_err(|_| trigger_field(name, "amount"))?,
     })
 }

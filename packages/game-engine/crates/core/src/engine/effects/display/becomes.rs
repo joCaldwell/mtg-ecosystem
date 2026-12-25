@@ -1,8 +1,8 @@
 //! CR 205.1a-b, 613.1d: the words for a continuous effect's changes, with one
 //! phrase for what a card becomes.
 use super::*;
-use mtg_contracts::kir::nouns;
 use mtg_contracts::kir::Supertype;
+use mtg_contracts::kir::nouns;
 
 /// The card types an effect sets or adds, as a type line orders them.
 const KIND_ORDER: [CardKind; 4] = [

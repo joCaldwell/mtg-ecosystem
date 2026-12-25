@@ -73,14 +73,24 @@ impl<'a> StepCx<'a> {
             P::TargetPlayer(target) => {
                 let target = target.as_ref();
                 self.target_players(
-                    (&target.count, target.up_to, target.random, &target.selection_id),
+                    (
+                        &target.count,
+                        target.up_to,
+                        target.random,
+                        &target.selection_id,
+                    ),
                     PlayerExpr::EachPlayer,
                 )
             }
             P::TargetOpponent(target) => {
                 let target = target.as_ref();
                 self.target_players(
-                    (&target.count, target.up_to, target.random, &target.selection_id),
+                    (
+                        &target.count,
+                        target.up_to,
+                        target.random,
+                        &target.selection_id,
+                    ),
                     PlayerExpr::opponents(self.context),
                 )
             }

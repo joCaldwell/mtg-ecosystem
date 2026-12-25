@@ -4,13 +4,13 @@ use crate::operands::{Printed, Thing};
 use mtg_contracts::kir::{self, Atom, Cmp, Cond, PlayerExpr, Ref};
 
 use super::players::{one_of, player, those};
-use crate::operands::Who;
 use super::{
     Read, Site, compare_amounts, compared, fixed, fixed_compare, is_zone, not, public_set, require,
     source,
 };
 use crate::ast;
 use crate::compose::{Failure, present_fields};
+use crate::operands::Who;
 
 pub(super) fn compare(
     site: &Site<'_>,

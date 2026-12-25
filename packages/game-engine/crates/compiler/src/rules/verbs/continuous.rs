@@ -254,9 +254,7 @@ fn gain_controller(
             )?),
             _ => return Err(step("gain-control", "qualified_player")),
         },
-        ast::PlayerRef::TargetPlayer(_) => {
-            cx.doer(who)?
-        }
+        ast::PlayerRef::TargetPlayer(_) => cx.doer(who)?,
         ast::PlayerRef::EachPlayer(_) => return Ok(None),
         // CR 608.2h: a player named through the event, an earlier word or
         // an object, read as the effect is applied.

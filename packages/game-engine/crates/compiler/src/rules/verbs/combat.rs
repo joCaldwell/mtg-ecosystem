@@ -201,7 +201,9 @@ fn lasting(
     };
     let until = match (&turn, &affects) {
         (Some(turn), CombatScope::Matching { of: Some(of), .. })
-            if of == turn && matches!(of, PlayerExpr::Is { .. }) && *of != PlayerExpr::you(cx.context) =>
+            if of == turn
+                && matches!(of, PlayerExpr::Is { .. })
+                && *of != PlayerExpr::you(cx.context) =>
         {
             Some(kir::Until::DuringNextTurn)
         }

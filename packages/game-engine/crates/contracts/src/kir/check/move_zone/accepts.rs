@@ -111,7 +111,10 @@ const CLOSED: &[Closed] = {
         (
             &[Target],
             &[Stack],
-            &[EXILES, &[P::Nth, P::BottomRandom, P::Shuffled, P::Graveyard]],
+            &[
+                EXILES,
+                &[P::Nth, P::BottomRandom, P::Shuffled, P::Graveyard],
+            ],
         ),
         (
             &[Target],
@@ -184,7 +187,10 @@ const CLOSED: &[Closed] = {
         (
             &[Filter],
             &[Hidden, Exile, Stack, Unproven],
-            &[LIBRARY, &[P::ExileUntil, P::Hand, P::Graveyard, P::Battlefield]],
+            &[
+                LIBRARY,
+                &[P::ExileUntil, P::Hand, P::Graveyard, P::Battlefield],
+            ],
         ),
         (&[Filter], &[Exile, Stack, Unproven], &[&[P::Exile]]),
     ]

@@ -14,9 +14,9 @@
 
 use super::{identified_candidate_object, object_candidate_text};
 use crate::engine::{
-    Action, Answer, Candidate, CandidateLabel, ChoiceGroup, Color, Decision,
-    DecisionContext, Frame, OrderDirection, PayFor, PlayerId, Reason, Rules, RulesTxn, Shape, Slot,
-    SlotLabel, SlotRole, Viewer, Zone,
+    Action, Answer, Candidate, CandidateLabel, ChoiceGroup, Color, Decision, DecisionContext,
+    Frame, OrderDirection, PayFor, PlayerId, Reason, Rules, RulesTxn, Shape, Slot, SlotLabel,
+    SlotRole, Viewer, Zone,
 };
 use mtg_contracts::kir::nouns::{self, capital as title};
 use mtg_contracts::kir::{CounterKind, Declaration, Destination, Node};

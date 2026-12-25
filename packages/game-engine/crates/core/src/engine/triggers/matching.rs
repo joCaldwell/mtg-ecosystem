@@ -473,9 +473,9 @@ pub(in crate::engine) fn cast_spell_holds(
                 Atom::Targets { things, only } => Some(cast_targets_hold(
                     txn, things, *only, cast, players, identity,
                 )),
-                Atom::History { query, .. } => {
-                    Some((query.paid_options()).is_some_and(|paid| txn.cast_paid(cast.stack_id, paid)))
-                }
+                Atom::History { query, .. } => Some(
+                    (query.paid_options()).is_some_and(|paid| txn.cast_paid(cast.stack_id, paid)),
+                ),
                 _ => None,
             },
         )
@@ -592,7 +592,9 @@ pub(super) fn cast_facts<'a>(
         game: txn,
         facts,
         token: copy,
-        commander: (!copy).then(|| txn.commander_of(facts.components())).flatten(),
+        commander: (!copy)
+            .then(|| txn.commander_of(facts.components()))
+            .flatten(),
         live,
     }
 }

@@ -21,8 +21,8 @@ pub(crate) use triggers::*;
 pub(crate) use verbs::same_but_entry;
 pub(crate) use verbs::{
     MoveExile, ObjectChoice, StepCx, acted_operand, append_spell_effects, attach_to_result,
-    card_result, cast_keyword_operands, copies_linked,
-    creates_replacement, exile_until_cast, from_your_library, gained_keyword,
-    member_placement, move_exile, move_replaced, named, object_choice,
-    plain_distribution, reveal, step_supply, tap_x, tied_operand, unqualified_distribution,
+    card_result, cast_keyword_operands, copies_linked, creates_replacement, exile_until_cast,
+    from_your_library, gained_keyword, member_placement, move_exile, move_replaced, named,
+    object_choice, plain_distribution, reveal, step_supply, tap_x, tied_operand,
+    unqualified_distribution,
 };

@@ -25,10 +25,10 @@ mod things;
 mod tokens;
 
 use amounts::attribute_stat;
-pub(crate) use amounts::{held, 
-    CounterHolder, count, counted_zone, fixed_positive_amount, fixed_product, lower_counter_amount,
-    lower_number, matching, measured_attribute, object_counter_kind, per_count, printed_x,
-    signed_fixed,
+pub(crate) use amounts::{
+    CounterHolder, count, counted_zone, fixed_positive_amount, fixed_product, held,
+    lower_counter_amount, lower_number, matching, measured_attribute, object_counter_kind,
+    per_count, printed_x, signed_fixed,
 };
 use compare::implied_comparison;
 pub(crate) use compare::{bound, characteristic, held_keyword, lower_counter_comparison};
@@ -54,9 +54,9 @@ pub(crate) use scope::{
 };
 pub(crate) use subjects::{Subject, attached_host, lower_attack_subject};
 pub(crate) use targets::{
-    TargetRequirement, battlefield, bind_any_target, bind_target, bind_target_group,
-    distinct_slot, distinguish, share_graveyard, target_number, target_occurrence, together,
-    target_together, target_zone,
+    TargetRequirement, battlefield, bind_any_target, bind_target, bind_target_group, distinct_slot,
+    distinguish, share_graveyard, target_number, target_occurrence, target_together, target_zone,
+    together,
 };
 pub(crate) use things::{described, recipients, scopes, set, sources, things};
 pub(crate) use tokens::lower_token_recipe;

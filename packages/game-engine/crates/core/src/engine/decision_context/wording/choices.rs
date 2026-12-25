@@ -1,8 +1,6 @@
 //! Library search/order/partition, selection/value prompts, and movement/route helpers.
 
-use super::{
-    PROMPT_LIMIT, Prompt, both, counted, menu, nouns, offers, replacement, title,
-};
+use super::{PROMPT_LIMIT, Prompt, both, counted, menu, nouns, offers, replacement, title};
 use crate::engine::decision_context::{
     identified_candidate_object, object_candidate_text, player_name,
 };

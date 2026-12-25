@@ -108,10 +108,10 @@ pub(super) fn lower(
     };
     let filter = cx.permanents(&selection.filter, None)?;
     Ok(cx.act(Verb::Sacrifice {
-            player,
-            count,
-            up_to,
-            what: SetExpr::battlefield(filter),
+        player,
+        count,
+        up_to,
+        what: SetExpr::battlefield(filter),
     }))
 }
 
@@ -129,10 +129,10 @@ fn all(
     (filter.control, filter.controlled_by) = (None, None);
     let pred = cx.permanents(&crate::references::copied(printed, filter), None)?;
     Ok(cx.act(Verb::Sacrifice {
-            player,
-            count: None,
-            up_to: false,
-            what: SetExpr::battlefield(pred),
+        player,
+        count: None,
+        up_to: false,
+        what: SetExpr::battlefield(pred),
     }))
 }
 
@@ -215,9 +215,9 @@ fn member_sacrifice(
         return Err(operand("sacrifice_filter", "greatest:population"));
     }
     Ok(cx.act(Verb::Sacrifice {
-            player,
-            count: Some(count),
-            up_to: false,
-            what: SetExpr::battlefield(filter),
+        player,
+        count: Some(count),
+        up_to: false,
+        what: SetExpr::battlefield(filter),
     }))
 }

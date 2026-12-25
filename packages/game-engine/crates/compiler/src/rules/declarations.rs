@@ -556,7 +556,10 @@ pub(crate) fn cant_pair(act: CombatAct, filter: Pred, except: bool) -> CombatRul
 
 /// The creatures a combat sentence describes ("Walls", "creatures with
 /// flying"), read at each declaration after every layer (CR 613.11).
-pub(crate) fn declared_creatures(named: &mut impl Declaring, what: &ast::ObjectRef) -> Result<Pred, Failure> {
+pub(crate) fn declared_creatures(
+    named: &mut impl Declaring,
+    what: &ast::ObjectRef,
+) -> Result<Pred, Failure> {
     let filter = match what {
         ast::ObjectRef::Each(x) => &x.filter,
         ast::ObjectRef::All(x) => &x.filter,

@@ -69,7 +69,11 @@ fn spells_cast(
     let mut spells = filter.clone();
     spells.cast = None;
     let spells = crate::references::copied(filter, spells);
-    Ok((caster, Printed::rule().describe(&spells, Thing::Spell)?, from))
+    Ok((
+        caster,
+        Printed::rule().describe(&spells, Thing::Spell)?,
+        from,
+    ))
 }
 
 /// One rule for each gift, while `when` holds. A tap payment is read before X

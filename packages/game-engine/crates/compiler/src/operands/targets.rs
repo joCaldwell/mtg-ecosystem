@@ -84,11 +84,14 @@ pub(crate) fn target_together(
     let ast::ObjectRef::Target(target) = what else {
         return Ok(None);
     };
-    together(target.group_constraints.as_deref(), &mut |most| match most {
-        ast::Amount::Fixed(most) => Ok(Amount::fixed(most.value)),
-        ast::Amount::X(_) if announced => Ok(Amount::announced_x()),
-        _ => Err(operand("target", "group_constraints")),
-    })
+    together(
+        target.group_constraints.as_deref(),
+        &mut |most| match most {
+            ast::Amount::Fixed(most) => Ok(Amount::fixed(most.value)),
+            ast::Amount::X(_) if announced => Ok(Amount::announced_x()),
+            _ => Err(operand("target", "group_constraints")),
+        },
+    )
 }
 
 /// CR 601.2c, 608.2d: what several objects picked at once have in common.

@@ -219,12 +219,9 @@ fn until(
         D::RestOfGame(_) => Ok(kir::Until::Indefinite),
         D::YourNextTurn(_) => Ok(kir::Until::ControllerNextTurn),
         // CR 611.2a: the player who may play them is the one whose turn it is.
-        D::DuringNextTurnOf(turn) if cx.doer(&turn.who)?.is_you() => {
-            Ok(kir::Until::DuringNextTurn)
-        }
+        D::DuringNextTurnOf(turn) if cx.doer(&turn.who)?.is_you() => Ok(kir::Until::DuringNextTurn),
         D::UntilNextLinkedExile(next)
-            if crate::references::names_source(&next.source)
-                && cx.doer(&next.who)?.is_you() =>
+            if crate::references::names_source(&next.source) && cx.doer(&next.who)?.is_you() =>
         {
             Ok(kir::Until::NextLinkedExile)
         }

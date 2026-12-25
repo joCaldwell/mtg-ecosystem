@@ -1,9 +1,6 @@
 //! Decided object choices (`ChoiceDomain::Objects`) and bound audits.
 use crate::kir::check::{CardPool, KirError, RefKind, Walk, kind, names_object, unaudited};
-use crate::kir::{
-    Amount, Atom, CardPick, Node, Past, PlayerExpr, Ref, SetExpr, ZoneExpr,
-    Acting,
-};
+use crate::kir::{Acting, Amount, Atom, CardPick, Node, Past, PlayerExpr, Ref, SetExpr, ZoneExpr};
 use crate::{Capability, Compared, Quantity, Together};
 
 impl Walk<'_, '_> {

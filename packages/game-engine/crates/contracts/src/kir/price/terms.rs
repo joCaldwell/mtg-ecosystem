@@ -3,8 +3,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{Act, Cost, CostCardZone, CostN, CostTerm, CostX, ManaPrice, On, Part, Things};
 use crate::kir::{
-    Amount, Ask, Atom, CounterKind, FoundOn, Held, KirError, Knows, Math, OfPlayer,
-    PlayerCounterKind, Pred, Ref, Stat, Acting, numbered,
+    Acting, Amount, Ask, Atom, CounterKind, FoundOn, Held, KirError, Knows, Math, OfPlayer,
+    PlayerCounterKind, Pred, Ref, Stat, numbered,
 };
 use crate::{ColorHybridSymbol, FunctioningZone, HybridPayment, ManaCost, Quantity, SpendOnly};
 use crate::{Together, x_part};
@@ -604,7 +604,10 @@ impl Things {
                     let permanent = zone == CostCardZone::Battlefield;
                     part.zone == zone
                         && !part.another
-                        && Acting::Payment { battlefield: permanent }.reads(&part.filter)
+                        && Acting::Payment {
+                            battlefield: permanent,
+                        }
+                        .reads(&part.filter)
                 };
                 return !self.random
                     && fits(permanent, CostCardZone::Battlefield)
@@ -627,9 +630,10 @@ impl Things {
             return false;
         }
         match &self.together {
-            None => {
-                Acting::Payment { battlefield: part.zone == CostCardZone::Battlefield }.reads(&part.filter)
+            None => Acting::Payment {
+                battlefield: part.zone == CostCardZone::Battlefield,
             }
+            .reads(&part.filter),
             Some(_) => {
                 matches!(self.n, CostN::Any)
                     && match (self.act, self.total()) {

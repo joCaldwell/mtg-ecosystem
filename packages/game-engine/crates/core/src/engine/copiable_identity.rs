@@ -257,10 +257,7 @@ impl RulesTxn {
     }
 
     /// CR 707.2, 712.1, 716.2: how the card these are values of is printed.
-    pub(crate) fn card_layout(
-        &self,
-        key: ValuesKey,
-    ) -> Result<mtg_contracts::FaceLayout, String> {
+    pub(crate) fn card_layout(&self, key: ValuesKey) -> Result<mtg_contracts::FaceLayout, String> {
         Ok(definition(self, key.card)?.layout)
     }
 

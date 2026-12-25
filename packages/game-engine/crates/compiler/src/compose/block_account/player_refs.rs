@@ -220,7 +220,9 @@ impl Walker<'_> {
                 None => self.evaluated(path.to_owned()),
             },
             // CR 303.4m, 506.2, 726.3: a place that reads it says who that is.
-            P::EnchantedPlayer(_) | P::AttackingPlayer(_) | P::TheMonarch(_)
+            P::EnchantedPlayer(_)
+            | P::AttackingPlayer(_)
+            | P::TheMonarch(_)
             | P::ActivePlayer(_) => {
                 self.evaluated(path.to_owned());
                 if !in_trigger {

@@ -59,10 +59,13 @@ impl Knows for Acting {
     /// How one computed number stands in the description, `closed` says.
     fn number(&self, value: &Amount) -> bool {
         *self == Self::Block
-            && matches!(value, Amount::StatOf {
-                object: Ref::Recipient | Ref::Source,
-                stat: Stat::Power | Stat::Toughness,
-            })
+            && matches!(
+                value,
+                Amount::StatOf {
+                    object: Ref::Recipient | Ref::Source,
+                    stat: Stat::Power | Stat::Toughness,
+                }
+            )
     }
     fn object(&self, object: &Ref, names: Compared) -> bool {
         match (self, names) {
@@ -79,7 +82,10 @@ impl Knows for Acting {
     fn shares(&self, what: SharedCharacteristic, set: &SetExpr) -> bool {
         *self == Self::Payment { battlefield: true }
             && what == SharedCharacteristic::Color
-            && *set == SetExpr::One { object: Ref::Source }
+            && *set
+                == SetExpr::One {
+                    object: Ref::Source,
+                }
     }
     // CR 607.2d: read from the source, which `answers_linked` proves.
     fn answer(&self, _: ValueKind, of: &Ref) -> bool {
@@ -127,9 +133,7 @@ impl Knows for Acting {
             Self::Recipe => !matches!(atom, Atom::Type { .. } | Atom::Subtype { .. }),
             // Read from the characteristics it is cast with.
             Self::Spell => match atom {
-                Atom::ManaValue { value, .. } => {
-                    value.as_fixed().is_none_or(Quantity::is_negative)
-                }
+                Atom::ManaValue { value, .. } => value.as_fixed().is_none_or(Quantity::is_negative),
                 atom => !atom.is_characteristic(),
             },
             Self::Payment { battlefield } => match atom {

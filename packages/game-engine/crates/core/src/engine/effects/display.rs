@@ -29,14 +29,13 @@ pub(in crate::engine) use changes::option_text;
 #[allow(unused_imports)]
 use changes::{change_text, color_words};
 pub(in crate::engine) use mana::{format_mana, mana_key, mana_rule_label};
+pub(in crate::engine) use mtg_contracts::kir::nouns::capital;
 pub(in crate::engine) use names::{effect_source_name, viewer_object_name};
 use names::{live_players, plain_duration};
-pub(in crate::engine) use mtg_contracts::kir::nouns::capital;
 pub(in crate::engine) use phrases::from_top;
 #[allow(unused_imports)]
 use phrases::{
-    article, damage_kind_prefix, fallback, list, player_inside, player_name,
-    possessive,
+    article, damage_kind_prefix, fallback, list, player_inside, player_name, possessive,
 };
 use resolved::{
     ResolvedBody, ResolvedCtx, combat_effect, continuous_effect, copy_effect, max_hand_size_effect,

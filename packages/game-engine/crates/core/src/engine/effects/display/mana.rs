@@ -54,8 +54,8 @@ fn purchase_text(purchase: &ManaPurchase, viewer: PlayerId, owner: PlayerId) -> 
             has,
             paid,
         } => {
-            let mut noun = listed(filter, "spell", viewer, owner)
-                .unwrap_or_else(|| "certain spells".into());
+            let mut noun =
+                listed(filter, "spell", viewer, owner).unwrap_or_else(|| "certain spells".into());
             if let Some(keyword) = paid {
                 noun = format!("{noun} paying {}", keyword.label(false).to_lowercase());
             }
@@ -74,8 +74,8 @@ fn purchase_text(purchase: &ManaPurchase, viewer: PlayerId, owner: PlayerId) -> 
             if source.is_empty() {
                 return format!("activate {what}");
             }
-            let of = listed(source, "source", viewer, owner)
-                .unwrap_or_else(|| "certain sources".into());
+            let of =
+                listed(source, "source", viewer, owner).unwrap_or_else(|| "certain sources".into());
             format!("activate {what} of {of}")
         }
         ManaPurchase::TurnFaceUp { permanent } => {

@@ -162,15 +162,16 @@ fn qualified(filtered: &ast::PlayerRefFiltered, at: &mut dyn Place) -> Result<Wh
         (Some(_), Some(_)) => return Err(operand("player", "other_than")),
     };
     let asked = player_filter_fields(filter);
-    let tested = asked.iter().any(|field| !["other", "otherThan"].contains(field));
+    let tested = asked
+        .iter()
+        .any(|field| !["other", "otherThan"].contains(field));
     // CR 102.2-102.3: "another player" is an opponent.
     if !tested && base == Who::Some(PlayerExpr::EachPlayer) && but == Some(at.you()) {
         return Ok(Who::Some(PlayerExpr::opponents_of(at.you())));
     }
     let vars = at.vars().ok_or_else(|| operand("player", "unnamed"))?;
     let member = vars.bind();
-    let condition =
-        crate::compose::condition::of_member(filter, but, at.you(), vars, member.id())?;
+    let condition = crate::compose::condition::of_member(filter, but, at.you(), vars, member.id())?;
     Ok(base.of(|players| PlayerExpr::Where {
         players: Box::new(players),
         var: member.id(),

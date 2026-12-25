@@ -211,9 +211,9 @@ pub(super) fn fits(
             }
             Ok(true)
         }
-        Together::TotalAtMost { stat, amount } => Ok(txn
-            .total_stat(found.iter().copied(), *stat)?
-            <= txn.amount(task, amount)?),
+        Together::TotalAtMost { stat, amount } => {
+            Ok(txn.total_stat(found.iter().copied(), *stat)? <= txn.amount(task, amount)?)
+        }
         _ => Err("objects picked together by an unread rule".into()),
     }
 }

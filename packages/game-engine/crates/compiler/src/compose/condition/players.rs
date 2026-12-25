@@ -4,8 +4,8 @@ use mtg_contracts::kir::{self, Cond, PlayerExpr};
 
 use super::{Site, compare_amounts, compared, fixed, fixed_compare, is_zone, not, require};
 use crate::ast;
-use crate::operands::Who;
 use crate::compose::{Context, Failure, VarIds, present_fields};
+use crate::operands::Who;
 
 /// CR 500.8, 505.1, 603.4: "if it's [your / the first] combat phase
 /// [of the turn]".
@@ -301,7 +301,8 @@ pub(super) fn one_of(site: &Site<'_>, path: &str, who: &ast::PlayerRef) -> Resul
     // whose combat it is defends, and one that fits is enough.
     if let ast::PlayerRef::DefendingPlayer(_) = who
         && site.defending.is_none()
-        && crate::references::player(who).is_none_or(|one| matches!(one.entry, crate::resolution::RefEntry::Evaluated(_)))
+        && crate::references::player(who)
+            .is_none_or(|one| matches!(one.entry, crate::resolution::RefEntry::Evaluated(_)))
     {
         return Ok(Who::Some(PlayerExpr::opponents_of(PlayerExpr::active())));
     }

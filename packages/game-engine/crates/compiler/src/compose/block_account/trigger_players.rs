@@ -9,9 +9,8 @@ pub(super) fn trigger_player_mentions(
 ) -> Vec<(Participant, String)> {
     use ast::{PlayerRef, Trigger, TriggerDealsDamageTo, TriggerVariant37Whose, TurnOwner};
     use mtg_contracts::kir::EventPlayerRole as Role;
-    let named = |who: &PlayerRef| {
-        crate::operands::event_player(who).is_some_and(|who| !who.is_you())
-    };
+    let named =
+        |who: &PlayerRef| crate::operands::event_player(who).is_some_and(|who| !who.is_you());
     if let Trigger::EventGated(gated) = trigger {
         return trigger_player_mentions(paths, &gated.event, &format!("{at}/event"));
     }
@@ -84,9 +83,7 @@ pub(super) fn trigger_player_mentions(
         {
             Some(("of", Role::TargetingPlayer))
         }
-        Trigger::PlayerAttacks(attack)
-            if named(&attack.who) =>
-        {
+        Trigger::PlayerAttacks(attack) if named(&attack.who) => {
             Some(("who", Role::AttackingPlayer))
         }
         // CR 508.1b, 508.5: the player is the direct destination of the

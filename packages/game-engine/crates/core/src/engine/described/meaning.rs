@@ -705,12 +705,10 @@ impl<'a> Binder<'a> {
                 | ZoneExpr::Library { of }
                 | ZoneExpr::Graveyard { of }
                 | ZoneExpr::Command { of },
-            ) => {
-                match self.owners(txn, of)? {
-                    Resolved::Present(owners) => owners,
-                    Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
-                }
-            }
+            ) => match self.owners(txn, of)? {
+                Resolved::Present(owners) => owners,
+                Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+            },
             _ => vec![],
         };
         // CR 111.7, 406.3: a token is no card, and nothing is known of a card

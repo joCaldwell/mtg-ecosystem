@@ -3,7 +3,9 @@
 //! ([`Holder`]), and the scopes built on both.
 use std::borrow::Cow;
 
-use mtg_contracts::kir::{Amount, Atom, Cmp, Layer, Needs, PlayerDesignation, Pred, Ref, Relation, Resolved, Scope};
+use mtg_contracts::kir::{
+    Amount, Atom, Cmp, Layer, Needs, PlayerDesignation, Pred, Ref, Relation, Resolved, Scope,
+};
 use mtg_contracts::{Characteristics, KeywordAbility, KeywordList, Quantity};
 
 use crate::engine::events::{BaseStats, ObjectBefore};

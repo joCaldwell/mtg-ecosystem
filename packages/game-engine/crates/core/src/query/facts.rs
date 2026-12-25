@@ -6,8 +6,8 @@ use std::convert::Infallible;
 use super::{Attacked, Tri};
 use crate::{ObjectId, PlayerId, Zone};
 use mtg_contracts::kir::{
-    Amount, Cmp, CounterKind, HistoryQuery, ObjectDesignation, PlayerDesignation, PickedValue, Ref, Relation, SetExpr,
-    SharedCharacteristic,
+    Amount, Cmp, CounterKind, HistoryQuery, ObjectDesignation, PickedValue, PlayerDesignation, Ref,
+    Relation, SetExpr, SharedCharacteristic,
 };
 use mtg_contracts::{Characteristics, KeywordAbility, Quantity};
 

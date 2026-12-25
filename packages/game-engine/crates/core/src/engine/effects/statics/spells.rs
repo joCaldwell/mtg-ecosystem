@@ -3,8 +3,7 @@ use crate::engine::described::Binder;
 use mtg_contracts::KeywordAbility;
 use mtg_contracts::kir::Resolved;
 use mtg_contracts::kir::{
-    CastOrigin, Pred, Priced, PricedAction, SpellRuleGift, StaticEffect, StaticRule,
-    ZoneExpr,
+    CastOrigin, Pred, Priced, PricedAction, SpellRuleGift, StaticEffect, StaticRule, ZoneExpr,
 };
 use mtg_contracts::{CardFace, Characteristics, Definition, FunctioningZone, Quantity};
 use std::borrow::Cow;

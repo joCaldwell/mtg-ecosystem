@@ -1121,7 +1121,9 @@ impl HistoryQuery {
             announced: who.announced && matches!(self.event, Damage { .. }),
         };
         if appearance.is_some_and(|is| described(&kept, is).is_err()) {
-            return Err(error("predicate needs facts absent from retained appearance"));
+            return Err(error(
+                "predicate needs facts absent from retained appearance",
+            ));
         }
         Ok(())
     }
@@ -1156,7 +1158,10 @@ impl Knows for Kept {
     fn shares(&self, what: SharedCharacteristic, set: &SetExpr) -> bool {
         self.announced
             && what == SharedCharacteristic::CreatureType
-            && *set == SetExpr::One { object: Ref::Source }
+            && *set
+                == SetExpr::One {
+                    object: Ref::Source,
+                }
     }
     fn closed(&self, atom: &Atom, _part: bool) -> bool {
         match atom {

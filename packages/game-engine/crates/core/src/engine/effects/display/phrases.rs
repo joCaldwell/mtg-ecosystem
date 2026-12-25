@@ -173,7 +173,10 @@ pub(super) fn noun_seen(
     nouns::noun(is, base, &|player| {
         if let PlayerExpr::OpponentsOf { player } = player {
             let who = controller_of(player, controller)?;
-            return Some(Whose::many(format!("{} opponents", possessive(viewer, who))));
+            return Some(Whose::many(format!(
+                "{} opponents",
+                possessive(viewer, who)
+            )));
         }
         let who = controller_of(player, controller)?;
         Some(match who == viewer {

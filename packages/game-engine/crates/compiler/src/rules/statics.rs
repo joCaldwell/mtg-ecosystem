@@ -54,8 +54,8 @@ pub(super) use numbers::number;
 use permissions::{
     exile_cast_spells, granted_graveyard_flashback, library_top_look, look_permission, play_rules,
 };
-use prevention::*;
 pub(super) use prevention::read_apart;
+use prevention::*;
 pub(super) use prohibitions::{activate_prohibition, cast_prohibition, restricted_action};
 use prohibitions::{
     additional_triggers, game_prohibition, player_keywords, player_rule, trigger_suppression,
@@ -64,8 +64,7 @@ use protection::granted_protection;
 use replacement::*;
 pub(super) use replacement::{Replacing, stated_replacement};
 use scope::{
-    and, graveyard_zone, on_host, matching, reached,
-    qualified_condition, same_host, scope, 
+    and, graveyard_zone, matching, on_host, qualified_condition, reached, same_host, scope,
 };
 pub(super) use scope::{spells, whom};
 pub(crate) use spell_grants::*;

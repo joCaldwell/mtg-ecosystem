@@ -90,7 +90,11 @@ fn payer(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Failur
 }
 
 fn at<'a, 'b>(cx: &'a mut StepCx<'b>) -> super::amounts::Step<'a, 'b> {
-    super::amounts::Step { cx, subject: None, mover: None }
+    super::amounts::Step {
+        cx,
+        subject: None,
+        mover: None,
+    }
 }
 
 /// The source itself, or permanents of the payer's choice.

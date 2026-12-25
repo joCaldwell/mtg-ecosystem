@@ -138,8 +138,7 @@ fn validate_pick_stage(
         true => same(minimum, admitted_minimum)? && same(maximum, admitted_maximum)?,
         false => {
             maximum <= remaining.len()
-                && (left()
-                    || same(minimum, admitted_minimum)? && same(maximum, admitted_maximum)?)
+                && (left() || same(minimum, admitted_minimum)? && same(maximum, admitted_maximum)?)
         }
     };
     if !lawful {

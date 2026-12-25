@@ -133,7 +133,8 @@ pub(super) fn untap_by(
     let player = cx.doer(who)?;
     // CR 508.3b: "they" are the one attacker their own words single out.
     let attacker = PlayerExpr::event(kir::EventPlayerRole::AttackingOpponent);
-    let own = player != attacker && matches!(what, ast::ObjectRef::All(_) | ast::ObjectRef::Filter(_));
+    let own =
+        player != attacker && matches!(what, ast::ObjectRef::All(_) | ast::ObjectRef::Filter(_));
     if own && (player.is_group() || !referent::mover_matches(cx, who, &player, what)?) {
         return Err(step("untap", "who"));
     }

@@ -159,7 +159,9 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
         Atom::Designated { designation } => object.try_designated(*designation)?,
         // CR 110.5d: neither status applies to a card or spell.
         // CR 708.4: a spell may be cast face down.
-        Atom::FaceUp | Atom::FaceDown if !matches!(base.zone(), Zone::Battlefield | Zone::Stack) => {
+        Atom::FaceUp | Atom::FaceDown
+            if !matches!(base.zone(), Zone::Battlefield | Zone::Stack) =>
+        {
             Tri::No
         }
         Atom::FaceDown => base.face_down(),
@@ -212,8 +214,9 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
         Atom::Equipped => object.try_bears("Equipment")?,
         Atom::Enchanted => object.try_bears("Aura")?,
         Atom::BackFaceUp => base.transformed(),
-        Atom::Layout { layout } => (base.layout())
-            .map_or(Tri::Unknown, |actual| (actual == Some(*layout)).into()),
+        Atom::Layout { layout } => {
+            (base.layout()).map_or(Tri::Unknown, |actual| (actual == Some(*layout)).into())
+        }
         Atom::Is { object: reference } => base.matches_identity(reference),
         Atom::IsNot { object: reference } => base.matches_identity(reference).negate(),
         Atom::Attached { to } => base.on_a(view, to),

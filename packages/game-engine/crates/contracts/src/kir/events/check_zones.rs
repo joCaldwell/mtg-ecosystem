@@ -122,4 +122,3 @@ pub(super) fn check_cast_identity(pattern: &EventPattern, object: &Pred) -> Resu
     }
     Ok(())
 }
-

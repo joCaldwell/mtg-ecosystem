@@ -195,7 +195,6 @@ pub(super) fn reached(what: &ast::ObjectRef) -> Result<Vec<Scope>, Failure> {
     }
 }
 
-
 /// CR 109.5: whom a static ability says something of.
 pub(in crate::rules) fn whom(who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
     (crate::operands::players(who, &mut Printed::rule())?.doing()).ok_or_else(|| gap("player"))

@@ -45,7 +45,10 @@ pub(in crate::rules) fn read_apart(
 
 /// CR 614.9, 616.1: a mandatory whole-event redirect to the named
 /// permanent. The printed account supplies its source or attached host.
-pub(super) fn static_redirect(r: &ast::DamageRedirection, site: &StaticSite<'_>) -> Result<StaticAbility, Failure> {
+pub(super) fn static_redirect(
+    r: &ast::DamageRedirection,
+    site: &StaticSite<'_>,
+) -> Result<StaticAbility, Failure> {
     use crate::resolution::vocabulary::{RefEntry, ResolvedRef};
     use ast::DamagePreventionEventScopeSources::Simultaneous;
     if r.optional.is_some()

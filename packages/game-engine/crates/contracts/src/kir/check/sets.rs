@@ -411,7 +411,9 @@ impl Walk<'_, '_> {
 
     pub(super) fn audit_verb_count(&self, set: &SetExpr) -> Result<(), KirError> {
         match set {
-            SetExpr::Union { parts } => (parts.iter()).try_for_each(|set| self.audit_verb_count(set)),
+            SetExpr::Union { parts } => {
+                (parts.iter()).try_for_each(|set| self.audit_verb_count(set))
+            }
             SetExpr::Pool {
                 pool: Ref::BoundVar { id },
             } if self.counted_pool == Some(*id) => Ok(()),

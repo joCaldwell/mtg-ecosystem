@@ -1,5 +1,5 @@
-use super::*;
 use super::describe::says_whose;
+use super::*;
 
 /// CR 107.1: a positive fixed number.
 pub(crate) fn fixed_positive_amount(amount: &ast::Amount) -> Result<Quantity, Failure> {
@@ -121,9 +121,7 @@ pub(crate) fn matching(of: &ast::ObjectFilter, at: &mut dyn Place) -> Result<Set
         SetExpr::Union { parts } => parts.as_slice(),
         one => std::slice::from_ref(one),
     };
-    let tells = |part: &SetExpr| {
-        matches!(part, SetExpr::Matching { zone, filter } if zone.hidden() && !filter.is_empty())
-    };
+    let tells = |part: &SetExpr| matches!(part, SetExpr::Matching { zone, filter } if zone.hidden() && !filter.is_empty());
     if parts.iter().any(tells) {
         return Err(operand("amount", "count:hidden-cards"));
     }

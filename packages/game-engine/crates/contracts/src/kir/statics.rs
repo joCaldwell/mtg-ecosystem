@@ -25,13 +25,11 @@ pub use combat::{
 };
 use continuous::{validate_continuous, validate_define_power_toughness};
 use damage::damage_event_valid;
-pub use damage::{
-    DamageDealer, DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount,
-};
+pub use damage::{DamageDealer, DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount};
+pub(super) use entry::granted_entry_supported;
 use entry::validate_entry;
 pub use entry::{EntryCopyCounter, entry_counter_kind};
 pub(super) use entry::{answers_linked, words_linked};
-pub(super) use entry::granted_entry_supported;
 pub(super) use grants::borrowed_abilities_supported;
 use grants::graveyard_grant;
 pub use grants::{
@@ -44,7 +42,9 @@ use replacement::validate_replacement;
 pub use replacement::{ReplacementOrigin, TokenAugmentCount, TokenChange};
 pub(in crate::kir) use replacement::{counted_change, uncast_entrant};
 pub(super) use scopes::enchants_player;
-use scopes::{action_scope_valid, declaration_scope_valid, host_bound, scope_answered, scope_read, scope_told};
+use scopes::{
+    action_scope_valid, declaration_scope_valid, host_bound, scope_answered, scope_read, scope_told,
+};
 use spells::all_hands;
 pub(crate) use spells::counts_all_counter_kinds;
 pub(in crate::kir) use spells::spell_told;
@@ -797,7 +797,11 @@ pub(super) fn player_is_bound(player: &PlayerExpr) -> bool {
 /// CR 303.4b: or the player the ability's Aura enchants.
 fn player_is_affected(player: &PlayerExpr, definition: &crate::Definition) -> bool {
     player_is_bound(player)
-        || (*player == (PlayerExpr::Is { who: Ref::AttachedPlayer }) && enchants_player(definition))
+        || (*player
+            == (PlayerExpr::Is {
+                who: Ref::AttachedPlayer,
+            })
+            && enchants_player(definition))
 }
 
 impl crate::StaticAbility {

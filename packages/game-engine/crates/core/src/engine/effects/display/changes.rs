@@ -8,10 +8,7 @@ use mtg_view::{EffectMark, EffectMarkIcon, EffectMarkTone, VisibleUnmet, keyword
 
 use super::becomes::changes_text;
 use super::names::{effect_source_name, viewer_object_name};
-use super::phrases::{
-    controls, granted_keywords, list, player_name,
-    protection_text, signed,
-};
+use super::phrases::{controls, granted_keywords, list, player_name, protection_text, signed};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ChangeDir {

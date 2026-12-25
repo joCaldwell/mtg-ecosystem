@@ -5,7 +5,7 @@ use mtg_contracts::kir::{
     self, HistoryEvent, HistoryPlayer, HistoryQuery, HistoryWindow, HistoryZone,
 };
 
-use super::{Check, one_player, count_occurrences};
+use super::{Check, count_occurrences, one_player};
 use crate::ast;
 use crate::compose::Failure;
 

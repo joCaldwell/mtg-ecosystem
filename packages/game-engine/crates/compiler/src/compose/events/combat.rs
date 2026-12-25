@@ -226,8 +226,7 @@ pub(super) fn attacks(
                 .transpose()?,
         });
     }
-    let what =
-        Subject::of(&attack.what).ok_or_else(|| trigger_field(name, "what"));
+    let what = Subject::of(&attack.what).ok_or_else(|| trigger_field(name, "what"));
     let defender = attack
         .whom
         .as_deref()

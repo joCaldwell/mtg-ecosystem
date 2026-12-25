@@ -176,13 +176,13 @@ pub(super) fn damage_to_player_prevented(
         if !only(trigger, &["who"]) {
             return Ok(None);
         }
-        Ok(
-            crate::operands::event_player(&prevented.who).map(|player| EventPattern::DamagePrevented {
+        Ok(crate::operands::event_player(&prevented.who).map(|player| {
+            EventPattern::DamagePrevented {
                 source: None,
                 recipient: Some(player),
                 permanent_recipient: None,
-            }),
-        )
+            }
+        }))
     })
 }
 

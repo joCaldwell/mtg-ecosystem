@@ -341,7 +341,10 @@ fn site<'a>(filter: &'a ast::ObjectFilter, around: Said<'a>) -> Result<Where<'a>
             _ => Err(refused("outside_zone")),
         };
     }
-    if strings(&filter.status).iter().any(|status| status == "suspended") {
+    if strings(&filter.status)
+        .iter()
+        .any(|status| status == "suspended")
+    {
         return Ok(Where::One(Site::Suspended));
     }
     if said.zone.is_some() || filter.cls.is_some_and(|cls| cls != Ability && cls != Card) {

@@ -311,7 +311,15 @@ pub(crate) fn whole_declaration_cost(
     x: &ast::CombatRuleDeclarationCost,
     resolving: bool,
 ) -> bool {
-    declaration_cost(&mut Static { resolving, vars: None }, what, x).is_ok()
+    declaration_cost(
+        &mut Static {
+            resolving,
+            vars: None,
+        },
+        what,
+        x,
+    )
+    .is_ok()
 }
 
 fn only_blocked_by(affects: Scope, filter: Pred, condition: Option<Cond>) -> StaticAbility {
