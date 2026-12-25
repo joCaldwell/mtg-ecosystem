@@ -503,7 +503,7 @@ impl Walk<'_, '_> {
 
     /// CR 301.5e, 303.4i: the host an entry names is one permanent, possibly
     /// gone when the cards enter.
-    fn named_host(&self, host: &SetExpr) -> Result<(), KirError> {
+    pub(in crate::kir::check) fn named_host(&self, host: &SetExpr) -> Result<(), KirError> {
         let host = self.origin(host)?;
         let one = host.one && (host.at == At::Battlefield || named_alive(host.named));
         match host.refusal {

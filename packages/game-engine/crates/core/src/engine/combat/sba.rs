@@ -372,6 +372,7 @@ fn state_based_sweep(
     for (o, current) in &attachment_candidates {
         txn.attachment_sba_for(o, current, &mut occurrences)?;
     }
+    crate::engine::attachments::older_roles(txn, &attachment_candidates, &mut occurrences)?;
     occurrences.extend(
         annihilation_candidates
             .into_iter()

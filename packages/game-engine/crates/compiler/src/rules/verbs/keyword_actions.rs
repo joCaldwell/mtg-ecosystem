@@ -145,6 +145,7 @@ pub(super) fn incubate(
                 amount: amount.clone(),
                 only: None,
             }],
+            attached: None,
         })
     })
 }
@@ -318,6 +319,7 @@ fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action, player: PlayerE
                     tapped: false,
                     attacking: None,
                     counters: vec![],
+                    attached: None,
                 })),
                 keep: None,
             }
@@ -659,6 +661,7 @@ fn one_token(controller: PlayerExpr, token: TokenRecipe) -> kir::Node {
         tapped: false,
         attacking: None,
         counters: vec![],
+        attached: None,
     })
 }
 

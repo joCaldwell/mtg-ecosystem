@@ -388,6 +388,7 @@ impl Verb {
                 tapped,
                 attacking,
                 counters,
+                attached,
             } => {
                 let row = Row::by(
                     Players(controller),
@@ -398,6 +399,7 @@ impl Verb {
                         tapped: *tapped,
                         attacking: attacking.as_ref(),
                         counters,
+                        attached: attached.as_ref(),
                     },
                 )
                 // CR 111.1: a singular word needs exactly one printed token.

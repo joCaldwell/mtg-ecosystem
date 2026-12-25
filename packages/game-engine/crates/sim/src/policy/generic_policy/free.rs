@@ -402,7 +402,9 @@ impl<'a> Reader<'a> {
                 ..
             }
             | Verb::CreateTokens {
-                controller: player, ..
+                controller: player,
+                attached: None,
+                ..
             } if own(player) => true,
             Verb::PutCounters { parts }
                 if parts.iter().all(|part| {

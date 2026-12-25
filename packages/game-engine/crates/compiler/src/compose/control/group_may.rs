@@ -143,6 +143,7 @@ pub(super) fn act(node: &mut Node, group: &PlayerExpr, acting: &PlayerExpr) -> b
             tapped: _,
             attacking: None,
             counters,
+            attached: None,
         } if counters.is_empty()
             && parts.iter().all(|part| {
                 let kir::TokenSpec::Recipe(recipe) = &part.token else {

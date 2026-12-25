@@ -28,6 +28,7 @@ pub(super) fn lower(
         tapped,
         attacking,
         counters: vec![],
+        attached: None,
     };
     let controller = match who {
         None | Some(ast::PlayerRef::You(_)) => PlayerExpr::you(cx.context),
@@ -40,6 +41,30 @@ pub(super) fn lower(
         Some(who) => cx.doer(who)?,
     };
     Ok(cx.act(create(controller)))
+}
+
+/// CR 111.10j-r, 303.4i: "create a [name] Role token attached to [creature]".
+pub(super) fn role(cx: &mut StepCx<'_>, e: &ast::EffectCreateRole) -> Result<Instruction, Failure> {
+    let name = e.role.as_str();
+    let kind =
+        PredefinedToken::from_name(name).ok_or_else(|| operand("token", format!("role:{name}")))?;
+    let count = amount(cx, &e.count, e.for_each.as_deref())?;
+    let attached = Some(attach::entry_host(cx, &e.attached_to)?);
+    let controller = match e.who.as_deref() {
+        None => PlayerExpr::you(cx.context),
+        Some(who) => cx.doer(who)?,
+    };
+    Ok(cx.act(Verb::CreateTokens {
+        controller,
+        parts: vec![kir::TokenPart {
+            count,
+            token: kir::TokenSpec::Recipe(kind.recipe().clone()),
+        }],
+        tapped: false,
+        attacking: None,
+        counters: vec![],
+        attached,
+    }))
 }
 
 /// CR 111.1, 707.2, 608.2b: "you create a token that's a copy of target
@@ -100,6 +125,7 @@ fn copy_of(
         tapped: *tapped == Some(true),
         attacking,
         counters: vec![],
+        attached: None,
     };
     // CR 607.2a, 607.3: "the exiled card" is each card exiled with this, "a
     // card exiled with this" one that you choose.

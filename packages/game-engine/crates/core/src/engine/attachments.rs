@@ -680,6 +680,7 @@ fn player_targetable_by(
     )
 }
 fn attachment_sbas(txn: &RulesTxn, occurrences: &mut Vec<ProposedEvent>) -> Result<(), String> {
+    let mut present = vec![];
     for o in txn
         .state
         .rules
@@ -691,6 +692,43 @@ fn attachment_sbas(txn: &RulesTxn, occurrences: &mut Vec<ProposedEvent>) -> Resu
         // longer an Aura or Equipment (CR 205.1a) becomes unattached.
         let current = txn.structural_characteristics(o.id)?;
         attachment_sba_for(txn, o, &current, occurrences)?;
+        present.push((o, current));
+    }
+    older_roles(txn, &present, occurrences)
+}
+
+/// CR 303.7a, 704.5z: of the Roles one player controls on a permanent, all
+/// but the newest go to their owners' graveyards. Roles attached at the same
+/// time were made by one instruction and are alike, so which of those stays
+/// makes no difference (CR 613.7m).
+pub(super) fn older_roles(
+    txn: &RulesTxn,
+    present: &[(&Object, std::borrow::Cow<'_, Characteristics>)],
+    occurrences: &mut Vec<ProposedEvent>,
+) -> Result<(), String> {
+    let mut newest = BTreeMap::<_, &Object>::new();
+    for (role, current) in present {
+        if role.attached_to.is_none() || !current.has_subtype("Role") {
+            continue;
+        }
+        let held = newest
+            .entry((role.attached_to, role.controller))
+            .or_insert(role);
+        let age = |role: &Object| (role.attachment_timestamp, role.id);
+        let older = match age(role).cmp(&age(held)) {
+            std::cmp::Ordering::Equal => continue,
+            std::cmp::Ordering::Less => role,
+            std::cmp::Ordering::Greater => std::mem::replace(held, role),
+        };
+        let goes = |event: &ProposedEvent| matches!(event, ProposedEvent::Move { object, .. } if *object == older.id);
+        if !occurrences.iter().any(goes) {
+            occurrences.push(ProposedEvent::Move {
+                object: older.id,
+                destination: Zone::Graveyard {
+                    owner: txn.card_owner(older.id.card).ok_or("missing role owner")?,
+                },
+            });
+        }
     }
     Ok(())
 }

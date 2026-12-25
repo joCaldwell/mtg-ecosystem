@@ -179,6 +179,7 @@ fn mobilize(n: Amount, block: u32) -> TriggeredAbility {
         tapped: true,
         attacking: Some(kir::AttackEntry::Chosen { player: None }),
         counters: vec![],
+        attached: None,
     });
     let sacrifice = Verb::Sacrifice {
         player: you,

@@ -378,6 +378,7 @@ pub(super) fn token_equipment(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 tapped: false,
                 attacking: None,
                 counters: vec![],
+                attached: None,
             })
             .keep(0),
             crate::rules::attach_to_result(kir::Ref::Source, host, kir::SetExpr::kept(0)),
@@ -543,6 +544,7 @@ fn fabricate(n: u32, block: u32) -> Result<TriggeredAbility, Failure> {
         tapped: false,
         attacking: None,
         counters: vec![],
+        attached: None,
     });
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     program.instructions.push(kernel(

@@ -116,6 +116,7 @@ pub(super) fn death_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                     tapped: false,
                     attacking: None,
                     counters: vec![],
+                    attached: None,
                 }),
                 block,
             ));

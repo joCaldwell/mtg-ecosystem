@@ -224,6 +224,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::CreateDelayedTrigger(_)
                 | E::CreateReflexiveTrigger(_)
                 | E::CreateToken(_)
+                | E::CreateRole(_)
                 | E::Incubate(_)
                 | E::CreatureType(_)
                 | E::Damage(_)

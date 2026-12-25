@@ -342,9 +342,13 @@ fn collect_event_facts(
             collected.objects.extend(looked.iter().copied());
         }
         ProposedEvent::CreateTokens {
-            controller, spec, ..
+            controller,
+            spec,
+            attached,
+            ..
         } => {
             collected.players.insert(*controller);
+            collected.objects.extend(attached);
             // CR 608.2m, 707.2: a copy reads a present original's
             // incarnation. A departed source is read from its kept facts
             // (CR 608.2h) and is no longer an object this event affects.

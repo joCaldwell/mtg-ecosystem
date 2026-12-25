@@ -120,6 +120,7 @@ fn lower_amass(
                     tapped: false,
                     attacking: None,
                     counters: vec![],
+                    attached: None,
                 })),
                 otherwise: None,
             },

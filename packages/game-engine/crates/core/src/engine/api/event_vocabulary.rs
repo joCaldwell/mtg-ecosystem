@@ -163,6 +163,9 @@ pub enum ProposedEvent {
         /// CR 122.6, 614.1c: each token enters with these counters.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         counters: Vec<CounterAmount>,
+        /// CR 303.4i: the one permanent an Aura token is created attached to.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attached: Option<ObjectId>,
     },
     RemovePlayerCounters {
         player: PlayerId,

@@ -984,7 +984,7 @@ fn access(
             (read, write)
         }
 
-        ProposedEvent::CreateTokens { spec, .. } => {
+        ProposedEvent::CreateTokens { spec, attached, .. } => {
             let mut reads = BTreeSet::from([FactKey::TokenAllocation]);
             // CR 707.2, 608.2h: a present original's row; a departed one
             // is read from its stack entry's kept facts, not a card row.
@@ -993,6 +993,7 @@ fn access(
             {
                 reads.insert(FactKey::Object(original.card));
             }
+            reads.extend(attached.map(|host| FactKey::Object(host.card)));
             (reads, BTreeSet::from([FactKey::TokenAllocation]))
         }
         ProposedEvent::GivePlayerCounters { player, .. }

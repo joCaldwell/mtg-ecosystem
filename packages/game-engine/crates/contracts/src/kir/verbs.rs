@@ -283,6 +283,10 @@ pub enum Verb {
         /// CR 122.6, 614.1c: each token enters with these counters.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         counters: Vec<EntryCounter>,
+        /// CR 303.4i: the permanent an Aura token is created attached to; it
+        /// isn't created if it can't enchant exactly that.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attached: Option<SetExpr>,
     },
     /// CR 701.17.
     Mill {
@@ -545,7 +549,7 @@ impl Verb {
     pub fn fixed_token_recipe(&self) -> bool {
         let fixed =
             |amount: &Option<Amount>| amount.as_ref().is_none_or(|a| a.as_fixed().is_some());
-        matches!(self, Self::CreateTokens { controller, parts, .. }
+        matches!(self, Self::CreateTokens { controller, parts, attached: None, .. }
         if controller.is_you()
             && parts.iter().all(|part| {
                 // CR 107.3b: an announced X is one number for every pass.

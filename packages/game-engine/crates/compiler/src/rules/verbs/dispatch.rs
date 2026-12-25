@@ -69,6 +69,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Unattach(_)
         | E::Destroy(_)
         | E::CreateToken(_)
+        | E::CreateRole(_)
         | E::Incubate(_)
         | E::Goad(_)
         | E::Variant31(_)
@@ -168,7 +169,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Venture(_)
         | E::EmpowerJace(_)
         | E::Vote(_)
-        | E::CreateRole(_)
         | E::Amass(_)
         | E::Variant75(_)
         | E::ShufflePile(_)
@@ -599,6 +599,10 @@ fn dispatch_combat_and_counters(
                 &e.token,
                 e.for_each.as_deref(),
             )
+        }
+        E::CreateRole(e) => {
+            reads_only(s, &["who", "role", "count", "attachedTo", "forEach"])?;
+            tokens::role(cx, e)
         }
         E::Incubate(e) => {
             reads_only(s, &["who", "amount", "times"])?;

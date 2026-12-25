@@ -413,3 +413,41 @@ fn champion_backup_recover_and_earthbend() {
         ),
     ]);
 }
+
+/// CR 111.10j-r, 303.7a: Role tokens.
+#[test]
+fn roles_are_created_attached_and_the_newest_stays() {
+    const BEARS: &str = record!("14c8f55d-d177-4c25-a931-ebeb9e6062a0");
+    const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
+    const CUT_IN: &str = record!(witness_only "9b205900-ec39-455e-900b-615ece08a07f");
+    run_cases(&[
+        (
+            "CR 303.7a, 704.5z: your next Role on a creature puts the last one into the graveyard",
+            &[
+                record!(witness_only "00807825-88e5-4b88-8527-a49f553a91be"),
+                CUT_IN,
+                BEARS,
+            ],
+            "any; 0H Witch's Mark; 0H Cut In; 0B Grizzly Bears; 1B Grizzly Bears; 0B Mountain*6; libs Forest*9",
+            "play 0 t=2 pay=4,5 prio; choice; opt n; settle; chk pt 2=3/3; chk attach T0=2; play 1 t=3,2 pay=6,7,8,9; settle; recover; chk zone 3=G1; chk life 1=39; chk pt 2=2/2; to DeclareAttackers; atk 2->1; settle",
+            "pt 2=3/3; tok 0=1; life 0=40",
+        ),
+        (
+            "CR 303.4i: no Role is created for a creature that is gone",
+            &[CUT_IN, BEARS, MURDER],
+            "any; 0H Cut In; 0H Murder; 0B Grizzly Bears; 1B Grizzly Bears; 0B Mountain*4; 0B Swamp*3; libs Forest*9",
+            "play 0 t=3,2 pay=4..=7 prio; play 1 t=2 pay=8,9,10; settle",
+            "zone 2=G0; zone 3=G1; tok 0=0",
+        ),
+        (
+            "CR 608.2f: one Role for each creature",
+            &[
+                record!(witness_only "0a0a051c-59ed-4286-b842-a34da7ef15d5"),
+                BEARS,
+            ],
+            "any; 0H Asinine Antics; 0B Grizzly Bears; 1B Grizzly Bears; 2B Grizzly Bears; 0B Island*4; libs Forest*9",
+            "play 0 pay=4..=7; settle; recover",
+            "pt 1=2/2; pt 2=1/1; pt 3=1/1; tok 0:Cursed=2; ctrl T0=0",
+        ),
+    ]);
+}

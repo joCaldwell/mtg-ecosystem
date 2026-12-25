@@ -49,6 +49,7 @@ pub enum Evaluated<'a> {
         tapped: bool,
         attacking: Option<&'a AttackEntry>,
         counters: &'a [EntryCounter],
+        attached: Option<&'a SetExpr>,
     },
     Move {
         what: &'a SetExpr,

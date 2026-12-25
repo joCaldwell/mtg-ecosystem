@@ -17,9 +17,11 @@ impl VerbDesc for Tokens {
                 parts,
                 attacking,
                 counters,
+                attached,
                 ..
             } => {
                 walk.attack_entry(attacking.as_ref())?;
+                attached.iter().try_for_each(|host| walk.set(host))?;
                 // CR 107.2: as for a stat, an unavailable number is zero.
                 for entry in counters {
                     walk.partial_operand(|part| part.amount(&entry.amount))?;
@@ -43,6 +45,9 @@ impl VerbDesc for Tokens {
                     match token {
                         TokenSpec::Recipe(recipe) => {
                             recipe.validate().map_err(KirError::Type)?;
+                            if recipe.enchant.is_some() != attached.is_some() {
+                                return Err(KirError::Type("an Aura token's host".into()));
+                            }
                             for stat in recipe.power.iter().chain(&recipe.toughness) {
                                 // CR 107.2: an unavailable stat can be zero
                                 // without preventing creation of the token.
@@ -89,9 +94,11 @@ impl VerbDesc for Tokens {
                 parts,
                 attacking,
                 counters,
+                attached,
                 ..
             } => {
                 walk.audit_attack_entry(attacking)?;
+                attached.map_or(Ok(()), |host| walk.named_host(host))?;
                 for entry in counters {
                     // CR 122.1, 306.5b: loyalty comes from the printed value.
                     if !entry.counter.valid() || walk.player_group.is_some() {
