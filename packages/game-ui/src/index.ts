@@ -22,7 +22,7 @@ export { PlayImg, PlayPanel, PlayPanelCounts, PlayPanelDigest, PlayPanelDigestMa
 export type { PlayPanelNames } from './PlayPanel.tsx';
 export { PlayLog } from './PlayLog.tsx';
 export type { PlayLogCard, PlayLogLine, PlayLogMore, PlayLogPart, PlayLogRun, PlayLogTurn, PlayLogWord } from './PlayLog.tsx';
-export { PlayEffectArt, PlayEffectLines, PlayEffectMarks, PlayEffectTip, PlayEffects, effectLine, effectSubline } from './PlayEffects.tsx';
+export { PlayEffectArt, PlayEffectLines, PlayEffectMarks, PlayEffectTip, PlayEffects, effectSubline } from './PlayEffects.tsx';
 export { usePlay } from './play-context.ts';
 export type * from './play-model.ts';
 export type * from './play-adapter.ts';
@@ -35,7 +35,7 @@ export { CenterStage, type LibraryPlacement, type LibraryRow } from './CenterSta
 export { placeAll, placementSteps } from './stage-steps.ts';
 export { MANA_NAMES, PLAY_MANA, commanderShort, spokenMana } from './play-model.ts';
 export { guardAdapter, readOnlyAdapter, viewerModel } from './play-adapter.ts';
-export { PLAY_EFFECT_ENDS, boardSeats, effectBoard, groupEffects, markGroups } from './play-effect-model.ts';
+export { PLAY_EFFECT_ENDS, boardSeats, effectBoard, effectLine, groupEffects, markGroups } from './play-effect-model.ts';
 export { decodeHandles } from './play-groups.ts';
 export { DieShape, type PlayDieSides } from './PlayDie.tsx';
 export { coinSummary, type CoinFace, type CoinResult } from './coin-result.ts';

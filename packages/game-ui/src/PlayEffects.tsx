@@ -1,6 +1,5 @@
 import { useMemo, useState, type CSSProperties } from 'react';
 import { alike, groupEffects, joined, markGroups, panelLine, type PlayEffect } from './play-effect-model.ts';
-export { effectLine } from './play-effect-model.ts';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayArrow } from './PlayArrow.tsx';
 import { PlayManaText } from './PlayMana.tsx';
