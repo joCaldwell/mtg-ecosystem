@@ -11,7 +11,7 @@
 //!    `serde::private::de::content` (eliminating single-CGU LLVM explosions);
 //! 3. Compiles concrete deserialization bodies once (`#[inline(never)]`) against
 //!    the single `VerifiedValue` deserializer inside the defining crate.
-use proc_macro::{Delimiter, Group, Ident, Literal, Punct, Spacing, Span, TokenStream, TokenTree};
+use proc_macro::{Delimiter, Group, Ident, Punct, Spacing, Span, TokenStream, TokenTree};
 
 #[proc_macro_attribute]
 pub fn via_value(attr: TokenStream, item: TokenStream) -> TokenStream {
@@ -141,7 +141,39 @@ fn split_top_level_commas(stream: TokenStream) -> Vec<Vec<TokenTree>> {
     parts
 }
 
-fn strip_deserialize_from_derive(attr: &Attr) -> Option<TokenStream> {
+fn is_derive_path(joined: &str, name: &str) -> bool {
+    joined == name || joined.ends_with(&format!("::{name}"))
+}
+
+fn has_derive(outer_attrs: &[Attr], name: &str) -> bool {
+    for attr in outer_attrs {
+        if attr.name != "derive" {
+            continue;
+        }
+        let inner = flatten_invisible(attr.inner.clone());
+        if inner.len() == 2
+            && let TokenTree::Group(g) = &inner[1]
+        {
+            for part in split_top_level_commas(g.stream()) {
+                let joined: String = part
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("");
+                if is_derive_path(&joined, name) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn strip_from_derive(
+    attr: &Attr,
+    strip_peq: bool,
+    strip_clone: bool,
+) -> Option<Option<TokenStream>> {
     let inner: Vec<TokenTree> = attr.inner.clone().into_iter().collect();
     if inner.len() != 2 {
         return None;
@@ -163,13 +195,16 @@ fn strip_deserialize_from_derive(attr: &Attr) -> Option<TokenStream> {
             .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join("");
-        if joined == "Deserialize"
-            || joined == "serde::Deserialize"
-            || joined == "::serde::Deserialize"
+        if is_derive_path(&joined, "Deserialize")
+            || (strip_peq && is_derive_path(&joined, "PartialEq"))
+            || (strip_clone && is_derive_path(&joined, "Clone"))
         {
             continue;
         }
         kept.push(part);
+    }
+    if kept.is_empty() {
+        return Some(None);
     }
     let mut inner_out = TokenStream::new();
     for (idx, part) in kept.into_iter().enumerate() {
@@ -199,7 +234,7 @@ fn strip_deserialize_from_derive(attr: &Attr) -> Option<TokenStream> {
         Delimiter::Bracket,
         bracket_inner,
     ))));
-    Some(out)
+    Some(Some(out))
 }
 
 #[derive(Default)]
@@ -207,7 +242,9 @@ struct SerdeMeta {
     tag: Option<String>,
     content: Option<String>,
     untagged: bool,
+    transparent: bool,
     has_default: bool,
+    default_fn: Option<String>,
     rename_all: Option<String>,
     rename: Option<String>,
     aliases: Vec<String>,
@@ -215,6 +252,7 @@ struct SerdeMeta {
     deny_unknown_fields: bool,
     bound_empty: bool,
     deserialize_bound: Option<String>,
+    unsupported: bool,
 }
 
 fn unquote_string_literal(tt: &TokenTree) -> Option<String> {
@@ -265,12 +303,13 @@ fn parse_serde_meta(attrs: &[Attr]) -> SerdeMeta {
             }
             let key = item[0].to_string();
             if item.len() == 1 {
-                if key == "deny_unknown_fields" {
-                    meta.deny_unknown_fields = true;
-                } else if key == "untagged" {
-                    meta.untagged = true;
-                } else if key == "default" {
-                    meta.has_default = true;
+                match key.as_str() {
+                    "deny_unknown_fields" => meta.deny_unknown_fields = true,
+                    "untagged" => meta.untagged = true,
+                    "transparent" => meta.transparent = true,
+                    "default" => meta.has_default = true,
+                    "skip_serializing" => {}
+                    _ => meta.unsupported = true,
                 }
             } else if item.len() == 3 && item[1].to_string() == "=" {
                 if let Some(val) = unquote_string_literal(&item[2]) {
@@ -280,7 +319,12 @@ fn parse_serde_meta(attrs: &[Attr]) -> SerdeMeta {
                         "rename_all" => meta.rename_all = Some(val),
                         "rename" => meta.rename = Some(val),
                         "alias" => meta.aliases.push(val),
+                        "default" => {
+                            meta.has_default = true;
+                            meta.default_fn = Some(val);
+                        }
                         "deserialize_with" => meta.deserialize_with = Some(val),
+                        "skip_serializing_if" | "serialize_with" => {}
                         "bound" => {
                             if val.trim().is_empty() {
                                 meta.bound_empty = true;
@@ -288,8 +332,10 @@ fn parse_serde_meta(attrs: &[Attr]) -> SerdeMeta {
                                 meta.deserialize_bound = Some(val);
                             }
                         }
-                        _ => {}
+                        _ => meta.unsupported = true,
                     }
+                } else {
+                    meta.unsupported = true;
                 }
             } else if item.len() == 2
                 && key == "bound"
@@ -308,20 +354,12 @@ fn parse_serde_meta(attrs: &[Attr]) -> SerdeMeta {
                         }
                     }
                 }
+            } else {
+                meta.unsupported = true;
             }
         }
     }
     meta
-}
-
-fn keep_serde_and_cfg_attrs(attrs: &[Attr]) -> TokenStream {
-    let mut out = TokenStream::new();
-    for attr in attrs {
-        if attr.name == "serde" || attr.name == "cfg" {
-            out.extend(attr.tokens.clone());
-        }
-    }
-    out
 }
 
 fn keep_cfg_attrs(attrs: &[Attr]) -> TokenStream {
@@ -513,20 +551,7 @@ fn expand(item: TokenStream, sv_path: &str) -> Result<TokenStream, String> {
     let serde_meta = parse_serde_meta(&outer_attrs);
     let keep_serde = has_serde_consumer_derive(&outer_attrs);
 
-    let mut orig_out = TokenStream::new();
-    for attr in &outer_attrs {
-        if let Some(rewritten) = strip_deserialize_from_derive(attr) {
-            orig_out.extend(rewritten);
-        } else if keep_serde || attr.name != "serde" {
-            orig_out.extend(attr.tokens.clone());
-        }
-    }
-    if keep_serde {
-        orig_out.extend(tokens[pos..].iter().cloned());
-    } else {
-        orig_out.extend(strip_serde_attrs_deep(&tokens[pos..]));
-    }
-
+    let item_start = pos;
     skip_visibility(&tokens, &mut pos);
     let kind = tokens
         .get(pos)
@@ -541,6 +566,31 @@ fn expand(item: TokenStream, sv_path: &str) -> Result<TokenStream, String> {
 
     let mut generics = parse_generics(&tokens, &mut pos)?;
     generics.where_clause = parse_where_clause(&tokens, &mut pos);
+
+    // Outline PartialEq and Clone on concrete non-Copy items with no inner #[cfg]
+    // so derived #[inline] bodies are compiled once in their defining crate instead
+    // of copied into dozens of CGUs in downstream crates.
+    let can_outline_traits = generics.type_args.is_empty()
+        && !has_derive(&outer_attrs, "Copy")
+        && !tokens_have_cfg(&tokens[pos..]);
+    let outline_peq = can_outline_traits && has_derive(&outer_attrs, "PartialEq");
+    let outline_clone = can_outline_traits && has_derive(&outer_attrs, "Clone");
+
+    let mut orig_out = TokenStream::new();
+    for attr in &outer_attrs {
+        if let Some(rewritten) = strip_from_derive(attr, outline_peq, outline_clone) {
+            if let Some(ts) = rewritten {
+                orig_out.extend(ts);
+            }
+        } else if keep_serde || attr.name != "serde" {
+            orig_out.extend(attr.tokens.clone());
+        }
+    }
+    if keep_serde {
+        orig_out.extend(tokens[item_start..].iter().cloned());
+    } else {
+        orig_out.extend(strip_serde_attrs_deep(&tokens[item_start..]));
+    }
 
     let generated = match kind.as_str() {
         "enum" if serde_meta.tag.is_some() && serde_meta.content.is_none() => {
@@ -565,7 +615,7 @@ fn expand(item: TokenStream, sv_path: &str) -> Result<TokenStream, String> {
             if !generics.type_args.is_empty() {
                 return Err(format!("via_value: generic struct {name} is not supported"));
             }
-            expand_remote_struct(&name, &outer_attrs, &serde_meta, &tokens[pos..], sv_path)?
+            expand_remote_struct(&name, &serde_meta, &tokens[pos..], sv_path)?
         }
         "enum" => {
             if !generics.type_args.is_empty() {
@@ -573,25 +623,26 @@ fn expand(item: TokenStream, sv_path: &str) -> Result<TokenStream, String> {
                     "via_value: generic externally-tagged enum {name} is not supported"
                 ));
             }
-            expand_remote_enum(&name, &outer_attrs, &tokens[pos..], sv_path)?
+            expand_remote_enum(&name, &serde_meta, &tokens[pos..], sv_path)?
         }
         other => return Err(format!("via_value: unsupported item kind `{other}`")),
     };
 
     orig_out.extend(generated);
+    if outline_peq || outline_clone {
+        let outlined =
+            emit_outline_traits(&kind, &name, &tokens[pos..], outline_peq, outline_clone)?;
+        orig_out.extend(outlined);
+    }
     Ok(orig_out)
 }
 
 struct GenericsStrings {
     is_generic: bool,
     fn_generics: String,
-    struct_generics: String,
     impl_generics: String,
     type_args: String,
     where_str: String,
-    struct_where: String,
-    struct_bound: String,
-    phantom_decl: String,
     inline_attr: &'static str,
 }
 
@@ -623,49 +674,18 @@ fn generics_strings(generics: &GenericsInfo, serde_meta: &SerdeMeta) -> Generics
     } else {
         String::new()
     };
-    let struct_generics = if is_generic {
-        format!("<{impl_params_str}>")
-    } else {
-        String::new()
-    };
     let impl_generics = if is_generic {
         format!("<'__de, {impl_params_str}>")
     } else {
         "<'__de>".to_owned()
     };
     let where_str = build_where_bounds(generics, serde_meta, "'__de");
-    let raw_where = if !generics.where_clause.is_empty() {
-        let w = ts_to_string(&generics.where_clause);
-        let w = w.trim().trim_end_matches(',');
-        if !w.is_empty() {
-            format!(" where {w}")
-        } else {
-            String::new()
-        }
-    } else {
-        String::new()
-    };
-    let struct_bound = if is_generic {
-        let de_bounds = build_de_bound_list(generics, serde_meta, "'de");
-        format!("#[serde(bound(deserialize = {de_bounds:?}))]")
-    } else {
-        String::new()
-    };
-    let phantom_decl = if is_generic {
-        format!("#[serde(skip)] __phantom: ::core::marker::PhantomData<fn() -> ({raw_args},)>,")
-    } else {
-        String::new()
-    };
     GenericsStrings {
         is_generic,
         fn_generics,
-        struct_generics,
         impl_generics,
         type_args,
         where_str,
-        struct_where: raw_where,
-        struct_bound,
-        phantom_decl,
         inline_attr: if is_generic { "" } else { "#[inline(never)]" },
     }
 }
@@ -705,13 +725,17 @@ fn build_where_bounds(generics: &GenericsInfo, serde_meta: &SerdeMeta, lt: &str)
     }
 }
 
+struct ParsedField {
+    name: String,
+    ty: String,
+    meta: SerdeMeta,
+    has_cfg: bool,
+}
+
 enum VariantBody {
     Unit,
-    Struct {
-        fields_decl: String,
-        field_names: Vec<String>,
-    },
-    Tuple(Vec<(String, String)>),
+    Struct { fields: Vec<ParsedField> },
+    Tuple(Vec<(String, SerdeMeta, bool)>),
 }
 
 struct ParsedVariant {
@@ -719,6 +743,162 @@ struct ParsedVariant {
     meta: SerdeMeta,
     cfg_prefix: String,
     body: VariantBody,
+}
+
+fn tokens_have_cfg(tokens: &[TokenTree]) -> bool {
+    let mut i = 0;
+    while i < tokens.len() {
+        if i + 1 < tokens.len()
+            && let TokenTree::Punct(p) = &tokens[i]
+            && p.as_char() == '#'
+            && let TokenTree::Group(g) = &tokens[i + 1]
+            && g.delimiter() == Delimiter::Bracket
+        {
+            let inner = flatten_invisible(g.stream());
+            if matches!(inner.first(), Some(TokenTree::Ident(id)) if id.to_string() == "cfg") {
+                return true;
+            }
+        }
+        if let TokenTree::Group(g) = &tokens[i] {
+            let sub = flatten_invisible(g.stream());
+            if tokens_have_cfg(&sub) {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+fn fields_support_direct(fields: &[ParsedField]) -> bool {
+    fields.iter().all(|f| !f.meta.unsupported && !f.has_cfg)
+}
+
+fn emit_direct_map_body(
+    map_var: &str,
+    ctor: &str,
+    fields: &[ParsedField],
+    rename_all: Option<&str>,
+    deny_unknown: bool,
+    container_default: bool,
+    sv_path: &str,
+    de_lt: &str,
+    type_args: &str,
+) -> Result<String, String> {
+    let mut stmts = String::new();
+    let mut expected_keys = Vec::with_capacity(fields.len());
+    for f in fields {
+        let key = if let Some(r) = &f.meta.rename {
+            r.clone()
+        } else {
+            apply_rename_all(f.name.trim_start_matches("r#"), rename_all)?
+        };
+        expected_keys.push(format!("{key:?}"));
+        let raw_lookup = if f.meta.aliases.is_empty() {
+            format!("let __raw = {map_var}.remove({key:?});\n")
+        } else {
+            let aliases: Vec<String> = f.meta.aliases.iter().map(|a| format!("{a:?}")).collect();
+            format!(
+                "let mut __raw = {map_var}.remove({key:?});\n\
+                for __alias in [{aliases}] {{\n\
+                    if let ::core::option::Option::Some(__v) = {map_var}.remove(__alias) {{\n\
+                        if __raw.is_some() {{\n\
+                            return ::core::result::Result::Err(::serde::de::Error::duplicate_field({key:?}));\n\
+                        }}\n\
+                        __raw = ::core::option::Option::Some(__v);\n\
+                    }}\n\
+                }}\n",
+                aliases = aliases.join(", ")
+            )
+        };
+        let de_present = if let Some(de_fn) = &f.meta.deserialize_with {
+            format!("{de_fn}({sv_path}::VerifiedValue(__v))?")
+        } else {
+            format!(
+                "<{} as ::serde::Deserialize{de_lt}>::deserialize({sv_path}::VerifiedValue(__v))?",
+                f.ty
+            )
+        };
+        let fname = &f.name;
+        let fty = &f.ty;
+        if container_default {
+            stmts.push_str(&format!(
+                "{raw_lookup}\
+                let {fname}: ::core::option::Option<{fty}> = match __raw {{\n\
+                    ::core::option::Option::Some(__v) => ::core::option::Option::Some({de_present}),\n\
+                    ::core::option::Option::None => ::core::option::Option::None,\n\
+                }};\n"
+            ));
+        } else {
+            let missing_arm = if let Some(def_fn) = &f.meta.default_fn {
+                format!("{def_fn}()")
+            } else if f.meta.has_default {
+                "::core::default::Default::default()".to_owned()
+            } else if f.meta.deserialize_with.is_some() {
+                format!(
+                    "return ::core::result::Result::Err(::serde::de::Error::missing_field({key:?}))"
+                )
+            } else {
+                format!(
+                    "<{fty} as ::serde::Deserialize{de_lt}>::deserialize({sv_path}::MissingField({key:?}))?"
+                )
+            };
+            stmts.push_str(&format!(
+                "{raw_lookup}\
+                let {fname}: {fty} = match __raw {{\n\
+                    ::core::option::Option::Some(__v) => {de_present},\n\
+                    ::core::option::Option::None => {missing_arm},\n\
+                }};\n"
+            ));
+        }
+    }
+    if deny_unknown {
+        let expected_arr = expected_keys.join(", ");
+        stmts.push_str(&format!(
+            "{sv_path}::reject_unknown_fields(&{map_var}, &[{expected_arr}])?;\n"
+        ));
+    }
+    if container_default && !fields.is_empty() {
+        let any_none = fields
+            .iter()
+            .map(|f| format!("{}.is_none()", f.name))
+            .collect::<Vec<_>>()
+            .join(" || ");
+        let with_def = fields
+            .iter()
+            .map(|f| {
+                if let Some(def_fn) = &f.meta.default_fn {
+                    format!("{}: {}.unwrap_or_else({def_fn})", f.name, f.name)
+                } else {
+                    format!("{}: {}.unwrap_or(__def.{})", f.name, f.name, f.name)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let all_some = fields
+            .iter()
+            .map(|f| format!("{}: {}.unwrap()", f.name, f.name))
+            .collect::<Vec<_>>()
+            .join(", ");
+        stmts.push_str(&format!(
+            "if {any_none} {{\n\
+                let __def = <{ctor}{type_args} as ::core::default::Default>::default();\n\
+                ::core::result::Result::Ok({ctor} {{ {with_def} }})\n\
+            }} else {{\n\
+                ::core::result::Result::Ok({ctor} {{ {all_some} }})\n\
+            }}"
+        ));
+    } else {
+        let pat_fields = fields
+            .iter()
+            .map(|f| f.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        stmts.push_str(&format!(
+            "::core::result::Result::Ok({ctor} {{ {pat_fields} }})"
+        ));
+    }
+    Ok(stmts)
 }
 
 fn parse_variants(enum_name: &Ident, body: TokenStream) -> Result<Vec<ParsedVariant>, String> {
@@ -746,11 +926,8 @@ fn parse_variants(enum_name: &Ident, body: TokenStream) -> Result<Vec<ParsedVari
             && g.delimiter() == Delimiter::Brace
         {
             pos += 1;
-            let (fields_decl, field_names) = parse_struct_fields(g.stream(), false)?;
-            VariantBody::Struct {
-                fields_decl,
-                field_names,
-            }
+            let fields = parse_struct_fields(g.stream())?;
+            VariantBody::Struct { fields }
         } else if pos < tokens.len()
             && let TokenTree::Group(g) = &tokens[pos]
             && g.delimiter() == Delimiter::Parenthesis
@@ -779,112 +956,95 @@ fn parse_variants(enum_name: &Ident, body: TokenStream) -> Result<Vec<ParsedVari
 fn deserialize_struct_variant_code(
     name: &Ident,
     v: &ParsedVariant,
-    fields_decl: &str,
-    field_names: &[String],
+    fields: &[ParsedField],
     deny_unknown: bool,
     g: &GenericsStrings,
-    value_expr: &str,
-) -> String {
+    sv_path: &str,
+    map_or_val: Result<&str, &str>,
+) -> Result<String, String> {
     let v_name = &v.name;
-    let deny_attr = if deny_unknown || v.meta.deny_unknown_fields {
-        "#[serde(deny_unknown_fields)]"
-    } else {
-        ""
-    };
-    let v_rename_all = v
-        .meta
-        .rename_all
-        .as_ref()
-        .map(|r| format!("#[serde(rename_all = {r:?})]"))
-        .unwrap_or_default();
-    let pat_fields = field_names.join(", ");
-    let destruct_fields = if g.is_generic {
-        if field_names.is_empty() {
-            "__phantom: _".to_owned()
-        } else {
-            format!("{pat_fields}, __phantom: _")
-        }
-    } else {
-        pat_fields.clone()
-    };
-    let phantom_decl = &g.phantom_decl;
-    let struct_generics = &g.struct_generics;
-    let type_args = &g.type_args;
-    let struct_where = &g.struct_where;
-    let struct_bound = &g.struct_bound;
+    let effective_deny = deny_unknown || v.meta.deny_unknown_fields;
     let de_lt = if g.is_generic { "<'__de>" } else { "" };
-    format!(
-        "{{\n\
-            #[derive(::serde::Deserialize)]\n\
-            {deny_attr}\n\
-            {v_rename_all}\n\
-            {struct_bound}\n\
-            struct __V{struct_generics}{struct_where} {{\n\
-                {fields_decl}\n\
-                {phantom_decl}\n\
-            }}\n\
-            let __V {{ {destruct_fields} }} = <__V{type_args} as ::serde::Deserialize{de_lt}>::deserialize({value_expr})?;\n\
-            ::core::result::Result::Ok({name}::{v_name} {{ {pat_fields} }})\n\
-        }}"
-    )
+    if v.meta.unsupported || !fields_support_direct(fields) {
+        return Err(format!(
+            "via_value({name}::{v_name}): unsupported serde or cfg attribute on struct variant"
+        ));
+    }
+    let ctor = format!("{name}::{v_name}");
+    match map_or_val {
+        Ok(map_var) => {
+            let body = emit_direct_map_body(
+                map_var,
+                &ctor,
+                fields,
+                v.meta.rename_all.as_deref(),
+                effective_deny,
+                false,
+                sv_path,
+                de_lt,
+                &g.type_args,
+            )?;
+            Ok(format!("{{\n{body}\n}}"))
+        }
+        Err(val_expr) => {
+            let body = emit_direct_map_body(
+                "__map",
+                &ctor,
+                fields,
+                v.meta.rename_all.as_deref(),
+                effective_deny,
+                false,
+                sv_path,
+                de_lt,
+                &g.type_args,
+            )?;
+            Ok(format!(
+                "{{\nlet mut __map = {sv_path}::expect_object({val_expr})?;\n{body}\n}}"
+            ))
+        }
+    }
 }
 
 fn deserialize_tuple_variant_code(
     name: &Ident,
     v: &ParsedVariant,
-    fields: &[(String, String)],
+    fields: &[(String, SerdeMeta, bool)],
     g: &GenericsStrings,
-    value_expr: &str,
-) -> String {
+    sv_path: &str,
+    raw_value_expr: &str,
+) -> Result<String, String> {
     let v_name = &v.name;
-    if fields.len() == 1 && fields[0].0.trim().is_empty() {
-        let f_ty = &fields[0].1;
-        let de_lt = if g.is_generic { "<'__de>" } else { "" };
-        return format!(
+    let de_lt = if g.is_generic { "<'__de>" } else { "" };
+    if fields
+        .iter()
+        .any(|(_, m, c)| m.unsupported || *c || m.has_default || m.deserialize_with.is_some())
+    {
+        return Err(format!(
+            "via_value({name}::{v_name}): unsupported serde or cfg attribute on tuple variant field"
+        ));
+    }
+    if fields.len() == 1 {
+        let f_ty = &fields[0].0;
+        return Ok(format!(
             "{{\n\
-                let __0 = <{f_ty} as ::serde::Deserialize{de_lt}>::deserialize({value_expr})?;\n\
+                let __0 = <{f_ty} as ::serde::Deserialize{de_lt}>::deserialize({sv_path}::VerifiedValue({raw_value_expr}))?;\n\
                 ::core::result::Result::Ok({name}::{v_name}(__0))\n\
             }}"
-        );
-    }
-    let struct_generics = &g.struct_generics;
-    let struct_where = &g.struct_where;
-    let struct_bound = &g.struct_bound;
-    let inner: Vec<String> = fields.iter().map(|(a, t)| format!("{a} {t}")).collect();
-    let vars: Vec<String> = (0..fields.len()).map(|i| format!("__{i}")).collect();
-    let extra_phantom = if g.is_generic {
-        let mut list = inner.join(", ");
-        if !list.is_empty() {
-            list.push_str(", ");
-        }
-        list.push_str(&format!(
-            "#[serde(skip)] ::core::marker::PhantomData<fn() -> ({},)>",
-            g.type_args.trim_matches(|c| c == '<' || c == '>')
         ));
-        (list, format!("{}, _", vars.join(", ")))
-    } else {
-        (inner.join(", "), vars.join(", "))
-    };
-    let transparent = if fields.len() == 1 {
-        "#[serde(transparent)]"
-    } else {
-        ""
-    };
-    let type_args = &g.type_args;
-    let de_lt = if g.is_generic { "<'__de>" } else { "" };
-    format!(
-        "{{\n\
-            #[derive(::serde::Deserialize)]\n\
-            {transparent}\n\
-            {struct_bound}\n\
-            struct __V{struct_generics}({}){struct_where};\n\
-            let __V({}) = <__V{type_args} as ::serde::Deserialize{de_lt}>::deserialize({value_expr})?;\n\
-            ::core::result::Result::Ok({name}::{v_name}({}))\n\
-        }}",
-        extra_phantom.0,
-        extra_phantom.1,
+    }
+    let n = fields.len();
+    let mut stmts = format!("let mut __it = {sv_path}::expect_array({raw_value_expr}, {n})?;\n");
+    let mut vars = Vec::with_capacity(n);
+    for (i, (f_ty, _, _)) in fields.iter().enumerate() {
+        stmts.push_str(&format!(
+            "let __{i} = <{f_ty} as ::serde::Deserialize{de_lt}>::deserialize({sv_path}::VerifiedValue(__it.next().unwrap()))?;\n"
+        ));
+        vars.push(format!("__{i}"));
+    }
+    Ok(format!(
+        "{{\n{stmts}::core::result::Result::Ok({name}::{v_name}({}))\n}}",
         vars.join(", ")
-    )
+    ))
 }
 
 fn wrap_impl(
@@ -901,9 +1061,11 @@ fn wrap_impl(
     let code = format!(
         "const _: () = {{\n\
             {inline_attr}\n\
+            #[allow(unused_mut, clippy::redundant_closure_call, clippy::manual_map, clippy::collapsible_else_if)]\n\
             fn __from_value{fn_generics}(value: {sv_path}::JsonValue) -> ::core::result::Result<{name}{type_args}, {sv_path}::JsonError> {where_str} {{\n\
                 {from_value_body}\n\
             }}\n\
+            #[automatically_derived]\n\
             impl{impl_generics} ::serde::Deserialize<'__de> for {name}{type_args} {where_str} {{\n\
                 fn deserialize<__D: ::serde::Deserializer<'__de>>(deserializer: __D) -> ::core::result::Result<Self, __D::Error> {{\n\
                     let value = <{sv_path}::StrictValue as ::serde::Deserialize>::deserialize(deserializer)?.0;\n\
@@ -949,21 +1111,18 @@ fn expand_tagged_enum(
             pat.push_str(&format!(" | {alias:?}"));
         }
         let cfg_prefix = &v.cfg_prefix;
-        let val_expr = format!("{sv_path}::VerifiedValue({sv_path}::JsonValue::Object(map))");
+        let raw_obj = format!("{sv_path}::JsonValue::Object(map)");
         match &v.body {
-            VariantBody::Struct {
-                fields_decl,
-                field_names,
-            } => {
+            VariantBody::Struct { fields } => {
                 let arm = deserialize_struct_variant_code(
                     name,
                     v,
-                    fields_decl,
-                    field_names,
+                    fields,
                     deny_unknown,
                     &g,
-                    &val_expr,
-                );
+                    sv_path,
+                    Ok("map"),
+                )?;
                 match_arms.push_str(&format!("{cfg_prefix} {pat} => {arm}\n"));
             }
             VariantBody::Tuple(fields) => {
@@ -973,13 +1132,13 @@ fn expand_tagged_enum(
                         v.name
                     ));
                 }
-                let arm = deserialize_tuple_variant_code(name, v, fields, &g, &val_expr);
+                let arm = deserialize_tuple_variant_code(name, v, fields, &g, sv_path, &raw_obj)?;
                 match_arms.push_str(&format!("{cfg_prefix} {pat} => {arm}\n"));
             }
             VariantBody::Unit => {
                 let v_name = &v.name;
                 let check = if let Some(de_fn) = &v.meta.deserialize_with {
-                    format!("{de_fn}({val_expr})?;")
+                    format!("{de_fn}({sv_path}::VerifiedValue({raw_obj}))?;")
                 } else if deny_unknown {
                     format!("{sv_path}::reject_extra_fields(&map)?;")
                 } else {
@@ -997,7 +1156,7 @@ fn expand_tagged_enum(
 
     let body_code = if untagged_variants.is_empty() {
         format!(
-            "let (tag, map) = {sv_path}::extract_tag(value, {tag_key:?})?;\n\
+            "let (tag, mut map) = {sv_path}::extract_tag(value, {tag_key:?})?;\n\
             match tag.as_str() {{\n\
                 {match_arms}\n\
                 other => ::core::result::Result::Err(::serde::de::Error::unknown_variant(other, &[{expected_arr}])),\n\
@@ -1007,26 +1166,23 @@ fn expand_tagged_enum(
         let mut try_untagged = String::new();
         for (i, uv) in untagged_variants.iter().enumerate() {
             let is_last = i + 1 == untagged_variants.len();
-            let v_expr = if is_last {
-                format!("{sv_path}::VerifiedValue(__fallback)")
+            let raw_expr = if is_last {
+                "__fallback".to_owned()
             } else {
-                format!("{sv_path}::VerifiedValue(__fallback.clone())")
+                "__fallback.clone()".to_owned()
             };
             let attempt = match &uv.body {
-                VariantBody::Struct {
-                    fields_decl,
-                    field_names,
-                } => deserialize_struct_variant_code(
+                VariantBody::Struct { fields } => deserialize_struct_variant_code(
                     name,
                     uv,
-                    fields_decl,
-                    field_names,
+                    fields,
                     deny_unknown,
                     &g,
-                    &v_expr,
-                ),
+                    sv_path,
+                    Err(&raw_expr),
+                )?,
                 VariantBody::Tuple(fields) => {
-                    deserialize_tuple_variant_code(name, uv, fields, &g, &v_expr)
+                    deserialize_tuple_variant_code(name, uv, fields, &g, sv_path, &raw_expr)?
                 }
                 VariantBody::Unit => format!(
                     "if __fallback.is_null() {{ ::core::result::Result::Ok({name}::{}) }} else {{ ::core::result::Result::Err(::serde::de::Error::custom(\"expected null\")) }}",
@@ -1086,7 +1242,6 @@ fn expand_adjacent_enum(
             pat.push_str(&format!(" | {alias:?}"));
         }
         let cfg_prefix = &v.cfg_prefix;
-        let val_expr = format!("{sv_path}::VerifiedValue(__content)");
         match &v.body {
             VariantBody::Unit => {
                 let v_name = &v.name;
@@ -1099,19 +1254,16 @@ fn expand_adjacent_enum(
                     }}\n"
                 ));
             }
-            VariantBody::Struct {
-                fields_decl,
-                field_names,
-            } => {
+            VariantBody::Struct { fields } => {
                 let arm = deserialize_struct_variant_code(
                     name,
                     v,
-                    fields_decl,
-                    field_names,
+                    fields,
                     deny_unknown,
                     &g,
-                    &val_expr,
-                );
+                    sv_path,
+                    Err("__content"),
+                )?;
                 match_arms.push_str(&format!(
                     "{cfg_prefix} {pat} => {{\n\
                         let __content = __content_opt.ok_or_else(|| ::serde::de::Error::missing_field({content_key:?}))?;\n\
@@ -1120,7 +1272,8 @@ fn expand_adjacent_enum(
                 ));
             }
             VariantBody::Tuple(fields) => {
-                let arm = deserialize_tuple_variant_code(name, v, fields, &g, &val_expr);
+                let arm =
+                    deserialize_tuple_variant_code(name, v, fields, &g, sv_path, "__content")?;
                 match_arms.push_str(&format!(
                     "{cfg_prefix} {pat} => {{\n\
                         let __content = __content_opt.ok_or_else(|| ::serde::de::Error::missing_field({content_key:?}))?;\n\
@@ -1156,26 +1309,23 @@ fn expand_untagged_enum(
     let mut attempts = String::new();
     for (i, v) in variants.iter().enumerate() {
         let is_last = i + 1 == variants.len();
-        let v_expr = if is_last {
-            format!("{sv_path}::VerifiedValue(value)")
+        let raw_expr = if is_last {
+            "value".to_owned()
         } else {
-            format!("{sv_path}::VerifiedValue(value.clone())")
+            "value.clone()".to_owned()
         };
         let attempt = match &v.body {
-            VariantBody::Struct {
-                fields_decl,
-                field_names,
-            } => deserialize_struct_variant_code(
+            VariantBody::Struct { fields } => deserialize_struct_variant_code(
                 name,
                 v,
-                fields_decl,
-                field_names,
+                fields,
                 deny_unknown,
                 &g,
-                &v_expr,
-            ),
+                sv_path,
+                Err(&raw_expr),
+            )?,
             VariantBody::Tuple(fields) => {
-                deserialize_tuple_variant_code(name, v, fields, &g, &v_expr)
+                deserialize_tuple_variant_code(name, v, fields, &g, sv_path, &raw_expr)?
             }
             VariantBody::Unit => format!(
                 "if value.is_null() {{ ::core::result::Result::Ok({name}::{}) }} else {{ ::core::result::Result::Err(::serde::de::Error::custom(\"expected null\")) }}",
@@ -1198,26 +1348,16 @@ fn expand_untagged_enum(
     wrap_impl(name, &g, sv_path, &body_code)
 }
 
-fn parse_struct_fields(
-    body: TokenStream,
-    strip_vis: bool,
-) -> Result<(String, Vec<String>), String> {
+fn parse_struct_fields(body: TokenStream) -> Result<Vec<ParsedField>, String> {
     let tokens = flatten_invisible(body);
     let mut pos = 0;
-    let mut decls = String::new();
-    let mut names = Vec::new();
+    let mut out = Vec::new();
     while pos < tokens.len() {
         let f_attrs = parse_attrs(&tokens, &mut pos);
         if pos >= tokens.len() {
             break;
         }
-        let vis_start = pos;
         skip_visibility(&tokens, &mut pos);
-        let vis_str = if strip_vis {
-            String::new()
-        } else {
-            ts_to_string(&tokens[vis_start..pos])
-        };
         let f_name = match &tokens[pos] {
             TokenTree::Ident(id) => id.clone(),
             other => return Err(format!("via_value: expected field name, got {other}")),
@@ -1247,15 +1387,20 @@ fn parse_struct_fields(
             }
             pos += 1;
         }
-        let attrs_str = keep_serde_and_cfg_attrs(&f_attrs).to_string();
+        let has_cfg = f_attrs.iter().any(|a| a.name == "cfg");
+        let meta = parse_serde_meta(&f_attrs);
         let ty_str = ts_to_string(&ty);
-        decls.push_str(&format!("{attrs_str} {vis_str} {f_name}: {ty_str},\n"));
-        names.push(f_name.to_string());
+        out.push(ParsedField {
+            name: f_name.to_string(),
+            ty: ty_str,
+            meta,
+            has_cfg,
+        });
     }
-    Ok((decls, names))
+    Ok(out)
 }
 
-fn parse_tuple_fields(body: TokenStream) -> Result<Vec<(String, String)>, String> {
+fn parse_tuple_fields(body: TokenStream) -> Result<Vec<(String, SerdeMeta, bool)>, String> {
     let tokens = flatten_invisible(body);
     let mut pos = 0;
     let mut out = Vec::new();
@@ -1285,140 +1430,446 @@ fn parse_tuple_fields(body: TokenStream) -> Result<Vec<(String, String)>, String
             }
             pos += 1;
         }
-        out.push((
-            keep_serde_and_cfg_attrs(&f_attrs).to_string(),
-            ts_to_string(&ty),
-        ));
+        let has_cfg = f_attrs.iter().any(|a| a.name == "cfg");
+        let meta = parse_serde_meta(&f_attrs);
+        out.push((ts_to_string(&ty), meta, has_cfg));
     }
     Ok(out)
 }
 
 fn expand_remote_struct(
     name: &Ident,
-    outer_attrs: &[Attr],
     serde_meta: &SerdeMeta,
     rest: &[TokenTree],
     sv_path: &str,
 ) -> Result<TokenStream, String> {
-    let serde_attrs = keep_serde_and_cfg_attrs(outer_attrs).to_string();
-    let derive_extra = if serde_meta.has_default {
-        ", ::core::default::Default"
-    } else {
-        ""
-    };
-    let body_str = match rest.first() {
+    if serde_meta.unsupported {
+        return Err(format!(
+            "via_value({name}): unsupported serde attribute on struct"
+        ));
+    }
+    let empty_g = generics_strings(
+        &GenericsInfo {
+            impl_params: Vec::new(),
+            type_args: Vec::new(),
+            where_clause: Vec::new(),
+        },
+        serde_meta,
+    );
+    match rest.first() {
         Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Brace => {
-            let (fields_decl, _) = parse_struct_fields(g.stream(), true)?;
-            format!("{{ {fields_decl} }}")
+            let fields = parse_struct_fields(g.stream())?;
+            if !fields_support_direct(&fields) {
+                return Err(format!(
+                    "via_value({name}): unsupported serde or cfg attribute on struct field"
+                ));
+            }
+            if serde_meta.transparent && fields.len() == 1 {
+                let f = &fields[0];
+                let body = format!(
+                    "let __0 = <{} as ::serde::Deserialize>::deserialize({sv_path}::VerifiedValue(value))?;\n\
+                    ::core::result::Result::Ok({name} {{ {}: __0 }})",
+                    f.ty, f.name
+                );
+                return wrap_impl(name, &empty_g, sv_path, &body);
+            }
+            let body = emit_direct_map_body(
+                "__map",
+                &name.to_string(),
+                &fields,
+                serde_meta.rename_all.as_deref(),
+                serde_meta.deny_unknown_fields,
+                serde_meta.has_default,
+                sv_path,
+                "",
+                "",
+            )?;
+            let full = format!("let mut __map = {sv_path}::expect_object(value)?;\n{body}");
+            wrap_impl(name, &empty_g, sv_path, &full)
         }
         Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis => {
             let fields = parse_tuple_fields(g.stream())?;
-            let inner = fields
-                .into_iter()
-                .map(|(a, t)| format!("{a} {t}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!("({inner});")
+            if fields.iter().any(|(_, m, c)| {
+                m.unsupported || *c || m.has_default || m.deserialize_with.is_some()
+            }) {
+                return Err(format!(
+                    "via_value({name}): unsupported serde or cfg attribute on tuple struct field"
+                ));
+            }
+            if fields.len() == 1 {
+                let f_ty = &fields[0].0;
+                let body = format!(
+                    "let __0 = <{f_ty} as ::serde::Deserialize>::deserialize({sv_path}::VerifiedValue(value))?;\n\
+                    ::core::result::Result::Ok({name}(__0))"
+                );
+                return wrap_impl(name, &empty_g, sv_path, &body);
+            }
+            let n = fields.len();
+            let mut stmts = format!("let mut __it = {sv_path}::expect_array(value, {n})?;\n");
+            let mut vars = Vec::with_capacity(n);
+            for (i, (f_ty, _, _)) in fields.iter().enumerate() {
+                stmts.push_str(&format!(
+                    "let __{i} = <{f_ty} as ::serde::Deserialize>::deserialize({sv_path}::VerifiedValue(__it.next().unwrap()))?;\n"
+                ));
+                vars.push(format!("__{i}"));
+            }
+            stmts.push_str(&format!(
+                "::core::result::Result::Ok({name}({}))",
+                vars.join(", ")
+            ));
+            wrap_impl(name, &empty_g, sv_path, &stmts)
         }
-        _ => return Err(format!("via_value: unsupported struct body for {name}")),
-    };
-    let remote_lit = Literal::string(&name.to_string()).to_string();
-    let code = format!(
-        "const _: () = {{\n\
-            #[derive(::serde::Deserialize{derive_extra})]\n\
-            #[serde(remote = {remote_lit})]\n\
-            {serde_attrs}\n\
-            struct __De {body_str}\n\
-            #[inline(never)]\n\
-            fn __from_value(value: {sv_path}::JsonValue) -> ::core::result::Result<{name}, {sv_path}::JsonError> {{\n\
-                __De::deserialize({sv_path}::VerifiedValue(value))\n\
-            }}\n\
-            impl<'__de> ::serde::Deserialize<'__de> for {name} {{\n\
-                fn deserialize<__D: ::serde::Deserializer<'__de>>(deserializer: __D) -> ::core::result::Result<Self, __D::Error> {{\n\
-                    let value = <{sv_path}::StrictValue as ::serde::Deserialize>::deserialize(deserializer)?.0;\n\
-                    __from_value(value).map_err(::serde::de::Error::custom)\n\
-                }}\n\
-            }}\n\
-        }};"
-    );
-    code.parse()
-        .map_err(|e| format!("via_value({name}): parse generated struct code failed: {e}"))
+        _ => Err(format!("via_value: unsupported struct body for {name}")),
+    }
 }
 
 fn expand_remote_enum(
     name: &Ident,
-    outer_attrs: &[Attr],
+    serde_meta: &SerdeMeta,
     rest: &[TokenTree],
     sv_path: &str,
 ) -> Result<TokenStream, String> {
-    let serde_attrs = keep_serde_and_cfg_attrs(outer_attrs).to_string();
+    if serde_meta.unsupported {
+        return Err(format!(
+            "via_value({name}): unsupported serde attribute on enum"
+        ));
+    }
     let Some(TokenTree::Group(g)) = rest.first() else {
         return Err(format!("via_value: expected enum body for {name}"));
     };
-    let tokens: Vec<TokenTree> = g.stream().into_iter().collect();
-    let mut pos = 0;
-    let mut body = String::new();
-    while pos < tokens.len() {
-        let v_attrs = parse_attrs(&tokens, &mut pos);
-        if pos >= tokens.len() {
-            break;
-        }
-        let v_name = match &tokens[pos] {
-            TokenTree::Ident(id) => id.clone(),
-            other => return Err(format!("via_value({name}): expected variant, got {other}")),
-        };
-        pos += 1;
-        let attrs_str = keep_serde_and_cfg_attrs(&v_attrs).to_string();
-        if pos < tokens.len()
-            && let TokenTree::Group(vg) = &tokens[pos]
-            && vg.delimiter() == Delimiter::Brace
-        {
-            pos += 1;
-            let (fields_decl, _) = parse_struct_fields(vg.stream(), true)?;
-            body.push_str(&format!("{attrs_str} {v_name} {{ {fields_decl} }},\n"));
-        } else if pos < tokens.len()
-            && let TokenTree::Group(vg) = &tokens[pos]
-            && vg.delimiter() == Delimiter::Parenthesis
-        {
-            pos += 1;
-            let fields = parse_tuple_fields(vg.stream())?;
-            let inner = fields
-                .into_iter()
-                .map(|(a, t)| format!("{a} {t}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            body.push_str(&format!("{attrs_str} {v_name}({inner}),\n"));
+    let variants = parse_variants(name, g.stream())?;
+    let rename_all = serde_meta.rename_all.as_deref();
+    let deny_unknown = serde_meta.deny_unknown_fields;
+    let empty_g = generics_strings(
+        &GenericsInfo {
+            impl_params: Vec::new(),
+            type_args: Vec::new(),
+            where_clause: Vec::new(),
+        },
+        serde_meta,
+    );
+    let mut match_arms = String::new();
+    let mut expected_variants = Vec::with_capacity(variants.len());
+    for v in &variants {
+        let primary_tag = if let Some(r) = &v.meta.rename {
+            r.clone()
         } else {
-            body.push_str(&format!("{attrs_str} {v_name},\n"));
+            apply_rename_all(&v.name.to_string(), rename_all)?
+        };
+        expected_variants.push(format!("{primary_tag:?}"));
+        let mut pat = format!("{primary_tag:?}");
+        for alias in &v.meta.aliases {
+            pat.push_str(&format!(" | {alias:?}"));
         }
-        if pos < tokens.len()
-            && let TokenTree::Punct(p) = &tokens[pos]
-            && p.as_char() == ','
-        {
-            pos += 1;
+        let cfg_prefix = &v.cfg_prefix;
+        match &v.body {
+            VariantBody::Unit => {
+                let v_name = &v.name;
+                match_arms.push_str(&format!(
+                    "{cfg_prefix} {pat} => {{\n\
+                        if __payload.is_some() {{\n\
+                            return ::core::result::Result::Err(::serde::de::Error::custom(\"unexpected payload for unit variant\"));\n\
+                        }}\n\
+                        ::core::result::Result::Ok({name}::{v_name})\n\
+                    }}\n"
+                ));
+            }
+            VariantBody::Struct { fields } => {
+                let arm = deserialize_struct_variant_code(
+                    name,
+                    v,
+                    fields,
+                    deny_unknown,
+                    &empty_g,
+                    sv_path,
+                    Err("__content"),
+                )?;
+                match_arms.push_str(&format!(
+                    "{cfg_prefix} {pat} => {{\n\
+                        let __content = __payload.ok_or_else(|| ::serde::de::Error::custom(\"expected struct variant payload\"))?;\n\
+                        {arm}\n\
+                    }}\n"
+                ));
+            }
+            VariantBody::Tuple(fields) => {
+                let arm = deserialize_tuple_variant_code(
+                    name,
+                    v,
+                    fields,
+                    &empty_g,
+                    sv_path,
+                    "__content",
+                )?;
+                match_arms.push_str(&format!(
+                    "{cfg_prefix} {pat} => {{\n\
+                        let __content = __payload.ok_or_else(|| ::serde::de::Error::custom(\"expected tuple variant payload\"))?;\n\
+                        {arm}\n\
+                    }}\n"
+                ));
+            }
         }
     }
-    let remote_lit = Literal::string(&name.to_string()).to_string();
-    let code = format!(
-        "const _: () = {{\n\
-            #[derive(::serde::Deserialize)]\n\
-            #[serde(remote = {remote_lit})]\n\
-            {serde_attrs}\n\
-            enum __De {{\n\
-                {body}\n\
-            }}\n\
-            #[inline(never)]\n\
-            fn __from_value(value: {sv_path}::JsonValue) -> ::core::result::Result<{name}, {sv_path}::JsonError> {{\n\
-                __De::deserialize({sv_path}::VerifiedValue(value))\n\
-            }}\n\
-            impl<'__de> ::serde::Deserialize<'__de> for {name} {{\n\
-                fn deserialize<__D: ::serde::Deserializer<'__de>>(deserializer: __D) -> ::core::result::Result<Self, __D::Error> {{\n\
-                    let value = <{sv_path}::StrictValue as ::serde::Deserialize>::deserialize(deserializer)?.0;\n\
-                    __from_value(value).map_err(::serde::de::Error::custom)\n\
-                }}\n\
-            }}\n\
-        }};"
+    let expected_arr = expected_variants.join(", ");
+    let body_code = format!(
+        "let (__tag, __payload) = {sv_path}::extract_external_enum(value)?;\n\
+        match __tag.as_str() {{\n\
+            {match_arms}\n\
+            other => ::core::result::Result::Err(::serde::de::Error::unknown_variant(other, &[{expected_arr}])),\n\
+        }}"
     );
+    wrap_impl(name, &empty_g, sv_path, &body_code)
+}
+
+fn emit_outline_traits(
+    kind: &str,
+    name: &Ident,
+    rest: &[TokenTree],
+    emit_peq: bool,
+    emit_clone: bool,
+) -> Result<TokenStream, String> {
+    let mut code = String::new();
+    match kind {
+        "struct" => match rest.first() {
+            Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Brace => {
+                let fields = parse_struct_fields(g.stream())?;
+                if emit_peq {
+                    let expr = if fields.is_empty() {
+                        "true".to_owned()
+                    } else {
+                        fields
+                            .iter()
+                            .map(|f| format!("self.{} == other.{}", f.name, f.name))
+                            .collect::<Vec<_>>()
+                            .join(" && ")
+                    };
+                    code.push_str(&format!(
+                        "#[automatically_derived]\n\
+                        impl ::core::cmp::PartialEq for {name} {{\n\
+                            #[inline(never)]\n\
+                            fn eq(&self, other: &Self) -> bool {{\n\
+                                {expr}\n\
+                            }}\n\
+                        }}\n"
+                    ));
+                }
+                if emit_clone {
+                    let inits = fields
+                        .iter()
+                        .map(|f| {
+                            format!("{}: ::core::clone::Clone::clone(&self.{})", f.name, f.name)
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    code.push_str(&format!(
+                        "#[automatically_derived]\n\
+                        impl ::core::clone::Clone for {name} {{\n\
+                            #[inline(never)]\n\
+                            fn clone(&self) -> Self {{\n\
+                                Self {{ {inits} }}\n\
+                            }}\n\
+                        }}\n"
+                    ));
+                }
+            }
+            Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis => {
+                let fields = parse_tuple_fields(g.stream())?;
+                if emit_peq {
+                    let expr = if fields.is_empty() {
+                        "true".to_owned()
+                    } else {
+                        (0..fields.len())
+                            .map(|i| format!("self.{i} == other.{i}"))
+                            .collect::<Vec<_>>()
+                            .join(" && ")
+                    };
+                    code.push_str(&format!(
+                        "#[automatically_derived]\n\
+                        impl ::core::cmp::PartialEq for {name} {{\n\
+                            #[inline(never)]\n\
+                            fn eq(&self, other: &Self) -> bool {{\n\
+                                {expr}\n\
+                            }}\n\
+                        }}\n"
+                    ));
+                }
+                if emit_clone {
+                    let inits = (0..fields.len())
+                        .map(|i| format!("::core::clone::Clone::clone(&self.{i})"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    code.push_str(&format!(
+                        "#[automatically_derived]\n\
+                        impl ::core::clone::Clone for {name} {{\n\
+                            #[inline(never)]\n\
+                            fn clone(&self) -> Self {{\n\
+                                Self({inits})\n\
+                            }}\n\
+                        }}\n"
+                    ));
+                }
+            }
+            _ => {
+                if emit_peq {
+                    code.push_str(&format!(
+                        "#[automatically_derived]\n\
+                        impl ::core::cmp::PartialEq for {name} {{\n\
+                            #[inline(never)]\n\
+                            fn eq(&self, _other: &Self) -> bool {{ true }}\n\
+                        }}\n"
+                    ));
+                }
+                if emit_clone {
+                    code.push_str(&format!(
+                        "#[automatically_derived]\n\
+                        impl ::core::clone::Clone for {name} {{\n\
+                            #[inline(never)]\n\
+                            fn clone(&self) -> Self {{ Self }}\n\
+                        }}\n"
+                    ));
+                }
+            }
+        },
+        "enum" => {
+            let Some(TokenTree::Group(g)) = rest.first() else {
+                return Err(format!("via_value({name}): expected enum body"));
+            };
+            let variants = parse_variants(name, g.stream())?;
+            if emit_peq {
+                let mut arms = String::new();
+                for v in &variants {
+                    let vn = &v.name;
+                    match &v.body {
+                        VariantBody::Unit => {}
+                        VariantBody::Struct { fields } if fields.is_empty() => {}
+                        VariantBody::Struct { fields } => {
+                            let lp = fields
+                                .iter()
+                                .map(|f| {
+                                    format!("{}: __l_{}", f.name, f.name.trim_start_matches("r#"))
+                                })
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            let rp = fields
+                                .iter()
+                                .map(|f| {
+                                    format!("{}: __r_{}", f.name, f.name.trim_start_matches("r#"))
+                                })
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            let cmp = fields
+                                .iter()
+                                .map(|f| {
+                                    let s = f.name.trim_start_matches("r#");
+                                    format!("__l_{s} == __r_{s}")
+                                })
+                                .collect::<Vec<_>>()
+                                .join(" && ");
+                            arms.push_str(&format!(
+                                "(Self::{vn} {{ {lp} }}, Self::{vn} {{ {rp} }}) => {cmp},\n"
+                            ));
+                        }
+                        VariantBody::Tuple(fields) if fields.is_empty() => {}
+                        VariantBody::Tuple(fields) => {
+                            let lp = (0..fields.len())
+                                .map(|i| format!("__l{i}"))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            let rp = (0..fields.len())
+                                .map(|i| format!("__r{i}"))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            let cmp = (0..fields.len())
+                                .map(|i| format!("__l{i} == __r{i}"))
+                                .collect::<Vec<_>>()
+                                .join(" && ");
+                            arms.push_str(&format!(
+                                "(Self::{vn}({lp}), Self::{vn}({rp})) => {cmp},\n"
+                            ));
+                        }
+                    }
+                }
+                let body = if arms.is_empty() {
+                    "::core::mem::discriminant(self) == ::core::mem::discriminant(other)".to_owned()
+                } else {
+                    format!(
+                        "if ::core::mem::discriminant(self) != ::core::mem::discriminant(other) {{\n\
+                            return false;\n\
+                        }}\n\
+                        match (self, other) {{\n\
+                            {arms}\n\
+                            _ => true,\n\
+                        }}"
+                    )
+                };
+                code.push_str(&format!(
+                    "#[automatically_derived]\n\
+                    impl ::core::cmp::PartialEq for {name} {{\n\
+                        #[inline(never)]\n\
+                        fn eq(&self, other: &Self) -> bool {{\n\
+                            {body}\n\
+                        }}\n\
+                    }}\n"
+                ));
+            }
+            if emit_clone {
+                let mut arms = String::new();
+                for v in &variants {
+                    let vn = &v.name;
+                    match &v.body {
+                        VariantBody::Unit => {
+                            arms.push_str(&format!("Self::{vn} => Self::{vn},\n"));
+                        }
+                        VariantBody::Struct { fields } => {
+                            let pat = fields
+                                .iter()
+                                .map(|f| {
+                                    format!("{}: __f_{}", f.name, f.name.trim_start_matches("r#"))
+                                })
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            let init = fields
+                                .iter()
+                                .map(|f| {
+                                    format!(
+                                        "{}: ::core::clone::Clone::clone(__f_{})",
+                                        f.name,
+                                        f.name.trim_start_matches("r#")
+                                    )
+                                })
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            arms.push_str(&format!(
+                                "Self::{vn} {{ {pat} }} => Self::{vn} {{ {init} }},\n"
+                            ));
+                        }
+                        VariantBody::Tuple(fields) => {
+                            let pat = (0..fields.len())
+                                .map(|i| format!("__f{i}"))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            let init = (0..fields.len())
+                                .map(|i| format!("::core::clone::Clone::clone(__f{i})"))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            arms.push_str(&format!("Self::{vn}({pat}) => Self::{vn}({init}),\n"));
+                        }
+                    }
+                }
+                code.push_str(&format!(
+                    "#[automatically_derived]\n\
+                    impl ::core::clone::Clone for {name} {{\n\
+                        #[inline(never)]\n\
+                        fn clone(&self) -> Self {{\n\
+                            match self {{\n\
+                                {arms}\n\
+                            }}\n\
+                        }}\n\
+                    }}\n"
+                ));
+            }
+        }
+        _ => {}
+    }
     code.parse()
-        .map_err(|e| format!("via_value({name}): parse generated enum code failed: {e}"))
+        .map_err(|e| format!("via_value({name}): parse outlined traits failed: {e}"))
 }

@@ -674,8 +674,99 @@ pub fn extract_tag_content(
 /// Reject any unexpected keys remaining on a `deny_unknown_fields` unit variant.
 #[inline(never)]
 pub fn reject_extra_fields(map: &JsonMap<String, JsonValue>) -> Result<(), JsonError> {
+    reject_unknown_fields(map, &[])
+}
+
+/// Reject any unexpected keys remaining after known fields have been removed.
+#[inline(never)]
+pub fn reject_unknown_fields(
+    map: &JsonMap<String, JsonValue>,
+    expected: &'static [&'static str],
+) -> Result<(), JsonError> {
     if let Some((key, _)) = map.iter().next() {
-        return Err(de::Error::unknown_field(key, &[]));
+        return Err(de::Error::unknown_field(key, expected));
     }
     Ok(())
+}
+
+/// Unwrap a JSON object for direct field extraction in `#[mtg_de::via_value]`.
+#[inline(never)]
+pub fn expect_object(value: JsonValue) -> Result<JsonMap<String, JsonValue>, JsonError> {
+    match value {
+        JsonValue::Object(map) => Ok(map),
+        other => Err(invalid_type(&other, "a map")),
+    }
+}
+
+/// Unwrap a fixed-length JSON array for tuple/tuple-variant deserialization.
+#[inline(never)]
+pub fn expect_array(
+    value: JsonValue,
+    expected: usize,
+) -> Result<std::vec::IntoIter<JsonValue>, JsonError> {
+    match value {
+        JsonValue::Array(v) if v.len() == expected => Ok(v.into_iter()),
+        JsonValue::Array(v) => Err(de::Error::invalid_length(
+            v.len(),
+            &format!("tuple of length {expected}").as_str(),
+        )),
+        other => Err(invalid_type(&other, "a sequence")),
+    }
+}
+
+/// Extract an externally-tagged enum's variant name and optional payload.
+#[inline(never)]
+pub fn extract_external_enum(value: JsonValue) -> Result<(String, Option<JsonValue>), JsonError> {
+    match value {
+        JsonValue::String(variant) => Ok((variant, None)),
+        JsonValue::Object(map) if map.len() == 1 => {
+            let (variant, payload) = map.into_iter().next().unwrap();
+            Ok((variant, Some(payload)))
+        }
+        JsonValue::Object(map) => Err(de::Error::invalid_value(
+            Unexpected::Map,
+            &format!("map with 1 entry, found {}", map.len()).as_str(),
+        )),
+        other => Err(invalid_type(&other, "a string or externally-tagged map")),
+    }
+}
+
+/// Deserializer for an absent struct field, matching serde's `missing_field`:
+/// yields `None` for `Option<T>` (and newtypes over it) and `missing_field`
+/// for all other types.
+pub struct MissingField(pub &'static str);
+
+impl<'de> Deserializer<'de> for MissingField {
+    type Error = JsonError;
+
+    fn deserialize_any<V: Visitor<'de>>(self, _visitor: V) -> Result<V::Value, JsonError> {
+        Err(de::Error::missing_field(self.0))
+    }
+
+    fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, JsonError> {
+        visitor.visit_none()
+    }
+
+    fn deserialize_newtype_struct<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, JsonError> {
+        visitor.visit_newtype_struct(self)
+    }
+
+    fn deserialize_enum<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        _variants: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, JsonError> {
+        self.deserialize_any(visitor)
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf unit unit_struct seq tuple tuple_struct map struct
+        identifier ignored_any
+    }
 }
