@@ -240,6 +240,16 @@ fn object_identity_visible(txn: &RulesTxn, viewer: PlayerId, object: &Object) ->
     // is shown to every player as it is paid, nested mana abilities included.
     object.face_down.is_none() || component_visible(txn, viewer, object)
 }
+/// CR 708.5, 731.2e: whether a public zone has a face-down card, alone or
+/// covered in a merged permanent, that `viewer` may not look at.
+pub(in crate::engine::publish) fn any_face_down_unseen(txn: &RulesTxn, viewer: PlayerId) -> bool {
+    txn.state.rules.objects.values().any(|object| {
+        matches!(object.zone, Zone::Battlefield | Zone::Stack | Zone::Exile)
+            && (!object_identity_visible(txn, viewer, object)
+                || object.merged.iter().any(|part| object.hides(*part))
+                    && !component_visible(txn, viewer, object))
+    })
+}
 fn component_visible(txn: &RulesTxn, viewer: PlayerId, object: &Object) -> bool {
     (viewer == object.controller && txn.is_live(viewer))
         || matches!(txn.state.rules.frame, Frame::Finished { .. })

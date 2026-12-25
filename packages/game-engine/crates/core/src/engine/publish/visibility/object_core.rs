@@ -23,7 +23,7 @@ pub(super) struct ObjectCore {
     pub(super) printed_abilities_lost: bool,
     pub(super) basic_land_types_set: bool,
     pub(super) granted: Vec<(ability_layers::GrantKey, GrantedRow)>,
-    pub(super) statics: Vec<mtg_view::VisibleStatic>,
+    pub(super) statics: Vec<static_rows::StaticRow>,
     pub(super) restrictions: Vec<mtg_view::VisibleCreatureRestriction>,
     pub(super) activation_bans: Vec<mtg_view::VisibleActivationBan>,
     pub(super) token: Option<VisibleToken>,

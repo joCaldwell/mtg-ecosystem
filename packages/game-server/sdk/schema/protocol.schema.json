@@ -15887,7 +15887,7 @@
           "type": "array"
         },
         "statics": {
-          "description": "CR 604.1: this battlefield permanent's printed static abilities that\nfunction there, one row per printed line; public like its text. A row\nsays the line is printed, not that its condition holds. None for any\nother zone, or a face-down, phased-out or ability-less permanent.",
+          "description": "CR 604.1: this battlefield permanent's printed static abilities that\nfunction there, one row per printed line; public like its text. A row\nsays the line is printed; its `holds`, whether its condition holds.\nNone for any other zone, or a face-down, phased-out or ability-less permanent.",
           "items": {
             "$ref": "#/$defs/VisibleStatic"
           },
@@ -16863,8 +16863,14 @@
     },
     "VisibleStatic": {
       "additionalProperties": false,
-      "description": "One printed static line of an object: `index` is the first of the\nobject's static abilities that line printed (`EffectKey::StaticAbility`).",
+      "description": "One printed static line of an object: `index` is the first of the\nobject's static abilities that line printed (`EffectKey::StaticAbility`).\nCR 611.3a: `holds` says whether its \"as long as\" holds now. Absent for a\nline with no condition or more than one, and where the answer could tell\nthis viewer something hidden from them (CR 400.2, 708.5).",
       "properties": {
+        "holds": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "index": {
           "format": "uint32",
           "maximum": 9007199254740991,
