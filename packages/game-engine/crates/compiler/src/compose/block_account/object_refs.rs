@@ -11,13 +11,13 @@ impl Walker<'_> {
     pub(super) fn object_reference(
         &mut self,
         path: &str,
-        reference: object_evidence::Reference<'_>,
+        reference: steps::Reference<'_>,
         in_trigger: bool,
         role: Option<EventObjectRole>,
         printed_ref: Option<&str>,
     ) -> Proof<ObjectRefOutcome> {
         use ast::{AbilityNode, ObjectRef};
-        use object_evidence::{self as evidence, Reference};
+        use steps::Reference;
 
         let tree = self.tree;
         let mut names_source = false;
@@ -161,7 +161,7 @@ impl Walker<'_> {
             Reference::Object(ObjectRef::TargetedBy(_)) if path.contains("/costModifications/") => {
                 self.evaluated(path.to_owned());
             }
-            Reference::Object(object) if evidence::evaluated(object) => {
+            Reference::Object(object) if steps::evaluated(object) => {
                 self.evaluated(path.to_owned());
                 let named = match role {
                     Some(role) => Named::TriggerRole { role, alias: false },
@@ -308,10 +308,10 @@ impl Walker<'_> {
                 let group = match pick {
                     Some(pick) => pick,
                     None => {
-                        let [_] = self.refined.as_slice() else {
+                        let [group] = self.refined.as_slice() else {
                             return Err(no("rest:group"));
                         };
-                        step.to_owned()
+                        group.clone()
                     }
                 };
                 self.refer(
@@ -415,6 +415,13 @@ impl Walker<'_> {
                     matches!(effect, ast::Effect::CopyCard(_))
                 })?;
                 self.refer(path.to_owned(), ResolvedRef::Past(Past::Step(copy)));
+            }
+            // CR 701.47c: the Army the one earlier amass chose.
+            Reference::Object(ObjectRef::AmassedArmy(_)) => {
+                let amass = self.earlier_step(path, "ref:amassed-army", |effect| {
+                    matches!(effect, ast::Effect::Amass(_))
+                })?;
+                self.refer(path.to_owned(), ResolvedRef::Past(Past::Step(amass)));
             }
             // CR 608.2d: "if two or more are tied, you choose one of them":
             // the instruction's own choice names the one it acts on

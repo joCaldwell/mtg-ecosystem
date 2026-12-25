@@ -63,7 +63,7 @@ macro_rules! node_children {
     ($node:expr, $edges:expr, $iter:ident, $programs:ident, $visit:expr) => {{
         let mut visit = $visit;
         match $node {
-            Node::Do(_) | Node::Pay(_) => {}
+            Node::Do(_) | Node::Pay(_) | Node::Read { .. } => {}
             Node::Seq(nodes) => {
                 for node in nodes.$iter() {
                     visit(node)?;
@@ -384,7 +384,7 @@ impl Node {
     /// action that reads an entry.
     pub fn uses_continuation(&self) -> bool {
         match self {
-            Self::Seq(_) | Self::Keep { .. } | Self::BindObjects { .. } => true,
+            Self::Seq(_) | Self::Keep { .. } | Self::BindObjects { .. } | Self::Read { .. } => true,
             Self::Optional { .. }
             | Self::Attempt { .. }
             | Self::If { .. }

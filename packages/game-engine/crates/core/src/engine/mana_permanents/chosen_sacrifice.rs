@@ -99,6 +99,15 @@ impl ChosenSacrifice {
         self.before.as_deref().unwrap_or(&receipt.source)
     }
 
+    /// CR 608.2h: the permanent as it last was, after any tap paid first.
+    pub(super) fn given<'a>(
+        &'a self,
+        receipt: &'a ManaActivationReceipt,
+    ) -> Result<described::Given<'a>, String> {
+        let (_, appearance) = self.departure(receipt)?;
+        Ok((self.before(receipt), &appearance.characteristics))
+    }
+
     pub(super) fn keeps_departure(&self, receipt: &ManaActivationReceipt) -> bool {
         // CR 708.9 reveals a face-down object on departure. CR 610.3c
         // returns the linked card. CR 731.3a: a merged permanent's cards were

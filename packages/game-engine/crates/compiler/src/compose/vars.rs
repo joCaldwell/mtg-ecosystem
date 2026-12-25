@@ -98,6 +98,16 @@ impl VarIds<'_> {
             .rev()
             .find_map(|(name, id)| (name == path).then_some(*id))
     }
+
+    /// The member of the player group that performs the instruction whose
+    /// operand stands at `path`.
+    pub(crate) fn named_beside(&self, path: &str) -> Option<u32> {
+        (self.named.borrow().iter().rev()).find_map(|(name, id)| {
+            let step = name.strip_suffix("/who")?;
+            let within = path.strip_prefix(step)?.starts_with('/');
+            within.then_some(*id)
+        })
+    }
 }
 
 /// The ids lowered words bind or read.

@@ -242,11 +242,7 @@ pub(super) fn trigger_object_mentions(
             &[("recipient", Role::AbilitySource)]
         }
         T::Attacks(_) => &[("what", Role::Attacked)],
-        T::PlayerAttacks(attack)
-            if attack.per == ast::TriggerPlayerAttacksPer::Attacker && attack.with.is_some() =>
-        {
-            &[("with", Role::Attacked)]
-        }
+        T::PlayerAttacks(attack) if attack.with.is_some() => &[("with", Role::Attacked)],
         T::Activate(event)
             if !trigger.grouped()
                 && (event.what.ability_source.as_deref()).is_some_and(|of| !is_source(of)) =>
@@ -569,17 +565,52 @@ impl Walker<'_> {
         Ok(prior)
     }
 
-    /// CR 603.2: the trigger is `change`'s own player gaining or losing life.
-    pub(super) fn trigger_changes_life(&self, change: &ast::AmountVariantLifeChange) -> bool {
+    /// CR 603.2, 608.2c, 608.2h: the step or the trigger whose damage or life
+    /// change an amount names. The word names its kind, so what stands between
+    /// them is no matter; two of that kind would be a guess.
+    pub(super) fn measured_event(
+        &self,
+        path: &str,
+        quantity: &ast::AmountVariant,
+    ) -> Proof<Option<String>> {
         use ast::PlayerFilterLifeChangeChange::{Gained, Lost};
-        let changed = match self.trigger {
-            Some(ast::Trigger::GainsLife(gains)) => (Gained, &gains.who),
-            Some(ast::Trigger::LosesLife(loses)) => (Lost, &loses.who),
-            _ => return false,
+        use ast::{AmountVariant as Q, ReplacementEventVariant4Event as Life, Trigger};
+        let (scope, step): (_, &dyn Fn(&ast::Effect) -> bool) = match quantity {
+            Q::Damage(damage) => (damage.scope, &|step| matches!(step, ast::Effect::Damage(_))),
+            Q::LifeChange(change) => (change.scope, &|step| {
+                matches!(step, ast::Effect::Variant98(life)
+                    if (life.effect == Life::GainLife) == (change.change == Gained))
+            }),
+            _ => return Ok(None),
         };
-        change.scope == ast::AmountVariantLifeChangeScope::Contextual
-            && (change.change, change.who.as_ref()) == (changed.0, Some(changed.1))
-            && matches!(**changed.1, ast::PlayerRef::You(_))
+        let (body, trigger) = match self.delayed_body(path) {
+            Some((at, delayed)) => (at, Some(&*delayed.trigger)),
+            None => ("", self.trigger),
+        };
+        let mine = |who: &ast::PlayerRef, change: &ast::AmountVariantLifeChange| {
+            matches!(who, ast::PlayerRef::You(_)) && change.who.as_deref() == Some(who)
+        };
+        let triggered = match (trigger, quantity) {
+            (Some(Trigger::GainsLife(gains)), Q::LifeChange(change)) => {
+                change.change == Gained && mine(&gains.who, change)
+            }
+            (Some(Trigger::LosesLife(loses)), Q::LifeChange(change)) => {
+                change.change == Lost && mine(&loses.who, change)
+            }
+            (Some(Trigger::DealsDamage(_)), Q::Damage(_)) => true,
+            _ => false,
+        } && scope == ast::AmountVariantLifeChangeScope::Contextual;
+        // CR 603.7c: a delayed trigger's own instructions are what it reads.
+        let block = match body {
+            "" => mode_split(path).0,
+            body => body,
+        };
+        let before = (self.step_within(block, path, "amount:quantity:unproved", step)).ok();
+        match (triggered, before) {
+            (true, None) => Ok(Some(format!("{body}/trigger"))),
+            (false, Some(step)) => Ok(Some(step)),
+            _ => Err(no("amount:quantity:event")),
+        }
     }
 
     /// CR 603.2, 608.2c, 608.2h–i: a settled quantity in the same
@@ -595,6 +626,11 @@ impl Walker<'_> {
             Some((at, _)) => (at, true),
             None => ("", self.kind == "triggered" && self.trigger.is_some()),
         };
+        if let Some(at) = self.paths.reflexive_body(path)
+            && step_of(&path[at.len()..]).is_some_and(first_instruction)
+        {
+            return (self.reflexive_step(at)).ok_or_else(|| no("amount:quantity:unproved"));
+        }
         let later_in_option = matches!(self.paths.faced_option(path), Some((_, 1..)));
         if triggered
             && !later_in_option
@@ -731,6 +767,22 @@ impl Walker<'_> {
         Ok(prior)
     }
 
+    /// CR 603.12: the step whose doing is the event of the reflexive trigger
+    /// at `at`.
+    fn reflexive_step(&self, at: &str) -> Option<String> {
+        let (own, _) = at.rsplit_once("/steps/")?;
+        let (list, index) = own.rsplit_once('/')?;
+        let sentences =
+            (0..=index.parse().ok()?).map(|s| self.paths.sentence(&format!("{list}/{s}")));
+        let sentences: Vec<_> = sentences.collect::<Option<_>>()?;
+        let (reader, before) = sentences.split_last()?;
+        let governed = before
+            .last()
+            .is_some_and(|before| before.condition.is_some());
+        let (sentence, step) = super::super::control::reflexive_producer(reader, before, governed)?;
+        Some(format!("{list}/{sentence}/steps/{step}"))
+    }
+
     /// CR 118.12, 608.2c: whether `reader` stands under "if you do" of the
     /// sentence that holds `producer`.
     fn under_if_you_do(&self, producer: &str, reader: &str) -> bool {
@@ -843,14 +895,24 @@ impl Walker<'_> {
         reason: &str,
         matches: impl Fn(&ast::Effect) -> bool,
     ) -> Proof<String> {
-        let (mode, local) = mode_split(path);
-        let reader = (local.split('/').nth(3) == Some("bindings"))
+        self.step_within(mode_split(path).0, path, reason, matches)
+    }
+
+    /// [`Self::earlier_step`], among the instructions printed at `block`.
+    fn step_within(
+        &self,
+        block: &str,
+        path: &str,
+        reason: &str,
+        matches: impl Fn(&ast::Effect) -> bool,
+    ) -> Proof<String> {
+        let reader = (path[block.len()..].split('/').nth(3) == Some("bindings"))
             .then(|| self.x_reader(path))
             .flatten();
         let path = reader.as_deref().unwrap_or(path);
         let mut copies = vec![];
         for sentence in (0..)
-            .map(|s| format!("{mode}/effects/{s}"))
+            .map(|s| format!("{block}/effects/{s}"))
             .take_while(|sentence| self.paths.sentence(sentence).is_some())
         {
             for step in (0..)
@@ -858,7 +920,7 @@ impl Walker<'_> {
                 .take_while(|step| self.paths.effect(step).is_some())
             {
                 if self.paths.effect(&step).is_some_and(&matches)
-                    && after(&step, path)
+                    && after(&step[block.len()..], &path[block.len()..])
                     && !path.starts_with(&format!("{step}/"))
                 {
                     copies.push(step);
@@ -881,8 +943,8 @@ impl Walker<'_> {
 
     /// CR 608.2g, 614.1a: in "If that spell would be put into a graveyard,
     /// exile it instead." right after a sentence that casts a card while
-    /// resolving, or one for each player, "that spell" is the spell that
-    /// cast made.
+    /// resolving, or one for each player, or that lets you cast one later,
+    /// "that spell" is the spell that cast makes.
     pub(super) fn cast_spell(&self, path: &str) -> Option<String> {
         let step = path.strip_suffix("/replacement/event/what")?;
         let ast::Effect::CreateReplacement(replacement) = self.paths.effect(step)? else {
@@ -896,7 +958,7 @@ impl Walker<'_> {
             .take_while(|step| self.paths.effect(step).is_some())
             .last()?;
         let casts = match self.paths.effect(&last)? {
-            ast::Effect::PlayCard(_) => true,
+            ast::Effect::PlayCard(_) | ast::Effect::GrantPlayPermission(_) => true,
             ast::Effect::ForEach(each) => matches!(each.effects.as_slice(), [sentence]
                 if matches!(sentence.steps.as_slice(), [ast::Effect::PlayCard(_)])),
             _ => false,

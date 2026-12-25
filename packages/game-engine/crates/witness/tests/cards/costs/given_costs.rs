@@ -166,6 +166,23 @@ fn a_resolved_effect_changes_the_next_spells() {
 fn permissions_with_a_limit_a_price_or_a_consequence() {
     run_cases(&[
         (
+            "one enchantment spell a turn costs life equal to its mana value",
+            &[
+                record!("53716e0b-4d4e-40b0-8370-38e11f73d195"),
+                record!("087f9ad7-e74f-40e2-8102-1ed2925d0418"),
+            ],
+            "any; 0B Demon of Fate's Design; 0H Rest in Peace*2; libs Island*4",
+            "cast 1; add_cost 0; settle; cast 2; chk reason=0:Pay",
+            "zone 1=B; life 0=38",
+        ),
+        (
+            "an artifact from your hand or graveyard for life",
+            &[record!("32476743-c9d4-49ca-bec2-0669c215841b"), STATUARY],
+            "any; 0B Anrakyr the Traveller; 0H Inspiring Statuary; 0G Inspiring Statuary; libs Island*4",
+            "atk 0->1; pass 4; pick 2; settle",
+            "zone 1=H0; zone 2=B; life 0=37",
+        ),
+        (
             "one graveyard cast a turn by sacrificing a creature, then exiled",
             &[ASCENDANCY, PIKER],
             "any; 0G Lightning Bolt*2; 0B Maestros Ascendancy; 0B Goblin Piker*2; 0B Mountain*2",

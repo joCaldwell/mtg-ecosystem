@@ -75,34 +75,6 @@ pub(crate) fn tap_x(ability: &ast::Ability) -> Option<String> {
     .then(|| format!("/effects/{at}/steps/0"))
 }
 
-/// CR 608.2h: every X reader reads the tap at the account's step address.
-pub(super) fn result_x(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Option<Amount>, Failure> {
-    use crate::resolution::{Past, RefEntry, ResolvedRef};
-    let mut result = None;
-    step.visit_operands(|_, node| {
-        if let ast::AbilityNode::Amount(x @ ast::Amount::X(_)) = node
-            && let Some(references::Resolved {
-                entry: RefEntry::Ref(row),
-            }) = references::amount(x)
-            && let ResolvedRef::Past(Past::Number(from)) = *row.r#ref
-            && from.starts_with("/effects/")
-        {
-            result = Some(from);
-        }
-    });
-    let Some(from) = result else { return Ok(None) };
-    let index = named::instruction(cx, &from)
-        .filter(|&index| {
-            let Instruction::Kernel { node, .. } = &cx.program.instructions[index];
-            node.unnamed().free_choice().is_some()
-        })
-        .ok_or_else(|| operand("tap", "x_scope"))?;
-    let id = card_result::keep(cx, index);
-    Ok(Some(Amount::Var {
-        of: Ref::kept(id, kir::StepRole::Amount),
-    }))
-}
-
 /// Tap the named or selected permanents (CR 701.26a).
 pub(super) fn tap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruction, Failure> {
     if let ast::ObjectRef::Filter(choice) = what

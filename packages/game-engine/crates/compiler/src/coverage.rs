@@ -1008,7 +1008,7 @@ mod cut_tests {
         let RecordAssessment::Gap { reason, .. } = assess_record(arc, &row) else {
             panic!("lowered")
         };
-        let code = "account:account_seat_direction".into();
+        let code = "verb:choose-direction:unlowered".into();
         assert!(
             codes(blocker_probe::blockers(arc, &row, &reason)).contains(&(Some(0), Some(2), code))
         );

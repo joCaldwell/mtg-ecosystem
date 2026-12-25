@@ -124,7 +124,7 @@ impl Walk<'_, '_> {
         if in_control || self.nested_trigger {
             return unaudited("nested delayed trigger");
         }
-        let taken = self.taken_entries(take, None)?;
+        let taken = self.taken_entries(take)?;
         let single: Vec<_> = taken.iter().filter_map(TakenEntry::single).collect();
         let event = created_condition(ability, &single)?;
         waiting(event, waits)?;
@@ -158,7 +158,7 @@ impl Walk<'_, '_> {
                 | Past::Next {
                     of: Next::Resolving,
                 }
-                | Past::Cost
+                | Past::Cost { .. }
                 | Past::Shown { .. }
                 | Past::Linked { .. } => {}
             }
@@ -167,42 +167,29 @@ impl Walk<'_, '_> {
     }
 
     /// CR 603.7c: everything a created trigger holds, each under its name.
-    /// `performed`: the step whose movement the trigger holds as its event.
-    pub(super) fn taken_entries(
-        &mut self,
-        take: &[Take],
-        performed: Option<Past>,
-    ) -> Result<Vec<TakenEntry>, KirError> {
+    pub(super) fn taken_entries(&mut self, take: &[Take]) -> Result<Vec<TakenEntry>, KirError> {
         let mut ids = BTreeSet::new();
         (take.iter())
-            .map(|&Take { id, from }| {
-                if !ids.insert(id) {
+            .map(|Take { id, from, is }| {
+                if !ids.insert(*id) {
                     return scope("created trigger takes two entries under one name");
                 }
-                self.taken_entry(id, from, performed)
+                self.taken_entry(*id, *from, is)
             })
             .collect()
     }
 
     /// CR 603.7c: what a created trigger holds of `from` under its name `id`.
-    fn taken_entry(
-        &mut self,
-        id: u32,
-        from: Past,
-        performed: Option<Past>,
-    ) -> Result<TakenEntry, KirError> {
+    fn taken_entry(&mut self, id: u32, from: Past, is: &Pred) -> Result<TakenEntry, KirError> {
+        if !is.is_empty() {
+            self.some_done(from, is)?;
+        }
         match from {
             Past::Step { id: step } => {
-                let exiled = || {
-                    let performed = performed == Some(from);
-                    let zone = (self.producer(step)?.reaches()).filter(|_| performed);
-                    (zone? == &ZoneExpr::Exile).then_some((true, Home::Public))
-                };
-                let proved = self.names.provable(step).or_else(exiled);
-                let Some((one, home)) = proved else {
+                let Some(left) = self.names.provable(step) else {
                     return unaudited("delayed trigger takes an unproved step");
                 };
-                Ok(TakenEntry::objects(id, one, home))
+                Ok(TakenEntry::step(id, left))
             }
             Past::Event { role } => {
                 let home = self.event_entry(role)?;
@@ -229,10 +216,34 @@ impl Walk<'_, '_> {
             Past::Next {
                 of: Next::Resolving,
             } => unaudited("delayed trigger takes its own spell"),
-            Past::Cost | Past::Shown { .. } | Past::Linked { .. } => {
+            Past::Cost { term } => {
+                let one = self.env.paid.one(term);
+                self.set(&SetExpr::Past {
+                    of: from,
+                    reached: None,
+                    filter: Pred::default(),
+                })?;
+                Ok(TakenEntry::objects(id, one, Home::Public))
+            }
+            Past::Shown { .. } | Past::Linked { .. } => {
                 unaudited("delayed trigger takes no proved objects")
             }
         }
+    }
+
+    /// CR 603.12a: some of the objects of the step `of`, those that are `is`.
+    fn some_done(&mut self, of: Past, is: &Pred) -> Result<(), KirError> {
+        let step = of.kept_id().and_then(|id| self.producer(id));
+        // A tap keeps what was tapped before, too.
+        if step.is_none_or(|step| step.verb() == Some(EvaluatedVerb::TapStatus)) {
+            return unaudited("reflexive trigger about one of several objects");
+        }
+        self.set(&SetExpr::Past {
+            of,
+            reached: None,
+            filter: is.clone(),
+        })?;
+        Ok(())
     }
 
     /// CR 603.7c, 603.7e: the enclosing trigger's object in `role`, whose
@@ -285,29 +296,22 @@ impl Walk<'_, '_> {
                 return unaudited("reflexive trigger about one of several objects");
             }
             let (event, x) = (self.paid_event(&pay)?, pay.chooses_x());
-            return self.reflexive_texts(node, None, event.as_ref(), x);
+            return self.reflexive_texts(node, event.as_ref(), x);
         }
         // CR 603.12: "When you do" names an earlier action, the
         // controller's own, whose result amount counts it
-        // (`performed_producer`).
+        // ([`you_did`]).
         let Some(producer) = of.kept_id().and_then(|id| self.producer(id)) else {
-            return unaudited(signatures::PerformedRejection::Producer.detail());
+            return unaudited("reflexive trigger producer");
         };
         let (moves, singleton, zone) = match producer.performed {
             Ok(moves) => (moves, producer.one(), producer.reaches().cloned()),
-            Err(rejection) => return unaudited(rejection.detail()),
+            Err(rule) => return unaudited(rule),
         };
-        // CR 603.12a: with several, it would trigger for each. A
-        // tap keeps what was tapped before, too.
+        // CR 603.12a: it triggers once, if any of the step's objects is one
+        // of these.
         if !filter.is_empty() {
-            if !singleton || !matches!(producer.verb(), Some(EvaluatedVerb::Discard)) {
-                return unaudited("reflexive trigger about one of several objects");
-            }
-            self.set(&SetExpr::Past {
-                of: *of,
-                reached: None,
-                filter: filter.clone(),
-            })?;
+            self.some_done(*of, filter)?;
         }
         // The witness carries the one movement, which must
         // arrive in its verb's own zone (CR 400.7, 608.2c).
@@ -321,17 +325,14 @@ impl Walk<'_, '_> {
                 filter: Pred::default(),
             })?;
         }
-        let performed = moves.then_some(*of);
-        self.reflexive_texts(node, performed, None, false)
+        self.reflexive_texts(node, None, false)
     }
 
     /// CR 603.12, 700.2b: each text the reflexive trigger `node` can have
-    /// passes the ordinary audit. `performed` is the movement and `event` the
-    /// payment it follows, whose X its text reads when `x`.
+    /// passes the ordinary audit. `event` is the payment it follows, whose X its text reads when `x`.
     pub(super) fn reflexive_texts(
         &mut self,
         node: &Node,
-        performed: Option<Past>,
         event: Option<&EventPattern>,
         x: bool,
     ) -> Result<(), KirError> {
@@ -360,7 +361,7 @@ impl Walk<'_, '_> {
                 continue;
             }
             let children = resolution_trigger_instructions(text)?;
-            let taken = self.taken_entries(take, performed)?;
+            let taken = self.taken_entries(take)?;
             let event = self.reflexive_event(text, event)?;
             self.resolution_trigger_children(text, &children, taken, event, x, modal.is_some())?;
         }
@@ -385,7 +386,8 @@ impl Walk<'_, '_> {
         announced_x: bool,
         modal: bool,
     ) -> Result<(), KirError> {
-        crate::kir::tiers::validate_resolution_targets(program, event, announced_x, modal)
+        let counts = |of: &Ref| (taken.iter()).any(|entry| entry.tells(of));
+        crate::kir::tiers::validate_resolution_targets(program, event, announced_x, modal, &counts)
             .map_err(KirError::Unaudited)?;
         let env = Env {
             in_combat: event.is_some_and(EventPattern::only_in_combat),

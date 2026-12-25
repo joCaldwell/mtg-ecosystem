@@ -105,6 +105,10 @@ impl StackKind {
     pub fn is_spell(&self) -> bool {
         matches!(self, Self::Spell)
     }
+    /// CR 603.7, 603.12: a trigger that a resolving object created.
+    pub(super) fn is_followup(&self) -> bool {
+        matches!(self, Self::Triggered { ability, .. } if ability.followup().is_some())
+    }
 
     /// CR 113.7a, 113.10a: the grant and grantor face of a granted
     /// ability, activated or triggered, whose program this entry runs.

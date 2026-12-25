@@ -177,7 +177,7 @@ fn validate_sequence(
             player: operand,
             amount,
         },
-    )) = verb.evaluated()
+    )) = verb.row().evaluated
     else {
         return Err("missing sequence signature".into());
     };

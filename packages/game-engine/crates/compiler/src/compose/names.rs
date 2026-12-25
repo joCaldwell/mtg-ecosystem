@@ -42,6 +42,18 @@ impl Names {
         self.floor.set(self.free(nodes));
     }
 
+    /// The first name free after `nodes`, reserved until [`Self::placed`] gets
+    /// what this returns with it: the node that has it is not in them yet.
+    pub(crate) fn ahead<'a>(&self, nodes: impl IntoIterator<Item = &'a Node>) -> (u32, u32) {
+        let floor = self.floor.get();
+        self.reserve(nodes);
+        (self.next(), floor)
+    }
+
+    pub(crate) fn placed(&self, floor: u32) {
+        self.floor.set(floor);
+    }
+
     /// The next name, which no later one repeats.
     pub(crate) fn next(&self) -> u32 {
         self.floor.replace(self.floor.get() + 1)

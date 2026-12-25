@@ -139,7 +139,7 @@ ua|{"for_each":{"var":0,"over":{"over":"objects","set":{"set":"matching","zone":
 ua|{"optional":{"chooser":$OS,"node":$G1S}}
 ua|{"if":{"condition":{"cond":"exists","set":$SRC},"then":$G1S,"otherwise":{"do":{"verb":"shuffle","player":$YS}}}}
 ua|{"seq":[{"do":{"verb":"gain_life","player":{"player":"controller_of","object":{"ref":"source"}},"amount":{"amount":"fixed","value":"1"}}}]}
-ua|{"choose":{"var":0,"chooser":{"by":"decision","player":$YS},"domain":{"domain":"objects","set":$BC,"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"2"}},"body":$G1S}}
+ok|{"choose":{"var":0,"chooser":{"by":"decision","player":$YS},"domain":{"domain":"objects","set":$BC,"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"2"}},"body":$G1S}}
 hid|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"matching","zone":{"zone":"hand","of":$YS},"filter":$C}}}}
 hid|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"matching","zone":{"zone":"library","of":$YS},"filter":$C}}}}
 ex|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"matching","zone":{"zone":"hand","of":$YS},"filter":[]}}}}
@@ -203,7 +203,7 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
     };
     let rfl = Node::Reflexive {
         when: ReflexiveWhen {
-            of: Past::Cost,
+            of: Past::COST,
             filter: Pred::default(),
         },
         take: vec![],
@@ -318,6 +318,7 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","hold":{"what":$
     );
     let atk = EventPattern::AttacksUnblocked {
         attacker: Pred::source(),
+        defender: None,
     };
     let combat = Env {
         event: Some(&atk),
@@ -536,7 +537,6 @@ ua|{"seq":[{"keep":{"id":0,"node":{"do":{"verb":"create_tokens","controller":$YT
     };
     for (w, raw) in lines(r#"
 ok|{"optional":{"chooser":$YT,"node":{"do":{"verb":"mill","player":$YT,"amount":{"amount":"fixed","value":"4"}}}}}
-reflexive trigger performed verb|{"do":{"verb":"gain_life","player":$YT,"amount":{"amount":"fixed","value":"1"}}}
 reflexive trigger actor|{"do":{"verb":"mill","player":$OT,"amount":{"amount":"fixed","value":"4"}}}
 "#).map(|l| l.split_once('|').unwrap()) {
         let res = check(&Node::Seq(vec![k::<Node>(raw).keep(0), refl.clone()]), &env);

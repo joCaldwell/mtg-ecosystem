@@ -6,7 +6,7 @@ use super::field;
 use crate::ast;
 use mtg_contracts::{
     Instruction, TargetNumber,
-    kir::{self, Amount, PlayerExpr, Ref, SetExpr, Verb},
+    kir::{self, Amount, PlayerExpr, SetExpr, Verb},
 };
 
 /// "[from] that player's graveyard".
@@ -123,23 +123,18 @@ fn chosen_entry(
     }
     let picks = SetExpr::group(slot);
     let chosen = cx.vars.bind();
-    let node = kir::Node::Choose {
-        var: chosen.id(),
-        chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
-        domain: kir::ChoiceDomain::Objects {
+    let to = to.clone();
+    let node = crate::rules::verbs::moving::choice(
+        chosen.id(),
+        kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
+        kir::ChoiceDomain::Objects {
             set: picks.clone(),
             minimum: Amount::fixed(0),
             maximum: Amount::Count { set: picks },
             together: None,
         },
-        body: Box::new(kir::Node::Do(Verb::Move {
-            what: SetExpr::Pool {
-                pool: Ref::BoundVar { id: chosen.id() },
-            },
-            to: to.clone(),
-        })),
-        keep: None,
-    };
+        |what| kir::Node::Do(Verb::Move { what, to }),
+    );
     if !cx.program.whole_target_set(&node) {
         return Err(operand("target_count", "per_player:offer"));
     }

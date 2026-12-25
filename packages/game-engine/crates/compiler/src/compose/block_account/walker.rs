@@ -41,6 +41,8 @@ pub(super) struct Walker<'a> {
     /// CR 608.2c: each accounted node's printed start (`None` when the
     /// printed evidence does not locate it).
     pub(super) starts: &'a BTreeMap<String, Option<usize>>,
+    /// The printed line those starts are places in.
+    pub(super) text: &'a str,
     /// The block's player anaphors, resolved after the walk, in walk order.
     pub(super) player_anaphors: Vec<PlayerAnaphor>,
     /// Rows copied from another path once the anaphors are resolved.
@@ -148,7 +150,7 @@ pub(super) struct XCosts {
 pub(super) fn refs(
     paths: &AbilityPaths<'_>,
     tree: &Tree<'_>,
-    starts: &BTreeMap<String, Option<usize>>,
+    (starts, text): (&BTreeMap<String, Option<usize>>, &str),
     permanent: bool,
     line: Option<&str>,
     x_costs: XCosts,
@@ -171,8 +173,8 @@ pub(super) fn refs(
         "static"
             if matches!(static_effect, Some(ast::StaticEffect::PlayPermission(_)))
                 && matches!(
-                    object_evidence::reference(paths, "/effect/permission/what"),
-                    Some(object_evidence::Reference::Source)
+                    steps::reference(paths, "/effect/permission/what"),
+                    Some(steps::Reference::Source)
                 ) =>
         {
             ControllerRole::CardOwner
@@ -201,8 +203,8 @@ pub(super) fn refs(
     // freezes it if the spell has left the stack. CR 107.3j: an ability
     // granted to another object announces no X of its own.
     let self_event = matches!(
-        object_evidence::reference(paths, "/trigger/what"),
-        Some(object_evidence::Reference::Source)
+        steps::reference(paths, "/trigger/what"),
+        Some(steps::Reference::Source)
     );
     let result_x = crate::rules::tap_x(typed);
     let x_announced = match kind {
@@ -292,6 +294,7 @@ pub(super) fn refs(
         printed_block: printed,
         grouped: trigger.is_some_and(ast::Trigger::grouped),
         starts,
+        text,
         player_anaphors: vec![],
         copies: vec![],
         delayed: vec![],
@@ -308,10 +311,10 @@ pub(super) fn refs(
         payment_repeats: priced_x.as_deref().is_some_and(repeats),
         priced_x,
         payer: None,
-        moved: object_evidence::moves_source(paths, true),
-        instruction_moved: object_evidence::moves_source(paths, false),
-        left: trigger.is_some_and(object_evidence::departure),
-        host_left: line.is_some_and(aura) && trigger.is_some_and(object_evidence::host_departure),
+        moved: steps::moves_source(paths, true),
+        instruction_moved: steps::moves_source(paths, false),
+        left: trigger.is_some_and(steps::departure),
+        host_left: line.is_some_and(aura) && trigger.is_some_and(steps::host_departure),
         mentions,
         event_objects,
         selections: vec![],
@@ -638,6 +641,16 @@ impl<'a> Walker<'a> {
             self.paths.effect(&object.path),
             Some(ast::Effect::Damage(_))
         ) && matches!((start("to"), start("amount")), (Some(to), Some(amount)) if to < amount);
+        // CR 601.2c: "each other creature becomes a copy of target creature":
+        // the target was named before the others are found.
+        let operand = |field| self.paths.object(&format!("{}/{field}", object.path));
+        let copied_target = matches!(
+            (operand("what"), operand("spec/copyOf")),
+            (
+                Some(ast::ObjectRef::Each(_) | ast::ObjectRef::All(_)),
+                Some(ast::ObjectRef::Target(_))
+            )
+        );
         let rank = |member: &Member<'_>| match member {
             Member::Object(child) => {
                 let child = &tree.objects[*child];
@@ -647,6 +660,7 @@ impl<'a> Walker<'a> {
                     // CR 608.2c: the group a selection is made "from among"
                     // exists before the selection drawn from it.
                     Some("fromAmong") => 0,
+                    Some("spec") if copied_target => 0,
                     Some("count") if counters => 2,
                     Some("forEach" | "by") => 2,
                     Some("amount") if amount_last => 2,
@@ -686,15 +700,13 @@ impl<'a> Walker<'a> {
         let below = format!("{path}/");
         self.tree.objects.iter().any(|object| {
             (object.path == path || object.path.starts_with(&below))
-                && object_evidence::reference(self.paths, &object.path).is_some_and(|reference| {
-                    !matches!(reference, object_evidence::Reference::Source)
-                })
+                && steps::reference(self.paths, &object.path)
+                    .is_some_and(|reference| !matches!(reference, steps::Reference::Source))
         })
     }
 
     pub(super) fn object(&mut self, index: usize, mut you: You) -> Proof<()> {
         use ast::AbilityNode;
-        use object_evidence as evidence;
 
         let tree = self.tree;
         let object = &tree.objects[index];
@@ -708,7 +720,10 @@ impl<'a> Walker<'a> {
         }
         let cost = self.paths.cost(path);
         let effect = self.paths.effect(path);
-        if let Some(event) = evidence::selected_event(cost, effect) {
+        if let Some(event) = (cost.map(steps::cost))
+            .or_else(|| effect.map(steps::effect))
+            .and_then(|row| row.picked_event())
+        {
             self.selections.push((format!("{path}/what"), event));
         }
         if !path.is_empty() {
@@ -781,7 +796,7 @@ impl<'a> Walker<'a> {
         self.apply_bindings_and_amounts(index, path, field, &mut you)?;
         // CR 400.7: a moved object is a new object; a source a cost moved
         // is known only by its last known information (CR 608.2h).
-        if cost.is_some_and(evidence::cost_moves_source) {
+        if cost.is_some_and(|cost| steps::cost(cost).moves_source()) {
             self.source_moved = true;
         }
         let in_trigger = event_mention(path);
@@ -791,7 +806,7 @@ impl<'a> Walker<'a> {
             .find(|(at, _)| at == path)
             .map(|(_, role)| *role);
         let printed_ref = tree.word(index, "ref");
-        let reference = evidence::reference(self.paths, path);
+        let reference = steps::reference(self.paths, path);
         // CR 109.2, 603.2: a pronoun for the source names no other object.
         let mut names_source = false;
         if let Some(reference) = reference {
@@ -801,14 +816,15 @@ impl<'a> Walker<'a> {
             }
             names_source = outcome.names_source;
         } else if printed_ref == Some("affected-object")
-            && self.member_of("/effect/scope/spells", path)
+            && path.starts_with("/effect/multiplier/")
+            && self.paths.object("/effect/scope/spells").is_some()
         {
             // CR 601.2f: "for each target" of a cost rule counts the
             // targets of each spell the rule adjusts.
             self.refer(path.to_owned(), bound_var("/effect/scope/spells"));
         } else if printed_ref == Some("affected-object")
-            && self.member_of("/effect/what", path)
-            && let Some(changed) = self.changed_one("/effect/what")
+            && !discourse::within("/effect/what", path)
+            && let Some(changed) = self.each_acted_on("/effect")
         {
             self.refer(path.to_owned(), changed);
         } else if let Some(printed) = printed_ref {

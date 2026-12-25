@@ -103,6 +103,7 @@ pub(super) fn lower(vars: &VarIds, group: PlayerExpr, body: Node) -> Result<Node
 pub(super) fn act(node: &mut Node, group: &PlayerExpr, acting: &PlayerExpr) -> bool {
     let verb = match node {
         Node::Do(verb) => verb,
+        Node::Keep { node, .. } => return act(node, group, acting),
         node => return search(node, group, acting),
     };
     let actor = match verb {

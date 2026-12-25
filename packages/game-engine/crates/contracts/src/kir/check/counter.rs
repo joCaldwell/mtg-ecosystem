@@ -71,13 +71,6 @@ impl VerbDesc for Stack {
         Ok(Tiers::EXECUTES)
     }
 
-    fn nested(&self, _walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
-        match verb {
-            Verb::CopyStackObject { .. } => Ok(()),
-            _ => nested_default(verb),
-        }
-    }
-
     fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>) {
         match verb {
             Verb::Counter { .. } => {

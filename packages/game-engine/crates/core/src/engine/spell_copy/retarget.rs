@@ -117,7 +117,7 @@ fn retarget_operand<'a>(
     let Some(Verb::RetargetStackObject { what, mode }) = node.verb() else {
         return Err("missing retarget instruction".into());
     };
-    if frame.procedure.is_some() || !matches!(what, Ref::Target { .. }) {
+    if !matches!(what, Ref::Target { .. }) {
         return Err("retarget instruction does not own the resolution".into());
     }
     Ok((txn.stack_operand(frame, *what)?, *mode))

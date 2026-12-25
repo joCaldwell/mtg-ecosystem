@@ -133,18 +133,6 @@ impl VerbDesc for Tokens {
         }
     }
 
-    fn nested(&self, walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
-        match verb {
-            // CR 111.1, 707.2: a copy of a chosen or announced token; its
-            // durable provenance is the `Copy` recipe in the source's
-            // program (core `validate_tokens_state`), wherever the step is
-            // nested.
-            Verb::CreateTokens { parts, .. } if TokenPart::sole_copy(parts).is_some() => Ok(()),
-            Verb::CreateTokens { .. } => walk.nested_durable(verb),
-            _ => nested_default(verb),
-        }
-    }
-
     fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>) {
         match verb {
             Verb::CreateTokens {
@@ -205,7 +193,7 @@ impl Walk<'_, '_> {
             | Some(AttackEntry::SameAs {
                 object:
                     Ref::Past {
-                        of: Past::Cost,
+                        of: Past::Cost { .. },
                         role: StepRole::Objects,
                         side: None,
                     },
@@ -382,7 +370,7 @@ impl Walk<'_, '_> {
                 copy_original(OriginalDomain::Reference)
             }
             Ref::Past {
-                of: Past::Cost,
+                of: Past::Cost { .. },
                 role: StepRole::Objects,
                 ..
             } => copy_original(OriginalDomain::Reference),

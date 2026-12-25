@@ -234,24 +234,23 @@ fn found_now(
 /// block looked at or revealed, when the account resolved the pronoun to
 /// that step, and the player who owns them (CR 401.1, 402.1). They are read
 /// while they stay where they were inspected.
-pub(super) fn inspection(object: &ast::ObjectRef) -> Option<(SetExpr, PlayerExpr)> {
-    if !matches!(
+pub(super) fn inspection(object: &ast::ObjectRef) -> Option<references::Shown> {
+    let names = matches!(
         object,
-        ast::ObjectRef::It(_)
-            | ast::ObjectRef::That(_)
-            | ast::ObjectRef::Them(_)
-            | ast::ObjectRef::Related(_)
-    ) {
-        return None;
-    }
-    references::inspection(object).map(|(var, owner)| {
-        let set = SetExpr::shown(var, kir::Pred::default());
-        (set, owner)
-    })
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::Them(_)
+    ) || matches!(object, ast::ObjectRef::Related(related) if !describes(related));
+    names.then(|| references::shown(object)).flatten()
+}
+
+/// Whether "the [X] cards revealed this way" says which of the cards.
+pub(super) fn describes(related: &ast::ObjectRefRelated) -> bool {
+    matches!(&*related.relation, ast::ObjectRelation::EventResult(of)
+        if of.scope == ast::ObjectRelationEventResultScope::ThisWay)
+        && !super::card_result::bare_card_filter(&related.filter)
 }
 
 /// `filter` when it describes the objects "dealt damage this way".
-pub(super) fn dealt_this_way(filter: &ast::ObjectFilter) -> Option<&ast::ObjectFilter> {
+pub(crate) fn dealt_this_way(filter: &ast::ObjectFilter) -> Option<&ast::ObjectFilter> {
     matches!(
         filter.damage_history.as_deref(),
         Some(ast::DamageHistoryPredicate::Recipient(hit))
@@ -330,6 +329,18 @@ pub(super) fn live(
     }
     if !mention && !this_card {
         return Ok(None);
+    }
+    // CR 400.7j: the card the invocation's cost put somewhere.
+    if let Some(paid @ kir::Past::Cost { term }) = references::paid_as(object) {
+        let takes = &cx.vars.takes;
+        return Ok(Some(Referent::Group(match takes.created() {
+            true => SetExpr::kept(takes.take(crate::compose::takes::Source::Cost(term))),
+            false => SetExpr::Past {
+                of: paid,
+                reached: None,
+                filter: kir::Pred::default(),
+            },
+        })));
     }
     let of = referent(&resolved)?;
     if this_card && !matches!(of, ResolvedRef::EventObject(_)) {
@@ -582,8 +593,12 @@ pub(super) fn mover_matches(
     if let Some(zone) = &filter.zone {
         return Ok(match zone.owner.as_deref() {
             Some(Owner::Your) => matches!(who, P::You(_)),
+            // CR 101.4: each of several players acts on their own.
+            Some(Owner::Their) if mover.is_group() => (references::zone_owner(filter))
+                .zip(references::player_path(who))
+                .is_some_and(|(owner, who)| owner.names_member(&who)),
             Some(Owner::Their | Owner::ThatPlayer) => {
-                !mover.is_group() && zone_owner(cx, filter)?.as_ref() == Some(mover)
+                zone_owner(cx, filter)?.as_ref() == Some(mover)
             }
             _ => false,
         });
@@ -736,6 +751,16 @@ pub(super) fn facts(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref,
     let Some(resolved) = references::object(object) else {
         return Err(operand("object", "unresolved"));
     };
+    // CR 601.2h: what the invocation's cost took.
+    if let Some(of) = references::paid_as(object)
+        && !cx.vars.takes.created()
+    {
+        return Ok(Ref::Past {
+            of,
+            role: kir::StepRole::Objects,
+            side: Some(kir::Side::Was),
+        });
+    }
     let of = referent(&resolved)?;
     // CR 201.5a: the card's name inside a quoted ability.
     if matches!(of, ResolvedRef::Source(_)) && references::grantor(object) {

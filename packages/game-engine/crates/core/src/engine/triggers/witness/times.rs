@@ -173,7 +173,11 @@ fn causes(
             // attack" too.
             (
                 EventPattern::Attacks { attacker, .. },
-                TriggerEventWitness::AttackDeclared { attackers, .. },
+                TriggerEventWitness::AttackDeclared {
+                    attackers,
+                    unblocked: false,
+                    ..
+                },
             ) => attackers.iter().any(|row| {
                 let facts = seen.observers.frozen_event_fact(&row.attacker);
                 let object = row.attacker.object;

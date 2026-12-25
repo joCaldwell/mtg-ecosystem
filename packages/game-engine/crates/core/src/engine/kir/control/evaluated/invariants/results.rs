@@ -4,12 +4,12 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use mtg_contracts::kir::{
-    self, Destination, EvaluatedVerb, Fixed, Lasting, Node, Past, PlayerExpr, Ref, SetExpr,
+    self, Change, Destination, EvaluatedVerb, Fixed, Lasting, Node, Past, PlayerExpr, Ref, SetExpr,
     StepRole, Until, Verb, ZoneExpr,
 };
 
 use super::super::super::{REPEAT_LIMIT, Stage, Task};
-use super::super::StepResult;
+use super::super::{StepResult, operands::added_subtypes};
 use crate::engine::{
     Frame, OccurrenceId, Quantity, ResolvedEffectKind, RulesTxn, Zone, history_query,
 };
@@ -169,15 +169,15 @@ pub(in crate::engine::kir::control::evaluated) fn validate_step_result(
         return Ok(());
     }
     let verb = node.verb().ok_or("result does not name a verb")?;
-    let signature =
-        kir::producer_signature(verb).ok_or("result does not name an evaluated step")?;
-    if !signature.projections.contains(&StepRole::Objects) && !result.objects.is_empty() {
+    let row = verb.row();
+    let kind = row.kind.ok_or("result does not name a recorded step")?;
+    if !row.tells(StepRole::Objects) && !result.objects.is_empty() {
         return Err("step result has objects outside its projection".into());
     }
     if result.events.iter().any(|id| !events.insert(id.clone())) {
         return Err("duplicate step event".into());
     }
-    txn.validate_result(result, batches, signature.verb)?;
+    txn.validate_result(result, batches, kind)?;
     validate_battlefield_result(txn, address, verb, result)?;
     let group = kir::group_movement_player(verb).or_else(|| match verb {
         Verb::Draw { player, .. }
@@ -188,9 +188,9 @@ pub(in crate::engine::kir::control::evaluated) fn validate_step_result(
         _ => None,
     });
     if let Some(group) = group {
-        validate_reported_players(txn, group, signature.verb, result)?;
+        validate_reported_players(txn, group, kind, result)?;
     }
-    if signature.verb == EvaluatedVerb::Discard
+    if kind == EvaluatedVerb::Discard
         && let Some((_, domain)) = txn.player_action_scope(address)?
     {
         validate_member_discard(txn, address, domain, result)?;
@@ -206,6 +206,12 @@ fn validate_number(
 ) -> Result<(), String> {
     if !result.events.is_empty() || !result.objects.is_empty() || !result.players.is_empty() {
         return Err("numeric projection contains unrelated results".into());
+    }
+    if node.reads_number() {
+        return match result.amount {
+            Some(_) => Ok(()),
+            None => Err("a read number without a number".into()),
+        };
     }
     let amount = result
         .amount
@@ -301,8 +307,8 @@ fn validate_battlefield_result(
         },
         Verb::Continuous(Lasting {
             hold: Fixed { until, .. },
-            ..
-        }) => return validate_captured_result(txn, task, until, result),
+            changes,
+        }) => return validate_captured_result(txn, task, (until, changes), result),
         _ => return Ok(()),
     }
     if result.events.len() != count || result.amount != Some(Quantity::from(count as i64)) {
@@ -326,7 +332,7 @@ fn validate_battlefield_result(
 fn validate_captured_result(
     txn: &RulesTxn,
     task: &Task,
-    until: &Until,
+    (until, changes): (&Until, &[Change]),
     result: &StepResult,
 ) -> Result<(), String> {
     let frame = txn.kernel_root()?;
@@ -349,7 +355,8 @@ fn validate_captured_result(
             .copied()
             .eq(result.objects.iter().map(|o| o.prior)),
         // A bound can already have ended during the same resolution.
-        None => matches!(until, Until::AsLongAs { .. }),
+        // CR 701.47c: what already was one didn't have to become one.
+        None => matches!(until, Until::AsLongAs { .. }) || added_subtypes(changes).is_some(),
         _ => false,
     };
     if !matches

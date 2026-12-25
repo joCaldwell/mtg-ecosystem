@@ -50,8 +50,8 @@ pub(super) fn lower(
     let to = to.as_str();
     if to == "your"
         && from.is_none()
-        && let Some(moved) = selection::earlier_cards(cx, what, |_, yours| {
-            (yours.then_some(Destination::OwnerHand))
+        && let Some(moved) = selection::earlier_cards(cx, what, |_, owner| {
+            ((owner.is_some_and(PlayerExpr::is_you)).then_some(Destination::OwnerHand))
                 .ok_or_else(|| step("return-to-hand", "earlier_cards"))
         })?
     {

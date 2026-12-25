@@ -28,7 +28,7 @@ pub(crate) trait Declaring {
     }
     fn creature(&mut self, what: &ast::ObjectRef) -> Result<Ref, Failure>;
     /// CR 107.3a: the X announced for the sentence's own spell or ability.
-    fn x(&mut self) -> Option<Amount>;
+    fn x(&mut self) -> Result<Amount, Failure>;
     /// What a declaration cost is multiplied by; `own` says the sentence is
     /// about the source, so "it" is the source.
     fn cost(&self, value: &ast::Amount, own: bool) -> Result<Amount, Failure>;
@@ -326,11 +326,7 @@ pub(crate) fn declaration_cost(
     }
     let x = match (cost.symbols.as_slice(), bindings.as_deref()) {
         ([x], Some([binding])) if x == "X" => Some(named.cost(&binding.value, own)?),
-        ([x], None) if x == "X" => Some(
-            named
-                .x()
-                .ok_or_else(|| named.gap("declaration-cost:symbols"))?,
-        ),
+        ([x], None) if x == "X" => Some(named.x()?),
         (_, None) => None,
         _ => return Err(named.gap("declaration-cost:symbols")),
     };

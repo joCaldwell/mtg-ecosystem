@@ -57,13 +57,13 @@ impl Did {
 
 /// The address below `named` of the step whose result its entry holds.
 fn result_below(named: &Node) -> Option<Vec<u32>> {
-    if let Some(below) = named.done_by() {
+    if let Some(below) = named.done_by().or_else(|| named.number_read()) {
         return Some(below);
     }
     if matches!(named, Node::Pay(_)) || named.projects_number() || named.projects_players() {
         return Some(vec![]);
     }
-    Some(kir::step_producer_verb(named)?.below)
+    Some(kir::step_of(named)?.below)
 }
 
 impl StepResult {
@@ -188,7 +188,7 @@ impl<'p> NamedStep<'p> {
 
     /// The verb that supplies the entry's result, and the address it acts at.
     pub(in crate::engine) fn producer(mut self) -> Option<(&'p Verb, Self)> {
-        let producer = kir::step_producer_verb(self.node)?;
+        let producer = kir::step_of(self.node)?;
         self.path.extend(producer.below);
         Some((producer.verb, self))
     }
@@ -219,6 +219,17 @@ impl RulesTxn {
     ) -> Result<Option<Quantity>, String> {
         let kept = self.kept_result(task, id)?;
         Ok(kept.and_then(|result| result.amount.clone()))
+    }
+
+    /// CR 120.10: how much of the damage a finished step dealt was more than
+    /// lethal, for each permanent summed over all its damage at once.
+    pub(in crate::engine) fn kept_excess(
+        &self,
+        task: &Task,
+        id: u32,
+    ) -> Result<Option<Quantity>, String> {
+        let kept = self.kept_result(task, id)?;
+        Ok(kept.map(|result| self.state.rules.history.excess_damage(&result.events)))
     }
 
     /// CR 608.2c: what the named step `id` did in the reader's loop pass,
@@ -379,10 +390,18 @@ fn kept_verb<'txn>(
     let entry = (frame.kept_step(&task.iterations, id))
         .or_else(|| frame.passes(&task.iterations, id).next());
     let Some(entry) = entry else {
-        return Ok(None);
+        // CR 603.7c: a step of the trigger's creator.
+        let key = match txn.entry(frame.stack_id)?.kind {
+            StackKind::Triggered { ability, .. } => ability.followup(),
+            _ => None,
+        };
+        return match key.filter(|_| matches!(txn.taken_entry(frame, id), Ok(Some(_)))) {
+            Some(key) => txn.taken_verb(key, id),
+            None => Ok(None),
+        };
     };
     let named = named_step(txn, frame, entry)?;
-    Ok(kir::step_producer_verb(named).map(|producer| producer.verb))
+    Ok(kir::step_of(named).map(|producer| producer.verb))
 }
 
 /// The instruction an entry's step belongs to.

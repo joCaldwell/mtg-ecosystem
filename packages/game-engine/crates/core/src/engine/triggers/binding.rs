@@ -16,6 +16,9 @@ pub struct EventBinding {
     pub(super) objects: BTreeMap<EventObjectRole, EventObjectBinding>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) amounts: BTreeMap<EventAmountRole, Quantity>,
+    /// CR 508.3d, 603.2c: the attackers a declaration counted, in its order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) attackers: Vec<ObjectId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,6 +119,7 @@ impl EventBinding {
                 .into_iter()
                 .map(|amount| (EventAmountRole::Occurrence, amount))
                 .collect(),
+            attackers: vec![],
         }
     }
 
@@ -247,12 +251,20 @@ impl EventBinding {
         if let (TriggerEventWitness::AttackDeclared { attackers, .. }, Some(pattern)) =
             (witness, pattern)
         {
-            return match self.role_amount(EventAmountRole::Occurrence) {
-                Some(count) => {
-                    (count.to_usize()).is_some_and(|count| (1..=attackers.len()).contains(&count))
-                }
-                None => !pattern.supplies_amount(EventAmountRole::Occurrence),
-            };
+            let mut declared = attackers.iter().map(|row| row.attacker.object);
+            let counted = !self.attackers.is_empty()
+                && self
+                    .attackers
+                    .iter()
+                    .all(|id| declared.any(|row| row == *id));
+            return counted
+                && match self.role_amount(EventAmountRole::Occurrence) {
+                    Some(count) => count.to_usize() == Some(self.attackers.len()),
+                    None => !pattern.supplies_amount(EventAmountRole::Occurrence),
+                };
+        }
+        if !self.attackers.is_empty() {
+            return false;
         }
         let (Some(change), Some(pattern)) = (witness.shared_counter_change(), pattern) else {
             return self.amounts == witness.amount_bindings();

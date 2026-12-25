@@ -112,8 +112,11 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
             object(&attack.what)?;
         }
         T::AttacksAndIsntBlocked(attack) => {
-            reads(&["what"])?;
-            object(&attack.what)?;
+            reads(&["what", "grouping", "whom"])?;
+            match attack.grouping {
+                Some(_) => drop(combat::grouped_attackers(&attack.what)?),
+                None => object(&attack.what)?,
+            }
         }
         T::IsAttacked(_) => reads(&["who"])?,
         T::YouAttack(_) => reads(&[])?,
@@ -501,6 +504,7 @@ pub(super) fn pattern(
                 count: 1,
                 defender: None,
                 per_defender: false,
+                unblocked: false,
             }),
             none,
         ),

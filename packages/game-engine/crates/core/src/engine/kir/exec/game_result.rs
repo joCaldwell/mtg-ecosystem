@@ -6,17 +6,6 @@ use mtg_contracts::kir::{PlayerAction, PlayerResult};
 
 impl RulesTxn {
     #[inline]
-    pub(in crate::engine) fn kernel_game_result(
-        &mut self,
-        frame: Resolving,
-        player: &PlayerExpr,
-        result: PlayerResult,
-        source_block: u32,
-    ) -> Result<(), String> {
-        kernel_game_result(self, frame, player, result, source_block)
-    }
-
-    #[inline]
     pub(in crate::engine) fn game_result(
         &mut self,
         denoted: Vec<PlayerId>,
@@ -36,24 +25,10 @@ impl RulesTxn {
 /// When the game or its replacement's body ends here the instruction isn't finished: the frame is
 /// `Finished`, and the resolving entry and everything under it stay on the
 /// stack as they were.
-fn kernel_game_result(
-    txn: &mut RulesTxn,
-    frame: Resolving,
-    player: &PlayerExpr,
-    result: PlayerResult,
-    source_block: u32,
-) -> Result<(), String> {
-    let players = txn.kernel_players(&frame, player)?;
-    let cause = txn.instruction_cause(&frame, source_block)?;
-    match game_result(txn, players, result, cause)? {
-        true => Ok(()),
-        false => txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None }),
-    }
-}
-
-/// Whether nothing is left of the instruction once `denoted` won or lost: the
-/// game is over or, CR 800.4a, the replacement's body it was part of is, whose
-/// controller lost.
+///
+/// Returns whether nothing is left of the instruction once `denoted` won or
+/// lost: the game is over or, CR 800.4a, the replacement's body it was part of
+/// is, whose controller lost.
 fn game_result(
     txn: &mut RulesTxn,
     denoted: Vec<PlayerId>,

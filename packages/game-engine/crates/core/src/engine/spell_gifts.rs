@@ -8,8 +8,9 @@ use cast::OptionRef;
 use copiable_identity::ValuesKey;
 use history_query::{HistoryContext, HistoryId};
 use mtg_contracts::kir::{
-    HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow, HistoryZone, InstallableRule, Pred,
-    SpellAbilityGrant, SpellOptionGift, SpellRule, SpellRuleGift, StaticEffect, StaticRule, Verb,
+    Amount, CostN, HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow, HistoryZone,
+    InstallableRule, PlayPrice, Pred, SpellAbilityGrant, SpellOptionGift, SpellRule, SpellRuleGift,
+    StaticEffect, StaticRule, Verb,
 };
 use optional_costs::KeyedOption;
 use std::borrow::Cow;
@@ -369,6 +370,13 @@ fn priced(given: &SpellOptionGift, definition: &Definition) -> CastOption {
     if option.cost().own_mana() {
         let own = definition.characteristics.mana_cost.clone();
         (option.price.0.iter_mut()).for_each(|cost| cost.mana = Some(own.clone().into()));
+    }
+    // CR 118.9, 202.3: "life equal to its mana value".
+    for term in option.price.0.iter_mut().flat_map(|cost| &mut cost.terms.0) {
+        if *term == PlayPrice::life_of_spell() {
+            let value = definition.characteristics.printed_mana_value();
+            *term = CostTerm::Life(CostN::Is(Amount::Fixed { value }));
+        }
     }
     option
 }

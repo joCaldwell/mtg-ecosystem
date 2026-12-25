@@ -249,9 +249,15 @@ fn continuous_kind(
         SetExpr::Past {
             of: Past::Step { id },
             reached: None,
-            ..
+            filter,
         } => match txn.taken_entry(frame, *id)? {
-            Some(taken) => taken.live(txn).collect(),
+            Some(taken) => {
+                let binder = Binder::resolving(txn, frame, None)?;
+                match binder.bind(txn, filter)? {
+                    Resolved::Present(is) => is.among(txn, taken.live(txn))?,
+                    Resolved::Absent(_) => vec![],
+                }
+            }
             None => return Err("continuous effect over an untaken entry".into()),
         },
         set @ SetExpr::Matching { .. } => txn.kernel_set(frame, set)?,
@@ -262,10 +268,13 @@ fn continuous_kind(
             of: Past::Event { role },
             ..
         } => {
-            let StackKind::Triggered { witness, .. } = &entry.kind else {
+            let StackKind::Triggered {
+                witness, binding, ..
+            } = &entry.kind
+            else {
                 return Err("event members outside a triggered ability".into());
             };
-            witness.live_event_members(txn, *role)?
+            witness.live_event_members(binding, txn, *role)?
         }
         _ => return Err("unexpected continuous effect operand".into()),
     };

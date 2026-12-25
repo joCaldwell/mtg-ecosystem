@@ -251,21 +251,21 @@ pub(super) fn is_cast_spell(what: &ast::ObjectRef) -> bool {
     }
 }
 
-/// The replacement sentence folds into the immediately preceding cast:
-/// each spell cast this way is exiled instead of going to a graveyard.
+/// The replacement sentence folds into the immediately preceding cast, now or
+/// permitted for later: each spell cast this way is exiled instead of going to
+/// a graveyard.
 pub(super) fn exile_cast_spells(cx: &mut StepCx<'_>) -> Result<Instruction, Failure> {
     let floor = cx.floor.instructions;
-    let play = match cx.program.instructions.last() {
-        Some(last) if cx.program.instructions.len() > floor => last.verb(),
+    let mut verb = match cx.program.instructions.last() {
+        Some(last) if cx.program.instructions.len() > floor => last.verb().cloned(),
         _ => None,
     };
-    let Some(Verb::Play { permit }) = play else {
+    let Some(Verb::Play { permit } | Verb::Permit { permit, .. }) = &mut verb else {
         return Err(step("create-replacement", "replacement"));
     };
-    let mut permit = permit.clone();
-    if !exile_after(Some(&mut permit)) {
+    if !exile_after(Some(permit)) {
         return Err(operand("play_card", "exiled_twice"));
     }
     cx.program.instructions.pop();
-    Ok(cx.act(Verb::Play { permit }))
+    Ok(cx.act(verb.expect("matched above")))
 }

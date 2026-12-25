@@ -306,7 +306,7 @@ impl<'a> Binder<'a> {
             }
             // CR 602.2b, 608.2h: the number the cost paid.
             Ref::Past {
-                of: Past::Cost,
+                of: Past::Cost { .. },
                 role: StepRole::Amount,
                 ..
             } => match (self.removed, self.entry) {
@@ -316,11 +316,20 @@ impl<'a> Binder<'a> {
             },
             Ref::Past {
                 of: Past::Step { id },
-                role: StepRole::Amount,
+                role: role @ (StepRole::Amount | StepRole::Excess),
                 ..
             } => {
-                let task = self.task.ok_or("a step's number outside its steps")?;
-                match txn.kept_amount(task, *id)? {
+                let held = match (self.task, self.entry, role) {
+                    (Some(task), _, StepRole::Excess) => txn.kept_excess(task, *id)?,
+                    (Some(task), _, _) => txn.kept_amount(task, *id)?,
+                    // CR 601.2c, 603.7c: as a created trigger's targets are
+                    // announced.
+                    (None, Some(entry), role) => {
+                        (txn.taken_by(entry, *id)?).and_then(|taken| taken.number(txn, *role))
+                    }
+                    (None, None, _) => return Err("a step's number outside its steps".into()),
+                };
+                match held {
                     Some(amount) => amount,
                     None => return missing,
                 }
@@ -403,17 +412,16 @@ impl<'a> Binder<'a> {
                 },
                 _,
             ) => {
-                let task = self.task.ok_or("a step's object outside its steps")?;
-                let frame = self.frame.ok_or("a step's object outside its steps")?;
                 if stat == Stat::ManaValue
-                    && let Some(taken) = txn.taken_entry(frame, *id)?
+                    && let Some(entry) = self.entry
+                    && let Some(taken) = txn.taken_by(entry, *id)?
                     && let Some(value) = taken.mana_value()
                 {
                     return Ok(Resolved::Present(value.clone()));
                 }
                 // CR 701.17d: when a replacement made one card into several,
                 // the value is the sum of theirs.
-                let members = control::kept_members(txn, task, *id, *side)?;
+                let members = control::kept_members(txn, (self.task, self.entry), *id, *side)?;
                 if members.is_empty() {
                     return Ok(Resolved::Absent(AbsentReason::NoEventMember));
                 }
@@ -423,6 +431,24 @@ impl<'a> Binder<'a> {
                 }
                 sum
             }
+            // CR 605.3b: what a mana ability's own cost sacrificed. Before it
+            // is paid, `removed` stands for the number.
+            (
+                Ref::Past {
+                    of: Past::Cost { .. },
+                    role: StepRole::Objects,
+                    ..
+                },
+                _,
+            ) if self.entry.is_none() => match (self.given, self.removed) {
+                (Some((before, characteristics)), _) => {
+                    let mut facts = before.clone();
+                    facts.characteristics = characteristics.clone();
+                    txn.stat_of(&facts, stat)
+                }
+                (None, Some(number)) => number.clone(),
+                (None, None) => return Err("a paid object before its cost is paid".into()),
+            },
             _ => {
                 if let Some(row) = self.live(txn, object)? {
                     return self.stat_now(txn, row, stat).map(Resolved::Present);

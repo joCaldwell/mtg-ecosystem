@@ -44,13 +44,6 @@ impl VerbDesc for Damage {
         }
     }
 
-    fn nested(&self, _walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
-        match verb {
-            Verb::Fight { .. } => Ok(()),
-            _ => nested_default(verb),
-        }
-    }
-
     fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>) {
         match verb {
             Verb::Fight { .. } => {
@@ -233,7 +226,7 @@ impl Walk<'_, '_> {
             // noncreature target or entered object has no power, so it
             // deals 0, which is no damage.
             Ref::Target { slot, .. } if self.permanent_target(*slot)? => {}
-            Ref::EventObject { .. } => {}
+            Ref::EventObject { .. } | Ref::AttachedTo => {}
             earlier if self.earlier_permanent(earlier) => {}
             _ => return unaudited("damage source"),
         }
@@ -312,7 +305,7 @@ impl Walk<'_, '_> {
                 ..
             }
             | Ref::Past {
-                of: Past::Cost,
+                of: Past::Cost { .. },
                 role: StepRole::Objects,
                 ..
             } => Ok(()),

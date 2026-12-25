@@ -9,6 +9,7 @@ use mtg_contracts::kir::Next;
 
 mod amounts;
 mod continuous;
+pub(super) use continuous::added_subtypes;
 mod players;
 mod step;
 
@@ -141,7 +142,7 @@ fn complete_evaluated(
 /// CR 603.12, 603.12a: the action of the named step `id`, just before the
 /// trigger, was performed when its result amount is positive: tokens created
 /// (CR 111.1), cards milled (CR 701.17b), counters put, objects moved, and so
-/// on (`kir::performed_producer`). A declined
+/// on (`kir::you_did`). A declined
 /// "may" leaves no result. One instruction is one occurrence, so the trigger
 /// fires once, on the result's first event.
 fn collect_reflexive_step(
@@ -161,7 +162,7 @@ fn collect_reflexive_step(
         let event = (result.events.first().cloned()).ok_or("a payment without its event")?;
         let gone = (result.objects.first()).and_then(|object| object.last_known.clone());
         let x = result.amount.clone();
-        return txn.collect_reflexive_paid(event, gone, x);
+        return txn.collect_reflexive_paid(task, event, gone, x);
     }
     if (result.amount.as_ref()).is_none_or(|amount| *amount <= Quantity::zero()) {
         return Ok(());
@@ -175,9 +176,12 @@ fn collect_reflexive_step(
     // CR 614.6: a keyword action is performed wherever a replacement sent
     // what it moved, so only a move to a zone where the trigger finds its
     // object reads its one movement.
-    let Some(to) = txn.kept_verb(task, id)?.and_then(kir::performed_movement) else {
+    let Some(to) = txn
+        .kept_verb(task, id)?
+        .and_then(|verb| verb.row().arrival().cloned())
+    else {
         let event = (result.events.first().cloned()).ok_or("performed step without an event")?;
-        return txn.collect_reflexive_performed(event, None);
+        return txn.collect_reflexive_performed(task, event, None);
     };
     let to = result_zone(&to)?;
     let ([event], [member]) = (result.events.as_slice(), result.objects.as_slice()) else {
@@ -196,7 +200,7 @@ fn collect_reflexive_step(
         })
         .cloned()
         .ok_or("missing actual for reflexive move")?;
-    txn.collect_reflexive_performed(event, Some(actual))
+    txn.collect_reflexive_performed(task, event, Some(actual))
 }
 
 /// The one zone a step's objects reach, where it is fixed.
@@ -273,10 +277,7 @@ pub(in crate::engine) fn measured_object(
     let entry = txn.entry(frame.stack_id)?;
     match object {
         Ref::Source => txn.source_facts(entry).map(Some),
-        Ref::AttachedTo => {
-            Ok((txn.source_host(entry)?)
-                .and_then(|host| crate::engine::last_known::known(txn, host)))
-        }
+        Ref::AttachedTo => txn.host_facts(entry),
         // CR 113.7a, 608.2h: the grantor as it is now, or as last known.
         Ref::Grantor => {
             let record = entry
@@ -289,11 +290,11 @@ pub(in crate::engine) fn measured_object(
             ))
         }
         Ref::Past {
-            of: Past::Cost,
+            of: Past::Cost { term },
             role: StepRole::Objects,
             ..
         } => txn
-            .paid_cost_object(entry)
+            .paid_cost_object(entry, *term)
             .cloned()
             .map(Some)
             .ok_or_else(|| "missing paid cost result".into()),
@@ -469,11 +470,11 @@ fn evaluated_object(
             _ => return Ok(Resolved::Absent(AbsentReason::NoEventMember)),
         },
         Ref::Past {
-            of: Past::Cost,
+            of: Past::Cost { term },
             role: StepRole::Objects,
             ..
         } => {
-            txn.paid_cost_object(entry)
+            txn.paid_cost_object(entry, *term)
                 .ok_or("missing paid cost result")?
                 .object
         }
@@ -685,6 +686,11 @@ fn counted_objects(
             reached,
             filter,
         } => return txn.result_cards(task, *id, filter, reached.as_ref()),
+        // CR 608.2h: how many were shown, not how many are still there.
+        set if let Some(shown) = set.shown_cards() => {
+            let shown = txn.shown_before(task, shown)?.into_iter();
+            shown.map(|(id, _)| id).collect()
+        }
         SetExpr::Union { parts } => {
             let mut objects = vec![];
             for part in parts {

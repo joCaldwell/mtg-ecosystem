@@ -339,7 +339,11 @@ impl Walk<'_, '_> {
             _ => false,
         } && matches!(from, SetExpr::Matching { zone, .. } if !zone.hidden())
             && minimum.as_fixed() == Some(&Quantity::zero());
-        if !self.scan && !(searched && fits && fixed) && !public {
+        // CR 608.2d: a card for each slot, of any cards the player sees. As
+        // many as can be are found one at a time: no card that still fits
+        // keeps another slot from being filled.
+        let slots = matches!(together, Together::Each { .. }) && fits && fixed;
+        if !self.scan && !(searched && fits && fixed) && !slots && !public {
             return unaudited("what the picked objects have in common");
         }
         Ok(())
@@ -356,6 +360,7 @@ impl Walk<'_, '_> {
         {
             return kind("reversed choice bounds");
         }
+        let one = Quantity::from(1);
         // CR 608.2h: how many to find is counted once, as they are picked.
         if (minimum == maximum || minimum.as_fixed() == Some(&Quantity::zero()))
             && (from.shown_cards())
@@ -387,9 +392,15 @@ impl Walk<'_, '_> {
                 ..
             }
         );
-        let fixed = minimum.as_fixed().is_some() && maximum.as_fixed().is_some();
-        if (zoned || earlier && fixed)
-            && (minimum.as_fixed() == Some(&Quantity::zero()) || minimum == maximum)
+        let shown = matches!(
+            from.whole(),
+            SetExpr::Past {
+                of: Past::Shown { .. },
+                ..
+            }
+        );
+        if (zoned || shown || earlier && maximum.as_fixed().is_some())
+            && (minimum == maximum || minimum.as_fixed().is_some_and(|least| *least <= one))
         {
             return Ok(());
         }

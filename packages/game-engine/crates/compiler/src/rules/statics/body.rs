@@ -77,6 +77,7 @@ pub(super) fn body_program<'a>(
             Context::Triggered,
             vars,
         )?;
+        crate::compose::inspection::fold(&mut program.instructions, 0)?;
         // CR 601.2c, 614.6: a replacement effect announces nothing.
         if !program.targets.is_empty() {
             return Err(gap("replacement:body:target"));

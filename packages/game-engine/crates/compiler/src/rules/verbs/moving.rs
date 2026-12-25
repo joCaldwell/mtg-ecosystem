@@ -38,6 +38,56 @@ pub(super) fn whole_graveyard(of: PlayerExpr) -> SetExpr {
     SetExpr::Matching { zone, filter }
 }
 
+/// CR 402.1, 608.2c: every card of the hand of `who`, whose cards "the cards
+/// in their hand" names; nobody is you. `None` for anything else.
+pub(super) fn own_hand(
+    cx: &mut StepCx<'_>,
+    who: Option<&ast::PlayerRef>,
+    what: &ast::ObjectRef,
+) -> Result<Option<SetExpr>, Failure> {
+    let ast::ObjectRef::ZoneCards(cards) = what else {
+        return Ok(None);
+    };
+    if cards.zone != ast::ObjectRefZoneCardsZone::Hand {
+        return Ok(None);
+    }
+    let of = match who {
+        None => PlayerExpr::you(cx.context),
+        Some(who) => cx.doer(who)?,
+    };
+    let same = match (who, &*cards.owner) {
+        (None | Some(ast::PlayerRef::You(_)), owner) => matches!(owner, ast::PlayerRef::You(_)),
+        (Some(who), owner) => {
+            let named = crate::references::player(owner).zip(crate::references::player_path(who));
+            named
+                .is_some_and(|(owner, who)| owner.names_member(&who) || owner.names_selection(&who))
+                || referent::player(cx, owner)?.as_ref() == Some(&of)
+        }
+    };
+    Ok(same.then(|| SetExpr::Matching {
+        zone: kir::ZoneExpr::Hand { of },
+        filter: Pred::default(),
+    }))
+}
+
+/// CR 608.2d: `chooser` picks objects of `domain` as `var`, and what `then`
+/// says is done with them.
+pub(super) fn choice(
+    var: u32,
+    chooser: kir::ChoiceBy,
+    domain: kir::ChoiceDomain,
+    then: impl FnOnce(SetExpr) -> kir::Node,
+) -> kir::Node {
+    let pool = Ref::BoundVar { id: var };
+    kir::Node::Choose {
+        var,
+        chooser,
+        domain,
+        body: Box::new(then(SetExpr::Pool { pool })),
+        keep: None,
+    }
+}
+
 /// CR 608.2c-d, 115.10: `player` picks cards of a hand or graveyard, or
 /// chance does, and they move together. `whose` is the player the printed
 /// "their" proved to be. `None` when `what` names no such pick.
@@ -48,37 +98,91 @@ pub(super) fn picked(
     whose: Option<&PlayerExpr>,
     to: Destination,
 ) -> Result<Option<Instruction>, Failure> {
-    let ast::ObjectRef::Filter(selection) = what else {
-        return Ok(None);
-    };
-    let card = selection.filter.cls == Some(ast::ObjectFilterCls::Card);
-    match selection.filter.zone.as_deref().map(|zone| zone.zone) {
-        Some(ast::Zone::Hand | ast::Zone::Graveyard) if card => {}
+    let (domain, random) = match what {
+        ast::ObjectRef::Filter(selection) => {
+            let card = selection.filter.cls == Some(ast::ObjectFilterCls::Card);
+            match selection.filter.zone.as_deref().map(|zone| zone.zone) {
+                Some(ast::Zone::Hand | ast::Zone::Graveyard) if card => {}
+                _ => return Ok(None),
+            }
+            let random = selection.random.is_some();
+            (choose_object::group(cx, selection, whose)?, random)
+        }
+        ast::ObjectRef::CardExtractionGroup(group) => {
+            use ast::ObjectRefCardExtractionGroupSource::Zone;
+            let Some(Zone(source)) = group.source.as_deref() else {
+                return Ok(None);
+            };
+            let of = PlayerExpr::you(cx.context);
+            let zone = match from(&source.zone) {
+                Some(ast::Zone::Hand) => kir::ZoneExpr::Hand { of },
+                Some(ast::Zone::Graveyard) => kir::ZoneExpr::Graveyard { of },
+                _ => return Err(operand("selection", "slots_zone")),
+            };
+            let slots = choose_object::slots(cx, group)?;
+            let filter = slots.any();
+            (slots.among(SetExpr::Matching { zone, filter }), false)
+        }
         _ => return Ok(None),
-    }
-    let domain = choose_object::group(cx, selection, whose)?;
+    };
     let picked = cx.vars.bind();
-    let var = picked.id();
+    // CR 608.2d: "at random" is a selection nobody makes.
+    let chooser = match random {
+        true => kir::ChoiceBy::Random { player },
+        false => kir::ChoiceBy::decision(player),
+    };
     Ok(Some(Instruction::Kernel {
-        node: kir::Node::Choose {
-            var,
-            // CR 608.2d: "at random" is a selection nobody makes.
-            chooser: if selection.random.is_some() {
-                kir::ChoiceBy::Random { player }
-            } else {
-                kir::ChoiceBy::decision(player)
-            },
-            domain,
-            body: Box::new(kir::Node::Do(Verb::Move {
-                what: SetExpr::Pool {
-                    pool: kir::Ref::BoundVar { id: var },
-                },
-                to,
-            })),
-            keep: None,
-        },
+        node: choice(picked.id(), chooser, domain, |what| {
+            kir::Node::Do(Verb::Move { what, to })
+        }),
         source_block: cx.source_block,
     }))
+}
+
+/// CR 402.3, 608.2d, 701.9b: `player`, or chance, picks the `printed` cards of
+/// that player's hand.
+/// `None` for a selection no player makes alone.
+pub(super) fn from_hand(
+    cx: &mut StepCx<'_>,
+    player: PlayerExpr,
+    printed: &ast::ObjectRefFilter,
+    random: bool,
+) -> Result<Option<(kir::ChoiceBy, kir::ChoiceDomain)>, Failure> {
+    let ast::ObjectRefFilter {
+        filter,
+        count,
+        up_to,
+        group_constraints: None,
+        random: by_chance,
+    } = printed
+    else {
+        return Ok(None);
+    };
+    if filter.cls != Some(ast::ObjectFilterCls::Card) || filter.other.is_some() {
+        return Ok(None);
+    }
+    let mut plain = (**filter).clone();
+    plain.zone = None;
+    let plain = crate::references::copied(&**filter, plain);
+    let random = random || by_chance.is_some();
+    let filter = cx.cards(&plain)?;
+    // CR 701.20a: chance picks cards of a description among revealed ones.
+    let revealed = crate::references::shown_hand(&player).filter(|_| random);
+    let set = match revealed {
+        Some(var) => SetExpr::shown(var, filter),
+        None => SetExpr::Matching {
+            zone: kir::ZoneExpr::Hand { of: player.clone() },
+            filter,
+        },
+    };
+    let domain = choose_object::how_many(cx, set, count, up_to.is_some())?;
+    let chooser = match random {
+        true => kir::ChoiceBy::Random {
+            player: PlayerExpr::you(cx.context),
+        },
+        false => kir::ChoiceBy::decision(player),
+    };
+    Ok(Some((chooser, domain)))
 }
 
 /// CR 101.4, 608.2c-d: the player or each of the players `who` names picks

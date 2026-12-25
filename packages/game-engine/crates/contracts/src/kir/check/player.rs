@@ -160,7 +160,13 @@ impl VerbDesc for Player {
                     if amount.is_some() {
                         return kind("discard of named cards takes no count");
                     }
-                    if what.shown_cards().is_none() {
+                    let chosen = matches!(
+                        what,
+                        SetExpr::Pool {
+                            pool: Ref::BoundVar { .. }
+                        }
+                    );
+                    if !chosen && what.shown_cards().is_none() {
                         return unaudited("discarded set");
                     }
                 }
@@ -209,18 +215,6 @@ impl VerbDesc for Player {
                 }?;
                 Ok(Tiers::EXECUTES)
             }
-        }
-    }
-
-    fn nested(&self, _walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
-        match verb {
-            Verb::AddPhases { .. }
-            | Verb::AddTurns { .. }
-            | Verb::GameResult { .. }
-            | Verb::LoseMana { .. }
-            | Verb::Skip { .. }
-            | Verb::SetDayNight { .. } => Ok(()),
-            _ => nested_default(verb),
         }
     }
 

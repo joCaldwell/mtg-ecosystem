@@ -75,6 +75,7 @@ use payments::{printed_x, reads_x};
 use peel::Repeat;
 use peel::pays_x;
 pub(crate) use peel::peel_at;
+pub(super) use peel::reflexive_producer;
 pub(crate) use peel::{announced_decider, object_payment, reflexive_sacrifice};
 pub(super) use peel::{encloses, reads_choice};
 pub(super) use peel::{peel, peel_branch, peel_triggered, tests_chosen};
@@ -116,6 +117,8 @@ enum Kind<'e> {
         condition: &'e ast::ConditionPays,
         unless: bool,
         otherwise: bool,
+        /// What the sentence says the {X} of the cost is.
+        x: Option<&'e ast::Amount>,
     },
     /// CR 608.2d: "unless [a player] has [it] deal N damage to them", or "if a
     /// player does".

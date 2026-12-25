@@ -143,12 +143,12 @@ fn denoted_player_is(
             vec![player]
         }
         Ref::Past {
-            of: Past::Cost,
+            of: Past::Cost { term },
             role: StepRole::Player,
             ..
         } => {
             let facts = txn
-                .paid_cost_object(entry)
+                .paid_cost_object(entry, *term)
                 .ok_or("missing paid cost result")?;
             vec![facts.controller]
         }
@@ -394,7 +394,7 @@ fn evaluated_entry_attack(
         Some(AttackEntry::SameAs {
             object:
                 Ref::Past {
-                    of: Past::Cost,
+                    of: Past::Cost { .. },
                     role: StepRole::Objects,
                     ..
                 },

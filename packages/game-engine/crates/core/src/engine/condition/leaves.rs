@@ -229,12 +229,9 @@ impl Binder<'_> {
                 of: Past::Step { id },
                 side,
                 ..
-            } => {
-                let task = self.task.ok_or("a step's object outside its steps")?;
-                (control::kept_members(txn, task, *id, *side)?.into_iter())
-                    .map(|facts| Found::Last(Cow::Owned(facts)))
-                    .collect()
-            }
+            } => (control::kept_members(txn, (self.task, self.entry), *id, *side)?.into_iter())
+                .map(|facts| Found::Last(Cow::Owned(facts)))
+                .collect(),
             // CR 601.2h, 602.2b: what a cost acted on.
             Ref::Past { .. } => last(self.measured(txn, object)?),
             _ => return Err("a condition about an object nothing names".into()),

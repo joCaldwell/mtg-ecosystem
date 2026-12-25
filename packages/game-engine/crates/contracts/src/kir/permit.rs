@@ -387,12 +387,7 @@ impl PlayPrice {
             (Some(_), true) => tiers::alternative_mana(cost),
             _ => false,
         };
-        let (value, terms): (Vec<_>, Vec<_>) =
-            (cost.terms.iter()).partition(|term| **term == Self::life_of_spell());
-        let terms = Terms::from(terms.into_iter().cloned().collect::<Vec<_>>());
-        mana && self.then.is_none_or(|_| self.exiles())
-            && value.len() <= 1
-            && tiers::given_terms(&terms)
+        mana && self.then.is_none_or(|_| self.exiles()) && tiers::given_terms(&cost.terms)
     }
 
     /// CR 118.9, 202.3: "pay life equal to its mana value". The source of a

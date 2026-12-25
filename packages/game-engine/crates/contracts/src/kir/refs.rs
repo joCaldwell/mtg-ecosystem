@@ -165,6 +165,8 @@ pub enum StepRole {
     Player,
     /// The number the step actually produced (cards drawn, damage dealt).
     Amount,
+    /// CR 120.10: how much of the damage the step dealt was more than lethal.
+    Excess,
 }
 
 /// What an earlier step, event, target or ability left, by its one address
@@ -179,10 +181,14 @@ pub enum Past {
     /// ([`Node::Keep`]).
     Step { id: u32 },
     /// CR 601.2h, 602.2b, 608.2h: the payment of the invocation's cost: the
-    /// one object it moved (sacrificed, discarded, exiled or returned) or
-    /// otherwise paid with, its payer, or the number paid.
-    #[serde(deserialize_with = "no_operands")]
-    Cost,
+    /// objects it moved (sacrificed, discarded, exiled or returned) or
+    /// otherwise paid with, its payer, or the number paid. `term` says which,
+    /// in order, of the terms that take chosen objects, and stands only
+    /// where the cost has several (CR 118.10).
+    Cost {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        term: Option<u8>,
+    },
     /// CR 701.20a, 701.20e: the cards an enclosing [`Node::Inspect`] shows
     /// under `var`, each while it stays where it was shown, or a choice from
     /// them.
@@ -222,6 +228,9 @@ pub enum Next {
 }
 
 impl Past {
+    /// CR 601.2h: the payment of a cost with one recorded term.
+    pub const COST: Self = Self::Cost { term: None };
+
     pub fn kept_id(self) -> Option<u32> {
         match self {
             Self::Step { id } => Some(id),
@@ -547,7 +556,10 @@ impl PlayerExpr {
                     | Ref::EventObject { .. }
                     | Ref::BoundVar { .. }
                     | Ref::Target { .. }
-                    | Ref::Past { of: Past::Cost, .. }
+                    | Ref::Past {
+                        of: Past::Cost { .. },
+                        ..
+                    }
             ),
         }
     }

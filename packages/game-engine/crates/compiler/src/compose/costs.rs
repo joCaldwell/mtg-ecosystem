@@ -820,6 +820,27 @@ fn blight_term(amount: Quantity) -> CostTerm {
     }
 }
 
+/// CR 118.8, 601.2h: whether the payer chooses what `cost` acts on, so its
+/// payment records it. A cost that acts on the source itself has no choice.
+pub(crate) fn takes_chosen(cost: &ast::Cost) -> bool {
+    use ast::ObjectRef::{SelfObject, This};
+    let chosen = |what: &ast::ObjectRef| !matches!(what, This(_) | SelfObject(_));
+    match cost {
+        ast::Cost::Sacrifice(cost) => chosen(&cost.what),
+        ast::Cost::Exile(cost) => chosen(&cost.what),
+        ast::Cost::Return(cost) => chosen(&cost.what),
+        ast::Cost::Discard(cost) => {
+            !matches!(&*cost.what, ast::CostDiscardWhat::ObjectRef(what) if !chosen(what))
+        }
+        ast::Cost::TapObjects(_)
+        | ast::Cost::UntapObjects(_)
+        | ast::Cost::CollectEvidence(_)
+        | ast::Cost::Behold(_)
+        | ast::Cost::Reveal(_) => true,
+        _ => false,
+    }
+}
+
 fn same_slot(left: &CostTerm, right: &CostTerm) -> bool {
     if let (
         CostTerm::Counters { put, on, .. },

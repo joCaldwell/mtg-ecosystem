@@ -32,13 +32,7 @@ pub(super) fn source_successor(
     // CR 400.7j: the restored payment proves its cost's exile, the one move
     // to there an incarnation can make.
     if entry.kind.activated().is_some() {
-        let row = txn.state.rules.objects.get(&source.card);
-        return Ok(row
-            .filter(|row| {
-                row.zone == Zone::Exile
-                    && source.incarnation.checked_add(1) == Some(row.id.incarnation)
-            })
-            .map(|row| row.id));
+        return Ok(txn.became(source));
     }
     let StackKind::Triggered {
         event: TriggerOccurrenceId::Batch(trigger),

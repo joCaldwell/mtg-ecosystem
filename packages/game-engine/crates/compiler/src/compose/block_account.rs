@@ -139,7 +139,6 @@ mod discourse;
 mod groups;
 mod nested;
 mod object_choice;
-mod object_evidence;
 mod object_refs;
 mod others;
 mod player_refs;
@@ -147,6 +146,7 @@ mod related;
 mod relations;
 mod restated_groups;
 mod spans;
+mod steps;
 mod tree;
 mod trigger_players;
 mod walker;
@@ -310,7 +310,7 @@ fn face_account(
         let mut refs = match refs(
             &paths,
             &tree,
-            &line.node_starts,
+            (&line.node_starts, &line.text),
             permanent,
             Some(&source.type_line),
             x_cost,

@@ -938,6 +938,10 @@ fn describe_selection(
             }
             let rest = node.and_then(|node| rest(node).or_else(|| left(txn, node)));
             ctx.detail = both(ctx.detail.take(), rest);
+            let tied = (node.and_then(Node::found_together))
+                .zip((txn.active_kernel_task()).and_then(Task::found_so_far))
+                .and_then(|(together, (found, _))| found_so_far(txn, together, found));
+            ctx.detail = both(tied, ctx.detail.take());
             // CR 608.2c-d: say which of your zones the cards come from.
             let put: Vec<_> = (node.and_then(Node::card_pick))
                 .filter(|_| action == "Put into play")

@@ -125,6 +125,12 @@ impl RulesTxn {
         source_host(self, entry)
     }
 
+    /// CR 608.2h: that object as it is, or as it left the battlefield.
+    #[inline]
+    pub(crate) fn host_facts(&self, entry: &StackInstance) -> Result<Option<ObjectBefore>, String> {
+        host_facts(self, entry)
+    }
+
     // CR 120.3c,e: planeswalkers lose loyalty through the counter facet;
     // marked damage keeps its damage receipt.
     #[inline]
@@ -343,6 +349,9 @@ fn source_host(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<ObjectId>
         .source_facts(entry)?
         .attached_to
         .and_then(AttachmentHost::object))
+}
+fn host_facts(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<ObjectBefore>, String> {
+    Ok(source_host(txn, entry)?.and_then(|host| last_known::known(txn, host)))
 }
 fn apply_permanent_damage(
     txn: &mut RulesTxn,

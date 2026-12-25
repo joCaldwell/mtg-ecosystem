@@ -290,6 +290,14 @@ pub(crate) fn standing_object(node: &ast::ObjectRef) -> Result<kir::Ref, Failure
     if crate::references::names_attached_host(node) {
         return Ok(kir::Ref::AttachedTo);
     }
+    // CR 601.2h, 602.2b: what the ability's own cost took, as it was.
+    if let Some(of) = crate::references::paid_as(node) {
+        return Ok(kir::Ref::Past {
+            of,
+            role: kir::StepRole::Objects,
+            side: Some(kir::Side::Was),
+        });
+    }
     crate::references::object(node)
         .and_then(|resolved| resolved.event_object_role())
         .map(|role| kir::Ref::EventObject { role })

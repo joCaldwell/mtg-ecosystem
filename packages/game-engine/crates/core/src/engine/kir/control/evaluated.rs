@@ -134,6 +134,20 @@ pub(super) fn record_acted_on(
     txn.record_result(task, result)
 }
 
+/// CR 608.2c, 609.3: how many counters `objects` lost, and in which events.
+pub(super) fn record_removed(
+    txn: &mut RulesTxn,
+    task: &Task,
+    objects: &[ObjectId],
+    events: Vec<OccurrenceId>,
+    removed: Quantity,
+) -> Result<(), String> {
+    let mut result = operands::battlefield_result(txn, objects)?;
+    result.events = events;
+    result.amount = Some(removed);
+    txn.record_result(task, result)
+}
+
 /// CR 608.2c, 608.2d: the players who chose to act, read by "for each
 /// [player] who does".
 pub(super) fn record_players(

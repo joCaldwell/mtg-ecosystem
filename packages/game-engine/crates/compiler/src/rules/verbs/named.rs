@@ -18,8 +18,8 @@ pub(super) struct Earlier {
     /// Whether the step copied the source's linked cards, which may be one or
     /// several (CR 607.3).
     linked: bool,
-    /// Whether they are cards from the top of your library.
-    pub(super) yours: bool,
+    /// Whose library they are cards from the top of.
+    pub(super) owner: Option<PlayerExpr>,
 }
 
 #[derive(Clone, Copy)]
@@ -75,7 +75,7 @@ pub(super) fn step(cx: &StepCx<'_>, result: &Past) -> Option<Earlier> {
             supply: left.supply,
             made: left.made,
             linked: left.linked,
-            yours: left.yours,
+            owner: left.yours.then(|| PlayerExpr::you(cx.context)),
         });
     };
     let index = own(cx, index)?;
@@ -83,7 +83,7 @@ pub(super) fn step(cx: &StepCx<'_>, result: &Past) -> Option<Earlier> {
     let Instruction::Kernel { node, .. } = &cx.program.instructions[index];
     Some(Earlier {
         linked: copies_linked(node),
-        yours: from_your_library(node),
+        owner: library_owner(node).cloned(),
         at: At::Own(index),
         made: makes(node, &supply),
         supply,
@@ -103,22 +103,23 @@ pub(crate) fn copies_linked(node: &kir::Node) -> bool {
     }
 }
 
-/// CR 400.3: whether the step `node` took its cards from the top of your
-/// library, so "your hand" is their owner's.
-pub(crate) fn from_your_library(node: &kir::Node) -> bool {
-    match node.unnamed() {
+/// CR 400.3: the player from the top of whose library the step `node` took its
+/// cards, whose hand and graveyard are theirs.
+pub(crate) fn library_owner(node: &kir::Node) -> Option<&PlayerExpr> {
+    let player = match node.unnamed() {
         kir::Node::Do(Verb::ExileLibraryTop { player, .. })
         | kir::Node::Inspect {
             source: kir::InspectSource::LibraryTop { player, .. },
             ..
-        } => player.is_you(),
-        _ => false,
-    }
+        } => player,
+        _ => return None,
+    };
+    (!player.is_group()).then_some(player)
 }
 
 /// Whether the step `node` put or made its objects where they are.
 fn makes(node: &kir::Node, supply: &kir::Supply) -> bool {
-    let verb = kir::step_producer_verb(node).map(|step| step.verb);
+    let verb = kir::step_of(node).map(|step| step.verb);
     supply.enters() || matches!(verb, Some(Verb::CreateTokens { .. }))
 }
 
@@ -165,7 +166,7 @@ pub(super) fn acted_target(cx: &StepCx<'_>, id: u32) -> Option<u32> {
 /// The one target, source or event object the step named `id` acted on.
 pub(super) fn acted_object(cx: &StepCx<'_>, id: u32) -> Option<Ref> {
     let Instruction::Kernel { node, .. } = cx.kept(id)?;
-    match kir::step_producer_verb(node)?.on()? {
+    match kir::step_of(node)?.on()? {
         SetExpr::One {
             object: object @ (Ref::Target { .. } | Ref::Source | Ref::EventObject { .. }),
         } => Some(*object),
@@ -203,6 +204,15 @@ pub(crate) fn supplied(nodes: &[&kir::Node], index: usize) -> Option<kir::Supply
 /// object, or to the one card looked at on one library.
 fn holds_one(node: &kir::Node, id: u32) -> bool {
     let (bound, maximum) = match node {
+        kir::Node::Inspect {
+            source: kir::InspectSource::Search { .. },
+            body,
+            ..
+        } => return holds_one(body, id),
+        kir::Node::Choose {
+            domain: kir::ChoiceDomain::Instructions { options, .. },
+            ..
+        } => return options.iter().any(|option| holds_one(option.unnamed(), id)),
         kir::Node::Choose {
             var,
             domain: kir::ChoiceDomain::Objects { maximum, .. },
@@ -217,7 +227,16 @@ fn holds_one(node: &kir::Node, id: u32) -> bool {
                     until: None,
                 },
             ..
-        } if *player != PlayerExpr::EachPlayer && !player.is_opponents_of_you() => (var, count),
+        } if !player.is_group() => (var, count),
+        kir::Node::Inspect {
+            source:
+                kir::InspectSource::LibraryTop {
+                    player,
+                    count,
+                    until: Some(until),
+                },
+            ..
+        } if !player.is_group() => (&until.found, count),
         _ => return false,
     };
     *bound == id && maximum.as_fixed() == Some(&Quantity::from(1))
@@ -228,7 +247,7 @@ fn holds_one(node: &kir::Node, id: u32) -> bool {
 pub(crate) fn plural(object: &ast::ObjectRef) -> Option<bool> {
     use ast::ObjectRefCopyResultNumber::Plural;
     match object {
-        ast::ObjectRef::It(_) => Some(false),
+        ast::ObjectRef::It(_) | ast::ObjectRef::AmassedArmy(_) => Some(false),
         ast::ObjectRef::Them(_) => Some(true),
         ast::ObjectRef::That(mention) => Some(mention.plural.is_some()),
         ast::ObjectRef::Related(mention) => Some(mention.number == Plural),
@@ -260,7 +279,32 @@ pub(super) fn earlier(
     let Some(found) = step(cx, &result) else {
         return Ok(None);
     };
+    names_action(cx, object, &found)?;
     agreed(found, plural).map(Some)
+}
+
+/// CR 608.2c: "the sacrificed creature" is what a sacrifice acted on: the
+/// account finds the step in the text, and the verb it lowered to must be the
+/// one the word names.
+fn names_action(cx: &StepCx<'_>, object: &ast::ObjectRef, found: &Earlier) -> Result<(), Failure> {
+    use ast::ObjectRelationEventResultEvent as Event;
+    let (ast::ObjectRef::Related(related), At::Own(index)) = (object, found.at) else {
+        return Ok(());
+    };
+    let Instruction::Kernel { node, .. } = &cx.program.instructions[index];
+    let same = match crate::resolution::event_result(related) {
+        // No verb of its own: a card is shown or picked by what holds it.
+        None | Some(Event::Reveal | Event::Choose | Event::Goad) => true,
+        // CR 406.3a: a card exiled face down is still the exiled card.
+        Some(Event::Exile) => found.supply.home == kir::Home::Reached(kir::ZoneExpr::Exile),
+        Some(event) => {
+            kir::step_of(node).is_some_and(|step| card_result::Did::Event(event).by(step.verb))
+        }
+    };
+    match same {
+        true => Ok(()),
+        false => Err(operand("result", "another_action")),
+    }
 }
 
 fn agreed(found: Earlier, plural: bool) -> Result<Earlier, Failure> {
@@ -359,15 +403,45 @@ pub(super) fn name(
     if is_set(object) {
         return Ok(card_result::set_this_way(cx, object)?.map(Referent::Group));
     }
-    if let Some((set, _)) = referent::inspection(object) {
-        return group(set);
+    if let Some(shown) = referent::inspection(object) {
+        return group(shown.set());
     }
     if let Some(set) = card_result::counted_group(cx, object)
         .or_else(|| card_result::linked_capture(cx, references::object(object)))
     {
         return group(set);
     }
+    if let Some(set) = stopped_at(cx, object) {
+        return group(set);
+    }
     referent::live(cx, object)
+}
+
+/// CR 406.2, 608.2c: "that card" after "exile cards from the top of your
+/// library until you exile a [description] card": the one exiled card of that
+/// description, while it is there.
+fn stopped_at(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Option<SetExpr> {
+    let Past::Picked(at) = references::step_result(object)? else {
+        return None;
+    };
+    let index = instruction(cx, at.strip_suffix("/until")?)?;
+    let Some(Verb::ExileLibraryTop {
+        amount,
+        until: Some(found),
+        ..
+    }) = cx.program.instructions[index].verb()
+    else {
+        return None;
+    };
+    let one = *amount == Amount::fixed(1);
+    let filter = found.clone();
+    (one != plural(object)?).then(|| SetExpr::Past {
+        of: kir::Past::Step {
+            id: card_result::keep(cx, index),
+        },
+        reached: Some(kir::ZoneExpr::Exile),
+        filter,
+    })
 }
 
 /// CR 608.2c, 611.2c: the objects an instruction acts on together: a set, the
@@ -414,8 +488,7 @@ pub(super) fn mover(cx: &StepCx<'_>, named: Ref, end: usize) -> Result<Option<Ea
     };
     // CR 400.7: its cards are found only where that step alone put them.
     let whole = |Instruction::Kernel { node, .. }: &Instruction| {
-        kir::step_producer_verb(node)
-            .is_some_and(|step| step.on() == Some(&SetExpr::One { object: named }))
+        kir::step_of(node).is_some_and(|step| step.on() == Some(&SetExpr::One { object: named }))
     };
     let gone = || operand("object", "CR 400.7:moved");
     if !whole(&steps[at]) {
@@ -427,7 +500,7 @@ pub(super) fn mover(cx: &StepCx<'_>, named: Ref, end: usize) -> Result<Option<Ea
         made: supply.enters(),
         supply,
         linked: false,
-        yours: false,
+        owner: None,
     }))
 }
 
@@ -472,6 +545,9 @@ pub(super) fn measured(
     let Some(result) = references::step_result(object) else {
         return Ok(None);
     };
+    if let Some(found) = step(cx, &result) {
+        names_action(cx, object, &found)?;
+    }
     facts(cx, &result, names_card(object))
 }
 
@@ -487,8 +563,8 @@ pub(super) fn facts(
         role: kir::StepRole::Objects,
         side: Some(side),
     };
-    if (result.objects()).is_some_and(|at| at.starts_with("/costs/")) {
-        return Ok(Some(past(kir::Past::Cost, kir::Side::Was)));
+    if let Some(paid) = result.objects().and_then(references::payment_at) {
+        return Ok(Some(past(paid, kir::Side::Was)));
     }
     let Some(found) = step(cx, result) else {
         return Ok(None);

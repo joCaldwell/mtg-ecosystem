@@ -40,7 +40,7 @@ impl Walker<'_> {
         let rows = refs(
             &AbilityPaths::new(&typed),
             &Tree::new(&typed, None),
-            &starts,
+            (&starts, self.text),
             self.permanent,
             self.line,
             XCosts::default(),
@@ -103,7 +103,7 @@ impl Walker<'_> {
         let rows = refs(
             &inner,
             &tree,
-            &starts,
+            (&starts, self.text),
             true,
             None,
             XCosts::default(),
@@ -375,6 +375,11 @@ impl Walker<'_> {
                         ResolvedRef::BoundVar(var) if Some(&var.id) == self.priced_x.as_ref() => {
                             *row.r#ref = announced_x()
                         }
+                        ResolvedRef::Past(Past::Number(payment))
+                            if Some(payment) == self.priced_x.as_ref() =>
+                        {
+                            *row.r#ref = announced_x()
+                        }
                         ResolvedRef::Target(_) if self.paths.selection_id(&row.path).is_some() => {}
                         r if own(r) => {}
                         _ => return Err(no("scope:nested-ability")),
@@ -460,7 +465,7 @@ impl Walker<'_> {
         let mut rows = refs(
             &inner,
             &Tree::new(&typed, None),
-            &self.starts_within(path),
+            (&self.starts_within(path), self.text),
             self.permanent,
             self.line,
             XCosts::default(),

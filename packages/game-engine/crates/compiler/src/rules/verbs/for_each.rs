@@ -111,6 +111,19 @@ pub(super) fn lower(
                 ..(**e).clone()
             }))
         }
+        ast::Effect::Draw(_) => {
+            let size = pilot_each_filter(
+                cx,
+                &each.filter,
+                &ast::Amount::Fixed(Box::new(ast::AmountFixed { value: 1 })),
+                None,
+            )?;
+            let Instruction::Kernel { node, source_block } = lower_step(cx, body)?;
+            return Ok(Instruction::Kernel {
+                node: times(node, size),
+                source_block,
+            });
+        }
         _ => return Err(operand("for_each_body", body.tag())),
     };
     // The account answers for the body's and the filter's printed nodes.
@@ -121,6 +134,95 @@ pub(super) fn lower(
         _ => unreachable!("a counted token step"),
     });
     lower_step(cx, &copy)
+}
+
+/// CR 608.2c, 608.2f, 608.2h: a body that never names the member, performed
+/// `size` times. Tokens enter in one event, and a draw is one instruction for
+/// that many cards (CR 121.2); anything else is done once after the other.
+fn times(node: kir::Node, size: Amount) -> kir::Node {
+    let node = match node {
+        kir::Node::Seq(mut steps) if steps.len() == 1 => steps.remove(0),
+        node => node,
+    };
+    let mut scaled = node.clone();
+    let counts: Vec<_> = match &mut scaled {
+        // CR 608.2f, 614.5: one placement of them all, replaced once.
+        kir::Node::Do(Verb::PutCounters { parts }) => {
+            parts.iter_mut().map(|part| &mut part.amount).collect()
+        }
+        kir::Node::Do(Verb::CreateTokens { parts, .. }) => {
+            parts.iter_mut().map(|part| &mut part.count).collect()
+        }
+        kir::Node::Do(Verb::Draw { amount, .. }) => vec![amount],
+        _ => vec![],
+    };
+    let fixed = !counts.is_empty() && counts.iter().all(|count| count.as_fixed().is_some());
+    if fixed {
+        for count in counts {
+            scale(count, &size).expect("a fixed count");
+        }
+        return scaled;
+    }
+    kir::Node::Repeat {
+        body: Box::new(match node {
+            kir::Node::Seq(steps) => kir::Node::Seq(steps),
+            step => kir::Node::Seq(vec![step]),
+        }),
+        again: kir::Cond::All { conditions: vec![] },
+        more: Some(Amount::Difference {
+            minuend: Box::new(size),
+            subtrahend: Box::new(Amount::fixed(1)),
+        }),
+    }
+}
+
+/// Whether `node` puts a fixed number of counters on one thing that is not
+/// the member `var`.
+fn puts_the_same(node: &kir::Node, var: u32) -> bool {
+    matches!(node, kir::Node::Do(Verb::PutCounters { parts }) if parts.iter().all(|part| {
+        part.amount.as_fixed().is_some()
+            && matches!(part.on, SetExpr::One { object } if object != Ref::BoundVar { id: var })
+    }))
+}
+
+/// The players of a loop whose body is more than one plain step and names
+/// none of them.
+pub(super) fn by_player(e: &ast::EffectForEach) -> Option<&ast::PlayerRef> {
+    let ast::AmountCounterCountOn::PlayerRef(who) = &*e.each else {
+        return None;
+    };
+    let one = matches!(e.effects.as_slice(), [ast::Sentence { condition: None, steps, .. }]
+        if steps.len() == 1);
+    let free = (e.effects.iter())
+        .all(|sentence| sentence.condition.is_none() && sentence.steps.iter().all(member_free));
+    (!one && free).then_some(who)
+}
+
+/// CR 608.2c: "for each [player], [sentences]" that name none of them.
+pub(super) fn per_player(
+    cx: &mut StepCx<'_>,
+    who: &ast::PlayerRef,
+    effects: &[ast::Sentence],
+    lower: impl Fn(
+        &mut SpellProgram,
+        &mut BTreeMap<String, u32>,
+        &[ast::Sentence],
+    ) -> Result<(), Failure>,
+) -> Result<Instruction, Failure> {
+    let players = cx.doer(who)?;
+    if !players.is_group() {
+        return Err(operand("for_each", "not_a_player_group"));
+    }
+    let from = cx.program.instructions.len();
+    lower(cx.program, cx.slots, effects)?;
+    let body = (cx.program.instructions.drain(from..))
+        .map(|Instruction::Kernel { node, .. }| node)
+        .collect();
+    crate::references::enclosed(from);
+    Ok(Instruction::Kernel {
+        node: times(kir::Node::Seq(body), Amount::CountPlayers { players }),
+        source_block: cx.source_block,
+    })
 }
 
 /// The objects a loop goes through one at a time: its body is more than the
@@ -198,6 +300,8 @@ pub(super) fn members(
             permit.cards = set;
             kir::Node::Do(Verb::Permit { permit, until })
         }
+        // CR 608.2f: the same counters on the same thing for each of them.
+        body if puts_the_same(&body, var) => times(body, Amount::Count { set }),
         body => kir::Node::ForEach {
             var,
             over: kir::Domain::Objects { set },
@@ -215,8 +319,6 @@ fn player_body(
     who: &ast::PlayerRef,
     body: &ast::Effect,
 ) -> Result<Instruction, Failure> {
-    let reported = matches!(who, ast::PlayerRef::Filtered(filtered)
-        if card_result::player_result_read(filtered).is_some());
     let players = cx.doer(who)?;
     if !players.is_group() {
         return Err(operand("for_each", "not_a_player_group"));
@@ -230,24 +332,11 @@ fn player_body(
     // CR 608.2f, 608.2h: if the action never refers to the member, its
     // count is the fixed amount for one iteration times the live group.
     if member_free(body) {
-        let Instruction::Kernel {
-            mut node,
+        let Instruction::Kernel { node, source_block } = lower_step(cx, body)?;
+        return Ok(Instruction::Kernel {
+            node: times(node, Amount::CountPlayers { players }),
             source_block,
-        } = lower_step(cx, body)?;
-        let size = Amount::CountPlayers { players };
-        let scaled = match &mut node {
-            kir::Node::Do(Verb::CreateTokens { parts, .. }) => parts
-                .iter_mut()
-                .all(|part| scale(&mut part.count, &size).is_some()),
-            // CR 121.2: a draw of this many cards still makes one
-            // individual draw attempt per card.
-            kir::Node::Do(Verb::Draw { amount, .. }) if reported => scale(amount, &size).is_some(),
-            _ => false,
-        };
-        if scaled {
-            return Ok(Instruction::Kernel { node, source_block });
-        }
-        return Err(operand("for_each_body", body.tag()));
+        });
     }
     let path = path.ok_or_else(|| operand("for_each", "member_unplaced"))?;
     member_loop(cx, &path, players, |cx, var| {
@@ -294,7 +383,7 @@ pub(super) fn member_loop(
 /// creature card in their graveyard". Without the binding such a mention
 /// has no member to read and rejects (`referent::bound_ref`). The verbs
 /// whose amounts or recipients may read the member are damage, life loss,
-/// a set life total and draw; any other instruction, and a group whose member is already bound
+/// a set life total, draw and the creation of tokens; any other instruction, and a group whose member is already bound
 /// (an enclosing "for each player"), lowers as before.
 pub(super) fn named_member<'s>(
     cx: &StepCx<'_>,
@@ -321,18 +410,20 @@ pub(super) fn named_member<'s>(
         }
         ast::Effect::SetLifeTotal(set) => vec![set.who.as_ref()],
         ast::Effect::Draw(draw) => vec![draw.who.as_ref()],
+        ast::Effect::CreateToken(token) => token.who.as_deref().into_iter().collect(),
         _ => vec![],
     };
     let mut named = groups.into_iter().filter_map(|group| {
         let path = crate::references::player_path(group)?;
-        (cx.vars.named(&path).is_none() && names_member(step, &path)).then_some((group, path))
+        (cx.vars.named(&path).is_none() && names_member(cx, step, &path)).then_some((group, path))
     });
     let found = named.next()?;
     named.next().is_none().then_some(found)
 }
 
-/// Whether an operand of `step` is the member the account bound at `path`.
-fn names_member(step: &ast::Effect, path: &str) -> bool {
+/// Whether an operand of `step` is the member the account bound at `path`, or
+/// that member's part of what several players did ("that many").
+fn names_member(cx: &StepCx<'_>, step: &ast::Effect, path: &str) -> bool {
     use ast::AbilityNode as N;
     let member = |resolved: Option<crate::references::Resolved>| {
         resolved.is_some_and(|resolved| resolved.names_member(path))
@@ -345,6 +436,7 @@ fn names_member(step: &ast::Effect, path: &str) -> bool {
                 member(crate::references::zone_owner(filter))
                     || member(crate::references::filter_control(filter))
             }
+            N::Amount(amount) => card_result::reads_part(cx, amount),
             _ => false,
         };
     });

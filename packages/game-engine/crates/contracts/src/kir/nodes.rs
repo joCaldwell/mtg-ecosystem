@@ -549,6 +549,11 @@ pub enum Node {
     /// entry's decision, which "if you do", "unless" and "when you do" read
     /// as the steps after it ([`Node::bought`]).
     Pay(Pay),
+    /// CR 107.3i, 608.2h: reads `amount` once and does nothing else. Its
+    /// entry's number is what every later step that prints it uses.
+    Read {
+        amount: Amount,
+    },
     /// CR 603.7: create a triggered ability that waits for its event. It sits
     /// on no card, so it functions from the command zone.
     Delayed {
@@ -589,19 +594,24 @@ pub enum Node {
 }
 
 /// CR 603.7c: one entry a created trigger takes as it is created. Its text
-/// reads the entry like one of its own steps', as `Past::Step { id }`.
+/// reads the entry like one of its own steps', as `Past::Step { id }`. With
+/// `is`, "when you discard one or more nonland cards this way", it takes only
+/// such objects of a step, and "that many" is how many they are.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Take {
     pub id: u32,
     pub from: Past,
+    #[serde(default, skip_serializing_if = "Pred::is_empty")]
+    pub is: Pred,
 }
 
 /// CR 603.12, 603.12a: the step saved as `of` was performed: its result
-/// amount is positive ([`super::performed_producer`]), or its price was paid
+/// amount is positive ([`super::you_did`]), or its price was paid
 /// (CR 118.12). A move's destination is its own verb's. With a `filter`,
-/// "When you discard a nonland card this way": its one object was such a card.
+/// "When you discard a nonland card this way": one of its objects was such a
+/// card.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReflexiveWhen {

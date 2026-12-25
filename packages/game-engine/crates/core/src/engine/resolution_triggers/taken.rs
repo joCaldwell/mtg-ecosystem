@@ -3,7 +3,7 @@
 //! took exactly that.
 use super::*;
 use crate::engine::kir::{NamedStep, Taken};
-use mtg_contracts::kir::{ChoiceDomain, Next, Past};
+use mtg_contracts::kir::{ChoiceDomain, Home, Next, Past, ZoneExpr};
 
 /// What the creator's named step did, by what the checker lets a trigger
 /// take of it (`Walk::provable`).
@@ -16,6 +16,9 @@ enum Producer {
     Exiled { source_block: u32, asked: bool },
     /// CR 400.7: a move onto the battlefield.
     Entered,
+    /// CR 608.2h: any other step, with everything its entry says. Only that
+    /// entry, or replay once it is gone, tells what it was.
+    Recorded(kir::EvaluatedVerb),
 }
 
 impl Producer {
@@ -26,12 +29,17 @@ impl Producer {
             .ok_or("missing taken step")?;
         let producer = if let Some((path, _)) = step.node.controller_creation() {
             Self::Created([step.path.as_slice(), path].concat())
-        } else if step.supply(program).is_some_and(|supply| supply.enters()) {
-            Self::Entered
         } else {
-            Self::Exiled {
-                source_block: program.instructions[step.cursor as usize].source_block(),
-                asked: asks(step.node),
+            match step.supply(program).map(|supply| supply.home) {
+                Some(Home::Reached(ZoneExpr::Battlefield)) => Self::Entered,
+                Some(Home::Reached(ZoneExpr::Exile)) => Self::Exiled {
+                    source_block: program.instructions[step.cursor as usize].source_block(),
+                    asked: asks(step.node),
+                },
+                _ => {
+                    let verb = kir::step_of(step.node).and_then(|step| step.verb.row().kind);
+                    Self::Recorded(verb.ok_or("taken step without a record")?)
+                }
             }
         };
         Ok((step.cursor, producer))
@@ -42,9 +50,16 @@ impl Producer {
         matches!(self, Self::Entered | Self::Exiled { asked: true, .. })
     }
 
+    fn verb(&self) -> Option<kir::EvaluatedVerb> {
+        match self {
+            Self::Recorded(verb) => Some(*verb),
+            _ => None,
+        }
+    }
+
     fn reached(&self) -> Option<Zone> {
         match self {
-            Self::Created(..) => None,
+            Self::Created(..) | Self::Recorded(_) => None,
             Self::Exiled { .. } => Some(Zone::Exile),
             Self::Entered => Some(Zone::Battlefield),
         }
@@ -148,11 +163,13 @@ pub(super) fn take_entries(
     txn: &RulesTxn,
     frame: &Resolving,
     take: &[Take],
+    task: Option<&crate::engine::kir::Task>,
 ) -> Result<(Vec<Taken>, bool), String> {
     let mut entries = Vec::with_capacity(take.len());
     let mut found = take.is_empty();
-    for &Take { id, from } in take {
-        let taken = match from {
+    for Take { id, from, is } in take {
+        let id = *id;
+        let taken = match *from {
             Past::Target { slot, member } => {
                 target_entry(txn, frame, id, TargetUse { slot, member })?
             }
@@ -160,11 +177,26 @@ pub(super) fn take_entries(
                 let binding = txn.entry(frame.stack_id)?.kind.event_binding()?;
                 Some(event_entry(txn, id, binding, role).ok_or("missing taken event object")?)
             }
-            Past::Step { id: of } => step_entry(txn, frame, id, of)?,
+            Past::Step { id: of } => {
+                let mut left = step_entry(txn, frame, id, of)?;
+                if let Some(left) = left.as_mut().filter(|_| !is.is_empty()) {
+                    let task = task.ok_or("a delayed trigger about some of a step")?;
+                    left.keep_only(&txn.done_objects(task, of, is)?);
+                }
+                left
+            }
             Past::Next { of: Next::Source } => {
                 let entry = txn.entry(frame.stack_id)?;
                 let owner = |id: ObjectId| txn.state.rules.cards[&id.card].owner;
                 (txn.source_successor(entry)?).map(|card| Taken::objects(id, [(card, owner(card))]))
+            }
+            Past::Cost { term } => {
+                let entry = txn.entry(frame.stack_id)?;
+                let owner = |id: ObjectId| txn.state.rules.cards[&id.card].owner;
+                let paid = txn.paid_cost_objects(entry, term)?;
+                let cards = paid.filter_map(|paid| txn.became(paid.object));
+                Some(Taken::objects(id, cards.map(|card| (card, owner(card)))))
+                    .filter(|taken| taken.members().next().is_some())
             }
             _ => return Err("a trigger takes none of these".into()),
         };
@@ -176,12 +208,16 @@ pub(super) fn take_entries(
 
 /// CR 603.12: everything the reflexive trigger that ends the instruction
 /// `frame` performs takes; an entry with nothing to name stays empty.
-pub(super) fn take_reflexive(txn: &RulesTxn, frame: &Resolving) -> Result<Vec<Taken>, String> {
+pub(super) fn take_reflexive(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    task: &crate::engine::kir::Task,
+) -> Result<Vec<Taken>, String> {
     let program = txn.program_for(txn.entry(frame.stack_id)?)?;
     let Instruction::Kernel { node, .. } = (program.instructions.get(frame.cursor as usize))
         .ok_or("invalid reflexive trigger creator cursor")?;
     let trigger = (node.resolution_followup()).ok_or("missing reflexive trigger")?;
-    Ok(take_entries(txn, frame, trigger.takes())?.0)
+    Ok(take_entries(txn, frame, trigger.takes(), Some(task))?.0)
 }
 
 /// Whether an entry of `row` may name nothing: a delayed trigger about one
@@ -191,7 +227,7 @@ fn may_be_empty(row: &ResolutionTrigger, trigger: &Node) -> bool {
 }
 
 /// CR 603.12: the movement of the step `of`, when "When you do" is about it.
-fn performed_movement<'a>(
+fn recorded_movement<'a>(
     row: &'a ResolutionTrigger,
     trigger: &Node,
     of: u32,
@@ -279,8 +315,8 @@ fn step_holds(
     if taken.reached() != producer.reached() {
         return Ok(false);
     }
-    if let Some(movement) = performed_movement(row, trigger, of) {
-        return Ok(taken.members().eq([movement.successor]));
+    if let Some(movement) = recorded_movement(row, trigger, of) {
+        return Ok(taken.members().eq(movement.landed()));
     }
     if empty && producer.needs_some() {
         return Ok(false);
@@ -309,6 +345,7 @@ fn step_holds(
                     .all(|permanent| exiled.contains(permanent))
         }
         Producer::Entered => !recorded || recorded_entries(txn, row, taken),
+        Producer::Recorded(_) => true,
     })
 }
 
@@ -326,7 +363,19 @@ pub(super) fn validate_taken(
     }
     let entry = txn.entry(creator).ok();
     for (taken, take) in row.taken.iter().zip(take) {
-        taken.validate(txn, row.first_batch)?;
+        let verb = match take.from {
+            Past::Step { id: of } => Producer::find(creator_program(txn, row)?, row.cursor, of)?
+                .1
+                .verb(),
+            _ => None,
+        };
+        // CR 603.12: a reflexive trigger's event may come before other steps
+        // it reads.
+        let before = match trigger {
+            Node::Reflexive { .. } => txn.state.rules.next_batch_id,
+            _ => row.first_batch,
+        };
+        taken.validate(txn, before, verb)?;
         let holds = match take.from {
             // CR 400.7a, 702.88a: the resolved spell's next object.
             Past::Next {
@@ -389,7 +438,23 @@ pub(super) fn validate_taken(
                 held
             }
             Past::Step { id: of } => step_holds(txn, creator, row, trigger, taken, of)?,
-            Past::Cost | Past::Shown { .. } | Past::Linked { .. } => false,
+            Past::Cost { term } => {
+                let paid = |next: ObjectId| match entry {
+                    None => Ok(true),
+                    Some(entry) => txn.paid_cost_objects(entry, term).map(|mut paid| {
+                        paid.any(|paid| {
+                            paid.object.card == next.card
+                                && paid.object.incarnation.checked_add(1) == Some(next.incarnation)
+                        })
+                    }),
+                };
+                let some = taken.members().next().is_some() || may_be_empty(row, trigger);
+                let mut paid = taken.members().map(paid);
+                taken.reached().is_none()
+                    && some
+                    && paid.try_fold(true, |all, paid| paid.map(|paid| all && paid))?
+            }
+            Past::Shown { .. } | Past::Linked { .. } => false,
         };
         if !holds {
             return Err("delayed trigger taken entry invariant".into());
@@ -425,7 +490,10 @@ fn validate_taken_from(txn: &RulesTxn, frame: &Resolving) -> Result<(), String> 
                         _ if taken.members().next().is_none() && may_be_empty(row, trigger) => true,
                         producer => {
                             let left = Taken::step(take.id, of, producer.reached(), frame);
-                            left.as_ref() == Some(taken)
+                            match take.is.is_empty() {
+                                true => left.as_ref() == Some(taken),
+                                false => left.is_some_and(|left| taken.some_of(&left)),
+                            }
                         }
                     }
                 }
@@ -437,4 +505,23 @@ fn validate_taken_from(txn: &RulesTxn, frame: &Resolving) -> Result<(), String> 
         }
     }
     Ok(())
+}
+
+/// CR 603.7c: the verb of the creator's step that the entry `id` of the
+/// created trigger `key` is of.
+pub(super) fn taken_verb(
+    txn: &RulesTxn,
+    key: ResolutionTriggerKey,
+    id: u32,
+) -> Result<Option<&kir::Verb>, String> {
+    let row = (txn.resolution_trigger_row(key)).ok_or("missing resolution trigger")?;
+    let trigger = txn.resolution_trigger_node(row)?;
+    let of = (trigger.takes().iter())
+        .find(|take| take.id == id)
+        .and_then(|take| take.from.kept_id());
+    let Some(of) = of else {
+        return Ok(None);
+    };
+    let step = NamedStep::find(creator_program(txn, row)?, row.cursor, of);
+    Ok((step.ok_or("missing taken step")?.producer()).map(|(verb, _)| verb))
 }

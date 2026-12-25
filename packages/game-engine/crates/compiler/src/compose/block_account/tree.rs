@@ -644,11 +644,15 @@ pub(super) fn after(step: &str, path: &str) -> bool {
 }
 
 /// The instruction at `path`: a sentence's step, or a member step of a
-/// step that groups instructions.
-/// Whether `path` lies in the object operand of an instruction whose
-/// player is "each player" or "each opponent".
+/// step that groups instructions. The instructions a static ability's
+/// replacement performs instead are sentences too (CR 614.1a).
 pub(super) fn step_of(path: &str) -> Option<&str> {
-    let (_, sentence) = index(path.strip_prefix("/effects/")?)?;
+    let replaced = |path| str::split_once(path, "/replacement/replace/effects/");
+    let sentences = match path.strip_prefix("/effect/") {
+        Some(replacement) => replaced(replacement)?.1,
+        None => path.strip_prefix("/effects/")?,
+    };
+    let (_, sentence) = index(sentences)?;
     let (_, mut rest) = index(sentence.strip_prefix("/steps/")?)?;
     while let Some((_, member)) = rest.strip_prefix("/steps/").and_then(index) {
         rest = member;

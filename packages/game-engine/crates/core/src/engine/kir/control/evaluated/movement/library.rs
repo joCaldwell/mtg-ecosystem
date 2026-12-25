@@ -244,10 +244,10 @@ pub(super) fn library_placements(
             end,
             order: if random {
                 LibraryOrdering::Random
-            } else if to.orderer().is_some() {
-                LibraryOrdering::Other
-            } else {
+            } else if library_orderer(txn, task, to, owner)? == Some(owner) {
                 LibraryOrdering::Owner
+            } else {
+                LibraryOrdering::Other
             },
         });
     }

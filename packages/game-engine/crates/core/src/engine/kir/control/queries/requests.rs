@@ -206,32 +206,29 @@ fn object_pick_request(
             bound(minimum.min(maximum))?..=bound(maximum)?,
         )));
     }
-    Ok(
-        if candidates.is_empty()
-            && !cards.as_ref().is_some_and(CardPick::hidden)
-            && !task.finds(node)
-        {
-            None
-        } else {
-            Some(txn.pick(
-                player,
-                if node.separated().is_some() {
-                    Reason::SeparatePiles
-                } else if task.finds(node) {
-                    Reason::SearchLibrary
-                } else if cards.is_some() {
-                    Reason::ResolveCardChoice
-                } else if minimum == 1 && maximum == 1 {
-                    Reason::ResolveObjectChoice
-                } else {
-                    Reason::ResolveEntityChoice
-                },
-                candidates,
-                bound(minimum)?,
-                bound(maximum)?,
-            ))
-        },
-    )
+    Ok(if candidates.is_empty() && !task.picks_hidden(node) {
+        None
+    } else {
+        Some(txn.pick(
+            player,
+            if node.separated().is_some() {
+                Reason::SeparatePiles
+            } else if task.finds(node) {
+                Reason::SearchLibrary
+            } else if task.picks_unseen(node) {
+                Reason::ChooseInspected
+            } else if cards.is_some() {
+                Reason::ResolveCardChoice
+            } else if minimum == 1 && maximum == 1 {
+                Reason::ResolveObjectChoice
+            } else {
+                Reason::ResolveEntityChoice
+            },
+            candidates,
+            bound(minimum)?,
+            bound(maximum)?,
+        ))
+    })
 }
 
 fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>, String> {

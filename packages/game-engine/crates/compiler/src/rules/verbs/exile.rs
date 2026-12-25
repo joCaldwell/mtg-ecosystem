@@ -115,8 +115,9 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
     }
     if face_down.is_some() {
         let plain = who.is_none() && from.is_none() && counters.is_none();
-        if let Some(what) = inspected_library(what).filter(|_| plain) {
-            let to = face_down_exile();
+        // CR 608.2c, 701.20e: every card an earlier look showed.
+        if let Some(shown) = crate::references::shown(what).filter(|_| plain) {
+            let (what, to) = (shown.set(), face_down_exile());
             return Ok(cx.act(Verb::Move { what, to }));
         }
         if from.is_some() || counters.is_some() {
@@ -160,6 +161,12 @@ fn exile_what(
         let to = Destination::exile();
         return Ok(cx.act(Verb::Move { what, to }));
     }
+    // CR 701.20a: "that player exiles it", a card shown.
+    if let (Some(_), Some(shown)) = (who, referent::inspection(what)) {
+        selection::mover(cx, who, &shown)?;
+        let (what, to) = (shown.set(), Destination::exile());
+        return Ok(cx.act(Verb::Move { what, to }));
+    }
     let mover = if let Some(who) = who {
         if let Some(pick) = moving::own_pick(cx, who, what, Destination::exile())? {
             return Ok(pick);
@@ -197,13 +204,6 @@ pub(super) fn face_down_exile() -> Destination {
         counters: vec![],
         face_down: true,
     }
-}
-
-/// CR 608.2c, 701.20e: every card an earlier look at the top of a library
-/// showed, when `what` names them.
-fn inspected_library(what: &ast::ObjectRef) -> Option<SetExpr> {
-    let (var, _) = crate::references::inspection(what)?;
-    crate::references::is_prefix(var).then(|| SetExpr::shown(var, Pred::default()))
 }
 
 /// CR 608.2n, 400.7e, 122.6: the resolving spell or the card the
@@ -377,174 +377,9 @@ pub(super) fn library_prefix(
     }
 }
 
-/// CR 406.2: "the exiled cards that weren't cast this way" and "all cards
-/// exiled this way that weren't cast this way" are the successors of this
-/// exile still there after the cast, including a declined hit.
-pub(super) fn uncast_cards(what: &ast::ObjectRef) -> bool {
-    use ast::ObjectRelationEventResultEvent::Exile;
-    use ast::ObjectRelationEventResultScope::ThisWay;
-    let related = match what {
-        ast::ObjectRef::Related(related) => related,
-        ast::ObjectRef::All(all) => {
-            return matches!(all.filter.relation.as_deref(),
-                Some(ast::ObjectRelation::EventResult(event))
-                    if event.event == Exile && event.scope == ThisWay
-                        && event.who.is_none() && event.period.is_none())
-                && all.filter.cls == Some(ast::ObjectFilterCls::Card)
-                && crate::operands::present_fields(&all.filter)
-                    .iter()
-                    .all(|field| matches!(*field, "cls" | "not_cast_this_way" | "relation"))
-                && all.filter.not_cast_this_way.is_some();
-        }
-        _ => return false,
-    };
-    crate::resolution::event_result(related) == Some(ast::ObjectRelationEventResultEvent::Exile)
-        && matches!(related.relation.as_ref(), ast::ObjectRelation::EventResult(event)
-            if event.scope == ast::ObjectRelationEventResultScope::Contextual)
-        && related.number == ast::ObjectRefCopyResultNumber::Plural
-        && related.filter.cls == Some(ast::ObjectFilterCls::Card)
-        && crate::operands::present_fields(&related.filter) == ["cls", "not_cast_this_way"]
-}
-
-/// CR 608.2g: the next sentence offers just the card found or exiled.
-pub(super) fn casts_hit(sentence: &ast::Sentence) -> bool {
-    let [step @ ast::Effect::PlayCard(play)] = sentence.steps.as_slice() else {
-        return false;
-    };
-    let ast::CardPlayInstruction {
-        who,
-        action: ast::CardPlayInstructionAction::Cast,
-        what,
-        from: None,
-        from_among: None,
-        alternative_cost: Some(cost),
-        must: None,
-        additional_costs: None,
-        spell_abilities: None,
-        timing: None,
-        using_keyword: None,
-        as_adventure: None,
-        occurrence: None,
-        condition: None,
-        use_limit: None,
-        mana_payment: None,
-        riders: None,
-    } = &*play.instruction
-    else {
-        return false;
-    };
-    play.optional.is_some()
-        && super::reads_besides_offer(step, &["instruction"]).is_ok()
-        && matches!(**who, ast::PlayerRef::You(_))
-        && matches!(
-            **cost,
-            ast::CardPlayInstructionAlternativeCost::WithoutManaCost(_)
-        )
-        && reveal::plain(sentence)
-        && card_result::movement_mention(what, &kir::ZoneExpr::Exile) == Some(false)
-}
-
-/// CR 401.1, 406.2, 608.2c: one library, one free cast and a random
-/// bottom of the same exile's remaining cards, in that order.
-pub(super) fn printed_until(
-    cx: &mut StepCx<'_>,
-    source: &ast::Effect,
-    next: &[&ast::Sentence],
-) -> Result<Instruction, Failure> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Bottom;
-    let reject = |why| step("scan-library", why);
-    let ast::Effect::ScanLibrary(scan) = source else {
-        return Err(reject("operation"));
-    };
-    reads_only(source, &["who", "operation", "library", "until"])?;
-    let [cast, bottom] = next else {
-        return Err(reject("followup"));
-    };
-    if !casts_hit(cast) {
-        return Err(reject("cast"));
-    }
-    let [move_step] = bottom.steps.as_slice() else {
-        return Err(reject("followup"));
-    };
-    let Some(PlainMove {
-        what,
-        to,
-        order: Some(ast::EffectMoveZoneOrder::Random),
-        tapped: None,
-        controller: None,
-        who,
-    }) = plain_move(move_step)
-    else {
-        return Err(reject("followup"));
-    };
-    if !reveal::plain(bottom)
-        || !uncast_cards(what)
-        || !crate::references::objects_step(what)
-            .is_some_and(|path| crate::references::step_path(source).as_ref() == Some(&path))
-    {
-        return Err(reject("followup"));
-    }
-    if !matches!(
-        *scan.who,
-        ast::PlayerRef::You(_) | ast::PlayerRef::TargetOpponent(_) | ast::PlayerRef::ThatPlayer(_)
-    ) {
-        return Err(reject("player"));
-    }
-    let player = cx.doer(&scan.who)?;
-    if matches!(*scan.who, ast::PlayerRef::ThatPlayer(_))
-        && player != PlayerExpr::event(kir::EventPlayerRole::DamagedPlayer)
-    {
-        return Err(reject("player"));
-    }
-    let putter = match who {
-        None => true,
-        Some(who @ (ast::PlayerRef::ThatPlayer(_) | ast::PlayerRef::You(_))) => {
-            cx.doer(who)? == player
-        }
-        _ => false,
-    };
-    // CR 608.2c: check both possessives against the accounted player,
-    // including "that library" on a move whose subject is implicit.
-    let mut same = |zone: &ast::ZoneRef, position| {
-        let Some(word) = zone.owner.as_deref() else {
-            return false;
-        };
-        library::zone_is(zone, ast::Zone::Library, Some(word), position)
-            && match word {
-                Owner::Your => player.is_you(),
-                Owner::Their | Owner::ThatPlayer => {
-                    crate::references::possessive(zone.owner.as_deref())
-                        .is_some_and(|r| referent::answer(cx, &r).is_ok_and(|p| p == player))
-                }
-                _ => false,
-            }
-    };
-    if !putter || !same(&scan.library, None) || !same(to, Some(Bottom)) {
-        return Err(reject("library"));
-    }
-    if !matches!(scan.until.count.as_ref(), ast::Amount::Fixed(n) if n.value == 1) {
-        return Err(reject("count"));
-    }
-    let found = cx.cards(&scan.until.matching)?;
-    if found.is_empty() || !found.characteristics_only() {
-        return Err(reject("filter"));
-    }
-    Ok(Instruction::Kernel {
-        node: exile_until_cast(
-            cx.free_name(),
-            PlayerExpr::you(cx.context),
-            player,
-            found,
-            false,
-        ),
-        source_block: cx.source_block,
-    })
-}
-
 /// CR 608.2g, 118.9: offer only live successors of the exile named `id`.
-/// A reveal exiles just the hit. An exile scan also needs its stop filter.
-pub(super) fn cast_exiled(id: u32, you: PlayerExpr, filter: kir::Pred) -> kir::Node {
+/// The filter is the one the exile stopped at.
+fn cast_exiled(id: u32, you: PlayerExpr, filter: kir::Pred) -> kir::Node {
     let cards = SetExpr::Past {
         of: kir::Past::Step { id },
         reached: Some(kir::ZoneExpr::Exile),

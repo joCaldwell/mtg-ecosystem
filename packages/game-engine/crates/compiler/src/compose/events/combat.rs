@@ -37,10 +37,16 @@ pub(in super::super) fn attack_player(whom: &ast::PlayerRef) -> Option<kir::Atta
 
 fn attack_planeswalker(
     what: &ast::ObjectRef,
+    player: Option<&kir::AttackPlayerTest>,
     trigger: &str,
     field: &str,
 ) -> Result<PlayerExpr, Failure> {
-    attacked_planeswalker(what, &PlayerExpr::you(Context::Triggered), |suffix| {
+    let player = match player {
+        Some(kir::AttackPlayerTest::Player { who }) => Some(who),
+        _ => None,
+    };
+    let you = PlayerExpr::you(Context::Triggered);
+    attacked_planeswalker(what, &you, player, |suffix| {
         trigger_field(trigger, &format!("{field}{suffix}"))
     })
 }
@@ -60,8 +66,12 @@ fn creature_attack_defender(
                 result.player = Some(attack_player(who).ok_or_else(reject)?);
             }
             Destination::ObjectRef(what) if result.planeswalker_controller.is_none() => {
-                result.planeswalker_controller =
-                    Some(attack_planeswalker(what, "attacks", "whom")?);
+                result.planeswalker_controller = Some(attack_planeswalker(
+                    what,
+                    result.player.as_ref(),
+                    "attacks",
+                    "whom",
+                )?);
             }
             _ => return Err(reject()),
         }
@@ -82,6 +92,7 @@ pub(super) fn attacked(attack: &ast::TriggerIsAttacked) -> Result<EventPattern, 
             planeswalker_controller: None,
         }),
         per_defender: true,
+        unblocked: false,
     })
 }
 
@@ -126,7 +137,7 @@ pub(super) fn attack_declaration(
     let planeswalker = attack
         .whom_permanents
         .as_deref()
-        .map(|what| attack_planeswalker(what, trigger, "whomPermanents"))
+        .map(|what| attack_planeswalker(what, direct.as_ref(), trigger, "whomPermanents"))
         .transpose()?;
     let defender =
         (direct.is_some() || planeswalker.is_some()).then_some(kir::AttackDefenderTest {
@@ -175,6 +186,7 @@ pub(super) fn attack_declaration(
         cmp,
         count,
         per_defender: defender.is_some() && attack.whom_grouping.is_none(),
+        unblocked: false,
         defender,
     })
 }
@@ -219,6 +231,7 @@ pub(super) fn attacks(
             cmp: kir::Cmp::AtLeast,
             count,
             per_defender: attack.whom.is_some(),
+            unblocked: false,
             defender: attack
                 .whom
                 .as_deref()
@@ -264,19 +277,39 @@ pub(super) fn attacks_unblocked(
     attack: &ast::TriggerAttacksAndIsntBlocked,
 ) -> Result<EventPattern, Failure> {
     let name = trigger.tag();
+    let defender = (attack.whom.as_deref())
+        .map(creature_attack_defender)
+        .transpose()?;
+    // CR 603.2c, 802.4: one event for each player or planeswalker attacked.
+    if attack.grouping.is_some() {
+        typed_fields(trigger)?;
+        return Ok(EventPattern::AttackDeclaration {
+            player: PlayerExpr::EachPlayer,
+            attackers: Printed::event()
+                .describe(grouped_attackers(&attack.what)?, Thing::Permanent)?,
+            including: None,
+            cmp: kir::Cmp::AtLeast,
+            count: 1,
+            per_defender: defender.is_some(),
+            defender,
+            unblocked: true,
+        });
+    }
     let typed = Subject::of(&attack.what)
         .ok_or_else(|| trigger_field(name, "what"))
         .and_then(|what| {
             Ok(EventPattern::AttacksUnblocked {
                 attacker: lower_attack_subject(card, &what)?,
+                defender: defender.clone(),
             })
         });
     tiers(trigger, None, typed, || {
-        if !only(trigger, &["what"]) {
+        if !only(trigger, &["what", "whom"]) {
             return Ok(None);
         }
         Ok(Some(EventPattern::AttacksUnblocked {
             attacker: subject(card, &attack.what)?,
+            defender,
         }))
     })
 }

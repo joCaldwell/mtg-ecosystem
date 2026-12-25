@@ -25,7 +25,6 @@ fn reject(detail: &str) -> Failure {
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
     s: &ast::Effect,
-    last: bool,
     mut branch: impl FnMut(
         &mut SpellProgram,
         &mut BTreeMap<String, u32>,
@@ -38,10 +37,6 @@ pub(super) fn lower(
     reads_only(s, &["who", "count", "until", "outcomes"])?;
     if !matches!(flip.count.as_ref(), ast::Amount::Fixed(one) if one.value == 1) {
         return Err(reject("count"));
-    }
-    // Later steps would read instructions the outcomes lowered on their own.
-    if !last && flip.until.is_none() {
-        return Err(reject("following_steps"));
     }
     let player = cx.doer(&flip.who)?;
     if !player.is_you() {
@@ -158,23 +153,23 @@ pub(super) fn outcome(
     effects: &[ast::Sentence],
     reject: fn(&str) -> Failure,
 ) -> Result<kir::Node, Failure> {
-    use crate::compose::names::nodes;
-    let timing = cx.program.timing;
-    // CR 601.2c: an outcome may read what the program already targets.
-    let mut fresh = SpellProgram::instructions(timing);
-    fresh.targets.clone_from(&cx.program.targets);
-    let mut program = fresh.clone();
+    // CR 601.2c, 608.2c: an outcome may read what the program targets and what
+    // its earlier instructions did, and announces nothing.
+    let from = cx.program.instructions.len();
+    let announced = (cx.program.targets.clone(), cx.program.division.clone());
+    branch(cx.program, cx.slots, effects)?;
+    let own: Vec<_> = cx.program.instructions.drain(from..).collect();
+    references::enclosed(from);
     // CR 608.2c: each outcome's names stay clear of the program's and of the
     // other outcomes'.
-    cx.vars.names.reserve(nodes(&cx.program.instructions));
-    references::own_program(|| branch(&mut program, cx.slots, effects))?;
-    let instructions = std::mem::take(&mut program.instructions);
-    cx.vars.names.reserve(nodes(&instructions));
-    if program != fresh {
+    cx.vars
+        .names
+        .reserve(crate::compose::names::nodes(&cx.program.instructions));
+    cx.vars.names.reserve(crate::compose::names::nodes(&own));
+    if announced != (cx.program.targets.clone(), cx.program.division.clone()) {
         return Err(reject("outcome_program"));
     }
-    let mut nodes: Vec<kir::Node> = instructions
-        .into_iter()
+    let mut nodes: Vec<kir::Node> = (own.into_iter())
         .map(|Instruction::Kernel { node, .. }| node)
         .collect();
     match nodes.len() {

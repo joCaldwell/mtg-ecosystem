@@ -84,11 +84,18 @@ pub(in crate::kir) fn validate_resolution_targets(
     event: Option<&kir::EventPattern>,
     announced_x: bool,
     modal: bool,
+    taken: &dyn Fn(&kir::Ref) -> bool,
 ) -> Result<(), String> {
+    let site = kir::Announcing {
+        context: Context::Triggered,
+        own: &[],
+        taken: Some(taken),
+    };
     if p.targets.iter().any(|t| {
-        t.number.is_x()
+        t.number.is_x() && !(announced_x && t.number.is_optional())
             || t.number.each.is_some()
-            || t.number.computed_count().is_some()
+            || (t.number.computed_count())
+                .is_some_and(|count| !t.number.is_optional() || !site.knows(count))
             || t.chooser != Chooser::Controller
             || t.stage != EvaluationStage::Announcement
             || !announced_x && t.has_announced_x_bound()

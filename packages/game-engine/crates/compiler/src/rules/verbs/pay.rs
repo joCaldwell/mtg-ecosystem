@@ -20,10 +20,7 @@ pub(super) fn lower(
         return Err(refused("decider"));
     }
     let who = payer(cx, &pay.who)?;
-    // CR 107.3: the payment's X, and the name under which the sentence that
-    // reads it finds it.
-    let named = price_x(cx, s)?;
-    let (id, x) = named.unzip();
+    let x = price_x(cx, s)?;
     let mut times = None;
     let price = if pay.times.is_some() {
         // CR 107.3f: the payer's X is how often it is paid.
@@ -33,9 +30,8 @@ pub(super) fn lower(
         price.0.iter_mut().for_each(|cost| cost.x = Some(x.clone()));
         price
     } else if x.is_none()
-        && let Some(bound) = cx.x.clone()
+        && let Some(bound) = cx.bound_x()?
     {
-        cx.x_consumed = true;
         resolving(&mut at(cx), &pay.costs, None, Some(kir::CostX::Is(bound)))?
     } else {
         resolving(&mut at(cx), &pay.costs, None, x)?
@@ -49,10 +45,7 @@ pub(super) fn lower(
         first: false,
     });
     Ok(Instruction::Kernel {
-        node: match id {
-            Some(id) => node.keep(id),
-            None => node,
-        },
+        node,
         source_block: cx.source_block,
     })
 }
@@ -122,31 +115,25 @@ fn source(
 }
 
 /// CR 107.3c, 107.3f, 608.2h: the X the payment `s` prints, for the sentence
-/// after it. That operand announces no target and reads no earlier step.
-fn price_x(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Option<(u32, kir::CostX)>, Failure> {
+/// after it. That operand announces no target.
+fn price_x(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Option<kir::CostX>, Failure> {
     let Some(printed) = crate::references::printed_x(s) else {
         return Ok(None);
     };
     let targets = cx.program.targets.len();
     let mut lower = |amount: &ast::Amount| {
         let lowered = cx.number(amount)?;
-        if kir::amount_reads_past(&lowered) {
-            return Err(operand("price_x", "linked_result_lifetime"));
-        }
         if contains_x(&lowered) || cx.program.targets.len() != targets {
             return Err(operand("price_x", variant(amount)));
         }
         Ok(lowered)
     };
-    let value = match printed {
+    Ok(Some(match printed {
         PrintedX::Chosen(most) => kir::CostX::Chosen {
             most: most.map(|most| lower(&most)).transpose()?,
         },
         PrintedX::Is(amount) => kir::CostX::Is(lower(&amount)?),
-    };
-    let id = cx.vars.names.next();
-    crate::references::keep_x(s, id);
-    Ok(Some((id, value)))
+    }))
 }
 
 /// CR 107.3f, 608.2c: "[Starting with you, each player | you] may pay any

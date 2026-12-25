@@ -87,6 +87,19 @@ impl RulesTxn {
         result_cards(self, task, step, filter, destination)
     }
 
+    /// CR 603.12a: the objects of the step `id` that are `filter`.
+    pub(in crate::engine) fn done_objects(
+        &self,
+        task: &Task,
+        id: u32,
+        filter: &Pred,
+    ) -> Result<Vec<ObjectId>, String> {
+        Ok(match result_cards(self, task, id, filter, None)? {
+            Resolved::Present(found) => found,
+            Resolved::Absent(_) => vec![],
+        })
+    }
+
     /// CR 608.2h: the facts of each object [`Self::result_cards`] finds: a
     /// permanent as it last was, a card as it is, or as it was seen.
     #[inline]
@@ -320,6 +333,11 @@ fn result_members(
     let Resolved::Present(is) = binder.bind(txn, filter)? else {
         return Ok(Resolved::Present(vec![]));
     };
+    // CR 108.3: whose card it is can be told wherever it went.
+    let owner = match filter.0.as_slice() {
+        [kir::Atom::OwnedBy { player }] if !measured => Some(txn.control_players(task, player)?),
+        _ => None,
+    };
     let mut matching = vec![];
     // CR 731.3a: a merged permanent counts once as the permanent it was, and
     // otherwise as each card it became.
@@ -351,6 +369,10 @@ fn result_members(
         let known = |facts: &ObjectBefore| measured.then(|| facts.clone());
         if filter.0.is_empty() && !measured {
             matching.push((prior, None));
+        } else if let Some(owner) = &owner {
+            if (txn.card_owner(prior.card)).is_some_and(|player| owner.contains(&player)) {
+                matching.push((prior, None));
+            }
         } else if let Some(facts) = permanent {
             // CR 608.2h: a permanent that left the battlefield is read as it
             // last existed there, under its last-known controller, never as
@@ -358,6 +380,18 @@ fn result_members(
             if is.held_by(txn, facts)? {
                 let successor = successor.ok_or("missing result card successor")?;
                 matching.push((successor, known(facts)));
+            }
+        } else if reached.is_none() {
+            // CR 608.2h: a permanent the step left where it was, as it is now
+            // or as it last was.
+            let facts = match txn.current(prior) {
+                Ok(_) => txn.object_before(prior)?,
+                Err(_) => (crate::engine::last_known::departed(txn, prior))
+                    .ok_or("missing last-known acted permanent")?
+                    .clone(),
+            };
+            if is.held_by(txn, &facts)? {
+                matching.push((prior, known(&facts)));
             }
         } else if let Some(facts) = &member.public_card {
             let object = successor.ok_or("missing result card successor")?;
@@ -477,7 +511,11 @@ fn validate_sample(txn: &RulesTxn, task: &Task, state: &StepProgress) -> Result<
             random: true,
             what: None,
         },
-    )) = txn.node_at(task)?.0.verb().and_then(Verb::evaluated)
+    )) = txn
+        .node_at(task)?
+        .0
+        .verb()
+        .and_then(|verb| verb.row().evaluated)
     else {
         return Err("missing random discard signature".into());
     };

@@ -18,6 +18,21 @@ pub(super) fn check_event(pattern: &EventPattern) -> Result<(), KirError> {
             return Err(KirError::Unaudited("attack defender selector".into()));
         }
     }
+    // CR 702.105a: who has the most life is read as attackers are declared.
+    let unblocked = matches!(
+        pattern,
+        EventPattern::AttacksUnblocked { .. }
+            | EventPattern::AttackDeclaration {
+                unblocked: true,
+                ..
+            }
+    );
+    if unblocked
+        && (pattern.attack_defender())
+            .is_some_and(|test| test.player == Some(AttackPlayerTest::MostLife))
+    {
+        return Err(KirError::Unaudited("unblocked attack defender".into()));
+    }
     // CR 506.6: only a player is attacked alone.
     if let EventPattern::AttacksAlone {
         defender: Some(defender),
@@ -48,9 +63,14 @@ pub(super) fn check_event(pattern: &EventPattern) -> Result<(), KirError> {
         count,
         per_defender,
         defender,
+        unblocked,
         ..
     } = pattern
     {
+        // CR 509.1, 802.4: each attacked player declares blockers apart.
+        if *unblocked && !per_defender {
+            return Err(KirError::Unaudited("unblocked attack declaration".into()));
+        }
         if *count == 0 || *cmp == Cmp::AtMost {
             return Err(KirError::Unaudited("attack declaration count".into()));
         }

@@ -187,6 +187,7 @@ pub(super) fn collect_attack_declaration<'a>(
             player: active,
             attackers,
             per_defender: true,
+            unblocked: false,
         });
     }
     if !declared.is_empty() {
@@ -194,29 +195,56 @@ pub(super) fn collect_attack_declaration<'a>(
             player: active,
             attackers: declared,
             per_defender: false,
+            unblocked: false,
         });
     }
     Ok(witnesses)
 }
 
 /// CR 509.1h, 509.3g, 802.4: one declaration for each actual defending player.
-/// A previously blocked attacker stays blocked.
+/// A previously blocked attacker stays blocked. Those that attack one player
+/// or one planeswalker are also one event (CR 603.2c).
 pub(super) fn collect_unblocked_attackers(
     txn: &RulesTxn,
     player: PlayerId,
 ) -> Result<Vec<TriggerEventWitness>, String> {
-    txn.state
-        .rules
-        .combat
-        .iter()
-        .filter(|attack| attack.defender == player && !attack.blocked)
-        .map(|attack| {
-            let attacker = txn.object_before(attack.attacker)?;
-            Ok(TriggerEventWitness::AttackerUnblocked {
-                defender: player,
-                controller_at_match: attacker.controller,
-                attacker: Box::new(attacker),
-            })
-        })
-        .collect()
+    let mut witnesses = vec![];
+    let mut by_defender: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for attack in &txn.state.rules.combat {
+        if attack.defender != player || attack.blocked {
+            continue;
+        }
+        let attacker = txn.object_before(attack.attacker)?;
+        let defender = match attack.planeswalker {
+            Some(object) => AttackDestination::Planeswalker {
+                object,
+                controller: player,
+            },
+            None => AttackDestination::Player {
+                player,
+                most_life: false,
+            },
+        };
+        by_defender
+            .entry(defender.key())
+            .or_default()
+            .push(DeclaredAttacker {
+                attacker: attacker.clone(),
+                defender,
+            });
+        witnesses.push(TriggerEventWitness::AttackerUnblocked {
+            defender,
+            controller_at_match: attacker.controller,
+            attacker: Box::new(attacker),
+        });
+    }
+    for attackers in by_defender.into_values() {
+        witnesses.push(TriggerEventWitness::AttackDeclared {
+            player: attackers[0].attacker.controller,
+            attackers,
+            per_defender: true,
+            unblocked: true,
+        });
+    }
+    Ok(witnesses)
 }

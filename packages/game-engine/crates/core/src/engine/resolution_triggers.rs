@@ -658,11 +658,23 @@ impl RulesTxn {
     #[inline]
     pub(super) fn collect_reflexive_paid(
         &mut self,
+        task: &crate::engine::kir::Task,
         event: OccurrenceId,
         gone: Option<Box<ObjectBefore>>,
         x: Option<Quantity>,
     ) -> Result<(), String> {
-        collect_reflexive_paid(self, event, gone, x)
+        collect_reflexive_paid(self, task, event, gone, x)
+    }
+
+    /// CR 603.7c: the verb of the creator's step that the entry `id` of the
+    /// created trigger `key` is of.
+    #[inline]
+    pub(in crate::engine) fn taken_verb(
+        &self,
+        key: ResolutionTriggerKey,
+        id: u32,
+    ) -> Result<Option<&kir::Verb>, String> {
+        taken::taken_verb(self, key, id)
     }
 
     /// CR 603.12: a performed action allows its independent trigger to
@@ -670,10 +682,11 @@ impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn collect_reflexive_performed(
         &mut self,
+        task: &crate::engine::kir::Task,
         event: OccurrenceId,
         movement: Option<MoveOutcome>,
     ) -> Result<(), String> {
-        collect_reflexive_performed(self, event, movement)
+        collect_reflexive_performed(self, task, event, movement)
     }
 
     /// CR 603.7: the ability a waiting row's trigger is; `None` for the row
