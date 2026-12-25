@@ -444,6 +444,7 @@ fn lower_sentence_steps<'a>(
                 result_x.as_ref(),
             )?;
             program.instructions.extend(instructions);
+            crate::references::lowered(s, program.instructions.len() - 1);
             at += 1;
             continue;
         }

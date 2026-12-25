@@ -416,6 +416,13 @@ impl Walker<'_> {
                 })?;
                 self.refer(path.to_owned(), ResolvedRef::Past(Past::Step(copy)));
             }
+            // CR 701.47c: the Army the one earlier amass chose.
+            Reference::Object(ObjectRef::AmassedArmy(_)) => {
+                let amass = self.earlier_step(path, "ref:amassed-army", |effect| {
+                    matches!(effect, ast::Effect::Amass(_))
+                })?;
+                self.refer(path.to_owned(), ResolvedRef::Past(Past::Step(amass)));
+            }
             // CR 608.2d: "if two or more are tied, you choose one of them":
             // the instruction's own choice names the one it acts on
             // (`rules::verbs::choices::tied`).

@@ -23,12 +23,15 @@ pub(super) fn status_parts(parts: &[SetExpr]) -> Result<(), KirError> {
     distinct_parts(parts)?;
     let mut plain = 0;
     for part in parts {
-        let SetExpr::Matching {
-            zone: ZoneExpr::Battlefield,
-            filter,
-        } = part
-        else {
-            return unaudited("status union requires battlefield filters");
+        let filter = match part {
+            SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                filter,
+            } => filter,
+            // CR 701.26a: "tap [this] and all [others]": an object the text
+            // names is a part of its own.
+            SetExpr::One { .. } | SetExpr::Targets { .. } => continue,
+            _ => return unaudited("status union requires battlefield objects"),
         };
         if !filter.needs_controller_binding() {
             plain += 1;

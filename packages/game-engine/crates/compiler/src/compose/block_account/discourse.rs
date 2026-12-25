@@ -349,6 +349,12 @@ impl Walker<'_> {
             return Err(no("ref:evaluated"));
         }
         let mut entry = pick.named.map_err(no)?;
+        if !anaphor.one
+            && local.is_none()
+            && let Some(whole) = self.performed_whole(anaphor, &entry)
+        {
+            entry = whole;
+        }
         if local.is_some() && !matches!(entry, ResolvedRef::EventObject(_)) {
             return Err(no("ref:unrepresented"));
         }

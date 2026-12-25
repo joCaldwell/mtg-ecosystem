@@ -25,6 +25,16 @@ pub(crate) fn lowered(step: &ast::Effect, instruction: usize) {
     });
 }
 
+/// The step at the archive path `step` is what the program instruction at
+/// `instruction` does.
+pub(crate) fn lowered_at(step: String, instruction: usize) {
+    BLOCK.with(|block| {
+        if let Some(table) = block.borrow_mut().as_mut() {
+            table.lowered.insert(step, instruction);
+        }
+    });
+}
+
 /// The archive path of `step`, as [`lowered`] places it.
 pub(crate) fn step_path(step: &ast::Effect) -> Option<String> {
     BLOCK.with(|block| placed(block.borrow().as_ref()?, step))

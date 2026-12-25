@@ -187,7 +187,9 @@ impl Walker<'_> {
         // took the source too, which no list of what was chosen holds.
         let takes_source = (self.paths.nodes()).any(|(at, node)| {
             matches!(node, ast::AbilityNode::Cost(cost)
-                if at.starts_with("/costs/") && steps::cost(cost).moves_source())
+                if at.starts_with("/costs/")
+                    && steps::cost(cost).moves_source()
+                    && steps::cost(cost).done == Some(event))
         });
         if takes_source {
             return None;

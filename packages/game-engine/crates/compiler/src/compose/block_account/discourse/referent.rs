@@ -6,6 +6,7 @@ use super::{
     until_count, within,
 };
 use crate::ast;
+use crate::compose::block_account::steps;
 use crate::compose::block_account::{
     EventObjectRole, Past, Proof, RefEntry, ResolvedRef, ResolvedRefAttachedTo,
     ResolvedRefTogether, Walker, after, bound_var, direct, entry_path, event_members, event_object,
@@ -741,6 +742,43 @@ impl Walker<'_> {
             return Some(ResolvedRef::Past(Past::Step(first)));
         }
         (parts.len() > 1).then(|| ResolvedRef::Together(Box::new(ResolvedRefTogether { parts })))
+    }
+
+    /// CR 608.2c: steps performed together are one instruction ("untap target
+    /// creature and each other creature that shares a color with it. Those
+    /// creatures ..."). A plural after it that fits every part names them all.
+    pub(super) fn performed_whole(
+        &self,
+        anaphor: &Anaphor<'_>,
+        entry: &ResolvedRef,
+    ) -> Option<ResolvedRef> {
+        let at = entry.past()?.path()?;
+        let step = instruction(at).filter(|step| at.starts_with(step))?;
+        let (whole, _) = step.rsplit_once("/steps/")?;
+        let Some(ast::Effect::Simultaneous(parts)) = self.paths.effect(whole) else {
+            return None;
+        };
+        let event = |effect| steps::effect(effect).done;
+        let fits = |part: &ast::Effect| {
+            let printed = match steps::effect(part).on {
+                steps::On::One(object) => object,
+                _ => {
+                    return anaphor.types.is_empty() && matches!(part, ast::Effect::CreateToken(_));
+                }
+            };
+            let described = match printed {
+                ast::ObjectRef::Target(one) => &one.filter,
+                ast::ObjectRef::Filter(one) => &one.filter,
+                ast::ObjectRef::Each(all) => &all.filter,
+                ast::ObjectRef::All(all) => &all.filter,
+                _ => return anaphor.types.is_empty(),
+            };
+            (anaphor.types.iter())
+                .all(|kind| described.types.iter().flatten().any(|other| other == kind))
+        };
+        (parts.steps.iter())
+            .all(|part| event(part) == event(&parts.steps[0]) && fits(part))
+            .then(|| ResolvedRef::Past(Past::Step(whole.to_owned())))
     }
 
     /// Whether `at` lies in a loop that is done when `path` is read.

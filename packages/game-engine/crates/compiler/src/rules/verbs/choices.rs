@@ -307,6 +307,7 @@ pub(super) fn try_lower_resolution_choice<'a>(
         return Ok(1);
     }
     let encloses = value && !own && !nearest;
+    let absorbed = std::cell::RefCell::new(None);
     let read = |cx: &mut StepCx<'_>, body: &mut Vec<kir::Node>, next: &ast::Effect| {
         if choosers_place
             && matches!(next, ast::Effect::PutCounters(put) if crate::operands::names_chosen(&put.on))
@@ -316,6 +317,7 @@ pub(super) fn try_lower_resolution_choice<'a>(
         let Instruction::Kernel { node, .. } = lower_step(cx, next)?;
         vars.names.reserve([&node]);
         body.push(node);
+        absorbed.replace(crate::references::step_path(next));
         Ok(())
     };
     let names = |next: &ast::Effect| {
@@ -387,6 +389,8 @@ pub(super) fn try_lower_resolution_choice<'a>(
         let own = body.remove(0);
         body.insert(0, own.keep(placement));
     }
+    // CR 608.2c: a later sentence reads the one instruction it encloses.
+    let only = absorbed.take().filter(|_| body.len() == 1);
     let body = match <[kir::Node; 1]>::try_from(body) {
         Ok([node]) => node,
         Err(members) => kir::Node::Seq(members),
@@ -406,6 +410,9 @@ pub(super) fn try_lower_resolution_choice<'a>(
     }
     let source_block = cx.source_block;
     (cx.program.instructions).push(Instruction::Kernel { node, source_block });
+    if let Some(path) = only {
+        crate::references::lowered_at(path, cx.program.instructions.len() - 1);
+    }
     Ok(taken)
 }
 

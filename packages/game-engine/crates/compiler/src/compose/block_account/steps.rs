@@ -318,6 +318,13 @@ pub(super) fn effect(effect: &Effect) -> Step<'_> {
             ..Step::makes(Produced::Objects)
         }
         .done(Event::Create),
+        // CR 701.36a: "the token created this way" is the copy.
+        Effect::Variant52(action) => match action.action {
+            ast::EffectVariant52Action::Populate => {
+                Step::makes(Produced::Objects).done(Event::Create)
+            }
+            _ => Step::NONE,
+        },
         Effect::CopyCard(step) => Step::on(&step.what).leaving(Produced::Objects),
         // CR 701.40a, 701.62a: a manifested card is a new face-down creature.
         Effect::Variant27(_) | Effect::ManifestDread(_) => Step::makes(Produced::Battlefield),
@@ -410,7 +417,6 @@ pub(super) fn effect(effect: &Effect) -> Step<'_> {
         | Effect::GrantPlayPermission(_)
         | Effect::GrantLookPermission(_)
         | Effect::AdditionalLandPlays(_)
-        | Effect::Variant52(_)
         | Effect::Variant53(_)
         | Effect::TimeTravel(_)
         | Effect::AssembleContraption(_)

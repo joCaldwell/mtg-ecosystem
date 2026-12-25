@@ -398,6 +398,18 @@ fn recipient_object(
             None => pilot_object(cx, object)?,
         },
     };
+    // CR 400.7j, 608.2c: what an earlier step made or acted on, still there.
+    if matches!(
+        who,
+        Ref::Past {
+            of: kir::Past::Step { .. },
+            role: kir::StepRole::Objects,
+            ..
+        }
+    ) && let Some(set) = named::live(cx, object)?
+    {
+        return Ok(kir::DamageTo::Objects { set });
+    }
     Ok(kir::DamageTo::Ref { who })
 }
 

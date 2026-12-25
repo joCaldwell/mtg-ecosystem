@@ -220,7 +220,7 @@ fn holds_one(node: &kir::Node, id: u32) -> bool {
 pub(crate) fn plural(object: &ast::ObjectRef) -> Option<bool> {
     use ast::ObjectRefCopyResultNumber::Plural;
     match object {
-        ast::ObjectRef::It(_) => Some(false),
+        ast::ObjectRef::It(_) | ast::ObjectRef::AmassedArmy(_) => Some(false),
         ast::ObjectRef::Them(_) => Some(true),
         ast::ObjectRef::That(mention) => Some(mention.plural.is_some()),
         ast::ObjectRef::Related(mention) => Some(mention.number == Plural),

@@ -131,8 +131,48 @@ fn copy_of(
             keep: None,
         }));
     }
-    let original = copied_object(cx, copy_of, "token")?;
-    Ok(cx.act(create(original)))
+    copying(cx, copy_of, "token", |cx, original| {
+        Ok(cx.act(create(original)))
+    })
+}
+
+/// CR 608.2d, 707.2: the copying of `what`: a permanent the text only
+/// describes is one its controller chooses as they do it.
+pub(super) fn copying(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    verb: &str,
+    copy: impl FnOnce(&mut StepCx<'_>, Ref) -> Result<Instruction, Failure>,
+) -> Result<Instruction, Failure> {
+    let ast::ObjectRef::Filter(chosen) = what else {
+        let original = copied_object(cx, what, verb)?;
+        return copy(cx, original);
+    };
+    let (Some(1), None, None, None) = (
+        crate::operands::fixed_count(&chosen.count),
+        chosen.up_to,
+        &chosen.group_constraints,
+        &chosen.random,
+    ) else {
+        return Err(operand(verb, "copy_of:original"));
+    };
+    let set = choose_object::public_pool(cx, &chosen.filter)?
+        .ok_or_else(|| operand(verb, "copy_of:original"))?;
+    let picked = cx.vars.bind();
+    let id = picked.id();
+    let Instruction::Kernel { node, .. } = copy(cx, Ref::BoundVar { id })?;
+    Ok(cx.act_node(kir::Node::Choose {
+        var: id,
+        chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
+        domain: kir::ChoiceDomain::Objects {
+            set,
+            minimum: Amount::fixed(1),
+            maximum: Amount::fixed(1),
+            together: None,
+        },
+        body: Box::new(node),
+        keep: None,
+    }))
 }
 
 /// CR 707.2, 707.8a: the object a copy reads: an announced permanent or

@@ -726,6 +726,13 @@ pub fn step_of(node: &Node) -> Option<Step<'_>> {
                 repeats = true;
                 body
             }
+            // CR 700.2, 608.2d: the instruction follows from a named value.
+            Node::Choose {
+                chooser: ChoiceBy::Decision { .. },
+                domain: ChoiceDomain::Value { .. },
+                body,
+                ..
+            } => body,
             // CR 701.62a: "that creature" is the card manifested, not the
             // one put into the graveyard.
             Node::Perform {
@@ -759,13 +766,26 @@ pub fn step_of(node: &Node) -> Option<Step<'_>> {
                 ..
             } => node,
             // CR 701.20a: "reveal it and put it into your hand" is one
-            // action, the reveal only showing what the other moves.
+            // action, the reveal only showing what the other moves. CR
+            // 701.47a: to amass is to do two things to one Army.
             Node::Seq(members) => {
-                let (last, shown) = members.split_last()?;
-                if !shown.iter().all(only_shows) {
+                let (last, earlier) = members.split_last()?;
+                let same = |node: &Node| {
+                    let on = |node: &Node| node.verb().and_then(Verb::acted_set).cloned();
+                    let picked = |set: &SetExpr| {
+                        matches!(
+                            set,
+                            SetExpr::Pool {
+                                pool: Ref::BoundVar { .. }
+                            }
+                        )
+                    };
+                    on(node).is_some_and(|set| picked(&set) && on(last) == Some(set))
+                };
+                if !earlier.iter().all(|node| only_shows(node) || same(node)) {
                     return None;
                 }
-                below.push(shown.len() as u32);
+                below.push(earlier.len() as u32);
                 node = last;
                 continue;
             }
