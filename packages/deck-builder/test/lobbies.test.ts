@@ -8,7 +8,7 @@ import { OWNER } from "./actors.ts";
 import { enroll, env, fixture } from "./hosted-fixture.ts";
 
 test("an invite seats one guest, and a start holds both people only for the lineup they accepted", async () => {
-  let rules = "server-build";
+  let rules: string | null = "server-build";
   const precon = (precon: number): PublicPrecon => ({ kind: "precon", precon, name: "Deck", commanders: [], art: [], cards: [] });
   const tables = {
     serverStatus: () => "online" as const, rules: () => rules, game: () => undefined, precon,
@@ -94,6 +94,11 @@ test("an invite seats one guest, and a start holds both people only for the line
     const publicSeat = (await member(host, "/ready", consent)).seats[1];
     assert.equal(publicSeat.replacements, 2);
     assert.doesNotMatch(JSON.stringify(publicSeat), /Private|secret|deck_id|agreed/);
+    rules = null;
+    assert.equal((await member(host)).revision, own.revision);
+    assert.ok("problem" in port.freeze(OWNER, id, own.revision));
+    rules = "server-build";
+    assert.ok((await member(other)).seats.every(s => s.ready));
     rules = "new-build";
     assert.ok("problem" in port.freeze(OWNER, id, own.revision));
     const refreshed = await member(other);

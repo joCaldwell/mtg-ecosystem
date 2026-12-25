@@ -146,7 +146,7 @@ function agrees(check: DeckCheck, key: unknown) {
 function bindRules(db: Database, lobby: Lobby, tables: Tables, notify: Notify) {
   if (lobby.state !== "open") return lobby;
   const rules = tables?.rules(lobby.server_id) ?? null;
-  if (lobby.rules === rules) return lobby;
+  if (!rules || lobby.rules === rules) return lobby;
   db.prepare("UPDATE game_lobbies SET rules=?, revision=revision+1 WHERE id=?").run(rules, lobby.id);
   db.prepare("UPDATE lobby_seats SET refused=NULL WHERE lobby_id=?").run(lobby.id);
   tell(db, lobby.id, notify);
