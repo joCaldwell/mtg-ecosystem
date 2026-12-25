@@ -347,7 +347,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                 return unaudited("spell host as an object operand");
             }
             Ref::AttachedTo => RefKind::Object,
-            Ref::AttachedPlayer => return scope("enchanted player outside event or static scope"),
+            // CR 303.4m, 608.2h: whom the source enchants, or last did.
+            Ref::AttachedPlayer if self.env.context == Context::Spell => {
+                return scope("a spell enchants nobody");
+            }
+            Ref::AttachedPlayer => RefKind::Player,
             // CR 400.7f, 603.6e, 704.5m: an Aura's host-departure trigger
             // finds the card the Aura became in its owner's graveyard.
             Ref::Past {
@@ -507,6 +511,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 )
                 .map(drop),
             PlayerExpr::EachPlayer => Ok(()),
+            PlayerExpr::Targets { slot } => self.target_group(*slot, &[RefKind::Player], "player"),
             PlayerExpr::OpponentsOf { player } => self.single_player(player),
             PlayerExpr::Union { members } => {
                 if members.is_empty() {

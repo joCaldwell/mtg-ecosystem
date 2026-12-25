@@ -391,7 +391,7 @@ impl Walk<'_, '_> {
     /// Whether the step can tell which players `player` names.
     pub(super) fn names(&self, player: &PlayerExpr) -> Result<(), KirError> {
         let known = match player {
-            PlayerExpr::EachPlayer => true,
+            PlayerExpr::EachPlayer | PlayerExpr::Targets { .. } => true,
             // CR 608.2h: the frame records the controller of a permanent
             // target, and a target of either sort is one or a player.
             one if one.target_or_controller_slot().is_some() => true,

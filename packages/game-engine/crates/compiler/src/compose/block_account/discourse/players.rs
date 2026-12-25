@@ -345,16 +345,6 @@ impl Walker<'_> {
                 None | Some(ast::PlayerRef::You(_)) => return Ok(None),
                 Some(who) => who,
             };
-            // A counted player selection may name several players.
-            let several = |count: Option<&ast::Amount>| {
-                count.is_some_and(|n| !matches!(n, ast::Amount::Fixed(n) if n.value == 1))
-            };
-            if matches!(who,
-                ast::PlayerRef::TargetPlayer(t) if several(t.count.as_deref()))
-                || matches!(who, ast::PlayerRef::TargetOpponent(t) if several(t.count.as_deref()))
-            {
-                return Err(no("ref:ambiguous"));
-            }
             let evaluated = matches!(
                 who,
                 ast::PlayerRef::Controller(_) | ast::PlayerRef::Owner(_)

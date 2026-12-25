@@ -554,6 +554,18 @@ pub(super) fn mover_matches(
 ) -> Result<bool, Failure> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     use ast::PlayerRef as P;
+    // CR 101.4, 608.2c: each of a group acts on their own.
+    if mover.is_group() {
+        let Some(path) = references::player_path(who) else {
+            return Ok(false);
+        };
+        let member = cx.vars.bind_named(&path);
+        let id = member.id();
+        let one = PlayerExpr::Is {
+            who: Ref::BoundVar { id },
+        };
+        return mover_matches(cx, who, &one, what);
+    }
     let filter = match what {
         ast::ObjectRef::LibraryCards(prefix) => {
             let Some(owner) = references::library_owner(what) else {

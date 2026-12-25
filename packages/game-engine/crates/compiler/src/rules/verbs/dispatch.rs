@@ -518,9 +518,9 @@ fn dispatch_zones_and_cards(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Inst
             optional_setter(cx, name, e.optional.is_some(), None, lowered)
         }
         E::Variant110(e) => {
-            reads_only(s, &["amount"])?;
+            reads_only(s, &["amount", "who"])?;
             let surveil = e.effect == ast::EffectVariant110Effect::Surveil;
-            library::look(cx, &e.amount, surveil)
+            library::look(cx, e.who.as_deref(), &e.amount, surveil)
         }
         // A search run is lowered from its first step by the sentence loop.
         E::Search(_) => Err(step(name, "run")),
@@ -574,7 +574,8 @@ fn dispatch_combat_and_counters(
         E::Variant104(e) => {
             if e.who.is_some() && e.effect == ast::EffectVariant104Effect::Untap {
                 reads_only(s, &["what", "who"])?;
-                return tap::attacking_opponent_untap(cx, e);
+                let who = e.who.as_deref().ok_or_else(|| step(name, "who"))?;
+                return tap::untap_by(cx, who, &e.what);
             }
             reads_only(s, &["what"])?;
             match e.effect {

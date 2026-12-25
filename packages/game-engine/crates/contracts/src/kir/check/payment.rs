@@ -62,6 +62,7 @@ impl Walk<'_, '_> {
         match who {
             PlayerExpr::ControllerOf { .. }
             | PlayerExpr::EachPlayer
+            | PlayerExpr::Targets { .. }
             | PlayerExpr::OpponentsOf { .. } => Ok(()),
             who => self.decider(who),
         }
@@ -119,7 +120,10 @@ impl Walk<'_, '_> {
             first,
         } = pay;
         // CR 101.4: each of a group is asked in turn.
-        let group = matches!(who, PlayerExpr::EachPlayer | PlayerExpr::OpponentsOf { .. });
+        let group = matches!(
+            who,
+            PlayerExpr::EachPlayer | PlayerExpr::OpponentsOf { .. } | PlayerExpr::Targets { .. }
+        );
         match group {
             true => self.control_player(who, false),
             false => self.payer(who),

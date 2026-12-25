@@ -23,11 +23,12 @@ fn search_error(detail: &str) -> Failure {
     step("search", detail)
 }
 
-/// CR 701.22a, 701.25a: "scry N" / "surveil N" by the controller. A bound
+/// CR 701.22a, 701.25a: "scry N" / "surveil N" by you, or by `who`. A bound
 /// X ("where X is ...") is read as the step is performed (CR 608.2h); a
 /// count of 0 is no event (CR 701.22b, 701.25c).
 pub(super) fn look(
     cx: &mut StepCx<'_>,
+    who: Option<&ast::PlayerRef>,
     amount: &ast::Amount,
     surveil: bool,
 ) -> Result<Instruction, Failure> {
@@ -39,11 +40,14 @@ pub(super) fn look(
         ast::Amount::Fixed(_) => return Err(step(effect, "amount")),
         ast::Amount::X(_) => match cx.bound_x() {
             Some(bound) => bound,
-            None => return Err(operand("amount", variant(amount))),
+            None => Amount::announced_x(),
         },
         other => return Err(operand("amount", variant(other))),
     };
-    let player = PlayerExpr::you(cx.context);
+    let player = match who {
+        Some(who) => cx.doer(who)?,
+        None => PlayerExpr::you(cx.context),
+    };
     let destination = if surveil {
         kir::LibraryPartitionDestination::Graveyard
     } else {

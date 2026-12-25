@@ -235,7 +235,9 @@ impl Knows for Asker<'_> {
         Some(Self { members, ..*self })
     }
     fn player(&self, player: &PlayerExpr) -> bool {
-        everyone(player) || self.one(player)
+        everyone(player)
+            || self.one(player)
+            || matches!(player, PlayerExpr::OpponentsOf { player } if self.one(player))
     }
     fn measures(&self, ask: Ask<'_>) -> Result<(), KirError> {
         match ask {

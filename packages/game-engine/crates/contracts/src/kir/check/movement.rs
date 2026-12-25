@@ -40,6 +40,7 @@ fn player_names(player: &PlayerExpr, named: Ref) -> bool {
             players: player, ..
         } => player_names(player, named),
         PlayerExpr::Union { members } => members.iter().any(|player| player_names(player, named)),
+        PlayerExpr::Targets { slot } => named == Ref::target(*slot),
         PlayerExpr::EachPlayer => false,
     }
 }

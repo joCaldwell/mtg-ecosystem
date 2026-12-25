@@ -192,6 +192,7 @@ fn player_action(
         PlayerExpr::Is {
             who: Ref::AttachedPlayer,
         } => "Enchanted player",
+        PlayerExpr::Targets { .. } => "Each target player",
         PlayerExpr::Is {
             who: Ref::Target { slot, .. },
         } => {

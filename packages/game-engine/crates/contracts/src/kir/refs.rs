@@ -371,6 +371,9 @@ pub enum PlayerExpr {
     /// Each player, in APNAP order.
     #[serde(deserialize_with = "no_operands")]
     EachPlayer,
+    /// CR 601.2c, 608.2b: every player still legally picked for one target
+    /// group, however many there are.
+    Targets { slot: u32 },
     /// CR 608.2c, 608.2f: the distinct players named by a list of operands.
     Union { members: Vec<PlayerExpr> },
     /// CR 608.2h: the members for whom the condition holds, with `var`
@@ -492,7 +495,7 @@ impl PlayerExpr {
     /// Whether this expression can denote more than one player (CR 608.2h).
     pub fn is_group(&self) -> bool {
         match self {
-            Self::EachPlayer | Self::OpponentsOf { .. } => true,
+            Self::EachPlayer | Self::OpponentsOf { .. } | Self::Targets { .. } => true,
             one if one.target_or_controller_slot().is_some() => false,
             Self::Union { members } => members.len() > 1 || members.iter().any(Self::is_group),
             Self::Where { players, .. } => players.is_group(),
@@ -525,7 +528,7 @@ impl PlayerExpr {
     /// be of.
     pub fn names_one(&self) -> bool {
         match self {
-            Self::EachPlayer | Self::OpponentsOf { .. } => false,
+            Self::EachPlayer | Self::OpponentsOf { .. } | Self::Targets { .. } => false,
             one if one.target_or_controller_slot().is_some() => true,
             Self::Where { players, .. } => players.names_one(),
             Self::Union { members } => {

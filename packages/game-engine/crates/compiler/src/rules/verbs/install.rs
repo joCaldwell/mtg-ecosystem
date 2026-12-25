@@ -142,6 +142,7 @@ fn reads_game_state(player: &PlayerExpr) -> bool {
         PlayerExpr::Is { .. }
         | PlayerExpr::ControllerOf { .. }
         | PlayerExpr::OwnerOf { .. }
+        | PlayerExpr::Targets { .. }
         | PlayerExpr::EachPlayer => false,
         PlayerExpr::OpponentsOf { player } => reads_game_state(player),
         PlayerExpr::Union { members } => members.iter().any(reads_game_state),

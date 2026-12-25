@@ -121,6 +121,7 @@ impl Walk<'_, '_> {
             // CR 101.4: each player, or each of your opponents, acts on
             // their own library.
             PlayerExpr::EachPlayer => Ok(false),
+            PlayerExpr::Targets { .. } => Ok(true),
             PlayerExpr::OpponentsOf { player } if player.is_you() => Ok(false),
             // CR 608.2c: the members of such a group that meet a condition.
             PlayerExpr::Where { players, .. } if players.is_group() => self.library_player(players),

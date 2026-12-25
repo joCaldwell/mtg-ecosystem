@@ -7,7 +7,7 @@ use mtg_contracts::kir::{self, AbsentReason, Past, PlayerExpr, Ref, Resolved, St
 use super::super::super::Task;
 use super::measured_object;
 use crate::engine::{
-    AttackDefender, Binder, EntryAttack, PlayerId, Resolving, RulesTxn, StackInstance, TargetUse,
+    AttachmentHost, AttackDefender, Binder, EntryAttack, PlayerId, Resolving, RulesTxn, StackInstance, TargetUse,
     history_query,
 };
 
@@ -104,6 +104,11 @@ fn denoted_player_is(
             .ok_or("missing kernel player binding")?
             .into_owned(),
         Ref::ActivePlayer => txn.state.rules.active.into_iter().collect(),
+        // CR 303.4m, 608.2h: an Aura that left still knows whom it enchanted.
+        Ref::AttachedPlayer => match (txn.source_facts(entry)?.attached_to).and_then(AttachmentHost::player) {
+            Some(player) => vec![player],
+            None => return Ok(Resolved::Absent(AbsentReason::NoEventMember)),
+        },
         // CR 113.7a, 607.2d, 608.2h: the player the source chose last, read
         // from it as it is now, or last was.
         who if let Some(link) = who.answer_link() => {
@@ -275,6 +280,14 @@ pub(in crate::engine) fn denoted_players_in_frame(
     let players = match player {
         PlayerExpr::Is { who } => return denoted_player_is(txn, frame, task, entry, who),
         PlayerExpr::EachPlayer => txn.apnap_players(),
+        PlayerExpr::Targets { slot } => {
+            let picked: BTreeSet<_> = (frame.legal_picks(entry, &[*slot]))
+                .filter_map(|pick| pick.target.player())
+                .collect();
+            (txn.apnap_players().into_iter())
+                .filter(|player| picked.contains(player))
+                .collect()
+        }
         PlayerExpr::OpponentsOf { player } => {
             match denoted_players_in_frame(txn, frame, task, player)? {
                 Resolved::Present(players) => match players.as_slice() {

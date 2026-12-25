@@ -38,7 +38,8 @@ impl Walk<'_, '_> {
             } => Ok(()),
             player
                 if !single
-                    && (player.is_opponents_of_you() || *player == PlayerExpr::EachPlayer) =>
+                    && (player.is_opponents_of_you()
+                        || matches!(player, PlayerExpr::EachPlayer | PlayerExpr::Targets { .. })) =>
             {
                 Ok(())
             }

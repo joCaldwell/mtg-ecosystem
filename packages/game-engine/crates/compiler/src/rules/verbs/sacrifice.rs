@@ -21,7 +21,7 @@ pub(super) fn lower(
         chosen_by,
     } = sacrifice;
     if starting_with.is_some()
-        || for_each.is_some()
+        || for_each.is_some() && !matches!(what.as_ref(), ast::ObjectRef::Filter(_))
         || for_each_beyond.is_some()
         || for_each_vote.is_some()
         || duration.is_some()
@@ -106,7 +106,7 @@ pub(super) fn lower(
     // the sacrifice is performed; the choices come in APNAP order and
     // the permanents leave together.
     if player.is_group() && crate::operands::names_extreme(&selection.filter) {
-        if up_to {
+        if up_to || for_each.is_some() {
             return Err(operand("sacrifice_filter", "greatest:player"));
         }
         let path = crate::references::player_path(who)
@@ -115,7 +115,11 @@ pub(super) fn lower(
             member_sacrifice(cx, sacrifice, selection, var)
         });
     }
-    let count = (!any).then(|| cx.number(&selection.count)).transpose()?;
+    let count = match for_each.as_deref() {
+        Some(_) if any => return Err(step("sacrifice", "choice")),
+        Some(each) => Some(amounts::board_for_each(cx, each, &selection.count)?),
+        None => (!any).then(|| cx.number(&selection.count)).transpose()?,
+    };
     let filter = cx.permanents(&selection.filter, None)?;
     Ok(wrap(
         cx,

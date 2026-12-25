@@ -53,7 +53,11 @@ impl Walker<'_> {
             P::TargetPlayer(_) | P::TargetOpponent(_) => {
                 let slot = self.target(path)?;
                 self.refer(path.to_owned(), target_ref(slot));
-                self.player_mention(path, Ok(Candidate::Named(target_ref(slot))));
+                match several(player) {
+                    // CR 608.2c: each of them in turn is "they".
+                    true => self.member_mention(path),
+                    false => self.player_mention(path, Ok(Candidate::Named(target_ref(slot)))),
+                }
             }
             // CR 608.2c: "the owner of target permanent" is one player
             // a later "that player" or "they" may name.
@@ -288,4 +292,15 @@ impl Walker<'_> {
         });
         declared.next().filter(|_| declared.next().is_none())
     }
+}
+
+/// CR 601.2c: whether a target group can hold more than one player.
+fn several(who: &ast::PlayerRef) -> bool {
+    use ast::Amount;
+    let count = match who {
+        ast::PlayerRef::TargetPlayer(target) => target.count.as_deref(),
+        ast::PlayerRef::TargetOpponent(target) => target.count.as_deref(),
+        _ => None,
+    };
+    count.is_some_and(|count| !matches!(count, Amount::Fixed(n) if n.value == 1))
 }

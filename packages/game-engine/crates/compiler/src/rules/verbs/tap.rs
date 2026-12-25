@@ -139,34 +139,26 @@ pub(super) fn untap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instru
     Ok(cx.act(Verb::Untap { what }))
 }
 
-/// CR 508.3a, 608.2h: tap status for the declaring opponent's live set.
-pub(super) fn attacking_opponent_untap(
+/// CR 701.26b: what a player the text names untaps: all or some of what they
+/// control, or one thing it names.
+pub(super) fn untap_by(
     cx: &mut StepCx<'_>,
-    step: &ast::EffectVariant104,
+    who: &ast::PlayerRef,
+    what: &ast::ObjectRef,
 ) -> Result<Instruction, Failure> {
-    let role = kir::EventPlayerRole::AttackingOpponent;
-    let reject = || operand("untap_player", "attacking_opponent_nonland_set");
-    let who = step.who.as_deref().ok_or_else(reject)?;
     let player = cx.doer(who)?;
-    if player != PlayerExpr::event(role) {
-        return Err(reject());
+    // CR 508.3b: "they" are the one attacker their own words single out.
+    let attacker = PlayerExpr::event(kir::EventPlayerRole::AttackingOpponent);
+    let own = player != attacker && matches!(what, ast::ObjectRef::All(_) | ast::ObjectRef::Filter(_));
+    if own && (player.is_group() || !referent::mover_matches(cx, who, &player, what)?) {
+        return Err(step("untap", "who"));
     }
-    let ast::ObjectRef::All(group) = &*step.what else {
-        return Err(reject());
+    let what = match what {
+        ast::ObjectRef::All(_) => pilot_board_set(cx, what, Some(&player))?,
+        ast::ObjectRef::Filter(selection) => SetExpr::Pool {
+            pool: choose_permanents(cx, selection, player, false)?,
+        },
+        what => named::acts_on(cx, what, TargetRequirement::Permanent)?,
     };
-    let mut filter = (*group.filter).clone();
-    if !matches!(
-        filter.controlled_by.take().as_deref(),
-        Some(ast::PlayerRef::They(_))
-    ) || filter.cls != Some(ast::ObjectFilterCls::Permanent)
-        || filter
-            .non_types
-            .as_deref()
-            .is_none_or(|types| types != ["land"])
-        || present_fields(&filter).len() != 2
-    {
-        return Err(reject());
-    }
-    let what = pilot_board_set(cx, &step.what, Some(&player))?;
     Ok(cx.act(Verb::Untap { what }))
 }

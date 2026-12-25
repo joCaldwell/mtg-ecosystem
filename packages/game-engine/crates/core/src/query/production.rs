@@ -879,6 +879,7 @@ fn players_read_pt(players: &PlayerExpr) -> bool {
         PlayerExpr::Is { .. }
         | PlayerExpr::ControllerOf { .. }
         | PlayerExpr::OwnerOf { .. }
+        | PlayerExpr::Targets { .. }
         | PlayerExpr::EachPlayer => false,
     }
 }

@@ -52,9 +52,12 @@ impl<'a> StepCx<'a> {
             }
             // CR 506.2: without an event that names one, the player whose
             // combat it is.
-            P::AttackingPlayer(_) => {
-                Ok(referent::player(self, who)?.unwrap_or_else(PlayerExpr::active))
-            }
+            P::AttackingPlayer(_) => match crate::references::player(who).map(|one| one.entry) {
+                Some(crate::resolution::RefEntry::Ref(_)) => {
+                    referent::player(self, who)?.ok_or_else(|| operand("player", "unresolved"))
+                }
+                _ => Ok(PlayerExpr::active()),
+            },
             P::Controller(relation) => {
                 let object = pilot_object(self, &relation.of)?;
                 Ok(referent::controller_of(self, object))
@@ -68,36 +71,50 @@ impl<'a> StepCx<'a> {
                 _ => Err(operand("player", "CR 115.4:target")),
             },
             P::TargetPlayer(target) => {
-                let ast::PlayerRefTargetPlayer {
-                    count: None,
-                    up_to: None,
-                    random: None,
-                    selection_id: Some(id),
-                } = target.as_ref()
-                else {
-                    return Err(operand("player", "target_player:qualified"));
-                };
-                self.target_player(id, PlayerExpr::EachPlayer)
+                let target = target.as_ref();
+                self.target_players(
+                    (&target.count, target.up_to, target.random, &target.selection_id),
+                    PlayerExpr::EachPlayer,
+                )
             }
             P::TargetOpponent(target) => {
-                let ast::PlayerRefTargetOpponent {
-                    count: None,
-                    up_to: None,
-                    random: None,
-                    selection_id: Some(id),
-                } = target.as_ref()
-                else {
-                    return Err(operand("player", "target_opponent:qualified"));
-                };
-                self.target_player(id, PlayerExpr::opponents(self.context))
+                let target = target.as_ref();
+                self.target_players(
+                    (&target.count, target.up_to, target.random, &target.selection_id),
+                    PlayerExpr::opponents(self.context),
+                )
             }
             who => Err(operand("player", variant(who))),
         }
     }
 
-    fn target_player(&mut self, id: &str, among: PlayerExpr) -> Result<PlayerExpr, Failure> {
+    /// CR 115.1, 601.2c: one announced group of players.
+    fn target_players(
+        &mut self,
+        (count, up_to, random, id): (
+            &Option<Box<ast::Amount>>,
+            Option<ast::True>,
+            Option<ast::True>,
+            &Option<String>,
+        ),
+        among: PlayerExpr,
+    ) -> Result<PlayerExpr, Failure> {
+        let (None, Some(id)) = (random, id) else {
+            return Err(operand("player", "target_player:qualified"));
+        };
+        let number = match count {
+            None => mtg_contracts::TargetNumber::exactly(1),
+            Some(count) => {
+                crate::operands::target_number(count, up_to.map(|_| true), self.bound_x())?
+            }
+        };
         let things = vec![kir::TargetKind::player(among)];
-        bind_target(self.program, self.slots, id, things).map(PlayerExpr::target)
+        let slot =
+            crate::operands::bind_target_group(self.program, self.slots, id, things, &number)?;
+        Ok(match !number.is_several() {
+            true => PlayerExpr::target(slot),
+            false => PlayerExpr::Targets { slot },
+        })
     }
 }
 

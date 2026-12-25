@@ -173,12 +173,10 @@ fn exile_what(
         }
         let player = cx.doer(who)?;
         // CR 101.4, 406.2: all the players' cards are exiled in one event.
-        // Only graveyards: `exiled_by_each` relies on each player owning what
-        // they exile.
-        if !referent::each_graveyard(who, what)
-            && (!(player.is_target() || player.is_event_player())
-                || !referent::mover_matches(cx, who, &player, what)?)
-        {
+        // `exiled_by_each` relies on each player owning what they exile, so
+        // a group exiles nothing they only control.
+        let controlled = matches!(what, ast::ObjectRef::All(set) if set.filter.zone.is_none());
+        if player.is_group() && controlled || !referent::mover_matches(cx, who, &player, what)? {
             return Err(step("exile", "mover"));
         }
         Some(player)
