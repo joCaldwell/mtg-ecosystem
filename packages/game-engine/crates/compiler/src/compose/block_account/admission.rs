@@ -127,6 +127,7 @@ fn admitted_ability(ability: &ast::Ability) -> bool {
         ability,
         A::Activated(_)
             | A::AdditionalCost(_)
+            | A::CaseSolve(_)
             | A::Chapter(_)
             | A::Keywords(_)
             | A::Loyalty(_)
@@ -216,6 +217,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::Group(_)
             | S::Modify(_)
             | S::LevelBand(_)
+            | S::StationBand(_)
             | S::LookPermission(_)
             | S::ManaSpending(_)
             | S::OptionalUntap(_)
@@ -250,8 +252,9 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
         T::BecomesClassLevel(t) => {
             matches!(&*t.what, ast::ObjectRef::This(this) if this.noun == "class")
         }
-        T::BecomesStatus(t) => t.status == ast::TriggerBecomesStatusStatus::Monstrous,
+        T::BecomesStatus(t) => super::super::events::became(t.status).is_some(),
         T::UnlocksDoor(t) => matches!(t.who.as_ref(), ast::PlayerRef::You(_)),
+        T::FullyUnlocks(t) => matches!(t.who.as_ref(), ast::PlayerRef::You(_)),
         T::Recipient(t) => super::super::events::card_crews(t),
         T::Variant34(t) => matches!(
             t.trigger,
@@ -352,6 +355,8 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
             | A::Plus(_)
             | A::Product(_)
             | A::ReplacementEventQuantity(_)
+            | A::Speed(_)
+            | A::UnlockedDoorCount(_)
             | A::StartingLifeTotal(_)
             | A::ThatMuch(_)
             | A::Twice(_)

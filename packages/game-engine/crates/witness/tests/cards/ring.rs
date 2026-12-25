@@ -43,7 +43,7 @@ fn choosing_again_counts_without_a_second_grant() {
     assert_eq!(v.players[0].temptations, 2.into());
     assert_eq!(v.emblems.len(), 1);
     assert_eq!(v.emblems[0].abilities.len(), 2);
-    assert!(v.objects.iter().any(|o| o.designations.ring_bearer));
+    assert!(v.objects.iter().any(|o| o.marks.has(MarkName::RingBearer)));
 }
 
 #[test]

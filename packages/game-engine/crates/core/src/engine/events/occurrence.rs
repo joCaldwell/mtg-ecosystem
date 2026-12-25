@@ -114,9 +114,13 @@ fn apply_occurrence_leaf(
         }
     }
     let actual = match proposed {
-        ProposedEvent::SetClassLevel { .. } | ProposedEvent::DesignateObject { .. } => {
-            designations::apply_designation(_txn, proposed, authority)?
-        }
+        ProposedEvent::Mark { holder, mark, by } => marks::apply(_txn, *holder, *mark, *by)?,
+        ProposedEvent::Unmark { holder, mark, .. } => marks::lose(_txn, *holder, mark)?,
+        ProposedEvent::MarkExiled {
+            object,
+            designation,
+            ..
+        } => marks::apply_exiled(_txn, *object, *designation)?,
         ProposedEvent::CompleteAction { completion }
             if matches!(**completion, CompletedAction::Paid { .. }) =>
         {
@@ -378,12 +382,13 @@ fn apply_occurrence_leaf(
             tapped,
             attacking,
             counters,
+            attached,
         } => _txn.apply_token_creation(
             *controller,
             *source,
             *count,
             spec,
-            (*tapped, *attacking, counters),
+            (*tapped, *attacking, counters, *attached),
             entry_state,
         )?,
         event @ (ProposedEvent::CeaseToken { object } | ProposedEvent::CeaseCopy { object }) => {

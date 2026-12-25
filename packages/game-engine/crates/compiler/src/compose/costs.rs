@@ -685,7 +685,9 @@ pub(crate) fn activation(costs: &[ast::Cost]) -> Result<Cost, Failure> {
                 CostTerm::Counters {
                     put: true,
                     on,
-                    kind: Some(crate::operands::object_counter_kind(&put.counter.r#type)?),
+                    kind: kir::CounterPick::Named(crate::operands::object_counter_kind(
+                        &put.counter.r#type,
+                    )?),
                     n: CostN::of(fixed_positive_amount(&put.count)?),
                 }
             }
@@ -797,9 +799,11 @@ fn chosen_counter_removal(cost: &ast::Cost, remove: &ast::CostRemoveCounters) ->
     let amount = fixed_positive_amount(count).ok()?;
     let counter = match &*remove.counter {
         ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(spec) => {
-            Some(crate::operands::object_counter_kind(&spec.r#type).ok()?)
+            kir::CounterPick::Named(crate::operands::object_counter_kind(&spec.r#type).ok()?)
         }
-        ast::ObjectFilterCounterConstraintsItemCounter::Any if amount == Quantity::from(1) => None,
+        ast::ObjectFilterCounterConstraintsItemCounter::Any if amount == Quantity::from(1) => {
+            kir::CounterPick::Any
+        }
         _ => return None,
     };
     Some(CostTerm::Counters {
@@ -815,7 +819,7 @@ fn blight_term(amount: Quantity) -> CostTerm {
     CostTerm::Counters {
         put: true,
         on: kir::On::One(kir::Pred::creatures()),
-        kind: Some(kir::CounterKind::MinusOneMinusOne),
+        kind: kir::CounterPick::Named(kir::CounterKind::MinusOneMinusOne),
         n: CostN::of(amount),
     }
 }

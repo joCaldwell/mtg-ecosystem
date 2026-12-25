@@ -188,16 +188,10 @@ pub(crate) fn format_projection_capture() -> String {
         .find(|o| o.zone == Zone::Battlefield)
         .unwrap()
         .id;
-    let marks = &mut g
-        .state
-        .rules
-        .objects
-        .get_mut(&id.card)
-        .unwrap()
-        .designations;
-    marks.class_level = Some(2);
-    marks.monstrous = true;
-    marks.goaders.push(PlayerId(1));
+    let marks = &mut g.state.rules.objects.get_mut(&id.card).unwrap().marks;
+    marks.give(Mark::number(MarkName::Level, 2));
+    marks.give(Mark::flag(MarkName::Monstrous));
+    marks.give(Mark::by(MarkName::Goaded, PlayerId(1)));
     let rm = r#"{"rule":{"permit":[{"purchase":"activation","source":[],"battlefield":false}]},"color":"C"}"#;
     let kind = serde_json::from_str(rm).unwrap();
     g.state.rules.players[0].mana.add(kind, &2.into());

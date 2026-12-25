@@ -113,37 +113,13 @@ pub(crate) fn players(who: &ast::PlayerRef, at: &mut dyn Place) -> Result<Who, F
             who: Ref::AttachedPlayer,
         }),
         // CR 726.1, 726.3: one player at most, and maybe nobody.
-        P::TheMonarch(_) => Who::One(members(at, PlayerExpr::EachPlayer, |member| {
-            kir::Cond::Designated {
-                designation: kir::PlayerDesignation::Monarch,
-                players: member,
-            }
-        })?),
+        P::TheMonarch(_) => Who::One(PlayerExpr::the_marked(kir::MarkName::Monarch, at.member())),
         P::ActivePlayer(_) => Who::One(PlayerExpr::active()),
         P::Filtered(filtered) => qualified(filtered, at)?,
         P::ChosenPlayer(_) if let Some(chosen) = chosen_player(who, at.lasting()) => {
             Who::One(chosen)
         }
         who => Who::One(at.that_one(who)?),
-    })
-}
-
-/// CR 608.2h: those of `players` for whom `test` holds.
-fn members(
-    at: &dyn Place,
-    players: PlayerExpr,
-    test: impl FnOnce(PlayerExpr) -> kir::Cond,
-) -> Result<PlayerExpr, Failure> {
-    let vars = at.vars().ok_or_else(|| operand("player", "unnamed"))?;
-    let member = vars.bind();
-    let var = member.id();
-    let condition = test(PlayerExpr::Is {
-        who: Ref::BoundVar { id: var },
-    });
-    Ok(PlayerExpr::Where {
-        players: Box::new(players),
-        var,
-        condition: Box::new(condition),
     })
 }
 

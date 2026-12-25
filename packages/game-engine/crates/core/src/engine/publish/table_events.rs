@@ -96,7 +96,10 @@ pub(in crate::engine) enum Beat {
     KeptTapped(PlayerId, Vec<ObjectId>),
     Token(PlayerId, ObjectId),
     PrepareCopy(PlayerId, ObjectId, ObjectId),
-    Designated(PlayerId, ObjectId, mtg_contracts::kir::ObjectDesignation),
+    /// Who gave which mark to whom, or took it from them.
+    Marked(PlayerId, AttachmentHost, Mark, bool),
+    /// CR 702.170c.
+    Plotted(PlayerId, ObjectId),
     Counters(CounterChange),
     Damage(Box<ActualDamage>, DamageKind),
     /// CR 615.1a: one hit's summed prevented amount, to that recipient.
@@ -463,27 +466,20 @@ impl TableEvents {
                     push(Beat::EffectStarted);
                 }
             }
-            if let ProposedEvent::DesignateObject {
-                controller,
-                object,
-                designation,
-            } = facts.proposed
-            {
-                use mtg_contracts::kir::ObjectDesignation::*;
-                match designation {
-                    Unlocked { .. } | Goaded | Monstrous => {
-                        push(Beat::Designated(controller, object, designation));
-                    }
-                    // CR 702.170c. A warped card's exile is told already.
-                    Exiled {
-                        designation: mtg_contracts::ExileDesignation::Plotted,
-                    } => push(Beat::Designated(controller, object, designation)),
-                    Exiled { .. } => {}
-                    // CR 701.54a: Tempt names the chosen creature.
-                    RingBearer => {}
-                    // CR 723.3c: PrepareCopyCreated names the prepared permanent.
-                    Prepared => {}
+            match facts.proposed {
+                ProposedEvent::Mark { holder, mark, by } => {
+                    push(Beat::Marked(by, holder, mark, false))
                 }
+                ProposedEvent::Unmark { holder, mark, by } => {
+                    push(Beat::Marked(by, holder, mark, true))
+                }
+                // A warped card's exile is told already.
+                ProposedEvent::MarkExiled {
+                    object,
+                    designation: mtg_contracts::ExileDesignation::Plotted,
+                    by,
+                } => push(Beat::Plotted(by, object)),
+                _ => {}
             }
             if let ProposedEvent::SetDayNight { to } = facts.proposed {
                 push(Beat::DayNight(to));
@@ -1103,10 +1099,20 @@ impl Beat {
                 object: new(id)?,
                 source: new(source)?,
             },
-            Self::Designated(player, id, designation) => Event::ObjectDesignated {
+            Self::Marked(player, holder, mark, lost) => Event::Marked {
+                lost,
+                player,
+                holder: match holder {
+                    AttachmentHost::Player { player } => PlayerTargetEntity::Player { player },
+                    AttachmentHost::Object(object) => PlayerTargetEntity::Object {
+                        object: new(object).or_else(|| old(object))?,
+                    },
+                },
+                mark,
+            },
+            Self::Plotted(player, id) => Event::Plotted {
                 player,
                 object: new(id).or_else(|| old(id))?,
-                designation: designation.into(),
             },
             Self::Counters(ref c) => Event::CountersChanged {
                 holder: match c.holder {
@@ -1115,7 +1121,7 @@ impl Beat {
                         object: new(object).or_else(|| old(object))?,
                     },
                 },
-                counter: mtg_view::counter_kind_label(&c.counter),
+                counter: c.counter.name(),
                 previous: c.previous.clone(),
                 current: c.current.clone(),
             },

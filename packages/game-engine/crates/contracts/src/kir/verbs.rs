@@ -15,8 +15,8 @@ pub use changes::{
 };
 pub use continuous::{CombatScope, Until};
 pub use counters::{
-    CounterKind, CounterPart, CounterSelection, EntryCounter, ObjectDesignation, PlayerCounterKind,
-    PlayerCounters, SplitHalf, plain_counter_name,
+    CounterKind, CounterPart, CounterPick, EntryCounter, PlayerCounterKind, PlayerCounters,
+    SplitHalf, plain_counter_name,
 };
 pub use movement::{
     AttackEntry, ClearedStatus, Destination, EntryFace, FaceDownEntry, FaceDownListing, FaceTurn,
@@ -85,10 +85,6 @@ pub enum Verb {
         mode: RetargetMode,
     },
     ReturnFromLinkedExile,
-    SetDesignation {
-        designation: PlayerDesignation,
-        holder: PlayerExpr,
-    },
     /// CR 121.1-121.2.
     Draw {
         player: PlayerExpr,
@@ -235,41 +231,45 @@ pub enum Verb {
     },
     /// CR 701.34a: each permanent in `on` and each player `players`
     /// denotes gets `amount` more counters of each kind already there.
-    /// CR 701.10e: omit players only for doubling. Here alone,
-    /// CountersOn { Recipient, None } reads each kind's own balance
-    /// on the recipient. Elsewhere an unnamed kind counts all kinds.
+    /// Without players the amount is CountersOn { object, None }, which here
+    /// alone reads each kind on its own: the recipient's to double them (CR
+    /// 701.10e), or another object's, as it last was, to put its counters
+    /// on each of `on` (CR 122.8).
     AddExistingCounters {
         on: SetExpr,
         #[serde(skip_serializing_if = "Option::is_none")]
         players: Option<PlayerExpr>,
         amount: Amount,
     },
-    /// CR 717.2a: the source permanent's level becomes N.
-    SetClassLevel {
-        level: u8,
+    /// CR 701.15, 701.37, 717.2a, 726.2: what permanents or a player become.
+    Mark {
+        on: MarkHolder,
+        name: MarkName,
+        change: MarkChange,
     },
-    /// CR 701.15, 701.37: set an object designation.
-    DesignateObjects {
+    /// CR 702.170c, 702.185b: an exiled card gets this designation, and with
+    /// it the permission it stands for.
+    MarkExiled {
         on: SetExpr,
-        designation: ObjectDesignation,
+        designation: crate::ExileDesignation,
     },
     /// CR 122.5, 608.2f: remove from `from` and place on each of `to` in
     /// one action; `amount` is fixed or each recipient's divided share.
     TransferCounters {
         from: Ref,
         to: SetExpr,
-        counter: CounterSelection,
+        counter: CounterPick,
         amount: Amount,
     },
-    /// CR 122.1, 609.3: remove up to the specified count from a legal target.
-    /// `counter: None` is every kind; `amount: None` is all of them. Over
-    /// several objects it is one simultaneous event (CR 608.2f).
+    /// CR 122.1, 609.3: remove `amount` counters of the kind, or of each
+    /// kind, from each object, or as many as it has; no `amount` is all of
+    /// them. Over several objects it is one simultaneous event (CR 608.2f).
+    /// A total across kinds is a division among them ([`Divided::Kinds`]).
     RemoveCounters {
         from: SetExpr,
+        counter: CounterPick,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        counter: Option<CounterKind>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        amount: Option<Quantity>,
+        amount: Option<Amount>,
     },
     /// CR 111.1, 701.7a: one simultaneous creation, in printed order.
     CreateTokens {
@@ -284,6 +284,10 @@ pub enum Verb {
         /// CR 122.6, 614.1c: each token enters with these counters.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         counters: Vec<EntryCounter>,
+        /// CR 303.4i: the permanent an Aura token is created attached to; it
+        /// isn't created if it can't enchant exactly that.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attached: Option<SetExpr>,
     },
     /// CR 701.17.
     Mill {
@@ -546,7 +550,7 @@ impl Verb {
     pub fn fixed_token_recipe(&self) -> bool {
         let fixed =
             |amount: &Option<Amount>| amount.as_ref().is_none_or(|a| a.as_fixed().is_some());
-        matches!(self, Self::CreateTokens { controller, parts, .. }
+        matches!(self, Self::CreateTokens { controller, parts, attached: None, .. }
         if controller.is_you()
             && parts.iter().all(|part| {
                 // CR 107.3b: an announced X is one number for every pass.
@@ -591,6 +595,15 @@ impl Verb {
         }
     }
 
+    /// CR 701.15a, 701.37a: each of `on` gets the mark.
+    pub fn give_mark(on: SetExpr, name: MarkName) -> Self {
+        Self::Mark {
+            on: MarkHolder::Objects(on),
+            name,
+            change: MarkChange::Give,
+        }
+    }
+
     /// CR 608.2c: the one set of permanents a step acts on without moving
     /// them, which a later step of the same resolution can call "those".
     /// Announced damage recipients can be players (CR 115.4), so only a
@@ -602,9 +615,9 @@ impl Verb {
                 _ => None,
             },
             Self::Tap { what } | Self::Untap { what } => Some(what),
-            Self::DesignateObjects {
-                on,
-                designation: ObjectDesignation::Goaded,
+            Self::Mark {
+                on: MarkHolder::Objects(on),
+                ..
             } => Some(on),
             Self::Damage { hits, .. } => match hits.as_mut_slice() {
                 [DamageHit { to, .. }] => match to.as_mut_slice() {
@@ -629,9 +642,9 @@ impl Verb {
                 _ => None,
             },
             Self::Tap { what } | Self::Untap { what } => Some(what),
-            Self::DesignateObjects {
-                on,
-                designation: ObjectDesignation::Goaded,
+            Self::Mark {
+                on: MarkHolder::Objects(on),
+                ..
             } => Some(on),
             Self::Damage { hits, .. } => match hits.as_slice() {
                 [DamageHit { to, .. }] => match to.as_slice() {
@@ -748,7 +761,7 @@ impl Verb {
                 on,
                 players: None,
                 amount,
-            } => amount.reads_held_kind() && whole(on),
+            } => amount.kinds_held_by().is_some() && whole(on),
             // CR 502.3, 608.2b, 611.2c: one rule per legal member.
             Self::InstallRule {
                 rule:
@@ -826,7 +839,6 @@ impl Verb {
             | Self::ExchangeLife { .. }
             | Self::GameResult { .. }
             | Self::CreateEmblem { .. }
-            | Self::SetDesignation { .. }
             | Self::AddPhases { .. }
             | Self::AddTurns { .. }
             | Self::LoseMana { .. }
@@ -849,12 +861,15 @@ impl Verb {
             | Self::PhaseOut { .. }
             | Self::ClearStatus { .. }
             | Self::ChangeFace { .. } => F::Status,
+            Self::Mark { on, .. } => match on {
+                MarkHolder::Objects(_) => F::Counters,
+                MarkHolder::Player(_) => F::Player,
+            },
             Self::GiveCounters { .. }
             | Self::RemovePlayerCounters { .. }
             | Self::PutCounters { .. }
             | Self::AddExistingCounters { .. }
-            | Self::SetClassLevel { .. }
-            | Self::DesignateObjects { .. }
+            | Self::MarkExiled { .. }
             | Self::TransferCounters { .. }
             | Self::RemoveCounters { .. } => F::Counters,
             Self::CreateTokens { .. } | Self::CopyCard { .. } => F::Tokens,
@@ -873,14 +888,29 @@ impl Verb {
     }
 }
 
-/// CR 726.1: a designation belongs to a player, independently of any card.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
+/// Who a [`Verb::Mark`] changes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum PlayerDesignation {
-    CitysBlessing,
-    Monarch,
+pub enum MarkHolder {
+    Objects(SetExpr),
+    /// CR 726.1: a player has it independently of any card.
+    Player(PlayerExpr),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MarkChange {
+    Give,
+    /// CR 701.60a: it has it no more.
+    Take,
+    /// CR 709.5f: this half, if it is locked.
+    Unlock(super::SplitHalf),
+    /// CR 709.5g: this half, if it is unlocked.
+    Lock(super::SplitHalf),
+    /// CR 717.2a: its number becomes this one.
+    Set(u8),
+    /// CR 702.179c: its number goes up by this, from nothing if it has none.
+    Raise(u8),
 }
 
 /// What [`Verb::GameResult`] does to its player.

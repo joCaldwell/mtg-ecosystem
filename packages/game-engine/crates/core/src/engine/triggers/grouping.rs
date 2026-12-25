@@ -173,12 +173,13 @@ impl RulesTxn {
     pub(super) fn grouped_match(
         &self,
         context: &ActualTriggerContext<'_>,
+        witness: &TriggerEventWitness,
         pattern: &EventPattern,
         by: EventGroupBy,
         controller: PlayerView,
         identity: &impl Fn(&Ref) -> Option<ObjectId>,
     ) -> Result<Option<TriggerEventWitness>, String> {
-        grouped_match(self, context, pattern, by, controller, identity)
+        grouped_match(self, context, witness, pattern, by, controller, identity)
     }
 
     #[inline]
@@ -239,13 +240,17 @@ impl RulesTxn {
 fn grouped_match(
     txn: &RulesTxn,
     context: &ActualTriggerContext<'_>,
+    witness: &TriggerEventWitness,
     pattern: &EventPattern,
     by: EventGroupBy,
     players: PlayerView,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> Result<Option<TriggerEventWitness>, String> {
-    let Some(WitnessMember::Actual(id)) = &context.member else {
-        return Ok(None);
+    // CR 122.6: counters something enters with are a change of their own.
+    let id = match (witness, &context.member) {
+        (TriggerEventWitness::CounterChanged { member, .. }, _) => member,
+        (_, Some(WitnessMember::Actual(id))) => id,
+        _ => return Ok(None),
     };
     let seed = context
         .members
@@ -501,6 +506,32 @@ fn grouped_primitive(
                 }),
             )
         }
+        // CR 122.6, 603.2c: each kind on each holder is one change.
+        EventPattern::CountersChanged { .. } => {
+            let Some(change) = member.counters() else {
+                return Ok(None);
+            };
+            let CounterHolder::Object { object, .. } = change.holder else {
+                return Ok(None);
+            };
+            if !txn.current(object).is_ok_and(Object::holds_counters) {
+                return Ok(None);
+            }
+            let holder = txn.object_before(object)?;
+            Ok(counter_pattern_holds(
+                pattern,
+                change,
+                &txn.frozen_event_fact(&holder),
+                players,
+                identity,
+            )
+            .then(|| TriggerEventWitness::CounterChanged {
+                member: member.id.clone(),
+                change: Box::new(change.clone()),
+                holder: Box::new(holder),
+                ordinal: None,
+            }))
+        }
         _ => Err("event pattern has no grouped member projection".into()),
     }
 }
@@ -540,6 +571,7 @@ fn frozen_event_fact<'a>(txn: &'a RulesTxn, facts: &'a ObjectBefore) -> Frozen<'
 enum MemberKey {
     Entrant(ObjectId),
     Hit(DamageTransactionId, DamageId),
+    Counters(ObjectId, kir::CounterKind),
 }
 
 fn member_key(witness: &TriggerEventWitness) -> Option<MemberKey> {
@@ -557,6 +589,9 @@ fn member_key(witness: &TriggerEventWitness) -> Option<MemberKey> {
             damage,
             ..
         } => Some(MemberKey::Hit(*transaction, damage.id)),
+        TriggerEventWitness::CounterChanged { change, holder, .. } => {
+            Some(MemberKey::Counters(holder.object, change.counter.clone()))
+        }
         _ => None,
     }
 }

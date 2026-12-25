@@ -155,6 +155,7 @@ pub(crate) fn lower_token_recipe(
         power,
         toughness,
         labels: crate::compose::token_labels(&parts),
+        enchant: None,
         abilities: printed,
         back: None,
     };

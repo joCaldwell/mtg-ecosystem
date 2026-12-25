@@ -400,8 +400,8 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
         else leads(to.owner, 'graveyard', to, ` went to the graveyard${words}`, ...why);
         break;
       case 'exile':
-        // CR 702.170a: plotting is a special action, so only this move says it; an effect that plots is `designated`'s.
-        if (source === 'hand' && to.exile_permission?.designation === 'plotted' && !events.some((e) => e.kind === 'object_designated' && e.object === to.handle)) {
+        // CR 702.170a: plotting is a special action, so only this move says it; an effect that plots is `marked`'s.
+        if (source === 'hand' && to.exile_permission?.designation === 'plotted' && !events.some((e) => e.kind === 'plotted' && e.object === to.handle)) {
           lines.add(to.owner, ['Plotted ', { object: to }], { did: { what: 'keyword', cards: [to], phrase: ['plotted ', { object: to }] } });
           break;
         }

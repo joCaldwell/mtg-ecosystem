@@ -8,7 +8,7 @@ use super::super::{
 };
 use crate::engine::{
     Frame, ManaActivationReceipt, ObjectId, ProposedEvent, RuleFault, RulesTxn, Shared,
-    batch_settlement, capacities, kir, payment, rooms,
+    batch_settlement, capacities, kir, payment,
 };
 
 impl RulesTxn {
@@ -359,8 +359,6 @@ fn resolve_batch_authority<'a>(
         return Err("unbound resolution counter payment".into());
     } else if let BoundBatch::Mana(paid) = bound {
         BatchAuthority::ActivateMana(paid)
-    } else if rooms::unlock_batch(cause, events) {
-        BatchAuthority::Unlock
     } else if !payment.is_empty() {
         BatchAuthority::BoundPayment(payment)
     } else if !entry_override.is_empty() || land.is_some() || resolving_spell.is_some() {
@@ -369,19 +367,6 @@ fn resolve_batch_authority<'a>(
             land,
             resolving_spell,
         }
-    } else if events.iter().any(|e| {
-        matches!(
-            e,
-            ProposedEvent::DesignateObject { .. } | ProposedEvent::SetClassLevel { .. }
-        )
-    }) {
-        if !txn
-            .designation_batch()?
-            .is_some_and(|(bound, expected)| bound == *cause && expected == *group)
-        {
-            return Err("unbound designation batch".into());
-        }
-        BatchAuthority::DesignateObjects
     } else if *cause == BatchCause::PrecombatMainLore {
         if txn.main_phase_lore_group()?.as_ref() != Some(group) {
             return Err("unauthorized precombat main lore placement".into());

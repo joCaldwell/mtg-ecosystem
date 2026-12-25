@@ -246,9 +246,6 @@ pub enum ObjectStatus {
     FaceUp,
     /// CR 701.27f, 712.7: it turned its other printed face up.
     Transformed,
-    Designated(ObjectDesignation),
-    /// CR 717.2a: the source became this level.
-    ClassLevel(u8),
     /// CR 702.140d: a mutating creature spell merged with the source.
     Mutated,
 }
@@ -270,29 +267,43 @@ pub enum AbilitySort {
     Keyword(crate::KeywordAbility),
 }
 
+/// CR 122.7, 603.2c: how often one change of a holder's counters triggers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum CounterOccurrence {
+    /// "One or more".
+    #[default]
+    Together,
+    /// "A counter": once for each.
+    Each,
+    /// As the count comes to this many, or, being removed, falls below it.
+    Reaching(u32),
+}
+
+impl CounterOccurrence {
+    fn is_together(&self) -> bool {
+        *self == Self::Together
+    }
+}
+
 /// One event an ordinary triggered ability triggers on (CR 603.2).
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EventPattern {
-    /// CR 122.1, 122.6–7: one actual change crosses a specified count on a
-    /// permanent, including counters the permanent was given as it entered.
-    CounterThreshold {
+    /// CR 122.1, 122.6-7, 603.2c: counters are put on a permanent, also as
+    /// it enters, or removed from one.
+    CountersChanged {
         object: Pred,
-        counter: CounterKind,
-        threshold: u32,
-        increasing: bool,
-    },
-    /// CR 122.6, 603.2c: placement on a permanent, including on entry.
-    /// A placement supplies one occurrence, or one per counter placed.
-    CountersPlaced {
-        object: Pred,
-        /// None groups all kinds placed on the same holder in one occurrence.
-        counter: Option<CounterKind>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        placer: Option<PlayerExpr>,
+        /// Any kind: all that change on one holder at once are one occurrence.
+        counter: CounterPick,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        per_counter: bool,
+        removed: bool,
+        /// Who puts them there.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<PlayerExpr>,
+        #[serde(default, skip_serializing_if = "CounterOccurrence::is_together")]
+        occurs: CounterOccurrence,
     },
     /// CR 603.6a: a permanent enters the battlefield. Its object is matched
     /// on the battlefield the event results in.
@@ -336,6 +347,17 @@ pub enum EventPattern {
     /// CR 701.27f, 702.37e, 708.8: a permanent is turned face up, turns
     /// over or gets a status. It is matched on what it is right after.
     BecomesStatus { object: Pred, status: ObjectStatus },
+    /// CR 701.37b, 709.5h, 717.2a, 726.1: a permanent or a player gains a
+    /// mark it didn't have, given by a player in `by`. A permanent is matched
+    /// on what it is right after.
+    MarkGained {
+        subject: ActionSubject,
+        name: MarkName,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        is: Option<MarkIs>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<PlayerExpr>,
+    },
     /// CR 508.3a: a creature is declared as an attacker. It is matched on its
     /// facts immediately before the declaration.
     Attacks {
@@ -692,8 +714,7 @@ impl EventPattern {
 
     fn each_pred(&mut self, f: &mut impl FnMut(&mut Pred)) {
         match self {
-            Self::CounterThreshold { object, .. }
-            | Self::CountersPlaced { object, .. }
+            Self::CountersChanged { object, .. }
             | Self::Enters { object, .. }
             | Self::Dies { object }
             | Self::BecomesTapped { object, .. }
@@ -702,6 +723,10 @@ impl EventPattern {
                 ..
             }
             | Self::BecomesStatus { object, .. }
+            | Self::MarkGained {
+                subject: ActionSubject::Object(object),
+                ..
+            }
             | Self::Attacks {
                 attacker: object, ..
             }
@@ -788,6 +813,10 @@ impl EventPattern {
             | Self::Expends { .. }
             | Self::CoinFlip { .. }
             | Self::LinkedStaticApplied { .. }
+            | Self::MarkGained {
+                subject: ActionSubject::Player(_),
+                ..
+            }
             | Self::KeywordAction {
                 subject: ActionSubject::Player(_),
                 ..
@@ -831,9 +860,7 @@ impl EventPattern {
         match self {
             AnyOf { first, second } => first.players_any(named) || second.players_any(named),
             Grouped { pattern, .. } => pattern.players_any(named),
-            CountersPlaced { object, placer, .. } => {
-                filter(object) || placer.as_ref().is_some_and(named)
-            }
+            CountersChanged { object, by, .. } => filter(object) || by.as_ref().is_some_and(named),
             BecomesTapped {
                 object,
                 activator,
@@ -860,6 +887,13 @@ impl EventPattern {
                     || filter(attackers)
                     || including.as_ref().is_some_and(filter)
                     || defender.as_ref().is_some_and(destination)
+            }
+            MarkGained { subject, by, .. } => {
+                by.as_ref().is_some_and(named)
+                    || match subject {
+                        ActionSubject::Player(player) => named(player),
+                        ActionSubject::Object(object) => filter(object),
+                    }
             }
             Cast { caster, spell, .. } => named(caster) || filter(spell),
             Copy {
@@ -928,8 +962,7 @@ impl EventPattern {
                 recipient.as_ref().is_some_and(named)
                     || source.iter().chain(permanent_recipient).any(filter)
             }
-            CounterThreshold { object, .. }
-            | Enters { object, .. }
+            Enters { object, .. }
             | Dies { object }
             | BecomesStatus { object, .. }
             | AttacksWithGreaterPower { attacker: object }
@@ -1080,11 +1113,23 @@ impl EventPattern {
         }
     }
 
+    /// CR 122.7: the source's `kind` counters come to `count`, or `removed`,
+    /// fall below it.
+    pub fn own_counters_reach(kind: CounterKind, count: u32, removed: bool) -> Self {
+        Self::CountersChanged {
+            object: Pred::source(),
+            counter: CounterPick::Named(kind),
+            removed,
+            by: None,
+            occurs: CounterOccurrence::Reaching(count),
+        }
+    }
+
     pub fn matches_each_counter_placed(&self) -> bool {
         matches!(
             self,
-            Self::CountersPlaced {
-                per_counter: true,
+            Self::CountersChanged {
+                occurs: CounterOccurrence::Each,
                 ..
             }
         )

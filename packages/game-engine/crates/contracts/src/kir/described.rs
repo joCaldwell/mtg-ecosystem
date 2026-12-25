@@ -207,12 +207,19 @@ fn terms(site: &impl Knows, is: &Pred, part: bool) -> Result<(), KirError> {
                 return described(&Plain::within(&ZoneExpr::Battlefield), to);
             }
             Atom::Targets { things, .. } if !things.is_empty() => return site.targets(things),
-            Atom::ClassLevel {
-                cmp: Cmp::Exactly | Cmp::AtLeast,
-                level: 1..,
+            Atom::Marked {
+                name: MarkName::Level,
+                is:
+                    Some(MarkIs::Number {
+                        cmp: Cmp::Exactly | Cmp::AtLeast,
+                        number: 1..,
+                    }),
             } => site.level(),
             Atom::From { source } => site.from(source),
-            Atom::ClassLevel { .. }
+            Atom::Marked {
+                name: MarkName::Level,
+                ..
+            }
             | Atom::Attached { .. }
             | Atom::Targets { .. }
             | Atom::History { .. } => false,

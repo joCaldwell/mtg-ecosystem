@@ -600,6 +600,7 @@ impl Walker<'_> {
                             | E::Attach(_)
                             | E::Destroy(_)
                             | E::Goad(_)
+                            | E::Variant31(_)
                             | E::Sacrifice(_)
                     )
                 })

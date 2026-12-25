@@ -193,19 +193,23 @@ fn lower_conditional(
     if let S::EntersTapped(tapped) = &*x.effect {
         return Ok(vec![enters_tapped(tapped, Some(&x.condition))?]);
     }
-    // CR 400.7d, 702.33e: an entry placement may depend on the entrant's
-    // linked caster declaration. Compound entry riders still require their
-    // own entry operations.
-    if let S::EntersWithCounters(counters) = &*x.effect
-        && matches!(
-            &*x.condition,
-            ast::Condition::ManaSpentToCast(_) | ast::Condition::Kicked(_)
-        )
-    {
-        return Ok(vec![enters_with_counters(
-            (&**counters).into(),
-            Some(&x.condition),
-        )?]);
+    // CR 400.7d, 614.12: read as the permanent would enter, or of its cast.
+    let entry = match &*x.effect {
+        S::Group(group) => &group.effects[..],
+        effect => std::slice::from_ref(effect),
+    };
+    let entry: Option<Vec<_>> = entry
+        .iter()
+        .map(|effect| match effect {
+            S::EntersWithCounters(counters) => Some(&**counters),
+            _ => None,
+        })
+        .collect();
+    if let Some(entry) = entry {
+        return entry
+            .into_iter()
+            .map(|counters| enters_with_counters(counters.into(), Some(&x.condition)))
+            .collect();
     }
     if matches!(&*x.condition, ast::Condition::Kicked(_)) {
         return Err(gap("conditional:kicked-entry-rider"));
@@ -317,13 +321,11 @@ fn guarded(mut abilities: Vec<StaticAbility>, guard: &Cond) -> Result<Vec<Static
             | StaticEffect::EnterAsCopy { .. } => {
                 return Err(gap("entry-choice:conditional"));
             }
-            StaticEffect::EntersWithCounters { .. } => {
-                return Err(gap("enters-with-counters:conditional"));
-            }
+            StaticEffect::EntersWithCounters { condition, .. } => condition,
             StaticEffect::TurnsUpWithCounters { .. } => {
                 return Err(gap("as-turned-face-up:conditional"));
             }
-            StaticEffect::EntersDesignated { .. } => {
+            StaticEffect::EntersMarked { .. } => {
                 return Err(gap("enters-prepared:conditional"));
             }
             StaticEffect::DayOnEntry {} => return Err(gap("day_night:conditional")),
@@ -572,8 +574,8 @@ pub(crate) fn lower_static(
         // CR 614.1c, 723.3a: every printing names its own source.
         S::EntersPrepared(x) if crate::references::names_source(&x.what) => ability(
             Battlefield,
-            StaticEffect::EntersDesignated {
-                designation: kir::ObjectDesignation::Prepared,
+            StaticEffect::EntersMarked {
+                name: kir::MarkName::Prepared,
             },
         ),
         S::EntersPrepared(_) => return Err(gap("enters-prepared:what")),

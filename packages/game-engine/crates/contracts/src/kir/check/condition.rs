@@ -61,7 +61,7 @@ impl Walk<'_, '_> {
             }
             HistoryEvent::Damage { source: is, .. }
             | HistoryEvent::ObjectDamage { other: is, .. } => preds.push(is),
-            HistoryEvent::CountersPlaced { holder, .. } => preds.push(holder),
+            HistoryEvent::CountersChanged { holder, .. } => preds.push(holder),
             HistoryEvent::Sacrifice { object } => preds.push(object),
             HistoryEvent::Discard { card, .. } => preds.push(card),
             HistoryEvent::BecomeTarget { .. } => {
@@ -183,8 +183,8 @@ impl Walk<'_, '_> {
             }
             Cond::Exists { set } => self.tested_set(set),
             // CR 726.3: "you" or a domain; the holder is read from the game state.
-            Cond::Designated { players, .. } if self.scan => self.player(players),
-            Cond::Designated { .. } => Ok(()),
+            Cond::Marked { players, .. } if self.scan => self.player(players),
+            Cond::Marked { .. } => Ok(()),
             Cond::Past { of, .. } => {
                 if self.scan {
                     self.past_reads.insert(*of);
@@ -257,7 +257,7 @@ impl Walk<'_, '_> {
             Ref::Source
                 if battlefield
                     && is.0.iter().all(|atom| match atom {
-                        Atom::Designated { .. } => true,
+                        Atom::Marked { .. } => true,
                         Atom::ControlledBy { player } => player.is_you(),
                         _ => false,
                     }) =>

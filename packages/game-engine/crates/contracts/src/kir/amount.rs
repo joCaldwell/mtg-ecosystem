@@ -127,6 +127,11 @@ pub enum Amount {
         player: PlayerExpr,
         counter: Option<PlayerCounterKind>,
     },
+    /// CR 702.179f: the number of a player's mark, or of none.
+    PlayerMark {
+        player: PlayerExpr,
+        name: MarkName,
+    },
     /// CR 509.1g, 702.23a: the number of creatures blocking `object` as the
     /// verb is performed, less `beyond`, never below zero.
     BlockersOf {
@@ -225,10 +230,12 @@ pub struct PerPayment<'a> {
     pub options: &'a [CastOptionKey],
 }
 
-/// CR 607.2i, 702.33c: `options` name repeatable costs of a card with these
-/// cast options.
+/// CR 607.2i, 702.33c-d: `options` name costs of a card with these cast
+/// options that can be paid more than once between them.
 pub(crate) fn counts_repeatable(own: &[CastOption], options: &[CastOptionKey]) -> bool {
-    !options.is_empty() && (options.iter()).all(|key| key.of(own).is_some_and(CastOption::repeats))
+    let own = |key: &CastOptionKey| key.of(own);
+    options.iter().all(|key| own(key).is_some())
+        && (options.len() > 1 || options.iter().filter_map(own).any(CastOption::repeats))
 }
 
 impl Amount {
@@ -431,15 +438,20 @@ impl Amount {
             of: Box::new(of),
         }
     }
-    /// CR 701.10e: the per-kind amount inside AddExistingCounters.
-    pub fn reads_held_kind(&self) -> bool {
-        matches!(
-            self,
+    /// CR 122.8, 701.10e: the object whose own number of each kind is the
+    /// amount inside AddExistingCounters.
+    pub fn kinds_held_by(&self) -> Option<&Ref> {
+        match self {
             Self::CountersOn {
-                object: Ref::Recipient,
-                counter: None
-            }
-        )
+                object,
+                counter: None,
+            } => Some(object),
+            _ => None,
+        }
+    }
+    /// CR 122.8: [`Self::kinds_held_by`] another object than the recipient.
+    pub fn kinds_given_by(&self) -> Option<&Ref> {
+        self.kinds_held_by().filter(|held| **held != Ref::Recipient)
     }
     /// "Its power" in "toughness greater than its power": the described
     /// thing's own power or toughness, and what is added to it.

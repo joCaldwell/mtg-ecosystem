@@ -218,7 +218,7 @@ fn check_cost_term<A: LifeQuote>(
             kind,
             n,
         } => {
-            let kind = kind.as_ref().ok_or(ILLEGAL_ORDER)?;
+            let kind = kind.named().ok_or(ILLEGAL_ORDER)?;
             if txn.counter_removal_balance(source, kind)? < n.least() {
                 return Err(ILLEGAL_ORDER.into());
             }

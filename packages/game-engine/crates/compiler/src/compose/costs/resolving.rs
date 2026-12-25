@@ -65,7 +65,13 @@ fn one(
                 CostTerm::Life(CostN::X)
             }
             ast::Cost::PayLife(life) => {
-                CostTerm::Life(CostN::of(fixed_positive_amount(&life.amount)?))
+                match &*life.amount {
+                    // CR 107.1a: "half your life, rounded up".
+                    half @ ast::Amount::Half(_) => {
+                        CostTerm::Life(CostN::Is(crate::operands::lower_number(at, half)?))
+                    }
+                    fixed => CostTerm::Life(CostN::of(fixed_positive_amount(fixed)?)),
+                }
             }
             ast::Cost::Energy(pay) => energy(pay)?,
             ast::Cost::Mill(mill) => mill_term(mill)?,

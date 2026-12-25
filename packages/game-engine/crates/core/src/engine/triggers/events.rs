@@ -6,8 +6,8 @@ use super::{
 use crate::engine::history_query::{self, HistoryId};
 use crate::engine::{
     ActionDone, Actual, ActualDamage, ComponentMove, CounterChange, DamageKind, DamageRecipient,
-    DamageTransactionId, EventId, Facet, FacetKind, ManaProductionFacts, MoveOutcome, ObjectBefore,
-    ObjectId, PlayerId, Quantity, RulesTxn, TurnState, Zone, ZoneAction, chosen_cost,
+    DamageTransactionId, EventId, Facet, FacetKind, ManaProductionFacts, Mark, MoveOutcome,
+    ObjectBefore, ObjectId, PlayerId, Quantity, RulesTxn, TurnState, Zone, ZoneAction, chosen_cost,
     stored_history,
 };
 use crate::query;
@@ -303,6 +303,16 @@ pub enum TriggerEventWitness {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         x: Option<Quantity>,
     },
+    /// CR 701.37b, 709.5h, 717.2a, 726.1: a permanent, as it is after the
+    /// change, or a player gained a mark that `by` gave.
+    MarkGained {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        object: Option<Box<ObjectBefore>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        player: Option<PlayerId>,
+        mark: Mark,
+        by: PlayerId,
+    },
     PermanentLeftGame {
         object: ObjectId,
         owner: PlayerId,
@@ -549,6 +559,7 @@ impl TriggerEventWitness {
             | Self::PermanentDamaged { recipient: o, .. } => Some(o.object),
             Self::Discarded { movement, .. } => Some(movement.previous),
             Self::KeywordAction { participant, .. } => participant.as_ref().map(|p| p.object),
+            Self::MarkGained { object, .. } => object.as_ref().map(|o| o.object),
             Self::LandPlayed { movement, .. } => Some(movement.successor),
             Self::LifeChanged { .. }
             | Self::PlayerBecameTarget { .. }
@@ -738,6 +749,10 @@ impl TriggerEventWitness {
                 | Self::KeywordAction {
                     participant: Some(object),
                     ..
+                }
+                | Self::MarkGained {
+                    object: Some(object),
+                    ..
                 },
                 Role::Subject,
             ) => object,
@@ -831,6 +846,7 @@ impl TriggerEventWitness {
     pub(super) fn bound_facts(&self) -> Option<&ObjectBefore> {
         match self {
             Self::KeywordAction { participant, .. } => participant.as_deref(),
+            Self::MarkGained { object, .. } => object.as_deref(),
             Self::CounterChanged { holder, .. } => Some(holder),
             Self::ManaProduced { .. } => self.object_evidence(EventObjectRole::ManaProducer)?.facts,
             Self::Entered { entrant, .. } => Some(entrant),
@@ -908,6 +924,7 @@ impl TriggerEventWitness {
                 | Self::KeywordAction { player, .. },
                 Role::ActingPlayer,
             ) => Some(*player),
+            (Self::MarkGained { player, .. }, Role::ActingPlayer) => *player,
             // CR 700.14: who expended the mana.
             (Self::SpellCast { cast }, Role::ActingPlayer) => Some(cast.caster),
             (Self::CreatureAttacked { attacker, .. }, Role::AttackingPlayer) => {
@@ -954,8 +971,15 @@ impl TriggerEventWitness {
             Self::CounterChanged {
                 ordinal: Some(_), ..
             } => Some(1.into()),
-            Self::CounterChanged { change, .. } if change.current > change.previous => {
-                Some(change.delta())
+            Self::CounterChanged { change, .. } => {
+                let (more, less) = if change.current > change.previous {
+                    (&change.current, &change.previous)
+                } else {
+                    (&change.previous, &change.current)
+                };
+                let mut count = more.clone();
+                count.subtract(less);
+                Some(count)
             }
             Self::PermanentDamaged { amount, .. }
             | Self::DamagePrevented { amount, .. }
@@ -979,6 +1003,7 @@ impl TriggerEventWitness {
     pub(in crate::engine) fn event_player(&self) -> Option<PlayerId> {
         match self {
             Self::StepBegan { active, .. } => *active,
+            Self::MarkGained { player, .. } => *player,
             Self::CardDrawn { player, .. }
             | Self::LifeChanged { player, .. }
             | Self::DamagePrevented { player, .. }

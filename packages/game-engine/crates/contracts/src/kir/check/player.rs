@@ -8,7 +8,10 @@ pub(super) struct Player;
 impl VerbDesc for Player {
     fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
-            Verb::SetDesignation { holder, .. } => walk.player(holder),
+            Verb::Mark {
+                on: MarkHolder::Player(holder),
+                ..
+            } => walk.player(holder),
             Verb::Discard {
                 player,
                 amount,
@@ -102,7 +105,10 @@ impl VerbDesc for Player {
                                         | Verb::Sacrifice { .. }
                                         | Verb::Move { .. }
                                         | Verb::Shuffle { .. }
-                                        | Verb::SetDesignation { .. }
+                                        | Verb::Mark {
+                                            on: MarkHolder::Player(_),
+                                            ..
+                                        }
                                         | Verb::AddPhases { .. }
                                         | Verb::AddTurns { .. }
                                         | Verb::LoseMana { .. }
@@ -175,16 +181,19 @@ impl VerbDesc for Player {
             Some(_) => foreign(verb),
             None => {
                 match verb {
-                    Verb::SetDesignation {
-                        designation,
-                        holder,
-                    } => match designation {
-                        PlayerDesignation::Monarch if holder.is_you() => Ok(()),
-                        PlayerDesignation::Monarch => unaudited("designation holder"),
-                        PlayerDesignation::CitysBlessing => {
-                            unaudited("city's blessing requires ascend")
-                        }
-                    },
+                    // CR 702.131a, 726.2: only an instruction to one player.
+                    Verb::Mark {
+                        on: MarkHolder::Player(holder),
+                        name: MarkName::Monarch | MarkName::CitysBlessing,
+                        change: MarkChange::Give,
+                    } if !holder.is_group() => walk.names(holder),
+                    // CR 702.179d.
+                    Verb::Mark {
+                        on: MarkHolder::Player(holder),
+                        name: MarkName::Speed,
+                        change: MarkChange::Raise(1..),
+                    } if !holder.is_group() => walk.names(holder),
+                    Verb::Mark { .. } => unaudited("a player's mark"),
                     // CR 104.2b, 104.3e: any denoted player; the core reads "can't
                     // win" and "can't lose" where the result lands.
                     Verb::GameResult { .. }
@@ -220,7 +229,7 @@ impl VerbDesc for Player {
 
     fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>) {
         match verb {
-            Verb::SetDesignation { .. } => {
+            Verb::Mark { .. } => {
                 out.insert(Capability::PlayerDesignationV1);
             }
             Verb::GainLife { player, .. } => life_capabilities(true, player, out),

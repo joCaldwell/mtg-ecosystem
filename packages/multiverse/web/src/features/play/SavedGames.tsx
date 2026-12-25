@@ -46,14 +46,14 @@ export function SavedGames({ query, history, records, onRecap }: {
   const deckId = records.some(r => r.deckId === picked) ? picked : null;
   const deckName = (game: GameHistoryItem) => game.deckId === undefined ? game.preconName : library.get(game.deckId)?.name;
   const matches = games.filter(game => (deckId === null || game.deckId === deckId) && (filter === "All results" || gameResult(game) === filter) &&
-    [game.title, formatOf(game.format).name, deckName(game), ...game.seats.map(seatDeck)]
+    [game.title, formatOf(game.format).name, deckName(game), ...game.seats.flatMap(seat => [seat.handle, seatDeck(seat)])]
       .join(" ").toLowerCase().includes(term.trim().toLowerCase()));
   const collapsed = records.filter((r, i) => i < CHIPS || r.deckId === deckId), hidden = records.length - collapsed.length;
   const pick = (id: number | null) => { setPicked(id); setCount(PAGE); };
   return <section className={styles.history} aria-label="Game history">
     <div className={styles.heading}>
       <h2>Game history</h2>
-      <TextField type="search" aria-label="Search game history" placeholder="Game, deck or commander…" value={term}
+      <TextField type="search" aria-label="Search game history" placeholder="Game, player, deck or commander…" value={term}
         onChange={e => { setTerm(e.target.value); setCount(PAGE); }} />
       <Select fitLabel aria-label="Result" options={results} value={filter} onChange={value => { setFilter(value); setCount(PAGE); }} />
     </div>
@@ -82,9 +82,13 @@ export function SavedGames({ query, history, records, onRecap }: {
           <span className={styles.seats}>{game.seats.map((seat, i) => {
             if (i === game.viewer) return null;
             const name = seatDeck(seat) || "Unknown deck", won = winner === i;
-            return <span key={i} title={won ? `${name}, won` : name} data-won={won || undefined}>
+            const label = seat.handle ? `${seat.handle}, ${name}` : name;
+            return <span key={i} title={won ? `${label}, won` : label} data-won={won || undefined}>
               <span className={styles.thumb}><DeckThumbnail cards={seat.art} className={styles.image} /></span>
-              <span className={styles.name}>{shortCommanders(seat.commanders) || name}</span>{won && <span className="visually-hidden">won</span>}
+              <span className={styles.name}>
+                {seat.handle && <strong>{seat.handle}</strong>}
+                <span>{shortCommanders(seat.commanders) || name}</span>
+              </span>{won && <span className="visually-hidden">won</span>}
             </span>;
           })}</span>
           <span className={styles.round}>{!game.match && !!game.round && `Round ${game.round}`}</span>

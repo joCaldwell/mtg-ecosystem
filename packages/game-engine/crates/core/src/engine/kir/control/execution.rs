@@ -3,7 +3,7 @@
 //! - `control`: control-flow stepping, loops, optionals, and inspections.
 //! - `payment`: resolution payments, cost settlement, and decision recording.
 //! - `validate`: snapshot and invariant validation for suspended kernel tasks.
-//! - `verbs`: kernel verb step helpers for designations, counter removal, and distributed results.
+//! - `verbs`: kernel verb step helpers for marks, counter removal, and distributed results.
 
 use mtg_contracts::kir::{
     ChoiceBy, ChoiceDomain, Domain, Node, Past, ReflexiveWhen, SetExpr, ValueDomain, Verb,
@@ -271,8 +271,8 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             let frame = txn.begin_evaluated_procedure(task)?;
             txn.begin_spell_copies(frame)?;
         }
-        Node::Do(verb @ (Verb::SetClassLevel { .. } | Verb::DesignateObjects { .. })) => {
-            return verbs::step_designation(txn, task, verb);
+        Node::Do(verb @ (Verb::Mark { .. } | Verb::MarkExiled { .. })) => {
+            return verbs::step_mark(txn, task, verb, block);
         }
         Node::Do(Verb::Fight { first, second }) => {
             return super::evaluated::fight(txn, task, first, second, block);
@@ -304,7 +304,7 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             counter,
             amount,
         }) => {
-            verbs::step_remove_counters(txn, task, from, counter.as_ref(), amount.as_ref(), block)?;
+            verbs::step_remove_counters(txn, task, from, counter, amount.as_ref(), block)?;
         }
         // CR 608.2c, 611.2c: subsequent effects of a distributed creation
         // each read only that member's actual result, in action order.
@@ -412,18 +412,11 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             txn.kernel_exchange_life((frame, &path), &player, &object, stat, block)?;
         }
         Node::Do(
-            verb @ (Verb::ReturnFromLinkedExile
-            | Verb::SetDesignation { .. }
-            | Verb::CreateEmblem { .. }
-            | Verb::EndTurn {}),
+            verb @ (Verb::ReturnFromLinkedExile | Verb::CreateEmblem { .. } | Verb::EndTurn {}),
         ) => {
             let verb = verb.clone();
             let frame = txn.begin_evaluated_procedure(task)?;
             match &verb {
-                Verb::SetDesignation {
-                    designation,
-                    holder,
-                } => txn.designate_player(&frame, *designation, holder)?,
                 Verb::CreateEmblem { player, .. } => txn.create_emblems(&frame, player, &verb)?,
                 Verb::EndTurn {} => txn.end_turn(&frame, block)?,
                 _ => txn.release_linked_exile(txn.entry(frame.stack_id)?.source_id()?),

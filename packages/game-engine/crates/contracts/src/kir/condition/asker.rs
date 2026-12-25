@@ -284,7 +284,7 @@ impl Knows for Asker<'_> {
                 match fact {
                     OfThing::Stat(_) => Ok(()),
                     OfThing::Counters(kind) => {
-                        open(kind.is_none_or(CounterKind::admitted), "counter_kind")
+                        open(kind.is_none_or(CounterKind::valid), "counter_kind")
                     }
                     OfThing::Upkeeps(player) => open(self.one(player), "player"),
                     OfThing::Blockers | OfThing::Merged => open(*object == Ref::Source, "object"),
@@ -350,7 +350,7 @@ impl Knows for Asker<'_> {
                 open(self.one(player) && self.player(players), "player")?;
                 return Ok(Answer::Always);
             }
-            Fact::Designated { players } => {
+            Fact::Marked { players } => {
                 open(self.player(players), "designation")?;
                 // CR 800.4a: an event's player can have left the game, where
                 // no rule says what "isn't the monarch" means.

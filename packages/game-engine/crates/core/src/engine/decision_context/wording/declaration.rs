@@ -8,6 +8,7 @@ use crate::engine::{
     combat::{Asked, BoundPlayer, RuleSource},
 };
 use mtg_contracts::kir::{CombatAct, CombatOther, CombatRule, CombatSays, Declaration};
+use mtg_contracts::marks::MarkName;
 use mtg_view::TokenOf;
 use mtg_view::{Closing, Declare, DeclareRow, Requirement, Unmet};
 use std::borrow::Cow;
@@ -299,12 +300,9 @@ fn attack_requirement(
             clauses.push(clause);
         }
     }
-    let goaders = txn
-        .object_designations(txn.current(object).ok()?)
-        .ok()?
-        .goaders;
-    if !goaders.is_empty() {
-        let names: Vec<_> = goaders.into_iter().map(player_name).collect();
+    let goaders = txn.effective_marks(txn.current(object).ok()?).ok()?;
+    let names: Vec<_> = goaders.givers(MarkName::Goaded).map(player_name).collect();
+    if !names.is_empty() {
         clauses.push(format!(
             "attack, a player other than {} if able",
             names.join(" and ")

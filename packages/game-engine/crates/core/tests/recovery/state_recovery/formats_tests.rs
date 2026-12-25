@@ -534,7 +534,7 @@ fn any_removed(kind: &str) -> CostTerm {
     CostTerm::Counters {
         put: false,
         on: On::The(mtg_contracts::kir::Ref::Source),
-        kind: Some(j(kind)),
+        kind: mtg_contracts::kir::CounterPick::Named(j(kind)),
         n: CostN::Any,
     }
 }
@@ -1195,7 +1195,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
         .iter()
         .find(|d| d.name == "The Birth of Meletis");
     let mut trig = d.unwrap().triggered[0].clone();
-    let cp = r#"{"event":{"pattern":{"event":"counters_placed","object":[],"counter":{"counter":"lore"},"per_counter":true}}}"#;
+    let cp = r#"{"event":{"pattern":{"event":"counters_changed","object":[],"counter":{"named":{"counter":"lore"}},"occurs":"each"}}}"#;
     (trig.chapter, trig.condition) = (None, j(cp));
     patch_def(&mut cat, "Sol Ring", |w| w.triggered.push(trig));
     let mut g = g0(cat, "The Birth of Meletis", "0:Plains;0:Plains;0:Sol Ring");
@@ -1543,16 +1543,10 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         "0:Grizzly Bears;0:Darksteel Relic",
         None,
     ));
-    let marks = &mut g
-        .state
-        .rules
-        .objects
-        .get_mut(&CardId(0))
-        .unwrap()
-        .designations;
-    marks.class_level = Some(2);
-    marks.monstrous = true;
-    marks.goaders.push(PlayerId(1));
+    let marks = &mut g.state.rules.objects.get_mut(&CardId(0)).unwrap().marks;
+    marks.give(Mark::number(MarkName::Level, 2));
+    marks.give(Mark::flag(MarkName::Monstrous));
+    marks.give(Mark::by(MarkName::Goaded, PlayerId(1)));
     let d = pass_to(&mut g, Reason::Attackers);
     g.reply(&d, d.attack(vec![(g.obj(0), PlayerId(2))]));
     out.push(g.snapshot().unwrap());
@@ -1913,8 +1907,8 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         json!(B.get().definitions[0].oracle_id);
     ex["state"]["stack"][0]["cast"]["permission"]["static"]["selection"] =
         json!({"chosen": "creature_type", "kind": "Bear"});
-    ex["state"]["citys_blessing"] = json!([0, 1]);
-    (ex["state"]["monarch"], ex["state"]["stack"][0]["copy_of"]) = (json!(0), json!(0));
+    ex["state"]["players"][0]["marks"] = json!([{"name": "citys_blessing"}, {"name": "monarch"}]);
+    ex["state"]["stack"][0]["copy_of"] = json!(0);
     let ce = |p, v: &str| json!({"passed": p, "observed": [{"read": "value", "value": v}]});
     ex["state"]["frames"][0]["frame"]["condition_check"] = ce(true, "2");
     ex["state"]["stack"][0]["mode_condition"] = ce(true, "1");

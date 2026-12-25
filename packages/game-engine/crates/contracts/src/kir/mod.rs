@@ -82,6 +82,7 @@ mod steps;
 pub(crate) mod tiers;
 mod verbs;
 
+pub use crate::marks::{MAX_SPEED, Mark, MarkEnd, MarkForm, MarkIs, MarkName, Marks};
 pub use amount::*;
 pub use answers::*;
 pub use check::*;

@@ -1072,6 +1072,22 @@ fn validate_trigger_branch(
                 object,
             )?
         }
+        TriggerEventWitness::MarkGained {
+            object,
+            player,
+            mark,
+            by,
+        } => {
+            death_controller.is_none()
+                && actions::validate_mark_gained(
+                    txn,
+                    source,
+                    players,
+                    pattern,
+                    (object.as_deref(), *player),
+                    (mark, *by),
+                )?
+        }
         TriggerEventWitness::Entered { entrant, movement } => zones::validate_entered(
             txn,
             source,

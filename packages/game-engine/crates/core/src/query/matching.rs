@@ -44,9 +44,7 @@ fn matches_player(
             Tri::from(candidate != you).and(live())
         }
         PlayerExpr::EachPlayer => live(),
-        expr if let Some(designation) = expr.designated() => {
-            object.player_has(candidate, designation)
-        }
+        expr if let Some(name) = expr.marked() => object.player_has(candidate, name),
         expr => {
             (view.chosen(expr)).map_or(Tri::Unknown, |chosen| (chosen == Some(candidate)).into())
         }
@@ -155,8 +153,7 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
         Atom::OwnedBy { player } => base.owner().map_or(Tri::Unknown, |owner| {
             matches_player(base, view, player, owner, false)
         }),
-        Atom::ClassLevel { cmp, level } => base.level_matches(*cmp, *level),
-        Atom::Designated { designation } => object.try_designated(*designation)?,
+        Atom::Marked { name, is } => object.try_marked(*name, is.as_ref())?,
         // CR 110.5d: neither status applies to a card or spell.
         // CR 708.4: a spell may be cast face down.
         Atom::FaceUp | Atom::FaceDown

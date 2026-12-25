@@ -18,7 +18,7 @@ use mtg_contracts::{
     kir::{
         Amount, Atom, AttackEntry, ChoiceBy, ChoiceDomain, CombatAct, CombatOther, CombatRule,
         CombatSays, CombatScope, CostN, Destination, EntryFace, FaceDownEntry, FaceTurn,
-        KeywordAction, LibraryPlace, Node, ObjectDesignation, Past, Pay, PlayerExpr, Ref, SetExpr,
+        KeywordAction, LibraryPlace, MarkName, Node, Past, Pay, PlayerExpr, Ref, SetExpr,
         TokenSpec, Verb, ZoneExpr,
     },
 };
@@ -336,11 +336,11 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
             }
             Some(Verb::CreateTokens { .. }) => ("Choose a token to copy", "Copy", "Copy none"),
             // CR 701.54a: the choice is who becomes the Ring-bearer.
-            Some(Verb::DesignateObjects {
-                designation: ObjectDesignation::RingBearer,
+            Some(Verb::Mark {
+                name: MarkName::RingBearer,
                 ..
             }) => ("Choose your Ring-bearer", "Choose", "Choose none"),
-            Some(Verb::DesignateObjects { .. }) => ("Choose a creature", "Choose", "Choose none"),
+            Some(Verb::Mark { .. }) => ("Choose a creature", "Choose", "Choose none"),
             _ => ("Choose cards", "Choose", "Choose none"),
         },
     }
@@ -422,7 +422,7 @@ pub(super) fn action_words(step: &Node) -> Option<(String, &'static str, &'stati
 /// The same, with no filter's words.
 fn plain_words(step: &Node) -> Option<Selection> {
     use Verb::*;
-    // Choosing which kind to move is part of the same transfer.
+    // Choosing the kind is part of the same move or removal.
     let step = match step {
         Node::Choose {
             domain:
@@ -431,7 +431,13 @@ fn plain_words(step: &Node) -> Option<Selection> {
                 },
             body,
             ..
-        } if matches!(body.verb(), Some(TransferCounters { .. })) => body.as_ref(),
+        } if matches!(
+            body.verb(),
+            Some(TransferCounters { .. } | RemoveCounters { .. })
+        ) =>
+        {
+            body.as_ref()
+        }
         _ => step,
     };
     let move_words = |to: &Destination| {

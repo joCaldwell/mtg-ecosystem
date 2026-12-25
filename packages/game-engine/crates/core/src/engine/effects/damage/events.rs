@@ -9,8 +9,9 @@ use crate::engine::effects::{
 use crate::engine::kir::{Task, exchanged, exchanged_control};
 use crate::engine::{
     BodyCause, CopiedValues, CopyEnd, EventFacts, Frame, ObjectId, ProposedEvent, Quantity,
-    Resolving, RuleFault, RulesTables, RulesTxn, StackKind, Zone, kernel, replacement,
+    Resolving, RuleFault, RulesTables, RulesTxn, StackKind, Zone, kernel, marks, replacement,
 };
+use mtg_contracts::marks::MarkEnd;
 
 impl RulesTxn {
     /// CR 500.5a, 511.2, 725.2d: as the combat phase ends, every effect
@@ -407,6 +408,7 @@ fn cleanup_effects_event(txn: &mut RulesTxn) -> Result<EventFacts, String> {
         txn.rules_mut().effects.retain(|e| !expired.contains(&e.id));
     }
     txn.end_waiting_rows(|lasts| !lasts.survives_cleanup(owner, turn));
+    marks::expire(txn, MarkEnd::EndOfTurn, &[]);
     // CR 514.2, 611.2a, 613.7: an entry copy made "until end of
     // turn" ends; the copy it covered is in effect again.
     if txn

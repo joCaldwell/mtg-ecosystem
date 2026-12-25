@@ -87,6 +87,20 @@ export function exertedBadge(names: readonly string[]): PlayBadge {
   return { key: 'exerted', short: 'Exerted', label: `Exerted by ${names.join(', ')}` };
 }
 
+/** What a permanent has become, one badge for each name core's marks give it.
+ * A Room's doors show on its art instead. */
+export function markBadges(marks: readonly { readonly name: string; readonly number?: number | null; readonly by?: number | null }[] = [], who: (player: number) => string): PlayBadge[] {
+  const givers = new Map<string, string[]>();
+  for (const { name, by } of marks) givers.set(name, [...givers.get(name) ?? [], ...(by == null ? [] : [who(by)])]);
+  return [...givers].flatMap(([name, by]) => {
+    const badge = name === 'level' ? classLevelMark(marks.find((mark) => mark.name === name)!.number!)
+      : name === 'goaded' ? goadedBadge(by) : name === 'exerted' ? exertedBadge(by) : FLAGS[name];
+    return badge ? [badge] : [];
+  });
+}
+const FLAGS: Readonly<Record<string, PlayBadge>> = { monstrous: MONSTROUS, prepared: PREPARED, ring_bearer: RING_BEARER, ...Object.fromEntries(
+  ['Solved', 'Renowned', 'Suspected', 'Saddled'].map((label) => [label.toLowerCase(), { key: label.toLowerCase(), short: label, label }])) };
+
 /** Whether an ability can be used now, within its limit alone. */
 export const limitedState = ({ used, once }: PlayLimited) => !used ? 'Ready' : once ? 'Used' : 'Used this turn';
 /** The ability's own line, without its full stop. */
@@ -106,7 +120,7 @@ export function usedMarks(abilities: readonly PlayLimited[] = []): PlayBadge[] {
 
 /** What both logs say as a permanent is goaded (before its name) or becomes
  * monstrous (after it). */
-export const DESIGNATED = { goaded: 'Goaded', monstrous: ' became monstrous', plotted: ' became plotted' } as const;
+export const DESIGNATED = { goaded: 'Goaded', monstrous: ' became monstrous', solved: ' became solved', renowned: ' became renowned', suspected: ' became suspected', saddled: ' became saddled', plotted: ' became plotted' } as const;
 
 /** CR 717.2b: a Class above level 1 (level 1 is what the card prints). */
 export function classLevelMark(level: number): PlayBadge {
@@ -118,10 +132,13 @@ export function temptationsBadge(value: PlayAmount, adjustable = false): PlayBad
   return { key: 'temptations', short: 'Ring', label: 'Times tempted by the Ring', value, adjustable };
 }
 
-/** CR 702.131c. A public designation shared by live and manual seats. */
-export function citysBlessingBadge(active: boolean) {
-  return { key: 'citys_blessing', short: "City's blessing", label: "The city's blessing", icon: 'citys_blessing' as const, active };
-}
+/** What a player has become, as both tables' seats say it. */
+export const PLAYER_MARKS: Readonly<Record<string, PlayBadge>> = {
+  monarch: { key: 'monarch', short: 'Monarch', label: 'The monarch', icon: 'monarch' },
+  citys_blessing: { key: 'citys_blessing', short: "City's blessing", label: "The city's blessing", icon: 'citys_blessing' },
+  enduring_story: { key: 'enduring_story', short: 'Enduring story', label: 'An enduring story' },
+  speed: { key: 'speed', short: 'Speed', label: 'Speed' },
+};
 
 /** CR 708.2: public abilities in the supplied values, including on face-up copies. */
 export function faceDownAbilityMarks(lines: readonly string[] = []): PlayBadge[] {

@@ -5,7 +5,6 @@ $.catalog_digest: string
 $.profile_digest: string
 $.snapshot_version: number
 $.state {active,blocking_creatures,cards,cast_uses,cleanup_repeat,combat,combat_declared,combat_defenders,commanders,external_inputs,frame,graveyards,history,journal,libraries,losing_players,next_batch_id,next_damage_transaction_id,next_event_sequence,next_stack_id,next_trigger_id,objects,passes,pending,pending_concessions,players,priority,resolution_triggers,retained_auxiliary_charge,revision,room,rule_steps,simultaneous_losses,stack,timestamps,turn,turn_order,turn_owner,visibility}
-$.state {active,cards,cast_uses,citys_blessing,cleanup_repeat,combat,combat_declared,commanders,external_inputs,frame,frames,graveyards,history,journal,libraries,losing_players,monarch,next_batch_id,next_event_sequence,next_stack_id,objects,passes,pending,pending_concessions,players,priority,resolution_triggers,retained_auxiliary_charge,revision,room,rule_steps,simultaneous_losses,stack,timestamps,turn,turn_order,turn_owner,visibility}
 $.state {active,cards,cast_uses,cleanup_repeat,combat,combat_declared,combat_defenders,commanders,external_inputs,frame,graveyards,history,journal,libraries,losing_players,next_batch_id,next_event_sequence,next_stack_id,objects,passes,pending,pending_concessions,players,priority,resolution_triggers,retained_auxiliary_charge,revision,room,rule_steps,simultaneous_losses,stack,timestamps,turn,turn_order,turn_owner,visibility}
 $.state {active,cards,cast_uses,cleanup_repeat,combat,combat_declared,commanders,detached,external_inputs,frame,frames,graveyards,history,interrupted,journal,libraries,losing_players,next_batch_id,next_damage_transaction_id,next_event_sequence,next_stack_id,objects,passes,pending,pending_concessions,players,priority,resolution_triggers,retained_auxiliary_charge,revision,room,rule_steps,simultaneous_losses,stack,timestamps,turn,turn_order,turn_owner,visibility}
 $.state {active,cards,cast_uses,cleanup_repeat,combat,combat_declared,commanders,effects,external_inputs,frame,graveyards,history,journal,libraries,losing_players,next_batch_id,next_effect_id,next_event_sequence,next_stack_id,objects,passes,pending,pending_concessions,players,priority,resolution_triggers,retained_auxiliary_charge,revision,room,rule_steps,simultaneous_losses,stack,timestamps,turn,turn_order,turn_owner,visibility}
@@ -49,7 +48,6 @@ $.state.cast_uses[][].of.key.card: number
 $.state.cast_uses[][].of.source {card,incarnation}
 $.state.cast_uses[][].of.source.card: number
 $.state.cast_uses[][].of.source.incarnation: number
-$.state.citys_blessing[]: number
 $.state.cleanup_repeat: bool
 $.state.combat: []
 $.state.combat[] {attacker,blocked,blockers,defender,defender_removed,planeswalker}
@@ -328,9 +326,10 @@ $.state.frame.activation.ability.price[].terms[] {counters}
 $.state.frame.activation.ability.price[].terms[] {player}
 $.state.frame.activation.ability.price[].terms[] {things}
 $.state.frame.activation.ability.price[].terms[].counters {kind,n,on,put}
-$.state.frame.activation.ability.price[].terms[].counters.kind {counter,name}
-$.state.frame.activation.ability.price[].terms[].counters.kind.counter: string
-$.state.frame.activation.ability.price[].terms[].counters.kind.name: string
+$.state.frame.activation.ability.price[].terms[].counters.kind {named}
+$.state.frame.activation.ability.price[].terms[].counters.kind.named {counter,name}
+$.state.frame.activation.ability.price[].terms[].counters.kind.named.counter: string
+$.state.frame.activation.ability.price[].terms[].counters.kind.named.name: string
 $.state.frame.activation.ability.price[].terms[].counters.n: string
 $.state.frame.activation.ability.price[].terms[].counters.on {the}
 $.state.frame.activation.ability.price[].terms[].counters.on.the {ref}
@@ -2936,7 +2935,6 @@ $.state.match_state.setup.players[].kept: bool
 $.state.match_state.setup.players[].mulligans_taken: number
 $.state.match_state.setup.round: number
 $.state.match_state.setup.takers: []
-$.state.monarch: number
 $.state.next_batch_id: number
 $.state.next_damage_transaction_id: number
 $.state.next_effect_id: number
@@ -2949,9 +2947,9 @@ $.state.objects{} {attack_ready,battlefield_entry_timestamp,battlefield_entry_tu
 $.state.objects{} {attack_ready,battlefield_entry_timestamp,battlefield_entry_turn,control_upkeeps,controller,default_controller,id,keyword_timestamp,marked_damage,plus_one_counters,tapped,zone}
 $.state.objects{} {attack_ready,battlefield_entry_timestamp,battlefield_entry_turn,control_upkeeps,controller,default_controller,id,keyword_timestamp,marked_damage,tapped,zone}
 $.state.objects{} {attack_ready,completion_costs,control_upkeeps,controller,default_controller,id,keyword_timestamp,loyalty_counters,loyalty_used_turn,marked_damage,tapped,zone}
-$.state.objects{} {attack_ready,control_upkeeps,controller,default_controller,designations,id,keyword_timestamp,marked_damage,tapped,zone}
 $.state.objects{} {attack_ready,control_upkeeps,controller,default_controller,id,keyword_rank,keyword_timestamp,marked_damage,tapped,zone}
 $.state.objects{} {attack_ready,control_upkeeps,controller,default_controller,id,keyword_timestamp,loyalty_counters,loyalty_used_turn,marked_damage,tapped,zone}
+$.state.objects{} {attack_ready,control_upkeeps,controller,default_controller,id,keyword_timestamp,marked_damage,marks,tapped,zone}
 $.state.objects{} {attack_ready,control_upkeeps,controller,default_controller,id,keyword_timestamp,marked_damage,phased_out,tapped,zone}
 $.state.objects{} {attack_ready,control_upkeeps,controller,default_controller,id,keyword_timestamp,marked_damage,plus_one_counters,tapped,zone}
 $.state.objects{} {attack_ready,control_upkeeps,controller,default_controller,id,keyword_timestamp,marked_damage,tapped,zone}
@@ -2979,11 +2977,6 @@ $.state.objects{}.counters[].kind.counter: string
 $.state.objects{}.counters[].kind.name: string
 $.state.objects{}.counters[].timestamp: number
 $.state.objects{}.default_controller: number
-$.state.objects{}.designations {class_level,goaders,monstrous,prepared}
-$.state.objects{}.designations.class_level: number
-$.state.objects{}.designations.goaders[]: number
-$.state.objects{}.designations.monstrous: bool
-$.state.objects{}.designations.prepared: bool
 $.state.objects{}.entry_haste: bool
 $.state.objects{}.id {card,incarnation}
 $.state.objects{}.id.card: number
@@ -2993,6 +2986,12 @@ $.state.objects{}.keyword_timestamp: number
 $.state.objects{}.loyalty_counters: string
 $.state.objects{}.loyalty_used_turn: number
 $.state.objects{}.marked_damage: string
+$.state.objects{}.marks[] {by,name}
+$.state.objects{}.marks[] {name,number}
+$.state.objects{}.marks[] {name}
+$.state.objects{}.marks[].by: number
+$.state.objects{}.marks[].name: string
+$.state.objects{}.marks[].number: number
 $.state.objects{}.phased_out {Direct}
 $.state.objects{}.phased_out.Direct {controller_at_phase_out,due}
 $.state.objects{}.phased_out.Direct.controller_at_phase_out: number
@@ -3612,6 +3611,7 @@ $.state.pending_triggers[].witness.player: null
 $.state.pending_triggers[].witness.player: number
 $.state.players[] {counters,failed_draw,last_known,life,status}
 $.state.players[] {failed_draw,last_known,life,mana,status}
+$.state.players[] {failed_draw,last_known,life,marks,status}
 $.state.players[] {failed_draw,last_known,life,status,steps}
 $.state.players[] {failed_draw,last_known,life,status}
 $.state.players[].counters {energy}
@@ -3677,6 +3677,8 @@ $.state.players[].mana[].kind.rule.permit[].purchase: string
 $.state.players[].mana[].kind.rule.permit[].source[] {atom,kind}
 $.state.players[].mana[].kind.rule.permit[].source[].atom: string
 $.state.players[].mana[].kind.rule.permit[].source[].kind: string
+$.state.players[].marks[] {name}
+$.state.players[].marks[].name: string
 $.state.players[].status: string
 $.state.players[].steps[]: number
 $.state.previous_turn_owner: number
@@ -5127,7 +5129,6 @@ $.state.visibility[].last_view.objects: []
 $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,copied_oracle_id,entered_this_turn,handle,marked_damage,names,oracle_id,owner,tapped,token,zone}
 $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,copied_oracle_id,handle,marked_damage,names,oracle_id,owner,tapped,zone}
 $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,counters,entered_this_turn,handle,marked_damage,names,oracle_id,owner,tapped,zone}
-$.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,designations,handle,marked_damage,names,oracle_id,owner,tapped,zone}
 $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,entered_this_turn,handle,keyword_changes,keywords,marked_damage,names,oracle_id,owner,tapped,zone}
 $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,entered_this_turn,handle,marked_damage,names,oracle_id,owner,plus_one_counters,tapped,zone}
 $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,entered_this_turn,handle,marked_damage,names,oracle_id,owner,tapped,zone}
@@ -5135,6 +5136,7 @@ $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controlle
 $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,handle,keywords,marked_damage,names,oracle_id,owner,plus_one_counters,tapped,zone}
 $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,handle,keywords,marked_damage,names,oracle_id,owner,tapped,zone}
 $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,handle,loyalty_counters,loyalty_used_this_turn,marked_damage,names,oracle_id,owner,tapped,zone}
+$.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,handle,marked_damage,marks,names,oracle_id,owner,tapped,zone}
 $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,handle,marked_damage,names,oracle_id,owner,plus_one_counters,tapped,zone}
 $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,handle,marked_damage,names,oracle_id,owner,statics,tapped,zone}
 $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,handle,marked_damage,names,oracle_id,owner,tapped,zone}
@@ -5162,11 +5164,6 @@ $.state.visibility[].last_view.objects[].copied_oracle_id: string
 $.state.visibility[].last_view.objects[].counters[] {count,kind}
 $.state.visibility[].last_view.objects[].counters[].count: string
 $.state.visibility[].last_view.objects[].counters[].kind: string
-$.state.visibility[].last_view.objects[].designations {class_level,goaders,monstrous,prepared}
-$.state.visibility[].last_view.objects[].designations.class_level: number
-$.state.visibility[].last_view.objects[].designations.goaders[]: number
-$.state.visibility[].last_view.objects[].designations.monstrous: bool
-$.state.visibility[].last_view.objects[].designations.prepared: bool
 $.state.visibility[].last_view.objects[].entered_this_turn: bool
 $.state.visibility[].last_view.objects[].granted_abilities[] {grantor_oracle_id,id,kind}
 $.state.visibility[].last_view.objects[].granted_abilities[].grantor_oracle_id: string
@@ -5188,6 +5185,12 @@ $.state.visibility[].last_view.objects[].keywords[].text: string
 $.state.visibility[].last_view.objects[].loyalty_counters: string
 $.state.visibility[].last_view.objects[].loyalty_used_this_turn: bool
 $.state.visibility[].last_view.objects[].marked_damage: string
+$.state.visibility[].last_view.objects[].marks[] {by,name}
+$.state.visibility[].last_view.objects[].marks[] {name,number}
+$.state.visibility[].last_view.objects[].marks[] {name}
+$.state.visibility[].last_view.objects[].marks[].by: number
+$.state.visibility[].last_view.objects[].marks[].name: string
+$.state.visibility[].last_view.objects[].marks[].number: number
 $.state.visibility[].last_view.objects[].names[]: string
 $.state.visibility[].last_view.objects[].oracle_id: string
 $.state.visibility[].last_view.objects[].owner: number

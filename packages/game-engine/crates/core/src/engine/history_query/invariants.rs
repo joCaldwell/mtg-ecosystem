@@ -488,7 +488,7 @@ fn validate_counters_placed_fact<'a>(
                     Zone::Exile => {
                         controller == facts.owner
                             && facts.controller == facts.owner
-                            && change.counter.admitted()
+                            && change.counter.valid()
                             && matches!(
                                 route,
                                 CounterPlacementRoute::Entry | CounterPlacementRoute::Instruction
@@ -510,8 +510,7 @@ fn validate_counters_placed_fact<'a>(
     let valid_kind = match route {
         CounterPlacementRoute::MainPhaseLore => change.counter == CounterKind::Lore,
         CounterPlacementRoute::Cost => {
-            matches!(change.holder, CounterHolder::Object { .. })
-                && (change.counter == CounterKind::Loyalty || change.counter.admitted())
+            matches!(change.holder, CounterHolder::Object { .. }) && change.counter.valid()
         }
         CounterPlacementRoute::Entry
         | CounterPlacementRoute::TurnUp
@@ -727,7 +726,7 @@ pub(super) fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                         )?;
                         7
                     }
-                    HistoryFact::CountersPlaced {
+                    HistoryFact::CountersChanged {
                         change,
                         holder,
                         route,

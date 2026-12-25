@@ -55,7 +55,7 @@ impl<'w, 'a, 'e> Reading<'w, 'a, 'e> {
             Amount::CountersOn {
                 object: Ref::Source,
                 counter,
-            } => counter.as_ref().is_none_or(CounterKind::admitted),
+            } => counter.as_ref().is_none_or(CounterKind::valid),
             Amount::StatOf { object, .. } => self.measured(object),
             Amount::Sum { terms } => terms.iter().all(|term| self.measures(term)),
             Amount::Difference {
@@ -230,7 +230,10 @@ impl Walk<'_, '_> {
     pub(super) fn pred(&mut self, pred: &Pred) -> Result<(), KirError> {
         for atom in &pred.0 {
             match atom {
-                Atom::ClassLevel { .. } => return kind("level outside source condition"),
+                Atom::Marked {
+                    name: MarkName::Level,
+                    ..
+                } => return kind("level outside source condition"),
                 atom if atom.unreadable_attack() => {
                     return kind("unreadable attack defender test");
                 }
@@ -240,7 +243,7 @@ impl Walk<'_, '_> {
                 | Atom::Layout { .. }
                 | Atom::Named { .. }
                 | Atom::Color { .. }
-                | Atom::Designated { .. }
+                | Atom::Marked { .. }
                 | Atom::Tapped
                 | Atom::Untapped
                 | Atom::FaceUp

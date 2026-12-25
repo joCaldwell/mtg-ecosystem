@@ -3,11 +3,11 @@
 use crate::operands::{Printed, Thing};
 use mtg_contracts::kir;
 
-use super::{host_of, only, subject, tiers, unbound};
+use super::{group_if_needed, host_of, only, subject, tiers, unbound};
 use crate::ast;
 use crate::compose::{
     Atom, BeginningStep, Card, Context, EventPattern, Failure, PlayerExpr, Pred, Subject,
-    attached_host, cast_object, cast_trigger, class, present_fields, trigger_field, unsupported,
+    attached_host, cast_object, cast_trigger, gated, present_fields, trigger_field, unsupported,
 };
 use crate::operands::one_filter as one;
 
@@ -129,77 +129,60 @@ pub(super) fn counter_change(
     trigger: &ast::Trigger,
     change: &ast::TriggerCounterChange,
 ) -> Result<EventPattern, Failure> {
+    use ast::ObjectFilterCounterConstraintsItemCounter as Printed;
+    use ast::{CounterChangeMatch as Match, CounterChangeRecipient, CounterChangeSingleRecipient};
+    use kir::{CounterOccurrence as Occurs, CounterPick};
     let name = trigger.tag();
-    let you = PlayerExpr::you(Context::Triggered);
+    let fail = |field| trigger_field(name, field);
     tiers(trigger, None, Err(unbound()), || {
-        use ast::{CounterChangeMatch, CounterChangeRecipient, CounterChangeSingleRecipient};
-        use ast::{
-            ObjectFilterCounterConstraintsItemCounter as PrintedCounter,
-            TriggerCounterChangeDirection as Direction,
-        };
-        let shape = (change.direction, change.r#match.as_ref());
-        let per_counter = matches!(shape, (Direction::Put, CounterChangeMatch::Each(_)));
-        let placement = per_counter
-            || matches!(
-                shape,
-                (Direction::Put, CounterChangeMatch::OneOrMore(m))
-                    if m.recipients == ast::CounterChangeMatchOneOrMoreRecipients::Each
-            );
-        if per_counter && change.by.is_some() {
-            return Err(trigger_field(name, "by"));
-        }
-        if !only(trigger, &["direction", "counter", "on", "match", "by"])
-            || change.by.is_some() && !placement
-        {
+        if !only(trigger, &["direction", "counter", "on", "match", "by"]) {
             return Ok(None);
         }
-        let crossing = match shape {
-            _ if placement => None,
-            (Direction::Put, CounterChangeMatch::CrossesUpward(m)) => Some((
-                u32::try_from(m.threshold)
-                    .ok()
-                    .filter(|&threshold| threshold > 0)
-                    .ok_or_else(|| trigger_field(name, "match.threshold"))?,
-                true,
-            )),
-            (Direction::Remove, CounterChangeMatch::LastRemoved(_)) => Some((1, false)),
-            _ => return Err(trigger_field(name, "match")),
+        let removed = change.direction == ast::TriggerCounterChangeDirection::Remove;
+        let occurs = match change.r#match.as_ref() {
+            Match::Each(_) => Occurs::Each,
+            Match::OneOrMore(_) => Occurs::Together,
+            Match::CrossesUpward(m) if !removed => u32::try_from(m.threshold)
+                .map(Occurs::Reaching)
+                .map_err(|_| fail("match.threshold"))?,
+            Match::LastRemoved(_) if removed => Occurs::Reaching(1),
+            _ => return Err(fail("match")),
         };
         let CounterChangeRecipient::CounterChangeSingleRecipient(recipient) = &*change.on else {
-            return Err(trigger_field(name, "on"));
+            return Err(fail("on"));
         };
         let CounterChangeSingleRecipient::Object(object) = &**recipient else {
-            return Err(trigger_field(name, "on"));
+            return Err(fail("on"));
         };
         let counter = match &*change.counter {
-            PrintedCounter::CounterSpec(counter) => Some(
+            Printed::CounterSpec(counter) => CounterPick::Named(
                 crate::operands::object_counter_kind(&counter.r#type)
-                    .map_err(|_| trigger_field(name, "counter"))?,
+                    .map_err(|_| fail("counter"))?,
             ),
-            PrintedCounter::Any if placement && !per_counter => None,
-            _ => return Err(trigger_field(name, "counter")),
+            Printed::Any => CounterPick::Any,
         };
-        let object = subject(card, &object.what)?;
-        if let Some((threshold, increasing)) = crossing {
-            return Ok(Some(EventPattern::CounterThreshold {
-                object,
-                counter: counter.ok_or_else(|| trigger_field(name, "counter"))?,
-                threshold,
-                increasing,
-            }));
-        }
-        let placer = match change.by.as_deref() {
+        let by = match change.by.as_deref() {
             None => None,
-            Some(ast::PlayerRef::You(_)) => Some(you),
+            Some(ast::PlayerRef::You(_)) => Some(PlayerExpr::you(Context::Triggered)),
             Some(ast::PlayerRef::AnOpponent(_)) => Some(PlayerExpr::opponents(Context::Triggered)),
-            _ => return Err(trigger_field(name, "by")),
+            _ => return Err(fail("by")),
         };
-        Ok(Some(EventPattern::CountersPlaced {
-            object,
+        // CR 603.2c: "one or more" recipients share one occurrence.
+        let shared = matches!(change.r#match.as_ref(), Match::OneOrMore(m)
+            if m.recipients != ast::CounterChangeMatchOneOrMoreRecipients::Each);
+        let pattern = EventPattern::CountersChanged {
+            object: match &*object.what {
+                ast::ObjectRef::Each(each) if shared => {
+                    crate::operands::Printed::event().describe(&each.filter, Thing::Permanent)?
+                }
+                what => subject(card, what)?,
+            },
             counter,
-            placer,
-            per_counter,
-        }))
+            removed,
+            by,
+            occurs,
+        };
+        Ok(Some(group_if_needed(pattern, shared)))
     })
 }
 
@@ -297,53 +280,95 @@ pub(super) fn tap_change(
     })
 }
 
-pub(super) fn becomes_class_level(
+/// CR 603.2, 701.37b, 709.5h, 717.2a, 726.1: what a trigger says something
+/// or someone became. `None` for an event that marks nothing.
+pub(super) fn mark_gained(
+    card: &Card<'_>,
     trigger: &ast::Trigger,
-    change: &ast::TriggerBecomesClassLevel,
-) -> Result<EventPattern, Failure> {
-    tiers(
-        trigger,
-        None,
-        Ok(EventPattern::BecomesStatus {
-            object: Pred::source(),
-            status: kir::ObjectStatus::ClassLevel(class::level(change.level)?),
-        }),
-        || Ok(None),
-    )
-}
-
-pub(super) fn becomes_monstrous(
-    trigger: &ast::Trigger,
-    change: &ast::TriggerBecomesStatus,
-) -> Result<EventPattern, Failure> {
-    tiers(trigger, None, Err(unbound()), || {
-        if !only(trigger, &["what", "status"])
-            || !matches!(Subject::of(&change.what), Some(Subject::Source))
-        {
-            return Ok(None);
+) -> Option<Result<EventPattern, Failure>> {
+    use ast::Trigger as T;
+    use kir::{ActionSubject, MarkIs, MarkName, SplitHalf};
+    let name = trigger.tag();
+    let gained = |read: &[&str], subject: ActionSubject, mark, is, by| {
+        if let Some(field) = trigger.first_unread_field(read) {
+            return Err(trigger_field(name, field));
         }
-        Ok(Some(EventPattern::BecomesStatus {
-            object: Pred::source(),
-            status: kir::ObjectStatus::Designated(kir::ObjectDesignation::Monstrous),
-        }))
+        Ok(EventPattern::MarkGained {
+            subject,
+            name: mark,
+            is,
+            by,
+        })
+    };
+    let source = || ActionSubject::Object(Pred::source());
+    Some(match trigger {
+        T::BecomesClassLevel(change) if crate::references::names_source(&change.what) => {
+            gated::level(change.level).and_then(|level| {
+                let is = MarkIs::Number {
+                    cmp: kir::Cmp::Exactly,
+                    number: level.into(),
+                };
+                gained(
+                    &["what", "level"],
+                    source(),
+                    MarkName::Level,
+                    Some(is),
+                    None,
+                )
+            })
+        }
+        T::BecomesStatus(change) if let Some(mark) = became(change.status) => {
+            subject(card, &change.what).and_then(|object| {
+                let what = ActionSubject::Object(object);
+                gained(&["what", "status"], what, mark, None, None)
+            })
+        }
+        // "When you unlock this door": this half, as the Room enters or later.
+        T::UnlocksDoor(unlock) => match (card.door, crate::operands::event_player(&unlock.who)) {
+            (Some(half), Some(who)) => gained(
+                &["who", "door"],
+                source(),
+                MarkName::Unlocked,
+                Some(MarkIs::Half(half)),
+                Some(who),
+            ),
+            _ => Err(trigger_field(name, "who")),
+        },
+        // CR 709.5i: the door just unlocked was its last locked one.
+        T::FullyUnlocks(unlock) => crate::operands::event_player(&unlock.who)
+            .ok_or_else(|| trigger_field(name, "who"))
+            .and_then(|who| {
+                let mut room = Printed::event().describe(&unlock.what, Thing::Permanent)?;
+                (room.0).extend(
+                    [SplitHalf::Left, SplitHalf::Right].map(|half| Atom::Marked {
+                        name: MarkName::Unlocked,
+                        is: Some(MarkIs::Half(half)),
+                    }),
+                );
+                let room = ActionSubject::Object(room);
+                gained(&["who", "what"], room, MarkName::Unlocked, None, Some(who))
+            }),
+        T::Variant59(change) if change.trigger == ast::TriggerVariant59Trigger::BecomesMonarch => {
+            match crate::operands::event_player(&change.who) {
+                Some(who) => {
+                    let who = ActionSubject::Player(who);
+                    gained(&["who"], who, MarkName::Monarch, None, None)
+                }
+                None => Err(trigger_field(name, "who")),
+            }
+        }
+        _ => return None,
     })
 }
 
-/// CR 709.5h: "When you unlock this door": this half gets its unlocked
-/// designation, as the Room enters or later.
-pub(super) fn unlocks_door(
-    card: &Card<'_>,
-    trigger: &ast::Trigger,
-    unlock: &ast::TriggerUnlocksDoor,
-) -> Result<EventPattern, Failure> {
-    match card.door {
-        Some(half) if matches!(unlock.who.as_ref(), ast::PlayerRef::You(_)) => {
-            Ok(EventPattern::BecomesStatus {
-                object: Pred::source(),
-                status: kir::ObjectStatus::Designated(kir::ObjectDesignation::Unlocked { half }),
-            })
-        }
-        _ => Err(trigger_field(trigger.tag(), "who")),
+/// The mark a "becomes [status]" event gives.
+pub(in crate::compose) fn became(status: ast::TriggerBecomesStatusStatus) -> Option<kir::MarkName> {
+    use ast::TriggerBecomesStatusStatus as S;
+    match status {
+        S::Monstrous => Some(kir::MarkName::Monstrous),
+        S::Saddled => Some(kir::MarkName::Saddled),
+        S::Renowned => Some(kir::MarkName::Renowned),
+        S::Crewed | S::Plotted => None,
     }
 }
 

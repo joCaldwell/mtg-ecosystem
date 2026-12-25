@@ -220,6 +220,7 @@ impl Walk<'_, '_> {
             Amount::Devotion { player, .. }
             | Amount::LifeOf { player }
             | Amount::Party { player }
+            | Amount::PlayerMark { player, .. }
             | Amount::StartingLife { player } => self.player(player),
             // CR 122.1: a player's counters are read at runtime.
             Amount::PlayerCounters { player, .. } => {

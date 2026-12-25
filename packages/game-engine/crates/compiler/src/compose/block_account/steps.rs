@@ -318,6 +318,11 @@ pub(super) fn effect(effect: &Effect) -> Step<'_> {
             ..Step::makes(Produced::Objects)
         }
         .done(Event::Create),
+        // CR 303.4i: a Role's words name what it is attached to.
+        Effect::CreateRole(step) => Step {
+            makes: Some(Produced::Objects),
+            ..Step::on(&step.attached_to).done(Event::Create)
+        },
         // CR 701.36a: "the token created this way" is the copy.
         Effect::Variant52(action) => match action.action {
             ast::EffectVariant52Action::Populate => {
@@ -354,6 +359,7 @@ pub(super) fn effect(effect: &Effect) -> Step<'_> {
         Effect::Attach(step) => Step::on(&step.what),
         Effect::Unattach(step) => Step::on(&step.what),
         Effect::Endure(step) => Step::on(&step.what),
+        Effect::Earthbend(step) => Step::on(&step.what),
         Effect::Explore(step) => Step::on(&step.what),
         Effect::Connive(step) => Step::on(&step.what),
         Effect::SeparatePiles(step) => Step::on(&step.what),
@@ -425,14 +431,12 @@ pub(super) fn effect(effect: &Effect) -> Step<'_> {
         | Effect::CollectEvidence(_)
         | Effect::Venture(_)
         | Effect::Incubate(_)
-        | Effect::Earthbend(_)
         | Effect::Goad(_)
         | Effect::UnlockDoor(_)
         | Effect::LockOrUnlockDoor(_)
         | Effect::EmpowerJace(_)
         | Effect::Clash(_)
         | Effect::Vote(_)
-        | Effect::CreateRole(_)
         | Effect::Recruit(_)
         | Effect::Blight(_)
         | Effect::Discover(_)

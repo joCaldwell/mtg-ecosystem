@@ -164,7 +164,7 @@ fn viewer_reason(
         Reason::Sacrifice => Reason::Sacrifice,
         Reason::SacrificeCost => Reason::SacrificeCost,
         Reason::ChosenObjectCost { action } => Reason::ChosenObjectCost {
-            action: action.map_counter(|c| mtg_view::counter_kind_label(&c)),
+            action: action.map_counter(|c| c.name()),
         },
         Reason::ForcedSacrifice => Reason::ForcedSacrifice,
         Reason::ChooseForEach { member, types } => Reason::ChooseForEach {
@@ -176,7 +176,7 @@ fn viewer_reason(
         Reason::AnnounceX => Reason::AnnounceX,
         Reason::CounterRemovalCost { source, counter } => Reason::CounterRemovalCost {
             source: object(source)?,
-            counter: mtg_view::counter_kind_label(&counter),
+            counter: counter.name(),
         },
         Reason::LegendRule { previous } => Reason::LegendRule {
             previous: previous.into_iter().map(object).collect::<Result<_, _>>()?,
@@ -274,7 +274,7 @@ fn viewer_candidate(
         Candidate::LandType { kind } => Candidate::LandType { kind },
         Candidate::Parity { odd } => Candidate::Parity { odd },
         Candidate::CounterKind { counter } => Candidate::CounterKind {
-            counter: mtg_view::counter_kind_label(&counter),
+            counter: counter.name(),
         },
         Candidate::CardType { kind } => Candidate::CardType {
             kind: mtg_view::card_type_name_label(kind),

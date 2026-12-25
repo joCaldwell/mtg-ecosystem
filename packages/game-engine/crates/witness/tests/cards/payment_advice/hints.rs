@@ -302,7 +302,7 @@ fn mana_hints_match_the_payment_that_follows() {
                     | Action::TurnFaceUp { object: o, .. }
                     | Action::UnlockDoor {
                         permanent: o,
-                        half: DoorHalf::Right,
+                        half: SplitHalf::Right,
                     },
             } => *o == card,
             Candidate::Action {

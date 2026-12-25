@@ -55,11 +55,18 @@ pub(super) fn live_giver_keys(
     Ok(keys)
 }
 
-/// Whether the request leaves its chooser an answer: a row it offers, or a
-/// number to name.
+/// Whether the request leaves its chooser an answer: a row it offers, a
+/// number to name, or none of any number of cards to show.
 pub(super) fn answerable(txn: &RulesTxn, request: &OrderRequest) -> Result<bool, String> {
     if let ReplacementChoice::Entry { asked } = &request.choice
         && kept::unlisted(&asked.domain)
+    {
+        return Ok(true);
+    }
+    if let ReplacementChoice::EntryQuestion {
+        question: kir::EntryQuestion::Give { cost, .. },
+    } = &request.choice
+        && cost.picked_count()
     {
         return Ok(true);
     }

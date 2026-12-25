@@ -235,11 +235,9 @@ impl Published {
             simultaneous_losses,
             losing_players,
             cards,
-            monarch,
             day_night,
             // Read by the untap step only.
             previous_turn_owner: _,
-            citys_blessing,
             cast_uses,
             commanders,
             commander_returns,
@@ -260,9 +258,7 @@ impl Published {
             && Arc::ptr_eq(cards, &was.cards)
             && Arc::ptr_eq(tokens, &was.tokens)
             && *emblems == was.emblems
-            && *monarch == was.monarch
             && *day_night == was.day_night
-            && *citys_blessing == was.citys_blessing
             && *pending_triggers == was.pending_triggers
             && *resolution_triggers == was.resolution_triggers
             && *departed_facts == was.departed_facts

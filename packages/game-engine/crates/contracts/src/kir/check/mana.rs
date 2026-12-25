@@ -224,7 +224,6 @@ fn moves_library_card(verb: &Verb) -> Option<bool> {
         Verb::CopyStackObject { .. }
         | Verb::RetargetStackObject { .. }
         | Verb::ReturnFromLinkedExile
-        | Verb::SetDesignation { .. }
         | Verb::GainLife { .. }
         | Verb::LoseLife { .. }
         | Verb::SetLife { .. }
@@ -249,8 +248,8 @@ fn moves_library_card(verb: &Verb) -> Option<bool> {
         | Verb::RemovePlayerCounters { .. }
         | Verb::PutCounters { .. }
         | Verb::AddExistingCounters { .. }
-        | Verb::SetClassLevel { .. }
-        | Verb::DesignateObjects { .. }
+        | Verb::Mark { .. }
+        | Verb::MarkExiled { .. }
         | Verb::TransferCounters { .. }
         | Verb::RemoveCounters { .. }
         | Verb::CreateTokens { .. }
@@ -611,7 +610,7 @@ fn activation_amount(a: &ManaAbility, amount: &Amount) -> Result<(), KirError> {
         Amount::CountersOn {
             object: Ref::Source,
             counter,
-        } => own(counter.as_ref().is_none_or(CounterKind::admitted)),
+        } => own(counter.as_ref().is_none_or(CounterKind::valid)),
         Amount::StatOf {
             object: Ref::Source,
             stat: Stat::Power | Stat::Toughness,

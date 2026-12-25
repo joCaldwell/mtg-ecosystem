@@ -38,13 +38,10 @@ impl Binder<'_> {
                     .map(|(player, players)| player.iter().any(|one| players.contains(one)))
             }
             // CR 726.3, 702.131c.
-            Cond::Designated {
-                players,
-                designation,
-            } => present(self.named(txn, players)?).map(|named| {
-                named
-                    .iter()
-                    .any(|one| txn.holds_designation(*one, *designation))
+            Cond::Marked { name, is, players } => present(self.named(txn, players)?).map(|named| {
+                named.iter().any(|one| {
+                    txn.is_live(*one) && txn.player(*one).marks.passes(*name, is.as_ref())
+                })
             }),
             // CR 118.12: an earlier step's does / doesn't / can't.
             Cond::Past { of, is } => {
@@ -241,7 +238,7 @@ impl Binder<'_> {
 
 /// Whether a description says what is only so of a permanent that is there.
 fn here(is: &Pred) -> bool {
-    (is.0.iter()).any(|atom| matches!(atom, Atom::ControlledBy { .. } | Atom::Designated { .. }))
+    (is.0.iter()).any(|atom| matches!(atom, Atom::ControlledBy { .. } | Atom::Marked { .. }))
 }
 
 /// CR 603.10a, 608.2h: the trigger source on the battlefield (or in exile, CR

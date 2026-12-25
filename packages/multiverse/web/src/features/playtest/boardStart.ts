@@ -204,6 +204,16 @@ export function boardStart({ frame: f, cards, starting_life }: Session, tokens: 
     const obj = f.objects[id]!;
     return { handle: id, kind: kind(obj), owner: at(obj.owner), back_face: obj.face > 0, face_down: obj.face_down ? obj.face_down_kind ?? "unknown" : null };
   }
+  function marks(id: string): Permanent["marks"] {
+    const obj = f.objects[id]!;
+    const room = pileCards(f, id).some((card) => !f.objects[card]!.face_down && hasType(playedCard(cards, f.objects[card]!), "Room"));
+    return [
+      ...(obj.monstrous ? [{ name: "monstrous" as const }] : []), ...(obj.prepared ? [{ name: "prepared" as const }] : []),
+      ...(bearers.has(id) ? [{ name: "ring_bearer" as const }] : []), ...(obj.goaded ?? []).map((seat) => ({ name: "goaded" as const, by: at(seat) })),
+      ...(obj.class_level ? [{ name: "level" as const, number: obj.class_level }] : []),
+      ...(room ? (["left", "right"] as const).filter((half) => !obj.locked?.includes(half)).map((half) => ({ name: "unlocked" as const, half })) : []),
+    ];
+  }
   function permanent(id: string): Permanent {
     const obj = f.objects[id]!, answer = rememberedBy(f, choices, id), exiled = exiledBy(f, choices, id);
     const host = obj.attached_to && !leftOut(f, choices, obj.attached_to) ? { permanent: obj.attached_to } : null;
@@ -211,9 +221,8 @@ export function boardStart({ frame: f, cards, starting_life }: Session, tokens: 
       ...component(id), controller: at(obj.controller),
       entered_this_turn: thisTurn(obj.entered), ready: heldSinceTurnBegan(f, id), tapped: obj.tapped, damage: amount(obj.damage), counters: counters(obj),
       attached_to: obj.attached_player === undefined ? host : { player: at(obj.attached_player) },
-      class_level: obj.class_level ?? null, prepared: !!obj.prepared, monstrous: !!obj.monstrous, goaded_by: (obj.goaded ?? []).map(at),
-      unlocked: pileCards(f, id).some((card) => !f.objects[card]!.face_down && hasType(playedCard(cards, f.objects[card]!), "Room")) ? (["left", "right"] as const).filter((half) => !obj.locked?.includes(half)) : [],
-      phased_out: !!obj.phased_out, ring_bearer: bearers.has(id), ...(answer === "nothing" ? { nothing_chosen: true } : { remembered: answer ?? [] }), ...(exiled ? { exiled_with: exiled } : {}), ...(saidNoEffect(f, choices, id) ? { no_effect_running: true } : {}),
+      marks: marks(id),
+      phased_out: !!obj.phased_out, ...(answer === "nothing" ? { nothing_chosen: true } : { remembered: answer ?? [] }), ...(exiled ? { exiled_with: exiled } : {}), ...(saidNoEffect(f, choices, id) ? { no_effect_running: true } : {}),
       ...(obj.covered?.length ? { merged: obj.covered.map(component) } : {}),
       unexplained: [...sizeSet(obj), ...noted((effect) => effect.cards.includes(id)),
         ...(obj.attacking !== null ? ["attacking" as const] : []), ...(obj.blocking ? ["blocking" as const] : [])],
@@ -261,15 +270,14 @@ export function boardStart({ frame: f, cards, starting_life }: Session, tokens: 
     return {
       life: amount(opponent ? opponent.life : f.life), starting_life: amount(starting_life), counters: Object.fromEntries(Object.entries(state.counters).flatMap(([name, n]) => (n ? [[name, amount(n)]] : []))),
       mana: Object.fromEntries(Object.entries(state.mana ?? {}).map(([color, n]) => [color, amount(n)])),
-      citys_blessing: !!state.citys_blessing, ring_temptations: amount(Math.max(state.temptations ?? 0, ring.length ? 1 : 0)),
+      marks: [...(state.citys_blessing ? [{ name: "citys_blessing" as const }] : []), ...(state.monarch ? [{ name: "monarch" as const }] : [])], ring_temptations: amount(Math.max(state.temptations ?? 0, ring.length ? 1 : 0)),
       commanders, ...zones, unexplained,
     };
   }
-  const monarch = seats.findIndex((seat) => stateOf(seat).monarch);
   return {
     seats: seats.map(player),
     active: at(f.active), round: roundOf(f), turn: (roundOf(f) - 1) * seats.length + at(f.active) + 1, step: STEPS[f.phase], lands_played: choices.lands ?? f.lands_played ?? 0,
-    monarch: monarch < 0 ? null : monarch, day_night: f.day_night === "neither" ? null : f.day_night,
+    day_night: f.day_night === "neither" ? null : f.day_night,
     // Timestamp order (CR 613.7); a permanent without one is older than any with.
     battlefield: held("battlefield").sort((a, b) => (f.objects[a]!.timestamp ?? 0) - (f.objects[b]!.timestamp ?? 0)).map(permanent),
     unexplained: [...noted((effect) => looseEffect(f, choices, effect)),

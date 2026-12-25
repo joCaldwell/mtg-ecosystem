@@ -47,6 +47,7 @@ pub enum OfThing<'a> {
 pub enum OfPlayer<'a> {
     Life,
     StartingLife,
+    /// Or what the player has become.
     Counters,
     Devotion(&'a [Color]),
     CommanderColors,
@@ -123,7 +124,9 @@ impl Amount {
             Self::LifeOf { player: who } => player(who, OfPlayer::Life),
             Self::StartingLife { player: who } => player(who, OfPlayer::StartingLife),
             Self::Party { player: who } => player(who, OfPlayer::Party),
-            Self::PlayerCounters { player: who, .. } => player(who, OfPlayer::Counters),
+            Self::PlayerCounters { player: who, .. } | Self::PlayerMark { player: who, .. } => {
+                player(who, OfPlayer::Counters)
+            }
             Self::Devotion {
                 player: who,
                 colors,

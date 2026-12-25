@@ -472,19 +472,27 @@ pub(super) fn entry_terms(
             terms.face = EnteringFace::Transformed;
         }
         if let Some(host) = attached {
-            let hosts = match txn.evaluated_objects(task, host)? {
-                Resolved::Present(hosts) => hosts,
-                Resolved::Absent(_) => vec![],
-            };
-            let present =
-                |id: &ObjectId| txn.current(*id).is_ok_and(Object::present_on_battlefield);
-            terms.onto = Some(match hosts[..] {
-                [host] if present(&host) => Some(AttachmentHost::Object(host)),
-                _ => None,
-            });
+            terms.onto = Some(one_present(txn, task, host)?.map(AttachmentHost::Object));
         }
     }
     Ok(terms)
+}
+
+/// CR 301.5e, 303.4i: the host an entry's words name, if it is one permanent
+/// on the battlefield.
+pub(in crate::engine::kir::control::evaluated) fn one_present(
+    txn: &RulesTxn,
+    task: &Task,
+    host: &SetExpr,
+) -> Result<Option<ObjectId>, String> {
+    let Resolved::Present(hosts) = txn.evaluated_objects(task, host)? else {
+        return Ok(None);
+    };
+    let present = |id: &ObjectId| txn.current(*id).is_ok_and(Object::present_on_battlefield);
+    Ok(match hosts[..] {
+        [host] if present(&host) => Some(host),
+        _ => None,
+    })
 }
 
 fn present_entrants(txn: &RulesTxn, objects: &[ObjectId]) -> Vec<ObjectId> {

@@ -15,7 +15,7 @@ use super::{StepResult, Task};
 use crate::engine::{InstructionOutcome, ProposedEvent, Quantity, RulesTxn};
 
 mod collect;
-mod counters;
+pub(super) mod counters;
 mod damage;
 mod fight;
 mod tokens;
@@ -58,6 +58,20 @@ fn perform_step(
         }
         (Distribution::EachSimultaneous, Evaluated::Counters { parts }) => {
             counters::perform_counters(txn, task, signature, parts, block, empty, performed)
+        }
+        (
+            Distribution::EachSimultaneous,
+            Evaluated::ExistingCounters {
+                on, amount: each, ..
+            },
+        ) if let Some(held) = each.kinds_given_by() => {
+            let objects = txn.counter_recipients(&task, on)?;
+            let members = counters::given_counters(txn, &task, held, &objects)?;
+            if members.is_empty() {
+                return txn.complete_evaluated(&task, Some(performed), [empty]);
+            }
+            let amounts = members.iter().map(|m| m.amount.clone()).collect();
+            txn.begin_kernel_counters(task, amounts, vec![objects], members, block)
         }
         (Distribution::EachSimultaneous, Evaluated::ExistingCounters { on, players, .. }) => {
             let (objects, players) = txn.existing_counter_holders(&task, on, players)?;

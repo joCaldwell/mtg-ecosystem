@@ -45,7 +45,7 @@ mod ward_grants;
 
 use activated::{
     counter_activation, craft, crew, cycling, encore, equip, graveyard_copy, ninjutsu, reconfigure,
-    reinforce, scavenge, transmute, typecycling, unearth,
+    reinforce, saddle, scavenge, station, transmute, typecycling, unearth,
 };
 pub(super) use activated::{equip_quality, materials};
 use affinity::{affinity, affinity_atoms, only, split_second, undaunted};
@@ -73,11 +73,12 @@ pub(crate) use triggered_cast::cast_keyword_trigger;
 pub(super) use triggered_cast::paid_copies;
 use triggered_cast::{cast_trigger, own_cast_trigger};
 use triggered_combat::combat_trigger;
-use triggered_death::{cumulative_upkeep, death_trigger, echo};
+use triggered_death::{cumulative_upkeep, death_trigger, echo, recover};
 pub(crate) use triggered_entry::tribute_choices;
 use triggered_entry::{
-    bloodthirst, counters_or, devour, enters_with, entry_trigger, fading, is_x, partner_with,
-    read_ahead, sunburst, token_equipment, tribute, umbra_armor, vanishing,
+    amplify, backup, bloodthirst, champion, counters_or, devour, enters_with, entry_trigger,
+    fading, is_x, partner_with, read_ahead, sunburst, token_equipment, tribute, umbra_armor,
+    vanishing,
 };
 pub(super) use triggered_entry::{final_chapter, paid_tokens, tribute_paid};
 pub(crate) use ward_grants::Holder;
@@ -126,6 +127,7 @@ fn source_copy(
         tapped,
         attacking,
         counters: vec![],
+        attached: None,
     })
 }
 

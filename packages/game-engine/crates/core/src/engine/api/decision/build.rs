@@ -842,7 +842,7 @@ fn beginning_candidates(
                 if txn.validate_special_action(kind, player, id).is_ok() {
                     actions.push(Action::UnlockDoor {
                         permanent: id,
-                        half: half.into(),
+                        half,
                     });
                 }
             }
@@ -895,8 +895,9 @@ fn beginning_candidates(
                 }
             }
         }
-        // CR 113.10a, 602.1: abilities a static grants this permanent.
-        if priority && controlled && has_granted_abilities {
+        // CR 113.10a, 602.1, 702.178b: abilities a static grants this permanent,
+        // or a card gives itself in its graveyard.
+        if priority && (controlled || graveyard) && has_granted_abilities {
             let mut grants = txn.granted_activated_abilities(id)?;
             ability_layers::order_grant_offers(txn, &mut grants, |(grant, _)| {
                 let handle = grant

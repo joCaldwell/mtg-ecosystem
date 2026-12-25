@@ -14,8 +14,8 @@ mod zones;
 
 use actions::{
     collect_activation_triggers, collect_cast_triggers, collect_copy_triggers,
-    collect_flip_triggers, collect_mana_spent_triggers, present_targets, set_creature_types,
-    status_witness, tap_witness,
+    collect_flip_triggers, collect_mana_spent_triggers, mark_witness, present_targets,
+    set_creature_types, status_witness, tap_witness,
 };
 pub use combat::BlockingChanges;
 use zones::actual_witness;
@@ -52,6 +52,16 @@ impl RulesTxn {
 
     // CR 701.37, 702.37e, 708.8: observe the permanent after its change,
     // with the abilities it now has. Entry abilities do not trigger.
+    #[inline]
+    pub(super) fn mark_witness(
+        &self,
+        holder: AttachmentHost,
+        mark: Mark,
+        by: PlayerId,
+    ) -> Result<Option<TriggerEventWitness>, String> {
+        mark_witness(self, holder, mark, by)
+    }
+
     #[inline]
     pub(super) fn status_witness(
         &self,
@@ -330,23 +340,8 @@ fn collect_triggers(
                 .status_witness(mtg_contracts::kir::ObjectStatus::Mutated, *object)?
                 .into_iter()
                 .collect(),
-            // CR 603.10: read the grant after the new level takes effect.
-            ProposedEvent::SetClassLevel { object, level } => txn
-                .status_witness(
-                    mtg_contracts::kir::ObjectStatus::ClassLevel(*level),
-                    *object,
-                )?
-                .into_iter()
-                .collect(),
-            ProposedEvent::DesignateObject {
-                object,
-                designation,
-                ..
-            } => txn
-                .status_witness(
-                    mtg_contracts::kir::ObjectStatus::Designated(*designation),
-                    *object,
-                )?
+            // CR 603.10: read what a new level gives after it takes effect.
+            ProposedEvent::Mark { holder, mark, by } => (txn.mark_witness(*holder, *mark, *by)?)
                 .into_iter()
                 .collect(),
             // CR 603.2b/503.1a/504.1/117.5: collect at the actual
@@ -386,7 +381,7 @@ fn collect_triggers(
         let mut seen = BTreeSet::new();
         let batch = TriggerOccurrenceId::Batch(occurrence.id.clone());
         for witness in witnesses {
-            txn.collect_designation_trigger(&occurrence.id, &witness)?;
+            txn.collect_rule_trigger(&occurrence.id, &witness)?;
             if witness.enters()
                 || matches!(
                     witness,
@@ -401,6 +396,7 @@ fn collect_triggers(
                         | TriggerEventWitness::Tapped { .. }
                         | TriggerEventWitness::ManaProduced { .. }
                         | TriggerEventWitness::BecameStatus { .. }
+                        | TriggerEventWitness::MarkGained { .. }
                         | TriggerEventWitness::AttachmentChanged { .. }
                         | TriggerEventWitness::LifeChanged { .. }
                         | TriggerEventWitness::Discarded { .. }

@@ -107,7 +107,10 @@ impl<'a> Holders<'a> {
             condition,
             printed: Some(printed),
             creature: match scope {
-                Scope::Source => printed.characteristics.can_have_creature_types(),
+                Scope::Source => {
+                    printed.characteristics.can_have_creature_types()
+                        || condition.is_some_and(|c| animated_by(printed, c))
+                }
                 Scope::Matching { .. } => scope.filter().is_some_and(|f| f.creature_filter(true)),
             },
             printed_stats: match scope {
@@ -141,6 +144,23 @@ impl<'a> Holders<'a> {
             })
         })
     }
+}
+
+/// CR 722.2b: whether `condition` starts with the one under which a static of
+/// this card makes it a creature.
+fn animated_by(printed: &crate::Definition, condition: &Cond) -> bool {
+    let first = match condition {
+        Cond::All { conditions } => conditions.first(),
+        _ => None,
+    };
+    printed.static_abilities.iter().any(|a| {
+        matches!(&a.effect, StaticEffect::Continuous(Lasting {
+            hold: Open { scope: Scope::Source, condition: Some(gate) },
+            changes,
+        }) if (gate == condition || Some(gate) == first)
+            && changes.iter().any(|change| matches!(change, Change::AddTypes { kinds }
+                if kinds.contains(&CardKind::Creature))))
+    })
 }
 
 /// CR 301.7a: a Vehicle has a printed power and toughness.
@@ -317,6 +337,9 @@ impl Change {
                         H::FromGraveyard,
                         H::Captured,
                     ]) && granted_mana_supported(to.scope, to.condition, a)
+                }
+                GrantedAbility::Activated(a) if to.holder == H::FromGraveyard => {
+                    *to.scope == Scope::Source && graveyard_activated_supported(a)
                 }
                 GrantedAbility::Activated(a) => {
                     at(&[H::Source, H::Attached, H::Set, H::Captured])
