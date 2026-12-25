@@ -187,6 +187,9 @@ test("whoever is out of a game of three stays its spectator while it runs, and m
     f.advance(5_000);
     assert.equal((await games.savedView(OWNER, id)).seats[2]!.waited_ms, 5_000);
     await assert.rejects(games.launch(f.guest, DEFAULT_FORMAT, [{ precon: 98 }, { precon: 98 }], "solo_request_00001"), { status: 409 });
+    await games.pauseServer(OWNER, SERVER);
+    f.advance(60_000); await games.resume(OWNER, id); f.advance(1_000);
+    assert.equal((await games.savedView(OWNER, id)).seats[2]!.waited_ms, 6_000);
     // The others aren't told that a miracle is being decided (CR 702.94a).
     f.set({ people: people(-1).map(person => ({ ...person, hidden: true as const, waiting_since: person.waiting_since && 4 })) }); await games.tick();
     assert.equal((await games.savedView(OWNER, id)).seats[2]!.waited_ms, undefined);

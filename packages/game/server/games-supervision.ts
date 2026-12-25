@@ -59,8 +59,11 @@ export function createGameSupervisor(ctx: SupervisionContext) {
   /** Fold a finished host absence into the record before it runs again. */
   function endAbsence(record: StoredGame) {
     if (record.absent_since == null) return;
-    record.absent_ms = (record.absent_ms ?? 0) + Math.max(0, now() - record.absent_since);
-    record.absent_since = null; record.resumed_at = now();
+    const resumed = now(), away = Math.max(0, resumed - record.absent_since);
+    record.absent_ms = (record.absent_ms ?? 0) + away;
+    // Keep elapsed time only if the host still reports the same decision.
+    for (const wait of record.waits) wait.since += away;
+    record.absent_since = null; record.resumed_at = resumed;
   }
 
   async function pause(native: NativeGameAdapter, record: StoredGame, reason: GamePause | "completed") {

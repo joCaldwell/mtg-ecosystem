@@ -47,7 +47,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     passable: (game, seat) => game.state === "active" && !game.out?.includes(seat) && playerOf(game, seat).player === "person" && (presence.away(game, seat) ?? 0) >= awayPass,
     waited(game, seat) {
       const wait = game.state === "active" ? game.waits.find(wait => wait.seat === seat && !wait.hidden) : undefined;
-      return wait && Math.max(0, now() - Math.max(wait.since, game.resumed_at ?? 0));
+      return wait && Math.max(0, now() - wait.since);
     },
   };
   /** Reports kept per game, and forms opened on it but not sent. */
