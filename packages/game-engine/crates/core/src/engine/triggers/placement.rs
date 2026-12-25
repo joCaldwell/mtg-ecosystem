@@ -223,6 +223,7 @@ fn trigger_order_player(txn: &RulesTxn) -> Option<PlayerId> {
     };
     let one_source = rest.iter().all(|t| {
         t.ability == first.ability
+            && t.source == first.source
             && t.source_key == first.source_key
             && rule_reads(txn, t) == rule_reads(txn, first)
     });
