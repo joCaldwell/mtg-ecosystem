@@ -456,7 +456,7 @@ pub struct ManaEntryCounters {
 #[serde(deny_unknown_fields)]
 pub(in crate::engine) struct PaidPermanent {
     pub object: ObjectId,
-    pub handles: [Option<publish::StoredObjectHandle>; 4],
+    pub handles: Seats<Option<publish::StoredObjectHandle>>,
     pub name: Option<String>,
 }
 

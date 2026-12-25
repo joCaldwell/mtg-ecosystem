@@ -45,8 +45,8 @@ fn validate_damage_source_appearance(
         || appearance.owner != d.source.owner
         || appearance.default_controller != d.source.default_controller
         || appearance.zone != d.source.zone
-        || appearance.controller.0 >= 4
-        || appearance.default_controller.0 >= 4
+        || !txn.seating().has(appearance.controller)
+        || !txn.seating().has(appearance.default_controller)
         || appearance.marked_damage.is_negative()
         || txn
             .state

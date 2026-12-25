@@ -96,7 +96,7 @@ fn legend_groups_on(txn: &RulesTxn, battlefield: &[&Object]) -> Result<Vec<Vec<O
         }
         groups.push((key, members));
     }
-    groups.sort_by_key(|((p, name), _)| ((p.0 + 4 - txn.state.rules.turn_owner.0) % 4, *name));
+    groups.sort_by_key(|((p, name), _)| (txn.apnap_rank(*p), *name));
     Ok(groups
         .into_iter()
         .map(|(_, ids)| ids.into_iter().collect())

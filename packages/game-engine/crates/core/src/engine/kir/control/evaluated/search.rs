@@ -271,18 +271,12 @@ fn later_searchers(
     let Resolved::Present(denoted) = txn.denoted_players(task, player)? else {
         return Ok(vec![]);
     };
-    let from = after.map_or(0, |after| apnap_rank(txn, after) + 1);
+    let from = after.map_or(0, |after| usize::from(txn.apnap_rank(after)) + 1);
     Ok(txn
         .apnap_seats()
         .skip(from)
         .filter(|seat| denoted.contains(seat) && txn.is_live(*seat))
         .collect())
-}
-
-fn apnap_rank(txn: &RulesTxn, player: PlayerId) -> usize {
-    txn.apnap_seats()
-        .position(|seat| seat == player)
-        .unwrap_or(usize::MAX)
 }
 
 /// CR 101.4: the next live searcher picks. After the last, entry questions

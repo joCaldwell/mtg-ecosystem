@@ -28,7 +28,7 @@ pub mod visibility;
 pub use reuse::Published;
 
 impl RulesTxn {
-    /// Publishes the current rules state to all four viewers.
+    /// Publishes the current rules state to every viewer.
     #[inline]
     pub fn refresh_visibility(&mut self) -> Result<(), String> {
         refresh_visibility(self)

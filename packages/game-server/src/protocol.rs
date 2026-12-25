@@ -183,7 +183,8 @@ pub struct PublicManifest {
     pub server_build_id: String,
     pub catalog_sha256: String,
     pub profile: String,
-    pub decks: [mtg_core::Decklist; 4],
+    #[schemars(length(min = 2, max = 6))]
+    pub decks: mtg_core::Seats<mtg_core::Decklist>,
     pub starting_player: mtg_core::PlayerId,
 }
 impl PublicManifest {
@@ -535,7 +536,7 @@ pub struct SeatBootstrap {
     pub server_origin: String,
     #[schemars(length(min = 1, max = 64), regex(pattern = "^[0-9a-f]+$"))]
     pub match_id: String,
-    #[schemars(range(min = 0, max = 3))]
+    #[schemars(range(min = 0, max = 5))]
     pub viewer: mtg_core::PlayerId,
     #[schemars(length(min = 64, max = 64), regex(pattern = "^[0-9a-f]{64}$"))]
     pub capability: String,

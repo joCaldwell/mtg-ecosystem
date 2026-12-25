@@ -178,7 +178,7 @@ fn damage_source_appearance(
             .unwrap_or(&damage.source)
             .clone()
     };
-    if appearance.controller.0 >= 4 {
+    if !txn.seating().has(appearance.controller) {
         return Err("invalid damage-time source controller".into());
     }
     Ok(appearance)
@@ -413,12 +413,6 @@ fn damage_offer(
     txn: &RulesTxn,
     tx: &DamageGroup,
 ) -> Result<Option<(PlayerId, TargetEntity, Vec<DamageEffectCandidate>)>, String> {
-    let mut order = txn.state.rules.original_seating.clone();
-    let anchor = order
-        .iter()
-        .position(|p| *p == txn.state.rules.turn_owner)
-        .ok_or("missing APNAP anchor")?;
-    order.rotate_left(anchor);
     // CR 616.1f, 616.2: finish the choices for the affected recipient
     // that just applied an effect before selecting another in APNAP order.
     // A redirect can expose a new shield (CR 615.7) while other simultaneous
@@ -444,7 +438,7 @@ fn damage_offer(
     recipients.sort_by_key(|(p, r)| {
         (
             continuing != Some(*r),
-            order.iter().position(|q| q == p).unwrap_or(4),
+            txn.apnap_rank(*p),
             match r {
                 DamageRecipient::Player { player } => (0, u32::from(player.0), 0),
                 DamageRecipient::Permanent { object } => (1, object.card.0, object.incarnation),

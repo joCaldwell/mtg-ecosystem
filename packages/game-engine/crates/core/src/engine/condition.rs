@@ -443,9 +443,7 @@ impl Walk<'_, '_, '_> {
             Bound::History(query)
                 if query.aggregate == (HistoryAggregate::DistinctDefenders {}) =>
             {
-                at_most(Quantity::from_u64(
-                    txn.state.rules.original_seating.len() as u64
-                ))
+                at_most(Quantity::from_u64(txn.seating().len() as u64))
             }
             Bound::History(query) => at_most(self.asked.history(txn, query)?),
             // CR 402.2: of one player, or of several together.

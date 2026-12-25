@@ -58,7 +58,7 @@ export function LimitPause({ stop, running, card, owner, waiting, back, onGoOn }
     return () => { open = false; clearTimeout(again); };
   }, [stop, running, !read]); // eslint-disable-line react-hooks/exhaustive-deps
   const rulesOff = keep && back?.rulesOff && <TableAction className={`${styles.twoLines} ${styles.ivory}`} tone={offer ? 'quiet' : 'go'} disabled={going || kept === 'reading'}
-    onClick={() => kept ? keep.ask(() => null) : back.rulesOff!()}>
+    onClick={() => kept ? keep.ask() : back.rulesOff!()}>
     <span>Switch rules off</span>
     <small><Held room={[NONE_KEPT]} text={kept === 'reading' ? 'Reading the kept board' : kept === 'unread' ? 'Couldn’t read the kept board' : kept ? `Keeps ${kept.turn} board, ${kept.phase}` : NONE_KEPT} /></small>
   </TableAction>;

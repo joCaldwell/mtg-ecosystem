@@ -344,10 +344,10 @@ fn validate_library_position_memory(txn: &RulesTxn) -> Result<(), String> {
     }) {
         return Err("stale library position memory".into());
     }
-    for seat in 0..4 {
-        txn.publicly_searched_hand(PlayerId(seat))?;
-        txn.known_library_positions(PlayerId(seat))?;
-        validate_looked(txn, PlayerId(seat))?;
+    for seat in txn.seating().all() {
+        txn.publicly_searched_hand(seat)?;
+        txn.known_library_positions(seat)?;
+        validate_looked(txn, seat)?;
     }
     Ok(())
 }
@@ -554,7 +554,7 @@ fn forget_departed_hand_cards(txn: &mut RulesTxn, before: Vec<ObjectId>) -> Resu
         });
         departures.push((card.owner, public.then(|| card.oracle_id.clone())));
     }
-    let live: [bool; 4] = std::array::from_fn(|p| txn.is_live(PlayerId(p as u8)));
+    let live = txn.seating().seats(|player| txn.is_live(player));
     let needs_forget = |memory: &BTreeMap<PlayerId, BTreeMap<String, u32>>| {
         if memory.is_empty() {
             return false;

@@ -35,7 +35,7 @@ pub(super) struct OrderReads {
 #[serde(deny_unknown_fields)]
 struct StackRead {
     id: StackId,
-    handles: [Option<HandleId<b's'>>; 4],
+    handles: Seats<Option<HandleId<b's'>>>,
 }
 
 impl TriggerReads {
@@ -170,7 +170,7 @@ impl OrderReads {
         txn: &RulesTxn,
         trigger: TriggerId,
     ) -> Option<Box<StackBound>> {
-        for viewer in (0..4).map(PlayerId) {
+        for viewer in txn.seating().all() {
             if txn.trigger_handle(viewer, trigger).is_none() {
                 self.event.fill(txn, viewer);
             }
@@ -280,10 +280,9 @@ impl OrderReads {
                 .ok()
                 .map(|operand| StackRead {
                     id: operand.id,
-                    handles: std::array::from_fn(|viewer| {
-                        txn.published_trigger_stack(PlayerId(viewer as u8), operand.id)
-                            .cloned()
-                    }),
+                    handles: txn
+                        .seating()
+                        .seats(|viewer| txn.published_trigger_stack(viewer, operand.id).cloned()),
                 })
         } else {
             None
@@ -426,7 +425,7 @@ fn fill_trigger_order_reads(txn: &mut RulesTxn) {
         .filter(|(_, trigger)| !trigger.order_reads.is_empty())
         .filter_map(|(i, trigger)| {
             let mut reads = trigger.order_reads.clone();
-            for viewer in (0..4).map(PlayerId) {
+            for viewer in txn.seating().all() {
                 // The meaning of an offered index stays fixed until the
                 // decision is answered. Joining a saved handle is display.
                 if txn.trigger_handle(viewer, trigger.id).is_none() {

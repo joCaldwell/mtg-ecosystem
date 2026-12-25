@@ -61,7 +61,7 @@ fn classify_search_root(txn: &RulesTxn, viewer: PlayerId) -> Result<(), SearchRe
     if to_come.iter().any(|entry| entry.added) || !rules.turn_order.is_plain(rules.turn_owner) {
         return Err(unsupported("added phases or turns still to come"));
     }
-    if viewer.0 >= 4
+    if !txn.seating().has(viewer)
         || !txn.is_live(viewer)
         || txn.state.rules.active != Some(viewer)
         || txn.state.rules.priority != viewer
@@ -92,7 +92,7 @@ fn classify_search_root(txn: &RulesTxn, viewer: PlayerId) -> Result<(), SearchRe
             .match_state
             .as_ref()
             .is_none_or(|m| m.setup.is_some())
-        || !(2..=4).contains(&txn.live_players().len())
+        || txn.live_players().len() < 2
     {
         return Err(unsupported(
             "not a fresh active precombat empty-window root",

@@ -39,23 +39,16 @@ impl ScenarioConfig {
                 }
             })
             .collect();
-        Self {
-            initial: ScenarioInitial {
+        Self::of(
+            Mode::Scenario,
+            "four-seat-actions-v1".into(),
+            ScenarioInitial {
                 turn_step: TurnStep::PrecombatMain,
-                libraries: ScenarioInitial::library_orders([
-                    &[15, 16],
-                    &[17, 18],
-                    &[19, 20],
-                    &[21, 22],
-                ]),
-                ..ScenarioInitial::default()
+                ..ScenarioInitial::dealt([&[15, 16], &[17, 18], &[19, 20], &[21, 22]])
             },
-            mode: Mode::Scenario,
-            players: 4,
-            profile: "four-seat-actions-v1".into(),
-            commanders: vec![CardId(0)],
+            vec![CardId(0)],
             cards,
-        }
+        )
     }
     pub fn actions_borrowed() -> Self {
         let mut config = Self::actions();
@@ -111,23 +104,16 @@ impl ScenarioConfig {
                 }
             })
             .collect();
-        Self {
-            initial: ScenarioInitial {
+        Self::of(
+            Mode::Scenario,
+            "four-seat-mixed-mana-v1".into(),
+            ScenarioInitial {
                 turn_step: TurnStep::PrecombatMain,
-                libraries: ScenarioInitial::library_orders([
-                    &[18, 19],
-                    &[20, 21],
-                    &[22, 23],
-                    &[24, 25],
-                ]),
-                ..ScenarioInitial::default()
+                ..ScenarioInitial::dealt([&[18, 19], &[20, 21], &[22, 23], &[24, 25]])
             },
-            mode: Mode::Scenario,
-            players: 4,
-            profile: "four-seat-mixed-mana-v1".into(),
-            commanders: vec![CardId(0), CardId(11)],
+            vec![CardId(0), CardId(11)],
             cards,
-        }
+        )
     }
 
     pub fn commander_damage() -> Self {
@@ -158,23 +144,16 @@ impl ScenarioConfig {
                 }
             })
             .collect();
-        Self {
-            initial: ScenarioInitial {
+        Self::of(
+            Mode::Scenario,
+            "four-seat-commander-damage-v1".into(),
+            ScenarioInitial {
                 turn_step: TurnStep::PrecombatMain,
-                libraries: ScenarioInitial::library_orders([
-                    &[6, 7],
-                    &[8, 9],
-                    &[10, 11],
-                    &[12, 13],
-                ]),
-                ..ScenarioInitial::default()
+                ..ScenarioInitial::dealt([&[6, 7], &[8, 9], &[10, 11], &[12, 13]])
             },
-            mode: Mode::Scenario,
-            players: 4,
-            profile: "four-seat-commander-damage-v1".into(),
-            commanders: vec![CardId(0)],
+            vec![CardId(0)],
             cards,
-        }
+        )
     }
     pub fn commander_damage_borrowed() -> Self {
         let mut config = Self::commander_damage();
@@ -211,23 +190,16 @@ impl ScenarioConfig {
                 }
             })
             .collect();
-        Self {
-            initial: ScenarioInitial {
+        Self::of(
+            Mode::Scenario,
+            "four-seat-commander-library-v1".into(),
+            ScenarioInitial {
                 turn_step: TurnStep::PrecombatMain,
-                libraries: ScenarioInitial::library_orders([
-                    &[8, 9],
-                    &[10, 11],
-                    &[12, 13],
-                    &[14, 15],
-                ]),
-                ..ScenarioInitial::default()
+                ..ScenarioInitial::dealt([&[8, 9], &[10, 11], &[12, 13], &[14, 15]])
             },
-            mode: Mode::Scenario,
-            players: 4,
-            profile: "four-seat-commander-library-v1".into(),
-            commanders: vec![CardId(4)],
+            vec![CardId(4)],
             cards,
-        }
+        )
     }
 
     pub fn command_casting() -> Self {
@@ -259,18 +231,16 @@ impl ScenarioConfig {
                 }
             })
             .collect();
-        Self {
-            initial: ScenarioInitial {
+        Self::of(
+            Mode::Scenario,
+            "four-seat-commander-casting-v1".into(),
+            ScenarioInitial {
                 turn_step: TurnStep::PrecombatMain,
-                libraries: ScenarioInitial::library_orders([&[13], &[10], &[11], &[12]]),
-                ..ScenarioInitial::default()
+                ..ScenarioInitial::dealt([&[13], &[10], &[11], &[12]])
             },
-            mode: Mode::Scenario,
-            players: 4,
-            profile: "four-seat-commander-casting-v1".into(),
-            commanders: vec![CardId(0)],
+            vec![CardId(0)],
             cards,
-        }
+        )
     }
     pub fn commander_lifecycle() -> Self {
         let mut config = Self::command_casting();
@@ -321,19 +291,17 @@ impl ScenarioConfig {
                 }
             })
             .collect();
-        Self {
-            initial: ScenarioInitial {
-                life: [6, 2, 2, 2].map(Quantity::from),
+        Self::of(
+            Mode::Scenario,
+            "four-seat-combat-game-v1".into(),
+            ScenarioInitial {
+                life: [6, 2, 2, 2].map(Quantity::from).into(),
                 turn_step: TurnStep::PrecombatMain,
-                libraries: ScenarioInitial::library_orders([&[6, 4, 5], &[10], &[16, 15], &[26]]),
-                seed: None,
+                ..ScenarioInitial::dealt([&[6, 4, 5], &[10], &[16, 15], &[26]])
             },
-            mode: Mode::Scenario,
-            players: 4,
-            profile: "four-seat-combat-game-v1".into(),
-            commanders: vec![],
+            vec![],
             cards,
-        }
+        )
     }
 
     pub fn combat_interactions() -> Self {
@@ -363,33 +331,32 @@ impl ScenarioConfig {
                 }
             })
             .collect();
-        Self {
-            initial: ScenarioInitial {
-                life: [6, 2, 2, 2].map(Quantity::from),
+        Self::of(
+            Mode::Scenario,
+            "four-seat-combat-interactions-v1".into(),
+            ScenarioInitial {
+                life: [6, 2, 2, 2].map(Quantity::from).into(),
                 turn_step: TurnStep::PrecombatMain,
-                ..ScenarioInitial::default()
+                ..ScenarioInitial::dealt([&[], &[], &[], &[]])
             },
-            mode: Mode::Scenario,
-            players: 4,
-            profile: "four-seat-combat-interactions-v1".into(),
-            commanders: vec![],
+            vec![],
             cards,
-        }
+        )
     }
 
     pub(super) fn initial_life(&self, player: PlayerId) -> Quantity {
-        self.initial.life[player.0 as usize].clone()
+        self.initial.life[player].clone()
     }
 
     pub(super) fn initial_turn_step(&self) -> TurnStep {
         self.initial.turn_step
     }
 
-    pub(super) fn initial_library_sizes(&self) -> [u32; 4] {
-        std::array::from_fn(|seat| {
+    pub(super) fn initial_library_sizes(&self) -> Seats<u32> {
+        self.seating().seats(|seat| {
             self.initial
                 .libraries
-                .get(&PlayerId(seat as u8))
+                .get(&seat)
                 .map_or(0, |cards| cards.len() as u32)
         })
     }

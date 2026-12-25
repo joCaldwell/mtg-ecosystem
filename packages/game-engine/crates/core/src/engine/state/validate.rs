@@ -10,9 +10,46 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(crate) fn seats_fit(&self) -> Result<(), RuleError> {
+        seats_fit(self)
+    }
+
     pub(crate) fn validate_state(&self) -> Result<(), RuleError> {
         validate_state(self)
     }
+}
+
+/// Every list with one place for each seat, or for each seat and member, fits
+/// this game's seating. Everything after this may read by seat.
+fn seats_fit(txn: &RulesTxn) -> Result<(), RuleError> {
+    let (rules, seating) = (&txn.state.rules, txn.seating());
+    let tables = [
+        rules.players.len(),
+        rules.graveyards.len(),
+        rules.cast_uses.len(),
+        txn.state.knowledge.visibility.len(),
+    ];
+    let matched = rules.match_state.as_ref().is_none_or(|state| {
+        let opening = state.setup.as_ref().map(|setup| setup.players.seating());
+        [
+            state.library_shuffles.seating(),
+            state.random.seat_random.seating(),
+            opening.unwrap_or(seating),
+        ] == [seating; 3]
+    });
+    let whole =
+        |handles: &[publish::StoredObjectHandle]| handles.len().is_multiple_of(seating.len());
+    let mut entries = rules.stack.iter().chain(rules.detached.values());
+    let mut effects = rules.effects.iter().chain(&rules.pending_effects);
+    if tables.iter().any(|rows| *rows != seating.len())
+        || !matched
+        || !entries.all(|entry| whole(&entry.effect_source_handles))
+        || !effects.all(|e| whole(&e.origin.source_handles) && whole(&e.target_handles))
+        || !(rules.pending_triggers.iter()).all(|trigger| whole(&trigger.source_handles))
+    {
+        return Err("snapshot seating invariant".into());
+    }
+    Ok(())
 }
 
 fn validate_stack_links(txn: &RulesTxn) -> Result<(), RuleError> {
@@ -254,8 +291,8 @@ pub(in crate::engine) fn validate_object_row(
 }
 /// The rest of [`validate_object_row`] for a physical card's row.
 pub(in crate::engine) fn validate_card_row(txn: &RulesTxn, o: &Object) -> Result<(), RuleError> {
-    if o.controller.0 >= 4
-        || o.default_controller.0 >= 4
+    if !txn.seating().has(o.controller)
+        || !txn.seating().has(o.default_controller)
         || !txn.is_live(o.controller)
         || (o.tapped && o.zone != Zone::Battlefield)
         || (o.deathtouch_damage && (o.zone != Zone::Battlefield))
@@ -282,6 +319,7 @@ pub(in crate::engine) fn validate_card_row(txn: &RulesTxn, o: &Object) -> Result
     Ok(())
 }
 fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
+    txn.seats_fit()?;
     replacement::body::validate(txn)?;
     match replacement::body::views(txn).split_first() {
         None => validate_tables(txn),
@@ -440,13 +478,13 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
         return Err("turn phase schedule invariant".into());
     }
     s.rules.turn.validate_skipped()?;
-    (s.rules.turn_order).validate(&s.rules.turn, s.rules.turn_owner)?;
+    (s.rules.turn_order).validate(txn.seating(), &s.rules.turn, s.rules.turn_owner)?;
     // Cleanup can remove land allowances before the next turn resets usage.
     // Replay proves the land count at the boundaries where it was incremented.
     let passes_unique = {
         let mut mask = 0u8;
         s.rules.passes.iter().all(|p| {
-            if p.0 >= 4 {
+            if !txn.seating().has(*p) {
                 return false;
             }
             let bit = 1u8 << p.0;
@@ -455,13 +493,10 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
             fresh
         })
     };
-    if s.rules.players.len() != 4
-        || s.knowledge.visibility.len() != 4
-        || s.rules.turn_owner.0 >= 4
+    if !txn.seating().has(s.rules.turn_owner)
         || s.rules.turn.round == 0
         || s.rules.active.is_some_and(|p| !txn.is_live(p))
-        || *s.rules.original_seating != [PlayerId(0), PlayerId(1), PlayerId(2), PlayerId(3)]
-        || s.rules.priority.0 >= 4
+        || !txn.seating().has(s.rules.priority)
         || (!txn.is_live(s.rules.priority) && !matches!(s.rules.frame, Frame::Draw))
         || s.rules.passes.len() > txn.live_players().len()
         || s.rules.passes.iter().any(|p| !txn.is_live(*p))

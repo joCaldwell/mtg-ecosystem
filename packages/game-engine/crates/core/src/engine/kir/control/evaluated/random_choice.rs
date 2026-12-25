@@ -69,9 +69,10 @@ fn random_node<'txn>(
     }
 }
 
+/// CR 707.10: a copy of a spell is created on the stack, so nobody paid for it.
 fn invocation_paid(txn: &RulesTxn) -> Result<bool, String> {
     let entry = txn.entry(txn.kernel_root()?.stack_id)?;
-    Ok(entry.payment.paid.as_ref() == Some(&entry.payment.total))
+    Ok(entry.payment.paid.as_ref() == Some(&entry.payment.total) || txn.is_spell_copy(entry))
 }
 
 /// CR 608.2d: a pick takes this many, or every object when fewer remain.

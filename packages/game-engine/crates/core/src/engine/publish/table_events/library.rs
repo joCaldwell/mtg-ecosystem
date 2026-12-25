@@ -116,8 +116,7 @@ fn placement(
         _ => return None,
     };
     let mut ordered = false;
-    let names = std::array::from_fn(|seat| {
-        let seat = PlayerId(seat as u8);
+    let names = before.seating().seats(|seat| {
         let mut names: Vec<_> = cards
             .iter()
             .filter(|&&id| shown(before, seat, id))

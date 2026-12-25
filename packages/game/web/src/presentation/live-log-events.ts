@@ -10,8 +10,9 @@ import { amount, cardPart, changeWords, joined, list, lossWords, lower, plural, 
 import { revealsIn } from './reveal-feed.ts';
 
 /** Mulligans and keeps from the opening's public tally. CR 103.5: a hand of
- * seven; CR 103.5c: a Commander game's first mulligan is free, so a kept hand
- * bottoms one card fewer than its mulligans (core: setup.rs, Bottom). */
+ * seven; CR 103.5c: a multiplayer game's first mulligan is free, so a kept hand
+ * bottoms one card fewer than its mulligans; between two players it bottoms
+ * them all (core: setup.rs, Bottom). */
 export function opening(lines: Lines, before: View | null, view: View, events: readonly VisibleTableEvent[]): void {
   const was = new Map((before?.setup?.players ?? []).map((p) => [p.player, p]));
   // The opening ends once every player kept.
@@ -20,7 +21,7 @@ export function opening(lines: Lines, before: View | null, view: View, events: r
     const prior = was.get(p.player);
     for (let m = prior?.mulligans_taken ?? 0; m < p.mulligans_taken; m++) lines.add(p.player, ['Mulliganed'], { mulligan: true });
     if (p.kept && !prior?.kept) {
-      const kept = 7 - Math.max(0, p.mulligans_taken - 1);
+      const kept = 7 - Math.max(0, p.mulligans_taken - (view.players.length > 2 ? 1 : 0));
       lines.add(p.player, [`Kept ${kept}`], { kept });
     }
   }

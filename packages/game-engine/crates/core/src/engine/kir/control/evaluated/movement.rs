@@ -754,7 +754,12 @@ fn commit_moves(
             face_down: true, ..
         } => live
             .iter()
-            .map(|object| (*object, task.inspection_lookers(*object)))
+            .map(|object| {
+                (
+                    *object,
+                    task.inspection_lookers(rules_txn.seating(), *object),
+                )
+            })
             .collect(),
         _ => BTreeMap::new(),
     };

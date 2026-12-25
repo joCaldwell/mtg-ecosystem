@@ -6,7 +6,7 @@ pub struct HypotheticalCard {
     pub symbol: String,
     pub oracle_id: String,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SeatHypothesis {
     pub hidden_hand: Vec<HypotheticalCard>,
@@ -19,7 +19,7 @@ pub struct WorldProposal {
     pub context_id: String,
     pub sampler_version: String,
     pub world_index: u64,
-    pub seats: [SeatHypothesis; 4],
+    pub seats: Seats<SeatHypothesis>,
     pub future_seed: [u8; 32],
 }
 impl WorldProposal {
@@ -119,15 +119,18 @@ impl SampleBuildWork {
     ) -> Result<Self, SearchRejection> {
         // Defensive input validation precedes every clone, sort and digest.
         // The fixed P5 table bounds admission/construction initialization by
-        // 400 cards; per-assignment interpreter construction remains resumable.
+        // a hundred cards a player; per-assignment interpreter construction remains resumable.
         proposal.validate_shape().map_err(invalid)?;
         let data = capture.data();
         let profile = &data.profile;
         if proposal.proposal_version != crate::formats::PROPOSAL_VERSION
             || proposal.context_id != capture.context_id()
             || proposal.sampler_version != SEARCH_SAMPLER
+            || proposal.seats.len() != profile.decks.len()
         {
-            return Err(invalid("proposal version, capture identity or sampler"));
+            return Err(invalid(
+                "proposal version, capture identity, sampler or number of players",
+            ));
         }
         if match_profile(&profile.match_profile).is_none_or(|p| {
             p.require_feature(&catalog, Feature::Search).is_err()
@@ -167,7 +170,7 @@ impl SampleBuildWork {
         game.rules_mut().room = capture.room;
         game.rules_mut().objects.clear();
         game.rules_mut().libraries.clear();
-        game.rules_mut().graveyards = Shared::default();
+        game.rules_mut().graveyards.iter_mut().for_each(Vec::clear);
         game.rules_mut().monarch = projection.monarch;
         game.rules_mut().day_night = view.turn.day_night;
         game.rules_mut().citys_blessing = projection.citys_blessing.clone();
@@ -196,8 +199,8 @@ impl SampleBuildWork {
         game.rules_mut().priority = view.viewer;
         game.rules_mut().frame = Frame::Priority;
         game.rules_mut().match_state = Some(MatchState {
-            library_shuffles: [0; 4],
-            random: MatchRandom::new(proposal.future_seed),
+            library_shuffles: proposal.seats.map_ref(|_| 0),
+            random: MatchRandom::new(proposal.future_seed, proposal.seats.seating()),
             setup: None,
         });
         for knowledge in &mut game.state.knowledge.visibility {

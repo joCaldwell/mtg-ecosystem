@@ -190,8 +190,8 @@ const accountApi = {
   launchGame: (seats: SeatChoice[], request_id: string, server_id?: string, title?: string) => request<GameLaunchResult>("POST", "/api/games", { seats: seatsBody(seats), request_id, title, ...(server_id ? { server_id } : {}) }),
   /** What the engine refuses of a hand-built board, or that it takes it. */
   checkBoard: (board: BoardStart, server_id?: string, signal?: AbortSignal) => request<{ admission: BoardAdmission }>("POST", "/api/games/board/check", { board, ...(server_id ? { server_id } : {}) }, signal),
-  /** `deck_id`: the deck whose playtest the board came from. */
-  launchBoard: (board: BoardStart, opponents: Opponents, deck_id: number, request_id: string, server_id?: string, printings?: Record<string, string>) => request<GameLaunchResult<BoardAdmission>>("POST", "/api/games", { board, opponents, deck_id, request_id, printings, ...(server_id ? { server_id } : {}) }),
+  /** `seats`: the playtest's seat for each of the board's; `deck_id`: the deck whose playtest it came from. */
+  launchBoard: (board: BoardStart, opponents: Opponents, seats: number[], deck_id: number, request_id: string, server_id?: string, printings?: Record<string, string>) => request<GameLaunchResult<BoardAdmission>>("POST", "/api/games", { board, opponents, board_seats: seats, deck_id, request_id, printings, ...(server_id ? { server_id } : {}) }),
   /** The token facts behind these oracle ids, for the board sent to the engine. */
   knownTokens: (ids: readonly string[], signal?: AbortSignal) => request<{ tokens: Record<string, KnownToken> }>("GET", `/api/token-printings?ids=${ids.join(",")}`, undefined, signal),
   listPrecons: () => request<{ precons: PreconSummary[] }>("GET", "/api/games/precons"),

@@ -184,12 +184,8 @@ fn holds_designation(txn: &RulesTxn, player: PlayerId, designation: PlayerDesign
 // Each nonempty wave adds at least one player and nobody loses the designation.
 fn grant_ascend(txn: &mut RulesTxn) -> Result<(), String> {
     loop {
-        if !txn
-            .state
-            .rules
-            .original_seating
-            .iter()
-            .any(|&p| txn.is_live(p) && !txn.state.rules.citys_blessing.contains(&p))
+        if !(txn.seating().all())
+            .any(|p| txn.is_live(p) && !txn.state.rules.citys_blessing.contains(&p))
         {
             return Ok(());
         }
@@ -204,7 +200,7 @@ fn grant_ascend(txn: &mut RulesTxn) -> Result<(), String> {
         {
             return Ok(());
         }
-        let mut counts = [0usize; 4];
+        let mut counts = txn.seating().seats(|_| 0_usize);
         let mut battlefield = Vec::new();
         for permanent in txn.state.rules.objects.values() {
             if permanent.present_on_battlefield() {
@@ -213,7 +209,7 @@ fn grant_ascend(txn: &mut RulesTxn) -> Result<(), String> {
             }
         }
         let mut recipients = Vec::new();
-        for &player in txn.state.rules.original_seating.iter() {
+        for player in txn.seating().all() {
             if counts[usize::from(player.0)] < 10
                 || !txn.is_live(player)
                 || txn.state.rules.citys_blessing.contains(&player)
@@ -345,7 +341,7 @@ fn validate_rule_trigger(
             RulesTxn::monarch_trigger(witness, controller) == Some(ability)
         }
     };
-    if !txn.state.rules.original_seating.contains(&controller) || !matches {
+    if !txn.seating().has(controller) || !matches {
         return Err("rule trigger does not match its occurrence".into());
     }
     match witness {

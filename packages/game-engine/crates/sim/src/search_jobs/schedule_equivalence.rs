@@ -121,8 +121,8 @@ fn first_eight_worlds_all_candidates_are_exact_across_worker_schedules() {
         );
     }
     let (aa, ab) = (
-        aggregates(&cands.candidates, &st),
-        aggregates(&cands.candidates, &pt),
+        aggregates(fix.game.seating(), &cands.candidates, &st),
+        aggregates(fix.game.seating(), &cands.candidates, &pt),
     );
     assert!(
         aa == ab

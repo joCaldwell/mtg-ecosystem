@@ -117,7 +117,7 @@ fn pod_admission_normalizes_valid_pods_and_rejects_violations() {
     let prof = match_profile("commander-foundations-v1").unwrap();
     for d in &prof.decks[..2] {
         let mut m = input.clone();
-        m.decks = std::array::from_fn(|_| d.clone());
+        m.decks = prof.decks.map_ref(|_| d.clone());
         assert!(validate_pod(c, &m).is_ok());
     }
     let base = MatchConfig::for_profile("commander-foundations-v1", [0; 32], PlayerId(0)).unwrap();

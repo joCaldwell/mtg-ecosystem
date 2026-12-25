@@ -129,11 +129,11 @@ pub(super) struct Table {
 impl Table {
     pub(super) fn new(staged: &'static Staged, index: u32, starting: u8) -> Self {
         mtg_core::install_build_identity(*crate::BUILD).unwrap();
-        let tpl = DynamicPodTemplate::admit(&staged.0, &staged.1).unwrap();
+        let tpl = DynamicPodTemplate::admit(&staged.0, &staged.1.clone().into()).unwrap();
         let pod = tpl
             .prepare(PlayerId(starting), seed_for("cap53-opening-hand", index), 0)
             .unwrap();
-        let strategy = Strategy::new(staged.0.catalog().catalog(), Policy::Develop, [0; 4]);
+        let strategy = Strategy::new(staged.0.catalog().catalog(), Policy::Develop);
         Self {
             game: Game::with_trace(pod.prepared, TraceMode::Stream),
             strategy,

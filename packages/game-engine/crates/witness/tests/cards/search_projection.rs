@@ -16,7 +16,7 @@ fn proposal(cap: &SearchCapture, forest: &str) -> WorldProposal {
         context_id: cap.context_id().into(),
         sampler_version: SEARCH_SAMPLER.into(),
         world_index: 0,
-        seats: std::array::from_fn(|s| SeatHypothesis {
+        seats: Seats::from([0, 1, 2, 3]).map(|s| SeatHypothesis {
             hidden_hand: vec![],
             ordered_library: (0..LIB)
                 .map(|i| HypotheticalCard {

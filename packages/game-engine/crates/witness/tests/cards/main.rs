@@ -109,6 +109,7 @@ mod split;
 mod stack_spell_filters;
 mod step_results;
 mod table_log;
+mod table_sizes;
 mod target_operands;
 mod token_controllers;
 mod token_creation;

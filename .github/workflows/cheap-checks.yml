@@ -17,6 +17,8 @@ jobs:
         run: python3 scripts/check-docs.py
       - name: Test ceiling
         run: python3 scripts/check-test-budget.py
+      - name: Seats are asked for, never counted
+        run: python3 scripts/check-seats.py
       - name: Rust formatting
         # rustup installs the rust-toolchain.toml channel with rustfmt.
         run: cargo fmt --all --check

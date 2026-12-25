@@ -162,7 +162,7 @@ impl TriggerInstance<'_> {
         enchanted_player: Option<PlayerId>,
     ) -> Result<(), String> {
         if enchanted_player.is_some_and(|p| {
-            !txn.state.rules.original_seating.contains(&p)
+            !txn.seating().has(p)
                 || !matches!(self.ability, EffectiveTriggerAbility::Intrinsic { .. })
         }) {
             return Err("invalid enchanted player evidence".into());

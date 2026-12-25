@@ -1,8 +1,8 @@
 //! Invariants for installed replacement effects and their object/player bindings.
 use super::valid_set_effect_targets;
 use crate::engine::{
-    ObjectId, PlayerId, Quantity, ResolvedEffect, RulesTxn, TargetEntity, TargetUse, Zone,
-    history_query, replacement,
+    ObjectId, Quantity, ResolvedEffect, RulesTxn, TargetEntity, TargetUse, Zone, history_query,
+    replacement,
 };
 use mtg_contracts::kir::{
     InstallableRule, Lasts, Ref, ReplacedEvent, Replacement, ReplacementUses, Until,
@@ -65,7 +65,7 @@ fn valid_bindings(
         ReplacedEvent::Destroy { .. } | ReplacedEvent::Move { .. }
     );
     bound.cover(named)
-        && effect.target_handles.len() == bound.objects().len() * 4
+        && txn.handles_fit(&effect.target_handles, bound.objects().len())
         && bound.iter().all(|binding| match &binding.to {
             // CR 609.7a: the source a player chose, or what an earlier
             // instruction affected.
@@ -90,7 +90,7 @@ fn valid_bindings(
                 entity: TargetEntity::Player { player },
             } => match binding.of {
                 Ref::Controller { .. } => *player == effect.origin.controller,
-                _ => txn.state.rules.original_seating.contains(player),
+                _ => txn.seating().has(*player),
             },
             replacement::Bound::One {
                 entity: TargetEntity::Object { object },
@@ -141,9 +141,9 @@ pub(super) fn valid_move_incarnation(
         .current(target)
         .is_ok_and(|object| object.zone == Zone::Battlefield)
     {
-        return (0..4).all(|viewer| {
-            txn.object_handle_id(PlayerId(viewer), target)
-                == Ok(&effect.target_handles[index * 4 + viewer as usize])
+        return txn.seating().all().all(|viewer| {
+            let handle = txn.object_handle_id(viewer, target).ok();
+            handle.is_some() && handle == effect.member_handle(txn.seating(), index, viewer)
         });
     }
     // CR 800.4a: what left with its owner made no move.
@@ -151,7 +151,7 @@ pub(super) fn valid_move_incarnation(
         return true;
     }
     // CR 400.7: the alias persists when its incarnation leaves. The journal
-    // replays the installation to authenticate all four retired aliases.
+    // replays the installation to authenticate every retired aliases.
     txn.state.rules.history.records.iter().any(|record| {
         matches!(&record.fact, history_query::HistoryFact::Moved {
             from: Some(Zone::Battlefield), appearance, ..

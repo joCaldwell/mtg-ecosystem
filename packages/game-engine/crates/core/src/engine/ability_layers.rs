@@ -169,11 +169,11 @@ impl RulesTxn {
         summary::ability_removers(self, sources)
     }
 
-    /// CR 613.7m: the active player's objects first, then turn order, as of
-    /// the moment the timestamp is assigned (`Object::keyword_rank`).
+    /// CR 101.4, 613.7m, 800.4j: `player`'s place in turn order from whose
+    /// turn it is, who may have left the game.
     #[inline]
     pub(in crate::engine) fn apnap_rank(&self, player: PlayerId) -> u8 {
-        removals::apnap_rank(self, player)
+        self.seating().distance(self.state.rules.turn_owner, player) as u8
     }
 
     /// Whether the layer-6 removal `r` applies to `target`, read in the

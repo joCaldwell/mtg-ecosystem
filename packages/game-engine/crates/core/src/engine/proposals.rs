@@ -217,7 +217,7 @@ pub(super) fn options_for<'d>(
     };
     let mut options: Vec<_> = (definition.keyed_cast_options())
         .filter(|(_, option)| option.announced_extra() && now(option))
-        .flat_map(|option| optional_costs::offers(option, place.player))
+        .flat_map(|option| optional_costs::offers(txn.seating(), option, place.player))
         .chain(optional_costs::choices_of_cost(definition))
         .collect();
     if let Some((key, option)) =

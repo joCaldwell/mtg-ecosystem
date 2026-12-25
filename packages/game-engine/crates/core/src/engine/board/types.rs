@@ -16,10 +16,13 @@ pub struct BoardHandle(pub String);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BoardStart {
-    pub seats: [BoardSeat; 4],
+    /// The players still in the game, and nobody else.
+    pub seats: Seats<BoardPlayer>,
     pub active: PlayerId,
     /// One or more, from any count: rules only compare turn numbers.
     pub turn: u64,
+    /// The turns of the player who began this one, this turn included.
+    pub round: u64,
     pub step: TurnStep,
     /// By the active player, this turn.
     pub lands_played: u32,
@@ -32,15 +35,7 @@ pub struct BoardStart {
     pub unexplained: Vec<UnexplainedFact>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum BoardSeat {
-    Playing(Box<BoardPlayer>),
-    /// Starts as a player who has left the game (CR 800.4a).
-    Unused,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BoardPlayer {
     pub life: Quantity,
@@ -310,8 +305,6 @@ pub enum BoardRefusalCode {
     TokenNotLoaded,
     TokenSizeUnknown,
     TooManyTokens,
-    /// CR 104.2a: fewer than two seats play.
-    NoOpponent,
     /// A seat or handle that names nothing on this board.
     BadReference,
     /// A handle or list entry used twice, or an amount out of range.
@@ -338,6 +331,9 @@ pub enum BoardRefusalCode {
 #[serde(deny_unknown_fields)]
 pub struct BoardExport {
     pub board: BoardStart,
+    /// The game's own seat of each player on the board: who isn't here has
+    /// left the game.
+    pub seats: Vec<PlayerId>,
     pub dropped: Vec<BoardDrop>,
 }
 

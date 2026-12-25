@@ -309,7 +309,7 @@ fn validate_target_facts(txn: &RulesTxn, frame: &Resolving) -> Result<(), String
     }
     let valid = |target: &AnnouncedTarget, facts: &TargetFacts| {
         (facts.object.is_some() || matches!(target, AnnouncedTarget::Stack { .. }))
-            && facts.controller.0 < 4
+            && txn.seating().has(facts.controller)
             && !facts.mana_value.is_negative()
             && !facts.plus_one_counters.is_negative()
             && !facts.loyalty_counters.is_negative()

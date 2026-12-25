@@ -86,7 +86,9 @@ impl GrantedBy {
                         step,
                         change,
                     },
-                ) => installers.len() == 4 && valid_effect_grant(txn, effect, step, change),
+                ) => {
+                    txn.handles_fit(installers, 1) && valid_effect_grant(txn, effect, step, change)
+                }
                 _ => false,
             }
     }
@@ -134,7 +136,7 @@ pub(in crate::engine) fn valid_grant_record(
         (
             Some(GrantKey::Static { grantor, .. }),
             Some(actions::GrantorFacts::Object { facts, handles }),
-        ) => facts.object == grantor && handles.len() == 4,
+        ) => facts.object == grantor && txn.handles_fit(handles, 1),
         (
             Some(GrantKey::Effect {
                 effect,
@@ -146,8 +148,8 @@ pub(in crate::engine) fn valid_grant_record(
                 installers,
             }),
         ) => {
-            handles.len() == 4
-                && installers.len() == 4
+            txn.handles_fit(handles, 1)
+                && txn.handles_fit(installers, 1)
                 && valid_effect_grant(txn, effect, step, change)
         }
         _ => false,

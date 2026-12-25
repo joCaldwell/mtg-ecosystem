@@ -147,7 +147,7 @@ fn refresh_effect_handles(txn: &mut RulesTxn) -> Result<Vec<EffectKey>, String> 
     let keys = txn.published_effect_keys();
     // A printed keyword is already on the public creature. Only a pending
     // damage occurrence needs a command handle for the affected controller.
-    let mut intrinsic: [Vec<EffectKey>; 4] = Default::default();
+    let mut intrinsic = txn.seating().seats(|_| Vec::<EffectKey>::new());
     if let Ok(tx) = txn.pending_damage() {
         let statics = txn.static_damage_keys()?;
         for d in &tx.entries {
@@ -258,7 +258,7 @@ fn capture_effect_handles(
     txn: &mut RulesTxn,
     key: EffectKey,
 ) -> Result<Vec<publish::HandleId<b'e'>>, String> {
-    let mut handles = Vec::with_capacity(4);
+    let mut handles = Vec::with_capacity(txn.seating().len());
     for (v, k) in txn.state.knowledge.visibility.iter_mut().enumerate() {
         if let Some((_, handle)) = k.effect_handles.iter().find(|(id, _)| *id == key) {
             handles.push(handle.clone());
@@ -468,8 +468,7 @@ fn project_effect<
             Ok(id) => Ok((Some(object), O::from(id))),
             Err(_) => {
                 let announced = e
-                    .target_handles
-                    .get(viewer.0 as usize)
+                    .member_handle(txn.seating(), 0, viewer)
                     .ok_or("missing historical effect target")?;
                 Ok((None, O::from(announced)))
             }
@@ -481,8 +480,7 @@ fn project_effect<
             .enumerate()
             .map(|(i, &object)| {
                 let announced = e
-                    .target_handles
-                    .get(i * 4 + viewer.0 as usize)
+                    .member_handle(txn.seating(), i, viewer)
                     .ok_or("missing set historical handle")?;
                 Ok((i, announced, object))
             })

@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { isAbsolute } from "node:path";
 import type { BoardStart } from "@multiverse/game-server-sdk";
+import { seatCountOk } from "../shared/contracts.ts";
 import type { AdmissionDeck, GameCards, GameIdentity, NativeAdmission, NativeBoardAdmission, NativeGameAdapter, UnplayableCard } from "../shared/contracts.ts";
 import { MAX_BOARD_REQUEST_BYTES, type NativeCatalogService } from "./native-catalog-service.ts";
 
@@ -16,12 +17,12 @@ function parseAdmissionAnswer(raw: string, pins: GameIdentity, native: readonly 
     if (answer.status === "rejected") {
       return answer.reason === "identity" ? { state: "unavailable", reason: "identity_mismatch" } : answer.reason === "profile" ? { state: "unsupported", code: "catalog", seat: 0 } : unavailable();
     }
-    if (answer.status !== "answered" || !samePins(answer, pins) || !Array.isArray(answer.seats) || answer.seats.length !== 4) {
+    if (answer.status !== "answered" || !samePins(answer, pins) || !Array.isArray(answer.seats) || answer.seats.length !== native.length) {
       return { state: "unavailable", reason: "identity_mismatch" };
     }
     const admitted: GameCards[] = [];
     for (const [index, seat] of (answer.seats as { status?: unknown; deck?: unknown; inspection?: unknown }[]).entries()) {
-      if (seat?.status === "rejected") return { state: "unsupported", code: "deck", seat: index as 0 | 1 | 2 | 3, ...gaps(seat.inspection) };
+      if (seat?.status === "rejected") return { state: "unsupported", code: "deck", seat: index, ...gaps(seat.inspection) };
       const cards = seat?.status === "admitted" ? gameCards(seat.deck, native[index]) : null;
       if (!cards) return { state: "unavailable", reason: "identity_mismatch" };
       admitted.push(cards);
@@ -79,10 +80,10 @@ export function createNativeAdmission(executable: string, identity: GameIdentity
     identity: pins,
     lifecycle_qualified: false,
     async admit(decks: readonly AdmissionDeck[], signal: AbortSignal): Promise<NativeAdmission> {
-      if (decks.length !== 4) return unavailable();
+      if (!seatCountOk(decks.length)) return unavailable();
       const native: (NativeDeck & { fill: boolean })[] = [];
       for (const [index, deck] of decks.entries()) {
-        const seat = index as 0 | 1 | 2 | 3;
+        const seat = index;
         if (deck.cards.some(card => card.role === "companion")) return { state: "unsupported", code: "companion", seat };
         const commanders = deck.cards.filter(card => card.role === "commander");
         // CR 903.3, 702.124: one commander, or two that admit-client pairs.

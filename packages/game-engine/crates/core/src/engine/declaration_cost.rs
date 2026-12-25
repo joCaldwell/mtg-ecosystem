@@ -632,10 +632,7 @@ impl Declaration {
                 let mut seen = BTreeSet::new();
                 let mut taps = declaration_taps.iter().copied().peekable();
                 for &(object, defender, _) in attacks {
-                    if !seen.insert(object)
-                        || defender == player
-                        || !txn.state.rules.original_seating.contains(&defender)
-                    {
+                    if !seen.insert(object) || defender == player || !txn.seating().has(defender) {
                         return Err("attack payment declaration invariant".into());
                     }
                     if taps.next_if_eq(&object).is_some()
@@ -654,9 +651,7 @@ impl Declaration {
                 if txn.state.rules.turn.step != TurnStep::DeclareBlockers
                     || remaining.first() != Some(&player)
                     || remaining.iter().copied().collect::<BTreeSet<_>>().len() != remaining.len()
-                    || remaining
-                        .iter()
-                        .any(|p| !txn.state.rules.original_seating.contains(p))
+                    || remaining.iter().any(|p| !txn.seating().has(*p))
                     || blocks.is_empty()
                 {
                     return Err("block payment seat invariant".into());
@@ -669,10 +664,10 @@ impl Declaration {
                 // one, or a departure can take creatures out of the declaration.
                 // The price stays locked, and `declaration_event` drops the pairs
                 // that are gone. Accepted-input replay authenticates both.
-                let mut seats = txn.state.rules.original_seating.iter();
+                let mut seats = txn.seating().all();
                 if payment.receipts.is_empty()
                     && txn.paying().is_some()
-                    && seats.all(|seat| txn.is_live(*seat))
+                    && seats.all(|seat| txn.is_live(seat))
                 {
                     for &(blocker, attacker) in blocks {
                         let controlled = txn

@@ -294,7 +294,7 @@ testkit_fields! {
         pub sacrificed: bool,
         /// Per-seat aliases already issued for the sacrificed incarnation.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub sacrifice_handles: Option<Box<[Option<publish::StoredObjectHandle>; 4]>>,
+        pub sacrifice_handles: Option<Box<Seats<Option<publish::StoredObjectHandle>>>>,
         /// CR 701.21a, 734.1: the committed departure of a chosen permanent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub chosen_sacrifice: Option<Box<ChosenSacrifice>>,

@@ -83,8 +83,7 @@ pub(in crate::engine) fn reserve_battlefield_arrivals(
 ) -> Result<(), String> {
     let index = txn.projection_index();
     let cores = ObjectCores::default();
-    for seat in 0..4 {
-        let viewer = PlayerId(seat);
+    for viewer in txn.seating().all() {
         let mut peers = arrivals
             .iter()
             .copied()
