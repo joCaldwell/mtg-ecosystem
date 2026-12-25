@@ -80,6 +80,8 @@ function reopen(db: Database, id: string, now: number, problem?: LobbyProblem) {
 
 function recover(db: Database, lobby: Lobby, now: number, notify: Notify): Lobby {
   if (lobby.state === "starting" && lobby.used_at <= now - START_TTL) reopen(db, lobby.id, now, { kind: "failed" });
+  // Deleting the game can clear its foreign key before ended() reaches the lobby.
+  else if (lobby.state === "playing" && lobby.game_id === null) reopen(db, lobby.id, now);
   else if (lobby.state === "open" && lobby.used_at <= now - DAY) close(db, lobby.id);
   else return lobby;
   tell(db, lobby.id, notify);
