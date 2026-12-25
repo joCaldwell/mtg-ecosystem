@@ -226,6 +226,12 @@ pub(in super::super) fn excluded_result(
         return Ok(chosen);
     }
     let found = named::step(cx, result).ok_or_else(|| operand("filter", "other:step_result"))?;
+    // CR 608.2c: "another" after each player sacrificed is other than yours.
+    if let Some(Verb::Sacrifice { player, .. }) = found.verb(cx)
+        && !player.names_one()
+    {
+        return Err(operand("filter", "other:each_players"));
+    }
     Ok(Ref::kept(found.name(cx), kir::StepRole::Objects))
 }
 

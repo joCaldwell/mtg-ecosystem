@@ -35,6 +35,14 @@ impl Earlier {
         self.supply.permanents()
     }
 
+    /// What the step did, when it is one of this program.
+    pub(super) fn verb<'c>(&self, cx: &'c StepCx<'_>) -> Option<&'c Verb> {
+        match self.at {
+            At::Own(index) => cx.program.instructions[index].verb(),
+            At::Creator(_) => None,
+        }
+    }
+
     /// The step's name, given now if it has none.
     pub(super) fn name(&self, cx: &mut StepCx<'_>) -> u32 {
         match self.at {

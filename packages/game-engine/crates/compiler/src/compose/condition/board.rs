@@ -246,6 +246,15 @@ pub(super) fn is_filter(
             }
         }
     }
+    // CR 608.2c: "that creature" after "if enchanted Equipment is attached to
+    // a creature" is the one it is attached to, which no reference names.
+    if !matches!(**what, ast::ObjectRef::Filter(_))
+        && let Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(host)) =
+            filter.attached_to.as_deref()
+        && crate::operands::one_filter(host).is_some()
+    {
+        return Err((site.reject)("attached_host"));
+    }
     let is = Printed::by(site.you.clone())
         .naming(site.vars)
         .describe(filter, Thing::said(filter))?;

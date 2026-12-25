@@ -711,15 +711,17 @@ impl<'a> Binder<'a> {
             },
             _ => vec![],
         };
-        // CR 111.7, 406.3: a token is no card, and nothing is known of a card
-        // exiled face down.
+        // CR 111.7, 406.3a: a token is no card, and only its owner is known of
+        // a card exiled face down.
         let card = |row: &Object| !txn.state.rules.tokens.contains_key(&row.id.card);
         let there = |row: &Object| match (zone, row.zone) {
             // CR 800.4a: "as long as" doesn't see what a departing player owns.
             (Some(ZoneExpr::Battlefield), _) => {
                 row.present_on_battlefield() && (!self.lasting || txn.duration_battlefield(row.id))
             }
-            (Some(ZoneExpr::Exile), Zone::Exile) => card(row) && row.exiled_face_down.is_none(),
+            (Some(ZoneExpr::Exile), Zone::Exile) => {
+                card(row) && (row.exiled_face_down.is_none() || filter.asks_owner())
+            }
             (Some(ZoneExpr::Graveyards), Zone::Graveyard { .. }) => card(row),
             (Some(ZoneExpr::Graveyard { .. }), Zone::Graveyard { owner }) => {
                 card(row) && owners.contains(&owner)

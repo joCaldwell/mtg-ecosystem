@@ -555,7 +555,7 @@ pub(super) fn describe(
             picks: vec![vec![]; problem.rows.len()],
         }),
         Shape::Order { min: 0, .. } => {
-            empty = Some("Keep order");
+            empty = Some("Put none");
             Some(Answer::Order { order: vec![] })
         }
         _ => None,

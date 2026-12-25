@@ -503,6 +503,14 @@ impl Pred {
         self.told_characteristics() && fixed(self)
     }
 
+    /// CR 109.3, 406.3a: whether it asks only who owns a card, which is
+    /// known of one exiled face down.
+    pub fn asks_owner(&self) -> bool {
+        self.0
+            .iter()
+            .all(|atom| matches!(atom, Atom::OwnedBy { .. }))
+    }
+
     /// True when the predicate has no atoms and admits every object.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()

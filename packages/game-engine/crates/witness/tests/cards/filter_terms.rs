@@ -69,6 +69,61 @@ fn descriptions_say_what_a_thing_is_not_and_stands_by() {
             "zone 7=E; zone 8=E; zone 9=B; zone 10=G0",
         ),
         (
+            "CR 107.1c: any number of cards from a hand on the bottom is none too",
+            &[record!(witness_only "e7f735ce-e53b-40c0-b449-1f28fdfb2484")],
+            "any; 0H Into the Fire; 0H Forest*3; 0B Mountain*3; libs Forest*20",
+            "cast 0; to_choice; mode 1; pay 4..=6; to_choice; order -; settle",
+            "hand 0=4",
+        ),
+        (
+            "CR 509.1h: the creatures it's blocking",
+            &[record!(witness_only "7d08d128-863c-4cca-837f-847ff44acef5")],
+            "any; 0B Grizzly Bears; 1B Wall of Vapor",
+            "atk 0->1; blk 1->0; settle; to PostcombatMain",
+            "zone 1=B; life 1=40",
+        ),
+        (
+            "CR 614.1a: what entered this turn deals twice that much",
+            &[
+                record!(witness_only "66290104-ac65-4eb5-bf00-89b944249e07"),
+                record!("5e7e1b23-ac4b-4f95-9388-feb099d6779f"),
+            ],
+            "any; 0B Neriv, Heart of the Storm; 0H Speedway Fanatic; 0B Mountain*2; 0B Grizzly Bears",
+            "play 1 pay=2,3; atk 1->1,4->1; to PostcombatMain",
+            "life 1=34",
+        ),
+        (
+            "CR 406.3a: who owns a card exiled face down is known",
+            &[
+                record!(witness_only "99d8c5f9-ad8f-450e-9a7c-51a4c0ca5043"),
+                record!("6e786f0b-e2cb-40ee-96bc-81945a0b35a3"),
+            ],
+            "any; 0B Cosmogoyf; 0H Demon Bolt; 0B Mountain*2",
+            "exile_hand 1; pay 2,3; settle",
+            "pt 0=1/2",
+        ),
+        (
+            "CR 707.8a: a copy of a double-faced artifact isn't one",
+            &[
+                record!(witness_only "e12b38e5-621b-4b2c-8c04-c15c41d4fc70"),
+                record!(witness_only "0b55eac6-a745-4bf4-8926-5ce83bc38d7d"),
+                record!("6c85271c-c711-49b0-a72e-9e576c33714d"),
+            ],
+            "any; 0B Tetzin, Gnome Champion; 0B Treasure Map; 0H Sculpting Steel; 0B Island*3; libs Forest*20",
+            "cast 2; pay 3..=5; choice; pickc 1; settle",
+            "zone 2=B; lib 0=20; gy 0=0",
+        ),
+        (
+            "CR 702.37c, 708.4: a spell cast face down has no flying",
+            &[
+                record!(witness_only "24697554-02fa-48ba-b51d-6bba3f85c293"),
+                record!(witness_only "0f3fff7a-cc46-4c72-9edc-fdbddd3b51b5"),
+            ],
+            "any; 0B Errant and Giada; 0L Aven Liberator; 0B Plains*4",
+            "",
+            "can_cast 1=y; can_cast_down 1=n",
+        ),
+        (
             "CR 108.3: a spell's owner puts it on the bottom of their library",
             &[
                 record!(witness_only "565ba85c-bad8-4cbd-a2ff-b4384b886308"),

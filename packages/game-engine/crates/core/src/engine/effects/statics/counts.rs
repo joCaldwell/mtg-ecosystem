@@ -171,8 +171,10 @@ fn static_members<'a>(
         let there = match (zone, target.zone) {
             (ZoneExpr::Battlefield, _) => target.present_on_battlefield(),
             (ZoneExpr::Graveyards, Zone::Graveyard { .. }) => true,
-            // CR 406.3: nothing is known of a card exiled face down.
-            (ZoneExpr::Exile, Zone::Exile) => target.exiled_face_down.is_none(),
+            // CR 406.3a: only its owner is known of a card exiled face down.
+            (ZoneExpr::Exile, Zone::Exile) => {
+                target.exiled_face_down.is_none() || shared.is_empty() && filter.asks_owner()
+            }
             (ZoneExpr::Graveyard { of }, Zone::Graveyard { owner })
             | (ZoneExpr::Hand { of }, Zone::Hand { owner }) => is(of, owner),
             _ => false,

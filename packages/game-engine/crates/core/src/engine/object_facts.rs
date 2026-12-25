@@ -467,4 +467,31 @@ impl ObjectFacts for BeforeFacts<'_> {
             _ => Tri::Unknown,
         }
     }
+    // CR 509.1g-h, 608.2h: now while it is here, else as it last was.
+    fn related(&self, how: Relation, other: &mtg_contracts::kir::Ref) -> Tri {
+        use mtg_contracts::kir::Ref;
+        let host = |holder| {
+            (self.game.current(holder).ok())
+                .and_then(|holder| holder.attached_to)
+                .and_then(AttachmentHost::object)
+        };
+        let other = match other {
+            Ref::Source => self.holder,
+            Ref::AttachedTo => self.holder.and_then(host),
+            _ => None,
+        };
+        let Some(other) = other else {
+            return Tri::Unknown;
+        };
+        if let Ok(object) = self.game.current(self.fact.object) {
+            return self.game.is_related(object, how, other).into();
+        }
+        let opposed = self.fact.combat.opposed.contains(&other);
+        match how {
+            Relation::Attached => self.fact.attached_to == Some(AttachmentHost::Object(other)),
+            Relation::Blocking => self.fact.combat.blocking && opposed,
+            Relation::Blocked => self.fact.combat.attacked.is_some() && opposed,
+        }
+        .into()
+    }
 }
