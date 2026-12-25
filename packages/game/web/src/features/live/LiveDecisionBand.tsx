@@ -4,6 +4,7 @@ import type { LateSpace } from '../../decisions/late-space.ts';
 import { finishAnswer } from '../../decisions/payment.ts';
 import { yieldLabel } from '../../decisions/priority-stops.ts';
 import { saysName } from '../../decisions/table-choice.ts';
+import { abilitySays } from '../../presentation/live-stack.ts';
 import { useDecisionRow, type DecisionRowInput, type RowAction, type RowGroup } from './live-decision-rows.tsx';
 import { Held } from './LimitPause.tsx';
 import { PaymentStrip } from './PaymentStrip.tsx';
@@ -131,9 +132,14 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   const barAlert = row ? stepNote ?? refusal ?? row.alert : null;
   // While another half of a hybrid symbol is announced, the payment stands as it was.
   const paying = useRef<ReactElement<{ busy: boolean }> | null>(null);
-  const strip = limit ? limit : payment.turning && !payment.produce && paying.current ? cloneElement(paying.current, { busy: true }) : !stage.browsed && !row?.cancelLast && payment.produce && payment.shape && explanation && !payment.equivalent ? <PaymentStrip name={payment.production ? explanation.prompt : explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
+  // A payment names what it is for: the card it turns up, or the ability's card, what it does and to what.
+  const paidFor = asked?.shape.shape === 'pay' ? asked.shape.anchor : null, paidEntry = payment.payStack && !payment.payResolving ? autopilot.topEntry : undefined;
+  const turnsUp = paidFor?.anchor === 'object' && /^Turn (?:up|face up)\b/.test(explanation?.name ?? '') ? cardAt(paidFor.object)?.hiddenFace?.name : undefined;
+  const payName = payment.production ? explanation?.prompt : turnsUp ? `Turn up ${turnsUp}`
+    : paidEntry?.ability?.text && autopilot.topSource ? abilitySays(autopilot.topSource, paidEntry.ability.text, autopilot.topCard?.onStack?.targets?.map(({ label }) => label) ?? []) : explanation?.name;
+  const strip = limit ? limit : payment.turning && !payment.produce && paying.current ? cloneElement(paying.current, { busy: true }) : !stage.browsed && !row?.cancelLast && payment.produce && payment.shape && explanation && !payment.equivalent ? <PaymentStrip name={payName ?? explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
     shape={payment.shape} payment={payment} then={explanation.then} label={payment.payLabel} clearable={!!payment.edited?.picks?.length || !!payment.produce.tapped.length} pool={model.player.pool}
-    entry={payment.payStack && !payment.payResolving ? autopilot.topEntry : undefined} view={view} cardAt={cardAt} makers={payment.payment?.makers}
+    entry={paidEntry} view={view} cardAt={cardAt} makers={payment.payment?.makers}
     pay={payment.payable ? payment.pay : null} auto={payment.auto}
     undo={payment.undo} cancel={payment.cancel} busy={!payment.ready} alert={payment.attention} retry={payment.retryAdvice}
     insufficient={payment.insufficient} waterbend={payment.waterbend} alternative={payment.alternative ?? null} redeclare={payment.production?.exit ? { label: payment.production.finish, onSelect: redeclare } : null} proceed={payment.proceed ? {

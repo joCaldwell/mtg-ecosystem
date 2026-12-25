@@ -130,6 +130,29 @@ export function sentenceTargets(text: string | null | undefined, targets: number
   return rows.length > 1 && seen === targets ? rows : undefined;
 }
 
+/** An ability as its payment names it, once its targets are chosen: "Dispeller's Capsule: destroy Midnight Clock". Its
+ * price stays out, which the payment shows beside it. A sentence too long for the bar, or whose targets
+ * don't each stand for one printed "target", gives way to the names alone. */
+export function abilitySays(source: string, text: string, targets: readonly string[]): string {
+  const said = (effect: string) => `${source}: ${effect.startsWith(source.split(/[ ,]/)[0]!) ? effect[0] : effect[0]!.toLowerCase()}${effect.slice(1)}`;
+  const aimed = targets.length ? `${source} → ${targets.join(', ')}` : source;
+  const plain = text.replace(/ ?\([^)]*\)/g, '').trim();
+  const effect = /^(?:[A-Z][^{}:"(—]* — )?[^:"]+: (.+)$/s.exec(plain)?.[1];
+  // A keyword's line, as "Equip {1}" or "Cycling {2}".
+  if (!effect) return /^[A-Z][A-Za-z' ]+?(?: ?—)?(?: ?\{[^{}]+\})+\.?$/.test(plain) ? [said(plain.replace(/ ?—?(?: ?\{[^{}]+\})+\.?$/, '')), ...targets].join(' ') : aimed;
+  const sentence = effect.split(/(?<=\.)\s+/)[0]!.replace(/\.$/, '');
+  if (/["\n—]/.test(sentence)) return aimed;
+  let seen = 0, plainly = true;
+  const phrase = /\b(?:any (?:other )?target|(?:another |up to one (?:other )?)?target (?!.*?\b(?:that|with .* equal)\b)(?:[a-z0-9 -]|n't)+?(?:(?:, [a-z -]+)+, or [a-z -]+?)?)(?='s\b|\.|,|$| (?:gets?|gains?|deals?|can't|loses?|draws?|discards?|has|becomes?|mills?|sacrifices?|until|to|and|into|onto|on|under|unless|if|for|equal|instead|face|from|fights?)\b)/gi;
+  const named = sentence.replace(phrase, (_, at: number) => {
+    const name = targets[seen++];
+    if (!name || name === 'You' && !/\b(?:to|on)\s$/i.test(sentence.slice(0, at))) plainly = false;
+    return name === 'You' ? 'you' : name ?? '';
+  });
+  if (!plainly || seen !== targets.length || /\btargets?\b/i.test(named) || source.length + named.length > 76) return aimed;
+  return /^target|^another|^any|^up to/i.test(sentence) ? `${source}: ${named}` : said(named);
+}
+
 /** A chosen mode, as the log words it. */
 /** "Mode: …", or who chose it where that was an opponent (CR 700.2e). */
 const modeLine = (label: string, chooser: string | null) => `${chooser ? `${chooser} chose the mode` : 'Mode'}: ${label.replace(/\.$/, '')}`;

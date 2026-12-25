@@ -229,7 +229,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const seatName = (player: number) => player === view.viewer ? 'You'
     : model.opponents?.find((seat) => seat.id === seatHandle(player))?.name ?? `Seat ${player + 1}`;
   const labels = useMemo<Label[]>(() => [
-    ...[...cards.values()].map((card) => ({ handle: card.id, name: card.face.name })),
+    ...[...cards.values()].map((card) => ({ handle: card.id, name: card.face.name, ...(card.hiddenFace && { hidden: card.hiddenFace.name }) })),
     ...[...aliases].flatMap(([object, id]) => { const card = cards.get(id); return card ? [{ handle: object, name: card.face.name }] : []; }),
     ...[...printed.values()].map(({ oracle_id, name }) => ({ oracle_id, name })),
     // A player candidate reads as its seat chip does, not as core words it.
