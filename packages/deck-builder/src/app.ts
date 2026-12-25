@@ -23,7 +23,7 @@ import { extname, join, resolve, sep } from "node:path";
 import { brotliCompressSync, constants as zlib, gzipSync } from "node:zlib";
 import type { Database } from "./sqlite.ts";
 import { type Actor, PermissionError, requireAdmin, requireDeckOwner } from "./actor.ts";
-import { handleLobby } from "./lobbies.ts";
+import { handleLobby, lobbyPort } from "./lobbies.ts";
 import { LOBBY_ROUTES, routePattern, type TogetherRoute } from "./together.ts";
 import { commentInbox, deckComments, deleteComment, markCommentsSeen, postComment, setCommentsOff } from "./comments.ts";
 import { readRequestBody } from "./http-body.ts";
@@ -214,7 +214,6 @@ function compressed(req: IncomingMessage, body: string, preferBrotli: boolean): 
 }
 
 export function createApp(db: Database, opts: AppOptions = {}) {
-  const application = opts.application?.(applicationPorts(db));
   const mode = opts.mode ?? getMode();
   const auth = mode === "hosted" ? opts.auth ?? (process.env.BETTER_AUTH_SECRET ? createHostedAuth(db) : undefined) : undefined;
   const rateLimit = createRateLimiter();
@@ -233,6 +232,10 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   const notify = (userId: number, change: Change) => {
     for (const res of listeners.get(userId) ?? []) res.write(`data: ${JSON.stringify(change)}\n\n`);
   };
+  // A coordinator call can still roll back. Send only an invalidation, outside its transaction.
+  const lobbyPresence = new Map<string, number>();
+  const lobbyChanged = (user: number) => queueMicrotask(() => notify(user, { kind: "lobbies", resources: ["lobbies"] }));
+  const application = opts.application?.({ ...applicationPorts(db), lobbies: lobbyPort(db, lobbyChanged) });
   const notifyAll = (change: Change) => { for (const id of listeners.keys()) notify(id, change); };
   const agents = createAgentEndpoint(db, { mode, version: APP_VERSION, onChange: notify, verifyOAuth: auth?.verifyAccessToken, rateLimit, withDatabase: work => withDatabase(work) });
 
@@ -312,8 +315,12 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   route("POST", /^\/api\/playgroups\/mentions\/seen$/, (actor, _p, body) => markMentionsSeen(db, actor, body));
   // ---------- playing with friends (contract §18.9); UI only, no MCP tool ----------
   for (const [name, { method, path }] of Object.entries(LOBBY_ROUTES) as [keyof typeof LOBBY_ROUTES, TogetherRoute][]) {
-    if (name === "preview") publicRoute(routePattern(path), (viewer, [code], body) => handleLobby(db, name, viewer, code, body));
-    else route(method, routePattern(path), (actor, [id], body) => handleLobby(db, name, actor, id, body));
+    const handler: PublicHandler = (actor, [id], body, _url, req) => handleLobby(db, name, actor, id, body, {
+      tables: application?.tables, seen: lobbyPresence, notify: lobbyChanged,
+      guessed: () => { if (mode === "hosted") rateLimit("claim", clientIp(req)); },
+    });
+    if (name === "preview") publicRoute(routePattern(path), handler);
+    else route(method, routePattern(path), handler);
   }
   // ---------- deck comments and suggestions (contract §19.1, §19.3); UI only, no MCP tool ----------
   // Told: the deck's owner and people mentioned (their Inbox), and fellow members whose feed shows it.
@@ -1080,7 +1087,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         // Showing or hiding UI controls changes no data any view displays, so it
         // must not make every open view refetch (a price-source change still does).
         const preferenceOnly = url.pathname === "/api/preferences/sleeves" || url.pathname === "/api/preferences/table" || url.pathname === "/api/preferences/folders" || url.pathname === "/api/settings" && Object.keys(body).length > 0 && Object.keys(body).every(k => k === "sidebar_collapsed");
-        if (r.mutates && !outcome?.command.replayed && url.pathname !== "/api/account" && !quiet.has(url.pathname)) notify(actor!.user_id, {
+        if (r.mutates && !outcome?.command.replayed && url.pathname !== "/api/account" && !url.pathname.startsWith("/api/lobbies/") && !quiet.has(url.pathname)) notify(actor!.user_id, {
           kind: url.pathname.split("/")[2] ?? "change",
           resources: preferenceOnly ? ["preferences"] : outcome?.command.resources ?? commandResources(operation),
           global_resources: outcome?.command.global_resources,

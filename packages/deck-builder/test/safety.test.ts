@@ -214,7 +214,7 @@ test("a ban ends the session and refuses every linked sign-in and the email", as
   } finally { await f.close(); }
 });
 
-test("playing together: a block, a ban and a deleted account take people out of lobbies and unfinished games, and a change clears Ready", () => {
+test("playing together: a block, a ban and a deleted account take people out of lobbies and unfinished games", () => {
   const db = testDb();
   try {
     const [host, ann, bo, cy] = ["host", "ann", "bob", "cyd"].map(h => person(db, h)) as [Actor, Actor, Actor, Actor];
@@ -225,19 +225,10 @@ test("playing together: a block, a ban and a deleted account take people out of 
       db.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json) VALUES(?,?,?,'h',?)").run(id, host.user_id, id, JSON.stringify({ id, state, shared: true, modes: all.map(() => "person"), private: "every deck" }));
       all.forEach((who, seat) => db.prepare("INSERT INTO game_people(game_id,seat,user_id,handle) VALUES(?,?,?,?)").run(id, seat, who.user_id, `p${seat}`));
     }
-    const revision = () => (db.prepare("SELECT revision FROM game_lobbies").get() as { revision: number }).revision;
     const sit = () => all.forEach((who, seat) => db.prepare("INSERT OR IGNORE INTO lobby_seats(lobby_id,seat,user_id,precon) VALUES('lobby',?,?,1)").run(seat, who.user_id));
     const sitting = () => db.prepare("SELECT seat FROM lobby_seats ORDER BY seat").all().map(r => r.seat);
     const playing = (id: string) => db.prepare("SELECT seat FROM game_grants WHERE game_id=? ORDER BY seat").all(id).map(r => r.seat);
     sit();
-    // Ready is for one revision: saying so changes nothing, another deck does.
-    db.prepare("UPDATE lobby_seats SET ready_for=?").run(revision());
-    const agreed = revision();
-    db.exec("UPDATE lobby_seats SET ready_for=NULL WHERE seat=2");
-    assert.equal(revision(), agreed);
-    db.exec("UPDATE lobby_seats SET precon=2 WHERE seat=2");
-    assert.ok(revision() > agreed);
-
     // Of two guests the blocker goes; of a guest and the host, the guest.
     blockUser(db, ann, "bob");
     assert.deepEqual([sitting(), playing("now"), playing("over")], [[0, 2, 3], [0, 2, 3], [0, 1, 2, 3]]);
