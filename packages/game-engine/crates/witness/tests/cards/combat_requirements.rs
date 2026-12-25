@@ -162,7 +162,8 @@ fn attacks_that_text_and_spells_require_or_forbid() {
             "each creature attacks a player other than the Saga's controller",
             &[MAXIMUM_CARNAGE],
             "any; 0H Maximum Carnage; 0B Mountain*5; 1B Grizzly Bears; libs Island*8",
-            "play 0 pay=1..=5; to_main 1; refuse -; refuse 6->0; atk 6->2",
+            "play 0 pay=1..=5; to_main 1; refuse -; refuse 6->0; \
+             chk must 1=Grizzly Bears must attack a player other than Seat 1 if able (Maximum Carnage); atk 6->2",
             "",
         ),
         (

@@ -311,6 +311,11 @@ fn check_view_and_stack(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) ->
             let modes = slots.iter().map(|s| s.mode.as_deref().unwrap_or("-"));
             assert_eq!(modes.collect::<Vec<_>>().join("|"), rhs, "{raw}");
         }
+        "must" => {
+            let slots = context().slots;
+            let must = slots.iter().filter_map(|s| s.requirement.as_deref());
+            assert_eq!(must.collect::<Vec<_>>().join("|"), rhs, "{raw}");
+        }
         "title" => assert_eq!(context().name, rhs, "{raw}"),
         // Who is asked now.
         "asks" => assert_eq!(

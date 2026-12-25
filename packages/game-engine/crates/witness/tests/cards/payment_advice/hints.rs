@@ -136,6 +136,8 @@ fn mana_hints_match_the_payment_that_follows() {
         COUNTED_SIZES[2],
         COUNTED_SIZES[3],
         COUNTED_SIZES[5],
+        record!("15679808-baba-4a11-b111-f313ce24197f"),
+        record!(witness_only "5502741a-e3b9-454e-8121-4360a6db6750"),
     ];
     let stolen = "step=Untap; 1L Grizzly Bears; 0B Stolen Strategy; libs Island*6; 0B Mountain";
     let haven = "0B Haven of the Spirit Dragon; 0B Mountain";
@@ -278,6 +280,20 @@ fn mana_hints_match_the_payment_that_follows() {
         (
             "0H Grizzly Bears; 0B Forest; 0B Heliod, God of the Sun; 0B Cryptolith Rite; 0B Glorious Anthem*2",
             "",
+            "cast 0",
+            false,
+        ),
+        // CR 400.7, 602.5: Mirrex makes a color only the turn it enters, and the
+        // Sphere three mana only beside an opponent with three poison counters.
+        (
+            "0H Coiling Oracle; 0B Mirrex; 0B Glistening Sphere; 0B Mountain",
+            "",
+            "cast 0",
+            true,
+        ),
+        (
+            "0H Coiling Oracle; 0H Mirrex; 0B Glistening Sphere; 0B Mountain",
+            "land 1",
             "cast 0",
             false,
         ),
