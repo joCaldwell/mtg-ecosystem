@@ -802,13 +802,14 @@ impl<'a> Walker<'a> {
             }
             names_source = outcome.names_source;
         } else if printed_ref == Some("affected-object")
-            && self.member_of("/effect/scope/spells", path)
+            && path.starts_with("/effect/multiplier/")
+            && self.paths.object("/effect/scope/spells").is_some()
         {
             // CR 601.2f: "for each target" of a cost rule counts the
             // targets of each spell the rule adjusts.
             self.refer(path.to_owned(), bound_var("/effect/scope/spells"));
         } else if printed_ref == Some("affected-object")
-            && self.member_of("/effect/what", path)
+            && !discourse::within("/effect/what", path)
             && let Some(changed) = self.changed_one("/effect/what")
         {
             self.refer(path.to_owned(), changed);

@@ -212,18 +212,7 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
             source_block: cx.source_block,
         });
     }
-    // CR 601.2c, 608.2h: the recipient is chosen before the number is read. A
-    // number that announces a target of its own prints it first.
-    let first = cx.program.targets.len();
-    let before = (cx.program.targets.clone(), cx.slots.clone());
-    let mut hit = recipients(cx, to, relative.as_ref())?;
-    let chosen = cx.program.targets.len();
-    let mut amount = number(cx)?;
-    if first < chosen && chosen < cx.program.targets.len() {
-        (cx.program.targets, *cx.slots) = before;
-        amount = number(cx)?;
-        hit = recipients(cx, to, relative.as_ref())?;
-    }
+    let (hit, amount) = cx.then_number(|cx| recipients(cx, to, relative.as_ref()), number)?;
     let verb = Verb::Damage {
         source,
         hits: vec![kir::DamageHit { to: hit, amount }],

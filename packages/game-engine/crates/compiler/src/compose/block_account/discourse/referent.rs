@@ -532,10 +532,12 @@ impl Walker<'_> {
             path.strip_prefix(at)
                 .is_some_and(|rest| rest.starts_with('/') && !rest.starts_with("/instead/"))
         });
-        let same_step = at_scope == path_scope
-            && (at_step == path_step
-                || contains
-                || (binding && sentence_of(at) == sentence_of(path)));
+        let looped = (at.strip_suffix("/each")).is_some_and(|step| within(step, path));
+        let same_step = looped
+            || at_scope == path_scope
+                && (at_step == path_step
+                    || contains
+                    || (binding && sentence_of(at) == sentence_of(path)));
         let cost = at.starts_with("/costs/");
         // CR 608.2c: "The owner of target permanent shuffles it": the
         // target the instruction's player is read from is the one object
@@ -569,16 +571,13 @@ impl Walker<'_> {
             // A selection an instruction evaluates in a description, or
             // its own instruction is still choosing, has members only that
             // instruction can bind.
-            // CR 611.3a, 613.1: in a static, a mention in a change of the
-            // effect whose described set it names reads each member as the
-            // change applies to it ("each other non-Aura enchantment ...
-            // its mana value").
             // CR 608.2c: "each other creature becomes a copy of that
             // creature": the one targeted before, not each of the group.
             Named::Selection if !acted && self.after_target(anaphor, at) => return Ok(None),
-            Named::Selection if self.member_of(at, path) => {
+            Named::Selection if !acted && same_step && self.describes(at, path) => {
                 referent(Ok(bound_var(at)), Tier::Acted)
             }
+            Named::Selection if !acted && !same_step && self.in_number(at) => return Ok(None),
             Named::Selection if !acted => return Err(no("ref:evaluated")),
             Named::Selection => {
                 referent(Ok(ResolvedRef::Past(Past::Picked(at.into()))), Tier::Acted)

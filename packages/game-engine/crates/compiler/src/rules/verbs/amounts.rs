@@ -356,6 +356,8 @@ impl StepCx<'_> {
         let amount = self.unbound(printed)?;
         let value = match x.several {
             true => {
+                let before = crate::compose::names::nodes(&self.program.instructions);
+                self.vars.names.reserve(before);
                 let id = self.vars.names.next();
                 x.unplaced.replace(Some((id, amount)));
                 Amount::Var {
@@ -366,6 +368,27 @@ impl StepCx<'_> {
         };
         x.value.replace(Some(value.clone()));
         Ok(Some(value))
+    }
+
+    /// CR 601.2c, 608.2h: what a step acts on and its number. What it acts on
+    /// is chosen before the number is read, so the number can read it. A
+    /// number that announces a target of its own prints it first.
+    pub(super) fn then_number<T>(
+        &mut self,
+        mut on: impl FnMut(&mut Self) -> Result<T, Failure>,
+        mut number: impl FnMut(&mut Self) -> Result<Amount, Failure>,
+    ) -> Result<(T, Amount), Failure> {
+        let first = self.program.targets.len();
+        let before = (self.program.targets.clone(), self.slots.clone());
+        let chosen = on(self)?;
+        let last = self.program.targets.len();
+        let amount = number(self)?;
+        if first == last || last == self.program.targets.len() {
+            return Ok((chosen, amount));
+        }
+        (self.program.targets, *self.slots) = before;
+        let amount = number(self)?;
+        Ok((on(self)?, amount))
     }
 
     /// The number `printed` that a sentence says X is.

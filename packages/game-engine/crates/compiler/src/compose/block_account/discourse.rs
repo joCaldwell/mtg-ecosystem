@@ -661,88 +661,25 @@ impl Walker<'_> {
         }
     }
 
-    /// Whether the mention at `path` names each member of the static
-    /// effect's described set at `at`: the block is a static, `at` is the
-    /// subject of a `modify` effect, and the mention is in one of its
-    /// changes, outside a condition and outside a quoted ability (which
-    /// keeps its own account). The set's own filter and the static's
-    /// condition are not changes, so they keep `ref:evaluated`.
-    pub(super) fn member_of(&self, at: &str, path: &str) -> bool {
-        // CR 601.2f: the multiplier of a cost rule can name the spell
-        // whose casting cost is being determined.
-        if at == "/effect/scope/spells" && path.starts_with("/effect/multiplier/") {
-            return self.kind == "static"
-                && self.tree.nodes("/effect").any(|node| {
-                    matches!(
-                        node,
-                        ast::AbilityNode::StaticEffect(ast::StaticEffect::CostModification(_))
-                    )
-                })
-                && matches!(
-                    self.paths.object(at),
-                    Some(ast::ObjectRef::Each(each))
-                        if each.filter.cls == Some(ast::ObjectFilterCls::Spell)
-                );
-        }
-        // CR 614.12: "for each mana spent to cast it" asks about each
-        // permanent as it enters.
-        if at == "/effect/what" && path == "/effect/multiplier/what" {
-            return self.kind == "static"
-                && self.mana_spent_on(path)
-                && matches!(self.paths.object(at), Some(ast::ObjectRef::Each(_)));
-        }
-        // CR 608.2c, 608.2f: a loop's body names the one it is at.
-        if let Some(step) = at.strip_suffix("/each") {
-            return matches!(self.paths.effect(step), Some(ast::Effect::ForEach(_)))
-                && matches!(self.paths.object(at), Some(ast::ObjectRef::Each(_)))
-                && within(&format!("{step}/effects"), path);
-        }
-        // CR 120.3, 608.2h: an instruction whose damage source is "each"
-        // object is dealt by every member, each with its own amount and
-        // recipients, so its other operands read the member dealing it.
-        if let Some(step) = at.strip_suffix("/source") {
-            return matches!(self.paths.object(at), Some(ast::ObjectRef::Each(_)))
-                && matches!(self.paths.effect(step), Some(ast::Effect::Damage(_)))
-                && path
-                    .strip_prefix(step)
-                    .is_some_and(|rest| rest.starts_with('/') && !within("/source", rest))
-                && !(step.len() + 1..path.len())
-                    .filter(|&end| path.as_bytes()[end] == b'/')
-                    .any(|end| self.paths.ability(&path[..end]).is_some());
-        }
-        // CR 608.2f, h: "put a number of +1/+1 counters on each other creature
-        // equal to that creature's toughness": each is measured for itself.
-        let group = matches!(
-            self.paths.object(at),
-            Some(ast::ObjectRef::Each(_) | ast::ObjectRef::All(_))
-        );
-        if let Some((step, to)) = at.rsplit_once('/')
-            && group
-            && matches!(
-                (self.paths.effect(step), to),
-                (Some(ast::Effect::PutCounters(_)), "on") | (Some(ast::Effect::Pump(_)), "what")
-            )
-        {
-            return within(step, path) && !within(at, path);
-        }
-        let Some(effect) = at.strip_suffix("/what") else {
-            return false;
-        };
-        let Some(rest) = path.strip_prefix(effect) else {
-            return false;
-        };
-        self.kind == "static"
-            && self.tree.nodes(effect).any(|node| {
-                matches!(
-                    node,
-                    ast::AbilityNode::StaticEffect(ast::StaticEffect::Modify(_))
-                )
-            })
-            && rest.starts_with("/modifiers/")
-            && !rest.split('/').any(|segment| segment == "condition")
-            && !(effect.len() + 1..path.len())
+    /// CR 608.2f, h: a description describes one thing. Whatever else its own
+    /// instruction or static effect says of it is said of each of those it
+    /// describes ("those creatures each get +X/+0, where X is its toughness",
+    /// "pay life equal to its mana value rather than its mana cost"). Its own
+    /// words are read before any is found, and a quoted ability has an
+    /// account of its own.
+    pub(super) fn describes(&self, at: &str, path: &str) -> bool {
+        !within(at, path)
+            && !(1..path.len())
                 .filter(|&end| path.as_bytes()[end] == b'/')
-                .any(|end| self.paths.ability(&path[..end]).is_some())
+                .any(|end| !within(&path[..end], at) && self.paths.ability(&path[..end]).is_some())
+    }
+
+    /// CR 608.2c: whether the thing at `at` is only counted or measured for a
+    /// number, so no later word means it.
+    pub(super) fn in_number(&self, at: &str) -> bool {
+        at.match_indices('/').any(|(end, _)| {
+            (self.tree.nodes(&at[..end])).any(|node| matches!(node, ast::AbilityNode::Amount(_)))
+        })
     }
 
     /// The referent the instruction at `step` acted on, as resolved.
