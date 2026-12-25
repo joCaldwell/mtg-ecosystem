@@ -119,7 +119,7 @@ impl<'a> Action<'a> {
                 Quantity::from(&*step.amount),
                 &step.for_each,
             ),
-            ast::Effect::Variant99(step) => {
+            ast::Effect::Variant98(step) => {
                 let verb = match step.effect {
                     ast::ReplacementEventVariant4Event::GainLife => ActionVerb::Gain,
                     ast::ReplacementEventVariant4Event::LoseLife => ActionVerb::Lose,
@@ -885,7 +885,7 @@ fn repeats(previous: &ast::Sentence, current: &ast::Sentence, actor: &ast::Playe
     let who = match expected.steps.as_mut_slice() {
         [ast::Effect::Draw(s)] if s.optional.is_none() => &mut s.who,
         [ast::Effect::Mill(s)] if s.optional.is_none() => &mut s.who,
-        [ast::Effect::Variant99(s)] if s.optional.is_none() => &mut s.who,
+        [ast::Effect::Variant98(s)] if s.optional.is_none() => &mut s.who,
         _ => return false,
     };
     if !matches!(**who, ast::PlayerRef::You(_)) {

@@ -419,6 +419,7 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
         C::PlayerComparison(test) => players::comparison(site, path, test)?,
         C::LifeTotal(life) => players::life_total(site, path, life)?,
         C::PlayerCounters(counters) => players::player_counters(site, path, counters)?,
+        C::ChoseOption(chosen) => players::chose_option(site, path, chosen)?,
         C::ZoneChangeHistory(history) => source_entered_this_turn(site, history)?,
         // CR 508.1a, 608.2i: what one thing attacked or blocked.
         C::CombatActionHistory(clause) => {

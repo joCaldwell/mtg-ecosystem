@@ -16,7 +16,7 @@ impl Walker<'_> {
         // "Each opponent secretly chooses ...": those who choose.
         if path
             .strip_suffix("/who")
-            .is_some_and(|step| matches!(self.paths.effect(step), Some(ast::SecretChoice(_))))
+            .is_some_and(|step| matches!(self.paths.effect(step), Some(ast::Effect::ChooseOption(_))))
         {
             self.evaluated(path.to_owned());
             self.member_row(path);

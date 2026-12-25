@@ -1003,7 +1003,8 @@ function parsePlayerCounters(c: Cursor, g: ConditionGrammar): Condition | null {
   return c.attempt(c => {
     const who = g.parsePlayerRef(c);
     if (!who || c.word("have", "has") === null) return null;
-    const comparison = parseComparison(c, g);
+    // CR 122.1: "has a rad counter" is one or more.
+    const comparison: Comparison | null = c.word("a", "an") !== null ? { op: "ge", value: one } : parseComparison(c, g);
     if (!comparison) return null;
     const counter = c.isWord("counter", "counters") ? "any" : g.parseCounterSpec(c);
     if (!counter || c.word("counter", "counters") === null) return null;

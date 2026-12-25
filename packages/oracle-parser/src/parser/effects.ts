@@ -55,7 +55,6 @@ import { foldCoinFlipOutcome, parseDivisionTargets, parseQuantityOp, parseRandom
 import { clashOutcomeHasClash, parseClashOutcomeCondition, parseKeywordActionStep } from "./keyword-actions.ts";
 import { parseBeheldCondition } from "./behold.ts";
 import { parseVoteResultCondition, parseVoteRiderChoice, voteReferencesResolved } from "./votes.ts";
-import { parseSecretChoiceDamage } from "./secret-choices.ts";
 import { parseOnePile, parsePileStep, pileReferencesResolved } from "./piles.ts";
 import { parseSearchZones } from "./search.ts";
 import { parseLibraryScan } from "./library-scan.ts";
@@ -160,6 +159,24 @@ function containsEffect(value: unknown, kind: Effect["effect"]): boolean {
 // Sentences
 // ---------------------------------------------------------------------------
 
+/** "If all chose A, … If all chose B, … Otherwise, …": the fallback follows
+ * neither, and no instruction changes what was chosen (CR 608.2c). */
+function neitherChoice(first: Sentence | undefined, second: Sentence): Condition | null {
+  const [a, b] = [first?.condition, second.condition];
+  return a?.condition === "chose-option" && b?.condition === "chose-option" && a.option !== b.option &&
+      a.who.player === b.who.player && !first?.otherwise
+    ? { condition: "all-of", conditions: [{ condition: "not", of: a }, { condition: "not", of: b }] } : null;
+}
+
+/** "If each opponent chose silence, … deals 4 damage to each of them": them
+ * are the players the condition names. */
+function damageTheChoosers({ condition, steps }: Sentence): void {
+  if (condition?.condition !== "chose-option") return;
+  for (const step of steps)
+    if (step.effect === "damage" && step.to.to === "object" && step.to.ref.ref === "each" && step.to.ref.filter.fromAmong?.ref === "them")
+      step.to = { to: "player", ref: condition.who };
+}
+
 export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null {
   const previousSubject = ctx.lastSubject;
   const previousPlayer = ctx.lastPlayer;
@@ -167,8 +184,6 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
   const result = c.attempt((c): Sentence[] | null => {
     const addedStep = ctx.triggerScope === "first-upkeep" && parseUpkeepInsertion(c);
     if (addedStep) return [{ steps: [addedStep] }];
-    const secretChoice = parseSecretChoiceDamage(c);
-    if (secretChoice) return [{ steps: [secretChoice] }];
     const reselection = ctx.triggerScope === "stack-single-target" && parseRandomReselectionOfSingleTarget(c);
     if (reselection) return [{ steps: [reselection] }];
     const exchange = ctx.triggerScope === "enters-permanent" && parseEnteredPermanentExchange(c);
@@ -270,6 +285,7 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
       if (sentences.length > 0 && c.attempt((c) => (c.word("otherwise") !== null ? true : null))) {
         const previous = sentences[sentences.length - 1];
         if (!previous.condition || previous.otherwise) return c.fail("one otherwise branch after a condition");
+        const neither = neitherChoice(sentences.at(-2), previous);
         c.punct(",");
         // An elided actor in the fallback is you, never the player of the
         // sentence it replaces ("If they do, they … Otherwise, exile …").
@@ -282,6 +298,10 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
         const steps = parseSteps(c, ctx);
         if (!steps) return null;
         if (!c.punct(".") && !c.done()) return null;
+        if (neither) {
+          sentences.push({ condition: neither, conditionKind: "if", steps });
+          continue;
+        }
         const on = otherwiseScope(previous, steps);
         if (!on) return c.fail("unambiguous otherwise condition or action outcome");
         previous.otherwise = { on, steps };
@@ -429,6 +449,7 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
     if (!castCopiesAreCreated(sentences)) return c.fail("card copy made before 'the copy' is cast");
     markConditionalContinuations(c, sentences);
     if (grantsSuspendAfterCounterFilter(sentences)) return c.fail("exile with counters, not a counter filter, before a suspend grant");
+    sentences.forEach(damageTheChoosers);
     return sentences.length ? recorder.finish(sentences) : null;
   });
   if (result === null) { ctx.lastSubject = previousSubject; ctx.lastPlayer = previousPlayer; }
@@ -1735,6 +1756,17 @@ const parseChoose: StepParser = transactionalStep((c, ctx, options) => {
   // (CR 101.1, 701.20a); only your own imperative has a printed case.
   const secret = !ctx.impliedActor && c.attempt(c => c.words("secretly", "choose") && c.words("an", "opponent") ? true : null);
   if (secret) return [{ effect: "choose-object", who: c.imperativeController(), what: { player: "an-opponent" }, secret: true }];
+  // CR 101.4: "each opponent secretly chooses silence or snitch, then the
+  // choices are revealed".
+  const hidden = c.attempt((c): Effect | null => {
+    const who = parsePlayerRef(c);
+    if (!who || !c.words("secretly", "chooses")) return null;
+    const named = parseNamedOptions(c, c => c.punct(",") !== null && c.words("then", "the", "choices", "are", "revealed"));
+    if (!named) return null;
+    ctx.lastPlayer = who;
+    return { effect: "choose-option", who, options: named, secret: true };
+  }, "preserve");
+  if (hidden) return [hidden];
   const who = parseActor(c, ctx, "choose", "chooses");
   if (!who) return null;
   // CR 101.4: "choose left or right" names a seat direction.

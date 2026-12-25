@@ -360,6 +360,26 @@ fn lower_sentence_steps<'a>(
             at += 1;
             continue;
         }
+        // CR 101.4: the later sentences act on what was chosen in secret.
+        if let ast::Effect::ChooseOption(choice) = s
+            && choice.secret.is_some()
+        {
+            reads_only(s, &["who", "options", "secret"])?;
+            if at + 1 != sentence.steps.len() || reads(at..at + 1) {
+                return Err(step("secret-choice", "following_steps"));
+            }
+            let rest = &effects[effects.len() - sentences.len()..];
+            sentences.by_ref().for_each(drop);
+            let _names = vars.names.scope();
+            let instruction =
+                choices::secret(&mut cx, choice, rest, |branch, slots, effects| {
+                    append_spell_effects(branch, effects, block, slots, scope, context, vars)
+                })?;
+            program.instructions.push(instruction);
+            crate::references::lowered(s, program.instructions.len() - 1);
+            at += 1;
+            continue;
+        }
         // CR 701.38a: a vote encloses every later sentence of its
         // block, the readers of its tally.
         if matches!(s, ast::Effect::Vote(_)) {
@@ -533,7 +553,7 @@ fn lower_sentence_steps<'a>(
         // CR 614.15: an alternative lowers as though its original never
         // happened, since only one of them does; the original's own
         // instruction then precedes it again.
-        if cx.x.is_none() && reads_x(s) && !matches!(s, ast::Effect::Variant105(_)) {
+        if cx.x.is_none() && reads_x(s) && !matches!(s, ast::Effect::Variant104(_)) {
             cx.x = tap::result_x(&mut cx, s)?;
         }
         let original = set_aside_original(&mut cx, s);
@@ -628,9 +648,6 @@ fn set_aside_original(cx: &mut StepCx<'_>, step: &ast::Effect) -> Option<Instruc
 pub(super) fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failure> {
     if let Some(instruction) = super::choices::tied(cx, s)? {
         return Ok(instruction);
-    }
-    if matches!(s, ast::SecretChoice(_)) {
-        return super::choices::secret(cx, s);
     }
     let scope = cx.vars.scope();
     let outer = cx.choice.take();

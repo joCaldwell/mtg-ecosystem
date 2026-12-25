@@ -300,12 +300,6 @@ pub(super) fn spans(
                         vec![format!("/effects/{i}/steps/{j}/prevention/after/0")],
                     ));
                 } else if let Some(last) = kept.last_mut().filter(|_| {
-                    matches!(effects, [only] if matches!(only.steps.as_slice(), [ast::SecretChoice(_)]))
-                }) {
-                    // "If each opponent chose ...", "Otherwise, ...": what the
-                    // choices revealed bring about.
-                    last.1 = b;
-                } else if let Some(last) = kept.last_mut().filter(|_| {
                     let before = effects.get(kept_len - 1);
                     sentence.starts_with("Otherwise, ")
                         && before.is_some_and(|sentence| sentence.otherwise.is_some())

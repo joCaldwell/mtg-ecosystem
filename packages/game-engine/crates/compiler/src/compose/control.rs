@@ -91,8 +91,8 @@ macro_rules! may_fields {
             E::SwitchPt($effect) => $fields,
             E::Variant25($effect) => $fields,  // transform
             E::Variant52($effect) => $fields,  // keyword action
-            E::Variant105($effect) => $fields, // tap / untap
-            E::Variant111($effect) => $fields, // scry / surveil
+            E::Variant104($effect) => $fields, // tap / untap
+            E::Variant110($effect) => $fields, // scry / surveil
             _ => $other,
         }
     }};

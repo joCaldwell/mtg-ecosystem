@@ -27,7 +27,7 @@ pub(super) fn stable_rereads(
         || !steps[first..last].iter().all(|step| {
             matches!(
                 step,
-                ast::Effect::Draw(_) | ast::Effect::Variant99(_) | ast::Effect::Damage(_)
+                ast::Effect::Draw(_) | ast::Effect::Variant98(_) | ast::Effect::Damage(_)
             )
         })
     {
@@ -355,7 +355,7 @@ pub(super) fn sentence_x(
         let who = match sentence.steps.first() {
             Some(ast::Effect::Draw(draw)) => Some(&draw.who),
             Some(ast::Effect::Mill(mill)) => Some(&mill.who),
-            Some(ast::Effect::Variant99(life)) => Some(&life.who),
+            Some(ast::Effect::Variant98(life)) => Some(&life.who),
             _ => None,
         };
         if let Some(who) = who

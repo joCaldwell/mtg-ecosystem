@@ -59,7 +59,7 @@ pub(crate) fn is_evaluated(step: &ast::Effect) -> bool {
     matches!(
         step,
         ast::Effect::Draw(_)
-            | ast::Effect::Variant99(_)
+            | ast::Effect::Variant98(_)
             | ast::Effect::SetLifeTotal(_)
             | ast::Effect::Damage(_)
             | ast::Effect::PutCounters(_)

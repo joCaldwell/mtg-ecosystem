@@ -30,7 +30,7 @@ pub(super) fn field(step: &mut ast::Effect) -> Option<&mut ast::ObjectRef> {
             ast::EffectGainAbilitiesWhat::Recipient(_) => return None,
         },
         ast::Effect::Regenerate(regenerate) => &mut regenerate.what,
-        ast::Effect::Variant105(tap) => &mut tap.what,
+        ast::Effect::Variant104(tap) => &mut tap.what,
         ast::Effect::Variant37(phase) if phase.effect == ast::EffectVariant37Effect::PhaseOut => {
             &mut phase.what
         }

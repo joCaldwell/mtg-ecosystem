@@ -51,7 +51,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::GrantPlayPermission(_)
         | E::PlayCard(_)
         | E::ShuffleIntoLibrary(_)
-        | E::Variant111(_)
+        | E::Variant110(_)
         | E::Search(_)
         | E::Shuffle(_)
         | E::CopyStackObject(_)
@@ -60,7 +60,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::ChangeTargets(_)
         | E::Counter(_) => Some(EffectFamily::ZonesAndCards),
 
-        E::Variant105(_)
+        E::Variant104(_)
         | E::Variant25(_)
         | E::Variant37(_)
         | E::RemoveFromCombat(_)
@@ -99,13 +99,13 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         E::Variant32(e) if e.effect == ast::EffectVariant32Effect::Prepare => {
             Some(EffectFamily::CombatAndCounters)
         }
-        E::Variant76(e)
+        E::Variant75(e)
             if matches!(
                 e.effect,
-                ast::EffectVariant76Effect::Monstrosity
-                    | ast::EffectVariant76Effect::Adapt
-                    | ast::EffectVariant76Effect::Support
-                    | ast::EffectVariant76Effect::Bolster
+                ast::EffectVariant75Effect::Monstrosity
+                    | ast::EffectVariant75Effect::Adapt
+                    | ast::EffectVariant75Effect::Support
+                    | ast::EffectVariant75Effect::Bolster
             ) =>
         {
             Some(EffectFamily::CombatAndCounters)
@@ -115,10 +115,10 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::CreateReflexiveTrigger(_)
         | E::Choice(_)
         | E::ForEach(_)
-        | E::Variant99(_)
+        | E::Variant98(_)
         | E::SetLifeTotal(_)
         | E::ExchangeValues(_)
-        | E::Variant104(_)
+        | E::Variant103(_)
         | E::GetEmblem(_)
         | E::SetDayNight(_)
         | E::AddPhases(_)
@@ -168,10 +168,9 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::LockOrUnlockDoor(_)
         | E::EmpowerJace(_)
         | E::Vote(_)
-        | ast::SecretChoice(_)
         | E::CreateRole(_)
         | E::Amass(_)
-        | E::Variant76(_)
+        | E::Variant75(_)
         | E::ShufflePile(_)
         | E::SeparatePiles(_)
         | E::ChoosePile(_)
@@ -518,9 +517,9 @@ fn dispatch_zones_and_cards(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Inst
             let lowered = library::shuffle_into(cx, &e.who, &e.what, &e.library);
             optional_setter(cx, name, e.optional.is_some(), None, lowered)
         }
-        E::Variant111(e) => {
+        E::Variant110(e) => {
             reads_only(s, &["amount"])?;
-            let surveil = e.effect == ast::EffectVariant111Effect::Surveil;
+            let surveil = e.effect == ast::EffectVariant110Effect::Surveil;
             library::look(cx, &e.amount, surveil)
         }
         // A search run is lowered from its first step by the sentence loop.
@@ -563,15 +562,15 @@ fn dispatch_combat_and_counters(
     use ast::Effect as E;
     let name = s.tag();
     match s {
-        E::Variant105(e) => {
-            if e.who.is_some() && e.effect == ast::EffectVariant105Effect::Untap {
+        E::Variant104(e) => {
+            if e.who.is_some() && e.effect == ast::EffectVariant104Effect::Untap {
                 reads_only(s, &["what", "who"])?;
                 return tap::attacking_opponent_untap(cx, e);
             }
             reads_only(s, &["what"])?;
             match e.effect {
-                ast::EffectVariant105Effect::Untap => tap::untap(cx, &e.what),
-                ast::EffectVariant105Effect::Tap => tap::tap(cx, &e.what),
+                ast::EffectVariant104Effect::Untap => tap::untap(cx, &e.what),
+                ast::EffectVariant104Effect::Tap => tap::tap(cx, &e.what),
             }
         }
         E::Variant25(e) => match e.effect {
@@ -668,11 +667,11 @@ fn dispatch_combat_and_counters(
                 designation: kir::ObjectDesignation::Goaded,
             }))
         }
-        E::Variant76(e) if e.effect == ast::EffectVariant76Effect::Monstrosity => {
+        E::Variant75(e) if e.effect == ast::EffectVariant75Effect::Monstrosity => {
             reads_only(s, &["amount"])?;
             keyword_actions::monstrosity(cx, &e.amount)
         }
-        E::Variant76(e) if e.effect == ast::EffectVariant76Effect::Adapt => {
+        E::Variant75(e) if e.effect == ast::EffectVariant75Effect::Adapt => {
             reads_only(s, &["amount"])?;
             keyword_actions::adapt(cx, &e.amount)
         }
@@ -703,11 +702,11 @@ fn dispatch_combat_and_counters(
             reads_only(s, &["what", "amount"])?;
             keyword_actions::connive(cx, &e.what, e.amount.as_deref())
         }
-        E::Variant76(e) if e.effect == ast::EffectVariant76Effect::Support => {
+        E::Variant75(e) if e.effect == ast::EffectVariant75Effect::Support => {
             reads_only(s, &["amount"])?;
             keyword_actions::support(cx, &e.amount)
         }
-        E::Variant76(e) if e.effect == ast::EffectVariant76Effect::Bolster => {
+        E::Variant75(e) if e.effect == ast::EffectVariant75Effect::Bolster => {
             reads_only(s, &["amount"])?;
             keyword_actions::bolster(cx, &e.amount)
         }
@@ -822,10 +821,10 @@ fn dispatch_control_and_misc(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Ins
             reads_only(s, &["each", "effects", "processing"])?;
             for_each::lower(cx, &e.each, &e.effects)
         }
-        E::Variant99(life) => life::lower(cx, life),
+        E::Variant98(life) => life::lower(cx, life),
         E::SetLifeTotal(set) => life::lower_set(cx, name, set),
         E::ExchangeValues(exchange) => life::lower_exchange(cx, name, exchange),
-        E::Variant104(result) => game_result::lower(cx, result),
+        E::Variant103(result) => game_result::lower(cx, result),
         E::GetEmblem(e) => {
             reads_only(s, &["who", "abilities"])?;
             emblem::lower(cx, e)
