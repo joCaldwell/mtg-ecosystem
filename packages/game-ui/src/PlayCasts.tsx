@@ -154,7 +154,7 @@ function CastList({ ref, groups, layout, onDismiss }: { ref: RefObject<HTMLEleme
     style={{ inlineSize: room?.width, insetBlockEnd: room?.bottom, visibility: room ? undefined : 'hidden', '--game-cast-line': `${line}px` } as CSSProperties}
     onKeyDown={(e: KeyboardEvent) => { if (e.key === ' ') e.stopPropagation(); }}>
     {!none && <p className={styles.title} aria-hidden="true">{room && room.width < 170 ? 'Since your turn' : 'Actions since your last turn'}</p>}
-    {more > 0 && <p className={styles.more}>{more} {none ? 'cast' : 'earlier'}, in the log</p>}
+    {more > 0 && <p className={styles.more} data-over={none || undefined}>{kept.length ? `${more} earlier, in the log` : inOneLine(groups, room?.across ?? 0)}</p>}
     {kept.map((g) => <div key={g.name} role="group" aria-label={g.name} style={seatTone(g.tone)}>
       <p className={styles.head}><b>{g.name}</b></p>
       {g.casts.map((cast) => {
@@ -169,6 +169,22 @@ function CastList({ ref, groups, layout, onDismiss }: { ref: RefObject<HTMLEleme
       })}
     </div>)}
   </section>;
+}
+
+/** Who did what, where no name has a row of its own: each player's latest, as many as fit `width`, and how many more.
+ * With no room for one each, how many each did. */
+function inOneLine(groups: PlayCasts['groups'], width: number): string {
+  const kept = groups.map((g) => g.casts.length);
+  const line = () => groups.map((g, i) => {
+    const names = g.casts.slice(-kept[i]!).map((cast) => [cast.name.split(',')[0]!, ...words(cast)].join(' ')), rest = g.casts.length - names.length;
+    return `${g.name}: ${names.join(', ')}${rest ? ` and ${rest} more` : ''}`;
+  }).join(' · ');
+  while (line().length * 7 > width) {
+    const most = Math.max(...kept);
+    if (most < 2) return groups.map((g) => `${g.name}: ${g.casts.length}`).join(' · ') + ', in the log';
+    kept[kept.indexOf(most)]!--;
+  }
+  return line();
 }
 
 /** A name whole in its row: a legend goes by its short name, then the size gives way. */
@@ -198,7 +214,9 @@ function listRoom(frame: HTMLElement, was: { readonly width: number; readonly be
   const top = Math.max(0, ...[...over('[data-play-field] [data-play-card], [data-play-seats]'), ...bars].filter((b) => b.top < floor).map((b) => b.bottom));
   // With no room for a name the one line that says so goes right over the hand.
   const none = floor - top < LEAST;
-  return { beside: fits, width: Math.floor(width), height: none ? 0 : Math.round(floor - top), bottom: Math.round(outer.height - (none ? foot : floor)) };
+  // One line of words runs on over the hand, up to the piles.
+  const across = Math.floor((frame.querySelector('[data-play-field]')?.getBoundingClientRect().right ?? outer.right) - outer.left - LIST.side);
+  return { across, beside: fits, width: Math.floor(width), height: none ? 0 : Math.round(floor - top), bottom: Math.round(outer.height - (none ? foot : floor)) };
 }
 
 /** The left edge the hand's cards come to rest at, whatever slides now, and how far apart they stand. */
