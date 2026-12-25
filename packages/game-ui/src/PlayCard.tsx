@@ -147,6 +147,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   // A card under a card just dropped, or under a still pointer while the
   // keyboard is on another, shows nothing until the pointer moves on.
   const missed = useRef(false);
+  const point = (element: HTMLElement) => play.hover(card, element, false, undefined, attacks?.map(({ attack: { seat } }) => seat));
   function enter(element: HTMLElement) {
     missed.current = dragQuiet(element) || play.yields(element);
     if (missed.current) return;
@@ -156,9 +157,9 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
     const slot = active instanceof HTMLElement ? active.closest('[data-play-slot]') : null;
     if (slot && slot !== element.parentElement)
       element.closest<HTMLElement>('[data-play-table]')?.focus({ preventScroll: true });
-    play.hover(card, element);
+    point(element);
   }
-  const attack = card.attack;
+  const attack = card.attack, several = attacks && attacks.length > 1 ? attacks : null;
   // The player it is attached to wears the attack's place when it attacks no one.
   const enchanting = attack ? null : card.enchanting;
   // A hand card carries its badges inside it, so they turn and rise with
@@ -167,7 +168,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
     coveredCount={covered.length} tuckedCount={tucked.length} counterButton={counterButton} counting={counting} editCounters={editCounters} cardRef={cardRef} />;
   return <div className={styles.slot} data-size={size} data-tapped={card.tapped || undefined} data-edge={edge || undefined} data-stacked={ids.length > 1 || undefined}
     data-committed={card.committed || undefined} data-face-down={card.faceDown || undefined} data-set-aside={card.setAside || undefined} data-phased-out={card.phasedOut || undefined} data-attacking={attack ? '' : undefined} data-side={card.side ? '' : undefined}
-    data-tone={(attack ?? enchanting ?? card.side)?.tone ?? card.onStack?.tone} data-casting={card.onStack?.casting || undefined} data-lifted={lifted || undefined}
+    // A stack attacking several players has no one's colour, but the viewer's where one attacks them.
+    data-tone={several ? several.some(({ attack: a }) => !a.tone) ? 0 : 'mixed' : (attack ?? enchanting ?? card.side)?.tone ?? card.onStack?.tone} data-casting={card.onStack?.casting || undefined} data-lifted={lifted || undefined}
     data-play-slot="" data-play-ids={encodeHandles(ids)} data-play-first={ids[0]}
     style={tucked.length || slivers.length ? { ...style, ...(tucked.length ? { '--game-tucked': tucked.length } : {}), ...(slivers.length ? { '--game-slivers': slivers.length } : {}) } as CSSProperties : style}>
     {tucked.map((attached, index) => <PlayCardView key={attached.id} card={attached} zone={zone} size="tucked"
@@ -185,7 +187,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenu(e.currentTarget, e.clientX, e.clientY); }}
       onPointerEnter={(e) => { if (e.pointerType !== 'touch') enter(e.currentTarget); }}
       onPointerLeave={(e) => { missed.current = false; if (!play.yields(e.currentTarget)) play.hover(null, null); }}
-      onFocus={(e) => play.hover(card, e.currentTarget)}
+      onFocus={(e) => point(e.currentTarget)}
       onBlur={(e) => { if (!e.currentTarget.matches(':hover')) play.hover(null, null); }}
       onPointerDown={(e) => {
         pointerDown(e);
