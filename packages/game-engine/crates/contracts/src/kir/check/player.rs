@@ -70,11 +70,8 @@ impl VerbDesc for Player {
                 if triggered.is_empty() && statics.is_empty() {
                     return kind("emblem with no ability");
                 }
-                if !triggered
-                    .iter()
-                    .all(crate::kir::statics::emblem_triggered_supported)
-                {
-                    return kind("emblem triggered ability");
+                for ability in triggered {
+                    crate::kir::given::emblem_trigger(ability).map_err(KirError::Unaudited)?;
                 }
                 // CR 114.5: no card source or card program key exists
                 // for an emblem. Token origins require the latter.
@@ -120,11 +117,8 @@ impl VerbDesc for Player {
                         return kind("emblem trigger requires card instruction source");
                     }
                 }
-                if !statics
-                    .iter()
-                    .all(crate::kir::statics::emblem_static_supported)
-                {
-                    return kind("emblem static ability");
+                for ability in statics {
+                    crate::kir::given::emblem_static(ability).map_err(KirError::Unaudited)?;
                 }
                 Ok(())
             }

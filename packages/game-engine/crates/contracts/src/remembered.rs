@@ -195,7 +195,10 @@ fn json(value: &impl Serialize) -> Value {
 
 /// Whether `wanted` holds of any object inside `value`. The operand types
 /// nest too many ways for one typed walk, and every form is tagged.
-fn any_object(value: &Value, wanted: &impl Fn(&serde_json::Map<String, Value>) -> bool) -> bool {
+pub(crate) fn any_object(
+    value: &Value,
+    wanted: &impl Fn(&serde_json::Map<String, Value>) -> bool,
+) -> bool {
     match value {
         Value::Object(object) => {
             wanted(object) || object.values().any(|value| any_object(value, wanted))

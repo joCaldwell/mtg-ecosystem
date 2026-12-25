@@ -451,7 +451,7 @@ impl Definition {
                     }));
                 }
             });
-            for ability in face.static_abilities.iter().chain(face.emblem_statics()) {
+            for ability in face.every_static() {
                 if let crate::StaticEffect::Rule {
                     rule: kir::StaticRule::Replacement { replacement },
                     ..
@@ -469,9 +469,7 @@ impl Definition {
     /// effects, of its statics and then of its resolving instructions.
     pub fn replacement_bodies(&self) -> Vec<&kir::Node> {
         let mut bodies: Vec<_> = self
-            .static_abilities
-            .iter()
-            .chain(self.emblem_statics())
+            .every_static()
             .filter_map(|ability| match &ability.effect {
                 crate::StaticEffect::Rule {
                     rule: kir::StaticRule::Replacement { replacement },
@@ -552,21 +550,27 @@ impl Definition {
             })
     }
 
+    /// Every static ability this face says: its own, those of its emblems
+    /// and those it gives in quotes (CR 113.10a, 114.4).
+    pub fn every_static(&self) -> impl Iterator<Item = &StaticAbility> {
+        let given = self.granted().filter_map(|ability| match ability {
+            kir::GrantedAbility::Static(a) => Some(a),
+            _ => None,
+        });
+        (self.static_abilities.iter())
+            .chain(self.emblem_statics())
+            .chain(given)
+    }
+
     /// CR 113.10a: the quoted abilities this face's statics grant, in
     /// static and change order.
     fn static_granted(&self) -> impl Iterator<Item = &kir::GrantedAbility> {
         self.static_abilities.iter().flat_map(|s| {
-            let (changes, exceptions): (&[_], &[_]) = match &s.effect {
-                kir::StaticEffect::Continuous(kir::Lasting { changes, .. }) => (changes, &[]),
-                kir::StaticEffect::EnterAsCopy { exceptions, .. } => (&[], exceptions),
-                _ => (&[], &[]),
+            let exceptions: &[_] = match &s.effect {
+                kir::StaticEffect::EnterAsCopy { exceptions, .. } => exceptions,
+                _ => &[],
             };
-            changes
-                .iter()
-                .filter_map(|change| match change {
-                    kir::Change::GrantAbility { ability } => Some(ability),
-                    _ => None,
-                })
+            (s.quotes().into_iter())
                 .chain(exceptions.iter().filter_map(|exception| match exception {
                     kir::CopyException::Ability { ability } => Some(ability.as_ref()),
                     _ => None,

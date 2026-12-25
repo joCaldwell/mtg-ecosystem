@@ -447,7 +447,7 @@ fn given_entry_statics(
     Ok(given
         .into_iter()
         .filter_map(|(_, ability)| match ability {
-            GrantedRef::Static(a) if a.held_keywords().is_none() => Some(a.clone()),
+            GrantedRef::Static(a) if a.effect.replaces_only_own_entry() => Some(a.clone()),
             _ => None,
         })
         .collect())

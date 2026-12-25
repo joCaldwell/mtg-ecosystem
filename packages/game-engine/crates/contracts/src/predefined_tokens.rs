@@ -969,6 +969,33 @@ fn token_definition(
     }
 }
 
+/// A permanent of one card type with no text, name or cost.
+pub(crate) fn bare_definition(
+    kind: CardKind,
+    subtype: Option<&str>,
+    size: Option<Quantity>,
+) -> Definition {
+    let characteristics = Characteristics {
+        kind,
+        additional_types: vec![],
+        subtypes: subtype.map(str::to_owned).into_iter().collect(),
+        all_creature_types: false,
+        basic: false,
+        legendary: false,
+        snow: false,
+        hybrid_mana: vec![],
+        mana_cost: mana_cost(0),
+        mana_cost_x: 0,
+        colors: vec![],
+        color_identity: vec![],
+        power: size.clone(),
+        toughness: size,
+        loyalty: None,
+        front_face_mana_value: None,
+    };
+    token_definition(String::new(), String::new(), characteristics)
+}
+
 /// CR 111.10j-r: a colorless Aura Role that enchants a creature, which has
 /// `changes` while it does.
 fn role(name: &str, changes: Vec<kir::Change>) -> TokenRecipe {

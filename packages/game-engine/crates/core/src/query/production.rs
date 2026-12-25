@@ -55,6 +55,16 @@ pub(crate) fn static_interference(
     may_leave: impl Fn(&Pred) -> bool,
     mut charge: impl FnMut(usize) -> Option<()>,
 ) -> Option<bool> {
+    interferes(effect, holder, board, &may_leave, &mut charge)
+}
+
+fn interferes(
+    effect: &StaticEffect,
+    holder: Holder,
+    board: BoardReads,
+    may_leave: &dyn Fn(&Pred) -> bool,
+    charge: &mut dyn FnMut(usize) -> Option<()>,
+) -> Option<bool> {
     let reads_pt = board.reads_pt;
     let may_change = |condition: &Option<Cond>| {
         !(condition.as_ref()).is_none_or(|c| cond_stable(c, board.counters_move, &may_leave))
@@ -96,11 +106,11 @@ pub(crate) fn static_interference(
                 && (reaches_source
                     || (own || *affects != Scope::Source) && !changes.iter().all(steady));
             for change in changes {
-                let interferes = match change {
+                let moved = match change {
                     Change::GrantAbility { ability } => match ability {
                         // CR 613.1f: a tap can change which recipients qualify.
                         GrantedAbility::Triggered(ability) => {
-                            triggers_on_mana_tap(ability, &mut charge)?
+                            triggers_on_mana_tap(ability, &mut *charge)?
                         }
                         GrantedAbility::Mana(mana) => {
                             reaches_source || mana.production.reads_colors()
@@ -108,10 +118,14 @@ pub(crate) fn static_interference(
                         GrantedAbility::Activated(_) => false,
                         // CR 611.3a: a tap can end the holder's own condition.
                         GrantedAbility::Static(given) => {
-                            board.haste_matters
-                                && given
-                                    .held_keywords()
-                                    .is_some_and(|(held, _)| held.has(KeywordAbility::Haste))
+                            reaches_source
+                                || interferes(
+                                    &given.effect,
+                                    Holder::Bound,
+                                    board,
+                                    may_leave,
+                                    charge,
+                                )?
                         }
                     },
                     // CR 607.2a: no payment changes the linked cards, so only
@@ -159,7 +173,7 @@ pub(crate) fn static_interference(
                             && haste
                     }
                 };
-                if interferes {
+                if moved {
                     return Some(true);
                 }
             }

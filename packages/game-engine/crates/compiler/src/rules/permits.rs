@@ -745,11 +745,11 @@ pub(super) fn rider_then(
                 // CR 611.2a: the effect of the play grants it, as a
                 // resolving effect would, not the permission itself.
                 ast::GainedAbility::Quoted(quote) => {
-                    match crate::references::resolving_quoted(|| (site.quoted)(&quote.ability))? {
-                        QuotedAbility::Triggered(ability) => Change::GrantAbility {
-                            ability: kir::GrantedAbility::Triggered(ability),
-                        },
-                        _ => return Err(refuse("abilities")),
+                    let given =
+                        crate::references::resolving_quoted(|| (site.quoted)(&quote.ability))?;
+                    match <[_; 1]>::try_from(given) {
+                        Ok([ability]) => Change::GrantAbility { ability },
+                        Err(_) => return Err(refuse("abilities")),
                     }
                 }
                 other => Change::AddKeywords {

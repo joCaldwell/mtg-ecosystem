@@ -223,8 +223,8 @@ fn gain(program: &crate::SpellProgram) -> bool {
         && matches!(changes.as_slice(), [change] if match change {
             Change::AddKeywords { keywords } => *keywords == [KeywordAbility::Haste.into()],
             Change::GrantAbility {
-                ability: GrantedAbility::Triggered(ability),
-            } => granted_triggered_supported(ability),
+                ability: ability @ GrantedAbility::Triggered(_),
+            } => super::super::given::given(ability, &super::super::lasting::Holders::resolved(super::super::lasting::Holder::Captured)).is_ok(),
             _ => false,
         })
 }

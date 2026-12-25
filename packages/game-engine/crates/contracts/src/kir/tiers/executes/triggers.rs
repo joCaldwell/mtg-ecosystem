@@ -275,17 +275,27 @@ fn event_trigger(
     Ok(())
 }
 
-/// The program of a checked trigger, against its event or none (CR 603.8).
-fn triggered_program(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
+/// CR 113.10a: whether an object like `holder` may be given this ability, as
+/// [`super::activated::given_activation`] tells it of an activated one.
+pub(in crate::kir) fn given_trigger(holder: &Definition, a: &TriggeredAbility) -> Result<(), String> {
+    let pattern = a.condition.event().ok_or("cell:trigger:condition")?;
+    event_trigger(holder, a, pattern)?;
+    trigger_mana(holder, a)
+}
+
+fn trigger_mana(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     triggered_mana_body(a)?;
     // CR 607.2d: the chosen color is an answer this definition asks for.
     let links = kir::Links::of(d);
-    if !a
-        .chosen_mana()
-        .all(|of| links.answers(&of, kir::ValueKind::Colors))
-    {
-        return cell("trigger", "mana-production:source-chosen-color");
+    match (a.chosen_mana()).all(|of| links.answers(&of, kir::ValueKind::Colors)) {
+        true => Ok(()),
+        false => cell("trigger", "mana-production:source-chosen-color"),
     }
+}
+
+/// The program of a checked trigger, against its event or none (CR 603.8).
+fn triggered_program(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
+    trigger_mana(d, a)?;
     if let Some(modal) = &a.modal {
         if modal.up_to_x {
             return cell("modal", "announced_count");
@@ -413,8 +423,6 @@ pub(super) fn check_granted_triggered(d: &Definition) -> Result<(), String> {
     for a in d.granted_triggered() {
         if a.functioning_zone == FunctioningZone::Exile {
             triggered(d, a)?;
-        } else {
-            triggered_mana_body(a)?;
         }
     }
     Ok(())

@@ -92,7 +92,7 @@ pub(super) fn validate_continuous(
     let condition_ok =
         |c: &Cond| !removes && condition_supported(c, Moment::of_effect(first_layer));
     let from_graveyard = functioning_zone == crate::FunctioningZone::Graveyard
-        && graveyard_grant(affects, condition);
+        && reached_from_graveyard(affects, condition);
     if !(on_battlefield || from_graveyard)
         || !scope_ok
         || condition.is_some_and(|c| !condition_ok(c))
@@ -141,6 +141,12 @@ pub(super) fn validate_continuous(
         return invalid("member-unread");
     }
     if !admitted {
+        // A quote says what it can't be given for.
+        for change in changes {
+            if let Change::GrantAbility { ability } = change {
+                super::super::given::given(ability, &to)?;
+            }
+        }
         return invalid("continuous-change");
     }
     Ok(())
@@ -183,4 +189,28 @@ pub(super) fn validate_define_power_toughness(
     } else {
         Err("cell:static:characteristic-power-toughness".into())
     }
+}
+
+/// CR 113.6b, 611.3, 613.1f: the owner binds "you". Only read
+/// battlefield facts settled before the ability layer.
+fn reached_from_graveyard(affects: &Scope, condition: Option<&Cond>) -> bool {
+    fn guard(c: &Cond) -> bool {
+        match c {
+            Cond::All { conditions } => !conditions.is_empty() && conditions.iter().all(guard),
+            Cond::Exists {
+                set:
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        filter,
+                    },
+            } => Site::permanents(Moment::Below(Layer::Color)).answers(filter),
+            _ => false,
+        }
+    }
+    matches!(affects, Scope::Matching { zone: ZoneExpr::Battlefield, member: None, filter }
+        if Site::permanents(Moment::Below(Layer::Ability)).answers(filter)
+            && filter.0.contains(&Atom::ControlledBy { player: PlayerExpr::static_controller() }))
+        && condition.is_none_or(guard)
+        // CR 702.178b: a max speed ability of the card there.
+        || *affects == Scope::Source && matches!(condition, Some(Cond::Marked { .. }))
 }

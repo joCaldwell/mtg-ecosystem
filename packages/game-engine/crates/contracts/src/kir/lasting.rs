@@ -2,9 +2,8 @@
 //! row per [`Change`], which the checker asks, and one per [`Until`], which
 //! the engine as it creates an effect and restore ask too.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use super::statics::{
-    Counting, borrowed_abilities_supported, held_trigger_supported, member_mana_value,
-};
+use super::given::{given, lends};
+use super::statics::{Counting, member_mana_value};
 use super::*;
 
 /// CR 611.1: one continuous effect. Each change applies in its own layer,
@@ -62,8 +61,6 @@ pub(super) enum Holder {
     Elsewhere,
     /// Permanents a card in a graveyard reaches (CR 113.6b).
     FromGraveyard,
-    /// Permanents an emblem reaches (CR 114.4).
-    FromEmblem,
     /// Permanents a resolving effect captured.
     Captured,
     /// A spell a resolving effect captured (CR 400.7a).
@@ -133,7 +130,7 @@ impl<'a> Holders<'a> {
 
     /// CR 205.3d: a land type is a land's alone; a creature type can be a
     /// Kindred card's.
-    fn requires(&self, kind: CardKind) -> bool {
+    pub(super) fn requires(&self, kind: CardKind) -> bool {
         self.scope.filter().is_some_and(|f| {
             f.0.iter().any(|atom| match atom {
                 Atom::Type { kind: stated } => *stated == kind,
@@ -244,7 +241,6 @@ impl Change {
                                 || Counting::modifying(to.printed, to.scope.member()).supplies(n)
                         })
                 }
-                H::FromEmblem => self.fixed_amounts(),
                 H::Captured => true,
                 _ => false,
             },
@@ -268,7 +264,7 @@ impl Change {
             }
             Self::SwitchPowerToughness => at(&[H::Captured]) && alone,
             Self::AddKeywords { keywords } => match to.holder {
-                H::Source | H::Attached | H::Set | H::FromGraveyard | H::FromEmblem => {
+                H::Source | H::Attached | H::Set | H::FromGraveyard => {
                     given_keywords(keywords)
                         && (creatures
                             || keywords
@@ -328,64 +324,14 @@ impl Change {
                         .take_while(|c| **c != Self::RemoveAllAbilities)
                         .any(Self::grants)
             }
-            Self::GrantAbility { ability } => match ability {
-                GrantedAbility::Mana(a) => {
-                    at(&[
-                        H::Source,
-                        H::Attached,
-                        H::Set,
-                        H::FromGraveyard,
-                        H::Captured,
-                    ]) && granted_mana_supported(to.scope, to.condition, a)
-                }
-                GrantedAbility::Activated(a) if to.holder == H::FromGraveyard => {
-                    *to.scope == Scope::Source && graveyard_activated_supported(a)
-                }
-                GrantedAbility::Activated(a) => {
-                    at(&[H::Source, H::Attached, H::Set, H::Captured])
-                        && granted_activated_supported(to.scope, a)
-                }
-                GrantedAbility::Triggered(a) if to.holder == H::Exiled => {
-                    held_trigger_supported(a, crate::FunctioningZone::Exile)
-                }
-                GrantedAbility::Triggered(a) => {
-                    at(&[H::Source, H::Attached, H::Set, H::Captured])
-                        && granted_triggered_supported(a)
-                }
-                // CR 613.7a: a layer-6 effect of the holder's own.
-                GrantedAbility::Static(a)
-                    if let Some((keywords, condition)) = a.held_keywords() =>
-                {
-                    let own = Self::AddKeywords {
-                        keywords: keywords.to_vec(),
-                    };
-                    let holder = Holders {
-                        holder: H::Source,
-                        scope: &Scope::Source,
-                        condition: Some(condition),
-                        ..*to
-                    };
-                    at(&[H::Attached, H::Set, H::Captured])
-                        && super::statics::condition_supported(
-                            condition,
-                            Moment::Below(Layer::Ability),
-                        )
-                        && own.admitted(std::slice::from_ref(&own), &holder)
-                }
-                GrantedAbility::Static(a) => {
-                    at(&[H::Attached, H::Set, H::Captured])
-                        && super::statics::granted_entry_supported(a)
-                }
-            },
+            Self::GrantAbility { ability } => given(ability, to).is_ok(),
             Self::AbilitiesOf { of } => {
                 at(&[H::Source, H::Attached, H::Set])
                     && to.condition.is_none()
-                    && to
-                        .printed
-                        .is_some_and(|d| borrowed_abilities_supported(to.scope, of, d))
+                    && to.printed.is_some_and(|d| lends(to.scope, of, d))
             }
             Self::Colors { colors, .. } => {
-                !at(&[H::FromGraveyard, H::FromEmblem, H::Exiled])
+                !at(&[H::FromGraveyard, H::Exiled])
                     && match colors {
                         // CR 105.4: distinct colors, never colorless.
                         ColorsValue::Listed { colors } => colors_within(colors, 0, 5),
@@ -402,7 +348,7 @@ impl Change {
             }
             // CR 205.1b: types added to every other type.
             Self::AddTypes { kinds } => {
-                !at(&[H::FromGraveyard, H::FromEmblem, H::Spell, H::Exiled])
+                !at(&[H::FromGraveyard, H::Spell, H::Exiled])
                     && distinct(kinds)
                     && kinds.iter().all(|k| match k {
                         CardKind::Artifact | CardKind::Enchantment => true,
@@ -415,7 +361,7 @@ impl Change {
             // relies on no effect changing basic or removing legendary.
             Self::AddSupertype { supertype } => match supertype {
                 Supertype::Legendary => {
-                    at(&[H::Source, H::Attached, H::Set, H::Captured, H::FromEmblem])
+                    at(&[H::Source, H::Attached, H::Set, H::Captured])
                 }
                 Supertype::Snow => at(&[H::Source, H::Attached, H::Set, H::Captured]),
                 Supertype::Basic => false,

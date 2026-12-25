@@ -74,25 +74,6 @@ pub(super) fn gap(code: &str) -> Failure {
     unsupported("static", format!("static:{code}"))
 }
 
-/// The printed ability a quoted grant adds to each recipient (CR 113.10a).
-#[derive(Clone)]
-pub(crate) enum QuotedAbility {
-    Mana(ManaAbility),
-    Activated(mtg_contracts::ActivatedAbility),
-    Triggered(mtg_contracts::TriggeredAbility),
-    /// Only an emblem's or a token's creation admits it (CR 114.4, 111.3).
-    Static(Vec<StaticAbility>),
-}
-
-/// CR 113.10a, 604.1: the one quoted static another object can have: a
-/// keyword of its own, under a condition.
-pub(crate) fn held_keywords(statics: Vec<StaticAbility>) -> Option<GrantedAbility> {
-    match <[_; 1]>::try_from(statics) {
-        Ok([ability]) if ability.held_keywords().is_some() => Some(GrantedAbility::Static(ability)),
-        _ => None,
-    }
-}
-
 /// Lowers a granted keyword for the recipients of a scope.
 type KeywordHook<'a> = &'a dyn Fn(
     &ast::GainedAbility,
@@ -111,8 +92,9 @@ type SentencesHook<'a> = &'a dyn Fn(
 /// to another lowerer; a new leaf (for example an entry choice) adds a hook
 /// here rather than a branch in the composer.
 pub(crate) struct StaticSite<'a> {
-    /// Lowers the quoted ability at a grant leaf.
-    pub quoted: &'a dyn Fn(&ast::Ability) -> Result<QuotedAbility, Failure>,
+    /// Lowers the quote at a grant leaf: one ability, or each static one of a
+    /// line (CR 113.10a).
+    pub quoted: &'a dyn Fn(&ast::Ability) -> Result<Vec<GrantedAbility>, Failure>,
     /// What a granted keyword gives the recipients of a scope, as its printed
     /// instance has it (CR 113.10); `None` for any other grant.
     pub keyword: KeywordHook<'a>,

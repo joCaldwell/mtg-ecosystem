@@ -26,7 +26,9 @@ pub fn check_executes_program(
     executes::program(p, context, zone, event, announced_x)
 }
 pub(in crate::kir) use executes::{alternative_mana, given_cost_admitted, given_terms};
-pub(super) use executes::{modal_shape, validate_resolution_targets};
+pub(super) use executes::{
+    given_activation, given_trigger, modal_shape, validate_resolution_targets,
+};
 
 /// CR 113.3: the `Executes` tier of a definition: its card shell and every
 /// non-kernel surface has an executor ([`executes`]) and every kernel node
@@ -560,7 +562,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             )?;
         }
     }
-    for s in &d.static_abilities {
+    for s in d.every_static() {
         if let StaticEffect::Rule {
             rule: StaticRule::Replacement { replacement },
             ..

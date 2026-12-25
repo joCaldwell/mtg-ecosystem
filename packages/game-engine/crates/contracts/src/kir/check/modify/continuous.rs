@@ -531,15 +531,10 @@ pub(super) fn capabilities(
             }
             Change::GrantAbility {
                 ability: GrantedAbility::Static(held),
-            } => match held.held_keywords() {
-                Some((keywords, _)) => {
-                    let names: Vec<_> = keywords.iter().map(|k| k.name).collect();
-                    grant_capabilities(&names, out)
-                }
-                None => {
-                    out.insert(Capability::EntryCountersV1);
-                }
-            },
+            } => {
+                let holder = crate::CardKind::Creature;
+                out.insert(held.effect.capability(holder, held.functioning_zone));
+            }
             _ => {}
         }
     }

@@ -278,14 +278,7 @@ fn abilities_modifier(
         }
         match grant {
             ast::GainedAbility::Quoted(ability) => {
-                quoted.push(match (site.quoted)(&ability.ability)? {
-                    QuotedAbility::Mana(ability) => GrantedAbility::Mana(ability),
-                    QuotedAbility::Activated(ability) => GrantedAbility::Activated(ability),
-                    QuotedAbility::Triggered(ability) => GrantedAbility::Triggered(ability),
-                    QuotedAbility::Static(statics) => {
-                        held_keywords(statics).ok_or_else(|| gap("modifier:grant:quoted:static"))?
-                    }
-                });
+                quoted.extend((site.quoted)(&ability.ability)?);
             }
             // CR 113.10, 607.2a: every activated ability of the linked cards.
             ast::GainedAbility::AbilitiesOf(grant)

@@ -1807,7 +1807,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         [{"proposal": "destroy_permanent", "object": obj}, {"object": obj, "prevented": true, "undestroyed": {"effect": {"source": obj}}}],
         [{"proposal": "draw_attempt", "player": 0, "inherited":[key]}, {}],
         [{"proposal": "counter_stack_object", "target": 0, "countering": 1}, {}],
-        [{"proposal": "destroy_permanent", "object": obj}, {"movement": {"previous": obj, "successor": next, "from": {"zone": "battlefield"}, "destination": {"zone": "exile"}, "redirect": {"proposed_destination": {"zone": "graveyard", "owner": 0}, "destination": {"zone": "exile"}, "applied": [{"by": "effect", "effect": {"effect": "static_ability", "source": obj, "ability": 0}}], "printed": {"key": {"card": obj.card}, "ability": 0}}}}]
+        [{"proposal": "destroy_permanent", "object": obj}, {"movement": {"previous": obj, "successor": next, "from": {"zone": "battlefield"}, "destination": {"zone": "exile"}, "redirect": {"proposed_destination": {"zone": "graveyard", "owner": 0}, "destination": {"zone": "exile"}, "applied": [{"by": "effect", "effect": {"effect": "static_ability", "ability": StaticKey::printed(obj, 0)}}], "printed": {"key": {"card": obj.card}, "at": {"from": "printed", "index": 0}}}}}]
     ]);
     sa["trace"]["records"] = json!([batch_val(mid, sa_pairs)]);
     let outs: Vec<InstructionOutcome> =
@@ -1821,7 +1821,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let pend_dmg: PendingInput = j(pd_s);
     let orig_rec = json!({"recipient": "player", "player": 1});
     let eff1 = json!({"effect": "resolved", "id": 1});
-    let st = json!({"effect": "static_ability", "source": obj, "ability": 0});
+    let st = json!(EffectKey::StaticAbility { ability: StaticKey::printed(obj, 0) });
     let app0 = json!({"damage": 0, "effect": eff1, "before": "4", "after": "3", "prevented": "1"});
     let perm_rec = json!({"recipient": "permanent", "object": obj});
     let app1 = json!({"damage": 0, "effect": st, "before": "3", "after": "3", "prevented": "0", "recipient_after": perm_rec});
@@ -1900,8 +1900,8 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let hist_s = r#"[{"id":{"actual":{"occurrence":{"batch":0,"path":[]},"member":0}},"turn":1,"combat":null,"player":0,"fact":{"fact":"life","gain":true,"amount":"2"}},{"id":{"actual":{"occurrence":{"batch":1,"path":[]},"member":0}},"turn":1,"combat":null,"player":0,"fact":{"fact":"created_token"}}]"#;
     ex["trace"]["records"] = json!([j::<TraceRecord>(rec_s)]);
     ex["state"]["history"]["records"] = j(hist_s);
-    let grant = json!({"static": {"source": obj, "key": {"card": obj.card}}});
-    let used = json!({"source": obj, "key": {"card": obj.card}, "ability": 0});
+    let grant = json!({"static": {"source": {"object": obj}, "of": {"key": {"card": obj.card}, "at": {"from": "printed", "index": 0}}}});
+    let used = json!({"source": {"object": obj}, "of": {"key": {"card": obj.card}, "at": {"from": "printed", "index": 0}}});
     ex["state"]["cast_uses"] = json!([[{"of": used, "count": 1}], [], [], []]);
     ex["state"]["stack"][0]["cast"]["permission"] = grant;
     ex["state"]["visibility"][0]["last_view"]["stack"][0]["permission_oracle_id"] =

@@ -19,18 +19,13 @@ pub(crate) fn keyword(grant: &ast::GainedAbility, block: u32) -> Result<keywords
     })
 }
 
-/// CR 113.10a, 611.2c: a resolving verb's quoted mana, activated or triggered
-/// grant, lowered at the block's site (`compose::resolving_quoted`).
-pub(super) fn quoted_grant(ability: &ast::Ability, verb: &str) -> Result<kir::Change, Failure> {
-    use crate::rules::statics::QuotedAbility;
-    let ability = match crate::compose::resolving_quoted(ability)? {
-        QuotedAbility::Activated(a) => kir::GrantedAbility::Activated(a),
-        QuotedAbility::Triggered(a) => kir::GrantedAbility::Triggered(a),
-        QuotedAbility::Mana(a) => kir::GrantedAbility::Mana(a),
-        QuotedAbility::Static(statics) => crate::rules::statics::held_keywords(statics)
-            .ok_or_else(|| step(verb, "quoted:static"))?,
-    };
-    Ok(kir::Change::GrantAbility { ability })
+/// CR 113.10a, 611.2c: what a resolving verb gives with one quote, lowered at
+/// the block's site (`compose::resolving_quoted`).
+pub(super) fn quoted_grant(ability: &ast::Ability) -> Result<Vec<kir::Change>, Failure> {
+    let given = crate::compose::resolving_quoted(ability)?;
+    Ok((given.into_iter())
+        .map(|ability| kir::Change::GrantAbility { ability })
+        .collect())
 }
 
 /// The keyword a grant names, when nothing outside it changes it.
@@ -141,7 +136,7 @@ pub(super) fn lower(
     let (mut names, mut quoted, mut protection, mut fresh) = (Vec::new(), Vec::new(), None, None);
     for ability in abilities {
         if let ast::GainedAbility::Quoted(grant) = ability {
-            quoted.push(quoted_grant(&grant.ability, "gain-abilities")?);
+            quoted.extend(quoted_grant(&grant.ability)?);
         } else if let ast::GainedAbility::Keyword(grant) = ability
             && grant.keyword.keyword == "protection"
             && let Some(from) = &grant.keyword.from

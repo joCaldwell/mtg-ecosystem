@@ -26,19 +26,9 @@ pub use combat::{
 use continuous::{validate_continuous, validate_define_power_toughness};
 use damage::damage_event_valid;
 pub use damage::{DamageDealer, DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount};
-pub(super) use entry::granted_entry_supported;
 use entry::validate_entry;
-pub(super) use entry::{answers_linked, words_linked};
-pub(super) use grants::borrowed_abilities_supported;
-use grants::graveyard_grant;
-pub use grants::{
-    borrowed_activated_supported, borrowed_mana_supported, emblem_static_supported,
-    emblem_triggered_supported, granted_activated_supported, granted_creator_refused,
-    granted_mana_supported, granted_program_creates_trigger, granted_triggered_supported,
-};
-pub(super) use grants::{
-    change_reads_linked, graveyard_activated_supported, held_trigger_supported, reads_linked,
-};
+pub(super) use entry::{answers_linked, declined_entry, words_linked};
+pub(super) use grants::{change_reads_linked, creates_trigger, granted_creator_refused, reads_linked};
 use replacement::validate_replacement;
 pub use replacement::{ReplacementOrigin, TokenAugmentCount, TokenChange};
 pub(in crate::kir) use replacement::{counted_change, uncast_entrant};
@@ -525,7 +515,7 @@ impl StaticRule {
     /// a member only while a continuous effect's changes apply), so the
     /// checker rejects one here; this match is exhaustive so a new scope
     /// holder can't escape that check.
-    fn scopes(&self) -> Vec<&Scope> {
+    pub(super) fn scopes(&self) -> Vec<&Scope> {
         match self {
             Self::Combat { affects, .. }
             | Self::CantBeCountered { affects }

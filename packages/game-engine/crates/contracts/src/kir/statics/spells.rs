@@ -246,7 +246,7 @@ pub fn cast_trigger_admitted(a: &crate::TriggeredAbility) -> bool {
                 from: None,
                 not_from: None,
             })
-        && !granted_program_creates_trigger(&a.program)
+        && !creates_trigger(&a.program)
         // A quote a resolving step of the trigger grants is read from the
         // face (`Definition::grant_steps`), which this gift is not.
         && !program_grants_ability(&a.program)

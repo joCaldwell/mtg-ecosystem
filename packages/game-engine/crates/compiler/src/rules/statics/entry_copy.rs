@@ -163,15 +163,12 @@ pub(crate) fn copy_change(
                 }
                 // As for a resolving grant, a further copy has no live grantor.
                 let ability =
-                    match crate::references::resolving_quoted(|| (site.quoted)(&quote.ability))? {
-                        QuotedAbility::Activated(a) => GrantedAbility::Activated(a),
-                        QuotedAbility::Triggered(a) => GrantedAbility::Triggered(a),
-                        QuotedAbility::Mana(_) => return Err(refuse("ability:mana")),
-                        QuotedAbility::Static(_) => return Err(refuse("ability:static")),
-                    };
-                exceptions.push(kir::CopyException::Ability {
-                    ability: Box::new(ability),
-                });
+                    crate::references::resolving_quoted(|| (site.quoted)(&quote.ability))?;
+                exceptions.extend((ability.into_iter()).map(|ability| {
+                    kir::CopyException::Ability {
+                        ability: Box::new(ability),
+                    }
+                }));
             }
             if !keywords.is_empty() {
                 exceptions.push(kir::CopyException::Keywords { keywords });

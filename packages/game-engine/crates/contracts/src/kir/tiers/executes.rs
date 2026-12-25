@@ -23,11 +23,13 @@ mod statics;
 mod targets;
 mod triggers;
 
+pub(in crate::kir) use activated::given_activation;
 pub(in crate::kir) use costs::{alternative_mana, given_cost_admitted, given_terms};
 pub(in crate::kir) use programs::modal_shape;
 pub(super) use programs::program;
 pub(crate) use shells::{labels_fit, validate, validate_detached};
 pub(in crate::kir) use targets::validate_resolution_targets;
+pub(in crate::kir) use triggers::given_trigger;
 
 /// The snake-case name of a variant, for a cell code.
 fn name<T: std::fmt::Debug>(value: &T) -> String {

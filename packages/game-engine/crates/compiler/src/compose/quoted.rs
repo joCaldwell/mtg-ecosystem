@@ -1,4 +1,5 @@
 use super::*;
+use mtg_contracts::kir::GrantedAbility;
 
 /// Where a static's quoted abilities lower: the static's block, its
 /// installed tree and printed line, and the block's variable ids.
@@ -44,7 +45,7 @@ impl<'a> QuotedSite<'a> {
 pub(super) fn quoted_ability(
     ability: &ast::Ability,
     site: &QuotedSite<'_>,
-) -> Result<QuotedAbility, Failure> {
+) -> Result<Vec<GrantedAbility>, Failure> {
     crate::references::quoted(|| quoted_frame(ability, site))
 }
 
@@ -53,7 +54,7 @@ thread_local! {
     /// the block's site ([`ResolvingQuotes::install`]), by their typed
     /// ability. A lowerer may read a registered copy of a step
     /// (`references::Copied`), so a quote is found by value, not address.
-    static RESOLVING: std::cell::RefCell<Vec<(ast::Ability, Result<QuotedAbility, Failure>)>> =
+    static RESOLVING: std::cell::RefCell<Vec<(ast::Ability, Result<Vec<GrantedAbility>, Failure>)>> =
         const { std::cell::RefCell::new(Vec::new()) };
     /// CR 111.3-111.4: the printed text of each quote of the one token the
     /// block creates ([`clauses::TokenQuotes`]), set and dropped with
@@ -154,7 +155,7 @@ impl Drop for ResolvingQuotes {
 fn resolving_quote(
     ability: &ast::Ability,
     site: &QuotedSite<'_>,
-) -> Result<QuotedAbility, Failure> {
+) -> Result<Vec<GrantedAbility>, Failure> {
     crate::references::resolving_quoted(|| quoted_frame(ability, site))
 }
 
@@ -177,7 +178,7 @@ fn quoted_static(
     if let Some(cda) = crate::rules::characteristic_pt(effect) {
         return cda.map(|cda| vec![cda]);
     }
-    let quoted = |_: &ast::Ability| Err(unsupported("static", "static:quoted:nested-quote"));
+    let quoted = |ability: &ast::Ability| quoted_frame(ability, site);
     let keyword = |grant: &ast::GainedAbility, affects: &kir::Scope| match granted_keyword(
         grant,
         affects,
@@ -210,7 +211,7 @@ fn quoted_static(
 }
 
 /// The lowered quoted ability a resolving step of the block grants.
-pub(crate) fn resolving_quoted(ability: &ast::Ability) -> Result<QuotedAbility, Failure> {
+pub(crate) fn resolving_quoted(ability: &ast::Ability) -> Result<Vec<GrantedAbility>, Failure> {
     RESOLVING
         .with(|lowered| {
             let lowered = lowered.borrow();
@@ -225,13 +226,16 @@ pub(crate) fn resolving_quoted(ability: &ast::Ability) -> Result<QuotedAbility, 
         })
 }
 
-fn quoted_frame(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<QuotedAbility, Failure> {
+fn quoted_frame(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<Vec<GrantedAbility>, Failure> {
     let quoted = || unsupported("static", "static:modifier:grant:quoted");
     if let ast::Ability::Static(ability) = ability {
-        return quoted_static(ability, site).map(QuotedAbility::Static);
+        let given = quoted_static(ability, site)?;
+        return Ok(given.into_iter().map(GrantedAbility::Static).collect());
     }
     if let ast::Ability::Triggered(triggered) = ability {
-        return quoted_trigger(triggered, ability, site).map(QuotedAbility::Triggered);
+        return Ok(vec![GrantedAbility::Triggered(quoted_trigger(
+            triggered, ability, site,
+        )?)]);
     }
     let adds_mana = adds_mana(ability)?;
     let ast::Ability::Activated(activated) = ability else {
@@ -300,14 +304,14 @@ fn quoted_frame(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<QuotedA
                 let gate = ManaGate::default();
                 let mana =
                     lower_mana_ability(costs, &peeled.sentences, gate, None, site.block, None)?;
-                return mana.map(QuotedAbility::Mana).ok_or_else(quoted);
+                return Ok(vec![GrantedAbility::Mana(mana.ok_or_else(quoted)?)]);
             }
             mana_steps::Block::Plain | mana_steps::Block::Mana(..) => return Err(quoted()),
         }
     } else {
         lower_all(effects)?
     };
-    Ok(QuotedAbility::Activated(ability))
+    Ok(vec![GrantedAbility::Activated(ability)])
 }
 
 /// CR 113.10a, 603.1: a quoted triggered ability lowers as a printed
@@ -437,11 +441,6 @@ fn quoted_trigger(
     );
     env.granted = true;
     control::admitted(&peeled, &lowered.program.instructions, 0, &env)?;
-    // CR 603.7c, 603.12: a granted creator makes only a delayed trigger
-    // that captures nothing or its own tokens.
-    if mtg_contracts::kir::granted_creator_refused(&lowered.program) {
-        return Err(reject("delayed"));
-    }
     finish_printed_trigger(&mut lowered, (once, false), modifiers.grouped, false)?;
     Ok(lowered)
 }

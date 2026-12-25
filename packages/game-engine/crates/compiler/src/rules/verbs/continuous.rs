@@ -520,9 +520,9 @@ pub(super) fn modify(
                 let mut granted = vec![];
                 for ability in &m.abilities {
                     match ability {
-                        ast::GainedAbility::Quoted(grant) => quoted.push(
-                            gain_abilities::quoted_grant(&grant.ability, "modify-characteristics")?,
-                        ),
+                        ast::GainedAbility::Quoted(grant) => {
+                            quoted.extend(gain_abilities::quoted_grant(&grant.ability)?)
+                        }
                         _ => {
                             let recipe = gain_abilities::keyword(ability, cx.source_block)?;
                             let (names, abilities) = recipe.given()?;

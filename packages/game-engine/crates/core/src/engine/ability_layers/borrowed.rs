@@ -11,7 +11,7 @@ use mtg_view::BorrowedPosition;
 /// CR 607.2a, 607.3: every activated ability the static `key` gives through
 /// its `change`th change, read from the cards `of` names now. An ability
 /// that would not work as another object's own is not among them
-/// (`mtg_contracts::kir::borrowed_activated_supported`).
+/// (`mtg_contracts::kir::activated_apart`).
 pub(super) fn abilities_of<'a>(
     txn: &'a RulesTxn,
     key: StaticKey,
@@ -52,13 +52,13 @@ pub(super) fn abilities_of<'a>(
             .activated
             .iter()
             .zip(0..)
-            .filter(|(a, _)| mtg_contracts::kir::borrowed_activated_supported(a))
+            .filter(|(a, _)| mtg_contracts::kir::activated_apart(a).is_ok())
             .map(|(_, index)| BorrowedPosition::Activated { index });
         let mana = face
             .mana_abilities
             .iter()
             .zip(0..)
-            .filter(|(a, _)| mtg_contracts::kir::borrowed_mana_supported(a))
+            .filter(|(a, _)| mtg_contracts::kir::mana_apart(a).is_ok())
             .map(|(_, index)| BorrowedPosition::Mana { index });
         let c = &face.characteristics;
         let intrinsic = (c.has_type(CardKind::Land).then_some(&c.subtypes))

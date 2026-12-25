@@ -274,7 +274,7 @@ impl Definition {
         for keyword in &self.keywords {
             set.extend(keyword.name.facts().capability);
         }
-        for ability in self.static_abilities.iter().chain(self.emblem_statics()) {
+        for ability in self.every_static() {
             set.insert(
                 ability
                     .effect

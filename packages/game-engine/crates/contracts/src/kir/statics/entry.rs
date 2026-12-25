@@ -1,3 +1,5 @@
+use super::super::given::given;
+use super::super::lasting::{Holder, Holders};
 use super::*;
 
 /// CR 122.6, 707.9f: a fixed positive count of a kind, for each entrant
@@ -9,7 +11,7 @@ fn fixed_counters(entry: &EntryCounter) -> bool {
 
 /// What an entrant can have instead of counters: haste with no end is all
 /// that an object keeps of its entry.
-fn declined_entry(keywords: &[Keyword]) -> bool {
+pub(in crate::kir) fn declined_entry(keywords: &[Keyword]) -> bool {
     matches!(
         keywords,
         [] | [Keyword {
@@ -17,35 +19,6 @@ fn declined_entry(keywords: &[Keyword]) -> bool {
             ..
         }]
     )
-}
-
-/// CR 113.10a, 614.12: a static ability another object can give an entrant
-/// before it enters: counters of its own, read without its cast.
-pub(in crate::kir) fn granted_entry_supported(ability: &crate::StaticAbility) -> bool {
-    let StaticEffect::EntersWithCounters {
-        affects: Scope::Source,
-        kind,
-        amount,
-        condition,
-        otherwise,
-    } = &ability.effect
-    else {
-        return false;
-    };
-    let turn = |c: &Cond| {
-        c.entry_history_test()
-            .is_some_and(|(query, ..)| query.entry_damage())
-    };
-    let counted = match amount {
-        Amount::Fixed { value } => *value > Quantity::zero(),
-        Amount::History { query } => query.entry_damage() && condition.is_none(),
-        _ => false,
-    };
-    ability.functioning_zone == crate::FunctioningZone::Battlefield
-        && kind.valid()
-        && counted
-        && condition.as_ref().is_none_or(turn)
-        && otherwise.as_deref().is_none_or(declined_entry)
 }
 
 /// CR 607.2d: whether each answer `pred` reads is one `definition` asks for.
@@ -149,10 +122,7 @@ pub(super) fn validate_entry(
                     CopyException::Ability { ability } => match &**ability {
                         GrantedAbility::Mana(_) => return invalid("enter-as-copy:mana"),
                         GrantedAbility::Static(_) => return invalid("enter-as-copy:static"),
-                        GrantedAbility::Activated(a)
-                            if granted_activated_supported(&Scope::Source, a) => {}
-                        GrantedAbility::Triggered(a) if granted_triggered_supported(a) => {}
-                        _ => return invalid("enter-as-copy:ability"),
+                        ability => given(ability, &Holders::resolved(Holder::Captured))?,
                     },
                     change if change.valid_change() => {}
                     _ => return invalid("enter-as-copy:change"),

@@ -42,9 +42,7 @@ pub enum GrantedAbility {
     /// CR 113.10a, 603.1: a triggered ability whose source is the
     /// object that has it, in the ability's functioning zone.
     Triggered(crate::TriggeredAbility),
-    /// CR 113.10a, 604.1: a static ability that affects only its holder: it
-    /// has keywords while a condition holds, or enters with counters
-    /// ([`granted_static_supported`]).
+    /// CR 113.10a, 604.1: a static ability of the object that has it.
     Static(crate::StaticAbility),
 }
 
