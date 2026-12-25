@@ -329,7 +329,6 @@ pub(in crate::engine) fn denoted_players_in_frame(
             var,
             condition,
         } => {
-            task.ok_or("player filter requires a resolving task")?;
             return Binder::resolving(txn, frame, task)?.those_who(txn, players, *var, condition);
         }
         PlayerExpr::ControllerOf { .. } | PlayerExpr::OwnerOf { .. } => {

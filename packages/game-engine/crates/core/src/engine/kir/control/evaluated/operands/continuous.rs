@@ -545,8 +545,11 @@ fn nested_game_result(
 ) -> Result<(), String> {
     if let Resolved::Present(players) = txn.evaluated_players(&task, player)? {
         let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
-        // The game ends in the middle of the instruction.
-        if txn.game_result(players, result, cause)? {
+        let body = |txn: &RulesTxn| txn.state.rules.interrupted.last().map(|level| level.body);
+        let running = body(txn);
+        // The game ends in the middle of the instruction, or CR 800.4a: the
+        // replacement's body does, whose controller lost.
+        if txn.game_result(players, result, cause)? || body(txn) != running {
             return Ok(());
         }
     }

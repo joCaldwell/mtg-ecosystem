@@ -380,6 +380,23 @@ fn filter_terms_chosen_type_bounds_modified_and_shared_characteristics() {
             "life 0=40; life 1=39; life 2=39; life 3=39; tok 0=2",
         ),
         (
+            "each player with exactly 13 life loses, then the others gain 1",
+            &[record!(witness_only "d5b131c7-29d4-4745-95e3-70bdf9bf54b3")],
+            "any; life 0=14; life 2=13; 1B Triskaidekaphobia; libs Forest*8",
+            "to_choice; mode 0; settle; restore",
+            "live 0=y; live 2=n; life 0=15; life 1=41",
+        ),
+        (
+            "Forbidden Crypt's owner loses in the middle of a draw and the game goes on",
+            &[
+                record!(witness_only "8b34b211-985b-4934-bb3b-8e6672685ac2"),
+                record!("c6207f6a-a624-4754-88f5-dbe700c841ff"),
+            ],
+            "any; 0B Forbidden Crypt; 0H Sign in Blood; 0B Swamp*2; libs Forest*8",
+            "play 1 t=p0 pay=2,3 prio; settle; restore; to_main 1",
+            "live 0=n; live 1=y; live 2=y",
+        ),
+        (
             "Kodama of the West Tree sees the modified creature's damage alone",
             &[
                 record!(witness_only "d69b1e68-8d8e-460b-9eb4-6a68be886197"),
