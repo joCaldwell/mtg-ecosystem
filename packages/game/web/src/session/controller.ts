@@ -71,6 +71,8 @@ interface BackfillJob {
   readonly until: string;
   readonly onPage: BackfillRequest['onPage'];
   readonly onDone: BackfillRequest['onDone'];
+  retries: number;
+  retryAt: number;
   cancelled: boolean;
 }
 interface Run {
@@ -126,7 +128,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
       run.backfill = null;
       if (!prev.cancelled) { prev.cancelled = true; prev.onDone('aborted'); }
     }
-    const job: BackfillJob = { ...request, cancelled: false };
+    const job: BackfillJob = { ...request, retries: 0, retryAt: 0, cancelled: false };
     run.backfill = job;
     if (run.pollCancel) {
       run.pollPreempted = true;
@@ -230,6 +232,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
       while (this.#current(run)) {
         const polling = initialized;
         let empty = false;
+        let backfillRan = false;
         try {
           if (!initialized) {
             this.#update({ connection: 'authenticating' });
@@ -253,7 +256,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
             const current = this.#snapshot.read!;
             const bf = run.backfill;
             const commandBusy = this.#snapshot.command.phase === 'sending' || this.#snapshot.command.phase === 'unresolved';
-            if (bf && !bf.cancelled && !commandBusy) {
+            if (bf && !bf.cancelled && !commandBusy && Date.now() >= bf.retryAt) {
               let page: ResolvedPage | null = null;
               let failed = false;
               const bfCancel = this.#effects.cancellation();
@@ -263,38 +266,56 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
               finally { if (run.pollCancel === bfCancel) run.pollCancel = null; }
               if (!this.#current(run)) return;
               if (bf.cancelled) { if (run.backfill === bf) run.backfill = null; continue; }
-              if (failed || !page) {
-                if (run.backfill === bf) run.backfill = null;
-                bf.onDone(failed ? 'aborted' : 'gap');
-                continue;
-              }
-              // Evicted ring fallback returns `latest()` whose `view_replaced` carries no `events`;
-              // genuine ring entries carry `events` (except cursor 1). Stop cleanly so gaps stay honest.
-              const evicted = page.entries.some(entry =>
-                entry.publication.kind === 'view_replaced' && entry.events === undefined && BigInt(entry.cursor) > 1n);
-              if (evicted) {
+              if (failed) {
+                // Retry the same page up to 3 times with 1 s between, doing live reads in between.
+                if (bf.retries < 3) {
+                  bf.retries += 1;
+                  bf.retryAt = Date.now() + 1_000;
+                } else {
+                  if (run.backfill === bf) run.backfill = null;
+                  bf.onDone('aborted');
+                  continue;
+                }
+              } else if (!page) {
                 if (run.backfill === bf) run.backfill = null;
                 bf.onDone('gap');
                 continue;
+              } else {
+                bf.retries = 0;
+                bf.retryAt = 0;
+                // Evicted ring fallback returns `latest()` whose `view_replaced` carries no `events`;
+                // genuine ring entries carry `events` (except cursor 1). Stop cleanly so gaps stay honest.
+                const evicted = page.entries.some(entry =>
+                  entry.publication.kind === 'view_replaced' && entry.events === undefined && BigInt(entry.cursor) > 1n);
+                if (evicted) {
+                  if (run.backfill === bf) run.backfill = null;
+                  bf.onDone('gap');
+                  continue;
+                }
+                const untilBig = BigInt(bf.until);
+                const steps: TrailStep[] = page.entries.flatMap((entry) =>
+                  entry.publication.kind === 'view_replaced' && BigInt(entry.cursor) <= untilBig
+                    ? [{ cursor: entry.cursor, observation: entry.publication.observation, ...(entry.events ? { events: entry.events } : {}) }]
+                    : []);
+                if (steps.length) {
+                  bf.onPage(steps, page.cards ?? []);
+                  bf.base = steps[steps.length - 1]!.observation;
+                }
+                bf.after = page.next;
+                if (BigInt(page.next) >= untilBig || !page.has_more || !page.entries.length) {
+                  if (run.backfill === bf) run.backfill = null;
+                  bf.onDone(BigInt(page.next) >= untilBig ? 'complete' : 'gap');
+                  if (current.outcome) { await run.commands?.awaitInFlight(3_000); return; }
+                  continue;
+                }
+                if (current.outcome) continue;
+                backfillRan = true;
               }
-              const untilBig = BigInt(bf.until);
-              const steps: TrailStep[] = page.entries.flatMap((entry) =>
-                entry.publication.kind === 'view_replaced' && BigInt(entry.cursor) <= untilBig
-                  ? [{ cursor: entry.cursor, observation: entry.publication.observation, ...(entry.events ? { events: entry.events } : {}) }]
-                  : []);
-              if (steps.length) {
-                bf.onPage(steps, page.cards ?? []);
-                bf.base = steps[steps.length - 1]!.observation;
-              }
-              bf.after = page.next;
-              if (BigInt(page.next) >= untilBig || !page.has_more || !page.entries.length) {
-                if (run.backfill === bf) run.backfill = null;
-                bf.onDone(BigInt(page.next) >= untilBig ? 'complete' : 'gap');
-                if (current.outcome) { await run.commands?.awaitInFlight(3_000); return; }
+            } else if (current.outcome) {
+              if (bf && !bf.cancelled && Date.now() < bf.retryAt) {
+                await this.#effects.wait(Math.max(100, bf.retryAt - Date.now()), signal);
                 continue;
               }
-              if (current.outcome) continue;
-            } else if (current.outcome) {
               await run.commands?.awaitInFlight(3_000);
               return;
             }
@@ -304,8 +325,15 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
             // Changes apply to the current view; when they do not lead to the
             // host's digest, a full view (resume) replaces it.
             const base = current.state.status === 'available' ? current.state.observation : null;
+            // Only use a non-blocking live check right after a backfill page ran with more pages ready.
+            // While a command is busy, use the ordinary long poll; while waiting to retry a failed
+            // backfill page, bound the live long poll to the remaining retry delay.
+            const liveWaitMs = commandBusy ? undefined
+              : backfillRan ? 0
+              : run.backfill && run.backfill.retryAt > Date.now() ? Math.max(100, Math.min(20_000, run.backfill.retryAt - Date.now()))
+              : undefined;
             let full: ResolvedPage | null;
-            try { full = await transport.poll(current.next, pollCancel.signal, base, run.backfill ? 0 : undefined); }
+            try { full = await transport.poll(current.next, pollCancel.signal, base, liveWaitMs); }
             catch (error) {
               if (run.pollPreempted && this.#current(run)) { run.pollPreempted = false; continue; }
               throw error;
@@ -338,8 +366,8 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
           }
           // Long poll is bounded at 20s in the adapter. An empty page (the
           // bound elapsed, or a host that answers at once) waits 100ms first;
-          // a page with news goes straight back to the open poll.
-          if (empty && !run.backfill) await this.#effects.wait(100, signal);
+          // a page with news — or a live check right after a backfill page — goes straight on.
+          if (empty && !backfillRan) await this.#effects.wait(100, signal);
         } catch (error) {
           if (!this.#current(run)) return;
           const kind = error instanceof SessionFailure ? error.kind : this.#effects.classify(error);

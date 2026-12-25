@@ -251,7 +251,13 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
             if (upTo < 0) return was;
             const rebuilt = { ...recording.at(upTo).log, scope };
             const seatEntries = (was?.entries ?? []).filter(e => e.key.startsWith('seat:') && !rebuilt.entries.some(r => r.key === e.key));
-            return seatEntries.length ? { ...rebuilt, entries: [...rebuilt.entries, ...seatEntries] } : rebuilt;
+            if (!seatEntries.length) return rebuilt;
+            const entries = [...rebuilt.entries];
+            for (const entry of seatEntries) {
+              const at = entries.findLastIndex(e => e.turn <= entry.turn);
+              entries.splice(at + 1, 0, entry);
+            }
+            return { ...rebuilt, entries };
           });
         }
       } finally {

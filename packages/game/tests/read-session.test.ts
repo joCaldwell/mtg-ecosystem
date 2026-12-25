@@ -312,4 +312,45 @@ test('backfill pages ring entries inside the single poll loop without overlappin
   assert.deepEqual(evictedGot, []);
   assert.equal(evictedResult, 'gap');
   r.controller.stop(); await running;
+
+  // Failed backfill page retries up to 3 times with 1 s between and live reads in between, then gives up.
+  let clock = 10_000;
+  const origNow = Date.now;
+  Date.now = () => clock;
+  try {
+    let bfAttempts = 0, liveDuringRetry = 0;
+    const retryWaitMs: (number | undefined)[] = [];
+    const r2 = rig({
+      async resume() { return { ...structuredClone(original), next: '10' }; },
+      async poll(after, signal, _base, waitMs) {
+        if (after === '10' && waitMs === undefined) {
+          return await new Promise<StreamPage>((_, reject) => { signal.addEventListener('abort', () => reject(new SessionFailure('disconnected')), { once: true }); });
+        }
+        if (after === '4') {
+          bfAttempts++;
+          throw new SessionFailure('rate-limited');
+        }
+        if (after === '10') {
+          liveDuringRetry++;
+          retryWaitMs.push(waitMs);
+          clock += 1_000;
+          return { protocol_version: 2, next: '10', has_more: false, entries: [] };
+        }
+        return await new Promise<StreamPage>((_, reject) => { signal.addEventListener('abort', () => reject(new SessionFailure('disconnected')), { once: true }); });
+      },
+    });
+    const run2 = r2.controller.join('seat0'); await flush();
+    let outcome2: string | null = null;
+    r2.controller.backfill({ after: '4', base: obs, until: '10', onPage() {}, onDone(o) { outcome2 = o; } });
+    for (let i = 0; i < 6; i++) {
+      await flush();
+      while (r2.sleeps.length) r2.sleeps.shift()!.done.resolve();
+    }
+    await flush();
+    assert.equal(bfAttempts, 4, '1 initial attempt + 3 retries before giving up');
+    assert.equal(liveDuringRetry, 3, 'live read ran between each failed backfill retry');
+    assert.ok(retryWaitMs.every(ms => ms !== undefined && ms >= 100 && ms <= 1_000), 'live reads during backoff use bounded long poll, never 0-ms spin');
+    assert.equal(outcome2, 'aborted');
+    r2.controller.stop(); await run2;
+  } finally { Date.now = origNow; }
 });

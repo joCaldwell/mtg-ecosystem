@@ -179,6 +179,8 @@ export class Recording {
   };
   private weight = 0;
   private trimmed = false;
+  /** Index up to which quiet steps have already been scanned/thinned. */
+  private thinnedTo = 1;
   private choices = new Map<string, string | undefined>();
   private checkpoints = new Map<string, LiveLog>();
   private revision = 0;
@@ -214,22 +216,33 @@ export class Recording {
 
   private thinQuiet(pendingToken?: string) {
     if (this.steps.length <= 2 || !this.overBudget()) return;
-    const kept: LogStep[] = [this.steps[0]!];
+    const start = Math.max(1, Math.min(this.thinnedTo, this.steps.length - 1));
     const lastIndex = this.steps.length - 1;
+    if (start >= lastIndex) return;
+    const kept: LogStep[] = this.steps.slice(0, start);
     let dropped = false;
-    for (let i = 1; i < lastIndex; i++) {
+    let nextScan = lastIndex;
+    for (let i = start; i < lastIndex; i++) {
       const step = this.steps[i]!;
       const prev = kept[kept.length - 1]!;
       const token = step.observation.decision?.token;
-      const keepChoice = token !== undefined && (token === pendingToken || this.choices.has(token));
-      if (this.overBudget() && !keepChoice && roundOf(step) === roundOf(prev) && thinQuietStep(prev, step)) {
+      const pending = token !== undefined && token === pendingToken;
+      const keepChoice = pending || (token !== undefined && this.choices.has(token));
+      if (!this.overBudget()) {
+        nextScan = kept.length;
+        kept.push(...this.steps.slice(i, lastIndex));
+        break;
+      }
+      if (!keepChoice && roundOf(step) === roundOf(prev) && thinQuietStep(prev, step)) {
         this.release(step);
         dropped = true;
       } else {
+        if (pending && nextScan === lastIndex) nextScan = kept.length;
         kept.push(step);
       }
     }
     kept.push(this.steps[lastIndex]!);
+    this.thinnedTo = Math.min(nextScan, kept.length - 1);
     if (dropped) {
       this.steps.length = 0;
       this.steps.push(...kept);
@@ -264,6 +277,7 @@ export class Recording {
     while (this.steps.length > 1 && this.overBudget()) {
       const removed = this.steps.shift()!;
       this.trimmed = true;
+      this.thinnedTo = Math.max(1, this.thinnedTo - 1);
       this.release(removed);
       const token = removed.observation.decision?.token;
       if (token !== undefined && token !== this.steps[0]!.observation.decision?.token) this.choices.delete(token);
@@ -310,6 +324,7 @@ export class Recording {
     };
     this.weight = 0;
     this.trimmed = false;
+    this.thinnedTo = 1;
     this.checkpoints.clear();
     this.append(merged, pendingToken);
     this.trimmed ||= wasTrimmed;
