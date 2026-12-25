@@ -974,13 +974,17 @@ fn named_prompt(
     if at.member.is_none() && entry.targets.group(at.slot).len() != 1 {
         return None;
     }
-    let id = frame.legal_object(entry, at)?;
-    if entry.source == Some(id)
-        || !matches!(
-            identified_candidate_object(txn, viewer, id)?.zone,
-            Zone::Battlefield | Zone::Stack
-        )
-    {
+    // CR 112.1: a spell is named by its card, an ability has no name.
+    let spell = || {
+        let stack = entry.targets.stack(at).filter(|_| frame.legal(at))?;
+        let target = txn.entry(stack).ok()?;
+        target.source.filter(|_| target.kind.is_spell())
+    };
+    let id = frame.legal_object(entry, at).or_else(spell)?;
+    if !matches!(
+        identified_candidate_object(txn, viewer, id)?.zone,
+        Zone::Battlefield | Zone::Stack
+    ) {
         return None;
     }
     let handle = txn.handle_for(viewer, id).ok()?;

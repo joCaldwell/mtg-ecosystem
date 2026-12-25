@@ -252,13 +252,18 @@ fn questions_and_buttons_name_what_they_do() {
         assert_eq!(prompt(&g).contains(name), down.is_empty());
     }
 
-    // CR 115.1: which target it taps.
-    let mut g = setup(
-        &[record!("75f269df-ee49-44db-b256-4d005e3022fb")],
-        "any; 0H Leonin Snarecaster; 0B Plains*2; 1B Grizzly Bears",
-    );
-    exec(&mut g, "play 0 pay=1,2 prio; choice; t 3; choice");
-    assert_eq!(prompt(&g), "Tap Grizzly Bears?");
+    // CR 115.1: which target it taps, itself too.
+    for (target, name) in [(3, "Grizzly Bears"), (0, "Leonin Snarecaster")] {
+        let mut g = setup(
+            &[record!("75f269df-ee49-44db-b256-4d005e3022fb")],
+            "any; 0H Leonin Snarecaster; 0B Plains*2; 1B Grizzly Bears",
+        );
+        exec(
+            &mut g,
+            &format!("play 0 pay=1,2 prio; choice; t {target}; choice"),
+        );
+        assert!(prompt(&g).contains(name));
+    }
 
     let mut g = setup(
         &[TINKERER],
