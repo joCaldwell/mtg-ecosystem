@@ -1127,6 +1127,18 @@ impl Seats {
         }
         self
     }
+    /// Hands `seat` to another player; `bot` plays it as one.
+    pub fn play(&mut self, seat: u8, player: SeatMode, bot: Box<dyn SeatPolicy>) {
+        let index = usize::from(seat);
+        if index < self.policies.len() {
+            self.automation.seats[index] = player;
+            self.policies[index] = match player {
+                SeatMode::Person => None,
+                SeatMode::Bot => Some(SeatRunner::Custom(bot, Self::BUDGET)),
+                SeatMode::Passive => Some(SeatRunner::Passive),
+            };
+        }
+    }
     pub fn automated(&self, seat: u8) -> bool {
         self.policies
             .get(usize::from(seat))

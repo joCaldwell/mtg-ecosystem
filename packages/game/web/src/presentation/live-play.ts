@@ -515,10 +515,11 @@ function buildEffects({ view, byHandle, printed, images, name }: {
     card: (handle) => aliases.get(handle) ?? handle,
   };
   // Each permanent's printed static lines (CR 604.1), listed after the
-  // effects in force; a row never claims its condition holds.
+  // effects in force; `holds` is only what core reports for this viewer.
   const statics: PlayEffect[] = view.objects.flatMap((object) => (object.statics ?? []).map((line) => {
     const face = faceOf(object, printed, images);
     return { id: `${object.handle}:static:${line.index}`, text: line.text, ends: 'ongoing' as const, endsLabel: 'Static abilities', duration: 'printed',
+      ...(typeof line.holds === 'boolean' ? { holds: line.holds } : {}),
       by: byOther(object.controller, names),
       source: { name: face.name, image: face.image ?? null, id: aliases.get(object.handle) ?? object.handle } };
   }));

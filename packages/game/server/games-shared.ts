@@ -1,10 +1,12 @@
 import { ServiceError, type Actor, type ApplicationPorts, type DeckCheck, type FrozenLobby, type FrozenPerson, type LobbyProblem, type LobbyRequests } from "@mtg-ecosystem/deck-builder/application";
 import { DEFAULT_FORMAT, playersFit } from "@mtg-ecosystem/deck-builder/formats";
-import type { GameAdmission, GameCoordinatorOptions, GameDeck, GameIdentity, GameOpening, NativeGameAdapter, SeatDeck, SeatGrant, StoredGame } from "../shared/contracts.ts";
+import type { GameAdmission, GameCoordinatorOptions, GameDeck, GameIdentity, GameOpening, GameView, NativeGameAdapter, PassAnswer, PassRequest, SeatDeck, SeatGrant, SeatMode, StoredGame } from "../shared/contracts.ts";
 import { ended, hash, playedDecks, sameIdentity, type createAdmissionChecker } from "./games-admission.ts";
 import { interrupt, type createGameSupervisor } from "./games-supervision.ts";
 import { leaveMatch } from "./match-score.ts";
 import { precon } from "./bot-decks.ts";
+import { gameViews, type Table } from "./game-view.ts";
+import { playerOf, playing } from "./seat-players.ts";
 import { replacementKey, withLands } from "./playable.ts";
 
 export type SharedLaunch = { problem: LobbyProblem } | { game: StoredGame; opening?: GameOpening };
@@ -16,7 +18,9 @@ export interface SharedContext {
   adapterFor: (game: { server?: string }) => NativeGameAdapter | undefined;
   browserQualified: (game: { server?: string }, adapter: NativeGameAdapter) => boolean;
   owns: (actor: Actor, server: string | undefined) => void;
-  seated: (actor: Actor, id: string) => { grant: SeatGrant; game: StoredGame };
+  now: () => number;
+  table: Table;
+  sitting: (actor: Actor, id: string) => { grant: SeatGrant; game: StoredGame };
   occupied: (userId: number) => boolean;
   /** One of that account's Commander decks at that revision; null once it has moved on. */
   ownDeck: (user_id: number, deck_id: number, revision: number) => GameDeck | null;
@@ -40,11 +44,17 @@ class Refused extends Error {
   constructor(problem: LobbyProblem, deck?: Blocked) { super(problem.kind); this.problem = problem; if (deck) this.deck = deck; }
 }
 
-/** Games with several people: how one starts from its lobby, and how a guest leaves one. */
+/** Games with several people: how one starts from its lobby, and how somebody leaves one, is passed for and comes back. */
 export function createSharedGames(ctx: SharedContext) {
-  const { ports, options, sql, isClosed, adapterFor, browserQualified, owns, seated, occupied, ownDeck, launched, newRecord, insertLaunch, writeRecord, dropPrepared, admissions, supervisor } = ctx;
+  const { ports, options, sql, isClosed, adapterFor, browserQualified, owns, now, table, sitting, occupied, ownDeck, launched, newRecord, insertLaunch, writeRecord, dropPrepared, admissions, supervisor } = ctx;
   const { lobbies, transaction, database: db } = ports;
   const starting = new Map<string, Promise<SharedLaunch>>();
+  /** A seat in a game with other people, to whoever has not left it. Callers hold `sql`. */
+  const shares = (actor: Actor, id: string) => {
+    const found = sitting(actor, id);
+    if (!found.game.shared) throw new ServiceError("This game is no longer available.", 404);
+    return found;
+  };
 
   /** What only the coordinator knows: the host's server is here on a build this
    * site runs, and nobody in the lobby has another game open. */
@@ -146,25 +156,62 @@ export function createSharedGames(ctx: SharedContext) {
       starting.set(key, running);
       return running;
     },
-    /** A guest gives up a game that stands still, which ends it without a result. */
-    async leave(actor: Actor, id: string): Promise<StoredGame> {
-      const guest = () => {
-        const seat = seated(actor, id);
-        if (!seat.game.shared || seat.grant.owner) throw new ServiceError("This game is no longer available.", 404);
-        return seat;
-      };
-      return supervisor.exclusive(id, (await sql(guest)).game, async () => {
-        const record = await sql(() => transaction(() => {
-          const { game, grant } = guest();
+    /** Somebody gives up their seat for good. A bot plays on, or the game ends if no other person plays.
+     * The answer is the last view a guest gets. */
+    async leave(actor: Actor, id: string): Promise<GameView> {
+      return supervisor.exclusive(id, (await sql(() => shares(actor, id))).game, async () => {
+        const { game, grant } = await sql(() => transaction(() => {
+          const { game, grant } = shares(actor, id);
           if (ended(game)) throw new ServiceError("This game has already ended.", 409);
           if (game.out?.includes(grant.seat)) throw new ServiceError("You are already out of this game.", 409);
-          if (game.state !== "paused") throw new ServiceError("The game is running. Concede to get out of it.", 409);
-          interrupt(game, "person_gone", grant.seat);
-          writeRecord(game);
-          return game;
+          db.prepare("UPDATE game_people SET revoked_at=? WHERE game_id=? AND seat=?").run(now(), id, grant.seat);
+          const last = game.state === "paused" ? supervisor.lastGone(game) : undefined;
+          if (last !== undefined) { interrupt(game, "person_gone", last); writeRecord(game); }
+          supervisor.goneSeats(game);
+          return { game, grant };
         }));
-        await supervisor.stopEnded(record, "person_gone");
-        return record;
+        if (ended(game)) await supervisor.stopEnded(game, "person_gone");
+        // The host may already have a result; otherwise the bot sits down now, not at the next sweep.
+        else if (game.state !== "paused") await supervisor.reconcile(game);
+        return sql(() => gameViews(ports, actor, table)(game, { ...grant, ...(grant.owner && { left: true as const }) }));
+      });
+    },
+    /** Somebody asks the table to pass for a person who is away. */
+    async pass(actor: Actor, id: string, { seat, changes }: PassRequest): Promise<PassAnswer> {
+      return supervisor.exclusive(id, (await sql(() => shares(actor, id))).game, async () => {
+        const seen = () => sql(() => { const { game, grant } = shares(actor, id); return { game, grant, gone: supervisor.goneSeats(game) }; });
+        let { game, grant, gone } = await seen();
+        const native = adapterFor(game);
+        if (game.modes[seat] !== "person") throw new ServiceError("Nobody can be passed for there.");
+        if (!ended(game) && !playing(game, gone).includes(grant.seat)) throw new ServiceError("You aren't playing in this game any more.", 409);
+        const may = () => playing(game, gone).includes(grant.seat) && !isClosed() && !!native?.lifecycle_qualified && browserQualified(game, native) && seat !== grant.seat && !gone.includes(seat) && playerOf(game, seat).changes === changes && table.passable(game, seat);
+        const known = () => game.waits.find(wait => wait.seat === seat)?.host_since ?? null;
+        try {
+          // The decision the site last read may have gone by without them, so a stale one is read once more.
+          for (let left = 2, again = true; again && left && may(); left--) {
+            again = (await supervisor.changePlayer(native!, game, seat, { to: "passive", waiting_since: known() })).state === "stale";
+            if (!again) break;
+            await supervisor.reconcile(game);
+            // Whoever asked may be out or gone by now.
+            ({ grant, gone } = await seen());
+          }
+        } catch (error) { if (error instanceof ServiceError) throw error; throw new ServiceError("The game isn't answering right now. Try again in a minute.", 503); }
+        finally { if (!ended(game)) await supervisor.save(game); }
+        return { passed: !ended(game) && playerOf(game, seat).player === "passive", game: await sql(() => gameViews(ports, actor, table)(game)) };
+      });
+    },
+    /** Gives a person their seat back from whoever played it meanwhile, and says who did. */
+    async back(actor: Actor, id: string): Promise<Exclude<SeatMode, "person"> | undefined> {
+      const { game: before, grant } = await sql(() => shares(actor, id));
+      if (playerOf(before, grant.seat).player === "person") return undefined;
+      return supervisor.exclusive(id, before, async () => {
+        const { game } = await sql(() => shares(actor, id)), native = adapterFor(game), { player } = playerOf(game, grant.seat);
+        if (player === "person" || isClosed() || game.state !== "active" || !native || !browserQualified(game, native)) return undefined;
+        const give = () => supervisor.changePlayer(native, game, grant.seat, { to: "person", waiting_since: null });
+        let answer = await give();
+        if (answer.state === "stale" && answer.player !== "person") answer = await give();
+        await supervisor.save(game);
+        return answer.player === "person" ? player : undefined;
       });
     },
   };

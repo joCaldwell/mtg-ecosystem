@@ -143,6 +143,7 @@ mod process {
             },
             status: ExecutionStatus::Running,
             heads: [0; 4].into(),
+            handed: vec![],
             read: mtg_server::store::ReadDescriptor {
                 generation: 1,
                 bootstrap_sha256: "a".repeat(64),
@@ -182,6 +183,7 @@ mod process {
                 },
                 status: ExecutionStatus::Running,
                 heads: [0; 4].into(),
+                handed: vec![],
                 read: f.worker.read_descriptor().unwrap(),
             },
             status: ExecutionStatus::Running,

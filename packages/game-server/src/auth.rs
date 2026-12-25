@@ -37,6 +37,17 @@ fn verifier(match_id: &str, purpose: &str, secret: &str) -> [u8; 32] {
     );
     std::array::from_fn(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).expect("SHA256 hex"))
 }
+/// The bearer of a person who came back to `seat` for the `grant`th time. Only
+/// the match's operator secret leads to it, never a bearer the seat had before.
+pub(crate) fn granted(
+    match_id: &str,
+    operator: &str,
+    seat: u8,
+    grant: u32,
+) -> Result<String, String> {
+    let named = canonical(&("seat-grant-v1", match_id, operator, seat, grant))?;
+    Ok(sha256(named.as_bytes()))
+}
 fn secret() -> Result<String, String> {
     // OS randomness belongs in hosting, never the deterministic rules core.
     // https://docs.rs/getrandom/0.4.3/getrandom/fn.fill.html
@@ -99,6 +110,12 @@ impl CredentialHashes {
             }
         }
         found
+    }
+    /// Makes `bearer` the one bearer of `seat`.
+    pub(crate) fn admit(&mut self, seat: u8, bearer: &str) -> Result<(), String> {
+        let next = verifier(&self.match_id, "seat", bearer);
+        *(self.seats.get_mut(usize::from(seat))).ok_or("invalid seat")? = Some(next);
+        Ok(())
     }
     pub fn authenticate_operator(&self, bearer: &str) -> bool {
         valid_secret(bearer)

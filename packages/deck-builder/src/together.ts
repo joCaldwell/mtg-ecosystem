@@ -162,13 +162,26 @@ export const LOBBY_ROUTES = {
   remove: route("POST", "/api/lobbies/:id/remove", ["host"]),
   close: route("POST", "/api/lobbies/:id/close", ["host"]),
 } as const satisfies Record<string, TogetherRoute>;
+/** People in a running shared game:
+ * - `pass`: anybody still playing asks the table to pass for someone away for two minutes
+ *   (`PassRequest`, `PassAnswer` in game/shared/together.ts). It holds until that person is back.
+ * - `seat`: sitting down. It also gives the caller their seat back from the table or, after
+ *   30 minutes without an answer, from the bot. The page calls it again by itself.
+ * - `leave`: for good, running or paused; a bot plays on. It answers with the last view they get:
+ *   a guest's next request gets 404. The host keeps `read`, `list`, `recap`, `resume`, `end` and `remove`,
+ *   as the game stays on their server and counts as their open game, but `seat`, `native` and `pass`
+ *   answer 404. Whoever is already out gets 409.
+ * A block, a ban or a deleted account sets `game_people.revoked_at` as before and now means what
+ * `leave` means. The game ends only when no person plays a seat any more, or its host's account
+ * or server is gone. `recap` after leaving: 404 for a guest. */
 export const GAME_ROUTES = {
   start: route("POST", "/api/games/shared", ["host"]),
   read: route("GET", "/api/games/:id", ["host", "guest"]),
   list: route("GET", "/api/games", ["host", "guest"]),
   seat: route("POST", "/api/games/:id/seat", ["host", "guest"]),
   native: route("GET|POST", "/api/games/:id/native/*", ["host", "guest"]),
-  leave: route("POST", "/api/games/:id/leave", ["guest"]),
+  pass: route("POST", "/api/games/:id/pass", ["host", "guest"]),
+  leave: route("POST", "/api/games/:id/leave", ["host", "guest"]),
   recap: route("GET", "/api/games/:id/recap", ["host", "guest"]),
   resume: route("POST", "/api/games/:id/resume", ["host"]),
   end: route("POST", "/api/games/:id/end", ["host"]),
