@@ -408,7 +408,9 @@ test("the playable list is served only as release.json pins it, and marks the de
   const pair = newDeck(f.db); add(f.db, pair, "id-atraxa", { role: "commander" }); add(f.db, pair, "id-solring", { role: "commander" }); add(f.db, pair, "id-forest", { quantity: 98 });
   const twice = newDeck(f.db); add(f.db, twice, "id-atraxa", { role: "commander", quantity: 2 }); add(f.db, twice, "id-forest", { quantity: 98 });
   const pioneer = newDeck(f.db); add(f.db, pioneer, "id-forest", { quantity: 55 }); add(f.db, pioneer, "id-solring", { quantity: 5 });
-  f.db.exec(`UPDATE decks SET format='pioneer' WHERE id=${pioneer}; UPDATE cards SET legalities=json_set(legalities,'$.pioneer','legal') WHERE oracle_id IN ('id-forest', 'id-solring')`);
+  const sideTooBig = newDeck(f.db); add(f.db, sideTooBig, "id-forest", { quantity: 60 });
+  f.db.exec(`UPDATE deck_cards SET side=16 WHERE deck_id=${sideTooBig} AND oracle_id='id-forest'`);
+  f.db.exec(`UPDATE decks SET format='pioneer' WHERE id IN (${pioneer}, ${sideTooBig}); UPDATE cards SET legalities=json_set(legalities,'$.pioneer','legal') WHERE oracle_id IN ('id-forest', 'id-solring')`);
   const bytes = new TextEncoder().encode(JSON.stringify({ oracle_ids: ["id-atraxa", "id-forest", "id-solring"] }));
   const asset = { url: "https://example.invalid/playable.json", sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length };
   assert.equal(await playableList(asset, async () => bytes.map(b => b === 0x61 ? 0x62 : b))(), null);
@@ -423,7 +425,7 @@ test("the playable list is served only as release.json pins it, and marks the de
     assert.equal((await fetch(base + "/api/games/playable", { headers: { "If-None-Match": `"${asset.sha256}"` } })).status, 304);
     const marked = await fetch(base + "/api/games/playable/decks").then(r => r.json());
     assert.deepEqual(marked.deck_ids, [f.id, pair]);
-    assert.deepEqual(marked.blocked, [{ deck_id: other, reason: "cards", count: 1 }, { deck_id: twice, reason: "copies", count: 2 }, { deck_id: pioneer, reason: "legality", count: 1 }]);
+    assert.deepEqual(marked.blocked, [{ deck_id: other, reason: "cards", count: 1 }, { deck_id: twice, reason: "copies", count: 2 }, { deck_id: pioneer, reason: "legality", count: 1 }, { deck_id: sideTooBig, reason: "sideboard", count: 16 }]);
   } finally { await app.close(); await f.coordinator.close(); f.db.close(); }
 });
 test("a seat read still requires owner UI, active identity and post-I/O authority", async () => {
@@ -777,6 +779,12 @@ test("a match without a winner: something else starts, a game is ended, or a dec
     assert.equal(await closed(raced.match!.id), null);
     assert.deepEqual(await Promise.all([ended, refused, left].map(game => closed(game.match!.id))), ["owner_ended", "refused", "replaced"]);
     await assert.rejects(f.coordinator.matchGame(OWNER, left.match!.id, { request_id: "too_late_request_001", after: left.id, ...swap, first: true }), { status: 409 });
+    // Ending a match first takes a deciding result the host already has.
+    f.setStatus({ outcome: { kind: "win", winner: 1 } });
+    await assert.rejects(f.coordinator.endMatch(OWNER, raced.match!.id), { status: 409 });
+    f.setStatus({ outcome: null });
+    const settled = await f.coordinator.match(OWNER, raced.match!.id);
+    assert.deepEqual([settled.closed, settled.wins, settled.games[1]!.state], ["decided", [0, 2], "completed"]);
   } finally { await f.coordinator.close(); f.db.close(); }
 });
 test("nothing told of a second game says which cards were swapped", async () => {

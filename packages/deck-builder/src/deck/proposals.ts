@@ -71,6 +71,7 @@ function insertProposal(
   const format = formatOf(requireDeck(db, actor, deckId).format);
   const limit = (card: CardRow) => copyLimit(card, format, legalityIn(format, card.legalities));
   const seen = new Set<string>();
+  const added = new Map<string, number>();
   for (const item of input.items) {
     const card = requireCardById(db, item.oracle_id);
     if (item.action !== "add" && item.action !== "cut" && item.action !== "printing")
@@ -96,10 +97,16 @@ function insertProposal(
     } else if (item.printings) throw new ServiceError("Use a printing item to set printings.");
     if (item.action === "cut" && !there)
       throw new ServiceError(`${card.name} is not in the ${pile}, so it cannot be proposed as a cut`);
-    if (item.action === "add" && !moves && held && held.quantity + held.side >= limit(card))
-      throw new ServiceError(
-        `${card.name} is already in the deck, and a ${format.name} deck holds ${limit(card) === 1 ? "one copy" : `${limit(card)} copies`} of it`,
-      );
+    if (item.action === "add" && !moves) {
+      const prior = added.get(item.oracle_id) ?? 0, cap = limit(card);
+      if ((held ? held.quantity + held.side : 0) + prior >= cap)
+        throw new ServiceError(
+          held
+            ? `${card.name} is already in the deck, and a ${format.name} deck holds ${cap === 1 ? "one copy" : `${cap} copies`} of it`
+            : `A ${format.name} deck holds ${cap === 1 ? "one copy" : `${cap} copies`} of ${card.name}`,
+        );
+      added.set(item.oracle_id, prior + 1);
+    }
     if (item.to_maybe) {
       if (item.action !== "cut")
         throw new ServiceError(

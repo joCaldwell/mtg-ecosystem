@@ -135,6 +135,14 @@ test("one card with a copy in the deck and three beside it keeps its tag and loo
   const counts = (id: string, of = deck) => { const c = getDeck(db, OWNER, of).cards.find(c => c.oracle_id === id); return c && [c.quantity, c.side, c.maybe, c.maybe_note]; };
   undo(db, OWNER, setCopies(db, OWNER, deck, forest, { quantity: 57, side: 1 })!);
   assert.deepEqual(counts(forest), [59, 0, 0, ""]);
+  // Moving the last main copy to the sideboard while adding another sideboard copy undoes both cleanly.
+  const elves = table.cards["Llanowar Elves"]!;
+  applyChanges(db, OWNER, deck, [{ action: "add", oracle_id: elves, quantity: 1 }, { action: "add", oracle_id: elves, side: true, quantity: 1 }], { kind: "edit" });
+  const movedAndAdded = setCopies(db, OWNER, deck, elves, { quantity: 0, side: 3 })!;
+  assert.deepEqual(counts(elves), [0, 3, 0, ""]);
+  assert.deepEqual(undo(db, OWNER, movedAndAdded).skipped, []);
+  assert.deepEqual(counts(elves), [1, 1, 0, ""]);
+  applyChanges(db, OWNER, deck, [{ action: "cut", oracle_id: elves, quantity: "all" }, { action: "cut", oracle_id: elves, side: true, quantity: "all" }], { kind: "edit" });
   // A maybe an import put into both piles is a maybe again, with its note.
   const listed = createDeck(db, OWNER, "Listed", { format: "modern" });
   shortlistCard(db, OWNER, listed, forest, "later");
@@ -150,12 +158,24 @@ test("one card with a copy in the deck and three beside it keeps its tag and loo
   const accepted = acceptItems(db, OWNER, pendingItemIds(db, OWNER, proposal));
   assert.deepEqual(held(), [2, 2, 1, "1x1", "1x1,2x1"]);
   undo(db, OWNER, accepted);
+  // One proposal cannot push a card past its copy limit across deck and sideboard together.
+  const capped = createDeck(db, OWNER, "Capped", { format: "modern" });
+  applyChanges(db, OWNER, capped, [{ action: "add", oracle_id: elves, quantity: 3 }], { kind: "edit" });
+  assert.throws(() => createProposal(db, agent("a"), capped, { items: [
+    { action: "add", oracle_id: elves, reason: "Main." },
+    { action: "add", oracle_id: elves, side: true, reason: "Side." },
+  ] }), /4 copies/);
 
   assert.deepEqual(held(forkDeck(db, OWNER, deck, "Burn again")), start);
   const list = exportDeck(db, OWNER, deck, { categories: false }).text, copy = createDeck(db, OWNER, "Pasted", { format: "modern" });
   applyImport(db, OWNER, copy, list);
   assert.deepEqual(held(copy), [1, 3, 0, "1x1", "1x1,2x1"]);
   assert.deepEqual(applyImport(db, OWNER, copy, "59 Forest\n1 Lightning Bolt").diff.cuts, [], "a list without a sideboard leaves it alone");
+  // Companions aren't supported in non-commander formats: left out with a note, never added to the main deck.
+  const compDeck = createDeck(db, OWNER, "Companion", { format: "modern" });
+  const compImport = applyImport(db, OWNER, compDeck, "Companion\n1 Llanowar Elves\n\nDeck\n60 Forest");
+  assert.deepEqual([getDeck(db, OWNER, compDeck).computed.card_count, compImport.diff.ignored.map(i => i.name)], [60, ["Llanowar Elves"]]);
+  assert.match(compImport.diff.notes.join("\n"), /Companions aren't supported in Modern/);
   const captured = applicationPorts(db).captureOwnedDeck(OWNER, deck, getDeck(db, OWNER, deck).deck.revision);
   assert.ok(!("state" in captured));
   assert.deepEqual([captured.cards.length, captured.sideboard, captured.side_looks?.[bolt]?.length], [2, [{ oracle_id: bolt, quantity: 3 }], 2]);

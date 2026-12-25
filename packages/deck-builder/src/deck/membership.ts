@@ -508,38 +508,49 @@ export function undo(db: Database, actor: Actor, logId: number, options: { parti
   // last word here is the role it had before the act.
   const roles = new Map<string, Role>();
   const moved = new Set<(typeof rows)[number]>();
+  const remaining = new Map<string, { quantity: number; side: number }>();
 
-  for (const r of rows) {
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
     const before = r.before_json ? JSON.parse(r.before_json) : {};
     if (r.action === "printing") { edits.push(before); continue; }
     const current = findDeckCard(db, actor, deckId, r.oracle_id), side = !!r.side;
+    let held = remaining.get(r.oracle_id);
+    if (!held) remaining.set(r.oracle_id, held = current && !current.maybe ? { quantity: current.quantity, side: current.side } : { quantity: 0, side: 0 });
     if (r.action === "add") {
       if (moved.has(r)) continue;
-      if (!current || current.maybe || !current[side ? "side" : "quantity"]) {
+      const pile = side ? "side" : "quantity";
+      if (!current || current.maybe || !held[pile]) {
         skipped.push(`${r.card_name} is no longer in the ${side ? "sideboard" : "deck"}`);
         continue;
       }
       // The other pile once its own part of the act is reversed too.
       const beside = rows.reduce((n, o) => o.oracle_id !== r.oracle_id || !!o.side === side ? n : o.action === "add" ? n - o.quantity : o.action === "cut" ? n + o.quantity : n, current[side ? "quantity" : "side"]);
-      inverse.push(
-        before.was_maybe && beside <= 0
-          ? { action: "cut", oracle_id: r.oracle_id, side, park: true, restore: before }
-          : { action: "cut", oracle_id: r.oracle_id, side, quantity: r.quantity },
-      );
+      if (before.was_maybe && beside <= 0) {
+        held.quantity = 0; held.side = 0;
+        inverse.push({ action: "cut", oracle_id: r.oracle_id, side, park: true, restore: before });
+      } else {
+        held[pile] = Math.max(0, held[pile] - r.quantity);
+        inverse.push({ action: "cut", oracle_id: r.oracle_id, side, quantity: r.quantity });
+      }
     } else if (r.action === "cut") {
       const b = before as Partial<CutBefore>;
+      // A move logs its add before its cut, so in reverse id order its add lies ahead.
+      const arrived = rows.slice(i + 1).find(o => !moved.has(o) && o.action === "add" && o.oracle_id === r.oracle_id && !!o.side !== side && o.quantity === r.quantity);
       if (side && !restored.sideboard) {
         skipped.push(`A ${restored.name} deck has no sideboard for ${r.card_name}`);
-        for (const other of rows) if (other.action === "add" && other.oracle_id === r.oracle_id) moved.add(other);
+        if (arrived) moved.add(arrived);
         continue;
       }
       // An add to the other pile beside this cut was a move, and goes back as one.
-      const arrived = rows.find(o => !moved.has(o) && o.action === "add" && o.oracle_id === r.oracle_id && !!o.side !== side && o.quantity === r.quantity);
       if (arrived) {
         moved.add(arrived);
-        const quantity = current && !current.maybe ? Math.min(r.quantity, current[side ? "quantity" : "side"]) : 0;
-        if (quantity) inverse.push({ action: "move", oracle_id: r.oracle_id, side, quantity });
-        else skipped.push(`${r.card_name} is no longer in the ${side ? "deck" : "sideboard"}`);
+        const from = side ? "quantity" : "side", to = side ? "side" : "quantity";
+        const quantity = Math.min(r.quantity, held[from]);
+        if (quantity) {
+          held[from] -= quantity; held[to] += quantity;
+          inverse.push({ action: "move", oracle_id: r.oracle_id, side, quantity });
+        } else skipped.push(`${r.card_name} is no longer in the ${side ? "deck" : "sideboard"}`);
         continue;
       }
       if (current && !current.maybe) {
@@ -547,13 +558,16 @@ export function undo(db: Database, actor: Actor, logId: number, options: { parti
           skipped.push(`${r.card_name} is already back in the deck`);
           continue;
         }
+        held[side ? "side" : "quantity"] += r.quantity;
         inverse.push({ action: "add", oracle_id: r.oracle_id, side, quantity: r.quantity });
       } else if (current?.maybe) {
+        held[side ? "side" : "quantity"] += r.quantity;
         inverse.push({ action: "add", oracle_id: r.oracle_id, side, quantity: r.quantity });
         if (b.role && b.role !== "card")
           roles.set(r.oracle_id, b.role);
       } else {
         const slots = liveSlots(db, actor, deckId, b);
+        held[side ? "side" : "quantity"] += r.quantity;
         inverse.push({
           action: "add",
           oracle_id: r.oracle_id,

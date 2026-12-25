@@ -287,6 +287,7 @@ export function parseDeckList(text: string, format: Format): ParseResult {
   const entries: ParsedLine[] = [];
   const unparsed: Array<{ line_no: number; raw: string }> = [];
   const ignored: ParseResult["ignored"] = [];
+  let companionIgnored = 0, companionName = "";
   // The category of the header the current line sits under. It holds until
   // the next header, not the next blank line — except a Moxfield board, which
   // a blank line ends.
@@ -437,6 +438,12 @@ export function parseDeckList(text: string, format: Format): ParseResult {
       ignored.push({ line_no: lineNo, name, section: sectionLabel });
       return;
     }
+    if (!format.commanders && categories.some((c) => c.toLowerCase() === "companion")) {
+      ignored.push({ line_no: lineNo, name, section: sectionLabel || COMPANION_CATEGORY });
+      if (!companionIgnored) companionName = name;
+      companionIgnored++;
+      return;
+    }
     const entry: ParsedLine = { line_no: lineNo, raw, quantity, name, categories };
     if (printing || finish !== "nonfoil") entry.printing = { set: printing?.[1].toUpperCase() ?? "", number: printing?.[2] ?? "", finish };
     entries.push(entry);
@@ -473,8 +480,11 @@ export function parseDeckList(text: string, format: Format): ParseResult {
       "Moxfield keeps a companion under SIDEBOARD:, so sideboard cards go to the maybe list. " +
         "If one of them is the companion, set it as the companion by hand after importing.",
     );
-  if (ignored.length)
-    notes.push(`${ignored.length} line${ignored.length === 1 ? " is" : "s are"} on a board that is not part of a ${format.name} deck (attractions, stickers or contraptions) and ${ignored.length === 1 ? "is" : "are"} left out.`);
+  const boardIgnored = ignored.length - companionIgnored;
+  if (boardIgnored)
+    notes.push(`${boardIgnored} line${boardIgnored === 1 ? " is" : "s are"} on a board that is not part of a ${format.name} deck (attractions, stickers or contraptions) and ${boardIgnored === 1 ? "is" : "are"} left out.`);
+  if (companionIgnored)
+    notes.push(`Companions aren't supported in ${format.name}, so ${companionIgnored === 1 ? `${companionName} is` : `${companionIgnored} companion lines are`} left out.`);
   return { entries, unparsed, ignored, notes };
 }
 

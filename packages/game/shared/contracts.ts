@@ -53,7 +53,7 @@ export interface PreconSummary {
 /** Why live games do not admit a deck, and how many commanders, copies
  * of one commander, companions, cards, cards its format does not allow or
  * unplayable cards that counts. */
-export interface BlockedDeck { deck_id: number; reason: "commanders" | "copies" | "companion" | "size" | "legality" | "cards"; count: number }
+export interface BlockedDeck { deck_id: number; reason: "commanders" | "copies" | "companion" | "size" | "sideboard" | "legality" | "cards"; count: number }
 /** A seat's deck for admission; `fill`: a precon, whose unplayable cards
  * the host replaces with basic lands (game-server `bulk::fill`). */
 export interface AdmissionDeck extends AdmittedDeck { fill: boolean }

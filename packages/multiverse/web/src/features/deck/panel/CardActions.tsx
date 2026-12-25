@@ -13,7 +13,7 @@ export function CardActions({ oracleId, owned }: { oracleId: string; owned: Deck
   const { deckId, run } = useDeck();
   const { deck } = useDeckState();
   const format = formatOf(deck.format);
-  const remove = () => run(() => api.removeCard(deckId, oracleId));
+  const remove = () => run(() => api.removeCard(deckId, oracleId, deck.revision));
 
   if (!owned)
     return (
@@ -49,7 +49,7 @@ function OwnedActions({ owned }: { owned: DeckCard }) {
   const format = formatOf(deck.format), oracleId = owned.oracle_id;
   const copies = useCopies(owned), quantity = copies.shown("quantity"), side = copies.shown("side");
   // Counts still being saved land first, or they would follow a card that has left.
-  const after = async (change: () => Promise<Envelope>) => { await copies.flush(); await run(change); };
+  const after = async (change: (revision: number) => Promise<Envelope>) => { await copies.flush(); await run(() => change(copies.revision)); };
   return (
     <div className={styles.actions}>
       {/* Bulk selection is of the deck's own rows. */}
@@ -62,8 +62,8 @@ function OwnedActions({ owned }: { owned: DeckCard }) {
         {format.sideboard > 0 && quantity > 0 && <Button onClick={() => copies.move(-1)}>{quantity > 1 ? "Move one to sideboard" : "Move to sideboard"}</Button>}
         {side > 0 && <Button onClick={() => copies.move(1)}>{side > 1 ? "Move one to deck" : "Move to deck"}</Button>}
         {/* The maybe list holds a card, not copies, so only a card in one pile can go there. */}
-        {!(quantity && side) && <Button onClick={() => void after(() => api.updateCard(deckId, oracleId, { maybe: true }))}>Move to maybe</Button>}
-        <Button tone="cut" icon={<Icon name="trash" />} onClick={() => void after(() => api.removeCard(deckId, oracleId))}>
+        {!(quantity && side) && <Button onClick={() => void after(expected_revision => api.updateCard(deckId, oracleId, { maybe: true, expected_revision }))}>Move to maybe</Button>}
+        <Button tone="cut" icon={<Icon name="trash" />} onClick={() => void after(revision => api.removeCard(deckId, oracleId, revision))}>
           {quantity + side > 1 ? "Cut all copies" : "Cut"}
         </Button>
       </>}

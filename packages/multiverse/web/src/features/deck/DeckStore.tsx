@@ -85,12 +85,14 @@ function DeckSession({ deckId, children }: { deckId: number; children: ReactNode
       if (lifetime.current === generation) apply(result);
       return result;
     } catch (e: unknown) {
+      const conflict = e instanceof ApiError && e.status === 409;
+      if (lifetime.current === generation && conflict && deckId > 0) retry();
       if (lifetime.current === generation && !pendingSave(deckId))
         toast(stopped ? stopped(errorWords(e)) : `That change didn't save. ${errorWords(e)}`,
-          { tone: "error", ...(stopped ? {} : { action: { label: "Try again", onAction: () => void run(fn) } }) });
+          { tone: "error", ...(stopped || conflict ? {} : { action: { label: "Try again", onAction: () => void run(fn) } }) });
       return null;
     }
-  }, [apply, toast, deckId]);
+  }, [apply, retry, toast, deckId]);
 
   // Refetched whenever the server reports a change, so what an agent does in
   // another window shows up here without a reload.

@@ -257,8 +257,8 @@ export function guestMethods(account: AccountApi): Pick<AccountApi, Methods> {
     addCard: (id, oid, opts = {}) => edit(id, { kind: "add", oid, patch: {
       slot_id: opts.slotId, secondary_slot_ids: opts.secondarySlotIds, role: opts.role, maybe: opts.maybe, side: opts.side,
     } }),
-    updateCard: (id, oid, patch) => edit(id, { kind: "patch", oid, patch }),
-    removeCard: (id, oid) => edit(id, { kind: "remove", oid }),
+    updateCard: (id, oid, { expected_revision: _, ...patch }) => edit(id, { kind: "patch", oid, patch }),
+    removeCard: (id, oid, _expectedRevision) => edit(id, { kind: "remove", oid }),
     async cardHistory(id, oid) {
       const deck = await current(id);
       return { decisions: displayLog(deck, oid), memories: [], ownership: [] };

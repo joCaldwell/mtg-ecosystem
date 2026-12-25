@@ -357,13 +357,14 @@ const accountApi = {
       quantity: number;
       /** Copies in the sideboard. Changing both counts moves copies between them. */
       side: number;
+      expected_revision: number;
       tag_ids: number[];
       /** true parks the card on the maybe list; false promotes it into the deck. */
       maybe: boolean;
     }>,
   ) => request<StateResponse>("PATCH", `/api/decks/${deckId}/cards/${oracleId}`, patch),
-  removeCard: (deckId: number, oracleId: string) =>
-    request<StateResponse>("DELETE", `/api/decks/${deckId}/cards/${oracleId}`),
+  removeCard: (deckId: number, oracleId: string, expectedRevision: number) =>
+    request<StateResponse>("DELETE", `/api/decks/${deckId}/cards/${oracleId}`, { expected_revision: expectedRevision }),
   cardHistory: (deckId: number, oracleId: string) =>
     request<{ decisions: CardDecision[]; memories: Memory[]; ownership: OwnershipEvidence[] }>(
       "GET",

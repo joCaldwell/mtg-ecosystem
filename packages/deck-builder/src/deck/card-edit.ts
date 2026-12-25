@@ -4,9 +4,10 @@ import type { Actor } from "../actor.ts";
 import { requireCardById } from "../cards.ts";
 import { ServiceError } from "../errors.ts";
 import { type Change, applyChanges, setCopies } from "./membership.ts";
-import { findDeckCard, organizeCard, shortlistCard, unshortlistCard, type Role } from "./service.ts";
+import { findDeckCard, organizeCard, requireRevision, shortlistCard, unshortlistCard, type Role } from "./service.ts";
 
 interface CardEdit {
+  expected_revision?: number;
   printings?: Allocation[];
   side_printings?: Allocation[];
   slot_id?: number | null;
@@ -37,6 +38,7 @@ export function addCard(db: Database, actor: Actor, deckId: number, oracleId: st
 }
 
 export function patchCard(db: Database, actor: Actor, deckId: number, oid: string, body: CardEdit) {
+  requireRevision(db, actor, deckId, body.expected_revision);
   if (body.maybe !== undefined) {
     const row = findDeckCard(db, actor, deckId, oid);
     if (!row) throw new ServiceError(`${requireCardById(db, oid).name} is not in this deck`, 404);
@@ -54,7 +56,8 @@ export function patchCard(db: Database, actor: Actor, deckId: number, oid: strin
     organizeCard(db, actor, deckId, oid, { slotId: body.slot_id, secondarySlotIds: body.secondary_slot_ids, tagIds: body.tag_ids });
 }
 
-export function removeCard(db: Database, actor: Actor, deckId: number, oid: string) {
+export function removeCard(db: Database, actor: Actor, deckId: number, oid: string, expectedRevision?: number) {
+  requireRevision(db, actor, deckId, expectedRevision);
   const row = findDeckCard(db, actor, deckId, oid);
   if (row?.maybe) unshortlistCard(db, actor, deckId, oid);
   else {

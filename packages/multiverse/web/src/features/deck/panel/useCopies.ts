@@ -13,7 +13,7 @@ export function useCopies(card: DeckCard): CopyEdit {
   const { revision } = useDeckState().deck;
   const id = card.oracle_id, key = `${deckId}:${id}`;
   let edit = edits.get(key);
-  if (!edit || edit.limit !== card.copy_limit && edit.idle) edits.set(key, edit = new CopyEdit({ quantity: card.quantity, side: card.side, revision }, card.copy_limit));
+  if (!edit) edits.set(key, edit = new CopyEdit({ quantity: card.quantity, side: card.side, revision }, card.copy_limit));
   const current = edit;
   useSyncExternalStore(useCallback(listener => {
     edits.set(key, current);
@@ -23,8 +23,8 @@ export function useCopies(card: DeckCard): CopyEdit {
       // Leaving with a run unsaved (another card, a closed panel) still saves it.
       void current.flush().then(() => { if (current.idle && edits.get(key) === current) edits.delete(key); });
     };
-  }, [key, current]), () => `${current.shown("quantity")}/${current.shown("side")}`);
-  useLayoutEffect(() => { current.sync({ quantity: card.quantity, side: card.side, revision }); }, [current, card.quantity, card.side, revision]);
+  }, [key, current]), () => `${current.shown("quantity")}/${current.shown("side")}/${current.limit}`);
+  useLayoutEffect(() => { current.sync({ quantity: card.quantity, side: card.side, revision }, card.copy_limit); }, [current, card.quantity, card.side, revision, card.copy_limit]);
   useLayoutEffect(() => {
     current.save = async change => {
       // No Try again: sent later, these counts could undo a newer change.

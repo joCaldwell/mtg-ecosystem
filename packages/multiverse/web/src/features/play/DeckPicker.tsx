@@ -18,6 +18,7 @@ function whyBlocked({ reason, count }: Pick<BlockedDeck, "reason" | "count">, fo
     case "copies": return `${count} copies of a commander`;
     case "companion": return "Companion not playable yet";
     case "size": return `${wrongSize(format, count) ?? count} cards`;
+    case "sideboard": return formatOf(format).sideboard ? `Sideboard is ${count} of ${formatOf(format).sideboard}` : `${formatOf(format).name} decks have no sideboard`;
     case "legality": return `${count} card${count === 1 ? "" : "s"} not legal in ${formatOf(format).name}`;
     case "cards": return `${count} card${count === 1 ? "" : "s"} not playable yet`;
   }
