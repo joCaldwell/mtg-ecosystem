@@ -2197,6 +2197,19 @@ where
                             SpellGift::Trigger { .. } => {
                                 format!("{} an ability from {source_name}", one("gains", "gain"))
                             }
+                            SpellGift::Option { .. } => {
+                                format!("can be cast for another cost with {source_name}")
+                            }
+                            SpellGift::Follows { does } => match does.counters() {
+                                [one] => format!(
+                                    "enters with {} additional {} counters",
+                                    one.amount
+                                        .as_fixed()
+                                        .map_or_else(String::new, ToString::to_string),
+                                    decision_context::counter_name(&one.counter)
+                                ),
+                                _ => format!("is changed by {source_name}"),
+                            },
                             SpellGift::AsThoughFlash => {
                                 format!("can be cast as though {} flash", one("it had", "they had"))
                             }

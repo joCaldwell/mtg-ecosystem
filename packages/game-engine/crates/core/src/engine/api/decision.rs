@@ -151,7 +151,8 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                 }
             };
             let required = txn.required_option(entry)?;
-            let needed = |key: &cast::OptionRef| required.is_some_and(|required| key.is(required));
+            let needed =
+                |key: &cast::OptionRef| required.as_ref().is_some_and(|all| all.contains(key));
             group(1, &|(key, _)| needed(key));
             // CR 118.8: exactly one cost of a required choice.
             group(1, &|(key, _)| key.one_of());

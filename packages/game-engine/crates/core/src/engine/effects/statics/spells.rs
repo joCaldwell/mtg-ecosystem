@@ -1,7 +1,8 @@
 //! Spell and activation static rules: cost changes, uncounterable, split-second, and flash permissions.
 use mtg_contracts::KeywordAbility;
 use mtg_contracts::kir::{
-    CastOrigin, Layer, Priced, PricedAction, StaticEffect, StaticRule, ZoneExpr,
+    CastOrigin, Layer, Pred, Priced, PricedAction, SpellRuleGift, StaticEffect, StaticRule,
+    ZoneExpr,
 };
 use mtg_contracts::{CardFace, Characteristics, Definition, FunctioningZone, Quantity};
 
@@ -10,7 +11,7 @@ use crate::engine::{
     spell_gifts, triggers,
 };
 
-use super::{Facts, ReadAt};
+use super::{Facts, Holder, ReadAt};
 
 impl RulesTxn {
     /// CR 601.2a, 601.2f, 208.2a: `object` as the spell `caster` casts or
@@ -105,6 +106,18 @@ impl RulesTxn {
         action: PricedAction,
     ) -> Result<Vec<costs::LockedChange>, String> {
         static_action_changes(self, player, action)
+    }
+
+    /// CR 601.3e: whether `cast` is one of the `spells` a static of `source`
+    /// names, as it would be on the stack.
+    #[inline]
+    pub(in crate::engine) fn spell_told(
+        &self,
+        spells: &Pred,
+        source: &Object,
+        cast: &spell_gifts::SpellCast<'_>,
+    ) -> Result<bool, String> {
+        spell_told(self, spells, source, cast)
     }
 
     #[inline]
@@ -291,6 +304,7 @@ fn static_cost_changes(
     let cast = spell_gifts::SpellCast {
         caster,
         from,
+        object: std::borrow::Cow::Borrowed(&object),
         characteristics: std::borrow::Cow::Borrowed(&characteristics),
         entry: (txn.state.rules.stack.iter())
             .find(|entry| entry.kind.is_spell() && entry.source == Some(proposed))
@@ -452,26 +466,32 @@ fn has_flash_permission(
         txn.proposal_characteristics(&object, &definition.characteristics)?
             .into_owned(),
     )?;
-    let spell = Facts::draft(&object, &characteristics, Layer::PowerToughnessModify);
-    for (source, rule) in txn.spell_static_rules(&object, definition, |r| {
-        matches!(r, StaticRule::CastAsThoughFlash { .. })
-    })? {
-        if let StaticRule::CastAsThoughFlash {
-            affects,
-            caster: who,
-        } = rule
-            && txn.static_player(who, txn.seats(source), caster)
-            && txn.action_scope_matches(affects, source, &spell, None)?
-        {
-            return Ok(true);
-        }
-    }
     let cast = spell_gifts::SpellCast {
         caster,
         from,
+        object: std::borrow::Cow::Borrowed(&object),
         characteristics: std::borrow::Cow::Borrowed(&characteristics),
         entry: None,
     };
     let flash = |(_, gives): (_, &SpellGift)| matches!(gives, SpellGift::AsThoughFlash);
-    Ok(cast.rules(txn).any(flash))
+    let given = |gift: &SpellRuleGift| matches!(gift, SpellRuleGift::AsThoughFlash);
+    Ok(cast.rules(txn).any(flash) || !cast.grants(txn, given)?.is_empty())
+}
+
+fn spell_told(
+    txn: &RulesTxn,
+    spells: &Pred,
+    source: &Object,
+    cast: &spell_gifts::SpellCast<'_>,
+) -> Result<bool, String> {
+    let object = &*cast.object;
+    let definition = txn.proposal_definition(object.id, object.face_down.is_some())?;
+    let values = cast.characteristics.clone().into_owned();
+    let (spell, values) = txn.spell_values(object, cast.caster, definition, values)?;
+    let x = (cast.entry).and_then(|_| txn.spell_x_on_stack(object.id));
+    txn.static_predicate(
+        spells,
+        Holder::of(txn, source).with_spell_x(x),
+        &Facts::draft(&spell, &values, Layer::PowerToughnessModify),
+    )
 }

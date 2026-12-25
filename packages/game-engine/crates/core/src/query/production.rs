@@ -275,7 +275,6 @@ pub(crate) fn static_interference(
             | StaticRule::LinkedExileLook
             | StaticRule::RevealAsDrawn
             | StaticRule::Permit(_)
-            | StaticRule::CastAsThoughFlash { .. }
             | StaticRule::DamageCantBePrevented { .. }
             | StaticRule::PlayerKeywords { .. }
             | StaticRule::SpellAbility(_) => false,

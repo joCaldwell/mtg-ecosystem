@@ -88,7 +88,11 @@ pub(in crate::kir) fn given_cost_admitted(option: &CastOption) -> bool {
     }
     match option.role {
         CastRole::Instead => {
-            option.cost().base().is_some_and(fixed_mana) && option.cost().terms.is_empty()
+            let terms = option.fixed_terms();
+            terms.len() == option.cost().terms.len()
+                && option.cost().base().is_some_and(fixed_mana)
+                && terms.iter().all(alternative_term)
+                && terms.iter().filter(|term| term.things().is_some()).count() <= 1
         }
         _ => optional_cost_terms(option),
     }
@@ -291,6 +295,18 @@ pub(super) fn spell_costs(d: &Definition) -> bool {
         })
 }
 
+/// CR 107.14, 119.4, 601.2h: a term paid in place of a mana cost.
+fn alternative_term(term: &CostTerm<Quantity>) -> bool {
+    match term {
+        CostTerm::Life(n) | CostTerm::Player { n, .. } => {
+            n.fixed().is_some_and(Quantity::is_positive)
+        }
+        _ => {
+            (term.things()).is_some_and(|cost| !cost.random && !cost.picked_count() && cohort(cost))
+        }
+    }
+}
+
 /// CR 118.9, 119.4, 601.2h: the terms a printed alternative cost pays in
 /// place of the mana cost. If they choose objects, no other option the caster
 /// announces does.
@@ -298,12 +314,7 @@ pub(super) fn printed_alternative_terms(d: &Definition, option: &CastOption) -> 
     let terms = option.fixed_terms();
     let chosen = terms.iter().filter(|term| term.things().is_some()).count();
     terms.len() == option.cost().terms.len()
-        && terms.iter().all(|term| match term {
-            CostTerm::Life(n) => n.fixed().is_some_and(Quantity::is_positive),
-            _ => term
-                .things()
-                .is_some_and(|cost| !cost.random && !cost.picked_count() && cohort(cost)),
-        })
+        && terms.iter().all(alternative_term)
         && alternative_mana(option)
         && !option.opponent
         && chosen <= 1

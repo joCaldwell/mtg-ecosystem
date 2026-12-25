@@ -212,7 +212,8 @@ pub(super) fn options_for<'d>(
     let blocks = turn.turn.step == TurnStep::DeclareBlockers && turn.active == Some(place.player);
     let now = |option: &CastOption| match option.timing {
         None => true,
-        Some(CastTiming::Flash) => place.late,
+        // CR 118.9: an alternative cost is there in time too.
+        Some(CastTiming::Flash) => place.late || option.alternative(),
         Some(CastTiming::DeclareBlockers) => blocks,
     };
     let mut options: Vec<_> = (definition.keyed_cast_options())
@@ -236,7 +237,12 @@ pub(super) fn options_for<'d>(
 pub(super) fn timed_option(definition: &Definition) -> Option<optional_costs::PrintedOption<'_>> {
     definition
         .keyed_cast_options()
-        .find(|(_, option)| option.timing.is_some() || option.makes_aura())
+        .find(|(_, option)| allows_late(option))
+}
+
+/// CR 601.3b, e: whether a spell can be cast out of time by announcing it.
+pub(super) fn allows_late(option: &CastOption) -> bool {
+    option.timing.is_some() || option.makes_aura()
 }
 
 /// What a cast may begin as (CR 601.3).
@@ -265,7 +271,7 @@ fn start(
     };
     let Some(aura) = attachments::as_bestowed(object, definition) else {
         let late = !begins(object)?;
-        return match late && timed_option(definition).is_none() {
+        return match late && timed_option(definition).is_none() && !spell_gifts::any_timed(txn)? {
             true => Err(RuleError::illegal(casting::OUT_OF_TIME)),
             false => Ok(Start {
                 late,
@@ -286,7 +292,7 @@ fn start(
         }
     };
     let (late, as_printed) = (!allowed(object)?, !allowed(&aura)?);
-    match late && as_printed {
+    match late && as_printed && !spell_gifts::any_timed(txn)? {
         true => Err(RuleError::illegal("this spell can't be cast now")),
         false => Ok(Start { late, as_printed }),
     }
@@ -326,12 +332,17 @@ fn live_options<'d>(
     })?;
     // CR 118.9a: an instruction's own price is the one alternative.
     options.retain(|(_, option)| cast.price.is_none() || !option.alternative());
-    if spell_gifts::any_static(txn) {
+    if spell_gifts::any(txn) {
         let (source, from) = (cast.source(), cast.cast_from);
         let reads = |aura| {
             Ok(Some(spell_gifts::SpellCast {
                 caster: cast.player,
                 from,
+                object: std::borrow::Cow::Owned(Object {
+                    id: source,
+                    face_down: FaceDown::cast(txn, source.card, cast.face_down)?,
+                    ..txn.current(cast.original_object)?.clone()
+                }),
                 characteristics: cast_values(txn, cast, definition, aura)?,
                 entry: None,
             }))
@@ -383,7 +394,11 @@ fn quote(txn: &RulesTxn, proposal: &Proposal, declared: &Declaration) -> Result<
     let timed = (cast.late)
         .then(|| timed_option(txn.proposal_definition(source, cast.face_down).ok()?))
         .flatten()
-        .filter(|(key, option)| option.announced_extra() && !declared.chose(*key))
+        .filter(|(key, option)| {
+            let other = (proposal.needs.as_ref())
+                .and_then(|needs| needs.resolve(txn.proposal_definition(source, false).ok()?));
+            option.announced_extra() && !declared.chose(*key) && !other.is_some_and(allows_late)
+        })
         .map(|(key, _)| OptionRef::Printed(key));
     for option in proposal.needs.iter().cloned().chain(timed) {
         (declared.to_mut().options.get_or_insert_default()).push(ChosenOption::once(option));
@@ -690,7 +705,7 @@ pub(super) fn legal_prices(
                 None => unaimed,
             };
             if option.alternative()
-                && (timed || option.timing.is_some() || option.makes_aura())
+                && (timed || allows_late(&option))
                 && !blocked
                 && payer.pays(txn, &option, true)?
             {

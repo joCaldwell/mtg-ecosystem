@@ -673,8 +673,12 @@ pub enum SpellGift {
     TapPayment {
         keyword: mtg_contracts::kir::TapKeyword,
     },
+    /// CR 118.9: the cast option of the install step `step`, as a trigger's.
+    Option { step: u32 },
     /// CR 601.3b.
     AsThoughFlash,
+    /// CR 614.1c.
+    Follows { does: mtg_contracts::kir::Follows },
     /// CR 601.2f, 608.2h: the change, `times` over if the rule counted
     /// something as it was installed.
     Cost {

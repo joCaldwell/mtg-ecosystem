@@ -1182,8 +1182,14 @@ pub(super) fn optional(
                     if cost.is_some() {
                         say_x_is_zero(txn, d, ctx);
                     }
-                    let (prompt, yes, no) =
-                        casting::play_offer(txn, task, d, ctx, permit.action, permit.uses.is_none());
+                    let (prompt, yes, no) = casting::play_offer(
+                        txn,
+                        task,
+                        d,
+                        ctx,
+                        permit.action,
+                        permit.uses.is_none(),
+                    );
                     // What happens to the card it would have cast (CR 701.57a).
                     let no = match next_step(txn, task).and_then(Node::verb) {
                         Some(Verb::Move {

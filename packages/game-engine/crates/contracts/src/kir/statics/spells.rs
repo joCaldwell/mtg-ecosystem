@@ -179,32 +179,30 @@ pub fn cast_spell_filter_admitted(spells: &Pred) -> bool {
 }
 
 impl SpellAbilityGrant {
-    /// CR 601.2i, 113.10: a static grant's caster is bound and its grant is
-    /// [`Self::grant_admitted`].
-    pub fn admitted(&self) -> bool {
-        player_is_bound(&self.caster) && self.grant_admitted()
-    }
-
-    /// CR 601.2i, 113.10: the filter is read, the zone is one a spell is
+    /// CR 601.2i, 113.10: the caster is bound, the filter is read, the zone is one a spell is
     /// cast from, and the gift is a trigger on its holder's own cast with no
     /// condition, limit or window (each would key a use row or gate by a
     /// printed index the grant does not have), a tap payment (CR 702.51a,
-    /// 702.126a) or a cast option (CR 118.8-9). (D) The last two are read
-    /// before a cast, from characteristics alone
-    /// ([`Pred::matches_characteristics`]), and an ordinal counts casts by
-    /// them, so neither filter reads a mana value. The static and the
-    /// installed arm share it; each checks its own caster.
-    pub fn grant_admitted(&self) -> bool {
+    /// 702.126a) or a cast option (CR 118.8-9) or flash, whose filter may say
+    /// what any static says of a spell. (D) A tap payment is read before X is
+    /// announced and an ordinal counts casts, so both read characteristics
+    /// alone ([`Pred::matches_characteristics`]).
+    pub fn admitted(&self, definition: &crate::Definition) -> bool {
         let steady = self.spells.0.iter().all(Atom::is_characteristic);
-        cast_spell_filter_admitted(&self.spells)
+        player_is_bound(&self.caster)
             && cast_zone_admitted(self.from)
             && self.nth.is_none_or(|nth| (1..=4).contains(&nth) && steady)
             && match &self.gives {
-                SpellRuleGift::Trigger { ability } => cast_trigger_admitted(ability),
+                SpellRuleGift::Trigger { ability } => {
+                    cast_spell_filter_admitted(&self.spells) && cast_trigger_admitted(ability)
+                }
                 SpellRuleGift::TapPayment { .. } => steady,
-                SpellRuleGift::Option(given) => steady && given.admitted(),
+                SpellRuleGift::Option(given) => {
+                    spell_told(&self.spells, definition) && given.admitted()
+                }
+                SpellRuleGift::AsThoughFlash => spell_told(&self.spells, definition),
                 SpellRuleGift::CantBeCountered
-                | SpellRuleGift::AsThoughFlash
+                | SpellRuleGift::Follows { .. }
                 | SpellRuleGift::Cost { .. } => false,
             }
     }
@@ -293,12 +291,14 @@ pub enum SpellRuleGift {
     /// installed rule gives it only as `next` until a card needs a lasting one.
     TapPayment { keyword: TapKeyword },
     /// CR 118.8-9, 601.2b: another way to cast the spell or another cost it
-    /// may add. (D) Only a static gives one until a card needs an installed
-    /// one.
+    /// may add. An installed rule gives only an alternative cost, and only as
+    /// `next`.
     Option(SpellOptionGift),
-    /// CR 601.3b: the caster may cast the spell as though it had flash. (D)
-    /// Installed rules only; a static has [`StaticRule::CastAsThoughFlash`].
+    /// CR 601.3b: the caster may cast the spell as though it had flash.
     AsThoughFlash,
+    /// CR 614.1c: what the cast does to the permanent the spell becomes. (D)
+    /// Only a `next` rule gives it; a permission has [`Permit::then`].
+    Follows { does: Follows },
     /// CR 601.2f: the spell costs more or less. The multiplier is read once,
     /// as the rule is installed (CR 608.2h). (D) Installed rules only; a
     /// static has [`StaticRule::CostChange`].
@@ -314,6 +314,7 @@ impl SpellRuleGift {
             Self::CantBeCountered
             | Self::TapPayment { .. }
             | Self::AsThoughFlash
+            | Self::Follows { .. }
             | Self::Cost { .. } => None,
         }
     }
@@ -344,7 +345,8 @@ impl SpellOptionGift {
         option.opens.is_empty()
             && option.usable_from.is_empty()
             && option.when.is_none()
-            && option.timing.is_none()
+            && (option.timing.is_none()
+                || option.timing == Some(crate::CastTiming::Flash) && option.alternative())
             && option.less.is_none()
             && !option.opponent
             && option.becomes.is_none()
@@ -381,8 +383,13 @@ impl SpellRule {
             && match &self.gives {
                 SpellRuleGift::Trigger { ability } => cast_trigger_admitted(ability),
                 SpellRuleGift::CantBeCountered | SpellRuleGift::TapPayment { .. } => self.next,
-                SpellRuleGift::Option(_) => false,
+                SpellRuleGift::Option(given) => {
+                    self.next && given.option.alternative() && given.admitted()
+                }
                 SpellRuleGift::AsThoughFlash => true,
+                SpellRuleGift::Follows { does } => {
+                    self.next && matches!(does, Follows::Enters { .. })
+                }
                 // The multiplier is a resolving amount, checked where it is read.
                 SpellRuleGift::Cost(change) => {
                     let mana = change.by.mana();
@@ -908,12 +915,6 @@ pub(super) fn validate_spell_or_player_rule(
             },
         )
         .is_ok(),
-        StaticRule::CastAsThoughFlash { affects, caster } => {
-            on_battlefield
-                && matches!(affects, Scope::Matching { .. })
-                && spell_scope(affects)
-                && player_is_bound(caster)
-        }
         StaticRule::ActivationProhibition(ActivationProhibition { affects, .. }) => {
             on_battlefield && action_scope_valid(affects, definition)
         }
@@ -928,9 +929,7 @@ pub(super) fn validate_spell_or_player_rule(
                     matches!(keyword, KeywordAbility::Hexproof | KeywordAbility::Shroud)
                 })
         }
-        StaticRule::SpellAbility(grant) => {
-            on_battlefield && condition.is_none() && grant.admitted()
-        }
+        StaticRule::SpellAbility(grant) => on_battlefield && grant.admitted(definition),
         _ => unreachable!("non-spell/player rule passed to validate_spell_or_player_rule"),
     }
 }

@@ -438,25 +438,7 @@ pub(crate) fn lower_static(
         }
         S::PlayerRule(x) => player_rule(&x.rule)?,
         S::CostModification(x) => return cost_modification(x),
-        S::CastTiming(x) => {
-            let x = &x.scope;
-            if x.from.is_some() || x.not_from.is_some() || x.occurrence.is_some() {
-                return Err(gap("cast-timing:qualifier"));
-            }
-            rule(
-                Battlefield,
-                StaticRule::CastAsThoughFlash {
-                    affects: scope(&x.spells, true)?,
-                    caster: x
-                        .caster
-                        .as_deref()
-                        .map(player)
-                        .transpose()?
-                        .unwrap_or(PlayerExpr::EachPlayer),
-                },
-                None,
-            )
-        }
+        S::CastTiming(x) => return cast_timing(&x.scope),
         S::LandwalkForBasicLandTypes(_) => return Err(gap("landwalk-for-basic-land-types")),
         S::KeywordActivationLimit(_) => return Err(gap("keyword-activation-limit")),
         S::Group(_) => return Err(gap("group")),
@@ -513,8 +495,7 @@ pub(crate) fn lower_static(
         S::RetainDamageDuringCleanup(_) => return Err(gap("retain-damage-during-cleanup")),
         S::AlternativeCost(x) => return given_alternative(x),
         S::PlayPermission(x) => {
-            return free_from_hand(&x.permission)
-                .unwrap_or_else(|| play_rules(&x.permission, site));
+            return play_rules(&x.permission, site);
         }
         S::PlayPermissionChoice(x) => return either_rules(x, site),
         S::LookPermission(x) => look_permission(&x.permission)?,

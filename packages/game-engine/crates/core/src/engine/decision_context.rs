@@ -30,7 +30,7 @@ pub(super) use wording::declared_options;
 pub use wording::refusal_reason;
 pub(crate) use wording::verb_words;
 pub(in crate::engine) use wording::{
-    answer_words, cost_words, option_offer, option_words, plain_mana,
+    answer_words, cost_words, counter_name, option_offer, option_words, plain_mana,
 };
 
 impl RulesTxn {

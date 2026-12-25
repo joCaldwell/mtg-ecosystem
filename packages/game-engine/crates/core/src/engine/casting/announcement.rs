@@ -431,7 +431,8 @@ pub(super) fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Res
             [] => vec![],
             [(key, _)]
                 if (key.one_of()
-                    || (txn.required_option(stack)?).is_some_and(|required| key.is(required)))
+                    || (txn.required_option(stack)?)
+                        .is_some_and(|needed| needed.contains(key)))
                     && txn.offered_optional_costs(stack)? == public =>
             {
                 let selected = vec![ChosenOption::once(key.clone())];
@@ -521,9 +522,10 @@ pub(in crate::engine) fn exiles_instead(
     Ok(follows(txn, entry)?.any(|does| *does == Follows::ExiledInstead))
 }
 
-/// CR 400.7h, 614.1: what the permission it was cast with does to it.
+/// CR 400.7h, 614.1: what the permission it was cast with, and each `next`
+/// rule it spent, does to it.
 pub(in crate::engine) fn follows<'t>(
-    txn: &RulesTxn,
+    txn: &'t RulesTxn,
     entry: &'t StackInstance,
 ) -> Result<impl Iterator<Item = &'t Follows>, String> {
     let then = entry.cast.as_ref().map_or(&[][..], |cast| &cast.then);
@@ -537,7 +539,13 @@ pub(in crate::engine) fn follows<'t>(
             then.spell.is_empty()
                 || (cast.as_ref()).is_some_and(|cast| cast.reaches(None, &then.spell))
         })
-        .map(|then| &then.does))
+        .map(|then| &then.does)
+        .chain(
+            spell_gifts::spent(txn, entry.id).filter_map(|(_, gives)| match gives {
+                crate::engine::SpellGift::Follows { does } => Some(does),
+                _ => None,
+            }),
+        ))
 }
 
 pub(super) fn printed_departure(txn: &RulesTxn, entry: &StackInstance) -> StackDeparture {

@@ -295,10 +295,6 @@ pub enum StaticRule {
     LinkedExileLook,
     /// CR 113.6m, 611.3: leave to play cards.
     Permit(Permit),
-    CastAsThoughFlash {
-        affects: Scope,
-        caster: PlayerExpr,
-    },
     /// CR 615.12: matching damage can't be prevented. No admitted
     /// prevention effect has an additional effect, so none applies and no
     /// prevention shield is reduced.
@@ -315,7 +311,7 @@ pub enum StaticRule {
         player: PlayerExpr,
         keywords: Vec<KeywordAbility>,
     },
-    /// CR 113.10, 601.2i: matching spells have a cast-trigger ability.
+    /// CR 113.10, 601.2-3: what matching spells are given as they are cast.
     SpellAbility(SpellAbilityGrant),
     /// CR 502.3: a rule the untap step reads as the active player
     /// determines which of their permanents untap. Only the untap step reads
@@ -530,7 +526,6 @@ impl StaticRule {
         match self {
             Self::Combat { affects, .. }
             | Self::CantBeCountered { affects }
-            | Self::CastAsThoughFlash { affects, .. }
             | Self::Designate { affects, .. }
             | Self::CantTurnOver { affects }
             | Self::ActivationProhibition(ActivationProhibition { affects, .. })
@@ -920,7 +915,6 @@ fn validate_rule(
         | StaticRule::LinkedExileLook
         | StaticRule::LookPermission { .. }
         | StaticRule::Permit(_)
-        | StaticRule::CastAsThoughFlash { .. }
         | StaticRule::ActivationProhibition(_)
         | StaticRule::PlayerRestriction(_)
         | StaticRule::PlayerKeywords { .. }

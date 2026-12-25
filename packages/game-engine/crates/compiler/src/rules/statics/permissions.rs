@@ -45,18 +45,17 @@ pub(super) fn library_top_look(player: PlayerExpr, audience: kir::LookAudience) 
 }
 
 /// CR 601.3, 611.3a: "You may cast [spells] / play [cards] [from a zone]" as
-/// one rule for each zone, or "you may cast [spells] as though they had
-/// flash".
+/// one rule for each zone, or what it gives to casts that need no permission.
 pub(super) fn play_rules(
     permission: &ast::CardPlayInstruction,
     site: &StaticSite<'_>,
 ) -> Result<Vec<StaticAbility>, Failure> {
+    if let Some(given) = given_to_casts(permission) {
+        return given;
+    }
     let guard = (permission.condition.as_deref())
         .map(condition)
         .transpose()?;
-    if permission.timing.is_some() {
-        return flash(permission, guard).map(|flash| vec![flash]);
-    }
     let mut place = Place::Static(site);
     let permits = permits(&mut place, permission)?;
     if permits.iter().any(|one| one.cards != SetExpr::source()) {
@@ -97,41 +96,6 @@ fn on_battlefield(permits: Vec<kir::Permit>, guard: Option<Cond>) -> Vec<StaticA
             )
         })
         .collect()
-}
-
-/// CR 601.3c: "[player] may cast [spells] as though they had flash".
-fn flash(
-    permission: &ast::CardPlayInstruction,
-    guard: Option<Cond>,
-) -> Result<StaticAbility, Failure> {
-    let ast::CardPlayInstruction {
-        who,
-        action: ast::CardPlayInstructionAction::Cast,
-        what,
-        from: None,
-        from_among: None,
-        alternative_cost: None,
-        optional_alternative_cost: None,
-        required_if_able: None,
-        additional_costs: None,
-        spell_abilities: None,
-        timing: Some(_),
-        using_keyword: None,
-        as_adventure: None,
-        occurrence: None,
-        condition: _,
-        use_limit: None,
-        mana_payment: None,
-        riders: None,
-    } = permission
-    else {
-        return Err(gap("play-permission:zone-qualifier"));
-    };
-    let flash = StaticRule::CastAsThoughFlash {
-        affects: scope(what, true)?,
-        caster: player(who)?,
-    };
-    Ok(rule(FunctioningZone::Battlefield, flash, guard))
 }
 
 /// CR 614.1a: "If a spell cast this way would be put into your graveyard,
