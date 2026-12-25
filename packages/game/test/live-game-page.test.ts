@@ -240,6 +240,7 @@ test("a guest of a shared game is told who is away and whose computer is offline
     r.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); r.reads[0]!.resolve(shared("active", { lobby_id: "friends" }, false)); await flush();
     const { viewer, company, back } = find("GameSession")!.props;
     assert.equal(back.href, "/play/lobbies/friends#back");
+    assert.equal(back.label, "Back to lobby");
     assert.deepEqual([viewer, JSON.parse(JSON.stringify(company.people))], [1, [{ seat: 0, online: false, waited_ms: 42_000 }]]);
     for (const own of ["end", "recap", "rename", "saveReplay", "report"]) assert.equal(back[own], undefined, own);
     // Passed for meanwhile, this seat is taken back by itself; with the host gone, leaving would leave nobody.
@@ -263,7 +264,7 @@ test("a guest of a shared game is told who is away and whose computer is offline
     buttons[0]!.props.onClick(); find("ConfirmDialog")!.props.onConfirm(); await flush();
     assert.deepEqual(left, [gameId]);
     assert.equal(find("GameSession")!.props.stopped, "Ended");
-    assert.match(text(r.render()), /You left this game/);
+    assert.match(find("GameSession")!.props.endNote, /You left this game/);
   } finally { r.stop(); }
 });
 test("ended games without a table lead to recap, lobby/Play toast or replay, and never jump before a replay loads", async () => {

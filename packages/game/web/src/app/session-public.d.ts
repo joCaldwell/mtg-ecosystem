@@ -23,6 +23,8 @@ export interface GameSessionProps {
   /** The host's word for a paused or finished game ("Paused", "Seat 4 wins");
    * disables command controls and shows in the table's bar. */
   readonly stopped?: string | undefined;
+  /** Why an interrupted game ended, shown in the table's end bar. */
+  readonly endNote?: string | undefined;
   /** The game will not run again: the session stops reading it once it no longer answers. */
   readonly over?: boolean;
   /** The other people of a shared game who are not out of it, as the site told at `at`

@@ -397,7 +397,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   const reporting = useReport(gameId, REPORT_NOTE_MAX, api.reportGame);
   const report = game && !denied && game.reportable ? reporting : undefined;
   function recap(winner: number | undefined, replay?: ReplayLink) {
-    onRecap?.(winner === undefined ? { kind: "draw" } : { kind: "win", winner }, replay);
+    onRecap?.(game?.state === "interrupted" ? null : winner === undefined ? { kind: "draw" } : { kind: "win", winner }, replay);
   }
   // The score before this game: the table adds its result once it has shown it.
   const played = game?.match, place = played?.games.findIndex(({ id }) => id === gameId) ?? -1;
@@ -411,7 +411,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   const finalBack = practice && leavePractice
     ? { label: "Back to replay", go: leavePractice, practice: true, replayBack: !endable ? returnToReplay : undefined,
         holdDecisionToken: practice.decision_token }
-    : { label: "Back to Play", ...backToPlay,
+    : { label: game?.lobby_id ? "Back to lobby" : "Back to Play", ...backToPlay,
         ...(onRecap && !denied && !practice ? { recap } : {}), playtest, report, match,
         ...(canBranch ? { playFromHere, playFromHereBusy: branching } : {}) };
   const back = { ...finalBack,
@@ -448,15 +448,15 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   </div>;
   return <TableAppearance deckId={deckId}><div className={styles.page}>
     <h1 className={styles.hidden}>Game</h1>
-    {/* The table announces its own result after playback. The saved outcome can arrive before lethal damage is shown. */}
-    {hasTable && inactive && !loadingReplay && game.state !== "completed" && <section className={styles.notice} aria-labelledby="saved-game-status"><h2 id="saved-game-status">{game.state === "provisioning" ? "Preparing game" : game.pause === "rule_fault" ? "Game stopped" : game.state === "paused" ? "Game paused" : "Game interrupted"}</h2><p role="status">{savedStatus(game)}</p>
+    {/* The table announces its own result and end bar. Paused tables keep resume/leave controls above it. */}
+    {hasTable && inactive && !loadingReplay && !ended && <section className={styles.notice} aria-labelledby="saved-game-status"><h2 id="saved-game-status">{game.state === "provisioning" ? "Preparing game" : game.pause === "rule_fault" ? "Game stopped" : "Game paused"}</h2><p role="status">{savedStatus(game)}</p>
       {game.state === "paused" && shellActions}
       {resuming?.error && <ErrorLine>{resuming.error}</ErrorLine>}</section>}
     {/* An open table says itself that it is reconnecting. */}
     {record?.error && (denied ? seated?.file || inactive : !seated?.file) && <div className={styles.notice}>
       <ErrorPanel title={denied ? "This game is no longer available" : "Lost touch with this game"}>{denied ? "It may have been removed from your account." : "Trying again every few seconds."}</ErrorPanel>
     </div>}
-    {seated?.file ? <div className={styles.workspace}><GameSession retryAction={<Button onClick={retry}>Try again</Button>} gameId={gameId} viewer={game!.viewer} company={company} bootstrapFile={seated.file} {...(seated.opening ? { opening: seated.opening } : {})} startHand={seated.hand} headingLevel={2} over={!!game && !endable} stopped={denied ? "Unavailable" : botPlays ? "A bot plays for you. Click to take over" : inactive ? stoppedLabel(game!) : undefined}
+    {seated?.file ? <div className={styles.workspace}><GameSession retryAction={<Button onClick={retry}>Try again</Button>} gameId={gameId} viewer={game!.viewer} company={company} bootstrapFile={seated.file} {...(seated.opening ? { opening: seated.opening } : {})} startHand={seated.hand} headingLevel={2} over={!!game && !endable} stopped={denied ? "Unavailable" : botPlays ? "A bot plays for you. Click to take over" : inactive ? stoppedLabel(game!) : undefined} endNote={game?.state === "interrupted" ? savedStatus(game) || "The game ended without a result." : undefined}
       {...(host.requestFetch ? { requestFetch: host.requestFetch } : {})} {...(host.cardImages ? { cardImages: host.cardImages } : {})} {...(host.tokenPrintings ? { tokenPrintings: host.tokenPrintings } : {})} {...(host.account ? { account: host.account } : {})} back={back} /></div>
       : showShell ? <div className={styles.workspace}><LiveTableShell account={host.account} back={back} status={loadingReplay ? (initialReplay !== undefined ? "Opening replay" : "Opening game") : overNoTable ? (game?.shared ? "Returning to Play" : "Opening recap") : waitingStart ? "Waiting for the game server" : "Opening game"} busy /></div>
       : final ? <div className={styles.workspace}><FinalGameTable key={archivedReplay ? "archive" : "kept"} final={finalData} {...(archivedReplay ? { recording: archivedReplay.recording } : {})} {...(archivedReplay && initialReplay !== undefined ? { initialReplay } : {})} stopped={stoppedLabel(game)}
