@@ -17,6 +17,9 @@ use crate::engine::{
     entry_gift, kir, publish,
 };
 
+/// How a token enters attacking, and which of those made together it is.
+type Attacking = (EntryAttack, mtg_view::TokenOf);
+
 impl RulesTxn {
     #[inline]
     fn enter_token(
@@ -28,7 +31,7 @@ impl RulesTxn {
         entry: (
             CardFace,
             bool,
-            Option<(EntryAttack, mtg_view::TokenOf)>,
+            Option<Attacking>,
             &[(CounterKind, Quantity)],
         ),
         paying: &mut Quantity,
@@ -168,7 +171,7 @@ fn enter_token(
     (face, tapped, attacking, counters): (
         CardFace,
         bool,
-        Option<(EntryAttack, mtg_view::TokenOf)>,
+        Option<Attacking>,
         &[(CounterKind, Quantity)],
     ),
     paying: &mut Quantity,
