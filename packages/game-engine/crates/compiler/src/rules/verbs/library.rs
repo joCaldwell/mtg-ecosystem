@@ -68,7 +68,7 @@ pub(super) fn search(
     searched: &ast::EffectSearch,
 ) -> Result<Instruction, Failure> {
     reads_only(s, &["who", "zones", "for"])?;
-    let player = searcher(cx, &searched.who)?;
+    let player = cx.doer(&searched.who)?;
     let (of, zones) = searched_zones(cx, &searched.zones, &player)?;
     let some_zones = searched.zones.selection == ast::SearchZonesSelection::OneOrMore;
     if some_zones && of != player {
@@ -154,7 +154,7 @@ fn searched_zones(
         let owner = match &**owner {
             Owner::Your if player.is_you() => player.clone(),
             Owner::Their if !player.is_you() => player.clone(),
-            Owner::PlayerRef(owner) => searcher(cx, owner)?,
+            Owner::PlayerRef(owner) => cx.doer(owner)?,
             Owner::ThatPlayer => {
                 moving::whose(cx, Some(owner), crate::references::possessive(Some(owner)))?
                     .ok_or_else(|| search_error("zones"))?
@@ -480,29 +480,6 @@ fn each_shuffled(
             (own(owner) && set == whole).then_some(set)
         }
         _ => None,
-    }
-}
-
-/// "You", or "its controller" or "that player": the current or last-known
-/// controller of the object the pronoun names (CR 608.2c, 608.2h).
-fn searcher(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
-    match who {
-        ast::PlayerRef::You(_) => Ok(PlayerExpr::you(cx.context)),
-        ast::PlayerRef::ThatPlayer(_) if let Some(player) = referent::player(cx, who)? => {
-            Ok(player)
-        }
-        ast::PlayerRef::Controller(controller) => Ok(PlayerExpr::ControllerOf {
-            object: pilot_object(cx, &controller.of)?,
-        }),
-        // CR 115.1, 101.4: a target player or opponent, or each player or
-        // opponent, searching their own library.
-        ast::PlayerRef::TargetPlayer(_)
-        | ast::PlayerRef::TargetOpponent(_)
-        | ast::PlayerRef::EachPlayer(_)
-        | ast::PlayerRef::EachOpponent(_) => cx.doer(who),
-        // CR 608.2d: "each friend searches their library".
-        ast::PlayerRef::Filtered(each) if each.filter.friend_or_foe.is_some() => cx.doer(who),
-        other => Err(operand("player", variant(other))),
     }
 }
 
