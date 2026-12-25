@@ -4,6 +4,7 @@
 // covers the whole suggestion. It lands in the owner's Inbox, attributed to
 // the sender.
 
+import { inDeck } from "@mtg-ecosystem/deck-builder/formats";
 import { nameIncludes } from "@mtg-ecosystem/deck-builder/card-names";
 import { useId, useState, type FormEvent } from "react";
 import { api, errorWords, type CardData, type PublicDeckState } from "../../api/client.ts";
@@ -30,8 +31,8 @@ export function SuggestDialog({ shared, onClose }: { shared: PublicDeckState; on
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
   const identity = shared.deck.color_identity.toLowerCase() || "c";
   const search = useCardSearch(query.trim() ? `${query.trim()} id:${identity}` : "", { filterIdentity: false, minLength: 2, debounceMs: 200, scope: identity });
-  const deckCards: Cut[] = shared.cards.filter(c => !c.maybe && c.role !== "commander").map(c => ({ oracle_id: c.oracle_id, name: c.name }));
-  const listed = new Set(shared.cards.filter(c => !c.maybe).map(c => c.oracle_id));
+  const deckCards: Cut[] = shared.cards.filter(c => inDeck(c) && c.role !== "commander").map(c => ({ oracle_id: c.oracle_id, name: c.name }));
+  const listed = new Set(shared.cards.filter(inDeck).map(c => c.oracle_id));
   const results = (search.results ?? []).filter(c => !listed.has(c.oracle_id) && !rows.some(r => r.add?.oracle_id === c.oracle_id)).slice(0, 6);
   const cutIds = new Set(rows.flatMap(r => (r.cut ? [r.cut.oracle_id] : [])));
   const cuttable = deckCards.filter(c => !cutIds.has(c.oracle_id));

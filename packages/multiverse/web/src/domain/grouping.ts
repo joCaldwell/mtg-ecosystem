@@ -4,6 +4,7 @@
 // because they follow the grouping and the grouping is chosen on screen: the
 // counts of type groups, and what each group costs (contract §4.4).
 
+import { inDeck } from "@mtg-ecosystem/deck-builder/formats";
 import type { DeckCard, DeckListState, ProposalItem } from "../api/client.ts";
 import { CARD_ORDER, TYPE_GROUPS, byName, byPrice, primaryType, quantityOf, type SortBy } from "./cards.ts";
 import { pendingItems } from "./inbox.ts";
@@ -61,8 +62,8 @@ export function pendingOf(state: DeckListState): ProposalItem[] {
 }
 
 export function layoutDeck(state: DeckListState, groupBy: GroupBy, sortBy: SortBy = "curve", additions?: readonly ProposalItem[]): DeckLayout {
-  const inDeck = state.cards.filter((c) => !c.maybe);
-  const listed = inDeck.filter((c) => c.role === "card").sort(CARD_ORDER[sortBy]);
+  const held = state.cards.filter(inDeck);
+  const listed = held.filter((c) => c.role === "card").sort(CARD_ORDER[sortBy]);
   const adds = new Map<string, ProposalItem[]>();
   for (const item of additions ?? []) {
     // The proposal's hydrated slot already accounts for existing copies and deleted slots.
@@ -89,8 +90,8 @@ export function layoutDeck(state: DeckListState, groupBy: GroupBy, sortBy: SortB
         status: d?.status ?? "untargeted",
         delta: d?.delta ?? 0,
         cards: inSlot,
-        secondaryCards: inDeck.filter(c => c.role !== "companion" && c.secondary_slot_ids.includes(slot.id)).sort(CARD_ORDER[sortBy]),
-        commandZoneCards: inDeck.filter(c => c.role === "commander" && c.slot_id === slot.id),
+        secondaryCards: held.filter(c => c.role !== "companion" && c.secondary_slot_ids.includes(slot.id)).sort(CARD_ORDER[sortBy]),
+        commandZoneCards: held.filter(c => c.role === "commander" && c.slot_id === slot.id),
         primaryCount: d?.primary_count ?? 0,
         secondaryCount: d?.secondary_count ?? 0,
         cost: costOf(inSlot),
@@ -129,8 +130,8 @@ export function layoutDeck(state: DeckListState, groupBy: GroupBy, sortBy: SortB
 
   for (const group of groups) group.proposedAdds = adds.get(group.key);
   return {
-    commanders: inDeck.filter((c) => c.role === "commander"),
-    companions: inDeck.filter((c) => c.role === "companion"),
+    commanders: held.filter((c) => c.role === "commander"),
+    companions: held.filter((c) => c.role === "companion"),
     groups,
     // The maybe list has no curve to read, so it only leaves name order for price.
     maybe: state.cards.filter((c) => c.maybe).sort(sortBy === "price" ? byPrice : byName),

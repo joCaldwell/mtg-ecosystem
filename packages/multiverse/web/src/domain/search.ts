@@ -1,4 +1,4 @@
-import { isLegal } from "@mtg-ecosystem/deck-builder/formats";
+import { inDeck, isLegal } from "@mtg-ecosystem/deck-builder/formats";
 import type { CardData, DeckState } from "../api/client.ts";
 import type { CardMark } from "./marks.ts";
 import { pendingOf } from "./grouping.ts";
@@ -42,7 +42,7 @@ export function annotateResults(
     const row = rows.get(card.oracle_id);
     return {
       card,
-      inDeck: !!row && !row.maybe,
+      inDeck: !!row && inDeck(row),
       onMaybe: !!row && !!row.maybe,
       proposed: proposed.get(card.oracle_id) ?? null,
       lastRejection: rejection.get(card.oracle_id) ?? null,

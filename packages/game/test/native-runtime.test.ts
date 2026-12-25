@@ -24,7 +24,7 @@ const deck: GameDeck = { deck_id: 1, revision: 2, sha256: "c".repeat(64), cards:
 const readStdin = `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>{const r=JSON.parse(data);`;
 const decks = Array.from({ length: 4 }, () => ({ cards: deck.cards, fill: false }));
 const answer = (seats: string) => `console.log(JSON.stringify({version:1,status:'answered',profile:r.profile,engine_build_id:r.engine_build_id,server_build_id:r.server_build_id,catalog_sha256:r.catalog_sha256,seats:${seats}}));});`;
-const accepted = answer(`r.decks.map(d=>({status:'admitted',deck:{commanders:d.commanders,cards:d.cards}}))`);
+const accepted = answer(`r.decks.map(d=>({status:'admitted',deck:{commanders:d.commanders,cards:d.cards},sideboard:d.sideboard}))`);
 
 async function admissionFixture(source: string) {
   const path = await mkdtemp(join(tmpdir(), "native-admission-"));
@@ -38,7 +38,7 @@ test("native admission enforces exact process transport, role rejections, fail-c
   const ok = await admissionFixture(readStdin + `if(process.argv[2]!=='admit-client'||r.operation!=='admit'||r.decks.some(d=>d.cards.reduce((n,c)=>n+c.count,0)!==100)||Object.keys(process.env).some(k=>k!=="LD_LIBRARY_PATH"))process.exit(2);` + accepted);
   try {
     const result = await ok.adapter.admit(DEFAULT_FORMAT.id, decks, new AbortController().signal);
-    assert.deepEqual(result, { state: "supported", identity, decks: decks.map(d => d.cards) });
+    assert.deepEqual(result, { state: "supported", identity, decks: decks.map(d => ({ cards: d.cards })) });
     assert.equal(ok.adapter.lifecycle_qualified, false);
     await assert.rejects(ok.adapter.ensure({} as never, new AbortController().signal), /not qualified/);
   } finally { await ok.close(); }
@@ -51,7 +51,7 @@ test("native admission enforces exact process transport, role rejections, fail-c
 
   // Rejection, identity drift, deck substitution, oversized stdout, stderr leakage, malformed JSON
   await Promise.all(([
-    [readStdin + answer(`r.decks.map((d,i)=>i===1?{status:'rejected',detail:'private-native-detail',inspection:{card_gaps:[{oracle_id:'fixture-card',issues:[{code:'unsupported',reason_code:'effect'}]}]}}:{status:'admitted',deck:d})`), "unsupported"],
+    [readStdin + answer(`r.decks.map((d,i)=>i===1?{status:'rejected',detail:'private-native-detail',inspection:{card_gaps:[{oracle_id:'fixture-card',issues:[{code:'unsupported',reason_code:'effect'}]}]}}:{status:'admitted',deck:d,sideboard:d.sideboard})`), "unsupported"],
     [readStdin + `r.catalog_sha256='wrong';` + accepted, "unavailable"],
     [readStdin + `r.decks[1].cards[1].count=98;` + accepted, "unavailable"],
     [`process.stdout.write('x'.repeat(70000))`, "unavailable"],
@@ -87,7 +87,7 @@ test("resident catalog service verifies build identity, restarts across crashes,
   const script = `#!${process.execPath}
 const fs = require("node:fs");
 const id = ${JSON.stringify(identity)};
-const answer = req => JSON.stringify({ version: 1, status: "answered", ...id, seats: req.decks.map(d => ({ status: "admitted", deck: { commanders: d.commanders, cards: d.cards } })) });
+const answer = req => JSON.stringify({ version: 1, status: "answered", ...id, seats: req.decks.map(d => ({ status: "admitted", deck: { commanders: d.commanders, cards: d.cards }, sideboard: d.sideboard })) });
 if (process.argv[2] === "admit-client") {
   let raw = "";
   process.stdin.setEncoding("utf8").on("data", c => { raw += c; }).on("end", () => {
@@ -127,11 +127,11 @@ process.stdin.setEncoding("utf8").on("data", chunk => {
       wrongAdapter.admit(DEFAULT_FORMAT.id, decks, AbortSignal.timeout(2_000)),
       fallbackAdapter.admit(DEFAULT_FORMAT.id, decks, AbortSignal.timeout(5_000)),
     ]);
-    assert.deepEqual(res, { state: "supported", identity, decks: decks.map(d => d.cards) });
+    assert.deepEqual(res, { state: "supported", identity, decks: decks.map(d => ({ cards: d.cards })) });
     assert.equal(service.rssKb(), 12345);
     assert.equal(Number(readFileSync(counterFile, "utf8")), 2);
     assert.equal(wrongRes.state, "unavailable");
-    assert.deepEqual(fallbackRes, { state: "supported", identity, decks: decks.map(d => d.cards) });
+    assert.deepEqual(fallbackRes, { state: "supported", identity, decks: decks.map(d => ({ cards: d.cards })) });
   } finally {
     await Promise.all([service.close(), wrongService.close(), brokenService.close()]);
     await rm(dir, { recursive: true, force: true });

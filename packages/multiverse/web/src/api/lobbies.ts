@@ -2,9 +2,9 @@ import type { LobbyPreview, LobbyRequests, LobbyView } from "@mtg-ecosystem/deck
 import type { SharedStart } from "@multiverse/game/contracts";
 import { request } from "./transport.ts";
 
-export type { LobbyPreview, LobbyProblem, LobbySeat, LobbyView, PublicDeck } from "@mtg-ecosystem/deck-builder/contracts";
+export type { BotDeck, LobbyPreview, LobbyProblem, LobbySeat, LobbyView, PublicDeck } from "@mtg-ecosystem/deck-builder/contracts";
 
-type Update = "deck" | "ready" | "link" | "remove";
+type Update = "size" | "bot" | "deck" | "ready" | "link" | "remove";
 type Response = { lobby: LobbyView };
 export const lobbies = {
   preview: (code: string) => request<{ preview: LobbyPreview }>("GET", `/api/public/lobby-links/${code}`),
