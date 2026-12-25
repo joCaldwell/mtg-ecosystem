@@ -549,7 +549,9 @@ impl Verb {
         matches!(self, Self::CreateTokens { controller, parts, .. }
         if controller.is_you()
             && parts.iter().all(|part| {
-                part.count.as_fixed().is_some()
+                // CR 107.3b: an announced X is one number for every pass.
+                (part.count.as_fixed().is_some()
+                    || part.count == Amount::Var { of: Ref::AnnouncedX })
                     && matches!(&part.token, TokenSpec::Recipe(recipe)
                         if fixed(&recipe.power) && fixed(&recipe.toughness))
             }))

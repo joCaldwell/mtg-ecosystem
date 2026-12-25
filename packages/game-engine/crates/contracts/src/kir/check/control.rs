@@ -324,7 +324,13 @@ impl Walk<'_, '_> {
         more: Option<&Amount>,
         in_control: bool,
     ) -> Result<(), KirError> {
-        if in_control || self.iterated || self.repeated || self.random_value {
+        // CR 608.2c: an action done N times stands wherever the action itself
+        // is performed once; its saved address counts the passes.
+        if (in_control && !node.performed_n_times())
+            || self.iterated
+            || self.repeated
+            || self.random_value
+        {
             return unaudited("repeat inside another body");
         }
         let Node::Seq(nodes) = body else {

@@ -122,7 +122,7 @@ pub(in super::super) fn reported_players(
         // The account proved the producer is the group's "may", which the
         // block's control wraps after it lowers (`compose::control`); the
         // kernel checker proves the wrapped step projects its players.
-        (PlayerResultRead::Performed, Some(_)) => true,
+        (PlayerResultRead::Performed, _) => true,
         (PlayerResultRead::Searched, _) => true,
         _ => false,
     };
