@@ -24,6 +24,8 @@ const MUSIC_BOX: &str = record!("8110f15d-82db-4299-a959-09c22475daec");
 const NATURALIZE: &str = record!("bdb3ca68-ec1f-4e16-81cc-d23f8f52c728");
 const FLAMES: &str = record!("37a18736-5fe2-4897-809b-013497bdd890");
 const MIND_EATER: &str = record!("dfea918b-5702-4c12-ba36-e6aa4ace09c7");
+const ALUREN: &str = record!("44e02e70-07ab-4795-8037-55185bd11d54");
+const HULK: &str = record!("8c4da760-8913-46ca-b00c-bba6d877d482");
 const FRENZY: &str = record!("3715e8b8-31df-499b-8a91-1bcd1199d6eb");
 
 #[test]
@@ -118,6 +120,20 @@ fn a_resolved_effect_changes_the_next_spells() {
             "any; 0H Breath of Darigaaz; 0B Alchemist's Refuge; 0B Mountain*2; 0B Forest; 0B Island",
             "to_turn 1; pass 3; chk can_cast 0=n; act 1; pay 4,5; settle_stack; pass 3; chk can_cast 0=y; cast 0; add_cost -; pay 2,3; settle",
             "life 1=39",
+        ),
+        (
+            "the next matching spell is free, and only that one",
+            &[HULK, PIKER],
+            "any; 0H World War Hulk; 0H Goblin Piker*2; 0B Forest*5; 0B Mountain*2",
+            "cast 0; pay 3..=7; settle; cast 1; add_cost 0; settle; chk zone 1=B; cast 2; chk reason=0:Pay; pay 8,9; settle",
+            "zone 2=B",
+        ),
+        (
+            "an opponent casts for free at instant speed, on another's turn only so",
+            &[ALUREN, PIKER],
+            "any; 0B Aluren; 1H Goblin Piker; 1B Mountain*2",
+            "pass; cast 1; add_cost 0; settle",
+            "zone 1=B; tap 2=n",
         ),
     ]);
 }

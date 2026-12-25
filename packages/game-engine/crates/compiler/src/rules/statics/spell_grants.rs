@@ -66,10 +66,13 @@ fn spells_cast(
         .as_deref()
         .map(|zone| cast_zone(zone, &caster))
         .transpose()?;
-    let mut filter = filter.clone();
-    filter.cls = None;
-    filter.cast = None;
-    Ok((caster, static_filter(&filter)?, from))
+    let mut copy = filter.clone();
+    copy.cls = None;
+    copy.cast = None;
+    let counted = super::scope::take_counted(filter, &mut copy)?;
+    let mut spells = static_filter(&copy)?;
+    spells.0.extend(counted);
+    Ok((caster, spells, from))
 }
 
 /// One rule for each gift, while `when` holds. A tap payment is read before X
@@ -135,9 +138,10 @@ pub(super) fn given_alternative(
         return Err(refuse("player"));
     }
     let filter = one_or_each(spells, use_limit.is_some()).ok_or_else(|| refuse("spells"))?;
-    let filter = &bound(filter, bindings.as_deref())?;
+    let (filter, bound) = &bound(filter, bindings.as_deref())?;
     let cast = filter.cast.as_deref().ok_or_else(|| refuse("spells"))?;
-    let (caster, spells, from) = spells_cast(filter, cast)?;
+    let (caster, mut spells, from) = spells_cast(filter, cast)?;
+    spells.0.extend(bound.iter().cloned());
     if caster != PlayerExpr::static_controller() {
         return Err(refuse("player"));
     }
@@ -149,27 +153,28 @@ pub(super) fn given_alternative(
     grants(caster, spells, from, None, gifts, when)
 }
 
-/// CR 107.3: "mana value X or less, where X is [amount]", with the amount in
-/// place of the X.
+/// CR 107.3: the filter without its "mana value X or less", and that bound
+/// with "where X is [amount]" in place of the X.
 fn bound(
     filter: &ast::ObjectFilter,
     bindings: Option<&[ast::VariableDefinition]>,
-) -> Result<ast::ObjectFilter, Failure> {
+) -> Result<(ast::ObjectFilter, Vec<kir::Atom>), Failure> {
     let mut filter = filter.clone();
     let x = match bindings {
-        None => return Ok(filter),
-        Some([binding]) => &binding.value,
+        None => return Ok((filter, vec![])),
+        Some([binding]) => number(&binding.value)?,
         Some(_) => return Err(gap("alternative-cost:bindings")),
     };
-    let mut read = false;
-    for property in filter.properties.iter_mut().flatten() {
-        if matches!(*property.comparison.value, ast::Amount::X(_)) {
-            property.comparison.value.clone_from(x);
-            read = true;
-        }
+    let (read, kept): (Vec<_>, Vec<_>) = (filter.properties.take().into_iter().flatten())
+        .partition(|property| matches!(*property.comparison.value, ast::Amount::X(_)));
+    if read.is_empty() {
+        return Err(gap("alternative-cost:bindings"));
     }
-    read.then_some(filter)
-        .ok_or_else(|| gap("alternative-cost:bindings"))
+    filter.properties = Some(kept).filter(|kept| !kept.is_empty());
+    let bounds = (read.iter())
+        .map(|property| crate::operands::measured_property(property, x.clone()))
+        .collect::<Result<_, _>>()?;
+    Ok((filter, bounds))
 }
 
 /// CR 118.9, 601.2f-h: the cost paid in place of a mana cost.

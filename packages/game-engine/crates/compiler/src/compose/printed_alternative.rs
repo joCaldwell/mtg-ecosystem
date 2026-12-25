@@ -29,12 +29,16 @@ pub(super) fn lower(effect: &ast::StaticEffect) -> Option<Result<CastOption, Fai
     })
 }
 
-/// Whether [`lower`] reads `effect`, and then whether it is a price for flash.
-pub(super) fn declared(effect: &ast::StaticEffect) -> Option<bool> {
+/// Whether [`lower`] reads `effect`, and then whether it is a price for flash
+/// (an extra one) and whether it gives flash.
+pub(super) fn declared(effect: &ast::StaticEffect) -> Option<(bool, bool)> {
     if matches!(effect, ast::StaticEffect::AlternativeCost(cost) if names_spell(&cost.spells)) {
-        return Some(false);
+        return Some((false, false));
     }
-    own_play_permission(effect).map(|permission| permission.alternative_cost.is_none())
+    own_play_permission(effect).map(|permission| {
+        let extra = permission.alternative_cost.is_none();
+        (extra, permission.timing.is_some())
+    })
 }
 
 /// "This spell".

@@ -868,6 +868,7 @@ fn validate_rule(
     // current game; a battlefield static reads its permanent.
     let asker = match functioning_zone {
         crate::FunctioningZone::Battlefield => Asker::PERMANENT,
+        crate::FunctioningZone::Graveyard => Asker::CARD,
         _ => Asker::GAME,
     };
     if condition.is_some_and(|c| asker.check(c).is_err()) {
