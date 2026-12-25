@@ -195,7 +195,13 @@ impl<'a> ser::Serializer for CanonicalSer<'a> {
     }
 
     fn serialize_i128(self, v: i128) -> Result<(), SerError> {
-        write!(&mut self.arena.out, "{v}").map_err(|e| SerError(e.to_string()))
+        if let Ok(u) = u64::try_from(v) {
+            self.serialize_u64(u)
+        } else if let Ok(i) = i64::try_from(v) {
+            self.serialize_i64(i)
+        } else {
+            Err(SerError("number out of range".into()))
+        }
     }
 
     fn serialize_u8(self, v: u8) -> Result<(), SerError> {
@@ -219,16 +225,15 @@ impl<'a> ser::Serializer for CanonicalSer<'a> {
     }
 
     fn serialize_u128(self, v: u128) -> Result<(), SerError> {
-        write!(&mut self.arena.out, "{v}").map_err(|e| SerError(e.to_string()))
+        if let Ok(u) = u64::try_from(v) {
+            self.serialize_u64(u)
+        } else {
+            Err(SerError("number out of range".into()))
+        }
     }
 
     fn serialize_f32(self, v: f32) -> Result<(), SerError> {
-        if !v.is_finite() {
-            self.arena.out.extend_from_slice(b"null");
-            Ok(())
-        } else {
-            serde_json::to_writer(&mut self.arena.out, &v).map_err(|e| SerError(e.to_string()))
-        }
+        self.serialize_f64(f64::from(v))
     }
 
     fn serialize_f64(self, v: f64) -> Result<(), SerError> {
@@ -619,8 +624,15 @@ impl<'a> ser::SerializeStruct for StructSer<'a> {
                 if end < start + 2 || arena.out[start] != b'"' || arena.out[end - 1] != b'"' {
                     return Err(SerError("expected raw number string".into()));
                 }
-                arena.out.copy_within(start + 1..end - 1, start);
-                arena.out.truncate(end - 2);
+                if arena.out[start + 1..end - 1].contains(&b'\\') {
+                    let raw: String = serde_json::from_slice(&arena.out[start..end])
+                        .map_err(|e| SerError(e.to_string()))?;
+                    arena.out.truncate(start);
+                    arena.out.extend_from_slice(raw.as_bytes());
+                } else {
+                    arena.out.copy_within(start + 1..end - 1, start);
+                    arena.out.truncate(end - 2);
+                }
                 Ok(())
             }
         }

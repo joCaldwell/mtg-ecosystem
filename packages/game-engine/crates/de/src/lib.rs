@@ -48,22 +48,14 @@ fn to_snake_case(variant: &str) -> String {
     snake
 }
 
-fn apply_rename_all(variant: &str, rule: Option<&str>) -> Result<String, String> {
+fn apply_variant_rename_all(variant: &str, rule: Option<&str>) -> Result<String, String> {
+    let ident = variant.trim_start_matches("r#");
     match rule {
-        None | Some("PascalCase") => Ok(variant.to_owned()),
-        Some("snake_case") => Ok(to_snake_case(variant)),
-        Some("kebab-case") => Ok(to_snake_case(variant).replace('_', "-")),
-        Some("SCREAMING_SNAKE_CASE") => Ok(to_snake_case(variant).to_ascii_uppercase()),
-        Some("lowercase") => Ok(variant.to_ascii_lowercase()),
-        Some("UPPERCASE") => Ok(variant.to_ascii_uppercase()),
-        Some("camelCase") => {
-            let mut chars = variant.chars();
-            match chars.next() {
-                Some(first) => Ok(first.to_ascii_lowercase().to_string() + chars.as_str()),
-                None => Ok(String::new()),
-            }
-        }
-        Some(other) => Err(format!("via_value: unsupported rename_all `{other}`")),
+        None => Ok(ident.to_owned()),
+        Some("snake_case") => Ok(to_snake_case(ident)),
+        Some(other) => Err(format!(
+            "via_value: unsupported rename_all `{other}` (only `snake_case` on enum variants is supported)"
+        )),
     }
 }
 
@@ -252,36 +244,62 @@ struct SerdeMeta {
     deny_unknown_fields: bool,
     bound_empty: bool,
     deserialize_bound: Option<String>,
-    unsupported: bool,
+    unsupported: Option<String>,
 }
 
-fn unquote_string_literal(tt: &TokenTree) -> Option<String> {
-    let s = tt.to_string();
-    if s.starts_with('"') && s.ends_with('"') && s.len() >= 2 {
-        let mut out = String::new();
-        let mut chars = s[1..s.len() - 1].chars();
-        while let Some(c) = chars.next() {
-            if c == '\\' {
-                match chars.next() {
-                    Some('n') => out.push('\n'),
-                    Some('r') => out.push('\r'),
-                    Some('t') => out.push('\t'),
-                    Some('\\') => out.push('\\'),
-                    Some('"') => out.push('"'),
-                    Some(other) => {
-                        out.push('\\');
-                        out.push(other);
-                    }
-                    None => break,
-                }
-            } else {
-                out.push(c);
-            }
+impl SerdeMeta {
+    fn first_de_attr(&self) -> Option<&'static str> {
+        if self.tag.is_some() {
+            Some("tag")
+        } else if self.content.is_some() {
+            Some("content")
+        } else if self.untagged {
+            Some("untagged")
+        } else if self.transparent {
+            Some("transparent")
+        } else if self.default_fn.is_some() {
+            Some("default = \"...\"")
+        } else if self.has_default {
+            Some("default")
+        } else if self.rename_all.is_some() {
+            Some("rename_all")
+        } else if self.rename.is_some() {
+            Some("rename")
+        } else if !self.aliases.is_empty() {
+            Some("alias")
+        } else if self.deserialize_with.is_some() {
+            Some("deserialize_with")
+        } else if self.deny_unknown_fields {
+            Some("deny_unknown_fields")
+        } else if self.bound_empty || self.deserialize_bound.is_some() {
+            Some("bound")
+        } else {
+            None
         }
-        Some(out)
-    } else {
-        None
     }
+
+    fn note_unsupported(&mut self, name: String) {
+        if self.unsupported.is_none() {
+            self.unsupported = Some(name);
+        }
+    }
+}
+
+/// Parse a plain double-quoted Rust string literal with no escape sequences.
+/// Raw strings and escaped strings are rejected so literals can never be
+/// silently misread.
+fn unquote_plain_string_literal(tt: &TokenTree) -> Result<String, &'static str> {
+    let s = tt.to_string();
+    if !(s.starts_with('"') && s.ends_with('"') && s.len() >= 2) {
+        return Err(
+            "expected plain quoted string literal (raw/non-string literals are unsupported)",
+        );
+    }
+    let inner = &s[1..s.len() - 1];
+    if inner.contains('\\') {
+        return Err("escaped string literals are unsupported");
+    }
+    Ok(inner.to_owned())
 }
 
 fn parse_serde_meta(attrs: &[Attr]) -> SerdeMeta {
@@ -292,9 +310,11 @@ fn parse_serde_meta(attrs: &[Attr]) -> SerdeMeta {
         }
         let inner: Vec<TokenTree> = attr.inner.clone().into_iter().collect();
         if inner.len() != 2 {
+            meta.note_unsupported("serde(...)".to_owned());
             continue;
         }
         let TokenTree::Group(g) = &inner[1] else {
+            meta.note_unsupported("serde(...)".to_owned());
             continue;
         };
         for item in split_top_level_commas(g.stream()) {
@@ -309,11 +329,14 @@ fn parse_serde_meta(attrs: &[Attr]) -> SerdeMeta {
                     "transparent" => meta.transparent = true,
                     "default" => meta.has_default = true,
                     "skip_serializing" => {}
-                    _ => meta.unsupported = true,
+                    _ => meta.note_unsupported(key),
                 }
             } else if item.len() == 3 && item[1].to_string() == "=" {
-                if let Some(val) = unquote_string_literal(&item[2]) {
-                    match key.as_str() {
+                if matches!(key.as_str(), "skip_serializing_if" | "serialize_with") {
+                    continue;
+                }
+                match unquote_plain_string_literal(&item[2]) {
+                    Ok(val) => match key.as_str() {
                         "tag" => meta.tag = Some(val),
                         "content" => meta.content = Some(val),
                         "rename_all" => meta.rename_all = Some(val),
@@ -324,7 +347,6 @@ fn parse_serde_meta(attrs: &[Attr]) -> SerdeMeta {
                             meta.default_fn = Some(val);
                         }
                         "deserialize_with" => meta.deserialize_with = Some(val),
-                        "skip_serializing_if" | "serialize_with" => {}
                         "bound" => {
                             if val.trim().is_empty() {
                                 meta.bound_empty = true;
@@ -332,30 +354,46 @@ fn parse_serde_meta(attrs: &[Attr]) -> SerdeMeta {
                                 meta.deserialize_bound = Some(val);
                             }
                         }
-                        _ => meta.unsupported = true,
-                    }
-                } else {
-                    meta.unsupported = true;
+                        _ => meta.note_unsupported(key),
+                    },
+                    Err(reason) => meta.note_unsupported(format!("{key} ({reason})")),
                 }
             } else if item.len() == 2
                 && key == "bound"
                 && let TokenTree::Group(bg) = &item[1]
             {
                 for sub in split_top_level_commas(bg.stream()) {
+                    if sub.is_empty() {
+                        continue;
+                    }
+                    if sub.len() == 3
+                        && sub[1].to_string() == "="
+                        && sub[0].to_string() == "serialize"
+                    {
+                        continue;
+                    }
                     if sub.len() == 3
                         && sub[0].to_string() == "deserialize"
                         && sub[1].to_string() == "="
-                        && let Some(val) = unquote_string_literal(&sub[2])
                     {
-                        if val.trim().is_empty() {
-                            meta.bound_empty = true;
-                        } else {
-                            meta.deserialize_bound = Some(val);
+                        match unquote_plain_string_literal(&sub[2]) {
+                            Ok(val) => {
+                                if val.trim().is_empty() {
+                                    meta.bound_empty = true;
+                                } else {
+                                    meta.deserialize_bound = Some(val);
+                                }
+                            }
+                            Err(reason) => {
+                                meta.note_unsupported(format!("bound(deserialize) ({reason})"));
+                            }
                         }
+                    } else {
+                        meta.note_unsupported(format!("bound({})", sub[0]));
                     }
                 }
             } else {
-                meta.unsupported = true;
+                meta.note_unsupported(key);
             }
         }
     }
@@ -457,6 +495,9 @@ fn push_param(
     let Some(TokenTree::Ident(id)) = stripped.first() else {
         return Err("via_value: only type parameters are supported in generics".into());
     };
+    if id.to_string() == "const" {
+        return Err("via_value: const generics are not supported".into());
+    }
     type_args.push(id.clone());
     impl_params.push(stripped);
     Ok(())
@@ -591,6 +632,8 @@ fn expand(item: TokenStream, sv_path: &str) -> Result<TokenStream, String> {
     } else {
         orig_out.extend(strip_serde_attrs_deep(&tokens[item_start..]));
     }
+
+    validate_container_meta(&kind, &name, &generics, &serde_meta)?;
 
     let generated = match kind.as_str() {
         "enum" if serde_meta.tag.is_some() && serde_meta.content.is_none() => {
@@ -770,15 +813,244 @@ fn tokens_have_cfg(tokens: &[TokenTree]) -> bool {
     false
 }
 
-fn fields_support_direct(fields: &[ParsedField]) -> bool {
-    fields.iter().all(|f| !f.meta.unsupported && !f.has_cfg)
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EnumMode {
+    External,
+    InternalTag,
+    Adjacent,
+    Untagged,
+}
+
+fn validate_container_meta(
+    kind: &str,
+    name: &Ident,
+    generics: &GenericsInfo,
+    meta: &SerdeMeta,
+) -> Result<(), String> {
+    if let Some(attr) = &meta.unsupported {
+        return Err(format!(
+            "via_value({name}): unsupported serde attribute `{attr}`"
+        ));
+    }
+    if meta.rename.is_some() {
+        return Err(format!(
+            "via_value({name}): container-level `rename` is not supported"
+        ));
+    }
+    if !meta.aliases.is_empty() {
+        return Err(format!(
+            "via_value({name}): container-level `alias` is not supported"
+        ));
+    }
+    if meta.deserialize_with.is_some() {
+        return Err(format!(
+            "via_value({name}): container-level `deserialize_with` is not supported"
+        ));
+    }
+    if (meta.bound_empty || meta.deserialize_bound.is_some()) && generics.type_args.is_empty() {
+        return Err(format!(
+            "via_value({name}): `bound` is only supported on generic enums"
+        ));
+    }
+    match kind {
+        "enum" => {
+            if meta.transparent {
+                return Err(format!(
+                    "via_value({name}): `transparent` is not supported on enums"
+                ));
+            }
+            if meta.has_default || meta.default_fn.is_some() {
+                return Err(format!(
+                    "via_value({name}): container-level `default` is not supported on enums"
+                ));
+            }
+            if meta.content.is_some() && meta.tag.is_none() {
+                return Err(format!("via_value({name}): `content` requires `tag`"));
+            }
+            if meta.untagged && (meta.tag.is_some() || meta.content.is_some()) {
+                return Err(format!(
+                    "via_value({name}): `untagged` cannot be combined with `tag` or `content`"
+                ));
+            }
+            if meta.untagged && meta.rename_all.is_some() {
+                return Err(format!(
+                    "via_value({name}): `rename_all` is not supported on untagged enums"
+                ));
+            }
+            if let Some(rule) = &meta.rename_all
+                && rule != "snake_case"
+            {
+                return Err(format!(
+                    "via_value({name}): unsupported `rename_all = \"{rule}\"` (only `snake_case` on enum variants is supported)"
+                ));
+            }
+        }
+        "struct" => {
+            if meta.tag.is_some() {
+                return Err(format!(
+                    "via_value({name}): `tag` is not supported on structs"
+                ));
+            }
+            if meta.content.is_some() {
+                return Err(format!(
+                    "via_value({name}): `content` is not supported on structs"
+                ));
+            }
+            if meta.untagged {
+                return Err(format!(
+                    "via_value({name}): `untagged` is not supported on structs"
+                ));
+            }
+            if meta.default_fn.is_some() {
+                return Err(format!(
+                    "via_value({name}): container-level `default = \"...\"` is not supported"
+                ));
+            }
+            if let Some(rule) = &meta.rename_all {
+                return Err(format!(
+                    "via_value({name}): struct-level `rename_all = \"{rule}\"` is not supported"
+                ));
+            }
+            if meta.transparent && (meta.deny_unknown_fields || meta.has_default) {
+                let attr = if meta.deny_unknown_fields {
+                    "deny_unknown_fields"
+                } else {
+                    "default"
+                };
+                return Err(format!(
+                    "via_value({name}): `transparent` cannot be combined with `{attr}`"
+                ));
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn validate_named_fields(ctx: &str, fields: &[ParsedField]) -> Result<(), String> {
+    for f in fields {
+        let fname = &f.name;
+        if f.has_cfg {
+            return Err(format!(
+                "via_value({ctx}.{fname}): `#[cfg]` on fields is not supported"
+            ));
+        }
+        if let Some(attr) = &f.meta.unsupported {
+            return Err(format!(
+                "via_value({ctx}.{fname}): unsupported serde attribute `{attr}`"
+            ));
+        }
+        for (bad, label) in [
+            (f.meta.tag.is_some(), "tag"),
+            (f.meta.content.is_some(), "content"),
+            (f.meta.untagged, "untagged"),
+            (f.meta.transparent, "transparent"),
+            (f.meta.rename_all.is_some(), "rename_all"),
+            (f.meta.deny_unknown_fields, "deny_unknown_fields"),
+            (
+                f.meta.bound_empty || f.meta.deserialize_bound.is_some(),
+                "bound",
+            ),
+        ] {
+            if bad {
+                return Err(format!(
+                    "via_value({ctx}.{fname}): serde attribute `{label}` is not supported on fields"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_tuple_fields(
+    ctx: &str,
+    fields: &[(String, SerdeMeta, bool)],
+    allow_empty: bool,
+) -> Result<(), String> {
+    if !allow_empty && fields.is_empty() {
+        return Err(format!(
+            "via_value({ctx}): empty tuple struct/variant `()` is not supported"
+        ));
+    }
+    for (idx, (_, meta, has_cfg)) in fields.iter().enumerate() {
+        if *has_cfg {
+            return Err(format!(
+                "via_value({ctx}.{idx}): `#[cfg]` on tuple fields is not supported"
+            ));
+        }
+        if let Some(attr) = &meta.unsupported {
+            return Err(format!(
+                "via_value({ctx}.{idx}): unsupported serde attribute `{attr}`"
+            ));
+        }
+        if let Some(attr) = meta.first_de_attr() {
+            return Err(format!(
+                "via_value({ctx}.{idx}): serde attribute `{attr}` is not supported on tuple fields"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_variant_meta(name: &Ident, v: &ParsedVariant, mode: EnumMode) -> Result<(), String> {
+    let vn = &v.name;
+    let m = &v.meta;
+    if let Some(attr) = &m.unsupported {
+        return Err(format!(
+            "via_value({name}::{vn}): unsupported serde attribute `{attr}` on variant"
+        ));
+    }
+    for (bad, label) in [
+        (m.tag.is_some(), "tag"),
+        (m.content.is_some(), "content"),
+        (m.transparent, "transparent"),
+        (m.has_default || m.default_fn.is_some(), "default"),
+        (m.bound_empty || m.deserialize_bound.is_some(), "bound"),
+        (m.rename_all.is_some(), "rename_all"),
+    ] {
+        if bad {
+            return Err(format!(
+                "via_value({name}::{vn}): serde attribute `{label}` is not supported on variants"
+            ));
+        }
+    }
+    if m.untagged && mode != EnumMode::InternalTag {
+        return Err(format!(
+            "via_value({name}::{vn}): variant-level `untagged` is only supported on internally-tagged enums"
+        ));
+    }
+    if (mode == EnumMode::Untagged || m.untagged) && (m.rename.is_some() || !m.aliases.is_empty()) {
+        let attr = if m.rename.is_some() {
+            "rename"
+        } else {
+            "alias"
+        };
+        return Err(format!(
+            "via_value({name}::{vn}): `{attr}` is not supported on untagged variants"
+        ));
+    }
+    if m.deserialize_with.is_some()
+        && !(mode == EnumMode::InternalTag && !m.untagged && matches!(v.body, VariantBody::Unit))
+    {
+        return Err(format!(
+            "via_value({name}::{vn}): variant-level `deserialize_with` is only supported on unit variants of internally-tagged enums"
+        ));
+    }
+    if m.deny_unknown_fields && !matches!(v.body, VariantBody::Struct { .. }) {
+        return Err(format!(
+            "via_value({name}::{vn}): `deny_unknown_fields` is only supported on struct variants"
+        ));
+    }
+    if let VariantBody::Tuple(fields) = &v.body {
+        validate_tuple_fields(&format!("{name}::{vn}"), fields, false)?;
+    }
+    Ok(())
 }
 
 fn emit_direct_map_body(
     map_var: &str,
     ctor: &str,
     fields: &[ParsedField],
-    rename_all: Option<&str>,
     deny_unknown: bool,
     container_default: bool,
     sv_path: &str,
@@ -791,7 +1063,7 @@ fn emit_direct_map_body(
         let key = if let Some(r) = &f.meta.rename {
             r.clone()
         } else {
-            apply_rename_all(f.name.trim_start_matches("r#"), rename_all)?
+            f.name.trim_start_matches("r#").to_owned()
         };
         expected_keys.push(format!("{key:?}"));
         let raw_lookup = if f.meta.aliases.is_empty() {
@@ -869,6 +1141,8 @@ fn emit_direct_map_body(
             .map(|f| {
                 if let Some(def_fn) = &f.meta.default_fn {
                     format!("{}: {}.unwrap_or_else({def_fn})", f.name, f.name)
+                } else if f.meta.has_default {
+                    format!("{}: {}.unwrap_or_default()", f.name, f.name)
                 } else {
                     format!("{}: {}.unwrap_or(__def.{})", f.name, f.name, f.name)
                 }
@@ -965,19 +1239,14 @@ fn deserialize_struct_variant_code(
     let v_name = &v.name;
     let effective_deny = deny_unknown || v.meta.deny_unknown_fields;
     let de_lt = if g.is_generic { "<'__de>" } else { "" };
-    if v.meta.unsupported || !fields_support_direct(fields) {
-        return Err(format!(
-            "via_value({name}::{v_name}): unsupported serde or cfg attribute on struct variant"
-        ));
-    }
     let ctor = format!("{name}::{v_name}");
+    validate_named_fields(&ctor, fields)?;
     match map_or_val {
         Ok(map_var) => {
             let body = emit_direct_map_body(
                 map_var,
                 &ctor,
                 fields,
-                v.meta.rename_all.as_deref(),
                 effective_deny,
                 false,
                 sv_path,
@@ -991,7 +1260,6 @@ fn deserialize_struct_variant_code(
                 "__map",
                 &ctor,
                 fields,
-                v.meta.rename_all.as_deref(),
                 effective_deny,
                 false,
                 sv_path,
@@ -1015,14 +1283,7 @@ fn deserialize_tuple_variant_code(
 ) -> Result<String, String> {
     let v_name = &v.name;
     let de_lt = if g.is_generic { "<'__de>" } else { "" };
-    if fields
-        .iter()
-        .any(|(_, m, c)| m.unsupported || *c || m.has_default || m.deserialize_with.is_some())
-    {
-        return Err(format!(
-            "via_value({name}::{v_name}): unsupported serde or cfg attribute on tuple variant field"
-        ));
-    }
+    validate_tuple_fields(&format!("{name}::{v_name}"), fields, false)?;
     if fields.len() == 1 {
         let f_ty = &fields[0].0;
         return Ok(format!(
@@ -1090,12 +1351,16 @@ fn expand_tagged_enum(
     let deny_unknown = serde_meta.deny_unknown_fields;
     let g = generics_strings(generics, serde_meta);
     let variants = parse_variants(name, body)?;
+    if variants.is_empty() {
+        return Err(format!("via_value({name}): empty enum is not supported"));
+    }
 
     let mut match_arms = String::new();
     let mut expected_variants: Vec<String> = Vec::new();
     let mut untagged_variants: Vec<&ParsedVariant> = Vec::new();
 
     for v in &variants {
+        validate_variant_meta(name, v, EnumMode::InternalTag)?;
         if v.meta.untagged {
             untagged_variants.push(v);
             continue;
@@ -1103,7 +1368,7 @@ fn expand_tagged_enum(
         let primary_tag = if let Some(r) = &v.meta.rename {
             r.clone()
         } else {
-            apply_rename_all(&v.name.to_string(), rename_all)?
+            apply_variant_rename_all(&v.name.to_string(), rename_all)?
         };
         expected_variants.push(primary_tag.clone());
         let mut pat = format!("{primary_tag:?}");
@@ -1227,14 +1492,18 @@ fn expand_adjacent_enum(
     let deny_unknown = serde_meta.deny_unknown_fields;
     let g = generics_strings(generics, serde_meta);
     let variants = parse_variants(name, body)?;
+    if variants.is_empty() {
+        return Err(format!("via_value({name}): empty enum is not supported"));
+    }
 
     let mut match_arms = String::new();
     let mut expected_variants: Vec<String> = Vec::new();
     for v in &variants {
+        validate_variant_meta(name, v, EnumMode::Adjacent)?;
         let primary_tag = if let Some(r) = &v.meta.rename {
             r.clone()
         } else {
-            apply_rename_all(&v.name.to_string(), rename_all)?
+            apply_variant_rename_all(&v.name.to_string(), rename_all)?
         };
         expected_variants.push(primary_tag.clone());
         let mut pat = format!("{primary_tag:?}");
@@ -1305,9 +1574,13 @@ fn expand_untagged_enum(
     let deny_unknown = serde_meta.deny_unknown_fields;
     let g = generics_strings(generics, serde_meta);
     let variants = parse_variants(name, body)?;
+    if variants.is_empty() {
+        return Err(format!("via_value({name}): empty enum is not supported"));
+    }
 
     let mut attempts = String::new();
     for (i, v) in variants.iter().enumerate() {
+        validate_variant_meta(name, v, EnumMode::Untagged)?;
         let is_last = i + 1 == variants.len();
         let raw_expr = if is_last {
             "value".to_owned()
@@ -1443,11 +1716,6 @@ fn expand_remote_struct(
     rest: &[TokenTree],
     sv_path: &str,
 ) -> Result<TokenStream, String> {
-    if serde_meta.unsupported {
-        return Err(format!(
-            "via_value({name}): unsupported serde attribute on struct"
-        ));
-    }
     let empty_g = generics_strings(
         &GenericsInfo {
             impl_params: Vec::new(),
@@ -1459,13 +1727,20 @@ fn expand_remote_struct(
     match rest.first() {
         Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Brace => {
             let fields = parse_struct_fields(g.stream())?;
-            if !fields_support_direct(&fields) {
-                return Err(format!(
-                    "via_value({name}): unsupported serde or cfg attribute on struct field"
-                ));
-            }
-            if serde_meta.transparent && fields.len() == 1 {
+            validate_named_fields(&name.to_string(), &fields)?;
+            if serde_meta.transparent {
+                if fields.len() != 1 {
+                    return Err(format!(
+                        "via_value({name}): `transparent` requires exactly 1 field"
+                    ));
+                }
                 let f = &fields[0];
+                if let Some(attr) = f.meta.first_de_attr() {
+                    return Err(format!(
+                        "via_value({name}.{}): field attribute `{attr}` is not supported on a `transparent` struct",
+                        f.name
+                    ));
+                }
                 let body = format!(
                     "let __0 = <{} as ::serde::Deserialize>::deserialize({sv_path}::VerifiedValue(value))?;\n\
                     ::core::result::Result::Ok({name} {{ {}: __0 }})",
@@ -1477,7 +1752,6 @@ fn expand_remote_struct(
                 "__map",
                 &name.to_string(),
                 &fields,
-                serde_meta.rename_all.as_deref(),
                 serde_meta.deny_unknown_fields,
                 serde_meta.has_default,
                 sv_path,
@@ -1488,12 +1762,21 @@ fn expand_remote_struct(
             wrap_impl(name, &empty_g, sv_path, &full)
         }
         Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis => {
-            let fields = parse_tuple_fields(g.stream())?;
-            if fields.iter().any(|(_, m, c)| {
-                m.unsupported || *c || m.has_default || m.deserialize_with.is_some()
-            }) {
+            if serde_meta.has_default {
                 return Err(format!(
-                    "via_value({name}): unsupported serde or cfg attribute on tuple struct field"
+                    "via_value({name}): container-level `default` is not supported on tuple structs"
+                ));
+            }
+            if serde_meta.deny_unknown_fields {
+                return Err(format!(
+                    "via_value({name}): `deny_unknown_fields` is not supported on tuple structs"
+                ));
+            }
+            let fields = parse_tuple_fields(g.stream())?;
+            validate_tuple_fields(&name.to_string(), &fields, false)?;
+            if serde_meta.transparent && fields.len() != 1 {
+                return Err(format!(
+                    "via_value({name}): `transparent` requires exactly 1 field"
                 ));
             }
             if fields.len() == 1 {
@@ -1529,15 +1812,13 @@ fn expand_remote_enum(
     rest: &[TokenTree],
     sv_path: &str,
 ) -> Result<TokenStream, String> {
-    if serde_meta.unsupported {
-        return Err(format!(
-            "via_value({name}): unsupported serde attribute on enum"
-        ));
-    }
     let Some(TokenTree::Group(g)) = rest.first() else {
         return Err(format!("via_value: expected enum body for {name}"));
     };
     let variants = parse_variants(name, g.stream())?;
+    if variants.is_empty() {
+        return Err(format!("via_value({name}): empty enum is not supported"));
+    }
     let rename_all = serde_meta.rename_all.as_deref();
     let deny_unknown = serde_meta.deny_unknown_fields;
     let empty_g = generics_strings(
@@ -1551,10 +1832,11 @@ fn expand_remote_enum(
     let mut match_arms = String::new();
     let mut expected_variants = Vec::with_capacity(variants.len());
     for v in &variants {
+        validate_variant_meta(name, v, EnumMode::External)?;
         let primary_tag = if let Some(r) = &v.meta.rename {
             r.clone()
         } else {
-            apply_rename_all(&v.name.to_string(), rename_all)?
+            apply_variant_rename_all(&v.name.to_string(), rename_all)?
         };
         expected_variants.push(format!("{primary_tag:?}"));
         let mut pat = format!("{primary_tag:?}");

@@ -732,8 +732,8 @@ pub fn extract_external_enum(value: JsonValue) -> Result<(String, Option<JsonVal
 }
 
 /// Deserializer for an absent struct field, matching serde's `missing_field`:
-/// yields `None` for `Option<T>` (and newtypes over it) and `missing_field`
-/// for all other types.
+/// yields `None` for `Option<T>` and `missing_field` for all other types
+/// (including newtype structs wrapping `Option<T>`).
 pub struct MissingField(pub &'static str);
 
 impl<'de> Deserializer<'de> for MissingField {
@@ -747,14 +747,6 @@ impl<'de> Deserializer<'de> for MissingField {
         visitor.visit_none()
     }
 
-    fn deserialize_newtype_struct<V: Visitor<'de>>(
-        self,
-        _name: &'static str,
-        visitor: V,
-    ) -> Result<V::Value, JsonError> {
-        visitor.visit_newtype_struct(self)
-    }
-
     fn deserialize_enum<V: Visitor<'de>>(
         self,
         _name: &'static str,
@@ -766,7 +758,7 @@ impl<'de> Deserializer<'de> for MissingField {
 
     serde::forward_to_deserialize_any! {
         bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
-        bytes byte_buf unit unit_struct seq tuple tuple_struct map struct
-        identifier ignored_any
+        bytes byte_buf unit unit_struct newtype_struct seq tuple tuple_struct map
+        struct identifier ignored_any
     }
 }
