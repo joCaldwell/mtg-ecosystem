@@ -1,6 +1,6 @@
 import { ServiceError, type ApplicationRequest, type LobbyRequests } from "@mtg-ecosystem/deck-builder/application";
 import type { createGameCoordinator } from "./games.ts";
-import { seatCountOk, type GameLaunchResult, type Opponents, type SeatChoice, type StoredGame } from "../shared/contracts.ts";
+import { seatCountOk, type GameLaunchResult, type Opponents, type SeatChoice, type SharedStart, type StoredGame } from "../shared/contracts.ts";
 import type { BoardStart } from "@multiverse/game-server-sdk";
 import { gunzipSync, gzipSync } from "node:zlib";
 import type { ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
@@ -125,7 +125,7 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
     return json(405, { error: "Replay operation unavailable" });
   }
   const body = req.method === "POST" ? await readJson(req) : {};
-  const match = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})(\/(resume|seat|end|report|recap|title|rounds|branch|board|board\/ready))?$/);
+  const match = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})(\/(resume|seat|end|leave|report|recap|title|rounds|branch|board|board\/ready))?$/);
   if (req.method === "GET" && url.pathname === "/api/games/history") return json(200, { games: await games.history(actor) });
   if (match && req.method === "GET" && match[3] === "recap") return json(200, await games.recap(actor, match[1]));
   if (match && req.method === "POST" && match[3] === "title") return json(200, await games.renameGame(actor, match[1], body.title));
@@ -145,12 +145,12 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
     const modes = opponents(body.opponents);
     return json(200, await launched(await games.launchBoard(actor, board(body.board), modes, boardSeats(body.board_seats, modes.length + 1), num(body.deck_id, "deck_id", 1), body.request_id, server(body.server_id), boardPrintings(body.printings))));
   }
-  // Games with friends don't start yet; nobody is a guest in one either.
-  if (req.method === "POST" && (url.pathname === "/api/games/shared" || /^\/api\/games\/[a-f0-9]{32}\/leave$/.test(url.pathname))) {
+  if (req.method === "POST" && url.pathname === "/api/games/shared") {
     playable.ports.authorizeHuman(actor);
-    if (url.pathname.endsWith("/shared")) await playable.ports.sql(() => sharedStart(lobby => playable.ports.lobbies.caller(actor, lobby) === "host", body));
-    throw new ServiceError("This game is no longer available.", 404);
+    const started = await games.startShared(actor, await playable.ports.sql(() => sharedStart(lobby => playable.ports.lobbies.caller(actor, lobby) === "host", body)));
+    return json(200, ("problem" in started ? started : { game: await view(started.game), ...(started.opening && { opening: started.opening }) }) satisfies SharedStart);
   }
+  if (match && req.method === "POST" && match[3] === "leave") return json(200, { game: await view(await games.leaveGame(actor, match[1])) });
   if (req.method === "POST" && url.pathname === "/api/games" && body.again !== undefined) {
     if (typeof body.again !== "string" || !/^[a-f0-9]{32}$/.test(body.again)) throw new ServiceError("This game is no longer available.", 404);
     return json(200, await launched(await games.rematch(actor, body.again, body.request_id)));

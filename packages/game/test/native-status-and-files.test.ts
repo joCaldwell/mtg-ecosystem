@@ -25,7 +25,7 @@ function fixture(sink?: GameDiagnosticSink) {
   const operator = join(directory, "operator.json"), status = join(directory, "status.json");
   fs.writeFileSync(operator, JSON.stringify({ registry_version: 1, match_id: game.id, purpose: "create",
     initial: { seats: ["0", "1", "2", "3"].map(d => d.repeat(64)), operator: "c".repeat(64) } }), { mode: 0o600 });
-  const setStatus = (human_decision_token: string | null) => fs.writeFileSync(status, JSON.stringify({ version: 1, human_waiting_since: null, human_decision_token, human_clock_expired: false, stalled: false, rule_fault: false, limit_stop: null }), { mode: 0o600 });
+  const setStatus = (decision_token: string | null, expired: number[] = []) => fs.writeFileSync(status, JSON.stringify({ version: 1, people: [0, 2].map(seat => ({ seat, waiting_since: null, decision_token: seat ? "another-token" : decision_token, clock_expired: expired.includes(seat) })), stalled: false, rule_fault: false, limit_stop: null }), { mode: 0o600 });
   setStatus(null);
   const events: GameDiagnosticEvent[] = [];
   const input = { identity, state,
@@ -113,6 +113,17 @@ test("status distinguishes failure classes, retries token mismatches without lea
     return json(resumePayload());
   });
   assert.deepEqual((await f.read()).consumers, ["running", "running", "running"]);
+  // Whoever's clock ran out is named with their seat.
+  for (const seat of [0, 2]) {
+    f.setStatus(null, [seat]);
+    assert.deepEqual((await f.read()).people.filter(person => person.clock_expired).map(person => person.seat), [seat]);
+  }
+  // A stalled game without automated seats is no running game.
+  f.setStatus(null); f.state.bots = 0;
+  fs.writeFileSync(f.status, fs.readFileSync(f.status, "utf8").replace('"stalled":false', '"stalled":true'));
+  await assert.rejects(f.read());
+  f.state.bots = 3; f.events.length = 0;
+  requests = 1;
   f.setStatus("private-decision-token");
   await assert.rejects(f.read());
   assert.equal(requests, 5);

@@ -11,6 +11,8 @@ import { LiveBackControl, type LiveBack } from '../features/live/LiveBar.tsx';
 export interface GameSessionProps {
   readonly retryAction?: ReactNode;
   readonly gameId: string;
+  /** The seat the site says is this player's; a seat file for another is refused. */
+  readonly viewer: number;
   /** Obtained by the host's authenticated coordinator. Memory only. */
   readonly bootstrapFile: File;
   /** Optional one-shot wire reads bundled with launch or seat delivery. */
@@ -23,6 +25,8 @@ export interface GameSessionProps {
   readonly stopped?: string | undefined;
   /** The game will not run again: the session stops reading it once it no longer answers. */
   readonly over?: boolean;
+  /** Players whose browser is not at the table. */
+  readonly away?: readonly number[] | undefined;
   /** Host transport for the app-selected same-origin game proxy. */
   readonly requestFetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   /** The product image route. Standalone tables use text faces. */
@@ -34,25 +38,25 @@ export interface GameSessionProps {
   /** The way out of the game, at the start of the table's bar. */
   readonly back?: LiveBack | undefined;
 }
-function OwnedGameSession({ retryAction, gameId, bootstrapFile, opening, headingLevel = 2, stopped, over = false, requestFetch, cardImages, tokenPrintings, account, back, startHand }: GameSessionProps) {
+function OwnedGameSession({ retryAction, gameId, viewer, bootstrapFile, opening, headingLevel = 2, stopped, over = false, away, requestFetch, cardImages, tokenPrintings, account, back, startHand }: GameSessionProps) {
   const [session] = useState(() => browserCommandSession(PROTOCOL_SCHEMA_SHA256, {
-    endpoint: `/api/games/${gameId}/native`, ...(requestFetch ? { requestFetch } : {}), ...(opening ? { opening } : {}), ...(cardImages ? { cardImages } : {}),
+    endpoint: `/api/games/${gameId}/native`, viewer, ...(requestFetch ? { requestFetch } : {}), ...(opening ? { opening } : {}), ...(cardImages ? { cardImages } : {}),
   }));
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const images = useMemo(() => cardImages ? ownOriginImages(cardImages) : undefined, [cardImages]);
   useEffect(() => { void session.join(bootstrapFile); return () => session.stop(); }, [session, bootstrapFile]);
   useEffect(() => { if (over) session.gameOver(); }, [session, over]);
-  useEffect(() => { if (snapshot.read?.outcome) keepFinal(gameId, snapshot); }, [gameId, snapshot.read, snapshot.cards]);
-  return <LiveSessionTable emptyActions={retryAction} session={session} snapshot={snapshot} headingLevel={headingLevel} stopped={stopped} closed={over} startHand={startHand} {...(images ? { images } : {})} {...(tokenPrintings ? { tokenPrintings } : {})} {...(requestFetch ? { requestFetch } : {})} {...(account ? { account } : {})} back={back} />;
+  useEffect(() => { if (snapshot.read?.outcome) keepFinal(gameId, account, snapshot); }, [gameId, account, snapshot.read, snapshot.cards]);
+  return <LiveSessionTable emptyActions={retryAction} session={session} snapshot={snapshot} headingLevel={headingLevel} stopped={stopped} closed={over} away={away} startHand={startHand} {...(images ? { images } : {})} {...(tokenPrintings ? { tokenPrintings } : {})} {...(requestFetch ? { requestFetch } : {})} {...(account ? { account } : {})} back={back} />;
 }
 /** Router-free real session, separate from the harness fixtures. An imported
  * bootstrap never selects a proxy target; the host explicitly selects gameId. */
 export function GameSession(props: GameSessionProps) {
-  return /^[a-f0-9]{1,64}$/.test(props.gameId) ? <OwnedGameSession key={props.gameId} {...props} /> : <>{props.back && <TableBar start={<LiveBackControl back={props.back} />} />}<p role="alert">This game link is invalid. Open the game from Game history on Play.</p></>;
+  return /^[a-f0-9]{1,64}$/.test(props.gameId) ? <OwnedGameSession key={`${props.gameId}:${props.viewer}`} {...props} /> : <>{props.back && <TableBar start={<LiveBackControl back={props.back} />} />}<p role="alert">This game link is invalid. Open the game from Game history on Play.</p></>;
 }
 
 /** A finished game's kept final table or archived replay, read-only: input is off and the bar names the winner. */
-export function FinalGameTable({ final, recording, initialReplay, stopped, cardImages, tokenPrintings, requestFetch, account, back }: Omit<GameSessionProps, 'gameId' | 'bootstrapFile' | 'opening' | 'retryAction' | 'headingLevel'> & { readonly final: FinalGame; readonly recording?: Recording | undefined; readonly initialReplay?: number | string | undefined }) {
+export function FinalGameTable({ final, recording, initialReplay, stopped, cardImages, tokenPrintings, requestFetch, account, back }: Omit<GameSessionProps, 'gameId' | 'viewer' | 'away' | 'bootstrapFile' | 'opening' | 'retryAction' | 'headingLevel'> & { readonly final: FinalGame; readonly recording?: Recording | undefined; readonly initialReplay?: number | string | undefined }) {
   const [session] = useState(browserReadSession);
   const images = useMemo(() => cardImages ? ownOriginImages(cardImages) : undefined, [cardImages]);
   // The host published this outcome; the table announces the match as ended, not unconnected.

@@ -10,8 +10,10 @@ export const RELAY_LIMITS = {
   /** Largest message either side accepts. A proxy reply carries at most
    * 8 MiB of native JSON, which JSON string escaping can grow. */
   message_bytes: 20 * 1024 * 1024,
-  /** Requests the site may have outstanding on one connection. */
+  /** Requests the site may have outstanding on one connection, and beside them
+   * browsers' held polls: everybody at a table keeps one open. */
   pending: 32,
+  held: 32,
   /** Inbound frames per second the site accepts from one connection,
    * replies to its own pending requests excepted (server-relay.ts). */
   frames_per_second: 100,

@@ -239,7 +239,7 @@ export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, 
   readonly log: { readonly open: boolean; readonly id: string; readonly onToggle: () => void };
   readonly effects: { readonly count: number; readonly open: boolean; readonly id: string; readonly onToggle: () => void };
   readonly manaWarning: boolean;
-  readonly onManaWarningChange: (on: boolean) => void;
+  readonly onManaWarningChange: ((on: boolean) => void) | undefined;
   readonly effectMarks: boolean;
   readonly onEffectMarksChange?: ((on: boolean) => void) | undefined;
   /** Battlefield rows: auto, or always 2 or 3. */
@@ -401,7 +401,7 @@ export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, 
               onToggle: () => onEffectMarksChange(!effectMarks) } as const] : []),
           ]}
           gameplay={readOnly ? [] : [
-            { kind: 'switch', id: 'mana-warning', label: 'Warn before losing mana', checked: manaWarning, onToggle: () => onManaWarningChange(!manaWarning) },
+            { kind: 'switch', id: 'mana-warning', label: 'Warn before losing mana', checked: manaWarning, disabled: !onManaWarningChange, onToggle: () => onManaWarningChange?.(!manaWarning) },
             { kind: 'switch', id: 'auto', label: 'Open Effects when there are effects', checked: effectsAuto, onToggle: () => onEffectsAutoChange(!effectsAuto) },
             ...(onMoveSoundChange ? [{ kind: 'switch', id: 'sound', label: "Sound when it's your move", checked: !!moveSound,
               onToggle: () => onMoveSoundChange(!moveSound) } as const] : []),

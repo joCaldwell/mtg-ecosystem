@@ -66,16 +66,18 @@ export interface BundledOpening {
  * identity. The app separately gates reviewed opening-hand interactions. */
 export function browserCommandSession(protocolSchemaHash: string, options?: {
   readonly endpoint: string;
+  /** The seat this session may play. */
+  readonly viewer: number;
   readonly requestFetch?: typeof fetch;
   readonly opening?: BundledOpening;
   readonly cardImages?: string;
 }): ReadSession<File> {
   if (!/^[0-9a-f]{64}$/.test(protocolSchemaHash)) throw new SessionFailure('incompatible');
   if (options && !/^\/api\/games\/[a-f0-9]{1,64}\/native$/.test(options.endpoint)) throw new SessionFailure('incompatible');
-  return makeBrowserSession(protocolSchemaHash, options?.endpoint, options?.requestFetch, options?.opening, options?.cardImages);
+  return makeBrowserSession(protocolSchemaHash, options?.endpoint, options?.viewer, options?.requestFetch, options?.opening, options?.cardImages);
 }
 export function browserReadSession(): ReadSession<File> { return makeBrowserSession(); }
-function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requestFetch?: typeof fetch, opening?: BundledOpening, cardImages?: string): ReadSession<File> {
+function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, viewer?: number, requestFetch?: typeof fetch, opening?: BundledOpening, cardImages?: string): ReadSession<File> {
   // Consume bundled opening wire payloads at most once; retries and reconnects
   // always read live from the host.
   let initialOpening: BundledOpening | undefined = opening;
@@ -91,7 +93,7 @@ function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requ
       try { bootstrap = parseSeatBootstrap(await file.text()); }
       catch { throw new SessionFailure('invalid-file'); }
       if (signal.aborted) throw new SessionFailure('disconnected');
-      if (endpoint && (bootstrap.match_id !== endpoint.split('/')[3] || bootstrap.viewer !== 0)) throw new SessionFailure('invalid-file');
+      if (endpoint && (bootstrap.match_id !== endpoint.split('/')[3] || bootstrap.viewer !== viewer)) throw new SessionFailure('invalid-file');
       const origin = window.location.origin;
       const baseURL = `${origin}${endpoint ?? ''}`;
       let retryNotBefore = 0;

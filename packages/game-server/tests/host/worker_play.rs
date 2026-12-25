@@ -8,7 +8,7 @@ use mtg_contracts::canonical;
 use mtg_core::{Answer, PlayerId};
 use mtg_server::protocol::{
     BoardAnswer, CommandBody, CommandExecutionStatus, Counter, ExecutionStatus, GoOnOffer,
-    LimitKind, Publication, RejectionReason, SubmissionResult,
+    LimitKind, Publication, RejectionReason, RulesResult, SubmissionResult,
 };
 use mtg_server::start::MatchStart;
 use mtg_server::worker::*;
@@ -147,6 +147,60 @@ fn matches_of_two_and_of_six_take_answers_restart_and_play_on() {
         assert!(play(&mut worker, 20..30).turn.number >= before.turn.number);
     }
 }
+#[test]
+fn two_people_play_to_the_end_each_on_their_own_stream() {
+    let (_temp, _, mut worker) = dynamic_match(2);
+    worker.set_automation(crate::support::seats("person,person"));
+    let mut policy = mtg_server::policy::Scripted::default();
+    let mut answered = [0; 2];
+    for id in 1..40 {
+        while worker.step(now(&worker), Worker::advance).unwrap() == ExecutionStatus::Running {}
+        let seat = (0..2u8)
+            .find(|&seat| observe(&worker.game, seat).unwrap().decision.is_some())
+            .unwrap();
+        let observation = observe(&worker.game, seat).unwrap();
+        let token = observation.decision.as_ref().unwrap().id.clone();
+        let answer = scripted_answer(seat, &observation, &mut policy, id);
+        let command = request(&worker, seat, id, CommandBody::Decision { token, answer });
+        let result = worker.submit(seat, command, now(&worker)).unwrap();
+        assert!(matches!(result, SubmissionResult::Accepted { .. }));
+        answered[usize::from(seat)] += 1;
+    }
+    assert!(answered.iter().all(|&count| count > 1), "{answered:?}");
+    let concede = request(&worker, 1, 40, CommandBody::Concede);
+    worker.submit(1, concede, now(&worker)).unwrap();
+    while worker.step(now(&worker), Worker::advance).unwrap() == ExecutionStatus::Running {}
+    for seat in 0..2u8 {
+        let (mut after, mut outcomes) = (0, vec![]);
+        loop {
+            let page = worker
+                .stream_page(seat, after, 32)
+                .unwrap()
+                .decode()
+                .unwrap();
+            for entry in &page.entries {
+                match &entry.publication {
+                    Publication::ViewReplaced { observation, .. } => {
+                        assert_eq!(observation.view.viewer, PlayerId(seat));
+                        let asked = observation.decision.as_ref();
+                        assert!(asked.is_none_or(|d| d.player == PlayerId(seat)));
+                    }
+                    Publication::Outcome { result } => outcomes.push(result.clone()),
+                    _ => {}
+                }
+            }
+            match page.entries.last() {
+                Some(_) if page.next.get() > after => after = page.next.get(),
+                _ => break,
+            }
+        }
+        let won = RulesResult::Win {
+            player: PlayerId(0),
+        };
+        assert_eq!(outcomes, [won]);
+    }
+}
+
 #[test]
 fn hosted_dynamic_profile_plays_its_deck_projection_and_recovers() {
     let (temp, projection, mut worker) = dynamic_match(4);
