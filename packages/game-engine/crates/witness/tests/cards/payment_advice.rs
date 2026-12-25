@@ -31,11 +31,11 @@ fn read(g: &mut Game, seat: u8) -> Observation {
     g.observe_seat(seat)
 }
 
-fn advice(g: &Game, view: &Observation) -> Option<PaymentAdvice> {
+pub(super) fn advice(g: &Game, view: &Observation) -> Option<PaymentAdvice> {
     payment_advice(&g.prepared.catalog, view)
 }
 
-pub(super) fn assert_no_advice(game: &Game, seat: PlayerId) {
+fn assert_no_advice(game: &Game, seat: PlayerId) {
     let view = game.observe_seat(seat.0);
     assert!(matches!(
         view.decision.as_ref().unwrap().shape,
