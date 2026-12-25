@@ -196,7 +196,7 @@ pub(crate) fn board_seat(seat: u8, hand: &str, mana: serde_json::Value) -> serde
     let library: Vec<_> = (0..9).map(|i| card("library", i, FOREST)).collect();
     serde_json::json!({
         "life": "31", "starting_life": "40", "counters": {}, "mana": mana,
-        "citys_blessing": false, "ring_temptations": "0", "commanders": [],
+        "marks": [], "ring_temptations": "0", "commanders": [],
         "hand": [card("hand", 0, hand)], "library": library, "graveyard": [],
         "exile": [], "command": [], "unexplained": []})
 }
