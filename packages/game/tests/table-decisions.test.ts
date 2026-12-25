@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision, DecisionContext, Observation } from '@multiverse/game-server-sdk';
 import { costText } from '../web/src/mana/cost.ts';
-import { adviceAt, autoPayState, loadAdvice, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor, productions, spentUses } from '../web/src/decisions/payment.ts';
+import { adviceAt, autoPayState, loadAdvice, openHybrids, openSymbols, otherHalf, owedHybrids, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor, productions, spentUses } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, sawAim, stackAims, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, modeSlotNames, namedSlots, choiceNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, seatHandle, shortCasts, tableAnswer, tableDraftComplete, tiedTo, tablePick, tableProgress, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { pairChoose, undeclared, withPairs, withUncrossed } from '../web/src/features/live/live-table-model.ts';
@@ -368,6 +368,17 @@ test('an offer to cast shows the cards core says it is over, never a guess, and 
   const seats = { reason: { reason: 'optional_effect' }, candidates: [{ candidate: 'player', player: 1 }] } as unknown as Decision;
   const wish = '{1}, {T}, Remove a wish counter from this artifact: Search your library for a card, put it into your hand, then shuffle. An opponent gains control of this artifact. Activate only during your turn.';
   assert.equal(choiceNote(seats, { prompt: 'Choose an opponent', instruction: { source_block: 1, text: wish } }), 'An opponent gains control of this artifact.');
+  // Dihada, Binder of Wills: what the cards left behind do.
+  assert.equal(choiceNote({ reason: { reason: 'resolve_entity_choice' }, candidates: [] } as unknown as Decision, { prompt: 'Put a card into hand', detail: 'The rest: Put into the graveyard',
+    instruction: { source_block: 1, text: '-3: Reveal the top four cards of your library. Create a Treasure token for each card put into your graveyard this way.' } }), 'The rest: Put into the graveyard. Create a Treasure token for each card put into your graveyard this way.');
+});
+
+test('a hybrid symbol stays open to either color until mana pays it', () => {
+  const cost = { generic: '1', colored: ['R', 'R'] } as never, open = openHybrids([{ colors: ['R', 'W'] }] as never, ['R'] as never);
+  assert.deepEqual([openSymbols(cost, open).map(({ symbol }) => symbol), otherHalf(open, ['W']), otherHalf(open, ['G'])], [['1', 'R', 'R/W'], { at: 0, color: 'W' }, null]);
+  // The printed red symbol is paid before the open one.
+  assert.equal(owedHybrids(open, { generic: '0', colored: ['R'] } as never).length, 1);
+  assert.deepEqual(openHybrids([{ colors: ['R', 'pay_two_life'] }] as never, ['R'] as never), []);
 });
 
 test('separating five revealed cards into two piles: all start in pile 2, and pile 1 is the pick', () => {

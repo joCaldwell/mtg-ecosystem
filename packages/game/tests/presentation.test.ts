@@ -12,7 +12,7 @@ import { faceOf, facesOf } from '../web/src/presentation/live-faces.ts';
 import { goingOnWords, limitWords } from '../web/src/presentation/limit-stop.ts';
 import { livePlayModel } from '../web/src/presentation/live-play.ts';
 import { decisionImage, departedSource, ownOriginImages, printedCards, printedSources, type NamedSource, type VisibleKeyword } from '../web/src/presentation/live-printings.ts';
-import { askedBy, sentenceTargets, stackAliases, triggerDoes } from '../web/src/presentation/live-stack.ts';
+import { abilitySays, askedBy, sentenceTargets, stackAliases, triggerDoes } from '../web/src/presentation/live-stack.ts';
 
 const kw = (name: string) => ({ name, text: name }) as VisibleKeyword;
 
@@ -61,6 +61,10 @@ test('a trigger says what it does, and each target the sentence it belongs to, o
   assert.deepEqual(sentenceTargets('Explosion deals X damage to any target. Target player draws X cards.', 2),
     [{ text: 'Explosion deals X damage to any target', targets: [0] }, { text: 'Target player draws X cards', targets: [1] }]);
   assert.equal(sentenceTargets('Destroy up to two target creatures. Target player draws a card.', 2), undefined);
+  assert.deepEqual([
+    ["Dispeller's Capsule", '{2}{W}, {T}, Sacrifice this artifact: Destroy target artifact or enchantment.', ['Midnight Clock']], ['Hammer', 'Equip {1} ({1}: Attach to target creature you control.)', ['Bear']],
+    ['Arena', "{3}: Target creature you control fights target creature you don't control.", ['Bear', 'Ox']], ['Bow', '{3}: Target player draws a card.', ['You']], ['Drum', '{2}: Up to two target creatures get +1/+1.', ['Bear', 'Ox']],
+  ].map((row) => abilitySays(...row as [string, string, string[]])), ["Dispeller's Capsule: destroy Midnight Clock", 'Hammer: equip Bear', 'Arena: Bear fights Ox', 'Bow → You', 'Drum → Bear, Ox']);
 });
 
 test('a permanent says when another seat owns it, an ability of it is switched off, and its basic land types changed', () => {

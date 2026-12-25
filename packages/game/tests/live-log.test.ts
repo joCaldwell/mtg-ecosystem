@@ -297,6 +297,9 @@ test('an activation completing between views is named once unless withdrawn', ()
   assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...last!, events: [push, end] }])), expected);
   assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...aiming!, events: [push] }, { ...last!, events: [end] }])), expected);
   assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...last!, events: [push, { ...end, outcome: { result: 'withdrawn' } }] }])), []);
+  // CR 603.3c: a trigger leaves when none of its modes is chosen.
+  const modal = { ...push, ability: undefined, triggered: { handle: 'k', oracle_id: 'relic', ability: { index: 0, origin: 'intrinsic' }, source: push.ability.source, text: 'At your end step, choose up to one —\n• Draw a card.' } } as never;
+  assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...last!, events: [modal, { ...end, outcome: { result: 'withdrawn' } }] }])), ['Seat 2: [Relic] triggered: chose no mode']);
   // Another seat's cancelled cast of a face-down exiled card: it goes back unnamed, and nothing was exiled.
   const hidden = (id: string) => view({ objects: [card(id, '', { zone: 'exile' }, 1, { face_down: true })] });
   const [exiled, casting, kept] = steps(hidden('e1'), view({ objects: [card('s1', 'bear', { zone: 'stack' }, 1)], stack: [spell('s1', 1, { handle: 'k', cast_complete: false })] }), hidden('e2'));
@@ -401,6 +404,9 @@ test('the bots\' turns show once and in order: their casts in a row, then the at
   const rounds = story([view(theirs)], [on('old')], [view(theirs), ended('old')], [view({ turn_owner: 0 })], [view({ ...theirs, turn: 6 })], [on('new', { turn: 6 })], [view({ ...theirs, turn: 6 }), ended('new')]);
   const names = (upTo: number) => [listed(rounds.slice(0, upTo + 1)), replayCasts(rounds, upTo, [2, 5], -1, castCards).groups.map((g) => [g.name, ...g.casts.map((c) => `${c.name} ${c.count} resolved`)])];
   assert.deepEqual([names(3), names(6)], [[[['Seat 2', 'old 1 resolved']], [['Seat 2', 'old 1 resolved']]], [[['Seat 2', 'new 1 resolved']], [['Seat 2', 'new 1 resolved']]]]);
+  // A pass in the own upkeep keeps it (CR 503).
+  const upkeep = story([view(theirs)], [on('old')], [view(theirs), ended('old')], [view({ turn_owner: 0, step: 'upkeep' })], [view({ turn_owner: 0 })]);
+  assert.deepEqual(replayCasts(upkeep, 4, [3], -1, castCards).groups.map((g) => g.name), ['Seat 2']);
   const late = { ...theirs, round: 2, turn: 6, players: out };
   const replay = story([view({ players: out })], [view({ ...late, stack: on('last').stack })], [view(late), ended('last', failed('countered'))]);
   assert.equal(replayCasts(replay, 2, [], -1, castCards).groups[0]?.casts[0]?.failed, 'countered');
