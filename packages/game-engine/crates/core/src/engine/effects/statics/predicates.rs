@@ -525,6 +525,9 @@ impl crate::query::ObjectFacts for StaticObject<'_> {
     fn transformed(&self) -> crate::query::Tri {
         self.live().transformed()
     }
+    fn layout(&self) -> Option<Option<mtg_contracts::FaceLayout>> {
+        self.live().layout()
+    }
     fn base(&self) -> Option<Cow<'_, Characteristics>> {
         match &self.facts.base {
             Some(base) => Some(Cow::Owned(base.within(&self.facts.characteristics))),

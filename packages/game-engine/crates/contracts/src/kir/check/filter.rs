@@ -214,6 +214,7 @@ impl Walk<'_, '_> {
                 Atom::Type { .. }
                 | Atom::Supertype { .. }
                 | Atom::ManaCostX {}
+                | Atom::Layout { .. }
                 | Atom::Named { .. }
                 | Atom::Color { .. }
                 | Atom::Designated { .. }

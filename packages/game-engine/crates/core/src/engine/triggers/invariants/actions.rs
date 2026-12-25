@@ -154,8 +154,9 @@ pub(super) fn validate_ability_activated(
 ) -> Result<bool, String> {
     let controller = players.you;
     Ok(valid_activation_facts(txn, activation)?
-        && matches!(pattern, EventPattern::Activates { player, source: pred, from }
+        && matches!(pattern, EventPattern::Activates { player, source: pred, from, sort }
             if player_in(player, Some(activation.player), players)
+                && activation.is(*sort)
                 && from.is_none_or(|from| history_query::zone_matches(from, Some(activation.from), controller))
                 && holds(pred, Some(&branch_frozen(txn, &activation.source)), players, activation.source.object, &branch_identity(source, activation.source.object)))
         && death_controller.is_none())

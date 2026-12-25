@@ -21,13 +21,24 @@ pub(crate) fn cast_operands(cast: &ast::TriggerCast) -> Result<Pred, Failure> {
         }
         // CR 113.6k, 601.2i: this source's own cast, from the stack.
         ast::TriggerCastWhat::ObjectRef(object)
-            if matches!(object.as_ref(), ast::ObjectRef::This(this) if this.noun == "spell")
+            if matches!(object.as_ref(), ast::ObjectRef::This(_))
                 && matches!(cast.who.as_ref(), ast::PlayerRef::You(_))
                 && crate::references::names_source(object) =>
         {
             Ok(Pred::source())
         }
-        _ => Err(field("what")),
+        ast::TriggerCastWhat::ObjectRef(object) => match object.as_ref() {
+            // CR 903.3, 702.124e: either one, with two.
+            ast::ObjectRef::Commander(yours)
+                if matches!(*yours.owner, ast::PlayerRef::You(_))
+                    && matches!(&*yours.count, ast::Amount::Fixed(n) if n.value == 1) =>
+            {
+                Ok(Pred(vec![kir::Atom::CommanderOf {
+                    player: kir::PlayerExpr::you(kir::Context::Triggered),
+                }]))
+            }
+            _ => Err(field("what")),
+        },
     }
 }
 

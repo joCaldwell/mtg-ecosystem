@@ -138,6 +138,13 @@ impl Knows for ObjectReads<'_> {
         self.links.answers(of, what)
     }
     fn history(&self, query: &HistoryQuery) -> Result<(), KirError> {
+        // CR 702.33d: "a kicked spell", of whatever card.
+        if self.cast
+            && let Some(paid @ crate::PaidOptions::Keyword(_)) = query.paid_options()
+            && *query == HistoryQuery::paid_cost(paid.clone())
+        {
+            return Ok(());
+        }
         if !(self.permanent || self.fighting) {
             return Err(KirError::Unaudited("event object's history".into()));
         }
@@ -488,6 +495,7 @@ fn check_primary_object(
                 | EventPattern::AttacksAlone { .. }
                 | EventPattern::AttackDeclaration { .. }
                 | EventPattern::ManaSpent { .. }
+                | EventPattern::Cast { .. }
         );
         check_event_object(
             object,

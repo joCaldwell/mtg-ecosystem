@@ -156,6 +156,12 @@ pub(crate) fn things(
 
 /// The set `filter` names, in one zone or in several.
 pub(crate) fn set(filter: &ast::ObjectFilter, at: &mut dyn Place) -> Result<SetExpr, Failure> {
+    if everywhere(filter) {
+        return Ok(SetExpr::Matching {
+            zone: kir::ZoneExpr::Anywhere,
+            filter: describe(filter, Thing::Permanent, at)?,
+        });
+    }
     let mut parts = (things(filter, at)?.into_iter())
         .map(|kind| {
             let zone = match kind.place {

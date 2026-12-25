@@ -179,6 +179,11 @@ pub enum Atom {
     /// CR 701.27h: "transformed": a double-faced permanent with its back face up.
     #[serde(deserialize_with = "no_operands")]
     BackFaceUp,
+    /// CR 712, 715.2b, 716: how the card it is, or copies, is printed:
+    /// "that has an Adventure", "double-faced".
+    Layout {
+        layout: crate::FaceLayout,
+    },
     /// CR 201.5, 400.7: the referenced object itself. For a move event,
     /// a step's Objects projection denotes any one of those incarnations.
     Is {

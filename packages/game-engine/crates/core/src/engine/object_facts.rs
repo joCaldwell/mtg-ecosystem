@@ -164,6 +164,12 @@ impl ObjectFacts for DerivedObject<'_> {
     fn transformed(&self) -> Tri {
         self.game.is_transformed(self.object).into()
     }
+    fn layout(&self) -> Option<Option<mtg_contracts::FaceLayout>> {
+        if self.exiled_face_down() {
+            return Some(None);
+        }
+        Some(self.game.printed_layout(CopiableView::Live(self.object.id)))
+    }
     fn base(&self) -> Option<Cow<'_, Characteristics>> {
         if self.proposed_face.is_some() || self.exiled_face_down() {
             return self.as_aura().or_else(|| self.copiable());
@@ -326,6 +332,12 @@ impl RulesTxn {
             && object.face() == mtg_contracts::CardFace::Back
             && copiable_identity::definition(self, object.id.card).is_ok_and(Definition::transforms)
     }
+    /// CR 707.2, 708.2: how the card whose values `of` has is printed; a
+    /// face-down object is of no card.
+    pub(super) fn printed_layout(&self, of: CopiableView<'_>) -> Option<mtg_contracts::FaceLayout> {
+        let key = self.copiable_values(of).ok()?.key().ok()?;
+        self.card_layout(key).ok()
+    }
     pub(super) fn was_transformed(&self, fact: &ObjectBefore) -> bool {
         self.is_transformed(&fact.restored_object())
     }
@@ -454,6 +466,9 @@ impl ObjectFacts for BeforeFacts<'_> {
     }
     fn transformed(&self) -> Tri {
         self.game.was_transformed(self.fact).into()
+    }
+    fn layout(&self) -> Option<Option<mtg_contracts::FaceLayout>> {
+        Some(self.game.printed_layout(self.fact.view()))
     }
     fn base(&self) -> Option<Cow<'_, Characteristics>> {
         Some(self.fact.base_characteristics())

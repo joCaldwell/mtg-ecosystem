@@ -129,6 +129,7 @@ impl Atom {
             | Self::Untapped
             | Self::Token
             | Self::BackFaceUp
+            | Self::Layout { .. }
             | Self::Counters { .. } => Needs::default(),
             Self::OwnedBy { player } | Self::CommanderOf { player } => Needs {
                 board: names_other_players(player),

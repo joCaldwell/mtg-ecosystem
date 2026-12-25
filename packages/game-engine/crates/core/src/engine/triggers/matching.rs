@@ -177,7 +177,7 @@ pub(super) fn spent_on(txn: &RulesTxn, spell: &Pred, cast: &CastOccurrence, you:
             Some(&mana_value),
             you.into(),
             &identity,
-            &|_| false,
+            &|_| None,
         ),
     })
 }
@@ -332,6 +332,9 @@ impl ObjectFacts for Frozen<'_> {
     fn transformed(&self) -> Tri {
         self.game.was_transformed(self.facts).into()
     }
+    fn layout(&self) -> Option<Option<mtg_contracts::FaceLayout>> {
+        Some(self.game.printed_layout(self.facts.view()))
+    }
     fn base(&self) -> Option<Cow<'_, Characteristics>> {
         Some(self.facts.base_characteristics())
     }
@@ -467,10 +470,13 @@ pub(in crate::engine) fn cast_spell_holds(
             live,
             identity,
             &|atom| match atom {
-                Atom::Targets { things, only } => {
-                    cast_targets_hold(txn, things, *only, cast, players, identity)
+                Atom::Targets { things, only } => Some(cast_targets_hold(
+                    txn, things, *only, cast, players, identity,
+                )),
+                Atom::History { query, .. } => {
+                    Some((query.paid_options()).is_some_and(|paid| txn.cast_paid(cast.stack_id, paid)))
                 }
-                _ => false,
+                _ => None,
             },
         )
 }
@@ -526,7 +532,7 @@ pub(in crate::engine) fn cast_facts_hold(
         players,
         live,
         identity,
-        &|_| false,
+        &|_| None,
     )
 }
 
@@ -539,7 +545,7 @@ fn cast_as_holds(
     players: PlayerView,
     live: bool,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
-    told: &impl Fn(&Atom) -> bool,
+    told: &impl Fn(&Atom) -> Option<bool>,
 ) -> bool {
     let mana_value = txn
         .state
@@ -570,11 +576,11 @@ pub(super) fn copy_spell_holds(
         Some(&mana_value),
         players,
         identity,
-        &|_| false,
+        &|_| None,
     )
 }
 
-/// A cast or copied spell's facts, whose events no commander atom filters.
+/// A cast or copied spell's facts. A copy is no commander (CR 903.3).
 pub(super) fn cast_facts<'a>(
     txn: &'a RulesTxn,
     facts: &'a ObjectBefore,
@@ -586,7 +592,7 @@ pub(super) fn cast_facts<'a>(
         game: txn,
         facts,
         token: copy,
-        commander: None,
+        commander: (!copy).then(|| txn.commander_of(facts.components())).flatten(),
         live,
     }
 }
@@ -614,7 +620,7 @@ pub(super) fn spell_facts_hold(
     mana_value: Option<&Quantity>,
     players: PlayerView,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
-    told: &impl Fn(&Atom) -> bool,
+    told: &impl Fn(&Atom) -> Option<bool>,
 ) -> bool {
     let object = frozen.facts.object;
     let spell_facts = SpellFrozen {
@@ -623,7 +629,7 @@ pub(super) fn spell_facts_hold(
     };
     all_hold(spell, &|atom| match names(atom, Some(object), identity) {
         Some(answer) => answer,
-        None if told(atom) => Tri::Yes,
+        None if let Some(answer) = told(atom) => answer.into(),
         None => query::try_matches_atom(&spell_facts, players, atom)
             .unwrap_or_else(|never| match never {}),
     })

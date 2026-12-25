@@ -434,6 +434,23 @@ testkit_fields! {
         pub player: PlayerId,
         pub source: ObjectBefore,
         pub from: Zone,
+        /// CR 606.1, 702: what it is told by, as it was activated.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub loyalty: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub keyword: Option<mtg_contracts::KeywordAbility>,
+    }
+}
+
+impl ActivationOccurrence {
+    pub(super) fn is(&self, sort: Option<kir::AbilitySort>) -> bool {
+        match sort {
+            None => true,
+            Some(kir::AbilitySort::Loyalty) => self.loyalty,
+            Some(kir::AbilitySort::Keyword(family)) => {
+                self.keyword.is_some_and(|keyword| keyword.counts_as(family))
+            }
+        }
     }
 }
 

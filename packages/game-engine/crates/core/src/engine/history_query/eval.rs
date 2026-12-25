@@ -89,7 +89,7 @@ pub(super) fn source_successor(
 
 /// CR 702.33d: whether this cast paid one of the options asked about. A
 /// keyword names options of another spell, read from the face it was cast as.
-fn cast_paid(txn: &RulesTxn, cast: &HistoryCastFacts, asked: &PaidOptions) -> Result<bool, String> {
+pub(super) fn cast_paid(txn: &RulesTxn, cast: &HistoryCastFacts, asked: &PaidOptions) -> Result<bool, String> {
     match asked {
         PaidOptions::Own(keys) => Ok(cast.paid_costs.iter().any(|row| row.option.is_any(keys))),
         PaidOptions::Keyword(_) if cast.paid_costs.is_empty() => Ok(false),

@@ -543,6 +543,7 @@ fn atom_stable(atom: &Atom, counters_move: bool) -> bool {
         | Atom::FaceUp
         | Atom::FaceDown
         | Atom::ManaCostX {}
+        | Atom::Layout { .. }
         | Atom::Named { .. }
         | Atom::Color { .. }
         | Atom::IsNot {

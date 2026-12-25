@@ -183,8 +183,7 @@ pub(super) fn terms(
         ("tap_symbol_in_cost", tap_symbol_in_cost.is_some()),
         ("ability_keyword", ability_keyword.is_some()),
         ("sticker", sticker.is_some()),
-        ("kicked", kicked.is_some()),
-        ("adventure", adventure.is_some()),
+        ("kicked", kicked.is_some() && !matches!(of, Thing::Spell)),
         ("controller_matches", controller_matches.is_some()),
         ("cast", cast.is_some()),
         ("cast_for_keyword_cost", cast_for_keyword_cost.is_some()),
@@ -285,6 +284,17 @@ pub(super) fn terms(
             is.push(said_or_not(said, Atom::Keyword { keyword }));
         }
     }
+    // CR 702.33d: another spell's kicker is any it was printed with.
+    if kicked.is_some() {
+        is.push(Atom::history(kir::HistoryQuery::paid_cost(
+            mtg_contracts::PaidOptions::Keyword(mtg_contracts::CastKeyword::Kicker),
+        )));
+    }
+    if adventure.is_some() {
+        is.push(Atom::Layout {
+            layout: FaceLayout::Adventurer,
+        });
+    }
     match non_token {
         None => {}
         Some(true) => is.push(not(Atom::Token)),
@@ -343,6 +353,20 @@ pub(super) fn terms(
                 });
                 continue;
             }
+            // CR 712.1: whichever way its two faces are used.
+            if name == "double-faced" {
+                let faced = |layout| Pred(vec![Atom::Layout { layout }]);
+                is.push(said_or_not(
+                    said,
+                    Atom::AnyOf {
+                        alternatives: vec![
+                            faced(FaceLayout::Transforming),
+                            faced(FaceLayout::ModalDoubleFaced),
+                        ],
+                    },
+                ));
+                continue;
+            }
             let status = crate::compose::condition::status_atom(name)
                 .ok_or_else(|| refused(format!("status:{name}")))?;
             is.push(said_or_not(said, status));
@@ -397,14 +421,15 @@ pub(super) fn terms(
     }
 
     // CR 903.3d: the designation, control and ownership are independent.
+    // CR 903.3e: "your commanders", wherever they are ([`super::set`]).
+    let yours = everywhere(filter);
     if commander.is_some() {
-        // CR 903.3e: "your commanders" are found in every zone, which no set
-        // of permanents reads.
-        if own.is_some() && zone.is_none() && types.is_none() && !says_whose(filter) {
-            return Err(refused("commander:every_zone"));
-        }
         is.push(Atom::CommanderOf {
-            player: PlayerExpr::EachPlayer,
+            player: if yours {
+                at.you()
+            } else {
+                PlayerExpr::EachPlayer
+            },
         });
     }
     if non_commander.is_some() {
@@ -418,6 +443,7 @@ pub(super) fn terms(
     // CR 108.3, 110.2: ownership is independent of current control.
     match own {
         None => {}
+        Some(_) if yours => {}
         Some(ast::ObjectFilterOwn::You) => is.push(Atom::OwnedBy { player: at.you() }),
         // CR 102.3: "but don't own".
         Some(ast::ObjectFilterOwn::NotYou | ast::ObjectFilterOwn::Opponent) => {
@@ -503,6 +529,16 @@ fn said_or_not(said: bool, atom: Atom) -> Atom {
 
 fn only_battles(filter: &ast::ObjectFilter) -> bool {
     only_field(filter) == Some("types") && strings(&filter.types) == ["battle"]
+}
+
+/// CR 903.3e: whether it says "commanders you own" and neither where they are
+/// nor that they are permanents.
+pub(crate) fn everywhere(filter: &ast::ObjectFilter) -> bool {
+    filter.commander.is_some()
+        && filter.own == Some(ast::ObjectFilterOwn::You)
+        && filter.zone.is_none()
+        && filter.types.is_none()
+        && !says_whose(filter)
 }
 
 /// Whether a description says who controls its things.

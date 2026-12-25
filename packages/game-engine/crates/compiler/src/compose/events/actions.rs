@@ -533,6 +533,13 @@ pub(super) fn activates(
     trigger: &ast::Trigger,
     activated: &ast::TriggerActivate,
 ) -> Result<EventPattern, Failure> {
+    const READ: &[&str] = &[
+        "cls",
+        "ability_source",
+        "mana_ability",
+        "loyalty_ability",
+        "ability_keyword",
+    ];
     tiers(trigger, None, Err(unbound()), || {
         if let Some(field) = trigger.first_unread_field(&["who", "what"]) {
             return activate_reject(field);
@@ -544,17 +551,38 @@ pub(super) fn activates(
         if what.cls != Some(ast::ObjectFilterCls::Ability)
             || present_fields(what)
                 .iter()
-                .any(|field| !["cls", "ability_source", "mana_ability"].contains(field))
+                .any(|field| !READ.contains(field))
         {
             return activate_reject("what");
         }
+        // Closed: an exhaust ability can be a mana ability, which isn't seen.
+        use mtg_contracts::KeywordAbility;
+        let sort = match (what.loyalty_ability, what.ability_keyword.as_deref()) {
+            (None, None) => None,
+            (Some(true), None) => Some(kir::AbilitySort::Loyalty),
+            (None, Some("boast")) => Some(kir::AbilitySort::Keyword(KeywordAbility::Boast)),
+            (None, Some("power-up")) => Some(kir::AbilitySort::Keyword(KeywordAbility::PowerUp)),
+            _ => return activate_reject("sort"),
+        };
         // A mana ability is a mana activation (CR 605.1a), which this
-        // event never sees, so the trigger must print "isn't a mana ability".
-        if what.mana_ability != Some(false) {
+        // event never sees, so the trigger must print "isn't a mana ability"
+        // or name a sort that never is one (CR 606.2).
+        if what.mana_ability != sort.is_none().then_some(false) {
             return activate_reject("mana_ability");
         }
-        let Some(mut source) = what.ability_source.as_deref().and_then(one).cloned() else {
-            return activate_reject("source");
+        let mut source = match what.ability_source.as_deref() {
+            None if sort.is_some() => {
+                return Ok(Some(EventPattern::Activates {
+                    player,
+                    source: Pred::default(),
+                    from: None,
+                    sort,
+                }));
+            }
+            source => match source.and_then(one) {
+                Some(source) => source.clone(),
+                None => return activate_reject("source"),
+            },
         };
         let permanent = names_permanent(&source);
         let from = match source.zone.take().as_deref() {
@@ -578,6 +606,7 @@ pub(super) fn activates(
                 },
             )?,
             from,
+            sort,
         }))
     })
 }

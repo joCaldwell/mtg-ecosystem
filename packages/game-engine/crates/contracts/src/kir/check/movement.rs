@@ -101,6 +101,7 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
         | Atom::Subtype { .. }
         | Atom::Supertype { .. }
         | Atom::ManaCostX {}
+        | Atom::Layout { .. }
         | Atom::Named { .. }
         | Atom::Color { .. }
         | Atom::Chosen { .. }

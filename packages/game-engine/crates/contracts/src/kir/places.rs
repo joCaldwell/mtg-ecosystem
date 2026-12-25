@@ -205,6 +205,7 @@ impl Atom {
             | Self::Subtype { .. }
             | Self::Supertype { .. }
             | Self::ManaCostX {}
+            | Self::Layout { .. }
             | Self::Named { .. }
             | Self::Color { .. }
             | Self::Chosen { .. }

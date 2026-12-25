@@ -813,6 +813,13 @@ impl RulesTxn {
 
     /// CR 608.2i: what the record says of one object and its controller, asked
     /// by an ability of `source` that `you` control.
+    /// CR 702.33d: whether the spell cast as `spell` paid one of the options
+    /// `asked` about.
+    pub(super) fn cast_paid(&self, spell: StackId, asked: &mtg_contracts::PaidOptions) -> bool {
+        (self.state.rules.history.cast(spell))
+            .is_some_and(|cast| eval::cast_paid(self, cast, asked).unwrap_or(false))
+    }
+
     pub(super) fn history_of(
         &self,
         (object, controller): (ObjectId, PlayerId),

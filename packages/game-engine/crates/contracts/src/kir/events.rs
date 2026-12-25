@@ -249,6 +249,15 @@ impl ObjectStatus {
     }
 }
 
+/// CR 606.1, 702: which activated abilities an effect means, by their cost or
+/// by the keyword they come with ("a boast ability").
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum AbilitySort {
+    Loyalty,
+    Keyword(crate::KeywordAbility),
+}
+
 /// One event an ordinary triggered ability triggers on (CR 603.2).
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -382,6 +391,8 @@ pub enum EventPattern {
         source: Pred,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<HistoryZone>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sort: Option<AbilitySort>,
     },
     /// CR 106.6, 603.7: the delayed trigger a mana ability created for each
     /// unit, "when that mana is spent to cast [spell]". Only spending a unit

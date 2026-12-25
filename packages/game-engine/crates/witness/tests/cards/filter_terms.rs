@@ -359,6 +359,37 @@ fn filter_terms_chosen_type_bounds_modified_and_shared_characteristics() {
             "zone 1=G0; zone 2=B; zone 3=B; zone 4=G0; gy 0=5",
         ),
         (
+            "Lullmage's Familiar sees a kicked spell and not one cast without its kicker",
+            &[
+                record!(witness_only "2a56fe0b-f8a9-499c-bce1-cec6cb3b66f0"),
+                record!("a4555bd2-be42-442a-8ead-3398318e91c5"),
+            ],
+            "any; 0B Lullmage's Familiar; 0H Citanul Woodreaders*2; 0B Forest*9; libs Forest*9",
+            "cast 1; add_cost -; pay 3,4,5; settle; chk life 0=40; cast 2; add_cost 0; pay 6..=11; settle; restore",
+            "life 0=42",
+        ),
+        (
+            "Keral Keep Disciples sees a Chandra's loyalty ability and no other ability",
+            &[
+                record!(witness_only "0a865453-ddc8-4403-8f1e-5752e3582458"),
+                record!("0c2a9131-f3d7-4f71-8bcc-3c169574b2e3"),
+                record!("8ad0d89b-beef-40f7-8ce8-65589e3970be"),
+            ],
+            "any; 0B Keral Keep Disciples; 0B Chandra, Flamecaller; 0B Walking Bulwark; 0B Mountain*4; libs Forest*9",
+            "use 2.0 t=2 pay=3,4; settle; chk life 1=40; act 1.0; settle; restore",
+            "life 0=40; life 1=39; life 2=39; life 3=39; tok 0=2",
+        ),
+        (
+            "Kodama of the West Tree sees the modified creature's damage alone",
+            &[
+                record!(witness_only "d69b1e68-8d8e-460b-9eb4-6a68be886197"),
+                BATTLEGROWTH,
+            ],
+            "any; 0B Kodama of the West Tree; 0B Grizzly Bears; 0B Llanowar Elves; 0H Battlegrowth; 0B Forest; empty; libs Forest*8",
+            "play 3 t=1 pay=4 check; atk 1->1,2->1; blk -; to_choice; pick 0; settle; restore",
+            "lib 0=7; shuffles 0=1; life 1=36",
+        ),
+        (
             "linked name matches the frozen mana producer",
             &[record!("e48f9fc7-72cf-4c3a-b3b3-d237edc01310")],
             "0H Extraplanar Lens; 0B Island*4; 1B Island; 1B Mountain; libs Island*6",

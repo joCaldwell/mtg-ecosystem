@@ -33,7 +33,7 @@ pub(crate) use amounts::{held,
 use compare::implied_comparison;
 pub(crate) use compare::{bound, characteristic, held_keyword, lower_counter_comparison};
 pub(crate) use defenders::{attacked_planeswalker, attacked_player};
-use describe::{Taken, aims, one_of, terms};
+use describe::{Taken, aims, everywhere, one_of, terms};
 pub(crate) use describe::{Thing, describe, printed_controller};
 use did::{declared, moved};
 pub(crate) use extremum::names_extreme;
