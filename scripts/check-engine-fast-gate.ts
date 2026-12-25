@@ -55,6 +55,7 @@ import {
 // so SDK-only edits run client-typecheck + sdk-qualification without compiling Rust.
 export const RUST_AREA = [
   "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rustfmt.toml", ".cargo",
+  "clippy.toml", ".clippy.toml",
   "packages/game-engine",
   "packages/game-server/Cargo.toml", "packages/game-server/build.rs",
   "packages/game-server/src", "packages/game-server/tests",
@@ -124,7 +125,6 @@ const CLIPPY_INERT_SCRIPTS = new Set([
   "scripts/check-seats.py",
   "scripts/check-test-budget.py",
   "scripts/engine-decks.py",
-  "scripts/engine-dev.sh",
   "scripts/engine-doctor.ts",
   "scripts/engine-structure-check.py",
   "scripts/inputs.py",

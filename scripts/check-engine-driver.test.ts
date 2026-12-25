@@ -356,13 +356,17 @@ test("gate selection: guards always run; Rust and other phases run only when the
   assert.ok(clippyExclusions(["packages/game-engine/crates/core/src/lib.rs"]).includes("mtg-oracle-ast"));
   assert.ok(!clippyExclusions(["packages/game-engine/crates/core/src/lib.rs"]).includes("mtg-core"));
   assert.ok(!clippyExclusions(["packages/game-engine/crates/core/src/lib.rs"]).includes("mtg-server"));
-  // Inert scripts keep Clippy exclusions intact; build/gate/unknown scripts invalidate all crates.
+  // Inert scripts keep Clippy exclusions intact; lint config and build/gate/unknown scripts invalidate all crates.
   assert.deepEqual(
     clippyExclusions(["packages/game-engine/crates/core/src/lib.rs", "scripts/sym.py", "scripts/test-sym.py"]),
     clippyExclusions(["packages/game-engine/crates/core/src/lib.rs"]),
   );
   assert.equal(clippyExclusions(["scripts/sym.py"]).length, 13);
-  for (const buildScript of ["scripts/engine-cargo.py", "scripts/engine-env.sh", "scripts/check-engine-fast-gate.ts", "scripts/generate-rust-ast.ts", "scripts/unknown-new.py"]) {
+  for (const cfg of ["clippy.toml", ".clippy.toml"]) {
+    assert.equal(gateSelection([cfg]).rust, true, cfg);
+    assert.deepEqual(clippyExclusions([cfg, "scripts/sym.py"]), [], cfg);
+  }
+  for (const buildScript of ["scripts/engine-cargo.py", "scripts/engine-env.sh", "scripts/engine-dev.sh", "scripts/check-engine-fast-gate.ts", "scripts/generate-rust-ast.ts", "scripts/unknown-new.py"]) {
     assert.deepEqual(clippyExclusions(["packages/game-engine/crates/core/src/lib.rs", buildScript]), [], buildScript);
   }
   // A forced uncached gate stores its pass under the same key a later cached rerun looks up.

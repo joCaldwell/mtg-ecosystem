@@ -261,6 +261,15 @@ print("test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered ou
   const holdLines = oom.stderr.split("\n").filter(l => l.includes("holding heavy build until at least"));
   assert.equal(holdLines.length, 1, oom.stderr);
   assert.match(oom.stderr, /gave up holding heavy build after/);
+  // Memory wait timer resets once memory recovers.
+  const reset = spawnSync("python3", ["-B", "-c", `
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("ec", sys.argv[1]); ec = importlib.util.module_from_spec(spec); spec.loader.exec_module(ec)
+st = {"start": None, "logged": False}
+assert ec.hold_for_memory(100, 6144, 10.0, st) is True and st["start"] is not None
+assert ec.hold_for_memory(8192, 6144, 10.0, st) is False and st["start"] is None
+`, path.join(root, "scripts/engine-cargo.py")], { encoding: "utf8" });
+  assert.equal(reset.status, 0, reset.stderr);
   // Slot wait reports waited seconds both on stderr and in quiet summary.
   const waited = spawnSync("python3", ["-B", "-c", `
 import fcntl, os, subprocess, sys, threading, time
@@ -467,6 +476,22 @@ test("engine-dev selects unified per-package features without invalid flags", t 
   assert.equal(dirtyCheck.status, 0, dirtyCheck.stderr);
   assert.match(dirtyCheck.stderr, /check scope: changed crates \(mtg-oracle-ast\) \+ direct dependents \(mtg-compiler mtg-oracle-ast\)/);
   assert.deepEqual(JSON.parse(dirtyCheck.stdout.trim()), ["check", "--locked", "--features", "mtg-compiler/frozen-witness", "-p", "mtg-compiler", "-p", "mtg-oracle-ast"]);
+  // Committed branch changes union with uncommitted edits; test edits add --tests.
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  git("add", "crates/a/src/lib.rs");
+  git("-c", "commit.gpgsign=false", "-c", "user.name=Test", "-c", "user.email=t@example.invalid", "commit", "--quiet", "-m", "branch edit");
+  fs.mkdirSync(path.join(repo, "crates/c/tests"), { recursive: true });
+  fs.writeFileSync(path.join(repo, "crates/c/tests/t.rs"), "// test\n");
+  const unionCheck = spawnSync("sh", [path.join(repo, "scripts/engine-dev.sh"), "check"], { encoding: "utf8", env });
+  assert.equal(unionCheck.status, 0, unionCheck.stderr);
+  assert.deepEqual(JSON.parse(unionCheck.stdout.trim()), ["check", "--locked", "--features", "mtg-sim/testkit,mtg-compiler/frozen-witness", "-p", "mtg-compiler", "-p", "mtg-oracle-ast", "-p", "mtg-sim", "--tests"]);
+  // Shared fixtures fall back to the whole workspace.
+  fs.mkdirSync(path.join(repo, "packages/game-engine/tests/fixtures"), { recursive: true });
+  fs.writeFileSync(path.join(repo, "packages/game-engine/tests/fixtures/accepted-archives.json"), "{}\n");
+  const sharedCheck = spawnSync("sh", [path.join(repo, "scripts/engine-dev.sh"), "check"], { encoding: "utf8", env });
+  assert.equal(sharedCheck.status, 0, sharedCheck.stderr);
+  assert.match(sharedCheck.stderr, /check scope: whole workspace \(shared input changed/);
+  assert.ok(JSON.parse(sharedCheck.stdout.trim()).includes("--workspace"));
   // Explicit --workspace checks whole workspace even when a single crate is dirty.
   const explicitWs = spawnSync("sh", [path.join(repo, "scripts/engine-dev.sh"), "check", "--workspace"], { encoding: "utf8", env });
   assert.equal(explicitWs.status, 0, explicitWs.stderr);

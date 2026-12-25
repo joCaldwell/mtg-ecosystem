@@ -207,6 +207,30 @@ def try_acquire_test_slot(locks_dir, test_slots, min_avail_mib):
     return None
 
 
+def hold_for_memory(avail, min_avail_mib, mem_wait_secs, state):
+    """Hold while host memory is below `min_avail_mib`; reset the timer on recovery."""
+    if min_avail_mib <= 0 or avail is None or avail >= min_avail_mib:
+        state['start'] = None
+        return False
+    now = time.monotonic()
+    if state['start'] is None:
+        state['start'] = now
+    if not state['logged']:
+        print(
+            f'engine: holding heavy build until at least {min_avail_mib} MiB memory is available (currently {avail} MiB; limit {mem_wait_secs:g}s)',
+            file=sys.stderr,
+            flush=True,
+        )
+        state['logged'] = True
+    waited = now - state['start']
+    if waited >= mem_wait_secs:
+        raise SystemExit(
+            f'engine: gave up holding heavy build after {waited:.1f}s: only {avail} MiB memory available (need {min_avail_mib} MiB; override via MTG_ENGINE_BUILD_MIN_AVAIL_MIB or MTG_ENGINE_BUILD_MEM_WAIT_SECS)'
+        )
+    time.sleep(min(0.25, max(0.01, mem_wait_secs - waited)))
+    return True
+
+
 def acquire_check_slot(
     locks_dir,
     check_slots,
@@ -230,8 +254,7 @@ def acquire_check_slot(
         published = True
         wait_start = time.monotonic()
         waited = False
-        ram_wait_start = None
-        ram_logged = False
+        mem_state = {'start': None, 'logged': False}
         while True:
             alive_ahead = 0
             try:
@@ -250,12 +273,13 @@ def acquire_check_slot(
             if alive_ahead == 0:
                 avail = mem_available_mib()
                 if avail is not None and avail >= min_avail_mib:
+                    mem_state['start'] = None
                     for slot in range(check_slots):
                         lock_path = locks_dir / f'check-slot-{slot}.lock'
                         fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
                         try:
                             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                            if waited or ram_logged:
+                            if waited or mem_state['logged']:
                                 print(
                                     f'engine: acquired check slot check-{slot} after {time.monotonic() - wait_start:.1f}s',
                                     file=sys.stderr,
@@ -264,22 +288,7 @@ def acquire_check_slot(
                             return f'check-{slot}', fd
                         except BlockingIOError:
                             os.close(fd)
-                elif build_min_avail_mib > 0 and avail is not None and avail < build_min_avail_mib:
-                    now = time.monotonic()
-                    if ram_wait_start is None:
-                        ram_wait_start = now
-                    if not ram_logged:
-                        print(
-                            f'engine: holding heavy build until at least {build_min_avail_mib} MiB memory is available (currently {avail} MiB; limit {mem_wait_secs:g}s)',
-                            file=sys.stderr,
-                            flush=True,
-                        )
-                        ram_logged = True
-                    if now - ram_wait_start >= mem_wait_secs:
-                        raise SystemExit(
-                            f'engine: gave up holding heavy build after {now - ram_wait_start:.1f}s: only {avail} MiB memory available (need {build_min_avail_mib} MiB; override via MTG_ENGINE_BUILD_MIN_AVAIL_MIB or MTG_ENGINE_BUILD_MEM_WAIT_SECS)'
-                        )
-                    time.sleep(min(0.25, max(0.01, mem_wait_secs - (now - ram_wait_start))))
+                elif hold_for_memory(avail, build_min_avail_mib, mem_wait_secs, mem_state):
                     continue
                 else:
                     for slot in range(build_slots):
@@ -287,7 +296,7 @@ def acquire_check_slot(
                         fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
                         try:
                             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                            if waited or ram_logged:
+                            if waited or mem_state['logged']:
                                 print(
                                     f'engine: acquired check slot {slot} after {time.monotonic() - wait_start:.1f}s',
                                     file=sys.stderr,
@@ -373,8 +382,7 @@ def acquire_slot(
         published = True
         wait_start = time.monotonic()
         waited = False
-        ram_wait_start = None
-        ram_logged = False
+        mem_state = {'start': None, 'logged': False}
         while True:
             alive_ahead = 0
             try:
@@ -392,29 +400,14 @@ def acquire_slot(
 
             if alive_ahead == 0:
                 avail = mem_available_mib() if min_avail_mib > 0 else None
-                if min_avail_mib > 0 and avail is not None and avail < min_avail_mib:
-                    now = time.monotonic()
-                    if ram_wait_start is None:
-                        ram_wait_start = now
-                    if not ram_logged:
-                        print(
-                            f'engine: holding heavy build until at least {min_avail_mib} MiB memory is available (currently {avail} MiB; limit {mem_wait_secs:g}s)',
-                            file=sys.stderr,
-                            flush=True,
-                        )
-                        ram_logged = True
-                    if now - ram_wait_start >= mem_wait_secs:
-                        raise SystemExit(
-                            f'engine: gave up holding heavy build after {now - ram_wait_start:.1f}s: only {avail} MiB memory available (need {min_avail_mib} MiB; override via MTG_ENGINE_BUILD_MIN_AVAIL_MIB or MTG_ENGINE_BUILD_MEM_WAIT_SECS)'
-                        )
-                    time.sleep(min(0.25, max(0.01, mem_wait_secs - (now - ram_wait_start))))
+                if hold_for_memory(avail, min_avail_mib, mem_wait_secs, mem_state):
                     continue
                 for slot in range(slots):
                     lock_path = locks_dir / f'build-slot-{slot}.lock'
                     fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
                     try:
                         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                        if waited or ram_logged:
+                        if waited or mem_state['logged']:
                             print(
                                 f'engine: acquired build slot {slot} after {time.monotonic() - wait_start:.1f}s',
                                 file=sys.stderr,

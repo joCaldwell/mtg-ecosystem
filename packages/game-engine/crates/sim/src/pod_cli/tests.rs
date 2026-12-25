@@ -3,13 +3,13 @@ use mtg_contracts::{JsonByteProof, accepted_archives, bulk_catalog::*, sha256};
 use mtg_core::{DeckRole, DynamicDeckEntry, match_profile};
 use std::io::Cursor;
 
-fn mirror_artifact() -> (BulkArtifact, Vec<DynamicDeckEntry>) {
+fn pod_artifact(commander: &str, lands: &[(&str, u32)]) -> (BulkArtifact, Vec<DynamicDeckEntry>) {
     let mut cat = match_profile("commander-foundations-v1")
         .unwrap()
         .catalog()
         .clone();
     cat.definitions
-        .retain(|d| matches!(d.name.as_str(), "Isamaru, Hound of Konda" | "Plains"));
+        .retain(|d| d.name == commander || lands.iter().any(|(name, _)| d.name == *name));
     let proof = |b: &str| JsonByteProof {
         bytes: b.len() as u64,
         sha256: sha256(b.as_bytes()),
@@ -27,11 +27,12 @@ fn mirror_artifact() -> (BulkArtifact, Vec<DynamicDeckEntry>) {
     let deck: Vec<_> = rows
         .iter()
         .map(|r| {
-            let (role, quantity) = if r.facts.name == "Plains" {
-                (DeckRole::Main, 99)
-            } else {
-                (DeckRole::Commander, 1)
-            };
+            let (role, quantity) =
+                if let Some((_, q)) = lands.iter().find(|(name, _)| r.facts.name == *name) {
+                    (DeckRole::Main, *q)
+                } else {
+                    (DeckRole::Commander, 1)
+                };
             DynamicDeckEntry {
                 oracle_id: r.oracle_id.clone(),
                 quantity,
@@ -78,6 +79,10 @@ fn mirror_artifact() -> (BulkArtifact, Vec<DynamicDeckEntry>) {
     let pin = mp.sha256.clone();
     let art = BulkArtifact::verify((m, mp), &pin, crate::BUILD.id, (cat, cp), (idx, ip)).unwrap();
     (art, deck)
+}
+
+fn mirror_artifact() -> (BulkArtifact, Vec<DynamicDeckEntry>) {
+    pod_artifact("Isamaru, Hound of Konda", &[("Plains", 99)])
 }
 
 #[test]
@@ -137,81 +142,15 @@ fn pod_replays_bind_the_staged_admission_and_seed() {
 /// CR 800.1: bots play a game of any admitted size to its end, and every seat has a place in it.
 #[test]
 fn bots_finish_pods_of_two_and_of_six() {
-    use crate::events::{EventSink, PodOutcome};
-    use mtg_contracts::Quantity;
-    use mtg_core::{
-        CardId, Zone,
-        testkit::{Board, FixtureCatalog, PreparedCatalog},
-    };
-
-    struct OutcomeSink(Option<(bool, Option<PlayerId>, Seats<Option<usize>>)>);
-    impl EventSink for OutcomeSink {
-        fn record(&mut self, _: &mtg_core::TraceRecord) -> Result<(), String> {
-            Ok(())
-        }
-        fn decision(
-            &mut self,
-            _: &mtg_core::Observation,
-            _: &mtg_core::Answer,
-        ) -> Result<(), String> {
-            Ok(())
-        }
-        fn finish(&mut self, outcome: &PodOutcome) -> Result<(), String> {
-            self.0 = Some((outcome.terminal, outcome.winner, outcome.placements));
-            Ok(())
-        }
-    }
-
-    let (art, deck) = mirror_artifact();
-    let catalog = FixtureCatalog::Match.get();
-    let prepared_catalog = PreparedCatalog::new(catalog.clone());
-    let build = *crate::BUILD;
-    mtg_core::install_build_identity(build).unwrap();
+    let (art, deck) = pod_artifact("Yargle and Multani", &[("Swamp", 50), ("Forest", 49)]);
     for players in [2, 6] {
-        let seating = Seating::of(players).unwrap();
-        let decks = seating.seats(|_| deck.clone());
-        DynamicPodTemplate::admit(&art, &decks).unwrap();
-
-        let mut board = Board::from_catalog(prepared_catalog.clone(), "bots-finish-pods")
-            .players(players)
-            .libraries("Plains", 16)
-            .seed(play::seed_for("bots-finish-pods", players as u32));
-        for seat in seating.all().map(|s| s.0) {
-            board.config.initial.life[PlayerId(seat)] = Quantity::from(6);
-            let cmd = CardId(u32::try_from(board.config.cards.len()).unwrap());
-            board = board
-                .card(
-                    "Isamaru, Hound of Konda",
-                    seat,
-                    seat,
-                    Zone::Command {
-                        owner: PlayerId(seat),
-                    },
-                )
-                .commander(cmd)
-                .hand(seat, "Plains");
-        }
-        let prepared = board.prepare();
-        let mut sink = OutcomeSink(None);
-        let ev = play::run_prepared(
-            build,
-            catalog,
-            prepared.clone(),
-            players,
-            PlayerId(0),
-            false,
-            Policy::Develop,
-            seating.seats(|_| 0),
-            1024,
-            Some(&mut sink),
-            |_| Ok(()),
-        )
-        .unwrap();
-        assert_eq!(ev.outcome, "finished");
-        assert!(ev.winner.is_some() && ev.decisions > 0);
-        play::verify_prepared(prepared, &ev).unwrap();
-        let (terminal, winner, places) = sink.0.expect("pod outcome recorded");
-        assert!(terminal && winner == ev.winner);
-        assert!(places.len() == players && places.iter().all(|place| place.is_some()));
+        let decks = Seating::of(players).unwrap().seats(|_| deck.clone());
+        let tpl = DynamicPodTemplate::admit(&art, &decks).unwrap();
+        let args = ["--games", "1", "--seed-start", "5"].map(String::from);
+        let options = Options::parse(&args).unwrap();
+        let (report, verified) = run(*crate::BUILD, PodSource::Dynamic(&tpl), &options).unwrap();
+        assert!(verified && report["outcomes"]["win"] == 1, "{report}");
+        let places = report["rows"][0]["placements"].as_array().unwrap();
+        assert!(places.len() == players && places.iter().all(|place| !place.is_null()));
     }
 }

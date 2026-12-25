@@ -125,66 +125,76 @@ def git(*args):
 
 def classify(paths):
     changed = set()
+    tests_changed = False
     for p in paths:
         if not p:
             continue
-        if p in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml") or p.startswith(".cargo/"):
-            return "workspace", f"workspace config changed ({p})"
+        if (
+            p in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "clippy.toml", ".clippy.toml", "packages/game-engine/crates/build_identity.rs")
+            or p.startswith((".cargo/", "packages/game-engine/tests/fixtures/"))
+        ):
+            return "workspace", f"shared input changed ({p})", False
         if p.startswith("packages/game-engine/crates/core/tests/"):
             if "mtg-core-tests" in known:
                 changed.add("mtg-core-tests")
-            continue
-        if p == "packages/game-engine/crates/build_identity.rs":
-            if "mtg-build-id" in known:
-                changed.add("mtg-build-id")
-            continue
-        if p.startswith("packages/game-engine/tests/fixtures/"):
-            for c in ("mtg-core", "mtg-compiler"):
-                if c in known:
-                    changed.add(c)
+                tests_changed = True
             continue
         if p.startswith("packages/game-server/sdk/"):
             if p.startswith("packages/game-server/sdk/schema/") and "mtg-server" in known:
                 changed.add("mtg-server")
+                tests_changed = True
             continue
         for prefix, name in member_pkgs:
             if p.startswith(prefix):
                 changed.add(name)
+                rel_in_pkg = p[len(prefix):]
+                if (
+                    name == "mtg-core-tests"
+                    or rel_in_pkg.startswith("tests/")
+                    or "/tests/" in f"/{rel_in_pkg}"
+                    or rel_in_pkg.endswith(("/tests.rs", "_tests.rs", "_test.rs"))
+                    or rel_in_pkg in ("tests.rs", "test.rs")
+                ):
+                    tests_changed = True
                 break
-    return "crates", sorted(changed)
+    return "crates", sorted(changed), tests_changed
 
 status = git("status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all")
 if status is None:
     print("workspace\tgit unavailable")
     sys.exit(0)
-dirty = [entry[3:] for entry in status.split("\0") if len(entry) > 3]
-kind, detail = classify(dirty)
+paths = [entry[3:] for entry in status.split("\0") if len(entry) > 3]
+base = git("merge-base", "HEAD", "refs/remotes/origin/main")
+if base:
+    committed = git("diff", "--name-only", "--no-renames", "-z", base.strip(), "HEAD")
+    if committed is None:
+        print("workspace\tgit diff unavailable")
+        sys.exit(0)
+    paths.extend(p for p in committed.split("\0") if p)
+kind, detail, tests_changed = classify(sorted(set(paths)))
 if kind == "workspace":
     print(f"workspace\t{detail}")
     sys.exit(0)
-if not detail:
-    base = git("merge-base", "HEAD", "refs/remotes/origin/main")
-    if base:
-        committed = git("diff", "--name-only", "--no-renames", "-z", base.strip(), "HEAD")
-        if committed:
-            kind, detail = classify([p for p in committed.split("\0") if p])
-            if kind == "workspace":
-                print(f"workspace\t{detail}")
-                sys.exit(0)
 if not detail:
     print("workspace\tno changed crates")
     sys.exit(0)
 scope = set(detail)
 for c in detail:
     scope.update(dependents.get(c, ()))
-print("crates\t" + ",".join(detail) + "\t" + " ".join(sorted(scope)))
+print("crates\t" + ",".join(detail) + "\t" + " ".join(sorted(scope)) + "\t" + ("yes" if tests_changed else "no"))
 PY
         )
         scope_kind=$(printf '%s\n' "$scope_line" | cut -f1)
         if [ "$scope_kind" = crates ]; then
             scope_changed=$(printf '%s\n' "$scope_line" | cut -f2)
             scope_crates=$(printf '%s\n' "$scope_line" | cut -f3)
-            echo "engine-dev: check scope: changed crates ($scope_changed) + direct dependents ($scope_crates); pass --workspace for whole workspace" >&2
+            scope_tests=$(printf '%s\n' "$scope_line" | cut -f4)
+            scope_extra=
+            if [ "$scope_tests" = yes ] && [ "$other_target" = no ]; then
+                scope_extra=" --tests"
+                set -- --tests "$@"
+            fi
+            echo "engine-dev: check scope: changed crates ($scope_changed) + direct dependents ($scope_crates)$scope_extra; pass --workspace for whole workspace" >&2
             rev_crates=
             for crate in $scope_crates; do
                 rev_crates="$crate${rev_crates:+ $rev_crates}"
