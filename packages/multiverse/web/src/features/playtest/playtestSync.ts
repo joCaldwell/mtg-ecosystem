@@ -436,6 +436,11 @@ export class PlaytestSync {
     return ok ? (applied as PlaytestView | null) : null;
   };
 
+  /** Resolves once the shown table has every queued change, refused ones dropped; undefined when it already does. */
+  settled = (): Promise<void> | undefined => this.state.behind ? new Promise((resolve) => {
+    const stop = this.subscribe(() => { if (!this.state.behind) { stop(); resolve(); } });
+  }) : undefined;
+
   saveObservation = async () => {
     const s = this.server?.session;
     if (!s) return false;
