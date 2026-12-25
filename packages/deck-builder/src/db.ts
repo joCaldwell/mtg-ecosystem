@@ -1257,17 +1257,28 @@ function assertOurs(db: Database, path: string) {
 // function may freely call another one (BEGIN cannot nest and throws). An
 // inner failure rolls back only the inner writes; whether the outer work
 // survives is decided by whoever catches the error.
-const txDepth = new WeakMap<Database, number>();
+type Transaction = { depth: number; pending: Array<() => void> };
+const transactions = new WeakMap<Database, Transaction>();
+
+/** Queue a notification only after the outermost savepoint commits.
+ * A rolled-back savepoint discards its own notifications and its children's. */
+export function afterCommit(db: Database, notify: () => void): void {
+  const tx = transactions.get(db);
+  if (tx) tx.pending.push(notify);
+  else queueMicrotask(notify);
+}
 
 export function withTransaction<T>(db: Database, fn: () => T): T {
-  const depth = txDepth.get(db) ?? 0;
+  const parent = transactions.get(db);
+  const depth = parent?.depth ?? 0;
   const name = `tx_${depth}`;
   db.exec(`SAVEPOINT ${name}`);
-  txDepth.set(db, depth + 1);
+  const tx: Transaction = { depth: depth + 1, pending: [] };
+  transactions.set(db, tx);
+  let result: T;
   try {
-    const result = fn();
+    result = fn();
     db.exec(`RELEASE ${name}`);
-    return result;
   } catch (e) {
     // ROLLBACK TO undoes the writes but keeps the savepoint on the stack;
     // RELEASE pops it so the connection is clean for the next caller.
@@ -1275,8 +1286,11 @@ export function withTransaction<T>(db: Database, fn: () => T): T {
     db.exec(`RELEASE ${name}`);
     throw e;
   } finally {
-    txDepth.set(db, depth);
+    if (parent) transactions.set(db, parent);
+    else transactions.delete(db);
   }
+  for (const notify of tx.pending) afterCommit(db, notify);
+  return result;
 }
 
 // ---------- settings (per-user key/value) ----------
