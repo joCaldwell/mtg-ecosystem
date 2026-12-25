@@ -15,6 +15,7 @@ impl Site<'_> {
             path,
             condition,
             choice,
+            offered,
         } = kind
         {
             let Node::Seq(nodes) = body else {
@@ -78,11 +79,19 @@ impl Site<'_> {
             if gives_name(&original) {
                 return reject("self_replacement_binding");
             }
+            let you = PlayerExpr::you(self.context);
+            if *offered {
+                return Ok(Node::If {
+                    condition,
+                    then: Box::new(optional(you.clone(), Box::new(replacement))?),
+                    otherwise: Some(Box::new(optional(you, Box::new(original))?)),
+                });
+            }
             return Ok(Node::If {
                 condition,
                 then: Box::new(optional_or(
                     self.vars.names.next(),
-                    PlayerExpr::you(self.context),
+                    you,
                     replacement,
                     original.clone(),
                 )?),
@@ -99,13 +108,13 @@ impl Site<'_> {
                 if let Some(path) = who
                     && let Some(group) = group_may::chooser(self, path)
                 {
-                    return group_may::lower(self.vars, group, *node);
+                    return offer(self.vars, group, *node);
                 }
                 let chooser = match who {
                     Some(path) => self.player(path)?,
                     None => PlayerExpr::you(self.context),
                 };
-                return optional(chooser, node);
+                return offer(self.vars, chooser, *node);
             }
             // CR 118.12: the action's own subject takes it, or else "you".
             Kind::Attempt { path } => {

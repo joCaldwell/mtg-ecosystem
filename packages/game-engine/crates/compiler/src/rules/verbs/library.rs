@@ -469,16 +469,12 @@ pub(super) fn shuffle(
     cx: &mut StepCx<'_>,
     who: &ast::PlayerRef,
     library: &ast::ZoneRef,
-    optional: bool,
 ) -> Result<Instruction, Failure> {
     let own = match who {
         ast::PlayerRef::You(_) => Owner::Your,
         _ => Owner::Their,
     };
-    if optional
-        || !(library_of(library, who, None)
-            || zone_is(library, ast::Zone::Library, Some(&own), None))
-    {
+    if !(library_of(library, who, None) || zone_is(library, ast::Zone::Library, Some(&own), None)) {
         return Err(step("shuffle", "library"));
     }
     let player = pilot_player(cx, who)?;

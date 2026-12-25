@@ -132,8 +132,8 @@ pub(super) fn lower(
     counters: &ast::EffectPutCounters,
 ) -> Result<Instruction, Failure> {
     let ast::EffectPutCounters {
-        optional,
-        decided_by,
+        optional: _,
+        decided_by: _,
         starting_with,
         for_each,
         for_each_beyond,
@@ -155,9 +155,6 @@ pub(super) fn lower(
         || who
             .as_deref()
             .is_some_and(|who| !matches!(who, ast::PlayerRef::You(_)))
-        || (decided_by.is_some()
-            && !(optional.is_some()
-                && matches!(decided_by.as_deref(), Some(ast::PlayerRef::You(_)))))
     {
         return Err(step("put-counters", "qualified"));
     }

@@ -7,44 +7,12 @@ pub(super) fn lower(
     cx: &mut StepCx<'_>,
     movement: &ast::EffectMoveZone,
 ) -> Result<Instruction, Failure> {
-    if let Some(Instruction::Kernel { node, source_block }) =
-        super::selection::earlier_move(cx, movement)?
-    {
-        // CR 608.2d: a "may" the sentence control doesn't peel (a mode, a
-        // for-each body) takes the same one fold a peeled one does.
-        let node = match movement.optional {
-            Some(_) => {
-                crate::compose::control::optional(PlayerExpr::you(cx.context), Box::new(node))?
-            }
-            None => node,
-        };
-        return Ok(Instruction::Kernel { node, source_block });
+    if let Some(moved) = super::selection::earlier_move(cx, movement)? {
+        return Ok(moved);
     }
-    // CR 608.2d, 402.3: a printed "may" the sentence control doesn't peel
-    // (a mode, a for-each body) applies the shared rule to the move lowered
-    // without it: your choice of hand or graveyard cards. Every other move
-    // keeps its refusal.
-    if movement.optional.is_none() || movement.from.is_some() {
-        return lower_move(cx, movement);
-    }
-    if movement.decided_by.is_some() {
-        return Err(step("move-zone", "optional"));
-    }
-    let Instruction::Kernel { node, source_block } = lower_move(cx, movement)?;
-    let you = PlayerExpr::you(cx.context);
-    if node.card_pick().is_none_or(|pick| *pick.player != you) {
-        return Err(step("move-zone", "optional"));
-    }
-    Ok(Instruction::Kernel {
-        node: crate::compose::control::optional(you, Box::new(node))?,
-        source_block,
-    })
-}
-
-fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Instruction, Failure> {
     let ast::EffectMoveZone {
-        optional,
-        decided_by,
+        optional: _,
+        decided_by: _,
         starting_with,
         for_each,
         for_each_beyond,
@@ -68,8 +36,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         return Err(step("move-zone", "qualified"));
     }
     if let Some(from) = from {
-        if decided_by.is_some()
-            || order.is_some()
+        if order.is_some()
             || who.is_some()
             || *tapped == Some(false)
             || *controller == Some(ast::EffectMoveZoneController::Owner)
@@ -77,16 +44,13 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             return Err(step("move-zone", "from"));
         }
         if let Some(moved) = commander(cx, what, from, to)? {
-            if tapped.is_some() || controller.is_some() || entry.is_some() || optional.is_some() {
+            if tapped.is_some() || controller.is_some() || entry.is_some() {
                 return Err(step("move-zone", "from"));
             }
             return Ok(moved);
         }
         let to = own_card_destination(cx, to, *tapped == Some(true), entry.as_deref())?;
-        return own_zone_card(cx, what, from, optional.is_some(), to, "move-zone");
-    }
-    if decided_by.is_some() {
-        return Err(step("move-zone", "optional"));
+        return own_zone_card(cx, what, from, to, "move-zone");
     }
     if let Some((set, of)) = crate::operands::chosen_cards_of(what) {
         let to = match of {
@@ -592,7 +556,6 @@ pub(super) fn own_zone_card(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
     from: &ast::ZoneRef,
-    optional: bool,
     to: Destination,
     verb: &'static str,
 ) -> Result<Instruction, Failure> {
@@ -607,16 +570,7 @@ pub(super) fn own_zone_card(
         _ if cx.own_zone_source && crate::references::names_source(what) => SetExpr::source(),
         _ => return Err(step(verb, "from")),
     };
-    let node = kir::Node::Do(Verb::Move { what, to });
-    let node = if optional {
-        crate::compose::control::optional(PlayerExpr::you(cx.context), Box::new(node))?
-    } else {
-        node
-    };
-    Ok(Instruction::Kernel {
-        node,
-        source_block: cx.source_block,
-    })
+    Ok(cx.act(Verb::Move { what, to }))
 }
 
 /// CR 608.2d: "a card from your hand or graveyard": the same single card of

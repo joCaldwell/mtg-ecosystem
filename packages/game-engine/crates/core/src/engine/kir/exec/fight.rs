@@ -26,7 +26,7 @@ fn strikes(
 
 impl RulesTxn {
     #[inline]
-    fn fight_participant(
+    pub(in crate::engine) fn fight_participant(
         &self,
         frame: &Resolving,
         fighter: &Ref,

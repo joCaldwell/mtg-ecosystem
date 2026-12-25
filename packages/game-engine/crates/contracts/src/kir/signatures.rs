@@ -3,20 +3,20 @@
 //! - `slots`: `OperandSlot` and `VerbSignature` constants per verb family, and `producer_signature`.
 //! - `evaluated`: `Evaluated` operands enum, slot classification (`classes`), and `Verb::evaluated`.
 //! - `actions`: distributed player/object action checks, `kept_step`, and reflexive `performed_producer`.
-//! - `feasible`: `optional_feasible`, `attempt_feasible`, and recorded decision helpers.
+//! - `decisions`: which steps leave a decision.
 use super::*;
 
 mod actions;
+mod decisions;
 mod evaluated;
-mod feasible;
 mod slots;
 
 pub use actions::{
     PerformedRejection, asks_each_player, distributes_object_actions, distributes_player_actions,
     group_movement_player, kept_step, performed_movement, performed_producer,
 };
+pub use decisions::{decided_step, plays, records_decision};
 pub use evaluated::Evaluated;
-pub use feasible::{attempt_feasible, decided_step, optional_feasible, plays, records_decision};
 pub use slots::producer_signature;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

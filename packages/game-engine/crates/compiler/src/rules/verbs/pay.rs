@@ -14,17 +14,7 @@ pub(super) fn lower(
         return any_mana(cx, s, pay);
     }
     let refused = |detail| step("pay-cost", detail);
-    reads_only(
-        s,
-        &[
-            "who",
-            "optional",
-            "decidedBy",
-            "costs",
-            "variableConstraints",
-            "times",
-        ],
-    )?;
+    reads_besides_offer(s, &["who", "costs", "variableConstraints", "times"])?;
     if pay.decided_by.as_ref().is_some_and(|by| *by != pay.who) {
         return Err(refused("decider"));
     }
@@ -164,10 +154,7 @@ fn any_mana(
     pay: &ast::EffectPayCost,
 ) -> Result<Instruction, Failure> {
     let refused = |detail| step("pay-cost", detail);
-    reads_only(
-        s,
-        &["who", "optional", "decidedBy", "startingWith", "costs"],
-    )?;
+    reads_besides_offer(s, &["who", "startingWith", "costs"])?;
     let [ast::Cost::ManaAmount(mana)] = pay.costs.as_slice() else {
         return Err(refused("cost"));
     };

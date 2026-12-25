@@ -248,7 +248,8 @@ fn validate_ask_stage(
             },
         ) => {
             if txn.control_players(task, named)? != [*chooser]
-                || (child.attachment_operands().is_some() && !txn.performable(task, child)?)
+                || (child.attachment_operands().is_some()
+                    && !txn.performable(&task.child(0), child)?)
             {
                 return Err("kernel chooser differs from its node".into());
             }

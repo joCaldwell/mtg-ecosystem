@@ -167,48 +167,6 @@ pub(super) fn amass_printed(
     result
 }
 
-/// CR 109.5, 608.2d: R5 drops the chooser from "you may have [player]
-/// [draw/gain/lose/mill]." Recover it for a single evaluated step from its
-/// certified sentence. The original archived AST remains intact.
-pub(super) fn bind_evaluated_choosers(
-    effects: &mut [ast::Sentence],
-    line: &str,
-    segments: &[(Vec<String>, usize, usize)],
-) {
-    for (fields, start, end) in segments {
-        let [field] = fields.as_slice() else { continue };
-        let Some(index) = field
-            .strip_prefix("/effects/")
-            .and_then(|index| index.parse::<usize>().ok())
-        else {
-            continue;
-        };
-        if !rules_text(&line[*start..*end])
-            .trim_start()
-            .starts_with("you may have ")
-        {
-            continue;
-        }
-        let Some([step]) = effects
-            .get_mut(index)
-            .map(|sentence| sentence.steps.as_mut_slice())
-        else {
-            continue;
-        };
-        let (optional, chooser) = match step {
-            ast::Effect::Draw(draw) => (draw.optional, &mut draw.decided_by),
-            ast::Effect::Variant98(life) => (life.optional, &mut life.decided_by),
-            ast::Effect::Mill(mill) => (mill.optional, &mut mill.decided_by),
-            _ => continue,
-        };
-        if optional.is_some() && chooser.is_none() {
-            *chooser = Some(Box::new(ast::PlayerRef::You(Box::new(
-                ast::PlayerRefYou {},
-            ))));
-        }
-    }
-}
-
 #[derive(Default, PartialEq, Debug)]
 struct Counts {
     may: usize,

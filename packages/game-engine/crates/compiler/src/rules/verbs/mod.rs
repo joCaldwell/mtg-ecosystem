@@ -99,7 +99,6 @@ use filters::{
     pilot_measure_filter, pilot_object, printed_controller, than,
 };
 pub(in crate::rules) use players::pilot_player;
-use players::{check_optional_chooser, optional_setter};
 pub(crate) use players::{each_other_player, listed_player_group};
 pub(crate) use sentences::append_spell_effects;
 use sentences::lower_step;
@@ -223,6 +222,11 @@ pub(crate) fn reads_only(s: &ast::Effect, read: &[&str]) -> Result<(), Failure> 
         Some(field) => Err(step(s.tag(), field)),
         None => Ok(()),
     }
+}
+
+/// [`reads_only`] for an instruction whose "may" is its own question.
+pub(crate) fn reads_besides_offer(s: &ast::Effect, read: &[&str]) -> Result<(), Failure> {
+    reads_only(&s.take_offer().1, read)
 }
 
 /// The printed duration a row requires.

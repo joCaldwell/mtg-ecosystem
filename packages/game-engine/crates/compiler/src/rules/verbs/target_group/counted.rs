@@ -93,22 +93,18 @@ pub(in super::super) fn lower(
         cx.program.division = Some(kir::Division { total });
         return Ok(Some(vec![cx.act(verb)]));
     }
-    if matches!(step, ast::Effect::Destroy(action) if action.optional.is_some())
-        || matches!(step, ast::Effect::ExchangeControl(action) if action.optional.is_some())
-    {
+    if step.modifiers().optional {
         let Some([Instruction::Kernel { node, source_block }]) =
             whole.and_then(|actions| <[Instruction; 1]>::try_from(actions).ok())
         else {
             return Err(operand("target", "optional_group"));
         };
-        return Ok(Some(vec![Instruction::Kernel {
-            node: kir::Node::Optional {
-                chooser: PlayerExpr::you(cx.context),
-                up_to: false,
-                node: Box::new(node),
-            },
-            source_block,
-        }]));
+        let decider = match step.modifiers().decided_by {
+            Some(who) => super::super::pilot_player(cx, who)?,
+            None => PlayerExpr::you(cx.context),
+        };
+        let node = crate::compose::control::offer(cx.vars, decider, node)?;
+        return Ok(Some(vec![Instruction::Kernel { node, source_block }]));
     }
     if whole.is_some() {
         return Ok(whole);

@@ -350,7 +350,7 @@ pub(in crate::engine::kir::control) fn offered_pick(
 fn still_offered(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
     match (&task.stage, txn.node_at(task)?.0) {
         (Stage::Ask(AskKind::Optional { .. }), Node::Optional { node, .. }) => {
-            txn.performable(task, node)
+            txn.performable(&task.child(0), node)
         }
         (Stage::Ask(AskKind::Divide { candidates, .. }), _) => Ok(txn.division_offered(candidates)),
         // CR 701.20e, 800.4a: asked while any inspected card remains, even

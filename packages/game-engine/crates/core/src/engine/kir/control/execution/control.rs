@@ -1,43 +1,19 @@
 //! Control-flow stepping, loops, optionals, inspections, and performability.
 
 use mtg_contracts::kir::{
-    Amount, ChoiceDomain, Domain, InspectSource, InspectVisibility, KeywordAction, Node, Past,
-    PlayerExpr, Resolved, SetExpr, ValueDomain, Verb, ZoneExpr,
+    Amount, Domain, InspectSource, InspectVisibility, KeywordAction, Node, PlayerExpr, Resolved,
+    SetExpr, ZoneExpr,
 };
 
 use super::super::{
-    AskKind, Binding, Frame, REPEAT_LIMIT, Shown, Stage, Task, attach, draw_accepted, evaluated,
+    AskKind, Binding, Frame, REPEAT_LIMIT, Shown, Stage, Task, draw_accepted, evaluated,
     optional_answered,
 };
 use super::payment::action_spent;
 use crate::engine::{
-    Answer, EventGroup, Flag, InstructionOutcome, PlayerId, ProposedEvent, Quantity, RuleFault,
-    RulesTxn, Zone, counter_placement, publish,
+    Answer, Flag, InstructionOutcome, PlayerId, ProposedEvent, Quantity, RuleFault, RulesTxn, Zone,
+    publish,
 };
-
-impl RulesTxn {
-    /// CR 608.2d: whether an optional body can be performed now, so that
-    /// accepting it is a legal choice. A sequence is performable when any of
-    /// its verbs is.
-    /// * Tap, untap, counters: an object the verb names is on the
-    ///   battlefield in a state it can change (CR 701.26a-b, 122.1).
-    /// * Transform: the source can transform now (CR 701.27d-g).
-    /// * Move: the object's incarnation still exists; a zone change makes a
-    ///   new one (CR 400.7).
-    /// * Draw, life: a live player and a positive amount. An empty library
-    ///   does not make a draw impossible (CR 121.3, 608.2d).
-    /// * Mill: a live player whose library holds the whole amount (CR 701.17b).
-    /// * A value choice: always (CR 608.2d).
-    /// * An instruction choice: when any of its options is (CR 608.2d).
-    #[inline]
-    pub(in crate::engine::kir::control) fn performable(
-        &self,
-        task: &Task,
-        node: &Node,
-    ) -> Result<bool, String> {
-        performable(self, task, node)
-    }
-}
 
 pub(super) fn step_action_completion(
     txn: &mut RulesTxn,
@@ -247,8 +223,8 @@ pub(super) fn step_optional_node(
     up_to: bool,
     child: &Node,
 ) -> Result<(), String> {
-    if chooser.is_group() || up_to {
-        if !txn.performable(&task, child)? {
+    if up_to {
+        if !txn.performable(&task.child(0), child)? {
             return txn.return_kernel(task.resume);
         }
         let remaining = if chooser.is_group() {
@@ -276,7 +252,7 @@ pub(super) fn step_optional_node(
     }
     // CR 608.2d, 701.26a: no choice is offered to perform an
     // action that cannot be performed.
-    if !txn.performable(&task, child)? {
+    if !txn.performable(&task.child(0), child)? {
         return txn.decide(task, node, false, false);
     }
     task.stage = Stage::Ask(AskKind::Optional { chooser });
@@ -468,169 +444,4 @@ pub(super) fn repeat_after(
         }));
     }
     repeat_pass(txn, task, next, more.map(|more| more - 1))
-}
-
-/// CR 402.3, 701.20e: compose::inspection asks about a private match
-/// regardless of the cards. Publishing either answer could distinguish a
-/// miss from a decline. Follow the same nested offers as `performable`.
-pub(in crate::engine::kir::control) fn offered_without_private_read(node: &Node) -> bool {
-    match node.unnamed() {
-        Node::If {
-            otherwise: None, ..
-        } => true,
-        Node::Seq(steps)
-        | Node::Choose {
-            domain: ChoiceDomain::Instructions { options: steps, .. },
-            ..
-        } => steps.iter().any(offered_without_private_read),
-        Node::Inspect {
-            source: InspectSource::Objects { .. },
-            visibility: InspectVisibility::Public,
-            body,
-            ..
-        }
-        | Node::Choose {
-            domain:
-                ChoiceDomain::Value {
-                    kind: ValueDomain::CounterKind,
-                },
-            body,
-            ..
-        } => offered_without_private_read(body),
-        _ => false,
-    }
-}
-
-fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String> {
-    let node = node.unnamed();
-    Ok(match node {
-        Node::Seq(nodes) => {
-            for node in nodes {
-                // A local dependent move can only become possible once the
-                // earlier step of this optional sequence has been performed.
-                if matches!(
-                    node.verb(),
-                    Some(Verb::Move {
-                        what: SetExpr::Past {
-                            of: Past::Step { .. },
-                            ..
-                        },
-                        ..
-                    })
-                ) {
-                    continue;
-                }
-                if txn.performable(task, node)? {
-                    return Ok(true);
-                }
-            }
-            false
-        }
-        Node::Do(Verb::CopyStackObject { what, copier, .. }) => {
-            txn.control_players(task, copier)?
-                .into_iter()
-                .any(|player| txn.is_live(player))
-                && txn.copy_operand_present(txn.kernel_root()?, *what)?
-        }
-        Node::Do(Verb::RemoveCounters {
-            from,
-            counter,
-            amount,
-        }) => {
-            // CR 608.2d: only a counted removal is optional.
-            matches!((counter_placement::counter_removal(txn, task, from, counter.as_ref(), amount.as_ref())?, amount),
-                (Some(EventGroup::Occurrence { proposed: ProposedEvent::RemoveCounters { counters, .. } }), Some(amount))
-                    if counters[0].amount == *amount)
-        }
-        // CR 608.2b/d: use execution's target capture without installing
-        // the grant or allocating a timestamp before the choice.
-        Node::Do(verb @ Verb::Continuous(_)) if mtg_contracts::kir::optional_feasible(node) => {
-            txn.nested_continuous_kind(task, verb)?.is_some()
-        }
-        Node::Do(Verb::SetCombatRules { affects, rules, .. }) => !txn
-            .combat_rule_kinds(txn.kernel_root()?, Some(task), affects, rules)?
-            .is_empty(),
-        node if node.attachment_operands().is_some() => attach::possible(txn, task, node)?,
-        // CR 608.2d: probe the same action with all candidates. No
-        // selection is committed before the optional is accepted.
-        Node::Choose { var, body, .. }
-            if let Some((set, minimum, _)) = node.fixed_battlefield_choice() =>
-        {
-            let pool = txn.control_objects(task, set)?;
-            let enough = Quantity::from(pool.len() as i64) >= *minimum;
-            let mut child = task.child(0);
-            child.bindings.insert(*var, Binding::Objects(pool));
-            enough && txn.performable(&child, body)?
-        }
-        Node::Do(verb) if verb.is_evaluated() => txn.evaluated_performable(task, verb)?,
-        // CR 701.34a: zero permanents and players is a legal choice.
-        node if node.proliferate_choice() => true,
-        // CR 700.3, 701.20a: before the reveal only existence matters,
-        // never a hidden characteristic. Afterwards read the public set.
-        node if let Some(set) = node.separated() => !txn.control_objects(task, set)?.is_empty(),
-        Node::Inspect {
-            viewer,
-            source: source @ (InspectSource::LibraryTop { .. } | InspectSource::Hand { .. }),
-            ..
-        } if mtg_contracts::kir::optional_feasible(node) => txn
-            .inspected_cards(task, viewer, source)?
-            .is_some_and(|(_, cards, _, _)| !cards.is_empty()),
-        // CR 701.23a, 701.23g: a player may search an empty library.
-        Node::Inspect {
-            source: InspectSource::Search { of, .. },
-            ..
-        } => (txn.control_players(task, of)?.into_iter()).any(|player| txn.is_live(player)),
-        // CR 701.20a: revealing cards already looked at is possible exactly
-        // when what is done with them is; the body reads the looked-at
-        // binding, which is live here.
-        Node::Inspect {
-            source: InspectSource::Objects { .. },
-            visibility: InspectVisibility::Public,
-            body,
-            ..
-        } => txn.performable(task, body)?,
-        // CR 701.15a: goading needs a creature still there.
-        Node::Do(Verb::DesignateObjects { on, .. }) => !txn.control_objects(task, on)?.is_empty(),
-        Node::Do(Verb::AddMana { .. }) => true,
-        Node::Do(Verb::GiveCounters { player, .. }) => txn
-            .control_players(task, player)?
-            .into_iter()
-            .any(|player| txn.is_live(player)),
-        // CR 122.5, 608.2d: a move needs both live ends and the counters.
-        Node::Do(verb @ Verb::TransferCounters { .. }) => task.transfer_possible(txn, verb)?,
-        // CR 608.2d: a counter kind can be chosen only when the move it
-        // names can happen with one of them.
-        Node::Choose {
-            domain:
-                ChoiceDomain::Value {
-                    kind: ValueDomain::CounterKind,
-                },
-            body,
-            ..
-        } => txn.performable(task, body)?,
-        // CR 608.2d, 701.30b: with no opponent left there is no clash; the
-        // instructions after the choice are done with whoever is chosen.
-        Node::Choose {
-            domain: ChoiceDomain::Players { players, .. },
-            ..
-        } => !txn.control_players(task, players)?.is_empty(),
-        // CR 608.2d: a value from a nonempty domain can always be chosen.
-        Node::Choose {
-            domain: ChoiceDomain::Value { .. },
-            ..
-        } => true,
-        Node::Choose {
-            domain: ChoiceDomain::Division { .. },
-            ..
-        } => txn.division_possible(task, node)?,
-        Node::Choose {
-            domain: domain @ ChoiceDomain::Instructions { .. },
-            ..
-        } => !txn.possible_options(task, domain)?.is_empty(),
-        // CR 609.3: if accepted, do as much as possible on a match.
-        node if offered_without_private_read(node) => true,
-        // The checker admits optional bodies of the verbs above only
-        // (`kir::optional_feasible`).
-        _ => return Err("optional body outside kir::optional_feasible".into()),
-    })
 }

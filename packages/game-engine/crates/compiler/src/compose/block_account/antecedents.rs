@@ -533,7 +533,10 @@ impl Walker<'_> {
             // CR 608.2d: "[group] may [act]. For each [of them] who does".
             (Performed, E::OptionalGroup(group)) => group.who.as_ref(),
             (Performed, step)
-                if let Some(Some(decider)) = super::super::control::may_decider(step) =>
+                if let ast::StepModifiers {
+                    optional: true,
+                    decided_by: Some(decider),
+                } = step.modifiers() =>
             {
                 decider
             }

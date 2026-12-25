@@ -152,7 +152,7 @@ fn decide(
     if !matches!(node, Node::Optional { .. } | Node::Attempt { .. }) {
         return Err("invalid kernel decision node".into());
     }
-    let perform = decision == StepDecision::Accepted;
+    let perform = accepted && (able || matches!(node, Node::Attempt { .. }));
     txn.record_decision(&task, decision)?;
     if perform && matches!(node, Node::Optional { .. }) {
         spend_action(txn)?;

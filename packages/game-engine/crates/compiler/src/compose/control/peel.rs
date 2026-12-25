@@ -713,7 +713,9 @@ pub(crate) fn object_payment<'e>(
                     .is_none_or(|chooser| chooser == sacrifice.who.as_ref())
                 && (sacrifice.decided_by.as_ref()).is_none_or(|by| *by == sacrifice.who)
                 && step
-                    .first_unread_field(&["who", "optional", "decidedBy", "what", "chosenBy"])
+                    .take_offer()
+                    .1
+                    .first_unread_field(&["who", "what", "chosenBy"])
                     .is_none()
                 && match outcome {
                     Outcome::Unable => !optional,
@@ -977,13 +979,14 @@ fn peel_step<'e>(
                 original,
                 alternatives,
                 choice,
+                offered,
             } = instead(replacement)?;
             let split = start + original.len();
             steps.extend(
                 original
                     .into_iter()
                     .chain(alternatives)
-                    .map(|step| (step.clone(), step)),
+                    .map(|step| (step.take_offer().1, step)),
             );
             wraps.push(Wrap {
                 sentence,
@@ -995,6 +998,7 @@ fn peel_step<'e>(
                     path: format!("{path}/condition"),
                     condition: &replacement.condition,
                     choice,
+                    offered,
                 },
             });
             // Each printed branch of several steps is one sequence.
@@ -1035,7 +1039,17 @@ fn peel_step<'e>(
                     },
                 });
             }
-            if let Some(who) = peel_may(&mut core, path) {
+            if !asks_itself(step)
+                && let (Some(offer), mut bare) = core.take_offer()
+            {
+                let who = offer.who.is_some().then(|| format!("{path}/decidedBy"));
+                // CR 115.1, 601.2c: a chooser that is a target player is
+                // announced with the other targets as the step lowers
+                // ([`announced_decider`]).
+                if let Some(target) = offer.who.filter(|who| target_chooser(who)) {
+                    bare = bare.named_beside(Some(target));
+                }
+                core = bare;
                 wraps.push(Wrap {
                     sentence,
                     last: sentence,
@@ -1051,40 +1065,6 @@ fn peel_step<'e>(
     Ok(())
 }
 
-/// CR 608.2d: a typed action's printed "may" and its chooser: `Some(None)`
-/// is decided by the action's own subject.
-pub(crate) fn may_decider(step: &ast::Effect) -> Option<Option<&ast::PlayerRef>> {
-    let (optional, chooser) =
-        may_fields!(step, effect => (&effect.optional, effect.decided_by.as_deref()), return None);
-    optional.as_ref()?;
-    Some(chooser)
-}
-
-/// CR 608.2d: peel the generic may from the typed actions that reach the
-/// shared resolution-control check. Destroy, draw, life changes and mill
-/// keep their own typed optional rows.
-///
-/// CR 115.1, 601.2c: a chooser that is a target player is announced with
-/// the spell's other targets, so the peeled step keeps it for
-/// [`announced_decider`] to bind before the step lowers.
-///
-/// "Each player may put a counter on a creature they control" keeps its may:
-/// it is each player's own choice of none.
-fn peel_may(step: &mut ast::Effect, path: &str) -> Option<Option<String>> {
-    if matches!(step, ast::Effect::PutCounters(put) if crate::rules::member_placement(put).is_some())
-    {
-        return None;
-    }
-    let (optional, chooser) =
-        may_fields!(step, effect => (&mut effect.optional, &mut effect.decided_by), return None);
-    optional.take()?;
-    let decider = chooser.is_some().then(|| format!("{path}/decidedBy"));
-    if !chooser.as_deref().is_some_and(target_chooser) {
-        *chooser = None;
-    }
-    Some(decider)
-}
-
 fn target_chooser(player: &ast::PlayerRef) -> bool {
     match player {
         ast::PlayerRef::TargetOpponent(target) => target.selection_id.is_some(),
@@ -1093,19 +1073,13 @@ fn target_chooser(player: &ast::PlayerRef) -> bool {
     }
 }
 
-/// The target chooser a peeled optional step still carries (its may is
-/// gone, its `decidedBy` kept by [`peel_may`]), with a copy of the step
-/// without it for the step's own lowerer. The parser sets `decidedBy` only
-/// together with `optional` (oracle-parser `EffectBase.decidedBy`), so an
-/// optional-less step with a target chooser is one [`peel_may`] peeled.
+/// The target chooser a peeled optional step still carries, with a copy of
+/// the step without it for the step's own lowerer. The parser sets `decidedBy`
+/// only together with `optional` (oracle-parser `EffectBase.decidedBy`), so an
+/// optional-less step with a chooser is one [`peel_step`] peeled.
 pub(crate) fn announced_decider(step: &ast::Effect) -> Option<(&ast::PlayerRef, ast::Effect)> {
-    let (optional, chooser) = may_fields!(
-        step,
-        effect => (effect.optional.is_some(), effect.decided_by.as_deref()),
-        return None
-    );
-    let chooser = chooser.filter(|chooser| !optional && target_chooser(chooser))?;
-    let mut copy = step.clone();
-    may_fields!(&mut copy, effect => effect.decided_by = None, ());
-    Some((chooser, copy))
+    let printed = step.modifiers();
+    let chooser =
+        (printed.decided_by).filter(|chooser| !printed.optional && target_chooser(chooser))?;
+    Some((chooser, step.clone().named_beside(None)))
 }

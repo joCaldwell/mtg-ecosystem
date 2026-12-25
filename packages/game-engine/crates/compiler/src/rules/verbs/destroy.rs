@@ -4,47 +4,24 @@ use super::*;
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
-    optional: bool,
     regeneration_forbidden: bool,
 ) -> Result<Instruction, Failure> {
     // CR 608.2h, 701.19c: the prohibition applies to the entire
     // destruction event, regardless of how its permanents are selected.
     let what = if is_set(what) {
-        if optional {
-            return Err(step("destroy", "optional_set"));
-        }
         destroy_set(cx, what)?
     } else {
         named::acts_on(cx, what, TargetRequirement::Permanent)?
     };
-    match (optional, regeneration_forbidden) {
-        (false, forbidden) => match what {
-            SetExpr::One {
-                object: Ref::Target { slot, .. },
-            } => Ok(Instruction::destroy_target(
-                slot,
-                forbidden,
-                cx.source_block,
-            )),
-            what => Ok(cx.act(Verb::Destroy {
-                what,
-                regeneration_forbidden: forbidden,
-            })),
-        },
-        // CR 608.2d: "you may destroy target permanent".
-        (true, false) => Ok(Instruction::Kernel {
-            node: kir::Node::Optional {
-                chooser: PlayerExpr::you(cx.context),
-                up_to: false,
-                node: Box::new(kir::Node::Do(Verb::Destroy {
-                    what,
-                    regeneration_forbidden: false,
-                })),
-            },
-            source_block: cx.source_block,
+    Ok(match what {
+        SetExpr::One {
+            object: Ref::Target { slot, .. },
+        } => Instruction::destroy_target(slot, regeneration_forbidden, cx.source_block),
+        what => cx.act(Verb::Destroy {
+            what,
+            regeneration_forbidden,
         }),
-        (true, true) => Err(step("destroy", "optional_regeneration_forbidden")),
-    }
+    })
 }
 
 /// CR 120.2a, 400.7, 608.2h: the historical recipient is each candidate's

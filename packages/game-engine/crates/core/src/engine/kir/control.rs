@@ -1173,7 +1173,7 @@ fn possible_options(txn: &RulesTxn, task: &Task, domain: &ChoiceDomain) -> Resul
     };
     let mut possible = Vec::new();
     for (index, option) in options.iter().enumerate() {
-        if *may_be_impossible || txn.performable(task, option)? {
+        if *may_be_impossible || txn.performable(&task.child(index as u32 + 1), option)? {
             possible.push(u8::try_from(index).map_err(|_| "too many options")?);
         }
     }

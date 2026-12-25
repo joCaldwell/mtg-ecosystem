@@ -23,7 +23,7 @@ pub(super) fn lower(
         duration_scope,
     } = grant;
     for (field, present) in [
-        ("optional", optional.is_some()),
+        ("offered", optional.is_some()),
         ("decided_by", decided_by.is_some()),
         ("starting_with", starting_with.is_some()),
         ("for_each", for_each.is_some()),
