@@ -654,6 +654,7 @@ impl Walk<'_, '_> {
                 matches!(from.at, At::Hidden | At::Hand | At::Public)
                     && (you
                         || from.viewer.as_ref() == Some(controller)
+                        || from.named == Named::Shown && from.owner.as_ref() == Some(controller)
                         || matches!(
                             controller,
                             PlayerExpr::OwnerOf {

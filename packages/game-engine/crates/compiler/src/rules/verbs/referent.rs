@@ -674,8 +674,12 @@ pub(super) fn mover_matches(
     if let Some(zone) = &filter.zone {
         return Ok(match zone.owner.as_deref() {
             Some(Owner::Your) => matches!(who, P::You(_)),
+            // CR 101.4: each of several players acts on their own.
+            Some(Owner::Their) if mover.is_group() => (references::zone_owner(filter))
+                .zip(references::player_path(who))
+                .is_some_and(|(owner, who)| owner.names_member(&who)),
             Some(Owner::Their | Owner::ThatPlayer) => {
-                !mover.is_group() && zone_owner(cx, filter)?.as_ref() == Some(mover)
+                zone_owner(cx, filter)?.as_ref() == Some(mover)
             }
             _ => false,
         });

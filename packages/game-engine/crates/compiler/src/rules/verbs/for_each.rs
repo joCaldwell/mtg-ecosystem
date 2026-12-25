@@ -364,7 +364,7 @@ pub(super) fn member_loop(
 /// creature card in their graveyard". Without the binding such a mention
 /// has no member to read and rejects (`referent::bound_ref`). The verbs
 /// whose amounts or recipients may read the member are damage, life loss,
-/// a set life total and draw; any other instruction, and a group whose member is already bound
+/// a set life total, draw and the creation of tokens; any other instruction, and a group whose member is already bound
 /// (an enclosing "for each player"), lowers as before.
 pub(super) fn named_member<'s>(
     cx: &StepCx<'_>,
@@ -391,18 +391,20 @@ pub(super) fn named_member<'s>(
         }
         ast::Effect::SetLifeTotal(set) => vec![set.who.as_ref()],
         ast::Effect::Draw(draw) => vec![draw.who.as_ref()],
+        ast::Effect::CreateToken(token) => token.who.as_deref().into_iter().collect(),
         _ => vec![],
     };
     let mut named = groups.into_iter().filter_map(|group| {
         let path = crate::references::player_path(group)?;
-        (cx.vars.named(&path).is_none() && names_member(step, &path)).then_some((group, path))
+        (cx.vars.named(&path).is_none() && names_member(cx, step, &path)).then_some((group, path))
     });
     let found = named.next()?;
     named.next().is_none().then_some(found)
 }
 
-/// Whether an operand of `step` is the member the account bound at `path`.
-fn names_member(step: &ast::Effect, path: &str) -> bool {
+/// Whether an operand of `step` is the member the account bound at `path`, or
+/// that member's part of what several players did ("that many").
+fn names_member(cx: &StepCx<'_>, step: &ast::Effect, path: &str) -> bool {
     use ast::AbilityNode as N;
     let member = |resolved: Option<crate::references::Resolved>| {
         resolved.is_some_and(|resolved| resolved.names_member(path))
@@ -415,6 +417,7 @@ fn names_member(step: &ast::Effect, path: &str) -> bool {
                 member(crate::references::zone_owner(filter))
                     || member(crate::references::filter_control(filter))
             }
+            N::Amount(amount) => card_result::reads_part(cx, amount),
             _ => false,
         };
     });

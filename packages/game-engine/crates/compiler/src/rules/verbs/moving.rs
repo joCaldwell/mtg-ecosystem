@@ -38,6 +38,38 @@ pub(super) fn whole_graveyard(of: PlayerExpr) -> SetExpr {
     SetExpr::Matching { zone, filter }
 }
 
+/// CR 402.1, 608.2c: every card of the hand of `who`, whose cards "the cards
+/// in their hand" names; nobody is you. `None` for anything else.
+pub(super) fn own_hand(
+    cx: &mut StepCx<'_>,
+    who: Option<&ast::PlayerRef>,
+    what: &ast::ObjectRef,
+) -> Result<Option<SetExpr>, Failure> {
+    let ast::ObjectRef::ZoneCards(cards) = what else {
+        return Ok(None);
+    };
+    if cards.zone != ast::ObjectRefZoneCardsZone::Hand {
+        return Ok(None);
+    }
+    let of = match who {
+        None => PlayerExpr::you(cx.context),
+        Some(who) => pilot_player(cx, who)?,
+    };
+    let same = match (who, &*cards.owner) {
+        (None | Some(ast::PlayerRef::You(_)), owner) => matches!(owner, ast::PlayerRef::You(_)),
+        (Some(who), owner) => {
+            let named = crate::references::player(owner).zip(crate::references::player_path(who));
+            named
+                .is_some_and(|(owner, who)| owner.names_member(&who) || owner.names_selection(&who))
+                || referent::player(cx, owner)?.as_ref() == Some(&of)
+        }
+    };
+    Ok(same.then(|| SetExpr::Matching {
+        zone: kir::ZoneExpr::Hand { of },
+        filter: Pred::default(),
+    }))
+}
+
 /// CR 608.2d: `chooser` picks objects of `domain` as `var`, and what `then`
 /// says is done with them.
 pub(super) fn choice(

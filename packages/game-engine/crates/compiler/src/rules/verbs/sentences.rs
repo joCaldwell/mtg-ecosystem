@@ -248,8 +248,6 @@ fn lower_sentence_steps<'a>(
                 .get(range)
                 .is_some_and(|r: &[bool]| r.contains(&true))
     };
-    let member_sequence = card_result::member_quantity_sequence(sentence);
-    let mut members = None;
     let mut at = 0;
     let mut start = program.instructions.len();
     while at <= sentence.steps.len() {
@@ -259,8 +257,7 @@ fn lower_sentence_steps<'a>(
         let Some(s) = sentence.steps.get(at) else {
             break;
         };
-        // CR 608.2h: an X a loop's passes read is read before the first.
-        start = (members.as_ref()).map_or(program.instructions.len(), |(_, _, first)| *first);
+        start = program.instructions.len();
         let mut cx = StepCx::new(program, slots, scope, context, source_block, vars);
         if reads(at..at + 1) {
             cx.x = bound.as_ref();
@@ -278,18 +275,6 @@ fn lower_sentence_steps<'a>(
         if taken > 0 {
             at += taken;
             continue;
-        }
-        if let Some((range, subjects)) = &member_sequence
-            && at == *range.start()
-        {
-            let players = pilot_player(&mut cx, subjects[0])?;
-            let member = vars.bind();
-            for who in subjects {
-                let path = crate::references::player_path(who)
-                    .ok_or_else(|| operand("ref", "member_unplaced"))?;
-                member.name(&path);
-            }
-            members = Some((players, member, cx.program.instructions.len()));
         }
         // CR 705.1-705.2: a flip's printed outcomes lower inside the
         // coin's scope, each as its own sentences.
@@ -503,37 +488,7 @@ fn lower_sentence_steps<'a>(
         if cx.x.is_some() && !cx.x_consumed {
             return Err(unsupported("bindings", "unconsumed count binding"));
         }
-        let Instruction::Kernel { node, .. } = &instruction;
-        let read = kir::past_reads(node).unwrap_or_default();
         push_step_instruction(program, s, instruction)?;
-        if let Some((range, _)) = &member_sequence
-            && at == *range.end()
-        {
-            let (players, member, start) = members.take().expect("started member sequence");
-            // Its amount is what this member did, no earlier step's.
-            let made: Vec<_> = (program.instructions[start..].iter())
-                .filter_map(|Instruction::Kernel { node, .. }| node.kept())
-                .collect();
-            if read.is_empty()
-                || !read
-                    .iter()
-                    .all(|of| of.kept_id().is_some_and(|id| made.contains(&id)))
-            {
-                return Err(operand("amount", "quantity_member_scope"));
-            }
-            let nodes = (program.instructions.drain(start..))
-                .map(|Instruction::Kernel { node, .. }| node)
-                .collect();
-            crate::references::enclosed(start);
-            program.instructions.push(Instruction::Kernel {
-                node: kir::Node::ForEach {
-                    var: member.id(),
-                    over: kir::Domain::players(players),
-                    body: Box::new(kir::Node::Seq(nodes)),
-                },
-                source_block,
-            });
-        }
         at += 1;
     }
     if readers == 0 && !sentence.bindings.as_deref().unwrap_or_default().is_empty() {

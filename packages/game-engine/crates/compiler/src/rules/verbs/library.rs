@@ -285,6 +285,14 @@ fn shuffle_part(
     let into = |owner| zone_is(library, ast::Zone::Library, Some(&owner), None);
     // CR 400.3, 400.7e: what was put into your graveyard is your card.
     let its_owner = into(Owner::ItsOwner) || into(Owner::Your) && cx.event.your_dead();
+    // CR 402.1, 701.24d: a whole hand.
+    if let Some(hand) = moving::own_hand(cx, Some(who), what)? {
+        let own = match who {
+            ast::PlayerRef::You(_) => into(Owner::Your) || into(Owner::ItsOwner),
+            _ => into(Owner::Their),
+        };
+        return own.then_some(hand).ok_or_else(reject);
+    }
     if let ast::PlayerRef::EachPlayer(_) = who {
         return each_shuffled(cx, who, what)
             .filter(|_| into(Owner::Their))
@@ -385,19 +393,6 @@ fn shuffle_part(
             }
             SetExpr::target(slot)
         }
-        // CR 402.1, 701.24d: your whole hand.
-        (ast::PlayerRef::You(_), ast::ObjectRef::ZoneCards(cards))
-            if cards.zone == ast::ObjectRefZoneCardsZone::Hand
-                && matches!(&*cards.owner, ast::PlayerRef::You(_))
-                && (into(Owner::Your) || into(Owner::ItsOwner)) =>
-        {
-            SetExpr::Matching {
-                zone: kir::ZoneExpr::Hand {
-                    of: PlayerExpr::you(cx.context),
-                },
-                filter: Pred::default(),
-            }
-        }
         (_, ast::ObjectRef::ZoneCards(cards))
             if cards.zone == ast::ObjectRefZoneCardsZone::Graveyard =>
         {
@@ -449,9 +444,9 @@ fn shuffle_part(
     })
 }
 
-/// CR 101.4, 608.2c: each player's own hand, graveyard or permanents: "their"
-/// and "they" are each acting player, so together the players shuffle every
-/// hand, every graveyard or the whole battlefield.
+/// CR 101.4, 608.2c: each player's own graveyard or permanents: "their" and
+/// "they" are each acting player, so together the players shuffle every
+/// graveyard or the whole battlefield.
 fn each_shuffled(
     cx: &mut StepCx<'_>,
     who: &ast::PlayerRef,
@@ -466,12 +461,6 @@ fn each_shuffled(
             ast::ObjectRefZoneCardsZone::Graveyard => {
                 moving::whole_graveyard(PlayerExpr::EachPlayer)
             }
-            ast::ObjectRefZoneCardsZone::Hand => SetExpr::Matching {
-                zone: kir::ZoneExpr::Hand {
-                    of: PlayerExpr::EachPlayer,
-                },
-                filter: Pred::default(),
-            },
             _ => return None,
         }),
         ast::ObjectRef::All(set) => {

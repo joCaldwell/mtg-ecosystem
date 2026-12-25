@@ -364,5 +364,26 @@ fn a_later_step_reads_the_cards_shown_before_it() {
             "cast 0; t p1; pay 1..=5; pass 4; opt y; pickc 6; req; chk ctrl 6=0; to_main 1",
             "zone 6=G1",
         ),
+        (
+            "each player's own part of what all of them moved",
+            &[record!("f525cf10-e24c-4c46-9a13-6f8579d09d50")],
+            "any; empty; 0H Winds of Change; 0B Mountain; 0H Forest*2; 1H Island*3; 2H Island; libs Swamp*9",
+            "cast 0; pay 1; settle",
+            "hand 0=2; hand 1=3; hand 2=1; hand 3=0",
+        ),
+        (
+            "every player chooses before any of them draws",
+            &[record!("b8cff5f1-6871-49d2-89a7-24870308aadb")],
+            "any; empty; 0H Flux; 0B Island*3; 0H Forest*2; 1H Island*3; 2H Island; libs Swamp*9",
+            "cast 0; pay 1..=3; pass 4; pickc 4; pickc 6,7; pickc; settle",
+            "hand 0=3; hand 1=3; hand 2=1; hand 3=0; gy 0=2; gy 1=2; gy 2=0",
+        ),
+        (
+            "the controller of what was destroyed gets the creature found",
+            &[record!("039115f2-6322-4674-bc64-f21883ed375a")],
+            "any; empty; 0H Polymorph; 0B Island*4; 1B Grizzly Bears; 1L Island*2; 1L Colossal Dreadmaw; 1L Island*2; libs Swamp*2",
+            "cast 0; t 5; pay 1..=4; settle",
+            "zone 5=G1; zone 8=B; ctrl 8=1; zone 6=L1",
+        ),
     ]);
 }

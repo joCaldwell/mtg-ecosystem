@@ -452,9 +452,60 @@ fn named_number(
     }
     let from = named::instruction(cx, producer).ok_or_else(unproved)?;
     let Instruction::Kernel { node, .. } = &cx.program.instructions[from];
+    // CR 608.2h: of what each player did, "that many" is the reader's own.
+    if measure.is_none() && parted(node) {
+        let member = (cx.vars.named_beside(&row.path))
+            .ok_or_else(|| operand("amount", "quantity_per_member"))?;
+        let of = kir::Past::Step { id: keep(cx, from) };
+        let player = PlayerExpr::Is {
+            who: Ref::BoundVar { id: member },
+        };
+        return Ok(Amount::Count {
+            set: SetExpr::Past {
+                of,
+                reached: None,
+                filter: kir::Pred(vec![kir::Atom::OwnedBy { player }]),
+            },
+        });
+    }
     let role = tells(node, measure)?;
     Ok(Amount::Var {
         of: Ref::kept(keep(cx, from), role),
+    })
+}
+
+/// Whether `amount` is how many cards each of several players discarded,
+/// milled or moved.
+pub(in super::super) fn reads_part(cx: &StepCx<'_>, amount: &ast::Amount) -> bool {
+    use crate::resolution::{Past, RefEntry, ResolvedRef};
+    let Some(references::Resolved {
+        entry: RefEntry::Ref(row),
+    }) = references::amount(amount)
+    else {
+        return false;
+    };
+    let ResolvedRef::Past(Past::Number(producer)) = row.r#ref.as_ref() else {
+        return false;
+    };
+    named::instruction(cx, producer).is_some_and(|from| {
+        let Instruction::Kernel { node, .. } = &cx.program.instructions[from];
+        parted(node)
+    })
+}
+
+/// Whether several players each did the one step `node` to cards of their own.
+fn parted(node: &kir::Node) -> bool {
+    kir::step_of(node).is_some_and(|step| match step.verb {
+        Verb::Discard { player, .. } | Verb::Mill { player, .. } => player.is_group(),
+        Verb::Move {
+            what:
+                SetExpr::Matching {
+                    zone: kir::ZoneExpr::Hand { of } | kir::ZoneExpr::Graveyard { of },
+                    ..
+                },
+            ..
+        } => of.is_group(),
+        _ => false,
     })
 }
 
@@ -472,96 +523,16 @@ fn tells(node: &kir::Node, measure: Option<kir::StepRole>) -> Result<kir::StepRo
         return Err(unproved());
     }
     let several = match step.verb {
-        Verb::Discard { player, .. }
-        | Verb::Sacrifice { player, .. }
+        Verb::Sacrifice { player, .. }
         | Verb::Draw { player, .. }
-        | Verb::Mill { player, .. }
         | Verb::GainLife { player, .. }
         | Verb::LoseLife { player, .. } => player.is_group(),
-        Verb::Move {
-            what:
-                kir::SetExpr::Matching {
-                    zone: kir::ZoneExpr::Hand { of } | kir::ZoneExpr::Graveyard { of },
-                    ..
-                },
-            ..
-        } => of.is_group(),
         _ => false,
     };
     if several && measure.is_none() {
         return Err(operand("amount", "quantity_per_member"));
     }
     Ok(role)
-}
-
-/// CR 608.2e: a step reading a group discard's per-player actual and
-/// its producer belong to one player binder.
-pub(in super::super) fn member_quantity_sequence(
-    sentence: &ast::Sentence,
-) -> Option<(std::ops::RangeInclusive<usize>, Vec<&ast::PlayerRef>)> {
-    use crate::resolution::{Past, RefEntry, ResolvedRef};
-
-    let steps = &sentence.steps;
-    let mut sequence = None;
-    for (from, action) in steps.iter().enumerate() {
-        let ast::Effect::Discard(discard) = action else {
-            continue;
-        };
-        if !matches!(
-            discard.who.as_ref(),
-            ast::PlayerRef::EachPlayer(_) | ast::PlayerRef::EachOpponent(_)
-        ) {
-            continue;
-        }
-        // CR 101.4, 608.2f: every player chooses how many before any draws.
-        if matches!(&*discard.what, ast::CostDiscardWhat::ObjectRef(cards)
-            if matches!(&**cards, ast::ObjectRef::Filter(cards)
-                if cards.up_to == Some(true) || matches!(&*cards.count, ast::Amount::Chosen(_))))
-        {
-            continue;
-        }
-        let path = references::step_path(action)?;
-        let mut readers = steps
-            .iter()
-            .enumerate()
-            .skip(from + 1)
-            .filter_map(|(at, action)| {
-                let mut reads = false;
-                action.visit_operands(|_, node| {
-                    if let ast::AbilityNode::Amount(amount) = node
-                        && let Some(references::Resolved {
-                            entry: RefEntry::Ref(row),
-                        }) = references::amount(amount)
-                        && let ResolvedRef::Past(Past::Number(producer)) = row.r#ref.as_ref()
-                        && *producer == path
-                    {
-                        reads = true;
-                    }
-                });
-                reads.then_some(at)
-            });
-        let Some(last) = readers.next_back() else {
-            continue;
-        };
-        if sequence.is_some() {
-            return None;
-        }
-        let mut subjects = Vec::with_capacity(last - from + 1);
-        subjects.push(discard.who.as_ref());
-        for action in &steps[from + 1..=last] {
-            let who = match action {
-                ast::Effect::CreateToken(step) => step.who.as_deref()?,
-                ast::Effect::Draw(step) => &step.who,
-                _ => return None,
-            };
-            if who != discard.who.as_ref() {
-                return None;
-            }
-            subjects.push(who);
-        }
-        sequence = Some((from..=last, subjects));
-    }
-    sequence
 }
 
 /// CR 608.2c, 608.2h: "for each [kind] counter removed this way" is the

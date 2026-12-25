@@ -298,6 +298,15 @@ pub(super) fn lower(
     // CR 401.4: the owner orders cards put together in one library
     // position. The order belongs to this choice, not battlefield entry.
     if to.zone == ast::Zone::Library && controller.is_none() {
+        if let Some(what) = moving::own_hand(cx, who.as_deref(), what)? {
+            let names = |owner: &Owner| match who.as_deref() {
+                None | Some(ast::PlayerRef::You(_)) => *owner == Owner::Your,
+                _ => *owner == Owner::Their,
+            };
+            let to = moving::place(to, *order, names)
+                .ok_or_else(|| operand("destination", variant(&to.zone)))?;
+            return Ok(cx.act(Verb::Move { what, to }));
+        }
         let own = |owner: &Owner| *owner == Owner::Your;
         let theirs = |owner: &Owner| matches!(owner, Owner::Their | Owner::ItsOwner);
         let picked = match who.as_deref() {
