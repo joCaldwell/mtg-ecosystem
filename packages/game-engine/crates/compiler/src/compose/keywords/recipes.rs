@@ -54,7 +54,11 @@ impl Instance<'_> {
     pub(super) fn payment(&self) -> Result<kir::Price, Failure> {
         self.cost()?;
         let costs = self.keyword.cost.as_deref().unwrap_or_default();
-        control::printed_price(costs, None).map_err(|_| self.refuse("resolving:cost"))
+        let mut at = crate::operands::Printed {
+            context: Context::Triggered,
+            vars: &VarIds::default(),
+        };
+        costs::resolving(&mut at, costs, None, None).map_err(|_| self.refuse("resolving:cost"))
     }
 
     /// CR 702.6a: "Activate only ..." after its cost.

@@ -234,6 +234,7 @@ impl Paying {
             .terms
             .iter()
             .filter_map(CostTerm::things)
+            .filter(|cost| !cost.takes_all())
             .nth(self.picked.len())
     }
 
@@ -388,7 +389,7 @@ fn next_payer(
 fn pay_all(txn: &mut RulesTxn, task: &Task, agreed: &[Agreed]) -> Result<(), String> {
     let mut payments = vec![];
     for Agreed { payment, order } in agreed {
-        payments.push((bound(txn, payment)?, order.as_slice()));
+        payments.push((bound(txn, payment)?.bound_in(txn, order)?, order.as_slice()));
     }
     let batch = match payments.as_slice() {
         [(bound, order)] => bound.settle(txn, order)?,

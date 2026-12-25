@@ -231,7 +231,7 @@ impl Site<'_> {
 
     /// CR 608.2h: the object a resolving condition's mention names, read as
     /// it is now: the source's host and a trigger's event object.
-    fn mention_now(&self, at: &str, moved: bool) -> Result<Option<Ref>, Failure> {
+    pub(super) fn mention_now(&self, at: &str, moved: bool) -> Result<Option<Ref>, Failure> {
         let refs = self.resolution.block_refs(self.index)?;
         Ok(match crate::compose::turn_facts::reference(refs, at) {
             Some(ResolvedRef::AttachedTo(_)) if self.context != Context::Spell && !moved => {

@@ -49,10 +49,11 @@ pub(super) fn lock(
         });
     }
     for term in cost.terms.iter() {
-        // A total says how much, and the payer how many (CR 701.59a).
+        // A total says how much, and the payer how many (CR 701.59a); "all"
+        // is as many as there are.
         if term
             .things()
-            .is_some_and(|things| things.together.is_some())
+            .is_some_and(|things| things.together.is_some() || things.takes_all())
         {
             locked.terms.push(term.map(|_| Quantity::zero()));
             continue;
@@ -134,6 +135,11 @@ pub(super) fn can_pay(
                 Act::Exile => txn.is_battlefield_object(source),
                 _ => false,
             }),
+            CostTerm::Counters {
+                put: false,
+                on: On::The(Ref::Source),
+                ..
+            } => source.is_some_and(|source| txn.check_cost_term(payer, source, term).is_ok()),
             CostTerm::Things(cost) if cost.takes_hand_cards() => {
                 let held = (txn.state.rules.objects.values())
                     .filter(|object| object.zone == (Zone::Hand { owner: payer }));

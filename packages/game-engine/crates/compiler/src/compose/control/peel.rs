@@ -202,11 +202,10 @@ fn peel_capped<'e>(
             steps: sentence_steps,
             otherwise,
             bindings,
-            after_conditional,
+            after_conditional: _,
         } = sentence;
         let governed = match governor.take() {
             Some((wrap, first)) => governs(effects, root, (first, index))?.then_some((wrap, first)),
-            None if after_conditional.is_some() => return reject("afterConditional"),
             None => None,
         };
         let decided = branch
@@ -416,13 +415,6 @@ fn peel_capped<'e>(
             let path = format!("{root}/effects/{index}/condition");
             let kind = match condition {
                 ast::Condition::Pays(condition) => {
-                    if condition
-                        .multiplier
-                        .as_deref()
-                        .is_some_and(|amount| !matches!(amount, ast::Amount::Count(_)))
-                    {
-                        return reject("payment_shape");
-                    }
                     if bindings.as_ref().is_some_and(|bound| !bound.is_empty())
                         && reads_x(&condition.cost)
                     {
@@ -535,12 +527,10 @@ fn governs(
         || rest()
     {
         Ok(true)
-    } else if sentence.after_conditional.is_none() || effects[first].condition_position.is_some() {
-        Ok(false)
-    } else if crate::references::names_target_of(sentence, &effects[first..index]) {
-        Ok(true)
     } else {
-        reject("afterConditional")
+        Ok(sentence.after_conditional.is_some()
+            && effects[first].condition_position.is_none()
+            && crate::references::names_target_of(sentence, &effects[first..index]))
     }
 }
 

@@ -157,6 +157,8 @@ const SACRIFICE_SLOTS: &[OperandSlot] = &[
         accepts: &[
             OperandClass::Source,
             OperandClass::Grantor,
+            OperandClass::Attached,
+            OperandClass::Target,
             OperandClass::EventObject,
             OperandClass::Measure,
             OperandClass::StepResult,

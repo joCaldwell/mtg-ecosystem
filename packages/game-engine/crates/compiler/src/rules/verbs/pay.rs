@@ -2,7 +2,8 @@
 //! that later words read.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::compose::control::{any_player, printed_price};
+use crate::compose::control::any_player;
+use crate::compose::costs::resolving;
 use crate::references::PrintedX;
 
 pub(super) fn lower(
@@ -28,19 +29,16 @@ pub(super) fn lower(
         // CR 107.3f: the payer's X is how often it is paid.
         let x = x.ok_or_else(|| refused("times"))?;
         times = Some(kir::CostN::X);
-        let mut price = printed_price(&pay.costs, None)?;
+        let mut price = resolving(&mut at(cx), &pay.costs, None, None)?;
         price.0.iter_mut().for_each(|cost| cost.x = Some(x.clone()));
         price
     } else if x.is_none()
         && let Some(bound) = cx.x.clone()
     {
         cx.x_consumed = true;
-        printed_price(&pay.costs, Some(kir::CostX::Is(bound)))?
+        resolving(&mut at(cx), &pay.costs, None, Some(kir::CostX::Is(bound)))?
     } else {
-        match pay.costs.as_slice() {
-            [ast::Cost::Sacrifice(cost)] if x.is_none() => sacrifice(cx, &cost.what)?,
-            costs => printed_price(costs, x)?,
-        }
+        resolving(&mut at(cx), &pay.costs, None, x)?
     };
     // CR 118.3c: no one is made to pay mana.
     let must = pay.optional.is_none() && price.0.iter().all(|cost| cost.mana.is_none());
@@ -92,17 +90,15 @@ fn payer(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Failur
     }
 }
 
+fn at<'a, 'b>(cx: &'a mut StepCx<'b>) -> super::amounts::Step<'a, 'b> {
+    super::amounts::Step { cx, subject: None }
+}
+
 /// The source itself, or permanents of the payer's choice.
 fn sacrifice(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<kir::Price, Failure> {
-    use ast::ObjectRef as O;
-    if matches!(what, O::It(_) | O::That(_) | O::This(_) | O::SelfObject(_)) {
-        return source(cx, kir::Act::Sacrifice, what);
-    }
     let what = Box::new(what.clone());
-    printed_price(
-        &[ast::Cost::Sacrifice(Box::new(ast::CostSacrifice { what }))],
-        None,
-    )
+    let cost = ast::Cost::Sacrifice(Box::new(ast::CostSacrifice { what }));
+    resolving(&mut at(cx), &[cost], None, None)
 }
 
 /// CR 400.7: the source itself, while it is on the battlefield.

@@ -2,7 +2,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::HybridPayment;
-use crate::kir::{Act, Cost, CostCardZone, CostN, CostTerm, CostX, ManaPrice, Pay, Things};
+use crate::kir::{Act, Cost, CostCardZone, CostN, CostTerm, CostX, ManaPrice, On, Pay, Things};
 
 impl Walk<'_, '_> {
     /// CR 118.12a, 702.21a: who pays: a player, or the one controller of a
@@ -32,8 +32,8 @@ impl Walk<'_, '_> {
     /// CR 400.2: a hand payment offers the payer's own hand, privately.
     fn chosen_payment(&self, things: &Things) -> Result<(), KirError> {
         let permanents = things.only_from(CostCardZone::Battlefield);
-        if !things.valid()
-            || !matches!(things.total(), None | Some((Stat::ManaValue, _)))
+        if !(things.valid() || things.valid_taking_all())
+            || !matches!(things.total(), None | Some((Stat::ManaValue | Stat::Power, _)))
             || matches!(things.act, Act::Behold | Act::Untap)
             // "Another" excludes the source of a permanent action only.
             || things.excludes_source() && !permanents
@@ -239,6 +239,17 @@ impl Walk<'_, '_> {
                 match who.is_you() && matches!(act, Act::Sacrifice | Act::Exile) {
                     true => Ok(()),
                     false => unaudited("unsupported source payment"),
+                }
+            }
+            CostTerm::Counters {
+                put: false,
+                on: On::The(Ref::Source),
+                kind: Some(_),
+                n,
+            } if !must && who.is_you() && n.fixed().is_some_and(Quantity::is_positive) => {
+                match self.env.source_zone {
+                    FunctioningZone::Battlefield => Ok(()),
+                    _ => unaudited("payment:source_not_on_battlefield"),
                 }
             }
             CostTerm::Things(things) if *must && things.act != Act::Sacrifice => {
