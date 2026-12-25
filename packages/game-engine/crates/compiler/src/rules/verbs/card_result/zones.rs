@@ -277,16 +277,8 @@ pub(in super::super) fn public_cards(
             }
             _ => {
                 let among = filter.from_among.as_deref().expect("taken above");
-                let Some(found) = named::earlier(cx, among)? else {
-                    return Ok(None);
-                };
-                let id = found.name(cx);
-                let Some(index) = (cx.program.instructions.iter())
-                    .position(|Instruction::Kernel { node, .. }| node.kept() == Some(id))
-                else {
-                    return Err(reject_pool());
-                };
-                (index, id, named::supply(&cx.program.instructions, index))
+                let cards = pool_cards(cx, among)?;
+                return Ok(cards.map(|(set, owner)| (set, rest, owner)));
             }
         }
     } else {
@@ -306,15 +298,7 @@ pub(in super::super) fn public_cards(
         rest = way.filter;
         (index, id, named::supply(&cx.program.instructions, index))
     };
-    let supply = supply
-        .filter(|supply| {
-            matches!(
-                supply.home,
-                kir::Home::Public | kir::Home::Reached(kir::ZoneExpr::Exile)
-            )
-        })
-        .ok_or_else(reject_pool)?;
-    let mut set = supply.live(id).ok_or_else(reject_pool)?;
+    let (mut set, whose) = still_there(cx, index, id, supply)?;
     if let (
         SetExpr::Past {
             of: kir::Past::Step { .. },
@@ -336,15 +320,53 @@ pub(in super::super) fn public_cards(
     ) {
         rest.not_cast_this_way = None;
     }
+    let owner = match in_yours {
+        true => Some(PlayerExpr::you(cx.context)),
+        false => whose,
+    };
+    Ok(Some((set, rest, owner)))
+}
+
+/// CR 400.7j, 608.2c: the cards the earlier step that `among` ("them", "the
+/// milled cards") names put in a public zone, each still there, and whose they
+/// are when they are all one player's. `None` when it names no such step.
+pub(in super::super) fn pool_cards(
+    cx: &mut StepCx<'_>,
+    among: &ast::ObjectRef,
+) -> Result<Option<(SetExpr, Option<PlayerExpr>)>, Failure> {
+    let Some(found) = named::earlier(cx, among)? else {
+        return Ok(None);
+    };
+    let id = found.name(cx);
+    let index = (cx.program.instructions.iter())
+        .position(|Instruction::Kernel { node, .. }| node.kept() == Some(id))
+        .ok_or_else(reject_pool)?;
+    let supply = named::supply(&cx.program.instructions, index);
+    still_there(cx, index, id, supply).map(Some)
+}
+
+fn still_there(
+    cx: &StepCx<'_>,
+    index: usize,
+    id: u32,
+    supply: Option<kir::Supply>,
+) -> Result<(SetExpr, Option<PlayerExpr>), Failure> {
+    let supply = supply
+        .filter(|supply| {
+            matches!(
+                supply.home,
+                kir::Home::Public | kir::Home::Reached(kir::ZoneExpr::Exile)
+            )
+        })
+        .ok_or_else(reject_pool)?;
+    let set = supply.live(id).ok_or_else(reject_pool)?;
     let owner = match action_of(cx, index) {
-        _ if in_yours => Some(PlayerExpr::you(cx.context)),
         Verb::Mill { player, .. }
         | Verb::Discard { player, .. }
         | Verb::ExileLibraryTop { player, .. } => Some(player.clone()),
         _ => None,
     };
-    let owner = owner.filter(|owner| !owner.is_group());
-    Ok(Some((set, rest, owner)))
+    Ok((set, owner.filter(|owner| !owner.is_group())))
 }
 
 /// CR 608.2c: the objects "all" or "each ... this way" names, to act on: the

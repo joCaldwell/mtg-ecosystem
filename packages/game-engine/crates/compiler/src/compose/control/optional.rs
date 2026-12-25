@@ -250,8 +250,8 @@ pub(crate) fn optional(chooser: PlayerExpr, node: Box<Node>) -> Result<Node, Fai
         && *player == chooser
     {
         // CR 118.3, 118.12: declining must not allow partial payment.
-        // Only a single required pick can become a range starting at zero.
-        if *minimum != kir::Amount::fixed(0) && *maximum != kir::Amount::fixed(1) {
+        // Only a pick of one or more can become a range starting at zero.
+        if ![0, 1].map(kir::Amount::fixed).contains(minimum) {
             return reject("optional_pick_count");
         }
         return Ok(Node::Choose {

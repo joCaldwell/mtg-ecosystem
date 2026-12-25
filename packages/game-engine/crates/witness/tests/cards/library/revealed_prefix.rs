@@ -113,7 +113,7 @@ fn revealed_prefix_table_scenarios() {
             "a creature card and/or a land card, and the rest goes to the graveyard",
             &[record!("d39c378b-f0a2-400f-af40-a632e24b6d72")],
             "empty; 0H Relentless Pursuit; 0B Forest*3; 0L Grizzly Bears; 0L Forest; 0L Storm Crow; 0L Island; 0L Sol Ring",
-            "cast 0; pay 1..=3; choice; chk offer_objs=4,6; pickc 4; choice; recover; chk offer_objs=5,7; pickc 5; settle",
+            "cast 0; pay 1..=3; choice; chk offer_objs=4,5,6,7; pickc 4; choice; recover; chk offer_objs=5,7; pickc 5; settle",
             "zone 4=H0; zone 5=H0; zone 6=G0; zone 7=G0; lib_order 0=8",
         ),
         (

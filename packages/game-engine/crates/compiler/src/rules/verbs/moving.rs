@@ -98,20 +98,38 @@ pub(super) fn picked(
     whose: Option<&PlayerExpr>,
     to: Destination,
 ) -> Result<Option<Instruction>, Failure> {
-    let ast::ObjectRef::Filter(selection) = what else {
-        return Ok(None);
-    };
-    let card = selection.filter.cls == Some(ast::ObjectFilterCls::Card);
-    match selection.filter.zone.as_deref().map(|zone| zone.zone) {
-        Some(ast::Zone::Hand | ast::Zone::Graveyard) if card => {}
+    let (domain, random) = match what {
+        ast::ObjectRef::Filter(selection) => {
+            let card = selection.filter.cls == Some(ast::ObjectFilterCls::Card);
+            match selection.filter.zone.as_deref().map(|zone| zone.zone) {
+                Some(ast::Zone::Hand | ast::Zone::Graveyard) if card => {}
+                _ => return Ok(None),
+            }
+            let random = selection.random.is_some();
+            (choose_object::group(cx, selection, whose)?, random)
+        }
+        ast::ObjectRef::CardExtractionGroup(group) => {
+            use ast::ObjectRefCardExtractionGroupSource::Zone;
+            let Some(Zone(source)) = group.source.as_deref() else {
+                return Ok(None);
+            };
+            let of = PlayerExpr::you(cx.context);
+            let zone = match from(&source.zone) {
+                Some(ast::Zone::Hand) => kir::ZoneExpr::Hand { of },
+                Some(ast::Zone::Graveyard) => kir::ZoneExpr::Graveyard { of },
+                _ => return Err(operand("selection", "slots_zone")),
+            };
+            let slots = choose_object::slots(cx, group)?;
+            let filter = slots.any();
+            (slots.among(SetExpr::Matching { zone, filter }), false)
+        }
         _ => return Ok(None),
-    }
-    let domain = choose_object::group(cx, selection, whose)?;
+    };
     let picked = cx.vars.bind();
     // CR 608.2d: "at random" is a selection nobody makes.
-    let chooser = match selection.random {
-        Some(_) => kir::ChoiceBy::Random { player },
-        None => kir::ChoiceBy::decision(player),
+    let chooser = match random {
+        true => kir::ChoiceBy::Random { player },
+        false => kir::ChoiceBy::decision(player),
     };
     Ok(Some(Instruction::Kernel {
         node: choice(picked.id(), chooser, domain, |what| {

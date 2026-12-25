@@ -49,6 +49,7 @@ pub(super) struct Selection {
     filter: kir::Pred,
     minimum: kir::Amount,
     maximum: kir::Amount,
+    together: Option<Together>,
 }
 
 /// CR 608.2c-d: the shown cards of `filter` that the picks among them left
@@ -162,6 +163,33 @@ pub(super) fn selection(
             };
             (pool, kir::Pred::default(), count, up_to.is_some())
         }
+        // CR 608.2c-d: "a creature card and/or a land card from among them".
+        ast::ObjectRef::CardExtractionGroup(group) => {
+            let Some(pool) = slot_pool(group).and_then(references::shown) else {
+                return Ok(None);
+            };
+            let slots = super::choose_object::slots(cx, group)?;
+            let filter = slots.any();
+            let kir::ChoiceDomain::Objects {
+                minimum,
+                maximum,
+                together,
+                ..
+            } = slots.among(SetExpr::shown(pool.var, filter.clone()))
+            else {
+                return Err(reject("selection"));
+            };
+            return Ok(Some(Selection {
+                pool,
+                filter,
+                minimum: match optional {
+                    true => kir::Amount::fixed(0),
+                    false => minimum,
+                },
+                maximum,
+                together,
+            }));
+        }
         _ => return Ok(None),
     };
     // CR 107.1c, 608.2d: "any number" of them is up to every card shown.
@@ -180,7 +208,16 @@ pub(super) fn selection(
             false => maximum.clone(),
         },
         maximum,
+        together: None,
     }))
+}
+
+/// The cards "from among them" that the slots of `group` are picked from.
+fn slot_pool(group: &ast::ObjectRefCardExtractionGroup) -> Option<&ast::ObjectRef> {
+    match group.source.as_deref()? {
+        ast::ObjectRefCardExtractionGroupSource::Pool(source) => Some(&source.pool),
+        ast::ObjectRefCardExtractionGroupSource::Zone(_) => None,
+    }
 }
 
 /// Every one of some shown cards.
@@ -235,40 +272,6 @@ pub(super) fn every(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option
     Ok(Some(Every { pool, filter, set }))
 }
 
-/// CR 107.1c, 608.2c-d: "a creature card and/or a land card from among
-/// them": the filter of each slot, which a different card fills or none
-/// does. `None` for any other object.
-fn slots(
-    cx: &mut StepCx<'_>,
-    what: &ast::ObjectRef,
-) -> Result<Option<(Shown, Vec<kir::Pred>)>, Failure> {
-    let ast::ObjectRef::CardExtractionGroup(group) = what else {
-        return Ok(None);
-    };
-    let Some(ast::ObjectRefCardExtractionGroupSource::Pool(source)) = group.source.as_deref()
-    else {
-        return Ok(None);
-    };
-    let Some(pool) = references::shown(&source.pool) else {
-        return Ok(None);
-    };
-    if group.combine != ast::ObjectRefCardExtractionGroupCombine::AnyNonempty {
-        return Err(reject("selection"));
-    }
-    let slots = (group.members.iter())
-        .map(|slot| match slot {
-            ast::CardExtractionSlot {
-                filter,
-                count,
-                up_to: None,
-                group_constraints: None,
-            } if matches!(&**count, ast::Amount::Fixed(n) if n.value == 1) => cx.cards(filter),
-            _ => Err(reject("selection")),
-        })
-        .collect::<Result<_, _>>()?;
-    Ok(Some((pool, slots)))
-}
-
 /// The choice of `selection`, printed at `what`, with an empty body, and the
 /// pick it binds, whose cards go `to` a destination or stay for a later step.
 pub(super) fn choose(
@@ -292,7 +295,7 @@ pub(super) fn choose(
             set,
             minimum: selection.minimum,
             maximum: selection.maximum,
-            together: None,
+            together: selection.together,
         },
         body: Box::new(kir::Node::Seq(vec![])),
         keep: None,
@@ -353,32 +356,13 @@ fn lower_at(
                         filter,
                         minimum: all.clone(),
                         maximum: all,
+                        together: None,
                     };
                     return choose_and_move(cx, what, every, to).map(Some);
                 }
                 return Ok(Some(vec![cx.act(Verb::Move { what: set, to })]));
             }
-            let may = s.modifiers().optional;
-            if may && let Some((pool, slots)) = slots(cx, what)? {
-                reads_besides_offer(s, &["what", "to", "entry"])?;
-                let to = destination(cx, movement, &pool)?;
-                // Each pick leaves out only the one before it.
-                if !leaves_library(&to) {
-                    return Err(reject("selection"));
-                }
-                let mut instructions = vec![];
-                for filter in slots {
-                    let selection = Selection {
-                        pool: pool.clone(),
-                        filter,
-                        minimum: kir::Amount::fixed(0),
-                        maximum: kir::Amount::fixed(1),
-                    };
-                    instructions.extend(choose_and_move(cx, what, selection, to.clone())?);
-                }
-                return Ok(Some(instructions));
-            }
-            let Some(selection) = selection(cx, what, may)? else {
+            let Some(selection) = selection(cx, what, s.modifiers().optional)? else {
                 return Ok(None);
             };
             // CR 608.2c: "that creature" is the one this move put there.
@@ -661,39 +645,50 @@ pub(super) fn earlier_cards(
     what: &ast::ObjectRef,
     to: impl FnOnce(&mut StepCx<'_>, Option<&PlayerExpr>) -> Result<Destination, Failure>,
 ) -> Result<Option<Instruction>, Failure> {
-    let ast::ObjectRef::Filter(selected) = what else {
-        return Ok(None);
-    };
-    let Some((set, filter, owner)) = super::card_result::public_cards(cx, &selected.filter)? else {
-        return Ok(None);
-    };
-    let ast::ObjectRefFilter {
-        filter: _,
-        count,
-        up_to,
-        group_constraints: None,
-        random: None,
-    } = selected.as_ref()
-    else {
-        return Err(reject("selection"));
+    let (domain, owner) = match what {
+        ast::ObjectRef::Filter(selected) => {
+            let Some((set, filter, owner)) =
+                super::card_result::public_cards(cx, &selected.filter)?
+            else {
+                return Ok(None);
+            };
+            let ast::ObjectRefFilter {
+                filter: _,
+                count,
+                up_to,
+                group_constraints: None,
+                random: None,
+            } = selected.as_ref()
+            else {
+                return Err(reject("selection"));
+            };
+            let set = matching(set, cx.cards(&filter)?);
+            let up_to = *up_to == Some(true);
+            (
+                super::choose_object::how_many(cx, set, count, up_to)?,
+                owner,
+            )
+        }
+        ast::ObjectRef::CardExtractionGroup(group) => {
+            let Some(pool) = slot_pool(group) else {
+                return Ok(None);
+            };
+            let Some((set, owner)) = super::card_result::pool_cards(cx, pool)? else {
+                return Ok(None);
+            };
+            let slots = super::choose_object::slots(cx, group)?;
+            let set = matching(set, slots.any());
+            (slots.among(set), owner)
+        }
+        _ => return Ok(None),
     };
     let to = to(cx, owner.as_ref())?;
-    let set = matching(set, cx.cards(&filter)?);
-    let maximum = super::look::count(count)?;
-    let minimum = if *up_to == Some(true) { 0 } else { maximum };
     let var = cx.vars.bind().hold();
+    let chooser = kir::ChoiceBy::decision(PlayerExpr::you(cx.context));
     Ok(Some(Instruction::Kernel {
-        node: moving::choice(
-            var,
-            kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
-            kir::ChoiceDomain::Objects {
-                set,
-                minimum: kir::Amount::fixed(i64::from(minimum)),
-                maximum: kir::Amount::fixed(i64::from(maximum)),
-                together: None,
-            },
-            |what| kir::Node::Do(Verb::Move { what, to }),
-        ),
+        node: moving::choice(var, chooser, domain, |what| {
+            kir::Node::Do(Verb::Move { what, to })
+        }),
         source_block: cx.source_block,
     }))
 }

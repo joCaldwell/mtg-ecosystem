@@ -523,6 +523,72 @@ pub(super) fn group(
     Ok(domain)
 }
 
+/// CR 608.2d, 701.23a: "a creature card and/or a land card": what each slot
+/// takes, which a different card fills, and the fewest cards that may.
+pub(super) struct Slots {
+    pub(super) of: Vec<Pred>,
+    least: i64,
+}
+
+pub(super) fn slots(
+    cx: &mut StepCx<'_>,
+    group: &ast::ObjectRefCardExtractionGroup,
+) -> Result<Slots, Failure> {
+    use ast::ObjectRefCardExtractionGroupCombine as Combine;
+    let ast::ObjectRefCardExtractionGroup {
+        members,
+        combine,
+        allocation: ast::LitDistinctObjects::DistinctObjects,
+        source: _,
+    } = group;
+    if !(2..=8).contains(&members.len()) {
+        return Err(reject("slots"));
+    }
+    let (mut of, mut owed) = (vec![], 0);
+    for member in members {
+        let ast::CardExtractionSlot {
+            filter,
+            count,
+            up_to,
+            group_constraints: None,
+        } = member
+        else {
+            return Err(reject("slots"));
+        };
+        let slot = cx.cards(filter)?;
+        if slot.is_empty() || crate::operands::fixed_count(count) != Some(1) {
+            return Err(reject("slots"));
+        }
+        owed += i64::from(up_to.is_none());
+        of.push(slot);
+    }
+    let least = match combine {
+        Combine::AnyNonempty if owed as usize == of.len() => 1,
+        Combine::All if owed == 0 || owed as usize == of.len() => owed,
+        _ => return Err(reject("slots")),
+    };
+    Ok(Slots { of, least })
+}
+
+impl Slots {
+    /// A card any of the slots takes.
+    pub(super) fn any(&self) -> Pred {
+        Pred(vec![Atom::AnyOf {
+            alternatives: self.of.clone(),
+        }])
+    }
+
+    /// The pick of cards of `set` that fill them.
+    pub(super) fn among(self, set: SetExpr) -> kir::ChoiceDomain {
+        kir::ChoiceDomain::Objects {
+            set,
+            minimum: Amount::fixed(self.least),
+            maximum: Amount::fixed(self.of.len() as i64),
+            together: Some(Together::Each { of: self.of }),
+        }
+    }
+}
+
 /// CR 608.2d: you, or an opponent you choose as the effect is applied, for
 /// the instructions of `body`. With `block`, the account's path of `who`,
 /// the body is the rest of the block: its later instructions name the

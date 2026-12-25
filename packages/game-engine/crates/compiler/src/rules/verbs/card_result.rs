@@ -23,8 +23,8 @@ pub(super) use counts::{
 pub(super) use players::reported_players;
 pub(crate) use players::{PlayerResultRead, player_result_read};
 pub(super) use zones::{
-    counted_group, excluded_result, exiled_by_each, exiled_cards, linked_capture, public_cards,
-    recipient_result, set_this_way,
+    counted_group, excluded_result, exiled_by_each, exiled_cards, linked_capture, pool_cards,
+    public_cards, recipient_result, set_this_way,
 };
 
 /// An unqualified mention of a card, with no characteristic or relation.

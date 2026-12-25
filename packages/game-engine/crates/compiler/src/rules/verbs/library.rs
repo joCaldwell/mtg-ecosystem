@@ -525,7 +525,15 @@ fn found<'f>(cx: &mut StepCx<'_>, find: &'f ast::ObjectRef) -> Result<Found<'f>,
     }
     let found = match find {
         ast::ObjectRef::Filter(found) => found,
-        ast::ObjectRef::CardExtractionGroup(group) => return extraction_group(cx, group),
+        ast::ObjectRef::CardExtractionGroup(group) if group.source.is_none() => {
+            let slots = choose_object::slots(cx, group)?;
+            return Ok(Found {
+                filter: slots.any(),
+                maximum: Maximum::Printed(slots.of.len() as i64),
+                up_to: false,
+                together: Some(Together::Each { of: slots.of }),
+            });
+        }
         _ => return Err(search_error("for")),
     };
     let together = match found.group_constraints.as_deref() {
@@ -582,52 +590,6 @@ fn found<'f>(cx: &mut StepCx<'_>, find: &'f ast::ObjectRef) -> Result<Found<'f>,
         maximum,
         up_to,
         together,
-    })
-}
-
-/// CR 701.23a: two to eight slots of the searcher's own library, one card
-/// each, every slot with a printed quality.
-fn extraction_group<'f>(
-    cx: &mut StepCx<'_>,
-    group: &'f ast::ObjectRefCardExtractionGroup,
-) -> Result<Found<'f>, Failure> {
-    let ast::ObjectRefCardExtractionGroup {
-        members,
-        combine: _,
-        allocation: _,
-        source: None,
-    } = group
-    else {
-        return Err(search_error("group"));
-    };
-    if !(2..=8).contains(&members.len()) {
-        return Err(search_error("group"));
-    }
-    let slots = members
-        .iter()
-        .map(|member| match member {
-            ast::CardExtractionSlot {
-                filter,
-                count,
-                up_to: None,
-                group_constraints: None,
-            } if matches!(&**count, ast::Amount::Fixed(n) if n.value == 1) => {
-                let slot = cx.cards(filter)?;
-                if slot.0.is_empty() {
-                    return Err(search_error("group"));
-                }
-                Ok(slot)
-            }
-            _ => Err(search_error("group")),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(Found {
-        filter: Pred(vec![Atom::AnyOf {
-            alternatives: slots.clone(),
-        }]),
-        maximum: Maximum::Printed(slots.len() as i64),
-        up_to: false,
-        together: Some(Together::Each { of: slots }),
     })
 }
 

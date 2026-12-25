@@ -339,7 +339,11 @@ impl Walk<'_, '_> {
             _ => false,
         } && matches!(from, SetExpr::Matching { zone, .. } if !zone.hidden())
             && minimum.as_fixed() == Some(&Quantity::zero());
-        if !self.scan && !(searched && fits && fixed) && !public {
+        // CR 608.2d: a card for each slot, of any cards the player sees. As
+        // many as can be are found one at a time: no card that still fits
+        // keeps another slot from being filled.
+        let slots = matches!(together, Together::Each { .. }) && fits && fixed;
+        if !self.scan && !(searched && fits && fixed) && !slots && !public {
             return unaudited("what the picked objects have in common");
         }
         Ok(())

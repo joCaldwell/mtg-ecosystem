@@ -822,7 +822,21 @@ impl Task {
         matches!(node, Node::Choose { domain: ChoiceDomain::Objects { set, .. }, .. }
             if self.searched(set).is_some())
     }
-    /// The cards found so far, of a search that asks for them one at a time.
+    /// CR 701.20e: whether `node` picks among cards only its player sees.
+    pub(in crate::engine) fn picks_unseen(&self, node: &Node) -> bool {
+        matches!(node, Node::Choose { domain: ChoiceDomain::Objects { set, .. }, .. }
+            if set.shown_cards().is_some_and(|shown| matches!(
+                self.bindings.get(&shown.var),
+                Some(Binding::Inspected { shown_to: Shown::Only(_), searched: false, .. }))))
+    }
+    /// CR 402.3, 701.20e, 701.23a: whether others may not learn from the
+    /// question what `node` has to pick from.
+    pub(in crate::engine) fn picks_hidden(&self, node: &Node) -> bool {
+        self.finds(node)
+            || self.picks_unseen(node)
+            || node.card_pick().is_some_and(|pick| pick.hidden())
+    }
+    /// The cards found so far, of a pick that asks for them one at a time.
     pub(in crate::engine) fn found_so_far(&self) -> Option<(&[ObjectId], usize)> {
         match &self.stage {
             Stage::Ask(AskKind::Pick {
@@ -996,7 +1010,7 @@ impl Task {
         };
         // CR 101.4a: a card picked from a hand or a library stays hidden until
         // every player has picked; the turn order says who has.
-        let picks = if node.picks_from_hand() || self.finds(node) {
+        let picks = if node.picks_from_hand() || self.picks_hidden(node) {
             vec![]
         } else {
             picks
